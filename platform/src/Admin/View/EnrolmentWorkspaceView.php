@@ -493,6 +493,15 @@ final class EnrolmentWorkspaceView {
         $stageLabel = $journeyStatus !== null ? (string) $journeyStatus['status_label'] : (string) $case['stage_label'];
         $stageTone = $journeyStatus !== null ? (string) $journeyStatus['status_tone'] : 'teal';
         echo '<header class="dzn-enrolment__case-head"><div><p class="dzn-eyebrow">' . esc_html((string) $case['reference']) . ' · ' . esc_html($case['identity_state']['label']) . '</p><h1>' . esc_html((string) $case['learner_name']) . '</h1><p>' . esc_html((string) $case['instrument']) . ' · ' . esc_html((string) $case['course']) . ' · ' . esc_html((string) $case['timezone']) . '</p></div><div class="dzn-enrolment__case-state"><span class="dzn-badge dzn-badge--' . esc_attr($stageTone) . '">' . esc_html($stageLabel) . '</span><span class="dzn-chip">' . esc_html((string) $case['urgency_label']) . '</span></div></header>';
+        // The operator opens a case to do one thing. Keep that single next action and a jump list
+        // above the long record, so a confirmed booking is not buried under its own history.
+        echo '<div class="dzn-case-nav" role="navigation" aria-label="Case sections">';
+        echo '<p class="dzn-case-nav__next"><span class="dzn-eyebrow">Next action</span>' . esc_html((string) $case['next_action']) . '</p>';
+        echo '<div class="dzn-case-nav__links">';
+        foreach (array('#dzn-case-actions' => 'Resolve the case', '#dzn-case-next' => 'Decision state', '#dzn-case-facts' => 'Request facts', '#dzn-case-times' => 'Requested times', '#dzn-case-timeline' => 'Timeline', '#dzn-case-history' => 'History') as $href => $label) {
+            echo '<a class="dzn-case-nav__link" href="' . esc_url($href) . '">' . esc_html($label) . '</a>';
+        }
+        echo '</div></div>';
         echo '<div class="dzn-case-grid">';
         self::caseFacts($case);
         self::caseDecision($case, $classroom);
@@ -591,7 +600,7 @@ final class EnrolmentWorkspaceView {
 
     /** @param array<string,mixed> $case */
     private static function caseFacts(array $case): void {
-        echo '<section class="dzn-case-card"><h2>Request facts</h2><dl class="dzn-facts">';
+        echo '<section class="dzn-case-card" id="dzn-case-facts"><h2>Request facts</h2><dl class="dzn-facts">';
         self::fact('Learner', $case['learner_name']);
         self::fact('Contact', trim(implode(' · ', array_filter(array($case['email'], $case['phone'])))));
         self::fact('Country / timezone', trim(implode(' · ', array_filter(array($case['country'], $case['timezone'])))));
@@ -620,7 +629,7 @@ final class EnrolmentWorkspaceView {
         } elseif (empty($offer['unavailable']) && !empty($offer['response_expired'])) {
             echo '<p class="dzn-offer-window is-expired"' . ($offerDeadline !== '' ? ' data-dzn-offer-deadline="' . esc_attr($offerDeadline) . '"' : '') . '><strong data-dzn-offer-countdown>Deadline passed</strong> · reassignment is due.</p>';
         }
-        echo '<h3>Requested times</h3>';
+        echo '<h3 id="dzn-case-times">Requested times</h3>';
         if (!$case['requested_times']) echo '<p>No requested times recorded.</p>';
         else {
             echo '<ol class="dzn-time-list">';
@@ -652,7 +661,7 @@ final class EnrolmentWorkspaceView {
 
     /** @param array<string,mixed> $case */
     private static function caseDecision(array $case, ?array $classroom): void {
-        echo '<section class="dzn-case-card dzn-case-card--decision"><h2>Decision state</h2>';
+        echo '<section class="dzn-case-card dzn-case-card--decision" id="dzn-case-next"><h2>Decision state</h2>';
         echo '<div class="dzn-stage-strip"><span class="' . ($case['identity_state']['key'] === 'verified' ? 'is-done' : 'is-blocked') . '">Identity</span><span class="' . ($case['teacher_id'] > 0 ? 'is-done' : '') . '">Teacher</span><span class="' . ($case['confirmed'] ? 'is-done' : '') . '">Trial</span><span class="' . ($case['outcome'] ? 'is-done' : '') . '">Outcome</span><span class="' . (($case['post_intro']['state'] ?? '') === 'activated' ? 'is-done' : '') . '">Enrolment</span></div>';
         echo '<p class="dzn-decision-next"><strong>Next:</strong> ' . esc_html((string) $case['next_action']) . '</p>';
         if (!empty($case['confirmed'])) {
@@ -767,7 +776,7 @@ final class EnrolmentWorkspaceView {
 
     /** @param array<string,mixed> $case */
     private static function caseActions(array $case): void {
-        echo '<section class="dzn-enrolment__section dzn-case-actions"><div class="dzn-enrolment__section-head"><div><p class="dzn-eyebrow">Contextual actions</p><h2>Resolve the case</h2></div></div>';
+        echo '<section class="dzn-enrolment__section dzn-case-actions" id="dzn-case-actions"><div class="dzn-enrolment__section-head"><div><p class="dzn-eyebrow">Contextual actions</p><h2>Resolve the case</h2></div></div>';
         $journey = (new BookingJourneyReadService())->status((int) $case['id']);
         if ($journey !== null) {
             echo '<div class="dzn-journey-status"><span class="dzn-badge dzn-badge--' . esc_attr((string) $journey['status_tone']) . '">' . esc_html((string) $journey['status_label']) . '</span><p>' . esc_html((string) $journey['note']) . '</p></div>';
@@ -1066,9 +1075,9 @@ final class EnrolmentWorkspaceView {
     /** @param array<string,mixed> $case */
     private static function caseHistory(array $case): void {
         if (empty($case['prior_bookings'])) return;
-        echo '<section class="dzn-case-card"><h2>Prior booking history</h2><p class="description">Shown only for a verified Student identity.</p><ul class="dzn-link-list">';
+        echo '<section class="dzn-case-card" id="dzn-case-history"><h2>Prior booking history</h2><p class="description">Shown only for a verified Student identity.</p><details class="dzn-case-more"><summary>Show ' . esc_html((string) count($case['prior_bookings'])) . ' earlier booking(s)</summary><ul class="dzn-link-list">';
         foreach ($case['prior_bookings'] as $row) echo '<li><a href="' . esc_url(admin_url('admin.php?page=' . EnrolmentWorkspaceController::PAGE . '&request_id=' . (int) $row['id'])) . '">' . esc_html((string) $row['reference']) . '</a><small>' . esc_html((string) $row['state'] . ' · ' . $row['created_at']) . '</small></li>';
-        echo '</ul></section>';
+        echo '</ul></details></section>';
     }
 
     /** @param array<string,mixed> $case */
@@ -1081,12 +1090,14 @@ final class EnrolmentWorkspaceView {
 
     /** @param array<string,mixed> $case */
     private static function caseTimeline(array $case): void {
-        echo '<section class="dzn-enrolment__section"><div class="dzn-enrolment__section-head"><div><p class="dzn-eyebrow">Full record</p><h2>Case timeline</h2></div></div>';
+        echo '<section class="dzn-enrolment__section" id="dzn-case-timeline"><div class="dzn-enrolment__section-head"><div><p class="dzn-eyebrow">Full record</p><h2>Case timeline</h2></div></div>';
+        // History is evidence, not work: it collapses so the live action above stays the heaviest
+        // thing on the page, and it opens when the operator asks for the audit trail.
         if (empty($case['timeline'])) echo '<p>No timeline events recorded.</p>';
         else {
-            echo '<ol class="dzn-timeline">';
+            echo '<details class="dzn-case-more"><summary>Show the ' . esc_html((string) count($case['timeline'])) . ' recorded events</summary><ol class="dzn-timeline">';
             foreach ($case['timeline'] as $event) echo '<li><span class="dzn-timeline__dot"></span><strong>' . esc_html((string) $event['label']) . '</strong><small>' . esc_html((string) $event['at']) . '</small><p>' . esc_html((string) $event['detail']) . '</p></li>';
-            echo '</ol>';
+            echo '</ol></details>';
         }
         echo '</section>';
     }

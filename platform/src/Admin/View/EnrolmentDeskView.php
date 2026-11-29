@@ -21,21 +21,34 @@ final class EnrolmentDeskView {
             echo '<div class="notice notice-info"><p>No people need attention right now.</p></div></div>';
             return;
         }
-        echo '<p><strong>' . esc_html( (string) $total ) . '</strong> in the current queue.</p>';
-        echo '<table class="widefat striped"><thead><tr><th>Learner</th><th>Instrument</th><th>Status</th><th>Next action</th><th>Updated</th></tr></thead><tbody>';
+        echo '<p><strong>' . esc_html( (string) $total ) . '</strong> in the current queue. Rows are grouped by status, most urgent group first.</p>';
+        // Grouping keeps one flat list but removes the need to compare every row against every
+        // other: the operator reads one status, then the few people who hold it.
+        $groups = array();
         foreach ( $rows as $row ) {
-            $url = (int) ( $row['id'] ?? 0 ) > 0
-                ? admin_url( 'admin.php?page=' . EnrolmentDeskController::PAGE . '&request_id=' . (int) $row['id'] )
-                : (string) ( $row['desk_href'] ?? admin_url( 'admin.php?page=' . EnrolmentDeskController::PAGE ) );
-            echo '<tr>';
-            echo '<td><a href="' . esc_url( $url ) . '"><strong>' . esc_html( (string) ( $row['learner_name'] ?? 'Learner' ) ) . '</strong></a><br><small>' . esc_html( (string) ( $row['reference'] ?? '' ) ) . '</small></td>';
-            echo '<td>' . esc_html( (string) ( $row['instrument'] ?? '' ) ) . '</td>';
-            echo '<td><span class="dzn-desk-status dzn-desk-status--' . esc_attr( (string) ( $row['desk_tone'] ?? 'muted' ) ) . '">' . esc_html( (string) ( $row['desk_status'] ?? '' ) ) . '</span></td>';
-            echo '<td><a class="button button-small" href="' . esc_url( (string) ( $row['desk_href'] ?? $url ) ) . '">' . esc_html( (string) ( $row['desk_next'] ?? 'Open' ) ) . '</a></td>';
-            echo '<td>' . esc_html( (string) ( $row['age_label'] ?? '' ) ) . '</td>';
-            echo '</tr>';
+            $label = trim( (string) ( $row['desk_status'] ?? '' ) );
+            $groups[ '' !== $label ? $label : 'Other' ][] = $row;
         }
-        echo '</tbody></table></div>';
+        echo '<table class="widefat striped dzn-desk-table"><thead><tr><th>Learner</th><th>Instrument</th><th>Teacher</th><th>When</th><th>Status</th><th>Next action</th><th>Updated</th></tr></thead>';
+        foreach ( $groups as $label => $group ) {
+            echo '<tbody class="dzn-desk-group"><tr class="dzn-desk-group__row"><th colspan="7">' . esc_html( (string) $label ) . ' <span class="dzn-desk-group__count">' . esc_html( (string) count( $group ) ) . '</span></th></tr>';
+            foreach ( $group as $row ) {
+                $url = (int) ( $row['id'] ?? 0 ) > 0
+                    ? admin_url( 'admin.php?page=' . EnrolmentDeskController::PAGE . '&request_id=' . (int) $row['id'] )
+                    : (string) ( $row['desk_href'] ?? admin_url( 'admin.php?page=' . EnrolmentDeskController::PAGE ) );
+                echo '<tr>';
+                echo '<td><a href="' . esc_url( $url ) . '"><strong>' . esc_html( (string) ( $row['learner_name'] ?? 'Learner' ) ) . '</strong></a><br><small>' . esc_html( (string) ( $row['reference'] ?? '' ) ) . '</small></td>';
+                echo '<td>' . esc_html( (string) ( $row['instrument'] ?? '' ) ) . '</td>';
+                echo '<td>' . esc_html( (string) ( $row['desk_teacher'] ?? '' ) ) . '</td>';
+                echo '<td>' . esc_html( (string) ( $row['desk_when'] ?? '' ) ) . '</td>';
+                echo '<td><span class="dzn-desk-status dzn-desk-status--' . esc_attr( (string) ( $row['desk_tone'] ?? 'muted' ) ) . '">' . esc_html( (string) ( $row['desk_status'] ?? '' ) ) . '</span></td>';
+                echo '<td><a class="button button-small" href="' . esc_url( (string) ( $row['desk_href'] ?? $url ) ) . '">' . esc_html( (string) ( $row['desk_next'] ?? 'Open' ) ) . '</a></td>';
+                echo '<td>' . esc_html( (string) ( $row['age_label'] ?? '' ) ) . '</td>';
+                echo '</tr>';
+            }
+            echo '</tbody>';
+        }
+        echo '</table></div>';
     }
 
     /** @param array<string,mixed> $person */

@@ -131,8 +131,13 @@ $reset();
 $expect(AcademyClock::identifier() === 'Australia/Brisbane', 'AcademyClock must expose the saved Academy zone');
 $expect(AcademyClock::timezone()->getName() === 'Australia/Brisbane', 'AcademyClock must build the matching DateTimeZone');
 $expect(AcademyClock::identifier() === 'Australia/Brisbane', 'The resolved Academy zone must be stable within a request');
+$expect(AcademyClock::recorded() === true, 'A saved Academy zone must report itself as recorded');
 $GLOBALS['dzn_test_policy_option'] = array();
 $reset();
 $expect(AcademyClock::identifier() === 'Europe/London' && AcademyClock::timezone()->getName() === 'Europe/London', 'Without a saved policy AcademyClock must fall back to the site timezone');
+$expect(AcademyClock::recorded() === false, 'An inherited site timezone must never report itself as a recorded Academy zone');
+$GLOBALS['dzn_test_policy_option'] = array('academy_timezone' => 'Not/AZone');
+$reset();
+$expect(AcademyClock::recorded() === false, 'An invalid stored zone must not report itself as recorded');
 
 echo "PASS Overview dual timezone: Academy-dominant clock with the class zone beneath it\n";

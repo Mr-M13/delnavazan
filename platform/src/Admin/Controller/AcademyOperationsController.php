@@ -541,6 +541,7 @@ final class AcademyOperationsController {
         if (!empty($_GET['classroom_status'])) self::classroomNotice((string) $_GET['classroom_status']);
         if (!empty($_GET['class_action_status'])) self::classActionNotice((string) $_GET['class_action_status'], (string) ($_GET['class_action_message'] ?? ''));
         echo '<section class="dzn-panel dzn-today-classes" id="dzn-academy-today-upcoming"><div class="dzn-panel__head"><div><h2>Today’s classes</h2><p>Only classes scheduled today in the academy timezone. The Academy time is shown first and the class’s own timezone beneath it, so both clocks stay readable without conversion. Each row uses the canonical schedule, Term, completion and replacement records. Future classes remain in Enrolment.</p></div><a class="dzn-panel__link" href="' . esc_url(admin_url('admin.php?page=dzn-enrolment-workspace')) . '">Open all classes →</a></div>';
+        if (!AcademyClock::recorded()) echo '<p class="dzn-settings-meta dzn-academy-clock-source">Academy clock: <bdi>' . esc_html(AcademyClock::identifier()) . '</bdi> inherited from the WordPress site timezone — no Academy time zone is recorded. <a href="' . esc_url(admin_url('admin.php?page=' . PoliciesController::MENU_SLUG . '#academy-clock')) . '">Record the Academy time zone</a>.</p>';
         if (!$state['today']) {
             echo '<p class="dzn-empty">No classes are scheduled for today in the academy timezone.</p></section>';
             return;

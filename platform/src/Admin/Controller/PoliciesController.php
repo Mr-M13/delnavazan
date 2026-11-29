@@ -1,6 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Admin\Controller;
 
+use Delnavazan\Platform\Core\Application\AcademyClock;
 use Delnavazan\Platform\Core\Application\BookingAvailabilityPolicy;
 use Delnavazan\Platform\Core\Application\BookingRequestValidationService;
 use Delnavazan\Platform\Core\Application\CommercialPolicyService;
@@ -26,6 +27,7 @@ final class PoliciesController {
     public const VIEW_CAPABILITY=ConsentOperationsReadService::VIEW_CAPABILITY;
     public const ACTION_COMMERCIAL_POLICY='dzn_policies_commercial_update';
     public const ACTION_QUIET_HOURS='dzn_policies_quiet_hours';
+    public const ACTION_ACADEMY_CLOCK='dzn_policies_academy_clock';
     public const ACTION_SMS_ROUTING='dzn_policies_sms_routing';
     public const ACTION_REMINDER='dzn_consent_reminder';
     public const ACTION_RETRY='dzn_consent_retry_job';
@@ -39,6 +41,7 @@ final class PoliciesController {
         // remain gated by the manage capability.
         add_action('admin_post_'.self::ACTION_COMMERCIAL_POLICY,array(__CLASS__,'saveCommercialPolicy'));
         add_action('admin_post_'.self::ACTION_QUIET_HOURS,array(__CLASS__,'saveQuietHours'));
+        add_action('admin_post_'.self::ACTION_ACADEMY_CLOCK,array(__CLASS__,'saveAcademyClock'));
         add_action('admin_post_'.self::ACTION_SMS_ROUTING,array(__CLASS__,'saveSmsRouting'));
         foreach(array(self::ACTION_REMINDER,self::ACTION_RETRY,self::ACTION_REEVALUATE,self::ACTION_WORKER,self::ACTION_EXPORT)as$action)add_action('admin_post_'.$action,array(__CLASS__,'command'));
     }
@@ -96,11 +99,13 @@ final class PoliciesController {
         $counts=$service->counts();
         $status=sanitize_key((string)($_GET['dzn_consent']??''));
         $quietStatus=sanitize_key((string)($_GET['dzn_quiet_hours']??''));
+        $clockStatus=sanitize_key((string)($_GET['dzn_academy_clock']??''));
         echo '<div class="wrap dzn-settings-page dzn-policies-page" dir="ltr">';
         echo '<h1>Policy</h1>';
         echo '<p class="dzn-settings-lede">Policy cards for operational, legal, financial, attendance, cancellation and consent rules. Editable values are written through their existing versioned authority. Consent evidence is read-only here; this page cannot create or change a person’s decision.</p>';
         self::flash($status);
         self::quietHoursFlash($quietStatus);
+        self::academyClockFlash($clockStatus);
         if(!current_user_can(self::CAPABILITY))echo '<div class="notice notice-info inline"><p>Read-only policy and consent access. Reminders, retries, publication and policy version changes require the relevant management capability.</p></div>';
         self::policyCards();
         self::legalPages();
@@ -153,6 +158,7 @@ final class PoliciesController {
         foreach($groups as$key=>$group){
             echo '<div class="dzn-policy-group dzn-policy-group--'.esc_attr($key).'"><div class="dzn-policy-group__head"><h3>'.esc_html((string)$group['label']).'</h3><p>'.esc_html((string)$group['description']).'</p></div><div class="dzn-policy-card-grid">';
             if($key==='scheduling'){
+                self::academyClockCard();
                 self::bookingHorizonCard();
                 self::quietHoursCard();
             }
@@ -226,6 +232,76 @@ final class PoliciesController {
         echo '</article>';
     }
 
+    /**
+     * The Academy clock: the dominant time on every admin Overview surface.
+     *
+     * It was previously reachable only through a Teacher availability page that is no
+     * longer registered anywhere, so an administrator had no way to record it and every
+     * surface fell back to the WordPress site timezone. This card is that setting's one
+     * administration surface; it writes the same policy the Overview reads.
+     */
+    private static function academyClockCard():void{
+        $zone=AcademyClock::identifier();
+        $recorded=AcademyClock::recorded();
+        $policy=BookingAvailabilityPolicy::current();
+        echo '<article class="dzn-policy-card dzn-policy-card--scheduling" id="academy-clock"><header><h4>Academy time zone</h4><span class="dzn-status-badge '.($recorded?'is-ok':'is-warn').'">'.($recorded?'Recorded':'Site timezone fallback').'</span></header>';
+        echo '<p>Every clock in the admin Overview leads with this zone and keeps the class’s own Teacher-local time as a smaller line beneath it, so the two clocks never collapse into one. The coverage clock and the rules that read academy time follow the same zone.</p>';
+        echo '<dl><div><dt>Current</dt><dd><bdi>'.esc_html($zone).'</bdi></dd></div><div><dt>Source</dt><dd>'.esc_html($recorded?'Recorded Academy policy':'WordPress site timezone — no Academy zone recorded').'</dd></div><div><dt>Version</dt><dd>'.esc_html('#'.(string)(int)($policy['version']??1)).'</dd></div><div><dt>Audience</dt><dd>Admin Overview, coverage clock and academy-time booking rules</dd></div></dl>';
+        if(!$recorded)echo '<div class="notice notice-warning inline"><p>No Academy time zone is recorded yet, so the clocks follow the WordPress site timezone. Record the Academy’s own zone to make it authoritative.</p></div>';
+        if(current_user_can('dzn_manage_teacher_availability')){
+            echo '<form method="post" action="'.esc_url(admin_url('admin-post.php')).'" class="dzn-settings-inline-form"><input type="hidden" name="action" value="'.esc_attr(self::ACTION_ACADEMY_CLOCK).'"><input type="hidden" name="return_anchor" value="academy-clock">';
+            wp_nonce_field(self::ACTION_ACADEMY_CLOCK);
+            echo '<label for="dzn-policy-academy-clock"><strong>Academy IANA time zone</strong></label> <input id="dzn-policy-academy-clock" name="academy_timezone" type="text" list="dzn-academy-clock-zones" dir="ltr" autocomplete="off" spellcheck="false" required placeholder="e.g. Australia/Brisbane" value="'.esc_attr($recorded?$zone:'').'">';
+            echo '<datalist id="dzn-academy-clock-zones">';
+            foreach(self::academyClockChoices()as$choice)echo '<option value="'.esc_attr($choice).'"></option>';
+            echo '</datalist> ';
+            echo '<button class="button button-primary" type="submit">Record Academy time zone</button>';
+            echo '<p class="dzn-settings-meta">Recording a zone never rewrites a recorded class time; it changes the clock those times are read in. Each class keeps its Teacher’s own zone as the smaller line.</p></form>';
+        }else{
+            echo '<p class="dzn-settings-meta">Recording the Academy time zone requires the Teacher availability management capability.</p>';
+        }
+        echo '</article>';
+    }
+
+    /** Suggestions only: any valid IANA zone is accepted, because Academies are not limited to this list. */
+    private static function academyClockChoices():array{
+        return array(
+            'Australia/Brisbane','Australia/Sydney','Australia/Melbourne','Australia/Adelaide','Australia/Perth','Australia/Darwin','Australia/Hobart',
+            'Pacific/Auckland','Asia/Tehran','Asia/Dubai','Asia/Istanbul','Asia/Kuala_Lumpur','Asia/Singapore','Asia/Tokyo','Asia/Seoul','Asia/Hong_Kong','Asia/Kolkata','Asia/Jakarta',
+            'Europe/London','Europe/Berlin','Europe/Paris','Europe/Amsterdam','Europe/Madrid','Europe/Rome','Europe/Stockholm','Europe/Zurich',
+            'America/Toronto','America/Vancouver','America/New_York','America/Chicago','America/Denver','America/Los_Angeles','America/Sao_Paulo',
+            'UTC',
+        );
+    }
+
+    /** Record the Academy zone through the versioned availability policy, which owns it. */
+    public static function saveAcademyClock():never{
+        if('POST'!==strtoupper((string)($_SERVER['REQUEST_METHOD']??'')))wp_die('Method not allowed','Delnavazan',array('response'=>405));
+        if(!current_user_can('dzn_manage_teacher_availability'))wp_die('Forbidden','Delnavazan',array('response'=>403));
+        check_admin_referer(self::ACTION_ACADEMY_CLOCK);
+        $status='saved';
+        try{
+            $zone=sanitize_text_field(wp_unslash((string)($_POST['academy_timezone']??'')));
+            BookingAvailabilityPolicy::update(array('academy_timezone'=>$zone));
+            AcademyClock::reset();
+        }catch(\Throwable){
+            $status='invalid';
+        }
+        $url=add_query_arg(array('page'=>self::MENU_SLUG,'dzn_academy_clock'=>$status),admin_url('admin.php'));
+        $anchor=sanitize_key(wp_unslash((string)($_POST['return_anchor']??'')));
+        if($anchor!=='')$url.='#'.$anchor;
+        wp_safe_redirect($url);
+        exit;
+    }
+
+    private static function academyClockFlash(string $status):void{
+        if($status==='')return;
+        $message=$status==='saved'
+            ? 'Academy time zone recorded. The Overview clocks, the coverage clock and academy-time booking rules now read it.'
+            : 'The Academy time zone was not saved. Enter one valid IANA zone such as Australia/Brisbane; the previous value remains in force.';
+        echo '<div class="notice '.($status==='saved'?'notice-success':'notice-error').' is-dismissible"><p>'.esc_html($message).'</p></div>';
+    }
+
     private static function bookingHorizonCard():void{
         $configuration=BookingRequestValidationService::horizonConfiguration();
         $recorded=$configuration['source']==='policy';
@@ -280,7 +356,12 @@ final class PoliciesController {
         echo '<article class="dzn-policy-card dzn-policy-card--scheduling" id="quiet-hours"><header><h4>Quiet Hours advisory</h4><span class="dzn-status-badge '.($enabled?'is-ok':'is-warn').'">'.($enabled?'Advisory':'Disabled').'</span></header>';
         echo '<p>Soft guidance for students when a slot falls inside a potential Teacher’s overnight hours. It never removes a slot, changes Teacher eligibility, or blocks submission. Golden Hours and remuneration are separate rules.</p>';
         echo '<dl><div><dt>Current</dt><dd>'.esc_html($summary).'</dd></div><div><dt>Student advisory</dt><dd>'.esc_html($student?'Shown':'Hidden').'</dd></div><div><dt>Version</dt><dd>'.esc_html('#'.(string)(int)($policy['version']??1)).'</dd></div><div><dt>Audience</dt><dd>Public booking guidance</dd></div></dl>';
-        if($basis==='academy')echo '<p class="dzn-settings-meta">Academy timezone: <bdi>'.esc_html((string)($policy['academy_timezone']??'Asia/Tehran')).'</bdi>. Change it in Teacher availability if needed.</p>';
+        if($basis==='academy'){
+            $policyZone=(string)($policy['academy_timezone']??'Asia/Tehran');
+            echo '<p class="dzn-settings-meta">Academy timezone: <bdi>'.esc_html($policyZone).'</bdi>. Change it in <a href="#academy-clock">Academy time zone</a> above.';
+            if(!AcademyClock::recorded())echo ' No Academy time zone is recorded yet, so these hours currently read the policy default rather than the site timezone.';
+            echo '</p>';
+        }
         if(current_user_can('dzn_manage_teacher_availability')){
             echo '<form method="post" action="'.esc_url(admin_url('admin-post.php')).'" class="dzn-settings-inline-form">';
             echo '<input type="hidden" name="action" value="'.esc_attr(self::ACTION_QUIET_HOURS).'"><input type="hidden" name="return_anchor" value="quiet-hours">';

@@ -75,6 +75,32 @@ $contains($policies, array(
     'never removes a slot',
 ), 'Admin → Settings → Policies must expose the advisory policy and its fields.');
 
+// The Academy clock is one setting with one administration surface. It used to point at a
+// Teacher availability page that is not registered anywhere, so it could not be recorded.
+$academyClock = $read('src/Core/Application/AcademyClock.php');
+$dashboard = $read('src/Admin/Controller/AcademyOperationsController.php');
+$contains($academyClock, array(
+    'public static function identifier(',
+    'public static function recorded(',
+    'public static function reset(',
+), 'The Academy clock must be one resolver that can report whether its zone is recorded.');
+$contains($policies, array(
+    'ACTION_ACADEMY_CLOCK',
+    'saveAcademyClock',
+    'academyClockCard',
+    'AcademyClock::recorded()',
+    'AcademyClock::reset()',
+    'dzn_manage_teacher_availability',
+    'dzn-academy-clock-zones',
+    'Australia/Brisbane',
+), 'Settings → Policy must let an administrator record the Academy time zone that every Overview clock reads.');
+$expect(!str_contains($policies, 'Change it in Teacher availability'), 'The Academy time zone must not point at a page that is not registered.');
+$contains($dashboard, array(
+    'AcademyClock::recorded()',
+    'dzn-academy-clock-source',
+    'PoliciesController::MENU_SLUG',
+), 'The Overview must name the inherited clock source instead of silently showing the site timezone.');
+
 $contains($bookingTemplate, array('data-calendar="<?php echo esc_attr( $booking_calendar ); ?>"'), 'The booking page must pass the student calendar preference to the advisory.');
 $contains($bookingJs, array(
     'quiet_hours',

@@ -12,6 +12,7 @@ final class BookingNotificationRelevance {
         if (in_array($kind, array('requested_student', 'requested_teacher'), true)) return $delivery === 'pending_request' && $lifecycle === 'submitted' && $resolution === 'unresolved';
         if (in_array($kind, array('cancelled', 'cancelled_teacher'), true)) return $delivery === 'cancelled' && $lifecycle === 'closed' && $resolution === 'cancelled' && $confirmation === 'cancelled';
         if ($kind === 'declined') return $delivery === 'declined' && $lifecycle === 'closed' && $resolution === 'teacher_declined';
+        if ($kind === 'intro_reminder') return $delivery === 'confirmed' && $lifecycle === 'closed' && $resolution === 'teacher_confirmed' && $confirmation === 'confirmed';
         if ($kind === 'confirmed') return in_array($confirmation, array('confirmed', 'awaiting_payment'), true);
         return true;
     }

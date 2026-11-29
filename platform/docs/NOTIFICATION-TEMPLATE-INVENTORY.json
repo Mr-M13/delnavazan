@@ -1,13 +1,13 @@
 {
-    "generated_at": "2026-11-29T00:08:32+00:00",
+    "generated_at": "2026-11-29T01:04:53+00:00",
     "catalogue_version": "2026-11-19.3",
     "source": "platform/src/Integrations/Notifications/NotificationCatalogue.php + TelnyxTemplateRegistry.php",
     "scope": "Repository source of truth. Published versions, prepared drafts and Meta/Telnyx approval rows are live WordPress data and are listed under live_checks_outstanding.",
     "totals": {
-        "events": 86,
-        "supported_event_channel_combinations": 344,
-        "required_templates": 688,
-        "existing_valid_templates": 688,
+        "events": 87,
+        "supported_event_channel_combinations": 348,
+        "required_templates": 696,
+        "existing_valid_templates": 696,
         "missing_templates": 0,
         "invalid_templates": 0,
         "missing_translations": 0,
@@ -18,25 +18,25 @@
     },
     "by_category": {
         "security": 2,
-        "lesson": 38,
+        "lesson": 39,
         "booking": 22,
         "account": 13,
         "payment": 11
     },
     "by_recipient": {
-        "student": 40,
+        "student": 41,
         "teacher": 27,
         "admin": 18,
         "guardian": 1
     },
     "events_per_channel": {
-        "website": 86,
-        "email": 86,
-        "whatsapp": 86,
-        "sms": 86
+        "website": 87,
+        "email": 87,
+        "whatsapp": 87,
+        "sms": 87
     },
     "implementation": {
-        "implemented": 76,
+        "implemented": 77,
         "partial": 10,
         "declared": 0
     },
@@ -180,6 +180,21 @@
                 "course",
                 "teacher",
                 "when",
+                "portal_url"
+            ]
+        },
+        {
+            "provider_template": "delnavazan_intro_reminder_v1_fa",
+            "event_key": "lesson.intro_reminder.student",
+            "audience": "student",
+            "variable_order": [
+                "name",
+                "instrument",
+                "teacher",
+                "when",
+                "timezone",
+                "teacher_time",
+                "term_schedule",
                 "portal_url"
             ]
         },
@@ -3125,6 +3140,73 @@
                 "whatsapp_state": "not_mapped",
                 "sms_registry_key": null,
                 "sms_state": "dedicated_secure_route"
+            }
+        },
+        {
+            "event_key": "lesson.intro_reminder.student",
+            "notification": "Intro Class Reminder",
+            "category": "lesson",
+            "task": "classes_scheduling",
+            "recipient": "student",
+            "producer": "IntroReminderWorker",
+            "producer_registered": true,
+            "producer_class_found": true,
+            "implementation": "implemented",
+            "delivery_authority": "queue",
+            "channels": [
+                "website",
+                "email",
+                "whatsapp",
+                "sms"
+            ],
+            "review_outstanding": [],
+            "templates": {
+                "website.fa-IR": {
+                    "template_key": "lesson.intro_reminder.student.website.fa-IR",
+                    "status": "present",
+                    "errors": []
+                },
+                "website.en": {
+                    "template_key": "lesson.intro_reminder.student.website.en",
+                    "status": "present",
+                    "errors": []
+                },
+                "email.fa-IR": {
+                    "template_key": "lesson.intro_reminder.student.email.fa-IR",
+                    "status": "present",
+                    "errors": []
+                },
+                "email.en": {
+                    "template_key": "lesson.intro_reminder.student.email.en",
+                    "status": "present",
+                    "errors": []
+                },
+                "whatsapp.fa-IR": {
+                    "template_key": "lesson.intro_reminder.student.whatsapp.fa-IR",
+                    "status": "present",
+                    "errors": []
+                },
+                "whatsapp.en": {
+                    "template_key": "lesson.intro_reminder.student.whatsapp.en",
+                    "status": "present",
+                    "errors": []
+                },
+                "sms.fa-IR": {
+                    "template_key": "lesson.intro_reminder.student.sms.fa-IR",
+                    "status": "present",
+                    "errors": []
+                },
+                "sms.en": {
+                    "template_key": "lesson.intro_reminder.student.sms.en",
+                    "status": "present",
+                    "errors": []
+                }
+            },
+            "provider": {
+                "whatsapp_registry_name": "delnavazan_intro_reminder_v1_fa",
+                "whatsapp_state": "registry_present_discovery_unverified",
+                "sms_registry_key": "account_referral",
+                "sms_state": "approved_template_mapped"
             }
         },
         {

@@ -95,14 +95,14 @@ namespace {
     $assert($repository->rootLocks === array(array(71, 81)), 'Expiry must hold the Student root before the Teacher root.');
     $assert($repository->closedSessions === array(array(41, 'expired', 'payment_deadline_lapsed')), 'An active checkout session must be closed as expired.');
     $assert($repository->closedDeliveries === array(91), 'The accepted delivery must not remain a phantom acceptance.');
-    $assert(count($repository->notifications) === 2 && isset($repository->notifications['91|payment_lapsed']) && isset($repository->notifications['91|payment_lapsed_teacher']), 'Both the student and the Teacher must receive one lapse notice.');
+    $assert($repository->notifications === array(), 'Lapsed payment notices are retired; expiry must not queue student or Teacher messages.');
     $assert($referrals === array(array(501, 'payment_deadline_lapsed', $now)), 'The released request must reach coordination.');
     $assert(count($repository->audits) === 1 && $repository->audits[0]['event_type'] === 'intro_payment_expired', 'The expiry transition must leave one append-only audit event.');
 
     // Idempotent replay: the same deadline pass cannot transition or notify twice.
     $again = $service->expireLapsedObligation(41, $now);
     $assert($again['expired'] === false && $again['state'] === 'expired', 'A second expiry pass must converge without another transition.');
-    $assert(count($repository->notifications) === 2 && count($repository->audits) === 1 && count($referrals) === 1, 'Replay must not duplicate notices, audits or referrals.');
+    $assert($repository->notifications === array() && count($repository->audits) === 1 && count($referrals) === 1, 'Replay must not create notices, duplicate audits or repeat referrals.');
 
     // Not yet due.
     $repository->obligations[42] = (object) array(

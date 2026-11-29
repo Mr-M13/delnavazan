@@ -381,8 +381,6 @@ final class IntroPaymentService {
             $this->repository->transitionConfirmation((int) $confirmation->id, (int) $confirmation->version, 'awaiting_payment', 'failed', 'payment_deadline_lapsed', $now, $actor);
             $this->repository->closeActiveSession((int) $obligation->id, 'expired', 'payment_deadline_lapsed', $now);
             $this->repository->closeDelivery((int) $confirmation->delivery_id, $now);
-            $this->repository->queueBookingNotification((int) $confirmation->delivery_id, (int) $confirmation->id, 'payment_lapsed', $now);
-            $this->repository->queueBookingNotification((int) $confirmation->delivery_id, (int) $confirmation->id, 'payment_lapsed_teacher', $now);
             $this->refer((int) $obligation->booking_request_id, 'payment_deadline_lapsed', $now);
             $this->audit('intro_payment_expired', 'payment_deadline_lapsed', (int) $obligation->booking_request_id, (int) $confirmation->id, (string) $obligation->uid, $now);
             $this->repository->commit();
@@ -433,7 +431,6 @@ final class IntroPaymentService {
                     // The money is safe. The obligation stays `paid` as a credit and
                     // coordination arranges a new time; no refund is inferred here.
                     $this->repository->transitionConfirmation((int) $locked->id, (int) $locked->version, 'awaiting_payment', 'failed', 'slot_taken_after_payment', $now, $actor);
-                    $this->repository->queueBookingNotification((int) $locked->delivery_id, (int) $locked->id, 'payment_conflict', $now);
                     $this->refer((int) $locked->booking_request_id, 'payment_slot_conflict', $now);
                     $this->audit('intro_payment_slot_conflict', 'payment_slot_conflict', (int) $locked->booking_request_id, (int) $locked->id, (string) $locked->uid, $now);
                     $this->repository->commit();
@@ -450,10 +447,7 @@ final class IntroPaymentService {
             $this->repository->rollback();
             throw $error;
         }
-        if ($conflict) {
-            $this->notifyPaymentConflict($confirmation);
-            return;
-        }
+        if ($conflict) return;
         $this->projector->dispatch($confirmationId);
     }
 
@@ -479,17 +473,6 @@ final class IntroPaymentService {
         } catch (\Throwable $error) {
             // A concurrent worker may have written the same idempotent audit row.
             if (!$this->repository->auditByDigest($digest)) throw $error;
-        }
-    }
-
-    /** The admin notice is a portal inbox record; student/teacher mail is queued durably. */
-    private function notifyPaymentConflict(?object $confirmation): void {
-        if (!$confirmation || !class_exists(PortalNotificationRecorder::class)) return;
-        $link = function_exists('admin_url') ? admin_url('admin.php?page=dzn-booking-requests&request_id=' . (int) $confirmation->booking_request_id) : null;
-        try {
-            PortalNotificationRecorder::admin('booking.payment_conflict.admin', 'intro_payment_conflict', (int) $confirmation->id, array(), $link);
-        } catch (\Throwable $error) {
-            if (function_exists('do_action')) do_action('dzn_intro_payment_notification_failed', (int) $confirmation->id, get_class($error));
         }
     }
 

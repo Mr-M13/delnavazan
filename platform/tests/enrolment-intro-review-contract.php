@@ -145,9 +145,9 @@ $contains($match, array(
     'confirmation never becomes portal-visible',
 ), 'Administrator manual matching must project the booking and queue its notifications');
 $contains($worker, array(
-    "==='cancelled')", "==='cancelled_teacher')", "==='rescheduled')", "==='rescheduled_teacher')",
-    'booking.cancelled.student', 'booking.rescheduled.teacher',
-), 'Booking notification worker must handle cancellation and reschedule for both audiences');
+    "==='cancelled')", "==='cancelled_teacher')", "==='rescheduled')",
+    'booking.cancelled.student', 'booking.rescheduled.student',
+), 'Booking notification worker must handle cancellation and the student reschedule');
 
 // 7. Review queue contains the required facts and the 14-day removal rule.
 $contains($readService, array(

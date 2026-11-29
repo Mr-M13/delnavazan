@@ -197,7 +197,6 @@ $firstAppearance = static function (string $text): array {
 };
 foreach (array(
     'booking.cancelled.student' => 'delnavazan_intro_cancelled_fa',
-    'booking.declined.student' => 'delnavazan_intro_declined_fa',
     'booking.rescheduled.student' => 'delnavazan_intro_rescheduled_fa',
 ) as $eventKey => $templateName) {
     $event = NotificationCatalogue::get($eventKey);
@@ -235,7 +234,7 @@ foreach (TelnyxTemplateRegistry::definitions() as $providerName => $definition) 
  *    event except a Teacher's new intro booking, which uses the intro-request template. Dedicated
  *    one-time-secret SMS keeps its own secure body and is not presented as a general mapping. */
 $fail('the new booking event is mapped to the intro-request SMS template', SmsIrTemplateRegistry::keyForEvent('booking.new.teacher') === SmsIrTemplateRegistry::INTRO_BOOKING);
-foreach (array('booking.requested.student', 'lesson.access.student', 'lesson.reminder.teacher', 'lesson.cancelled.teacher') as $smsEvent) {
+foreach (array('lesson.access.student', 'lesson.reminder.teacher', 'lesson.cancelled.teacher') as $smsEvent) {
     $fail('every other SMS event is mapped to the account-referral template: ' . $smsEvent, SmsIrTemplateRegistry::keyForEvent($smsEvent) === SmsIrTemplateRegistry::GENERIC);
 }
 $genericSms = SmsIrTemplateRegistry::renderForEvent('lesson.reminder.student', array('name' => 'باران'));
@@ -268,24 +267,24 @@ final class DznNotificationReadinessFakeLibrary {
 }
 $readinessLibrary = new DznNotificationReadinessFakeLibrary(
     array(
-        'booking.requested.student' => true,
+        'booking.rescheduled.student' => true,
         'booking.confirmed.student' => true,
         'booking.cancelled.student' => true,
         'lesson.reminder.student' => true,
         'renewal.automatic_charged.student' => true,
     ),
     array(
-        'booking.requested.student' => array('whatsapp' => true),
+        'booking.rescheduled.student' => array('whatsapp' => true),
         'booking.confirmed.student' => array('whatsapp' => true),
         'booking.cancelled.student' => array('whatsapp' => true),
         'lesson.reminder.student' => array('whatsapp' => true),
         'renewal.automatic_charged.student' => array('whatsapp' => false),
     ),
     array(
-        'booking.requested.student' => array(
+        'booking.rescheduled.student' => array(
             'state' => TelnyxTemplateAuthority::MAPPED,
-            'mapping' => array('name' => 'delnavazan_booking_confirmation_v2_fa', 'language' => 'fa', 'source' => 'discovery'),
-            'primary' => array('name' => 'delnavazan_booking_confirmation_v2_fa', 'status' => 'APPROVED', 'variable_order' => array('name', 'course', 'when', 'portal_url')),
+            'mapping' => array('name' => 'delnavazan_intro_rescheduled_fa', 'language' => 'fa', 'source' => 'discovery'),
+            'primary' => array('name' => 'delnavazan_intro_rescheduled_fa', 'status' => 'APPROVED', 'variable_order' => array('name', 'course', 'teacher', 'when', 'portal_url')),
         ),
         'booking.confirmed.student' => array(
             'state' => TelnyxTemplateAuthority::CONTRACT_MISMATCH,

@@ -16,20 +16,15 @@ final class TelnyxTemplateRegistry {
     /** @return array<string,array{event_key:string,audience:string,variable_order:string[]}> */
     public static function definitions():array{
         return array(
-            'delnavazan_booking_confirmation_v2_fa'=>array('event_key'=>'booking.requested.student','audience'=>'student','variable_order'=>array('name','course','when','portal_url')),
             'delnavazan_intro_confirmed_v2_fa'=>array('event_key'=>'booking.confirmed.student','audience'=>'student','variable_order'=>array('name','course','teacher','when','portal_url')),
             'delnavazan_intro_cancelled_fa'=>array('event_key'=>'booking.cancelled.student','audience'=>'student','variable_order'=>array('name','course','teacher','when','portal_url')),
-            'delnavazan_intro_declined_fa'=>array('event_key'=>'booking.declined.student','audience'=>'student','variable_order'=>array('name','teacher','course','portal_url')),
             'delnavazan_intro_rescheduled_fa'=>array('event_key'=>'booking.rescheduled.student','audience'=>'student','variable_order'=>array('name','course','teacher','when','portal_url')),
             'delnavazan_class_rescheduled_v2_fa'=>array('event_key'=>'reschedule.change.accepted.student','audience'=>'student','variable_order'=>array('name','when','timezone','portal_url')),
             'delnavazan_class_reminder_v2_fa'=>array('event_key'=>'lesson.reminder.student','audience'=>'student','variable_order'=>array('name','course','teacher','when','portal_url')),
-            'delnavazan_intro_reminder_v1_fa'=>array('event_key'=>'lesson.intro_reminder.student','audience'=>'student','variable_order'=>array('name','instrument','teacher','when','timezone','teacher_time','term_schedule','portal_url')),
+            'delnavazan_intro_reminder_v1_fa'=>array('event_key'=>'booking.intro_reminder.student','audience'=>'student','variable_order'=>array('name','instrument','teacher','when','timezone','teacher_time','term_schedule','portal_url')),
             'delnavazan_reschedule_request_v2_fa'=>array('event_key'=>'reschedule.change.proposed.student','audience'=>'student','variable_order'=>array('name','when','timezone','portal_url')),
             'delnavazan_enrolment_confirmation_v2_fa'=>array('event_key'=>'post_intro.activated.student','audience'=>'student','variable_order'=>array('name','course','teacher','portal_url')),
             'delnavazan_enrolment_ready_v2_fa'=>array('event_key'=>'post_intro.invitation.student','audience'=>'student','variable_order'=>array('name','course','teacher','portal_url')),
-            'delnavazan_intro_payment_lapsed_v2_fa'=>array('event_key'=>'booking.payment_lapsed.student','audience'=>'student','variable_order'=>array('name','course','teacher','when','portal_url')),
-            'delnavazan_intro_payment_conflict_v2_fa'=>array('event_key'=>'booking.payment_conflict.student','audience'=>'student','variable_order'=>array('name','course','teacher','when','portal_url')),
-            'delnavazan_intro_terminal_v2_fa'=>array('event_key'=>'booking.terminal.student','audience'=>'student','variable_order'=>array('name','course','teacher','when','portal_url')),
             'delnavazan_term_renewal_reminder_v2_fa'=>array('event_key'=>'renewal.reminder.student','audience'=>'student','variable_order'=>array('name','remaining_sessions','course','term_end_date','payment_url')),
             'delnavazan_enrolment_followup_v2_fa'=>array('event_key'=>'post_intro.survey.student','audience'=>'student','variable_order'=>array('name','course','teacher','hold_status_note','survey_url')),
             'delnavazan_payment_due_v2_fa'=>array('event_key'=>'renewal.manual_payment_required.student','audience'=>'student','variable_order'=>array('name','course','amount','due_date','portal_url')),

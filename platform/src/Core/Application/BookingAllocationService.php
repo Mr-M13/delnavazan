@@ -167,7 +167,6 @@ final class BookingAllocationService {
             if($holdDeadline!==null&&$holdDeadline>(string)$offer->deadline_at){
                 $this->repo->extendOffer((int)$offer->id,$holdDeadline,$now);
                 $this->repo->alert($requestId,'hold',self::HOLD_ALERT_REASON,'high',$now);
-                $this->repo->queueBookingNotice((int)$delivery->id,(int)$offer->id,'hold_teacher',$now);
                 return null;
             }
         }
@@ -175,7 +174,6 @@ final class BookingAllocationService {
         $this->repo->transitionOffer((int)$offer->id,$outcome,$now,$outcome);
         $this->deliveries->transitionForAllocation((int)$delivery->id,'pending_request',$outcome,$now);
         if($terminal){
-            $this->repo->queueBookingNotice((int)$delivery->id,(int)$offer->id,'terminal',$now);
             $this->repo->referral($requestId,self::TERMINAL_REFERRAL_REASON,$now);
             return null;
         }

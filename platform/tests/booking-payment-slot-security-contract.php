@@ -47,7 +47,6 @@ $contains($payment, array(
     'retireOverlappingOffers(',
     "'slot_taken_after_payment'",
     "'payment_slot_conflict'",
-    "'payment_conflict'",
     'notifyUnreconciledPayment(',
     "'booking.payment_unreconciled.admin'",
     "'intro_payment_unreconciled'",
@@ -66,21 +65,16 @@ $contains($plugin, array('IntroPaymentExpiryWorker::register()'), 'The expiry wo
 $contains($migration, array('080_intro_payment_expiry', 'payment_due_at datetime NULL', 'verify_intro_payment_expiry_schema'), 'The deadline column must be migrated and verified.');
 $contains($migration, array("WHERE state='pending' AND payment_due_at IS NULL"), 'Pre-migration pending obligations must be backfilled, never left without a deadline.');
 
-// 5. Catalogue + producer wiring for the four new events.
-foreach (array('booking.payment_lapsed.student', 'booking.payment_lapsed.teacher', 'booking.payment_conflict.student', 'booking.payment_conflict.admin', 'booking.payment_unreconciled.admin') as $event) {
-    $expect(str_contains($catalogue, "self::event('" . $event . "'"), 'The catalogue must define ' . $event . '.');
+// 5. The surviving finance event is wired. The retired slot-conflict and deadline-lapse
+//    notices must not be queued or advertised again.
+$expect(str_contains($catalogue, "self::event('booking.payment_unreconciled.admin'"), 'The catalogue must define booking.payment_unreconciled.admin.');
+$contains($catalogue, array('پس از بسته‌شدن تعهد', 'payment recorded after obligation closed'), 'The closure event must carry Persian and English copy.');
+foreach (array('booking.payment_lapsed.student','booking.payment_lapsed.teacher','booking.payment_conflict.student','booking.payment_conflict.admin') as $retiredEvent) {
+    $expect(!str_contains($catalogue, "self::event('" . $retiredEvent . "'"), 'The retired intro notice must not return: ' . $retiredEvent . '.');
 }
-$contains($catalogue, array('مهلت پرداخت', 'payment deadline'), 'New events must carry Persian and English copy.');
-$contains($studentWorker, array(
-    "notification_kind==='payment_lapsed')",
-    "notification_kind==='payment_lapsed_teacher')",
-    "notification_kind==='payment_conflict')",
-), 'The booking worker must map the new payment kinds.');
-$contains($catalogue, array(
-    "'booking.payment_lapsed.student'=>array('whatsapp')",
-    "'booking.payment_lapsed.teacher'=>array('sms')",
-    "'booking.payment_conflict.student'=>array('whatsapp')",
-), 'Student payment notices must use WhatsApp and teacher notices SMS.');
+$expect(!str_contains($payment, 'queueBookingNotification'), 'Lapsed and slot-conflict payments must not queue student or Teacher notices.');
+$expect(!str_contains($payment, 'notifyPaymentConflict'), 'The retired slot-conflict admin notice must not be produced.');
+$expect(str_contains($payment, "'intro_payment_slot_conflict'") && str_contains($payment, "'payment_deadline_lapsed'"), 'The finance state transition and audit must remain intact.');
 
 // 6. The Student portal exposes the deadline and the lapsed label.
 $contains($portal, array('intro.payment_due_at', "'payment_due_at'"), 'The portal read model must expose the payment deadline.');

@@ -264,7 +264,6 @@ final class IntroLessonLifecycleService {
                 $this->recordRecurringSlotOverride((int) $locked->id, (int) $locked->booking_request_id, (int) $locked->teacher_id, $actorType, $actorId, $startsAtUtc, $endsAtUtc, $timezone, $date, $time, $now);
             }
             $this->queueNotification((int) $locked->delivery_id, (int) $locked->id, 'rescheduled', $now, true);
-            $this->queueNotification((int) $locked->delivery_id, (int) $locked->id, 'rescheduled_teacher', $now, true);
             $this->audit($requestId, 'booking_request.intro_rescheduled', $actorType, $actorId, $reason, array(
                 'confirmation_id' => (int) $locked->id,
                 'actor_role' => $actorRole,

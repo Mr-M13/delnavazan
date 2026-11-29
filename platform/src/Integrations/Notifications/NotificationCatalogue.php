@@ -47,26 +47,18 @@ final class NotificationCatalogue {
      * @var array<string,string[]>
      */
     public const MOBILE_PRODUCER_CHANNELS=array(
-        'booking.requested.student'=>array('whatsapp'),
         'booking.submitted.admin'=>array('whatsapp'),
         'booking.confirmed.student'=>array('whatsapp'),
-        'booking.declined.student'=>array('whatsapp'),
         'booking.cancelled.student'=>array('whatsapp'),
         'booking.cancelled.teacher'=>array('sms'),
         'booking.new.teacher'=>array('sms'),
-        'booking.hold.teacher'=>array('sms'),
-        'booking.payment_lapsed.teacher'=>array('sms'),
         'booking.rescheduled.student'=>array('whatsapp'),
-        'booking.rescheduled.teacher'=>array('sms'),
-        'booking.payment_lapsed.student'=>array('whatsapp'),
-        'booking.payment_conflict.student'=>array('whatsapp'),
-        'booking.terminal.student'=>array('whatsapp'),
         'post_intro.activated.student'=>array('whatsapp'),
         'post_intro.survey.student'=>array('whatsapp'),
         'post_intro.invitation.student'=>array('whatsapp'),
         'lesson.access.student'=>array('whatsapp'),
         'lesson.reminder.student'=>array('whatsapp'),
-        'lesson.intro_reminder.student'=>array('whatsapp'),
+        'booking.intro_reminder.student'=>array('whatsapp'),
         'lesson.cancelled.student'=>array('whatsapp'),
         'reschedule.change.proposed.student'=>array('whatsapp'),
         'reschedule.change.accepted.student'=>array('whatsapp'),
@@ -90,7 +82,6 @@ final class NotificationCatalogue {
         'reschedule.replacement.cancelled.teacher'=>array('sms'),
         'attendance.absence_reported.teacher'=>array('sms'),
         'attendance.missed_class_claim.teacher'=>array('sms'),
-        'booking.expired.teacher'=>array('sms'),
         'lesson.access.teacher'=>array('sms'),
         'lesson.reminder.teacher'=>array('sms'),
         'lesson.cancelled.teacher'=>array('sms'),
@@ -124,7 +115,7 @@ final class NotificationCatalogue {
     public const CATEGORIES=array(
         'security'=>array('label'=>'Security & Access','description'=>'Security and one-time messages; administrator-controlled but never marketing.','policy'=>'security'),
         'account'=>array('label'=>'Account','description'=>'Essential account messages a student or teacher needs in order to continue.','policy'=>'essential'),
-        'booking'=>array('label'=>'Intro Lessons','description'=>'Intro lesson requests, confirmations, declines and enrolment follow-up.','policy'=>'operational'),
+        'booking'=>array('label'=>'Intro Lessons','description'=>'Intro lesson requests, confirmations, cancellations, reminders and enrolment follow-up.','policy'=>'operational'),
         'lesson'=>array('label'=>'Classes & Sessions','description'=>'Lesson changes, replacement sessions, absence and operational class notices.','policy'=>'operational'),
         'payment'=>array('label'=>'Payments & Renewals','description'=>'Financial and renewal messages; editorially approved like any other operational message.','policy'=>'financial'),
         'optional'=>array('label'=>'Optional Announcements','description'=>'Non-essential news and offers; marketing consent only.','policy'=>'marketing'),
@@ -435,47 +426,7 @@ final class NotificationCatalogue {
                 'whatsapp'=>array('body'=>'Hello {{name}}, your orientation {{course}} class with {{teacher}} is confirmed for {{when}}. The class takes place in the Delnavazan online classroom — account: {{portal_url}} — Delnavazan'),
             ),
         ));
-        $out[]=self::event('booking.declined.student','Intro Lesson Declined','booking','student','BookingTeacherResponseService','queue',array('email','website','whatsapp'),'operational',true,array('name','teacher','course','portal_url'),'booking.declined',array(
-            self::PRIMARY_LOCALE=>array(
-                'email'=>array('subject'=>'دلنوازان · درخواست کلاس آشنایی پذیرفته نشد','body'=>"درود {{name}}،\n\nمتأسفانه {{teacher}} در این زمان نمی‌تواند کلاس آشنایی «{{course}}» را بپذیرد. درخواست شما تأیید نشد و هیچ رویداد تقویم یا لینک جلسه‌ای ساخته نشد.\n\nمی‌توانید زمان دیگری را در حساب کاربری انتخاب کنید:\n{{portal_url}}\n\nاگر نیاز به کمک دارید، از راه‌های ارتباطی حساب کاربری با ما در تماس باشید.\n\nبا احترام، دلنوازان"),
-                'website'=>array('subject'=>'درخواست کلاس آشنایی پذیرفته نشد','body'=>'{{teacher}} در این زمان نمی‌تواند کلاس «{{course}}» را بپذیرد. می‌توانید زمان تازه‌ای انتخاب کنید.'),
-                'whatsapp'=>array('body'=>'درود {{name}} عزیز، متأسفانه {{teacher}} در این زمان نمی‌تواند کلاس آشنایی «{{course}}» را بپذیرد. می‌توانید از حساب کاربری زمان تازه‌ای انتخاب کنید: {{portal_url}} — دلنوازان'),
-            ),
-            'en'=>array(
-                'email'=>array('subject'=>'Delnavazan · introductory lesson request update','body'=>"Hello {{name}},\n\n{{teacher}} is unable to accept your introductory {{course}} lesson at this time. The request was not confirmed and no calendar event or meeting link was created.\n\nChoose another time in your account:\n{{portal_url}}\n\nDelnavazan"),
-                'website'=>array('subject'=>'Introductory lesson request not accepted','body'=>'{{teacher}} is unable to accept the {{course}} lesson at this time. You can choose another time.'),
-                'whatsapp'=>array('body'=>'Hello {{name}}, unfortunately {{teacher}} cannot accept your introductory {{course}} lesson at this time. Choose another time in your account: {{portal_url}} — Delnavazan'),
-            ),
-        ));
-        $out[]=self::event('booking.payment_lapsed.student','Intro Payment Deadline Lapsed','booking','student','IntroPaymentExpiryWorker','queue',array('email','website'),'operational',true,array('name','teacher','course','when','portal_url'),'booking.payment_lapsed.student',array(
-            self::PRIMARY_LOCALE=>array(
-                'email'=>array('subject'=>'دلنوازان · مهلت پرداخت کلاس آشنایی گذشت','body'=>"درود {{name}}،\n\nمهلت پرداخت هزینهٔ کلاس آشنایی «{{course}}» با {{teacher}} در {{when}} به پایان رسید. چون پرداخت در این بازه ثبت نشد، این جایگاه آزاد شد و کلاس ساخته نشد.\n\nاگر همچنان می‌خواهید کلاس آشنایی را داشته باشید، از حساب کاربری زمان تازه‌ای انتخاب کنید:\n{{portal_url}}\n\nبا احترام، دلنوازان"),
-                'website'=>array('subject'=>'مهلت پرداخت کلاس آشنایی گذشت','body'=>'مهلت پرداخت کلاس آشنایی «{{course}}» با {{teacher}} در {{when}} گذشت و جایگاه آزاد شد. برای انتخاب زمان تازه به حساب کاربری بروید.'),
-                'sms'=>array('body'=>'دلنوازان: مهلت پرداخت کلاس {{course}} با {{teacher}} برای {{when}} گذشت و جایگاه آزاد شد. {{portal_url}}'),
-                'whatsapp'=>array('body'=>'درود {{name}}، مهلت پرداخت کلاس آشنایی «{{course}}» با {{teacher}} در {{when}} گذشت و جایگاه آزاد شد. اگر همچنان می‌خواهید، از حساب کاربری زمان تازه انتخاب کنید: {{portal_url}} — دلنوازان'),
-            ),
-            'en'=>array(
-                'email'=>array('subject'=>'Delnavazan · introductory payment deadline passed','body'=>"Hello {{name}},\n\nThe payment deadline for your introductory {{course}} lesson with {{teacher}} at {{when}} has passed. No payment was recorded, so the place was released and no class was created.\n\nIf you still want the introductory lesson, choose a new time in your account:\n{{portal_url}}\n\nDelnavazan"),
-                'website'=>array('subject'=>'Introductory payment deadline passed','body'=>'The payment deadline for your {{course}} lesson with {{teacher}} at {{when}} passed and the place was released. Choose a new time in your account.'),
-                'sms'=>array('body'=>'Delnavazan: payment deadline for {{course}} with {{teacher}} at {{when}} passed; the place was released. {{portal_url}}'),
-                'whatsapp'=>array('body'=>'Hello {{name}}, the payment deadline for your introductory {{course}} lesson with {{teacher}} at {{when}} has passed and the place was released. Choose a new time in your account: {{portal_url}} — Delnavazan'),
-            ),
-        ));
-        $out[]=self::event('booking.payment_conflict.student','Intro Payment Slot Conflict','booking','student','IntroPaymentService','queue',array('email','website'),'operational',true,array('name','teacher','course','when','portal_url'),'booking.payment_conflict.student',array(
-            self::PRIMARY_LOCALE=>array(
-                'email'=>array('subject'=>'دلنوازان · پرداخت ثبت شد؛ زمان در حال هماهنگی است','body'=>"درود {{name}}،\n\nپرداخت شما برای کلاس آشنایی «{{course}}» با {{teacher}} با موفقیت ثبت شد؛ اما پیش از نهایی‌شدن پرداخت، زمان {{when}} توسط رزرو دیگری گرفته شد.\n\nپرداخت شما ایمن است و به‌عنوان اعتبار نزد دلنوازان نگه داشته می‌شود. آموزشگاه برای هماهنگی زمان تازه با شما تماس می‌گیرد و نیازی به پرداخت دوباره نیست.\n\nجزئیات در حساب کاربری:\n{{portal_url}}\n\nبا احترام، دلنوازان"),
-                'website'=>array('subject'=>'پرداخت ثبت شد؛ زمان کلاس در حال هماهنگی است','body'=>'پرداخت شما ثبت شد اما زمان کلاس {{when}} پیش از نهایی‌شدن پرداخت گرفته شد. پرداخت شما ایمن است؛ آموزشگاه برای تعیین زمان تازه با شما تماس می‌گیرد.'),
-                'sms'=>array('body'=>'دلنوازان: پرداخت {{course}} با {{teacher}} برای {{when}} ثبت شد اما زمان گرفته شد؛ مبلغ اعتبار است. {{portal_url}}'),
-                'whatsapp'=>array('body'=>'درود {{name}}، پرداخت کلاس آشنایی «{{course}}» با {{teacher}} ثبت شد اما زمان {{when}} پیش از نهایی‌شدن پرداخت گرفته شد. پرداخت شما ایمن است و آموزشگاه برای زمان تازه تماس می‌گیرد: {{portal_url}} — دلنوازان'),
-            ),
-            'en'=>array(
-                'email'=>array('subject'=>'Delnavazan · payment received; time being rearranged','body'=>"Hello {{name}},\n\nYour payment for the introductory {{course}} lesson with {{teacher}} was received, but the time {{when}} was taken by another booking before the payment settled.\n\nYour payment is safe and held as credit with Delnavazan. The academy will contact you to arrange a new time; you do not need to pay again.\n\nDetails in your account:\n{{portal_url}}\n\nDelnavazan"),
-                'website'=>array('subject'=>'Payment received; class time being rearranged','body'=>'Your payment was received, but the class time {{when}} was taken before the payment settled. Your payment is safe; the academy will contact you to arrange a new time.'),
-                'sms'=>array('body'=>'Delnavazan: {{course}} with {{teacher}} at {{when}} paid, but the time was taken; amount held as credit. {{portal_url}}'),
-                'whatsapp'=>array('body'=>'Hello {{name}}, your payment for the introductory {{course}} lesson with {{teacher}} at {{when}} was received, but the time was taken before it settled. Your payment is safe as credit and the academy will contact you: {{portal_url}} — Delnavazan'),
-            ),
-        ));
-        $out[]=self::event('booking.cancelled.student','Intro Lesson Cancelled','booking','student','IntroLessonLifecycleService','queue',array('email','website','whatsapp'),'operational',true,array('name','teacher','course','when','portal_url'),'booking.cancelled',array(
+        $out[]=self::event('booking.cancelled.student','Intro Cancelled','booking','student','IntroLessonLifecycleService','queue',array('email','website','whatsapp'),'operational',true,array('name','teacher','course','when','portal_url'),'booking.cancelled',array(
             self::PRIMARY_LOCALE=>array(
                 'email'=>array('subject'=>'دلنوازان · کلاس آشنایی لغو شد','body'=>"درود {{name}}،\n\nکلاس آشنایی «{{course}}» با {{teacher}} در {{when}} لغو شد. این لغو به معنی ثبت حضور یا پرداخت نیست.\n\nجزئیات در حساب کاربری:\n{{portal_url}}\n\nبا احترام، دلنوازان"),
                 'website'=>array('subject'=>'کلاس آشنایی لغو شد','body'=>'کلاس آشنایی «{{course}}» با {{teacher}} در {{when}} لغو شد.'),
@@ -547,35 +498,7 @@ final class NotificationCatalogue {
                 'whatsapp'=>array('body'=>'Hello {{name}}, your {{course}} enrolment with {{teacher}} is active. Your class schedule is available in your account: {{portal_url}} — Delnavazan'),
             ),
         ));
-        $out[]=self::event('booking.terminal.student','Intro Request Terminal Expiry','booking','student','BookingAllocationService','queue',array('email','website'),'operational',true,array('name','teacher','course','when','portal_url'),'booking.terminal.student',array(
-            self::PRIMARY_LOCALE=>array(
-                'email'=>array('subject'=>'دلنوازان · زمان درخواست کلاس آشنایی به پایان رسید','body'=>"درود {{name}}،\n\nمهلت پاسخ برای کلاس آشنایی «{{course}}» با {{teacher}} در {{when}} به پایان رسید و این درخواست بسته شد. می‌توانید از حساب کاربری زمان تازه‌ای انتخاب کنید:\n{{portal_url}}\n\nبا احترام، دلنوازان"),
-                'website'=>array('subject'=>'زمان درخواست کلاس آشنایی به پایان رسید','body'=>'مهلت پاسخ برای کلاس آشنایی «{{course}}» با {{teacher}} در {{when}} به پایان رسید. برای انتخاب زمان تازه به حساب کاربری بروید.'),
-                'sms'=>array('body'=>'دلنوازان: مهلت درخواست {{course}} با {{teacher}} برای {{when}} تمام شد. زمان تازه: {{portal_url}}'),
-                'whatsapp'=>array('body'=>'درود {{name}}، مهلت پاسخ برای کلاس آشنایی «{{course}}» با {{teacher}} در {{when}} به پایان رسید. می‌توانید از حساب کاربری زمان تازه‌ای انتخاب کنید: {{portal_url}} — دلنوازان'),
-            ),
-            'en'=>array(
-                'email'=>array('subject'=>'Delnavazan · introductory request deadline passed','body'=>"Hello {{name}},\n\nThe response deadline for your introductory {{course}} lesson with {{teacher}} at {{when}} has passed and the request is closed. You can choose a new time in your account:\n{{portal_url}}\n\nDelnavazan"),
-                'website'=>array('subject'=>'Introductory request deadline passed','body'=>'The response deadline for your {{course}} lesson with {{teacher}} at {{when}} passed. Choose a new time in your account.'),
-                'sms'=>array('body'=>'Delnavazan: the request for {{course}} with {{teacher}} at {{when}} expired. New time: {{portal_url}}'),
-                'whatsapp'=>array('body'=>'Hello {{name}}, the response deadline for your introductory {{course}} lesson with {{teacher}} at {{when}} passed. You can choose a new time in your account: {{portal_url}} — Delnavazan'),
-            ),
-        ));
-        $out[]=self::event('booking.requested.student','Intro Lesson Request Received','booking','student','BookingRequestSubmissionService','queue',array('email','website','whatsapp','sms'),'operational',true,array('name','course','when','portal_url'),'booking.requested',array(
-            self::PRIMARY_LOCALE=>array(
-                'email'=>array('subject'=>'دلنوازان · درخواست کلاس آشنایی شما ثبت شد','body'=>"درود {{name}}،\n\nدرخواست کلاس آشنایی «{{course}}» شما ثبت شد.\n\nزمان درخواستی: {{when}}\n\nپس از تأیید مدرس، اطلاعات نهایی کلاس برای شما ارسال می‌شود.\n\nجزئیات در حساب کاربری:\n{{portal_url}}\n\nبا احترام، دلنوازان"),
-                'website'=>array('subject'=>'درخواست کلاس آشنایی ثبت شد','body'=>'درخواست کلاس آشنایی «{{course}}» در {{when}} ثبت شد و در انتظار تأیید مدرس است.'),
-                'whatsapp'=>array('body'=>'درود {{name}} عزیز، درخواست رزرو کلاس {{course}} شما در زمان {{when}} ثبت شد. پس از تأیید مدرس، اطلاعات نهایی برای شما ارسال می‌شود. حساب: {{portal_url}} — دلنوازان'),
-                'sms'=>array('body'=>'دلنوازان: درخواست کلاس {{course}} در {{when}} ثبت شد. حساب: {{portal_url}}'),
-            ),
-            'en'=>array(
-                'email'=>array('subject'=>'Delnavazan · your introductory lesson request was received','body'=>"Hello {{name}},\n\nYour introductory {{course}} lesson request was received.\n\nRequested time: {{when}}\n\nWe will send the final class details after the Teacher confirms.\n\nOpen your account:\n{{portal_url}}\n\nDelnavazan"),
-                'website'=>array('subject'=>'Introductory lesson request received','body'=>'Your {{course}} lesson request for {{when}} is awaiting Teacher confirmation.'),
-                'whatsapp'=>array('body'=>'Hello {{name}}, your {{course}} lesson request for {{when}} was received. We will send the final details after the Teacher confirms. Account: {{portal_url}} — Delnavazan'),
-                'sms'=>array('body'=>'Delnavazan: your {{course}} lesson request for {{when}} was received. Account: {{portal_url}}'),
-            ),
-        ));
-        $out[]=self::event('lesson.intro_reminder.student','Intro Class Reminder','lesson','student','IntroReminderWorker','queue',array('email','website','whatsapp'),'operational',true,array('name','teacher','instrument','when','timezone','teacher_time','term_schedule','portal_url'),'lesson.intro_reminder',array(
+        $out[]=self::event('booking.intro_reminder.student','Intro Class Reminder','booking','student','IntroReminderWorker','queue',array('email','website','whatsapp'),'operational',true,array('name','teacher','instrument','when','timezone','teacher_time','term_schedule','portal_url'),'booking.intro_reminder',array(
             self::PRIMARY_LOCALE=>array(
                 'email'=>array('subject'=>'دلنوازان · یادآوری کلاس آشنایی رایگان','body'=>"درود {{name}}،\n\nیادآوری می‌کنیم که کلاس آشنایی رایگان «{{instrument}}» شما با {{teacher}} در زمان زیر برگزار می‌شود:\n\n{{when}} — بر اساس منطقهٔ زمانی شما: {{timezone}}\n\nزمان کلاس به وقت محلی مدرس: {{teacher_time}}\n\nبرنامهٔ هفتگی ترم: {{term_schedule}}. اگر روز یا ساعت کلاس ترم با انتخاب شما برای کلاس آشنایی متفاوت است، پیش از شروع ترم آن را در حساب کاربری تأیید یا اصلاح کنید.\n\nبرای ورود به کلاس، با نام کاربری و رمز عبوری که هنگام ساخت حساب کاربری انتخاب کردید وارد شوید و دکمهٔ «کلاس» را بزنید. مدرس در زمان کلاس شما را به اتاق راه می‌دهد.\n\nاین جلسه رایگان است و برای آشنایی با دوره برگزار می‌شود؛ سؤال‌هایتان دربارهٔ محتوا، تمرین و مسیر یادگیری را بپرسید تا با شناخت بهتری تصمیم بگیرید.\n\nورود به حساب کاربری:\n{{portal_url}}\n\nبا احترام، دلنوازان"),
                 'website'=>array('subject'=>'یادآوری کلاس آشنایی رایگان','body'=>'کلاس آشنایی رایگان «{{instrument}}» با {{teacher}} در {{when}} بر اساس منطقهٔ زمانی {{timezone}} برگزار می‌شود. زمان مدرس: {{teacher_time}}. برنامهٔ ترم: {{term_schedule}}؛ اگر با انتخاب شما متفاوت است در حساب کاربری تأیید یا اصلاح کنید. با نام کاربری و رمز خود وارد شوید و دکمهٔ «کلاس» را بزنید؛ مدرس شما را وارد می‌کند.'),
@@ -713,45 +636,7 @@ final class NotificationCatalogue {
                 'sms'=>array('body'=>'Delnavazan: new {{course}} booking with {{student}}, {{when}}. Reply in {{response_window}}. Portal: {{teacher_portal_url}}'),
             ),
         ));
-        $out[]=self::event('booking.expired.teacher','Intro Offer Expired','booking','teacher','BookingAllocationWorker','queue',array('website','sms'),'operational',true,array('teacher','teacher_portal_url'),'booking.expired.teacher',array(
-            self::PRIMARY_LOCALE=>array(
-                'website'=>array('subject'=>'مهلت پاسخ درخواست آشنایی پایان یافت','body'=>'مهلت پاسخ این درخواست پایان یافته است. درخواست دیگر برای شما قابل پذیرش نیست و به مدرس بعدی یا هماهنگی آکادمی سپرده شده است.'),
-                'sms'=>array('body'=>'دلنوازان: مهلت درخواست آشنایی پایان یافت و دیگر قابل پذیرش نیست. پرتال مدرس: {{teacher_portal_url}}'),
-            ),
-            'en'=>array(
-                'website'=>array('subject'=>'Intro offer response deadline has passed','body'=>'The response deadline for this request has passed. It can no longer be accepted by you and has been passed to the next Teacher or to academy coordination.'),
-                'sms'=>array('body'=>'Delnavazan: the intro offer has expired and is no longer available to you. Portal: {{teacher_portal_url}}'),
-            ),
-        ));
-        $out[]=self::event('booking.payment_lapsed.teacher','Intro Payment Deadline Lapsed','booking','teacher','IntroPaymentExpiryWorker','queue',array('email','website'),'operational',true,array('teacher','student','course','when','teacher_portal_url'),'booking.payment_lapsed.teacher',array(
-            self::PRIMARY_LOCALE=>array(
-                'email'=>array('subject'=>'دلنوازان · مهلت پرداخت هنرجو گذشت','body'=>"درود {{teacher}}،\n\nمهلت پرداخت کلاس آشنایی «{{course}}» با هنرجو {{student}} در {{when}} گذشت. پرداخت ثبت نشد، بنابراین این جایگاه آزاد شد و رویداد تقویم یا کلاس آنلاین ساخته نمی‌شود.\n\nنیازی به اقدام نیست؛ در صورت هماهنگی تازه، آموزشگاه با شما تماس می‌گیرد.\n\nپرتال مدرس:\n{{teacher_portal_url}}\n\nبا احترام، دلنوازان"),
-                'website'=>array('subject'=>'مهلت پرداخت هنرجو گذشت','body'=>'مهلت پرداخت کلاس آشنایی «{{course}}» با هنرجو {{student}} در {{when}} گذشت و جایگاه آزاد شد.'),
-                'sms'=>array('body'=>'دلنوازان: مهلت پرداخت {{course}} با {{student}} برای {{when}} گذشت و جایگاه آزاد شد؛ نیازی به اقدام نیست. {{teacher_portal_url}}'),
-                'whatsapp'=>array('body'=>'درود {{teacher}}، مهلت پرداخت کلاس آشنایی «{{course}}» با {{student}} در {{when}} گذشت و جایگاه آزاد شد. نیازی به اقدام نیست؛ در صورت هماهنگی تازه آموزشگاه تماس می‌گیرد: {{teacher_portal_url}} — دلنوازان'),
-            ),
-            'en'=>array(
-                'email'=>array('subject'=>'Delnavazan · introductory payment deadline passed','body'=>"Hello {{teacher}},\n\nThe payment deadline for the introductory {{course}} lesson with {{student}} at {{when}} has passed. No payment was recorded, so the place was released and no calendar event or online class will be created.\n\nNo action is needed; the academy will contact you if a new arrangement is agreed.\n\nTeacher Portal:\n{{teacher_portal_url}}\n\nDelnavazan"),
-                'website'=>array('subject'=>'Student payment deadline passed','body'=>'The payment deadline for the introductory {{course}} lesson with {{student}} at {{when}} passed and the place was released.'),
-                'sms'=>array('body'=>'Delnavazan: {{course}} with {{student}} at {{when}} payment deadline passed; place released. No action needed. {{teacher_portal_url}}'),
-                'whatsapp'=>array('body'=>'Hello {{teacher}}, the payment deadline for the introductory {{course}} lesson with {{student}} at {{when}} has passed and the place was released. No action is needed; the academy will contact you if a new arrangement is agreed: {{teacher_portal_url}} — Delnavazan'),
-            ),
-        ));
-        $out[]=self::event('booking.hold.teacher','Intro Request Held for You','booking','teacher','BookingAllocationService','queue',array('email','website'),'operational',true,array('teacher','student','course','when','response_deadline','teacher_portal_url'),'booking.hold.teacher',array(
-            self::PRIMARY_LOCALE=>array(
-                'email'=>array('subject'=>'دلنوازان · درخواست کلاس آشنایی برای شما نگه داشته شد','body'=>"درود {{teacher}}،\n\nدرخواست کلاس آشنایی «{{course}}» با هنرجو {{student}} در {{when}} همچنان برای شما باز است و تا {{response_deadline}} فرصت پاسخ دارید. اگر پاسخی ثبت نشود، این درخواست تا یک ساعت پیش از شروع کلاس برای شما نگه داشته می‌شود.\n\nپرتال مدرس:\n{{teacher_portal_url}}\n\nبا احترام، دلنوازان"),
-                'website'=>array('subject'=>'درخواست کلاس آشنایی برای شما نگه داشته شد','body'=>'درخواست کلاس آشنایی «{{course}}» با هنرجو {{student}} در {{when}} همچنان برای شما باز است؛ تا {{response_deadline}} پاسخ دهید و در غیر این صورت تا یک ساعت پیش از کلاس نگه داشته می‌شود.'),
-                'sms'=>array('body'=>'دلنوازان: درخواست {{course}} با {{student}} در {{when}} برای شما نگه داشته شد؛ پاسخ تا {{response_deadline}}. {{teacher_portal_url}}'),
-                'whatsapp'=>array('body'=>'درود {{teacher}}، درخواست کلاس آشنایی «{{course}}» با هنرجو {{student}} در {{when}} همچنان برای شما باز است. تا {{response_deadline}} فرصت پاسخ دارید و در غیر این صورت تا یک ساعت پیش از کلاس نگه داشته می‌شود: {{teacher_portal_url}} — دلنوازان'),
-            ),
-            'en'=>array(
-                'email'=>array('subject'=>'Delnavazan · this request is held for you','body'=>"Hello {{teacher}},\n\nThe introductory {{course}} request from {{student}} at {{when}} is still open for you. Please respond by {{response_deadline}}. If no response is recorded, the request stays with you until one hour before the class.\n\nTeacher Portal:\n{{teacher_portal_url}}\n\nDelnavazan"),
-                'website'=>array('subject'=>'This request is held for you','body'=>'The introductory {{course}} request from {{student}} at {{when}} is still open; reply by {{response_deadline}} and otherwise it stays with you until one hour before the class.'),
-                'sms'=>array('body'=>'Delnavazan: {{course}} with {{student}} at {{when}} is held for you; reply by {{response_deadline}}. {{teacher_portal_url}}'),
-                'whatsapp'=>array('body'=>'Hello {{teacher}}, the introductory {{course}} request from {{student}} at {{when}} is still open for you. Please reply by {{response_deadline}}; otherwise it stays with you until one hour before the class: {{teacher_portal_url}} — Delnavazan'),
-            ),
-        ));
-        $out[]=self::event('booking.cancelled.teacher','Intro Lesson Cancelled','booking','teacher','IntroLessonLifecycleService','queue',array('email','website'),'operational',true,array('teacher','student','course','when','teacher_portal_url'),'booking.cancelled.teacher',array(
+        $out[]=self::event('booking.cancelled.teacher','Intro Cancelled','booking','teacher','IntroLessonLifecycleService','queue',array('email','website'),'operational',true,array('teacher','student','course','when','teacher_portal_url'),'booking.cancelled.teacher',array(
             self::PRIMARY_LOCALE=>array(
                 'email'=>array('subject'=>'دلنوازان · کلاس آشنایی لغو شد','body'=>"درود {{teacher}}،\n\nکلاس آشنایی «{{course}}» با {{student}} در {{when}} لغو شد. این لغو به معنی ثبت حضور یا پرداخت نیست.\n\nپرتال مدرس:\n{{teacher_portal_url}}\n\nبا احترام، دلنوازان"),
                 'website'=>array('subject'=>'کلاس آشنایی لغو شد','body'=>'کلاس آشنایی «{{course}}» با {{student}} در {{when}} لغو شد.'),
@@ -759,16 +644,6 @@ final class NotificationCatalogue {
             'en'=>array(
                 'email'=>array('subject'=>'Delnavazan · introductory lesson cancelled','body'=>"Hello {{teacher}},\n\nThe introductory {{course}} lesson with {{student}} on {{when}} has been cancelled. No attendance or payment decision was inferred from this cancellation.\n\nTeacher Portal:\n{{teacher_portal_url}}\n\nDelnavazan"),
                 'website'=>array('subject'=>'Introductory lesson cancelled','body'=>'The introductory {{course}} lesson with {{student}} on {{when}} was cancelled.'),
-            ),
-        ));
-        $out[]=self::event('booking.rescheduled.teacher','Intro Lesson Rescheduled','booking','teacher','IntroLessonLifecycleService','queue',array('email','website'),'operational',true,array('teacher','student','course','when','teacher_portal_url'),'booking.rescheduled.teacher',array(
-            self::PRIMARY_LOCALE=>array(
-                'email'=>array('subject'=>'دلنوازان · زمان کلاس آشنایی تغییر کرد','body'=>"درود {{teacher}}،\n\nزمان کلاس آشنایی «{{course}}» با {{student}} به {{when}} تغییر کرد.\n\nپرتال مدرس:\n{{teacher_portal_url}}\n\nبا احترام، دلنوازان"),
-                'website'=>array('subject'=>'زمان کلاس آشنایی تغییر کرد','body'=>'زمان کلاس آشنایی «{{course}}» با {{student}} به {{when}} تغییر کرد.'),
-            ),
-            'en'=>array(
-                'email'=>array('subject'=>'Delnavazan · introductory lesson rescheduled','body'=>"Hello {{teacher}},\n\nThe introductory {{course}} lesson with {{student}} has been rescheduled to {{when}}.\n\nTeacher Portal:\n{{teacher_portal_url}}\n\nDelnavazan"),
-                'website'=>array('subject'=>'Introductory lesson rescheduled','body'=>'The introductory {{course}} lesson with {{student}} is now at {{when}}.'),
             ),
         ));
         $out[]=self::event('lesson.access.teacher','Class Access Ready','lesson','teacher','LessonLifecycleNotificationService','dedicated',array('email','website','sms'),'operational',true,array('teacher','course','student','when','teacher_portal_url'),'lesson.access.teacher',array(
@@ -822,20 +697,6 @@ final class NotificationCatalogue {
         $out[]=self::event('booking.referral.admin','Intro Booking Needs Coordination','booking','admin','BookingAllocationWorker','queue',array('website'),'operational',true,array(),'booking.referral.admin',array(
             self::PRIMARY_LOCALE=>array('website'=>array('subject'=>'درخواست آشنایی نیازمند هماهنگی است','body'=>'مدرس مناسبی برای درخواست پیدا نشد یا نوبت همهٔ مدرس‌ها پایان یافت. درخواست را در صف هماهنگی بررسی کنید.')),
             'en'=>array('website'=>array('subject'=>'Intro booking needs coordination','body'=>'No suitable Teacher was found for the request, or every Teacher turn has ended. Review the request in the coordination queue.')),
-        ));
-        $out[]=self::event('booking.payment_conflict.admin','Intro Payment Slot Conflict','booking','admin','IntroPaymentService','queue',array('website','email'),'operational',true,array(),'booking.payment_conflict.admin',array(
-            self::PRIMARY_LOCALE=>array(
-                'email'=>array('subject'=>'دلنوازان · تعارض پرداخت کلاس آشنایی','body'=>"درود،\n\nیک پرداخت کلاس آشنایی پس از گرفته‌شدن جایگاه ثبت شد. مبلغ به‌عنوان اعتبار هنرجو نگه داشته شده و پروندهٔ هماهنگی برای تعیین زمان تازه باز شده است. لطفاً در میز هماهنگی بررسی کنید."),
-                'website'=>array('subject'=>'تعارض پرداخت کلاس آشنایی','body'=>'پرداخت پس از گرفته‌شدن جایگاه ثبت شد؛ مبلغ به‌عنوان اعتبار نگه داشته شده و پروندهٔ هماهنگی باز است.'),
-                'sms'=>array('body'=>'دلنوازان: پرداخت کلاس آشنایی پس از گرفته‌شدن جایگاه ثبت شد؛ مبلغ اعتبار است و پروندهٔ هماهنگی باز است.'),
-                'whatsapp'=>array('body'=>'درود، پرداخت کلاس آشنایی پس از گرفته‌شدن جایگاه ثبت شد. مبلغ به‌عنوان اعتبار نگه داشته شده و پروندهٔ هماهنگی برای زمان تازه باز است. لطفاً میز هماهنگی را بررسی کنید — دلنوازان'),
-            ),
-            'en'=>array(
-                'email'=>array('subject'=>'Delnavazan · introductory payment slot conflict','body'=>"Hello,\n\nAn introductory payment settled after the class time had already been taken. The amount is held as student credit and a coordination case is open to arrange a new time. Please review it in the coordination workspace."),
-                'website'=>array('subject'=>'Introductory payment slot conflict','body'=>'A payment settled after the class time was taken; the amount is held as credit and a coordination case is open.'),
-                'sms'=>array('body'=>'Delnavazan: an introductory payment settled after the time was taken; the amount is credit and a coordination case is open.'),
-                'whatsapp'=>array('body'=>'Hello, an introductory payment settled after the class time had already been taken. The amount is held as student credit and a coordination case is open for a new time. Please review the coordination workspace — Delnavazan'),
-            ),
         ));
         $out[]=self::event('booking.payment_unreconciled.admin','Intro Payment Captured After Closure','booking','admin','IntroPaymentService','queue',array('website','email'),'operational',true,array('reference'),'booking.payment_unreconciled.admin',array(
             self::PRIMARY_LOCALE=>array(
@@ -1431,16 +1292,11 @@ final class NotificationCatalogue {
     private static function purpose(string $key,string $label,string $audience):string{
         if(str_starts_with($key,'reschedule.change.'))return 'Requests or records a lesson-time change and tells the recipient whether they must accept, decline or wait for the other party.';
         if(str_starts_with($key,'reschedule.replacement.'))return 'Coordinates a replacement session, including the proposed time, response deadline and resulting decision.';
-        if(str_starts_with($key,'booking.payment_lapsed.'))return 'Explains that the payment deadline passed, the place was released and the student may choose a new time.';
-        if(str_starts_with($key,'booking.payment_conflict.'))return 'Explains that the payment settled after the class time was taken, that the money is safe as credit, and who will arrange a new time.';
         if(str_starts_with($key,'booking.hold.'))return 'Explains that the same request is held for the sole available Teacher and states the real response deadline.';
-        if(str_starts_with($key,'booking.terminal.'))return 'Explains that the terminal response deadline passed, the request closed and the student may choose a new time.';
         if(str_starts_with($key,'booking.confirmed.'))return $audience==='teacher'?'Confirms the accepted introductory booking and gives the Teacher the student, time and portal details.':'Confirms the student’s introductory lesson and provides the time and account link.';
-        if(str_starts_with($key,'booking.requested.')||str_starts_with($key,'booking.new.'))return $audience==='teacher'?'Alerts the Teacher to a new student request and the deadline for responding.':'Confirms that the student’s booking request was received and is awaiting a decision.';
-        if(str_starts_with($key,'booking.cancelled.'))return 'Explains that the introductory booking was cancelled, who initiated the change and what the recipient should do next.';
-        if(str_starts_with($key,'booking.declined.'))return 'Explains that the booking request was declined and directs the student to the next available booking action.';
+        if(str_starts_with($key,'booking.new.'))return 'Alerts the Teacher to a new student request and the deadline for responding.';
+        if(str_starts_with($key,'booking.cancelled.'))return 'Explains that the introductory booking was cancelled or not accepted, and what the recipient should do next.';
         if(str_starts_with($key,'booking.rescheduled.'))return 'Confirms the new introductory lesson time and directs the recipient to the account for the latest details.';
-        if(str_starts_with($key,'booking.expired.'))return 'Tells the Teacher that the response window closed and the request moved on, so no further action is expected.';
         if(str_starts_with($key,'booking.referral.'))return 'Tells the operations team that a booking needs a human allocation decision.';
         if(str_starts_with($key,'booking.escalation.'))return 'Escalates a booking that has stayed unconfirmed beyond the operating threshold.';
         if(str_starts_with($key,'lesson.access.'))return $audience==='teacher'?'Tells the Teacher that their class access is ready and where to join it.':'Provides the authorised class access link and the essential lesson details for joining.';

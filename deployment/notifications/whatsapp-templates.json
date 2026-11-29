@@ -229,12 +229,12 @@
             }
         },
         {
-            "name": "delnavazan_enrolment_ready_v2_fa",
+            "name": "delnavazan_enrolment_ready_v3_fa",
             "event_key": "post_intro.invitation.student",
             "audience": "student",
             "language": "fa",
             "category": "UTILITY",
-            "body": "درود {{1}}، ثبت‌نام «{{2}}» با {{3}} آمادهٔ تکمیل است. این جایگاه حدود یک هفته برای شما نگه داشته می‌شود. تکمیل ثبت‌نام و پرداخت: {{4}} — دلنوازان",
+            "body": "درود {{1}}، جایگاه ثبت‌نام «{{2}}» با {{3}} در حساب کاربری شما رزرو شده است. مهلت نگهداری جایگاه و تکمیل ثبت‌نام را در حساب خود ببینید: {{4}} — دلنوازان",
             "variables": [
                 "name",
                 "course",
@@ -271,12 +271,12 @@
             }
         },
         {
-            "name": "delnavazan_enrolment_followup_v2_fa",
+            "name": "delnavazan_enrolment_followup_v3_fa",
             "event_key": "post_intro.survey.student",
             "audience": "student",
             "language": "fa",
             "category": "UTILITY",
-            "body": "درود {{1}}، ثبت‌نام «{{2}}» با {{3}} تکمیل نشده است. {{4}} برای ثبت پاسخ به حساب کاربری بروید: {{5}} — دلنوازان",
+            "body": "درود {{1}}، ثبت‌نام «{{2}}» با {{3}} تکمیل نشده است. {{4}} وضعیت و مهلت را در حساب کاربری ببینید: {{5}} — دلنوازان",
             "variables": [
                 "name",
                 "course",
@@ -393,12 +393,12 @@
             }
         },
         {
-            "name": "delnavazan_renewal_term_lapsed_student_v2_fa",
+            "name": "delnavazan_renewal_term_lapsed_student_v3_fa",
             "event_key": "renewal.term_lapsed.student",
             "audience": "student",
             "language": "fa",
             "category": "UTILITY",
-            "body": "درود {{1}} عزیز، ترم «{{2}}» به پایان رسید و تمدید آن تکمیل نشد. برای شروع ترم تازه از حساب کاربری اقدام کنید: {{3}} — دلنوازان",
+            "body": "درود {{1}} عزیز، وضعیت ترم «{{2}}» به پایان رسیده ثبت شده است. برای بررسی وضعیت ترم و اقدام لازم به حساب کاربری بروید: {{3}} — دلنوازان",
             "variables": [
                 "name",
                 "course",

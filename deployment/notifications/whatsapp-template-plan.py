@@ -40,6 +40,8 @@ REQUIRED_CATEGORY = "UTILITY"
 REQUIRED_PROVIDER = "telnyx"
 PAGE_SIZE = 250
 CREATE_PACING_SECONDS = 2
+BUTTON_LABEL_MAX = 25
+MAX_BUTTONS = 3
 
 
 def fail(message):
@@ -149,6 +151,18 @@ def validate_manifest(manifest):
             errors.append("%s variables %r have no sample" % (label, missing_samples))
             continue
 
+        buttons = template.get("buttons", [])
+        if not isinstance(buttons, list):
+            errors.append("%s 'buttons' must be a list" % label)
+            continue
+        if len(buttons) > MAX_BUTTONS:
+            errors.append("%s has %d buttons; at most %d are allowed" % (label, len(buttons), MAX_BUTTONS))
+            continue
+        button_error = validate_buttons(buttons, label)
+        if button_error:
+            errors.append(button_error)
+            continue
+
         validated.append(template)
 
     if errors:
@@ -157,6 +171,34 @@ def validate_manifest(manifest):
         fail("%d manifest validation error(s); nothing will be created" % len(errors))
 
     return validated
+
+
+def validate_buttons(buttons, label):
+    """Validate the static URL buttons Meta accepts in a reviewed template.
+
+    Only a static https URL is allowed: no placeholder, query parameter or
+    dynamic suffix can be injected from the platform. This keeps the manifest a
+    complete, reviewable description of every provider component.
+    """
+    for index, button in enumerate(buttons):
+        prefix = "%s button[%d]" % (label, index)
+        if not isinstance(button, dict):
+            return "%s must be an object" % prefix
+        if button.get("type") != "URL":
+            return "%s type must be URL" % prefix
+        text = button.get("text")
+        if not isinstance(text, str) or not text.strip():
+            return "%s is missing text" % prefix
+        if len(text) > BUTTON_LABEL_MAX:
+            return "%s text exceeds %d characters" % (prefix, BUTTON_LABEL_MAX)
+        url = button.get("url")
+        if not isinstance(url, str) or not url.startswith("https://"):
+            return "%s url must be an absolute https URL" % prefix
+        if "{{" in url or "}}" in url:
+            return "%s url must not contain a placeholder" % prefix
+        if any(character.isspace() for character in url):
+            return "%s url must not contain whitespace" % prefix
+    return ""
 
 
 def api_request(api_key, method, path, payload=None):
@@ -258,18 +300,21 @@ def create_template(api_key, waba_id, template):
     # Meta/Telnyx expect example.body_text as a list of example ROWS; one row
     # carrying one value per positional placeholder ([[v1, v2, ...]]).
     example_body_text = [[samples[var] for var in variables]]
+    components = [
+        {
+            "type": "BODY",
+            "text": template["body"],
+            "example": {"body_text": example_body_text},
+        }
+    ]
+    if template.get("buttons"):
+        components.append({"type": "BUTTONS", "buttons": template["buttons"]})
     payload = {
         "waba_id": waba_id,
         "name": template["name"],
         "language": template["language"],
         "category": REQUIRED_CATEGORY,
-        "components": [
-            {
-                "type": "BODY",
-                "text": template["body"],
-                "example": {"body_text": example_body_text},
-            }
-        ],
+        "components": components,
     }
     status, body = api_request(api_key, "POST", "/whatsapp/message_templates", payload)
     if status is None:

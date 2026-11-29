@@ -330,6 +330,17 @@ is optional strict parity. Docker is required only for the runtime suites.
   ones (POST); it cannot update, delete, send a message, deploy, migrate or purge. Its source
   contract, `bash deployment/notifications/whatsapp-template-create-contract.sh`, runs in the PR
   gate's production-tooling step and is offline.
+- **WhatsApp template pruning:** `.github/workflows/prune-whatsapp-templates.yml` deletes only the
+  reviewed obsolete Delnavazan templates named in
+  `deployment/notifications/whatsapp-retired-templates.json`, after their replacement exists. It is
+  workflow_dispatch-only, runs in the protected `production` environment from `main`, and is bound
+  to the exact current origin/main SHA plus the `PRUNE_WA_TEMPLATES` confirm token; the default
+  mode is `dry_run`, and `apply` deletes only exact matches with ~1s pacing. It refuses any name
+  still in the current manifest, reports every unlisted Delnavazan template without deleting it,
+  uses only `TELNYX_API_KEY` and `TELNYX_WABA_ID`, and can list (GET) and delete reviewed templates
+  only; it cannot create, update, send, deploy, migrate or purge. Its source contract,
+  `bash deployment/notifications/whatsapp-template-prune-contract.sh`, runs in the PR gate's
+  production-tooling step and is offline.
 - **Article publishing:** `.github/workflows/publish-articles.yml` applies the reviewed article
   bodies and Rank Math SEO meta from `docs/articles/improved/*.md` (58 files, merged at #658) to
   the live WordPress posts they describe, from a runner over SSH + WP-CLI. It is

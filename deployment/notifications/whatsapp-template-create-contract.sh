@@ -122,6 +122,11 @@ need "$script" '"language"'
 need "$script" '"category"'
 need "$script" 'message_templates'
 need "$script" '"POST"'
+need "$script" 'BUTTON_LABEL_MAX = 25'
+need "$script" 'MAX_BUTTONS = 3'
+need "$script" '"BUTTONS"'
+need "$script" 'url must be an absolute https URL'
+need "$script" 'url must not contain a placeholder'
 pass 'the manifest is validated offline and the create shape is the official Telnyx one'
 
 # ------------------------------------------------- offline manifest truth ----

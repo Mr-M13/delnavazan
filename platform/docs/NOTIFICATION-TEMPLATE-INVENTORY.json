@@ -1,5 +1,5 @@
 {
-    "generated_at": "2026-11-29T02:05:27+00:00",
+    "generated_at": "2026-11-29T13:48:53+00:00",
     "catalogue_version": "2026-11-19.3",
     "source": "platform/src/Integrations/Notifications/NotificationCatalogue.php + TelnyxTemplateRegistry.php",
     "scope": "Repository source of truth. Published versions, prepared drafts and Meta/Telnyx approval rows are live WordPress data and are listed under live_checks_outstanding.",
@@ -165,7 +165,7 @@
             ]
         },
         {
-            "provider_template": "delnavazan_enrolment_ready_v2_fa",
+            "provider_template": "delnavazan_enrolment_ready_v3_fa",
             "event_key": "post_intro.invitation.student",
             "audience": "student",
             "variable_order": [
@@ -188,7 +188,7 @@
             ]
         },
         {
-            "provider_template": "delnavazan_enrolment_followup_v2_fa",
+            "provider_template": "delnavazan_enrolment_followup_v3_fa",
             "event_key": "post_intro.survey.student",
             "audience": "student",
             "variable_order": [
@@ -314,7 +314,7 @@
             ]
         },
         {
-            "provider_template": "delnavazan_renewal_term_lapsed_student_v2_fa",
+            "provider_template": "delnavazan_renewal_term_lapsed_student_v3_fa",
             "event_key": "renewal.term_lapsed.student",
             "audience": "student",
             "variable_order": [
@@ -2257,7 +2257,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "delnavazan_enrolment_ready_v2_fa",
+                "whatsapp_registry_name": "delnavazan_enrolment_ready_v3_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
@@ -2324,7 +2324,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "delnavazan_enrolment_followup_v2_fa",
+                "whatsapp_registry_name": "delnavazan_enrolment_followup_v3_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
@@ -2726,7 +2726,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "delnavazan_renewal_term_lapsed_student_v2_fa",
+                "whatsapp_registry_name": "delnavazan_renewal_term_lapsed_student_v3_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"

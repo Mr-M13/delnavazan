@@ -120,9 +120,9 @@ exactly one APPROVED Utility row whose variable order matches the local contract
 | `delnavazan_intro_reminder_v1_fa` | `booking.intro_reminder.student` | student | name, instrument, teacher, when, timezone, teacher_time, term_schedule, portal_url |
 | `delnavazan_reschedule_request_v2_fa` | `reschedule.change.proposed.student` | student | name, when, timezone, portal_url |
 | `delnavazan_enrolment_confirmation_v2_fa` | `post_intro.activated.student` | student | name, course, teacher, portal_url |
-| `delnavazan_enrolment_ready_v2_fa` | `post_intro.invitation.student` | student | name, course, teacher, portal_url |
+| `delnavazan_enrolment_ready_v3_fa` | `post_intro.invitation.student` | student | name, course, teacher, portal_url |
 | `delnavazan_term_renewal_reminder_v2_fa` | `renewal.reminder.student` | student | name, remaining_sessions, course, term_end_date, payment_url |
-| `delnavazan_enrolment_followup_v2_fa` | `post_intro.survey.student` | student | name, course, teacher, hold_status_note, survey_url |
+| `delnavazan_enrolment_followup_v3_fa` | `post_intro.survey.student` | student | name, course, teacher, hold_status_note, survey_url |
 | `delnavazan_payment_due_v2_fa` | `renewal.manual_payment_required.student` | student | name, course, amount, due_date, portal_url |
 | `delnavazan_payment_received_v2_fa` | `payment.recovered.student` | student | name, course, amount, paid_date, portal_url |
 | `delnavazan_class_cancelled_v2_fa` | `lesson.cancelled.student` | student | name, course, teacher, when, portal_url |
@@ -133,7 +133,7 @@ exactly one APPROVED Utility row whose variable order matches the local contract
 | `delnavazan_refund_resolved_student_v2_fa` | `refund.resolved.student` | student | name, amount, portal_url |
 | `delnavazan_refund_review_required_student_v2_fa` | `refund.review_required.student` | student | name, amount, portal_url |
 | `delnavazan_renewal_guarantee_deadline_approaching_student_v2_fa` | `renewal.guarantee_deadline_approaching.student` | student | name, course, due_date, amount, portal_url |
-| `delnavazan_renewal_term_lapsed_student_v2_fa` | `renewal.term_lapsed.student` | student | name, course, portal_url |
+| `delnavazan_renewal_term_lapsed_student_v3_fa` | `renewal.term_lapsed.student` | student | name, course, portal_url |
 | `delnavazan_reschedule_change_proposed_teacher_fa` | `reschedule.change.proposed.teacher` | teacher | teacher, when, timezone, teacher_portal_url |
 | `delnavazan_reschedule_change_rejected_teacher_fa` | `reschedule.change.rejected.teacher` | teacher | teacher, when, teacher_portal_url |
 | `delnavazan_reschedule_replacement_accepted_student_fa` | `reschedule.replacement.accepted.student` | student | name, when, timezone, portal_url |

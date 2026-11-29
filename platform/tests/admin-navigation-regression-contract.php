@@ -183,11 +183,8 @@ if ( ! str_contains( $screen, 'private static function instrumentSelector(): voi
 }
 if ( ! str_contains( $screen, 'private static function lessonSelector(' )
     || ! str_contains( $screen, "self::legacyEnrolmentSelector('Enrolment', true)" )
-    || ! str_contains( $screen, "self::lessonSelector('student','Student',true)" )
-    || ! str_contains( $screen, "self::lessonSelector('teacher','Teacher',true)" )
-    || ! str_contains( $screen, "self::lessonSelector('course','Course',true)" )
-    || ! str_contains( $screen, "self::lessonSelector('term','Term (requires Enrolment)',false)" )
-    || ! str_contains( $screen, "self::lessonSelector('lesson','Original Lesson (replacement only)',false)" )
+    || ! str_contains( $screen, 'private static function legacyEnrolmentSelector(' )
+    || str_contains( $screen, "self::lessonSelector('student'" )
     || str_contains( $screen, "self::input('student_id', 'Student ID'")
     || str_contains( $screen, "self::input('teacher_id', 'Teacher ID'")
     || str_contains( $screen, "self::input('course_id', 'Course ID'")

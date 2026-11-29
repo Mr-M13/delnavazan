@@ -246,9 +246,13 @@ final class LessonRescheduleRepository implements LessonRescheduleStore {
      * Authoritative Student-occupancy check across canonical and legacy Lessons plus
      * confirmed/in-flight booking classes. [start,end) is the occupied interval.
      * The single overlap/business rule lives in StudentOccupancyQuery.
+     *
+     * `$excludeBookingRequestId` is the booking being moved: its own confirmation is
+     * stored against one of its requested times, so without it a reschedule or an
+     * occupancy read for that booking reports the booking as conflicting with itself.
      */
-    public function studentConflict(int $studentId,string $startsAtUtc,string $endsAtUtc,int $excludeLessonId):array{
-        $rows=StudentOccupancyQuery::conflicts($studentId,array(array('starts_at_utc'=>$startsAtUtc,'occupied_ends_at_utc'=>$endsAtUtc)),array('exclude_lesson_id'=>$excludeLessonId));
+    public function studentConflict(int $studentId,string $startsAtUtc,string $endsAtUtc,int $excludeLessonId,int $excludeBookingRequestId=0):array{
+        $rows=StudentOccupancyQuery::conflicts($studentId,array(array('starts_at_utc'=>$startsAtUtc,'occupied_ends_at_utc'=>$endsAtUtc)),array('exclude_lesson_id'=>$excludeLessonId,'exclude_booking_request_id'=>$excludeBookingRequestId));
         $conflicts=array();
         foreach($rows as$row)$conflicts[]=array(
             'lesson_id'=>(int)$row['conflict_id'],

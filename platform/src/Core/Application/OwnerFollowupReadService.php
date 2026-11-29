@@ -45,7 +45,10 @@ final class OwnerFollowupReadService {
                 'when' => $this->persianInstant((string) ($first['starts_at_utc'] ?? ''), (string) ($first['timezone'] ?? 'Asia/Tehran')),
                 'stage_key' => (string) ($case['stage_key'] ?? ''),
                 'age' => $this->persianAge((int) ($case['age_seconds'] ?? 0)),
+                // The follow-up is a phone call or a message to the learner, so the contact the
+                // booking form captured travels with the row instead of being looked up elsewhere.
                 'contact' => trim((string) ($case['phone'] ?? '')),
+                'email' => trim((string) ($case['email'] ?? '')),
                 'request_id' => (int) ($case['id'] ?? 0),
             );
         }

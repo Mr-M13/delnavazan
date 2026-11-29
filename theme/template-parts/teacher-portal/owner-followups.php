@@ -76,6 +76,24 @@ $count = static fn ( array $rows ): string => dzn_theme_teacher_portal_digits( c
 						</div>
 						<p class="dzn-tp-followup-item__meta"><?php echo esc_html( (string) ( $row['when'] ?? '' ) ); ?></p>
 						<p class="dzn-tp-followup-item__meta"><?php echo esc_html( (string) ( $row['reference'] ?? '' ) ); ?><?php echo '' !== (string) ( $row['age'] ?? '' ) ? ' · ' . esc_html( (string) $row['age'] ) : ''; ?></p>
+						<?php
+						$intro_digits = $phone_digits( (string) ( $row['contact'] ?? '' ) );
+						$intro_email  = trim( (string) ( $row['email'] ?? '' ) );
+						$intro_name   = (string) ( $row['learner'] ?? '' );
+						?>
+						<?php if ( '' !== $intro_digits || str_contains( $intro_email, '@' ) ) : ?>
+							<div class="dzn-tp-followup-actions">
+								<?php if ( '' !== $intro_digits ) : ?>
+									<span class="dzn-tp-followup-phone" dir="ltr"><?php echo esc_html( (string) $row['contact'] ); ?></span>
+									<a class="dzn-tp-followup-action" href="<?php echo esc_url( 'tel:' . $intro_digits ); ?>" aria-label="تماس با <?php echo esc_attr( $intro_name ); ?>"><span aria-hidden="true">✆</span> تماس</a>
+									<a class="dzn-tp-followup-action" href="<?php echo esc_url( 'sms:' . $intro_digits ); ?>" aria-label="پیامک به <?php echo esc_attr( $intro_name ); ?>"><span aria-hidden="true">✉</span> پیامک</a>
+								<?php endif; ?>
+								<?php if ( str_contains( $intro_email, '@' ) ) : ?>
+									<span class="dzn-tp-followup-phone" dir="ltr"><?php echo esc_html( $intro_email ); ?></span>
+									<a class="dzn-tp-followup-action" href="<?php echo esc_url( 'mailto:' . $intro_email ); ?>" aria-label="ایمیل به <?php echo esc_attr( $intro_name ); ?>"><span aria-hidden="true">@</span> ایمیل</a>
+								<?php endif; ?>
+							</div>
+						<?php endif; ?>
 					</li>
 				<?php endforeach; ?>
 			</ul>

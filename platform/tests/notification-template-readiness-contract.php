@@ -173,6 +173,7 @@ $fail('the provider gate is a positive whitelist', str_contains($librarySource, 
 $fail('the publish action is capability and nonce gated', substr_count($controller, 'check_admin_referer(') >= 2 && str_contains($controller, 'dzn_notification_approve_draft'));
 $fail('the dashboard does not expose a bulk draft-publication ceremony', !str_contains($controller, 'Copy and publication workflow') && !str_contains($controller, 'Prepare drafts') && !str_contains($controller, 'One-time catalogue approval'));
 $fail('the dashboard keeps the producer-driven mobile actions', str_contains($controller, 'Enable ready WhatsApp') && str_contains($controller, 'Disable blocked mobile routes'));
+$fail('the approvals badge uses the mapped WhatsApp provider state', str_contains($controller, '$whatsappStatus=') && str_contains($controller, "'provider_state'") && str_contains($controller, 'TelnyxTemplateAuthority::MAPPED'));
 $fail('a canonical event awaiting sign-off is not labelled as missing copy', str_contains($controller, "'awaiting_approval'") && str_contains($controller, 'Awaiting approval'));
 $fail('a channel the event does not use is never shown as a fault', str_contains($controller, "'Not offered'") && str_contains($controller, 'if(!in_array($channel,(array)$row[') && str_contains($controller, 'continue;'));
 $fail('a rejected edit is preserved instead of discarded', str_contains($controller, 'private static function rememberRejectedSubmission') && str_contains($controller, 'Your last change was not saved'));

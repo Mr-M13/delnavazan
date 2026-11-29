@@ -22,11 +22,14 @@ final class BookingAllocationWorker {
             catch(\Throwable $error){do_action('dzn_booking_allocation_failed',(int)$requestId,get_class($error));}
         }
         foreach($repo->unnotifiedAlerts(25) as $alert){
-            $event=(string)$alert->kind==='escalation'?'booking.escalation.admin':((string)$alert->kind==='hold'?'booking.hold.admin':'booking.referral.admin');
-            $link=admin_url('admin.php?page=dzn-booking-requests&request_id='.(int)$alert->booking_request_id);
-            if(PortalNotificationRecorder::admin($event,'booking_allocation_alert',(int)$alert->id,array(),$link)!==null){
-                try{$repo->markAlertNotified((int)$alert->id,$now);}catch(\Throwable $error){do_action('dzn_booking_allocation_notification_failed',(int)$alert->id,get_class($error));}
+            // A referral needs academy coordination. The sole-Teacher hold and the terminal
+            // escalation remain operational alert rows for the queue, but no longer create an
+            // Admin notification. Mark every row notified so the pass stays bounded.
+            if((string)$alert->kind==='referral'){
+                $link=admin_url('admin.php?page=dzn-booking-requests&request_id='.(int)$alert->booking_request_id);
+                if(PortalNotificationRecorder::admin('booking.referral.admin','booking_allocation_alert',(int)$alert->id,array(),$link)===null)continue;
             }
+            try{$repo->markAlertNotified((int)$alert->id,$now);}catch(\Throwable $error){do_action('dzn_booking_allocation_notification_failed',(int)$alert->id,get_class($error));}
         }
         foreach($repo->unnotifiedExpirations(25) as $offer){
             try{$repo->markExpiryNotified((int)$offer->id,$now);}catch(\Throwable $error){do_action('dzn_booking_allocation_notification_failed',(int)$offer->id,get_class($error));}

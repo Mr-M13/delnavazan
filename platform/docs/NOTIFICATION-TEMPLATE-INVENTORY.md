@@ -11,15 +11,15 @@ the live site before any delivery channel is switched on.
 
 | Measure | Value |
 |---|---|
-| Notification events | 77 |
-| Supported event/channel combinations | 308 |
-| Required event/channel/language templates | 616 |
-| Templates present and valid | 616 |
+| Notification events | 75 |
+| Supported event/channel combinations | 300 |
+| Required event/channel/language templates | 600 |
+| Templates present and valid | 600 |
 | Templates missing | 0 |
 | Templates invalid | 0 |
 | Missing translations | 0 |
 | Unpublished canonical templates | live check |
-| Events offering WhatsApp without a registry mapping | 34 |
+| Events offering WhatsApp without a registry mapping | 32 |
 | Unsupported event/channel routes | 0 |
 | Events with no registered producer class | 0 |
 
@@ -29,18 +29,18 @@ the live site before any delivery channel is switched on.
 |---|---|---|
 | Category | security | 2 |
 | Category | lesson | 38 |
-| Category | booking | 13 |
+| Category | booking | 11 |
 | Category | account | 13 |
 | Category | payment | 11 |
 | Recipient | student | 36 |
 | Recipient | teacher | 23 |
-| Recipient | admin | 17 |
+| Recipient | admin | 15 |
 | Recipient | guardian | 1 |
-| Channel | website | 77 |
-| Channel | email | 77 |
-| Channel | whatsapp | 77 |
-| Channel | sms | 77 |
-| Implementation | implemented | 67 |
+| Channel | website | 75 |
+| Channel | email | 75 |
+| Channel | whatsapp | 75 |
+| Channel | sms | 75 |
+| Implementation | implemented | 65 |
 | Implementation | partial | 10 |
 | Implementation | declared | 0 |
 
@@ -54,8 +54,6 @@ the live site before any delivery channel is switched on.
 | `booking.cancelled.student` | Intro Cancelled | student | booking | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
 | `booking.cancelled.teacher` | Intro Cancelled | teacher | booking | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: no Meta template; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
 | `booking.confirmed.student` | Intro Lesson Confirmed | student | booking | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
-| `booking.escalation.admin` | Intro Booking Escalated | admin | booking | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: no Meta template; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
-| `booking.hold.admin` | Intro Request Held for Sole Teacher | admin | booking | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: no Meta template; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
 | `booking.intro_reminder.student` | Intro Class Reminder | student | booking | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
 | `booking.new.teacher` | New Booking for Teacher | teacher | booking | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: New intro booking request (approved SMS.ir template); Email: shell provider | — |
 | `booking.payment_unreconciled.admin` | Intro Payment Captured After Closure | admin | booking | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: no Meta template; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
@@ -178,7 +176,7 @@ exactly one APPROVED Utility row whose variable order matches the local contract
 | `delnavazan_reschedule_replacement_rejected_student_fa` | `reschedule.replacement.rejected.student` | student | name, when, portal_url |
 | `delnavazan_reschedule_replacement_rejected_teacher_fa` | `reschedule.replacement.rejected.teacher` | teacher | teacher, when, teacher_portal_url |
 
-Events offering WhatsApp with no registry entry (34): `account.claim_issued.student`, `attendance.absence_reported.teacher`, `attendance.missed_class_claim.teacher`, `booking.cancelled.teacher`, `booking.escalation.admin`, `booking.hold.admin`, `booking.payment_unreconciled.admin`, `booking.referral.admin`, `consent.admin_attention.admin`, `consent.guardian_required.guardian`, `consent.policy_updated.student`, `consent.policy_updated.teacher`, `consent.recorded.student`, `consent.recorded.teacher`, `consent.student_required.student`, `consent.teacher_required.teacher`, `consent.withdrawal_confirmed.student`, `consent.withdrawal_confirmed.teacher`, `lesson.access.teacher`, `lesson.cancelled.teacher`, `lesson.reminder.teacher`, `post_intro.activated.teacher`, `reschedule.change.accepted.admin`, `reschedule.change.cancelled.admin`, `reschedule.change.failed.admin`, `reschedule.change.proposed.admin`, `reschedule.change.rejected.admin`, `reschedule.replacement.accepted.admin`, `reschedule.replacement.cancelled.admin`, `reschedule.replacement.failed.admin`, `reschedule.replacement.proposed.admin`, `reschedule.replacement.rejected.admin`, `system.inbox_check.admin`, `teacher.invitation_issued.teacher`.
+Events offering WhatsApp with no registry entry (32): `account.claim_issued.student`, `attendance.absence_reported.teacher`, `attendance.missed_class_claim.teacher`, `booking.cancelled.teacher`, `booking.payment_unreconciled.admin`, `booking.referral.admin`, `consent.admin_attention.admin`, `consent.guardian_required.guardian`, `consent.policy_updated.student`, `consent.policy_updated.teacher`, `consent.recorded.student`, `consent.recorded.teacher`, `consent.student_required.student`, `consent.teacher_required.teacher`, `consent.withdrawal_confirmed.student`, `consent.withdrawal_confirmed.teacher`, `lesson.access.teacher`, `lesson.cancelled.teacher`, `lesson.reminder.teacher`, `post_intro.activated.teacher`, `reschedule.change.accepted.admin`, `reschedule.change.cancelled.admin`, `reschedule.change.failed.admin`, `reschedule.change.proposed.admin`, `reschedule.change.rejected.admin`, `reschedule.replacement.accepted.admin`, `reschedule.replacement.cancelled.admin`, `reschedule.replacement.failed.admin`, `reschedule.replacement.proposed.admin`, `reschedule.replacement.rejected.admin`, `system.inbox_check.admin`, `teacher.invitation_issued.teacher`.
 
 These routes keep their local copy for provider submission and remain disabled until an approved
 template is mapped. A locally prepared draft is never presented as a Meta-approved template.
@@ -219,7 +217,7 @@ so they must not be reported as completed functionality.
 
 None.
 
-### 6.2 WhatsApp routes with no Meta template (34)
+### 6.2 WhatsApp routes with no Meta template (32)
 
 Local copy exists for provider submission, but no approved provider template is mapped, so
 these routes cannot be enabled and no message is sent.
@@ -228,8 +226,6 @@ these routes cannot be enabled and no message is sent.
 - `attendance.absence_reported.teacher`
 - `attendance.missed_class_claim.teacher`
 - `booking.cancelled.teacher`
-- `booking.escalation.admin`
-- `booking.hold.admin`
 - `booking.payment_unreconciled.admin`
 - `booking.referral.admin`
 - `consent.admin_attention.admin`

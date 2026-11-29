@@ -1,42 +1,42 @@
 {
-    "generated_at": "2026-11-29T01:40:08+00:00",
+    "generated_at": "2026-11-29T01:52:34+00:00",
     "catalogue_version": "2026-11-19.3",
     "source": "platform/src/Integrations/Notifications/NotificationCatalogue.php + TelnyxTemplateRegistry.php",
     "scope": "Repository source of truth. Published versions, prepared drafts and Meta/Telnyx approval rows are live WordPress data and are listed under live_checks_outstanding.",
     "totals": {
-        "events": 77,
-        "supported_event_channel_combinations": 308,
-        "required_templates": 616,
-        "existing_valid_templates": 616,
+        "events": 75,
+        "supported_event_channel_combinations": 300,
+        "required_templates": 600,
+        "existing_valid_templates": 600,
         "missing_templates": 0,
         "invalid_templates": 0,
         "missing_translations": 0,
         "unpublished_canonical_templates": "live_check_required",
-        "missing_provider_mappings": 34,
+        "missing_provider_mappings": 32,
         "unsupported_routes": 0,
         "events_without_registered_producer": 0
     },
     "by_category": {
         "security": 2,
         "lesson": 38,
-        "booking": 13,
+        "booking": 11,
         "account": 13,
         "payment": 11
     },
     "by_recipient": {
         "student": 36,
         "teacher": 23,
-        "admin": 17,
+        "admin": 15,
         "guardian": 1
     },
     "events_per_channel": {
-        "website": 77,
-        "email": 77,
-        "whatsapp": 77,
-        "sms": 77
+        "website": 75,
+        "email": 75,
+        "whatsapp": 75,
+        "sms": 75
     },
     "implementation": {
-        "implemented": 67,
+        "implemented": 65,
         "partial": 10,
         "declared": 0
     },
@@ -65,8 +65,6 @@
         "attendance.absence_reported.teacher",
         "attendance.missed_class_claim.teacher",
         "booking.cancelled.teacher",
-        "booking.escalation.admin",
-        "booking.hold.admin",
         "booking.payment_unreconciled.admin",
         "booking.referral.admin",
         "consent.admin_attention.admin",
@@ -994,140 +992,6 @@
             "provider": {
                 "whatsapp_registry_name": "delnavazan_intro_confirmed_v2_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
-                "sms_registry_key": "account_referral",
-                "sms_state": "approved_template_mapped"
-            }
-        },
-        {
-            "event_key": "booking.escalation.admin",
-            "notification": "Intro Booking Escalated",
-            "category": "booking",
-            "task": "enrolment_booking",
-            "recipient": "admin",
-            "producer": "BookingAllocationWorker",
-            "producer_registered": true,
-            "producer_class_found": true,
-            "implementation": "implemented",
-            "delivery_authority": "queue",
-            "channels": [
-                "website",
-                "email",
-                "whatsapp",
-                "sms"
-            ],
-            "review_outstanding": [],
-            "templates": {
-                "website.fa-IR": {
-                    "template_key": "booking.escalation.admin.website.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "website.en": {
-                    "template_key": "booking.escalation.admin.website.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.fa-IR": {
-                    "template_key": "booking.escalation.admin.email.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.en": {
-                    "template_key": "booking.escalation.admin.email.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.fa-IR": {
-                    "template_key": "booking.escalation.admin.whatsapp.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.en": {
-                    "template_key": "booking.escalation.admin.whatsapp.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.fa-IR": {
-                    "template_key": "booking.escalation.admin.sms.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.en": {
-                    "template_key": "booking.escalation.admin.sms.en",
-                    "status": "present",
-                    "errors": []
-                }
-            },
-            "provider": {
-                "whatsapp_registry_name": null,
-                "whatsapp_state": "not_mapped",
-                "sms_registry_key": "account_referral",
-                "sms_state": "approved_template_mapped"
-            }
-        },
-        {
-            "event_key": "booking.hold.admin",
-            "notification": "Intro Request Held for Sole Teacher",
-            "category": "booking",
-            "task": "enrolment_booking",
-            "recipient": "admin",
-            "producer": "BookingAllocationService",
-            "producer_registered": true,
-            "producer_class_found": true,
-            "implementation": "implemented",
-            "delivery_authority": "queue",
-            "channels": [
-                "website",
-                "email",
-                "whatsapp",
-                "sms"
-            ],
-            "review_outstanding": [],
-            "templates": {
-                "website.fa-IR": {
-                    "template_key": "booking.hold.admin.website.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "website.en": {
-                    "template_key": "booking.hold.admin.website.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.fa-IR": {
-                    "template_key": "booking.hold.admin.email.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.en": {
-                    "template_key": "booking.hold.admin.email.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.fa-IR": {
-                    "template_key": "booking.hold.admin.whatsapp.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.en": {
-                    "template_key": "booking.hold.admin.whatsapp.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.fa-IR": {
-                    "template_key": "booking.hold.admin.sms.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.en": {
-                    "template_key": "booking.hold.admin.sms.en",
-                    "status": "present",
-                    "errors": []
-                }
-            },
-            "provider": {
-                "whatsapp_registry_name": null,
-                "whatsapp_state": "not_mapped",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
             }

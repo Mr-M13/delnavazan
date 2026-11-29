@@ -712,20 +712,6 @@ final class NotificationCatalogue {
                 'whatsapp'=>array('body'=>'Hello, a verified payment for introductory obligation {{reference}} was recorded after the obligation had already closed. The amount was captured and needs finance reconciliation; no class was secured by this payment. Please review the finance workspace — Delnavazan'),
             ),
         ));
-        $out[]=self::event('booking.hold.admin','Intro Request Held for Sole Teacher','booking','admin','BookingAllocationService','queue',array('website','email'),'operational',true,array(),'booking.hold.admin',array(
-            self::PRIMARY_LOCALE=>array(
-                'email'=>array('subject'=>'دلنوازان · درخواست آشنایی برای تنها مدرس نگه داشته شد','body'=>"درود،\n\nهیچ مدرس دیگری برای این درخواست کلاس آشنایی باقی نمانده و مدرس فعلی هنوز در دسترس است. درخواست به‌جای ارجاع، برای همان مدرس نگه داشته شد تا یک ساعت پیش از شروع کلاس. لطفاً در میز هماهنگی بررسی کنید."),
-                'website'=>array('subject'=>'درخواست آشنایی برای تنها مدرس نگه داشته شد','body'=>'هیچ مدرس دیگری باقی نمانده و درخواست برای مدرس فعلی تا یک ساعت پیش از کلاس نگه داشته شد.'),
-                'sms'=>array('body'=>'دلنوازان: درخواست آشنایی برای تنها مدرس در دسترس نگه داشته شد تا یک ساعت پیش از کلاس. میز هماهنگی را بررسی کنید.'),
-                'whatsapp'=>array('body'=>'درود، هیچ مدرس دیگری برای این درخواست کلاس آشنایی باقی نمانده و مدرس فعلی هنوز در دسترس است. درخواست به‌جای ارجاع، برای همان مدرس تا یک ساعت پیش از کلاس نگه داشته شد. لطفاً میز هماهنگی را بررسی کنید — دلنوازان'),
-            ),
-            'en'=>array(
-                'email'=>array('subject'=>'Delnavazan · request held for the sole Teacher','body'=>"Hello,\n\nNo other Teacher remains for this introductory request and the current Teacher is still available. The request was held for that Teacher until one hour before the class instead of being referred. Please review it in the coordination workspace."),
-                'website'=>array('subject'=>'Request held for the sole Teacher','body'=>'No other Teacher remains; the request was held for the current Teacher until one hour before the class.'),
-                'sms'=>array('body'=>'Delnavazan: the intro request is held for the only available Teacher until one hour before the class. Review coordination.'),
-                'whatsapp'=>array('body'=>'Hello, no other Teacher remains for this introductory request and the current Teacher is still available. It was held for that Teacher until one hour before the class instead of being referred. Please review the coordination workspace — Delnavazan'),
-            ),
-        ));
         $out[]=self::event('booking.submitted.admin','New Intro Booking Received','booking','admin','BookingRequestSubmissionService','queue',array('website'),'operational',true,array('booking_reference','learner_name','instrument','course','requested_time','queue_url'),'booking.submitted.admin',array(
             self::PRIMARY_LOCALE=>array(
                 'website'=>array('subject'=>'درخواست کلاس آشنایی جدید ثبت شد','body'=>'درخواست {{booking_reference}} از {{learner_name}} برای {{instrument}} ({{course}}) با زمان پیشنهادی {{requested_time}} ثبت شد و در انتظار هماهنگی است. صف هماهنگی: {{queue_url}}'),
@@ -735,10 +721,6 @@ final class NotificationCatalogue {
                 'website'=>array('subject'=>'New intro booking received','body'=>'Request {{booking_reference}} from {{learner_name}} for {{instrument}} ({{course}}) was submitted for {{requested_time}} and is awaiting coordination. Coordination queue: {{queue_url}}'),
                 'whatsapp'=>array('body'=>'Hello Delnavazan admin, a new request {{booking_reference}} for the {{instrument}} introductory class with learner {{learner_name}} at {{requested_time}} was recorded. Coordination queue: {{queue_url}} — Delnavazan'),
             ),
-        ));
-        $out[]=self::event('booking.escalation.admin','Intro Booking Escalated','booking','admin','BookingAllocationWorker','queue',array('website'),'operational',true,array(),'booking.escalation.admin',array(
-            self::PRIMARY_LOCALE=>array('website'=>array('subject'=>'فوری · درخواست آشنایی در آستانهٔ توقف پاسخ','body'=>'درخواست آشنایی هنوز تأیید نشده و به آستانهٔ توقف (۱۲ ساعت پیش از شروع کلاس) رسیده است. در صف هماهنگی پیگیری کنید.')),
-            'en'=>array('website'=>array('subject'=>'Urgent · intro request at the terminal threshold','body'=>'The intro request is still not confirmed and has reached the terminal threshold (12 hours before the class start). Follow up in the coordination queue.')),
         ));
         foreach(array(
             'change'=>array('label'=>'Lesson Change','faLabel'=>'تغییر زمان کلاس'),

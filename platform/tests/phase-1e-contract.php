@@ -31,11 +31,18 @@ phase_1e_require($screen, [
 ], 'admin screen');
 phase_1e_require($screen, ['Enrolments are read-only', 'Generic creation is disabled'], 'Phase H Enrolment read surface');
 if (!is_file("{$root}/src/Core/Application/EnrolmentService.php")) throw new RuntimeException('Legacy Enrolment service compatibility class missing');
-foreach (['teacher', 'student', 'instrument', 'course', 'term', 'lesson'] as $entity) {
+foreach (['teacher', 'student', 'instrument', 'course', 'term'] as $entity) {
     if (!str_contains($screen, "self::createPayload('{$entity}', \$post)")) {
         throw new RuntimeException("Phase 1F {$entity} create must use the allowlisted payload");
     }
 }
+// Legacy lesson creation is retired: classes are created only through the
+// canonical authority, so there is no `create_lesson` arm and no lesson
+// entry in the legacy allowlist. Re-adding either would resurrect the
+// legacy_phase1 create path this contract now forbids.
+if (str_contains($screen, "'create_lesson' =>")) throw new RuntimeException('Phase 1F legacy lesson creation must stay retired');
+if (str_contains($screen, "self::createPayload('lesson', \$post)")) throw new RuntimeException('Phase 1F legacy lesson create must not keep an allowlisted payload');
+phase_1e_require($screen, ["'create_canonical_lesson' => self::canonicalLessonCreate(\$post)"], 'canonical lesson create');
 if (str_contains($screen, "self::createPayload('enrolment', \$post)")) throw new RuntimeException('Phase H admin must not retain generic Enrolment creation');
 if (str_contains($screen, '$wpdb') || str_contains($screen, 'DELETE FROM') || str_contains($screen, "'delete' =>") || str_contains($screen, 'add_rest_route') || str_contains($screen, 'wp_ajax_')) {
     throw new RuntimeException('Phase 1E Admin must not contain direct SQL, delete, or public writable endpoint registration');

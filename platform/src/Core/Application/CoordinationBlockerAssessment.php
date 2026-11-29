@@ -40,6 +40,11 @@ final class CoordinationBlockerAssessment {
         $exceptions = (int) ($facts['operational_exceptions'] ?? 0);
         $hasTimes = (bool) ($facts['has_requested_times'] ?? false);
         $timeExpired = (bool) ($facts['requested_time_expired'] ?? false);
+        $bookingConfirmed = (bool) ($facts['booking_confirmed'] ?? false);
+        // The staff proposal funnel only applies to a case that is being arranged by hand. A booking
+        // that was already confirmed through the allocation path never entered it, so its three
+        // "not recorded yet" steps are not missing evidence - they are simply not this route.
+        $funnelIdle = $bookingConfirmed && !$assent && !$proposal && !$provisional && !$arrangement;
 
         if ($erased) {
             $blockers[] = $this->blocker('privacy_erased', 'info', 'Case archived by privacy erasure',
@@ -65,7 +70,7 @@ final class CoordinationBlockerAssessment {
                 'The booking request has no preferred scheduling option.',
                 'Without a time there is no bookable interval, and the dashboard must not invent one.',
                 'The learner must supply a preferred date, local time and timezone.', 'Use the canonical booking intake route only.', 'Teacher matching and scheduling become possible.', array());
-        } elseif ($timeExpired) {
+        } elseif ($timeExpired && !$bookingConfirmed) {
             $blockers[] = $this->blocker('requested_time_passed', 'warning', 'A preferred time has passed',
                 'At least one preferred time is now in the past.',
                 'Past times cannot be confirmed, and the current authority has no administrator edit command for request preferences.',
@@ -109,13 +114,13 @@ final class CoordinationBlockerAssessment {
                 'Final acceptance and the accepting-account selector become available.', $this->action('Resolve acceptance authority', 'dzn_manage_student_acceptance_authority', '#acceptance-authority', $permissions, 'authority_manage'));
         }
 
-        if ($candidates === 0) {
+        if ($candidates === 0 && !$bookingConfirmed) {
             $blockers[] = $this->blocker('no_candidates', 'action', 'No Teacher candidate has been considered',
                 'The case has no advisory Teacher candidate.',
                 'A Teacher agreement cannot be recorded without a candidate context.',
                 'A suitable Teacher for the requested instrument/course.', 'Add one or more candidates and review eligibility, availability and conflicts.',
                 'Agreement, Proposal and acceptance workflows become available.', $this->action('Add Teacher candidate', 'dzn_manage_booking_request_coordination', '#teacher-matching', $permissions, 'coordination'));
-        } elseif ($viable === 0) {
+        } elseif ($viable === 0 && !$bookingConfirmed) {
             $blockers[] = $this->blocker('no_viable_candidates', 'action', 'No current candidate is viable',
                 'Every advisory candidate is closed, unavailable, ineligible or has a confirmed scheduling collision.',
                 'Treating an advisory candidate as an assignment would bypass eligibility and occupancy rules.',
@@ -139,21 +144,21 @@ final class CoordinationBlockerAssessment {
                 'Scheduling becomes possible without a duplicate booking.', array());
         }
 
-        if ($candidates > 0 && $viable > 0 && !$assent) {
+        if ($candidates > 0 && $viable > 0 && !$assent && !$funnelIdle) {
             $blockers[] = $this->blocker('assent_missing', 'action', 'Teacher agreement is not recorded',
                 'No current, valid Teacher Availability Assent exists for a viable candidate.',
                 'A Proposal must freeze attributable Teacher willingness; it is not inferred from a candidate record.',
                 'Teacher statement or staff-witnessed evidence with time-bounded facts.', 'Record agreement for a candidate, or replace a withdrawn/expired agreement.',
                 'Proposal issuance becomes available.', $this->action('Record Teacher agreement', 'dzn_manage_teacher_availability_assent', '#agreements', $permissions, 'assent'));
         }
-        if ($assent && !$proposal) {
+        if ($assent && !$proposal && !$funnelIdle) {
             $blockers[] = $this->blocker('proposal_missing', 'action', 'No current Proposal has been issued',
                 'The recorded agreement has not been converted into an immutable Proposal Version.',
                 'The learner/guardian accepts a specific Teacher-specific offer version, not an advisory candidate.',
                 'The current recorded agreement and its frozen arrangement facts.', 'Issue a Proposal from a current agreement.',
                 'Provisional and final acceptance become available.', $this->action('Issue Proposal', 'dzn_issue_booking_request_proposals', '#proposals', $permissions, 'proposal'));
         }
-        if ($proposal && !$provisional) {
+        if ($proposal && !$provisional && !$funnelIdle) {
             $blockers[] = $this->blocker('provisional_missing', 'action', 'Student or guardian response is not recorded',
                 'No provisional acceptance evidence exists for the current Proposal Version.',
                 'Final acceptance requires fresh, attributable confirmation of the exact offer.',
@@ -248,6 +253,13 @@ final class CoordinationBlockerAssessment {
         }
         if ((string) ($facts['conversion_state'] ?? '') === 'converted' && !(bool) ($facts['assignment'] ?? false)) {
             return array('label' => 'Assign the accepted Teacher', 'reason' => 'The Enrolment exists; the initial assignment is the next canonical step.', 'available' => (bool) ($permissions['assignment'] ?? false), 'anchor' => '#enrolment', 'capability' => CoordinationCapabilities::ASSIGNMENT);
+        }
+        if ((bool) ($facts['booking_confirmed'] ?? false)
+            && !(bool) ($facts['current_assent'] ?? false)
+            && !(bool) ($facts['current_proposal'] ?? false)
+            && !(bool) ($facts['provisional_current'] ?? false)
+            && !(bool) ($facts['arrangement'] ?? false)) {
+            return array('label' => 'Review the confirmed booking', 'reason' => 'The introductory lesson is booked through the allocation path. Delivery, reschedule and the outcome are recorded from the enrolment workspace.', 'available' => true, 'anchor' => '#scheduling', 'capability' => '');
         }
         if ((string) ($facts['identity'] ?? 'unresolved') !== 'resolved') {
             return array('label' => 'Resolve Student identity', 'reason' => 'Identity is the earliest authoritative blocker for capacity, authority and final acceptance.', 'available' => (bool) ($permissions['identity_resolve'] ?? false), 'anchor' => '#identity', 'capability' => 'dzn_resolve_booking_request_student_identity');

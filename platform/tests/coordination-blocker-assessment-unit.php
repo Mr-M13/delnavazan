@@ -79,4 +79,24 @@ $assert($result['recommended']['capability'] === 'dzn_resolve_booking_request_st
 $result = $assessment->assess(array_merge($base, array('notification_failures' => 2)), $permissions);
 $assert(in_array('notification_failed', $codes($result), true), 'Failed notification evidence must be visible as a blocker');
 
+// A confirmed introductory booking was made through the allocation path: the staff proposal funnel
+// never ran, so its three "not recorded" steps are not missing evidence, and the case's own past
+// preferred time is history rather than a blocker.
+$result = $assessment->assess(array_merge($base, array('booking_confirmed' => true, 'candidate_count' => 0, 'viable_candidate_count' => 0)), $permissions);
+$assert(!in_array('no_candidates', $codes($result), true), 'A confirmed booking must not ask for an advisory candidate');
+$assert(!in_array('assent_missing', $codes($result), true), 'A confirmed booking must not ask for Teacher agreement');
+$assert(!in_array('proposal_missing', $codes($result), true), 'A confirmed booking must not ask for a Proposal');
+$assert(!in_array('provisional_missing', $codes($result), true), 'A confirmed booking must not ask for a learner response');
+$assert($result['recommended']['label'] === 'Review the confirmed booking', 'A confirmed booking must recommend reviewing the booking');
+
+$result = $assessment->assess(array_merge($base, array('booking_confirmed' => true, 'requested_time_expired' => true)), $permissions);
+$assert(!in_array('requested_time_passed', $codes($result), true), 'A past preferred time must not warn once the booking is confirmed');
+
+$result = $assessment->assess(array_merge($base, array('requested_time_expired' => true)), $permissions);
+$assert(in_array('requested_time_passed', $codes($result), true), 'A past preferred time must still warn while no booking exists');
+
+$result = $assessment->assess(array_merge($base, array('booking_confirmed' => true, 'current_assent' => true)), $permissions);
+$assert(in_array('proposal_missing', $codes($result), true), 'A case inside the proposal funnel must still ask for its Proposal');
+$assert($result['recommended']['label'] === 'Issue the Proposal', 'A funnel case must keep its funnel recommendation');
+
 echo "Coordination blocker and recommendation unit passed\n";

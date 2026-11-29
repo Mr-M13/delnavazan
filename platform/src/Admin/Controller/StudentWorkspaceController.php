@@ -127,8 +127,13 @@ final class StudentWorkspaceController {
         echo '<p class="dzn-eyebrow">Student</p><h1>' . esc_html($name) . '</h1>';
         echo '<p class="dzn-student-header__meta">' . esc_html((string) ($student->reference_code ?: 'No public ID')) . ' · ' . esc_html((string) ($student->email ?: 'No email')) . ' · ' . esc_html((string) ($student->timezone ?: 'Time zone not recorded')) . '</p>';
         echo '<p>' . self::statusBadge($status);
-        if ((string) ($summary['enrolment']->course_name ?? '') !== '') echo ' <span class="dzn-chip">' . esc_html((string) $summary['enrolment']->course_name) . '</span>';
-        if ((string) ($summary['enrolment']->teacher_name ?? '') !== '') echo ' <span class="dzn-chip">' . esc_html((string) $summary['enrolment']->teacher_name) . '</span>';
+        $headerCourse = (string) ($summary['enrolment']->course_name ?? '');
+        $headerTeacher = (string) ($summary['enrolment']->teacher_name ?? '');
+        if ($headerCourse === '') $headerCourse = (string) ($summary['intro']['instrument_name'] ?? '');
+        if ($headerCourse === '') $headerCourse = (string) ($summary['intro']['course_name'] ?? '');
+        if ($headerTeacher === '') $headerTeacher = (string) ($summary['intro']['teacher_name'] ?? '');
+        if ($headerCourse !== '') echo ' <span class="dzn-chip">' . esc_html($headerCourse) . '</span>';
+        if ($headerTeacher !== '') echo ' <span class="dzn-chip">' . esc_html($headerTeacher) . '</span>';
         if (($summary['next_lesson_at'] ?? null) !== null) echo ' <span class="dzn-chip dzn-chip--soft">Next ' . esc_html(self::human((string) $summary['next_lesson_at'])) . '</span>';
         echo '</p></div></header>';
 
@@ -392,7 +397,15 @@ final class StudentWorkspaceController {
     private static function coursesSection(array $profile): void {
         self::sectionOpen('student-courses', 'Courses, instruments & teachers', 'Current and historical course relationships. Teacher changes use the canonical Teacher Assignment authority.');
         if (!$profile['enrolments']) {
-            echo '<p class="dzn-empty-inline">No current or historical course assignment is recorded.</p>';
+            $intro = $profile['summary']['intro'] ?? null;
+            $introInstrument = (string) ($intro['instrument_name'] ?? '');
+            if ($introInstrument === '') $introInstrument = (string) ($intro['course_name'] ?? '');
+            if ($introInstrument !== '') {
+                $introTeacher = (string) ($intro['teacher_name'] ?? '');
+                echo '<p class="dzn-empty-inline">Introductory ' . esc_html($introInstrument) . ($introTeacher !== '' ? ' with ' . esc_html($introTeacher) : '') . ' — no enrolment is recorded yet.</p>';
+            } else {
+                echo '<p class="dzn-empty-inline">No current or historical course assignment is recorded.</p>';
+            }
         } else {
             echo '<div class="dzn-table-scroll"><table class="widefat striped"><thead><tr><th>Instrument</th><th>Course</th><th>Teacher</th><th>Enrolment status</th><th>Current term</th><th>Started</th></tr></thead><tbody>';
             foreach ($profile['enrolments'] as $enrolment) {

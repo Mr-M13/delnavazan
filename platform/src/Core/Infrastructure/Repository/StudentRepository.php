@@ -92,6 +92,16 @@ final class StudentRepository extends BaseRepository {
         // The latest non-erased request decides the closed-request label. A declined
         // request is not an active intro, but it is not "awaiting enrolment" either.
         $latestRequestResolution = "(SELECT br.resolution_state FROM {$p}booking_requests br WHERE br.student_id=s.id AND br.privacy_erased_at IS NULL ORDER BY br.updated_at DESC,br.id DESC LIMIT 1)";
+        // A Student who has not converted yet still has a live introductory relationship:
+        // the request names the instrument and, once a Teacher accepts, the Teacher. The
+        // directory previously read Instrument and Teacher from Enrolments only, so every
+        // confirmed introduction that had not been converted yet rendered as
+        // "No current course" and "Not assigned". A live request is preferred over an
+        // older closed one; the newest request wins within each group.
+        $introLive = "br.retention_due_at>UTC_TIMESTAMP() AND (br.lifecycle_status='submitted' OR (br.lifecycle_status='closed' AND br.resolution_state='teacher_confirmed'))";
+        $introInstrument = "(SELECT COALESCE(NULLIF(i.name_en,''),i.name_fa) FROM {$p}booking_requests br LEFT JOIN {$p}instruments i ON i.id=br.requested_instrument_id WHERE br.student_id=s.id AND br.privacy_erased_at IS NULL ORDER BY ({$introLive}) DESC,br.id DESC LIMIT 1)";
+        $introCourse = "(SELECT COALESCE(NULLIF(c.name_en,''),c.name_fa) FROM {$p}booking_requests br LEFT JOIN {$p}courses c ON c.id=br.selected_intro_course_id WHERE br.student_id=s.id AND br.privacy_erased_at IS NULL ORDER BY ({$introLive}) DESC,br.id DESC LIMIT 1)";
+        $introTeacher = "(SELECT COALESCE(NULLIF(t.display_name,''),NULLIF(t.english_name,''),t.persian_name) FROM {$p}booking_requests br INNER JOIN {$p}booking_request_confirmations bc ON bc.booking_request_id=br.id INNER JOIN {$p}teachers t ON t.id=bc.teacher_id WHERE br.student_id=s.id AND br.privacy_erased_at IS NULL ORDER BY ({$introLive}) DESC,br.id DESC,bc.id DESC LIMIT 1)";
         $outstandingExists = "EXISTS(SELECT 1 FROM {$p}commercial_offer_obligations ob LEFT JOIN {$p}commercial_obligation_settlements st ON st.obligation_id=ob.id WHERE ob.offer_id={$actionableOffer} AND st.id IS NULL AND ob.amount_minor>0)";
         // Renewal is part of the same current-enrolment story as Term and Lessons.
         $renewalExists = "EXISTS(SELECT 1 FROM {$p}renewal_cycles rc INNER JOIN {$p}recurring_enrolments re ON re.id=rc.recurring_enrolment_id WHERE re.student_id=s.id AND re.enrolment_id={$latestEnrolment} AND rc.state IN ('pending','guarantee_protected','payment_required','collected'))";
@@ -149,6 +159,9 @@ final class StudentRepository extends BaseRepository {
                        (SELECT COUNT(*) FROM {$p}lessons sl WHERE sl.student_id=s.id AND sl.term_id={$latestTerm} AND sl.archived_at IS NULL AND sl.lesson_type='standard' AND COALESCE(sl.lifecycle_state,sl.status) IN ('authorised','scheduled')) current_term_scheduled,
                        (SELECT COUNT(*) FROM {$p}lessons rl WHERE rl.student_id=s.id AND rl.term_id={$latestTerm} AND rl.archived_at IS NULL AND rl.lesson_type='replacement' AND COALESCE(rl.lifecycle_state,rl.status)<>'cancelled') current_term_replacement_count,
                        ({$introActive}) intro_active,
+                       {$introInstrument} intro_instrument_name,
+                       {$introCourse} intro_course_name,
+                       {$introTeacher} intro_teacher_name,
                        {$latestRequestResolution} latest_request_resolution,
                        (({$latestEnrolment}) IS NOT NULL) active_enrolment,
                        {$actionableOffer} payment_offer_id,

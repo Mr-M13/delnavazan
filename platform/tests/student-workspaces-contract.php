@@ -38,6 +38,17 @@ $has($repository, array(
     "THEN 'declined'",
     "COALESCE({\$latestRequestResolution},'')<>'declined'",
 ), 'The directory must label a declined latest request separately and align the awaiting/introductory filters with the badge.');
+$has($repository, array(
+    'intro_instrument_name',
+    'intro_course_name',
+    'intro_teacher_name',
+    'booking_request_confirmations bc ON bc.booking_request_id=br.id',
+), 'An introductory request must supply Instrument and Teacher before an Enrolment exists, or every unconverted Student reports "No current course"/"Not assigned".');
+$has($readService, array(
+    'intro_instrument_name',
+    'intro_teacher_name',
+    "'intro' => \$intro ? array(",
+), 'The directory and the profile must fall back to the live introductory relationship, not only to Enrolments.');
 $has($filtersSource, array(
     "'declined'",
     "'declined' => 'Declined'",

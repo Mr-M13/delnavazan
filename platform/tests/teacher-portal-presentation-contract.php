@@ -163,7 +163,10 @@ namespace {
     $followupModel = $model(array(
         'screen' => 'followups', 'navigation' => $followupNav,
         'owner_followups' => array(
-            'intros' => array(array('reference' => 'BR-1', 'learner' => 'Sara', 'instrument' => 'Setar', 'when' => 'شنبه ۲۹ آبان، ۱۸:۳۰', 'stage_key' => 'new', 'age' => '۲ روز پیش', 'request_id' => 1)),
+            'intros' => array(
+                array('reference' => 'BR-1', 'learner' => 'Sara', 'instrument' => 'Setar', 'when' => 'شنبه ۲۹ آبان، ۱۸:۳۰', 'stage_key' => 'new', 'age' => '۲ روز پیش', 'contact' => '+98 912 555 0101', 'email' => 'sara@example.invalid', 'request_id' => 1),
+                array('reference' => 'BR-2', 'learner' => 'Nobody', 'instrument' => 'Tar', 'when' => '', 'stage_key' => 'teacher_match', 'age' => '۱ ساعت پیش', 'contact' => '', 'email' => '', 'request_id' => 2),
+            ),
             'onboarding' => array(array('name' => 'Maryam', 'state' => 'در انتظار بررسی شما', 'outstanding' => array('اطلاعات پروفایل کامل نیست'), 'phone' => '+98 912 000 0000')),
             'payments' => array(array('statement_id' => 11, 'teacher' => 'Nima', 'teacher_reference' => 'DZN-TCH-11', 'period' => 'آبان ۱۴۰۵', 'amount_minor' => 18500000, 'currency' => 'TOM', 'phone' => '+98 912 000 0001')),
             'failed' => array(),
@@ -172,6 +175,8 @@ namespace {
     $followupHtml = $render('followups', $followupModel);
     $check('the follow-up screen is a Teacher portal to-do list with no admin navigation', str_contains($followupHtml, 'پیگیری‌های نیما') && str_contains($followupHtml, 'کلاس‌های آشنایی بدون مدرس') && str_contains($followupHtml, 'مدرس‌هایی که پرونده‌شان کامل نشده') && str_contains($followupHtml, 'پرداخت به مدرس‌ها') && !str_contains($followupHtml, 'admin.php?page=dzn-'));
     $check('the follow-up screen offers call and SMS actions for the Teacher', str_contains($followupHtml, 'href="tel:+989120000000"') && str_contains($followupHtml, 'href="sms:+989120000001"'));
+    $check('the follow-up intro list carries the learner contact so the operator can reach them', str_contains($followupHtml, 'href="tel:+989125550101"') && str_contains($followupHtml, 'href="sms:+989125550101"') && str_contains($followupHtml, 'href="mailto:sara@example.invalid"') && str_contains($followupHtml, 'sara@example.invalid'));
+    $check('a follow-up intro row without contact details renders no empty action block', substr_count($followupHtml, 'class="dzn-tp-followup-actions"') === 3);
     $check('the follow-up payment posts through the guarded front-end action', str_contains($followupHtml, 'value="dzn_owner_followup_payment"') && str_contains($followupHtml, 'name="command_key"') && str_contains($followupHtml, '_wpnonce'));
 
     // 1c. Attendance confirmation is a fallback: Meet-confirmed classes must not show it.

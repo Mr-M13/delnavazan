@@ -43,7 +43,7 @@ final class InstrumentCoverageClockReadService {
      * @return array<string,mixed>
      */
     public function admin(array $input = array()): array {
-        $academyTimezone = self::safeTimezone((string) (BookingAvailabilityPolicy::current()['academy_timezone'] ?? 'Asia/Tehran'));
+        $academyTimezone = self::safeTimezone(AcademyClock::identifier());
         $timezone = self::requestTimezone($input['timezone'] ?? null, $academyTimezone);
         $mode = 'week';
         $today = (new \DateTimeImmutable('now', new \DateTimeZone($timezone)))->format('Y-m-d');
@@ -86,13 +86,13 @@ final class InstrumentCoverageClockReadService {
             $profile = $repository->profile($teacherId);
         }
         catch (\Throwable) { return self::unavailable('Teacher coverage could not read the availability profile.'); }
-        $timezone = self::safeTimezone((string) ($profile->timezone ?? (BookingAvailabilityPolicy::current()['academy_timezone'] ?? 'Asia/Tehran')));
+        $timezone = self::safeTimezone((string) ($profile->timezone ?? AcademyClock::identifier()));
         $mode = 'week';
         $today = (new \DateTimeImmutable('now', new \DateTimeZone($timezone)))->format('Y-m-d');
         $date = self::date($input['date'] ?? null, $today);
         $weekday = self::weekdayOf($date);
         $weekStart = InstrumentCoverageWeek::start($date);
-        $academyTimezone = self::safeTimezone((string) (BookingAvailabilityPolicy::current()['academy_timezone'] ?? 'Asia/Tehran'));
+        $academyTimezone = self::safeTimezone(AcademyClock::identifier());
         try {
             $authorized = $this->authorizedInstrumentIds($teacherId);
         } catch (\Throwable) {

@@ -3,9 +3,9 @@ namespace Delnavazan\Platform\Admin\Controller;
 
 use Delnavazan\Platform\Admin\AcademyDashboardScreen;
 use Delnavazan\Platform\Admin\View\EnrolmentWorkspaceView;
+use Delnavazan\Platform\Core\Application\AcademyClock;
 use Delnavazan\Platform\Core\Application\AcademyDashboardReadService;
 use Delnavazan\Platform\Core\Application\AcademyJourneyReadService;
-use Delnavazan\Platform\Core\Application\BookingAvailabilityPolicy;
 use Delnavazan\Platform\Core\Application\CoreReadService;
 use Delnavazan\Platform\Core\Application\EnrolmentWorkspaceReadService;
 use Delnavazan\Platform\Core\Application\LessonOperationsReadService;
@@ -38,9 +38,6 @@ final class AcademyOperationsController {
 
     /** @var array<int,array{offer_count:int,offered_teacher_count:int,response_deadline_at:?string,response_offer_sequence:?int}> */
     private static array $offerSummaryCache = array();
-
-    /** @var string|null Resolved Academy clock identifier; one policy read per render. */
-    private static ?string $academyTimezoneCache = null;
 
     /** @var string|null Academy civil date used to decide whether a row needs its date. */
     private static ?string $academyTodayCache = null;
@@ -1171,29 +1168,15 @@ final class AcademyOperationsController {
     }
 
     /**
-     * Academy clock source. A saved Academy timezone policy is authoritative; an
-     * option that was never saved, or a stored zone that is not a valid IANA
-     * identifier, must not silently become the policy's Asia/Tehran default, so the
-     * site timezone is the fallback.
+     * Academy clock source, shared with the coverage clock so the dashboard can never
+     * show two different Academy zones.
      */
     private static function academyTimezoneIdentifier(): string {
-        if (self::$academyTimezoneCache !== null) return self::$academyTimezoneCache;
-        $resolved = '';
-        if (function_exists('get_option') && class_exists(BookingAvailabilityPolicy::class)) {
-            $stored = get_option(BookingAvailabilityPolicy::OPTION, array());
-            $zone = is_array($stored) ? trim((string) ($stored['academy_timezone'] ?? '')) : '';
-            if (self::validScheduleTimezone($zone)) $resolved = $zone;
-        }
-        if ($resolved === '' && function_exists('wp_timezone_string')) {
-            $zone = (string) wp_timezone_string();
-            if (self::validScheduleTimezone($zone)) $resolved = $zone;
-        }
-        return self::$academyTimezoneCache = $resolved !== '' ? $resolved : 'UTC';
+        return AcademyClock::identifier();
     }
 
     private static function academyTimezone(): \DateTimeZone {
-        try { return new \DateTimeZone(self::academyTimezoneIdentifier()); } catch (\Throwable) {}
-        return new \DateTimeZone('UTC');
+        return AcademyClock::timezone();
     }
 
     private static function scheduleUtcInstant(string $value): ?\DateTimeImmutable {

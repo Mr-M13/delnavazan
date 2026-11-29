@@ -1,5 +1,7 @@
 <?php
 /** Deterministic chronological ordering and Academy date classification for the operator class schedule. */
+require dirname(__DIR__) . '/src/Core/Application/BookingAvailabilityPolicy.php';
+require dirname(__DIR__) . '/src/Core/Application/AcademyClock.php';
 require dirname(__DIR__) . '/src/Core/Application/CoreReadService.php';
 require dirname(__DIR__) . '/src/Admin/Controller/AcademyOperationsController.php';
 

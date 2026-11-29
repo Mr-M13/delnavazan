@@ -137,8 +137,8 @@ $contains($dashboard, array(
     'dualClock(',
     'classClock(',
     'academyTimezoneIdentifier(',
+    'AcademyClock::identifier(',
     'zoneShortLabel(',
-    'BookingAvailabilityPolicy::OPTION',
     'dzn-list__time-local',
 ), 'Overview clocks must render the Academy time as dominant and the class time as secondary.');
 $contains($css, array('.dzn-list__time-local'), 'The secondary clock needs its own styling under the dominant Academy time.');

@@ -34,7 +34,7 @@ $css = (string) file_get_contents($theme . '/assets/css/coverage-clock.css');
 $contains($week, array('public const ORDER = array(6, 7, 1, 2, 3, 4, 5)', 'public static function start(', 'public static function dates(', 'public static function end(', 'public static function shift('), 'The week projection must be a pure Saturday–Friday authority.');
 $contains($readService, array(
     'TeacherAvailabilityService $availability', '->effective(', 'BookingTeacherOccupancyReadService $occupancy', '->range(',
-    'CanonicalContinuationCapacityAuthority::activeHoldsInRange(', 'BookingAvailabilityPolicy::current()',
+    'CanonicalContinuationCapacityAuthority::activeHoldsInRange(', 'AcademyClock::identifier()',
     'PublicBookingOptionsReadService', 'GoldenHourPolicyService', 'GoldenHourClockProjection',
     'InstrumentCoverageWeek::dates', 'regionalGoldenOccurrences(', 'goldenRing(', 'goldenBonus(', 'InstrumentCoverageMetrics', 'InstrumentCoverageGapList', 'InstrumentCoverageUnknownData', 'priority_gaps', 'unknown_data', 'period_key', 'week_start', 'array_keys(InstrumentCoverageWeek::dates(', 'visual_segments', 'golden_details', 'golden_ring', 'payOccurrences(', 'bonus_applies',
 ), 'The read service must compose authoritative availability, occupancy, holds, catalogue, regional Golden data and the seven-day week.');
@@ -78,6 +78,12 @@ $expect(!str_contains($js, 'now-hand') && !str_contains($js, 'now-dot'), 'The un
 $contains($css, array('--dzn-day-6', '--dzn-day-7', '--dzn-day-1', '--dzn-day-2', '--dzn-day-3', '--dzn-day-4', '--dzn-day-5', '.dzn-clock__ring--6', '.dzn-clock__seg-half.is-uncovered', '.dzn-clock__seg-half.is-limited', 'is-clock-target'), 'The seven weekday colour progression and non-colour state cues must be styled.');
 $expect(str_contains($css, '.dzn-clock__seg-half.is-covered') && str_contains($css, 'var(--ring-color)'), 'Capacity must remain distinguishable from weekday colours.');
 $contains($css, array('.dzn-clock__priority', '.dzn-clock__gap {', '.dzn-clock__seg.is-gap-selected', '.dzn-clock__seg.is-unknown-selected', '.dzn-clock__quality', '.dzn-clock__period-label', '.dzn-clock__instruments', '.dzn-clock__ring-label', '.dzn-clock__hour.is-minor'), 'The priority list, unknown indicator, gap highlights and metric period must be styled.');
+
+// Instrument, week and focus changes stay in the panel: no reload, no jump to the top.
+$contains($js, array('function navigate(', 'function wire(', 'function restoreFocus(', 'data-dzn-clock-root', 'DOMParser', 'replaceState', 'window.scrollBy(', 'data-dzn-clock-wired', 'data-dzn-clock-busy'), 'The clock must swap its own panel in place instead of reloading the page.');
+$expect(substr_count($js, 'addEventListener(\'submit\'') === 1, 'The clock control form must be intercepted exactly once.');
+$expect(!str_contains($js, 'location.reload('), 'In-place navigation must never reload the whole page.');
+$contains($css, array('.dzn-clock.is-loading'), 'The in-place round trip must dim the panel instead of moving the reader.');
 
 $contains($assessment, array('->overlapping(', 'assertNoActiveHold(', 'requestable'), 'The booking assessment must remain the authoritative eligibility/conflict predicate.');
 $expect(str_contains($occupancy, 'return $this->range(') || str_contains($occupancy, '$this->range('), 'The clock range must delegate to the same occupancy authority.');

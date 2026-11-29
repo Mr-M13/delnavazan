@@ -218,7 +218,11 @@ is optional strict parity. Docker is required only for the runtime suites.
   `php platform/tests/admin-overview-dual-timezone-unit.php`: the saved Academy timezone policy is
   the dominant clock on Today’s classes, Scheduled Introductory Classes and the intro response
   queue, the class’s own schedule timezone is shown beneath it, and an unsaved or invalid policy
-  never becomes the policy default.
+  never becomes the policy default. One resolver, `AcademyClock`, is the single Academy clock for
+  the Overview rows and the coverage clock, so those two surfaces can never disagree;
+  `php platform/tests/instrument-coverage-clock-contract.php` proves the coverage clock reads that
+  resolver and swaps its instrument, week and focus selection in place instead of reloading the
+  page.
 - **Runtime suites:** `platform/runtime/bin/run-<suite>-runtime.sh`. These already drive Docker
   with the CI images `mariadb:11.4`, `wordpress:php8.3-apache` and `wordpress:cli-php8.3`.
   The booking slot conflict suite also proves that two valid reschedules send Calendar revisions

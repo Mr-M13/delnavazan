@@ -5,9 +5,11 @@
  * policy default into the dashboard.
  */
 require dirname(__DIR__) . '/src/Core/Application/BookingAvailabilityPolicy.php';
+require dirname(__DIR__) . '/src/Core/Application/AcademyClock.php';
 require dirname(__DIR__) . '/src/Admin/Controller/AcademyOperationsController.php';
 
 use Delnavazan\Platform\Admin\Controller\AcademyOperationsController;
+use Delnavazan\Platform\Core\Application\AcademyClock;
 
 $expect = static function (bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); };
 
@@ -19,11 +21,10 @@ $short = new ReflectionMethod(AcademyOperationsController::class, 'zoneShortLabe
 $short->setAccessible(true);
 
 $reset = static function (): void {
-    foreach (array('academyTimezoneCache', 'academyTodayCache') as $property) {
-        $reflection = new ReflectionProperty(AcademyOperationsController::class, $property);
-        $reflection->setAccessible(true);
-        $reflection->setValue(null, null);
-    }
+    AcademyClock::reset();
+    $reflection = new ReflectionProperty(AcademyOperationsController::class, 'academyTodayCache');
+    $reflection->setAccessible(true);
+    $reflection->setValue(null, null);
 };
 
 // The WordPress seams this resolver reads. A saved policy arrives through get_option;
@@ -123,5 +124,15 @@ $expect(
     $requested->invoke(null, array('requested_time' => '2026-12-01 09:00 · Asia/Tehran')) === '2026-12-01 09:00 · Asia/Tehran',
     'A requested slot without a UTC identity must keep its existing label'
 );
+
+// 12. One Academy clock: every admin surface resolves through the same place.
+$GLOBALS['dzn_test_policy_option'] = array('academy_timezone' => 'Australia/Brisbane');
+$reset();
+$expect(AcademyClock::identifier() === 'Australia/Brisbane', 'AcademyClock must expose the saved Academy zone');
+$expect(AcademyClock::timezone()->getName() === 'Australia/Brisbane', 'AcademyClock must build the matching DateTimeZone');
+$expect(AcademyClock::identifier() === 'Australia/Brisbane', 'The resolved Academy zone must be stable within a request');
+$GLOBALS['dzn_test_policy_option'] = array();
+$reset();
+$expect(AcademyClock::identifier() === 'Europe/London' && AcademyClock::timezone()->getName() === 'Europe/London', 'Without a saved policy AcademyClock must fall back to the site timezone');
 
 echo "PASS Overview dual timezone: Academy-dominant clock with the class zone beneath it\n";

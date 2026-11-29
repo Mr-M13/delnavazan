@@ -646,5 +646,102 @@
 		paintQualityList();
 	}
 
-	document.querySelectorAll('[data-dzn-clock-root]').forEach(render);
+	/**
+	 * Swap the clock in place instead of reloading the page. The reader is usually
+	 * deep inside the Overview when they pick another instrument or week, so the
+	 * panel keeps its position, its scroll offset and the focus that moved it.
+	 */
+	function navigate(root, url) {
+		if (root.getAttribute('data-dzn-clock-busy') === '1') return;
+		root.setAttribute('data-dzn-clock-busy', '1');
+		root.classList.add('is-loading');
+		root.setAttribute('aria-busy', 'true');
+		var anchor = root.getBoundingClientRect().top;
+		var focusKey = null;
+		if (document.activeElement && root.contains(document.activeElement)) {
+			var active = document.activeElement;
+			if (active.getAttribute('name') === 'coverage_instrument' && active.getAttribute('value')) {
+				focusKey = 'instrument:' + active.getAttribute('value');
+			} else if (active.closest('.dzn-clock__week-nav')) {
+				focusKey = 'week';
+			} else if (active.getAttribute('name')) {
+				focusKey = 'field:' + active.getAttribute('name');
+			} else {
+				focusKey = 'apply';
+			}
+		}
+		fetch(url, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+			.then(function (response) {
+				if (!response.ok) throw new Error('HTTP ' + response.status);
+				return response.text();
+			})
+			.then(function (html) {
+				var parsed = new DOMParser().parseFromString(html, 'text/html');
+				var fresh = parsed.querySelector('[data-dzn-clock-root]');
+				if (!fresh) throw new Error('clock missing');
+				root.replaceWith(fresh);
+				if (window.history && window.history.replaceState) window.history.replaceState(null, '', url);
+				render(fresh);
+				wire(fresh);
+				var delta = fresh.getBoundingClientRect().top - anchor;
+				if (delta) window.scrollBy(0, delta);
+				restoreFocus(fresh, focusKey);
+			})
+			.catch(function () {
+				// A failed in-place load must still reach the requested week.
+				window.location.assign(url);
+			});
+	}
+
+	function restoreFocus(root, key) {
+		if (!key) return;
+		var form = root.querySelector('form.dzn-clock__controls');
+		var target = null;
+		if (key === 'apply') target = form && form.querySelector('button[type="submit"]');
+		else if (key === 'week') target = root.querySelector('.dzn-clock__week-nav a');
+		else if (key.indexOf('field:') === 0) target = form && form.querySelector('[name="' + key.slice(6) + '"]');
+		else if (key.indexOf('instrument:') === 0) {
+			target = root.querySelector('[name="coverage_instrument"][value="' + key.slice(11) + '"]');
+			if (!target) target = root.querySelector('[data-dzn-clock-instrument]');
+		}
+		if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
+	}
+
+	function wire(root) {
+		if (!root || root.getAttribute('data-dzn-clock-wired') === '1') return;
+		root.setAttribute('data-dzn-clock-wired', '1');
+		var form = root.querySelector('form.dzn-clock__controls');
+		if (form) {
+			form.addEventListener('submit', function (event) {
+				if (event.defaultPrevented) return;
+				event.preventDefault();
+				var submitter = event.submitter || null;
+				var params = new URLSearchParams();
+				new FormData(form, submitter).forEach(function (value, key) {
+					if (typeof value === 'string' && value !== '') params.append(key, value);
+				});
+				var url;
+				try { url = new URL(form.getAttribute('action') || window.location.href, window.location.href); }
+				catch (error) { form.submit(); return; }
+				url.search = params.toString();
+				url.hash = '';
+				navigate(root, url.toString());
+			});
+		}
+		root.addEventListener('click', function (event) {
+			if (event.defaultPrevented || event.button !== 0) return;
+			if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+			var link = event.target.closest ? event.target.closest('a[href]') : null;
+			if (!link || !root.contains(link)) return;
+			if (link.target && link.target !== '_self') return;
+			if (!link.closest('.dzn-clock__week-nav') && !link.hasAttribute('data-dzn-unknown')) return;
+			event.preventDefault();
+			navigate(root, link.href);
+		});
+	}
+
+	document.querySelectorAll('[data-dzn-clock-root]').forEach(function (root) {
+		render(root);
+		wire(root);
+	});
 })();

@@ -222,7 +222,12 @@ is optional strict parity. Docker is required only for the runtime suites.
   the Overview rows and the coverage clock, so those two surfaces can never disagree;
   `php platform/tests/instrument-coverage-clock-contract.php` proves the coverage clock reads that
   resolver and swaps its instrument, week and focus selection in place instead of reloading the
-  page.
+  page. The booking-coordination case surface is covered by
+  `php platform/tests/coordination-blocker-assessment-unit.php` (a booked introduction is never
+  blocked by a proposal-funnel step it never used, and a preferred time that has already passed
+  stops warning once the lesson is booked) and
+  `php platform/tests/coordination-command-centre-contract.php` (the case read stays read-only and
+  reuses the canonical occupancy and reschedule repositories).
 - **Runtime suites:** `platform/runtime/bin/run-<suite>-runtime.sh`. These already drive Docker
   with the CI images `mariadb:11.4`, `wordpress:php8.3-apache` and `wordpress:cli-php8.3`.
   The booking slot conflict suite also proves that two valid reschedules send Calendar revisions

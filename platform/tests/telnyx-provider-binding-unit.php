@@ -64,7 +64,7 @@ $rejection=(new WhatsAppTransport(static fn(array $c):array=>array('acknowledged
 if(empty($rejection['provider_attempted'])||($rejection['provider_evidence_digest']??'')!==str_repeat('a',64)||($rejection['provider_outcome']??'')!=='rejected')throw new RuntimeException('WhatsApp wrapper must preserve keyed rejection evidence');
 $registry=TelnyxTemplateRegistry::definitions();
 if(count($registry)!==47)throw new RuntimeException('approved template registry must contain forty-seven templates');
-if(!isset($registry['delnavazan_admin_new_intro_v2_fa'])||$registry['delnavazan_admin_new_intro_v2_fa']['event_key']!=='booking.submitted.admin')throw new RuntimeException('the new intro admin WhatsApp template must be registered');
+if(!isset($registry['delnavazan_admin_new_intro_v3_fa'])||$registry['delnavazan_admin_new_intro_v3_fa']['event_key']!=='booking.submitted.admin')throw new RuntimeException('the new intro admin WhatsApp template must be registered');
 if(!isset($registry['delnavazan_enrolment_ready_v2_fa'])||$registry['delnavazan_enrolment_ready_v2_fa']['event_key']!=='post_intro.invitation.student')throw new RuntimeException('the enrolment-ready student WhatsApp template must be registered');
 foreach($registry as $name=>$definition){
     if(TelnyxTemplateRegistry::eventKeyForName($name)!==$definition['event_key'])throw new RuntimeException('registry event lookup failed: '.$name);

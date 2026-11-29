@@ -58,7 +58,6 @@ final class NotificationCatalogue {
         'booking.new.teacher'=>array('sms'),
         'booking.rescheduled.student'=>array('whatsapp'),
         'post_intro.activated.student'=>array('whatsapp'),
-        'post_intro.survey.student'=>array('whatsapp'),
         'post_intro.invitation.student'=>array('whatsapp'),
         'lesson.reminder.student'=>array('whatsapp'),
         'booking.intro_reminder.student'=>array('whatsapp'),

@@ -25,6 +25,18 @@ $expect(str_contains($submission, 'submitPublic(array $input, string $idempotenc
 $expect(str_contains($response, 'ensureAndLockStudentRoot') && str_contains($response, 'studentOccupancyConflicts') && str_contains($response, "'exclude_booking_request_id'"), 'Teacher and administrator acceptance must lock and re-check the same Student occupancy rule.');
 $start=strpos($reschedule,'public function studentConflict('); $end=$start===false?false:strpos($reschedule,'public function duplicate(', $start); $studentConflict=$start===false||$end===false?'':substr($reschedule,$start,$end-$start);
 $expect(str_contains($studentConflict, 'StudentOccupancyQuery::conflicts') && !str_contains($studentConflict, 'canonical_lesson_schedule_versions') && !str_contains($studentConflict, 'lesson_schedule_versions'), 'Reschedule/replacement conflict reads must delegate to the one occupancy query, not duplicate SQL.');
+$expect(str_contains($studentConflict, 'int $excludeBookingRequestId=0') && str_contains($studentConflict, '\'exclude_booking_request_id\'=>$excludeBookingRequestId'), 'The Student-occupancy read must be able to exclude the booking request it is moving.');
+$intro = $read('src/Core/Application/IntroLessonLifecycleService.php');
+$expect(str_contains($intro, 'studentConflict($studentId, $startsAtUtc, $occupiedEndsAtUtc, 0, $requestId)'), 'An introductory reschedule must exclude its own booking request from the Student occupancy check.');
+$expect(!str_contains($intro, '$studentConflict->source') && !str_contains($intro, '$studentConflict->lesson_id'), 'An introductory reschedule must not read occupancy rows as objects; the read model returns arrays.');
+// The coordination case read consumes the same occupancy rule. A confirmed introduction is
+// stored as the case's own confirmation against one of its own requested times, so the case
+// read must exclude its own booking request and introduction lesson; otherwise the class is
+// reported as both a Teacher and a Student conflict on the very case that booked it.
+$caseRead = $read('src/Core/Application/CoordinationWorkspaceReadService.php');
+foreach (array('$ownBookingRequestId', '$ownLessonId', '$occupancy->overlapping($teacherId, $start, $end, $excludeLessonId, $excludeBookingRequestId)', '$reschedule->studentConflict($studentId, $start, $end, $excludeLessonId, $excludeBookingRequestId)', 'private function conflictsFor(int $teacherId, int $studentId, array $times, int $excludeLessonId = 0, int $excludeBookingRequestId = 0)') as $needle) {
+    $expect(str_contains($caseRead, $needle), 'Coordination case conflicts must exclude the case’s own booking: ' . $needle);
+}
 $expect(str_contains($requestRepository, 'StudentOccupancyQuery::conflicts') && str_contains($responseRepository, 'StudentOccupancyQuery::conflicts'), 'Booking repositories must expose the same occupancy read model.');
 $accountRepository=$read('src/Core/Infrastructure/Repository/BookingStudentAccountRepository.php');
 $expect(str_contains($requestRepository, 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED') && str_contains($accountRepository, 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED') && str_contains($responseRepository, 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED'), 'Intake and acceptance transactions must use READ COMMITTED so a lock-waiting contender sees the committed winner.');

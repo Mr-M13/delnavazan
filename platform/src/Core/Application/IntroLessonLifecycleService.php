@@ -232,8 +232,9 @@ final class IntroLessonLifecycleService {
                 if ($exception->getMessage() === 'teacher_slot_conflict') throw new \InvalidArgumentException('The Teacher has a reserved continuation slot at that time. Choose another slot.');
                 throw $exception;
             }
-            foreach ((new LessonRescheduleRepository())->studentConflict($studentId, $startsAtUtc, $occupiedEndsAtUtc, 0) as $studentConflict) {
-                if ((string) ($studentConflict->source ?? '') === 'booking' && (int) ($studentConflict->lesson_id ?? 0) === (int) $confirmation->id) continue;
+            // The booking being moved is not its own conflict: its confirmation is stored
+            // against one of its requested times, so exclude the request itself.
+            if ((new LessonRescheduleRepository())->studentConflict($studentId, $startsAtUtc, $occupiedEndsAtUtc, 0, $requestId)) {
                 throw new \InvalidArgumentException('The Student already has a class at that time. Choose another slot.');
             }
             (new BookingOfferRetirementService())->retireCompeting($teacherId, $startsAtUtc, $occupiedEndsAtUtc, $requestId, $now);

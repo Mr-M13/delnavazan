@@ -148,7 +148,10 @@ final class CoordinationWorkspaceReadService {
         $principals = $student ? $this->currentPrincipals((int) $student->id) : array();
         $guardians = $student ? $this->activeGuardians((int) $student->id) : array();
         $authority = $this->authorityRoute($capacity, $principals, $guardians);
-        $candidates = $this->candidates($caseId, $courseId, $student ? (int) $student->id : 0, (array) ($base['requested_times'] ?? array()));
+        // The case's own booking and its own introduction lesson are not occupancy conflicts.
+        $ownBookingRequestId = (int) $case->booking_request_id;
+        $ownLessonId = (int) ($base['post_intro']['intro_lesson_id'] ?? 0);
+        $candidates = $this->candidates($caseId, $courseId, $student ? (int) $student->id : 0, (array) ($base['requested_times'] ?? array()), $ownLessonId, $ownBookingRequestId);
         $family = $this->familyForCase($caseId);
         $options = $family ? $this->proposalOptions((int) $family->id) : array();
         $acceptances = $this->acceptances->eventsForCase($caseId);
@@ -380,7 +383,12 @@ final class CoordinationWorkspaceReadService {
 
     public function caseRow(int $caseId): ?object { return $this->cases->caseForRead($caseId); }
 
-    private function candidates(int $caseId, int $courseId, int $studentId, array $times): array {
+    /**
+     * Candidate reads for one coordination case. `$excludeBookingRequestId` is the case's
+     * own booking: its confirmation and requested times describe this class, so counting
+     * them as occupancy would report the class as conflicting with itself.
+     */
+    private function candidates(int $caseId, int $courseId, int $studentId, array $times, int $excludeLessonId = 0, int $excludeBookingRequestId = 0): array {
         $p = $this->tablePrefix();
         global $wpdb;
         $assents = $this->assents->assents($caseId);
@@ -414,7 +422,7 @@ final class CoordinationWorkspaceReadService {
                 break;
             }
             $availability = $this->availabilityForTeacher($teacherId, $times, $courseId);
-            $conflicts = $this->conflictsFor($teacherId, $studentId, $times);
+            $conflicts = $this->conflictsFor($teacherId, $studentId, $times, $excludeLessonId, $excludeBookingRequestId);
             $option = $optionByCandidate[(int) $row->id] ?? null;
             $busy = $this->futureWorkload($teacherId);
             $viable = (string) ($row->status ?? '') !== '' && !in_array((string) $row->status, array('not_available', 'not_suitable', 'withdrawn_from_consideration', 'superseded', 'closed'), true)
@@ -498,18 +506,24 @@ final class CoordinationWorkspaceReadService {
         ), $segments), 'note' => $state === 'outside' ? 'A manual match needs an explicit agreement and availability override in the canonical match authority.' : '');
     }
 
-    /** @return array{rows:array<int,array<string,mixed>>,teacher_count:int,student_count:int} */
-    private function conflictsFor(int $teacherId, int $studentId, array $times): array {
+    /**
+     * Real occupancy conflicts for one candidate at the case's requested times. The case's
+     * own booking request and lesson are excluded; a confirmed introduction otherwise
+     * reports itself as both a Teacher and a Student conflict.
+     *
+     * @return array{rows:array<int,array<string,mixed>>,teacher_count:int,student_count:int}
+     */
+    private function conflictsFor(int $teacherId, int $studentId, array $times, int $excludeLessonId = 0, int $excludeBookingRequestId = 0): array {
         $rows = array(); $teacherCount = 0; $studentCount = 0;
         $occupancy = new CanonicalTeacherOccupancyReadService();
         $reschedule = new LessonRescheduleRepository();
         foreach ($times as $time) {
             $start = (string) $time['starts_at_utc']; $end = (string) ($time['occupied_ends_at_utc'] ?: $time['ends_at_utc']);
             $teacher = array(); $student = array();
-            try { $teacher = $occupancy->overlapping($teacherId, $start, $end); }
+            try { $teacher = $occupancy->overlapping($teacherId, $start, $end, $excludeLessonId, $excludeBookingRequestId); }
             catch (\Throwable) { $teacher = array(array('integrity' => true)); }
             if ($studentId > 0) {
-                try { $student = $reschedule->studentConflict($studentId, $start, $end, 0); }
+                try { $student = $reschedule->studentConflict($studentId, $start, $end, $excludeLessonId, $excludeBookingRequestId); }
                 catch (\Throwable) { $student = array(array('integrity' => true)); }
             }
             if ($teacher) { $teacherCount++; }

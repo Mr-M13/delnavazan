@@ -421,8 +421,31 @@ final class StudentWorkspaceReadService {
             (int) $enrolment->id
         )) : null;
 
+        // A live introductory request is the Student's real current relationship until an
+        // Enrolment exists. The profile must not report "no course/Teacher recorded" while
+        // a confirmed introduction names one — the same fallback the directory uses.
+        $intro = $wpdb->get_row($wpdb->prepare(
+            "SELECT br.id,COALESCE(NULLIF(i.name_en,''),i.name_fa) instrument_name,
+                    COALESCE(NULLIF(c.name_en,''),c.name_fa) course_name,
+                    (SELECT COALESCE(NULLIF(t.display_name,''),NULLIF(t.english_name,''),t.persian_name)
+                     FROM {$this->p}booking_request_confirmations bc INNER JOIN {$this->p}teachers t ON t.id=bc.teacher_id
+                     WHERE bc.booking_request_id=br.id ORDER BY bc.id DESC LIMIT 1) teacher_name
+             FROM {$this->p}booking_requests br
+             LEFT JOIN {$this->p}instruments i ON i.id=br.requested_instrument_id
+             LEFT JOIN {$this->p}courses c ON c.id=br.selected_intro_course_id
+             WHERE br.student_id=%d AND br.privacy_erased_at IS NULL
+             ORDER BY (br.retention_due_at>UTC_TIMESTAMP() AND (br.lifecycle_status='submitted' OR (br.lifecycle_status='closed' AND br.resolution_state='teacher_confirmed'))) DESC,br.id DESC LIMIT 1",
+            $studentId
+        ));
+
         return array(
             'enrolment' => $enrolment,
+            'intro' => $intro ? array(
+                'request_id' => (int) $intro->id,
+                'instrument_name' => (string) ($intro->instrument_name ?? ''),
+                'course_name' => (string) ($intro->course_name ?? ''),
+                'teacher_name' => (string) ($intro->teacher_name ?? ''),
+            ) : null,
             'term' => $term,
             'term_progress' => array(
                 'completed' => $term ? (int) $term->completed_count : 0,
@@ -477,10 +500,13 @@ final class StudentWorkspaceReadService {
         if ($row->contact_label === '') $row->contact_label = 'No phone recorded';
         $row->location_label = trim(implode(', ', array_filter(array((string) ($row->city ?? ''), (string) ($row->country_code ?? '')))));
         if ($row->location_label === '') $row->location_label = 'Location not recorded';
-        $row->instrument_label = (string) ($row->latest_instrument_name ?? '') !== ''
-            ? (string) $row->latest_instrument_name
-            : ((string) ($row->latest_course_name ?? '') !== '' ? (string) $row->latest_course_name : 'No current course');
-        $row->teacher_label = (string) ($row->latest_teacher_name ?? '') !== '' ? (string) $row->latest_teacher_name : 'Not assigned';
+        $row->instrument_label = $this->directoryInstrumentLabel(
+            (string) ($row->latest_instrument_name ?? ''),
+            (string) ($row->latest_course_name ?? ''),
+            (string) ($row->intro_instrument_name ?? ''),
+            (string) ($row->intro_course_name ?? '')
+        );
+        $row->teacher_label = $this->directoryTeacherLabel((string) ($row->latest_teacher_name ?? ''), (string) ($row->intro_teacher_name ?? ''));
         $row->term_label = $row->current_term_id !== null && $row->current_term_id !== ''
             ? 'Term ' . (string) $row->current_term_sequence . ' · ' . (int) $row->current_term_completed . '/' . (int) $row->current_term_allocation
             : 'No current term';
@@ -499,6 +525,24 @@ final class StudentWorkspaceReadService {
         $row->notification_label = $failed > 0 ? number_format_i18n($failed) . ' needs attention' : ($delivered > 0 ? number_format_i18n($delivered) . ' confirmed delivered' : 'No delivery evidence');
         $row->notification_state = $failed > 0 ? 'failed' : ($delivered > 0 ? 'healthy' : 'none');
         $row->last_activity_label = $this->humanDate($row->last_activity_at ?? null);
+    }
+
+    /**
+     * The Instrument column must show the relationship the Student actually has.
+     * An Enrolment course wins; otherwise the live introductory request supplies the
+     * instrument (or its selected course). Only a Student with neither is unassigned.
+     */
+    private function directoryInstrumentLabel(string $enrolmentInstrument, string $enrolmentCourse, string $introInstrument, string $introCourse): string {
+        foreach (array($enrolmentInstrument, $introInstrument, $enrolmentCourse, $introCourse) as $candidate) {
+            if (trim($candidate) !== '') return $candidate;
+        }
+        return 'No current course';
+    }
+
+    /** A confirmed introductory Teacher is a real Teacher even before an Enrolment exists. */
+    private function directoryTeacherLabel(string $enrolmentTeacher, string $introTeacher): string {
+        if (trim($enrolmentTeacher) !== '') return $enrolmentTeacher;
+        return trim($introTeacher) !== '' ? $introTeacher : 'Not assigned';
     }
 
     private function replacementSummary(int $termId, int $allowance, int $used): string {

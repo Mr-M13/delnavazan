@@ -185,7 +185,6 @@ final class ScreenController {
                 'activate_canonical_term' => self::canonicalTermTransition($post, 'activate'),
                 'close_canonical_term' => self::canonicalTermTransition($post, 'close'),
                 'cancel_canonical_term' => self::canonicalTermTransition($post, 'cancel'),
-                'create_lesson' => (new LessonService())->create(self::createPayload('lesson', $post)),
                 'create_canonical_lesson' => self::canonicalLessonCreate($post),
                 'complete_canonical_lesson' => self::completeCanonicalLesson($post),
                 'record_canonical_delivery' => self::recordCanonicalDelivery($post),
@@ -556,24 +555,22 @@ final class ScreenController {
     }
 
     /**
-     * Canonical class issuance is the primary workflow. Introductory/legacy class setup stays
-     * available because an introductory Lesson is deliberately outside a Term.
+     * Canonical class issuance is the only manual class creation path. Introductory and legacy
+     * classes are no longer created here: an introductory class comes from a booking request in the
+     * Enrolment workspace, and a legacy record is read-only history. LessonService::create stays for
+     * the post-intro and historical-import workflows, which own their own evidence.
      */
     private static function classCreateSection(): void {
         $canonical = current_user_can('dzn_manage_canonical_lessons');
-        if ($canonical) self::canonicalLessonCreateForm();
-        if (!$canonical) { self::entityCreateForm('lesson'); return; }
-        echo '<details class="dzn-legacy-class-create"><summary class="button">Create introductory or legacy class</summary>';
-        echo '<p class="description">An introductory class may be created without an Enrolment or Term. Standard paid classes are issued from the canonical Term above, and a replacement class from an eligible cancelled standard class.</p>';
-        self::entityCreateForm('lesson');
-        echo '</details>';
+        if ($canonical) { self::canonicalLessonCreateForm(); return; }
+        echo '<p class="description">Creating a class here needs the canonical lesson capability. Introductory classes are booked from the Enrolment workspace, and standard or replacement classes are issued from a current canonical Term.</p>';
     }
 
     private static function entityCreateForm(string $entity): void {
         echo '<h2>Create</h2>'; self::formStart('create_' . $entity);
         match ($entity) {
             'teacher' => self::teacherFields(), 'student' => self::studentFields(), 'instrument' => self::instrumentFields(),
-            'course' => self::courseFields(), 'term' => self::termFields(), 'lesson' => self::lessonFields(),
+            'course' => self::courseFields(), 'term' => self::termFields(),
         };
         submit_button('Create ' . self::ENTITIES[$entity][0]); echo '</form>';
     }
@@ -1083,7 +1080,6 @@ final class ScreenController {
         echo '</select></label><br><span class="description">Choose the instrument this Course teaches. Archived instruments are unavailable.</span></p>';
     }
     private static function termFields(): void { self::legacyEnrolmentSelector('Enrolment', true); self::input('sequence_number', 'Sequence', true, 'number', '1'); self::select('status', 'Status', ['draft', 'awaiting_payment', 'active', 'completed', 'cancelled'], 'draft'); self::input('lesson_allocation', 'Lesson allocation', true, 'number', '12'); self::input('replacement_allowance', 'Replacement allowance', true, 'number', '2'); self::select('payment_state', 'Claimed payment state (recorded claim, not verified by finance)', ['not_required', 'pending', 'paid', 'failed', 'refunded'], 'not_required'); }
-    private static function lessonFields(): void { self::lessonSelector('student','Student',true); self::lessonSelector('teacher','Teacher',true); self::lessonSelector('course','Course',true); self::select('lesson_type', 'Lesson type', ['introductory', 'standard', 'replacement'], 'introductory'); self::select('status', 'Status', ['draft'], 'draft'); self::lessonSelector('enrolment','Enrolment (optional for introductory lessons)',false); self::lessonSelector('term','Term (requires Enrolment)',false); self::lessonSelector('lesson','Original Lesson (replacement only)',false); }
 
     private static function lessonSelector(string $entity, string $label, bool $required): void {
         $rows=(new CoreReadService())->lessonOperatorOptions($entity);

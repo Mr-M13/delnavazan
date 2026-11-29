@@ -53,6 +53,13 @@ $contains($screen, array(
     'current canonical Term and its current Teacher Assignment',
     'class type is never a status',
 ), 'the Classes screen must expose the canonical standard/replacement issuance path');
+
+// 2b. Legacy class creation is frozen: the Classes screen issues canonical classes only.
+$assert(!str_contains($screen, "\'create_lesson\' => (new LessonService())->create"), 'the Classes screen must not accept the legacy create_lesson writer');
+$assert(!str_contains($screen, 'Create introductory or legacy class'), 'the legacy class create form must not return');
+$assert(!str_contains($screen, 'lessonFields'), 'the legacy lesson create fields must stay deleted');
+$assert(str_contains($screen, 'Introductory classes are booked from the Enrolment workspace'), 'the Classes screen must signpost where an introductory class is booked');
+$assert(str_contains($lessonService, 'public function create('), 'the legacy Lesson writer stays for the post-intro and historical-import workflows');
 $contains($issueRead, array(
     "t.record_model='canonical_enrolment_term_v1'",
     "t.lifecycle_state='current'",

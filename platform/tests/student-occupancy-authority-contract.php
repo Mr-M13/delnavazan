@@ -38,6 +38,16 @@ foreach (array('$ownBookingRequestId', '$ownLessonId', '$occupancy->overlapping(
     $expect(str_contains($caseRead, $needle), 'Coordination case conflicts must exclude the case’s own booking: ' . $needle);
 }
 $expect(str_contains($requestRepository, 'StudentOccupancyQuery::conflicts') && str_contains($responseRepository, 'StudentOccupancyQuery::conflicts'), 'Booking repositories must expose the same occupancy read model.');
+
+// A confirmed introductory booking is complete work. The case must not report its own past
+// preferred time as a blocker, and must not demand the staff proposal funnel (Teacher agreement,
+// Proposal, learner response) that the allocation path never runs.
+$assessment = $read('src/Core/Application/CoordinationBlockerAssessment.php');
+$expect(str_contains($caseRead, '$bookingConfirmed') && str_contains($caseRead, "'booking_confirmed' => \$bookingConfirmed"), 'The coordination read must carry whether the request is already booked.');
+$expect(str_contains($caseRead, "'requested_time_expired' => \$expired && !\$bookingConfirmed"), 'A confirmed booking must retire its past preferred-time warning.');
+foreach (array('$funnelIdle = $bookingConfirmed', '!$assent && !$funnelIdle', '$assent && !$proposal && !$funnelIdle', '$proposal && !$provisional && !$funnelIdle', '$timeExpired && !$bookingConfirmed', 'Review the confirmed booking') as $needle) {
+    $expect(str_contains($assessment, $needle), 'The blocker assessment must stay phase-aware for a booked intro: ' . $needle);
+}
 $accountRepository=$read('src/Core/Infrastructure/Repository/BookingStudentAccountRepository.php');
 $expect(str_contains($requestRepository, 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED') && str_contains($accountRepository, 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED') && str_contains($responseRepository, 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED'), 'Intake and acceptance transactions must use READ COMMITTED so a lock-waiting contender sees the committed winner.');
 $expect(str_contains($canonical, 'assertStudentCapacity') && str_contains($canonical, 'assertLessonIntervalAvailable'), 'Canonical scheduling must enforce Student occupancy at commit time.');

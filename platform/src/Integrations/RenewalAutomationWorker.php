@@ -4,7 +4,7 @@ namespace Delnavazan\Platform\Integrations;
 use Delnavazan\Platform\Core\Application\RenewalAutomationNotificationService;
 
 /**
- * Renewal-automation scheduler for the three clock-driven notices.
+ * Renewal-automation scheduler for the two clock-driven notices.
  *
  * Finds renewal cycles whose announced instant falls inside the bounded lead window and produces the
  * matching Student notice through RenewalAutomationNotificationService. Idempotency lives in the
@@ -12,8 +12,6 @@ use Delnavazan\Platform\Core\Application\RenewalAutomationNotificationService;
  * never duplicates a notice. The worker never changes a cycle, collection intent, obligation or
  * settlement decision; its reads are SELECT-only and it is bounded (one finite batch per event).
  *
- *   - `renewal.automatic_upcoming.student`        — a pending automatic cycle announces its charge
- *     inside the lead window before `automatic_charge_at`;
  *   - `renewal.guarantee_deadline_approaching.student` — a guarantee-protected cycle warns inside the
  *     lead window before `guarantee_deadline_at`;
  *   - `renewal.manual_payment_required.student`   — a payment-required manual cycle requests payment
@@ -22,8 +20,6 @@ use Delnavazan\Platform\Core\Application\RenewalAutomationNotificationService;
 final class RenewalAutomationWorker {
     public const HOOK='dzn_renewal_automation_dispatch';
     private const BATCH=50;
-    /** Two days before the announced automatic charge. */
-    private const AUTOMATIC_UPCOMING_LEAD_SECONDS=172800;
     /** Three days before the guarantee deadline. */
     private const GUARANTEE_DEADLINE_LEAD_SECONDS=259200;
     /** Three days before the manual-payment deadline. */
@@ -39,10 +35,9 @@ final class RenewalAutomationWorker {
         if(!wp_next_scheduled(self::HOOK))wp_schedule_event(time()+300,'dzn_two_minutes',self::HOOK);
     }
 
-    /** The three clock-driven events and their lead seconds before the announced instant. */
+    /** The two clock-driven events and their lead seconds before the announced instant. */
     public static function clockDrivenEvents():array{
         return array(
-            RenewalAutomationNotificationService::RENEWAL_AUTOMATIC_UPCOMING_EVENT=>self::AUTOMATIC_UPCOMING_LEAD_SECONDS,
             RenewalAutomationNotificationService::RENEWAL_GUARANTEE_DEADLINE_EVENT=>self::GUARANTEE_DEADLINE_LEAD_SECONDS,
             RenewalAutomationNotificationService::RENEWAL_MANUAL_PAYMENT_REQUIRED_EVENT=>self::MANUAL_PAYMENT_LEAD_SECONDS,
         );
@@ -98,8 +93,6 @@ final class RenewalAutomationWorker {
     private static function dueCycles(object $wpdb,string $eventKey,string $lower,string $upper):?array{
         $p=$wpdb->prefix.'dzn_';
         $sql=match($eventKey){
-            RenewalAutomationNotificationService::RENEWAL_AUTOMATIC_UPCOMING_EVENT
-                =>"SELECT c.id cycle_id FROM {$p}renewal_cycles c WHERE c.state='pending' AND c.collection_mode='automatic' AND c.automatic_charge_at IS NOT NULL AND c.automatic_charge_at>%s AND c.automatic_charge_at<=%s ORDER BY c.id ASC LIMIT %d",
             RenewalAutomationNotificationService::RENEWAL_GUARANTEE_DEADLINE_EVENT
                 =>"SELECT c.id cycle_id FROM {$p}renewal_cycles c WHERE c.state='guarantee_protected' AND c.guarantee_deadline_at IS NOT NULL AND c.guarantee_deadline_at>%s AND c.guarantee_deadline_at<=%s ORDER BY c.id ASC LIMIT %d",
             RenewalAutomationNotificationService::RENEWAL_MANUAL_PAYMENT_REQUIRED_EVENT

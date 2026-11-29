@@ -86,6 +86,12 @@ final class LessonRescheduleNotificationService {
                 if(!$locked||!in_array((string)$locked->state,array('queued','retry'),true)){$this->store->commit();$skipped++;continue;}
                 $proposal=$this->store->proposal((int)$locked->proposal_id);
                 if(!$proposal)throw new \RuntimeException('reschedule_proposal_not_found');
+                // A retired catalogue event never reaches a recipient; legacy queued rows are closed.
+                if(NotificationCatalogue::get($this->eventKey($proposal,(string)$locked->event_type,(string)$locked->audience))===null){
+                    $now=gmdate('Y-m-d H:i:s',(int)($this->clock)());
+                    $this->store->updateNotification((int)$locked->id,array('state'=>'cancelled','last_error_code'=>'event_retired','updated_at'=>$now));
+                    $this->store->commit();$skipped++;continue;
+                }
                 $recipient=($this->recipient)($proposal,(string)$locked->audience);
                 $channel=(string)($locked->channel??'email');
                 if(!$recipient||($channel==='email'&&empty($recipient['email'])))throw new \RuntimeException('reschedule_recipient_unresolved');

@@ -118,17 +118,8 @@ final class LessonLifecycleNotificationService {
         add_action(self::DISPATCH_HOOK,array(__CLASS__,'onDispatch'),10,2);
     }
 
-    /** Access is ready the moment the canonical schedule is first created, for both audiences. */
-    public static function onScheduleCommand(string $operation,int $lessonId,string $reasonCode=''):void{
-        if($operation==='schedule_initial'){
-            // Post-intro activation creates the whole Term in one projection. The single
-            // `post_intro.activated` notice is the Term-level message, so the per-Lesson
-            // access-ready notice must not be repeated once for every class in the Term.
-            if($reasonCode==='confirmed_booking_recurrence')return;
-            self::queue(self::ACCESS_EVENT,$lessonId);
-            self::queue(self::STUDENT_ACCESS_EVENT,$lessonId);
-        }
-    }
+    /** Access-ready notices are retired; scheduling no longer queues a lesson notice. */
+    public static function onScheduleCommand(string $operation,int $lessonId,string $reasonCode=''):void{}
 
     /** Cancellation is the canonical lesson `authorised → cancelled` transition, for both audiences. */
     public static function onLessonTransition(string $operation,int $lessonId):void{

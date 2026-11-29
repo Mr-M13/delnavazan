@@ -1,58 +1,49 @@
 {
-    "generated_at": "2026-11-29T01:52:34+00:00",
+    "generated_at": "2026-11-29T02:05:27+00:00",
     "catalogue_version": "2026-11-19.3",
     "source": "platform/src/Integrations/Notifications/NotificationCatalogue.php + TelnyxTemplateRegistry.php",
     "scope": "Repository source of truth. Published versions, prepared drafts and Meta/Telnyx approval rows are live WordPress data and are listed under live_checks_outstanding.",
     "totals": {
-        "events": 75,
-        "supported_event_channel_combinations": 300,
-        "required_templates": 600,
-        "existing_valid_templates": 600,
+        "events": 56,
+        "supported_event_channel_combinations": 224,
+        "required_templates": 448,
+        "existing_valid_templates": 448,
         "missing_templates": 0,
         "invalid_templates": 0,
         "missing_translations": 0,
         "unpublished_canonical_templates": "live_check_required",
-        "missing_provider_mappings": 32,
+        "missing_provider_mappings": 25,
         "unsupported_routes": 0,
         "events_without_registered_producer": 0
     },
     "by_category": {
-        "security": 2,
-        "lesson": 38,
+        "lesson": 24,
         "booking": 11,
-        "account": 13,
-        "payment": 11
+        "account": 12,
+        "payment": 8,
+        "security": 1
     },
     "by_recipient": {
-        "student": 36,
-        "teacher": 23,
-        "admin": 15,
+        "teacher": 15,
+        "student": 27,
+        "admin": 13,
         "guardian": 1
     },
     "events_per_channel": {
-        "website": 75,
-        "email": 75,
-        "whatsapp": 75,
-        "sms": 75
+        "website": 56,
+        "email": 56,
+        "whatsapp": 56,
+        "sms": 56
     },
     "implementation": {
-        "implemented": 65,
+        "implemented": 46,
         "partial": 10,
         "declared": 0
     },
     "events_without_registered_producer": [],
     "producer_declaration_mismatch": [],
     "events_with_outstanding_review": {
-        "account.claim_issued.student": [
-            "security"
-        ],
-        "lesson.access.teacher": [
-            "dedicated_authority"
-        ],
         "lesson.cancelled.teacher": [
-            "dedicated_authority"
-        ],
-        "lesson.reminder.teacher": [
             "dedicated_authority"
         ],
         "teacher.invitation_issued.teacher": [
@@ -61,9 +52,7 @@
         ]
     },
     "whatsapp_routes_without_registry_mapping": [
-        "account.claim_issued.student",
         "attendance.absence_reported.teacher",
-        "attendance.missed_class_claim.teacher",
         "booking.cancelled.teacher",
         "booking.payment_unreconciled.admin",
         "booking.referral.admin",
@@ -77,12 +66,7 @@
         "consent.teacher_required.teacher",
         "consent.withdrawal_confirmed.student",
         "consent.withdrawal_confirmed.teacher",
-        "lesson.access.teacher",
         "lesson.cancelled.teacher",
-        "lesson.reminder.teacher",
-        "post_intro.activated.teacher",
-        "reschedule.change.accepted.admin",
-        "reschedule.change.cancelled.admin",
         "reschedule.change.failed.admin",
         "reschedule.change.proposed.admin",
         "reschedule.change.rejected.admin",
@@ -128,17 +112,6 @@
                 "course",
                 "teacher",
                 "when",
-                "portal_url"
-            ]
-        },
-        {
-            "provider_template": "delnavazan_class_rescheduled_v2_fa",
-            "event_key": "reschedule.change.accepted.student",
-            "audience": "student",
-            "variable_order": [
-                "name",
-                "when",
-                "timezone",
                 "portal_url"
             ]
         },
@@ -251,18 +224,6 @@
             ]
         },
         {
-            "provider_template": "delnavazan_renewal_reminder_v2_fa",
-            "event_key": "renewal.automatic_upcoming.student",
-            "audience": "student",
-            "variable_order": [
-                "name",
-                "course",
-                "due_date",
-                "amount",
-                "portal_url"
-            ]
-        },
-        {
             "provider_template": "delnavazan_class_cancelled_v2_fa",
             "event_key": "lesson.cancelled.student",
             "audience": "student",
@@ -300,34 +261,11 @@
             ]
         },
         {
-            "provider_template": "delnavazan_teacher_schedule_change_v2_fa",
-            "event_key": "reschedule.change.accepted.teacher",
-            "audience": "teacher",
-            "variable_order": [
-                "teacher",
-                "when",
-                "timezone",
-                "teacher_portal_url"
-            ]
-        },
-        {
             "provider_template": "delnavazan_reschedule_rejected_v2_fa",
             "event_key": "reschedule.change.rejected.student",
             "audience": "student",
             "variable_order": [
                 "name",
-                "when",
-                "portal_url"
-            ]
-        },
-        {
-            "provider_template": "delnavazan_class_access_v2_fa",
-            "event_key": "lesson.access.student",
-            "audience": "student",
-            "variable_order": [
-                "name",
-                "course",
-                "teacher",
                 "when",
                 "portal_url"
             ]
@@ -364,30 +302,6 @@
             ]
         },
         {
-            "provider_template": "delnavazan_renewal_automatic_charged_student_v2_fa",
-            "event_key": "renewal.automatic_charged.student",
-            "audience": "student",
-            "variable_order": [
-                "name",
-                "course",
-                "amount",
-                "paid_date",
-                "portal_url"
-            ]
-        },
-        {
-            "provider_template": "delnavazan_renewal_automatic_failed_student_v2_fa",
-            "event_key": "renewal.automatic_failed.student",
-            "audience": "student",
-            "variable_order": [
-                "name",
-                "course",
-                "amount",
-                "due_date",
-                "portal_url"
-            ]
-        },
-        {
             "provider_template": "delnavazan_renewal_guarantee_deadline_approaching_student_v2_fa",
             "event_key": "renewal.guarantee_deadline_approaching.student",
             "audience": "student",
@@ -407,42 +321,6 @@
                 "name",
                 "course",
                 "portal_url"
-            ]
-        },
-        {
-            "provider_template": "delnavazan_reschedule_change_cancelled_student_fa",
-            "event_key": "reschedule.change.cancelled.student",
-            "audience": "student",
-            "variable_order": [
-                "name",
-                "portal_url"
-            ]
-        },
-        {
-            "provider_template": "delnavazan_reschedule_change_cancelled_teacher_fa",
-            "event_key": "reschedule.change.cancelled.teacher",
-            "audience": "teacher",
-            "variable_order": [
-                "teacher",
-                "teacher_portal_url"
-            ]
-        },
-        {
-            "provider_template": "delnavazan_reschedule_change_failed_student_fa",
-            "event_key": "reschedule.change.failed.student",
-            "audience": "student",
-            "variable_order": [
-                "name",
-                "portal_url"
-            ]
-        },
-        {
-            "provider_template": "delnavazan_reschedule_change_failed_teacher_fa",
-            "event_key": "reschedule.change.failed.teacher",
-            "audience": "teacher",
-            "variable_order": [
-                "teacher",
-                "teacher_portal_url"
             ]
         },
         {
@@ -500,24 +378,6 @@
         {
             "provider_template": "delnavazan_reschedule_replacement_cancelled_teacher_fa",
             "event_key": "reschedule.replacement.cancelled.teacher",
-            "audience": "teacher",
-            "variable_order": [
-                "teacher",
-                "teacher_portal_url"
-            ]
-        },
-        {
-            "provider_template": "delnavazan_reschedule_replacement_failed_student_fa",
-            "event_key": "reschedule.replacement.failed.student",
-            "audience": "student",
-            "variable_order": [
-                "name",
-                "portal_url"
-            ]
-        },
-        {
-            "provider_template": "delnavazan_reschedule_replacement_failed_teacher_fa",
-            "event_key": "reschedule.replacement.failed.teacher",
             "audience": "teacher",
             "variable_order": [
                 "teacher",
@@ -593,75 +453,6 @@
     "invalid_templates": [],
     "events": [
         {
-            "event_key": "account.claim_issued.student",
-            "notification": "Student Account Invitation",
-            "category": "security",
-            "task": "accounts_onboarding",
-            "recipient": "student",
-            "producer": "StudentAccountClaimNotificationService",
-            "producer_registered": true,
-            "producer_class_found": true,
-            "implementation": "implemented",
-            "delivery_authority": "canonical",
-            "channels": [
-                "website",
-                "email",
-                "whatsapp",
-                "sms"
-            ],
-            "review_outstanding": [
-                "security"
-            ],
-            "templates": {
-                "website.fa-IR": {
-                    "template_key": "account.claim_issued.student.website.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "website.en": {
-                    "template_key": "account.claim_issued.student.website.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.fa-IR": {
-                    "template_key": "account.claim_issued.student.email.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.en": {
-                    "template_key": "account.claim_issued.student.email.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.fa-IR": {
-                    "template_key": "account.claim_issued.student.whatsapp.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.en": {
-                    "template_key": "account.claim_issued.student.whatsapp.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.fa-IR": {
-                    "template_key": "account.claim_issued.student.sms.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.en": {
-                    "template_key": "account.claim_issued.student.sms.en",
-                    "status": "present",
-                    "errors": []
-                }
-            },
-            "provider": {
-                "whatsapp_registry_name": null,
-                "whatsapp_state": "not_mapped",
-                "sms_registry_key": "account_referral",
-                "sms_state": "approved_template_mapped"
-            }
-        },
-        {
             "event_key": "attendance.absence_reported.teacher",
             "notification": "Student Absence Notice",
             "category": "lesson",
@@ -717,73 +508,6 @@
                 },
                 "sms.en": {
                     "template_key": "attendance.absence_reported.teacher.sms.en",
-                    "status": "present",
-                    "errors": []
-                }
-            },
-            "provider": {
-                "whatsapp_registry_name": null,
-                "whatsapp_state": "not_mapped",
-                "sms_registry_key": "account_referral",
-                "sms_state": "approved_template_mapped"
-            }
-        },
-        {
-            "event_key": "attendance.missed_class_claim.teacher",
-            "notification": "Missed Class Claim",
-            "category": "lesson",
-            "task": "classes_scheduling",
-            "recipient": "teacher",
-            "producer": "CanonicalAttendanceNotificationService",
-            "producer_registered": true,
-            "producer_class_found": true,
-            "implementation": "implemented",
-            "delivery_authority": "queue",
-            "channels": [
-                "website",
-                "email",
-                "whatsapp",
-                "sms"
-            ],
-            "review_outstanding": [],
-            "templates": {
-                "website.fa-IR": {
-                    "template_key": "attendance.missed_class_claim.teacher.website.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "website.en": {
-                    "template_key": "attendance.missed_class_claim.teacher.website.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.fa-IR": {
-                    "template_key": "attendance.missed_class_claim.teacher.email.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.en": {
-                    "template_key": "attendance.missed_class_claim.teacher.email.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.fa-IR": {
-                    "template_key": "attendance.missed_class_claim.teacher.whatsapp.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.en": {
-                    "template_key": "attendance.missed_class_claim.teacher.whatsapp.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.fa-IR": {
-                    "template_key": "attendance.missed_class_claim.teacher.sms.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.en": {
-                    "template_key": "attendance.missed_class_claim.teacher.sms.en",
                     "status": "present",
                     "errors": []
                 }
@@ -2069,142 +1793,6 @@
             }
         },
         {
-            "event_key": "lesson.access.student",
-            "notification": "Class Access Ready",
-            "category": "lesson",
-            "task": "classes_scheduling",
-            "recipient": "student",
-            "producer": "LessonLifecycleNotificationService",
-            "producer_registered": true,
-            "producer_class_found": true,
-            "implementation": "implemented",
-            "delivery_authority": "queue",
-            "channels": [
-                "website",
-                "email",
-                "whatsapp",
-                "sms"
-            ],
-            "review_outstanding": [],
-            "templates": {
-                "website.fa-IR": {
-                    "template_key": "lesson.access.student.website.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "website.en": {
-                    "template_key": "lesson.access.student.website.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.fa-IR": {
-                    "template_key": "lesson.access.student.email.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.en": {
-                    "template_key": "lesson.access.student.email.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.fa-IR": {
-                    "template_key": "lesson.access.student.whatsapp.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.en": {
-                    "template_key": "lesson.access.student.whatsapp.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.fa-IR": {
-                    "template_key": "lesson.access.student.sms.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.en": {
-                    "template_key": "lesson.access.student.sms.en",
-                    "status": "present",
-                    "errors": []
-                }
-            },
-            "provider": {
-                "whatsapp_registry_name": "delnavazan_class_access_v2_fa",
-                "whatsapp_state": "registry_present_discovery_unverified",
-                "sms_registry_key": "account_referral",
-                "sms_state": "approved_template_mapped"
-            }
-        },
-        {
-            "event_key": "lesson.access.teacher",
-            "notification": "Class Access Ready",
-            "category": "lesson",
-            "task": "classes_scheduling",
-            "recipient": "teacher",
-            "producer": "LessonLifecycleNotificationService",
-            "producer_registered": true,
-            "producer_class_found": true,
-            "implementation": "implemented",
-            "delivery_authority": "dedicated",
-            "channels": [
-                "website",
-                "email",
-                "whatsapp",
-                "sms"
-            ],
-            "review_outstanding": [
-                "dedicated_authority"
-            ],
-            "templates": {
-                "website.fa-IR": {
-                    "template_key": "lesson.access.teacher.website.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "website.en": {
-                    "template_key": "lesson.access.teacher.website.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.fa-IR": {
-                    "template_key": "lesson.access.teacher.email.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.en": {
-                    "template_key": "lesson.access.teacher.email.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.fa-IR": {
-                    "template_key": "lesson.access.teacher.whatsapp.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.en": {
-                    "template_key": "lesson.access.teacher.whatsapp.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.fa-IR": {
-                    "template_key": "lesson.access.teacher.sms.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.en": {
-                    "template_key": "lesson.access.teacher.sms.en",
-                    "status": "present",
-                    "errors": []
-                }
-            },
-            "provider": {
-                "whatsapp_registry_name": null,
-                "whatsapp_state": "not_mapped",
-                "sms_registry_key": null,
-                "sms_state": "dedicated_secure_route"
-            }
-        },
-        {
             "event_key": "lesson.cancelled.student",
             "notification": "Class Cancelled",
             "category": "lesson",
@@ -2408,75 +1996,6 @@
             }
         },
         {
-            "event_key": "lesson.reminder.teacher",
-            "notification": "Class Reminder",
-            "category": "lesson",
-            "task": "classes_scheduling",
-            "recipient": "teacher",
-            "producer": "LessonLifecycleNotificationService",
-            "producer_registered": true,
-            "producer_class_found": true,
-            "implementation": "implemented",
-            "delivery_authority": "dedicated",
-            "channels": [
-                "website",
-                "email",
-                "whatsapp",
-                "sms"
-            ],
-            "review_outstanding": [
-                "dedicated_authority"
-            ],
-            "templates": {
-                "website.fa-IR": {
-                    "template_key": "lesson.reminder.teacher.website.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "website.en": {
-                    "template_key": "lesson.reminder.teacher.website.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.fa-IR": {
-                    "template_key": "lesson.reminder.teacher.email.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.en": {
-                    "template_key": "lesson.reminder.teacher.email.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.fa-IR": {
-                    "template_key": "lesson.reminder.teacher.whatsapp.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.en": {
-                    "template_key": "lesson.reminder.teacher.whatsapp.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.fa-IR": {
-                    "template_key": "lesson.reminder.teacher.sms.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.en": {
-                    "template_key": "lesson.reminder.teacher.sms.en",
-                    "status": "present",
-                    "errors": []
-                }
-            },
-            "provider": {
-                "whatsapp_registry_name": null,
-                "whatsapp_state": "not_mapped",
-                "sms_registry_key": null,
-                "sms_state": "dedicated_secure_route"
-            }
-        },
-        {
             "event_key": "payment.failed.student",
             "notification": "Payment Failed",
             "category": "payment",
@@ -2673,73 +2192,6 @@
             "provider": {
                 "whatsapp_registry_name": "delnavazan_enrolment_confirmation_v2_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
-                "sms_registry_key": "account_referral",
-                "sms_state": "approved_template_mapped"
-            }
-        },
-        {
-            "event_key": "post_intro.activated.teacher",
-            "notification": "New Student Class Activated",
-            "category": "account",
-            "task": "enrolment_booking",
-            "recipient": "teacher",
-            "producer": "PostIntroActivationService",
-            "producer_registered": true,
-            "producer_class_found": true,
-            "implementation": "implemented",
-            "delivery_authority": "queue",
-            "channels": [
-                "website",
-                "email",
-                "whatsapp",
-                "sms"
-            ],
-            "review_outstanding": [],
-            "templates": {
-                "website.fa-IR": {
-                    "template_key": "post_intro.activated.teacher.website.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "website.en": {
-                    "template_key": "post_intro.activated.teacher.website.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.fa-IR": {
-                    "template_key": "post_intro.activated.teacher.email.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.en": {
-                    "template_key": "post_intro.activated.teacher.email.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.fa-IR": {
-                    "template_key": "post_intro.activated.teacher.whatsapp.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.en": {
-                    "template_key": "post_intro.activated.teacher.whatsapp.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.fa-IR": {
-                    "template_key": "post_intro.activated.teacher.sms.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.en": {
-                    "template_key": "post_intro.activated.teacher.sms.en",
-                    "status": "present",
-                    "errors": []
-                }
-            },
-            "provider": {
-                "whatsapp_registry_name": null,
-                "whatsapp_state": "not_mapped",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
             }
@@ -3007,207 +2459,6 @@
             },
             "provider": {
                 "whatsapp_registry_name": "delnavazan_refund_review_required_student_v2_fa",
-                "whatsapp_state": "registry_present_discovery_unverified",
-                "sms_registry_key": "account_referral",
-                "sms_state": "approved_template_mapped"
-            }
-        },
-        {
-            "event_key": "renewal.automatic_charged.student",
-            "notification": "Automatic Renewal Charged",
-            "category": "payment",
-            "task": "renewals",
-            "recipient": "student",
-            "producer": "RenewalAutomationNotificationService",
-            "producer_registered": true,
-            "producer_class_found": true,
-            "implementation": "implemented",
-            "delivery_authority": "queue",
-            "channels": [
-                "website",
-                "email",
-                "whatsapp",
-                "sms"
-            ],
-            "review_outstanding": [],
-            "templates": {
-                "website.fa-IR": {
-                    "template_key": "renewal.automatic_charged.student.website.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "website.en": {
-                    "template_key": "renewal.automatic_charged.student.website.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.fa-IR": {
-                    "template_key": "renewal.automatic_charged.student.email.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.en": {
-                    "template_key": "renewal.automatic_charged.student.email.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.fa-IR": {
-                    "template_key": "renewal.automatic_charged.student.whatsapp.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.en": {
-                    "template_key": "renewal.automatic_charged.student.whatsapp.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.fa-IR": {
-                    "template_key": "renewal.automatic_charged.student.sms.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.en": {
-                    "template_key": "renewal.automatic_charged.student.sms.en",
-                    "status": "present",
-                    "errors": []
-                }
-            },
-            "provider": {
-                "whatsapp_registry_name": "delnavazan_renewal_automatic_charged_student_v2_fa",
-                "whatsapp_state": "registry_present_discovery_unverified",
-                "sms_registry_key": "account_referral",
-                "sms_state": "approved_template_mapped"
-            }
-        },
-        {
-            "event_key": "renewal.automatic_failed.student",
-            "notification": "Automatic Renewal Failed",
-            "category": "payment",
-            "task": "renewals",
-            "recipient": "student",
-            "producer": "RenewalAutomationNotificationService",
-            "producer_registered": true,
-            "producer_class_found": true,
-            "implementation": "implemented",
-            "delivery_authority": "queue",
-            "channels": [
-                "website",
-                "email",
-                "whatsapp",
-                "sms"
-            ],
-            "review_outstanding": [],
-            "templates": {
-                "website.fa-IR": {
-                    "template_key": "renewal.automatic_failed.student.website.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "website.en": {
-                    "template_key": "renewal.automatic_failed.student.website.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.fa-IR": {
-                    "template_key": "renewal.automatic_failed.student.email.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.en": {
-                    "template_key": "renewal.automatic_failed.student.email.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.fa-IR": {
-                    "template_key": "renewal.automatic_failed.student.whatsapp.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.en": {
-                    "template_key": "renewal.automatic_failed.student.whatsapp.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.fa-IR": {
-                    "template_key": "renewal.automatic_failed.student.sms.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.en": {
-                    "template_key": "renewal.automatic_failed.student.sms.en",
-                    "status": "present",
-                    "errors": []
-                }
-            },
-            "provider": {
-                "whatsapp_registry_name": "delnavazan_renewal_automatic_failed_student_v2_fa",
-                "whatsapp_state": "registry_present_discovery_unverified",
-                "sms_registry_key": "account_referral",
-                "sms_state": "approved_template_mapped"
-            }
-        },
-        {
-            "event_key": "renewal.automatic_upcoming.student",
-            "notification": "Automatic Renewal Upcoming",
-            "category": "payment",
-            "task": "renewals",
-            "recipient": "student",
-            "producer": "RenewalAutomationNotificationService",
-            "producer_registered": true,
-            "producer_class_found": true,
-            "implementation": "implemented",
-            "delivery_authority": "queue",
-            "channels": [
-                "website",
-                "email",
-                "whatsapp",
-                "sms"
-            ],
-            "review_outstanding": [],
-            "templates": {
-                "website.fa-IR": {
-                    "template_key": "renewal.automatic_upcoming.student.website.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "website.en": {
-                    "template_key": "renewal.automatic_upcoming.student.website.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.fa-IR": {
-                    "template_key": "renewal.automatic_upcoming.student.email.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.en": {
-                    "template_key": "renewal.automatic_upcoming.student.email.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.fa-IR": {
-                    "template_key": "renewal.automatic_upcoming.student.whatsapp.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.en": {
-                    "template_key": "renewal.automatic_upcoming.student.whatsapp.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.fa-IR": {
-                    "template_key": "renewal.automatic_upcoming.student.sms.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.en": {
-                    "template_key": "renewal.automatic_upcoming.student.sms.en",
-                    "status": "present",
-                    "errors": []
-                }
-            },
-            "provider": {
-                "whatsapp_registry_name": "delnavazan_renewal_reminder_v2_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
@@ -3482,408 +2733,6 @@
             }
         },
         {
-            "event_key": "reschedule.change.accepted.admin",
-            "notification": "Admin · Lesson Change · Proposal Accepted",
-            "category": "lesson",
-            "task": "classes_scheduling",
-            "recipient": "admin",
-            "producer": "LessonRescheduleService",
-            "producer_registered": true,
-            "producer_class_found": true,
-            "implementation": "implemented",
-            "delivery_authority": "queue",
-            "channels": [
-                "website",
-                "email",
-                "whatsapp",
-                "sms"
-            ],
-            "review_outstanding": [],
-            "templates": {
-                "website.fa-IR": {
-                    "template_key": "reschedule.change.accepted.admin.website.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "website.en": {
-                    "template_key": "reschedule.change.accepted.admin.website.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.fa-IR": {
-                    "template_key": "reschedule.change.accepted.admin.email.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.en": {
-                    "template_key": "reschedule.change.accepted.admin.email.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.fa-IR": {
-                    "template_key": "reschedule.change.accepted.admin.whatsapp.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.en": {
-                    "template_key": "reschedule.change.accepted.admin.whatsapp.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.fa-IR": {
-                    "template_key": "reschedule.change.accepted.admin.sms.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.en": {
-                    "template_key": "reschedule.change.accepted.admin.sms.en",
-                    "status": "present",
-                    "errors": []
-                }
-            },
-            "provider": {
-                "whatsapp_registry_name": null,
-                "whatsapp_state": "not_mapped",
-                "sms_registry_key": "account_referral",
-                "sms_state": "approved_template_mapped"
-            }
-        },
-        {
-            "event_key": "reschedule.change.accepted.student",
-            "notification": "Lesson Change · Accepted · Student",
-            "category": "lesson",
-            "task": "classes_scheduling",
-            "recipient": "student",
-            "producer": "LessonRescheduleService",
-            "producer_registered": true,
-            "producer_class_found": true,
-            "implementation": "implemented",
-            "delivery_authority": "queue",
-            "channels": [
-                "website",
-                "email",
-                "whatsapp",
-                "sms"
-            ],
-            "review_outstanding": [],
-            "templates": {
-                "website.fa-IR": {
-                    "template_key": "reschedule.change.accepted.student.website.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "website.en": {
-                    "template_key": "reschedule.change.accepted.student.website.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.fa-IR": {
-                    "template_key": "reschedule.change.accepted.student.email.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.en": {
-                    "template_key": "reschedule.change.accepted.student.email.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.fa-IR": {
-                    "template_key": "reschedule.change.accepted.student.whatsapp.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.en": {
-                    "template_key": "reschedule.change.accepted.student.whatsapp.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.fa-IR": {
-                    "template_key": "reschedule.change.accepted.student.sms.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.en": {
-                    "template_key": "reschedule.change.accepted.student.sms.en",
-                    "status": "present",
-                    "errors": []
-                }
-            },
-            "provider": {
-                "whatsapp_registry_name": "delnavazan_class_rescheduled_v2_fa",
-                "whatsapp_state": "registry_present_discovery_unverified",
-                "sms_registry_key": "account_referral",
-                "sms_state": "approved_template_mapped"
-            }
-        },
-        {
-            "event_key": "reschedule.change.accepted.teacher",
-            "notification": "Lesson Change · Accepted · Teacher",
-            "category": "lesson",
-            "task": "classes_scheduling",
-            "recipient": "teacher",
-            "producer": "LessonRescheduleService",
-            "producer_registered": true,
-            "producer_class_found": true,
-            "implementation": "implemented",
-            "delivery_authority": "queue",
-            "channels": [
-                "website",
-                "email",
-                "whatsapp",
-                "sms"
-            ],
-            "review_outstanding": [],
-            "templates": {
-                "website.fa-IR": {
-                    "template_key": "reschedule.change.accepted.teacher.website.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "website.en": {
-                    "template_key": "reschedule.change.accepted.teacher.website.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.fa-IR": {
-                    "template_key": "reschedule.change.accepted.teacher.email.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.en": {
-                    "template_key": "reschedule.change.accepted.teacher.email.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.fa-IR": {
-                    "template_key": "reschedule.change.accepted.teacher.whatsapp.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.en": {
-                    "template_key": "reschedule.change.accepted.teacher.whatsapp.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.fa-IR": {
-                    "template_key": "reschedule.change.accepted.teacher.sms.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.en": {
-                    "template_key": "reschedule.change.accepted.teacher.sms.en",
-                    "status": "present",
-                    "errors": []
-                }
-            },
-            "provider": {
-                "whatsapp_registry_name": "delnavazan_teacher_schedule_change_v2_fa",
-                "whatsapp_state": "registry_present_discovery_unverified",
-                "sms_registry_key": "account_referral",
-                "sms_state": "approved_template_mapped"
-            }
-        },
-        {
-            "event_key": "reschedule.change.cancelled.admin",
-            "notification": "Admin · Lesson Change · Proposal Cancelled",
-            "category": "lesson",
-            "task": "classes_scheduling",
-            "recipient": "admin",
-            "producer": "LessonRescheduleService",
-            "producer_registered": true,
-            "producer_class_found": true,
-            "implementation": "implemented",
-            "delivery_authority": "queue",
-            "channels": [
-                "website",
-                "email",
-                "whatsapp",
-                "sms"
-            ],
-            "review_outstanding": [],
-            "templates": {
-                "website.fa-IR": {
-                    "template_key": "reschedule.change.cancelled.admin.website.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "website.en": {
-                    "template_key": "reschedule.change.cancelled.admin.website.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.fa-IR": {
-                    "template_key": "reschedule.change.cancelled.admin.email.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.en": {
-                    "template_key": "reschedule.change.cancelled.admin.email.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.fa-IR": {
-                    "template_key": "reschedule.change.cancelled.admin.whatsapp.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.en": {
-                    "template_key": "reschedule.change.cancelled.admin.whatsapp.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.fa-IR": {
-                    "template_key": "reschedule.change.cancelled.admin.sms.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.en": {
-                    "template_key": "reschedule.change.cancelled.admin.sms.en",
-                    "status": "present",
-                    "errors": []
-                }
-            },
-            "provider": {
-                "whatsapp_registry_name": null,
-                "whatsapp_state": "not_mapped",
-                "sms_registry_key": "account_referral",
-                "sms_state": "approved_template_mapped"
-            }
-        },
-        {
-            "event_key": "reschedule.change.cancelled.student",
-            "notification": "Lesson Change · Cancelled · Student",
-            "category": "lesson",
-            "task": "classes_scheduling",
-            "recipient": "student",
-            "producer": "LessonRescheduleService",
-            "producer_registered": true,
-            "producer_class_found": true,
-            "implementation": "implemented",
-            "delivery_authority": "queue",
-            "channels": [
-                "website",
-                "email",
-                "whatsapp",
-                "sms"
-            ],
-            "review_outstanding": [],
-            "templates": {
-                "website.fa-IR": {
-                    "template_key": "reschedule.change.cancelled.student.website.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "website.en": {
-                    "template_key": "reschedule.change.cancelled.student.website.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.fa-IR": {
-                    "template_key": "reschedule.change.cancelled.student.email.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.en": {
-                    "template_key": "reschedule.change.cancelled.student.email.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.fa-IR": {
-                    "template_key": "reschedule.change.cancelled.student.whatsapp.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.en": {
-                    "template_key": "reschedule.change.cancelled.student.whatsapp.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.fa-IR": {
-                    "template_key": "reschedule.change.cancelled.student.sms.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.en": {
-                    "template_key": "reschedule.change.cancelled.student.sms.en",
-                    "status": "present",
-                    "errors": []
-                }
-            },
-            "provider": {
-                "whatsapp_registry_name": "delnavazan_reschedule_change_cancelled_student_fa",
-                "whatsapp_state": "registry_present_discovery_unverified",
-                "sms_registry_key": "account_referral",
-                "sms_state": "approved_template_mapped"
-            }
-        },
-        {
-            "event_key": "reschedule.change.cancelled.teacher",
-            "notification": "Lesson Change · Cancelled · Teacher",
-            "category": "lesson",
-            "task": "classes_scheduling",
-            "recipient": "teacher",
-            "producer": "LessonRescheduleService",
-            "producer_registered": true,
-            "producer_class_found": true,
-            "implementation": "implemented",
-            "delivery_authority": "queue",
-            "channels": [
-                "website",
-                "email",
-                "whatsapp",
-                "sms"
-            ],
-            "review_outstanding": [],
-            "templates": {
-                "website.fa-IR": {
-                    "template_key": "reschedule.change.cancelled.teacher.website.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "website.en": {
-                    "template_key": "reschedule.change.cancelled.teacher.website.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.fa-IR": {
-                    "template_key": "reschedule.change.cancelled.teacher.email.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.en": {
-                    "template_key": "reschedule.change.cancelled.teacher.email.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.fa-IR": {
-                    "template_key": "reschedule.change.cancelled.teacher.whatsapp.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.en": {
-                    "template_key": "reschedule.change.cancelled.teacher.whatsapp.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.fa-IR": {
-                    "template_key": "reschedule.change.cancelled.teacher.sms.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.en": {
-                    "template_key": "reschedule.change.cancelled.teacher.sms.en",
-                    "status": "present",
-                    "errors": []
-                }
-            },
-            "provider": {
-                "whatsapp_registry_name": "delnavazan_reschedule_change_cancelled_teacher_fa",
-                "whatsapp_state": "registry_present_discovery_unverified",
-                "sms_registry_key": "account_referral",
-                "sms_state": "approved_template_mapped"
-            }
-        },
-        {
             "event_key": "reschedule.change.failed.admin",
             "notification": "Admin · Lesson Change · Proposal Closed",
             "category": "lesson",
@@ -3946,140 +2795,6 @@
             "provider": {
                 "whatsapp_registry_name": null,
                 "whatsapp_state": "not_mapped",
-                "sms_registry_key": "account_referral",
-                "sms_state": "approved_template_mapped"
-            }
-        },
-        {
-            "event_key": "reschedule.change.failed.student",
-            "notification": "Lesson Change · Failed · Student",
-            "category": "lesson",
-            "task": "classes_scheduling",
-            "recipient": "student",
-            "producer": "LessonRescheduleService",
-            "producer_registered": true,
-            "producer_class_found": true,
-            "implementation": "implemented",
-            "delivery_authority": "queue",
-            "channels": [
-                "website",
-                "email",
-                "whatsapp",
-                "sms"
-            ],
-            "review_outstanding": [],
-            "templates": {
-                "website.fa-IR": {
-                    "template_key": "reschedule.change.failed.student.website.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "website.en": {
-                    "template_key": "reschedule.change.failed.student.website.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.fa-IR": {
-                    "template_key": "reschedule.change.failed.student.email.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.en": {
-                    "template_key": "reschedule.change.failed.student.email.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.fa-IR": {
-                    "template_key": "reschedule.change.failed.student.whatsapp.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.en": {
-                    "template_key": "reschedule.change.failed.student.whatsapp.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.fa-IR": {
-                    "template_key": "reschedule.change.failed.student.sms.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.en": {
-                    "template_key": "reschedule.change.failed.student.sms.en",
-                    "status": "present",
-                    "errors": []
-                }
-            },
-            "provider": {
-                "whatsapp_registry_name": "delnavazan_reschedule_change_failed_student_fa",
-                "whatsapp_state": "registry_present_discovery_unverified",
-                "sms_registry_key": "account_referral",
-                "sms_state": "approved_template_mapped"
-            }
-        },
-        {
-            "event_key": "reschedule.change.failed.teacher",
-            "notification": "Lesson Change · Failed · Teacher",
-            "category": "lesson",
-            "task": "classes_scheduling",
-            "recipient": "teacher",
-            "producer": "LessonRescheduleService",
-            "producer_registered": true,
-            "producer_class_found": true,
-            "implementation": "implemented",
-            "delivery_authority": "queue",
-            "channels": [
-                "website",
-                "email",
-                "whatsapp",
-                "sms"
-            ],
-            "review_outstanding": [],
-            "templates": {
-                "website.fa-IR": {
-                    "template_key": "reschedule.change.failed.teacher.website.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "website.en": {
-                    "template_key": "reschedule.change.failed.teacher.website.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.fa-IR": {
-                    "template_key": "reschedule.change.failed.teacher.email.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.en": {
-                    "template_key": "reschedule.change.failed.teacher.email.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.fa-IR": {
-                    "template_key": "reschedule.change.failed.teacher.whatsapp.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.en": {
-                    "template_key": "reschedule.change.failed.teacher.whatsapp.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.fa-IR": {
-                    "template_key": "reschedule.change.failed.teacher.sms.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.en": {
-                    "template_key": "reschedule.change.failed.teacher.sms.en",
-                    "status": "present",
-                    "errors": []
-                }
-            },
-            "provider": {
-                "whatsapp_registry_name": "delnavazan_reschedule_change_failed_teacher_fa",
-                "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
             }
@@ -4951,140 +3666,6 @@
             "provider": {
                 "whatsapp_registry_name": null,
                 "whatsapp_state": "not_mapped",
-                "sms_registry_key": "account_referral",
-                "sms_state": "approved_template_mapped"
-            }
-        },
-        {
-            "event_key": "reschedule.replacement.failed.student",
-            "notification": "Replacement Session · Failed · Student",
-            "category": "lesson",
-            "task": "classes_scheduling",
-            "recipient": "student",
-            "producer": "LessonRescheduleService",
-            "producer_registered": true,
-            "producer_class_found": true,
-            "implementation": "implemented",
-            "delivery_authority": "queue",
-            "channels": [
-                "website",
-                "email",
-                "whatsapp",
-                "sms"
-            ],
-            "review_outstanding": [],
-            "templates": {
-                "website.fa-IR": {
-                    "template_key": "reschedule.replacement.failed.student.website.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "website.en": {
-                    "template_key": "reschedule.replacement.failed.student.website.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.fa-IR": {
-                    "template_key": "reschedule.replacement.failed.student.email.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.en": {
-                    "template_key": "reschedule.replacement.failed.student.email.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.fa-IR": {
-                    "template_key": "reschedule.replacement.failed.student.whatsapp.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.en": {
-                    "template_key": "reschedule.replacement.failed.student.whatsapp.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.fa-IR": {
-                    "template_key": "reschedule.replacement.failed.student.sms.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.en": {
-                    "template_key": "reschedule.replacement.failed.student.sms.en",
-                    "status": "present",
-                    "errors": []
-                }
-            },
-            "provider": {
-                "whatsapp_registry_name": "delnavazan_reschedule_replacement_failed_student_fa",
-                "whatsapp_state": "registry_present_discovery_unverified",
-                "sms_registry_key": "account_referral",
-                "sms_state": "approved_template_mapped"
-            }
-        },
-        {
-            "event_key": "reschedule.replacement.failed.teacher",
-            "notification": "Replacement Session · Failed · Teacher",
-            "category": "lesson",
-            "task": "classes_scheduling",
-            "recipient": "teacher",
-            "producer": "LessonRescheduleService",
-            "producer_registered": true,
-            "producer_class_found": true,
-            "implementation": "implemented",
-            "delivery_authority": "queue",
-            "channels": [
-                "website",
-                "email",
-                "whatsapp",
-                "sms"
-            ],
-            "review_outstanding": [],
-            "templates": {
-                "website.fa-IR": {
-                    "template_key": "reschedule.replacement.failed.teacher.website.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "website.en": {
-                    "template_key": "reschedule.replacement.failed.teacher.website.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.fa-IR": {
-                    "template_key": "reschedule.replacement.failed.teacher.email.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.en": {
-                    "template_key": "reschedule.replacement.failed.teacher.email.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.fa-IR": {
-                    "template_key": "reschedule.replacement.failed.teacher.whatsapp.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.en": {
-                    "template_key": "reschedule.replacement.failed.teacher.whatsapp.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.fa-IR": {
-                    "template_key": "reschedule.replacement.failed.teacher.sms.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.en": {
-                    "template_key": "reschedule.replacement.failed.teacher.sms.en",
-                    "status": "present",
-                    "errors": []
-                }
-            },
-            "provider": {
-                "whatsapp_registry_name": "delnavazan_reschedule_replacement_failed_teacher_fa",
-                "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
             }

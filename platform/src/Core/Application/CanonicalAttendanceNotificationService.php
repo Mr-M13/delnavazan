@@ -18,6 +18,7 @@ use Delnavazan\Platform\Integrations\TelnyxSmsAdapter;
 final class CanonicalAttendanceNotificationService {
     public function notifyTeacher(int $lessonId,int $scheduleVersionId,string $claimKind):bool{
         if($lessonId<1||$scheduleVersionId<1)return false;
+        if($claimKind==='attendance_claim')return true; // Missed Class Claim notice retired; portal task remains.
         global $wpdb;$p=$wpdb->prefix.'dzn_';
         $row=$wpdb->get_row($wpdb->prepare(
             "SELECT t.id teacher_id,t.email,t.phone,t.country_code,t.timezone teacher_timezone,COALESCE(NULLIF(t.display_name,''),NULLIF(t.english_name,''),t.persian_name,'') teacher_name,

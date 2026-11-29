@@ -54,7 +54,7 @@ foreach (NotificationCatalogue::AUTHORITIES as $key => $label) $fail('authority 
 foreach (NotificationCatalogue::IMPLEMENTATION as $key => $label) $fail('implementation label is English: ' . $key, !$persian((string) $label));
 
 /* 4. The actual notification copy stays Persian. */
-foreach (array('booking.confirmed.student', 'account.claim_issued.student', 'attendance.absence_reported.teacher', 'reschedule.change.proposed.student', 'post_intro.activated.student') as $eventKey) {
+foreach (array('booking.confirmed.student', 'attendance.absence_reported.teacher', 'reschedule.change.proposed.student', 'post_intro.activated.student') as $eventKey) {
     $copy = NotificationCatalogue::defaultCopy($eventKey, 'email', 'fa-IR');
     $fail('Persian email copy exists: ' . $eventKey, is_array($copy) && $persian((string) $copy['body']));
     $fail('Persian greeting preserved: ' . $eventKey, str_contains((string) $copy['body'], 'درود'));

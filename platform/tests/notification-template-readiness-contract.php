@@ -41,7 +41,7 @@ $placeholders = static function (string $text): array {
 
 /* 1. Coverage: every supported pair has its own copy in both languages. */
 $coverage = NotificationCatalogue::coverage();
-$fail('the catalogue declares supported notifications', $coverage['events'] >= 70 && $coverage['channel_pairs'] > 0);
+$fail('the catalogue declares supported notifications', $coverage['events'] >= 50 && $coverage['channel_pairs'] > 0);
 $fail('every required template is defined', $coverage['required'] === $coverage['present'] && $coverage['missing'] === array());
 $derivedRequired = 0;
 foreach (NotificationCatalogue::events() as $event) $derivedRequired += count((array) $event['channels']) * count(NotificationCatalogue::SUPPORTED_LOCALES);
@@ -97,9 +97,7 @@ foreach ($subjects as $subject => $categories) {
 }
 
 /* 3. One-time secrets are handled by their authority, never by general editable copy. */
-$claim = NotificationCatalogue::get('account.claim_issued.student');
-$fail('the account claim keeps its dedicated secure authority contract', $claim['authority'] === 'canonical' && in_array('security', NotificationCatalogue::reviewFor('account.claim_issued.student'), true));
-$fail('the account claim preview never shows a real code', NotificationCatalogue::previewVariables('account.claim_issued.student')['claim_code'] === '[one-time code]');
+$fail('the student account invitation event is retired', NotificationCatalogue::get('account.claim_issued.student') === null);
 $invitation = NotificationCatalogue::get('teacher.invitation_issued.teacher');
 $fail('the teacher invitation is owned by a dedicated authority', $invitation['authority'] === 'dedicated' && in_array('dedicated_authority', NotificationCatalogue::reviewFor('teacher.invitation_issued.teacher'), true));
 $fail('a dedicated event keeps every non-email copy notification-only', (static function () use ($placeholders): bool {
@@ -271,14 +269,14 @@ $readinessLibrary = new DznNotificationReadinessFakeLibrary(
         'booking.confirmed.student' => true,
         'booking.cancelled.student' => true,
         'lesson.reminder.student' => true,
-        'renewal.automatic_charged.student' => true,
+        'renewal.manual_payment_required.student' => true,
     ),
     array(
         'booking.rescheduled.student' => array('whatsapp' => true),
         'booking.confirmed.student' => array('whatsapp' => true),
         'booking.cancelled.student' => array('whatsapp' => true),
         'lesson.reminder.student' => array('whatsapp' => true),
-        'renewal.automatic_charged.student' => array('whatsapp' => false),
+        'renewal.manual_payment_required.student' => array('whatsapp' => false),
     ),
     array(
         'booking.rescheduled.student' => array(
@@ -309,6 +307,6 @@ $fail('the readiness projection counts one ready event', $readiness['ready'] ===
 $fail('the readiness projection blocks a stale provider contract', ($readiness['blocked']['booking.confirmed.student'] ?? '') === 'contract_mismatch');
 $fail('the readiness projection blocks an unapproved provider template', ($readiness['blocked']['lesson.reminder.student'] ?? '') === 'not_approved');
 $fail('the readiness projection flags a manual mapping without provider evidence', isset($readiness['unverified']['booking.cancelled.student']));
-$fail('the readiness projection reports a disabled blocked event separately', isset($readiness['disabled_blocked']['renewal.automatic_charged.student']));
+$fail('the readiness projection reports a disabled blocked event separately', isset($readiness['disabled_blocked']['renewal.manual_payment_required.student']));
 
 echo "Notification template readiness contract passed\n";

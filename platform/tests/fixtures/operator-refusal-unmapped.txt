@@ -847,7 +847,6 @@ teacher_history_exists
 teacher_match_already_suppressed
 teacher_match_suppressed
 teacher_note_too_long
-teacher_notification_failed
 teacher_pending_reschedule_unavailable
 teacher_rate_effective_instant_conflict
 teacher_rate_origin_invalid

@@ -56,7 +56,7 @@ namespace {
     $store->proposal = (object) array('uid' => 'PROPOSAL-1', 'student_id' => 9, 'teacher_id' => 5, 'schedule_timezone' => 'Asia/Tehran', 'proposed_starts_at_utc' => '2026-11-05 15:00:00');
     $store->notifications = array(
         (object) array('id' => 1, 'proposal_id' => 1, 'event_type' => 'proposed', 'audience' => 'student', 'state' => 'queued', 'attempt_count' => 0),
-        (object) array('id' => 2, 'proposal_id' => 1, 'event_type' => 'accepted', 'audience' => 'teacher', 'state' => 'queued', 'attempt_count' => 0),
+        (object) array('id' => 2, 'proposal_id' => 1, 'event_type' => 'proposed', 'audience' => 'teacher', 'state' => 'queued', 'attempt_count' => 0),
     );
     $sent = array();
     $transport = static function (string $email, string $subject, string $body) use (&$sent): bool {
@@ -196,7 +196,7 @@ namespace {
     $smsStore = new NotificationStore();
     $smsStore->proposal = (object) array('uid' => 'PROPOSAL-SMS', 'id' => 14, 'student_id' => 9, 'teacher_id' => 5, 'schedule_timezone' => 'Asia/Tehran', 'proposed_starts_at_utc' => '2026-11-05 15:00:00');
     $smsStore->notifications = array(
-        (object) array('id' => 1, 'proposal_id' => 14, 'event_type' => 'accepted', 'audience' => 'teacher', 'channel' => 'sms', 'state' => 'queued', 'attempt_count' => 0),
+        (object) array('id' => 1, 'proposal_id' => 14, 'event_type' => 'proposed', 'audience' => 'teacher', 'channel' => 'sms', 'state' => 'queued', 'attempt_count' => 0),
     );
     $smsSent = array();
     $smsService = new LessonRescheduleNotificationService(
@@ -214,7 +214,7 @@ namespace {
     );
     $smsResult = $smsService->dispatchPending(10);
     $fail('teacher SMS reschedule is sent once', $smsResult['sent'] === 1 && count($smsSent) === 1);
-    $fail('teacher SMS reschedule uses the normalized number and teacher event key', $smsSent[0]['to'] === '+989123456789' && $smsSent[0]['event_key'] === 'reschedule.change.accepted.teacher');
+    $fail('teacher SMS reschedule uses the normalized number and teacher proposed event key', $smsSent[0]['to'] === '+989123456789' && $smsSent[0]['event_key'] === 'reschedule.change.proposed.teacher');
     $fail('teacher SMS reschedule is terminal after one hand-off', $smsStore->notifications[0]->state === 'sent');
     $smsService->dispatchPending(10);
     $fail('teacher SMS reschedule is never emitted twice', count($smsSent) === 1);

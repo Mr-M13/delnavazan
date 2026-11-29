@@ -226,8 +226,19 @@ final class Menu {
             ['Exceptions', 'dzn_manage_exceptions', 'dzn-exception', static fn() => ScreenController::screen('exception'), static fn() => ScreenController::handlePost('exception')],
         ];
 
+        // Screens whose work now belongs to a workspace. They stay registered — old links, bookmarks
+        // and their POST handlers keep working — but they leave the menu and say where the work is.
         foreach ($pages as [$label, $capability, $slug, $callback, $postHandler]) {
-            $hook = add_submenu_page(self::ROOT_SLUG, $label, $label, $capability, $slug, $callback);
+            if (RetiredScreen::retires($slug)) {
+                $callback = static function () use ($slug, $callback): void {
+                    echo RetiredScreen::notice($slug);
+                    $callback();
+                };
+                // A null parent keeps the page and its capability registered without a menu entry.
+                $hook = add_submenu_page(null, $label, $label, $capability, $slug, $callback);
+            } else {
+                $hook = add_submenu_page(self::ROOT_SLUG, $label, $label, $capability, $slug, $callback);
+            }
             NonceLifecycleDiagnostic::watchLoadHook($hook);
             if ($hook && $postHandler !== null) {
                 // WordPress fires load-$hook before admin-header.php so POST/redirect/GET handlers can still send headers.

@@ -47,17 +47,15 @@ function dzn_theme_operations_groups() {
 		'teaching' => array(
 			'label' => 'تدریس و زمان‌بندی',
 			'items' => array(
-				array( 'cap' => 'dzn_manage_courses', 'slug' => 'dzn-course', 'title' => 'دوره‌ها', 'description' => 'دوره‌های آموزشگاه' ),
-				array( 'cap' => 'dzn_manage_courses', 'slug' => 'dzn-instrument', 'title' => 'سازها', 'description' => 'فهرست سازها' ),
+				array( 'cap' => 'dzn_access_catalogue_workspace', 'slug' => 'dzn-catalogue-workspace', 'title' => 'دوره‌ها و سازها', 'description' => 'دوره، ساز و آماده‌سازی کاتالوگ' ),
 			),
 		),
 		'education' => array(
 			'label' => 'مسیر آموزشی',
 			'items' => array(
-				array( 'cap' => 'dzn_manage_enrolments', 'slug' => 'dzn-enrolment', 'title' => 'ثبت‌نام‌ها', 'description' => 'ثبت‌نام و وضعیت آموزشی' ),
-				array( 'cap' => 'dzn_manage_terms', 'slug' => 'dzn-term', 'title' => 'ترم‌ها', 'description' => 'ترم‌های آموزشی' ),
+				array( 'cap' => 'dzn_use_enrolment_desk', 'slug' => 'dzn-enrolment-desk', 'title' => 'میز ثبت‌نام', 'description' => 'یک هنرجو، یک وضعیت، یک اقدام بعدی' ),
+				array( 'cap' => 'dzn_access_enrolment_workspace', 'slug' => 'dzn-enrolment-workspace', 'title' => 'ثبت‌نام‌ها و ترم‌ها', 'description' => 'پروندهٔ درخواست، ترم و تبدیل به ثبت‌نام' ),
 				array( 'cap' => 'dzn_manage_lessons', 'slug' => 'dzn-lesson', 'title' => 'کلاس‌ها', 'description' => 'کلاس‌ها و چرخهٔ آموزشی' ),
-				array( 'cap' => 'dzn_manage_exceptions', 'slug' => 'dzn-exception', 'title' => 'استثناها', 'description' => 'استثناهای عملیاتی' ),
 				array( 'cap' => 'dzn_manage_canonical_attendance_review', 'slug' => 'dzn-attendance-review', 'title' => 'بازبینی حضور', 'description' => 'شواهد حضور، غیبت و تصمیم نهایی اپراتور' ),
 			),
 		),

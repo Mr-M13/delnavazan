@@ -932,6 +932,15 @@ final class CoordinationWorkspaceReadService {
         $currentAssent = (bool) array_filter($candidates, static fn(array $candidate): bool => !empty($candidate['assent']));
         $currentProposal = (bool) array_filter($options, static fn(array $option): bool => !empty($option['version_id']) && !empty($option['current']));
         $provisional = (bool) $acceptances;
+        // A booking confirmation means the introductory lesson was booked through the allocation
+        // path: the Teacher is chosen, the slot is held, and the request's preferred times have
+        // done their job. The staff proposal funnel (assent -> proposal -> response) never ran for
+        // it, and a past preferred time is history rather than a blocker.
+        $bookingConfirmed = in_array(
+            (string) ($base['confirmed']['state'] ?? ''),
+            array('confirmed', 'awaiting_payment'),
+            true
+        );
         $times = (array) ($base['requested_times'] ?? array());
         $expired = false;
         foreach ($times as $time) if ((string) $time['starts_at_utc'] <= gmdate('Y-m-d H:i:s')) { $expired = true; break; }
@@ -957,7 +966,10 @@ final class CoordinationWorkspaceReadService {
             'calendar_projection' => (string) ($base['confirmed']['state'] ?? 'none'),
             'operational_exceptions' => count($exceptions),
             'has_requested_times' => (bool) $times,
-            'requested_time_expired' => $expired,
+            'booking_confirmed' => $bookingConfirmed,
+            // A booked intro cannot be blocked by a preferred time that has since passed: the
+            // confirmed slot replaced those preferences.
+            'requested_time_expired' => $expired && !$bookingConfirmed,
         );
     }
 

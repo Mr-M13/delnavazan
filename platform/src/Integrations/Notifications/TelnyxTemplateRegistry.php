@@ -25,7 +25,6 @@ final class TelnyxTemplateRegistry {
             'delnavazan_enrolment_confirmation_v2_fa'=>array('event_key'=>'post_intro.activated.student','audience'=>'student','variable_order'=>array('name','course','teacher','portal_url')),
             'delnavazan_enrolment_ready_v3_fa'=>array('event_key'=>'post_intro.invitation.student','audience'=>'student','variable_order'=>array('name','course','teacher','portal_url')),
             'delnavazan_term_renewal_reminder_v2_fa'=>array('event_key'=>'renewal.reminder.student','audience'=>'student','variable_order'=>array('name','remaining_sessions','course','term_end_date','payment_url')),
-            'delnavazan_enrolment_followup_v3_fa'=>array('event_key'=>'post_intro.survey.student','audience'=>'student','variable_order'=>array('name','course','teacher','hold_status_note','survey_url')),
             'delnavazan_payment_due_v2_fa'=>array('event_key'=>'renewal.manual_payment_required.student','audience'=>'student','variable_order'=>array('name','course','amount','due_date','portal_url')),
             'delnavazan_payment_received_v2_fa'=>array('event_key'=>'payment.recovered.student','audience'=>'student','variable_order'=>array('name','course','amount','paid_date','portal_url')),
             'delnavazan_class_cancelled_v2_fa'=>array('event_key'=>'lesson.cancelled.student','audience'=>'student','variable_order'=>array('name','course','teacher','when','portal_url')),

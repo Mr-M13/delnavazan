@@ -1,5 +1,5 @@
 {
-    "generated_at": "2026-11-29T13:58:01+00:00",
+    "generated_at": "2026-11-29T14:36:57+00:00",
     "catalogue_version": "2026-11-19.3",
     "source": "platform/src/Integrations/Notifications/NotificationCatalogue.php + TelnyxTemplateRegistry.php",
     "scope": "Repository source of truth. Published versions, prepared drafts and Meta/Telnyx approval rows are live WordPress data and are listed under live_checks_outstanding.",
@@ -12,7 +12,7 @@
         "invalid_templates": 0,
         "missing_translations": 0,
         "unpublished_canonical_templates": "live_check_required",
-        "missing_provider_mappings": 25,
+        "missing_provider_mappings": 26,
         "unsupported_routes": 0,
         "events_without_registered_producer": 0
     },
@@ -67,6 +67,7 @@
         "consent.withdrawal_confirmed.student",
         "consent.withdrawal_confirmed.teacher",
         "lesson.cancelled.teacher",
+        "post_intro.survey.student",
         "reschedule.change.failed.admin",
         "reschedule.change.proposed.admin",
         "reschedule.change.rejected.admin",
@@ -185,18 +186,6 @@
                 "course",
                 "term_end_date",
                 "payment_url"
-            ]
-        },
-        {
-            "provider_template": "delnavazan_enrolment_followup_v3_fa",
-            "event_key": "post_intro.survey.student",
-            "audience": "student",
-            "variable_order": [
-                "name",
-                "course",
-                "teacher",
-                "hold_status_note",
-                "survey_url"
             ]
         },
         {
@@ -2324,8 +2313,8 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "delnavazan_enrolment_followup_v3_fa",
-                "whatsapp_state": "registry_present_discovery_unverified",
+                "whatsapp_registry_name": null,
+                "whatsapp_state": "not_mapped",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
             }

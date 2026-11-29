@@ -221,7 +221,7 @@ def delete_template(api_key, template_id):
     return "refused", status, "status %s%s" % (status, _provider_error_detail(body))
 
 
-def run_plan(validated, existing, mode, api_key):
+def run_plan(validated, existing, mode, api_key, current):
     """Return the per-template results, unresolved names and summary counts."""
     results = []
     unresolved = []
@@ -254,7 +254,7 @@ def run_plan(validated, existing, mode, api_key):
 
     reviewed = {(entry["name"], entry["language"]) for entry in validated}
     for key, item in sorted(existing.items()):
-        if key in reviewed:
+        if key in reviewed or key in current:
             continue
         if not str(key[0]).startswith("delnavazan_"):
             continue
@@ -272,7 +272,7 @@ def print_table(results, unresolved, counts, mode):
         status = row["status"] if row["status"] is not None else "-"
         print("%-7s %-60s %s" % (row["result"].upper(), row["name"], row["language"] + " " + str(status)))
     if unresolved:
-        print("UNLISTED %d (not deleted; add a reviewed entry to retire it)" % len(unresolved))
+        print("UNLISTED %d (not deleted; absent from the manifest and the retired list)" % len(unresolved))
         for row in unresolved:
             print("UNLISTED %-60s %s %s %s" % (row["name"], row["language"], row.get("category") or "-", row.get("status") or "-"))
 
@@ -302,7 +302,8 @@ def main():
             fail("TELNYX_WABA_ID is not configured in the production environment")
         existing = list_existing(key, waba)
 
-    results, unresolved, counts = run_plan(validated, existing, args.mode, key)
+    current = {(entry["name"], entry["language"]) for entry in validated}
+    results, unresolved, counts = run_plan(validated, existing, args.mode, key, current)
     print_table(results, unresolved, counts, args.mode)
 
     if args.result:

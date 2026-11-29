@@ -20,8 +20,7 @@
 	margin-block: 1.25rem;
 	color: var(--dzn-clock-ink);
 }
-.dzn-clock__head { display: flex; flex-wrap: wrap; gap: .9rem 1.4rem; align-items: flex-end; justify-content: space-between; margin-block-end: .7rem; }
-.dzn-clock__intro { flex: 1 1 20rem; }
+.dzn-clock__head { display: flex; flex-wrap: wrap; gap: .9rem 1.4rem; align-items: flex-end; justify-content: space-between; margin-block-end: .7rem; }.dzn-clock__intro { flex: 1 1 20rem; }
 .dzn-clock__intro h2 { margin: 0 0 .2rem; font-size: clamp(1.2rem, 2vw, 1.55rem); }
 .dzn-clock__intro p { margin: 0; color: var(--dzn-clock-muted); font-size: .86rem; }
 .dzn-clock__controls { display: flex; flex-wrap: wrap; gap: .5rem .7rem; align-items: flex-end; }
@@ -232,3 +231,8 @@
 @media (prefers-reduced-motion: reduce) {
 	.dzn-clock * { transition: none !important; }
 }
+
+/* In-place filter navigation: the panel dims for the round trip instead of reloading the page. */
+.dzn-clock.is-loading { opacity: .55; cursor: progress; transition: opacity .12s ease; }
+.dzn-clock.is-loading .dzn-clock__controls,
+.dzn-clock.is-loading .dzn-clock__week-nav { pointer-events: none; }

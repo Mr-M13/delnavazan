@@ -79,6 +79,15 @@ $expect(
     && str_contains($serviceClass::stageSql('intro_booked'), 'confirmed'),
     'A live confirmation must leave the acceptance stage and count as a booked introduction'
 );
+// A recorded outcome (delivery, no-show or cancellation) closes the booking stage. The
+// confirmation row keeps its confirmed state after the lesson, so the outcome row is the only
+// honest "this introduction already happened" signal; without it an attended introduction stayed
+// on the Overview "Introductions booked" card forever.
+$expect(
+    str_contains($serviceClass::stageSql('intro_booked'), 'booking_request_intro_outcomes')
+    && str_contains($serviceClass::stageSql('intro_booked'), 'NOT EXISTS'),
+    'A recorded introduction outcome must leave the booked stage'
+);
 // A booked introduction is the current state of the journey, so it must not also count as a
 // missing negotiation, identity, acceptance, conversion or assignment step (OPS-08).
 foreach (array('needs_coordination', 'needs_identity', 'needs_acceptance', 'needs_enrolment', 'needs_assignment') as $stage) {

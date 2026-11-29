@@ -53,7 +53,8 @@ final class BookingNotificationMobileDispatcher {
             return self::skipped('suppressed');
         }
         $results = array();
-        $whatsappEligible = $this->allowed($eventKey, 'whatsapp')
+        $whatsappEligible = NotificationCatalogue::producesMobileChannel($eventKey, 'whatsapp')
+            && $this->allowed($eventKey, 'whatsapp')
             && $this->configuration->whatsappReady()
             && (string) $contact['whatsapp'] !== '';
         $studentWhatsAppPreferred = $audience === 'student' && $whatsappEligible;
@@ -69,7 +70,7 @@ final class BookingNotificationMobileDispatcher {
         // WhatsApp attempt is never a reason to send a second copy by SMS.
         $smsProvider = SmsProviderRoutingPolicy::select((string) $contact['sms']);
         $smsReady = $smsProvider === 'sms_ir' ? $this->providerReady('sms_ir') : $this->configuration->smsReady();
-        if (!$whatsappAttempted && !$studentWhatsAppPreferred && $this->allowed($eventKey, 'sms') && $smsProvider !== 'off' && $smsReady && (string) $contact['sms'] !== '') {
+        if (!$whatsappAttempted && !$studentWhatsAppPreferred && NotificationCatalogue::producesMobileChannel($eventKey, 'sms') && $this->allowed($eventKey, 'sms') && $smsProvider !== 'off' && $smsReady && (string) $contact['sms'] !== '') {
             $body = $this->smsBody($eventKey, $variables);
             if ($body === null) $results['sms'] = array('acknowledged' => false, 'permanent_failure' => 'sms_copy_unavailable');
             else try {$results['sms'] = $this->sendSms((string) $contact['sms'], (int) $row->id, $body, $smsProvider, $eventKey, $variables);}

@@ -1,42 +1,42 @@
 {
-    "generated_at": "2026-11-29T01:04:53+00:00",
+    "generated_at": "2026-11-29T01:40:08+00:00",
     "catalogue_version": "2026-11-19.3",
     "source": "platform/src/Integrations/Notifications/NotificationCatalogue.php + TelnyxTemplateRegistry.php",
     "scope": "Repository source of truth. Published versions, prepared drafts and Meta/Telnyx approval rows are live WordPress data and are listed under live_checks_outstanding.",
     "totals": {
-        "events": 87,
-        "supported_event_channel_combinations": 348,
-        "required_templates": 696,
-        "existing_valid_templates": 696,
+        "events": 77,
+        "supported_event_channel_combinations": 308,
+        "required_templates": 616,
+        "existing_valid_templates": 616,
         "missing_templates": 0,
         "invalid_templates": 0,
         "missing_translations": 0,
         "unpublished_canonical_templates": "live_check_required",
-        "missing_provider_mappings": 39,
+        "missing_provider_mappings": 34,
         "unsupported_routes": 0,
         "events_without_registered_producer": 0
     },
     "by_category": {
         "security": 2,
-        "lesson": 39,
-        "booking": 22,
+        "lesson": 38,
+        "booking": 13,
         "account": 13,
         "payment": 11
     },
     "by_recipient": {
-        "student": 41,
-        "teacher": 27,
-        "admin": 18,
+        "student": 36,
+        "teacher": 23,
+        "admin": 17,
         "guardian": 1
     },
     "events_per_channel": {
-        "website": 87,
-        "email": 87,
-        "whatsapp": 87,
-        "sms": 87
+        "website": 77,
+        "email": 77,
+        "whatsapp": 77,
+        "sms": 77
     },
     "implementation": {
-        "implemented": 77,
+        "implemented": 67,
         "partial": 10,
         "declared": 0
     },
@@ -66,14 +66,9 @@
         "attendance.missed_class_claim.teacher",
         "booking.cancelled.teacher",
         "booking.escalation.admin",
-        "booking.expired.teacher",
         "booking.hold.admin",
-        "booking.hold.teacher",
-        "booking.payment_conflict.admin",
-        "booking.payment_lapsed.teacher",
         "booking.payment_unreconciled.admin",
         "booking.referral.admin",
-        "booking.rescheduled.teacher",
         "consent.admin_attention.admin",
         "consent.guardian_required.guardian",
         "consent.policy_updated.student",
@@ -103,17 +98,6 @@
     ],
     "whatsapp_registry": [
         {
-            "provider_template": "delnavazan_booking_confirmation_v2_fa",
-            "event_key": "booking.requested.student",
-            "audience": "student",
-            "variable_order": [
-                "name",
-                "course",
-                "when",
-                "portal_url"
-            ]
-        },
-        {
             "provider_template": "delnavazan_intro_confirmed_v2_fa",
             "event_key": "booking.confirmed.student",
             "audience": "student",
@@ -134,17 +118,6 @@
                 "course",
                 "teacher",
                 "when",
-                "portal_url"
-            ]
-        },
-        {
-            "provider_template": "delnavazan_intro_declined_fa",
-            "event_key": "booking.declined.student",
-            "audience": "student",
-            "variable_order": [
-                "name",
-                "teacher",
-                "course",
                 "portal_url"
             ]
         },
@@ -185,7 +158,7 @@
         },
         {
             "provider_template": "delnavazan_intro_reminder_v1_fa",
-            "event_key": "lesson.intro_reminder.student",
+            "event_key": "booking.intro_reminder.student",
             "audience": "student",
             "variable_order": [
                 "name",
@@ -228,42 +201,6 @@
                 "name",
                 "course",
                 "teacher",
-                "portal_url"
-            ]
-        },
-        {
-            "provider_template": "delnavazan_intro_payment_lapsed_v2_fa",
-            "event_key": "booking.payment_lapsed.student",
-            "audience": "student",
-            "variable_order": [
-                "name",
-                "course",
-                "teacher",
-                "when",
-                "portal_url"
-            ]
-        },
-        {
-            "provider_template": "delnavazan_intro_payment_conflict_v2_fa",
-            "event_key": "booking.payment_conflict.student",
-            "audience": "student",
-            "variable_order": [
-                "name",
-                "course",
-                "teacher",
-                "when",
-                "portal_url"
-            ]
-        },
-        {
-            "provider_template": "delnavazan_intro_terminal_v2_fa",
-            "event_key": "booking.terminal.student",
-            "audience": "student",
-            "variable_order": [
-                "name",
-                "course",
-                "teacher",
-                "when",
                 "portal_url"
             ]
         },
@@ -862,7 +799,7 @@
         },
         {
             "event_key": "booking.cancelled.student",
-            "notification": "Intro Lesson Cancelled",
+            "notification": "Intro Cancelled",
             "category": "booking",
             "task": "enrolment_booking",
             "recipient": "student",
@@ -929,7 +866,7 @@
         },
         {
             "event_key": "booking.cancelled.teacher",
-            "notification": "Intro Lesson Cancelled",
+            "notification": "Intro Cancelled",
             "category": "booking",
             "task": "enrolment_booking",
             "recipient": "teacher",
@@ -1062,73 +999,6 @@
             }
         },
         {
-            "event_key": "booking.declined.student",
-            "notification": "Intro Lesson Declined",
-            "category": "booking",
-            "task": "enrolment_booking",
-            "recipient": "student",
-            "producer": "BookingTeacherResponseService",
-            "producer_registered": true,
-            "producer_class_found": true,
-            "implementation": "implemented",
-            "delivery_authority": "queue",
-            "channels": [
-                "website",
-                "email",
-                "whatsapp",
-                "sms"
-            ],
-            "review_outstanding": [],
-            "templates": {
-                "website.fa-IR": {
-                    "template_key": "booking.declined.student.website.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "website.en": {
-                    "template_key": "booking.declined.student.website.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.fa-IR": {
-                    "template_key": "booking.declined.student.email.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.en": {
-                    "template_key": "booking.declined.student.email.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.fa-IR": {
-                    "template_key": "booking.declined.student.whatsapp.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.en": {
-                    "template_key": "booking.declined.student.whatsapp.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.fa-IR": {
-                    "template_key": "booking.declined.student.sms.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.en": {
-                    "template_key": "booking.declined.student.sms.en",
-                    "status": "present",
-                    "errors": []
-                }
-            },
-            "provider": {
-                "whatsapp_registry_name": "delnavazan_intro_declined_fa",
-                "whatsapp_state": "registry_present_discovery_unverified",
-                "sms_registry_key": "account_referral",
-                "sms_state": "approved_template_mapped"
-            }
-        },
-        {
             "event_key": "booking.escalation.admin",
             "notification": "Intro Booking Escalated",
             "category": "booking",
@@ -1184,73 +1054,6 @@
                 },
                 "sms.en": {
                     "template_key": "booking.escalation.admin.sms.en",
-                    "status": "present",
-                    "errors": []
-                }
-            },
-            "provider": {
-                "whatsapp_registry_name": null,
-                "whatsapp_state": "not_mapped",
-                "sms_registry_key": "account_referral",
-                "sms_state": "approved_template_mapped"
-            }
-        },
-        {
-            "event_key": "booking.expired.teacher",
-            "notification": "Intro Offer Expired",
-            "category": "booking",
-            "task": "enrolment_booking",
-            "recipient": "teacher",
-            "producer": "BookingAllocationWorker",
-            "producer_registered": true,
-            "producer_class_found": true,
-            "implementation": "implemented",
-            "delivery_authority": "queue",
-            "channels": [
-                "website",
-                "email",
-                "whatsapp",
-                "sms"
-            ],
-            "review_outstanding": [],
-            "templates": {
-                "website.fa-IR": {
-                    "template_key": "booking.expired.teacher.website.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "website.en": {
-                    "template_key": "booking.expired.teacher.website.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.fa-IR": {
-                    "template_key": "booking.expired.teacher.email.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.en": {
-                    "template_key": "booking.expired.teacher.email.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.fa-IR": {
-                    "template_key": "booking.expired.teacher.whatsapp.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.en": {
-                    "template_key": "booking.expired.teacher.whatsapp.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.fa-IR": {
-                    "template_key": "booking.expired.teacher.sms.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.en": {
-                    "template_key": "booking.expired.teacher.sms.en",
                     "status": "present",
                     "errors": []
                 }
@@ -1330,12 +1133,12 @@
             }
         },
         {
-            "event_key": "booking.hold.teacher",
-            "notification": "Intro Request Held for You",
+            "event_key": "booking.intro_reminder.student",
+            "notification": "Intro Class Reminder",
             "category": "booking",
             "task": "enrolment_booking",
-            "recipient": "teacher",
-            "producer": "BookingAllocationService",
+            "recipient": "student",
+            "producer": "IntroReminderWorker",
             "producer_registered": true,
             "producer_class_found": true,
             "implementation": "implemented",
@@ -1349,49 +1152,49 @@
             "review_outstanding": [],
             "templates": {
                 "website.fa-IR": {
-                    "template_key": "booking.hold.teacher.website.fa-IR",
+                    "template_key": "booking.intro_reminder.student.website.fa-IR",
                     "status": "present",
                     "errors": []
                 },
                 "website.en": {
-                    "template_key": "booking.hold.teacher.website.en",
+                    "template_key": "booking.intro_reminder.student.website.en",
                     "status": "present",
                     "errors": []
                 },
                 "email.fa-IR": {
-                    "template_key": "booking.hold.teacher.email.fa-IR",
+                    "template_key": "booking.intro_reminder.student.email.fa-IR",
                     "status": "present",
                     "errors": []
                 },
                 "email.en": {
-                    "template_key": "booking.hold.teacher.email.en",
+                    "template_key": "booking.intro_reminder.student.email.en",
                     "status": "present",
                     "errors": []
                 },
                 "whatsapp.fa-IR": {
-                    "template_key": "booking.hold.teacher.whatsapp.fa-IR",
+                    "template_key": "booking.intro_reminder.student.whatsapp.fa-IR",
                     "status": "present",
                     "errors": []
                 },
                 "whatsapp.en": {
-                    "template_key": "booking.hold.teacher.whatsapp.en",
+                    "template_key": "booking.intro_reminder.student.whatsapp.en",
                     "status": "present",
                     "errors": []
                 },
                 "sms.fa-IR": {
-                    "template_key": "booking.hold.teacher.sms.fa-IR",
+                    "template_key": "booking.intro_reminder.student.sms.fa-IR",
                     "status": "present",
                     "errors": []
                 },
                 "sms.en": {
-                    "template_key": "booking.hold.teacher.sms.en",
+                    "template_key": "booking.intro_reminder.student.sms.en",
                     "status": "present",
                     "errors": []
                 }
             },
             "provider": {
-                "whatsapp_registry_name": null,
-                "whatsapp_state": "not_mapped",
+                "whatsapp_registry_name": "delnavazan_intro_reminder_v1_fa",
+                "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
             }
@@ -1460,274 +1263,6 @@
                 "whatsapp_registry_name": "delnavazan_teacher_new_booking_v2_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "intro_booking_request",
-                "sms_state": "approved_template_mapped"
-            }
-        },
-        {
-            "event_key": "booking.payment_conflict.admin",
-            "notification": "Intro Payment Slot Conflict",
-            "category": "booking",
-            "task": "enrolment_booking",
-            "recipient": "admin",
-            "producer": "IntroPaymentService",
-            "producer_registered": true,
-            "producer_class_found": true,
-            "implementation": "implemented",
-            "delivery_authority": "queue",
-            "channels": [
-                "website",
-                "email",
-                "whatsapp",
-                "sms"
-            ],
-            "review_outstanding": [],
-            "templates": {
-                "website.fa-IR": {
-                    "template_key": "booking.payment_conflict.admin.website.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "website.en": {
-                    "template_key": "booking.payment_conflict.admin.website.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.fa-IR": {
-                    "template_key": "booking.payment_conflict.admin.email.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.en": {
-                    "template_key": "booking.payment_conflict.admin.email.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.fa-IR": {
-                    "template_key": "booking.payment_conflict.admin.whatsapp.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.en": {
-                    "template_key": "booking.payment_conflict.admin.whatsapp.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.fa-IR": {
-                    "template_key": "booking.payment_conflict.admin.sms.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.en": {
-                    "template_key": "booking.payment_conflict.admin.sms.en",
-                    "status": "present",
-                    "errors": []
-                }
-            },
-            "provider": {
-                "whatsapp_registry_name": null,
-                "whatsapp_state": "not_mapped",
-                "sms_registry_key": "account_referral",
-                "sms_state": "approved_template_mapped"
-            }
-        },
-        {
-            "event_key": "booking.payment_conflict.student",
-            "notification": "Intro Payment Slot Conflict",
-            "category": "booking",
-            "task": "enrolment_booking",
-            "recipient": "student",
-            "producer": "IntroPaymentService",
-            "producer_registered": true,
-            "producer_class_found": true,
-            "implementation": "implemented",
-            "delivery_authority": "queue",
-            "channels": [
-                "website",
-                "email",
-                "whatsapp",
-                "sms"
-            ],
-            "review_outstanding": [],
-            "templates": {
-                "website.fa-IR": {
-                    "template_key": "booking.payment_conflict.student.website.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "website.en": {
-                    "template_key": "booking.payment_conflict.student.website.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.fa-IR": {
-                    "template_key": "booking.payment_conflict.student.email.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.en": {
-                    "template_key": "booking.payment_conflict.student.email.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.fa-IR": {
-                    "template_key": "booking.payment_conflict.student.whatsapp.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.en": {
-                    "template_key": "booking.payment_conflict.student.whatsapp.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.fa-IR": {
-                    "template_key": "booking.payment_conflict.student.sms.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.en": {
-                    "template_key": "booking.payment_conflict.student.sms.en",
-                    "status": "present",
-                    "errors": []
-                }
-            },
-            "provider": {
-                "whatsapp_registry_name": "delnavazan_intro_payment_conflict_v2_fa",
-                "whatsapp_state": "registry_present_discovery_unverified",
-                "sms_registry_key": "account_referral",
-                "sms_state": "approved_template_mapped"
-            }
-        },
-        {
-            "event_key": "booking.payment_lapsed.student",
-            "notification": "Intro Payment Deadline Lapsed",
-            "category": "booking",
-            "task": "enrolment_booking",
-            "recipient": "student",
-            "producer": "IntroPaymentExpiryWorker",
-            "producer_registered": true,
-            "producer_class_found": true,
-            "implementation": "implemented",
-            "delivery_authority": "queue",
-            "channels": [
-                "website",
-                "email",
-                "whatsapp",
-                "sms"
-            ],
-            "review_outstanding": [],
-            "templates": {
-                "website.fa-IR": {
-                    "template_key": "booking.payment_lapsed.student.website.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "website.en": {
-                    "template_key": "booking.payment_lapsed.student.website.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.fa-IR": {
-                    "template_key": "booking.payment_lapsed.student.email.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.en": {
-                    "template_key": "booking.payment_lapsed.student.email.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.fa-IR": {
-                    "template_key": "booking.payment_lapsed.student.whatsapp.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.en": {
-                    "template_key": "booking.payment_lapsed.student.whatsapp.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.fa-IR": {
-                    "template_key": "booking.payment_lapsed.student.sms.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.en": {
-                    "template_key": "booking.payment_lapsed.student.sms.en",
-                    "status": "present",
-                    "errors": []
-                }
-            },
-            "provider": {
-                "whatsapp_registry_name": "delnavazan_intro_payment_lapsed_v2_fa",
-                "whatsapp_state": "registry_present_discovery_unverified",
-                "sms_registry_key": "account_referral",
-                "sms_state": "approved_template_mapped"
-            }
-        },
-        {
-            "event_key": "booking.payment_lapsed.teacher",
-            "notification": "Intro Payment Deadline Lapsed",
-            "category": "booking",
-            "task": "enrolment_booking",
-            "recipient": "teacher",
-            "producer": "IntroPaymentExpiryWorker",
-            "producer_registered": true,
-            "producer_class_found": true,
-            "implementation": "implemented",
-            "delivery_authority": "queue",
-            "channels": [
-                "website",
-                "email",
-                "whatsapp",
-                "sms"
-            ],
-            "review_outstanding": [],
-            "templates": {
-                "website.fa-IR": {
-                    "template_key": "booking.payment_lapsed.teacher.website.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "website.en": {
-                    "template_key": "booking.payment_lapsed.teacher.website.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.fa-IR": {
-                    "template_key": "booking.payment_lapsed.teacher.email.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.en": {
-                    "template_key": "booking.payment_lapsed.teacher.email.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.fa-IR": {
-                    "template_key": "booking.payment_lapsed.teacher.whatsapp.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.en": {
-                    "template_key": "booking.payment_lapsed.teacher.whatsapp.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.fa-IR": {
-                    "template_key": "booking.payment_lapsed.teacher.sms.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.en": {
-                    "template_key": "booking.payment_lapsed.teacher.sms.en",
-                    "status": "present",
-                    "errors": []
-                }
-            },
-            "provider": {
-                "whatsapp_registry_name": null,
-                "whatsapp_state": "not_mapped",
-                "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
             }
         },
@@ -1866,73 +1401,6 @@
             }
         },
         {
-            "event_key": "booking.requested.student",
-            "notification": "Intro Lesson Request Received",
-            "category": "booking",
-            "task": "enrolment_booking",
-            "recipient": "student",
-            "producer": "BookingRequestSubmissionService",
-            "producer_registered": true,
-            "producer_class_found": true,
-            "implementation": "implemented",
-            "delivery_authority": "queue",
-            "channels": [
-                "website",
-                "email",
-                "whatsapp",
-                "sms"
-            ],
-            "review_outstanding": [],
-            "templates": {
-                "website.fa-IR": {
-                    "template_key": "booking.requested.student.website.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "website.en": {
-                    "template_key": "booking.requested.student.website.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.fa-IR": {
-                    "template_key": "booking.requested.student.email.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.en": {
-                    "template_key": "booking.requested.student.email.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.fa-IR": {
-                    "template_key": "booking.requested.student.whatsapp.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.en": {
-                    "template_key": "booking.requested.student.whatsapp.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.fa-IR": {
-                    "template_key": "booking.requested.student.sms.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.en": {
-                    "template_key": "booking.requested.student.sms.en",
-                    "status": "present",
-                    "errors": []
-                }
-            },
-            "provider": {
-                "whatsapp_registry_name": "delnavazan_booking_confirmation_v2_fa",
-                "whatsapp_state": "registry_present_discovery_unverified",
-                "sms_registry_key": "account_referral",
-                "sms_state": "approved_template_mapped"
-            }
-        },
-        {
             "event_key": "booking.rescheduled.student",
             "notification": "Intro Lesson Rescheduled",
             "category": "booking",
@@ -2000,73 +1468,6 @@
             }
         },
         {
-            "event_key": "booking.rescheduled.teacher",
-            "notification": "Intro Lesson Rescheduled",
-            "category": "booking",
-            "task": "enrolment_booking",
-            "recipient": "teacher",
-            "producer": "IntroLessonLifecycleService",
-            "producer_registered": true,
-            "producer_class_found": true,
-            "implementation": "implemented",
-            "delivery_authority": "queue",
-            "channels": [
-                "website",
-                "email",
-                "whatsapp",
-                "sms"
-            ],
-            "review_outstanding": [],
-            "templates": {
-                "website.fa-IR": {
-                    "template_key": "booking.rescheduled.teacher.website.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "website.en": {
-                    "template_key": "booking.rescheduled.teacher.website.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.fa-IR": {
-                    "template_key": "booking.rescheduled.teacher.email.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.en": {
-                    "template_key": "booking.rescheduled.teacher.email.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.fa-IR": {
-                    "template_key": "booking.rescheduled.teacher.whatsapp.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.en": {
-                    "template_key": "booking.rescheduled.teacher.whatsapp.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.fa-IR": {
-                    "template_key": "booking.rescheduled.teacher.sms.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.en": {
-                    "template_key": "booking.rescheduled.teacher.sms.en",
-                    "status": "present",
-                    "errors": []
-                }
-            },
-            "provider": {
-                "whatsapp_registry_name": null,
-                "whatsapp_state": "not_mapped",
-                "sms_registry_key": "account_referral",
-                "sms_state": "approved_template_mapped"
-            }
-        },
-        {
             "event_key": "booking.submitted.admin",
             "notification": "New Intro Booking Received",
             "category": "booking",
@@ -2128,73 +1529,6 @@
             },
             "provider": {
                 "whatsapp_registry_name": "delnavazan_admin_new_intro_v3_fa",
-                "whatsapp_state": "registry_present_discovery_unverified",
-                "sms_registry_key": "account_referral",
-                "sms_state": "approved_template_mapped"
-            }
-        },
-        {
-            "event_key": "booking.terminal.student",
-            "notification": "Intro Request Terminal Expiry",
-            "category": "booking",
-            "task": "enrolment_booking",
-            "recipient": "student",
-            "producer": "BookingAllocationService",
-            "producer_registered": true,
-            "producer_class_found": true,
-            "implementation": "implemented",
-            "delivery_authority": "queue",
-            "channels": [
-                "website",
-                "email",
-                "whatsapp",
-                "sms"
-            ],
-            "review_outstanding": [],
-            "templates": {
-                "website.fa-IR": {
-                    "template_key": "booking.terminal.student.website.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "website.en": {
-                    "template_key": "booking.terminal.student.website.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.fa-IR": {
-                    "template_key": "booking.terminal.student.email.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.en": {
-                    "template_key": "booking.terminal.student.email.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.fa-IR": {
-                    "template_key": "booking.terminal.student.whatsapp.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.en": {
-                    "template_key": "booking.terminal.student.whatsapp.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.fa-IR": {
-                    "template_key": "booking.terminal.student.sms.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.en": {
-                    "template_key": "booking.terminal.student.sms.en",
-                    "status": "present",
-                    "errors": []
-                }
-            },
-            "provider": {
-                "whatsapp_registry_name": "delnavazan_intro_terminal_v2_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
@@ -3140,73 +2474,6 @@
                 "whatsapp_state": "not_mapped",
                 "sms_registry_key": null,
                 "sms_state": "dedicated_secure_route"
-            }
-        },
-        {
-            "event_key": "lesson.intro_reminder.student",
-            "notification": "Intro Class Reminder",
-            "category": "lesson",
-            "task": "classes_scheduling",
-            "recipient": "student",
-            "producer": "IntroReminderWorker",
-            "producer_registered": true,
-            "producer_class_found": true,
-            "implementation": "implemented",
-            "delivery_authority": "queue",
-            "channels": [
-                "website",
-                "email",
-                "whatsapp",
-                "sms"
-            ],
-            "review_outstanding": [],
-            "templates": {
-                "website.fa-IR": {
-                    "template_key": "lesson.intro_reminder.student.website.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "website.en": {
-                    "template_key": "lesson.intro_reminder.student.website.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.fa-IR": {
-                    "template_key": "lesson.intro_reminder.student.email.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "email.en": {
-                    "template_key": "lesson.intro_reminder.student.email.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.fa-IR": {
-                    "template_key": "lesson.intro_reminder.student.whatsapp.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "whatsapp.en": {
-                    "template_key": "lesson.intro_reminder.student.whatsapp.en",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.fa-IR": {
-                    "template_key": "lesson.intro_reminder.student.sms.fa-IR",
-                    "status": "present",
-                    "errors": []
-                },
-                "sms.en": {
-                    "template_key": "lesson.intro_reminder.student.sms.en",
-                    "status": "present",
-                    "errors": []
-                }
-            },
-            "provider": {
-                "whatsapp_registry_name": "delnavazan_intro_reminder_v1_fa",
-                "whatsapp_state": "registry_present_discovery_unverified",
-                "sms_registry_key": "account_referral",
-                "sms_state": "approved_template_mapped"
             }
         },
         {

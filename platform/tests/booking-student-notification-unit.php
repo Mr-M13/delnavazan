@@ -30,7 +30,7 @@ namespace Delnavazan\Platform\Core\Infrastructure\Repository {
                 'delivery_state'=>'declined','lifecycle_status'=>'closed','resolution_state'=>'teacher_declined','confirmation_state'=>'',
                 'email'=>'student@example.test','student_email'=>'student@example.test','student_id'=>55,'full_name'=>'Student','teacher_name'=>'Teacher','course_name'=>'Course',
                 'confirmation_record_id'=>null,'student_timezone'=>'Australia/Brisbane','schedule_timezone'=>'Australia/Brisbane',
-                'starts_at_utc'=>null,'ends_at_utc'=>null,
+                'starts_at_utc'=>'2026-11-10 13:30:00','ends_at_utc'=>'2026-11-10 14:30:00',
             );
         }
         public function begin(): void {}
@@ -74,9 +74,9 @@ namespace {
     $messageIds=array_values(array_filter($mailCalls[0]['headers'],static fn(string $header):bool=>str_starts_with($header,'Message-ID:')));
     $assert(count($messageIds)===1&&str_contains($messageIds[0],strtolower((string)$repository->row->uid)),'Each retry must carry a stable notification Message-ID.');
     $mobile=\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls;
-    $assert(count($mobile)===1&&$mobile[0]['notification_id']===81&&$mobile[0]['event_key']==='booking.declined.student','Every booking notification must reach the mobile dispatcher with its event key.');
+    $assert(count($mobile)===1&&$mobile[0]['notification_id']===81&&$mobile[0]['event_key']==='booking.cancelled.student','Every booking notification must reach the mobile dispatcher with its event key.');
     $studentPortal=\Delnavazan\Platform\Core\Application\PortalNotificationRecorder::$calls;
-    $assert(count($studentPortal)===1&&$studentPortal[0]['audience']==='student'&&$studentPortal[0]['event']==='booking.declined.student'&&$studentPortal[0]['id']===55,'A resolved student must receive a portal notification for a booking update.');
+    $assert(count($studentPortal)===1&&$studentPortal[0]['audience']==='student'&&$studentPortal[0]['event']==='booking.cancelled.student'&&$studentPortal[0]['id']===55,'A resolved student must receive a portal notification for a booking update.');
 
     \Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary::$emailEnabled=false;
     $disabledEmail=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository();

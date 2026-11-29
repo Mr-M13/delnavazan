@@ -625,18 +625,18 @@ namespace {
     $fail('editorial approval never unlocks an unmapped provider route', $approvedWhatsApp['allowed'] === false && str_contains((string) $approvedWhatsApp['reason'], 'Meta'));
 
     /* 11a. Bulk publication needs an explicit editorial approval bound to the exact copy. */
-    $fail('an unapproved operational draft is not publishable in bulk', $library->draftReviewPolicy('booking.declined.student', 'email', 'fa-IR')['allowed'] === false && str_contains($library->draftReviewPolicy('booking.declined.student', 'email', 'fa-IR')['reason'], 'approved'));
-    $fail('no approval exists before one is granted', $library->draftApproval('booking.declined.student', 'email', 'fa-IR') === null);
-    $library->approveDraft('booking.declined.student', 'email', 'fa-IR');
-    $approved = $library->draftApproval('booking.declined.student', 'email', 'fa-IR');
+    $fail('an unapproved operational draft is not publishable in bulk', $library->draftReviewPolicy('booking.cancelled.student', 'email', 'fa-IR')['allowed'] === false && str_contains($library->draftReviewPolicy('booking.cancelled.student', 'email', 'fa-IR')['reason'], 'approved'));
+    $fail('no approval exists before one is granted', $library->draftApproval('booking.cancelled.student', 'email', 'fa-IR') === null);
+    $library->approveDraft('booking.cancelled.student', 'email', 'fa-IR');
+    $approved = $library->draftApproval('booking.cancelled.student', 'email', 'fa-IR');
     $fail('an approval records its actor and copy digest', is_array($approved) && (int) $approved['approved_by'] === 7 && strlen((string) $approved['digest']) === 64);
-    $fail('an approved operational draft becomes publishable', $library->draftReviewPolicy('booking.declined.student', 'email', 'fa-IR')['allowed'] === true);
-    $approvedDraft = $library->workingCopy('booking.declined.student', 'email', 'fa-IR')['draft'];
-    $library->saveDraft('booking.declined.student', 'email', 'fa-IR', (string) $approvedDraft['subject'], (string) $approvedDraft['body'] . "\n" . 'با احترام، دلنوازان');
-    $fail('editing approved copy invalidates the approval', $library->draftApproval('booking.declined.student', 'email', 'fa-IR') === null && $library->draftReviewPolicy('booking.declined.student', 'email', 'fa-IR')['allowed'] === false);
-    $library->discardDraft('booking.declined.student', 'email', 'fa-IR');
-    $fail('discarding a draft removes its approval', $library->draftApproval('booking.declined.student', 'email', 'fa-IR') === null);
-    $library->saveDraft('booking.declined.student', 'email', 'fa-IR', (string) $approvedDraft['subject'], (string) $approvedDraft['body']);
+    $fail('an approved operational draft becomes publishable', $library->draftReviewPolicy('booking.cancelled.student', 'email', 'fa-IR')['allowed'] === true);
+    $approvedDraft = $library->workingCopy('booking.cancelled.student', 'email', 'fa-IR')['draft'];
+    $library->saveDraft('booking.cancelled.student', 'email', 'fa-IR', (string) $approvedDraft['subject'], (string) $approvedDraft['body'] . "\n" . 'با احترام، دلنوازان');
+    $fail('editing approved copy invalidates the approval', $library->draftApproval('booking.cancelled.student', 'email', 'fa-IR') === null && $library->draftReviewPolicy('booking.cancelled.student', 'email', 'fa-IR')['allowed'] === false);
+    $library->discardDraft('booking.cancelled.student', 'email', 'fa-IR');
+    $fail('discarding a draft removes its approval', $library->draftApproval('booking.cancelled.student', 'email', 'fa-IR') === null);
+    $library->saveDraft('booking.cancelled.student', 'email', 'fa-IR', (string) $approvedDraft['subject'], (string) $approvedDraft['body']);
 
     /* 11b. The provider gate is a whitelist: only a positively mapped template may be published. */
     $providerLibrary = $library;
@@ -693,21 +693,21 @@ namespace {
     $fail('a contract mismatch still exposes the approved provider body', str_contains((string)($mismatchEvidence['primary']['template_text']??''),'{{4}}'));
     $fail('the English route does not claim the Persian registered template name', $mismatchLibrary->providerEvidence('booking.confirmed.student','en')['expected_name']===null);
 
-    $fail('operational drafts still require approval', $library->draftReviewPolicy('booking.declined.student', 'email', 'fa-IR')['allowed'] === false);
-    $library->approveDraft('booking.declined.student', 'email', 'fa-IR');
-    $fail('an approved operational draft is publishable', $library->draftReviewPolicy('booking.declined.student', 'email', 'fa-IR')['allowed'] === true);
-    $historyBefore = count($library->history('booking.declined.student', 'email', 'fa-IR'));
+    $fail('operational drafts still require approval', $library->draftReviewPolicy('booking.cancelled.student', 'email', 'fa-IR')['allowed'] === false);
+    $library->approveDraft('booking.cancelled.student', 'email', 'fa-IR');
+    $fail('an approved operational draft is publishable', $library->draftReviewPolicy('booking.cancelled.student', 'email', 'fa-IR')['allowed'] === true);
+    $historyBefore = count($library->history('booking.cancelled.student', 'email', 'fa-IR'));
     $bulk = $library->publishReviewedDrafts();
     $blockedKeys = array_column($bulk['blocked'], 'template_key');
-    $fail('bulk publishing activates approved operational copy', in_array('booking.declined.student.email.fa-IR', $bulk['published'], true));
-    $fail('bulk publishing still adds exactly one immutable version per template', count($library->history('booking.declined.student', 'email', 'fa-IR')) === $historyBefore + 1);
-    $fail('publishing consumes the approval', $library->draftApproval('booking.declined.student', 'email', 'fa-IR') === null);
+    $fail('bulk publishing activates approved operational copy', in_array('booking.cancelled.student.email.fa-IR', $bulk['published'], true));
+    $fail('bulk publishing still adds exactly one immutable version per template', count($library->history('booking.cancelled.student', 'email', 'fa-IR')) === $historyBefore + 1);
+    $fail('publishing consumes the approval', $library->draftApproval('booking.cancelled.student', 'email', 'fa-IR') === null);
     $fail('an unapproved draft is never bulk-published', in_array('payment.failed.student.email.fa-IR', $blockedKeys, true));
     $fail('security drafts are never bulk-published', in_array('account.claim_issued.student.email.fa-IR', $blockedKeys, true));
     $fail('provider-pending drafts are never bulk-published', in_array('lesson.reminder.student.whatsapp.fa-IR', $blockedKeys, true));
-    $fail('publishing a template never enables its channel', $library->eventChannelEnabled('booking.declined.student', 'website') === true && $library->eventChannelEnabled('lesson.reminder.student', 'whatsapp') === false);
+    $fail('publishing a template never enables its channel', $library->eventChannelEnabled('booking.cancelled.student', 'website') === true && $library->eventChannelEnabled('lesson.reminder.student', 'whatsapp') === false);
     $publishedAgain = $library->publishReviewedDrafts();
-    $fail('a second bulk publish does not duplicate versions', in_array('booking.declined.student.email.fa-IR', $publishedAgain['published'], true) === false && count($library->history('booking.declined.student', 'email', 'fa-IR')) === $historyBefore + 1);
+    $fail('a second bulk publish does not duplicate versions', in_array('booking.cancelled.student.email.fa-IR', $publishedAgain['published'], true) === false && count($library->history('booking.cancelled.student', 'email', 'fa-IR')) === $historyBefore + 1);
     $coverage = $library->coverageReport();
     $fail('the coverage report accounts for every supported template', $coverage['required'] === $coverage['copy_present'] && $coverage['copy_missing'] === 0);
     $fail('the coverage report tracks prepared and approved drafts separately', isset($coverage['drafts'], $coverage['drafts_approved']) && $coverage['drafts'] > $coverage['drafts_approved']);
@@ -845,7 +845,7 @@ namespace {
     /* 15. The administration projection keeps six independent facts per notification. */
     $lifecycleMethod = new \ReflectionMethod($controllerClass, 'lifecycleSummary');
     $lifecycleMethod->setAccessible(true);
-    $publishedEvent = $lifecycleMethod->invoke(null, $library, 'booking.declined.student', array('email', 'website'));
+    $publishedEvent = $lifecycleMethod->invoke(null, $library, 'booking.cancelled.student', array('email', 'website'));
     $fail('every readiness dimension is reported separately', array_keys($publishedEvent) === array('Catalogue copy', 'Drafts', 'Publication', 'Approvals', 'Delivery', 'Producer'));
     $fail('complete copy is reported as complete, not as readiness to send', $publishedEvent['Catalogue copy']['text'] === 'Complete in both languages');
     $fail('publication is reported independently of copy', str_contains($publishedEvent['Publication']['text'], 'published'));

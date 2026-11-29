@@ -40,8 +40,8 @@ namespace {
     /* Read shape: the summary separates queue, hand-off and confirmed delivery. */
     $GLOBALS['wpdb']->rows=array(
         (object)array('event_key'=>'booking.confirmed.student','state'=>'handed_off','attempt_count'=>1,'handed_off_at'=>'2026-10-30 09:00:00','last_error_code'=>null,'updated_at'=>'2026-10-30 09:00:00','subject_id'=>44),
-        (object)array('event_key'=>'booking.declined.student','state'=>'queued','attempt_count'=>0,'handed_off_at'=>null,'last_error_code'=>null,'updated_at'=>'2026-10-30 09:01:00','subject_id'=>44),
-        (object)array('event_key'=>'booking.requested.student','state'=>'failed','attempt_count'=>3,'handed_off_at'=>null,'last_error_code'=>'send_refused','updated_at'=>'2026-10-30 09:02:00','subject_id'=>44),
+        (object)array('event_key'=>'booking.cancelled.student','state'=>'queued','attempt_count'=>0,'handed_off_at'=>null,'last_error_code'=>null,'updated_at'=>'2026-10-30 09:01:00','subject_id'=>44),
+        (object)array('event_key'=>'booking.rescheduled.student','state'=>'failed','attempt_count'=>3,'handed_off_at'=>null,'last_error_code'=>'send_refused','updated_at'=>'2026-10-30 09:02:00','subject_id'=>44),
     );
     $status=(new Status())->forBookingRequest(44);
     $fail('hand-off counted',($status['summary'][Status::HANDED_OFF]??0)===1);

@@ -64,10 +64,10 @@ $settings = new DznBookingAdapterSettings(array(
     'sms' => array('api_key' => 'test-key', 'messaging_profile_id' => 'profile-1', 'sender_id' => '+15550000001'),
     'whatsapp' => array('sender_id' => '+15550000001', 'messaging_profile_id' => 'profile-1'),
 ));
-$definition = TelnyxTemplateRegistry::definitions()['delnavazan_booking_confirmation_v2_fa'];
+$definition = TelnyxTemplateRegistry::definitions()['delnavazan_intro_cancelled_fa'];
 $template = (object) array(
-    'provider' => 'telnyx', 'template_name' => 'delnavazan_booking_confirmation_v2_fa', 'language' => 'fa',
-    'status' => 'APPROVED', 'category' => 'UTILITY', 'event_key' => 'booking.requested.student', 'audience' => 'student',
+    'provider' => 'telnyx', 'template_name' => 'delnavazan_intro_cancelled_fa', 'language' => 'fa',
+    'status' => 'APPROVED', 'category' => 'UTILITY', 'event_key' => 'booking.cancelled.student', 'audience' => 'student',
     'variable_order' => implode(',', $definition['variable_order']),
 );
 $provider = new DznBookingProviderRepository(array($template));
@@ -79,16 +79,16 @@ $http = static function (string $url, array $args) use (&$requests): object {
 };
 
 $whatsApp = new TelnyxWhatsAppAdapter($settings, $http, $provider, null, null, null, $authority);
-$result = $whatsApp->sendBookingNotification('09123456789', 81, 'booking.requested.student', array('name' => 'باران', 'course' => 'تار', 'when' => 'شنبه ۱۰ آبان', 'portal_url' => 'https://example.invalid/student-portal/'));
+$result = $whatsApp->sendBookingNotification('09123456789', 81, 'booking.cancelled.student', array('name' => 'باران', 'course' => 'تار', 'teacher' => 'استاد ندا', 'when' => 'شنبه ۱۰ آبان', 'portal_url' => 'https://example.invalid/student-portal/'));
 $assert(($result['acknowledged'] ?? false) === true, 'booking WhatsApp hand-off must be acknowledged');
 $assert(count($requests) === 1 && $requests[0]['url'] === 'https://api.telnyx.com/v2/messages/whatsapp', 'WhatsApp must use the Telnyx WhatsApp endpoint');
 $payload = json_decode($requests[0]['args']['body'], true);
 $params = $payload['whatsapp_message']['template']['components'][0]['parameters'] ?? array();
-$assert(array_column($params, 'text') === array('باران', 'تار', 'شنبه ۱۰ آبان', 'https://example.invalid/student-portal/'), 'booking WhatsApp must follow the approved registry variable order');
+$assert(array_column($params, 'text') === array('باران', 'تار', 'استاد ندا', 'شنبه ۱۰ آبان', 'https://example.invalid/student-portal/'), 'booking WhatsApp must follow the approved registry variable order');
 $assert(($payload['to'] ?? '') === '+989123456789', 'booking WhatsApp must normalise the destination');
 $assert(isset($provider->messages['81:0:whatsapp']) && $provider->messages['81:0:whatsapp']->channel === 'whatsapp', 'booking WhatsApp must correlate the provider reference with attempt_id 0');
 
-$again = $whatsApp->sendBookingNotification('09123456789', 81, 'booking.requested.student', array('name' => 'باران', 'course' => 'تار', 'when' => 'شنبه ۱۰ آبان', 'portal_url' => 'https://example.invalid/student-portal/'));
+$again = $whatsApp->sendBookingNotification('09123456789', 81, 'booking.cancelled.student', array('name' => 'باران', 'course' => 'تار', 'teacher' => 'استاد ندا', 'when' => 'شنبه ۱۰ آبان', 'portal_url' => 'https://example.invalid/student-portal/'));
 $assert(($again['idempotent'] ?? false) === true && count($requests) === 1, 'a repeated booking hand-off must not call the provider twice');
 
 $smsProvider = new DznBookingProviderRepository();
@@ -110,7 +110,7 @@ $assert(($smsAgain['idempotent'] ?? false) === true && count($smsRequests) === 1
  * SMS and WhatsApp can share one notification row. A provider reference recorded by one channel
  * must never make the other channel look already delivered: both are independent methods.
  */
-$sharedParams = array('name' => 'باران', 'course' => 'تار', 'when' => 'شنبه ۱۰ آبان', 'portal_url' => 'https://example.invalid/student-portal/');
+$sharedParams = array('name' => 'باران', 'course' => 'تار', 'teacher' => 'استاد ندا', 'when' => 'شنبه ۱۰ آبان', 'portal_url' => 'https://example.invalid/student-portal/');
 $shared = new DznBookingProviderRepository(array($template));
 $sharedAuthority = new TelnyxTemplateAuthority($shared);
 $sharedSmsRequests = array(); $sharedWaRequests = array();
@@ -125,7 +125,7 @@ $sharedWaHttp = static function (string $url, array $args) use (&$sharedWaReques
 $sharedSms = new TelnyxSmsAdapter($settings, $sharedSmsHttp, $shared);
 $sharedWa = new TelnyxWhatsAppAdapter($settings, $sharedWaHttp, $shared, null, null, null, $sharedAuthority);
 $sharedSms->sendBookingNotification('+61412345678', 90, 'SMS first');
-$waAfterSms = $sharedWa->sendBookingNotification('+61412345678', 90, 'booking.requested.student', $sharedParams);
+$waAfterSms = $sharedWa->sendBookingNotification('+61412345678', 90, 'booking.cancelled.student', $sharedParams);
 $assert(($waAfterSms['acknowledged'] ?? false) === true && ($waAfterSms['idempotent'] ?? false) === false, 'WhatsApp must still send when SMS already used the same notification row');
 $assert(count($sharedWaRequests) === 1, 'WhatsApp must reach the provider once even after an SMS hand-off');
 $assert(isset($shared->messages['90:0:sms'], $shared->messages['90:0:whatsapp']), 'both channel references must be correlated separately');
@@ -143,7 +143,7 @@ $sharedReverseSmsHttp = static function (string $url, array $args) use (&$shared
 };
 $sharedReverseWa = new TelnyxWhatsAppAdapter($settings, $sharedReverseWaHttp, $sharedReverse, null, null, null, $sharedReverseAuthority);
 $sharedReverseSms = new TelnyxSmsAdapter($settings, $sharedReverseSmsHttp, $sharedReverse);
-$sharedReverseWa->sendBookingNotification('+61412345678', 91, 'booking.requested.student', $sharedParams);
+$sharedReverseWa->sendBookingNotification('+61412345678', 91, 'booking.cancelled.student', $sharedParams);
 $smsAfterWa = $sharedReverseSms->sendBookingNotification('+61412345678', 91, 'SMS after WhatsApp');
 $assert(($smsAfterWa['acknowledged'] ?? false) === true && ($smsAfterWa['idempotent'] ?? false) === false, 'SMS must still send when WhatsApp already used the same notification row');
 $assert(count($sharedReverseSmsRequests) === 1, 'SMS must reach the provider once even after a WhatsApp hand-off');

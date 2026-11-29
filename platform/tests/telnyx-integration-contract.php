@@ -97,7 +97,6 @@ foreach($definitions as $name=>$definition){
  * first-appearance order of the Persian WhatsApp body placeholders. */
 $bookingWhatsApp=array(
     'booking.cancelled.student'=>'delnavazan_intro_cancelled_fa',
-    'booking.declined.student'=>'delnavazan_intro_declined_fa',
     'booking.rescheduled.student'=>'delnavazan_intro_rescheduled_fa',
 );
 $firstAppearance=static function(string $text):array{

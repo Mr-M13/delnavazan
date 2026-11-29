@@ -154,7 +154,7 @@ namespace {
     \Delnavazan\Platform\Integrations\BookingAllocationWorker::run();
     \Delnavazan\Platform\Integrations\BookingAllocationWorker::run();
     $notices=\Delnavazan\Platform\Core\Application\PortalNotificationRecorder::$calls;
-    $assert(count($notices)===3 && $notices[0]['event']==='booking.referral.admin' && $notices[1]['event']==='booking.escalation.admin' && $notices[2]['event']==='booking.expired.teacher','Referral, escalation, and expiration must create one durable portal notice each.');
+    $assert(count($notices)===2 && $notices[0]['event']==='booking.referral.admin' && $notices[1]['event']==='booking.escalation.admin','Referral and escalation must create one durable portal notice each; the retired Teacher expiry notice must not.');
     $blockedRepo=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingAllocationRepository();
     \Delnavazan\Platform\Core\Application\BookingTeacherOccupancyReadService::$blockedTeachers=array(11);
     $blockedService=new \Delnavazan\Platform\Core\Application\BookingAllocationService($blockedRepo,new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingRequestMatchAssessmentRepository(),new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherDeliveryRepository($blockedRepo));

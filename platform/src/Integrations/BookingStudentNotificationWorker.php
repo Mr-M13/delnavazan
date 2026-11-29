@@ -13,7 +13,7 @@ use Delnavazan\Platform\Integrations\Notifications\NotificationCopyResolver;
 use Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary;
 use Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository;
 
-/** Durable, leased, at-least-once mail hand-off for confirmed or declined introductory requests. */
+/** Durable, leased, at-least-once mail hand-off for confirmed, rescheduled or cancelled introductory requests. */
 final class BookingStudentNotificationWorker {
     public const HOOK='dzn_booking_student_notification_dispatch';
     private const MAX_ATTEMPTS=3;
@@ -26,6 +26,13 @@ final class BookingStudentNotificationWorker {
         $repository??=new BookingTeacherResponseRepository();$repository->begin();
         try{
             $row=$repository->notificationPayload($notificationId,true);if(!$row)throw new \InvalidArgumentException('Booking notification is not dispatchable');$now=gmdate('Y-m-d H:i:s');$state=(string)$row->state;
+            // Four retired intro notices may still have rows queued from before the change. They are
+            // closed without transport rather than falling through to an unrelated template.
+            if(in_array((string)$row->notification_kind,array('requested_student','payment_lapsed','payment_lapsed_teacher','payment_conflict','terminal','hold_teacher','rescheduled_teacher'),true)){
+                $repository->updateNotification($notificationId,$state,array('state'=>'cancelled','next_attempt_at'=>null,'lease_token_digest'=>null,'lease_expires_at'=>null,'last_error_code'=>'event_retired','updated_at'=>$now));
+                $repository->commit();
+                return array('notification_id'=>$notificationId,'state'=>'cancelled','recipient_delivery_confirmed'=>false);
+            }
             $stale=$state==='sending'&&$row->lease_expires_at!==null&&strtotime((string)$row->lease_expires_at.' UTC')<=time();
             $due=in_array($state,array('queued','retryable'),true)&&($row->next_attempt_at===null||strtotime((string)$row->next_attempt_at.' UTC')<=time());
             if(!$due&&!$stale)throw new \InvalidArgumentException('Booking notification is not dispatchable');
@@ -50,20 +57,15 @@ final class BookingStudentNotificationWorker {
         try{
             [$subject,$body,$variables]=self::message($row);
             $eventKey='booking.'.(string)$row->notification_kind.'.student';
-            if((string)$row->notification_kind==='requested_student')$eventKey='booking.requested.student';
             if((string)$row->notification_kind==='requested_teacher')$eventKey='booking.new.teacher';
             if((string)$row->notification_kind==='cancelled')$eventKey='booking.cancelled.student';
+            // The separate decline notice was merged into the single Intro Cancelled event.
+            if((string)$row->notification_kind==='declined')$eventKey='booking.cancelled.student';
             if((string)$row->notification_kind==='cancelled_teacher')$eventKey='booking.cancelled.teacher';
             if((string)$row->notification_kind==='rescheduled')$eventKey='booking.rescheduled.student';
-            if((string)$row->notification_kind==='rescheduled_teacher')$eventKey='booking.rescheduled.teacher';
-            if((string)$row->notification_kind==='intro_reminder')$eventKey='lesson.intro_reminder.student';
+            if((string)$row->notification_kind==='intro_reminder')$eventKey='booking.intro_reminder.student';
             if((string)$row->notification_kind==='post_intro_invitation'||(string)$row->notification_kind==='post_intro_reminder')$eventKey='post_intro.invitation.student';
             if((string)$row->notification_kind==='post_intro_activated')$eventKey='post_intro.activated.student';
-            if((string)$row->notification_kind==='payment_lapsed')$eventKey='booking.payment_lapsed.student';
-            if((string)$row->notification_kind==='payment_lapsed_teacher')$eventKey='booking.payment_lapsed.teacher';
-            if((string)$row->notification_kind==='payment_conflict')$eventKey='booking.payment_conflict.student';
-            if((string)$row->notification_kind==='hold_teacher')$eventKey='booking.hold.teacher';
-            if((string)$row->notification_kind==='terminal')$eventKey='booking.terminal.student';
             if((string)$row->notification_kind===PostIntroSurveyWorker::NOTIFICATION_KIND)$eventKey=PostIntroSurveyWorker::EVENT_KEY;
             $copy=array('subject'=>$subject,'body'=>$body);
             if(class_exists(NotificationCopyResolver::class)){
@@ -164,11 +166,6 @@ final class BookingStudentNotificationWorker {
             $variables=array('name'=>$name,'teacher'=>$teacher,'course'=>$course,'hold_status_note'=>$holdNote,'survey_url'=>$survey,'portal_url'=>$portal);
             return array('دلنوازان · فرصت ثبت‌نام شما',"درود {$name}،\n\n{$holdNote} ثبت‌نام کلاس «{$course}» با {$teacher} تکمیل نشده است.\n\nاگر تصمیم به ادامه نگرفته‌اید، لطفاً به ما بگویید چه چیزی مانع شد تا بتوانیم کمک کنیم.\n\nبرای ثبت پاسخ به حساب کاربری بروید:\n{$survey}\n\nبا احترام، دلنوازان",$variables);
         }
-        if((string)$row->notification_kind==='requested_student'){
-            $timezone=in_array((string)$row->student_timezone,timezone_identifiers_list(),true)?(string)$row->student_timezone:(string)$row->schedule_timezone;
-            $when=self::formatWhen((string)$row->starts_at_utc,(string)$row->ends_at_utc,$timezone,self::calendarPreference($row));
-            return array('Delnavazan booking request received',"Hello {$name},\n\nYour introductory {$course} lesson request for {$when} was received. We will send the final class details after the Teacher confirms.\n\nOpen your account: {$portal}\n\nDelnavazan",$base+array('when'=>$when));
-        }
         if((string)$row->notification_kind==='requested_teacher'){
             $timezone=in_array((string)$row->teacher_timezone,timezone_identifiers_list(),true)?(string)$row->teacher_timezone:(string)$row->schedule_timezone;
             $when=self::formatWhen((string)$row->starts_at_utc,(string)$row->ends_at_utc,$timezone,'gregorian');
@@ -193,40 +190,6 @@ final class BookingStudentNotificationWorker {
             $timezone=in_array((string)$row->student_timezone,timezone_identifiers_list(),true)?(string)$row->student_timezone:(string)$row->schedule_timezone;
             $when=self::formatWhen((string)$row->starts_at_utc,(string)$row->ends_at_utc,$timezone,self::calendarPreference($row));
             return array('Delnavazan introductory lesson rescheduled',"Hello {$name},\n\nYour introductory {$course} lesson with {$teacher} has been rescheduled to {$when}.\n\nOpen your account: {$portal}\n\nDelnavazan",$base+array('when'=>$when));
-        }
-        if((string)$row->notification_kind==='rescheduled_teacher'){
-            $timezone=in_array((string)$row->teacher_timezone,timezone_identifiers_list(),true)?(string)$row->teacher_timezone:(string)$row->schedule_timezone;
-            $when=self::formatWhen((string)$row->starts_at_utc,(string)$row->ends_at_utc,$timezone,'gregorian');
-            return array('Delnavazan introductory lesson rescheduled',"Hello {$teacher},\n\nThe introductory {$course} lesson with {$name} has been rescheduled to {$when}.\n\nOpen your Teacher Portal: {$teacherPortal}\n\nDelnavazan",$base+array('when'=>$when));
-        }
-        if((string)$row->notification_kind==='payment_lapsed'){
-            $timezone=in_array((string)$row->student_timezone,timezone_identifiers_list(),true)?(string)$row->student_timezone:(string)$row->schedule_timezone;
-            $when=self::formatWhen((string)$row->starts_at_utc,(string)$row->ends_at_utc,$timezone,self::calendarPreference($row));
-            return array('دلنوازان · مهلت پرداخت کلاس آشنایی گذشت',"درود {$name}،\n\nمهلت پرداخت هزینهٔ کلاس آشنایی «{$course}» با {$teacher} در {$when} به پایان رسید. چون پرداخت در این بازه ثبت نشد، این جایگاه آزاد شد و کلاس ساخته نشد.\n\nاگر همچنان می‌خواهید کلاس آشنایی را داشته باشید، از حساب کاربری زمان تازه‌ای انتخاب کنید:\n{$portal}\n\nبا احترام، دلنوازان",$base+array('when'=>$when));
-        }
-        if((string)$row->notification_kind==='payment_lapsed_teacher'){
-            $timezone=in_array((string)$row->teacher_timezone,timezone_identifiers_list(),true)?(string)$row->teacher_timezone:(string)$row->schedule_timezone;
-            $when=self::formatWhen((string)$row->starts_at_utc,(string)$row->ends_at_utc,$timezone,'gregorian');
-            return array('دلنوازان · مهلت پرداخت هنرجو گذشت',"درود {$teacher}،\n\nمهلت پرداخت کلاس آشنایی «{$course}» با هنرجو {$name} در {$when} گذشت. پرداخت ثبت نشد، بنابراین این جایگاه آزاد شد و رویداد تقویم یا کلاس آنلاین ساخته نمی‌شود.\n\nنیازی به اقدام نیست؛ در صورت هماهنگی تازه، آموزشگاه با شما تماس می‌گیرد.\n\nپرتال مدرس:\n{$teacherPortal}\n\nبا احترام، دلنوازان",$base+array('when'=>$when));
-        }
-        if((string)$row->notification_kind==='payment_conflict'){
-            $timezone=in_array((string)$row->student_timezone,timezone_identifiers_list(),true)?(string)$row->student_timezone:(string)$row->schedule_timezone;
-            $when=self::formatWhen((string)$row->starts_at_utc,(string)$row->ends_at_utc,$timezone,self::calendarPreference($row));
-            return array('دلنوازان · پرداخت شما ثبت شد؛ زمان کلاس در حال هماهنگی است',"درود {$name}،\n\nپرداخت شما برای کلاس آشنایی «{$course}» با {$teacher} با موفقیت ثبت شد؛ اما پیش از نهایی‌شدن پرداخت، زمان {$when} توسط رزرو دیگری گرفته شد.\n\nپرداخت شما ایمن است و به‌عنوان اعتبار نزد دلنوازان نگه داشته می‌شود. آموزشگاه برای هماهنگی زمان تازه با شما تماس می‌گیرد و نیازی به پرداخت دوباره نیست.\n\nجزئیات در حساب کاربری:\n{$portal}\n\nبا احترام، دلنوازان",$base+array('when'=>$when));
-        }
-        if((string)$row->notification_kind==='hold_teacher'){
-            $timezone=in_array((string)$row->teacher_timezone,timezone_identifiers_list(),true)?(string)$row->teacher_timezone:(string)$row->schedule_timezone;
-            $when=self::formatWhen((string)$row->starts_at_utc,(string)$row->ends_at_utc,$timezone,'gregorian');
-            $deadlineUtc=trim((string)($row->offer_deadline_at??''));
-            if($deadlineUtc==='')$deadlineUtc=gmdate('Y-m-d H:i:s',time()+14400);
-            [$windowHours,$windowLabel]=self::responseWindow($row);
-            $deadline=self::formatInstant($deadlineUtc,$timezone);
-            return array('دلنوازان · درخواست کلاس آشنایی همچنان برای شما باز است',"درود {$teacher}،\n\nدرخواست کلاس آشنایی «{$course}» با هنرجو {$name} در {$when} همچنان برای شما باز است و تا {$deadline} ({$windowLabel}) فرصت پاسخ دارید. اگر پاسخی ثبت نشود، این درخواست تا یک ساعت پیش از شروع کلاس برای شما نگه داشته می‌شود.\n\nپرتال مدرس:\n{$teacherPortal}\n\nبا احترام، دلنوازان",$base+array('when'=>$when,'response_window'=>$windowLabel,'response_deadline'=>$deadline));
-        }
-        if((string)$row->notification_kind==='terminal'){
-            $timezone=in_array((string)$row->student_timezone,timezone_identifiers_list(),true)?(string)$row->student_timezone:(string)$row->schedule_timezone;
-            $when=self::formatWhen((string)$row->starts_at_utc,(string)$row->ends_at_utc,$timezone,self::calendarPreference($row));
-            return array('دلنوازان · زمان درخواست کلاس آشنایی به پایان رسید',"درود {$name}،\n\nمهلت پاسخ برای کلاس آشنایی «{$course}» با {$teacher} در {$when} به پایان رسید و این درخواست بسته شد. می‌توانید از حساب کاربری زمان تازه‌ای انتخاب کنید:\n{$portal}\n\nبا احترام، دلنوازان",$base+array('when'=>$when));
         }
         if((string)$row->notification_kind==='intro_reminder'){
             $timezone=in_array((string)$row->student_timezone,timezone_identifiers_list(),true)?(string)$row->student_timezone:(string)$row->schedule_timezone;
@@ -260,7 +223,11 @@ final class BookingStudentNotificationWorker {
         if((string)$row->notification_kind==='post_intro_invitation')return array('Your Delnavazan enrolment is ready',"Hello {$name},\n\n{$teacher} confirmed that your introductory {$course} lesson was delivered. You can now complete payment and confirm your enrolment with the same Teacher.\n\nOpen your account: {$portal}\n\nYour enrolment, weekly schedule and future lessons are activated automatically after the payment is verified. No further Teacher approval is required.\n\nDelnavazan",$base);
         if((string)$row->notification_kind==='post_intro_reminder')return array('Reminder: complete your Delnavazan enrolment',"Hello {$name},\n\nThis is a reminder that your introductory {$course} lesson with {$teacher} is complete and your continuation decision and payment are still outstanding. The available reservation expires at the deadline shown in your account.\n\nOpen your account: {$portal}\n\nIf you have already paid, no further action is required and the payment evidence will be reviewed.\n\nDelnavazan",$base);
         if((string)$row->notification_kind==='post_intro_activated')return array('Your Delnavazan enrolment is active',"Hello {$name},\n\nYour payment was verified and your {$course} enrolment with {$teacher} is now active. Your weekly schedule and future lessons are available in your account.\n\nOpen your account: {$portal}\n\nDelnavazan",$base);
-        if((string)$row->notification_kind==='declined')return array('Delnavazan booking request update',"Hello {$name},\n\n{$teacher} is unable to accept your requested introductory lesson. The request has not been confirmed and no calendar event was created.\n\nDelnavazan",$base);
+        if((string)$row->notification_kind==='declined'){
+            $timezone=in_array((string)$row->student_timezone,timezone_identifiers_list(),true)?(string)$row->student_timezone:(string)$row->schedule_timezone;
+            $when=self::formatWhen((string)$row->starts_at_utc,(string)$row->ends_at_utc,$timezone,self::calendarPreference($row));
+            return array('Delnavazan introductory lesson cancelled',"Hello {$name},\n\nYour introductory {$course} lesson with {$teacher} for {$when} has been cancelled. No attendance or payment decision was inferred from this cancellation.\n\nOpen your account: {$portal}\n\nDelnavazan",$base+array('when'=>$when));
+        }
         if((string)$row->notification_kind!=='confirmed'||(int)$row->confirmation_record_id<1)throw new \RuntimeException('Booking confirmation notification incomplete');
         $timezone=in_array((string)$row->student_timezone,timezone_identifiers_list(),true)?(string)$row->student_timezone:(string)$row->schedule_timezone;
         $when=self::formatWhen((string)$row->starts_at_utc,(string)$row->ends_at_utc,$timezone,self::calendarPreference($row));

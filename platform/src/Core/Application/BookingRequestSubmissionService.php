@@ -3,7 +3,6 @@ namespace Delnavazan\Platform\Core\Application;
 
 use Delnavazan\Platform\Core\Infrastructure\Repository\BookingRequestRepository;
 use Delnavazan\Platform\Core\Infrastructure\Repository\BookingRequestIntakeRepository;
-use Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository;
 use Delnavazan\Platform\Core\Support\Identifier;
 
 final class BookingRequestSubmissionService {
@@ -113,11 +112,9 @@ final class BookingRequestSubmissionService {
             // confirmation, Calendar event or Meet space is created at intake.  Notification
             // jobs are persisted here but handed off later by their leased worker.
             if($data['course_id']) {
-                $delivery=(new BookingTeacherDeliveryService())->deliver($id,(int)$data['course_id'],$persistedTimes,$now);
-                // The student receipt stays in the leased booking queue. The Teacher's
-                // notice is already queued per offer by the allocation ledger, including
-                // later rotations; never enqueue a second initial Teacher notice here.
-                if($delivery!==null)(new BookingTeacherResponseRepository())->queueRequestedNotifications((int)$delivery['delivery_id'],$now);
+                // The Teacher's notice is queued per offer by the allocation ledger, including
+                // later rotations. The separate student 'request received' notice is retired.
+                (new BookingTeacherDeliveryService())->deliver($id,(int)$data['course_id'],$persistedTimes,$now);
             }
             foreach($this->intake->matchingContactRequests($digests,$id) as $match)$this->intake->createDuplicateFlag($id,$match['candidate_id'],$match['type'],$match['digest'],$now);
             $this->intake->completeSubmissionKey((int)$operation->id,$id,$reference,$now);

@@ -171,6 +171,8 @@ jobs:
           php platform/tests/intro-recurring-slot-override-contract.php
           php platform/tests/booking-teacher-response-unit.php
           php platform/tests/student-occupancy-authority-contract.php
+          php platform/tests/coordination-blocker-assessment-unit.php
+          php platform/tests/coordination-command-centre-contract.php
           php platform/tests/confirmed-intro-cancellation-contract.php
           php platform/tests/booking-upcoming-classes-contract.php
           php platform/tests/booking-upcoming-classes-unit.php

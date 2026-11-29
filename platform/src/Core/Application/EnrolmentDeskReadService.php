@@ -275,6 +275,8 @@ final class EnrolmentDeskReadService {
                 'desk_next'   => 'Open the enrolment',
                 'desk_tone'   => 'ok',
                 'desk_href'   => admin_url( 'admin.php?page=dzn-enrolment&id=' . (int) $row->id ),
+                'desk_teacher' => trim( (string) ( $row->teacher ?? '' ) ),
+                'desk_when'    => '',
                 'age_label'   => '',
             );
         }
@@ -289,7 +291,27 @@ final class EnrolmentDeskReadService {
             'desk_next'   => $desk['next'],
             'desk_tone'   => $desk['tone'],
             'desk_href'   => $this->caseUrl( (int) ( $row['id'] ?? 0 ), $desk['anchor'] ),
+            'desk_teacher' => $this->deskTeacher( $row ),
+            'desk_when'    => $this->deskWhen( $row ),
         );
+    }
+
+    /** The Teacher the row is already committed to, if any; "not selected" is not a name. */
+    private function deskTeacher( array $row ): string {
+        $name = trim( (string) ( $row['teacher_name'] ?? '' ) );
+        return 'teacher not selected' === strtolower( $name ) ? '' : $name;
+    }
+
+    /** The booked slot when one exists, otherwise the first preferred time the learner gave. */
+    private function deskWhen( array $row ): string {
+        $confirmation = (array) ( $row['confirmation'] ?? array() );
+        $booked       = trim( (string) ( $confirmation['label'] ?? '' ) );
+        if ( '' !== $booked ) {
+            return $booked;
+        }
+        $times = (array) ( $row['requested_times'] ?? array() );
+        $first = (array) ( $times[0] ?? array() );
+        return trim( (string) ( $first['label'] ?? '' ) );
     }
 
     /**

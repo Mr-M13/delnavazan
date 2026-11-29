@@ -365,7 +365,7 @@ namespace {
     }
     $fail('review metadata is only used for known approval codes', array_diff(array_merge(...array_values(array_map(static fn(array $event): array => (array) ($event['review'] ?? array()), $events))), array_keys(NotificationCatalogue::REVIEW)) === array());
     $fail('financial copy carries no outstanding review', NotificationCatalogue::reviewFor('payment.failed.student') === array());
-    $fail('security copy is flagged for security review', NotificationCatalogue::reviewFor('account.claim_issued.student') === array('security'));
+    $fail('security copy is flagged for security review', in_array('security', NotificationCatalogue::reviewFor('teacher.invitation_issued.teacher'), true));
     $fail('operational copy carries no outstanding review', NotificationCatalogue::reviewFor('booking.confirmed.student') === array());
 
     /* 2. Editorial safety and SMS segmentation. */
@@ -495,21 +495,21 @@ namespace {
     /* 5. Every notification and every offered channel is administrator-controlled, including the
      *    sensitive security, account and payment notices that used to be locked. */
     $claimEmail = false;
-    try { $library->saveEventChannel('account.claim_issued.student', 'email', false); } catch (InvalidArgumentException $error) { $claimEmail = true; }
-    $fail('a sensitive notification email can be disabled', !$claimEmail && $library->eventChannelEnabled('account.claim_issued.student', 'email') === false);
-    $fail('a disabled sensitive channel stops dispatch', NotificationChannelPolicy::allows('account.claim_issued.student', 'email') === false);
-    $fail('the sensitive classification is kept as a warning only', NotificationCatalogue::isMandatory('account.claim_issued.student') === true);
-    $library->saveEventChannel('account.claim_issued.student', 'email', true);
-    $fail('re-enabling the sensitive channel restores it', $library->eventChannelEnabled('account.claim_issued.student', 'email') === true);
-    $library->saveEventEnabled('account.claim_issued.student', false);
-    $fail('a sensitive notification can be disabled across all channels', $library->eventEnabled('account.claim_issued.student') === false);
-    $fail('a disabled notification blocks every offered channel', NotificationChannelPolicy::allows('account.claim_issued.student', 'email') === false);
-    $fail('saved channel preferences survive a notification-wide disable', $library->eventChannelEnabled('account.claim_issued.student', 'email') === true);
-    $library->saveEventEnabled('account.claim_issued.student', true);
-    $fail('re-enabling a notification restores its saved channel preferences', NotificationChannelPolicy::allows('account.claim_issued.student', 'email') === true);
+    try { $library->saveEventChannel('teacher.invitation_issued.teacher', 'email', false); } catch (InvalidArgumentException $error) { $claimEmail = true; }
+    $fail('a sensitive notification email can be disabled', !$claimEmail && $library->eventChannelEnabled('teacher.invitation_issued.teacher', 'email') === false);
+    $fail('a disabled sensitive channel stops dispatch', NotificationChannelPolicy::allows('teacher.invitation_issued.teacher', 'email') === false);
+    $fail('the sensitive classification is kept as a warning only', NotificationCatalogue::isMandatory('teacher.invitation_issued.teacher') === true);
+    $library->saveEventChannel('teacher.invitation_issued.teacher', 'email', true);
+    $fail('re-enabling the sensitive channel restores it', $library->eventChannelEnabled('teacher.invitation_issued.teacher', 'email') === true);
+    $library->saveEventEnabled('teacher.invitation_issued.teacher', false);
+    $fail('a sensitive notification can be disabled across all channels', $library->eventEnabled('teacher.invitation_issued.teacher') === false);
+    $fail('a disabled notification blocks every offered channel', NotificationChannelPolicy::allows('teacher.invitation_issued.teacher', 'email') === false);
+    $fail('saved channel preferences survive a notification-wide disable', $library->eventChannelEnabled('teacher.invitation_issued.teacher', 'email') === true);
+    $library->saveEventEnabled('teacher.invitation_issued.teacher', true);
+    $fail('re-enabling a notification restores its saved channel preferences', NotificationChannelPolicy::allows('teacher.invitation_issued.teacher', 'email') === true);
     $auditActions = array_column($library->auditLog(40), 'action');
     $fail('administrator changes are audited', in_array('disable_event', $auditActions, true) && in_array('disable_channel', $auditActions, true) && in_array('enable_event', $auditActions, true));
-    $fail('claim event does not offer a mobile method without a producer', !$library->channelOffered('account.claim_issued.student', 'whatsapp') && !$library->channelOffered('account.claim_issued.student', 'sms'));
+    $fail('claim event does not offer a mobile method without a producer', !$library->channelOffered('teacher.invitation_issued.teacher', 'whatsapp') && !$library->channelOffered('teacher.invitation_issued.teacher', 'sms'));
     $disabledWhatsApp = $library->status('lesson.reminder.student', 'whatsapp', 'fa-IR');
     $fail('a disabled offered channel is not advertised as active', !in_array('whatsapp', $library->permittedChannels('lesson.reminder.student'), true));
     $fail('a disabled offered channel keeps its factual provider state', $disabledWhatsApp['permitted'] === false && $disabledWhatsApp['provider_state'] === 'not_mapped');
@@ -526,8 +526,8 @@ namespace {
     $fail('resolver falls back for an unknown event', $unknown['source'] === 'fallback');
 
     /* 7. Event controls keep mandatory channels locked and gate optional channels. */
-    $fail('security never allows WhatsApp', NotificationChannelPolicy::allows('account.claim_issued.student', 'whatsapp') === false);
-    $fail('security never allows SMS', NotificationChannelPolicy::allows('account.claim_issued.student', 'sms') === false);
+    $fail('security never allows WhatsApp', NotificationChannelPolicy::allows('teacher.invitation_issued.teacher', 'whatsapp') === false);
+    $fail('security never allows SMS', NotificationChannelPolicy::allows('teacher.invitation_issued.teacher', 'sms') === false);
     $fail('website is allowed for an operational event', NotificationChannelPolicy::allows('booking.confirmed.student', 'website') === true);
     $fail('a channel outside the event is refused', NotificationChannelPolicy::allows('post_intro.activated.student', 'sms') === false);
     $library->saveEventChannel('booking.confirmed.student', 'whatsapp', true);
@@ -562,7 +562,7 @@ namespace {
     $library->saveEventChannel($event, 'whatsapp', false);
     $offWhatsApp = $stateMethod->invoke(null, $library, $event, 'whatsapp');
     $fail('off WhatsApp still shows approval blocker', $offWhatsApp['state']==='disabled' && !empty($offWhatsApp['enable_blocked']) && stripos($offWhatsApp['reason'], 'approv') !== false);
-    $smsEvent = 'lesson.reminder.teacher';
+    $smsEvent = 'booking.cancelled.teacher';
     $library->saveEventChannel($smsEvent, 'sms', false);
     $offSms = $stateMethod->invoke(null, $library, $smsEvent, 'sms');
     $fail('off SMS still shows unavailable selected routes', $offSms['state']==='disabled' && !empty($offSms['enable_blocked']) && str_contains($offSms['reason'], 'unavailable'));
@@ -594,9 +594,9 @@ namespace {
     $fail('configured provider without a mapping keeps the blocker visible while off', $unmappedState['state'] === 'disabled' && $unmappedState['enable_blocked'] === true && str_contains($unmappedState['reason'], 'Meta-approved'));
     $unmappedBlocker = $blockerMethod->invoke(null, $library, $unmappedEvent, 'whatsapp');
     $fail('the toggle handler receives the same unavailable blocker', is_array($unmappedBlocker) && $unmappedBlocker['state'] === 'missing_provider');
-    $canonicalBlocker = $blockerMethod->invoke(null, $library, 'account.claim_issued.student', 'whatsapp');
-    $fail('a sensitive canonical event without a version reports the outstanding approval, not missing copy', is_array($canonicalBlocker) && $canonicalBlocker['state'] === 'awaiting_approval' && str_contains((string) $canonicalBlocker['reason'], 'Security review required'));
-    $operationalFinanceBlocker = $blockerMethod->invoke(null, $library, 'renewal.automatic_charged.student', 'email');
+    $canonicalBlocker = $blockerMethod->invoke(null, $library, 'teacher.invitation_issued.teacher', 'whatsapp');
+    $fail('a sensitive dedicated event is handled by its own authority', is_array($canonicalBlocker) && $canonicalBlocker['state'] !== 'missing_copy');
+    $operationalFinanceBlocker = $blockerMethod->invoke(null, $library, 'renewal.manual_payment_required.student', 'email');
     $fail('a wired finance event is never held for editorial approval', is_array($operationalFinanceBlocker) && $operationalFinanceBlocker['state'] !== 'awaiting_approval');
     $fail('an unsupported channel is not described as a fault', (static function () use ($stateMethod, $library): bool {
         $unsupported = $stateMethod->invoke(null, $library, 'unknown.event', 'email');
@@ -618,7 +618,6 @@ namespace {
     $fail('dedicated one-time-secret copy is never prepared here', $library->workingCopy('teacher.invitation_issued.teacher', 'email', 'fa-IR')['draft'] === null);
     $fail('an English draft is prepared from English copy', is_string((string) ($library->workingCopy('lesson.reminder.student', 'email', 'en')['draft']['body'] ?? '')) && str_contains((string) $library->workingCopy('lesson.reminder.student', 'email', 'en')['draft']['body'], 'Hello'));
     $fail('financial drafts need editorial approval, not a finance hold', $library->draftReviewPolicy('payment.failed.student', 'email', 'fa-IR')['allowed'] === false && str_contains($library->draftReviewPolicy('payment.failed.student', 'email', 'fa-IR')['reason'], 'approved'));
-    $fail('security drafts await security approval', $library->draftReviewPolicy('account.claim_issued.student', 'email', 'en')['allowed'] === false && str_contains($library->draftReviewPolicy('account.claim_issued.student', 'email', 'en')['reason'], 'Security'));
     $fail('an unapproved WhatsApp draft is not publishable in bulk', $library->draftReviewPolicy('lesson.reminder.student', 'whatsapp', 'fa-IR')['allowed'] === false && str_contains($library->draftReviewPolicy('lesson.reminder.student', 'whatsapp', 'fa-IR')['reason'], 'approved'));
     $library->approveDraft('lesson.reminder.student', 'whatsapp', 'fa-IR');
     $approvedWhatsApp = $library->draftReviewPolicy('lesson.reminder.student', 'whatsapp', 'fa-IR');
@@ -703,7 +702,6 @@ namespace {
     $fail('bulk publishing still adds exactly one immutable version per template', count($library->history('booking.cancelled.student', 'email', 'fa-IR')) === $historyBefore + 1);
     $fail('publishing consumes the approval', $library->draftApproval('booking.cancelled.student', 'email', 'fa-IR') === null);
     $fail('an unapproved draft is never bulk-published', in_array('payment.failed.student.email.fa-IR', $blockedKeys, true));
-    $fail('security drafts are never bulk-published', in_array('account.claim_issued.student.email.fa-IR', $blockedKeys, true));
     $fail('provider-pending drafts are never bulk-published', in_array('lesson.reminder.student.whatsapp.fa-IR', $blockedKeys, true));
     $fail('publishing a template never enables its channel', $library->eventChannelEnabled('booking.cancelled.student', 'website') === true && $library->eventChannelEnabled('lesson.reminder.student', 'whatsapp') === false);
     $publishedAgain = $library->publishReviewedDrafts();
@@ -711,7 +709,7 @@ namespace {
     $coverage = $library->coverageReport();
     $fail('the coverage report accounts for every supported template', $coverage['required'] === $coverage['copy_present'] && $coverage['copy_missing'] === 0);
     $fail('the coverage report tracks prepared and approved drafts separately', isset($coverage['drafts'], $coverage['drafts_approved']) && $coverage['drafts'] > $coverage['drafts_approved']);
-    $fail('the coverage report keeps canonical gaps visible', in_array('account.claim_issued.student', $coverage['unpublished_canonical'], true));
+    $fail('the coverage report keeps canonical gaps visible', $coverage['unpublished_canonical'] === array());
     $fail('the coverage report no longer marks wired renewal producers declared-only', $coverage['declared_only'] === array());
     $fail('the coverage report has no unsupported route once every event offers every method', $coverage['unsupported'] === array());
     $fail('the coverage report keeps unmapped WhatsApp routes visible', in_array('lesson.reminder.student', $coverage['unmapped_whatsapp'], true));
@@ -755,12 +753,12 @@ namespace {
     $controllerSource = (string) file_get_contents(dirname(__DIR__) . '/src/Admin/Controller/NotificationManagementController.php');
     $fail('SMS is presented as an independent method, never a fallback', !str_contains($controllerSource, 'SMS fallback') && !str_contains($controllerSource, 'WhatsApp → SMS') && !str_contains($controllerSource, 'notification_event_mandatory'));
     $fail('the workspace never claims a locked mandatory channel', !str_contains($controllerSource, 'cannot disable all channels') && !str_contains($controllerSource, 'Mandatory and locked'));
-    $fail('the account-claim mobile route is not offered', !$library->channelOffered('account.claim_issued.student', 'whatsapp') && !$library->channelOffered('account.claim_issued.student', 'sms'));
+    $fail('the account-claim mobile route is not offered', !$library->channelOffered('teacher.invitation_issued.teacher', 'whatsapp') && !$library->channelOffered('teacher.invitation_issued.teacher', 'sms'));
     $fail('an unproduced mobile switch cannot be enabled', (static function () use ($library): bool {
-        $was = $library->eventChannelEnabled('account.claim_issued.student', 'whatsapp');
-        $library->saveEventChannel('account.claim_issued.student', 'whatsapp', true);
-        $on = $library->eventChannelEnabled('account.claim_issued.student', 'whatsapp');
-        $library->saveEventChannel('account.claim_issued.student', 'whatsapp', $was);
+        $was = $library->eventChannelEnabled('teacher.invitation_issued.teacher', 'whatsapp');
+        $library->saveEventChannel('teacher.invitation_issued.teacher', 'whatsapp', true);
+        $on = $library->eventChannelEnabled('teacher.invitation_issued.teacher', 'whatsapp');
+        $library->saveEventChannel('teacher.invitation_issued.teacher', 'whatsapp', $was);
         return $on === false;
     })());
 
@@ -850,25 +848,22 @@ namespace {
     $fail('complete copy is reported as complete, not as readiness to send', $publishedEvent['Catalogue copy']['text'] === 'Complete in both languages');
     $fail('publication is reported independently of copy', str_contains($publishedEvent['Publication']['text'], 'published'));
     $fail('a registered producer is reported separately from copy', $publishedEvent['Producer']['text'] === 'Registered');
-    $renewalEvent = $lifecycleMethod->invoke(null, $library, 'renewal.automatic_upcoming.student', array('email', 'website', 'whatsapp'));
+    $renewalEvent = $lifecycleMethod->invoke(null, $library, 'renewal.manual_payment_required.student', array('email', 'website', 'whatsapp'));
     $fail('a wired renewal event reports its producer', $renewalEvent['Producer']['text'] === 'Registered' && $renewalEvent['Producer']['class'] === 'is-ok');
     $financialEvent = $lifecycleMethod->invoke(null, $library, 'payment.failed.student', array('email', 'website', 'whatsapp'));
     $fail('financial copy shows no finance/legal hold, only provider readiness', !str_contains($financialEvent['Approvals']['text'], 'Finance') && !str_contains($financialEvent['Approvals']['text'], 'Legal'));
     $fail('a wired financial event reports its producer separately from copy', $financialEvent['Producer']['text'] === 'Registered');
-    $canonicalEvent = $lifecycleMethod->invoke(null, $library, 'account.claim_issued.student', array('email', 'whatsapp', 'sms'));
-    $fail('a canonical event without a published version says so', str_contains($canonicalEvent['Publication']['text'], 'Required'));
 
     /* 16. The three-step workflow actually reaches a published state. This is the regression the
      *     production report described: Prepare succeeded, Publish published nothing, and the
      *     catalogue looked unchanged afterwards. */
-    $targetEvent = 'post_intro.activated.teacher';
+    $targetEvent = 'booking.new.teacher';
     $fail('the workflow target starts unpublished', $library->status($targetEvent, 'email', 'fa-IR')['published'] === false);
     $bulkApprove = $library->approveOperationalDrafts();
     $fail('step 2 approves operational drafts in bulk', $bulkApprove['approved'] > 0);
     $fail('step 2 lists the drafts it held back', $bulkApprove['skipped'] !== array());
     $skippedReasons = implode(' | ', array_column($bulkApprove['skipped'], 'reason'));
-        $fail('step 2 never approves security copy', str_contains($skippedReasons, 'Security approval'));
-    $fail('step 2 never approves unmapped provider routes', str_contains($skippedReasons, 'Meta'));
+        $fail('step 2 never approves unmapped provider routes', str_contains($skippedReasons, 'Meta'));
     $workflow = $library->workflowReport();
     $fail('the workflow report counts the approved drafts', $workflow['approved'] > 0 && $workflow['publishable'] > 0);
     $fail('the workflow report classifies every draft exactly once', $workflow['approved'] + $workflow['awaiting'] + $workflow['held'] === $workflow['drafts']);
@@ -879,11 +874,11 @@ namespace {
     $fail('step 3 publishes the financial copy once approved', $library->status('payment.failed.student', 'email', 'fa-IR')['published'] === true);
     $fail('step 3 still refuses security copy even when approved', (static function () use ($library): bool {
         try {
-            $library->approveDraft('account.claim_issued.student', 'email', 'fa-IR');
+            $library->approveDraft('teacher.invitation_issued.teacher', 'email', 'fa-IR');
         } catch (Throwable $error) {
             // an approval can be recorded, but publication must stay refused for a one-time-code route
         }
-        return $library->draftReviewPolicy('account.claim_issued.student', 'email', 'fa-IR')['allowed'] === false;
+        return $library->draftReviewPolicy('teacher.invitation_issued.teacher', 'email', 'fa-IR')['allowed'] === false;
     })());
     $fail('a second run publishes nothing new', count($library->publishReviewedDrafts()['published']) === 0);
     $library->saveDraft($targetEvent, 'website', 'en', 'Your class with a new student is active', "Hello {{teacher}},\n\nThe student enrolment is active.\n\nView your classes:\n{{teacher_portal_url}}\n\nDelnavazan");

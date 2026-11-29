@@ -81,11 +81,7 @@ namespace {
     $fail('email CTA is localised', str_contains((string) $emailPreview['html'], 'رفتن به حساب کاربری'));
 
     // Never render a real one-time secret, even if a caller passes one directly.
-    $claim = NotificationCatalogue::defaultCopy('account.claim_issued.student', 'email', 'fa-IR');
     $secret = 'REAL-ONE-TIME-SECRET-123';
-    $claimPreview = $library->preview('account.claim_issued.student', 'email', (string) $claim['subject'], (string) $claim['body'], 'fa-IR', array('claim_code' => $secret));
-    $fail('claim preview never exposes a supplied secret', !str_contains((string) $claimPreview['html'], $secret) && !str_contains((string) $claimPreview['text'], $secret));
-    $fail('claim preview shows a synthetic code marker', str_contains((string) $claimPreview['text'], '[one-time code]'));
     $invitation = NotificationCatalogue::defaultCopy('teacher.invitation_issued.teacher', 'email', 'fa-IR');
     $invitePreview = $library->preview('teacher.invitation_issued.teacher', 'email', (string) $invitation['subject'], (string) $invitation['body'], 'fa-IR', array('invitation_code' => $secret, 'claim_url' => 'https://example.invalid/teacher-invitation/'));
     $fail('invitation preview never exposes a supplied secret', !str_contains((string) $invitePreview['html'], $secret) && !str_contains((string) $invitePreview['text'], $secret));

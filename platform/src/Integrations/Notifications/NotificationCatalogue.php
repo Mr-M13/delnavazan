@@ -56,38 +56,23 @@ final class NotificationCatalogue {
         'post_intro.activated.student'=>array('whatsapp'),
         'post_intro.survey.student'=>array('whatsapp'),
         'post_intro.invitation.student'=>array('whatsapp'),
-        'lesson.access.student'=>array('whatsapp'),
         'lesson.reminder.student'=>array('whatsapp'),
         'booking.intro_reminder.student'=>array('whatsapp'),
         'lesson.cancelled.student'=>array('whatsapp'),
         'reschedule.change.proposed.student'=>array('whatsapp'),
-        'reschedule.change.accepted.student'=>array('whatsapp'),
         'reschedule.change.rejected.student'=>array('whatsapp'),
-        'reschedule.change.failed.student'=>array('whatsapp'),
-        'reschedule.change.cancelled.student'=>array('whatsapp'),
         'reschedule.replacement.proposed.student'=>array('whatsapp'),
         'reschedule.replacement.accepted.student'=>array('whatsapp'),
         'reschedule.replacement.rejected.student'=>array('whatsapp'),
-        'reschedule.replacement.failed.student'=>array('whatsapp'),
         'reschedule.replacement.cancelled.student'=>array('whatsapp'),
         'reschedule.change.proposed.teacher'=>array('sms'),
-        'reschedule.change.accepted.teacher'=>array('sms'),
         'reschedule.change.rejected.teacher'=>array('sms'),
-        'reschedule.change.failed.teacher'=>array('sms'),
-        'reschedule.change.cancelled.teacher'=>array('sms'),
         'reschedule.replacement.proposed.teacher'=>array('sms'),
         'reschedule.replacement.accepted.teacher'=>array('sms'),
         'reschedule.replacement.rejected.teacher'=>array('sms'),
-        'reschedule.replacement.failed.teacher'=>array('sms'),
         'reschedule.replacement.cancelled.teacher'=>array('sms'),
         'attendance.absence_reported.teacher'=>array('sms'),
-        'attendance.missed_class_claim.teacher'=>array('sms'),
-        'lesson.access.teacher'=>array('sms'),
-        'lesson.reminder.teacher'=>array('sms'),
         'lesson.cancelled.teacher'=>array('sms'),
-        'renewal.automatic_upcoming.student'=>array('whatsapp'),
-        'renewal.automatic_charged.student'=>array('whatsapp'),
-        'renewal.automatic_failed.student'=>array('whatsapp'),
         'renewal.guarantee_deadline_approaching.student'=>array('whatsapp'),
         'renewal.manual_payment_required.student'=>array('whatsapp'),
         'renewal.term_lapsed.student'=>array('whatsapp'),
@@ -249,7 +234,7 @@ final class NotificationCatalogue {
         if($body==='')return null;
         $subject=trim((string)($source['subject']??''));
         if($subject==='')$subject=(string)($event['label']??$eventKey);
-        $secure=(string)($event['authority']??'')==='dedicated'||(string)($event['consent']??'')==='security'||$eventKey==='account.claim_issued.student';
+        $secure=(string)($event['authority']??'')==='dedicated'||(string)($event['consent']??'')==='security'||false;
         if($secure)$body=self::withoutSecrets($body);
         $variables=(array)($event['variables']??array());
         $link=self::derivedLinkVariable($event,$secure);
@@ -538,35 +523,7 @@ final class NotificationCatalogue {
                 'sms'=>array('body'=>'Delnavazan: class {{course}} with {{teacher}} on {{when}} was cancelled. Account: {{portal_url}}'),
             ),
         ));
-        $out[]=self::event('lesson.access.student','Class Access Ready','lesson','student','LessonLifecycleNotificationService','queue',array('email','website','whatsapp','sms'),'operational',true,array('name','course','teacher','when','portal_url'),'lesson.access',array(
-            self::PRIMARY_LOCALE=>array(
-                'email'=>array('subject'=>'دلنوازان · کلاس شما آمادهٔ برگزاری است','body'=>"درود {{name}}،\n\nکلاس «{{course}}» شما با {{teacher}} در {{when}} آمادهٔ برگزاری است.\n\nبرای ورود به کلاس به حساب کاربری بروید و پیوند جلسه را در اختیار دیگران قرار ندهید:\n{{portal_url}}\n\nبا احترام، دلنوازان"),
-                'website'=>array('subject'=>'کلاس آمادهٔ برگزاری است','body'=>'کلاس «{{course}}» با {{teacher}} در {{when}} آمادهٔ برگزاری است.'),
-                'whatsapp'=>array('body'=>'درود {{name}} عزیز، کلاس {{course}} شما با {{teacher}} در {{when}} آمادهٔ برگزاری است. برای ورود به کلاس به حساب کاربری بروید: {{portal_url}} — دلنوازان'),
-                'sms'=>array('body'=>'دلنوازان: کلاس {{course}} با {{teacher}} در {{when}} آماده است. حساب: {{portal_url}}'),
-            ),
-            'en'=>array(
-                'email'=>array('subject'=>'Delnavazan · your class is ready to start','body'=>"Hello {{name}},\n\nYour {{course}} class with {{teacher}} on {{when}} is ready to start.\n\nOpen your account to join, and please do not share the class link with anyone else:\n{{portal_url}}\n\nDelnavazan"),
-                'website'=>array('subject'=>'Class ready to start','body'=>'Your {{course}} class with {{teacher}} on {{when}} is ready to start.'),
-                'whatsapp'=>array('body'=>'Hello {{name}}, your {{course}} class with {{teacher}} on {{when}} is ready to start. Join from your account: {{portal_url}} — Delnavazan'),
-                'sms'=>array('body'=>'Delnavazan: class {{course}} with {{teacher}} on {{when}} is ready. Account: {{portal_url}}'),
-            ),
-        ));
         self::appendRescheduleStudent($out);
-        $out[]=self::event('account.claim_issued.student','Student Account Invitation','security','student','StudentAccountClaimNotificationService','canonical',array('email','whatsapp','sms'),'security',true,array('claim_code'),'account.claim_issued',array(
-            self::PRIMARY_LOCALE=>array(
-                'email'=>array('subject'=>'دلنوازان · دعوت‌نامهٔ حساب کاربری شما','body'=>"درود،\n\nدعوت‌نامهٔ حساب کاربری دلنوازان برای شما صادر شد. برای فعال‌سازی حساب، کد یک‌بارمصرف زیر را در صفحهٔ دعوت‌نامه وارد کنید:\n\n{{claim_code}}\n\nاین کد فقط یک‌بار قابل استفاده است و برای دیگران قابل بازگویی نیست. اگر این درخواست را شما آغاز نکرده‌اید، این پیام را نادیده بگیرید و با پشتیبانی دلنوازان تماس بگیرید.\n\nبا احترام، دلنوازان"),
-                'website'=>array('subject'=>'دعوت‌نامهٔ حساب کاربری','body'=>'دعوت‌نامهٔ حساب شما صادر شد. کد یک‌بارمصرف را فقط در صفحهٔ دعوت‌نامه وارد کنید.'),
-                'sms'=>array('body'=>'دلنوازان: کد یک‌بارمصرف حساب شما: {{claim_code}}'),
-                'whatsapp'=>array('body'=>'دلنوازان: کد یک‌بارمصرف حساب شما {{claim_code}} است. این کد را با کسی به اشتراک نگذارید.'),
-            ),
-            'en'=>array(
-                'email'=>array('subject'=>'Delnavazan · your account invitation','body'=>"Hello,\n\nYour Delnavazan account invitation is ready. Enter this one-time code on the invitation page:\n\n{{claim_code}}\n\nThis code can be used once and must not be shared. If you did not expect this message, ignore it and contact Delnavazan support.\n\nDelnavazan"),
-                'website'=>array('subject'=>'Your account invitation','body'=>'Your account invitation is ready. Enter the one-time code on the invitation page only.'),
-                'sms'=>array('body'=>'Delnavazan: your one-time account code is {{claim_code}}'),
-                'whatsapp'=>array('body'=>'Delnavazan: your one-time account code is {{claim_code}}. Do not share this code with anyone.'),
-            ),
-        ),array('security'));
         return $out;
     }
 
@@ -584,28 +541,6 @@ final class NotificationCatalogue {
                 'email'=>array('subject'=>'Delnavazan · student absence notice','body'=>"Hello {{teacher}},\n\n{{student}} reported an absence for the {{course}} session on {{when}} ({{timezone}}).\n\nPlease coordinate with the student and, if you both agree, record the replacement time for this session in the Teacher Portal:\n{{teacher_portal_url}}\n\nThis request also appears under priority tasks in the Teacher Portal.\n\nDelnavazan"),
                 'website'=>array('subject'=>'Student absence notice','body'=>'{{student}} reported an absence for the {{course}} session on {{when}}.'),
                 'sms'=>array('body'=>'Delnavazan: {{student}} reported an absence for {{course}} on {{when}}. Coordinate in the Teacher Portal.'),
-            ),
-        ));
-        $out[]=self::event('attendance.missed_class_claim.teacher','Missed Class Claim','lesson','teacher','CanonicalAttendanceNotificationService','queue',array('email','website','sms'),'operational',true,array('teacher','student','course','when','timezone','teacher_portal_url'),'attendance.missed_class_claim.teacher',array(
-            self::PRIMARY_LOCALE=>array(
-                'email'=>array('subject'=>'دلنوازان · اعلام جلسهٔ ازدست‌رفته','body'=>"درود {{teacher}}،\n\n{{student}} اعلام کرده است که جلسهٔ «{{course}}» در {{when}} ({{timezone}}) را از دست داده است.\n\nلطفاً برای جلسهٔ جبرانی با هنرجو هماهنگ کنید و زمان تازه را در پرتال مدرس ثبت کنید:\n{{teacher_portal_url}}\n\nاین درخواست در «کارهای مهم» پرتال مدرس نیز نمایش داده می‌شود.\n\nبا احترام، دلنوازان"),
-                'website'=>array('subject'=>'اعلام جلسهٔ ازدست‌رفته','body'=>'{{student}} اعلام کرده جلسهٔ «{{course}}» در {{when}} را از دست داده است. زمان جلسهٔ جبرانی را پیشنهاد دهید.'),
-                'sms'=>array('body'=>'دلنوازان: {{student}} اعلام کرده جلسهٔ {{course}} در {{when}} را از دست داده است. لطفاً جلسهٔ جبرانی را در پرتال مدرس هماهنگ کنید.'),
-            ),
-            'en'=>array(
-                'email'=>array('subject'=>'Delnavazan · missed class claim','body'=>"Hello {{teacher}},\n\n{{student}} reported missing the {{course}} session on {{when}} ({{timezone}}).\n\nPlease coordinate a replacement session with the student and record the new time in the Teacher Portal:\n{{teacher_portal_url}}\n\nThis request also appears under priority tasks in the Teacher Portal.\n\nDelnavazan"),
-                'website'=>array('subject'=>'Missed class claim','body'=>'{{student}} reported missing the {{course}} session on {{when}}. Propose a replacement time.'),
-                'sms'=>array('body'=>'Delnavazan: {{student}} reported missing {{course}} on {{when}}. Coordinate a replacement in the Teacher Portal.'),
-            ),
-        ));
-        $out[]=self::event('post_intro.activated.teacher','New Student Class Activated','account','teacher','PostIntroActivationService','queue',array('email','website'),'operational',true,array('teacher','teacher_portal_url'),'post_intro.activated.teacher',array(
-            self::PRIMARY_LOCALE=>array(
-                'email'=>array('subject'=>'دلنوازان · کلاس شما با هنرجوی جدید فعال شد','body'=>"درود {{teacher}}،\n\nثبت‌نام هنرجو پس از تأیید پرداخت فعال شد. کلاس‌های آینده در پرتال مدرس نمایش داده می‌شوند.\n\nمشاهدهٔ کلاس‌ها:\n{{teacher_portal_url}}\n\nبا احترام، دلنوازان"),
-                'website'=>array('subject'=>'کلاس شما با هنرجوی جدید فعال شد','body'=>'ثبت‌نام هنرجو پس از تأیید پرداخت فعال شد و کلاس‌های آینده در پرتال مدرس نمایش داده می‌شوند.'),
-            ),
-            'en'=>array(
-                'email'=>array('subject'=>'Delnavazan · your class with a new student is active','body'=>"Hello {{teacher}},\n\nThe student enrolment became active after the payment was verified. Upcoming classes are shown in the Teacher Portal.\n\nView your classes:\n{{teacher_portal_url}}\n\nDelnavazan"),
-                'website'=>array('subject'=>'Your class with a new student is active','body'=>'The student enrolment became active after the payment was verified and upcoming classes are shown in the Teacher Portal.'),
             ),
         ));
         $out[]=self::event('teacher.invitation_issued.teacher','Teacher Invitation','security','teacher','TeacherInvitationDeliveryWorker','dedicated',array('email','sms'),'security',true,array('invitation_code','claim_url'),'teacher.invitation',array(
@@ -646,30 +581,6 @@ final class NotificationCatalogue {
                 'website'=>array('subject'=>'Introductory lesson cancelled','body'=>'The introductory {{course}} lesson with {{student}} on {{when}} was cancelled.'),
             ),
         ));
-        $out[]=self::event('lesson.access.teacher','Class Access Ready','lesson','teacher','LessonLifecycleNotificationService','dedicated',array('email','website','sms'),'operational',true,array('teacher','course','student','when','teacher_portal_url'),'lesson.access.teacher',array(
-            self::PRIMARY_LOCALE=>array(
-                'email'=>array('subject'=>'دلنوازان · کلاس شما آمادهٔ برگزاری است','body'=>"درود {{teacher}}،\n\nکلاس «{{course}}» شما با هنرجو {{student}} در {{when}} آمادهٔ برگزاری است.\n\nبرای ورود به کلاس به پرتال مدرس بروید و پیوند جلسه را در اختیار دیگران قرار ندهید:\n{{teacher_portal_url}}\n\nبا احترام، دلنوازان"),
-                'website'=>array('subject'=>'کلاس آمادهٔ برگزاری است','body'=>'کلاس «{{course}}» با هنرجو {{student}} در {{when}} آمادهٔ برگزاری است.'),
-                'sms'=>array('body'=>'دلنوازان: کلاس {{course}} با {{student}} در {{when}} آماده است. پرتال مدرس: {{teacher_portal_url}}'),
-            ),
-            'en'=>array(
-                'email'=>array('subject'=>'Delnavazan · your class is ready to start','body'=>"Hello {{teacher}},\n\nYour {{course}} class with the student {{student}} on {{when}} is ready to start.\n\nOpen the Teacher Portal to join, and please do not share the class link with anyone else:\n{{teacher_portal_url}}\n\nDelnavazan"),
-                'website'=>array('subject'=>'Class ready to start','body'=>'Your {{course}} class with {{student}} on {{when}} is ready to start.'),
-                'sms'=>array('body'=>'Delnavazan: class {{course}} with {{student}} on {{when}} is ready. Teacher Portal: {{teacher_portal_url}}'),
-            ),
-        ),array('dedicated_authority'));
-        $out[]=self::event('lesson.reminder.teacher','Class Reminder','lesson','teacher','LessonLifecycleNotificationService','dedicated',array('email','website','sms'),'operational',true,array('teacher','course','student','when','teacher_portal_url'),'lesson.reminder.teacher',array(
-            self::PRIMARY_LOCALE=>array(
-                'email'=>array('subject'=>'دلنوازان · یادآوری کلاس','body'=>"درود {{teacher}}،\n\nیادآوری می‌کنیم که کلاس «{{course}}» شما با هنرجو {{student}} در {{when}} برگزار می‌شود.\n\nپیش از ورود، در Google Meet ← Settings ← Audio گزینهٔ «Studio sound» یا «حذف نویز» را خاموش کنید تا صدای ساز درست شنیده شود. این تنظیم برای هر حساب و هر دستگاه جداگانه است.\n\nبرای مشاهدهٔ جزئیات و ورود به کلاس به پرتال مدرس بروید:\n{{teacher_portal_url}}\n\nبا احترام، دلنوازان"),
-                'website'=>array('subject'=>'یادآوری کلاس','body'=>'کلاس «{{course}}» شما با هنرجو {{student}} در {{when}} برگزار می‌شود. پیش از ورود، «Studio sound» یا حذف نویز را در Google Meet ← Settings ← Audio خاموش کنید.'),
-                'sms'=>array('body'=>'دلنوازان: یادآوری کلاس {{course}} با {{student}} در {{when}}. پرتال مدرس: {{teacher_portal_url}}'),
-            ),
-            'en'=>array(
-                'email'=>array('subject'=>'Delnavazan · class reminder','body'=>"Hello {{teacher}},\n\nThis is a reminder that your {{course}} class with the student {{student}} takes place on {{when}}.\n\nBefore you join, turn off Studio sound or noise cancellation in Google Meet → Settings → Audio so the instrument is heard correctly. The setting is per Google account and per device.\n\nOpen the Teacher Portal for the details and to join the class:\n{{teacher_portal_url}}\n\nDelnavazan"),
-                'website'=>array('subject'=>'Class reminder','body'=>'Your {{course}} class with {{student}} takes place on {{when}}. Before you join, turn off Studio sound or noise cancellation in Meet > Settings > Audio.'),
-                'sms'=>array('body'=>'Delnavazan: class reminder {{course}} with {{student}} on {{when}}. Teacher Portal: {{teacher_portal_url}}'),
-            ),
-        ),array('dedicated_authority'));
         $out[]=self::event('lesson.cancelled.teacher','Class Cancelled','lesson','teacher','LessonLifecycleNotificationService','dedicated',array('email','website','sms'),'operational',true,array('teacher','course','student','when','teacher_portal_url'),'lesson.cancelled.teacher',array(
             self::PRIMARY_LOCALE=>array(
                 'email'=>array('subject'=>'دلنوازان · کلاس لغو شد','body'=>"درود {{teacher}}،\n\nکلاس «{{course}}» شما با هنرجو {{student}} در {{when}} لغو شد.\n\nاگر برای هماهنگی جلسهٔ جبرانی به کمک نیاز دارید، از پرتال مدرس اقدام کنید:\n{{teacher_portal_url}}\n\nبا احترام، دلنوازان"),
@@ -754,6 +665,7 @@ final class NotificationCatalogue {
                 ),
             );
             foreach($states as $state=>$content){
+                if($kind==='change'&&in_array($state,array('accepted','cancelled'),true))continue;
                 $out[]=self::event('reschedule.'.$kind.'.'.$state.'.admin','Admin · '.$meta['label'].' · '.$content['label'],'lesson','admin','LessonRescheduleService','queue',array('email'),'operational',true,$content['variables'],'reschedule.'.$kind.'.'.$state.'.admin',array(
                     self::PRIMARY_LOCALE=>array('email'=>array('subject'=>'دلنوازان · '.$meta['faLabel'].' · '.$content['fa_short'],'body'=>"درود،\n\n".$meta['faLabel'].": ".$content['fa']."\n\nاین پیام فقط برای اطلاع مدیر آموزشگاه است.\n\nدلنوازان")),
                     'en'=>array('email'=>array('subject'=>'Delnavazan · '.$meta['label'].' · '.$content['en_short'],'body'=>"Hello,\n\n".$meta['label'].": ".$content['en']."\n\nThis message is for academy administrator awareness only.\n\nDelnavazan")),
@@ -896,41 +808,14 @@ final class NotificationCatalogue {
     // ------------------------------------------------------------------ renewal automation events
 
     /**
-     * The six renewal notices the dedicated RenewalAutomationNotificationService produces: the three
-     * event-driven notices after the authoritative R2 aggregate fact commits and the three
+     * The three renewal notices the dedicated RenewalAutomationNotificationService produces: one
+     * event-driven notice after the authoritative R2 aggregate fact commits and the two
      * clock-driven notices through the bounded RenewalAutomationWorker scheduler. Each is a student,
      * financial, mandatory event delivered over email, website and WhatsApp; the WhatsApp leg is
      * bound to the closed provider-template registry (verified at dispatch, never free-form).
      */
     private static function renewalAutomationEvents():array{
         $definitions=array(
-            'renewal.automatic_upcoming.student'=>array('label'=>'Automatic Renewal Upcoming','intent'=>'AUTOMATIC_RENEWAL_UPCOMING',
-                'fa_subject'=>'تمدید خودکار ترم در پیش است',
-                'fa_email'=>"درود {{name}}،\n\nترم «{{course}}» شما رو به پایان است و تمدید خودکار آن در {{due_date}} انجام می‌شود.\n\nمبلغ تمدید: {{amount}}\n\nاگر نمی‌خواهید ترم را ادامه دهید یا می‌خواهید روش پرداخت را تغییر دهید، پیش از {{due_date}} از حساب کاربری اقدام کنید:\n{{portal_url}}\n\nنتیجهٔ تمدید پس از پردازش در همین حساب کاربری نمایش داده می‌شود.\n\nبا احترام، دلنوازان",
-                'fa_portal'=>'تمدید خودکار ترم «{{course}}» در {{due_date}} انجام می‌شود. مبلغ تمدید: {{amount}}.',
-                'fa_whatsapp'=>"درود {{name}} عزیز، تمدید خودکار ترم «{{course}}» در {{due_date}} انجام می‌شود. مبلغ تمدید: {{amount}}. برای تغییر روش پرداخت یا ادامه‌ندادن، پیش از این تاریخ از حساب کاربری اقدام کنید: {{portal_url}} — دلنوازان",
-                'en_subject'=>'Your automatic term renewal is coming up',
-                'en_email'=>"Hello {{name}},\n\nYour {{course}} term is ending and its automatic renewal will be processed on {{due_date}}.\n\nRenewal amount: {{amount}}\n\nIf you do not want to continue the term, or you need a different payment method, act in your account before {{due_date}}:\n{{portal_url}}\n\nThe renewal result is shown in the same account after processing.\n\nDelnavazan",
-                'en_portal'=>'Your {{course}} term renews automatically on {{due_date}}. Renewal amount: {{amount}}.',
-                'en_whatsapp'=>"Hello {{name}}, your {{course}} term renews automatically on {{due_date}}. Renewal amount: {{amount}}. To change the payment method or stop continuing, act in your account before that date: {{portal_url}} — Delnavazan"),
-            'renewal.automatic_charged.student'=>array('label'=>'Automatic Renewal Charged','intent'=>'AUTOMATIC_RENEWAL_CHARGED',
-                'fa_subject'=>'تمدید خودکار انجام شد',
-                'fa_email'=>"درود {{name}}،\n\nتمدید خودکار ترم «{{course}}» انجام شد.\n\nمبلغ پرداخت‌شده: {{amount}}\nتاریخ پرداخت: {{paid_date}}\n\nرسید و جزئیات پرداخت در حساب کاربری در دسترس است:\n{{portal_url}}\n\nاگر این پرداخت را انتظار نداشتید، از راه‌های ارتباطی حساب کاربری با ما در تماس باشید.\n\nبا احترام، دلنوازان",
-                'fa_portal'=>'تمدید خودکار ترم «{{course}}» با مبلغ {{amount}} در {{paid_date}} انجام شد.',
-                'fa_whatsapp'=>"درود {{name}} عزیز، تمدید خودکار ترم «{{course}}» انجام شد. مبلغ: {{amount}}، تاریخ پرداخت: {{paid_date}}. جزئیات در حساب کاربری: {{portal_url}} — دلنوازان",
-                'en_subject'=>'Your automatic term renewal was processed',
-                'en_email'=>"Hello {{name}},\n\nYour automatic renewal for the {{course}} term was processed.\n\nAmount charged: {{amount}}\nPayment date: {{paid_date}}\n\nThe receipt and payment details are available in your account:\n{{portal_url}}\n\nIf you did not expect this payment, contact us through your account.\n\nDelnavazan",
-                'en_portal'=>'Your {{course}} term was renewed automatically for {{amount}} on {{paid_date}}.',
-                'en_whatsapp'=>"Hello {{name}}, your automatic renewal for the {{course}} term was processed. Amount: {{amount}}, payment date: {{paid_date}}. Details in your account: {{portal_url}} — Delnavazan"),
-            'renewal.automatic_failed.student'=>array('label'=>'Automatic Renewal Failed','intent'=>'AUTOMATIC_RENEWAL_FAILED',
-                'fa_subject'=>'تمدید خودکار ناموفق بود',
-                'fa_email'=>"درود {{name}}،\n\nتمدید خودکار ترم «{{course}}» انجام نشد.\n\nمبلغ: {{amount}}\nمهلت اقدام: {{due_date}}\n\nبرای حفظ جایگاه کلاس، پرداخت تمدید را از بخش پرداخت حساب کاربری تکمیل کنید:\n{{portal_url}}\n\nاگر تا {{due_date}} پرداخت تکمیل نشود یا با مدرس یا آکادمی هماهنگ نکنید، این جایگاه آزاد می‌شود.\n\nبا احترام، دلنوازان",
-                'fa_portal'=>'تمدید خودکار ترم «{{course}}» انجام نشد. تا {{due_date}} از بخش پرداخت حساب کاربری اقدام کنید.',
-                'fa_whatsapp'=>"درود {{name}} عزیز، تمدید خودکار ترم «{{course}}» انجام نشد. مبلغ: {{amount}}، مهلت اقدام: {{due_date}}. برای حفظ جایگاه از حساب کاربری پرداخت کنید: {{portal_url}} — دلنوازان",
-                'en_subject'=>'Your automatic term renewal did not complete',
-                'en_email'=>"Hello {{name}},\n\nYour automatic renewal for the {{course}} term did not complete.\n\nAmount: {{amount}}\nAction deadline: {{due_date}}\n\nTo keep your class place, complete the renewal payment from the payments section of your account:\n{{portal_url}}\n\nIf payment is not completed by {{due_date}} and you have not agreed otherwise with your Teacher or the academy, this place is released.\n\nDelnavazan",
-                'en_portal'=>'Your automatic {{course}} renewal did not complete. Act in the payments section of your account by {{due_date}}.',
-                'en_whatsapp'=>"Hello {{name}}, your automatic renewal for the {{course}} term did not complete. Amount: {{amount}}, action deadline: {{due_date}}. Pay from your account to keep your place: {{portal_url}} — Delnavazan"),
             'renewal.manual_payment_required.student'=>array('label'=>'Renewal Payment Required','intent'=>'MANUAL_RENEWAL_PAYMENT_REQUIRED',
                 'fa_subject'=>'پرداخت تمدید ترم لازم است',
                 'fa_email'=>"درود {{name}}،\n\nبرای ادامهٔ ترم «{{course}}»، پرداخت تمدید لازم است.\n\nمبلغ: {{amount}}\nمهلت: {{due_date}}\n\nپرداخت را از بخش پرداخت حساب کاربری انجام دهید:\n{{portal_url}}\n\nپس از تأیید پرداخت، ادامهٔ کلاس‌ها به‌صورت خودکار فعال می‌شود.\n\nبا احترام، دلنوازان",
@@ -960,9 +845,6 @@ final class NotificationCatalogue {
                 'en_whatsapp'=>"Hello {{name}}, your {{course}} term has ended and the renewal was not completed. Start a new term from your account: {{portal_url}} — Delnavazan"),
         );
         $variables=array(
-            'renewal.automatic_upcoming.student'=>array('name','course','due_date','amount','portal_url'),
-            'renewal.automatic_charged.student'=>array('name','course','amount','paid_date','portal_url'),
-            'renewal.automatic_failed.student'=>array('name','course','amount','due_date','portal_url'),
             'renewal.manual_payment_required.student'=>array('name','course','amount','due_date','portal_url'),
             'renewal.guarantee_deadline_approaching.student'=>array('name','course','due_date','amount','portal_url'),
             'renewal.term_lapsed.student'=>array('name','course','portal_url'),
@@ -1047,6 +929,7 @@ final class NotificationCatalogue {
     private static function appendRescheduleStudent(array &$out):void{
         foreach(self::rescheduleKinds() as $kind=>$meta){
             foreach(self::rescheduleStudentCopy($kind) as $state=>$copy){
+                if(in_array($kind.'.'.$state,array('change.accepted','change.cancelled','change.failed','replacement.failed'),true))continue;
                 $variables=array('name','portal_url');
                 if($state==='proposed')$variables=array_merge($variables,array('when','timezone','teacher','course','current_when','new_when'));
                 elseif($state==='accepted')$variables=array_merge($variables,array('when','timezone','course','teacher','previous_when','new_when'));
@@ -1070,6 +953,7 @@ final class NotificationCatalogue {
     private static function appendRescheduleTeacher(array &$out):void{
         foreach(self::rescheduleKinds() as $kind=>$meta){
             foreach(self::rescheduleTeacherCopy($kind) as $state=>$copy){
+                if(in_array($kind.'.'.$state,array('change.accepted','change.cancelled','change.failed','replacement.failed'),true))continue;
                 $variables=array('teacher','teacher_portal_url');
                 if($state==='proposed')$variables=array_merge($variables,array('when','timezone','course','student','current_when','new_when'));
                 elseif($state==='accepted')$variables=array_merge($variables,array('when','timezone','course','student','previous_when','new_when'));

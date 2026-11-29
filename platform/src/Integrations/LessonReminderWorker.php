@@ -54,9 +54,8 @@ final class LessonReminderWorker {
             $result['examined']++;
             $lessonId=(int)$row->lesson_id;
             try{
-                $teacher=$service->notifyReminder($lessonId);
                 $student=$service->notifyStudentReminder($lessonId);
-                if(!empty($teacher['produced'])||!empty($student['produced']))$result['queued']++;
+                if(!empty($student['produced']))$result['queued']++;
                 else $result['skipped']++;
             }catch(\Throwable $error){
                 $result['errors']++;

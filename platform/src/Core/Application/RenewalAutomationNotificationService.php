@@ -108,8 +108,7 @@ final class RenewalAutomationNotificationService {
      * so the kind is re-verified at dispatch and only an `automatic_charge` intent produces here.
      */
     public static function onCollectionIntentEvent(string $operation,int $intentId):void{
-        if($operation==='confirm')self::queue(self::RENEWAL_AUTOMATIC_CHARGED_EVENT,$intentId);
-        elseif($operation==='record_failure')self::queue(self::RENEWAL_AUTOMATIC_FAILED_EVENT,$intentId);
+        // Automatic charged/failed notices are retired; the finance fact is unchanged.
     }
 
     /** `renewal.term_lapsed.student` follows the committed `lapse` transition of a renewal cycle. */
@@ -134,8 +133,6 @@ final class RenewalAutomationNotificationService {
     /** The one event-driven event each hook operation owns, or null when the operation is not a producer fact. */
     public static function eventFor(string $operation):?string{
         return match($operation){
-            'confirm'=>self::RENEWAL_AUTOMATIC_CHARGED_EVENT,
-            'record_failure'=>self::RENEWAL_AUTOMATIC_FAILED_EVENT,
             'lapse'=>self::RENEWAL_TERM_LAPSED_EVENT,
             default=>null,
         };
@@ -288,12 +285,11 @@ final class RenewalAutomationNotificationService {
         );
     }
 
-    /** Whether the event key is one of the six renewal notices this producer owns. */
+    /** Whether the event key is one of the three renewal notices this producer owns. */
     private static function knownEvent(string $eventKey):bool{
         return in_array($eventKey,array(
-            self::RENEWAL_AUTOMATIC_CHARGED_EVENT,self::RENEWAL_AUTOMATIC_FAILED_EVENT,
-            self::RENEWAL_AUTOMATIC_UPCOMING_EVENT,self::RENEWAL_GUARANTEE_DEADLINE_EVENT,
-            self::RENEWAL_MANUAL_PAYMENT_REQUIRED_EVENT,self::RENEWAL_TERM_LAPSED_EVENT,
+            self::RENEWAL_GUARANTEE_DEADLINE_EVENT,self::RENEWAL_MANUAL_PAYMENT_REQUIRED_EVENT,
+            self::RENEWAL_TERM_LAPSED_EVENT,
         ),true);
     }
 

@@ -195,11 +195,8 @@ final class PostIntroActivationService {
                 ));
             }
 
-            // notify() is idempotent (teacher_notified_at + insertNotificationIfMissing). It must
-            // run on every activation retry because the preparation is already 'activated' while a
-            // failed delivery is being retried. This is the single Term-level notice: the per-Lesson
-            // access-ready producer is suppressed for the bulk projection, so a 12-class Term does not
-            // send 12 emails, 12 SMS and 12 WhatsApp messages to each recipient.
+            // notify() is idempotent (insertNotificationIfMissing). The Teacher activation notice
+            // was retired; the Student confirmation remains the single Term-level notice.
             $this->notify($preparation, $now);
 
             // Provider projection is a projection only. All canonical Lessons and schedules are
@@ -289,28 +286,6 @@ final class PostIntroActivationService {
     }
 
     private function notify(object $preparation, string $now): void {
-        $teacher = $this->repository->teacher((int) $preparation->teacher_id);
-        if ($teacher && trim((string) ($teacher->email ?? '')) !== '' && empty($preparation->teacher_notified_at)) {
-            $subject = 'کلاس شما با هنرجوی جدید فعال شد';
-            $message = "ثبت‌نام هنرجو پس از پرداخت تأیید شد و کلاس‌های آینده در پرتال مدرس نمایش داده می‌شوند.";
-            $teacherId = (int) $preparation->teacher_id;
-            $teacherName = trim((string) ($teacher->display_name ?? $teacher->english_name ?? $teacher->persian_name ?? ''));
-            $portal = home_url('/teacher-portal/');
-            $variables = array('teacher' => $teacherName, 'teacher_portal_url' => $portal);
-            $copy = array('subject' => $subject, 'body' => $message);
-            $copyClass = '\Delnavazan\Platform\Integrations\Notifications\NotificationCopyResolver';
-            if (class_exists($copyClass)) {
-                $copy = $copyClass::email('post_intro.activated.teacher', \Delnavazan\Platform\Integrations\Notifications\NotificationCatalogue::PRIMARY_LOCALE, $variables, $copy);
-                if ($teacherId > 0) PortalNotificationRecorder::teacher($teacherId, 'post_intro.activated.teacher', 'post_intro_activation', (int) $preparation->id, $variables, $portal);
-            }
-            $renderer = '\\Delnavazan\\Platform\\Integrations\\Notifications\\DelnavazanEmailRenderer';
-            $sent = class_exists($renderer)
-                ? $renderer::send((string) $teacher->email, $copy['subject'], $copy['body'], array('locale' => 'fa-IR', 'audience' => 'teacher', 'cta' => array('url' => (string) ($copy['cta_url'] ?? $portal), 'label' => 'رفتن به پرتال مدرس')))
-                : wp_mail((string) $teacher->email, $copy['subject'], $copy['body']);
-            if (!$sent) throw new \RuntimeException('teacher_notification_failed');
-            $this->repository->updatePreparation((int) $preparation->id, array('teacher_notified_at' => $now, 'updated_at' => $now));
-        }
-
         $confirmation = $this->repository->confirmationByBooking((int) $preparation->booking_request_id);
         if ($confirmation) {
             $this->repository->insertNotificationIfMissing(

@@ -63,14 +63,14 @@ if(empty($ambiguous['ambiguous']))throw new RuntimeException('SMS wrapper must p
 $rejection=(new WhatsAppTransport(static fn(array $c):array=>array('acknowledged'=>false,'permanent_failure'=>'send_refused','provider_attempted'=>true,'provider_evidence_digest'=>str_repeat('a',64),'provider_evidence_at'=>'2026-10-31 00:00:00','provider_outcome'=>'rejected')))->handoff(array());
 if(empty($rejection['provider_attempted'])||($rejection['provider_evidence_digest']??'')!==str_repeat('a',64)||($rejection['provider_outcome']??'')!=='rejected')throw new RuntimeException('WhatsApp wrapper must preserve keyed rejection evidence');
 $registry=TelnyxTemplateRegistry::definitions();
-if(count($registry)!==43)throw new RuntimeException('approved template registry must contain forty-three templates');
+if(count($registry)!==31)throw new RuntimeException('approved template registry must contain thirty-one templates');
 if(!isset($registry['delnavazan_admin_new_intro_v3_fa'])||$registry['delnavazan_admin_new_intro_v3_fa']['event_key']!=='booking.submitted.admin')throw new RuntimeException('the new intro admin WhatsApp template must be registered');
 if(!isset($registry['delnavazan_enrolment_ready_v2_fa'])||$registry['delnavazan_enrolment_ready_v2_fa']['event_key']!=='post_intro.invitation.student')throw new RuntimeException('the enrolment-ready student WhatsApp template must be registered');
 foreach($registry as $name=>$definition){
     if(TelnyxTemplateRegistry::eventKeyForName($name)!==$definition['event_key'])throw new RuntimeException('registry event lookup failed: '.$name);
     if($definition['variable_order']===array()||count($definition['variable_order'])!==count(array_unique($definition['variable_order'])))throw new RuntimeException('registry variable order invalid: '.$name);
 }
-if(TelnyxTemplateRegistry::nameForEvent('lesson.access.student')!=='delnavazan_class_access_v2_fa')throw new RuntimeException('registry reverse lookup failed');
+if(TelnyxTemplateRegistry::nameForEvent('lesson.cancelled.student')!=='delnavazan_class_cancelled_v2_fa')throw new RuntimeException('registry reverse lookup failed');
 $error=TelnyxWhatsAppAdapter::providerError(array('errors'=>array(array('code'=>'40310','title'=>'Invalid to','detail'=>'The number +15550001111 or student@example.com is invalid'))));
 if(($error['provider_code']??'')!=='40310'||!str_contains((string)$error['provider_title'],'Invalid')||!str_contains((string)$error['provider_detail'],'[number]')||!str_contains((string)$error['provider_detail'],'[email]')||str_contains((string)$error['provider_detail'],'+15550001111')||str_contains((string)$error['provider_detail'],'student@example.com'))throw new RuntimeException('provider error detail must be parsed and redacted');
 if(!\Delnavazan\Platform\Core\Application\NotificationRule::providerStopApplies('MANUAL_RENEWAL_PAYMENT_REQUIRED','mobile'))throw new RuntimeException('provider STOP must suppress a mobile payment intent');

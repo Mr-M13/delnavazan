@@ -81,3 +81,17 @@ either migrated or frozen and the read-only history surface exists.
 - A grep-proven zero for the removed symbol across `platform/`, `theme/`, `deployment/`
   and `platform/tests/`.
 - No PR gate contract or workflow command that names the removed file.
+
+## 7. Status
+
+| Step | State | Evidence |
+| --- | --- | --- |
+| 3. Hide superseded nav entries | **Done** | #900 `ea007707`: `RetiredScreen` keeps every slug registered and routed, prints the owning workspace, and the theme portal lists `dzn-enrolment-desk`, `dzn-enrolment-workspace` and `dzn-catalogue-workspace` instead of the five superseded screens. `enrolment-workspace-contract.php` fails if a retirement or its owner workspace disappears. |
+| 1. Freeze legacy class creation | **Done** | #901 `717db871`: the Classes screen renders only the canonical standard/replacement form, the `create_lesson` dispatch arm and `lessonFields()` are gone, and `phase-1e-contract.php` plus `lesson-term-workflow-repair-contract.php` both fail if the legacy writer returns. `LessonService::create` stays for post-intro, historical import and standard-class creation. |
+| 2. Make `dzn-lesson` a read-only record | **Not started — needs its own session** | Removing the continuation, delivery and schedule forms does not only delete markup: `canonical-lesson-admin-permission-unit.php` renders the lesson detail page under five capability sets and asserts each control's authority, and `canonical-lesson-admin-class-resolution-unit.php` asserts the detail path reaches the canonical schedule read service. The forms are now the server-side guard for that capability policy, so step 2 must move those proofs onto the Enrolment workspace controller in the same commit that removes them. No assertion may be dropped, only re-homed. |
+| 4. Delete dead controllers | **Blocked by its own rule** | Needs a release live after step 2 with no route hit in the audit log, a contract that fails if a removed control returns, and a grep-proven zero. |
+
+`dzn-student` is out of scope: it is the canonical Directory screen and the only visible
+destination the student contracts accept. `dzn-lesson` is out of scope for retirement: it
+carries the canonical lesson, schedule and delivery operations and is the historical fallback
+URL for a class.

@@ -113,11 +113,11 @@ exactly one APPROVED Utility row whose variable order matches the local contract
 
 | Provider template | Event | Audience | Variable order |
 |---|---|---|---|
-| `delnavazan_intro_confirmed_v2_fa` | `booking.confirmed.student` | student | name, course, teacher, when, portal_url |
+| `delnavazan_intro_confirmed_v3_fa` | `booking.confirmed.student` | student | name, course, teacher, when, portal_url |
 | `delnavazan_intro_cancelled_fa` | `booking.cancelled.student` | student | name, course, teacher, when, portal_url |
 | `delnavazan_intro_rescheduled_fa` | `booking.rescheduled.student` | student | name, course, teacher, when, portal_url |
 | `delnavazan_class_reminder_v2_fa` | `lesson.reminder.student` | student | name, course, teacher, when, portal_url |
-| `delnavazan_intro_reminder_v1_fa` | `booking.intro_reminder.student` | student | name, instrument, teacher, when, timezone, teacher_time, term_schedule, portal_url |
+| `delnavazan_intro_reminder_v2_fa` | `booking.intro_reminder.student` | student | name, instrument, teacher, when, timezone, teacher_time, term_schedule, portal_url |
 | `delnavazan_reschedule_request_v2_fa` | `reschedule.change.proposed.student` | student | name, when, timezone, portal_url |
 | `delnavazan_enrolment_confirmation_v2_fa` | `post_intro.activated.student` | student | name, course, teacher, portal_url |
 | `delnavazan_enrolment_ready_v3_fa` | `post_intro.invitation.student` | student | name, course, teacher, portal_url |

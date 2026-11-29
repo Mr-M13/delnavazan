@@ -19,6 +19,8 @@ final class BrandIdentity {
 
     public const WHATSAPP_E164 = '+61413413004';
     public const WHATSAPP_URL = 'https://wa.me/61413413004';
+    /** Pre-filled WhatsApp message used by the intro cancellation button and links. */
+    public const INTRO_CANCELLATION_MESSAGE = 'لغو کلاس آشنایی';
 
     public const SUPPORT_EMAIL = 'admin@delnavazan.com';
     public const SUPPORT_MAILTO = 'mailto:admin@delnavazan.com';
@@ -96,5 +98,10 @@ final class BrandIdentity {
     public static function whatsappLink(string $message = ''): string {
         $message = trim($message);
         return $message === '' ? self::WHATSAPP_URL : self::WHATSAPP_URL . '?text=' . rawurlencode($message);
+    }
+
+    /** The reviewed cancellation route: the public WhatsApp number with the message pre-filled. */
+    public static function introCancellationLink(): string {
+        return self::whatsappLink(self::INTRO_CANCELLATION_MESSAGE);
     }
 }

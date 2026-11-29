@@ -3,12 +3,12 @@
     "provider": "telnyx",
     "templates": [
         {
-            "name": "delnavazan_intro_confirmed_v2_fa",
+            "name": "delnavazan_intro_confirmed_v3_fa",
             "event_key": "booking.confirmed.student",
             "audience": "student",
             "language": "fa",
             "category": "UTILITY",
-            "body": "درود {{1}}، کلاس آشنایی «{{2}}» با {{3}} در {{4}} تأیید شد. کلاس در محیط کلاس آنلاین دلنوازان برگزار می‌شود — حساب کاربری: {{5}} — دلنوازان",
+            "body": "درود {{1}}، کلاس آشنایی «{{2}}» با {{3}} در {{4}} تأیید شد. کلاس در محیط کلاس آنلاین دلنوازان برگزار می‌شود — حساب کاربری: {{5}}\nبرای لغو کلاس آشنایی، دکمهٔ «لغو کلاس آشنایی» را بزنید. — دلنوازان",
             "variables": [
                 "name",
                 "course",
@@ -22,7 +22,14 @@
                 "teacher": "استاد ندا",
                 "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
                 "portal_url": "https://example.invalid/student-portal/"
-            }
+            },
+            "buttons": [
+                {
+                    "type": "URL",
+                    "text": "لغو کلاس آشنایی",
+                    "url": "https://wa.me/61413413004?text=%D9%84%D8%BA%D9%88%20%DA%A9%D9%84%D8%A7%D8%B3%20%D8%A2%D8%B4%D9%86%D8%A7%DB%8C%DB%8C"
+                }
+            ]
         },
         {
             "name": "delnavazan_intro_cancelled_fa",
@@ -91,12 +98,12 @@
             }
         },
         {
-            "name": "delnavazan_intro_reminder_v1_fa",
+            "name": "delnavazan_intro_reminder_v2_fa",
             "event_key": "booking.intro_reminder.student",
             "audience": "student",
             "language": "fa",
             "category": "UTILITY",
-            "body": "درود {{1}} عزیز، یادآوری کلاس آشنایی رایگان {{2}} با {{3}}:\n{{4}} — بر اساس منطقهٔ زمانی شما ({{5}}) · زمان مدرس: {{6}}\nبرنامهٔ هفتگی ترم: {{7}}؛ اگر روز یا ساعت آن با انتخاب شما برای کلاس آشنایی متفاوت است، در حساب کاربری تأیید یا اصلاح کنید.\nبا نام کاربری و رمز خود وارد شوید و دکمهٔ «کلاس» را بزنید؛ مدرس شما را وارد می‌کند. این جلسه رایگان است؛ سؤال‌هایتان را بپرسید.\nحساب: {{8}} — دلنوازان",
+            "body": "درود {{1}} عزیز، یادآوری کلاس آشنایی رایگان {{2}} با {{3}}:\n{{4}} — بر اساس منطقهٔ زمانی شما ({{5}}) · زمان مدرس: {{6}}\nبرنامهٔ هفتگی ترم: {{7}}؛ اگر روز یا ساعت آن با انتخاب شما برای کلاس آشنایی متفاوت است، در حساب کاربری تأیید یا اصلاح کنید.\nبا نام کاربری و رمز خود وارد شوید و دکمهٔ «کلاس» را بزنید؛ مدرس شما را وارد می‌کند. این جلسه رایگان است؛ سؤال‌هایتان را بپرسید.\nبرای لغو کلاس آشنایی، دکمهٔ «لغو کلاس آشنایی» را بزنید.\nحساب: {{8}} — دلنوازان",
             "variables": [
                 "name",
                 "instrument",
@@ -116,7 +123,14 @@
                 "teacher_time": "Saturday 1 November 2026, 17:00–18:00 Asia/Tehran",
                 "term_schedule": "شنبه‌ها ساعت ۱۷:۰۰ (Asia/Tehran)",
                 "portal_url": "https://example.invalid/student-portal/"
-            }
+            },
+            "buttons": [
+                {
+                    "type": "URL",
+                    "text": "لغو کلاس آشنایی",
+                    "url": "https://wa.me/61413413004?text=%D9%84%D8%BA%D9%88%20%DA%A9%D9%84%D8%A7%D8%B3%20%D8%A2%D8%B4%D9%86%D8%A7%DB%8C%DB%8C"
+                }
+            ]
         },
         {
             "name": "delnavazan_teacher_new_booking_v2_fa",

@@ -20,12 +20,14 @@ require_once $root . '/src/Integrations/Notifications/TelnyxTemplateRegistry.php
 require_once $root . '/src/Integrations/Notifications/TelnyxTemplateAuthority.php';
 require_once $root . '/src/Integrations/Notifications/SmsIrTemplateRegistry.php';
 require_once $root . '/src/Integrations/Notifications/WhatsAppProviderReadinessReadService.php';
+require_once $root . '/src/Core/Support/BrandIdentity.php';
 
 use Delnavazan\Platform\Integrations\Notifications\NotificationCatalogue;
 use Delnavazan\Platform\Integrations\Notifications\NotificationTemplateSanitizer;
 use Delnavazan\Platform\Integrations\Notifications\SmsIrTemplateRegistry;
 use Delnavazan\Platform\Integrations\Notifications\TelnyxTemplateAuthority;
 use Delnavazan\Platform\Integrations\Notifications\TelnyxTemplateRegistry;
+use Delnavazan\Platform\Core\Support\BrandIdentity;
 use Delnavazan\Platform\Integrations\Notifications\WhatsAppProviderReadinessReadService;
 
 $fail = static function (string $name, bool $ok): void {
@@ -228,6 +230,28 @@ foreach (TelnyxTemplateRegistry::definitions() as $providerName => $definition) 
     $fail('the registry variable order matches the approved provider manifest: ' . $providerName, array_values((array) ($manifestTemplate['variables'] ?? array())) === array_values((array) $definition['variable_order']));
 }
 
+/* 8b. The intro confirmation and reminder carry the reviewed WhatsApp cancellation route. The
+ *     provider button is static, so no platform variable can change the destination number or
+ *     message, and the email/portal copy exposes the same pre-filled route. */
+$cancelUrl = BrandIdentity::introCancellationLink();
+foreach (array(
+    'delnavazan_intro_confirmed_v3_fa' => 'booking.confirmed.student',
+    'delnavazan_intro_reminder_v2_fa' => 'booking.intro_reminder.student',
+) as $templateName => $eventKey) {
+    $buttons = (array) ($manifestByName[$templateName]['buttons'] ?? array());
+    $button = (array) ($buttons[0] ?? array());
+    $fail('the intro cancellation button is defined once: ' . $templateName, count($buttons) === 1);
+    $fail('the intro cancellation button is a URL button: ' . $templateName, (string) ($button['type'] ?? '') === 'URL');
+    $fail('the intro cancellation button is labelled in Persian: ' . $templateName, (string) ($button['text'] ?? '') === 'لغو کلاس آشنایی');
+    $fail('the intro cancellation button opens the reviewed WhatsApp route: ' . $templateName, (string) ($button['url'] ?? '') === $cancelUrl);
+    foreach (array('email', 'website') as $channel) {
+        $copy = NotificationCatalogue::exactCopy($eventKey, $channel, NotificationCatalogue::PRIMARY_LOCALE);
+        $fail('the intro cancellation route is in the ' . $channel . ' copy: ' . $eventKey, is_array($copy) && str_contains((string) ($copy['body'] ?? ''), $cancelUrl));
+    }
+}
+$workerSource = (string) file_get_contents($root . '/src/Integrations/BookingStudentNotificationWorker.php');
+$fail('the intro confirmation and reminder fallback copy exposes the cancellation route', str_contains($workerSource, 'BrandIdentity::introCancellationLink()') && str_contains($workerSource, 'برای لغو کلاس آشنایی'));
+
 /* 9. SMS.ir uses exactly two approved templates. The generic account-referral body covers every
  *    event except a Teacher's new intro booking, which uses the intro-request template. Dedicated
  *    one-time-secret SMS keeps its own secure body and is not presented as a general mapping. */
@@ -287,7 +311,7 @@ $readinessLibrary = new DznNotificationReadinessFakeLibrary(
         'booking.confirmed.student' => array(
             'state' => TelnyxTemplateAuthority::CONTRACT_MISMATCH,
             'mapping' => array('name' => '', 'language' => '', 'source' => 'discovery'),
-            'primary' => array('name' => 'delnavazan_intro_confirmed_v2_fa', 'status' => 'APPROVED', 'variable_order' => array('name', 'course', 'teacher', 'when')),
+            'primary' => array('name' => 'delnavazan_intro_confirmed_v3_fa', 'status' => 'APPROVED', 'variable_order' => array('name', 'course', 'teacher', 'when')),
         ),
         'booking.cancelled.student' => array(
             'state' => TelnyxTemplateAuthority::NOT_MAPPED,

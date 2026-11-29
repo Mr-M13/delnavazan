@@ -67,6 +67,11 @@
             "reason": "superseded or retired event template"
         },
         {
+            "name": "delnavazan_intro_confirmed_v2_fa",
+            "language": "fa",
+            "reason": "superseded by the v3 template with the intro cancellation button"
+        },
+        {
             "name": "delnavazan_intro_declined_fa",
             "language": "fa",
             "reason": "superseded or retired event template"
@@ -85,6 +90,11 @@
             "name": "delnavazan_intro_terminal_v2_fa",
             "language": "fa",
             "reason": "superseded or retired event template"
+        },
+        {
+            "name": "delnavazan_intro_reminder_v1_fa",
+            "language": "fa",
+            "reason": "superseded by the v2 template with the intro cancellation button"
         },
         {
             "name": "delnavazan_payment_due_fa",

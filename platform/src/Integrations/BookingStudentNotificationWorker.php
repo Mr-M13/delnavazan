@@ -3,6 +3,7 @@ namespace Delnavazan\Platform\Integrations;
 
 use Delnavazan\Platform\Core\Application\BookingNotificationRecipient;
 use Delnavazan\Platform\Core\Application\BookingNotificationRelevance;
+use Delnavazan\Platform\Core\Support\BrandIdentity;
 
 require_once __DIR__ . '/PostIntroSurveyWorker.php';
 use Delnavazan\Platform\Core\Application\CanonicalContinuationRule;
@@ -201,6 +202,7 @@ final class BookingStudentNotificationWorker {
             $instrument=trim((string)($row->instrument_name??''));
             if($instrument==='')$instrument=$course;
             $variables=$base+array('instrument'=>$instrument,'when'=>$when,'timezone'=>$timezone,'teacher_time'=>$teacherTime,'term_schedule'=>$termSchedule);
+            $cancel=BrandIdentity::introCancellationLink();
             return array('دلنوازان · یادآوری کلاس آشنایی رایگان',"درود {$name}،
 
 یادآوری می‌کنیم که کلاس آشنایی رایگان «{$instrument}» شما با {$teacher} در زمان زیر برگزار می‌شود:
@@ -214,6 +216,9 @@ final class BookingStudentNotificationWorker {
 برای ورود به کلاس، با نام کاربری و رمز عبوری که هنگام ساخت حساب کاربری انتخاب کردید وارد شوید و دکمهٔ «کلاس» را بزنید. مدرس در زمان کلاس شما را به اتاق راه می‌دهد.
 
 این جلسه رایگان است و برای آشنایی با دوره برگزار می‌شود؛ سؤال‌هایتان دربارهٔ محتوا، تمرین و مسیر یادگیری را بپرسید تا با شناخت بهتری تصمیم بگیرید.
+
+برای لغو کلاس آشنایی، به واتساپ دلنوازان پیام دهید:
+{$cancel}
 
 ورود به حساب کاربری:
 {$portal}
@@ -231,7 +236,8 @@ final class BookingStudentNotificationWorker {
         if((string)$row->notification_kind!=='confirmed'||(int)$row->confirmation_record_id<1)throw new \RuntimeException('Booking confirmation notification incomplete');
         $timezone=in_array((string)$row->student_timezone,timezone_identifiers_list(),true)?(string)$row->student_timezone:(string)$row->schedule_timezone;
         $when=self::formatWhen((string)$row->starts_at_utc,(string)$row->ends_at_utc,$timezone,self::calendarPreference($row));
-        return array('دلنوازان · کلاس آشنایی شما تأیید شد',"درود {$name}،\n\nکلاس آشنایی «{$course}» با {$teacher} تأیید شد.\n\nزمان کلاس: {$when}\n\nاین کلاس در محیط کلاس آنلاین دلنوازان برگزار می‌شود. کمی پیش از زمان کلاس وارد حساب کاربری خود شوید و کلاس را از همان‌جا آغاز کنید. دسترسی کلاس را در اختیار دیگران قرار ندهید.\n\nبرای دیدن برنامهٔ کلاس‌ها وارد حساب کاربری خود شوید:\n{$portal}\n\nبا احترام، دلنوازان",$base+array('when'=>$when));
+        $cancel=BrandIdentity::introCancellationLink();
+        return array('دلنوازان · کلاس آشنایی شما تأیید شد',"درود {$name}،\n\nکلاس آشنایی «{$course}» با {$teacher} تأیید شد.\n\nزمان کلاس: {$when}\n\nاین کلاس در محیط کلاس آنلاین دلنوازان برگزار می‌شود. کمی پیش از زمان کلاس وارد حساب کاربری خود شوید و کلاس را از همان‌جا آغاز کنید. دسترسی کلاس را در اختیار دیگران قرار ندهید.\n\nبرای لغو کلاس آشنایی، به واتساپ دلنوازان پیام دهید:\n{$cancel}\n\nبرای دیدن برنامهٔ کلاس‌ها وارد حساب کاربری خود شوید:\n{$portal}\n\nبا احترام، دلنوازان",$base+array('when'=>$when));
     }
 
     /**

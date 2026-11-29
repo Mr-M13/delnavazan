@@ -80,6 +80,16 @@ $contains($service, array(
 $contains($view, array(
     'One person, one status, one next action.',
 ), 'The Desk list must state its own contract');
+$contains($view, array(
+    '<tbody class="dzn-desk-group">',
+    'dzn-desk-group__count',
+    '$row[\'desk_teacher\']',
+    '$row[\'desk_when\']',
+), 'The Desk must group rows by status and show the Teacher and the scheduled time');
+$contains($service, array(
+    "'desk_teacher'",
+    "'desk_when'",
+), 'Every desk row must carry the Teacher and the scheduled time');
 
 // 3. Five steps, and every action points at the existing screen.
 $contains($service, array(

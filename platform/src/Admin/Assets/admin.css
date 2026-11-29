@@ -3807,6 +3807,101 @@ body.dzn-admin-page .dzn-coverage a.dzn-coverage__cell:focus-visible { color: va
   align-items: start;
 }
 
+/* One case, one next action: the jump list sits above the record, never inside it. */
+.dzn-case-nav {
+  position: sticky;
+  top: 32px;
+  z-index: 5;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px 18px;
+  align-items: center;
+  margin-block: 0 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--dzn-border);
+  border-radius: var(--dzn-radius-sm);
+  background: var(--dzn-surface);
+  box-shadow: 0 6px 18px rgb(15 45 45 / .06);
+}
+
+.dzn-case-nav__next {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+
+.dzn-case-nav__links {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.dzn-case-nav__link {
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+  color: var(--dzn-teal);
+  background: var(--dzn-teal-soft);
+}
+
+.dzn-case-nav__link:hover,
+.dzn-case-nav__link:focus-visible {
+  background: var(--dzn-teal);
+  color: #fff;
+}
+
+.dzn-case-more {
+  margin-block-start: 8px;
+}
+
+.dzn-case-more > summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--dzn-teal);
+}
+
+@media (max-width: 782px) {
+  .dzn-case-nav {
+    position: static;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The desk groups rows by status so the queue reads as a few decisions, not eleven rows. */
+.dzn-desk-group__row th {
+  padding: 10px 12px;
+  text-align: start;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: .02em;
+  color: var(--dzn-ink);
+  background: var(--dzn-teal-soft);
+  border-block-start: 1px solid var(--dzn-border);
+}
+
+.dzn-desk-group:first-child .dzn-desk-group__row th {
+  border-block-start: 0;
+}
+
+.dzn-desk-group__count {
+  display: inline-block;
+  min-width: 22px;
+  margin-inline-start: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--dzn-surface);
+  color: var(--dzn-muted);
+  text-align: center;
+  font-size: 11px;
+}
+
 .dzn-case-columns,
 .dzn-class-detail-grid {
   display: grid;

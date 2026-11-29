@@ -97,6 +97,16 @@ $contains($view, array(
     'Excluded / reviewed separately',
     'Diagnostics',
 ), 'The workspace must expose the required facts, states and actions.');
+$contains($view, array(
+    'dzn-case-nav',
+    'dzn-case-nav__next',
+    'class="dzn-eyebrow">Next action',
+    'id="dzn-case-facts"',
+    'id="dzn-case-next"',
+    'id="dzn-case-actions"',
+    'id="dzn-case-timeline"',
+    'class="dzn-case-more"',
+), 'A case must show its single next action and a jump list above the record, and collapse history.');
 $notContains($view, array('A clicked link proves attendance', 'outbox proves delivery'), 'The workspace must not imply delivery or attendance from weak evidence.');
 $notContains($view, array('nav-tab-wrapper', 'dzn-enrolment__tabs', "\$tabs['new']", "\$tabs['review']", "\$tabs['enrolled']"), 'Enrolment must not render or keep sub-tabs.');
 $contains($view, array(

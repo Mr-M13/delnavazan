@@ -1629,7 +1629,10 @@ CSS;
         // 4. Approvals: editorial review flags and provider approval for the offered routes.
         $review=NotificationCatalogue::reviewReasons($eventKey);
         $providerPending=array();
-        if(in_array('whatsapp',$channels,true))$providerPending[]='WhatsApp';
+        if(in_array('whatsapp',$channels,true)){
+            $whatsappStatus=$library->status($eventKey,'whatsapp',NotificationCatalogue::PRIMARY_LOCALE);
+            if((string)($whatsappStatus['provider_state']??'')!==TelnyxTemplateAuthority::MAPPED)$providerPending[]='WhatsApp';
+        }
         if(in_array('sms',$channels,true)&&self::smsRouteReason(self::smsRouteStatus())!=='')$providerPending[]='SMS';
         if(in_array('email',$channels,true)&&self::providerReady('email')===false)$providerPending[]='Email';
         $approvalParts=array();

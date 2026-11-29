@@ -52,6 +52,20 @@ $contains($menu, array(
     "['Courses', 'dzn_manage_courses', 'dzn-course'",
     "['Instruments', 'dzn_manage_courses', 'dzn-instrument'",
 ), 'Every protected legacy route and its original capability must remain registered.');
+$retired = $read('src/Admin/Controller/RetiredScreen.php');
+$contains($menu, array(
+    'RetiredScreen::retires($slug)',
+    'add_submenu_page(null, $label, $label, $capability, $slug, $callback)',
+), 'A retired screen keeps its route but leaves the menu.');
+$contains($retired, array(
+    "'dzn-enrolment'", "'dzn-enrolment-desk'",
+    "'dzn-term'", "'dzn-enrolment-workspace'",
+    "'dzn-course'", "'dzn-instrument'", "'dzn-catalogue-workspace'",
+    "'dzn-exception'", "'dzn-academy-dashboard'",
+    'public static function retires(',
+    'public static function notice(',
+), 'Retired screens must name the workspace that owns their work.');
+$notContains($retired, array("'dzn-lesson'", "'dzn-student'"), 'The classes screen and the student directory are not retired.');
 $contains($bootstrap, array('EnrolmentWorkspaceController::register()', 'MeetAdministratorJoinController::register()'), 'The workspace and administrator classroom boundaries must be registered.');
 
 $contains($view, array(

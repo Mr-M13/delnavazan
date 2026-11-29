@@ -221,11 +221,15 @@ namespace {
 	);
 
 	$fixture_date_tomorrow = wp_date( 'Y-m-d', dzn_theme_platform_utc_timestamp( $day_window['tomorrow_start'] ), wp_timezone() );
+	// The calendar renders one month at a time, so the selected day must be asked for inside its
+	// own displayed month. Without this the contract only passes while tomorrow is in the current
+	// month and fails on the last day of every month.
+	$_GET['tp-month'] = substr( $fixture_date_tomorrow, 0, 7 );
 	$_GET['tp-day'] = $fixture_date_tomorrow;
 	ob_start();
 	dzn_theme_render_teacher_portal( 'classes', $model );
 	$html = (string) ob_get_clean();
-	unset( $_GET['tp-day'] );
+	unset( $_GET['tp-day'], $_GET['tp-month'] );
 	$check( 'the classes screen renders its list', str_contains( $html, 'dzn-tp-class-list' ) );
 	$check( 'the classes screen offers the post-intro outcome form', str_contains( $html, 'id="dzn-tp-post-intro"' ) && str_contains( $html, 'name="confirmation_uid" value="CONF-OUTCOME"' ) && str_contains( $html, 'name="outcome"' ) );
 	$check( 'actionable today cards expose the reschedule form', str_contains( $html, 'dzn-tp-reschedule' ) && str_contains( $html, 'action="https://example.invalid/wp-admin/admin-post.php?action=dzn_teacher_propose_reschedule"' ) );

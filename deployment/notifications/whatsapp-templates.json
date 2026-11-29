@@ -89,16 +89,16 @@
             }
         },
         {
-            "name": "delnavazan_admin_new_intro_v2_fa",
+            "name": "delnavazan_admin_new_intro_v3_fa",
             "event_key": "booking.submitted.admin",
             "audience": "admin",
             "language": "fa",
             "category": "UTILITY",
-            "body": "درخواست کلاس آشنایی جدید {{1}} — هنرجو {{2}}، ساز {{3}}، زمان {{4}}. صف هماهنگی: {{5}} — دلنوازان",
+            "body": "درود مدیر دلنوازان، درخواست تازه‌ای با کد {{1}} برای کلاس آشنایی {{2}} با هنرجو {{3}} در {{4}} ثبت شد. صف هماهنگی: {{5}} — دلنوازان",
             "variables": [
                 "booking_reference",
-                "learner_name",
                 "instrument",
+                "learner_name",
                 "requested_time",
                 "queue_url"
             ],

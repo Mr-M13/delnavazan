@@ -163,7 +163,7 @@ exactly one APPROVED Utility row whose variable order matches the local contract
 | `delnavazan_renewal_reminder_v2_fa` | `renewal.automatic_upcoming.student` | student | name, course, due_date, amount, portal_url |
 | `delnavazan_class_cancelled_v2_fa` | `lesson.cancelled.student` | student | name, course, teacher, when, portal_url |
 | `delnavazan_teacher_new_booking_v2_fa` | `booking.new.teacher` | teacher | teacher, course, student, when, response_window, teacher_portal_url |
-| `delnavazan_admin_new_intro_v2_fa` | `booking.submitted.admin` | admin | booking_reference, learner_name, instrument, requested_time, queue_url |
+| `delnavazan_admin_new_intro_v3_fa` | `booking.submitted.admin` | admin | booking_reference, instrument, learner_name, requested_time, queue_url |
 | `delnavazan_teacher_schedule_change_v2_fa` | `reschedule.change.accepted.teacher` | teacher | teacher, when, timezone, teacher_portal_url |
 | `delnavazan_reschedule_rejected_v2_fa` | `reschedule.change.rejected.student` | student | name, when, portal_url |
 | `delnavazan_class_access_v2_fa` | `lesson.access.student` | student | name, course, teacher, when, portal_url |

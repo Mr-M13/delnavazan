@@ -1,5 +1,5 @@
 {
-    "generated_at": "2026-11-28T06:35:04+00:00",
+    "generated_at": "2026-11-29T00:08:32+00:00",
     "catalogue_version": "2026-11-19.3",
     "source": "platform/src/Integrations/Notifications/NotificationCatalogue.php + TelnyxTemplateRegistry.php",
     "scope": "Repository source of truth. Published versions, prepared drafts and Meta/Telnyx approval rows are live WordPress data and are listed under live_checks_outstanding.",
@@ -338,13 +338,13 @@
             ]
         },
         {
-            "provider_template": "delnavazan_admin_new_intro_v2_fa",
+            "provider_template": "delnavazan_admin_new_intro_v3_fa",
             "event_key": "booking.submitted.admin",
             "audience": "admin",
             "variable_order": [
                 "booking_reference",
-                "learner_name",
                 "instrument",
+                "learner_name",
                 "requested_time",
                 "queue_url"
             ]
@@ -2112,7 +2112,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "delnavazan_admin_new_intro_v2_fa",
+                "whatsapp_registry_name": "delnavazan_admin_new_intro_v3_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"

@@ -71,8 +71,8 @@ $rescheduled = (new IntroLessonLifecycleService())->reschedule((int) $secondIntr
 $assert(str_contains((string) $rescheduled['local_label'], '20:00'), 'Reschedule did not return the requested local time');
 $rescheduledRow = $wpdb->get_row($wpdb->prepare("SELECT starts_at_utc,local_wall_date,local_wall_time FROM {$p}booking_request_confirmations WHERE booking_request_id=%d LIMIT 1", (int) $secondIntro['request_id']));
 $assert($rescheduledRow !== null && (string) $rescheduledRow->local_wall_date === $newDate && str_starts_with((string) $rescheduledRow->local_wall_time, '20:00'), 'Rescheduled confirmation facts were not persisted');
-$rescheduledNotifications = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_student_notifications n INNER JOIN {$p}booking_request_teacher_deliveries d ON d.id=n.delivery_id WHERE d.booking_request_id=%d AND n.notification_kind IN ('rescheduled','rescheduled_teacher')", (int) $secondIntro['request_id']));
-$assert($rescheduledNotifications === 2, 'Reschedule must queue Student and Teacher notifications');
+$rescheduledNotifications = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_student_notifications n INNER JOIN {$p}booking_request_teacher_deliveries d ON d.id=n.delivery_id WHERE d.booking_request_id=%d AND n.notification_kind='rescheduled'", (int) $secondIntro['request_id']));
+$assert($rescheduledNotifications === 1, 'Reschedule must queue the Student notice only');
 $rescheduleAudit = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE aggregate_type='booking_request' AND aggregate_id=%d AND event_type='booking_request.intro_rescheduled'", (int) $secondIntro['request_id']));
 $assert($rescheduleAudit === 1, 'Reschedule audit evidence missing');
 

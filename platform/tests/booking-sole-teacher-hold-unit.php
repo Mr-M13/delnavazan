@@ -148,20 +148,20 @@ namespace {
     $assert($repo->extends === array(array(5, '2026-11-19 20:00:00')), 'The first hold must extend the same offer by its next window.');
     $assert($repo->referrals === array(), 'A hold must not refer the request.');
     $assert(count(array_filter($repo->alerts, static fn(array $a): bool => $a['kind'] === 'hold' && $a['reason'] === 'sole_candidate_unanswered')) === 1, 'A hold must raise one sole_candidate_unanswered alert.');
-    $assert($repo->notices === array(array('kind'=>'hold_teacher','deadline'=>'2026-11-19 20:00:00')), 'A hold must queue one Teacher reminder with the extended deadline.');
+    $assert($repo->notices === array(), 'A hold must not queue a Teacher reminder; only the admin hold alert remains.');
 
     // A second extension past T−12h keeps the same alert and notice.
     $service->advanceLocked($repo->deliveryRow, 'expired', '2026-11-19 20:00:00');
     $assert($repo->extends === array(array(5, '2026-11-19 20:00:00'), array(5, '2026-11-20 00:00:00')), 'The hold may extend past T−12h.');
     $assert(count($repo->alerts) === 1 && $repo->alerts[0]['kind'] === 'hold', 'Repeated holds must not duplicate the open alert.');
-    $assert(count($repo->notices) === 1, 'Repeated holds must not duplicate the Teacher reminder.');
+    $assert(count($repo->notices) === 0, 'Repeated holds must not create a Teacher reminder.');
 
-    // At T−1h the same offer expires terminally and the Student is told to rebook.
+    // At T−1h the same offer expires terminally; the retired Student rebook notice is not queued.
     [$repo, $service] = $boot('2026-11-20 12:00:00', '2026-11-20 11:00:00', '2026-11-20 11:00:00');
     $service->advanceLocked($repo->deliveryRow, 'expired', '2026-11-20 11:00:00');
     $assert($repo->active === null && $repo->deliveryRow->state === 'expired', 'T−1h must expire the pending offer and close the delivery.');
     $assert($repo->referrals === array(BookingAllocationService::TERMINAL_REFERRAL_REASON), 'The terminal expiry must refer with the terminal reason.');
-    $assert($repo->notices === array(array('kind'=>'terminal','deadline'=>null)), 'The terminal expiry must queue the Student rebook notice.');
+    $assert($repo->notices === array(), 'The terminal expiry must not queue the retired Student rebook notice.');
     $assert(count(array_filter($repo->alerts, static fn(array $a): bool => $a['kind'] === 'hold')) === 0, 'A terminal expiry must not hold.');
 
     // A decline is never a hold, even with a sole, viable Teacher.

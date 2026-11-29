@@ -56,6 +56,7 @@ final class BookingStudentNotificationWorker {
             if((string)$row->notification_kind==='cancelled_teacher')$eventKey='booking.cancelled.teacher';
             if((string)$row->notification_kind==='rescheduled')$eventKey='booking.rescheduled.student';
             if((string)$row->notification_kind==='rescheduled_teacher')$eventKey='booking.rescheduled.teacher';
+            if((string)$row->notification_kind==='intro_reminder')$eventKey='lesson.intro_reminder.student';
             if((string)$row->notification_kind==='post_intro_invitation'||(string)$row->notification_kind==='post_intro_reminder')$eventKey='post_intro.invitation.student';
             if((string)$row->notification_kind==='post_intro_activated')$eventKey='post_intro.activated.student';
             if((string)$row->notification_kind==='payment_lapsed')$eventKey='booking.payment_lapsed.student';
@@ -227,6 +228,35 @@ final class BookingStudentNotificationWorker {
             $when=self::formatWhen((string)$row->starts_at_utc,(string)$row->ends_at_utc,$timezone,self::calendarPreference($row));
             return array('دلنوازان · زمان درخواست کلاس آشنایی به پایان رسید',"درود {$name}،\n\nمهلت پاسخ برای کلاس آشنایی «{$course}» با {$teacher} در {$when} به پایان رسید و این درخواست بسته شد. می‌توانید از حساب کاربری زمان تازه‌ای انتخاب کنید:\n{$portal}\n\nبا احترام، دلنوازان",$base+array('when'=>$when));
         }
+        if((string)$row->notification_kind==='intro_reminder'){
+            $timezone=in_array((string)$row->student_timezone,timezone_identifiers_list(),true)?(string)$row->student_timezone:(string)$row->schedule_timezone;
+            $teacherTimezone=in_array((string)$row->teacher_timezone,timezone_identifiers_list(),true)?(string)$row->teacher_timezone:(string)$row->schedule_timezone;
+            $calendar=self::calendarPreference($row);
+            $when=self::formatWhen((string)$row->starts_at_utc,(string)$row->ends_at_utc,$timezone,$calendar);
+            $teacherTime=self::formatWhen((string)$row->starts_at_utc,(string)$row->ends_at_utc,$teacherTimezone,$calendar);
+            $termSchedule=self::weeklySlot((string)$row->starts_at_utc,$timezone,$calendar);
+            $instrument=trim((string)($row->instrument_name??''));
+            if($instrument==='')$instrument=$course;
+            $variables=$base+array('instrument'=>$instrument,'when'=>$when,'timezone'=>$timezone,'teacher_time'=>$teacherTime,'term_schedule'=>$termSchedule);
+            return array('دلنوازان · یادآوری کلاس آشنایی رایگان',"درود {$name}،
+
+یادآوری می‌کنیم که کلاس آشنایی رایگان «{$instrument}» شما با {$teacher} در زمان زیر برگزار می‌شود:
+
+{$when} — به وقت {$timezone}
+
+زمان کلاس به وقت محلی مدرس: {$teacherTime}
+
+برنامهٔ هفتگی ترم: {$termSchedule}. این برنامه بر اساس زمان انتخابی شماست؛ اگر زمان دیگری مدنظر دارید، پیش از شروع ترم آن را در حساب کاربری تأیید یا اصلاح کنید.
+
+برای ورود به کلاس، با نام کاربری و رمز عبوری که هنگام ساخت حساب کاربری انتخاب کردید وارد شوید و دکمهٔ «کلاس» را بزنید. مدرس در زمان کلاس شما را به اتاق راه می‌دهد.
+
+این جلسه رایگان است و برای آشنایی با دوره برگزار می‌شود؛ سؤال‌هایتان دربارهٔ محتوا، تمرین و مسیر یادگیری را بپرسید تا با شناخت بهتری تصمیم بگیرید.
+
+ورود به حساب کاربری:
+{$portal}
+
+با احترام، دلنوازان",$variables);
+        }
         if((string)$row->notification_kind==='post_intro_invitation')return array('Your Delnavazan enrolment is ready',"Hello {$name},\n\n{$teacher} confirmed that your introductory {$course} lesson was delivered. You can now complete payment and confirm your enrolment with the same Teacher.\n\nOpen your account: {$portal}\n\nYour enrolment, weekly schedule and future lessons are activated automatically after the payment is verified. No further Teacher approval is required.\n\nDelnavazan",$base);
         if((string)$row->notification_kind==='post_intro_reminder')return array('Reminder: complete your Delnavazan enrolment',"Hello {$name},\n\nThis is a reminder that your introductory {$course} lesson with {$teacher} is complete and your continuation decision and payment are still outstanding. The available reservation expires at the deadline shown in your account.\n\nOpen your account: {$portal}\n\nIf you have already paid, no further action is required and the payment evidence will be reviewed.\n\nDelnavazan",$base);
         if((string)$row->notification_kind==='post_intro_activated')return array('Your Delnavazan enrolment is active',"Hello {$name},\n\nYour payment was verified and your {$course} enrolment with {$teacher} is now active. Your weekly schedule and future lessons are available in your account.\n\nOpen your account: {$portal}\n\nDelnavazan",$base);
@@ -268,6 +298,17 @@ final class BookingStudentNotificationWorker {
             }catch(\Throwable){}
         }
         return $start->format('l j F Y, H:i').'–'.$end->format('H:i').' '.$timezone;
+    }
+
+    /** The weekly term slot implied by the confirmed intro start, in the student's timezone. */
+    private static function weeklySlot(string $utc,string $timezone,string $calendar):string{
+        try{$zone=new \DateTimeZone($timezone);$start=(new \DateTimeImmutable($utc,new \DateTimeZone('UTC')))->setTimezone($zone);}catch(\Throwable){return trim($utc.' '.$timezone);}
+        if($calendar==='persian'){
+            $weekdays=array('Sunday'=>'یکشنبه','Monday'=>'دوشنبه','Tuesday'=>'سه‌شنبه','Wednesday'=>'چهارشنبه','Thursday'=>'پنجشنبه','Friday'=>'جمعه','Saturday'=>'شنبه');
+            $digits=static fn(string $value):string=>strtr($value,array('0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹'));
+            return ($weekdays[$start->format('l')]??$start->format('l')).'‌ها ساعت '.$digits($start->format('H:i')).' ('.$timezone.')';
+        }
+        return $start->format('l H:i').' '.$timezone;
     }
 
     private static function formatInstant(string $utc,string $timezone):string{

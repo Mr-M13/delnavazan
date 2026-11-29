@@ -161,6 +161,7 @@ add_action( 'plugins_loaded', static function () {
 	Delnavazan\Platform\Integrations\LessonCompletionAutomationWorker::register();
 	Delnavazan\Platform\Core\Application\LessonLifecycleNotificationService::register();
 	Delnavazan\Platform\Integrations\LessonReminderWorker::register();
+	Delnavazan\Platform\Integrations\IntroReminderWorker::register();
 	Delnavazan\Platform\Integrations\RenewalReminderWorker::register();
 	Delnavazan\Platform\Integrations\PostIntroSurveyWorker::register();
 	Delnavazan\Platform\Integrations\TeacherStatementEmailWorker::register();

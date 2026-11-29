@@ -11,10 +11,10 @@ the live site before any delivery channel is switched on.
 
 | Measure | Value |
 |---|---|
-| Notification events | 86 |
-| Supported event/channel combinations | 344 |
-| Required event/channel/language templates | 688 |
-| Templates present and valid | 688 |
+| Notification events | 87 |
+| Supported event/channel combinations | 348 |
+| Required event/channel/language templates | 696 |
+| Templates present and valid | 696 |
 | Templates missing | 0 |
 | Templates invalid | 0 |
 | Missing translations | 0 |
@@ -28,19 +28,19 @@ the live site before any delivery channel is switched on.
 | Dimension | Value | Events |
 |---|---|---|
 | Category | security | 2 |
-| Category | lesson | 38 |
+| Category | lesson | 39 |
 | Category | booking | 22 |
 | Category | account | 13 |
 | Category | payment | 11 |
-| Recipient | student | 40 |
+| Recipient | student | 41 |
 | Recipient | teacher | 27 |
 | Recipient | admin | 18 |
 | Recipient | guardian | 1 |
-| Channel | website | 86 |
-| Channel | email | 86 |
-| Channel | whatsapp | 86 |
-| Channel | sms | 86 |
-| Implementation | implemented | 76 |
+| Channel | website | 87 |
+| Channel | email | 87 |
+| Channel | whatsapp | 87 |
+| Channel | sms | 87 |
+| Implementation | implemented | 77 |
 | Implementation | partial | 10 |
 | Implementation | declared | 0 |
 
@@ -85,6 +85,7 @@ the live site before any delivery channel is switched on.
 | `lesson.access.teacher` | Class Access Ready | teacher | lesson | dedicated | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: no Meta template; SMS: dedicated secure route; Email: shell provider | dedicated_authority |
 | `lesson.cancelled.student` | Class Cancelled | student | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
 | `lesson.cancelled.teacher` | Class Cancelled | teacher | lesson | dedicated | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: no Meta template; SMS: dedicated secure route; Email: shell provider | dedicated_authority |
+| `lesson.intro_reminder.student` | Intro Class Reminder | student | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
 | `lesson.reminder.student` | Class Reminder | student | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
 | `lesson.reminder.teacher` | Class Reminder | teacher | lesson | dedicated | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: no Meta template; SMS: dedicated secure route; Email: shell provider | dedicated_authority |
 | `payment.failed.student` | Payment Failed | student | payment | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
@@ -150,6 +151,7 @@ exactly one APPROVED Utility row whose variable order matches the local contract
 | `delnavazan_intro_rescheduled_fa` | `booking.rescheduled.student` | student | name, course, teacher, when, portal_url |
 | `delnavazan_class_rescheduled_v2_fa` | `reschedule.change.accepted.student` | student | name, when, timezone, portal_url |
 | `delnavazan_class_reminder_v2_fa` | `lesson.reminder.student` | student | name, course, teacher, when, portal_url |
+| `delnavazan_intro_reminder_v1_fa` | `lesson.intro_reminder.student` | student | name, instrument, teacher, when, timezone, teacher_time, term_schedule, portal_url |
 | `delnavazan_reschedule_request_v2_fa` | `reschedule.change.proposed.student` | student | name, when, timezone, portal_url |
 | `delnavazan_enrolment_confirmation_v2_fa` | `post_intro.activated.student` | student | name, course, teacher, portal_url |
 | `delnavazan_enrolment_ready_v2_fa` | `post_intro.invitation.student` | student | name, course, teacher, portal_url |

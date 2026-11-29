@@ -111,6 +111,34 @@
             }
         },
         {
+            "name": "delnavazan_intro_reminder_v1_fa",
+            "event_key": "lesson.intro_reminder.student",
+            "audience": "student",
+            "language": "fa",
+            "category": "UTILITY",
+            "body": "درود {{1}} عزیز، یادآوری کلاس آشنایی رایگان {{2}} با {{3}}:\n{{4}} — بر اساس منطقهٔ زمانی شما ({{5}}) · زمان مدرس: {{6}}\nبرنامهٔ هفتگی ترم: {{7}}؛ اگر روز یا ساعت آن با انتخاب شما برای کلاس آشنایی متفاوت است، در حساب کاربری تأیید یا اصلاح کنید.\nبا نام کاربری و رمز خود وارد شوید و دکمهٔ «کلاس» را بزنید؛ مدرس شما را وارد می‌کند. این جلسه رایگان است؛ سؤال‌هایتان را بپرسید.\nحساب: {{8}} — دلنوازان",
+            "variables": [
+                "name",
+                "instrument",
+                "teacher",
+                "when",
+                "timezone",
+                "teacher_time",
+                "term_schedule",
+                "portal_url"
+            ],
+            "samples": {
+                "name": "باران",
+                "teacher": "ندا",
+                "instrument": "تار",
+                "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰ تا ۱۸:۰۰",
+                "timezone": "Asia/Tehran",
+                "teacher_time": "Saturday 1 November 2026, 17:00–18:00 Asia/Tehran",
+                "term_schedule": "شنبه‌ها ساعت ۱۷:۰۰ (Asia/Tehran)",
+                "portal_url": "https://example.invalid/student-portal/"
+            }
+        },
+        {
             "name": "delnavazan_teacher_new_booking_v2_fa",
             "event_key": "booking.new.teacher",
             "audience": "teacher",

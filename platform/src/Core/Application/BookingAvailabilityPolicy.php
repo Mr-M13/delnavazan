@@ -16,7 +16,8 @@ namespace Delnavazan\Platform\Core\Application;
  * policy are reused. Obsolete student_quiet_* keys are ignored and are not read.
  */
 final class BookingAvailabilityPolicy {
-    private const OPTION = 'dzn_booking_availability_policy';
+    /** Shared storage key, also read by the Overview clock resolver. */
+    public const OPTION = 'dzn_booking_availability_policy';
     private const DEFAULTS = array(
         'academy_timezone' => 'Asia/Tehran',
         'candidate_interval_minutes' => 45,

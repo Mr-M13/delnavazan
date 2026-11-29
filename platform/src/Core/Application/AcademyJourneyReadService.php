@@ -213,6 +213,7 @@ final class AcademyJourneyReadService {
             'contact' => trim((string) ($row->email ?? '')) !== '' ? (string) $row->email : (string) ($row->mobile ?? ''),
             'location' => $location,
             'requested_time' => $requested,
+            'requested_time_utc' => $this->requestedUtc($row),
             'source' => $source !== '' && str_contains($source, 'public_rest') ? 'Public booking form' : ($source !== '' ? ucfirst(str_replace('_', ' ', $source)) : 'Not recorded'),
             'age' => $this->ageLabel($created),
             'case_id' => $caseId,
@@ -224,6 +225,20 @@ final class AcademyJourneyReadService {
             'anchor' => $anchor,
             'url' => $url,
         );
+    }
+
+    /** The requested wall time as a UTC instant, so a second clock can be shown beside it. */
+    private function requestedUtc(object $row): string {
+        $date = trim((string) ($row->local_date ?? ''));
+        $time = trim((string) ($row->local_start_time ?? ''));
+        $zone = trim((string) ($row->requested_timezone ?? ''));
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $date) !== 1 || preg_match('/^\d{2}:\d{2}(?::\d{2})?$/D', $time) !== 1) return '';
+        try {
+            $instant = new \DateTimeImmutable($date . ' ' . $time, new \DateTimeZone($zone !== '' ? $zone : 'UTC'));
+            return $instant->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+        } catch (\Throwable) {
+            return '';
+        }
     }
 
     /** The case section that owns the missing prerequisite, so a deep link lands on the work. */

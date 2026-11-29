@@ -62,7 +62,12 @@ final class AcademyJourneyReadService {
         global $wpdb;
         $booked = " AND NOT EXISTS (SELECT 1 FROM {$wpdb->prefix}dzn_booking_request_confirmations ac WHERE ac.booking_request_id=br.id AND ac.state IN ('confirmed','awaiting_payment'))";
         if ( $stage === 'intro_booked' ) {
-            return "ta.id IS NULL AND EXISTS (SELECT 1 FROM {$wpdb->prefix}dzn_booking_request_confirmations ic WHERE ic.booking_request_id=br.id AND ic.state IN ('confirmed','awaiting_payment'))";
+            // "Booked and waiting to be delivered" ends when the Teacher records the outcome.
+            // The confirmation row keeps its `confirmed` state after the lesson, so without the
+            // outcome exclusion an attended introduction stayed on this card and in its list
+            // forever. Delivery, no-show and cancellation all close the booking stage; the
+            // post-intro preparation owns the request after that.
+            return "ta.id IS NULL AND EXISTS (SELECT 1 FROM {$wpdb->prefix}dzn_booking_request_confirmations ic WHERE ic.booking_request_id=br.id AND ic.state IN ('confirmed','awaiting_payment')) AND NOT EXISTS (SELECT 1 FROM {$wpdb->prefix}dzn_booking_request_intro_outcomes io WHERE io.booking_request_id=br.id)";
         }
         if ( ! isset( self::STAGE_SQL[ $stage ] ) ) {
             return '';

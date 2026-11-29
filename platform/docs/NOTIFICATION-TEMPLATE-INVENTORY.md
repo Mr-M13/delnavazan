@@ -19,7 +19,7 @@ the live site before any delivery channel is switched on.
 | Templates invalid | 0 |
 | Missing translations | 0 |
 | Unpublished canonical templates | live check |
-| Events offering WhatsApp without a registry mapping | 25 |
+| Events offering WhatsApp without a registry mapping | 26 |
 | Unsupported event/channel routes | 0 |
 | Events with no registered producer class | 0 |
 
@@ -75,7 +75,7 @@ the live site before any delivery channel is switched on.
 | `payment.recovered.student` | Payment Recovered | student | payment | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
 | `post_intro.activated.student` | Enrolment Activated | student | account | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
 | `post_intro.invitation.student` | Enrolment Ready | student | booking | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
-| `post_intro.survey.student` | Enrolment Follow-up | student | booking | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
+| `post_intro.survey.student` | Enrolment Follow-up | student | booking | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: no Meta template; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
 | `refund.resolved.student` | Refund Resolved | student | payment | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
 | `refund.review_required.student` | Refund Under Review | student | payment | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
 | `renewal.guarantee_deadline_approaching.student` | Renewal Deadline Approaching | student | payment | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
@@ -122,7 +122,6 @@ exactly one APPROVED Utility row whose variable order matches the local contract
 | `delnavazan_enrolment_confirmation_v2_fa` | `post_intro.activated.student` | student | name, course, teacher, portal_url |
 | `delnavazan_enrolment_ready_v3_fa` | `post_intro.invitation.student` | student | name, course, teacher, portal_url |
 | `delnavazan_term_renewal_reminder_v2_fa` | `renewal.reminder.student` | student | name, remaining_sessions, course, term_end_date, payment_url |
-| `delnavazan_enrolment_followup_v3_fa` | `post_intro.survey.student` | student | name, course, teacher, hold_status_note, survey_url |
 | `delnavazan_payment_due_v2_fa` | `renewal.manual_payment_required.student` | student | name, course, amount, due_date, portal_url |
 | `delnavazan_payment_received_v2_fa` | `payment.recovered.student` | student | name, course, amount, paid_date, portal_url |
 | `delnavazan_class_cancelled_v2_fa` | `lesson.cancelled.student` | student | name, course, teacher, when, portal_url |
@@ -145,7 +144,7 @@ exactly one APPROVED Utility row whose variable order matches the local contract
 | `delnavazan_reschedule_replacement_rejected_student_fa` | `reschedule.replacement.rejected.student` | student | name, when, portal_url |
 | `delnavazan_reschedule_replacement_rejected_teacher_fa` | `reschedule.replacement.rejected.teacher` | teacher | teacher, when, teacher_portal_url |
 
-Events offering WhatsApp with no registry entry (25): `attendance.absence_reported.teacher`, `booking.cancelled.teacher`, `booking.payment_unreconciled.admin`, `booking.referral.admin`, `consent.admin_attention.admin`, `consent.guardian_required.guardian`, `consent.policy_updated.student`, `consent.policy_updated.teacher`, `consent.recorded.student`, `consent.recorded.teacher`, `consent.student_required.student`, `consent.teacher_required.teacher`, `consent.withdrawal_confirmed.student`, `consent.withdrawal_confirmed.teacher`, `lesson.cancelled.teacher`, `reschedule.change.failed.admin`, `reschedule.change.proposed.admin`, `reschedule.change.rejected.admin`, `reschedule.replacement.accepted.admin`, `reschedule.replacement.cancelled.admin`, `reschedule.replacement.failed.admin`, `reschedule.replacement.proposed.admin`, `reschedule.replacement.rejected.admin`, `system.inbox_check.admin`, `teacher.invitation_issued.teacher`.
+Events offering WhatsApp with no registry entry (26): `attendance.absence_reported.teacher`, `booking.cancelled.teacher`, `booking.payment_unreconciled.admin`, `booking.referral.admin`, `consent.admin_attention.admin`, `consent.guardian_required.guardian`, `consent.policy_updated.student`, `consent.policy_updated.teacher`, `consent.recorded.student`, `consent.recorded.teacher`, `consent.student_required.student`, `consent.teacher_required.teacher`, `consent.withdrawal_confirmed.student`, `consent.withdrawal_confirmed.teacher`, `lesson.cancelled.teacher`, `post_intro.survey.student`, `reschedule.change.failed.admin`, `reschedule.change.proposed.admin`, `reschedule.change.rejected.admin`, `reschedule.replacement.accepted.admin`, `reschedule.replacement.cancelled.admin`, `reschedule.replacement.failed.admin`, `reschedule.replacement.proposed.admin`, `reschedule.replacement.rejected.admin`, `system.inbox_check.admin`, `teacher.invitation_issued.teacher`.
 
 These routes keep their local copy for provider submission and remain disabled until an approved
 template is mapped. A locally prepared draft is never presented as a Meta-approved template.
@@ -183,7 +182,7 @@ so they must not be reported as completed functionality.
 
 None.
 
-### 6.2 WhatsApp routes with no Meta template (25)
+### 6.2 WhatsApp routes with no Meta template (26)
 
 Local copy exists for provider submission, but no approved provider template is mapped, so
 these routes cannot be enabled and no message is sent.
@@ -203,6 +202,7 @@ these routes cannot be enabled and no message is sent.
 - `consent.withdrawal_confirmed.student`
 - `consent.withdrawal_confirmed.teacher`
 - `lesson.cancelled.teacher`
+- `post_intro.survey.student`
 - `reschedule.change.failed.admin`
 - `reschedule.change.proposed.admin`
 - `reschedule.change.rejected.admin`

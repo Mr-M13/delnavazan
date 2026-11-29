@@ -118,6 +118,8 @@ need "$script" 'DELETE_PACING_SECONDS = 1'
 need "$script" 'time.sleep(DELETE_PACING_SECONDS)'
 need "$script" 'UNLISTED'
 need "$script" 'never deletes it'
+need "$script" 'if key in reviewed or key in current'
+need "$script" 'current = {(entry["name"], entry["language"]) for entry in validated}'
 need "$script" '"DELETE"'
 need "$script" 'message_templates'
 pass 'the retired list is validated offline against the current manifest before any network call'
@@ -136,7 +138,6 @@ retired = {entry["name"] for entry in json.load(open(retired_path, encoding="utf
 manifest = {template["name"] for template in json.load(open(manifest_path, encoding="utf-8"))["templates"]}
 replaced = {
     "delnavazan_enrolment_ready_v2_fa": "delnavazan_enrolment_ready_v3_fa",
-    "delnavazan_enrolment_followup_v2_fa": "delnavazan_enrolment_followup_v3_fa",
     "delnavazan_renewal_term_lapsed_student_v2_fa": "delnavazan_renewal_term_lapsed_student_v3_fa",
 }
 for obsolete, current in replaced.items():
@@ -144,8 +145,12 @@ for obsolete, current in replaced.items():
         raise SystemExit("the obsolete Marketing template %s must be listed for pruning" % obsolete)
     if current not in manifest:
         raise SystemExit("the replacement Utility template %s must be in the current manifest" % current)
+if "delnavazan_enrolment_followup_v3_fa" not in retired:
+    raise SystemExit("the follow-up survey template must be retired because Meta classifies it as Marketing")
+if "delnavazan_enrolment_followup_v3_fa" in manifest:
+    raise SystemExit("the retired follow-up survey template must not remain in the manifest")
 PY
-pass 'the three formerly Marketing templates are replaced in the manifest and listed for pruning'
+pass 'the two transactional Marketing replacements are current and every obsolete follow-up template is retired'
 
 tmpdir="$(mktemp -d)"
 trap 'rm -rf "$tmpdir"' EXIT

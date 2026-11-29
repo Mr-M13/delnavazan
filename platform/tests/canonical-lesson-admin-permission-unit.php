@@ -182,57 +182,34 @@ namespace {
     dzn_admin_assert(str_contains($html, 'Access denied.'), 'Lesson detail must deny an operator without dzn_manage_lessons.');
     dzn_admin_assert(empty($GLOBALS['admin_calls']), 'A denied Lesson detail request must not read the Lesson record.');
 
-    // A Lesson reader without canonical authority sees the record but no completion control.
-    dzn_admin_fixture();
-    $html = dzn_admin_render_lesson_detail(array('dzn_manage_lessons'));
-    dzn_admin_assert(str_contains($html, 'Class · DZN-5'), 'An authorized Lesson detail request must render the canonical record heading.');
-    dzn_admin_assert(isset($GLOBALS['admin_calls']['lessonOperatorRecord']), 'An authorized Lesson detail request must use the application read seam.');
-    dzn_admin_assert(!str_contains($html, 'Class completion'), 'Completion controls must require dzn_manage_canonical_lessons.');
-    dzn_admin_assert(!str_contains($html, 'Canonical Lesson schedule'), 'Schedule controls must require dzn_manage_canonical_lesson_schedules.');
-    dzn_admin_assert(str_contains($html, 'Schedule changes are handled by staff with class scheduling access.'), 'The detail page must explain the restricted schedule control.');
-    dzn_admin_assert(($GLOBALS['admin_calls']['scheduleRead'] ?? 0) === 0, 'An operator without canonical authority must not read schedule state.');
+    // The Classes detail page is read-only: no capability set may render a write
+    // control that belongs to the Enrolment workspace, and the page must say where
+    // those operations live.
+    foreach (array(
+        array('dzn_manage_lessons'),
+        array('dzn_manage_lessons', 'dzn_manage_canonical_lessons'),
+        array('dzn_manage_lessons', 'dzn_manage_canonical_lessons', 'dzn_manage_canonical_lesson_schedules'),
+        array('dzn_manage_lessons', 'dzn_manage_canonical_lesson_delivery'),
+    ) as $capabilities) {
+        dzn_admin_fixture();
+        $html = dzn_admin_render_lesson_detail($capabilities);
+        dzn_admin_assert(str_contains($html, 'Class · DZN-5'), 'An authorized Lesson detail request must render the canonical record heading.');
+        dzn_admin_assert(isset($GLOBALS['admin_calls']['lessonOperatorRecord']), 'An authorized Lesson detail request must use the application read seam.');
+        dzn_admin_assert(str_contains($html, 'Open this class in the Enrolment workspace'), 'The Classes record must signpost the Enrolment workspace that owns its operations.');
+        foreach (array('Class completion', 'Mark class as completed', 'Canonical Lesson schedule', 'Revise canonical schedule', 'Delivery &amp; attendance', 'Record outcome') as $control) {
+            dzn_admin_assert(!str_contains($html, $control), 'The read-only Classes record must not render the ' . $control . ' control.');
+        }
+        dzn_admin_assert(($GLOBALS['admin_calls']['scheduleRead'] ?? 0) === 0, 'The read-only Classes record must not read or offer schedule writes.');
+    }
 
-    // Canonical completion authority exposes the completion control and reads schedule truth.
-    dzn_admin_fixture();
-    $html = dzn_admin_render_lesson_detail(array('dzn_manage_lessons', 'dzn_manage_canonical_lessons'));
-    dzn_admin_assert(str_contains($html, 'Class completion') && str_contains($html, 'Mark class as completed'), 'Ended canonical classes must expose the completion control to canonical Lesson operators.');
-    dzn_admin_assert(!str_contains($html, 'Canonical Lesson schedule'), 'Completion authority alone must not expose schedule editing.');
-    dzn_admin_assert(($GLOBALS['admin_calls']['scheduleRead'] ?? 0) >= 1, 'The completion control must read canonical schedule state.');
-
-    // Full detail page: completion and schedule controls use the same imported read service.
-    dzn_admin_fixture();
-    $html = dzn_admin_render_lesson_detail(array('dzn_manage_lessons', 'dzn_manage_canonical_lessons', 'dzn_manage_canonical_lesson_schedules'));
-    dzn_admin_assert(str_contains($html, 'Class completion') && str_contains($html, 'Mark class as completed'), 'Full canonical detail must expose the completion control.');
-    dzn_admin_assert(str_contains($html, 'Canonical Lesson schedule') && str_contains($html, 'Revise canonical schedule'), 'Full canonical detail must expose the schedule control.');
-    dzn_admin_assert(($GLOBALS['admin_calls']['scheduleRead'] ?? 0) >= 2, 'Completion and schedule sections must both read canonical schedule state.');
-
-    // Completion is not offered before the scheduled occurrence ends.
-    dzn_admin_fixture();
-    $GLOBALS['admin_schedule']['active_version']->ends_at_utc = gmdate('Y-m-d H:i:s', time() + 3600);
-    $html = dzn_admin_render_lesson_detail(array('dzn_manage_lessons', 'dzn_manage_canonical_lessons'));
-    dzn_admin_assert(str_contains($html, 'Mark as completed becomes available after the scheduled class ends.'), 'Completion must remain unavailable before the scheduled end.');
-    dzn_admin_assert(!str_contains($html, 'Mark class as completed'), 'Completion must not render a form before the scheduled end.');
-
-    // Completion is not offered without a confirmed occurrence.
-    dzn_admin_fixture();
-    $GLOBALS['admin_schedule']['active_version'] = null;
-    $html = dzn_admin_render_lesson_detail(array('dzn_manage_lessons', 'dzn_manage_canonical_lessons'));
-    dzn_admin_assert(str_contains($html, 'Mark as completed becomes available after a canonical schedule is confirmed.'), 'Completion must remain unavailable without a confirmed canonical schedule.');
-    dzn_admin_assert(!str_contains($html, 'Mark class as completed'), 'Completion must not render a form without a confirmed canonical schedule.');
-
-    // Delivery authority is independent and must render when held.
-    dzn_admin_fixture();
-    $html = dzn_admin_render_lesson_detail(array('dzn_manage_lessons', 'dzn_manage_canonical_lesson_delivery'));
-    dzn_admin_assert(str_contains($html, 'Delivery &amp; attendance'), 'Delivery authority must expose the append-only delivery section.');
-    dzn_admin_assert(str_contains($html, 'Record outcome'), 'An ended authorised occurrence must offer a delivery outcome form.');
-    dzn_admin_assert(isset($GLOBALS['admin_calls']['deliveryRead']), 'The delivery section must use its canonical read authority.');
-
-    // A schedule integrity conflict is surfaced instead of silently hiding the delivery form.
+    // An unconfirmed schedule or a failed integrity check changes nothing here: the
+    // page has no write surface left to withhold.
     dzn_admin_fixture();
     $GLOBALS['admin_delivery_integrity_conflict'] = true;
-    $html = dzn_admin_render_lesson_detail(array('dzn_manage_lessons', 'dzn_manage_canonical_lesson_delivery'));
-    dzn_admin_assert(str_contains($html, 'Delivery recording is unavailable because the schedule failed integrity validation.'), 'A delivery integrity conflict must render a visible notice.');
-    dzn_admin_assert(!str_contains($html, 'Record outcome'), 'A delivery integrity conflict must not render an outcome form.');
+    $GLOBALS['admin_schedule']['active_version'] = null;
+    $html = dzn_admin_render_lesson_detail(array('dzn_manage_lessons', 'dzn_manage_canonical_lessons', 'dzn_manage_canonical_lesson_delivery', 'dzn_manage_canonical_lesson_schedules'));
+    dzn_admin_assert(str_contains($html, 'Open this class in the Enrolment workspace'), 'The read-only record must stay available when the schedule is unconfirmed or fails integrity.');
+    dzn_admin_assert(!str_contains($html, 'Record outcome') && !str_contains($html, 'Class completion'), 'No write control may render when the schedule is unconfirmed or invalid.');
 
     // Unauthorized completion stops before the repository and schedule read.
     dzn_admin_fixture();

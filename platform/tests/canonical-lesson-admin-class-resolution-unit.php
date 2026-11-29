@@ -50,7 +50,6 @@ namespace {
     $readClass = 'Delnavazan\\Platform\\Core\\Application\\CanonicalLessonScheduleReadService';
     $writeClass = 'Delnavazan\\Platform\\Core\\Application\\CanonicalLessonScheduleService';
     $cases = array(
-        array('entityDetail', array('lesson', 42), $readClass),
         array('canonicalLessonCompletionForm', array($GLOBALS['lesson_fixture']), $readClass),
         array('canonicalLessonSchedule', array($GLOBALS['lesson_fixture']), $readClass),
         array('completeCanonicalLesson', array(array('lesson_id' => 42)), $readClass),
@@ -70,6 +69,19 @@ namespace {
         if (!$reached) throw new \RuntimeException($method . ' did not reach its schedule service');
     }
     spl_autoload_unregister($probe);
+
+    // The Classes record is read-only: the detail screen must not compose the write
+    // forms any more, and must signpost the Enrolment workspace that owns them.
+    $detailSource = file_get_contents($sourceRoot . 'Admin/Controller/ScreenController.php');
+    if (!str_contains($detailSource, 'self::lessonOperationsSection($record,$canonicalLesson)')) {
+        throw new \RuntimeException('Lesson detail must delegate to the read-only class operations section');
+    }
+    if (str_contains($detailSource, 'self::canonicalLessonCompletionForm($record)')) {
+        throw new \RuntimeException('Lesson detail must not compose the canonical completion form');
+    }
+    if (!str_contains($detailSource, 'Open this class in the Enrolment workspace')) {
+        throw new \RuntimeException('Lesson detail must signpost the Enrolment workspace');
+    }
 
     // Verify the same prefix-to-src mapping used by the plugin loads the declared real classes.
     spl_autoload_register(static function (string $class) use ($sourceRoot, $prefix): void {

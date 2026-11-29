@@ -104,4 +104,9 @@ final class BrandIdentity {
     public static function introCancellationLink(): string {
         return self::whatsappLink(self::INTRO_CANCELLATION_MESSAGE);
     }
+
+    /** The clean template-button route that redirects to the reviewed WhatsApp deep link. */
+    public static function introCancellationTemplateLink(): string {
+        return self::SITE_URL . '/intro-cancel/';
+    }
 }

@@ -234,6 +234,8 @@ foreach (TelnyxTemplateRegistry::definitions() as $providerName => $definition) 
  *     provider button is static, so no platform variable can change the destination number or
  *     message, and the email/portal copy exposes the same pre-filled route. */
 $cancelUrl = BrandIdentity::introCancellationLink();
+$cancelTemplateUrl = BrandIdentity::introCancellationTemplateLink();
+$fail('the cancellation template route is the clean public URL', $cancelTemplateUrl === 'https://delnavazan.com/intro-cancel/');
 foreach (array(
     'delnavazan_intro_confirmed_v3_fa' => 'booking.confirmed.student',
     'delnavazan_intro_reminder_v2_fa' => 'booking.intro_reminder.student',
@@ -243,7 +245,7 @@ foreach (array(
     $fail('the intro cancellation button is defined once: ' . $templateName, count($buttons) === 1);
     $fail('the intro cancellation button is a URL button: ' . $templateName, (string) ($button['type'] ?? '') === 'URL');
     $fail('the intro cancellation button is labelled in Persian: ' . $templateName, (string) ($button['text'] ?? '') === 'لغو کلاس آشنایی');
-    $fail('the intro cancellation button opens the reviewed WhatsApp route: ' . $templateName, (string) ($button['url'] ?? '') === $cancelUrl);
+    $fail('the intro cancellation button opens the reviewed WhatsApp route: ' . $templateName, (string) ($button['url'] ?? '') === $cancelTemplateUrl);
     foreach (array('email', 'website') as $channel) {
         $copy = NotificationCatalogue::exactCopy($eventKey, $channel, NotificationCatalogue::PRIMARY_LOCALE);
         $fail('the intro cancellation route is in the ' . $channel . ' copy: ' . $eventKey, is_array($copy) && str_contains((string) ($copy['body'] ?? ''), $cancelUrl));
@@ -251,6 +253,10 @@ foreach (array(
 }
 $workerSource = (string) file_get_contents($root . '/src/Integrations/BookingStudentNotificationWorker.php');
 $fail('the intro confirmation and reminder fallback copy exposes the cancellation route', str_contains($workerSource, 'BrandIdentity::introCancellationLink()') && str_contains($workerSource, 'برای لغو کلاس آشنایی'));
+$redirectSource = (string) file_get_contents($root . '/src/Core/Application/IntroCancellationRedirect.php');
+$fail('the cancellation template route is a fixed public path', str_contains($redirectSource, "PATH = 'intro-cancel'"));
+$fail('the cancellation template route redirects to the reviewed WhatsApp link', str_contains($redirectSource, 'BrandIdentity::introCancellationLink()') && str_contains($redirectSource, 'wp_redirect'));
+$fail('the cancellation template route is registered by the plugin', str_contains((string) file_get_contents($root . '/delnavazan-platform.php'), 'IntroCancellationRedirect::register()'));
 
 /* 9. SMS.ir uses exactly two approved templates. The generic account-referral body covers every
  *    event except a Teacher's new intro booking, which uses the intro-request template. Dedicated

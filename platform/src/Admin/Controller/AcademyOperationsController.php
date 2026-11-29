@@ -540,7 +540,7 @@ final class AcademyOperationsController {
         if (!$state['available']) return;
         if (!empty($_GET['classroom_status'])) self::classroomNotice((string) $_GET['classroom_status']);
         if (!empty($_GET['class_action_status'])) self::classActionNotice((string) $_GET['class_action_status'], (string) ($_GET['class_action_message'] ?? ''));
-        echo '<section class="dzn-panel dzn-today-classes" id="dzn-academy-today-upcoming"><div class="dzn-panel__head"><div><h2>Today’s classes</h2><p>Only classes scheduled today in the academy timezone. The Academy time is shown first and the class’s own timezone beneath it, so both clocks stay readable without conversion. Each row uses the canonical schedule, Term, completion and replacement records. Future classes remain in Enrolment.</p></div><a class="dzn-panel__link" href="' . esc_url(admin_url('admin.php?page=dzn-enrolment-workspace')) . '">Open all classes →</a></div>';
+        echo '<section class="dzn-panel dzn-today-classes" id="dzn-academy-today-upcoming"><div class="dzn-panel__head"><div><h2>Today’s classes</h2><p>Only classes scheduled today in the academy timezone. The Academy time is shown first and the class’s own timezone beneath it, so both clocks stay readable without conversion. Each row uses the canonical schedule, Term, completion and replacement records. Future classes remain in Enrolment. A class leaves this list as soon as its delivery or attendance is recorded; the record itself stays in Enrolment.</p></div><a class="dzn-panel__link" href="' . esc_url(admin_url('admin.php?page=dzn-enrolment-workspace')) . '">Open all classes →</a></div>';
         if (!AcademyClock::recorded()) echo '<p class="dzn-settings-meta dzn-academy-clock-source">Academy clock: <bdi>' . esc_html(AcademyClock::identifier()) . '</bdi> inherited from the WordPress site timezone — no Academy time zone is recorded. <a href="' . esc_url(admin_url('admin.php?page=' . PoliciesController::MENU_SLUG . '#academy-clock')) . '">Record the Academy time zone</a>.</p>';
         if (!$state['today']) {
             echo '<p class="dzn-empty">No classes are scheduled for today in the academy timezone.</p></section>';
@@ -766,7 +766,13 @@ final class AcademyOperationsController {
         $rows = (new CoreReadService())->classOperatorRows();
         $attention = array_values(array_filter($rows, static fn(object $row): bool => in_array((string) $row->class_status, array('Integrity review needed', 'Schedule needs review', 'Ready to schedule'), true)));
         $todayKey = self::todayInAcademyTimezone();
-        $todayRows = array_values(array_filter($rows, static fn(object $row): bool => self::scheduleDateInAcademyTimezone($row) === $todayKey));
+        $todayRows = array_values(array_filter($rows, static function (object $row) use ($todayKey): bool {
+            if (self::scheduleDateInAcademyTimezone($row) !== $todayKey) return false;
+            // A class whose delivery or attendance is already recorded is finished work: it
+            // stays in Enrolment and must not sit in the operator's "today" list as if it
+            // still needed attention.
+            return !in_array((string) ($row->class_status ?? ''), array('Completed', 'Cancelled'), true);
+        }));
         $todayRows = (new LessonOperationsReadService())->enrichTodayRows($todayRows);
         self::$classCache = array('available' => true, 'today' => $todayRows, 'upcoming' => array(), 'attention' => $attention, 'rows' => $rows);
         return self::$classCache;

@@ -120,6 +120,8 @@ $contains($dashboard, array(
     'todayClasses(): void',
     'Only classes scheduled today in the academy timezone',
     'scheduleDateInAcademyTimezone',
+    "'Completed', 'Cancelled'",
+    'leaves this list as soon as its delivery or attendance is recorded',
     'academyTimezone',
     'enrichTodayRows',
     'completed_class_count',

@@ -214,7 +214,11 @@ is optional strict parity. Docker is required only for the runtime suites.
   `DZN_CLOCK_BASELINE_UPDATE=1` only after the list genuinely shrinks),
   `php platform/tests/permission-registry-unit.php` (a "View" permission may not grant a write
   capability) and `php platform/tests/delegated-access-unit.php` (role templates, least privilege,
-  inheritance and denial overrides).
+  inheritance and denial overrides). The Overview dual-clock surface is covered by
+  `php platform/tests/admin-overview-dual-timezone-unit.php`: the saved Academy timezone policy is
+  the dominant clock on Today’s classes, Scheduled Introductory Classes and the intro response
+  queue, the class’s own schedule timezone is shown beneath it, and an unsaved or invalid policy
+  never becomes the policy default.
 - **Runtime suites:** `platform/runtime/bin/run-<suite>-runtime.sh`. These already drive Docker
   with the CI images `mariadb:11.4`, `wordpress:php8.3-apache` and `wordpress:cli-php8.3`.
   The booking slot conflict suite also proves that two valid reschedules send Calendar revisions

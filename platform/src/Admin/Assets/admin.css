@@ -1433,6 +1433,16 @@ body.dzn-admin-page .nav-tab-active:hover {
   opacity: .8;
 }
 
+/* Secondary clock: the class's own timezone under the dominant Academy time. */
+.dzn-class-list__item .dzn-list__time .dzn-list__time-local {
+  color: var(--dzn-muted);
+  font-size: 8px;
+  font-weight: 600;
+  line-height: 1.25;
+  opacity: 1;
+  white-space: nowrap;
+}
+
 .dzn-class-op {
   padding-block-start: 4px;
   border-block-start: 1px dashed var(--dzn-border);

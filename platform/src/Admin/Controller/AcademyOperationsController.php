@@ -5,6 +5,7 @@ use Delnavazan\Platform\Admin\AcademyDashboardScreen;
 use Delnavazan\Platform\Admin\View\EnrolmentWorkspaceView;
 use Delnavazan\Platform\Core\Application\AcademyDashboardReadService;
 use Delnavazan\Platform\Core\Application\AcademyJourneyReadService;
+use Delnavazan\Platform\Core\Application\BookingAvailabilityPolicy;
 use Delnavazan\Platform\Core\Application\CoreReadService;
 use Delnavazan\Platform\Core\Application\EnrolmentWorkspaceReadService;
 use Delnavazan\Platform\Core\Application\LessonOperationsReadService;
@@ -37,6 +38,12 @@ final class AcademyOperationsController {
 
     /** @var array<int,array{offer_count:int,offered_teacher_count:int,response_deadline_at:?string,response_offer_sequence:?int}> */
     private static array $offerSummaryCache = array();
+
+    /** @var string|null Resolved Academy clock identifier; one policy read per render. */
+    private static ?string $academyTimezoneCache = null;
+
+    /** @var string|null Academy civil date used to decide whether a row needs its date. */
+    private static ?string $academyTodayCache = null;
 
     public static function screen(): void {
         if (!current_user_can(self::CAP)) wp_die('Forbidden', 403);
@@ -240,7 +247,7 @@ final class AcademyOperationsController {
                 $meta = trim((string) ($detail['meta'] ?? ''));
                 $subject = $meta !== '' ? $meta : implode(' · ', array_filter(array(trim((string) ($detail['instrument'] ?? '')), trim((string) ($detail['course'] ?? '')))));
                 $note = trim((string) ($detail['note'] ?? ''));
-                $context = $note !== '' ? $note : implode(' · ', array_filter(array(trim((string) ($detail['readiness'] ?? '')), trim((string) ($detail['contact'] ?? '')), trim((string) ($detail['location'] ?? '')), trim((string) ($detail['requested_time'] ?? '')), trim((string) ($detail['age'] ?? '')), trim((string) ($detail['source'] ?? '')))));
+                $context = $note !== '' ? $note : implode(' · ', array_filter(array(trim((string) ($detail['readiness'] ?? '')), trim((string) ($detail['contact'] ?? '')), trim((string) ($detail['location'] ?? '')), self::requestedClock($detail), trim((string) ($detail['age'] ?? '')), trim((string) ($detail['source'] ?? '')))));
                 echo '<li><a href="' . esc_url((string) ($detail['url'] ?? $url)) . '"><strong>' . esc_html($heading) . '</strong></a>';
                 if ($subject !== '') echo '<span>' . esc_html($subject) . '</span>';
                 if ($context !== '') echo '<small>' . esc_html($context) . '</small>';
@@ -536,7 +543,7 @@ final class AcademyOperationsController {
         if (!$state['available']) return;
         if (!empty($_GET['classroom_status'])) self::classroomNotice((string) $_GET['classroom_status']);
         if (!empty($_GET['class_action_status'])) self::classActionNotice((string) $_GET['class_action_status'], (string) ($_GET['class_action_message'] ?? ''));
-        echo '<section class="dzn-panel dzn-today-classes" id="dzn-academy-today-upcoming"><div class="dzn-panel__head"><div><h2>Today’s classes</h2><p>Only classes scheduled today in the academy timezone. Each row uses the canonical schedule, Term, completion and replacement records. Future classes remain in Enrolment.</p></div><a class="dzn-panel__link" href="' . esc_url(admin_url('admin.php?page=dzn-enrolment-workspace')) . '">Open all classes →</a></div>';
+        echo '<section class="dzn-panel dzn-today-classes" id="dzn-academy-today-upcoming"><div class="dzn-panel__head"><div><h2>Today’s classes</h2><p>Only classes scheduled today in the academy timezone. The Academy time is shown first and the class’s own timezone beneath it, so both clocks stay readable without conversion. Each row uses the canonical schedule, Term, completion and replacement records. Future classes remain in Enrolment.</p></div><a class="dzn-panel__link" href="' . esc_url(admin_url('admin.php?page=dzn-enrolment-workspace')) . '">Open all classes →</a></div>';
         if (!$state['today']) {
             echo '<p class="dzn-empty">No classes are scheduled for today in the academy timezone.</p></section>';
             return;
@@ -580,10 +587,9 @@ final class AcademyOperationsController {
         foreach ($rows as $row) {
             $url = (string) ($row['url'] ?? admin_url('admin.php?page=dzn-enrolment-workspace&request_id=' . (int) $row['request_id']));
             $count = (int) ($row['offered_teacher_count'] ?? 0);
-            $localLabel = (string) $row['local_label'];
-            $timezone = (string) $row['timezone'];
-            if ($timezone !== '' && str_ends_with($localLabel, ' ' . $timezone)) $localLabel = substr($localLabel, 0, -strlen(' ' . $timezone));
-            echo '<li class="dzn-list__item dzn-class-list__item"><span class="dzn-list__time"><bdi>' . esc_html($localLabel) . '</bdi><small>' . esc_html($timezone) . '</small></span><span class="dzn-list__body"><a class="dzn-list__title" data-dzn-class-admin data-dzn-class-admin-label="' . esc_attr((string) $row['learner_name']) . '" href="' . esc_url($url) . '">' . esc_html((string) $row['learner_name']) . '</a><span class="dzn-list__meta">' . esc_html((string) $row['instrument']) . ' · ' . esc_html((string) $row['course']) . ' · ' . esc_html((string) $row['teacher_name']) . '</span><span class="dzn-class-facts">';
+            $clock = self::dualClock(self::scheduleUtcInstant((string) ($row['starts_at_utc'] ?? '')), (string) $row['timezone'], true);
+            $timeLabel = $clock['time'] !== '' ? $clock['time'] : (string) $row['local_label'];
+            echo '<li class="dzn-list__item dzn-class-list__item"><span class="dzn-list__time"' . ($clock['title'] !== '' ? ' title="' . esc_attr($clock['title']) . '"' : '') . '><bdi>' . esc_html($timeLabel) . '</bdi>' . ($clock['zone'] !== '' ? '<small>' . esc_html($clock['zone']) . '</small>' : '') . ($clock['local'] !== '' ? '<small class="dzn-list__time-local">' . esc_html($clock['local']) . '</small>' : '') . '</span><span class="dzn-list__body"><a class="dzn-list__title" data-dzn-class-admin data-dzn-class-admin-label="' . esc_attr((string) $row['learner_name']) . '" href="' . esc_url($url) . '">' . esc_html((string) $row['learner_name']) . '</a><span class="dzn-list__meta">' . esc_html((string) $row['instrument']) . ' · ' . esc_html((string) $row['course']) . ' · ' . esc_html((string) $row['teacher_name']) . '</span><span class="dzn-class-facts">';
             if (!empty($row['response_expired'])) {
                 echo '<span class="dzn-offer-window is-expired"' . ((string) ($row['response_deadline_iso'] ?? '') !== '' ? ' data-dzn-offer-deadline="' . esc_attr((string) $row['response_deadline_iso']) . '"' : '') . '><strong data-dzn-offer-countdown>Deadline passed</strong> · reassignment pending</span>';
             } else {
@@ -616,8 +622,7 @@ final class AcademyOperationsController {
     private static function classRow(object $row): void {
         $url = self::classUrl($row);
         $action = ($row->record_model ?? '') === 'confirmed_intro_booking_v1' ? 'Open booking' : 'Open class';
-        $time = self::classTimeLabel($row);
-        $timezone = (string) ($row->schedule_timezone ?? '');
+        $clock = self::classClock($row);
         $classroom = self::classroomContext($row);
         $instrument = (string) ($row->instrument_name ?: $row->course_name ?: 'Instrument unavailable');
         $teacher = (string) ($row->teacher_name ?: 'Teacher unavailable');
@@ -629,7 +634,7 @@ final class AcademyOperationsController {
         $offeredTeacherCount = ($row->record_model ?? '') === 'confirmed_intro_booking_v1' && (int) ($row->booking_request_id ?? 0) > 0
             ? (int) (self::offerSummary((int) $row->booking_request_id)['offered_teacher_count'] ?? 0)
             : null;
-        echo '<li class="dzn-list__item dzn-class-list__item"><span class="dzn-list__time"><bdi>' . esc_html($time) . '</bdi>' . ($timezone !== '' ? '<small>' . esc_html($timezone) . '</small>' : '') . '</span><span class="dzn-list__body"><a class="dzn-list__title" data-dzn-class-admin data-dzn-class-admin-label="' . esc_attr($student) . '" href="' . esc_url($url) . '">' . esc_html($student) . '</a><span class="dzn-list__meta">' . esc_html($instrument) . ' · ' . esc_html($teacher) . '</span><span class="dzn-class-facts"><span><b>' . ($completed === null ? '—' : esc_html((string) (int) $completed)) . '</b> completed</span><span><b>' . ($remaining === null ? '—' : esc_html((string) (int) $remaining)) . '</b> remaining</span><span><b>' . ($replacement === null ? '—' : esc_html((string) (int) $replacement)) . '</b> replacements left</span>' . ($offeredTeacherCount !== null ? '<span><b>' . esc_html(number_format_i18n($offeredTeacherCount)) . '</b> Teachers offered</span>' : '') . '<span><b>' . esc_html($term) . '</b></span></span><span class="dzn-class-list__state"><span class="dzn-badge dzn-badge--teal">' . esc_html((string) $row->class_status) . '</span><span class="dzn-class-state dzn-class-state--' . esc_attr(self::classroomStateTone($classroom)) . '">Classroom: ' . esc_html(self::livekitStateLabel($classroom)) . ' · Co-host: ' . esc_html((string) ($classroom['cohost_state'] ?? 'pending')) . '</span><span class="dzn-class-state dzn-class-state--' . (!empty($classroom['meet_available']) ? 'ready' : 'missing') . '">Meet: ' . (!empty($classroom['meet_available']) ? 'provisioned' : 'not provisioned') . '</span></span></span><div class="dzn-list__action"><a class="button button-small" data-dzn-class-admin data-dzn-class-admin-label="' . esc_attr($student) . '" href="' . esc_url($url) . '">' . esc_html($action) . '</a>';
+        echo '<li class="dzn-list__item dzn-class-list__item"><span class="dzn-list__time"' . ($clock['title'] !== '' ? ' title="' . esc_attr($clock['title']) . '"' : '') . '><bdi>' . esc_html($clock['time']) . '</bdi>' . ($clock['zone'] !== '' ? '<small>' . esc_html($clock['zone']) . '</small>' : '') . ($clock['local'] !== '' ? '<small class="dzn-list__time-local">' . esc_html($clock['local']) . '</small>' : '') . '</span><span class="dzn-list__body"><a class="dzn-list__title" data-dzn-class-admin data-dzn-class-admin-label="' . esc_attr($student) . '" href="' . esc_url($url) . '">' . esc_html($student) . '</a><span class="dzn-list__meta">' . esc_html($instrument) . ' · ' . esc_html($teacher) . '</span><span class="dzn-class-facts"><span><b>' . ($completed === null ? '—' : esc_html((string) (int) $completed)) . '</b> completed</span><span><b>' . ($remaining === null ? '—' : esc_html((string) (int) $remaining)) . '</b> remaining</span><span><b>' . ($replacement === null ? '—' : esc_html((string) (int) $replacement)) . '</b> replacements left</span>' . ($offeredTeacherCount !== null ? '<span><b>' . esc_html(number_format_i18n($offeredTeacherCount)) . '</b> Teachers offered</span>' : '') . '<span><b>' . esc_html($term) . '</b></span></span><span class="dzn-class-list__state"><span class="dzn-badge dzn-badge--teal">' . esc_html((string) $row->class_status) . '</span><span class="dzn-class-state dzn-class-state--' . esc_attr(self::classroomStateTone($classroom)) . '">Classroom: ' . esc_html(self::livekitStateLabel($classroom)) . ' · Co-host: ' . esc_html((string) ($classroom['cohost_state'] ?? 'pending')) . '</span><span class="dzn-class-state dzn-class-state--' . (!empty($classroom['meet_available']) ? 'ready' : 'missing') . '">Meet: ' . (!empty($classroom['meet_available']) ? 'provisioned' : 'not provisioned') . '</span></span></span><div class="dzn-list__action"><a class="button button-small" data-dzn-class-admin data-dzn-class-admin-label="' . esc_attr($student) . '" href="' . esc_url($url) . '">' . esc_html($action) . '</a>';
         echo '<details class="dzn-class-actions"><summary class="button button-small">Classroom &amp; actions</summary><div class="dzn-class-actions__panel">';
         if (!empty($classroom['meet_available'])) {
             echo '<form method="post" target="_blank" rel="noopener noreferrer" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-class-actions__form">';
@@ -778,14 +783,64 @@ final class AcademyOperationsController {
         return self::$offerSummaryCache[$requestId];
     }
 
-    private static function classTimeLabel(object $row): string {
+    /**
+     * One class row clock. The Academy time is dominant and the class's own schedule
+     * timezone (the Teacher's availability zone) sits beneath it, so an operator never
+     * has to convert between the two by hand.
+     *
+     * @return array{time:string,zone:string,local:string,title:string}
+     */
+    private static function classClock(object $row): array {
         $instant = self::scheduleUtcInstant((string) ($row->schedule_starts_at_utc ?? ''));
-        $timezone = (string) ($row->schedule_timezone ?? '');
-        if ($instant !== null && self::validScheduleTimezone($timezone)) {
-            try { return wp_date('H:i', $instant->getTimestamp(), new \DateTimeZone($timezone)); } catch (\Throwable) {}
+        if ($instant !== null) {
+            $academyDate = $instant->setTimezone(self::academyTimezone())->format('Y-m-d');
+            return self::dualClock($instant, (string) ($row->schedule_timezone ?? ''), $academyDate !== self::todayInAcademyTimezone());
         }
         $label = (string) ($row->schedule_label ?? '');
-        return $label !== '' ? $label : 'Time not set';
+        return array('time' => $label !== '' ? $label : 'Time not set', 'zone' => '', 'local' => '', 'title' => '');
+    }
+
+    /**
+     * Render one instant in the Academy zone and, only when that zone is known and
+     * different, in the record's own zone. Nothing is invented: an unresolved instant
+     * returns empty strings and every caller keeps its existing fallback label.
+     *
+     * @return array{time:string,zone:string,local:string,title:string}
+     */
+    private static function dualClock(?\DateTimeImmutable $instant, string $localTimezone, bool $withDate = false): array {
+        if ($instant === null) return array('time' => '', 'zone' => '', 'local' => '', 'title' => '');
+        $academyIdentifier = self::academyTimezoneIdentifier();
+        $academy = $instant->setTimezone(self::academyTimezone());
+        $zone = self::zoneShortLabel($academyIdentifier);
+        if ($withDate) $zone .= ' · ' . $academy->format('j M');
+        $title = 'Academy time: ' . $academy->format('D j M Y, H:i') . ' (' . $academyIdentifier . ')';
+        $local = '';
+        if ($localTimezone !== '' && $localTimezone !== $academyIdentifier && self::validScheduleTimezone($localTimezone)) {
+            $localClock = $instant->setTimezone(new \DateTimeZone($localTimezone));
+            $local = $localClock->format('H:i') . ' ' . self::zoneShortLabel($localTimezone);
+            if ($localClock->format('Y-m-d') !== $academy->format('Y-m-d')) $local = $localClock->format('j M ') . $local;
+            $title .= ' · class time: ' . $localClock->format('D j M Y, H:i') . ' (' . $localTimezone . ')';
+        }
+        return array('time' => $academy->format('H:i'), 'zone' => $zone, 'local' => $local, 'title' => $title);
+    }
+
+    /** Short, readable zone name; the full IANA identifier stays in the row title. */
+    private static function zoneShortLabel(string $identifier): string {
+        if ($identifier === '' || $identifier === 'UTC' || preg_match('/^[+-]\d{2}:?\d{2}$/', $identifier) === 1) return $identifier;
+        $parts = explode('/', $identifier);
+        return str_replace('_', ' ', (string) end($parts));
+    }
+
+    /** A requested slot keeps the learner's own clock and adds the Academy clock beside it. */
+    private static function requestedClock(array $detail): string {
+        $label = trim((string) ($detail['requested_time'] ?? ''));
+        $instant = self::scheduleUtcInstant((string) ($detail['requested_time_utc'] ?? ''));
+        if ($label === '' || $instant === null) return $label;
+        $academy = $instant->setTimezone(self::academyTimezone());
+        $time = $academy->format('H:i') . ' ' . self::zoneShortLabel(self::academyTimezoneIdentifier());
+        $localDate = substr($label, 0, 10);
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $localDate) === 1 && $localDate !== $academy->format('Y-m-d')) $time = $academy->format('j M ') . $time;
+        return $label . ' · ' . $time;
     }
 
     private static function activityPanel(array $summary): void {
@@ -1112,11 +1167,33 @@ final class AcademyOperationsController {
     }
 
     private static function todayInAcademyTimezone(): string {
-        return (new \DateTimeImmutable('now', self::academyTimezone()))->format('Y-m-d');
+        return self::$academyTodayCache ??= (new \DateTimeImmutable('now', self::academyTimezone()))->format('Y-m-d');
+    }
+
+    /**
+     * Academy clock source. A saved Academy timezone policy is authoritative; an
+     * option that was never saved, or a stored zone that is not a valid IANA
+     * identifier, must not silently become the policy's Asia/Tehran default, so the
+     * site timezone is the fallback.
+     */
+    private static function academyTimezoneIdentifier(): string {
+        if (self::$academyTimezoneCache !== null) return self::$academyTimezoneCache;
+        $resolved = '';
+        if (function_exists('get_option') && class_exists(BookingAvailabilityPolicy::class)) {
+            $stored = get_option(BookingAvailabilityPolicy::OPTION, array());
+            $zone = is_array($stored) ? trim((string) ($stored['academy_timezone'] ?? '')) : '';
+            if (self::validScheduleTimezone($zone)) $resolved = $zone;
+        }
+        if ($resolved === '' && function_exists('wp_timezone_string')) {
+            $zone = (string) wp_timezone_string();
+            if (self::validScheduleTimezone($zone)) $resolved = $zone;
+        }
+        return self::$academyTimezoneCache = $resolved !== '' ? $resolved : 'UTC';
     }
 
     private static function academyTimezone(): \DateTimeZone {
-        return function_exists('wp_timezone') ? wp_timezone() : new \DateTimeZone('UTC');
+        try { return new \DateTimeZone(self::academyTimezoneIdentifier()); } catch (\Throwable) {}
+        return new \DateTimeZone('UTC');
     }
 
     private static function scheduleUtcInstant(string $value): ?\DateTimeImmutable {

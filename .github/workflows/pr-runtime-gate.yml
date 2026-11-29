@@ -309,6 +309,7 @@ jobs:
           php platform/tests/class-admin-modal-contract.php
           php platform/tests/booking-admin-class-visibility-unit.php
           php platform/tests/booking-admin-class-ordering-unit.php
+          php platform/tests/admin-overview-dual-timezone-unit.php
           if [[ -f platform/tests/phase-student-portal-state-contract.php ]]; then
             php platform/tests/phase-student-portal-state-contract.php
           else

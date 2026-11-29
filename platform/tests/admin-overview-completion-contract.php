@@ -131,6 +131,17 @@ $contains($dashboard, array(
     'dzn_academy_mark_attended',
     'dzn_academy_reschedule_class',
 ), 'Today’s classes must show only today and expose the requested details and actions.');
+
+// Every Overview clock is Academy-dominant with the class's own timezone beneath it.
+$contains($dashboard, array(
+    'dualClock(',
+    'classClock(',
+    'academyTimezoneIdentifier(',
+    'zoneShortLabel(',
+    'BookingAvailabilityPolicy::OPTION',
+    'dzn-list__time-local',
+), 'Overview clocks must render the Academy time as dominant and the class time as secondary.');
+$contains($css, array('.dzn-list__time-local'), 'The secondary clock needs its own styling under the dominant Academy time.');
 $notContains($dashboard, array('Next classes', 'Today and upcoming lessons from'), 'The Overview must not render a next/upcoming class list.');
 $contains($lessonRead, array(
     'enrichTodayRows',

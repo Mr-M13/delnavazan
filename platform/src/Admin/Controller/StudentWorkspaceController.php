@@ -798,6 +798,7 @@ final class StudentWorkspaceController {
             'introductory' => 'info',
             'awaiting enrolment' => 'warn',
             'declined' => 'muted',
+            'intro no-show' => 'muted',
             'inactive', 'archived' => 'muted',
             default => 'info',
         };

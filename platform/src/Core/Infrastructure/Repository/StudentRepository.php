@@ -181,6 +181,7 @@ final class StudentRepository extends BaseRepository {
                          WHEN ({$latestEnrolment}) IS NOT NULL AND s.status='active' THEN 'active'
                          WHEN ({$introActive}) THEN 'introductory'
                          WHEN ({$latestRequestResolution})='declined' THEN 'declined'
+                         WHEN ({$latestRequestResolution})='student_no_show' THEN 'no_show'
                          WHEN s.status='active' THEN 'awaiting_enrolment'
                          ELSE s.status
                        END directory_status,
@@ -245,11 +246,17 @@ final class StudentRepository extends BaseRepository {
             $where[] = "({$latestEnrolment}) IS NULL";
             $where[] = "NOT ({$introActive})";
             $where[] = "COALESCE({$latestRequestResolution},'')<>'declined'";
+            $where[] = "COALESCE({$latestRequestResolution},'')<>'student_no_show'";
         } elseif ($status === 'declined') {
             $where[] = "(s.archived_at IS NULL AND s.status<>'archived')";
             $where[] = "({$latestEnrolment}) IS NULL";
             $where[] = "NOT ({$introActive})";
             $where[] = "({$latestRequestResolution})='declined'";
+        } elseif ($status === 'no_show') {
+            $where[] = "(s.archived_at IS NULL AND s.status<>'archived')";
+            $where[] = "({$latestEnrolment}) IS NULL";
+            $where[] = "NOT ({$introActive})";
+            $where[] = "({$latestRequestResolution})='student_no_show'";
         } elseif ($status === 'renewal_due') {
             $where[] = "(s.archived_at IS NULL AND s.status<>'archived')";
             $where[] = $renewalExists;

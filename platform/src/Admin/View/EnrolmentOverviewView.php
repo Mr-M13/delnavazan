@@ -9,7 +9,7 @@ use Delnavazan\Platform\Core\Application\InstrumentCoverageClockAnalyzer;
  * Read-only Enrolment overview panels shared by the landing surface and the records.
  *
  * The Enrolment desk owns the day-to-day page: the at-a-glance snapshot at the top, the
- * public offer and the class history, the last two collapsed so the queue stays the first
+ * public offer and the class finder, the last two collapsed so the queue stays the first
  * thing an operator reads. A per-request or per-class record never repeats these panels;
  * it links back here instead.
  */
@@ -93,35 +93,58 @@ final class EnrolmentOverviewView {
     }
 
     /**
-     * Completed, cancelled and archived intros and classes, behind one collapsible panel
-     * with its own search so the live queue is never pushed down by old records.
+     * One class anywhere on its timeline, behind one collapsible panel with its own filters.
      *
-     * @param array<string,mixed> $filters
-     * @param array<string,mixed> $result
+     * The retired queue could only show the open records or the closed ones, so finding a class
+     * meant already knowing which half held it. A window answers the question directly, and the
+     * live queue above is never pushed down by the result.
+     *
+     * @param array<string,mixed> $filters q, span, from, to, order.
+     * @param array<string,mixed> $result EnrolmentDeskReadService::classFinder().
      */
-    public static function history(array $filters, array $result, string $pageSlug, string $resetUrl): void {
-        $query = isset($filters['q']) ? (string) $filters['q'] : '';
-        echo '<details class="dzn-history dzn-enrolment__section" data-dzn-history' . ($query !== '' ? ' open' : '') . '><summary><span><strong>Class history</strong><br><small>Completed, cancelled and archived intros and classes, with their evidence retained.</small></span><span class="dzn-count-chip">' . esc_html(number_format_i18n((int) ($result['total'] ?? 0))) . '</span></summary><div class="dzn-history__body">';
-        echo '<form method="get" class="dzn-enrolment__filter-form"><input type="hidden" name="page" value="' . esc_attr($pageSlug) . '"><label class="dzn-enrolment__search"><span>Search history</span><input type="search" name="history_q" value="' . esc_attr($query) . '" placeholder="Student, Teacher, instrument or reference"></label><button class="button">Search history</button> <a class="button" href="' . esc_url($resetUrl) . '">Reset</a></form>';
+    public static function classFinder(array $filters, array $result, string $pageSlug, string $resetUrl): void {
+        $query = trim((string) ($filters['q'] ?? ''));
+        $span = (string) ($filters['span'] ?? '');
+        $from = (string) ($filters['from'] ?? '');
+        $to = (string) ($filters['to'] ?? '');
+        $order = (string) ($filters['order'] ?? '');
+        $open = $query !== '' || $span !== '' || $from !== '' || $to !== '' || $order !== '';
+        echo '<details class="dzn-history dzn-enrolment__section" data-dzn-history' . ($open ? ' open' : '') . '><summary><span><strong>Class finder</strong><br><small>One class anywhere on its timeline — past, today or future — with its Student, Teacher, Term and attendance evidence.</small></span><span class="dzn-count-chip">' . esc_html(number_format_i18n((int) ($result['total'] ?? 0))) . '</span></summary><div class="dzn-history__body">';
+        echo '<form method="get" class="dzn-enrolment__filter-form"><input type="hidden" name="page" value="' . esc_attr($pageSlug) . '">';
+        echo '<label class="dzn-enrolment__search"><span>Search classes</span><input type="search" name="class_q" value="' . esc_attr($query) . '" placeholder="Student, Teacher, instrument, term or reference"></label>';
+        echo '<label><span>When</span><select name="class_span">';
+        foreach (array('' => 'Any time', 'past' => 'Past', 'today' => 'Today', 'upcoming' => 'Upcoming', 'range' => 'Date range') as $value => $label) {
+            echo '<option value="' . esc_attr($value) . '"' . selected($span, $value, false) . '>' . esc_html($label) . '</option>';
+        }
+        echo '</select></label>';
+        echo '<label><span>From</span><input type="date" name="class_from" value="' . esc_attr($from) . '"></label>';
+        echo '<label><span>To</span><input type="date" name="class_to" value="' . esc_attr($to) . '"></label>';
+        echo '<label><span>Order</span><select name="class_order">';
+        foreach (array('' => 'By window', 'asc' => 'Oldest first', 'desc' => 'Newest first') as $value => $label) {
+            echo '<option value="' . esc_attr($value) . '"' . selected($order, $value, false) . '>' . esc_html($label) . '</option>';
+        }
+        echo '</select></label>';
+        echo '<button class="button">Find classes</button> <a class="button" href="' . esc_url($resetUrl) . '">Reset</a></form>';
         if (empty($result['rows'])) {
-            echo '<p>No completed or cancelled records match this search.</p>';
+            echo '<p>No class matches these filters.</p>';
         } else {
-            self::historyTable((array) $result['rows']);
+            self::classTable((array) $result['rows']);
             self::pagination($pageSlug, $filters, $result);
         }
         echo '</div></details>';
     }
 
     /**
-     * History is evidence, not a work queue: no retry button and no offer countdown,
-     * because the record is already closed.
+     * A found class is read as evidence, not worked as a queue: no retry button and no offer
+     * countdown. The one action opens Class admin, which owns every class command.
      *
      * @param array<int,array<string,mixed>> $rows
      */
-    private static function historyTable(array $rows): void {
+    private static function classTable(array $rows): void {
         echo '<div class="dzn-table-scroll"><table class="widefat striped dzn-unified-table"><thead><tr><th>Date and time</th><th>Student</th><th>Teacher</th><th>Instrument</th><th>Term</th><th>Status</th><th><span class="screen-reader-text">Class admin</span></th></tr></thead><tbody>';
         foreach ($rows as $row) {
-            $classes = array('dzn-unified-row', 'dzn-unified-row--' . (string) ($row['kind'] ?? ''), 'is-history');
+            $live = in_array((string) ($row['bucket'] ?? ''), array('today', 'upcoming'), true);
+            $classes = array('dzn-unified-row', 'dzn-unified-row--' . (string) ($row['kind'] ?? ''), $live ? 'is-live' : 'is-history');
             echo '<tr class="' . esc_attr(implode(' ', $classes)) . '">';
             echo '<td><strong>' . esc_html((string) ($row['date_label'] ?? '')) . '</strong><br><small>' . esc_html((string) ($row['reference'] ?? '')) . '</small><br><span class="dzn-type-chip">' . esc_html((string) ($row['type_label'] ?? '')) . '</span></td>';
             echo '<td>' . esc_html((string) ($row['student_name'] ?? '')) . '</td><td>' . esc_html((string) ($row['teacher_name'] ?? '')) . '</td>';
@@ -140,14 +163,13 @@ final class EnrolmentOverviewView {
     private static function pagination(string $pageSlug, array $filters, array $result): void {
         if ((int) ($result['pages'] ?? 1) <= 1) return;
         $args = array('page' => $pageSlug);
-        foreach ($filters as $key => $value) {
-            if ($key === 'page' || $value === '' || $value === 0) continue;
-            $args['history_' . $key] = $value;
+        foreach (array('q', 'span', 'from', 'to', 'order') as $key) {
+            $value = (string) ($filters[$key] ?? '');
+            if ($value !== '') $args['class_' . $key] = $value;
         }
-        $args['history_page'] = (int) $result['page'];
-        echo '<nav class="tablenav dzn-pagination" aria-label="History pages"><span>Page ' . esc_html((string) $result['page']) . ' of ' . esc_html((string) $result['pages']) . ' · ' . esc_html(number_format_i18n((int) $result['total'])) . ' records</span> ';
-        if ((int) $result['page'] > 1) echo '<a class="button" href="' . esc_url(add_query_arg(array_merge($args, array('history_page' => (int) $result['page'] - 1)), admin_url('admin.php'))) . '">Previous</a> ';
-        if ((int) $result['page'] < (int) $result['pages']) echo '<a class="button" href="' . esc_url(add_query_arg(array_merge($args, array('history_page' => (int) $result['page'] + 1)), admin_url('admin.php'))) . '">Next</a>';
+        echo '<nav class="tablenav dzn-pagination" aria-label="Class finder pages"><span>Page ' . esc_html((string) $result['page']) . ' of ' . esc_html((string) $result['pages']) . ' · ' . esc_html(number_format_i18n((int) $result['total'])) . ' classes</span> ';
+        if ((int) $result['page'] > 1) echo '<a class="button" href="' . esc_url(add_query_arg(array_merge($args, array('class_page' => (int) $result['page'] - 1)), admin_url('admin.php'))) . '">Previous</a> ';
+        if ((int) $result['page'] < (int) $result['pages']) echo '<a class="button" href="' . esc_url(add_query_arg(array_merge($args, array('class_page' => (int) $result['page'] + 1)), admin_url('admin.php'))) . '">Next</a>';
         echo '</nav>';
     }
 

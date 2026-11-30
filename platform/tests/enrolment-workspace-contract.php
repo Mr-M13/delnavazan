@@ -115,9 +115,9 @@ $contains($overview, array(
     'dzn-unified-table',
     "'dzn-unified-row', 'dzn-unified-row--'",
     'dzn-enrolment-snapshot',
-    'Search history',
+    'Find classes',
     'Open Class admin',
-), 'The snapshot and the class history must live on the one Enrolment page, and history must keep its own search.');
+), 'The snapshot and the class finder must live on the one Enrolment page, and the finder must keep its own filters.');
 $contains($deskView, array(
     'dzn-desk-table',
     'dzn-enrolment__hero-actions',

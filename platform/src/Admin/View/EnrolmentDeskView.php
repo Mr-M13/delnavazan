@@ -14,10 +14,10 @@ final class EnrolmentDeskView {
 
     /**
      * The one Enrolment page: the action bar, the snapshot, the live queue, then the public
-     * offer and the class history collapsed underneath.
+     * offer and the class finder collapsed underneath.
      *
      * @param array<int,array<string,mixed>> $rows
-     * @param array<string,mixed> $panels snapshot, history, history_query, history_url
+     * @param array<string,mixed> $panels snapshot, finder, finder_filters, finder_url, instruments
      */
     public static function index( array $rows, int $total, ?array $notice = null, array $panels = array() ): void {
         echo '<div class="wrap dzn-enrolment-desk"><h1>Enrolment desk</h1>';
@@ -70,13 +70,13 @@ final class EnrolmentDeskView {
 
         EnrolmentOverviewView::instruments( (array) ( $panels['instruments'] ?? array() ) );
 
-        $history = (array) ( $panels['history'] ?? array() );
-        if ( $history !== array() ) {
-            EnrolmentOverviewView::history(
-                array( 'q' => (string) ( $panels['history_query'] ?? '' ) ),
-                $history,
+        $finder = (array) ( $panels['finder'] ?? array() );
+        if ( $finder !== array() ) {
+            EnrolmentOverviewView::classFinder(
+                (array) ( $panels['finder_filters'] ?? array() ),
+                $finder,
                 EnrolmentDeskController::PAGE,
-                (string) ( $panels['history_url'] ?? admin_url( 'admin.php?page=' . EnrolmentDeskController::PAGE ) )
+                (string) ( $panels['finder_url'] ?? admin_url( 'admin.php?page=' . EnrolmentDeskController::PAGE ) )
             );
         }
         echo '</div>';

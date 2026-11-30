@@ -39,21 +39,59 @@ final class EnrolmentDeskController {
         }
 
         $list = $read->people( 60 );
-        // History is a separate, collapsed panel with its own search and paging, so a search in
-        // it never filters the live queue and never buries it.
-        $historyQuery = isset( $_GET['history_q'] ) && is_scalar( $_GET['history_q'] )
-            ? sanitize_text_field( (string) wp_unslash( $_GET['history_q'] ) )
-            : '';
-        $historyPage = absint( $_GET['history_page'] ?? 1 );
+        // The class finder is a separate, collapsed panel with its own filters and paging, so a
+        // search in it never filters the live queue and never buries it.
+        $finder = self::finderFilters();
+        $canClasses = current_user_can( 'dzn_manage_lessons' )
+            || current_user_can( 'dzn_manage_canonical_lessons' )
+            || current_user_can( 'dzn_manage_enrolments' );
         EnrolmentDeskView::index( $list['rows'], $list['total'], self::notice(), array(
-            'snapshot'      => $read->snapshot(),
-            'history'       => $read->history( array( 'q' => $historyQuery, 'page' => max( 1, $historyPage ) ) ),
-            'history_query' => $historyQuery,
-            'history_url'   => admin_url( 'admin.php?page=' . self::PAGE ),
+            'snapshot'       => $read->snapshot(),
+            'finder'         => $canClasses ? $read->classFinder( $finder ) : array(),
+            'finder_filters' => $finder,
+            'finder_url'     => admin_url( 'admin.php?page=' . self::PAGE ),
             // The offer panel is only rendered for course managers, so its facts are only read
             // for them: the coverage atlas is the most expensive read on this page.
-            'instruments'   => current_user_can( 'dzn_manage_courses' ) ? $read->instrumentStats() : array(),
+            'instruments'    => current_user_can( 'dzn_manage_courses' ) ? $read->instrumentStats() : array(),
         ) );
+    }
+
+    /**
+     * The class finder's filters, read from the query string.
+     *
+     * Every value is validated or discarded here, so the finder never receives a shape it cannot
+     * honour: an unknown window falls back to "any time", a non-date is dropped, and a page
+     * number is never negative.
+     *
+     * @return array<string,mixed>
+     */
+    private static function finderFilters(): array {
+        $span = sanitize_key( self::scalar( 'class_span' ) );
+        if ( ! in_array( $span, array( 'all', 'past', 'today', 'upcoming', 'range' ), true ) ) {
+            $span = '';
+        }
+        $order = sanitize_key( self::scalar( 'class_order' ) );
+        if ( ! in_array( $order, array( 'asc', 'desc' ), true ) ) {
+            $order = '';
+        }
+        return array(
+            'q'     => sanitize_text_field( self::scalar( 'class_q' ) ),
+            'span'  => $span,
+            'from'  => self::isoDate( self::scalar( 'class_from' ) ),
+            'to'    => self::isoDate( self::scalar( 'class_to' ) ),
+            'order' => $order,
+            'page'  => max( 1, absint( self::scalar( 'class_page' ) ) ),
+        );
+    }
+
+    /** One query-string value as text, never an array and never slashed. */
+    private static function scalar( string $key ): string {
+        return isset( $_GET[ $key ] ) && is_scalar( $_GET[ $key ] ) ? (string) wp_unslash( $_GET[ $key ] ) : '';
+    }
+
+    /** A calendar date, or nothing when the value is not one. */
+    private static function isoDate( string $value ): string {
+        return preg_match( '/^\d{4}-\d{2}-\d{2}$/', $value ) === 1 ? $value : '';
     }
 
     public static function handlePost(): void {

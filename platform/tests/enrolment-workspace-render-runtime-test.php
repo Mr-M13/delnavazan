@@ -27,7 +27,7 @@ foreach ($checks as $needle => $message) {
     if (!str_contains($intro, $needle)) throw new RuntimeException($message . ': ' . $needle);
 }
 // The snapshot, the public offer, the class history and the queue are one page now: the desk.
-foreach (array('Overview snapshot', 'Offered instruments', 'Class history', 'Needs attention first') as $moved) {
+foreach (array('Overview snapshot', 'Offered instruments', 'Class finder', 'Needs attention first') as $moved) {
     if (str_contains($intro, $moved)) throw new RuntimeException('The Enrolment page must not repeat the desk panel: ' . $moved);
 }
 

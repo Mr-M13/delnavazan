@@ -33,10 +33,10 @@ $worker = $read('src/Integrations/BookingStudentNotificationWorker.php');
 $allocationRepo = $read('src/Core/Infrastructure/Repository/BookingAllocationRepository.php');
 $adminJs = $read('src/Admin/Assets/admin.js');
 
-$expect(1 === preg_match_all("/\\['Enrolment', 'dzn-enrolment-workspace'/", $shell), 'Enrolment must expose one primary destination.');
+$expect(1 === preg_match_all("/\\['Enrolment', 'dzn-enrolment-desk'/", $shell), 'Enrolment must expose the Enrolment desk as its one primary destination.');
 $expect(!str_contains($shell, "['Courses & instruments', 'dzn-catalogue-workspace'"), 'The visible catalogue subtab must be removed.');
 $contains($shell, array(
-    "['Enrolment', 'dzn-enrolment-workspace', Menu::ENROLMENT_WORKSPACE_CAP]",
+    "['Enrolment', 'dzn-enrolment-desk', EnrolmentDeskController::CAP]",
     "'dzn-catalogue-workspace' => 'enrolment'",
 ), 'Catalogue management must remain under Enrolment, not Settings → General.');
 $general = $read('src/Admin/Controller/GeneralSettingsController.php');
@@ -70,23 +70,9 @@ $contains($bootstrap, array('EnrolmentWorkspaceController::register()', 'MeetAdm
 
 $contains($view, array(
     'public static function dashboard(',
-    "'intro_paged'",
-    "'class_paged'",
-    'sectionPagination($filters,$introQueue',
-    'sectionPagination($filters,$classQueue',
-    'Overview snapshot',
-    'Scheduled',
-    'Converted',
-    'Completed, elapsed',
-    'Active terms',
-    'Renewed terms',
-    'Almost ending',
-    'Needs attention first',
     'Create standard class',
     'Open Class admin',
-    'Retry Google Meet',
     'Post-intro survey results',
-    'Class history',
     'History',
     'Requested times',
     'Country / timezone',
@@ -123,20 +109,24 @@ $contains($view, array(
 ), 'A case must show its single next action and a jump list above the record, and collapse history.');
 $notContains($view, array('A clicked link proves attendance', 'outbox proves delivery'), 'The workspace must not imply delivery or attendance from weak evidence.');
 $notContains($view, array('nav-tab-wrapper', 'dzn-enrolment__tabs', "\$tabs['new']", "\$tabs['review']", "\$tabs['enrolled']"), 'Enrolment must not render or keep sub-tabs.');
-$contains($view, array(
+$overview = $read('src/Admin/View/EnrolmentOverviewView.php');
+$deskView = $read('src/Admin/View/EnrolmentDeskView.php');
+$contains($overview, array(
     'dzn-unified-table',
-    'dzn-term-table',
-    'dzn-create-instrument',
     "'dzn-unified-row', 'dzn-unified-row--'",
-    'is-attention',
-    'Needs attention only',
-    'Search everything',
-    'Intro stage',
-    'Teacher',
-    'Student',
-    'Instrument',
-    'Term',
-), 'The unified queue must provide colour classes and strong filters.');
+    'dzn-enrolment-snapshot',
+    'Search history',
+    'Open Class admin',
+), 'The snapshot and the class history must live on the one Enrolment page, and history must keep its own search.');
+$contains($deskView, array(
+    'dzn-desk-table',
+    'dzn-enrolment__hero-actions',
+    'Create intro',
+    'Create standard class',
+    'Create term',
+    'Create instrument',
+    'Open Class admin',
+), 'The Enrolment desk must expose the five operator entry points and the one queue.');
 $contains($controller, array('create_standard_class', 'term_assignment', 'legacy_phase1', 'LessonService', 'LessonScheduleService', "requireCap('dzn_manage_canonical_lesson_schedules')"), 'Manual standard class creation must support canonical and historical Enrolments through their owning authorities.');
 $contains($readService, array("'legacy_phase1' record_model", 'record_model', 'assignment_id'), 'Enrolment options must expose both canonical and historical Enrolments for manual class allocation.');
 $contains($css, array(
@@ -178,7 +168,7 @@ $contains($view, array("input('override_schedule_timezone', 'Local timezone', 't
 $contains($journey, array('public function status(', 'public const STATUSES', "'needs_review' => array('Needs review', 'danger')", "'awaiting_teacher' => array('Waiting for teacher', 'gold')"), 'One journey-status read model must define the shared vocabulary and one primary action per status.');
 $contains($journey, array('public static function statusForStage(', "default => 'needs_review'", "'teacher_match', 'teacher_agreed' => 'awaiting_teacher'"), 'The queue must map legacy stage keys onto the same status vocabulary without a per-row query, and an unknown stage must read needs_review rather than new');
 $contains($readService, array("statusForStage((string) \$case['stage_key'])", "'status_key'", "'status_label'", "'status_tone'"), 'The Enrolment queue rows must carry the shared status label and tone.');
-$contains($view, array('BookingJourneyReadService', 'primaryJourneyAction(', 'dzn-journey-status', 'More actions', "esc_attr((string) \$journey['status_tone'])", 'badgeTone(', '$primaryOperation', 'This request is closed; review the history below.'), 'The case page must render the single journey status, keep one primary action and hide inapplicable forms for closed requests.');
+$contains($view, array('BookingJourneyReadService', 'primaryJourneyAction(', 'dzn-journey-status', 'More actions', "esc_attr((string) \$journey['status_tone'])", '$primaryOperation', 'This request is closed; review the history below.'), 'The case page must render the single journey status, keep one primary action and hide inapplicable forms for closed requests.');
 $contains($decline, array('public function decline(', "'resolution_state' => 'declined'", "'booking_request.declined'", "'booking_declined'", 'invalidateRecordedForCaseRetirement'), 'Declining a request must close the booking request, retire offers/notifications, close the case and invalidate assents in one audited command.');
 $contains($controller, array("case 'decline_request':", "dzn_manage_booking_request_coordination", 'Student archiving remains a separate action.'), 'The decline command must be capability-gated and keep student archiving separate.');
 $contains($view, array('declineRequestForm(', 'Decline this request', "'decline_request'"), 'The case page must expose the single audited decline action.');
@@ -270,8 +260,8 @@ $contains($readService, array(
     'first_start',
     'NOT EXISTS (SELECT 1 FROM {$this->p}coordination_cases',
 ), 'The Enrolment snapshot must count new requests and classify their age/priority.');
-$contains($view, array(
-    "snapshotStat('New requests'",
+$contains($overview, array(
+    "self::stat('New requests'",
     '$newTone = $newUrgent > 0 ? \'danger\' : ($newAging > 0 ? \'warn\' : \'ok\')',
     '$displayTone = $value > 0 ? $tone : \'neutral\'',
     'is-zero',
@@ -279,7 +269,7 @@ $contains($view, array(
 $contains($allocationRepo, array('public function offerSummaries(', 'offered_teacher_count', 'COUNT(DISTINCT teacher_id)', 'response_deadline_at'), 'Offer summaries must expose the authoritative deadline and distinct Teachers already offered.');
 $contains($readService, array('offerSummaryUnavailable', "catch (\\Throwable \$error)", 'Delnavazan offer summary', 'Delnavazan intro teacher responses', 'Delnavazan enrolment snapshot'), 'Optional offer evidence must fail closed without taking the Enrolment or Overview screen down.');
 $expect(!str_contains($readService, "static fn(int \$id): bool => \$id > 0 && !array_key_exists(\$id, \$this->offerSummaryCache)"), 'The offer-summary cache filter must not be a static closure using $this.');
-$contains($view, array('Offer data unavailable', "empty(\$offer['unavailable'])"), 'The queue and case facts must state that offer evidence is unavailable instead of inventing a zero.');
+$contains($view, array('Offer evidence could not be read; no count is shown.', "empty(\$offer['unavailable'])"), 'Case facts must state that offer evidence is unavailable instead of inventing a zero.');
 $contains($readService, array(
     'public function pendingTeacherResponses(',
     "'teacher_offer'",
@@ -294,13 +284,11 @@ $contains($readService, array(
     "'teacher_offer' => (array) (\$case['teacher_offer'] ?? array())",
 ), 'The intro queue row projection must copy the composed Teacher response and offer evidence.');
 $contains($view, array(
-    '<th>Teacher response</th>',
-    'teacherOfferCell(',
+    "'Teacher response', \$case['teacher_response']",
     'Teachers offered',
     'data-dzn-offer-deadline',
     'data-dzn-offer-countdown',
-    'Offered to ',
-), 'Enrolment must show the Teacher response window and offer count in the intro queue and case facts.');
+), 'A case must still show the Teacher response window and offer count in its facts.');
 $contains($adminJs, array('data-dzn-offer-deadline', 'offerRemainingLabel', 'updateOfferCountdowns', "classList.toggle('is-expired'"), 'The admin queue must refresh the remaining acceptance time from the authoritative UTC deadline.');
 $contains($css, array('.dzn-offer-window', '.dzn-offer-window.is-expired'), 'The response window and expired state need an explicit visual treatment.');
 $contains($css, array('.dzn-enrolment__hero', '.dzn-booking-table', '.dzn-class-table', '.dzn-case-grid', '.dzn-timeline', '@media (max-width: 782px)'), 'The workspace needs responsive desktop/tablet/mobile styling.');

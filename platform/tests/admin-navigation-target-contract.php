@@ -18,7 +18,7 @@ foreach (array(
     "['Teachers', 'dzn-teachers-menu', Menu::TEACHER_OPERATIONS_CAP]",
     "['Directory', 'dzn-student', 'dzn_manage_students']",
     "['CRM', 'dzn-people', Menu::PEOPLE_DIRECTORY_CAP]",
-    "['Enrolment', 'dzn-enrolment-workspace', Menu::ENROLMENT_WORKSPACE_CAP]",
+    "['Enrolment', 'dzn-enrolment-desk', EnrolmentDeskController::CAP]",
     "['Finance', 'dzn-finance', Menu::FINANCE_WORKSPACE_CAP, ['tab' => 'payments']]",
     "'general' => ['General'", "'access' => ['Roles'",
     "'policy' => ['Policy'", "'notifications' => ['Notifications'",

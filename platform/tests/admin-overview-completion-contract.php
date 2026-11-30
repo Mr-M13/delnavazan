@@ -39,7 +39,7 @@ foreach (array(
 $expect(6 === preg_match_all("/\\n        '([a-z]+)' => \\['(?:Overview|Teachers|Students|Enrolment|Finance|Settings)'/", $shell), 'Exactly six primary areas must be declared after consolidating classes into Enrolment.');
 $contains($shell, array(
     "['Overview', 'dzn-academy-dashboard', 'dzn_view_booking_requests']",
-    "['Enrolment', 'dzn-enrolment-workspace', Menu::ENROLMENT_WORKSPACE_CAP]",
+    "['Enrolment', 'dzn-enrolment-desk', EnrolmentDeskController::CAP]",
     "'dzn-catalogue-workspace' => 'enrolment'",
     "get_theme_file_uri('assets/images/delnavazan-logo.png')",
 ), 'Enrolment must be one operational surface and Overview must use the approved logo.');
@@ -161,7 +161,8 @@ $contains($attendance, array(
 ), 'Attendance confirmation must use the existing canonical attendance authority.');
 $contains($classController, array('dzn_academy_mark_attended', 'dzn_academy_reschedule_class', 'CanonicalLessonScheduleService', 'AdminAttendanceConfirmationService'), 'Overview class actions need authenticated canonical HTTP boundaries.');
 $contains($enrolmentWorkspace, array('EnrolmentWorkspaceView', 'AdministratorBookingMatchService', 'HistoricalEnrolmentImportService', 'CanonicalLessonScheduleService'), 'Enrolment must deliver the unified surface, guided match/import actions and manual standard class creation.');
-$contains((string) file_get_contents($root . '/src/Admin/View/EnrolmentWorkspaceView.php'), array('attention', 'Needs attention', 'conversion', 'Shared class action component', 'Create standard class'), 'The Enrolment workspace must expose urgent actions, trustworthy conversion reporting, standard class creation and shared class actions.');
+$contains((string) file_get_contents($root . '/src/Admin/View/EnrolmentWorkspaceView.php'), array('conversion', 'Shared class action component', 'Create standard class', 'dzn-enrolment__pointer'), 'The Enrolment workspace must keep the create surface and the shared class actions, and must point at the desk instead of repeating the queue.');
+$contains((string) file_get_contents($root . '/src/Admin/View/EnrolmentDeskView.php'), array('Open Class admin', 'Create intro', 'Create standard class', 'Create term', 'Create instrument'), 'The Enrolment desk must expose the five operator entry points without reimplementing their commands.');
 $expect(str_contains($bootstrap, 'AcademyClassOperationsController::register()'), 'Class action controllers must be registered by the plugin bootstrap.');
 
 // Finance work from PR #490 remains separate and is not duplicated inside the panel.

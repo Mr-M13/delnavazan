@@ -17,7 +17,7 @@ final class AdminShellController {
             ['Directory', 'dzn-student', 'dzn_manage_students'],
         ]],
         'enrolment' => ['Enrolment', [
-            ['Enrolment', 'dzn-enrolment-workspace', Menu::ENROLMENT_WORKSPACE_CAP],
+            ['Enrolment', 'dzn-enrolment-desk', EnrolmentDeskController::CAP],
         ]],
         'notifications' => ['Notifications', [
             ['Notifications', 'dzn-notifications', Menu::NOTIFICATION_MANAGEMENT_CAP],
@@ -97,7 +97,7 @@ final class AdminShellController {
         'dzn-people' => 'crm',
         'dzn-lesson' => 'enrolment', 'dzn-attendance-workspace' => 'enrolment',
         'dzn-attendance-review' => 'enrolment', 'dzn-post-intro' => 'enrolment',
-        'dzn-enrolment-workspace' => 'enrolment', 'dzn-catalogue-workspace' => 'enrolment',
+        'dzn-enrolment-desk' => 'enrolment', 'dzn-enrolment-workspace' => 'enrolment', 'dzn-catalogue-workspace' => 'enrolment',
         'dzn-booking-requests' => 'enrolment', 'dzn-booking-request-coordination' => 'enrolment',
         'dzn-enrolment' => 'enrolment', 'dzn-term' => 'enrolment', 'dzn-course' => 'enrolment', 'dzn-instrument' => 'enrolment',
         'dzn-exception' => 'enrolment',

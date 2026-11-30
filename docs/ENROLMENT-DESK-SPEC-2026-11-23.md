@@ -1,6 +1,8 @@
 # Enrolment Desk — administration redesign
 
-Status: proposed · 2026-11-23 · owner review required before implementation
+Status: accepted in part · 2026-11-23 · owner review required for the remaining phases
+(2026-12-01: the Desk list page now carries the snapshot, the public offer and the class history,
+and it is the one Enrolment page — §3.1, §8)
 
 ## 1. Why
 
@@ -71,6 +73,12 @@ attendance list on top of it. There is no third UX specification.
 One row per person — and one row per progression: an introduction that converts and the term
 it produced are the same row (§3.3). Newest activity first. Columns: person, instrument, status,
 next action, owner, last activity.
+
+The list page is the whole Enrolment page (§8): the derived snapshot sits directly above the
+queue, the public offer and the class history sit collapsed below it, and one action bar carries
+the create and open buttons — Class admin, intro, standard class, term, instrument — each gated by
+the capability that owns it. Nothing on this page writes: every button opens the surface that
+already owns the command.
 
 ```
 Learner                    Instrument   Status                Next action              Updated
@@ -228,9 +236,17 @@ direct URL keeps them reachable for one release.
 | Bookings and enrolments | `dzn-enrolment-workspace` | Desk | 3 |
 | Attendance and post-intro | `dzn-attendance-workspace` | Desk exceptions + Class admin | 3 |
 
-**Enrolments (`dzn-enrolment`) and Terms (`dzn-term`) stay in the menu**, visible
-to finance and reporting, even after the Desk ships. They are no longer part of
-the enrolment journey, but they remain the authoritative list views.
+**Enrolments (`dzn-enrolment`) is retired to the Desk** (owner decision, 2026-12-01): the list is
+the Desk list, one row per progression. The route, the `?id=` record view and the POST handler stay
+reachable so an old link still lands on the record it names; the screen states that the list moved
+and offers the Desk instead of rendering a second list. **Terms (`dzn-term`) keeps its page**: the
+Desk's Create-term button opens it, because term creation and the advance term views are still the
+authoritative ones.
+
+**`dzn-enrolment-workspace` ("Bookings and enrolments") becomes create-only**: it keeps its route,
+its create dialogs and its POST handler, and it points at the Desk for everything an operator reads
+or acts on. The per-request case page and the per-class page stay as the detail surfaces the Desk
+links into.
 
 Kept unchanged: Students, CRM, Teachers, Courses, Instruments, Terms (advanced
 views), Finance, Notifications, Integrations, Settings, Exceptions, Diagnostics.

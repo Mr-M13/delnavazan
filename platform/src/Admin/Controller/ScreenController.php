@@ -68,7 +68,17 @@ final class ScreenController {
             }
         } else {
             if ($screen === 'student') self::studentCreateDisclosure();
-            elseif ($screen === 'enrolment') echo '<p>Enrolments are read-only. Generic creation is disabled; canonical conversion authority is not part of this phase.</p>';
+            elseif ($screen === 'enrolment') {
+                // The Enrolment desk owns the list now (one row per progression). This route keeps
+                // only the direct record view (admin.php?page=dzn-enrolment&id=N) and its handler,
+                // so an old link still lands on the record it names.
+                echo '<p>Enrolments are read-only. The list lives on the Enrolment desk, one row per progression. Generic creation is disabled: an enrolment is created by the introduction conversion or the schedule authority, never by a form here.</p>';
+                if (current_user_can(EnrolmentDeskController::CAP)) {
+                    echo '<p><a class="button button-primary" href="' . esc_url(admin_url('admin.php?page=' . EnrolmentDeskController::PAGE)) . '">Open Enrolment desk</a></p>';
+                }
+                echo '</div>';
+                return;
+            }
             elseif ($screen === 'term') self::termCreateSection();
             elseif ($screen === 'lesson') self::classCreateSection();
             elseif (in_array($screen, array('instrument', 'course'), true)) {

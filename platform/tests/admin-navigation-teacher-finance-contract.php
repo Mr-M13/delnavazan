@@ -15,7 +15,7 @@ $need($shell, array(
     "'overview' => ['Overview'", "'teachers' => ['Teachers'", "'students' => ['Students'",
     "'enrolment' => ['Enrolment'", "'finance' => ['Finance'", "'settings' => ['Settings'",
     "['Teachers', 'dzn-teachers-menu', Menu::TEACHER_OPERATIONS_CAP]",
-    "['Enrolment', 'dzn-enrolment-workspace'",
+    "['Enrolment', 'dzn-enrolment-desk'",
     "'dzn-recording-notices' => 'settings'", "'dzn-catalogue-workspace' => 'enrolment'",
     "'access' => ['Roles'", "'policy' => ['Policy'",
 ), 'Navigation must retain six work areas and protected routes');

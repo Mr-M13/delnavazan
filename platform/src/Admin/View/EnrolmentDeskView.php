@@ -36,13 +36,18 @@ final class EnrolmentDeskView {
                 $url = (int) ( $row['id'] ?? 0 ) > 0
                     ? admin_url( 'admin.php?page=' . EnrolmentDeskController::PAGE . '&request_id=' . (int) $row['id'] )
                     : (string) ( $row['desk_href'] ?? admin_url( 'admin.php?page=' . EnrolmentDeskController::PAGE ) );
+                // A merged intro+term row is one record, so its next action opens the one Desk
+                // page that shows the whole progression rather than half of it.
+                $action = ! empty( $row['progression'] ) ? $url : (string) ( $row['desk_href'] ?? $url );
+                $reference = (string) ( $row['reference'] ?? '' );
+                $origin    = trim( (string) ( $row['desk_origin'] ?? '' ) );
                 echo '<tr>';
-                echo '<td><a href="' . esc_url( $url ) . '"><strong>' . esc_html( (string) ( $row['learner_name'] ?? 'Learner' ) ) . '</strong></a><br><small>' . esc_html( (string) ( $row['reference'] ?? '' ) ) . '</small></td>';
+                echo '<td><a href="' . esc_url( $url ) . '"><strong>' . esc_html( (string) ( $row['learner_name'] ?? 'Learner' ) ) . '</strong></a><br><small>' . esc_html( '' !== $origin ? trim( $reference . ' · ' . $origin ) : $reference ) . '</small></td>';
                 echo '<td>' . esc_html( (string) ( $row['instrument'] ?? '' ) ) . '</td>';
                 echo '<td>' . esc_html( (string) ( $row['desk_teacher'] ?? '' ) ) . '</td>';
                 echo '<td>' . esc_html( (string) ( $row['desk_when'] ?? '' ) ) . '</td>';
                 echo '<td><span class="dzn-desk-status dzn-desk-status--' . esc_attr( (string) ( $row['desk_tone'] ?? 'muted' ) ) . '">' . esc_html( (string) ( $row['desk_status'] ?? '' ) ) . '</span></td>';
-                echo '<td><a class="button button-small" href="' . esc_url( (string) ( $row['desk_href'] ?? $url ) ) . '">' . esc_html( (string) ( $row['desk_next'] ?? 'Open' ) ) . '</a></td>';
+                echo '<td><a class="button button-small" href="' . esc_url( $action ) . '">' . esc_html( (string) ( $row['desk_next'] ?? 'Open' ) ) . '</a></td>';
                 echo '<td>' . esc_html( (string) ( $row['age_label'] ?? '' ) ) . '</td>';
                 echo '</tr>';
             }
@@ -57,13 +62,23 @@ final class EnrolmentDeskView {
         $desk  = (array) $person['desk'];
         $steps = (array) $person['steps'];
         $alerts = (array) $person['alerts'];
+        $term  = (array) ( $person['term'] ?? array() );
+        $progression = (array) ( $person['progression'] ?? array() );
 
         echo '<div class="wrap dzn-enrolment-desk dzn-enrolment-desk--person">';
         echo '<p><a href="' . esc_url( admin_url( 'admin.php?page=' . EnrolmentDeskController::PAGE ) ) . '">← Back to the desk</a></p>';
         self::notice( $notice );
         echo '<h1>' . esc_html( (string) ( $case['learner_name'] ?? 'Learner' ) ) . '</h1>';
-        echo '<p>' . esc_html( (string) ( $case['instrument'] ?? '' ) ) . ' · ' . esc_html( (string) ( $case['course'] ?? '' ) ) . ' · ' . esc_html( (string) ( $case['timezone'] ?? '' ) ) . ' · <code>' . esc_html( (string) ( $case['reference'] ?? '' ) ) . '</code></p>';
+        // Both references of the one record: the request that started it and the enrolment it became.
+        $references = (string) ( $case['reference'] ?? '' );
+        if ( (string) ( $term['enrolment_reference'] ?? '' ) !== '' ) {
+            $references = trim( $references . ' → ' . (string) $term['enrolment_reference'] );
+        }
+        echo '<p>' . esc_html( (string) ( $case['instrument'] ?? '' ) ) . ' · ' . esc_html( (string) ( $case['course'] ?? '' ) ) . ' · ' . esc_html( (string) ( $case['timezone'] ?? '' ) ) . ' · <code>' . esc_html( $references ) . '</code></p>';
         echo '<p><span class="dzn-desk-status dzn-desk-status--' . esc_attr( (string) ( $desk['tone'] ?? 'muted' ) ) . '">' . esc_html( (string) ( $desk['label'] ?? '' ) ) . '</span></p>';
+        if ( (string) ( $progression['label'] ?? '' ) !== '' ) {
+            echo '<p class="dzn-desk-progression">' . esc_html( (string) $progression['label'] ) . '</p>';
+        }
 
         echo '<ol class="dzn-desk-steps">';
         foreach ( $steps as $step ) {
@@ -72,6 +87,9 @@ final class EnrolmentDeskView {
             echo '<h2><span class="dzn-desk-step__number">' . esc_html( (string) ( $step['number'] ?? '' ) ) . '</span> ' . esc_html( (string) ( $step['title'] ?? '' ) ) . '</h2>';
             echo '<p><strong>' . esc_html( (string) ( $step['detail'] ?? '' ) ) . '</strong></p>';
             echo '<p class="description">' . esc_html( (string) ( $step['note'] ?? '' ) ) . '</p>';
+            if ( (string) ( $step['href'] ?? '' ) !== '' ) {
+                echo '<p><a href="' . esc_url( (string) $step['href'] ) . '">' . esc_html( (string) ( $step['action'] ?? 'Open' ) ) . '</a></p>';
+            }
             echo '</li>';
         }
         echo '</ol>';

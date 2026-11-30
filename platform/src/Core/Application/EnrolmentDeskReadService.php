@@ -87,6 +87,10 @@ final class EnrolmentDeskReadService {
             $rows[] = $row;
         }
 
+        // A converted introduction keeps its confirmation row and also owns a term row, so the
+        // same person would appear twice. The journey is one record: collapse it before paging.
+        $rows = self::onePerProgression( $rows );
+
         usort( $rows, static function ( array $a, array $b ): int {
             $left  = (string) ( $a['sort_at'] ?? $a['created_at'] ?? '' );
             $right = (string) ( $b['sort_at'] ?? $b['created_at'] ?? '' );
@@ -94,6 +98,98 @@ final class EnrolmentDeskReadService {
         } );
 
         return array( 'rows' => array_slice( $rows, 0, $limit ), 'total' => count( $rows ) );
+    }
+
+    /**
+     * Collapse the rows that describe one progression.
+     *
+     * An introduction that converts keeps its confirmation row — the confirmation state stays
+     * "confirmed" after the lesson — and the term it produced is a row of its own, so the same
+     * person is listed twice: once as an intro without term facts, once as a term without its
+     * intro. The operator reads one journey (intro → enrolment → term), so those rows become one
+     * record. The term wins the live status and the schedule; the intro keeps the case link. A
+     * person with two genuinely different progressions (two instruments, or a new request after
+     * an earlier enrolment) keeps two rows, because those are two journeys, not a duplicate.
+     *
+     * Rows without a request or an enrolment identity are never merged: we do not guess.
+     * Pure by design — no $wpdb, no admin_url — so the contract can exercise it directly.
+     *
+     * @param array<int,array<string,mixed>> $rows
+     * @return array<int,array<string,mixed>>
+     */
+    public static function onePerProgression( array $rows ): array {
+        $out   = array();
+        $index = array();
+        foreach ( $rows as $row ) {
+            $row = (array) $row;
+            $key = self::progressionKey( $row );
+            if ( '' === $key ) {
+                $out[] = $row;
+                continue;
+            }
+            if ( ! isset( $index[ $key ] ) ) {
+                $index[ $key ] = count( $out );
+                $out[]         = $row;
+                continue;
+            }
+            $out[ $index[ $key ] ] = self::mergeProgression( $out[ $index[ $key ] ], $row );
+        }
+        return array_values( $out );
+    }
+
+    /** The progression a row belongs to. A request converts into at most one enrolment. */
+    private static function progressionKey( array $row ): string {
+        $requestId = (int) ( $row['request_id'] ?? 0 );
+        if ( $requestId > 0 ) {
+            return 'request:' . $requestId;
+        }
+        $enrolmentId = (int) ( $row['enrolment_id'] ?? 0 );
+        return $enrolmentId > 0 ? 'enrolment:' . $enrolmentId : '';
+    }
+
+    /**
+     * Merge the intro row and the term row of one progression into the single row the list
+     * shows, keeping both halves so the detail page can say what led to what.
+     */
+    private static function mergeProgression( array $a, array $b ): array {
+        $intro  = ! empty( $a['is_term'] ) ? $b : $a;
+        $term   = ! empty( $a['is_term'] ) ? $a : ( ! empty( $b['is_term'] ) ? $b : array() );
+        $merged = $intro + $term;
+        $facts  = is_array( $term['term'] ?? null ) ? (array) $term['term'] : array();
+
+        if ( $term !== array() ) {
+            foreach ( array( 'desk_status', 'desk_tone', 'desk_teacher', 'desk_when', 'age_label' ) as $field ) {
+                if ( isset( $term[ $field ] ) && '' !== (string) $term[ $field ] ) {
+                    $merged[ $field ] = $term[ $field ];
+                }
+            }
+            $merged['is_term'] = true;
+            $merged['term']    = $facts;
+            if ( (int) ( $term['enrolment_id'] ?? 0 ) > 0 ) {
+                $merged['enrolment_id'] = (int) $term['enrolment_id'];
+            }
+            if ( (string) ( $facts['enrolment_reference'] ?? '' ) !== '' ) {
+                $merged['reference'] = (string) $facts['enrolment_reference'];
+            }
+        }
+
+        $introReference = trim( (string) ( $intro['reference'] ?? '' ) );
+        if ( '' !== $introReference ) {
+            $merged['desk_origin'] = 'Intro ' . $introReference;
+        }
+        $merged['desk_next'] = 'Open the progression';
+        $merged['sort_at']   = max( (string) ( $a['sort_at'] ?? '' ), (string) ( $b['sort_at'] ?? '' ) );
+        $merged['progression'] = array(
+            'intro' => array(
+                'request_id' => (int) ( $intro['request_id'] ?? $intro['id'] ?? 0 ),
+                'reference'  => $introReference,
+                'when'       => (string) ( $intro['desk_when'] ?? '' ),
+                'teacher'    => (string) ( $intro['desk_teacher'] ?? '' ),
+                'status'     => (string) ( $intro['desk_status'] ?? '' ),
+            ),
+            'term'  => $facts,
+        );
+        return $merged;
     }
 
     /**
@@ -159,13 +255,136 @@ final class EnrolmentDeskReadService {
         // Normalise once, exactly as the list does, so the list and the detail page cannot show
         // different words for the same person. See OPS-02.
         $case['stage_key'] = BookingJourneyReadService::statusForStage( (string) ( $case['stage_key'] ?? '' ) )['key'];
+        // The enrolment the intro converted into is the second half of the same record, so the
+        // person page reads it too instead of leaving the Term step empty.
+        $enrolmentId = (int) ( $case['post_intro']['enrolment_id'] ?? 0 );
+        $term        = $enrolmentId > 0 ? $this->termFacts( $enrolmentId ) : array();
         return array(
-            'case'    => $case,
-            'desk'    => self::status( (string) ( $case['stage_key'] ?? '' ) ),
-            'steps'   => $this->steps( $case ),
-            'alerts'  => $this->alerts( $case ),
-            'payment' => $this->paymentFacts( $requestId ),
+            'case'        => $case,
+            'desk'        => self::status( (string) ( $case['stage_key'] ?? '' ) ),
+            'steps'       => $this->steps( $case, $term ),
+            'alerts'      => $this->alerts( $case ),
+            'payment'     => $this->paymentFacts( $requestId ),
+            'term'        => $term,
+            'progression' => $this->progression( $case, $term ),
         );
+    }
+
+    /**
+     * The live term of an enrolment, in the words the Term step needs.
+     *
+     * @return array<string,mixed>
+     */
+    private function termFacts( int $enrolmentId ): array {
+        global $wpdb;
+        $p     = $wpdb->prefix . 'dzn_';
+        $empty = array(
+            'has_term'            => false,
+            'enrolment_id'        => 0,
+            'enrolment_reference' => '',
+            'enrolment_state'     => '',
+            'course'              => '',
+            'teacher'             => '',
+            'term_id'             => 0,
+            'term_reference'      => '',
+            'term_state'          => '',
+            'term_status'         => '',
+            'payment_state'       => '',
+            'lesson_allocation'   => 0,
+            'completed'           => 0,
+            'remaining'           => 0,
+            'starts_at'           => '',
+            'ends_at'             => '',
+            'weekly_slot'         => '',
+            'progress'            => '',
+        );
+        if ( $enrolmentId < 1 ) {
+            return $empty;
+        }
+        $row = $wpdb->get_row( $wpdb->prepare(
+            "SELECT e.id,e.reference_code,e.lifecycle_state,e.preferred_weekday,e.preferred_local_time,e.schedule_timezone,
+                    COALESCE(NULLIF(c.name_fa,''),c.name_en) course,
+                    COALESCE(NULLIF(tr.display_name,''),NULLIF(tr.english_name,''),tr.persian_name) teacher,
+                    t.id term_id,t.reference_code term_reference,t.lifecycle_state term_state,
+                    t.status term_status,t.payment_state,t.lesson_allocation,t.starts_at,t.ends_at,
+                    (SELECT COUNT(*) FROM {$p}lessons l
+                      WHERE l.term_id=t.id AND l.lesson_type='standard'
+                        AND COALESCE(l.lifecycle_state,l.status)='completed') completed
+               FROM {$p}enrolments e
+               LEFT JOIN {$p}courses c ON c.id=e.course_id
+               LEFT JOIN {$p}teachers tr ON tr.id=e.teacher_id
+               LEFT JOIN {$p}terms t ON t.enrolment_id=e.id AND t.applicable_slot=1
+                    AND t.archived_at IS NULL AND t.lifecycle_state='current'
+              WHERE e.id=%d
+              ORDER BY t.id DESC LIMIT 1",
+            $enrolmentId
+        ) );
+        if ( ! $row ) {
+            return $empty;
+        }
+        $allocation = max( 0, (int) $row->lesson_allocation );
+        $completed  = max( 0, (int) $row->completed );
+        $termId     = (int) ( $row->term_id ?? 0 );
+        return array(
+            'has_term'            => $termId > 0,
+            'enrolment_id'        => (int) $row->id,
+            'enrolment_reference' => (string) $row->reference_code,
+            'enrolment_state'     => (string) ( $row->lifecycle_state ?? '' ),
+            'course'              => (string) ( $row->course ?? '' ),
+            'teacher'             => trim( (string) ( $row->teacher ?? '' ) ),
+            'term_id'             => $termId,
+            'term_reference'      => (string) ( $row->term_reference ?? '' ),
+            'term_state'          => (string) ( $row->term_state ?? '' ),
+            'term_status'         => (string) ( $row->term_status ?? '' ),
+            'payment_state'       => (string) ( $row->payment_state ?? '' ),
+            'lesson_allocation'   => $allocation,
+            'completed'           => $completed,
+            'remaining'           => max( 0, $allocation - $completed ),
+            'starts_at'           => (string) ( $row->starts_at ?? '' ),
+            'ends_at'             => (string) ( $row->ends_at ?? '' ),
+            'weekly_slot'         => self::weeklySlot( (int) ( $row->preferred_weekday ?? 0 ), (string) ( $row->preferred_local_time ?? '' ), (string) ( $row->schedule_timezone ?? '' ) ),
+            'progress'            => $allocation > 0 ? $completed . '/' . $allocation : '',
+        );
+    }
+
+    /**
+     * The one line that shows the journey as one record: the introduction that was delivered and
+     * the enrolment/term it produced, in that order.
+     *
+     * @param array<string,mixed> $case
+     * @param array<string,mixed> $term
+     * @return array{label:string,intro:array<string,mixed>,term:array<string,mixed>}
+     */
+    private function progression( array $case, array $term ): array {
+        $intro = array(
+            'request_id' => (int) ( $case['id'] ?? 0 ),
+            'reference'  => (string) ( $case['reference'] ?? '' ),
+            'when'       => $this->deskWhen( $case ),
+            'teacher'    => $this->deskTeacher( $case ),
+            'delivered'  => (int) ( $case['post_intro']['enrolment_id'] ?? 0 ) > 0 || is_array( $case['outcome'] ?? null ),
+        );
+        $parts = array();
+        if ( (string) $intro['reference'] !== '' ) {
+            $parts[] = 'Intro ' . (string) $intro['reference']
+                . ( (string) $intro['when'] !== '' ? ' · ' . (string) $intro['when'] : '' )
+                . ( (string) $intro['teacher'] !== '' ? ' · ' . (string) $intro['teacher'] : '' );
+        }
+        if ( ! empty( $term['has_term'] ) ) {
+            $parts[] = 'Active term ' . (string) ( $term['enrolment_reference'] ?? '' )
+                . ( (string) ( $term['progress'] ?? '' ) !== '' ? ' · ' . (string) $term['progress'] : '' );
+        }
+        return array( 'label' => implode( ' → ', $parts ), 'intro' => $intro, 'term' => $term );
+    }
+
+    /** "Tue 18:45 Europe/Berlin" from the enrolment's weekly slot; empty when nothing is set. */
+    private static function weeklySlot( int $weekday, string $localTime, string $timezone ): string {
+        $labels = array( 1 => 'Mon', 2 => 'Tue', 3 => 'Wed', 4 => 'Thu', 5 => 'Fri', 6 => 'Sat', 7 => 'Sun' );
+        $day    = $labels[ $weekday ] ?? '';
+        $time   = substr( $localTime, 0, 5 );
+        if ( '' === $day && '' === $time ) {
+            return '';
+        }
+        return trim( $day . ' ' . $time ) . ( '' !== $time && '' !== $timezone ? ' ' . $timezone : '' );
     }
 
     /**
@@ -237,8 +456,9 @@ final class EnrolmentDeskReadService {
     }
 
     /**
-     * Current canonical terms, as list rows pointing at the existing enrolment screen.
-     * Read-only, and deliberately canonical only: legacy terms are historical records.
+     * Current canonical terms, as list rows. Read-only, and deliberately canonical only: legacy
+     * terms are historical records. A term that came from an introduction also carries that
+     * request, so the two halves of one progression can be merged into one row.
      *
      * @return array<int,array<string,mixed>>
      */
@@ -246,7 +466,13 @@ final class EnrolmentDeskReadService {
         global $wpdb;
         $p    = $wpdb->prefix . 'dzn_';
         $rows = $wpdb->get_results( $wpdb->prepare(
-            "SELECT e.id,e.reference_code,t.id term_id,t.lesson_allocation,
+            "SELECT e.id,e.reference_code,e.student_id,e.lifecycle_state,e.preferred_weekday,
+                    e.preferred_local_time,e.schedule_timezone,e.updated_at,
+                    t.id term_id,t.reference_code term_reference,t.status term_status,
+                    t.lifecycle_state term_state,t.payment_state,t.lesson_allocation,
+                    t.starts_at,t.ends_at,
+                    (SELECT MAX(pp.booking_request_id) FROM {$p}post_intro_preparations pp
+                      WHERE pp.enrolment_id=e.id) request_id,
                     s.display_name learner,
                     COALESCE(NULLIF(c.name_fa,''),c.name_en) instrument,
                     COALESCE(NULLIF(tr.display_name,''),NULLIF(tr.english_name,''),tr.persian_name) teacher,
@@ -264,20 +490,52 @@ final class EnrolmentDeskReadService {
         ) );
         $result = array();
         foreach ( (array) $rows as $row ) {
-            $allocation = max( 0, (int) $row->lesson_allocation );
-            $completed  = max( 0, (int) $row->completed );
+            $allocation  = max( 0, (int) $row->lesson_allocation );
+            $completed   = max( 0, (int) $row->completed );
+            $teacher     = trim( (string) ( $row->teacher ?? '' ) );
+            $slot        = self::weeklySlot( (int) ( $row->preferred_weekday ?? 0 ), (string) ( $row->preferred_local_time ?? '' ), (string) ( $row->schedule_timezone ?? '' ) );
+            $enrolmentId = (int) $row->id;
+            $requestId   = (int) ( $row->request_id ?? 0 );
+            $progress    = $completed . '/' . $allocation;
             $result[] = array(
-                'id'          => 0,
-                'reference'   => (string) $row->reference_code,
+                'id'           => $requestId,
+                'request_id'   => $requestId,
+                'enrolment_id' => $enrolmentId,
+                'student_id'   => (int) ( $row->student_id ?? 0 ),
+                'is_term'      => true,
+                'reference'    => (string) $row->reference_code,
                 'learner_name' => (string) $row->learner,
-                'instrument'  => (string) $row->instrument,
-                'desk_status' => 'Active term · ' . $completed . '/' . $allocation . ( (string) ( $row->teacher ?? '' ) !== '' ? ' · ' . (string) $row->teacher : '' ),
-                'desk_next'   => 'Open the enrolment',
-                'desk_tone'   => 'ok',
-                'desk_href'   => admin_url( 'admin.php?page=dzn-enrolment&id=' . (int) $row->id ),
-                'desk_teacher' => trim( (string) ( $row->teacher ?? '' ) ),
-                'desk_when'    => '',
-                'age_label'   => '',
+                'instrument'   => (string) $row->instrument,
+                'desk_status'  => 'Active term · ' . $progress . ( '' !== $teacher ? ' · ' . $teacher : '' ),
+                'desk_next'    => 'Open the enrolment',
+                'desk_tone'    => 'ok',
+                'desk_href'    => $requestId > 0
+                    ? admin_url( 'admin.php?page=dzn-enrolment-desk&request_id=' . $requestId )
+                    : admin_url( 'admin.php?page=dzn-enrolment&id=' . $enrolmentId ),
+                'desk_teacher' => $teacher,
+                'desk_when'    => $slot,
+                'age_label'    => '',
+                'sort_at'      => (string) ( $row->updated_at ?? '' ),
+                'term'         => array(
+                    'has_term'            => true,
+                    'enrolment_id'        => $enrolmentId,
+                    'enrolment_reference' => (string) $row->reference_code,
+                    'enrolment_state'     => (string) ( $row->lifecycle_state ?? '' ),
+                    'course'              => (string) $row->instrument,
+                    'teacher'             => $teacher,
+                    'term_id'             => (int) $row->term_id,
+                    'term_reference'      => (string) ( $row->term_reference ?? '' ),
+                    'term_state'          => (string) ( $row->term_state ?? '' ),
+                    'term_status'         => (string) ( $row->term_status ?? '' ),
+                    'payment_state'       => (string) ( $row->payment_state ?? '' ),
+                    'lesson_allocation'   => $allocation,
+                    'completed'           => $completed,
+                    'remaining'           => max( 0, $allocation - $completed ),
+                    'starts_at'           => (string) ( $row->starts_at ?? '' ),
+                    'ends_at'             => (string) ( $row->ends_at ?? '' ),
+                    'weekly_slot'         => $slot,
+                    'progress'            => $progress,
+                ),
             );
         }
         return $result;
@@ -286,6 +544,10 @@ final class EnrolmentDeskReadService {
     /** @param array<string,mixed> $row */
     private function decorate( array $row ): array {
         $desk = self::status( (string) ( $row['stage_key'] ?? '' ) );
+        // Both identities of the one record: the request that started the journey and the
+        // enrolment it converted into. The list merges on them instead of listing the person twice.
+        $row['request_id']   = (int) ( $row['id'] ?? 0 );
+        $row['enrolment_id'] = (int) ( $row['post_intro']['enrolment_id'] ?? 0 );
         return $row + array(
             'desk_status' => $desk['label'],
             'desk_next'   => $desk['next'],
@@ -319,14 +581,32 @@ final class EnrolmentDeskReadService {
      * is true and points at the one control that changes it.
      *
      * @param array<string,mixed> $case
+     * @param array<string,mixed> $term
      * @return array<int,array<string,mixed>>
      */
-    private function steps( array $case ): array {
-        $identity = (array) ( $case['identity_state'] ?? array() );
+    private function steps( array $case, array $term = array() ): array {
+        $identity  = (array) ( $case['identity_state'] ?? array() );
         $confirmed = $case['confirmed'] ?? null;
-        $outcome = $case['outcome'] ?? null;
+        $outcome   = $case['outcome'] ?? null;
         $postIntro = $case['post_intro'] ?? null;
-        $teacher = trim( (string) ( $case['teacher_name'] ?? '' ) );
+        $teacher   = trim( (string) ( $case['teacher_name'] ?? '' ) );
+        // The enrolment lives on the preparation; the composed case has no top-level key for it.
+        $enrolmentId = (int) ( $case['post_intro']['enrolment_id'] ?? 0 );
+        $hasTerm     = ! empty( $term['has_term'] );
+        $termDetail  = '';
+        if ( $hasTerm ) {
+            $progress   = (string) ( $term['progress'] ?? '' );
+            $termDetail = 'Active term' . ( '' !== $progress ? ' · ' . $progress : '' );
+            if ( (string) ( $term['weekly_slot'] ?? '' ) !== '' ) {
+                $termDetail .= ' · ' . (string) $term['weekly_slot'];
+            }
+            if ( trim( (string) ( $term['teacher'] ?? '' ) ) !== '' ) {
+                $termDetail .= ' · ' . (string) $term['teacher'];
+            }
+        } elseif ( $enrolmentId > 0 ) {
+            $reference  = trim( (string) ( $term['enrolment_reference'] ?? '' ) );
+            $termDetail = 'Enrolment ' . ( '' !== $reference ? $reference : '#' . $enrolmentId ) . ' created; no current term';
+        }
         $slot = 'Not chosen yet';
         if ( is_array( $confirmed ) && ! empty( $confirmed['starts_at_utc'] ) ) {
             $slot = (string) ( $confirmed['local_label'] ?? $confirmed['starts_at_utc'] );
@@ -362,20 +642,26 @@ final class EnrolmentDeskReadService {
             array(
                 'number' => 4,
                 'title'  => 'Payment',
-                'state'  => is_array( $outcome ) ? 'current' : 'pending',
-                'detail' => is_array( $outcome )
-                    ? 'Intro outcome recorded (' . (string) ( $outcome['label'] ?? $outcome['outcome'] ?? '' ) . '). The payment link is issued from the agreement step.'
-                    : 'Nothing is due until the introductory stage is completed.',
+                'state'  => $hasTerm ? 'done' : ( is_array( $outcome ) ? 'current' : 'pending' ),
+                'detail' => $hasTerm
+                    ? 'The term is funded' . ( (string) ( $term['payment_state'] ?? '' ) !== '' ? ' (' . (string) $term['payment_state'] . ')' : '' ) . '. The introduction that led here is the same record.'
+                    : ( is_array( $outcome )
+                        ? 'Intro outcome recorded (' . (string) ( $outcome['label'] ?? $outcome['outcome'] ?? '' ) . '). The payment link is issued from the agreement step.'
+                        : 'Nothing is due until the introductory stage is completed.' ),
                 'note'   => 'No class exists before the payment is verified.',
             ),
             array(
                 'number' => 5,
                 'title'  => 'Term',
-                'state'  => (int) ( $case['enrolment_id'] ?? 0 ) > 0 ? 'done' : 'pending',
-                'detail' => (int) ( $case['enrolment_id'] ?? 0 ) > 0
-                    ? 'Enrolment #' . (int) $case['enrolment_id']
+                'state'  => $enrolmentId > 0 ? 'done' : 'pending',
+                'detail' => $enrolmentId > 0 && '' !== $termDetail
+                    ? $termDetail
                     : 'Created automatically when the payment settles, then classes are generated',
-                'note'   => 'The first regular class is the next weekly occurrence after the intro slot.',
+                'note'   => $hasTerm
+                    ? 'The classes run from this term schedule; the introduction that led here is the same record.'
+                    : 'The first regular class is the next weekly occurrence after the intro slot.',
+                'action' => 'Open the enrolment',
+                'href'   => $enrolmentId > 0 ? admin_url( 'admin.php?page=dzn-enrolment&id=' . $enrolmentId ) : '',
             ),
         );
     }

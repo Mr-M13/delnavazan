@@ -259,4 +259,78 @@ $notContains($controller, array(
     '$receivedOn = gmdate(',
 ), 'The Desk must never substitute today for the received date');
 
+// 8. One progression, not two records. A converted introduction keeps its confirmation row (the
+//    state stays "confirmed" after the lesson) and also owns a live term, so the Desk listed the
+//    same person twice: an intro row with no term facts and a term row with no intro. The journey
+//    is one record, and the person page must show the term the intro produced. See OPS-31.
+$contains($service, array(
+    'function onePerProgression(',
+    'function progressionKey(',
+    'self::onePerProgression( $rows )',
+), 'The Desk list must collapse an introduction and the term it produced into one row');
+$notContains($service, array(
+    "\$case['enrolment_id']",
+), 'The Term step must read the enrolment from the preparation, not from a key the case never sets');
+$contains($service, array(
+    "\$row['enrolment_id'] = (int) ( \$row['post_intro']['enrolment_id'] ?? 0 );",
+    'function termFacts(',
+    'function progression(',
+), 'Every row and the person page must carry the enrolment the introduction converted into');
+
+$deskClass = \Delnavazan\Platform\Core\Application\EnrolmentDeskReadService::class;
+$introRow = array(
+    'id' => 7, 'request_id' => 7, 'enrolment_id' => 55, 'student_id' => 9,
+    'learner_name' => 'Synthetic Learner', 'reference' => 'BR-0007',
+    'desk_status' => 'Active term', 'desk_next' => 'Open the enrolment', 'desk_tone' => 'ok',
+    'desk_teacher' => '', 'desk_when' => 'Tue 18:45 Europe/Berlin',
+    'sort_at' => '2026-11-24 10:00:00',
+);
+$termRow = array(
+    'id' => 7, 'request_id' => 7, 'enrolment_id' => 55, 'student_id' => 9, 'is_term' => true,
+    'learner_name' => 'Synthetic Learner', 'reference' => 'ENR-0055',
+    'desk_status' => 'Active term · 7/12 · Teacher',
+    'desk_next' => 'Open the enrolment', 'desk_tone' => 'ok',
+    'desk_teacher' => 'Teacher', 'desk_when' => 'Tue 18:45 Europe/Berlin',
+    'sort_at' => '2026-11-30 09:00:00',
+    'term' => array( 'has_term' => true, 'enrolment_reference' => 'ENR-0055', 'progress' => '7/12' ),
+);
+$merged = $deskClass::onePerProgression( array( $introRow, $termRow ) );
+$assert( count( $merged ) === 1, 'A converted introduction and its term must be one row, got ' . count( $merged ) );
+$assert( (int) $merged[0]['id'] === 7, 'The one row must keep the request link so it opens the Desk person page' );
+$assert( (string) $merged[0]['reference'] === 'ENR-0055', 'The one row must be identified by the enrolment it became' );
+$assert( (string) $merged[0]['desk_origin'] === 'Intro BR-0007', 'The one row must name the introduction it came from' );
+$assert( (string) $merged[0]['desk_status'] === 'Active term · 7/12 · Teacher', 'The live term must win the status' );
+$assert( (string) $merged[0]['desk_next'] === 'Open the progression', 'The one row must open the whole progression' );
+$assert( (string) $merged[0]['desk_teacher'] === 'Teacher', 'The one row must carry the live Teacher' );
+$assert( (string) $merged[0]['sort_at'] === '2026-11-30 09:00:00', 'The one row must sort by its newest activity' );
+$assert(
+    (string) ( $merged[0]['progression']['term']['enrolment_reference'] ?? '' ) === 'ENR-0055'
+    && (string) ( $merged[0]['progression']['intro']['reference'] ?? '' ) === 'BR-0007',
+    'The one row must keep both halves of the progression for the person page'
+);
+// Two different enrolments for the same learner are two progressions, not one duplicate.
+$assert(
+    count( $deskClass::onePerProgression( array(
+        array( 'id' => 0, 'request_id' => 0, 'enrolment_id' => 55, 'student_id' => 9, 'is_term' => true, 'desk_status' => 'Active term · 7/12' ),
+        array( 'id' => 0, 'request_id' => 0, 'enrolment_id' => 56, 'student_id' => 9, 'is_term' => true, 'desk_status' => 'Active term · 1/12' ),
+    ) ) ) === 2,
+    'Two enrolments for one learner must stay two rows'
+);
+// A request that has not converted and an unrelated term are two progressions.
+$assert(
+    count( $deskClass::onePerProgression( array(
+        array( 'id' => 7, 'request_id' => 7, 'enrolment_id' => 0, 'desk_status' => 'Outcome due' ),
+        array( 'id' => 0, 'request_id' => 0, 'enrolment_id' => 55, 'student_id' => 9, 'is_term' => true, 'desk_status' => 'Active term · 7/12' ),
+    ) ) ) === 2,
+    'An unconverted request must not be merged into another enrolment'
+);
+// A row with no request or enrolment identity is never merged: we do not guess.
+$assert(
+    count( $deskClass::onePerProgression( array(
+        array( 'id' => 0, 'learner_name' => 'A' ),
+        array( 'id' => 0, 'learner_name' => 'B' ),
+    ) ) ) === 2,
+    'Rows without an identity must never be merged'
+);
+
 echo "Enrolment desk contract passed\n";

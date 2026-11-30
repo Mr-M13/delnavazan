@@ -81,6 +81,13 @@ $contains($finance, array('Generate drafts</button><span class="description">Dra
 $assert(strpos($finance, 'Generate drafts') < strpos($finance, 'Send to teachers'), 'Generating drafts must never be combined with sending email');
 $contains($workflow, array('generateDrafts', 'function issue(', 'function send(', 'sendStaffSummary', 'function history(', 'manual_drafts', 'manual_issue', 'manual_send', 'staff_summary', 'statement_not_issued', 'This is an administrative batch summary'), 'Workflow service must preserve separate draft/issue/send/staff-summary states and history');
 $contains($batch, array('persianPeriod', 'customPeriod', 'previewPeriod', 'runPeriod', 'missing', 'rates', 'bonus_minor', 'payable_amount_minor'), 'Batch service must support Persian/custom periods and preview detail');
+$contains($batch, array("'custom_start'", "'custom_end'"), 'Custom statement periods must retain the operator-entered local dates');
+$contains($workflow, array("'custom_start'", "'custom_end'"), 'Workflow results and history must retain custom local dates for retry');
+$contains($finance, array("'custom_start'", "'custom_end'"), 'Custom period forms must post the operator-entered local dates');
+$assert(!str_contains($finance, "substr((string)\$preview['period_start'], 0, 10)"), 'The custom period must not truncate a UTC boundary instant');
+$assert(!str_contains($finance, "substr((string)(\$period['period_start'] ?? ''), 0, 10)"), 'Workflow period fields must not truncate a UTC boundary instant');
+$repository = $read('src/Core/Infrastructure/Repository/FinanceStatementRepository.php');
+$contains($repository, array("lesson.activity_type<>'test'"), 'Statement candidates and teachers with work must exclude test activity');
 $contains($finance, array('Statement batch history', 'statement-batch-history', 'Preview / retry', 'individual failures'), 'Batch history must be collapsible and expose retry/failures');
 
 // Persian scheduler and tests.
@@ -109,5 +116,16 @@ $contains($finance, array("current_user_can(ManualPaymentSettlementService::MANA
 
 // Manual ledger remains independent.
 $contains($finance, array('Manual ledger', 'Manual academy bookkeeping only', 'Online checkout, Stripe settlement, teacher rates, student receipts and teacher payments never write to this ledger', 'dzn_cashbook_record'), 'Manual ledger must remain independent and manually written');
+
+// Custom-period round-trip: the operator local dates must rebuild the exact UTC boundaries.
+require_once $root . '/src/Core/Support/PersianCalendar.php';
+require_once $root . '/src/Core/Application/Finance/Statements/TeacherStatementBatchService.php';
+$periodService = (new ReflectionClass(\Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementBatchService::class))->newInstanceWithoutConstructor();
+$custom = $periodService->customPeriod('2025-01-01', '2025-01-31');
+$assert($custom['period_start'] === '2024-12-31 20:30:00', 'A custom period must start at the Tehran midnight of the entered local start date');
+$assert($custom['period_end'] === '2025-01-31 20:30:00', 'A custom period must end at the Tehran midnight after the entered inclusive local end date');
+$assert($custom['custom_start'] === '2025-01-01' && $custom['custom_end'] === '2025-01-31', 'A custom period must retain the entered local dates');
+$customAgain = $periodService->customPeriod($custom['custom_start'], $custom['custom_end']);
+$assert($customAgain['period_start'] === $custom['period_start'] && $customAgain['period_end'] === $custom['period_end'], 'A preview/generate round-trip must not shift the custom period boundaries');
 
 echo "finance-clarity-redesign-contract: OK\n";

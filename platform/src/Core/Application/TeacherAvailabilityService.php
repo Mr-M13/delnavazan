@@ -57,14 +57,23 @@ final class TeacherAvailabilityService {
         $instrument = Normalizer::id($instrumentId);
         $this->assertInstrumentForTeacher($teacher, $instrument);
         $normalized = TeacherAvailabilityPlanner::normalizeRanges($ranges);
-        $profile = $this->repo->profile($teacher);
-        if (!$profile || (string) $profile->status !== 'active') throw new \InvalidArgumentException('Active availability profile required');
-        $timezone = $this->authorityTimezone((string) $profile->timezone);
         $now = current_time('mysql', true);
         $actor = (int) get_current_user_id();
         $this->repo->begin();
         try {
-            $this->usableTeacher($teacher);
+            $teacherRow = $this->usableTeacher($teacher);
+            $profile = $this->repo->profileForUpdate($teacher);
+            if (!$profile) {
+                // An active Teacher can predate the availability profile table or be
+                // left without a profile by an interrupted onboarding write. Create it
+                // from the Teacher's own canonical timezone so the planner is not a
+                // dead end; this does not change the timezone authority.
+                $timezone = $this->authorityTimezone((string) ($teacherRow->timezone ?? ''));
+                $this->repo->saveProfile($teacher, $timezone, 'active', 'teacher_self_service_profile', $now, $actor);
+                $profile = $this->repo->profileForUpdate($teacher);
+            }
+            if (!$profile || (string) $profile->status !== 'active') throw new \InvalidArgumentException('Active availability profile required');
+            $timezone = $this->authorityTimezone((string) $profile->timezone);
             $profile = $this->profileForMutation($teacher, $timezone);
             // Retire only this instrument's active rules. Legacy/unscoped rules and
             // other instruments are deliberately untouched.
@@ -379,7 +388,7 @@ final class TeacherAvailabilityService {
     private function endTime(mixed $value): string {
         $raw = trim((string) $value);
         if ( $raw === '' ) throw new \InvalidArgumentException( 'Local time required' );
-        $time = TeacherAvailabilityPlanner::localTime( $raw, true );
+        $time = $raw === '2400' ? '24:00:00' : TeacherAvailabilityPlanner::localTime( $raw, true );
         if ( ! $time ) throw new \InvalidArgumentException( 'Invalid local time' );
         return $time;
     }

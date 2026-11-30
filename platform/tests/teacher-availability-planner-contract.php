@@ -66,5 +66,6 @@ $assert(str_contains($script, 'span === 720 && first > second'), 'Exactly half a
 $assert(str_contains($admin, "self::selectField('instrument_id'"), 'The admin rule form must scope the window to an instrument.');
 $assert(str_contains($admin, 'Use 24:00 for the end of the day.'), 'The admin rule form must document the end-of-day input.');
 $assert(str_contains($controller, 'availabilityError'), 'Self-service failures must surface an actionable sentence.');
+$assert(str_contains($service, 'teacher_self_service_profile'), 'A missing availability profile must be bootstrapped from the Teacher timezone.');
 
 echo "teacher-availability-planner-contract: OK\n";

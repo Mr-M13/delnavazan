@@ -12,48 +12,102 @@ use Delnavazan\Platform\Core\Application\Finance\ManualPaymentSettlementService;
  */
 final class EnrolmentDeskView {
 
-    /** @param array<int,array<string,mixed>> $rows */
-    public static function index( array $rows, int $total, ?array $notice = null ): void {
+    /**
+     * The one Enrolment page: the action bar, the snapshot, the live queue, then the public
+     * offer and the class history collapsed underneath.
+     *
+     * @param array<int,array<string,mixed>> $rows
+     * @param array<string,mixed> $panels snapshot, history, history_query, history_url
+     */
+    public static function index( array $rows, int $total, ?array $notice = null, array $panels = array() ): void {
         echo '<div class="wrap dzn-enrolment-desk"><h1>Enrolment desk</h1>';
         self::notice( $notice );
-        echo '<p class="description">One person, one status, one next action. Statuses are derived from the booking and term records; nothing here is a separate source of truth.</p>';
+        echo '<p class="description">One person, one progression, one next action. An introduction that converts and the term it produced are one record. Statuses are derived from the booking and term records; nothing here is a separate source of truth.</p>';
+        self::actionBar();
+
+        $snapshot = (array) ( $panels['snapshot'] ?? array() );
+        if ( $snapshot !== array() ) {
+            EnrolmentOverviewView::snapshot( $snapshot, current_user_can( 'dzn_view_booking_requests' ) || current_user_can( 'dzn_manage_booking_request_coordination' ) );
+        }
+
         if ( $rows === array() ) {
-            echo '<div class="notice notice-info"><p>No people need attention right now.</p></div></div>';
-            return;
-        }
-        echo '<p><strong>' . esc_html( (string) $total ) . '</strong> in the current queue. Rows are grouped by status, most urgent group first.</p>';
-        // Grouping keeps one flat list but removes the need to compare every row against every
-        // other: the operator reads one status, then the few people who hold it.
-        $groups = array();
-        foreach ( $rows as $row ) {
-            $label = trim( (string) ( $row['desk_status'] ?? '' ) );
-            $groups[ '' !== $label ? $label : 'Other' ][] = $row;
-        }
-        echo '<table class="widefat striped dzn-desk-table"><thead><tr><th>Learner</th><th>Instrument</th><th>Teacher</th><th>When</th><th>Status</th><th>Next action</th><th>Updated</th></tr></thead>';
-        foreach ( $groups as $label => $group ) {
-            echo '<tbody class="dzn-desk-group"><tr class="dzn-desk-group__row"><th colspan="7">' . esc_html( (string) $label ) . ' <span class="dzn-desk-group__count">' . esc_html( (string) count( $group ) ) . '</span></th></tr>';
-            foreach ( $group as $row ) {
-                $url = (int) ( $row['id'] ?? 0 ) > 0
-                    ? admin_url( 'admin.php?page=' . EnrolmentDeskController::PAGE . '&request_id=' . (int) $row['id'] )
-                    : (string) ( $row['desk_href'] ?? admin_url( 'admin.php?page=' . EnrolmentDeskController::PAGE ) );
-                // A merged intro+term row is one record, so its next action opens the one Desk
-                // page that shows the whole progression rather than half of it.
-                $action = ! empty( $row['progression'] ) ? $url : (string) ( $row['desk_href'] ?? $url );
-                $reference = (string) ( $row['reference'] ?? '' );
-                $origin    = trim( (string) ( $row['desk_origin'] ?? '' ) );
-                echo '<tr>';
-                echo '<td><a href="' . esc_url( $url ) . '"><strong>' . esc_html( (string) ( $row['learner_name'] ?? 'Learner' ) ) . '</strong></a><br><small>' . esc_html( '' !== $origin ? trim( $reference . ' · ' . $origin ) : $reference ) . '</small></td>';
-                echo '<td>' . esc_html( (string) ( $row['instrument'] ?? '' ) ) . '</td>';
-                echo '<td>' . esc_html( (string) ( $row['desk_teacher'] ?? '' ) ) . '</td>';
-                echo '<td>' . esc_html( (string) ( $row['desk_when'] ?? '' ) ) . '</td>';
-                echo '<td><span class="dzn-desk-status dzn-desk-status--' . esc_attr( (string) ( $row['desk_tone'] ?? 'muted' ) ) . '">' . esc_html( (string) ( $row['desk_status'] ?? '' ) ) . '</span></td>';
-                echo '<td><a class="button button-small" href="' . esc_url( $action ) . '">' . esc_html( (string) ( $row['desk_next'] ?? 'Open' ) ) . '</a></td>';
-                echo '<td>' . esc_html( (string) ( $row['age_label'] ?? '' ) ) . '</td>';
-                echo '</tr>';
+            echo '<div class="notice notice-info"><p>No people need attention right now.</p></div>';
+        } else {
+            echo '<p><strong>' . esc_html( (string) $total ) . '</strong> in the current queue. Rows are grouped by status, most urgent group first.</p>';
+            // Grouping keeps one flat list but removes the need to compare every row against every
+            // other: the operator reads one status, then the few people who hold it.
+            $groups = array();
+            foreach ( $rows as $row ) {
+                $label = trim( (string) ( $row['desk_status'] ?? '' ) );
+                $groups[ '' !== $label ? $label : 'Other' ][] = $row;
             }
-            echo '</tbody>';
+            echo '<table class="widefat striped dzn-desk-table"><thead><tr><th>Learner</th><th>Instrument</th><th>Teacher</th><th>When</th><th>Status</th><th>Next action</th><th>Updated</th></tr></thead>';
+            foreach ( $groups as $label => $group ) {
+                echo '<tbody class="dzn-desk-group"><tr class="dzn-desk-group__row"><th colspan="7">' . esc_html( (string) $label ) . ' <span class="dzn-desk-group__count">' . esc_html( (string) count( $group ) ) . '</span></th></tr>';
+                foreach ( $group as $row ) {
+                    $url = (int) ( $row['id'] ?? 0 ) > 0
+                        ? admin_url( 'admin.php?page=' . EnrolmentDeskController::PAGE . '&request_id=' . (int) $row['id'] )
+                        : (string) ( $row['desk_href'] ?? admin_url( 'admin.php?page=' . EnrolmentDeskController::PAGE ) );
+                    // A merged intro+term row is one record, so its next action opens the one Desk
+                    // page that shows the whole progression rather than half of it.
+                    $action = ! empty( $row['progression'] ) ? $url : (string) ( $row['desk_href'] ?? $url );
+                    $reference = (string) ( $row['reference'] ?? '' );
+                    $origin    = trim( (string) ( $row['desk_origin'] ?? '' ) );
+                    echo '<tr>';
+                    echo '<td><a href="' . esc_url( $url ) . '"><strong>' . esc_html( (string) ( $row['learner_name'] ?? 'Learner' ) ) . '</strong></a><br><small>' . esc_html( '' !== $origin ? trim( $reference . ' · ' . $origin ) : $reference ) . '</small></td>';
+                    echo '<td>' . esc_html( (string) ( $row['instrument'] ?? '' ) ) . '</td>';
+                    echo '<td>' . esc_html( (string) ( $row['desk_teacher'] ?? '' ) ) . '</td>';
+                    echo '<td>' . esc_html( (string) ( $row['desk_when'] ?? '' ) ) . '</td>';
+                    echo '<td><span class="dzn-desk-status dzn-desk-status--' . esc_attr( (string) ( $row['desk_tone'] ?? 'muted' ) ) . '">' . esc_html( (string) ( $row['desk_status'] ?? '' ) ) . '</span></td>';
+                    echo '<td><a class="button button-small" href="' . esc_url( $action ) . '">' . esc_html( (string) ( $row['desk_next'] ?? 'Open' ) ) . '</a></td>';
+                    echo '<td>' . esc_html( (string) ( $row['age_label'] ?? '' ) ) . '</td>';
+                    echo '</tr>';
+                }
+                echo '</tbody>';
+            }
+            echo '</table>';
         }
-        echo '</table></div>';
+
+        EnrolmentOverviewView::instruments();
+
+        $history = (array) ( $panels['history'] ?? array() );
+        if ( $history !== array() ) {
+            EnrolmentOverviewView::history(
+                array( 'q' => (string) ( $panels['history_query'] ?? '' ) ),
+                $history,
+                EnrolmentDeskController::PAGE,
+                (string) ( $panels['history_url'] ?? admin_url( 'admin.php?page=' . EnrolmentDeskController::PAGE ) )
+            );
+        }
+        echo '</div>';
+    }
+
+    /**
+     * The five entry points an operator needs from this page. Each one links to the surface
+     * that owns the command instead of running it here, so the desk stays read-only.
+     */
+    private static function actionBar(): void {
+        $create = admin_url( 'admin.php?page=dzn-enrolment-workspace' );
+        $canCreateIntro = current_user_can( 'dzn_manage_booking_request_coordination' ) && current_user_can( 'dzn_manage_teacher_availability_assent' );
+        $canCreateStandard = ( current_user_can( 'dzn_manage_canonical_lessons' ) && current_user_can( 'dzn_manage_canonical_lesson_schedules' ) ) || current_user_can( 'dzn_manage_lessons' );
+        $canCreateInstrument = current_user_can( 'dzn_manage_courses' ) && current_user_can( 'dzn_manage_teaching_eligibility' ) && current_user_can( 'dzn_manage_commercial_catalogue' );
+        echo '<div class="dzn-enrolment__hero-actions dzn-desk-actions">';
+        if ( current_user_can( 'dzn_manage_booking_request_coordination' ) ) {
+            echo '<a class="button" href="' . esc_url( admin_url( 'admin.php?page=dzn-booking-request-coordination' ) ) . '">Open Class admin</a>';
+        }
+        if ( $canCreateIntro ) {
+            echo '<a class="button" href="' . esc_url( $create . '&dzn_open=intro#dzn-create-intro' ) . '">Create intro</a>';
+        }
+        if ( $canCreateStandard ) {
+            echo '<a class="button" href="' . esc_url( $create . '&dzn_open=standard#dzn-create-standard' ) . '">Create standard class</a>';
+        }
+        if ( current_user_can( 'dzn_manage_terms' ) ) {
+            echo '<a class="button" href="' . esc_url( admin_url( 'admin.php?page=dzn-term' ) ) . '">Create term</a>';
+        }
+        if ( $canCreateInstrument ) {
+            echo '<a class="button" href="' . esc_url( $create . '&dzn_open=instrument#dzn-create-instrument' ) . '">Create instrument</a>';
+        }
+        echo '</div>';
     }
 
     /** @param array<string,mixed> $person */

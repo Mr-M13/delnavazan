@@ -78,8 +78,8 @@ $contains($service, array(
     'No class exists before the payment is verified.',
 ), 'The Desk must state the payment gate on the Payment step');
 $contains($view, array(
-    'One person, one status, one next action.',
-), 'The Desk list must state its own contract');
+    'One person, one progression, one next action.',
+), 'The Desk list must state its own contract, including that a converted intro and its term are one progression');
 $contains($view, array(
     '<tbody class="dzn-desk-group">',
     'dzn-desk-group__count',

@@ -101,6 +101,28 @@ final class EnrolmentDeskReadService {
     }
 
     /**
+     * The at-a-glance counters that used to sit on the retired Enrolment dashboard.
+     *
+     * Read through the workspace projection so the desk and the records can never disagree,
+     * and so no counter is duplicated as a second query.
+     *
+     * @return array<string,mixed>
+     */
+    public function snapshot( int $days = 90 ): array {
+        return $this->workspace->enrolmentSnapshot( $days );
+    }
+
+    /**
+     * Completed, cancelled and archived intros and classes for the collapsed history panel.
+     *
+     * @param array<string,mixed> $filters `q` and `page`; the workspace owns the shape.
+     * @return array<string,mixed>
+     */
+    public function history( array $filters = array() ): array {
+        return $this->workspace->enrolmentQueue( $filters, true );
+    }
+
+    /**
      * Collapse the rows that describe one progression.
      *
      * An introduction that converts keeps its confirmation row — the confirmation state stays

@@ -18,11 +18,14 @@ final class RetiredScreen {
      * stays: it carries the canonical lesson, schedule and delivery operations.
      */
     public const OWNERS = array(
-        'dzn-enrolment' => array('Enrolments', 'dzn-enrolment-desk'),
-        'dzn-term' => array('Bookings and enrolments', 'dzn-enrolment-workspace'),
+        'dzn-enrolment' => array('Enrolment desk', 'dzn-enrolment-desk'),
+        'dzn-term' => array('Enrolment desk', 'dzn-enrolment-desk'),
         'dzn-course' => array('Courses and instruments', 'dzn-catalogue-workspace'),
         'dzn-instrument' => array('Courses and instruments', 'dzn-catalogue-workspace'),
         'dzn-exception' => array('Overview', 'dzn-academy-dashboard'),
+        // The workspace page keeps its route and every create dialog and POST handler; it no longer
+        // advertises a second Enrolment dashboard next to the desk.
+        'dzn-enrolment-workspace' => array('Enrolment desk', 'dzn-enrolment-desk'),
     );
 
     public static function retires(string $slug): bool {

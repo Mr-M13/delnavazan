@@ -39,7 +39,18 @@ final class EnrolmentDeskController {
         }
 
         $list = $read->people( 60 );
-        EnrolmentDeskView::index( $list['rows'], $list['total'], self::notice() );
+        // History is a separate, collapsed panel with its own search and paging, so a search in
+        // it never filters the live queue and never buries it.
+        $historyQuery = isset( $_GET['history_q'] ) && is_scalar( $_GET['history_q'] )
+            ? sanitize_text_field( (string) wp_unslash( $_GET['history_q'] ) )
+            : '';
+        $historyPage = absint( $_GET['history_page'] ?? 1 );
+        EnrolmentDeskView::index( $list['rows'], $list['total'], self::notice(), array(
+            'snapshot'      => $read->snapshot(),
+            'history'       => $read->history( array( 'q' => $historyQuery, 'page' => max( 1, $historyPage ) ) ),
+            'history_query' => $historyQuery,
+            'history_url'   => admin_url( 'admin.php?page=' . self::PAGE ),
+        ) );
     }
 
     public static function handlePost(): void {

@@ -231,7 +231,7 @@ final class EnrolmentWorkspaceReadService {
      * @return array{rows:array<int,array<string,mixed>>,total:int,page:int,pages:int,per_page:int,counts:array<string,int>}
      */
     public function enrolmentQueue(array $filters, bool $history = false): array {
-        $this->requireAny(array('dzn_view_booking_requests', 'dzn_manage_booking_request_coordination', 'dzn_manage_lessons', 'dzn_manage_canonical_lessons', 'dzn_manage_canonical_lesson_schedules', 'dzn_manage_enrolments', 'dzn_manage_terms', 'dzn_manage_canonical_terms', 'dzn_manage_canonical_attendance_review', 'dzn_manage_post_intro_automation'));
+        $this->requireAny(array('dzn_view_booking_requests', 'dzn_manage_booking_request_coordination', 'dzn_manage_lessons', 'dzn_manage_canonical_lessons', 'dzn_manage_canonical_lesson_schedules', 'dzn_manage_enrolments', 'dzn_manage_terms', 'dzn_manage_canonical_terms', 'dzn_manage_canonical_attendance_review', 'dzn_manage_post_intro_automation', 'dzn_use_enrolment_desk'));
         $search = strtolower(trim((string) ($filters['q'] ?? '')));
         $type = sanitize_key((string) ($filters['type'] ?? ''));
         $attentionOnly = sanitize_key((string) ($filters['attention'] ?? '')) === '1';
@@ -384,7 +384,7 @@ final class EnrolmentWorkspaceReadService {
      * @return array<string,mixed>
      */
     public function enrolmentSnapshot(int $days = 90): array {
-        $this->requireAny(array('dzn_view_booking_requests', 'dzn_manage_booking_request_coordination', 'dzn_manage_lessons', 'dzn_manage_canonical_lessons', 'dzn_manage_canonical_lesson_schedules', 'dzn_manage_enrolments', 'dzn_manage_terms', 'dzn_manage_canonical_terms', 'dzn_manage_canonical_attendance_review', 'dzn_manage_post_intro_automation'));
+        $this->requireAny(array('dzn_view_booking_requests', 'dzn_manage_booking_request_coordination', 'dzn_manage_lessons', 'dzn_manage_canonical_lessons', 'dzn_manage_canonical_lesson_schedules', 'dzn_manage_enrolments', 'dzn_manage_terms', 'dzn_manage_canonical_terms', 'dzn_manage_canonical_attendance_review', 'dzn_manage_post_intro_automation', 'dzn_use_enrolment_desk'));
         global $wpdb;
         $now = gmdate('Y-m-d H:i:s');
         $from = gmdate('Y-m-d H:i:s', strtotime('-' . max(1, $days) . ' days'));

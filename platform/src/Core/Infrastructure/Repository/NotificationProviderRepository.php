@@ -47,14 +47,17 @@ class NotificationProviderRepository {
         return $this->one("SELECT * FROM {$this->p}telnyx_messages WHERE message_reference_digest=%s LIMIT 1",$digest);
     }
     /**
-     * A provider hand-off is idempotent per notification + attempt + channel.
+     * A provider hand-off is idempotent per notification + attempt + channel + correlation scope.
      *
-     * WhatsApp and SMS are independent delivery methods and may share the same notification row
-     * (the lesson-lifecycle and canonical mobile routes do). Without the channel predicate the
-     * first provider reference makes the other channel look already delivered and it never sends.
+     * Several independent queues reuse small numeric ids (booking notifications, reschedule
+     * notifications, renewal terms, portal notices, allocation notices). Scope keeps one queue's id
+     * from making another queue's send look already delivered. WhatsApp and SMS remain independent
+     * delivery methods and may share the same notification row.
      */
-    public function messageForAttempt(int $notificationId,int $attemptId,?string $channel=null):?object{
+    public function messageForAttempt(int $notificationId,int $attemptId,?string $channel=null,?string $scope=null):?object{
+        if($channel!==null&&$scope!==null)return $this->one("SELECT * FROM {$this->p}telnyx_messages WHERE notification_id=%d AND attempt_id=%d AND channel=%s AND correlation_scope=%s ORDER BY id DESC LIMIT 1",$notificationId,$attemptId,$channel,$scope);
         if($channel!==null)return $this->one("SELECT * FROM {$this->p}telnyx_messages WHERE notification_id=%d AND attempt_id=%d AND channel=%s ORDER BY id DESC LIMIT 1",$notificationId,$attemptId,$channel);
+        if($scope!==null)return $this->one("SELECT * FROM {$this->p}telnyx_messages WHERE notification_id=%d AND attempt_id=%d AND correlation_scope=%s ORDER BY id DESC LIMIT 1",$notificationId,$attemptId,$scope);
         return $this->one("SELECT * FROM {$this->p}telnyx_messages WHERE notification_id=%d AND attempt_id=%d ORDER BY id DESC LIMIT 1",$notificationId,$attemptId);
     }
     public function insertMessage(array $data):int{return $this->insert('telnyx_messages',$data);}

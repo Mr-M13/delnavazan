@@ -86,7 +86,7 @@ final class RenewalAutomationNotificationService {
         };
         $this->seen=$seen??array(__CLASS__,'alreadyRecorded');
         $this->whatsappSender=$whatsappSender??static function(string $to,int $notificationId,string $eventKey,array $parameters):array{
-            return (new TelnyxWhatsAppAdapter(new IntegrationSettingsService()))->sendBookingNotification($to,$notificationId,$eventKey,$parameters);
+            return (new TelnyxWhatsAppAdapter(new IntegrationSettingsService()))->sendBookingNotification($to,$notificationId,$eventKey,$parameters,'portal_notification');
         };
         $this->whatsappAllowed=$whatsappAllowed??static function(string $eventKey):bool{
             return class_exists(NotificationChannelPolicy::class)&&NotificationChannelPolicy::allows($eventKey,'whatsapp');

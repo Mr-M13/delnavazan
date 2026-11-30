@@ -229,7 +229,7 @@ final class RenewalReminderWorker {
             $parameters[$code] = (string) $variables[$code];
         }
         try {
-            (new TelnyxWhatsAppAdapter($settings))->sendBookingNotification($to, (int) $row->term_id, self::EVENT_KEY, $parameters);
+            (new TelnyxWhatsAppAdapter($settings))->sendBookingNotification($to, (int) $row->term_id, self::EVENT_KEY, $parameters, 'renewal_term');
         } catch (\Throwable $error) {
             do_action('dzn_renewal_reminder_whatsapp_failed', (int) $row->term_id, get_class($error));
         }

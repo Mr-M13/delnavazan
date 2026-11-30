@@ -93,7 +93,7 @@ final class BookingAllocationNotificationWorker {
                 (new SmsIrAdapter($settings))->sendBookingNotification($e164,(int)$row->id,'','booking.new.teacher',$variables);
                 return;
             }
-            (new TelnyxSmsAdapter($settings))->sendBookingNotification($e164,(int)$row->id,'Delnavazan: you have a new intro request. Open your Teacher Portal.');
+            (new TelnyxSmsAdapter($settings))->sendBookingNotification($e164,(int)$row->id,'Delnavazan: you have a new intro request. Open your Teacher Portal.','allocation_notification');
         }catch(\Throwable $error){
             do_action('dzn_booking_allocation_sms_failed',(int)$row->id,get_class($error));
         }

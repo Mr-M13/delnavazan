@@ -91,7 +91,7 @@ final class TelnyxWhatsAppAdapter {
         if($sender==='')return array('acknowledged'=>false,'permanent_failure'=>'send_refused');
         $notification=$this->notification($command);
         $attempt=$this->attempt($command,$notification);
-        if($notification&&$attempt&&$this->provider->messageForAttempt((int)$notification->id,(int)$attempt->id,'whatsapp')){
+        if($notification&&$attempt&&$this->provider->messageForAttempt((int)$notification->id,(int)$attempt->id,'whatsapp','canonical')){
             return array('acknowledged'=>true,'permanent_failure'=>null,'idempotent'=>true);
         }
         $mapped=$this->mapping($command);
@@ -129,11 +129,11 @@ final class TelnyxWhatsAppAdapter {
      * stops a real hand-off from being mistaken for an operator test. The digest-once check makes a
      * leased retry idempotent even when the caller has no canonical attempt row.
      */
-    public function sendBookingNotification(string $to,int $notificationId,string $eventKey,array $parameters):array{
+    public function sendBookingNotification(string $to,int $notificationId,string $eventKey,array $parameters,string $scope='booking_notification'):array{
         $to=PhoneNumberNormalizer::toE164($to);
         if(!preg_match('/^\+[1-9][0-9]{7,14}$/',$to))return array('acknowledged'=>false,'permanent_failure'=>'contact_unusable');
         if($notificationId<1)return array('acknowledged'=>false,'permanent_failure'=>'send_refused','reason'=>'booking_notification_required');
-        if($this->provider->messageForAttempt($notificationId,0,'whatsapp'))return array('acknowledged'=>true,'permanent_failure'=>null,'idempotent'=>true);
+        if($this->provider->messageForAttempt($notificationId,0,'whatsapp',$scope))return array('acknowledged'=>true,'permanent_failure'=>null,'idempotent'=>true);
         $sender=(string)$this->settings->value('whatsapp','sender_id');
         if($sender==='')return array('acknowledged'=>false,'permanent_failure'=>'send_refused','reason'=>'sender_not_configured');
         $mapped=$this->eventMapping($eventKey);
@@ -157,7 +157,7 @@ final class TelnyxWhatsAppAdapter {
             return array_merge($result,$error);
         }
         $reference=is_array($body)?(string)($body['data']['id']??''):'';
-        if($reference!=='')$this->rememberBooking($reference,$notificationId,$mapped['name'],$mapped['language']);
+        if($reference!=='')$this->rememberBooking($reference,$notificationId,$mapped['name'],$mapped['language'],$scope);
         return array('acknowledged'=>true,'permanent_failure'=>null,'provider_attempted'=>true,'provider_reference_present'=>$reference!=='','channel'=>'whatsapp');
     }
 
@@ -184,10 +184,10 @@ final class TelnyxWhatsAppAdapter {
         if(trim($idempotencyKey)==='')return array('acknowledged'=>false,'permanent_failure'=>'send_refused','reason'=>'idempotency_key_required');
         $mapped=$this->eventMapping($eventKey);
         if($mapped===null)return array('acknowledged'=>false,'permanent_failure'=>'send_refused','reason'=>'template_not_mapped');
-        return $this->sendManual($to,(string)$mapped['name'],(string)$mapped['language'],(array)$mapped['variable_order'],$parameters,0,$idempotencyKey);
+        return $this->sendManual($to,(string)$mapped['name'],(string)$mapped['language'],(array)$mapped['variable_order'],$parameters,0,$idempotencyKey,'event_once');
     }
 
-    public function sendManual(string $to,string $templateName,string $language,array $order,array $parameters,int $correlationId,?string $idempotencyKey=null):array{
+    public function sendManual(string $to,string $templateName,string $language,array $order,array $parameters,int $correlationId,?string $idempotencyKey=null,string $scope='manual'):array{
         $to=PhoneNumberNormalizer::toE164($to);
         if(!preg_match('/^\+[1-9][0-9]{7,14}$/',$to))return array('acknowledged'=>false,'permanent_failure'=>'contact_unusable');
         if($templateName===''||$order===array())return array('acknowledged'=>false,'permanent_failure'=>'send_refused','reason'=>'template_not_configured');
@@ -212,7 +212,7 @@ final class TelnyxWhatsAppAdapter {
             return array_merge(array('acknowledged'=>false,'permanent_failure'=>$permanent,'http'=>$status,'provider_attempted'=>true,'ambiguous'=>$permanent===null),$error);
         }
         $reference=is_array($body)?(string)($body['data']['id']??''):'';
-        if($reference!=='')$this->rememberManual($reference,$correlationId,$templateName,$language);
+        if($reference!=='')$this->rememberManual($reference,$correlationId,$templateName,$language,$scope);
         return array('acknowledged'=>true,'permanent_failure'=>null,'provider_attempted'=>true,'provider_reference_present'=>$reference!=='','channel'=>'whatsapp');
     }
 
@@ -304,21 +304,21 @@ final class TelnyxWhatsAppAdapter {
         ));}catch(\Throwable $error){if(!$this->provider->messageForReference($digest))throw $error;}
     }
     /** Booking queue has no canonical attempt row; attempt_id 0 is the tracked business hand-off. */
-    private function rememberBooking(string $reference,int $notificationId,string $name,string $language):void{
-  $this->rememberCorrelated($reference,$notificationId,$name,$language,'tracked');
+    private function rememberBooking(string $reference,int $notificationId,string $name,string $language,string $scope):void{
+  $this->rememberCorrelated($reference,$notificationId,$name,$language,'tracked',$scope);
  }
  /** Manual/announcement send: correlation id is not a canonical notification, attempt_id stays 0. */
- private function rememberManual(string $reference,int $correlationId,string $name,string $language):void{
-  $this->rememberCorrelated($reference,$correlationId,$name,$language,'tracked');
+ private function rememberManual(string $reference,int $correlationId,string $name,string $language,string $scope):void{
+  $this->rememberCorrelated($reference,$correlationId,$name,$language,'tracked',$scope);
  }
- private function rememberCorrelated(string $reference,int $correlationId,string $name,string $language,string $kind):void{
+ private function rememberCorrelated(string $reference,int $correlationId,string $name,string $language,string $kind,string $scope):void{
         $digest=hash_hmac('sha256','telnyx:message:'.$reference,NotificationSupport::salt());
         $now=NotificationSupport::now();
         try{
             $this->provider->insertMessage(array(
                 'uid'=>NotificationSupport::uid(),'provider'=>'telnyx','channel'=>'whatsapp',
                 'message_reference_digest'=>$digest,'notification_id'=>$correlationId,'attempt_id'=>0,
-                'correlation_kind'=>$kind,'provider_template_name'=>$name,'provider_template_language'=>$language,'state'=>'sent',
+                'correlation_kind'=>$kind,'correlation_scope'=>$scope,'provider_template_name'=>$name,'provider_template_language'=>$language,'state'=>'sent',
                 'created_at'=>$now,'updated_at'=>$now,
             ));
         }catch(\Throwable $error){
@@ -333,7 +333,7 @@ final class TelnyxWhatsAppAdapter {
             $this->provider->insertMessage(array(
                 'uid'=>NotificationSupport::uid(),'provider'=>'telnyx','channel'=>'whatsapp',
                 'message_reference_digest'=>$digest,'notification_id'=>(int)$notification->id,'attempt_id'=>(int)$attempt->id,
-                'correlation_kind'=>'canonical','provider_template_name'=>$name,'provider_template_language'=>$language,'state'=>'sent',
+                'correlation_kind'=>'canonical','correlation_scope'=>'canonical','provider_template_name'=>$name,'provider_template_language'=>$language,'state'=>'sent',
                 'created_at'=>$now,'updated_at'=>$now,
             ));
         }catch(\Throwable $error){

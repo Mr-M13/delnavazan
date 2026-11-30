@@ -59,7 +59,7 @@ final class LessonRescheduleNotificationService {
         $this->recipient=$recipient??array(__CLASS__,'defaultRecipient');
         $this->clock=$clock??static fn():int=>time();
         $this->whatsappSender=$whatsappSender??static function(string $to,int $notificationId,string $eventKey,array $parameters):array{
-            return (new TelnyxWhatsAppAdapter(new IntegrationSettingsService()))->sendBookingNotification($to,$notificationId,$eventKey,$parameters);
+            return (new TelnyxWhatsAppAdapter(new IntegrationSettingsService()))->sendBookingNotification($to,$notificationId,$eventKey,$parameters,'reschedule_notification');
         };
         $this->whatsappAllowed=$whatsappAllowed??static fn(string $eventKey):bool=>NotificationChannelPolicy::allows($eventKey,'whatsapp');
         $this->whatsappReady=$whatsappReady??static function():bool{return (new TelnyxConfiguration(new IntegrationSettingsService()))->whatsappReady();};
@@ -72,7 +72,7 @@ final class LessonRescheduleNotificationService {
             $provider=SmsProviderRoutingPolicy::select($to);
             if($provider==='off')return array('acknowledged'=>false,'permanent_failure'=>'send_refused');
             if($provider==='sms_ir')return (new SmsIrAdapter($settings))->sendBookingNotification($to,$notificationId,'',$eventKey,$parameters);
-            return (new TelnyxSmsAdapter($settings))->sendBookingNotification($to,$notificationId,'Delnavazan: a class time change is waiting in your Teacher Portal.');
+            return (new TelnyxSmsAdapter($settings))->sendBookingNotification($to,$notificationId,'Delnavazan: a class time change is waiting in your Teacher Portal.','reschedule_notification');
         };
         $this->smsAllowed=$smsAllowed??static fn(string $eventKey):bool=>NotificationChannelPolicy::allows($eventKey,'sms');
     }

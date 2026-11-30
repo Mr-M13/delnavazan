@@ -91,7 +91,7 @@ final class LessonLifecycleNotificationService {
         $this->smsSender=$smsSender??static function(string $provider,string $to,int $notificationId,string $body,string $eventKey='',array $variables=array()):array{
             $settings=new IntegrationSettingsService();
             if($provider==='sms_ir')return (new SmsIrAdapter($settings))->sendBookingNotification($to,$notificationId,$body,$eventKey,$variables);
-            return (new TelnyxSmsAdapter($settings))->sendBookingNotification($to,$notificationId,$body);
+            return (new TelnyxSmsAdapter($settings))->sendBookingNotification($to,$notificationId,$body,'portal_notification');
         };
         $this->smsAllowed=$smsAllowed??static function(string $eventKey):bool{
             return class_exists(NotificationChannelPolicy::class)&&NotificationChannelPolicy::allows($eventKey,'sms');
@@ -102,7 +102,7 @@ final class LessonLifecycleNotificationService {
             return (new TelnyxConfiguration($settings))->smsReady();
         };
         $this->whatsappSender=$whatsappSender??static function(string $to,int $notificationId,string $eventKey,array $parameters):array{
-            return (new TelnyxWhatsAppAdapter(new IntegrationSettingsService()))->sendBookingNotification($to,$notificationId,$eventKey,$parameters);
+            return (new TelnyxWhatsAppAdapter(new IntegrationSettingsService()))->sendBookingNotification($to,$notificationId,$eventKey,$parameters,'portal_notification');
         };
         $this->whatsappAllowed=$whatsappAllowed??static function(string $eventKey):bool{
             return class_exists(NotificationChannelPolicy::class)&&NotificationChannelPolicy::allows($eventKey,'whatsapp');

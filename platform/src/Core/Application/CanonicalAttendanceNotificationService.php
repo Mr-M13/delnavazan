@@ -85,7 +85,7 @@ final class CanonicalAttendanceNotificationService {
                 (new SmsIrAdapter($settings))->sendBookingNotification($to,(int)($variables['lesson_id']??0),'',$eventKey,$variables);
                 return;
             }
-            (new TelnyxSmsAdapter($settings))->sendBookingNotification($to,(int)($variables['lesson_id']??0),'Delnavazan: a new attendance notice is in your Teacher Portal.');
+            (new TelnyxSmsAdapter($settings))->sendBookingNotification($to,(int)($variables['lesson_id']??0),'Delnavazan: a new attendance notice is in your Teacher Portal.','lesson_attendance');
         }catch(\Throwable $error){do_action('dzn_attendance_notification_sms_failed',(int)$row->teacher_id,get_class($error));}
     }
 }

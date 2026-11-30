@@ -55,7 +55,7 @@ final class TelnyxSmsAdapter {
         if($from===''&&$profile==='')return array('acknowledged'=>false,'permanent_failure'=>'send_refused');
         $notification=$this->notification($command);
         $attempt=$this->attempt($command,$notification);
-        if($notification&&$attempt&&$this->provider->messageForAttempt((int)$notification->id,(int)$attempt->id,'sms')){
+        if($notification&&$attempt&&$this->provider->messageForAttempt((int)$notification->id,(int)$attempt->id,'sms','canonical')){
             return array('acknowledged'=>true,'permanent_failure'=>null,'idempotent'=>true);
         }
         $payload=self::messagePayload($to,$text,$from,$profile);
@@ -82,12 +82,12 @@ final class TelnyxSmsAdapter {
      * The booking notification id is correlated with attempt_id 0, which the webhook
      * treats as a tracked business/test delivery and never as a canonical aggregate transition.
      */
-    public function sendBookingNotification(string $to,int $notificationId,string $text):array{
+    public function sendBookingNotification(string $to,int $notificationId,string $text,string $scope='booking_notification'):array{
         $to=PhoneNumberNormalizer::toE164($to);
         if(!preg_match('/^\+[1-9][0-9]{7,14}$/',$to))return array('acknowledged'=>false,'permanent_failure'=>'contact_unusable');
         if($text==='')return array('acknowledged'=>false,'permanent_failure'=>'send_refused');
         if($notificationId<1)return array('acknowledged'=>false,'permanent_failure'=>'send_refused','reason'=>'booking_notification_required');
-        if($this->provider->messageForAttempt($notificationId,0,'sms'))return array('acknowledged'=>true,'permanent_failure'=>null,'idempotent'=>true);
+        if($this->provider->messageForAttempt($notificationId,0,'sms',$scope))return array('acknowledged'=>true,'permanent_failure'=>null,'idempotent'=>true);
         $from=(string)$this->settings->value('sms','sender_id');
         $profile=(string)$this->settings->value('sms','messaging_profile_id');
         if($from===''&&$profile==='')return array('acknowledged'=>false,'permanent_failure'=>'send_refused','reason'=>'sender_not_configured');
@@ -102,7 +102,7 @@ final class TelnyxSmsAdapter {
         if($status<200||$status>=300)return array('acknowledged'=>false,'permanent_failure'=>self::permanentFailure($status),'http'=>$status,'ambiguous'=>in_array($status,array(408,425),true)||$status>=500);
         $body=json_decode((string)wp_remote_retrieve_body($response),true);
         $reference=is_array($body)?(string)($body['data']['id']??''):'';
-        if($reference!=='')$this->rememberBooking($reference,$notificationId);
+        if($reference!=='')$this->rememberBooking($reference,$notificationId,$scope);
         return array('acknowledged'=>true,'permanent_failure'=>null,'provider_reference_present'=>$reference!=='','channel'=>'sms');
     }
 
@@ -125,14 +125,14 @@ final class TelnyxSmsAdapter {
         if(!$notification)return null;
         return $this->attempts->bySequence((int)$notification->id,(int)($command['attempt_sequence']??0));
     }
-    private function rememberBooking(string $reference,int $notificationId):void{
+    private function rememberBooking(string $reference,int $notificationId,string $scope):void{
         $digest=hash_hmac('sha256','telnyx:message:'.$reference,NotificationSupport::salt());
         $now=NotificationSupport::now();
         try{
             $this->provider->insertMessage(array(
                 'uid'=>NotificationSupport::uid(),'provider'=>'telnyx','channel'=>'sms',
                 'message_reference_digest'=>$digest,'notification_id'=>$notificationId,'attempt_id'=>0,
-                'correlation_kind'=>'tracked','provider_template_name'=>null,'provider_template_language'=>null,'state'=>'sent',
+                'correlation_kind'=>'tracked','correlation_scope'=>$scope,'provider_template_name'=>null,'provider_template_language'=>null,'state'=>'sent',
                 'created_at'=>$now,'updated_at'=>$now,
             ));
         }catch(\Throwable $error){
@@ -147,7 +147,7 @@ final class TelnyxSmsAdapter {
             $this->provider->insertMessage(array(
                 'uid'=>NotificationSupport::uid(),'provider'=>'telnyx','channel'=>$channel,
                 'message_reference_digest'=>$digest,'notification_id'=>(int)$notification->id,'attempt_id'=>(int)$attempt->id,
-                'correlation_kind'=>'canonical','provider_template_name'=>null,'provider_template_language'=>null,'state'=>$state,
+                'correlation_kind'=>'canonical','correlation_scope'=>'canonical','provider_template_name'=>null,'provider_template_language'=>null,'state'=>$state,
                 'created_at'=>$now,'updated_at'=>$now,
             ));
         }catch(\Throwable $error){

@@ -68,7 +68,7 @@ final class EnrolmentDeskView {
             echo '</table>';
         }
 
-        EnrolmentOverviewView::instruments();
+        EnrolmentOverviewView::instruments( (array) ( $panels['instruments'] ?? array() ) );
 
         $history = (array) ( $panels['history'] ?? array() );
         if ( $history !== array() ) {

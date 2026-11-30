@@ -50,6 +50,9 @@ final class EnrolmentDeskController {
             'history'       => $read->history( array( 'q' => $historyQuery, 'page' => max( 1, $historyPage ) ) ),
             'history_query' => $historyQuery,
             'history_url'   => admin_url( 'admin.php?page=' . self::PAGE ),
+            // The offer panel is only rendered for course managers, so its facts are only read
+            // for them: the coverage atlas is the most expensive read on this page.
+            'instruments'   => current_user_can( 'dzn_manage_courses' ) ? $read->instrumentStats() : array(),
         ) );
     }
 

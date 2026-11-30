@@ -123,6 +123,134 @@ final class EnrolmentDeskReadService {
     }
 
     /**
+     * What the public offer actually holds, per instrument: who can teach it, who is
+     * studying it, how much of the week is bookable, and how often an intro became a term.
+     *
+     * Every number has one definition and it is the existing one:
+     * - Teachers and bookable hours come from InstrumentCoverageClockReadService, the one
+     *   authority for bookable slots, so the desk can never contradict the Coverage atlas.
+     *   A Teacher counts when the atlas would offer them this instrument; a slot counts when
+     *   at least one of them can actually teach it.
+     * - Students follow the Desk's own definition of a live term: a current enrolment with a
+     *   current applicable Term, which is what activeTerms() lists.
+     * - Intro → term follows conversionReport(): requests created in the period that produced
+     *   an Enrolment. A request that never had an intro delivered is still a request, so the
+     *   denominator stays the whole period and the rate reconciles with the snapshot.
+     *
+     * A failed coverage read degrades to "not shown" instead of inventing a number.
+     *
+     * @return array{rows:array<int,array<string,mixed>>,coverage:bool,message:string,weeks:int,week_start:string,week_end:string,period_days:int}
+     */
+    public function instrumentStats( int $days = 90, int $weeks = 4 ): array {
+        global $wpdb;
+        $p     = $wpdb->prefix . 'dzn_';
+        $days  = max( 1, min( 730, $days ) );
+        $weeks = max( 1, min( 12, $weeks ) );
+
+        $teachers = array();
+        $covered  = array();
+        $measured = array();
+        $weekStart = '';
+        $weekEnd   = '';
+        $coverage  = false;
+        $message   = '';
+        try {
+            $clock     = new InstrumentCoverageClockReadService();
+            $today     = ( new \DateTimeImmutable( 'now', new \DateTimeZone( AcademyClock::identifier() ) ) )->format( 'Y-m-d' );
+            $weekStart = InstrumentCoverageWeek::start( $today );
+            for ( $i = 0; $i < $weeks; $i++ ) {
+                $data = $clock->admin( array( 'week_start' => InstrumentCoverageWeek::shift( $weekStart, $i ) ) );
+                if ( (string) ( $data['status'] ?? '' ) !== 'ok' ) continue;
+                $coverage = true;
+                foreach ( (array) ( $data['instruments'] ?? array() ) as $row ) {
+                    $id = (int) ( $row['id'] ?? 0 );
+                    if ( $id < 1 ) continue;
+                    $metrics            = (array) ( $row['metrics'] ?? array() );
+                    $covered[ $id ]     = ( $covered[ $id ] ?? 0 ) + (int) ( $metrics['covered_segments'] ?? 0 );
+                    $measured[ $id ]    = ( $measured[ $id ] ?? 0 ) + (int) ( $metrics['measured_segments'] ?? 0 );
+                    // Eligibility does not change week to week; keep the highest count read.
+                    $teachers[ $id ] = max( $teachers[ $id ] ?? 0, (int) ( $row['eligible_teacher_count'] ?? 0 ) );
+                }
+            }
+            $weekEnd = InstrumentCoverageWeek::end( InstrumentCoverageWeek::shift( $weekStart, $weeks - 1 ) );
+        } catch ( \Throwable $error ) {
+            $coverage = false;
+            $message  = 'Bookable hours and Teacher counts could not be read. No number is shown rather than a guess.';
+        }
+        // A clock that answers "unavailable" without throwing is still a failed read.
+        if ( ! $coverage && $message === '' ) {
+            $message = 'Bookable hours and Teacher counts are not available right now.';
+        }
+
+        $students = array();
+        foreach ( (array) $wpdb->get_results(
+            "SELECT c.instrument_id instrument_id,COUNT(DISTINCT e.student_id) students
+               FROM {$p}enrolments e
+               INNER JOIN {$p}courses c ON c.id=e.course_id
+               INNER JOIN {$p}terms t ON t.enrolment_id=e.id AND t.applicable_slot=1
+                    AND t.archived_at IS NULL AND t.lifecycle_state='current'
+              WHERE e.archived_at IS NULL AND e.lifecycle_state='current' AND c.instrument_id>0
+              GROUP BY c.instrument_id"
+        ) ?: array() as $row ) {
+            $students[ (int) $row->instrument_id ] = (int) $row->students;
+        }
+
+        $intros = array();
+        $from   = gmdate( 'Y-m-d H:i:s', time() - ( $days * 86400 ) );
+        foreach ( (array) $wpdb->get_results( $wpdb->prepare(
+            "SELECT r.requested_instrument_id instrument_id,COUNT(DISTINCT r.id) total,
+                    COUNT(DISTINCT CASE WHEN pp.enrolment_id>0 THEN r.id END) converted
+               FROM {$p}booking_requests r
+               LEFT JOIN {$p}post_intro_preparations pp ON pp.booking_request_id=r.id
+              WHERE r.created_at>=%s AND r.privacy_erased_at IS NULL AND r.requested_instrument_id>0
+              GROUP BY r.requested_instrument_id",
+            $from
+        ) ) ?: array() as $row ) {
+            $intros[ (int) $row->instrument_id ] = array(
+                'total'     => (int) $row->total,
+                'converted' => (int) $row->converted,
+            );
+        }
+
+        $rows = array();
+        $ids  = array_unique( array_merge( array_keys( $teachers ), array_keys( $students ), array_keys( $intros ) ) );
+        foreach ( $ids as $id ) {
+            $id      = (int) $id;
+            $total   = (int) ( $intros[ $id ]['total'] ?? 0 );
+            $won     = (int) ( $intros[ $id ]['converted'] ?? 0 );
+            $rows[ $id ] = array(
+                'instrument_id'      => $id,
+                'active_teachers'    => $coverage ? (int) ( $teachers[ $id ] ?? 0 ) : null,
+                'active_students'    => (int) ( $students[ $id ] ?? 0 ),
+                'coverage_percent'   => (int) ( $measured[ $id ] ?? 0 ) > 0 ? self::share( (int) $covered[ $id ], (int) $measured[ $id ] ) : null,
+                'covered_minutes'    => (int) ( $covered[ $id ] ?? 0 ) * InstrumentCoverageClockAnalyzer::SLOT_MINUTES,
+                'measured_minutes'   => (int) ( $measured[ $id ] ?? 0 ) * InstrumentCoverageClockAnalyzer::SLOT_MINUTES,
+                'intros_total'       => $total,
+                'intros_converted'   => $won,
+                'conversion_percent' => self::share( $won, $total ),
+            );
+        }
+        return array(
+            'rows'        => $rows,
+            'coverage'    => $coverage,
+            'message'     => $message,
+            'weeks'       => $weeks,
+            'week_start'  => $weekStart,
+            'week_end'    => $weekEnd,
+            'period_days' => $days,
+        );
+    }
+
+    /**
+     * Whole-percent share, rounded, with no answer when there is nothing to divide by.
+     * Pure so the contract can pin the rule instead of the SQL.
+     */
+    public static function share( int $part, int $whole ): ?int {
+        if ( $whole < 1 ) return null;
+        return (int) round( 100 * max( 0, min( $part, $whole ) ) / $whole );
+    }
+
+    /**
      * Collapse the rows that describe one progression.
      *
      * An introduction that converts keeps its confirmation row — the confirmation state stays

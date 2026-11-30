@@ -5549,6 +5549,10 @@ body.dzn-admin-page .dzn-coordination a.button-primary:focus-visible {
 .dzn-offer-row summary { display:flex; align-items:center; gap:14px; cursor:pointer; }
 .dzn-offer-row summary strong { min-inline-size:120px; }
 .dzn-offer-row summary small { margin-inline-start:auto; }
+.dzn-offer-row__stats { margin-block-start:14px; }
+.dzn-offer-row__stats .dzn-snapshot-stat { background:var(--dzn-surface); }
+.dzn-offer-row__legend { margin:10px 0 0; font-size:12px; color:var(--dzn-muted); }
+.dzn-enrolment__notice { margin:10px 0; padding:10px 12px; border-inline-start:4px solid var(--dzn-gold); border-radius:var(--dzn-radius-sm); background:var(--dzn-gold-soft); color:var(--dzn-warning); }
 .dzn-offer-edit { display:flex; flex-wrap:wrap; align-items:end; gap:12px; padding:18px 0 4px; }
 .dzn-offer-edit label { display:grid; gap:4px; }
 .dzn-stripe-environment { margin:20px 0; padding:18px; border:1px solid var(--dzn-border); border-radius:12px; background:var(--dzn-surface); }

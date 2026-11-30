@@ -53,6 +53,26 @@ $assert(str_contains($service, 'replaceOwnWeeklySchedule'), 'The canonical servi
 $assert(str_contains($service, 'copyOwnScheduleToAllInstruments'), 'The canonical service must expose the copy-to-all-instruments operation.');
 $assert(str_contains($service, 'retireOwnInstrumentRules'), 'The schedule replacement must retire only the selected instrument.');
 $assert(str_contains($service, 'saveInstrumentState'), 'The schedule replacement must persist the explicit/empty instrument state.');
+
+// Administrator parity. The workspace used to add one window per submit, so a
+// whole week cost one page reload per window per instrument. The batch editor is
+// only trustworthy while the administrative write stays atomic and scoped.
+$adminBatch = $read('src/Admin/Controller/TeacherAvailabilityBatchController.php');
+$workspaceView = $read('src/Admin/View/TeacherWorkspaceView.php');
+$assert(str_contains($service, 'public function replaceWeeklySchedule('), 'Administrators must replace one instrument week in one atomic write.');
+$assert(str_contains($service, 'public function copyScheduleToAllInstruments('), 'Administrators must copy one instrument schedule to every eligible instrument.');
+$assert(str_contains($service, 'teacher_admin_schedule_replaced'), 'The administrator replacement must record its own retirement reason.');
+$assert(str_contains($service, "in_array(\$ruleState, array('preferred', 'requestable'), true)"), 'A weekly window may only be preferred or requestable; blocked time is a dated exception.');
+$assert(str_contains($adminBatch, 'dzn_teacher_availability_batch'), 'The administrator editor must post to one guarded route.');
+$assert(str_contains($adminBatch, "current_user_can('dzn_manage_teacher_availability')"), 'The batch route must require the teacher-availability capability.');
+$assert(str_contains($adminBatch, 'check_admin_referer'), 'The batch route must verify its nonce.');
+$assert(str_contains($adminBatch, '#teacher-availability'), 'A batch save must return to the availability section instead of the top of the page.');
+$assert(str_contains($workspaceView, 'data-dzn-availability-form'), 'The workspace must render the whole-week availability form.');
+$assert(str_contains($workspaceView, 'windows['), 'The whole-week form must post every window in one request.');
+$assert(str_contains($workspaceView, 'data-dzn-availability-fill'), 'The form must offer repeating one day across every day.');
+$assert(str_contains($workspaceView, 'name="all_instruments"'), 'The form must offer applying the same hours to every instrument the Teacher teaches.');
+$assert(str_contains($workspaceView, "data-dzn-availability-row"), 'The editor must render window rows it can add to and remove from before the single submit.');
+$assert(!str_contains($workspaceView, 'RecordActionRenderer::renderSelected($record->id'), 'The workspace must not fall back to per-field submits.');
 $assert(str_contains($controller, 'dzn_teacher_availability_schedule'), 'The self-service controller must register the bulk schedule route.');
 $assert(str_contains($controller, 'dzn_teacher_availability_copy_all'), 'The self-service controller must register the copy-to-all route.');
 $assert(str_contains($bridge, 'dzn_theme_platform_teacher_availability_planner'), 'The portal model must build the planner payload.');

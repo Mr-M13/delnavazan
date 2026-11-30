@@ -58,11 +58,11 @@ final class RecordActionController {
             );
             $result = RecordActionRegistry::handle($key, $context, $input);
             $target = self::redirectTarget($key, $request);
-            self::redirect($target['page'], $target['record_id'], (string) ($result['message'] ?? 'Record action completed.'), false, $target['extra']);
+            self::redirect($target['page'], $target['record_id'], (string) ($result['message'] ?? 'Record action completed.'), false, $target['extra'], $target['fragment']);
         } catch (\Throwable $exception) {
             error_log('[Delnavazan record action] ' . $key . ' ' . get_class($exception));
             $target = self::redirectTarget($key, $request);
-            self::redirect($target['page'], $target['record_id'], self::safeMessage($exception), true, $target['extra']);
+            self::redirect($target['page'], $target['record_id'], self::safeMessage($exception), true, $target['extra'], $target['fragment']);
         }
     }
 
@@ -146,15 +146,18 @@ final class RecordActionController {
         };
     }
 
-    /** @return array{page:string,record_id:int,extra:array<string,string>} */
+    /** @return array{page:string,record_id:int,extra:array<string,string>,fragment:string} */
     private static function redirectTarget(string $key, array $request): array {
         if (in_array($key, array('teacher-approve-onboarding', 'teacher-return-onboarding', 'teacher-reject-onboarding'), true)) {
-            return array('page' => 'dzn-teachers-menu', 'record_id' => 0, 'extra' => array('view' => 'onboarding'));
+            return array('page' => 'dzn-teachers-menu', 'record_id' => 0, 'extra' => array('view' => 'onboarding'), 'fragment' => '');
         }
-        return array('page' => (string) $request['page'], 'record_id' => (int) $request['record_id'], 'extra' => array());
+        // Availability actions belong to one section of a very long record. Sending
+        // the operator back to the top of the page after a save lost their place.
+        $fragment = in_array($key, array('teacher-availability-profile', 'teacher-availability-rule'), true) ? 'teacher-availability' : '';
+        return array('page' => (string) $request['page'], 'record_id' => (int) $request['record_id'], 'extra' => array(), 'fragment' => $fragment);
     }
 
-    private static function redirect(string $page, int $recordId, string $message, bool $error, array $extra = array()): never {
+    private static function redirect(string $page, int $recordId, string $message, bool $error, array $extra = array(), string $fragment = ''): never {
         $args = array_merge(array(
             'page' => $page,
             'dzn_record_action_notice' => $message,
@@ -162,6 +165,7 @@ final class RecordActionController {
         ), $extra);
         if ($recordId > 0) $args['id'] = $recordId;
         $url = add_query_arg($args, admin_url('admin.php'));
+        if ($fragment !== '') $url .= '#' . $fragment;
         nocache_headers();
         if (wp_safe_redirect($url)) exit;
         wp_die(esc_html($message), 'Delnavazan', array('response' => $error ? 400 : 200, 'back_link' => true));

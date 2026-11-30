@@ -2645,6 +2645,38 @@ body.dzn-admin-page .dzn-coverage a.dzn-coverage__cell:focus-visible { color: va
   gap: 6px;
 }
 
+/* Weekly availability editor: one row per window, arranged before the single
+   submit. The grid keeps day and time columns aligned so a whole week can be
+   read at a glance instead of one saved window per page load. */
+.dzn-tw-availability-form {
+  display: block;
+}
+
+.dzn-tw-availability-grid {
+  margin-block: 6px 10px;
+}
+
+.dzn-tw-availability-grid td {
+  vertical-align: middle;
+}
+
+.dzn-tw-availability-grid select,
+.dzn-tw-availability-grid input[type="time"] {
+  min-inline-size: 120px;
+  max-inline-size: 200px;
+}
+
+.dzn-tw-availability-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-block: 6px 10px;
+}
+
+.dzn-tw-availability-editor[open] > summary {
+  color: var(--dzn-teal-deep);
+}
+
 .dzn-tw-inline-form {
   display: inline-flex;
   align-items: center;

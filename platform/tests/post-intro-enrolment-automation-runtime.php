@@ -307,11 +307,21 @@ $continuePrepared = function (string $uid, int $principal, string $plan = 'full'
         }
     } while (microtime(true) < $deadline);
     $final = $repository->preparationByUid($uid);
-    throw new RuntimeException('continue() kept refusing post_intro_invitation_not_ready; preparation state=' . (string) ($final->state ?? 'missing') . ' exception=' . (string) ($final->exception_code ?? ''));
+    throw new RuntimeException('continue() kept refusing post_intro_invitation_not_ready; preparation state=' . (string) ($final->state ?? 'missing') . ' exception=' . (string) ($final->exception_code ?? '') . ' detail=' . (string) ($final->exception_detail ?? ''));
 };
 
 // A. Delivered intro -> preparation, student payment action, verified settlement, activation.
-$mainWall = sprintf('04:%02d:00', 5 + (hexdec(substr($suffix, 0, 2)) % 50));
+//
+// The wall clock is not free to choose: the preparation holds the next weekly occurrence of this
+// intro as real Teacher capacity, and that hold lasts the standard course's duration plus buffer
+// (60 + 15 = 75 minutes), so a 04:mm intro occupies [04:mm, 05:mm + 15). Two fixture windows sit
+// beside it for the whole run: the automatic-attendance intro at 03:10 (its hold ends 04:25) and
+// the expiry intro at 06:0x-06:5x (its hold starts 06:05). A minute below 26 or above 50 therefore
+// makes one of those later preparations fail with teacher_slot_conflict, which is correct
+// behaviour from the service but a fixture collision here — the suite then reports a false
+// regression on an unrelated diff. 26-35 keeps a real margin on both sides and still tolerates a
+// 75- or 90-minute hold.
+$mainWall = sprintf('04:%02d:00', 26 + (hexdec(substr($suffix, 0, 2)) % 10));
 $main = $booking('main', 2, $mainWall);
 wp_set_current_user($teacherUser);
 $outcome = $preparations->recordTeacherOutcome($main['confirmation'], $teacherId, 'delivered', 'Synthetic delivered intro');
@@ -836,6 +846,8 @@ foreach (array('student_no_show', 'teacher_cancelled') as $index => $badOutcome)
 }
 
 // C. Expired reservation is terminal and requires admin intervention.
+// 06:05-06:5x is the earliest window that keeps this hold clear of the main intro's 04:26-05:41
+// continued slot; the main wall time comment above depends on this boundary.
 $expiredBooking = $booking('expired', 4, sprintf('06:%02d:00', 5 + (hexdec(substr($suffix, 2, 2)) % 50)));
 wp_set_current_user($teacherUser);
 $preparations->recordTeacherOutcome($expiredBooking['confirmation'], $teacherId, 'delivered', 'Synthetic expiry');
@@ -1296,6 +1308,8 @@ dzn_pia_assert((int) $unchangedChoice->policy_version === (int) $policySet['poli
 // 20-minute rule, and record the delivered outcome through the provider actor.
 // ---------------------------------------------------------------------------
 $autoBooking = $booking('auto-attendance', 3, '03:10:00', gmdate('Y-m-d', strtotime('+15 days')));
+// 03:10 + the 75-minute continued slot ends at 04:25, which is why the main intro above is held
+// inside 04:26-04:35 instead of the whole 04:0x-04:5x hour.
 $autoConfirmation = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}booking_request_confirmations WHERE uid=%s", $autoBooking['confirmation']));
 dzn_pia_assert($autoConfirmation !== null, 'auto-attendance confirmation required');
 $autoStart = (string) $autoConfirmation->starts_at_utc;

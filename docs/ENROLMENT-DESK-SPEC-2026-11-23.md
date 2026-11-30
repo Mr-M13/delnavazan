@@ -80,6 +80,19 @@ the create and open buttons — Class admin, intro, standard class, term, instru
 the capability that owns it. Nothing on this page writes: every button opens the surface that
 already owns the command.
 
+The public offer is judged, not just listed. Each instrument row carries four facts, and every one
+of them is the number an existing authority already owns, never a second definition:
+
+| Fact | Definition | Source |
+|---|---|---|
+| Active Teachers | Teachers the coverage atlas would offer this instrument now | `InstrumentCoverageClockReadService` |
+| Active Students | Students with a current enrolment and a current applicable term | same rule as the queue's Active term |
+| Bookable hours | Share of the 15-minute week grid at least one eligible Teacher can actually teach, over the next four weeks | `InstrumentCoverageMetrics` |
+| Intro → term | Requests created in the last 90 days that produced an Enrolment | `conversionReport()` |
+
+A percentage is rounded once from a real denominator; when there is nothing to divide by the chip
+reads `—` rather than `0%`, and a failed coverage read says so instead of inventing a number.
+
 ```
 Learner                    Instrument   Status                Next action              Updated
 بهجت السادات اردستانی      دف           Intro booked (24 Nov) Record outcome            2h

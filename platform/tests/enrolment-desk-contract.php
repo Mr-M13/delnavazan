@@ -333,4 +333,43 @@ $assert(
     'Rows without an identity must never be merged'
 );
 
+// 9. The public offer is judged, not just listed. An instrument row must carry how many
+//    Teachers the coverage atlas would offer it, how many Students hold a current term on it,
+//    how much of the week is actually bookable, and how often an intro on it became a term.
+//    Every number reuses the one existing definition: the coverage clock for bookable slots and
+//    Teacher eligibility, activeTerms() for a live term, conversionReport() for conversion.
+$deskView = $read('src/Admin/View/EnrolmentDeskView.php');
+$overview = $read('src/Admin/View/EnrolmentOverviewView.php');
+$contains($service, array(
+    'function instrumentStats(',
+    'function share(',
+    'InstrumentCoverageClockReadService',
+    'booking_requests r',
+    'post_intro_preparations pp',
+    'r.privacy_erased_at IS NULL',
+), 'Per-instrument facts must read the coverage clock and the canonical conversion join');
+$contains($service, array(
+    "t.lifecycle_state='current'",
+), 'Active Students must mean a current term, the same definition the Desk list uses');
+$contains($overview, array(
+    'function offerStats(',
+    'Active Teachers',
+    'Active Students',
+    'Bookable hours',
+    'Intro → term',
+    'dzn-offer-row__stats',
+), 'The offer panel must show the four operator facts per instrument');
+$contains($deskView, array(
+    "\$panels['instruments'] ?? array()",
+), 'The Desk must forward the instrument facts it read');
+$contains($controller, array(
+    '$read->instrumentStats()',
+    "current_user_can( 'dzn_manage_courses' )",
+), 'Instrument facts must only be read for the operators who can see the offer panel');
+// A percentage is a fraction of a real denominator, rounded once, and never a guess.
+$assert( $deskClass::share( 7, 12 ) === 58, 'Seven of twelve must read as 58 percent' );
+$assert( $deskClass::share( 0, 0 ) === null, 'Nothing to divide by must read as no number, not zero percent' );
+$assert( $deskClass::share( 0, 10 ) === 0, 'A real zero of ten must still read as zero percent' );
+$assert( $deskClass::share( 5, 4 ) === 100, 'A share can never exceed one hundred percent' );
+
 echo "Enrolment desk contract passed\n";

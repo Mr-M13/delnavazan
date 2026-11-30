@@ -290,7 +290,38 @@ $awaitPreparation = function (callable $lookup) use ($preparations): object {
     }
     return $preparation;
 };
-$continuePrepared = function (string $uid, int $principal, string $plan = 'full') use ($repository, $continuations, $awaitPreparation): array {
+/**
+ * Name the interval that blocked a preparation.
+ *
+ * A refused preparation historically reported only `teacher_slot_conflict`, which
+ * is the service being correct about a real collision but is indistinguishable from
+ * a fixture collision between two synthetic intros. Resolve the slot the
+ * preparation wanted and print every canonical and booking occupancy inside it, so
+ * the next failure names the fixture pair instead of needing a bisect.
+ */
+$explainConflict = function (object $preparation) use ($repository, $teacherId): string {
+    $text = 'state=' . (string) ($preparation->state ?? '') . ' code=' . (string) ($preparation->exception_code ?? '') . ' detail=' . (string) ($preparation->exception_detail ?? '');
+    try {
+        $introLessonId = (int) ($preparation->intro_lesson_id ?? 0);
+        $slot = $introLessonId > 0 ? $repository->slotAuthorityForIntro($introLessonId) : null;
+        if (!$slot) return $text . ' slot=unavailable';
+        $from = (string) $slot->starts_at_utc;
+        $until = (string) ($slot->occupied_ends_at_utc ?? $slot->ends_at_utc);
+        $text .= ' wanted=' . $from . '..' . $until;
+        foreach ((new \Delnavazan\Platform\Core\Application\CanonicalTeacherOccupancyReadService())->inRange($teacherId, $from, $until) as $row) {
+            $text .= ' | canonical=' . wp_json_encode($row);
+        }
+        foreach ((new \Delnavazan\Platform\Core\Infrastructure\Repository\TeacherBookingOccupancyQuery())->conflictsRange($teacherId, $from, $until) as $row) {
+            $text .= ' | booking=' . wp_json_encode($row);
+        }
+    } catch (Throwable $diagnosisError) {
+        // Diagnosis must never mask the failure it describes.
+        $text .= ' diagnosis-failed=' . $diagnosisError->getMessage();
+    }
+    return $text;
+};
+
+$continuePrepared = function (string $uid, int $principal, string $plan = 'full') use ($repository, $continuations, $awaitPreparation, $explainConflict): array {
     wp_set_current_user($principal);
     // continue() reads the row again, so a concurrent prepare() attempt can move it back to
     // `preparing` between our wait and the call. Retry the documented refusal for the same bounded
@@ -307,7 +338,7 @@ $continuePrepared = function (string $uid, int $principal, string $plan = 'full'
         }
     } while (microtime(true) < $deadline);
     $final = $repository->preparationByUid($uid);
-    throw new RuntimeException('continue() kept refusing post_intro_invitation_not_ready; preparation state=' . (string) ($final->state ?? 'missing') . ' exception=' . (string) ($final->exception_code ?? '') . ' detail=' . (string) ($final->exception_detail ?? ''));
+    throw new RuntimeException('continue() kept refusing post_intro_invitation_not_ready; ' . $explainConflict($final));
 };
 
 // A. Delivered intro -> preparation, student payment action, verified settlement, activation.
@@ -316,12 +347,10 @@ $continuePrepared = function (string $uid, int $principal, string $plan = 'full'
 // intro as real Teacher capacity, and that hold lasts the standard course's duration plus buffer
 // (60 + 15 = 75 minutes), so a 04:mm intro occupies [04:mm, 05:mm + 15). Two fixture windows sit
 // beside it for the whole run: the automatic-attendance intro at 03:10 (its hold ends 04:25) and
-// the expiry intro at 06:0x-06:5x (its hold starts 06:05). A minute below 26 or above 50 therefore
-// makes one of those later preparations fail with teacher_slot_conflict, which is correct
-// behaviour from the service but a fixture collision here — the suite then reports a false
-// regression on an unrelated diff. 26-35 keeps a real margin on both sides and still tolerates a
-// 75- or 90-minute hold.
-$mainWall = sprintf('04:%02d:00', 26 + (hexdec(substr($suffix, 0, 2)) % 10));
+// the expiry intro at 06:05 (its hold ends 07:20). The minute is fixed rather than random so a
+// failure is reproducible: 04:30 leaves five minutes above the 03:10 hold and twenty below the
+// 06:05 hold, and still tolerates a 75- or 90-minute hold.
+$mainWall = '04:30:00';
 $main = $booking('main', 2, $mainWall);
 wp_set_current_user($teacherUser);
 $outcome = $preparations->recordTeacherOutcome($main['confirmation'], $teacherId, 'delivered', 'Synthetic delivered intro');
@@ -740,7 +769,9 @@ dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}les
 
 
 // B. Availability is a real precondition: a delivered intro with no published slot is an admin exception.
-$noAvailWall = sprintf('07:%02d:00', 5 + (hexdec(substr($suffix, 4, 2)) % 50));
+// Fixed minutes keep every fixture band reproducible: the expiry hold ends 07:20, so 07:25
+// opens with a real margin instead of a random overlap.
+$noAvailWall = '07:25:00';
 $noAvailBooking = $booking('no-availability', 2, $noAvailWall);
 // Admin Classes/Academy must see a future confirmed intro before any Lesson exists. Move this
 // synthetic confirmation forward for the read-only assertion, then restore its delivery facts.
@@ -789,7 +820,7 @@ foreach (array(1, 2, 3, 4, 5, 6, 7) as $weekday) {
 }
 
 // C. Historical outcomes are outside the automation window.
-$cutoffBooking = $booking('cutoff', 2, sprintf('08:%02d:00', 5 + (hexdec(substr($suffix, 6, 2)) % 50)));
+$cutoffBooking = $booking('cutoff', 2, '08:45:00');
 $wpdb->update($p . 'booking_request_confirmations', array('starts_at_utc' => '2026-10-20 03:00:00', 'ends_at_utc' => '2026-10-20 03:30:00', 'local_wall_date' => '2026-10-20', 'local_wall_time' => '03:00:00'), array('uid' => $cutoffBooking['confirmation']));
 wp_set_current_user($teacherUser);
 $cutoffCaught = null;
@@ -846,9 +877,9 @@ foreach (array('student_no_show', 'teacher_cancelled') as $index => $badOutcome)
 }
 
 // C. Expired reservation is terminal and requires admin intervention.
-// 06:05-06:5x is the earliest window that keeps this hold clear of the main intro's 04:26-05:41
-// continued slot; the main wall time comment above depends on this boundary.
-$expiredBooking = $booking('expired', 4, sprintf('06:%02d:00', 5 + (hexdec(substr($suffix, 2, 2)) % 50)));
+// 06:05 keeps this hold (06:05-07:20) clear of the main intro's 04:30 continued slot and of the
+// no-availability intro at 07:25. Fixed so the band is reproducible.
+$expiredBooking = $booking('expired', 4, '06:05:00');
 wp_set_current_user($teacherUser);
 $preparations->recordTeacherOutcome($expiredBooking['confirmation'], $teacherId, 'delivered', 'Synthetic expiry');
 $expiredPrep = $repository->preparationByBooking($expiredBooking['request']);
@@ -892,7 +923,7 @@ wp_set_current_user($teacherUser);
 $preparations->recordTeacherOutcome($existingTermBooking['confirmation'], $teacherId, 'delivered', 'Synthetic existing-term delivery');
 $existingTermPrep = $repository->preparationByBooking((int) $existingTermBooking['request']);
 dzn_pia_assert($existingTermPrep !== null, 'existing-term preparation');
-dzn_pia_assert((string) $existingTermPrep->state === 'prepared', 'existing-term preparation must be prepared, got ' . (string) $existingTermPrep->state . ' (' . (string) ($existingTermPrep->exception_code ?? '') . ': ' . (string) ($existingTermPrep->exception_detail ?? '') . ')');
+dzn_pia_assert((string) $existingTermPrep->state === 'prepared', 'existing-term preparation must be prepared, got ' . $explainConflict($existingTermPrep));
 wp_set_current_user((int) $existingTermBooking['principal']);
 $continuePrepared((string) $existingTermPrep->uid, (int) $existingTermBooking['principal']);
 $existingTermPrep = $repository->preparationByBooking((int) $existingTermBooking['request']);
@@ -1405,7 +1436,7 @@ $discountBooking = $booking('discount', 2, '00:17:00');
 wp_set_current_user($teacherUser);
 $preparations->recordTeacherOutcome($discountBooking['confirmation'], $teacherId, 'delivered', 'Synthetic discount delivery');
 $discountPrep = $repository->preparationByBooking($discountBooking['request']);
-dzn_pia_assert($discountPrep !== null && (string) $discountPrep->state === 'prepared', 'discount preparation must be prepared, got ' . ($discountPrep ? (string) $discountPrep->state . ' (' . (string) ($discountPrep->exception_code ?? '') . ': ' . (string) ($discountPrep->exception_detail ?? '') . ')' : 'missing'));
+dzn_pia_assert($discountPrep !== null && (string) $discountPrep->state === 'prepared', 'discount preparation must be prepared, got ' . ($discountPrep ? $explainConflict($discountPrep) : 'missing'));
 wp_set_current_user((int) $discountBooking['principal']);
 $discountQuote = (new PostIntroPlanQuoteService())->forPreparation($discountPrep, (int) $discountPrep->student_id);
 $discountCard = (new \Delnavazan\Platform\Portals\PostIntroStudentReadService())->forStudent((int) $discountBooking['student']);

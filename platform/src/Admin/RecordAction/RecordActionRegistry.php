@@ -9,6 +9,7 @@ use Delnavazan\Platform\Core\Application\StudentWorkspaceReadService;
 use Delnavazan\Platform\Core\Application\TeacherAcceptingStateService;
 use Delnavazan\Platform\Core\Application\TeacherAvailabilityService;
 use Delnavazan\Platform\Core\Application\TeacherOnboardingService;
+use Delnavazan\Platform\Core\Application\TeacherWorkspaceReadService;
 use Delnavazan\Platform\Core\Application\TeachingEligibilityService;
 
 /**
@@ -779,20 +780,9 @@ final class RecordActionRegistry {
 
     /** @return array<string, string> Instruments this Teacher may currently be scheduled to teach. */
     private static function teacherInstrumentOptions(object $record): array {
-        global $wpdb;
-        $rows = $wpdb->get_results($wpdb->prepare(
-            "SELECT DISTINCT i.id, COALESCE(NULLIF(i.name_en,''),i.name_fa) name
-             FROM {$wpdb->prefix}instruments i
-             INNER JOIN {$wpdb->prefix}courses c ON c.instrument_id=i.id
-             INNER JOIN {$wpdb->prefix}teacher_course_eligibilities e ON e.course_id=c.id
-             WHERE e.teacher_id=%d AND e.status='active' AND c.status='active' AND c.archived_at IS NULL
-               AND i.status='active' AND i.archived_at IS NULL
-             ORDER BY name",
-            (int) ($record->id ?? 0)
-        ));
         $options = array('0' => 'All instruments (legacy)');
-        foreach (is_array($rows) ? $rows : array() as $row) {
-            $options[(string) (int) $row->id] = (string) ($row->name ?: 'Instrument #' . (int) $row->id);
+        foreach ((new TeacherWorkspaceReadService())->eligibleInstrumentOptions((int) ($record->id ?? 0)) as $id => $name) {
+            $options[(string) $id] = $name;
         }
         return $options;
     }

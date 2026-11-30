@@ -463,8 +463,9 @@ final class RecordActionRegistry {
                 'consequence' => 'The window becomes available for matching and scheduling decisions. Overlapping windows are refused.',
                 'fields' => static fn(object $record): array => array(
                     self::selectField('weekday', 'Day', array('1' => 'Monday', '2' => 'Tuesday', '3' => 'Wednesday', '4' => 'Thursday', '5' => 'Friday', '6' => 'Saturday', '7' => 'Sunday'), '1'),
-                    self::field('local_start_time', 'From', '', true, 'text', 'Local time, for example 09:00.'),
-                    self::field('local_end_time', 'To', '', true, 'text', 'Local time, for example 17:00.'),
+                    self::selectField('instrument_id', 'Instrument', self::teacherInstrumentOptions($record), '0', 'Choose the instrument whose planner should show this window. Legacy rules apply only until an instrument is configured.'),
+                    self::field('local_start_time', 'From', '', true, 'text', 'Local time in 24-hour HH:MM, for example 09:00.'),
+                    self::field('local_end_time', 'To', '', true, 'text', 'Local time in 24-hour HH:MM, for example 17:00. Use 24:00 for the end of the day.'),
                     self::selectField('state', 'Availability', array('requestable' => 'Available on request', 'preferred' => 'Preferred', 'blocked' => 'Unavailable'), 'requestable'),
                     self::field('timezone', 'Timezone', (string) ($record->availability_timezone ?? $record->timezone ?? ''), true, 'text', 'Must match the active availability profile timezone.'),
                 ),
@@ -735,6 +736,7 @@ final class RecordActionRegistry {
             'teacher-availability-rule' => self::run(static function () use ($context, $input): void {
                 (new TeacherAvailabilityService())->setRecurringRule(array(
                     'teacher_id' => $context->recordId(),
+                    'instrument_id' => (int) ($input['instrument_id'] ?? 0) ?: null,
                     'weekday' => (int) ($input['weekday'] ?? 0),
                     'local_start_time' => (string) ($input['local_start_time'] ?? ''),
                     'local_end_time' => (string) ($input['local_end_time'] ?? ''),
@@ -773,6 +775,26 @@ final class RecordActionRegistry {
     /** @param array<string, string> $options @return array<string, mixed> */
     private static function selectField(string $name, string $label, array $options, string $value = '', string $description = ''): array {
         return array('name' => $name, 'label' => $label, 'type' => 'select', 'options' => $options, 'value' => $value, 'required' => true, 'description' => $description);
+    }
+
+    /** @return array<string, string> Instruments this Teacher may currently be scheduled to teach. */
+    private static function teacherInstrumentOptions(object $record): array {
+        global $wpdb;
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT DISTINCT i.id, COALESCE(NULLIF(i.name_en,''),i.name_fa) name
+             FROM {$wpdb->prefix}instruments i
+             INNER JOIN {$wpdb->prefix}courses c ON c.instrument_id=i.id
+             INNER JOIN {$wpdb->prefix}teacher_course_eligibilities e ON e.course_id=c.id
+             WHERE e.teacher_id=%d AND e.status='active' AND c.status='active' AND c.archived_at IS NULL
+               AND i.status='active' AND i.archived_at IS NULL
+             ORDER BY name",
+            (int) ($record->id ?? 0)
+        ));
+        $options = array('0' => 'All instruments (legacy)');
+        foreach (is_array($rows) ? $rows : array() as $row) {
+            $options[(string) (int) $row->id] = (string) ($row->name ?: 'Instrument #' . (int) $row->id);
+        }
+        return $options;
     }
 
     /** @return array<int, array<string, mixed>> */

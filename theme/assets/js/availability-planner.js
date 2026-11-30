@@ -478,8 +478,11 @@
 		function selectRange(first, second) {
 			if (first === second) return;
 			// A span longer than half the dial is a midnight crossing, not an
-			// accidentally huge daytime range. Persist it as two same-day ranges.
-			if (Math.abs(first - second) > 720) {
+			// accidentally huge daytime range. Exactly half a day follows the
+			// click order: 12:00 then 00:00 means 12:00–24:00, while 00:00 then
+			// 12:00 means 00:00–12:00.
+			var span = Math.abs(first - second);
+			if (span > 720 || (span === 720 && first > second)) {
 				if (first > second) { addRange(first, 1440); addRange(0, second); }
 				else { addRange(second, 1440); addRange(0, first); }
 				return;

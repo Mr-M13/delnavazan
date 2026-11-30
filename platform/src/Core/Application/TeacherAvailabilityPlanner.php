@@ -158,6 +158,24 @@ final class TeacherAvailabilityPlanner {
         return sprintf('%02d:%02d', intdiv($minute, 60), $minute % 60);
     }
 
+    /**
+     * Normalize an operator- or Teacher-entered wall-clock time to HH:MM:SS.
+     *
+     * Accepts the formats the availability forms and historical onboarding form use:
+     * HH:MM, HHMM, HH:MM:SS, and 24:00 / 2400 when the value is an end time.
+     *
+     * @return string|null Null when the value is not a valid local time.
+     */
+    public static function localTime(string $value, bool $endOfDay = false): ?string {
+        $value = trim($value);
+        if ($value === '24:00:00') return '24:00:00';
+        if ($endOfDay && ($value === '24:00' || $value === '2400')) return '24:00:00';
+        if (preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D', $value) === 1) return $value . ':00';
+        if (preg_match('/^(?:[01][0-9]|2[0-3])[0-5][0-9]$/D', $value) === 1) return substr($value, 0, 2) . ':' . substr($value, 2) . ':00';
+        if (preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$/D', $value) === 1) return $value;
+        return null;
+    }
+
     /** @param list<array{start:int,end:int}> $intervals @return list<array{start:string,end:string}> */
     public static function clockIntervals(array $intervals): array {
         $out = array();

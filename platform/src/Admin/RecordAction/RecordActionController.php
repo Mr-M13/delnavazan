@@ -133,6 +133,15 @@ final class RecordActionController {
             'Record is not archived' => 'This record is not archived.',
             'Record is not archivable' => 'This record can no longer be archived.',
             'active_future_schedule_exists' => 'This Teacher has an active future schedule. Reschedule or release it before archiving.',
+            'Invalid local time' => 'Enter local times as 24-hour HH:MM (for example 09:00). Only an end time may be 24:00.',
+            'Local time required' => 'Enter both a start time and an end time as 24-hour HH:MM.',
+            'Availability end must follow start' => 'The end time must be after the start time. Enter an overnight window as two windows on the same day: 12:00–24:00 and 00:00–01:00.',
+            'IANA timezone required' => 'Enter the availability timezone as an IANA name such as Asia/Tehran.',
+            'Invalid IANA timezone' => 'Enter the availability timezone as an IANA name such as Asia/Tehran.',
+            'Active Teacher availability profile with matching timezone required' => 'Set this Teacher’s availability timezone first, then enter a time that matches it.',
+            'Recurring availability overlaps an existing interval on this weekday' => 'This window overlaps an existing availability window on that weekday.',
+            'Timezone cannot change while availability facts exist' => 'The availability timezone cannot change while availability windows exist. Remove those windows first.',
+            'Instrument is not eligible for this Teacher' => 'This Teacher is not eligible for that instrument. Add the course eligibility first.',
             default => 'The action could not be completed; no change was saved.',
         };
     }

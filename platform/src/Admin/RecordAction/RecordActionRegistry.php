@@ -9,6 +9,7 @@ use Delnavazan\Platform\Core\Application\StudentWorkspaceReadService;
 use Delnavazan\Platform\Core\Application\TeacherAcceptingStateService;
 use Delnavazan\Platform\Core\Application\TeacherAvailabilityService;
 use Delnavazan\Platform\Core\Application\TeacherOnboardingService;
+use Delnavazan\Platform\Core\Application\TeacherWorkspaceReadService;
 use Delnavazan\Platform\Core\Application\TeachingEligibilityService;
 
 /**
@@ -463,8 +464,9 @@ final class RecordActionRegistry {
                 'consequence' => 'The window becomes available for matching and scheduling decisions. Overlapping windows are refused.',
                 'fields' => static fn(object $record): array => array(
                     self::selectField('weekday', 'Day', array('1' => 'Monday', '2' => 'Tuesday', '3' => 'Wednesday', '4' => 'Thursday', '5' => 'Friday', '6' => 'Saturday', '7' => 'Sunday'), '1'),
-                    self::field('local_start_time', 'From', '', true, 'text', 'Local time, for example 09:00.'),
-                    self::field('local_end_time', 'To', '', true, 'text', 'Local time, for example 17:00.'),
+                    self::selectField('instrument_id', 'Instrument', self::teacherInstrumentOptions($record), '0', 'Choose the instrument whose planner should show this window. Legacy rules apply only until an instrument is configured.'),
+                    self::field('local_start_time', 'From', '', true, 'text', 'Local time in 24-hour HH:MM, for example 09:00.'),
+                    self::field('local_end_time', 'To', '', true, 'text', 'Local time in 24-hour HH:MM, for example 17:00. Use 24:00 for the end of the day.'),
                     self::selectField('state', 'Availability', array('requestable' => 'Available on request', 'preferred' => 'Preferred', 'blocked' => 'Unavailable'), 'requestable'),
                     self::field('timezone', 'Timezone', (string) ($record->availability_timezone ?? $record->timezone ?? ''), true, 'text', 'Must match the active availability profile timezone.'),
                 ),
@@ -735,6 +737,7 @@ final class RecordActionRegistry {
             'teacher-availability-rule' => self::run(static function () use ($context, $input): void {
                 (new TeacherAvailabilityService())->setRecurringRule(array(
                     'teacher_id' => $context->recordId(),
+                    'instrument_id' => (int) ($input['instrument_id'] ?? 0) ?: null,
                     'weekday' => (int) ($input['weekday'] ?? 0),
                     'local_start_time' => (string) ($input['local_start_time'] ?? ''),
                     'local_end_time' => (string) ($input['local_end_time'] ?? ''),
@@ -773,6 +776,15 @@ final class RecordActionRegistry {
     /** @param array<string, string> $options @return array<string, mixed> */
     private static function selectField(string $name, string $label, array $options, string $value = '', string $description = ''): array {
         return array('name' => $name, 'label' => $label, 'type' => 'select', 'options' => $options, 'value' => $value, 'required' => true, 'description' => $description);
+    }
+
+    /** @return array<string, string> Instruments this Teacher may currently be scheduled to teach. */
+    private static function teacherInstrumentOptions(object $record): array {
+        $options = array('0' => 'All instruments (legacy)');
+        foreach ((new TeacherWorkspaceReadService())->eligibleInstrumentOptions((int) ($record->id ?? 0)) as $id => $name) {
+            $options[(string) $id] = $name;
+        }
+        return $options;
     }
 
     /** @return array<int, array<string, mixed>> */

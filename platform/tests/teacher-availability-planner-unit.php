@@ -34,6 +34,27 @@ $expectInvalid(static fn() => TeacherAvailabilityPlanner::normalizeRanges(array(
 $assert(TeacherAvailabilityPlanner::clock(480) === '08:00', '08:00 must round-trip through the clock helper.');
 $assert(TeacherAvailabilityPlanner::clock(1440) === '24:00', 'The end of the day must render as 24:00.');
 
+// Operator/Teacher input formats: the admin form asks for HH:MM, and historical
+// onboarding asked for HHMM. Both must reach the service as HH:MM:SS.
+$assert(TeacherAvailabilityPlanner::localTime('09:00') === '09:00:00', 'HH:MM must normalise to HH:MM:SS.');
+$assert(TeacherAvailabilityPlanner::localTime('0900') === '09:00:00', 'HHMM must normalise to HH:MM:SS.');
+$assert(TeacherAvailabilityPlanner::localTime('09:00:00') === '09:00:00', 'HH:MM:SS must pass through unchanged.');
+$assert(TeacherAvailabilityPlanner::localTime('24:00', true) === '24:00:00', '24:00 must be accepted as an end time.');
+$assert(TeacherAvailabilityPlanner::localTime('2400', true) === '24:00:00', '2400 must be accepted as an end time.');
+$assert(TeacherAvailabilityPlanner::localTime('24:00') === null, '24:00 must not be accepted as a start time.');
+$assert(TeacherAvailabilityPlanner::localTime('25:00') === null, 'An out-of-range hour must be refused.');
+$assert(TeacherAvailabilityPlanner::localTime('9:00') === null, 'A single-digit hour must be refused.');
+
+// The teacher’s requested window is two same-day ranges: noon to midnight,
+// then midnight to 01:00. The planner must accept that pair.
+$overnight = TeacherAvailabilityPlanner::normalizeRanges(array(
+	array('weekday' => 6, 'start' => '12:00', 'end' => '24:00'),
+	array('weekday' => 6, 'start' => '00:00', 'end' => '01:00'),
+));
+$assert(count($overnight) === 2, 'Noon–midnight plus midnight–01:00 must be accepted as two ranges.');
+$assert($overnight[0]['start'] === 0 && $overnight[0]['end'] === 60, 'The 00:00–01:00 range must normalize to 0–60 minutes.');
+$assert($overnight[1]['start'] === 720 && $overnight[1]['end'] === 1440, 'The 12:00–24:00 range must normalize to 720–1440 minutes.');
+
 $merged = TeacherAvailabilityPlanner::mergeIntervals(array(
 	array('start' => 480, 'end' => 600),
 	array('start' => 600, 'end' => 720),

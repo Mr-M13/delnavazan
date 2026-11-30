@@ -57,14 +57,23 @@ final class TeacherAvailabilityService {
         $instrument = Normalizer::id($instrumentId);
         $this->assertInstrumentForTeacher($teacher, $instrument);
         $normalized = TeacherAvailabilityPlanner::normalizeRanges($ranges);
-        $profile = $this->repo->profile($teacher);
-        if (!$profile || (string) $profile->status !== 'active') throw new \InvalidArgumentException('Active availability profile required');
-        $timezone = $this->authorityTimezone((string) $profile->timezone);
         $now = current_time('mysql', true);
         $actor = (int) get_current_user_id();
         $this->repo->begin();
         try {
-            $this->usableTeacher($teacher);
+            $teacherRow = $this->usableTeacher($teacher);
+            $profile = $this->repo->profileForUpdate($teacher);
+            if (!$profile) {
+                // An active Teacher can predate the availability profile table or be
+                // left without a profile by an interrupted onboarding write. Create it
+                // from the Teacher's own canonical timezone so the planner is not a
+                // dead end; this does not change the timezone authority.
+                $timezone = $this->authorityTimezone((string) ($teacherRow->timezone ?? ''));
+                $this->repo->saveProfile($teacher, $timezone, 'active', 'teacher_self_service_profile', $now, $actor);
+                $profile = $this->repo->profileForUpdate($teacher);
+            }
+            if (!$profile || (string) $profile->status !== 'active') throw new \InvalidArgumentException('Active availability profile required');
+            $timezone = $this->authorityTimezone((string) $profile->timezone);
             $profile = $this->profileForMutation($teacher, $timezone);
             // Retire only this instrument's active rules. Legacy/unscoped rules and
             // other instruments are deliberately untouched.
@@ -350,7 +359,7 @@ final class TeacherAvailabilityService {
     }
 
     private function rule(array $input): array {
-        $teacher = Normalizer::id( $input['teacher_id'] ?? null ); $weekday = Normalizer::count( $input['weekday'] ?? null, 1, 7 ); $timezone = $this->timezone( $input['timezone'] ?? null ); $start = $this->time( $input['local_start_time'] ?? null ); $endInput = trim((string)($input['local_end_time'] ?? '')); $end = $endInput === '2400' ? '24:00:00' : $this->time( $endInput );
+        $teacher = Normalizer::id( $input['teacher_id'] ?? null ); $weekday = Normalizer::count( $input['weekday'] ?? null, 1, 7 ); $timezone = $this->timezone( $input['timezone'] ?? null ); $start = $this->time( $input['local_start_time'] ?? null ); $end = $this->endTime( $input['local_end_time'] ?? null );
         // Validate a representative date as well as same-day half-open ordering.
         AvailabilityLocalTime::interval( '2026-01-05', $start, $end, $timezone );
         $instrument = array_key_exists('instrument_id',$input) && $input['instrument_id'] !== '' && $input['instrument_id'] !== null ? Normalizer::id($input['instrument_id']) : null;
@@ -358,7 +367,7 @@ final class TeacherAvailabilityService {
     }
     private function exception(array $input): array {
         $teacher = Normalizer::id( $input['teacher_id'] ?? null ); $timezone = $this->timezone( $input['timezone'] ?? null ); $date = AvailabilityLocalTime::date( (string) ( $input['local_date'] ?? '' ) ); $allDay = ! empty( $input['all_day'] ) ? 1 : 0; $state = $this->state( $input['state'] ?? null );
-        if ( $allDay ) { $start = '00:00:00'; $end = '00:00:00'; AvailabilityLocalTime::fullDay( $date, $timezone ); } else { $start = $this->time( $input['local_start_time'] ?? null ); $end = $this->time( $input['local_end_time'] ?? null ); AvailabilityLocalTime::interval( $date, $start, $end, $timezone ); }
+        if ( $allDay ) { $start = '00:00:00'; $end = '00:00:00'; AvailabilityLocalTime::fullDay( $date, $timezone ); } else { $start = $this->time( $input['local_start_time'] ?? null ); $end = $this->endTime( $input['local_end_time'] ?? null ); AvailabilityLocalTime::interval( $date, $start, $end, $timezone ); }
         return array( 'id' => Normalizer::id( $input['id'] ?? null, false ), 'teacher_id' => $teacher, 'local_date' => $date, 'all_day' => $allDay, 'local_start_time' => $start, 'local_end_time' => $end, 'state' => $state, 'timezone' => $timezone, 'status' => Normalizer::one( $input['status'] ?? 'active', array( 'active', 'inactive' ), 'availability exception status' ), 'reason_code' => Normalizer::text( $input['reason_code'] ?? null, 64 ) );
     }
     private function profileForMutation(int $teacher, string $timezone): object { $this->usableTeacher( $teacher ); $profile = $this->repo->profileForUpdate( $teacher ); if ( ! $profile || $profile->status !== 'active' || $profile->timezone !== $timezone ) throw new \InvalidArgumentException( 'Active Teacher availability profile with matching timezone required' ); return $profile; }
@@ -368,7 +377,21 @@ final class TeacherAvailabilityService {
     private function selfServiceTeacher(): int { $user=(int)get_current_user_id();if($user<1)throw new \RuntimeException('Unauthorized');$teacher=$this->repo->activeTeacherIdForUser($user)??$this->repo->onboardingTeacherIdForUser($user);if(!$teacher)throw new \RuntimeException('Linked Teacher required');return $teacher; }
     private function admin(): void { if ( ! current_user_can( 'dzn_manage_teacher_availability' ) ) throw new \RuntimeException( 'Unauthorized' ); }
     private function timezone(mixed $value): string { $timezone = Normalizer::timezone( $value ); if ( ! $timezone ) throw new \InvalidArgumentException( 'IANA timezone required' ); return $timezone; }
-    private function time(mixed $value): string { $time = Normalizer::time( $value ); if ( ! $time ) throw new \InvalidArgumentException( 'Local time required' ); return $time; }
+    private function time(mixed $value): string {
+        $raw = trim((string) $value);
+        if ( $raw === '' ) throw new \InvalidArgumentException( 'Local time required' );
+        $time = TeacherAvailabilityPlanner::localTime( $raw );
+        if ( ! $time ) throw new \InvalidArgumentException( 'Invalid local time' );
+        return $time;
+    }
+    /** End times additionally accept 24:00 / 2400 as the end of the weekday. */
+    private function endTime(mixed $value): string {
+        $raw = trim((string) $value);
+        if ( $raw === '' ) throw new \InvalidArgumentException( 'Local time required' );
+        $time = $raw === '2400' ? '24:00:00' : TeacherAvailabilityPlanner::localTime( $raw, true );
+        if ( ! $time ) throw new \InvalidArgumentException( 'Invalid local time' );
+        return $time;
+    }
     private function rejectOverlap(array $d): void { foreach ($this->repo->activeRulesForUpdate((int)$d['teacher_id'], $d['instrument_id']) as $rule) { if ((int)$rule->weekday !== (int)$d['weekday'] || (int)$rule->id === (int)($d['id'] ?? 0)) continue; $sameRule = (string)$rule->timezone === (string)$d['timezone'] && (string)$rule->local_start_time === (string)$d['local_start_time'] && (string)$rule->local_end_time === (string)$d['local_end_time'] && (string)$rule->state === (string)$d['state']; if (TeacherAvailabilityPlanner::recurringWindowConflict( array( 'local_start_time' => $d['local_start_time'], 'local_end_time' => $d['local_end_time'], 'timezone' => $d['timezone'] ), array( 'local_start_time' => (string)$rule->local_start_time, 'local_end_time' => (string)$rule->local_end_time, 'timezone' => (string)$rule->timezone, 'state' => (string)$rule->state ), $sameRule ) ) throw new \InvalidArgumentException('Recurring availability overlaps an existing interval on this weekday'); } }
     private function editableOwnRule(int $teacher,int $id,?int $instrument,string $now): object { $row=$this->repo->ruleForUpdate($id); if(!$row||(int)$row->teacher_id!==$teacher||(string)$row->status!=='active')throw new \InvalidArgumentException('Active availability rule not found'); if($instrument===null||$row->instrument_id!==null){if($instrument!==null&&$row->instrument_id!==null&&(int)$row->instrument_id!==$instrument)throw new \InvalidArgumentException('Availability rule belongs to another instrument');return $row;} $this->prepareInstrument($teacher,$instrument,$now); foreach($this->repo->activeRules($teacher,$instrument) as $candidate)if((int)$candidate->weekday===(int)$row->weekday&&(string)$candidate->local_start_time===(string)$row->local_start_time&&(string)$candidate->local_end_time===(string)$row->local_end_time&&(string)$candidate->state===(string)$row->state&&(string)$candidate->timezone===(string)$row->timezone)return $this->repo->ruleForUpdate((int)$candidate->id); throw new \InvalidArgumentException('Instrument availability rule not found'); }
     private function prepareInstrument(int $teacher,int $instrument,string $now):void { $this->assertInstrumentForTeacher($teacher,$instrument); if($this->repo->instrumentConfigured($teacher,$instrument))return; foreach($this->repo->activeRules($teacher,null) as $legacy){if($legacy->instrument_id!==null)continue;$copy=get_object_vars($legacy);unset($copy['id'],$copy['created_at'],$copy['updated_at'],$copy['created_by'],$copy['updated_by'],$copy['version']);$copy['instrument_id']=$instrument;$copy['reason_code']='instrument_schedule_migrated';$this->repo->saveRule($copy,$now,get_current_user_id());} $this->repo->saveInstrumentState($teacher,$instrument,$now,get_current_user_id()); }

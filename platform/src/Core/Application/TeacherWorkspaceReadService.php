@@ -359,6 +359,28 @@ final class TeacherWorkspaceReadService {
         );
     }
 
+    /** @return array<int, string> Instruments this Teacher may currently be scheduled to teach. */
+    public function eligibleInstrumentOptions(int $teacherId): array {
+        global $wpdb;
+        $p = $wpdb->prefix . 'dzn_';
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT DISTINCT i.id, COALESCE(NULLIF(i.name_en,''),NULLIF(i.name_fa,'')) name
+             FROM {$p}courses c
+             INNER JOIN {$p}instruments i ON i.id=c.instrument_id
+             INNER JOIN {$p}teacher_course_eligibilities e ON e.course_id=c.id
+             WHERE e.teacher_id=%d AND e.status='active'
+               AND (e.effective_from IS NULL OR e.effective_from<=UTC_TIMESTAMP())
+               AND (e.effective_until IS NULL OR e.effective_until>UTC_TIMESTAMP())
+               AND c.status='active' AND c.archived_at IS NULL
+               AND i.status='active' AND i.archived_at IS NULL
+             ORDER BY name",
+            $teacherId
+        )) ?: array();
+        $options = array();
+        foreach ($rows as $row) $options[(int) $row->id] = (string) ($row->name !== '' ? $row->name : 'Instrument #' . (int) $row->id);
+        return $options;
+    }
+
     /** @return list<object> Active and historical course eligibility rows with catalogue labels. */
     private function eligibility(int $teacherId): array {
         global $wpdb;

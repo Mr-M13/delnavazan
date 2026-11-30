@@ -15,6 +15,7 @@ $script = $read('../theme/assets/js/availability-planner.js');
 $style = $read('../theme/assets/css/availability-planner.css');
 $service = $read('src/Core/Application/TeacherAvailabilityService.php');
 $controller = $read('src/Portals/TeacherAvailabilitySelfServiceController.php');
+$admin = $read('src/Admin/RecordAction/RecordActionRegistry.php');
 $bridge = $read('../theme/inc/platform-bridge.php');
 
 $assert(str_contains($account, "'availability-planner'"), 'The account screen must render the interactive availability planner.');
@@ -58,5 +59,13 @@ $assert(str_contains($bridge, 'dzn_theme_platform_teacher_availability_planner')
 $assert(str_contains($bridge, 'dzn_theme_platform_teacher_coverage_clock'), 'The planner must reuse the canonical teacher coverage clock data.');
 $assert(str_contains($bridge, 'dzn_theme_platform_teacher_booked_bands') && str_contains($bridge, "'booked_bands'"), 'The planner must expose the Teacher-local existing-class bands.');
 $assert(str_contains($bridge, 'dzn_theme_platform_teacher_golden_windows'), 'Golden Hour bands must come from the configured effective-dated policy.');
+
+$assert(str_contains($service, 'TeacherAvailabilityPlanner::localTime'), 'Availability input must accept HH:MM and HHMM as well as HH:MM:SS.');
+$assert(str_contains($service, '$this->endTime('), 'Rule and exception end times must accept 24:00 and 2400 as end of day.');
+$assert(str_contains($script, 'span === 720 && first > second'), 'Exactly half a day must follow the click order at midnight.');
+$assert(str_contains($admin, "self::selectField('instrument_id'"), 'The admin rule form must scope the window to an instrument.');
+$assert(str_contains($admin, 'Use 24:00 for the end of the day.'), 'The admin rule form must document the end-of-day input.');
+$assert(str_contains($controller, 'availabilityError'), 'Self-service failures must surface an actionable sentence.');
+$assert(str_contains($service, 'teacher_self_service_profile'), 'A missing availability profile must be bootstrapped from the Teacher timezone.');
 
 echo "teacher-availability-planner-contract: OK\n";

@@ -262,7 +262,7 @@ $notContains($controller, array(
 // 8. One progression, not two records. A converted introduction keeps its confirmation row (the
 //    state stays "confirmed" after the lesson) and also owns a live term, so the Desk listed the
 //    same person twice: an intro row with no term facts and a term row with no intro. The journey
-//    is one record, and the person page must show the term the intro produced. See OPS-31.
+//    is one record, and the person page must show the term the intro produced.
 $contains($service, array(
     'function onePerProgression(',
     'function progressionKey(',

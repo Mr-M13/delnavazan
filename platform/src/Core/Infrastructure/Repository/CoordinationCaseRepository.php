@@ -28,7 +28,7 @@ final class CoordinationCaseRepository {
     public function transitionCase( object $case, string $state, string $reason, int $actor, string $now ): int {
         global $wpdb;
         $data = array( 'state' => $state, 'state_reason_code' => $reason, 'version' => (int) $case->version + 1, 'updated_at' => $now, 'updated_by' => $actor );
-        if ( in_array( $state, array( 'withdrawn', 'declined', 'unable_to_arrange', 'abandoned' ), true ) ) { $data['closed_at'] = $now; $data['closed_by'] = $actor; }
+        if ( in_array( $state, array( 'withdrawn', 'declined', 'unable_to_arrange', 'abandoned', 'student_no_show' ), true ) ) { $data['closed_at'] = $now; $data['closed_by'] = $actor; }
         $changed = $wpdb->update( $this->prefix . 'coordination_cases', $data, array( 'id' => $case->id, 'version' => $case->version ) );
         if ( $changed === false ) throw new \RuntimeException( 'Coordination Case persistence failed' );
         if ( $changed !== 1 ) throw new \RuntimeException( 'Coordination Case changed concurrently' );

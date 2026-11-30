@@ -5,6 +5,7 @@ use Delnavazan\Platform\Admin\View\CoordinationWorkspaceView;
 use Delnavazan\Platform\Core\Application\BookingRequestMatchAssessmentService;
 use Delnavazan\Platform\Core\Application\CoordinationCapabilities;
 use Delnavazan\Platform\Core\Application\IntroLessonLifecycleService;
+use Delnavazan\Platform\Core\Application\IntroStudentNoShowService;
 use Delnavazan\Platform\Core\Application\CoordinationCaseService;
 use Delnavazan\Platform\Core\Application\CoordinationWorkspaceReadService;
 use Delnavazan\Platform\Core\Application\EnrolmentConversionService;
@@ -43,6 +44,7 @@ final class CoordinationCaseController {
         'declined' => 'Declined',
         'unable_to_arrange' => 'Unable to arrange',
         'abandoned' => 'Abandoned',
+        'student_no_show' => 'Student no-show',
     );
     private const CANDIDATE_STATES = array(
         'unreviewed' => 'Not yet reviewed',
@@ -245,6 +247,15 @@ final class CoordinationCaseController {
                 $notificationId = self::id($raw['notification_id'] ?? null);
                 $result = (new NotificationManualDeliveryService())->retry($notificationId, 'coordination-retry:' . $notificationId . ':' . wp_generate_uuid4());
                 return $result['replayed'] ? 'That exact notification retry was already recorded; it remains queued.' : 'The exact eligible notification was queued for one retry. Provider acceptance and delivery remain separate states.';
+            case 'intro_no_show':
+                self::requireCap('dzn_manage_booking_request_coordination');
+                $result = (new IntroStudentNoShowService())->close(
+                    $requestId,
+                    'coordination-no-show:' . $caseId . ':' . wp_generate_uuid4(),
+                    self::text($raw['note'] ?? ''),
+                    self::idOrZero($raw['expected_confirmation_id'] ?? null)
+                );
+                return (string) $result['message'];
             case 'intro_cancel':
                 self::requireCap('dzn_manage_booking_request_coordination');
                 $result = (new IntroLessonLifecycleService())->cancel(
@@ -503,6 +514,30 @@ final class CoordinationCaseController {
             'Candidate Teacher changed concurrently' => 'Another administrator changed this candidate. Reload and review the current version before retrying.',
             'Proposal Version changed concurrently' => 'The Proposal changed while you were working. Reload and review the current version.',
             'Teacher assent changed concurrently' => 'The Teacher agreement changed while you were working. Reload and review the current version.',
+            'intro_no_show_note_required' => 'Record what happened: a Student no-show needs a short note before the booking can be closed.',
+            'intro_no_show_before_end' => 'The agreed introductory time has not finished yet. A no-show can only be recorded after it has passed.',
+            'intro_no_show_before_window' => 'This older introduction is outside the supported outcome window, so it cannot be closed as a no-show here.',
+            'intro_no_show_not_applicable' => 'This introductory booking is not in a state that can be closed as a Student no-show.',
+            'intro_booking_confirmation_required' => 'This booking has no confirmed introductory time, so no no-show can be recorded against it.',
+            'intro_booking_unavailable' => 'This booking has been privacy-erased or archived and cannot be changed.',
+            'intro_booking_not_confirmed' => 'The introductory booking is no longer confirmed, so a new outcome cannot be recorded.',
+            'intro_not_finished' => 'The introductory time has not finished yet, so its outcome cannot be recorded.',
+            'intro_outcome_already_recorded' => 'An introductory outcome is already recorded for this booking. If it is wrong, correct the recorded outcome first; closing as a no-show then reclassifies the closure.',
+            'intro_closure_evidence_missing' => 'The recorded closure for this introduction is incomplete, so it cannot be reclassified automatically. Review the booking record.',
+            'intro_correction_note_required' => 'Explain the correction in a short note before the recorded outcome can be changed.',
+            'intro_correction_outcome_invalid' => 'Choose one of the supported corrected outcomes.',
+            'intro_outcome_not_recorded' => 'No introductory outcome is recorded for this booking yet.',
+            'intro_outcome_unchanged' => 'The corrected outcome is the same as the recorded outcome; nothing was changed.',
+            'intro_correction_not_allowed' => 'Only a recorded "delivered" outcome can be corrected. Correcting any other outcome needs a separate operator decision.',
+            'intro_correction_outside_scope' => 'This introduction has already advanced into an Enrolment, arrangement, proposal, offer, hold or scheduled lesson, so it cannot be corrected automatically.',
+            'intro_correction_lesson_missing' => 'The introductory lesson created by the recorded outcome could not be found; reload and review the booking record.',
+            'intro_correction_lesson_changed' => 'The introductory lesson changed while you were correcting the outcome; no change was saved.',
+            'intro_outcome_changed_concurrently' => 'The recorded outcome changed while you were correcting it. Reload and review the current record.',
+            'intro_correction_audit_failed' => 'The correction could not be audited, so it was not applied.',
+            'intro_booking_not_found' => 'That introductory booking could not be found.',
+            'Booking request changed concurrently' => 'The booking request changed while you were working. Reload and review the current state before retrying.',
+            'Booking cancellation changed concurrently' => 'The recorded closure changed while you were working. Reload and review the current state before retrying.',
+            'Booking confirmation changed concurrently' => 'The booking confirmation changed while you were working. Reload and review the current time before retrying.',
         );
         if (isset($map[$message])) return $map[$message];
         if (preg_match('/^(?:The|A|An|This|No|Choose|Resolve|Record|Verified|Confirm|Select|Enter|Cannot|Final|Teacher|Student|Enrolment|Proposal|Guardian|Another)\b.{8,260}$/u', $message) === 1) return $message;

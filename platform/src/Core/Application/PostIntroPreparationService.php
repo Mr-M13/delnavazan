@@ -20,6 +20,8 @@ final class PostIntroPreparationService {
     public const OUTCOME_TEACHER_CANCELLED = 'teacher_cancelled';
     public const OUTCOME_STUDENT_CANCELLED = 'student_cancelled';
     public const SOURCE_PROVIDER = 'provider_evidence';
+    /** Source of an outcome corrected by an Administrator after it was recorded wrongly. */
+    public const SOURCE_CORRECTION = 'admin_correction';
 
     private PostIntroRepository $repository;
 
@@ -104,6 +106,145 @@ final class PostIntroPreparationService {
         }
         $prepared = $this->prepare($id);
         return array('outcome_id' => (int) $id, 'created' => $created, 'state' => (string) $prepared['state']);
+    }
+
+    /**
+     * Correct an introductory outcome that was recorded wrongly.
+     *
+     * Only a `delivered` record can be corrected, and only while the preparation it started
+     * has not advanced past its own checkpoint (no Enrolment, arrangement, proposal, offer,
+     * hold or slot authority). The lesson the wrong outcome created is withdrawn, never
+     * deleted: it stays as evidence with `status='cancelled'`. The corrected outcome and its
+     * audit event are written in one transaction, so the history of what was believed and
+     * what was corrected stays append-only and complete.
+     *
+     * @return array{outcome_id:int,previous_outcome:string,outcome:string,lesson_id:int,state:string}
+     */
+    public function correctOutcome(int $requestId, int $administratorUserId, string $outcome, string $note): array {
+        if (!current_user_can('dzn_manage_post_intro_automation') || !current_user_can('dzn_manage_booking_request_coordination')) throw new \RuntimeException('Unauthorized');
+        if ($requestId < 1 || $administratorUserId < 1) throw new \InvalidArgumentException('Booking request and administrator are required');
+        $note = trim($note);
+        if (mb_strlen($note) < 3 || mb_strlen($note) > 500) throw new \InvalidArgumentException('intro_correction_note_required');
+        $outcome = sanitize_key($outcome);
+        if (!in_array($outcome, array(self::OUTCOME_STUDENT_NO_SHOW, self::OUTCOME_TEACHER_CANCELLED, self::OUTCOME_STUDENT_CANCELLED), true)) throw new \InvalidArgumentException('intro_correction_outcome_invalid');
+
+        global $wpdb;
+        $now = gmdate('Y-m-d H:i:s');
+        $previousOutcome = '';
+        $lessonId = 0;
+        $residualSlotAuthorities = array();
+        if ($wpdb->query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED') === false || $wpdb->query('START TRANSACTION') === false) throw new \RuntimeException('intro_correction_transaction_failed');
+        try {
+            $existing = $this->repository->outcomeByBooking($requestId, true);
+            if (!$existing) throw new \InvalidArgumentException('intro_outcome_not_recorded');
+            $previousOutcome = (string) $existing->outcome;
+            if ($previousOutcome === $outcome) throw new \InvalidArgumentException('intro_outcome_unchanged');
+            if ($previousOutcome !== self::OUTCOME_DELIVERED) throw new \InvalidArgumentException('intro_correction_not_allowed');
+            $confirmation = $this->repository->confirmationById((int) $existing->confirmation_id);
+            if (!$confirmation) throw new \InvalidArgumentException('intro_booking_not_found');
+            if ($confirmation->privacy_erased_at !== null) throw new \InvalidArgumentException('intro_booking_unavailable');
+
+            $preparation = $this->repository->preparationByBooking($requestId, true);
+            $this->assertCorrectionScope($preparation);
+            if ($preparation) {
+                $lessonId = (int) ($preparation->intro_lesson_id ?? 0);
+                if ($lessonId > 0) {
+                    $withdrawn = $this->withdrawIntroLesson($lessonId, $requestId, $administratorUserId, $now);
+                    $residualSlotAuthorities = $withdrawn['residual_slot_authority_ids'];
+                }
+            }
+
+            $this->repository->correctOutcome((int) $existing->id, self::OUTCOME_DELIVERED, $outcome, mb_substr('Correction: ' . $note, 0, 500), self::SOURCE_CORRECTION, $administratorUserId, $now);
+            if ($preparation) {
+                $this->repository->updatePreparation((int) $preparation->id, array(
+                    'state' => 'preparing',
+                    'intro_lesson_id' => null,
+                    'exception_code' => null,
+                    'exception_detail' => null,
+                    'prepared_at' => null,
+                    'student_action_at' => null,
+                    'teacher_notified_at' => null,
+                    'last_attempt_at' => $now,
+                    'updated_at' => $now,
+                ));
+            }
+            $this->repository->insertAuditEvent(array(
+                'aggregate_type' => 'booking_request',
+                'aggregate_id' => $requestId,
+                'event_type' => 'booking_request.intro_outcome_corrected',
+                'actor_type' => 'administrator',
+                'actor_id' => $administratorUserId,
+                'reason_code' => 'outcome_correction',
+                'safe_detail' => wp_json_encode(array(
+                    'outcome_id' => (int) $existing->id,
+                    'confirmation_id' => (int) $existing->confirmation_id,
+                    'previous_outcome' => $previousOutcome,
+                    'previous_source' => (string) $existing->source,
+                    'previous_recorded_by' => (int) $existing->recorded_by,
+                    'previous_recorded_at' => (string) $existing->recorded_at,
+                    'outcome' => $outcome,
+                    'withdrawn_lesson_id' => $lessonId,
+                    'residual_slot_authority_ids' => $residualSlotAuthorities,
+                    'note' => $note,
+                )),
+                'idempotency_key' => hash_hmac('sha256', 'intro-correction:' . (int) $existing->id . ':' . $now, wp_salt('dzn_platform_audit')),
+                'occurred_at' => $now,
+            ));
+            if ($wpdb->query('COMMIT') === false) throw new \RuntimeException('intro_correction_commit_failed');
+        } catch (\Throwable $error) {
+            $wpdb->query('ROLLBACK');
+            throw $error;
+        }
+
+        $prepared = $this->prepare((int) $existing->id);
+        return array('outcome_id' => (int) $existing->id, 'previous_outcome' => $previousOutcome, 'outcome' => $outcome, 'lesson_id' => $lessonId, 'state' => (string) $prepared['state']);
+    }
+
+    /**
+     * A correction is only safe while the preparation still owns nothing a Student or a
+     * provider already acted on. Any committed downstream artefact makes the wrong outcome
+     * an operator decision, not an automatic correction.
+     */
+    private function assertCorrectionScope(?object $preparation): void {
+        if ($preparation === null) return;
+        if (!in_array((string) $preparation->state, array('preparing', 'exception'), true)) throw new \InvalidArgumentException('intro_correction_outside_scope');
+        foreach (array('enrolment_id', 'arrangement_id', 'continuation_case_id', 'proposal_family_id', 'proposal_option_id', 'proposal_version_id', 'offer_id', 'reservation_id', 'slot_authority_id', 'pattern_id', 'provisional_event_id', 'candidate_id', 'assent_id') as $column) {
+            if ((int) ($preparation->{$column} ?? 0) > 0) throw new \InvalidArgumentException('intro_correction_outside_scope');
+        }
+    }
+
+    /**
+     * Withdraw the introductory lesson that a wrongly recorded outcome created.
+     *
+     * The row is retained as evidence: it is marked cancelled and archived rather than
+     * deleted, and it is withdrawn only when nothing downstream references it. A
+     * continuation slot authority recorded by the wrong outcome is returned so the audit
+     * event can name it; it is immutable evidence of a claim that never became a
+     * reservation and it does not hold Teacher availability, so it stays.
+     *
+     * @return array{lesson_id:int,residual_slot_authority_ids:list<int>}
+     */
+    private function withdrawIntroLesson(int $lessonId, int $requestId, int $actor, string $now): array {
+        global $wpdb;
+        $p = $wpdb->prefix . 'dzn_';
+        $lesson = $wpdb->get_row($wpdb->prepare("SELECT id,lesson_type,booking_request_id,enrolment_id,term_id,status,archived_at FROM {$p}lessons WHERE id=%d FOR UPDATE", $lessonId));
+        if (!$lesson) throw new \InvalidArgumentException('intro_correction_lesson_missing');
+        if ((string) $lesson->lesson_type !== 'introductory' || (int) ($lesson->booking_request_id ?? 0) !== $requestId) throw new \InvalidArgumentException('intro_correction_outside_scope');
+        if ((int) ($lesson->enrolment_id ?? 0) > 0 || (int) ($lesson->term_id ?? 0) > 0) throw new \InvalidArgumentException('intro_correction_outside_scope');
+        $residualSlotAuthorities = $wpdb->get_col($wpdb->prepare("SELECT id FROM {$p}canonical_continuation_slot_authorities WHERE intro_lesson_id=%d", $lessonId)) ?: array();
+        if ($lesson->archived_at !== null) return array('lesson_id' => $lessonId, 'residual_slot_authority_ids' => array_map('intval', $residualSlotAuthorities));
+        $tables = (array) $wpdb->get_col("SELECT DISTINCT TABLE_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND COLUMN_NAME='lesson_id'");
+        foreach ($tables as $table) {
+            $table = (string) $table;
+            if (strpos($table, $p) !== 0 || $table === $p . 'lessons' || $table === $p . 'lesson_schedule_versions') continue;
+            if ((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$table} WHERE lesson_id=%d", $lessonId)) > 0) throw new \InvalidArgumentException('intro_correction_outside_scope');
+        }
+        $changed = $wpdb->query($wpdb->prepare(
+            "UPDATE {$p}lessons SET status='cancelled',lifecycle_state=CASE WHEN lifecycle_state='completed' THEN 'cancelled' ELSE lifecycle_state END,cancelled_at=%s,archived_at=%s,archived_by=%d,updated_at=%s,updated_by=%d WHERE id=%d",
+            $now, $now, $actor, $now, $actor, $lessonId
+        ));
+        if ($changed !== 1) throw new \RuntimeException('intro_correction_lesson_changed');
+        return array('lesson_id' => $lessonId, 'residual_slot_authority_ids' => array_map('intval', $residualSlotAuthorities));
     }
 
     /**

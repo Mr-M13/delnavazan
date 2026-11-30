@@ -33,6 +33,7 @@ final class PostIntroAdminController {
         $paidWithoutJob = $repository->paidPreparationsWithoutActivationJob();
         $attention = PostIntroAttentionReadService::compose($preparations, $jobs, $paidWithoutJob);
         $pending = $repository->pendingOutcomeConfirmations();
+        $recentOutcomes = $repository->recentRecordedOutcomes(20);
         $focusPreparation = absint($_GET['preparation_id'] ?? 0);
         $canOpenWorkspace = current_user_can(Menu::ENROLMENT_WORKSPACE_CAP);
         $fulfilmentService = new PostIntroFulfilmentReadService();
@@ -329,6 +330,47 @@ final class PostIntroAdminController {
             <?php endforeach; ?>
             <?php if (!$pending) : ?><tr><td colspan="5">No outcomes awaiting a Teacher.</td></tr><?php endif; ?>
             </tbody></table>
+
+            <h2 id="dzn-post-intro-corrections">Recently recorded intro outcomes</h2>
+            <p>A correction replaces a recorded <strong>delivered</strong> outcome with what actually happened, before the automation has produced an Enrolment, Payment obligation or accepted proposal. The recorded outcome is amended, the introductory Lesson it created is withdrawn, the preparation is reset and re-run, and one audit event keeps the previous value. A continuation slot authority the automation recorded stays as evidence; it never became a reservation and does not hold Teacher availability. Anything outside that boundary is refused and must be reviewed directly.</p>
+            <table class="widefat striped"><thead><tr><th>Booking</th><th>Student</th><th>Outcome</th><th>Recorded (UTC)</th><th>Preparation</th><th>Correction</th></tr></thead><tbody>
+            <?php foreach ($recentOutcomes as $recorded) : ?>
+                <?php
+                $recordedOutcome = (string) $recorded->outcome;
+                $preparationState = (string) ($recorded->preparation_state ?? '');
+                $correctable = $recordedOutcome === 'delivered' && in_array($preparationState, array('preparing', 'exception'), true);
+                ?>
+                <tr>
+                    <td><?php echo esc_html((string) $recorded->reference_code); ?></td>
+                    <td><?php echo esc_html((string) $recorded->student_name); ?></td>
+                    <td><code><?php echo esc_html($recordedOutcome); ?></code><br><small><?php echo esc_html((string) $recorded->source); ?></small><?php if (trim((string) ($recorded->note ?? '')) !== '') : ?><br><small><?php echo esc_html((string) $recorded->note); ?></small><?php endif; ?></td>
+                    <td><?php echo esc_html((string) $recorded->recorded_at); ?></td>
+                    <td><?php echo $preparationState !== '' ? '<code>' . esc_html($preparationState) . '</code>' : '—'; ?><?php if ((int) ($recorded->intro_lesson_id ?? 0) > 0) : ?><br><small>Lesson #<?php echo esc_html((string) $recorded->intro_lesson_id); ?></small><?php endif; ?></td>
+                    <td>
+                        <?php if ($correctable) : ?>
+                            <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" onsubmit="return confirm('Correct this recorded outcome? The amendment, the withdrawn Lesson and the previous value are kept as evidence.')">
+                                <input type="hidden" name="action" value="<?php echo esc_attr(self::ACTION); ?>">
+                                <input type="hidden" name="operation" value="correct_outcome">
+                                <input type="hidden" name="booking_request_id" value="<?php echo esc_attr((string) $recorded->booking_request_id); ?>">
+                                <select name="outcome">
+                                    <option value="student_no_show">Student no-show</option>
+                                    <option value="teacher_cancelled">Teacher cancelled</option>
+                                    <option value="student_cancelled">Student cancelled</option>
+                                </select>
+                                <label>Reason
+                                    <textarea name="note" rows="2" maxlength="500" required placeholder="What actually happened, in the record's own terms."></textarea>
+                                </label>
+                                <?php wp_nonce_field(self::ACTION); ?>
+                                <button class="button">Correct outcome</button>
+                            </form>
+                        <?php else : ?>
+                            <small>Outside the correction boundary. Review the preparation, Lesson and Enrolment directly.</small>
+                        <?php endif; ?>
+                    </td>
+                </tr>
+            <?php endforeach; ?>
+            <?php if (!$recentOutcomes) : ?><tr><td colspan="6">No recorded intro outcomes.</td></tr><?php endif; ?>
+            </tbody></table>
         </div>
         <?php
     }
@@ -371,6 +413,14 @@ final class PostIntroAdminController {
                     sanitize_key((string) ($_POST['outcome'] ?? '')),
                     sanitize_textarea_field((string) ($_POST['note'] ?? ''))
                 );
+            } elseif ($operation === 'correct_outcome') {
+                (new PostIntroPreparationService())->correctOutcome(
+                    absint($_POST['booking_request_id'] ?? 0),
+                    (int) get_current_user_id(),
+                    sanitize_key((string) ($_POST['outcome'] ?? '')),
+                    sanitize_textarea_field((string) ($_POST['note'] ?? ''))
+                );
+                self::redirect('outcome_corrected');
             } elseif ($operation === 'update_feedback_followup') {
                 $feedbackId = absint($_POST['feedback_id'] ?? 0);
                 $version = absint($_POST['feedback_version'] ?? 0);
@@ -434,6 +484,27 @@ final class PostIntroAdminController {
             'activation_queued' => 'Activation was queued and will run on the next worker pass.',
             'activation_retryable' => 'Activation was attempted and returned to the retry queue. Its reason is listed under Needs attention now.',
             'activation_failed' => 'Activation failed again. Its reason is listed under Needs attention now.',
+            'outcome_corrected' => 'The outcome was corrected, the Lesson it created was withdrawn and the preparation was re-run.',
+            'intro_correction_note_required' => 'Enter a reason between 3 and 500 characters for the correction.',
+            'intro_correction_outcome_invalid' => 'Choose the outcome that actually happened: Student no-show, Teacher cancelled or Student cancelled.',
+            'intro_outcome_not_recorded' => 'No intro outcome is recorded for that booking, so there is nothing to correct.',
+            'intro_outcome_unchanged' => 'That booking already records this outcome; nothing was changed.',
+            'intro_correction_not_allowed' => 'Only a recorded delivered outcome can be corrected. Review the booking directly.',
+            'intro_correction_outside_scope' => 'The automation already produced downstream records for this booking, so it is outside the correction boundary. Review the preparation, Lesson and Enrolment directly.',
+            'intro_correction_lesson_missing' => 'The introductory Lesson linked to this preparation no longer exists. Review the booking directly.',
+            'intro_correction_lesson_changed' => 'The introductory Lesson changed while the correction ran. Reload and review it before retrying.',
+            'intro_outcome_changed_concurrently' => 'The recorded outcome changed while the correction ran. Reload and review it before retrying.',
+            'intro_correction_audit_failed' => 'The correction was rolled back because its audit event could not be written.',
+            'intro_correction_transaction_failed' => 'The correction could not open its database transaction, so nothing was changed.',
+            'intro_correction_commit_failed' => 'The correction could not be committed, so nothing was changed.',
+            'intro_booking_not_found' => 'That booking request no longer exists.',
+            'intro_booking_unavailable' => 'That booking request was privacy-erased and cannot be changed.',
+            'intro_no_show_note_required' => 'Enter a note between 3 and 500 characters describing the Student no-show.',
+            'intro_no_show_before_end' => 'A Student no-show cannot be recorded before the agreed introductory time has ended.',
+            'intro_no_show_before_window' => 'That introduction ended before the outcome window opens, so a no-show cannot be recorded here.',
+            'intro_no_show_not_applicable' => 'That booking is not in a state where a Student no-show can be recorded.',
+            'intro_booking_confirmation_required' => 'That booking has no confirmed introduction to close.',
+            'intro_outcome_already_recorded' => 'A different intro outcome is already recorded. Correct that outcome first; the Student no-show close then reclassifies the closure.',
         );
         if (isset($messages[$status])) return $messages[$status];
         return 'The action returned ' . $status . '. Review the preparation and its owning records before retrying.';

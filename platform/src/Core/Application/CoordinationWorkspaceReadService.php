@@ -43,7 +43,7 @@ final class CoordinationWorkspaceReadService {
         $p = $this->tablePrefix();
         $search = trim($search);
         $like = '%' . $wpdb->esc_like($search) . '%';
-        $closed = "('withdrawn','declined','unable_to_arrange','abandoned')";
+        $closed = "('withdrawn','declined','unable_to_arrange','abandoned','student_no_show')";
         $where = $scope === 'closed' ? "c.state IN {$closed}" : ($scope === 'all' ? '1=1' : "c.state NOT IN {$closed}");
         $args = array();
         if ($search !== '') {
@@ -192,7 +192,7 @@ final class CoordinationWorkspaceReadService {
                 'updated_at' => (string) $case->updated_at,
                 'updated_by_name' => $this->actorName((int) ($case->updated_by ?? 0)),
                 'created_at' => (string) $case->created_at,
-                'closed' => in_array((string) $case->state, array('withdrawn', 'declined', 'unable_to_arrange', 'abandoned'), true),
+                'closed' => in_array((string) $case->state, array('withdrawn', 'declined', 'unable_to_arrange', 'abandoned', 'student_no_show'), true),
                 'privacy_erased' => !empty($base['privacy_erased_at']),
             ),
             'request' => $this->requestShape($base, $course),
@@ -946,7 +946,7 @@ final class CoordinationWorkspaceReadService {
         foreach ($times as $time) if ((string) $time['starts_at_utc'] <= gmdate('Y-m-d H:i:s')) { $expired = true; break; }
         return array(
             'case_state' => (string) $case->state,
-            'case_closed' => in_array((string) $case->state, array('withdrawn', 'declined', 'unable_to_arrange', 'abandoned'), true),
+            'case_closed' => in_array((string) $case->state, array('withdrawn', 'declined', 'unable_to_arrange', 'abandoned', 'student_no_show'), true),
             'privacy_erased' => !empty($base['privacy_erased_at']),
             'identity' => $identity,
             'student_status' => $student ? (string) $student->status : '',
@@ -974,7 +974,7 @@ final class CoordinationWorkspaceReadService {
     }
 
     private function composeRow(object $row): array {
-        $closed = in_array((string) $row->state, array('withdrawn', 'declined', 'unable_to_arrange', 'abandoned'), true);
+        $closed = in_array((string) $row->state, array('withdrawn', 'declined', 'unable_to_arrange', 'abandoned', 'student_no_show'), true);
         return array(
             'id' => (int) $row->case_id,
             'reference' => (string) $row->case_reference,
@@ -1069,6 +1069,7 @@ final class CoordinationWorkspaceReadService {
             'declined' => 'Declined',
             'unable_to_arrange' => 'Unable to arrange',
             'abandoned' => 'Abandoned',
+            'student_no_show' => 'Student no-show',
             'active' => 'Active', 'inactive' => 'Inactive', 'archived' => 'Archived',
             'assigned' => 'Assigned', 'replaced' => 'Replaced', 'ended' => 'Ended', 'cancelled' => 'Cancelled',
             'canonical' => 'Enrolled', 'authorised' => 'Authorised',

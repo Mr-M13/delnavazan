@@ -92,6 +92,23 @@ final class PostIntroRepository {
         return (int) $wpdb->insert_id;
     }
 
+    /** Replace a wrong outcome in place, guarded by the value it replaces. */
+    public function correctOutcome(int $id, string $fromOutcome, string $toOutcome, string $note, string $source, int $actor, string $now): void {
+        global $wpdb;
+        $changed = $wpdb->update(
+            $this->p . 'booking_request_intro_outcomes',
+            array('outcome' => $toOutcome, 'note' => $note, 'source' => $source, 'recorded_by' => $actor, 'recorded_at' => $now),
+            array('id' => $id, 'outcome' => $fromOutcome)
+        );
+        if ($changed !== 1) throw new \RuntimeException('intro_outcome_changed_concurrently');
+    }
+
+    /** Append-only audit event; a correction that cannot be audited must not commit. */
+    public function insertAuditEvent(array $data): void {
+        global $wpdb;
+        if ($wpdb->insert($this->p . 'platform_audit_events', $data) === false) throw new \RuntimeException('intro_correction_audit_failed');
+    }
+
     public function preparation(int $id, bool $lock = false): ?object {
         global $wpdb;
         return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}post_intro_preparations WHERE id=%d" . ($lock ? ' FOR UPDATE' : ''), $id));
@@ -787,6 +804,30 @@ final class PostIntroRepository {
             "SELECT COUNT(DISTINCT c.booking_request_id) " . $this->pendingOutcomeSource() . " WHERE " . $this->pendingOutcomeWhere(),
             self::ELIGIBLE_FROM
         ));
+    }
+
+    /**
+     * Recently recorded outcomes, so an Administrator can see a wrong record and correct it.
+     *
+     * @return list<object>
+     */
+    public function recentRecordedOutcomes(int $limit = 20): array {
+        global $wpdb;
+        $limit = max(1, min(50, $limit));
+        return $wpdb->get_results(
+            "SELECT o.id outcome_id,o.booking_request_id,o.outcome,o.source,o.recorded_at,o.note,
+                    r.reference_code,s.full_name student_name,c.uid confirmation_uid,
+                    p.id preparation_id,p.state preparation_state,p.intro_lesson_id,
+                    COALESCE(NULLIF(course.name_fa,''),course.name_en) course_name
+             FROM {$this->p}booking_request_intro_outcomes o
+             INNER JOIN {$this->p}booking_requests r ON r.id=o.booking_request_id
+             INNER JOIN {$this->p}booking_request_confirmations c ON c.id=o.confirmation_id
+             LEFT JOIN {$this->p}booking_request_contact_snapshots s ON s.booking_request_id=r.id AND s.snapshot_sequence=1
+             LEFT JOIN {$this->p}courses course ON course.id=COALESCE(r.selected_intro_course_id,0)
+             LEFT JOIN {$this->p}post_intro_preparations p ON p.booking_request_id=o.booking_request_id
+             WHERE r.privacy_erased_at IS NULL
+             ORDER BY o.recorded_at DESC,o.id DESC LIMIT {$limit}"
+        ) ?: array();
     }
 
     /**

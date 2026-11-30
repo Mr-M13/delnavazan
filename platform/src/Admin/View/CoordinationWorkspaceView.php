@@ -256,11 +256,12 @@ final class CoordinationWorkspaceView {
         if (!empty($request['confirmed'])) {
             $confirmed = $request['confirmed'];
             echo '<div class="dzn-confirmed-booking"><h3>Confirmed introductory booking</h3><p><strong>' . esc_html((string) $confirmed['label']) . '</strong> · ' . esc_html((string) $confirmed['teacher_name']) . '</p><p>' . esc_html((string) $confirmed['state_label']) . ' · provider ' . esc_html((string) ($confirmed['provider_code'] ?: 'not recorded')) . '</p>';
+            if (current_user_can('dzn_manage_booking_request_coordination') && in_array((string) ($confirmed['state'] ?? ''), array('confirmed', 'cancelled'), true)) self::studentNoShowForm($detail, $confirmed);
             if ((string) ($confirmed['state'] ?? '') === 'confirmed' && current_user_can('dzn_manage_booking_request_coordination')) self::cancelConfirmedIntroForm($detail, $confirmed);
-            elseif ((string) ($confirmed['state'] ?? '') === 'cancelled') echo '<p class="dzn-inline-note"><strong>Cancelled.</strong> Retraction and the Student notice are recorded; history is retained.</p>';
+            elseif ((string) ($confirmed['state'] ?? '') === 'cancelled') echo '<p class="dzn-inline-note"><strong>Cancelled.</strong> Retraction is recorded and history is retained.</p>';
             echo '</div>';
         }
-        echo '<p class="dzn-inline-note"><strong>Supported edit boundary:</strong> submitted preferred times are never rewritten. A confirmed introductory booking can now be cancelled through the audited cancellation authority above; a new request remains the normal rebooking path.</p>';
+        echo '<p class="dzn-inline-note"><strong>Supported edit boundary:</strong> submitted preferred times are never rewritten. A confirmed introductory booking can be cancelled, or closed as a Student no-show, through the audited authorities above; a new request remains the normal rebooking path.</p>';
         echo '</section>';
     }
 
@@ -756,6 +757,23 @@ final class CoordinationWorkspaceView {
             echo '</ul>';
         }
         echo '</div></details>';
+    }
+
+    /**
+     * Close a confirmed introduction as a Student no-show, or reclassify a closure that
+     * was already recorded for another reason. No automatic notice is sent.
+     *
+     * @param array<string,mixed> $detail @param array<string,mixed> $confirmed
+     */
+    private static function studentNoShowForm(array $detail, array $confirmed): void {
+        $closed = (string) ($confirmed['state'] ?? '') === 'cancelled';
+        echo '<details class="dzn-action-panel dzn-action-panel--danger"><summary><strong>Close as Student no-show</strong><br><small>Records the Student no-show outcome, closes the booking and the case truthfully, and sends no automatic notice to the Student or the Teacher.</small></summary><div class="dzn-action-panel__body">';
+        self::formStart($detail, 'intro_no_show', array('expected_confirmation_id' => (string) ($confirmed['confirmation_id'] ?? '')));
+        echo '<label class="dzn-field"><span>What happened</span><textarea name="note" rows="3" maxlength="500" required placeholder="The Student did not attend the agreed introductory time."></textarea><small>The note is kept with the closure record and its audit event. Contact the Student yourself: no message is sent automatically.</small></label>';
+        echo '<button class="button" onclick="return confirm(\'Close this booking as a Student no-show? No automatic message is sent, and the record states the no-show.\')">Record Student no-show</button></form>';
+        echo '<p class="dzn-field-help">' . ($closed
+            ? 'This booking is already closed. Recording a no-show reclassifies the existing closure in place: the confirmation, the requested time, the Teacher and the Student are not edited, and the original closure evidence is retained.'
+            : 'Use this only after the agreed time has passed and the Student did not attend. No continuation, Enrolment or payment is created.') . '</p></div></details>';
     }
 
     /** @param array<string,mixed> $detail @param array<string,mixed> $confirmed */

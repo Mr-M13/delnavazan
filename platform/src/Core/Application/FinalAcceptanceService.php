@@ -12,7 +12,7 @@ use Delnavazan\Platform\Core\Support\Identifier;
 final class FinalAcceptanceService {
     private const CAPABILITY = 'dzn_finalize_service_arrangements';
     private const CHANNELS = array('in_person', 'phone', 'email_reference', 'message_reference', 'other_reference', 'authenticated_platform');
-    private const CLOSED_CASES = array('withdrawn', 'declined', 'unable_to_arrange', 'abandoned');
+    private const CLOSED_CASES = array('withdrawn', 'declined', 'unable_to_arrange', 'abandoned', 'student_no_show');
 
     public function __construct(
         private ?BookingRequestRepository $transactions = null,

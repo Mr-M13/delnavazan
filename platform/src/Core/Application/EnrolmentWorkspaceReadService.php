@@ -562,7 +562,7 @@ final class EnrolmentWorkspaceReadService {
                FROM {$p}coordination_cases cc
                INNER JOIN {$p}booking_requests r ON r.id=cc.booking_request_id
                LEFT JOIN {$p}booking_request_contact_snapshots s ON s.booking_request_id=r.id AND s.snapshot_sequence=1
-              WHERE cc.state IN ('withdrawn','declined','unable_to_arrange','abandoned')
+              WHERE cc.state IN ('withdrawn','declined','unable_to_arrange','abandoned','student_no_show')
                 AND r.privacy_erased_at IS NULL
                 AND r.lifecycle_status='submitted' AND r.resolution_state='unresolved'
               ORDER BY cc.id"

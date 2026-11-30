@@ -64,6 +64,9 @@ final class Menu {
             'dzn_manage_canonical_lesson_schedules',
             'dzn_manage_canonical_attendance_review',
             'dzn_manage_post_intro_automation',
+            // The desk is its own enrolment surface: an operator holding only the desk
+            // capability still belongs to the Enrolment area, so the tab must resolve.
+            'dzn_use_enrolment_desk',
         ]);
         if ($cap === self::ENROLMENT_TRIALS_CAP) return self::mappedAnyCaps($userId, [
             'dzn_view_booking_requests',

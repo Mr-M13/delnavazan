@@ -36,7 +36,7 @@ $adminJs = $read('src/Admin/Assets/admin.js');
 $expect(1 === preg_match_all("/\\['Enrolment', 'dzn-enrolment-desk'/", $shell), 'Enrolment must expose the Enrolment desk as its one primary destination.');
 $expect(!str_contains($shell, "['Courses & instruments', 'dzn-catalogue-workspace'"), 'The visible catalogue subtab must be removed.');
 $contains($shell, array(
-    "['Enrolment', 'dzn-enrolment-desk', EnrolmentDeskController::CAP]",
+    "['Enrolment', 'dzn-enrolment-desk', Menu::ENROLMENT_WORKSPACE_CAP]",
     "'dzn-catalogue-workspace' => 'enrolment'",
 ), 'Catalogue management must remain under Enrolment, not Settings → General.');
 $general = $read('src/Admin/Controller/GeneralSettingsController.php');

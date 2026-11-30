@@ -17,7 +17,7 @@ final class AdminShellController {
             ['Directory', 'dzn-student', 'dzn_manage_students'],
         ]],
         'enrolment' => ['Enrolment', [
-            ['Enrolment', 'dzn-enrolment-desk', EnrolmentDeskController::CAP],
+            ['Enrolment', 'dzn-enrolment-desk', Menu::ENROLMENT_WORKSPACE_CAP],
         ]],
         'notifications' => ['Notifications', [
             ['Notifications', 'dzn-notifications', Menu::NOTIFICATION_MANAGEMENT_CAP],

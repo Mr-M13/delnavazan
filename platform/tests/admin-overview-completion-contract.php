@@ -39,7 +39,7 @@ foreach (array(
 $expect(6 === preg_match_all("/\\n        '([a-z]+)' => \\['(?:Overview|Teachers|Students|Enrolment|Finance|Settings)'/", $shell), 'Exactly six primary areas must be declared after consolidating classes into Enrolment.');
 $contains($shell, array(
     "['Overview', 'dzn-academy-dashboard', 'dzn_view_booking_requests']",
-    "['Enrolment', 'dzn-enrolment-desk', EnrolmentDeskController::CAP]",
+    "['Enrolment', 'dzn-enrolment-desk', Menu::ENROLMENT_WORKSPACE_CAP]",
     "'dzn-catalogue-workspace' => 'enrolment'",
     "get_theme_file_uri('assets/images/delnavazan-logo.png')",
 ), 'Enrolment must be one operational surface and Overview must use the approved logo.');

@@ -157,6 +157,114 @@ final class TeacherAvailabilityService {
         return count($targets);
     }
 
+    /**
+     * Replace one instrument's entire weekly schedule as an administrator.
+     *
+     * The Teacher workspace used to add one window per submit, so an operator
+     * who needed a whole week reloaded the page once per window per instrument.
+     * The administrator form now posts the week once and this is the only write
+     * seam it uses. It mirrors the atomic replacement the Teacher portal planner
+     * already relies on: retire this instrument's own rules, record the explicit
+     * configured marker, then store the submitted week - all in one transaction,
+     * so a rejected window leaves the previous schedule intact.
+     *
+     * `state` is limited to the two availability states a schedule window can
+     * carry. Blocked time is a dated exception, not a weekly window.
+     *
+     * @param list<array<string,mixed>> $ranges weekday + local_start_time/local_end_time
+     */
+    public function replaceWeeklySchedule(int $teacherId, int $instrumentId, array $ranges, string $state = 'preferred'): void {
+        $this->admin();
+        $teacher = Normalizer::id($teacherId);
+        $instrument = Normalizer::id($instrumentId);
+        $ruleState = $this->state($state);
+        if (!in_array($ruleState, array('preferred', 'requestable'), true)) throw new \InvalidArgumentException('Weekly availability must be preferred or requestable');
+        $this->assertInstrumentForTeacher($teacher, $instrument);
+        $normalized = TeacherAvailabilityPlanner::normalizeRanges($ranges);
+        $profile = $this->repo->profile($teacher);
+        if (!$profile || (string) $profile->status !== 'active') throw new \InvalidArgumentException('Active availability profile required');
+        $timezone = $this->authorityTimezone((string) $profile->timezone);
+        $now = current_time('mysql', true);
+        $actor = (int) get_current_user_id();
+        $this->repo->begin();
+        try {
+            $this->usableTeacher($teacher);
+            $profile = $this->profileForMutation($teacher, $timezone);
+            $this->repo->retireOwnInstrumentRules($teacher, $instrument, $now, $actor, 'teacher_admin_schedule_replaced');
+            $this->repo->saveInstrumentState($teacher, $instrument, $now, $actor ?: null);
+            foreach ($normalized as $range) {
+                $d = $this->rule(array(
+                    'teacher_id' => $teacher,
+                    'instrument_id' => $instrument,
+                    'weekday' => (int) $range['weekday'],
+                    'local_start_time' => TeacherAvailabilityPlanner::clock((int) $range['start']) . ':00',
+                    'local_end_time' => (int) $range['end'] >= 1440 ? '2400' : TeacherAvailabilityPlanner::clock((int) $range['end']) . ':00',
+                    'state' => $ruleState,
+                    'timezone' => $timezone,
+                    'status' => 'active',
+                    'reason_code' => 'teacher_admin_schedule',
+                ));
+                $d['profile_id'] = (int) $profile->id;
+                $this->repo->saveRule($d, $now, $actor ?: null);
+            }
+            $this->repo->commit();
+        } catch (\Throwable $error) {
+            $this->repo->rollback();
+            throw $error;
+        }
+    }
+
+    /**
+     * Copy one instrument's active schedule to every other eligible instrument as
+     * an administrator, in one transaction.
+     *
+     * @return int Number of target instruments updated.
+     */
+    public function copyScheduleToAllInstruments(int $teacherId, int $sourceInstrumentId): int {
+        $this->admin();
+        $teacher = Normalizer::id($teacherId);
+        $source = Normalizer::id($sourceInstrumentId);
+        $this->assertInstrumentForTeacher($teacher, $source);
+        $profile = $this->repo->profile($teacher);
+        if (!$profile || (string) $profile->status !== 'active') throw new \InvalidArgumentException('Active availability profile required');
+        $timezone = $this->authorityTimezone((string) $profile->timezone);
+        $sourceRules = array_values(array_filter($this->repo->activeRules($teacher, $source), static fn(object $rule): bool => in_array((string) $rule->state, array('preferred', 'requestable'), true)));
+        if (!$sourceRules) throw new \InvalidArgumentException('No availability exists on the selected instrument');
+        $targets = array_values(array_filter($this->teacherInstrumentIds($teacher), static fn(int $instrument): bool => $instrument !== $source));
+        if (!$targets) throw new \InvalidArgumentException('No other eligible instrument exists');
+        $now = current_time('mysql', true);
+        $actor = (int) get_current_user_id();
+        $this->repo->begin();
+        try {
+            $this->usableTeacher($teacher);
+            $profile = $this->profileForMutation($teacher, $timezone);
+            foreach ($targets as $target) {
+                $this->repo->retireOwnInstrumentRules($teacher, $target, $now, $actor, 'teacher_admin_schedule_replaced');
+                $this->repo->saveInstrumentState($teacher, $target, $now, $actor ?: null);
+                foreach ($sourceRules as $sourceRule) {
+                    $d = $this->rule(array(
+                        'teacher_id' => $teacher,
+                        'instrument_id' => $target,
+                        'weekday' => (int) $sourceRule->weekday,
+                        'local_start_time' => (string) $sourceRule->local_start_time,
+                        'local_end_time' => (string) $sourceRule->local_end_time === '24:00:00' ? '2400' : (string) $sourceRule->local_end_time,
+                        'state' => (string) $sourceRule->state,
+                        'timezone' => $timezone,
+                        'status' => 'active',
+                        'reason_code' => 'teacher_admin_schedule_copied',
+                    ));
+                    $d['profile_id'] = (int) $profile->id;
+                    $this->repo->saveRule($d, $now, $actor ?: null);
+                }
+            }
+            $this->repo->commit();
+        } catch (\Throwable $error) {
+            $this->repo->rollback();
+            throw $error;
+        }
+        return count($targets);
+    }
+
     /** Copy every active rule from one weekday to explicitly selected weekdays atomically. */
     public function copyOwnRecurringDay(int $sourceWeekday, array $targetWeekdays): void {
         $teacher=$this->ownTeacher(); $source=Normalizer::count($sourceWeekday,1,7); $targets=array_values(array_unique(array_map(static fn($day)=>Normalizer::count($day,1,7),$targetWeekdays)));

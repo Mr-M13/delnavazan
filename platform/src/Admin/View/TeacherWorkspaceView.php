@@ -411,10 +411,32 @@ final class TeacherWorkspaceView {
             echo '</tbody></table>';
         }
         if (current_user_can('dzn_manage_teacher_availability')) {
+            if (isset($_GET['dzn_availability_notice'])) {
+                $availabilityNotice = sanitize_text_field(wp_unslash((string) $_GET['dzn_availability_notice']));
+                $availabilityError = (string) ($_GET['dzn_availability_error'] ?? '') === '1';
+                if ($availabilityNotice !== '') echo '<div class="notice ' . esc_attr($availabilityError ? 'notice-error' : 'notice-success') . ' inline"><p>' . esc_html($availabilityNotice) . '</p></div>';
+            }
+            // Instruments this Teacher may currently be scheduled to teach, read
+            // through the same workspace seam the single-window action uses.
+            $instruments = $read->eligibleInstrumentOptions($teacherId);
+            $rulesByInstrument = array();
+            $generalRules = array();
+            foreach ($rules as $rule) {
+                if ($rule->instrument_id === null) { $generalRules[] = $rule; continue; }
+                $rulesByInstrument[(int) $rule->instrument_id][] = $rule;
+            }
+            $openInstrument = isset($_GET['dzn_availability_instrument']) ? absint($_GET['dzn_availability_instrument']) : 0;
+            foreach ($instruments as $instrumentId => $instrumentName) {
+                // An unconfigured instrument inherits the unscoped windows, so the
+                // editor starts from what the Teacher effectively has today.
+                $instrumentRules = $rulesByInstrument[$instrumentId] ?? $generalRules;
+                self::availabilityBatchForm($teacherId, $instrumentId, $instrumentName, $instrumentRules, $openInstrument === $instrumentId);
+            }
+            if (!$instruments) echo '<p class="dzn-tw-note">Record at least one active course eligibility before a weekly schedule can be entered.</p>';
             echo '<details class="dzn-tw-disclosure"><summary>Change timezone</summary>';
             RecordActionRenderer::renderSelected('teacher', $record, $page, array('teacher-availability-profile'));
             echo '</details>';
-            echo '<details class="dzn-tw-disclosure"><summary>Add weekly availability</summary>';
+            echo '<details class="dzn-tw-disclosure"><summary>Add a single window (advanced)</summary>';
             RecordActionRenderer::renderSelected('teacher', $record, $page, array('teacher-availability-rule'));
             echo '</details>';
             echo '<details class="dzn-tw-disclosure"><summary>Add holiday or dated exception</summary><form method="post" class="dzn-tw-form">';
@@ -424,8 +446,51 @@ final class TeacherWorkspaceView {
         echo '</section>';
     }
 
-    private static function studentsSection(object $record, array $stats, array $students, string $page): void {
-        $intro = (array) ($stats['intro'] ?? array());
+    /**
+     * Whole-week availability editor for one instrument.
+     *
+     * One submit replaces this instrument's schedule atomically, so an operator
+     * enters every day and saves once. The add, remove and repeat controls are
+     * client-side only: they rearrange the same rows, so repeating a day costs no
+     * request and the page never reloads mid-edit.
+     *
+     * @param list<object> $rules
+     */
+    private static function availabilityBatchForm(int $teacherId, int $instrumentId, string $instrumentName, array $rules, bool $open = false): void {
+        $windows = array();
+        $midnight = false;
+        foreach ($rules as $rule) {
+            if ((string) ($rule->state ?? '') === 'blocked') continue;
+            $end = substr((string) $rule->local_end_time, 0, 5);
+            if ($end === '24:00') { $end = '23:45'; $midnight = true; }
+            $windows[] = array('weekday' => (int) $rule->weekday, 'from' => substr((string) $rule->local_start_time, 0, 5), 'to' => $end);
+        }
+        if (!$windows) $windows[] = array('weekday' => 1, 'from' => '', 'to' => '');
+        echo '<details class="dzn-tw-disclosure dzn-tw-availability-editor" id="dzn-availability-' . $instrumentId . '"' . ($open ? ' open' : '') . '><summary>Weekly availability — ' . esc_html($instrumentName) . '</summary>';
+        echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-tw-form dzn-tw-availability-form" data-dzn-availability-form>';
+        wp_nonce_field('dzn_teacher_availability_batch');
+        echo '<input type="hidden" name="action" value="dzn_teacher_availability_batch">';
+        echo '<input type="hidden" name="teacher_id" value="' . esc_attr((string) $teacherId) . '">';
+        echo '<input type="hidden" name="instrument_id" value="' . esc_attr((string) $instrumentId) . '">';
+        echo '<table class="widefat striped dzn-tw-availability-grid"><thead><tr><th>Day</th><th>From</th><th>To</th><th><span class="screen-reader-text">Remove</span></th></tr></thead><tbody data-dzn-availability-rows>';
+        foreach ($windows as $index => $window) self::availabilityBatchRow($index, $window);
+        echo '</tbody></table>';
+        echo '<p class="dzn-tw-availability-tools"><button type="button" class="button" data-dzn-availability-add>Add another window</button> <button type="button" class="button" data-dzn-availability-fill>Use the first window for every day</button> <button type="button" class="button" data-dzn-availability-clear>Clear all windows</button></p>';
+        echo '<p><label>These hours are <select name="state"><option value="preferred">Preferred</option><option value="requestable">Available on request</option></select></label></p>';
+        echo '<p><label><input type="checkbox" name="all_instruments" value="1"> Apply these hours to every instrument this Teacher teaches</label><br><span class="description">Each instrument keeps its own schedule, so this copy is explicit and a later change here never rewrites the others.</span></p>';
+        if ($midnight) echo '<p class="description">A window that ended at midnight is shown as 23:45; set the end you need before saving.</p>';
+        echo '<p><button class="button button-primary">Save weekly availability</button></p>';
+        echo '</form></details>';
+    }
+
+    /** @param array{weekday:int,from:string,to:string} $window */
+    private static function availabilityBatchRow(int $index, array $window): void {
+        echo '<tr data-dzn-availability-row><td><select name="windows[' . $index . '][weekday]">';
+        foreach (self::WEEKDAYS as $weekday => $label) echo '<option value="' . $weekday . '"' . selected((int) $window['weekday'], $weekday, false) . '>' . esc_html($label) . '</option>';
+        echo '</select></td><td><input type="time" step="900" name="windows[' . $index . '][from]" value="' . esc_attr((string) $window['from']) . '"></td><td><input type="time" step="900" name="windows[' . $index . '][to]" value="' . esc_attr((string) $window['to']) . '"></td><td><button type="button" class="button-link" data-dzn-availability-remove aria-label="Remove this window">✕</button></td></tr>';
+    }
+
+    private static function studentsSection(object $record, array $stats, array $students, string $page): void {        $intro = (array) ($stats['intro'] ?? array());
         echo '<section class="dzn-tw-section" id="teacher-students"><div class="dzn-tw-section__head"><div><h2>Students and teaching activity</h2><p>Current canonical assignments only. Closed or historical enrolments are excluded from the active count.</p></div></div>';
         echo '<div class="dzn-tw-inline-cards"><div class="dzn-tw-inline-card"><span>Active students</span><strong>' . esc_html(number_format_i18n((int) ($stats['students'] ?? 0))) . '</strong></div><div class="dzn-tw-inline-card"><span>Completed lessons this month</span><strong>' . esc_html(number_format_i18n((int) ($stats['completed_lessons_month'] ?? 0))) . '</strong></div><div class="dzn-tw-inline-card"><span>Teaching hours this month</span><strong>' . esc_html(self::teachingLabel((int) ($stats['teaching_minutes'] ?? 0))) . '</strong></div><div class="dzn-tw-inline-card"><span>Introductions this month</span><strong>' . esc_html(number_format_i18n((int) ($intro['total'] ?? 0))) . '</strong><small>' . esc_html((int) ($intro['converted'] ?? 0) . ' converted · ' . (int) ($intro['pending'] ?? 0) . ' pending') . '</small></div><div class="dzn-tw-inline-card"><span>Last completed class</span><strong>' . esc_html(self::dateValue((string) ($stats['last_class_utc'] ?? ''))) . '</strong><small>Delivery evidence only.</small></div></div>';
         if (!$students) {

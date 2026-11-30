@@ -37,6 +37,13 @@ $contains($view, array(
     'Statements',
     'Lesson payability',
 ), 'The Teacher workspace must expose focused profile, eligibility, availability, lifecycle, onboarding and finance actions.');
+$contains($view, array(
+    'data-dzn-availability-form',
+    'data-dzn-availability-fill',
+    'name="all_instruments"',
+    'dzn_teacher_availability_batch',
+    'id="dzn-availability-',
+), 'Weekly availability must be entered as one whole week, repeated across days and instruments in the same submit.');
 $expect(str_contains($screen, "issue_teacher_invitation_by_email"), 'Invitation creation remains a deliberate invitation action.');
 $contains($view, array('Classroom', 'Blockers', 'Next action', 'Expiry', 'invitation_form_id'), 'Onboarding must render Google account, blockers, next action and invitation evidence.');
 $tableStart = strpos($view, 'private static function onboarding(');
@@ -69,8 +76,7 @@ foreach (array("'name' => 'teacher_id'", "'name' => 'idempotency_key'", "'name' 
 }
 $contains($resolver, array("'teacher' => array('dzn_manage_teachers', 'dzn_manage_onboarding')", 'teacherOnboardingProfile'), 'Onboarding-scoped Teacher reads must be allowed without widening Teacher maintenance.');
 
-$expect(!str_contains($onboarding, "\$progress['readiness_state']"), 'Next-action logic must use the stored readiness state, not a missing progress key.');
-$expect(!str_contains($onboarding, "if (\$state === 'pending_review') return array();"), 'Pending-review rows must still compute blockers.');
+$expect(!str_contains($onboarding, "\$progress['readiness_state']"), 'Next-action logic must use the stored readiness state, not a missing progress key.');$expect(!str_contains($onboarding, "if (\$state === 'pending_review') return array();"), 'Pending-review rows must still compute blockers.');
 $contains($onboarding, array(
     'workspaceRows',
     'progressForAdministrator',

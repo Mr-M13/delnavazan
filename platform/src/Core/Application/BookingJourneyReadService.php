@@ -111,6 +111,13 @@ final class BookingJourneyReadService {
                 "SELECT outcome,recorded_at FROM {$p}booking_request_intro_outcomes WHERE booking_request_id=%d ORDER BY id DESC LIMIT 1",
                 $requestId
             )) ?: null,
+            // The closure record, not the request's resolution_state, names why the intro ended.
+            // A Student no-show closes the booking exactly like a cancellation but must never be
+            // described to the operator as a cancellation the academy or the Student requested.
+            'cancellation' => $wpdb->get_row($wpdb->prepare(
+                "SELECT reason_code,cancelled_at FROM {$p}booking_request_cancellations WHERE booking_request_id=%d ORDER BY id DESC LIMIT 1",
+                $requestId
+            )) ?: null,
             'post_intro' => $wpdb->get_row($wpdb->prepare(
                 "SELECT state,enrolment_id FROM {$p}post_intro_preparations WHERE booking_request_id=%d ORDER BY id DESC LIMIT 1",
                 $requestId
@@ -156,7 +163,10 @@ final class BookingJourneyReadService {
         if (!empty($facts['erased'])) return $this->make('closed', 'Privacy-erased history.', array('label' => 'View history', 'operation' => 'history'));
         if ($confirmation !== null) {
             $state = (string) $confirmation->state;
-            if ($state === 'cancelled') return $this->make('closed', 'The intro was cancelled. Start a new request when the Student is ready to rebook.', array('label' => 'View history', 'operation' => 'history'));
+            if ($state === 'cancelled') {
+                if ((string) ($facts['cancellation']->reason_code ?? '') === 'student_no_show') return $this->make('closed', 'The Student did not attend the introductory lesson; the booking is closed. Start a new request when the Student is ready to rebook.', array('label' => 'View history', 'operation' => 'history'));
+                return $this->make('closed', 'The intro was cancelled. Start a new request when the Student is ready to rebook.', array('label' => 'View history', 'operation' => 'history'));
+            }
             if ($state === 'confirmed') {
                 $ended = (string) $confirmation->ends_at_utc < $now;
                 if ($ended && $outcome === null) return $this->make('outcome_due', 'The intro has ended; record what happened.', array('label' => 'Record the outcome', 'operation' => 'record_outcome'), array('Reschedule / cancel', 'Classroom & actions'));

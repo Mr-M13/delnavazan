@@ -7,7 +7,8 @@ use Delnavazan\Platform\Integrations\BookingCalendarProjectionService;
 use Delnavazan\Platform\Portals\PortalPrincipalResolver;
 
 /**
- * Cancellation and reschedule authority for a confirmed introductory booking.
+ * Cancellation, Student no-show closure and reschedule authority for a confirmed
+ * introductory booking.
  *
  * An introductory booking is a booking-request confirmation, not a canonical Term
  * Lesson. This service therefore owns exactly that aggregate: it never invents a
@@ -19,6 +20,8 @@ use Delnavazan\Platform\Portals\PortalPrincipalResolver;
  */
 final class IntroLessonLifecycleService {
     public const REASONS = array('student_requested', 'teacher_requested', 'operational_change', 'duplicate_request');
+    /** Closure reason recorded when the Student did not attend the confirmed introduction. */
+    public const NO_SHOW_REASON = 'student_no_show';
 
     private string $p;
 
@@ -30,8 +33,31 @@ final class IntroLessonLifecycleService {
 
     /** @return array{confirmation_id:int,state:string,message:string,provider_sync:string} */
     public function cancel(int $requestId, string $actorRole, string $reason, string $idempotencyKey, int $expectedId = 0, int $expectedVersion = 0): array {
+        return $this->close($requestId, $actorRole, $this->reason($reason), 'cancelled', $idempotencyKey, $expectedId, $expectedVersion);
+    }
+
+    /**
+     * Close a confirmed introductory booking because the Student did not attend.
+     *
+     * The Administrator attests the no-show after the agreed start time. The booking
+     * then closes as `student_no_show` rather than as a cancellation, so the record
+     * states what actually happened. A closure already written for another reason (an
+     * operator who could only choose a cancellation reason) is reclassified in place
+     * instead of being duplicated. No Student notice is queued: no approved no-show
+     * template exists, and telling the Student the lesson "was cancelled" would
+     * misstate the record; the same is true for the Teacher. No automatic notice is
+     * queued for either party: the follow-up stays an operator action.
+     *
+     * @return array{confirmation_id:int,state:string,message:string,provider_sync:string}
+     */
+    public function closeAsStudentNoShow(int $requestId, string $idempotencyKey, int $expectedId = 0, int $expectedVersion = 0, string $note = ''): array {
+        return $this->close($requestId, 'admin', self::NO_SHOW_REASON, self::NO_SHOW_REASON, $idempotencyKey, $expectedId, $expectedVersion, $note);
+    }
+
+    /** @return array{confirmation_id:int,state:string,message:string,provider_sync:string} */
+    private function close(int $requestId, string $actorRole, string $reason, string $mode, string $idempotencyKey, int $expectedId = 0, int $expectedVersion = 0, string $note = ''): array {
         if ($requestId < 1) throw new \InvalidArgumentException('Choose an introductory booking');
-        $reason = $this->reason($reason);
+        $noShow = $mode === self::NO_SHOW_REASON;
         $idempotencyKey = trim($idempotencyKey);
         if ($idempotencyKey === '') throw new \InvalidArgumentException('A command key is required');
         global $wpdb;
@@ -42,7 +68,7 @@ final class IntroLessonLifecycleService {
         $repository->begin();
         try {
             if ($winner = $repository->command($keyDigest)) {
-                $result = $this->replayCancellation($winner, $payloadDigest);
+                $result = $this->replayCancellation($winner, $payloadDigest, $mode);
                 $repository->commit();
                 return $result;
             }
@@ -55,8 +81,45 @@ final class IntroLessonLifecycleService {
             if ($expectedVersion > 0 && (int) $confirmation->version !== $expectedVersion) throw new \RuntimeException('Booking confirmation changed concurrently');
             if ((string) $confirmation->state === 'cancelled') {
                 $existing = $repository->cancellationForConfirmation((int) $confirmation->id, true);
+                if (!$noShow) {
+                    $repository->commit();
+                    return array('confirmation_id' => (int) $confirmation->id, 'state' => 'cancelled', 'message' => 'This introductory lesson was already cancelled. No duplicate cancellation, notice or retraction job was created.', 'provider_sync' => 'not_required');
+                }
+                if (!$existing) throw new \RuntimeException('intro_closure_evidence_missing');
+                if ((string) $existing->reason_code === self::NO_SHOW_REASON) {
+                    $repository->commit();
+                    return array('confirmation_id' => (int) $confirmation->id, 'state' => self::NO_SHOW_REASON, 'message' => 'This introductory booking is already recorded as a Student no-show. No duplicate record, notice or retraction job was created.', 'provider_sync' => 'not_required');
+                }
+                // The booking was already closed for another reason. The confirmed time,
+                // the Teacher and the Student are unchanged, so only the recorded outcome
+                // is corrected: the closure row, the request resolution and the
+                // coordination case are relabelled in place and the original evidence is
+                // kept rather than replaced by a second closure.
+                $now = gmdate('Y-m-d H:i:s');
+                $previousResolution = (string) $confirmation->resolution_state;
+                if ($previousResolution !== self::NO_SHOW_REASON) $repository->reclassifyClosure($requestId, $previousResolution, self::NO_SHOW_REASON, $now, $actorId);
+                $repository->updateCancellationReason((int) $existing->id, self::NO_SHOW_REASON);
+                $repository->reclassifyCoordinationCase($requestId, self::NO_SHOW_REASON, self::NO_SHOW_REASON, $now, $actorId);
+                $repository->insertCommand(array(
+                    'uid' => \Delnavazan\Platform\Core\Support\Identifier::uid(),
+                    'command_key_digest' => $keyDigest,
+                    'command_payload_digest' => $payloadDigest,
+                    'cancellation_id' => (int) $existing->id,
+                    'result_state' => self::NO_SHOW_REASON,
+                    'created_at' => $now,
+                    'created_by' => $actorId,
+                ));
+                $this->audit($requestId, 'booking_request.intro_closure_reclassified', $actorType, $actorId, self::NO_SHOW_REASON, array(
+                    'confirmation_id' => (int) $confirmation->id,
+                    'actor_role' => $actorRole,
+                    'cancellation_id' => (int) $existing->id,
+                    'from_reason_code' => (string) $existing->reason_code,
+                    'previous_request_resolution' => $previousResolution,
+                    'student_notice' => 'not_queued_no_show',
+                    'note' => $note,
+                ), 'intro-no-show-reclassify:' . $idempotencyKey, $now);
                 $repository->commit();
-                return array('confirmation_id' => (int) $confirmation->id, 'state' => 'cancelled', 'message' => 'This introductory lesson was already cancelled. No duplicate cancellation, notice or retraction job was created.', 'provider_sync' => 'not_required');
+                return array('confirmation_id' => (int) $confirmation->id, 'state' => self::NO_SHOW_REASON, 'message' => 'The recorded closure was reclassified as a Student no-show. No automatic notice was sent; follow up with the Student directly.', 'provider_sync' => 'not_required');
             }
             $studentId = (int) ($confirmation->student_id ?? 0);
             if ($studentId < 1) throw new \InvalidArgumentException('Resolved Student required');
@@ -83,10 +146,16 @@ final class IntroLessonLifecycleService {
             ));
             $repository->transitionConfirmation((int) $confirmation->id, (int) $confirmation->version, (string) $confirmation->state, 'cancelled', $now, $actorId);
             $repository->transitionDelivery((int) $confirmation->delivery_id, (string) $confirmation->delivery_state, 'cancelled', $now);
-            $repository->cancelRequest($requestId, (string) $confirmation->lifecycle_status, (string) $confirmation->resolution_state, 'cancelled', $now, $actorId);
-            $repository->closeCoordinationCase($requestId, $now, $actorId);
-            $this->queueNotification((int) $confirmation->delivery_id, (int) $confirmation->id, 'cancelled', $now, false);
-            $this->queueNotification((int) $confirmation->delivery_id, (int) $confirmation->id, 'cancelled_teacher', $now, false);
+            $repository->cancelRequest($requestId, (string) $confirmation->lifecycle_status, (string) $confirmation->resolution_state, $noShow ? self::NO_SHOW_REASON : 'cancelled', $now, $actorId);
+            $repository->closeCoordinationCase($requestId, $now, $actorId, $noShow ? self::NO_SHOW_REASON : 'closed', $noShow ? self::NO_SHOW_REASON : 'booking_cancelled');
+            // A no-show closure queues no automatic notice for either party: the only
+            // approved cancellation templates state that the Academy cancelled the
+            // introduction, which would misstate a Student no-show. The follow-up is an
+            // operator action for both the Student and the Teacher.
+            if (!$noShow) {
+                $this->queueNotification((int) $confirmation->delivery_id, (int) $confirmation->id, 'cancelled', $now, false);
+                $this->queueNotification((int) $confirmation->delivery_id, (int) $confirmation->id, 'cancelled_teacher', $now, false);
+            }
             $secret = $repository->projectionSecret((int) $confirmation->id);
             $centralClassroom = null;
             if (class_exists('Delnavazan\\Platform\\Integrations\\GoogleWorkspace\\GoogleWorkspaceRepository')) {
@@ -116,21 +185,35 @@ final class IntroLessonLifecycleService {
                 'command_key_digest' => $keyDigest,
                 'command_payload_digest' => $payloadDigest,
                 'cancellation_id' => $cancellationId,
-                'result_state' => 'cancelled',
+                'result_state' => $mode,
                 'created_at' => $now,
                 'created_by' => $actorId,
             ));
-            $this->audit($requestId, 'booking_request.intro_cancelled', $actorType, $actorId, $reason, array(
+            $this->audit($requestId, $noShow ? 'booking_request.intro_student_no_show' : 'booking_request.intro_cancelled', $actorType, $actorId, $reason, array(
                 'confirmation_id' => (int) $confirmation->id,
                 'actor_role' => $actorRole,
                 'cancellation_id' => $cancellationId,
                 'retraction_job_id' => $jobId,
                 'starts_at_utc' => (string) $confirmation->starts_at_utc,
                 'timezone' => (string) $confirmation->schedule_timezone,
+                'resolution_state' => $noShow ? self::NO_SHOW_REASON : 'cancelled',
+                'student_notice' => $noShow ? 'not_queued_no_show' : 'queued',
+                'teacher_notice' => $noShow ? 'not_queued_no_show' : 'queued',
+                'note' => $note,
                 'provider_sync' => 'queued',
-            ), 'intro-cancel:' . $idempotencyKey, $now);
+            ), ($noShow ? 'intro-no-show:' : 'intro-cancel:') . $idempotencyKey, $now);
             $repository->commit();
             $providerSync = $needsProviderRetraction ? 'queued' : 'not_required';
+            if ($noShow) {
+                return array(
+                    'confirmation_id' => (int) $confirmation->id,
+                    'state' => self::NO_SHOW_REASON,
+                    'message' => $needsProviderRetraction
+                        ? 'Introductory booking closed as a Student no-show. Google Calendar/Meet retraction is queued for the provider worker. No automatic notice was sent to the Student or the Teacher.'
+                        : 'Introductory booking closed as a Student no-show; no active provider projection required retraction. No automatic notice was sent to the Student or the Teacher.',
+                    'provider_sync' => $providerSync,
+                );
+            }
             return array(
                 'confirmation_id' => (int) $confirmation->id,
                 'state' => 'cancelled',
@@ -142,15 +225,16 @@ final class IntroLessonLifecycleService {
         } catch (\Throwable $exception) {
             $contention = BookingContention::capture($exception, BookingContentionException::TEACHER_BUSY);
             $repository->rollback();
-            if ($winner = $repository->command($keyDigest)) return $this->replayCancellation($winner, $payloadDigest);
+            if ($winner = $repository->command($keyDigest)) return $this->replayCancellation($winner, $payloadDigest, $mode);
             throw $contention ?? $exception;
         }
     }
 
-    private function replayCancellation(object $command, string $payloadDigest): array {
+    private function replayCancellation(object $command, string $payloadDigest, string $mode): array {
         if (!hash_equals((string) $command->command_payload_digest, $payloadDigest)) throw new IdempotencyConflictException('Idempotency conflict');
         $cancellation = $this->cancellations->cancellation((int) $command->cancellation_id);
         if (!$cancellation) throw new \RuntimeException('Contaminated cancellation command');
+        if ($mode === self::NO_SHOW_REASON) return array('confirmation_id' => (int) $cancellation->confirmation_id, 'state' => self::NO_SHOW_REASON, 'message' => 'This introductory booking is already recorded as a Student no-show. No duplicate record, notice or retraction job was created.', 'provider_sync' => 'not_required');
         return array('confirmation_id' => (int) $cancellation->confirmation_id, 'state' => 'cancelled', 'message' => 'This introductory lesson was already cancelled. No duplicate cancellation, notice or retraction job was created.', 'provider_sync' => 'not_required');
     }
 

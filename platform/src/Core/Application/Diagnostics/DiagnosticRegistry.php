@@ -345,7 +345,7 @@ final class DiagnosticRegistry {
     }
 
     private function checkCoordinationCases(): array {
-        $idle = $this->int("SELECT COUNT(*) FROM {$this->p()}coordination_cases WHERE updated_at < UTC_TIMESTAMP() - INTERVAL 3 DAY AND state NOT IN ('closed','completed','cancelled','converted')");
+        $idle = $this->int("SELECT COUNT(*) FROM {$this->p()}coordination_cases WHERE updated_at < UTC_TIMESTAMP() - INTERVAL 3 DAY AND state NOT IN ('closed','completed','cancelled','converted','student_no_show')");
         return $idle > 0
             ? array('state' => 'degraded', 'detail' => $idle . ' coordination case(s) have not moved for three days.', 'technical_code' => 'coordination_cases_idle', 'related' => array('page=dzn-booking-request-coordination'))
             : array('state' => 'healthy', 'detail' => 'Coordination cases are progressing.', 'technical_code' => 'coordination_cases_progressing');

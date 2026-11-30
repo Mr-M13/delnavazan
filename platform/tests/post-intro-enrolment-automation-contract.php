@@ -116,6 +116,8 @@ $assert(str_contains($preparation, 'self::OUTCOME_DELIVERED'), 'only a delivered
 $assert(!str_contains($preparation, 'EU_COUNTRIES') && !str_contains($preparation, 'commercial_region_unresolved'), 'post-intro finance must not keep a second country-to-region table or reject an unmapped country');
 $assert(str_contains($preparation, 'get_current_user_id()') && str_contains($preparation, "'teacher_portal', \$recordedBy"), 'teacher outcomes must audit the authenticated WordPress actor');
 $assert(str_contains($preparation, 'intro_outcome_already_recorded') && str_contains($preparation, '$prepared = $this->prepare((int) $existing->id)'), 'replaying an existing outcome must resume preparation without silently changing it');
+$assert(str_contains($preparation, "SOURCE_CORRECTION = 'admin_correction'") && str_contains($preparation, 'public function correctOutcome(') && str_contains($preparation, "'booking_request.intro_outcome_corrected'") && str_contains($preparation, 'intro_correction_outside_scope') && str_contains($preparation, 'withdrawIntroLesson'), 'a wrongly recorded delivered outcome must be correctable only inside the audited, pre-continuation boundary');
+$assert(str_contains($preparation, 'assertCorrectionScope') && str_contains($preparation, 'enrolment_id') && str_contains($preparation, 'continuation_case_id') && str_contains($preparation, 'correctOutcome((int) $existing->id, self::OUTCOME_DELIVERED, $outcome'), 'correction must refuse any preparation that already produced commercial or Enrolment relations and may replace only a delivered outcome');
 
 // 4. The Student action is owned by the Student and uses the existing commercial/checkout seam.
 $contains($continuation, array(

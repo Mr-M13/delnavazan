@@ -6,7 +6,7 @@ use Delnavazan\Platform\Core\Support\Identifier;
 
 /** Bounded authority: records only a Teacher's time-bounded willingness for frozen pre-issue facts. */
 final class TeacherAvailabilityAssentService {
-    private const CLOSED_CASES = array( 'withdrawn', 'declined', 'unable_to_arrange', 'abandoned' );
+    private const CLOSED_CASES = array( 'withdrawn', 'declined', 'unable_to_arrange', 'abandoned', 'student_no_show' );
     private const CLOSED_CANDIDATES = array( 'not_available', 'not_suitable', 'withdrawn_from_consideration', 'superseded', 'closed' );
     private const LOCATION_SCOPES = array( 'not_applicable', 'teacher_location', 'student_location', 'location_to_be_agreed' );
     private const CONDITIONS = array( 'none', 'subject_to_later_assignment', 'subject_to_course_resolution' );

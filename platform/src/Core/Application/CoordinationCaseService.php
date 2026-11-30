@@ -10,8 +10,8 @@ use Delnavazan\Platform\Core\Support\Identifier;
  * Teacher-assignment, assent, proposal, acceptance, conversion, or capacity API.
  */
 final class CoordinationCaseService {
-    private const CASE_STATES = array( 'open', 'candidate_search', 'manual_search', 'waiting_for_availability', 'withdrawn', 'declined', 'unable_to_arrange', 'abandoned' );
-    private const CLOSED_CASE_STATES = array( 'withdrawn', 'declined', 'unable_to_arrange', 'abandoned' );
+    private const CASE_STATES = array( 'open', 'candidate_search', 'manual_search', 'waiting_for_availability', 'withdrawn', 'declined', 'unable_to_arrange', 'abandoned', 'student_no_show' );
+    private const CLOSED_CASE_STATES = array( 'withdrawn', 'declined', 'unable_to_arrange', 'abandoned', 'student_no_show' );
     private const CANDIDATE_SOURCES = array( 'advisory_match', 'manual_search', 'student_or_guardian_preference', 'teacher_referral', 'operational_referral', 'approved_exception' );
     private const CANDIDATE_STATUSES = array( 'unreviewed', 'under_discussion', 'not_available', 'not_suitable', 'withdrawn_from_consideration', 'superseded', 'closed' );
     private const CLOSED_CANDIDATE_STATUSES = array( 'not_available', 'not_suitable', 'withdrawn_from_consideration', 'superseded', 'closed' );
@@ -99,7 +99,7 @@ final class CoordinationCaseService {
     private function allowedCandidateTransition( string $from, string $to ): bool { return $from !== $to && in_array( $to, self::CANDIDATE_STATUSES, true ); }
     private function authorize(): void { if ( ! current_user_can( 'dzn_manage_booking_request_coordination' ) ) throw new \RuntimeException( 'Unauthorized' ); }
     private function actor(): int { $actor = get_current_user_id(); if ( $actor < 1 ) throw new \RuntimeException( 'Coordination actor is unavailable' ); return $actor; }
-    private function reason( string $reason ): string { return $this->one( $reason, array( 'admin_opened', 'manual_review', 'advisory_match', 'candidate_review', 'not_available', 'not_suitable', 'withdrawn', 'declined', 'unable_to_arrange', 'abandoned', 'privacy_erased', 'approved_exception', 'confirmed_booking' ), 'Reason code' ); }
+    private function reason( string $reason ): string { return $this->one( $reason, array( 'admin_opened', 'manual_review', 'advisory_match', 'candidate_review', 'not_available', 'not_suitable', 'withdrawn', 'declined', 'unable_to_arrange', 'abandoned', 'privacy_erased', 'approved_exception', 'confirmed_booking', 'student_no_show' ), 'Reason code' ); }
     private function one( string $value, array $allowed, string $label ): string { return Normalizer::one( $value, $allowed, $label ); }
     private function key( string $value ): string { return hash_hmac( 'sha256', 'coordination:' . $value . ':' . Identifier::uid(), wp_salt( 'dzn_coordination_audit' ) ); }
     private function uidCollision( \Throwable $e ): bool { return str_contains( strtolower( $e->getMessage() ), 'duplicate' ); }

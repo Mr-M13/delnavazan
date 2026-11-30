@@ -68,7 +68,8 @@ attendance list on top of it. There is no third UX specification.
 
 ### 3.1 List
 
-One row per person, newest activity first. Columns: person, instrument, status,
+One row per person — and one row per progression: an introduction that converts and the term
+it produced are the same row (§3.3). Newest activity first. Columns: person, instrument, status,
 next action, owner, last activity.
 
 ```
@@ -133,6 +134,24 @@ Step 4:
                              authority included, every entry audited)
    Status   link sent 23 Nov 04:12 · opened? unknown · paid? no
 ```
+
+### 3.3 One progression, never two records
+
+The journey is `booking request → confirmation → introduction → offering → payment →
+enrolment → term`. When an introduction converts, the confirmation row **keeps** its
+`confirmed` state and the new term is a separate row, so a naive list shows the same person
+twice: an intro with no term facts and a term with no intro.
+
+The Desk treats them as one record:
+
+- Rows that share a request or an enrolment are merged into one row before paging, so a
+  converted intro never produces a second row. The live term wins the status, the schedule
+  and the Teacher; the intro keeps the link and is named in the row (`From intro BR-…`).
+- Two genuinely different progressions (two instruments, or a new request after an earlier
+  enrolment) stay two rows, because those are two journeys, not a duplicate.
+- The person page shows the progression as one line (`Intro BR-… · Tue 18:45 · Teacher →
+  Active term ENR-… · 7/12`) and the Term step reads the enrolment from the preparation, so a
+  live term is never described as "not created yet".
 
 ## 4. Object mapping (step → authority)
 

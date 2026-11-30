@@ -113,13 +113,17 @@ final class EnrolmentDeskReadService {
     }
 
     /**
-     * Completed, cancelled and archived intros and classes for the collapsed history panel.
+     * The class finder: one class anywhere on its timeline.
      *
-     * @param array<string,mixed> $filters `q` and `page`; the workspace owns the shape.
+     * A window (`span`) replaces the closed/open split the retired queue used, so the same list
+     * answers "what happened", "what is on today" and "what is coming" without an operator
+     * guessing which half of the record holds the class. The workspace owns the filter shape.
+     *
+     * @param array<string,mixed> $filters q, span, from, to, order, page, per_page.
      * @return array<string,mixed>
      */
-    public function history( array $filters = array() ): array {
-        return $this->workspace->enrolmentQueue( $filters, true );
+    public function classFinder( array $filters = array() ): array {
+        return $this->workspace->classes( $filters + array( 'per_page' => 25 ), false );
     }
 
     /**

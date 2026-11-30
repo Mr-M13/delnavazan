@@ -185,13 +185,25 @@ final class EnrolmentWorkspaceReadService {
         $termId = (int) ($filters['term_id'] ?? 0);
         $date = trim((string) ($filters['date'] ?? ''));
         $action = sanitize_key((string) ($filters['action'] ?? ''));
+        // A finder can name a window instead of the closed/open split, so one list answers
+        // "when is this class" across the past, the present and the future instead of forcing
+        // an operator to guess which half of the record holds it. An empty span keeps the
+        // original split untouched.
+        $span = sanitize_key((string) ($filters['span'] ?? ''));
+        if (!in_array($span, array('all', 'past', 'today', 'upcoming', 'range'), true)) $span = '';
+        $from = self::isoDate((string) ($filters['from'] ?? ''));
+        $to = self::isoDate((string) ($filters['to'] ?? ''));
+        $order = sanitize_key((string) ($filters['order'] ?? ''));
+        if (!in_array($order, array('asc', 'desc'), true)) $order = '';
         $today = $this->academyToday();
+        $now = gmdate('Y-m-d H:i:s');
         $out = array();
         $counts = array('today' => 0, 'upcoming' => 0, 'history' => 0, 'action' => 0);
         foreach ($rows as $row) {
             $summary = $this->composeClassRow($row);
             $isHistory = $summary['bucket'] === 'history';
-            if ($isHistory !== $history) continue;
+            $included = $span === '' ? $isHistory === $history : $this->classInSpan($summary, $span, $from, $to, $today, $now);
+            if (!$included) continue;
             if ($search !== '' && !$this->classMatches($summary, $search)) continue;
             if ($teacherId > 0 && (int) $summary['teacher_id'] !== $teacherId) continue;
             if ($studentId > 0 && (int) $summary['student_id'] !== $studentId) continue;
@@ -199,16 +211,19 @@ final class EnrolmentWorkspaceReadService {
             if ($termId > 0 && (int) ($summary['term_id'] ?? 0) !== $termId) continue;
             if ($date !== '' && (string) ($summary['local_date'] ?? '') !== $date && (string) ($summary['local_date_short'] ?? '') !== $date) continue;
             if ($action === 'needs_action' && empty($summary['action_needed'])) continue;
-            if ($history) $counts['history']++;
+            if ($summary['bucket'] === 'history') $counts['history']++;
             elseif ($summary['bucket'] === 'today') $counts['today']++;
             else $counts['upcoming']++;
             if (!empty($summary['action_needed'])) $counts['action']++;
             $out[] = $summary;
         }
-        usort($out, static function (array $a, array $b) use ($history): int {
+        // Newest first is the right default for a viewed record and the only honest one for a
+        // past window; an upcoming window reads forwards from now.
+        $descending = $order !== '' ? $order === 'desc' : ($span !== '' ? in_array($span, array('past', 'all', 'range'), true) : $history);
+        usort($out, static function (array $a, array $b) use ($descending): int {
             $left = (string) ($a['starts_at_utc'] ?: '9999-12-31 23:59:59');
             $right = (string) ($b['starts_at_utc'] ?: '9999-12-31 23:59:59');
-            return $history ? strcmp($right, $left) : strcmp($left, $right);
+            return $descending ? strcmp($right, $left) : strcmp($left, $right);
         });
         $perPage = max(10, min(600, (int) ($filters['per_page'] ?? 25)));
         $total = count($out);
@@ -222,6 +237,36 @@ final class EnrolmentWorkspaceReadService {
             'per_page' => $perPage,
             'counts' => $counts,
         );
+    }
+
+    /**
+     * One window predicate for the class finder. A past or upcoming class is one whose stored
+     * UTC start sits before or after now; today and a date range compare the Academy-local date,
+     * so a class is never filed in the wrong day because the server runs in another zone.
+     * `all` keeps every class, including one that has no schedule yet.
+     *
+     * @param array<string,mixed> $summary
+     */
+    private function classInSpan(array $summary, string $span, string $from, string $to, string $today, string $now): bool {
+        $starts = (string) ($summary['starts_at_utc'] ?? '');
+        if ($span === 'past') return $starts !== '' && $starts < $now;
+        // An already-closed class is never "upcoming", even if its recorded start is later.
+        if ($span === 'upcoming') return $starts !== '' && $starts > $now && (string) ($summary['bucket'] ?? '') !== 'history';
+        $localDate = (string) ($summary['local_date'] ?? '');
+        if ($localDate === '') $localDate = (string) ($summary['local_date_short'] ?? '');
+        if ($span === 'today') return $localDate !== '' && $localDate === $today;
+        if ($span === 'range') {
+            if ($localDate === '') return false;
+            if ($from !== '' && $localDate < $from) return false;
+            if ($to !== '' && $localDate > $to) return false;
+            return true;
+        }
+        return true;
+    }
+
+    /** An Academy-local calendar date, or nothing when the value is not one. */
+    private static function isoDate(string $value): string {
+        return preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) === 1 ? $value : '';
     }
 
     /**

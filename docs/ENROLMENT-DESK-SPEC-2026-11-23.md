@@ -1,7 +1,7 @@
 # Enrolment Desk — administration redesign
 
 Status: accepted in part · 2026-11-23 · owner review required for the remaining phases
-(2026-12-01: the Desk list page now carries the snapshot, the public offer and the class history,
+(2026-12-01: the Desk list page now carries the snapshot, the public offer and the class finder,
 and it is the one Enrolment page — §3.1, §8)
 
 ## 1. Why
@@ -75,10 +75,19 @@ it produced are the same row (§3.3). Newest activity first. Columns: person, in
 next action, owner, last activity.
 
 The list page is the whole Enrolment page (§8): the derived snapshot sits directly above the
-queue, the public offer and the class history sit collapsed below it, and one action bar carries
+queue, the public offer and the class finder sit collapsed below it, and one action bar carries
 the create and open buttons — Class admin, intro, standard class, term, instrument — each gated by
 the capability that owns it. Nothing on this page writes: every button opens the surface that
 already owns the command.
+
+The class finder answers "where is this class" without making the operator guess which half of the
+record holds it. The retired queue could only show the open records or the closed ones; the finder
+replaces that split with one window: any time, past, today, upcoming, or a date range, plus a text
+search across Student, Teacher, instrument, term and reference, and an explicit order. A window is
+decided by the class's own Academy-local date, never by the server's timezone, and a class with no
+schedule yet appears only under "any time". The result is read as evidence — date, Student,
+Teacher, instrument, Term, status and attendance — and its one action opens Class admin, which
+owns every class command. A window search never filters or pushes down the live queue above it.
 
 The public offer is judged, not just listed. Each instrument row carries four facts, and every one
 of them is the number an existing authority already owns, never a second definition:

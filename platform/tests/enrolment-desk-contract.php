@@ -372,4 +372,65 @@ $assert( $deskClass::share( 0, 0 ) === null, 'Nothing to divide by must read as 
 $assert( $deskClass::share( 0, 10 ) === 0, 'A real zero of ten must still read as zero percent' );
 $assert( $deskClass::share( 5, 4 ) === 100, 'A share can never exceed one hundred percent' );
 
+// 10. One class, findable anywhere on its timeline. The retired panel could only show the
+//     closed records, so finding a class meant already knowing which half held it. The finder
+//     replaces that split with a window — past, today, upcoming, a date range or any time —
+//     and keeps the live queue above it untouched.
+$contains($service, array(
+    'function classFinder(',
+    "\$this->workspace->classes( \$filters + array( 'per_page' => 25 ), false )",
+), 'The Desk must find classes through the one class authority, never a second query');
+$workspace = $read('src/Core/Application/EnrolmentWorkspaceReadService.php');
+$contains($workspace, array(
+    'function classInSpan(',
+    "'all', 'past', 'today', 'upcoming', 'range'",
+    'function isoDate(',
+), 'The class authority must own the timeline window');
+$contains($overview, array(
+    'function classFinder(',
+    'Class finder',
+    'name="class_q"',
+    'name="class_span"',
+    'name="class_from"',
+    'name="class_to"',
+    'name="class_order"',
+    'Find classes',
+    'Any time',
+    'Date range',
+), 'The class finder must offer a search, a window, a date range and an order');
+$contains($controller, array(
+    '$read->classFinder( $finder )',
+    "current_user_can( 'dzn_manage_lessons' )",
+    'function finderFilters(',
+    'class_span',
+    'class_from',
+    'class_to',
+    'class_page',
+), 'The finder filters must be validated before the read, and only read for a class reader');
+$contains($deskView, array(
+    "\$panels['finder_filters'] ?? array()",
+    'EnrolmentOverviewView::classFinder(',
+), 'The Desk must render the finder from the filters it validated');
+$notContains($deskView, array('history_q'), 'The retired history search must not survive beside the finder');
+
+// The window is the only new decision the finder makes, so it is pinned directly: a class lands
+// in exactly one window, and an Academy-local day is never decided by the server's own zone.
+require_once $root . '/src/Core/Application/EnrolmentWorkspaceReadService.php';
+$workspaceClass = \Delnavazan\Platform\Core\Application\EnrolmentWorkspaceReadService::class;
+$inSpan = new \ReflectionMethod($workspaceClass, 'classInSpan');
+$inSpan->setAccessible(true);
+$spanReader = (new \ReflectionClass($workspaceClass))->newInstanceWithoutConstructor();
+$laterToday = array('starts_at_utc' => '2026-12-01 15:00:00', 'local_date' => '2026-12-01', 'local_date_short' => '2026-12-01', 'bucket' => 'upcoming');
+$now = '2026-12-01 12:00:00';
+$assert($inSpan->invoke($spanReader, $laterToday, 'past', '', '', '2026-12-01', $now) === false, 'A class that starts later today is not in the past');
+$assert($inSpan->invoke($spanReader, $laterToday, 'upcoming', '', '', '2026-12-01', $now) === true, 'A class that starts later today is upcoming');
+$assert($inSpan->invoke($spanReader, $laterToday, 'today', '', '', '2026-12-01', $now) === true, 'A class on the Academy day is today');
+$assert($inSpan->invoke($spanReader, $laterToday, 'today', '', '', '2026-12-02', $now) === false, 'Another Academy day is not today');
+$assert($inSpan->invoke($spanReader, $laterToday, 'range', '2026-11-30', '2026-12-02', '2026-12-01', $now) === true, 'A class inside the range is found');
+$assert($inSpan->invoke($spanReader, $laterToday, 'range', '2026-12-02', '', '2026-12-01', $now) === false, 'A class before the range start is not found');
+$assert($inSpan->invoke($spanReader, $laterToday, 'range', '', '2026-11-30', '2026-12-01', $now) === false, 'A class after the range end is not found');
+$assert($inSpan->invoke($spanReader, $laterToday, 'all', '', '', '2026-12-01', $now) === true, 'Any time keeps every class');
+$assert($inSpan->invoke($spanReader, array('starts_at_utc' => '2026-12-05 15:00:00', 'local_date' => '2026-12-05', 'bucket' => 'history'), 'upcoming', '', '', '2026-12-01', $now) === false, 'A class already closed is never upcoming, even when its date is later');
+$assert($inSpan->invoke($spanReader, array('starts_at_utc' => '', 'local_date' => ''), 'past', '', '', '2026-12-01', $now) === false, 'A class with no schedule is never in the past');
+
 echo "Enrolment desk contract passed\n";

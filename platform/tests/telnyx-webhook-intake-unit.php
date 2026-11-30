@@ -102,8 +102,26 @@ $r=$service->receive($body,$headers,time());
 if($r['http']!==400||$r['outcome']!=='webhook_payload_invalid')throw new RuntimeException('malformed verified JSON must be refused');
 $r=$service->receive($body,array('telnyx-timestamp'=>(string)time(),'telnyx-signature-ed25519'=>'bad'),time());
 if($r['http']!==403||$r['outcome']!=='webhook_signature_invalid')throw new RuntimeException('invalid signature must be refused before parsing');
-$testReference='msg-test';$testDigest=hash_hmac('sha256','telnyx:message:'.$testReference,NotificationSupport::salt());$provider->messages[$testDigest]=(object)array('notification_id'=>0,'attempt_id'=>0,'state'=>'sent');
+$testReference='msg-test';$testDigest=hash_hmac('sha256','telnyx:message:'.$testReference,NotificationSupport::salt());$provider->messages[$testDigest]=(object)array('notification_id'=>0,'attempt_id'=>0,'correlation_kind'=>'test','state'=>'sent');
 $data=array('id'=>'evt-test-delivery','event_type'=>'message.finalized','occurred_at'=>'2026-10-30T10:06:00Z','payload'=>array('id'=>$testReference,'type'=>'WHATSAPP','to'=>array(array('status'=>'delivered'))));$body=dzn_telnyx_body($data);$headers=dzn_telnyx_headers($body,$secret);$before=count($evidence->calls);
 $r=$service->receive($body,$headers,time());
 if($r['http']!==200||$r['outcome']!=='test_delivery'||count($evidence->calls)!==$before)throw new RuntimeException('explicit test delivery must be tracked without notification evidence');
+// A real booking hand-off stores attempt_id 0, but it is not a test. Its failure reason must survive.
+$bookingReference='msg-booking';$bookingDigest=hash_hmac('sha256','telnyx:message:'.$bookingReference,NotificationSupport::salt());
+$provider->messages[$bookingDigest]=(object)array('notification_id'=>412,'attempt_id'=>0,'correlation_kind'=>'tracked','state'=>'sent');
+$failure=array('id'=>'evt-booking-failed','event_type'=>'message.finalized','occurred_at'=>'2026-10-30T10:07:00Z','payload'=>array('id'=>$bookingReference,'type'=>'WHATSAPP','to'=>array(array('status'=>'delivery_failed','error_code'=>'40007')),'errors'=>array(array('code'=>'40007','title'=>'Delivery failed','detail'=>'Recipient +15550001111 (student@example.com) has not accepted the invite'))));
+$body=dzn_telnyx_body($failure);$headers=dzn_telnyx_headers($body,$secret);$before=count($evidence->calls);
+$r=$service->receive($body,$headers,time());
+if($r['http']!==200||$r['outcome']!=='delivery_tracked_failed'||count($evidence->calls)!==$before)throw new RuntimeException('a real tracked failure must not be labelled a test or submitted as canonical evidence');
+if(($provider->messages[$bookingDigest]->state??'')!=='failed')throw new RuntimeException('a tracked failure must update the provider message state');
+$stored=null;foreach($provider->events as $event)if((string)($event->outcome_code??'')==='delivery_tracked_failed')$stored=$event;
+if(!$stored||(string)$stored->failure_code!=='40007'||!str_contains((string)$stored->failure_detail,'[email]')||!str_contains((string)$stored->failure_detail,'[number]')||str_contains((string)$stored->failure_detail,'student@example.com'))throw new RuntimeException('the bounded, redacted provider failure reason must be retained on the tracked receipt');
+$r=$service->receive($body,$headers,time());
+if(!$r['replayed']||$r['outcome']!=='delivery_tracked_failed'||count($evidence->calls)!==$before)throw new RuntimeException('a replayed tracked receipt must stay idempotent');
+// An event-owned manual send may have no numeric correlation at all; its explicit kind is what matters.
+$manualReference='msg-manual';$manualDigest=hash_hmac('sha256','telnyx:message:'.$manualReference,NotificationSupport::salt());
+$provider->messages[$manualDigest]=(object)array('notification_id'=>0,'attempt_id'=>0,'correlation_kind'=>'tracked','state'=>'sent');
+$data=array('id'=>'evt-manual-delivery','event_type'=>'message.finalized','occurred_at'=>'2026-10-30T10:08:00Z','payload'=>array('id'=>$manualReference,'type'=>'WHATSAPP','to'=>array(array('status'=>'delivered'))));$body=dzn_telnyx_body($data);$headers=dzn_telnyx_headers($body,$secret);
+$r=$service->receive($body,$headers,time());
+if($r['outcome']!=='delivery_tracked')throw new RuntimeException('an explicitly tracked manual send is not a test delivery');
 echo "Telnyx webhook intake unit passed\n";

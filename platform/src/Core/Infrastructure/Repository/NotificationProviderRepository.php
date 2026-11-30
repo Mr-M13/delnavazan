@@ -81,7 +81,7 @@ class NotificationProviderRepository {
     /** @return object[] */
     public function recentEvents(string $provider='telnyx',int $limit=20):array{
         $limit=max(1,min($limit,100));
-        return $this->rows("SELECT id,event_type,delivery_state,outcome_code,occurred_at,received_at,replay_count FROM {$this->p}telnyx_events WHERE provider=%s ORDER BY id DESC LIMIT {$limit}",$provider);
+        return $this->rows("SELECT id,event_type,delivery_state,outcome_code,failure_code,occurred_at,received_at,replay_count FROM {$this->p}telnyx_events WHERE provider=%s ORDER BY id DESC LIMIT {$limit}",$provider);
     }
     public function eventOutcomeCounts(string $provider='telnyx'):array{
         $rows=$this->rows("SELECT outcome_code,COUNT(*) AS total FROM {$this->p}telnyx_events WHERE provider=%s GROUP BY outcome_code",$provider);

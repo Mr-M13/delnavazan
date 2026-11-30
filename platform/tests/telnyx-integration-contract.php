@@ -41,6 +41,10 @@ $fail('STOP parser handles SMS and WhatsApp shapes',str_contains($normalizer,"\$
 $fail('SMS adapter uses Messages API v2',str_contains($sms,'https://api.telnyx.com/v2/messages')&&str_contains($sms,'messaging_profile_id')&&str_contains($sms,'sender_id'));
 $fail('WhatsApp adapter uses the WhatsApp endpoint',str_contains($whatsapp,'https://api.telnyx.com/v2/messages/whatsapp')&&str_contains($whatsapp,'whatsapp_message')&&str_contains($whatsapp,'templatePayload'));
 $fail('explicit test delivery is tracked without notification evidence',str_contains($whatsapp,'rememberTest')&&str_contains($service,"'test_delivery'"));
+$fail('a real tracked hand-off is never labelled a test',str_contains($service,'correlation_kind')&&str_contains($service,"'delivery_tracked'")&&str_contains($service,"'delivery_tracked_failed'"));
+$fail('tracked receipts keep the bounded provider failure reason',str_contains($migration,'083_telnyx_receipt_evidence')&&str_contains($migration,'failure_code')&&str_contains($migration,'failure_detail')&&str_contains($normalizer,'failure_code')&&str_contains($normalizer,'safeCode'));
+$fail('provider failure reasons are redacted before persistence',str_contains($normalizer,"'[email]'")&&str_contains($normalizer,"'[number]'"));
+$fail('WhatsApp hand-off results surface provider refusals',str_contains($whatsapp,'array_merge($result,$error)')&&str_contains($whatsapp,'provider_code'));
 $fail('WhatsApp payload supplies the required messaging profile',str_contains($whatsapp,"\$payload['messaging_profile_id']=\$profile")&&str_contains($configuration,'messagingProfileId'));
 $fail('explicit WhatsApp test resolves a deterministic approved template',str_contains($read('platform/src/Integrations/IntegrationTestRunner.php'),'TelnyxWhatsAppTestTemplate::resolve')&&str_contains($read('platform/src/Integrations/Notifications/TelnyxWhatsAppTestTemplate.php'),'APPROVED'));
 $fail('explicit WhatsApp test surfaces safe provider errors',str_contains($whatsapp,'providerError')&&str_contains($whatsapp,'safeProviderText')&&str_contains($admin,'Safe provider test detail'));

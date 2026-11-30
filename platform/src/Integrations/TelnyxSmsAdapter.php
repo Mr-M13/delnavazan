@@ -132,7 +132,7 @@ final class TelnyxSmsAdapter {
             $this->provider->insertMessage(array(
                 'uid'=>NotificationSupport::uid(),'provider'=>'telnyx','channel'=>'sms',
                 'message_reference_digest'=>$digest,'notification_id'=>$notificationId,'attempt_id'=>0,
-                'provider_template_name'=>null,'provider_template_language'=>null,'state'=>'sent',
+                'correlation_kind'=>'tracked','provider_template_name'=>null,'provider_template_language'=>null,'state'=>'sent',
                 'created_at'=>$now,'updated_at'=>$now,
             ));
         }catch(\Throwable $error){
@@ -147,7 +147,7 @@ final class TelnyxSmsAdapter {
             $this->provider->insertMessage(array(
                 'uid'=>NotificationSupport::uid(),'provider'=>'telnyx','channel'=>$channel,
                 'message_reference_digest'=>$digest,'notification_id'=>(int)$notification->id,'attempt_id'=>(int)$attempt->id,
-                'provider_template_name'=>null,'provider_template_language'=>null,'state'=>$state,
+                'correlation_kind'=>'canonical','provider_template_name'=>null,'provider_template_language'=>null,'state'=>$state,
                 'created_at'=>$now,'updated_at'=>$now,
             ));
         }catch(\Throwable $error){

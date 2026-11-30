@@ -141,6 +141,16 @@ final class BookingStudentNotificationWorker {
         if((string)($mobile['state']??'')==='accepted')return null;
         $reason=(string)($mobile['reason']??'');
         if($reason==='')$reason=(string)($mobile['state']??'unknown');
+        // Prefer the provider's own refusal code over the generic dispatcher state so the queue row
+        // explains why the hand-off failed instead of only that it failed.
+        foreach((array)($mobile['channels']??array()) as $result){
+            if(!is_array($result))continue;
+            $code=trim((string)($result['provider_code']??''));
+            if($code==='')$code=trim((string)($result['permanent_failure']??''));
+            if($code==='')continue;
+            $reason=$reason.'_'.$code;
+            break;
+        }
         $reason=preg_replace('/[^a-z0-9_]+/','_',strtolower($reason))??'unknown';
         return substr('mobile_'.trim($reason,'_'),0,64);
     }

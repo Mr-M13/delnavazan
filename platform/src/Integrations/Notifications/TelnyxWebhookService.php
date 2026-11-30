@@ -57,7 +57,7 @@ final class TelnyxWebhookService {
             $this->provider->incrementReplay((int)$existing->id);
             if($this->terminal((string)$existing->outcome_code)){
                 // Delivery receipts are replayed by providers. Re-running the aggregate application is idempotent.
-                if((int)($existing->notification_id??0)>0&&str_starts_with((string)$existing->outcome_code,'delivery_'))$this->applyAggregate((int)$existing->notification_id);
+                if((int)($existing->notification_id??0)>0&&str_starts_with((string)$existing->outcome_code,'delivery_')&&!str_starts_with((string)$existing->outcome_code,'delivery_tracked'))$this->applyAggregate((int)$existing->notification_id);
                 return array('http'=>200,'outcome'=>(string)$existing->outcome_code,'replayed'=>true);
             }
             $eventId=(int)$existing->id;
@@ -67,6 +67,7 @@ final class TelnyxWebhookService {
                     'uid'=>NotificationSupport::uid(),'provider'=>'telnyx','event_reference_digest'=>$eventDigest,
                     'event_type'=>$event['event_type'],'message_reference_digest'=>$event['message_reference']!==''?$this->digest('message:'.$event['message_reference']):null,
                     'notification_id'=>null,'attempt_id'=>null,'delivery_state'=>$event['delivery_state'],
+                    'failure_code'=>$event['failure_code']??null,'failure_detail'=>$event['failure_detail']??null,
                     'outcome_code'=>'received','occurred_at'=>$event['occurred_at'],'received_at'=>NotificationSupport::now(),
                     'processed_at'=>null,'replay_count'=>0,
                 ));
@@ -85,12 +86,13 @@ final class TelnyxWebhookService {
         $this->provider->updateEvent($eventId,array(
             'notification_id'=>$result['notification_id'],'attempt_id'=>$result['attempt_id'],
             'delivery_state'=>$result['delivery_state'],'outcome_code'=>$result['outcome'],'processed_at'=>NotificationSupport::now(),
+            'failure_code'=>$result['failure_code']??$event['failure_code'],'failure_detail'=>$result['failure_detail']??$event['failure_detail'],
         ));
         $http=$result['outcome']==='unmapped_message'?503:200;
         return array('http'=>$http,'outcome'=>$result['outcome'],'replayed'=>$replayed);
     }
 
-    /** @return array{outcome:string,notification_id:?int,attempt_id:?int,delivery_state:?string} */
+    /** @return array{outcome:string,notification_id:?int,attempt_id:?int,delivery_state:?string,failure_code:?string,failure_detail:?string} */
     private function process(array $event,string $eventDigest):array{
         if($event['event_type']==='message.received'){
             if(!($event['stop']??false))return $this->result('ignored_inbound');
@@ -113,13 +115,32 @@ final class TelnyxWebhookService {
         $message=$this->provider->messageForReference($referenceDigest);
         if(!$message)return $this->result('unmapped_message',null,null,$event['delivery_state']);
         $state=$event['delivery_state'];
-        if((int)$message->notification_id<1||(int)$message->attempt_id<1){
+        $notificationId=(int)($message->notification_id??0);
+        $attemptId=(int)($message->attempt_id??0);
+        $kind=strtolower(trim((string)($message->correlation_kind??'')));
+        if(!in_array($kind,array('canonical','tracked','test'),true)){
+            // A row written before migration 083 has no kind; the legacy shape still classifies it.
+            $kind=$attemptId<1?($notificationId<1?'test':'tracked'):'canonical';
+        }
+        if($kind==='test'){
             if($state!==null)$this->provider->updateMessageState($referenceDigest,$state,NotificationSupport::now());
             return $this->result('test_delivery',null,null,$state);
         }
-        if($state===null)return $this->result('ignored_status',(int)$message->notification_id,(int)$message->attempt_id);
+        if($kind==='tracked'){
+            // A booking/manual/event-owned send has no canonical attempt, so the delivery fact is
+            // recorded on its own message row and the receipt ledger, never applied as an aggregate.
+            if($state===null)return $this->result('ignored_status',$notificationId,$attemptId);
+            $this->provider->updateMessageState($referenceDigest,$state,NotificationSupport::now());
+            $failed=in_array($state,array('failed','undelivered'),true);
+            return $this->result(
+                $failed?'delivery_tracked_failed':'delivery_tracked',
+                $notificationId,$attemptId,$state,
+                $event['failure_code']??null,$event['failure_detail']??null
+            );
+        }
+        if($state===null)return $this->result('ignored_status',$notificationId,$attemptId);
         $result=$this->evidence->submit(array(
-            'notification_id'=>(int)$message->notification_id,'attempt_id'=>(int)$message->attempt_id,
+            'notification_id'=>$notificationId,'attempt_id'=>$attemptId,
             'delivery_state'=>$state,'provider_fact_digest'=>$this->digest('fact:'.$event['message_reference'].'|'.$state.'|'.$event['occurred_at']),
             'provider_event_reference_digest'=>$eventDigest,'occurred_at'=>$event['occurred_at'],
         ));
@@ -129,8 +150,8 @@ final class TelnyxWebhookService {
             'delivery_regression_attempt'=>'delivery_regression','delivery_event_stale'=>'delivery_stale',
             default=>'delivery_'.(string)$result['outcome'],
         };
-        $this->applyAggregate((int)$message->notification_id);
-        return $this->result($outcome,(int)$message->notification_id,(int)$message->attempt_id,$state);
+        $this->applyAggregate($notificationId);
+        return $this->result($outcome,$notificationId,$attemptId,$state);
     }
     /** The aggregate transition remains capability-owned; a missing runtime leaves evidence only. */
     private function applyAggregate(int $notificationId):void{
@@ -139,8 +160,8 @@ final class TelnyxWebhookService {
             if($error->getMessage()!=='notification_system_actor_unconfigured')throw $error;
         }catch(\Error){/* Non-runtime/unit environments have no database; evidence is already durable. */}
     }
-    private function result(string $outcome,?int $notificationId=null,?int $attemptId=null,?string $deliveryState=null):array{
-        return array('outcome'=>$outcome,'notification_id'=>$notificationId,'attempt_id'=>$attemptId,'delivery_state'=>$deliveryState);
+    private function result(string $outcome,?int $notificationId=null,?int $attemptId=null,?string $deliveryState=null,?string $failureCode=null,?string $failureDetail=null):array{
+        return array('outcome'=>$outcome,'notification_id'=>$notificationId,'attempt_id'=>$attemptId,'delivery_state'=>$deliveryState,'failure_code'=>$failureCode,'failure_detail'=>$failureDetail);
     }
     private function digest(string $value):string{return hash_hmac('sha256','telnyx:'.$value,NotificationSupport::salt());}
     private function terminal(string $outcome):bool{

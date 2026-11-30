@@ -112,7 +112,7 @@ final class TelnyxWhatsAppAdapter {
             $error=self::providerError(is_array($body)?$body:null);
             $result=array('acknowledged'=>false,'permanent_failure'=>$permanent,'http'=>$status,'provider_attempted'=>true,'ambiguous'=>$permanent===null);
             // Provider evidence records the WhatsApp result only; it never authorises another channel.
-            return $result;
+            return array_merge($result,$error);
         }
         $body=json_decode((string)wp_remote_retrieve_body($response),true);
         $reference=is_array($body)?(string)($body['data']['id']??''):'';
@@ -124,10 +124,10 @@ final class TelnyxWhatsAppAdapter {
      * Business hand-off for an event-owned durable queue (booking/intro notices).
      *
      * The booking queue is not a canonical notification aggregate, so the booking notification id is
-     * stored in the provider correlation table with attempt_id 0.  That is the same "tracked test"
-     * shape the webhook already recognises: delivery receipts update the message state without
-     * attempting a canonical aggregate transition.  The digest-once check makes a leased retry
-     * idempotent even when the caller has no canonical attempt row.
+     * stored with attempt_id 0 and an explicit tracked correlation kind. That keeps delivery receipts
+     * updating the provider message state without attempting a canonical aggregate transition, and
+     * stops a real hand-off from being mistaken for an operator test. The digest-once check makes a
+     * leased retry idempotent even when the caller has no canonical attempt row.
      */
     public function sendBookingNotification(string $to,int $notificationId,string $eventKey,array $parameters):array{
         $to=PhoneNumberNormalizer::toE164($to);
@@ -153,7 +153,8 @@ final class TelnyxWhatsAppAdapter {
             $permanent=self::permanentFailure($status);
             $error=self::providerError(is_array($body)?$body:null);
             $result=array('acknowledged'=>false,'permanent_failure'=>$permanent,'http'=>$status,'provider_attempted'=>true,'ambiguous'=>$permanent===null);
-            return $result;
+            // Surface the provider's own refusal so the durable queue can explain the failed hand-off.
+            return array_merge($result,$error);
         }
         $reference=is_array($body)?(string)($body['data']['id']??''):'';
         if($reference!=='')$this->rememberBooking($reference,$notificationId,$mapped['name'],$mapped['language']);
@@ -207,7 +208,8 @@ final class TelnyxWhatsAppAdapter {
         $body=json_decode((string)wp_remote_retrieve_body($response),true);
         if($status<200||$status>=300){
             $permanent=self::permanentFailure($status);
-            return array('acknowledged'=>false,'permanent_failure'=>$permanent,'http'=>$status,'provider_attempted'=>true,'ambiguous'=>$permanent===null);
+            $error=self::providerError(is_array($body)?$body:null);
+            return array_merge(array('acknowledged'=>false,'permanent_failure'=>$permanent,'http'=>$status,'provider_attempted'=>true,'ambiguous'=>$permanent===null),$error);
         }
         $reference=is_array($body)?(string)($body['data']['id']??''):'';
         if($reference!=='')$this->rememberManual($reference,$correlationId,$templateName,$language);
@@ -297,26 +299,26 @@ final class TelnyxWhatsAppAdapter {
         $digest=hash_hmac('sha256','telnyx:message:'.$reference,NotificationSupport::salt());$now=NotificationSupport::now();
         try{$this->provider->insertMessage(array(
             'uid'=>NotificationSupport::uid(),'provider'=>'telnyx','channel'=>'whatsapp','message_reference_digest'=>$digest,
-            'notification_id'=>0,'attempt_id'=>0,'provider_template_name'=>$name,'provider_template_language'=>$language,
+            'notification_id'=>0,'attempt_id'=>0,'correlation_kind'=>'test','provider_template_name'=>$name,'provider_template_language'=>$language,
             'state'=>'sent','created_at'=>$now,'updated_at'=>$now,
         ));}catch(\Throwable $error){if(!$this->provider->messageForReference($digest))throw $error;}
     }
     /** Booking queue has no canonical attempt row; attempt_id 0 is the tracked business hand-off. */
     private function rememberBooking(string $reference,int $notificationId,string $name,string $language):void{
-  $this->rememberCorrelated($reference,$notificationId,$name,$language);
+  $this->rememberCorrelated($reference,$notificationId,$name,$language,'tracked');
  }
  /** Manual/announcement send: correlation id is not a canonical notification, attempt_id stays 0. */
  private function rememberManual(string $reference,int $correlationId,string $name,string $language):void{
-  $this->rememberCorrelated($reference,$correlationId,$name,$language);
+  $this->rememberCorrelated($reference,$correlationId,$name,$language,'tracked');
  }
- private function rememberCorrelated(string $reference,int $correlationId,string $name,string $language):void{
+ private function rememberCorrelated(string $reference,int $correlationId,string $name,string $language,string $kind):void{
         $digest=hash_hmac('sha256','telnyx:message:'.$reference,NotificationSupport::salt());
         $now=NotificationSupport::now();
         try{
             $this->provider->insertMessage(array(
                 'uid'=>NotificationSupport::uid(),'provider'=>'telnyx','channel'=>'whatsapp',
                 'message_reference_digest'=>$digest,'notification_id'=>$correlationId,'attempt_id'=>0,
-                'provider_template_name'=>$name,'provider_template_language'=>$language,'state'=>'sent',
+                'correlation_kind'=>$kind,'provider_template_name'=>$name,'provider_template_language'=>$language,'state'=>'sent',
                 'created_at'=>$now,'updated_at'=>$now,
             ));
         }catch(\Throwable $error){
@@ -331,7 +333,7 @@ final class TelnyxWhatsAppAdapter {
             $this->provider->insertMessage(array(
                 'uid'=>NotificationSupport::uid(),'provider'=>'telnyx','channel'=>'whatsapp',
                 'message_reference_digest'=>$digest,'notification_id'=>(int)$notification->id,'attempt_id'=>(int)$attempt->id,
-                'provider_template_name'=>$name,'provider_template_language'=>$language,'state'=>'sent',
+                'correlation_kind'=>'canonical','provider_template_name'=>$name,'provider_template_language'=>$language,'state'=>'sent',
                 'created_at'=>$now,'updated_at'=>$now,
             ));
         }catch(\Throwable $error){

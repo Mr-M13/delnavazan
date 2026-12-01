@@ -206,4 +206,69 @@ $contains($reconciliation, array(
 ), 'An open Finance exception must be resolvable through the audited reconciliation authority');
 $assert(!str_contains($reconciliation, '$wpdb->update') && !str_contains($reconciliation, '$wpdb->insert'), 'The reconciliation surface must not write exception rows directly');
 
+// A rendered `command_key` is the command's idempotency key: the handler must use the posted value,
+// not mint a fresh UUID that turns a double-click or retry into a second command.
+$screen = $read('src/Admin/Controller/ScreenController.php');
+$teacherView = $read('src/Admin/View/TeacherWorkspaceView.php');
+$contains($finance, array(
+    "AdminCommandInput::key(\$_POST, 'finance-statement-' . \$operation . '-')",
+    "AdminCommandInput::key(\$_POST, 'finance-refund-review-' . \$operation . '-' . \$caseId . '-')",
+), 'Statement and refund-review handlers must replay the posted command key');
+$assert(!str_contains($finance, "'finance-statement-' . \$operation . '-' . wp_generate_uuid4()"), 'The statement handler must not replace a posted command key with a fresh UUID');
+$assert(!str_contains($finance, "'finance-refund-review-' . \$operation . '-' . \$caseId . '-' . wp_generate_uuid4()"), 'The refund-review handler must not replace a posted command key with a fresh UUID');
+$contains($screen, array(
+    "AdminCommandInput::key(\$post, 'teacher-workspace-draft-')",
+    "AdminCommandInput::key(\$post, 'teacher-workspace-issue-')",
+    "AdminCommandInput::key(\$post, 'teacher-workspace-payment-')",
+), 'Teacher-workspace statement actions must replay the posted command key');
+$contains($teacherView, array(
+    "'draft_teacher_statement', 'issue_teacher_statement', 'record_teacher_statement_payment'",
+    'name="command_key"',
+    'name="payment_at"',
+), 'The Teacher workspace must render one command key and captured payment instant per statement form');
+$ownerFollowup = $read('src/Portals/OwnerFollowupPaymentController.php');
+$contains($ownerFollowup, array(
+    "AdminCommandInput::key(\$commandInput, 'owner-followup-' . \$statementId . '-')",
+    "AdminCommandInput::instant(\$commandInput, 'payment_at'",
+), 'The owner follow-up payment must replay its posted command key and captured settlement instant');
+
+// Behaviour: one rendered form posts one key, so two submissions converge on one command, while a
+// reuse of that key for another target or operation is refused rather than silently converged.
+if (!function_exists('wp_salt')) { function wp_salt(string $scheme = ''): string { return 'finance-administration-contract-' . $scheme; } }
+if (!function_exists('wp_generate_uuid4')) { function wp_generate_uuid4(): string { return 'fixture-uuid-0001'; } }
+require_once $root . '/src/Core/Application/Finance/FinanceRefusalException.php';
+require_once $root . '/src/Core/Application/Finance/FinanceIdempotency.php';
+require_once $root . '/src/Core/Application/Finance/FinanceRule.php';
+require_once $root . '/src/Core/Application/Finance/FinanceSupport.php';
+require_once $root . '/src/Admin/Controller/AdminCommandInput.php';
+$commandInput = 'Delnavazan\\Platform\\Admin\\Controller\\AdminCommandInput';
+$posted = array('command_key' => '11111111-2222-3333-4444-555555555555');
+$firstKey = $commandInput::key($posted, 'finance-statement-issue-');
+$secondKey = $commandInput::key($posted, 'finance-statement-issue-');
+$assert($firstKey === $posted['command_key'] && $secondKey === $firstKey, 'Same posted key must resolve to the same idempotency key on every submission');
+$assert(\Delnavazan\Platform\Core\Application\Finance\FinanceIdempotency::commandKey($firstKey) === \Delnavazan\Platform\Core\Application\Finance\FinanceIdempotency::commandKey($secondKey), 'A double-submit must produce one command digest, not two');
+$assert($commandInput::key(array(), 'legacy-command-') === 'legacy-command-fixture-uuid-0001', 'A legacy form without the field must still work through one generated fallback key');
+foreach (array('short', 'bad key!', str_repeat('a', 192)) as $badKey) {
+    $refused = false;
+    try { $commandInput::key(array('command_key' => $badKey), 'prefix-'); } catch (InvalidArgumentException $e) { $refused = $e->getMessage() === 'command_key_invalid'; }
+    $assert($refused, 'A posted key that is present but malformed must be refused, not replaced');
+}
+$recordedPayload = \Delnavazan\Platform\Core\Application\Finance\FinanceSupport::payload(array('statement_id' => 101, 'operation' => 'issue'));
+\Delnavazan\Platform\Core\Application\Finance\FinanceSupport::assertReplayPayload($recordedPayload, array('statement_id' => 101, 'operation' => 'issue'), 'finance_statement_commands');
+foreach (array(array('statement_id' => 102, 'operation' => 'issue'), array('statement_id' => 101, 'operation' => 'draft')) as $mismatchedFacts) {
+    $refused = false;
+    try { \Delnavazan\Platform\Core\Application\Finance\FinanceSupport::assertReplayPayload($recordedPayload, $mismatchedFacts, 'finance_statement_commands'); } catch (\Delnavazan\Platform\Core\Application\Finance\FinanceRefusalException $e) { $refused = $e->getMessage() === 'command_replay_conflict'; }
+    $assert($refused, 'Reusing one command key for another statement or operation must be refused');
+}
+$commandStore = array();
+for ($submit = 0; $submit < 2; $submit++) {
+    $digest = \Delnavazan\Platform\Core\Application\Finance\FinanceIdempotency::commandKey($commandInput::key($posted, 'finance-statement-issue-'));
+    if (!isset($commandStore[$digest])) $commandStore[$digest] = 1;
+}
+$assert(count($commandStore) === 1 && array_sum($commandStore) === 1, 'A double-submit must leave exactly one command row for the unique command digest');
+$capturedAt = '2026-11-01 10:00:00';
+$assert($commandInput::instant(array('payment_at' => $capturedAt), 'payment_at', 'fallback') === $capturedAt, 'The form-captured settlement instant must be stable across a double-submit');
+$assert($commandInput::instant(array(), 'payment_at', 'fallback') === 'fallback', 'A legacy form without a captured instant must keep the current fallback behaviour');
+$assert($commandInput::instant(array('payment_at' => '2999-01-01 00:00:00'), 'payment_at', 'fallback') === 'fallback', 'A future captured instant must be refused in favour of the fallback');
+
 echo "finance-administration-contract: OK\n";

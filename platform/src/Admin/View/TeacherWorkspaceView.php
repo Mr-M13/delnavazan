@@ -660,7 +660,7 @@ final class TeacherWorkspaceView {
                 if (current_user_can('dzn_manage_finance_statements') && $state === 'issued' && empty($statement['payment_recorded'])) {
                     echo '<details class="dzn-tw-disclosure"><summary>Record payment</summary><form method="post" class="dzn-tw-form">';
                     self::formFields('record_teacher_statement_payment', $teacherId);
-                    echo '<input type="hidden" name="statement_id" value="' . esc_attr((string) $statement['statement_id']) . '"><label>Paid on <input type="date" name="payment_date" value="' . esc_attr(gmdate('Y-m-d')) . '" required></label><label>Method <select name="payment_method"><option value="manual_bank_transfer">Bank transfer</option><option value="cash">Cash</option><option value="other">Other</option></select></label><label>Evidence reference <input type="text" name="payment_reference" maxlength="191" required></label><button class="button">Record payment</button></form></details>';
+                    echo '<input type="hidden" name="statement_id" value="' . esc_attr((string) $statement['statement_id']) . '"><input type="hidden" name="payment_at" value="' . esc_attr(gmdate('Y-m-d H:i:s')) . '"><label>Paid on <input type="date" name="payment_date" value="' . esc_attr(gmdate('Y-m-d')) . '" required></label><label>Method <select name="payment_method"><option value="manual_bank_transfer">Bank transfer</option><option value="cash">Cash</option><option value="other">Other</option></select></label><label>Evidence reference <input type="text" name="payment_reference" maxlength="191" required></label><button class="button">Record payment</button></form></details>';
                 }
                 echo '</td></tr>';
             }
@@ -827,6 +827,9 @@ final class TeacherWorkspaceView {
     private static function formFields(string $action, int $teacherId): void {
         echo '<input type="hidden" name="dzn_action" value="' . esc_attr($action) . '">';
         if ($teacherId > 0) echo '<input type="hidden" name="teacher_id" value="' . esc_attr((string) $teacherId) . '">';
+        if (in_array($action, array('draft_teacher_statement', 'issue_teacher_statement', 'record_teacher_statement_payment'), true)) {
+            echo '<input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">';
+        }
         wp_nonce_field('dzn_platform_' . $action);
     }
 

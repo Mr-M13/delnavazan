@@ -460,7 +460,7 @@ final class FinanceAdminController {
         try {
             $service = new TeacherStatementService();
             $now = gmdate('Y-m-d H:i:s');
-            $key = 'finance-statement-' . $operation . '-' . wp_generate_uuid4();
+            $key = AdminCommandInput::key($_POST, 'finance-statement-' . $operation . '-');
             if ($operation === 'draft') {
                 $start = self::statementDate((string) ($_POST['period_start'] ?? ''));
                 $end = self::statementDate((string) ($_POST['period_end'] ?? ''), true);
@@ -495,7 +495,9 @@ final class FinanceAdminController {
                 $paymentDate = trim((string) ($_POST['payment_date'] ?? ''));
                 $paidAt = $now;
                 if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $paymentDate) === 1) {
-                    $paidAt = $paymentDate === gmdate('Y-m-d') ? $now : $paymentDate . ' 23:59:59';
+                    $paidAt = $paymentDate === gmdate('Y-m-d')
+                        ? AdminCommandInput::instant($_POST, 'payment_at', $now)
+                        : $paymentDate . ' 23:59:59';
                 }
                 (new \Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementPaymentService())->record($statementId, array(
                     'paid_at' => $paidAt,
@@ -512,7 +514,9 @@ final class FinanceAdminController {
                 $reversalDate = trim((string) ($_POST['reversal_date'] ?? ''));
                 $reversedAt = $now;
                 if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $reversalDate) === 1) {
-                    $reversedAt = $reversalDate === gmdate('Y-m-d') ? $now : $reversalDate . ' 23:59:59';
+                    $reversedAt = $reversalDate === gmdate('Y-m-d')
+                        ? AdminCommandInput::instant($_POST, 'reversal_at', $now)
+                        : $reversalDate . ' 23:59:59';
                 }
                 (new \Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementReversalService())->reverse($statementId, array(
                     'reversed_at' => $reversedAt,
@@ -768,12 +772,13 @@ final class FinanceAdminController {
             if ($caseId < 1) throw new \InvalidArgumentException('refund_review_required');
             $now = gmdate('Y-m-d H:i:s');
             $service = new RefundReviewService();
+            $recordedAt = AdminCommandInput::instant($_POST, 'command_at', $now);
             $proof = array(
                 'evidence_channel' => 'staff_record',
-                'evidence_reference' => 'finance-refund-review:' . $operation . ':' . $caseId . ':' . $now,
-                'evidence_at' => $now,
+                'evidence_reference' => 'finance-refund-review:' . $operation . ':' . $caseId . ':' . $recordedAt,
+                'evidence_at' => $recordedAt,
             );
-            $key = 'finance-refund-review-' . $operation . '-' . $caseId . '-' . wp_generate_uuid4();
+            $key = AdminCommandInput::key($_POST, 'finance-refund-review-' . $operation . '-' . $caseId . '-');
             if ($operation === 'route') {
                 $service->routeForReview($caseId, $proof, $key);
                 $args['finance_result'] = 'refund_review_routed';
@@ -1326,7 +1331,7 @@ final class FinanceAdminController {
             $action = '—';
             if ($canManage && in_array($state, array('open', 'review_required'), true)) {
                 $action = '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" style="display:inline">'
-                    . '<input type="hidden" name="action" value="dzn_finance_refund_review"><input type="hidden" name="refund_review_id" value="' . $caseId . '"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">'
+                    . '<input type="hidden" name="action" value="dzn_finance_refund_review"><input type="hidden" name="refund_review_id" value="' . $caseId . '"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '"><input type="hidden" name="command_at" value="' . esc_attr(gmdate('Y-m-d H:i:s')) . '">'
                     . wp_nonce_field('dzn_finance_refund_review', '_wpnonce', true, false);
                 if ($state === 'open') {
                     $action .= '<input type="hidden" name="refund_operation" value="route"><button class="button button-small">Route for review</button></form>';
@@ -1335,7 +1340,7 @@ final class FinanceAdminController {
                     $action .= '<input type="hidden" name="refund_operation" value="resolve"><input type="text" name="resolution_note" maxlength="500" placeholder="Decision note" required><button class="button button-small button-primary">Resolve</button></form>';
                 }
                 $action .= '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" style="display:inline">'
-                    . '<input type="hidden" name="action" value="dzn_finance_refund_review"><input type="hidden" name="refund_review_id" value="' . $caseId . '"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">'
+                    . '<input type="hidden" name="action" value="dzn_finance_refund_review"><input type="hidden" name="refund_review_id" value="' . $caseId . '"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '"><input type="hidden" name="command_at" value="' . esc_attr(gmdate('Y-m-d H:i:s')) . '">'
                     . wp_nonce_field('dzn_finance_refund_review', '_wpnonce', true, false)
                     . '<input type="hidden" name="refund_operation" value="dismiss"><button class="button button-small" onclick="return confirm(\'Dismiss this refund review? This decision is recorded and terminal.\')">Dismiss</button></form>';
             }
@@ -1754,7 +1759,7 @@ final class FinanceAdminController {
                 } else {
                     $action .= '<input type="hidden" name="statement_operation" value="supersede"><button class="button button-small" onclick="return confirm(\'Supersede this issued statement? A new draft version is created from current recorded facts.\')">Supersede</button></form>'
                         . '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-inline-form" style="margin-top:6px">'
-                        . '<input type="hidden" name="action" value="dzn_finance_statement"><input type="hidden" name="teacher_id" value="' . (int) $teacherId . '"><input type="hidden" name="statement_id" value="' . (int) $statement['statement_id'] . '"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">'
+                        . '<input type="hidden" name="action" value="dzn_finance_statement"><input type="hidden" name="teacher_id" value="' . (int) $teacherId . '"><input type="hidden" name="statement_id" value="' . (int) $statement['statement_id'] . '"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '"><input type="hidden" name="payment_at" value="' . esc_attr(gmdate('Y-m-d H:i:s')) . '">'
                         . wp_nonce_field('dzn_finance_statement', '_wpnonce', true, false)
                         . '<input type="hidden" name="statement_operation" value="record_payment">'
                         . '<label>Paid on <input type="date" name="payment_date" value="' . esc_attr(gmdate('Y-m-d')) . '" required></label>'
@@ -1772,7 +1777,7 @@ final class FinanceAdminController {
                 if (!empty($statement['payment_account_label'])) $paymentBits[] = (string) $statement['payment_account_label'];
                 $action = '<div><small>' . esc_html(implode(' · ', $paymentBits)) . '</small></div>'
                     . (!empty($statement['payment_recorded']) ? '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-inline-form" style="margin-top:6px">'
-                        . '<input type="hidden" name="action" value="dzn_finance_statement"><input type="hidden" name="teacher_id" value="' . (int) $teacherId . '"><input type="hidden" name="statement_id" value="' . (int) $statement['statement_id'] . '"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">'
+                        . '<input type="hidden" name="action" value="dzn_finance_statement"><input type="hidden" name="teacher_id" value="' . (int) $teacherId . '"><input type="hidden" name="statement_id" value="' . (int) $statement['statement_id'] . '"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '"><input type="hidden" name="reversal_at" value="' . esc_attr(gmdate('Y-m-d H:i:s')) . '">'
                         . wp_nonce_field('dzn_finance_statement', '_wpnonce', true, false)
                         . '<input type="hidden" name="statement_operation" value="reverse_payment">'
                         . '<label>Reversed on <input type="date" name="reversal_date" value="' . esc_attr(gmdate('Y-m-d')) . '" required></label>'

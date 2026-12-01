@@ -7,6 +7,12 @@ namespace Delnavazan\Platform\Core\Infrastructure\Repository;
  * Rows are effective-dated. A price change closes and supersedes the previous row; it
  * never rewrites it. Historical commercial offers keep their own immutable
  * `course_price_id`, so a later regional price change cannot alter an accepted purchase.
+ *
+ * Two distinct reads exist on purpose. `active()` is the writable head of one region and is only
+ * used by the writer. Pricing, presentation and quoting use `effectiveAt()`/`effectiveAll()`,
+ * which select the row whose declared `effective_from`/`effective_until` interval actually
+ * contains the evaluation instant, so a future-dated price is never charged early and a
+ * backdated row never claims an interval it did not cover.
  */
 final class RegionalPricingRepository {
     private string $prefix;
@@ -16,15 +22,48 @@ final class RegionalPricingRepository {
     public function commit(): void { global $wpdb; if ($wpdb->query('COMMIT') === false) throw new \RuntimeException('Regional price transaction commit failed'); }
     public function rollback(): void { global $wpdb; $wpdb->query('ROLLBACK'); }
 
+    /** The writable head row of one region: the row the next change supersedes. */
     public function active(string $regionCode, bool $lock = false): ?object {
         global $wpdb;
         return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->prefix}finance_regional_prices WHERE region_code=%s AND active_slot=1 AND status='active'" . ($lock ? ' FOR UPDATE' : ''), strtoupper($regionCode)));
     }
 
-    /** @return list<object> */
-    public function activeAll(): array {
+    /**
+     * The one price row in force for a region at an instant.
+     *
+     * `effective_from` is an activation gate, not a label: a row dated in the future is invisible
+     * here until its effective time, and a row that a later change superseded still answers the
+     * instants inside its own recorded interval.
+     */
+    public function effectiveAt(string $regionCode, string $instant): ?object {
         global $wpdb;
-        return $wpdb->get_results("SELECT * FROM {$this->prefix}finance_regional_prices WHERE active_slot=1 AND status='active' ORDER BY region_code") ?: array();
+        return $wpdb->get_row($wpdb->prepare(
+            "SELECT * FROM {$this->prefix}finance_regional_prices
+              WHERE region_code=%s AND effective_from<=%s AND (effective_until IS NULL OR effective_until>%s)
+              ORDER BY effective_from DESC,id DESC LIMIT 1",
+            strtoupper($regionCode), $instant, $instant
+        ));
+    }
+
+    /**
+     * The rows in force at an instant, one per region, chosen by the same interval rule.
+     *
+     * @return list<object>
+     */
+    public function effectiveAll(string $instant): array {
+        global $wpdb;
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT * FROM {$this->prefix}finance_regional_prices
+              WHERE effective_from<=%s AND (effective_until IS NULL OR effective_until>%s)
+              ORDER BY region_code,effective_from DESC,id DESC",
+            $instant, $instant
+        )) ?: array();
+        $picked = array();
+        foreach ($rows as $row) {
+            $region = (string) $row->region_code;
+            if (!isset($picked[$region])) $picked[$region] = $row;
+        }
+        return array_values($picked);
     }
 
     /** @return list<object> */

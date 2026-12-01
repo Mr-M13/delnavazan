@@ -7,10 +7,28 @@ namespace Delnavazan\Platform\Core\Application\Finance\Pricing {
      *
      * `IntroPricingService` accepts the concrete service, so the test declares the double in the
      * same namespace and never loads the real repository reader.
+     *
+     * The double resolves through the real `RegionalPricingRule` selection, so the activation gate
+     * this file proves is the production rule and not a re-implementation. Rows are declared as
+     * objects carrying `id`, `region_code`, `currency`, `standard_amount_minor`,
+     * `introductory_mode`, `introductory_amount_minor`, `effective_from` and `effective_until`.
      */
     final class RegionalPricingService {
-        public static array $regions = array();
-        public function activeForRegion( string $region ): ?array { return self::$regions[ $region ] ?? null; }
+        /** @var array<string,list<object>> */
+        public static array $rows = array();
+        public function activeForRegion( string $region, ?string $asOf = null ): ?array {
+            $row = RegionalPricingRule::selectEffective( self::$rows[ $region ] ?? array(), RegionalPricingRule::instant( $asOf ) );
+            if ( $row === null ) return null;
+            return array(
+                'price_id' => (int) $row->id,
+                'region_code' => (string) $row->region_code,
+                'currency' => (string) $row->currency,
+                'standard_amount_minor' => (int) $row->standard_amount_minor,
+                'introductory_mode' => (string) $row->introductory_mode,
+                'introductory_amount_minor' => $row->introductory_amount_minor === null ? null : (int) $row->introductory_amount_minor,
+                'effective_from' => (string) $row->effective_from,
+            );
+        }
     }
 }
 
@@ -66,26 +84,64 @@ namespace {
     $assert($au['standard_amount_minor'] !== $us['standard_amount_minor'], 'Different manually configured regions may use different prices');
     $assert(!array_key_exists('course_id', $au) && !array_key_exists('instrument_id', $au), 'Standard pricing must not be keyed by Course or Instrument');
 
+    // ---------------------------------------------------------------- the effective-dated gate
+    $priceRow = static function (int $id, string $region, string $currency, int $standard, string $mode, ?int $intro, string $from, ?string $until = null): object {
+        return (object) array(
+            'id' => $id, 'region_code' => $region, 'currency' => $currency,
+            'standard_amount_minor' => $standard, 'introductory_mode' => $mode,
+            'introductory_amount_minor' => $intro, 'effective_from' => $from, 'effective_until' => $until,
+        );
+    };
+
+    $assert(RegionalPricingRule::instant('2026-12-01 00:00:00') === '2026-12-01 00:00:00', 'A supplied evaluation instant must be kept verbatim');
+    $throws(static fn() => RegionalPricingRule::instant('2026-02-31 00:00:00'), 'An impossible calendar instant must be refused, never compared as text');
+    $throws(static fn() => RegionalPricingRule::instant('2026-12-01'), 'A date without a time must be refused');
+
+    $floor = $priceRow(1, 'AU', 'AUD', 25000, 'paid', 4000, '2026-01-01 00:00:00', '2026-12-01 00:00:00');
+    $raised = $priceRow(2, 'AU', 'AUD', 25000, 'paid', 9000, '2026-12-01 00:00:00');
+    // `effective_from` is an activation gate. The instant before the boundary still resolves the
+    // earlier row; the boundary itself is inclusive on the new row and exclusive on the old one.
+    $assert(RegionalPricingRule::selectEffective(array($raised, $floor), '2026-11-30 23:59:59')->id === 1, 'A price must not be selected before its effective time');
+    $assert(RegionalPricingRule::selectEffective(array($raised, $floor), '2026-12-01 00:00:00')->id === 2, 'The effective instant itself must select the new price');
+    $assert(RegionalPricingRule::selectEffective(array($raised, $floor), '2099-01-01 00:00:00')->id === 2, 'An open-ended row must stay in force');
+    $futureOnly = $priceRow(3, 'NZ', 'NZD', 25000, 'paid', 7000, '2027-01-01 00:00:00');
+    $assert(RegionalPricingRule::selectEffective(array($futureOnly), '2026-11-30 00:00:00') === null, 'A region holding only a future-dated price has no price in force yet');
+    $assert(RegionalPricingRule::selectEffective(array($futureOnly), '2027-01-01 00:00:00')->id === 3, 'A future-dated price activates at its own effective instant');
+    // A same-instant amendment wins on id, so a correction recorded inside the same second is not
+    // shadowed by the row it replaced.
+    $assert(RegionalPricingRule::selectEffective(array($priceRow(4, 'AU', 'AUD', 25000, 'paid', 4000, '2026-06-01 00:00:00'), $priceRow(5, 'AU', 'AUD', 25000, 'paid', 7000, '2026-06-01 00:00:00')), '2026-06-02 00:00:00')->id === 5, 'A same-instant amendment must win on its row id');
+
     // One booking request's contact country is the only input to region selection.
     final class IntroPricingUnitWpdb {
         public string $prefix = 'wp_';
-        public array $countries = array();
+        /** @var array<int,list<array{id:int,country:string}>> */
+        public array $snapshots = array();
         private array $args = array();
         public function prepare( string $sql, ...$args ): string { $this->args = $args; return $sql; }
         public function get_row( string $sql ): ?object {
             $id = (int) ( $this->args[0] ?? 0 );
-            return isset( $this->countries[ $id ] ) ? (object) array( 'id' => $id, 'country' => $this->countries[ $id ] ) : null;
+            $rows = $this->snapshots[ $id ] ?? array();
+            if ( $rows === array() ) return null;
+            // Reproduce the two reads the production query can perform: pinned to snapshot 1, or
+            // the latest snapshot of the request. Pinning to 1 must never silently win.
+            $row = str_contains( $sql, 'snapshot_sequence=1' ) ? $rows[0] : $rows[ count( $rows ) - 1 ];
+            return (object) array( 'id' => $id, 'country' => (string) $row['country'], 'contact_snapshot_id' => (int) $row['id'] );
         }
     }
     $wpdb = new IntroPricingUnitWpdb();
-    $wpdb->countries = array( 101 => 'IR', 102 => 'AU' );
+    $wpdb->snapshots = array(
+        101 => array( array( 'id' => 901, 'country' => 'IR' ) ),
+        102 => array( array( 'id' => 902, 'country' => 'AU' ) ),
+        // A corrected contact: the original request said IR, the latest snapshot says AU.
+        103 => array( array( 'id' => 903, 'country' => 'IR' ), array( 'id' => 904, 'country' => 'AU' ) ),
+    );
     $GLOBALS['wpdb'] = $wpdb;
 
     // An unmapped country (IR is not a linked price region) uses the US/USD authority for both
     // presentation and finance. A paid US introduction must therefore create a USD obligation.
-    RegionalPricingService::$regions = array(
-        'AU' => array('region_code' => 'AU', 'currency' => 'AUD', 'standard_amount_minor' => 25000, 'introductory_mode' => 'paid', 'introductory_amount_minor' => 4000),
-        'US' => array('region_code' => 'US', 'currency' => 'USD', 'standard_amount_minor' => 25000, 'introductory_mode' => 'paid', 'introductory_amount_minor' => 5000),
+    RegionalPricingService::$rows = array(
+        'AU' => array( $priceRow(11, 'AU', 'AUD', 25000, 'paid', 4000, '2026-01-01 00:00:00') ),
+        'US' => array( $priceRow(12, 'US', 'USD', 25000, 'paid', 5000, '2026-01-01 00:00:00') ),
     );
     $unmapped = ( new IntroPricingService() )->forBooking( 101 );
     $assert($unmapped['configured'] === true && $unmapped['mode'] === RegionalPricingRule::INTRO_PAID && $unmapped['amount_minor'] === 5000 && $unmapped['currency'] === 'USD' && $unmapped['region_code'] === 'US', 'An unmapped country must resolve the US/USD price region.');
@@ -94,12 +150,51 @@ namespace {
     $mapped = ( new IntroPricingService() )->forBooking( 102 );
     $assert($mapped['configured'] === true && $mapped['mode'] === RegionalPricingRule::INTRO_PAID && $mapped['amount_minor'] === 4000 && $mapped['currency'] === 'AUD' && $mapped['region_code'] === 'AU', 'A mapped country must resolve its regional introduction.');
 
+    // A corrected country is priced from the latest snapshot, like every other read surface. The
+    // superseded snapshot still says IR, so reading snapshot 1 would charge the USD default.
+    $corrected = ( new IntroPricingService() )->forBooking( 103 );
+    $assert($corrected['region_code'] === 'AU' && $corrected['currency'] === 'AUD' && $corrected['amount_minor'] === 4000, 'A corrected contact country must be priced from the latest snapshot, never from the superseded region.');
+    $assert($corrected['price_id'] === 11 && $corrected['price_effective_from'] === '2026-01-01 00:00:00', 'The quote must name the effective-dated price row it selected.');
+    $assert($corrected['contact_snapshot_id'] === 904, 'The quote must name the contact snapshot it priced from.');
+
     // A missing default authority keeps the existing free fallback and names the default region.
-    RegionalPricingService::$regions = array();
+    RegionalPricingService::$rows = array();
     $unconfigured = ( new IntroPricingService() )->forBooking( 101 );
     $assert($unconfigured['mode'] === RegionalPricingRule::INTRO_FREE && $unconfigured['amount_minor'] === 0 && $unconfigured['region_code'] === 'US', 'A missing US authority must keep the free fallback for an unmapped country.');
+    $assert($unconfigured['price_id'] === 0 && $unconfigured['price_effective_from'] === null, 'A free fallback must never claim a selected price row.');
     $mappedMissing = ( new IntroPricingService() )->forBooking( 102 );
     $assert($mappedMissing['mode'] === RegionalPricingRule::INTRO_FREE && $mappedMissing['region_code'] === 'AU', 'A missing mapped authority must keep its region code and the free fallback.');
+
+    // ---------------------------------------------------------------- effective-dated quoting
+    RegionalPricingService::$rows = array(
+        'AU' => array( $raised, $floor, $futureOnly ),
+        // Only a future-dated NZ price exists: nothing is in force yet.
+        'NZ' => array( $futureOnly ),
+    );
+    $beforeBoundary = ( new IntroPricingService() )->forBooking( 102, '2026-11-30 23:59:59' );
+    $assert($beforeBoundary['amount_minor'] === 4000 && $beforeBoundary['price_id'] === 1 && $beforeBoundary['priced_at'] === '2026-11-30 23:59:59', 'A quote before the boundary must use the price in force then, not the later one.');
+    $atBoundary = ( new IntroPricingService() )->forBooking( 102, '2026-12-01 00:00:00' );
+    $assert($atBoundary['amount_minor'] === 9000 && $atBoundary['price_id'] === 2, 'A quote at the boundary must use the newly effective price.');
+
+    // A future-dated price is never quoted early. With only a scheduled price in force nothing has
+    // been activated yet, so the region keeps the free fallback instead of the future amount.
+    $wpdb->snapshots[105] = array( array( 'id' => 905, 'country' => 'NZ' ) );
+    $scheduledOnly = ( new IntroPricingService() )->forBooking( 105, '2026-11-30 00:00:00' );
+    $assert($scheduledOnly['mode'] === RegionalPricingRule::INTRO_FREE && $scheduledOnly['amount_minor'] === 0 && $scheduledOnly['region_code'] === 'NZ', 'A future-dated regional price must not be selected before its effective time.');
+    $activated = ( new IntroPricingService() )->forBooking( 105, '2027-01-01 00:00:00' );
+    $assert($activated['mode'] === RegionalPricingRule::INTRO_PAID && $activated['amount_minor'] === 7000 && $activated['price_id'] === 3, 'A scheduled price becomes selectable exactly at its effective instant.');
+
+    // A backdated change is a new version, never a rewrite of the quoted one. The quote captured
+    // above keeps its amount and its selected row id; only a quote evaluated after the change sees
+    // the newly declared interval.
+    $quoted = ( new IntroPricingService() )->forBooking( 102, '2026-06-15 12:00:00' );
+    $assert($quoted['amount_minor'] === 4000 && $quoted['price_id'] === 1, 'The quote fixture must start on the original price row.');
+    RegionalPricingService::$rows['AU'][] = $priceRow(21, 'AU', 'AUD', 25000, 'paid', 7000, '2026-06-01 00:00:00', '2026-12-01 00:00:00');
+    $assert($quoted['amount_minor'] === 4000 && $quoted['price_id'] === 1 && $quoted['currency'] === 'AUD', 'A backdated price change must not rewrite a quote that was already recorded.');
+    $requoted = ( new IntroPricingService() )->forBooking( 102, '2026-06-15 12:00:00' );
+    $assert($requoted['price_id'] === 21 && $requoted['amount_minor'] === 7000, 'A newly declared interval must be a new version with its own row, so a re-price is visible rather than silent.');
+    $earlierInterval = ( new IntroPricingService() )->forBooking( 102, '2026-05-31 23:59:59' );
+    $assert($earlierInterval['price_id'] === 1 && $earlierInterval['amount_minor'] === 4000, 'The superseded row must keep answering the instants inside its own recorded interval.');
 
     unset($GLOBALS['wpdb']);
 

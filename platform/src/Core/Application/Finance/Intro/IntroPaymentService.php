@@ -71,10 +71,18 @@ final class IntroPaymentService {
         $region = strtoupper(trim((string) ($context['region_code'] ?? '')));
         $currency = strtoupper(trim((string) ($context['currency'] ?? '')));
         $amount = (int) ($context['amount_minor'] ?? 0);
+        // The quote's source: the effective-dated price row that was selected, its declared
+        // effective instant, the contact snapshot the country came from and when it was priced.
+        $regionalPriceId = max(0, (int) ($context['regional_price_id'] ?? 0));
+        $priceEffectiveFrom = trim((string) ($context['price_effective_from'] ?? ''));
+        $contactSnapshotId = max(0, (int) ($context['contact_snapshot_id'] ?? 0));
+        $pricedAt = trim((string) ($context['priced_at'] ?? ''));
         if ($bookingRequestId < 1 || $confirmationId < 1 || $studentId < 1 || $teacherId < 1 || $courseId < 1) throw new \InvalidArgumentException('intro_payment_context_required');
         if ($amount < 1 || preg_match('/^[A-Z]{3}$/D', $currency) !== 1 || $region === '') throw new \InvalidArgumentException('intro_payment_amount_required');
         $keyDigest = hash('sha256', 'dzn-intro-payment-obligation:' . trim($rawKey));
-        $payloadDigest = hash('sha256', json_encode(array($bookingRequestId, $confirmationId, $studentId, $teacherId, $courseId, $region, $currency, $amount)));
+        // The payload binds the obligation to the exact price version it was quoted from, so the
+        // recorded command can never be replayed against another selected version.
+        $payloadDigest = hash('sha256', json_encode(array($bookingRequestId, $confirmationId, $studentId, $teacherId, $courseId, $region, $currency, $amount, $regionalPriceId, $priceEffectiveFrom, $contactSnapshotId)));
         $now = gmdate('Y-m-d H:i:s');
         $startsAtUtc = trim((string) ($context['starts_at_utc'] ?? ''));
         $paymentDueAt = self::paymentDueAt($now, $startsAtUtc);
@@ -89,6 +97,8 @@ final class IntroPaymentService {
             }
             $existing = $this->repository->obligationByBookingRequest($bookingRequestId, true);
             if ($existing) {
+                // An accepted obligation's amount is authoritative. A price change after the fact —
+                // including a backdated one — is refused here instead of silently re-pricing it.
                 if ((int) $existing->amount_minor !== $amount || (string) $existing->currency !== $currency || (int) $existing->confirmation_id !== $confirmationId) {
                     throw new \InvalidArgumentException('intro_payment_conflict');
                 }
@@ -124,6 +134,12 @@ final class IntroPaymentService {
                 'intro_obligation_id' => $id, 'result_state' => self::STATE_PENDING, 'result_id' => $id,
                 'created_at' => $now, 'created_by' => $actor,
             ));
+            $this->recordPricingSource($uid, $id, array(
+                'booking_request_id' => $bookingRequestId, 'confirmation_id' => $confirmationId,
+                'region_code' => $region, 'currency' => $currency, 'amount_minor' => $amount,
+                'regional_price_id' => $regionalPriceId, 'price_effective_from' => $priceEffectiveFrom === '' ? null : $priceEffectiveFrom,
+                'contact_snapshot_id' => $contactSnapshotId, 'priced_at' => $pricedAt === '' ? $now : $pricedAt,
+            ), $now);
             $obligation = $this->repository->obligation($id);
             if (!$obligation) throw new \RuntimeException('intro_payment_obligation_required');
             if (!$withinTransaction) $this->repository->commit();
@@ -480,6 +496,32 @@ final class IntroPaymentService {
         }
         if ($conflict) return;
         $this->projector->dispatch($confirmationId);
+    }
+
+    /**
+     * Record the exact source one obligation was priced from, in the append-only audit trail.
+     *
+     * The obligation row already carries the region, currency and amount, which is what settlement
+     * and any refund are judged against. This event adds the selected effective-dated price row,
+     * its declared effective instant, the contact snapshot the country came from and the instant
+     * the quote was priced at, so a later — including backdated — price change is provably a
+     * different version rather than a rewrite of this one.
+     */
+    private function recordPricingSource(string $uid, int $obligationId, array $facts, string $now): void {
+        $digest = hash('sha256', 'dzn-intro-payment-priced:' . $uid);
+        if ($this->repository->auditByDigest($digest)) return;
+        try {
+            $this->repository->insertAudit(array(
+                'aggregate_type' => 'intro_payment_obligation', 'aggregate_id' => $obligationId,
+                'event_type' => 'intro_payment_priced', 'actor_type' => 'system', 'actor_id' => 0,
+                'reason_code' => 'regional_price_selected',
+                'safe_detail' => (string) json_encode($facts),
+                'idempotency_key' => $digest, 'occurred_at' => $now,
+            ));
+        } catch (\Throwable $error) {
+            // A concurrent acceptance may have written the same idempotent audit row.
+            if (!$this->repository->auditByDigest($digest)) throw $error;
+        }
     }
 
     private function refer(int $requestId, string $reason, string $now): void {

@@ -13,9 +13,12 @@ if (getenv('DZN_FINANCE_MANUAL_RUNTIME_TEST') !== 'authority' || !defined('WP_CL
 
 require __DIR__ . '/phase-2a2r1-fixture.php';
 
+use Delnavazan\Platform\Core\Application\{CommercialIdempotency,CommercialPaymentService};
 use Delnavazan\Platform\Core\Application\CommercialTermFundingService;
 use Delnavazan\Platform\Core\Application\Finance\{ManualPaymentSettlementService,ManualRefundService};
+use Delnavazan\Platform\Core\Application\PaymentRefundNotificationService;
 use Delnavazan\Platform\Core\Application\RefundReviewService;
+use Delnavazan\Platform\Core\Infrastructure\Repository\ManualRefundReservationRepository;
 use Delnavazan\Platform\Core\Support\Identifier;
 
 function dzn_manual_runtime_assert(bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); }
@@ -114,7 +117,7 @@ try {
 }
 dzn_manual_runtime_assert($introRefused, 'A paid introductory obligation must refuse a second manual settlement');
 
-/* Administrator-only manual refund: accepted refund evidence plus review lifecycle. */
+/* Administrator-only manual refund: accepted refund evidence plus an alerted review. */
 $refunds = new ManualRefundService();
 $refundKey = dzn_r1_fix_key('refund-manual');
 $refund = $refunds->record(array(
@@ -129,8 +132,20 @@ dzn_manual_runtime_assert((int) $refund['evidence_id'] > 0 && (int) $refund['ref
 dzn_manual_runtime_assert((int) $refund['amount_minor'] === 12500 && (int) $refund['remaining_minor'] === 0, 'A blank manual refund amount must refund the full remaining settled amount');
 dzn_manual_runtime_assert((string) $wpdb->get_var($wpdb->prepare("SELECT evidence_kind FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $refund['evidence_id'])) === 'refund', 'Manual refund evidence must be recorded as refund evidence');
 dzn_manual_runtime_assert((string) $wpdb->get_var($wpdb->prepare("SELECT provider_key FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $refund['evidence_id'])) === 'manual', 'Manual refund evidence must be attributed to the manual provider');
-dzn_manual_runtime_assert((string) $wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}refund_review_cases WHERE id=%d", (int) $refund['refund_review_id'])) === 'open', 'A manual refund must open a review case');
+dzn_manual_runtime_assert((string) $wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}refund_review_cases WHERE id=%d", (int) $refund['refund_review_id'])) === 'review_required', 'A manual refund must route its review case to review_required so it is visible and alerted');
 dzn_manual_runtime_assert((int) $refunds->refundedMinor((int) $obligation['obligation_id']) === 12500, 'The refunded total must be read from accepted refund evidence');
+
+$reviewIntents = static function (int $caseId) use ($wpdb, $p): array {
+    return $wpdb->get_col($wpdb->prepare(
+        "SELECT event_type FROM {$p}platform_outbox WHERE aggregate_type='refund_review' AND aggregate_id=%d ORDER BY id",
+        $caseId
+    )) ?: array();
+};
+$reviewIntentsRecorded = $reviewIntents((int) $refund['refund_review_id']);
+dzn_manual_runtime_assert(in_array('REFUND_REVIEW_REQUIRED', $reviewIntentsRecorded, true), 'A manual refund review must publish the REFUND_REVIEW_REQUIRED intent so a decision is actually visible');
+dzn_manual_runtime_assert(count(array_keys($reviewIntentsRecorded, 'REFUND_REVIEW_REQUIRED', true)) === 1, 'A manual refund review must publish the review-required intent exactly once');
+dzn_manual_runtime_assert(function_exists('wp_next_scheduled') && wp_next_scheduled(PaymentRefundNotificationService::DISPATCH_HOOK, array(PaymentRefundNotificationService::REFUND_REVIEW_REQUIRED_EVENT, (int) $refund['refund_review_id'])) !== false, 'A manual refund review must queue the existing refund-review notification dispatch');
+
 $replay = $refunds->record(array(
     'offer_uid' => (string) $offer['offer_uid'],
     'obligation_sequence' => 1,
@@ -140,6 +155,7 @@ $replay = $refunds->record(array(
     'note' => 'Synthetic manual refund verified by the administrator.',
 ), $refundKey);
 dzn_manual_runtime_assert((int) $replay['evidence_id'] === (int) $refund['evidence_id'] && (int) $replay['refund_review_id'] === (int) $refund['refund_review_id'], 'An identical refund command replay must converge on the recorded evidence and review case');
+dzn_manual_runtime_assert(count($reviewIntents((int) $refund['refund_review_id'])) === 1, 'A replayed refund command must not publish a second review-required intent');
 
 $overRefund = false;
 try {
@@ -155,12 +171,99 @@ try {
 }
 dzn_manual_runtime_assert($overRefund, 'A fully refunded obligation must refuse another manual refund');
 
+/* A reservation that never ingested evidence can still be released: controlled reason, append-only event, idempotent replay. */
+$reservations = new ManualRefundReservationRepository();
+$probeUid = Identifier::uid();
+$probeLabel = 'manual-runtime-release-probe-' . $probeUid;
+$probePurchase = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}commercial_purchases WHERE offer_id=%d", (int) $offer['offer_id']));
+dzn_manual_runtime_assert($probePurchase > 0, 'The release probe needs the accepted purchase');
+$reservations->begin();
+$probeId = $reservations->insert(array(
+    'uid' => $probeUid,
+    'request_key_digest' => CommercialIdempotency::key('manual_refund_request:' . $probeLabel),
+    'evidence_key_digest' => CommercialIdempotency::key('manual_refund_evidence:' . $probeLabel),
+    'payload_digest' => CommercialIdempotency::payload(array('domain' => 'manual_refund_release_probe', 'uid' => $probeUid)),
+    'student_id' => (int) $scenario['student_id'], 'purchase_id' => $probePurchase,
+    'offer_id' => (int) $offer['offer_id'], 'obligation_id' => (int) dzn_r1_fix_obligation($offer, 2)['obligation_id'],
+    'amount_minor' => 100, 'currency' => 'AUD', 'refunded_on' => gmdate('Y-m-d'), 'note' => null, 'state' => 'reserved',
+    'evidence_id' => null, 'refund_review_id' => null, 'failure_reason_code' => null, 'reservation_version' => 1,
+    'created_at' => gmdate('Y-m-d H:i:s'), 'updated_at' => gmdate('Y-m-d H:i:s'), 'created_by' => 1, 'updated_by' => 1,
+));
+$reservations->commit();
+$cleanRelease = $refunds->release($probeId, 'abandoned_before_evidence', dzn_r1_fix_key('release-clean'));
+dzn_manual_runtime_assert((string) $cleanRelease['state'] === 'released' && $cleanRelease['reason_code'] === 'abandoned_before_evidence', 'A reservation with no accepted evidence must still release with a controlled reason');
+$cleanReplay = $refunds->release($probeId, 'abandoned_before_evidence', dzn_r1_fix_key('release-clean-replay'));
+dzn_manual_runtime_assert((string) $cleanReplay['state'] === 'released' && !empty($cleanReplay['idempotent']), 'Releasing the same reservation again must converge on the recorded release');
+dzn_manual_runtime_assert(count($reservations->events($probeId)) === 1, 'A replayed release must append no second event');
+$invalidReleaseReason = false;
+try { $refunds->release($probeId, 'free text reason', dzn_r1_fix_key('release-invalid-reason')); }
+catch (\InvalidArgumentException $error) { $invalidReleaseReason = $error->getMessage() === 'manual_refund_release_reason_invalid'; }
+dzn_manual_runtime_assert($invalidReleaseReason, 'A release reason outside the controlled vocabulary must be refused');
+
+/* The crash window: the reservation committed, the accepted refund evidence committed, and the
+   evidence-recorded transition never ran — the reservation is still `reserved` with no evidence id. */
+$crashUid = Identifier::uid();
+$crashObligation = (int) dzn_r1_fix_obligation($offer, 2)['obligation_id'];
+$crashAmount = 1000;
+$reservations->begin();
+$crashReservationId = $reservations->insert(array(
+    'uid' => $crashUid,
+    'request_key_digest' => CommercialIdempotency::key('manual_refund_request:crash-window-' . $crashUid),
+    'evidence_key_digest' => CommercialIdempotency::key('manual_refund_evidence:crash-window-' . $crashUid),
+    'payload_digest' => CommercialIdempotency::payload(array('domain' => 'manual_refund_crash_window', 'uid' => $crashUid)),
+    'student_id' => (int) $scenario['student_id'], 'purchase_id' => $probePurchase,
+    'offer_id' => (int) $offer['offer_id'], 'obligation_id' => $crashObligation,
+    'amount_minor' => $crashAmount, 'currency' => (string) $offer['currency'], 'refunded_on' => gmdate('Y-m-d'),
+    'note' => null, 'state' => 'reserved', 'evidence_id' => null, 'refund_review_id' => null, 'failure_reason_code' => null,
+    'reservation_version' => 1, 'created_at' => gmdate('Y-m-d H:i:s'), 'updated_at' => gmdate('Y-m-d H:i:s'), 'created_by' => 1, 'updated_by' => 1,
+));
+$reservations->commit();
+$crashIngest = (new CommercialPaymentService())->ingest(array(
+    'provider_key' => 'manual',
+    'provider_reference' => 'manual:refund:' . $crashUid,
+    'evidence_kind' => 'refund',
+    'amount_minor' => $crashAmount,
+    'currency' => (string) $offer['currency'],
+    'obligation_reference' => (string) $offer['offer_uid'] . ':2',
+    'provider_occurred_at' => gmdate('Y-m-d H:i:s'),
+    'evidence_channel' => 'staff_record',
+    'evidence_reference' => 'refund-reservation:' . $crashUid,
+    'evidence_at' => gmdate('Y-m-d H:i:s'),
+), 'manual-refund-evidence:' . $crashUid);
+dzn_manual_runtime_assert((string) ($crashIngest['processing_state'] ?? '') === 'accepted', 'The crash window needs accepted refund evidence');
+$crashEvidence = (int) $crashIngest['evidence_id'];
+$crashBefore = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_manual_refund_reservations WHERE id=%d", $crashReservationId));
+dzn_manual_runtime_assert($crashBefore !== null && (string) $crashBefore->state === 'reserved' && $crashBefore->evidence_id === null, 'The crash window must leave the reservation reserved without an evidence id');
+dzn_manual_runtime_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE evidence_id=%d", $crashEvidence)) === 0, 'The crash window must have no review case yet');
+
+$crashReleaseRefusal = '';
+try { $refunds->release($crashReservationId, 'abandoned_before_evidence', dzn_r1_fix_key('release-crash-window')); }
+catch (\Throwable $error) { $crashReleaseRefusal = $error->getMessage(); }
+dzn_manual_runtime_assert($crashReleaseRefusal === 'manual_refund_evidence_already_accepted', 'A release must refuse when accepted refund evidence exists without an evidence id, got: ' . $crashReleaseRefusal);
+$healedReservation = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_manual_refund_reservations WHERE id=%d", $crashReservationId));
+dzn_manual_runtime_assert($healedReservation !== null && (string) $healedReservation->state === 'review_open', 'The refused release must recover the reservation into its review state');
+dzn_manual_runtime_assert((int) $healedReservation->evidence_id === $crashEvidence && (int) $healedReservation->refund_review_id > 0, 'The recovered reservation must record the accepted evidence and review case');
+$healedReviewId = (int) $healedReservation->refund_review_id;
+dzn_manual_runtime_assert((string) $wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}refund_review_cases WHERE id=%d", $healedReviewId)) === 'review_required', 'The recovered review case must be routed to review_required, never left open');
+dzn_manual_runtime_assert(count($reviewIntents($healedReviewId)) === 1 && in_array('REFUND_REVIEW_REQUIRED', $reviewIntents($healedReviewId), true), 'The recovered review case must publish the review-required intent exactly once');
+$healedEvents = $reservations->events($crashReservationId);
+$healedLast = $healedEvents === array() ? null : $healedEvents[count($healedEvents) - 1];
+dzn_manual_runtime_assert($healedLast !== null && (string) $healedLast->event_type === 'review_open' && (string) $healedLast->reason_code === 'refund_evidence_already_accepted', 'The append-only history must record why the reservation left reserved');
+dzn_manual_runtime_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='refund' AND processing_state='accepted'", $crashObligation)) === 1, 'The refused release must not duplicate the accepted refund evidence');
+
+$crashReplayRefusal = '';
+try { $refunds->release($crashReservationId, 'abandoned_before_evidence', dzn_r1_fix_key('release-crash-window-replay')); }
+catch (\Throwable $error) { $crashReplayRefusal = $error->getMessage(); }
+dzn_manual_runtime_assert($crashReplayRefusal === 'manual_refund_evidence_already_accepted', 'A repeated release must keep refusing while settled evidence exists');
+dzn_manual_runtime_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE evidence_id=%d", $crashEvidence)) === 1, 'A repeated release must not duplicate the recovered review case');
+dzn_manual_runtime_assert(count($reviewIntents($healedReviewId)) === 1, 'A repeated release must not publish a second review-required intent');
+
 /* Evidence committed, review creation interrupted: the same request must recover exactly one review. */
 $recoveryKey = dzn_r1_fix_key('refund-recovery');
 $recoveryInput = array(
     'offer_uid' => (string) $offer['offer_uid'],
     'obligation_sequence' => 2,
-    'amount' => '10.00',
+    'amount' => '20.00',
     'evidence_reference' => 'REFUND-MANUAL-RECOVERY',
     'refunded_on' => gmdate('Y-m-d'),
     'note' => 'Recovery proof',
@@ -180,14 +283,13 @@ remove_action('dzn_manual_refund_before_review', $failureHook, 10);
 dzn_manual_runtime_assert($interrupted, 'The injected review failure must interrupt after evidence exists');
 $recovered = $refunds->record($recoveryInput, $recoveryKey);
 dzn_manual_runtime_assert((int) ($recovered['refund_review_id'] ?? 0) > 0 && (string) $recovered['state'] === 'review_open', 'A retry must recover the missing review case');
-$recoveryEvidence = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='refund' AND processing_state='accepted'", (int) dzn_r1_fix_obligation($offer, 2)['obligation_id']));
-$recoveryReservations = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_manual_refund_reservations WHERE obligation_id=%d", (int) dzn_r1_fix_obligation($offer, 2)['obligation_id']));
+$recoveryEvidence = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='refund' AND processing_state='accepted' AND amount_minor=2000", (int) dzn_r1_fix_obligation($offer, 2)['obligation_id']));
+$recoveryReservations = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_manual_refund_reservations WHERE obligation_id=%d AND amount_minor=2000 AND state<>'released'", (int) dzn_r1_fix_obligation($offer, 2)['obligation_id']));
 dzn_manual_runtime_assert($recoveryEvidence === 1 && $recoveryReservations === 1, 'Recovery must create one evidence row and one reservation, never a duplicate refund');
+dzn_manual_runtime_assert((string) $wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}refund_review_cases WHERE id=%d", (int) $recovered['refund_review_id'])) === 'review_required', 'The recovered review case must be routed to review_required as well');
 
 $review = new RefundReviewService();
-$now = gmdate('Y-m-d H:i:s');
-$review->routeForReview((int) $refund['refund_review_id'], array('evidence_channel' => 'staff_record', 'evidence_reference' => 'REFUND-ROUTE', 'evidence_at' => $now), dzn_r1_fix_key('refund-route'));
-$review->resolve((int) $refund['refund_review_id'], array('resolution_note' => 'Refund verified and completed manually.', 'evidence_channel' => 'staff_record', 'evidence_reference' => 'REFUND-RESOLVE', 'evidence_at' => $now), dzn_r1_fix_key('refund-resolve'));
+$review->resolve((int) $refund['refund_review_id'], array('resolution_note' => 'Refund verified and completed manually.', 'evidence_channel' => 'staff_record', 'evidence_reference' => 'REFUND-RESOLVE', 'evidence_at' => gmdate('Y-m-d H:i:s')), dzn_r1_fix_key('refund-resolve'));
 $reviewRow = $wpdb->get_row($wpdb->prepare("SELECT state,resolution_note FROM {$p}refund_review_cases WHERE id=%d", (int) $refund['refund_review_id']));
 dzn_manual_runtime_assert($reviewRow !== null && (string) $reviewRow->state === 'resolved' && (string) $reviewRow->resolution_note === 'Refund verified and completed manually.', 'The manual refund review must resolve with its decision note');
 

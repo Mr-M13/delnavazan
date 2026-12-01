@@ -31,7 +31,7 @@ final class FinanceReconciliationRepository extends FinanceRepository {
     /** §11.2/§14.1: the one declared transition `finance_exceptions` performs. */
     public function resolveException(int $id,int $actor,string $now,string $note):int{
         global $wpdb;$table=$this->declared('finance_exceptions');
-        $changed=$wpdb->query($wpdb->prepare("UPDATE {$table} SET state='resolved',resolved_at=%s,resolved_by=%d,resolution_note=%s,updated_at=%s,updated_by=%d WHERE id=%d AND state='open'",$now,$actor,$note,$now,$actor,$id));
+        $changed=$wpdb->query($wpdb->prepare("UPDATE {$table} SET state='resolved',open_fingerprint=NULL,resolved_at=%s,resolved_by=%d,resolution_note=%s,updated_at=%s,updated_by=%d WHERE id=%d AND state='open'",$now,$actor,$note,$now,$actor,$id));
         if($changed===false)throw new \RuntimeException('Exception resolution failed: '.$wpdb->last_error);
         return (int)$changed;
     }

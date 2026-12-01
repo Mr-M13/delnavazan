@@ -158,6 +158,93 @@ $after = array('regional' => dzn_fin_runtime_count('finance_regional_prices'), '
 dzn_fin_runtime_assert($before === $after, 'Repeated migration must not duplicate regional/settings/intro rows');
 dzn_fin_runtime_assert((string) get_option('dzn_platform_schema_version') === '61', 'Repeated migration must retain the current schema');
 
+/* ---------------------------------------------------------------- duplicate finance exceptions (087)
+   §13.2: one open exception per fingerprint is a database invariant. The writer used to read an open
+   row and then insert, so two concurrent evaluations could both insert; the unique open fingerprint
+   plus the writer's read-back now make the second raise converge on the first row. The migration also
+   reconciles open duplicates that predate the index without deleting a row. */
+$exceptionTeacher = 900000000 + (int) (hexdec(substr(hash('sha256', 'exception-teacher-' . $suffix), 0, 6)) % 1000000);
+$exceptionLesson = 800000000 + (int) (hexdec(substr(hash('sha256', 'exception-lesson-' . $suffix), 0, 6)) % 1000000);
+$exceptionScope = array('teacher_id' => $exceptionTeacher, 'lesson_id' => $exceptionLesson);
+$exceptionReason = 'snapshot_missing_for_lesson';
+$exceptionAt = gmdate('Y-m-d H:i:s', time() - 60);
+$firstExceptionId = \Delnavazan\Platform\Core\Application\Finance\FinanceSupport::exception($exceptionReason, 'Synthetic duplicate fixture', $exceptionScope, 1, $exceptionAt);
+$secondExceptionId = \Delnavazan\Platform\Core\Application\Finance\FinanceSupport::exception($exceptionReason, 'Synthetic duplicate fixture', $exceptionScope, 1, $exceptionAt);
+dzn_fin_runtime_assert($firstExceptionId === $secondExceptionId, 'Two identical raises must converge on one exception row');
+$exceptionFingerprint = FinanceIdempotency::fingerprint($exceptionReason, array('teacher_id' => $exceptionTeacher, 'lesson_id' => $exceptionLesson, 'statement_id' => null, 'snapshot_id' => null));
+$openRows = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_exceptions WHERE fingerprint=%s AND state='open'", $exceptionFingerprint));
+$openRow = $wpdb->get_row($wpdb->prepare("SELECT id,occurrence_count,open_fingerprint FROM {$p}finance_exceptions WHERE fingerprint=%s AND state='open'", $exceptionFingerprint));
+dzn_fin_runtime_assert($openRows === 1 && (int) $openRow->id === $firstExceptionId, 'Two identical raises must leave exactly one open row');
+dzn_fin_runtime_assert((string) $openRow->open_fingerprint === $exceptionFingerprint, 'The surviving open row must hold the unique open-fingerprint slot');
+dzn_fin_runtime_assert((int) $openRow->occurrence_count === 2, 'A converged raise must still count its occurrence');
+$distinctScope = array('teacher_id' => $exceptionTeacher, 'lesson_id' => $exceptionLesson + 1);
+$distinctExceptionId = \Delnavazan\Platform\Core\Application\Finance\FinanceSupport::exception($exceptionReason, 'Synthetic distinct fixture', $distinctScope, 1, $exceptionAt);
+dzn_fin_runtime_assert($distinctExceptionId !== $firstExceptionId, 'A different fingerprint must remain a distinct open exception');
+
+/* The unique scope is enforced by the database, so even a direct writer that skips the read still
+   cannot leave two open rows for one cause. */
+$uniqueIndex = $wpdb->get_row($wpdb->prepare('SHOW INDEX FROM ' . $p . 'finance_exceptions WHERE Key_name=%s', 'open_fingerprint'));
+dzn_fin_runtime_assert($uniqueIndex !== null && (int) $uniqueIndex->Non_unique === 0, 'The open fingerprint scope must be a unique index');
+$rawFingerprint = hash('sha256', 'finance-exception-raw-' . $suffix);
+$rawRow = array('uid' => Identifier::uid(), 'reference_code' => null, 'reason_code' => $exceptionReason, 'severity' => 'blocking', 'state' => 'open', 'fingerprint' => $rawFingerprint, 'open_fingerprint' => $rawFingerprint, 'summary' => 'Synthetic unique proof', 'safe_detail' => null, 'detected_at' => $exceptionAt, 'last_seen_at' => $exceptionAt, 'occurrence_count' => 1, 'created_at' => $exceptionAt, 'created_by' => 1, 'updated_at' => $exceptionAt, 'updated_by' => 1);
+dzn_fin_runtime_assert($wpdb->insert($p . 'finance_exceptions', $rawRow) === 1, 'The synthetic open exception fixture must insert');
+$rawId = (int) $wpdb->insert_id;
+$oldSuppress = $wpdb->suppress_errors(true);
+$duplicateInsert = $wpdb->insert($p . 'finance_exceptions', $rawRow);
+$duplicateError = $wpdb->last_error;
+$wpdb->suppress_errors($oldSuppress);
+dzn_fin_runtime_assert($duplicateInsert === false && str_contains($duplicateError, 'Duplicate entry'), 'The database must refuse a second open row for one fingerprint');
+
+/* A duplicated blocking cause must never double-count as two statement blockers. */
+$statementRepository = new \Delnavazan\Platform\Core\Infrastructure\Repository\FinanceStatementRepository();
+$blockingRows = $statementRepository->blockingExceptions($exceptionTeacher, gmdate('Y-m-d H:i:s', time() - 86400), gmdate('Y-m-d H:i:s', time() + 86400));
+$blockingForCause = array_values(array_filter($blockingRows, static fn(object $row): bool => (string) $row->fingerprint === $exceptionFingerprint));
+dzn_fin_runtime_assert(count($blockingForCause) === 1, 'One duplicated cause must yield exactly one statement blocking row');
+
+/* Simulate a pre-087 database: no open-fingerprint scope, two open duplicates of one fingerprint and
+   one genuinely resolved row of that same fingerprint. The migration must keep the earliest open row,
+   absorb the duplicates' occurrences, close the later duplicates without deleting them, leave the
+   resolved history untouched and record one audit row per merge. */
+$wpdb->query("ALTER TABLE {$p}finance_exceptions DROP INDEX open_fingerprint");
+$wpdb->query("ALTER TABLE {$p}finance_exceptions DROP COLUMN open_fingerprint");
+$migrationFingerprint = hash('sha256', 'finance-exception-migration-' . $suffix);
+$resolvedAt = gmdate('Y-m-d H:i:s', time() - 7200);
+$earlierSeen = gmdate('Y-m-d H:i:s', time() - 3600);
+$laterSeen = gmdate('Y-m-d H:i:s', time() - 60);
+$legacyRow = static function (string $fingerprint, string $state, int $occurrences, string $lastSeen, ?string $note) use ($exceptionAt, $resolvedAt): array {
+    return array('uid' => Identifier::uid(), 'reference_code' => null, 'reason_code' => 'snapshot_missing_for_lesson', 'severity' => 'blocking', 'state' => $state, 'fingerprint' => $fingerprint, 'summary' => 'Synthetic legacy duplicate', 'safe_detail' => null, 'detected_at' => $exceptionAt, 'last_seen_at' => $lastSeen, 'occurrence_count' => $occurrences, 'resolved_at' => $state === 'resolved' ? $resolvedAt : null, 'resolved_by' => $state === 'resolved' ? 1 : null, 'resolution_note' => $note, 'created_at' => $exceptionAt, 'created_by' => 1, 'updated_at' => $exceptionAt, 'updated_by' => 1);
+};
+$wpdb->insert($p . 'finance_exceptions', $legacyRow($migrationFingerprint, 'open', 2, $earlierSeen, null));
+$earliestOpenId = (int) $wpdb->insert_id;
+$wpdb->insert($p . 'finance_exceptions', $legacyRow($migrationFingerprint, 'resolved', 1, $earlierSeen, 'Historical resolution'));
+$historicalResolvedId = (int) $wpdb->insert_id;
+$wpdb->insert($p . 'finance_exceptions', $legacyRow($migrationFingerprint, 'open', 5, $laterSeen, null));
+$mergedOpenId = (int) $wpdb->insert_id;
+dzn_fin_runtime_assert($earliestOpenId > 0 && $historicalResolvedId > 0 && $mergedOpenId > $earliestOpenId, 'The legacy duplicate fixture must have a later duplicate row');
+$completedMigrations = array_values(array_filter((array) get_option('dzn_platform_completed_migrations', array()), static fn(string $id): bool => $id !== '087_finance_exception_dedupe'));
+update_option('dzn_platform_completed_migrations', $completedMigrations, false);
+update_option('dzn_platform_schema_version', '86', false);
+Migrator::maybe_upgrade();
+dzn_fin_runtime_assert((string) get_option('dzn_platform_schema_version') === '61', 'The dedupe migration must keep schema 61');
+dzn_fin_runtime_assert(in_array('087_finance_exception_dedupe', (array) get_option('dzn_platform_completed_migrations', array()), true), 'The dedupe migration must join the completed ledger');
+$survivor = $wpdb->get_row($wpdb->prepare("SELECT id,state,occurrence_count,last_seen_at,open_fingerprint FROM {$p}finance_exceptions WHERE id=%d", $earliestOpenId));
+$mergedRow = $wpdb->get_row($wpdb->prepare("SELECT state,resolved_by,resolution_note,open_fingerprint FROM {$p}finance_exceptions WHERE id=%d", $mergedOpenId));
+$historyRow = $wpdb->get_row($wpdb->prepare("SELECT state,resolution_note FROM {$p}finance_exceptions WHERE id=%d", $historicalResolvedId));
+dzn_fin_runtime_assert($survivor !== null && (string) $survivor->state === 'open' && (string) $survivor->open_fingerprint === $migrationFingerprint, 'The earliest open exception must survive as the open row and hold the open slot');
+dzn_fin_runtime_assert((int) $survivor->occurrence_count === 7 && (string) $survivor->last_seen_at === $laterSeen, 'The survivor must absorb the merged occurrences and latest seen instant');
+dzn_fin_runtime_assert($mergedRow !== null && (string) $mergedRow->state === 'resolved' && $mergedRow->open_fingerprint === null && (int) $mergedRow->resolved_by === 0 && str_contains((string) $mergedRow->resolution_note, '#' . $earliestOpenId), 'A duplicate must be closed with a note naming the survivor and release its slot, not be deleted');
+dzn_fin_runtime_assert($historyRow !== null && (string) $historyRow->state === 'resolved' && (string) $historyRow->resolution_note === 'Historical resolution', 'Resolved history of the same fingerprint must be untouched');
+dzn_fin_runtime_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_exceptions WHERE fingerprint=%s AND state='open'", $migrationFingerprint)) === 1, 'The migration must leave exactly one open row per fingerprint');
+dzn_fin_runtime_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_exceptions WHERE fingerprint=%s", $migrationFingerprint)) === 3, 'The migration must not delete a duplicate row');
+$mergeAudit = $wpdb->get_row($wpdb->prepare("SELECT safe_detail FROM {$p}platform_audit_events WHERE aggregate_type='finance_exceptions' AND aggregate_id=%d AND event_type='exception_duplicate_merged'", $earliestOpenId));
+dzn_fin_runtime_assert($mergeAudit !== null && str_contains((string) $mergeAudit->safe_detail, 'merged_exception_id=' . $mergedOpenId), 'Each merged duplicate must be recorded on the survivor');
+$restoredIndex = $wpdb->get_row($wpdb->prepare('SHOW INDEX FROM ' . $p . 'finance_exceptions WHERE Key_name=%s', 'open_fingerprint'));
+dzn_fin_runtime_assert($restoredIndex !== null && (int) $restoredIndex->Non_unique === 0, 'The migration must restore the unique open fingerprint index');
+
+$wpdb->query($wpdb->prepare("DELETE FROM {$p}finance_exceptions WHERE fingerprint IN (%s,%s,%s)", $exceptionFingerprint, FinanceIdempotency::fingerprint($exceptionReason, array('teacher_id' => $exceptionTeacher, 'lesson_id' => $exceptionLesson + 1, 'statement_id' => null, 'snapshot_id' => null)), $rawFingerprint));
+$wpdb->query($wpdb->prepare("DELETE FROM {$p}finance_exceptions WHERE fingerprint=%s", $migrationFingerprint));
+$wpdb->query($wpdb->prepare("DELETE FROM {$p}platform_audit_events WHERE aggregate_type='finance_exceptions' AND aggregate_id=%d AND event_type='exception_duplicate_merged'", $earliestOpenId));
+
 /* ---------------------------------------------------------------- teacher rate inheritance */
 $settings = new FinanceSettingsService();
 $activationA = gmdate('Y-m-d H:i:s', time() - (2 * 86400));

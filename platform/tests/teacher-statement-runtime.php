@@ -21,7 +21,7 @@ use Delnavazan\Platform\Core\Application\CanonicalLessonDeliveryService;
 use Delnavazan\Platform\Core\Application\Finance\{FinancePolicyService, GoldenHourPolicyService, GoldenHourRule, LessonFinanceSnapshotService, LessonPayabilityService, TeacherStatementService};
 use Delnavazan\Platform\Core\Application\Finance\Pricing\PricingMoney;
 use Delnavazan\Platform\Core\Application\Finance\Read\TeacherStatementReadService;
-use Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementPaymentService;
+use Delnavazan\Platform\Core\Application\Finance\Statements\{TeacherStatementEmailService,TeacherStatementPaymentService};
 
 global $wpdb;
 $p = $wpdb->prefix . 'dzn_';
@@ -176,6 +176,60 @@ wp_set_current_user($userA);
 $invalidDenied = false;
 try { $read->statementLines(99999999); } catch (\Throwable $e) { $invalidDenied = true; }
 dzn_u_fix_assert($invalidDenied, 'an unknown statement id must be denied');
+
+/* ---------------------------------------------------------------- teacher self-service statement email */
+// The Teacher principal holds no finance-admin authority, yet must enqueue and read their own statement.
+$email = new TeacherStatementEmailService();
+wp_set_current_user($userA);
+dzn_u_fix_assert(!current_user_can('dzn_view_finance_authority'), 'a Teacher must not hold the finance-admin view capability');
+$ownStatement = $read->ownStatement($statementId);
+dzn_u_fix_assert((int) $ownStatement['statement_id'] === $statementId, 'Teacher A must read their own statement without finance-admin authority');
+
+$adminSeamRefused = false;
+try { $email->enqueue($statementId); } catch (\Throwable $e) { $adminSeamRefused = true; }
+dzn_u_fix_assert($adminSeamRefused, 'the administrator enqueue seam must stay capability-protected for a Teacher');
+
+$queued = $email->enqueueOwn($statementId);
+dzn_u_fix_assert(($queued['queued'] ?? null) === true, 'Teacher A must be able to enqueue their own statement');
+dzn_u_fix_assert((string) $queued['reason'] === 'queued' && (string) $queued['state'] === 'pending', 'a fresh self-service enqueue must be pending');
+dzn_u_fix_assert((int) ($queued['intent_id'] ?? 0) > 0 && !array_key_exists('ok', $queued), 'the enqueue outcome must carry the intent id and no ok key');
+dzn_u_fix_assert(TeacherStatementEmailService::uiStatus($queued) === 'queued', 'the teacher self-service action must report queued on success');
+
+$replay = $email->enqueueOwn($statementId);
+dzn_u_fix_assert(($replay['queued'] ?? null) === true && (string) $replay['reason'] === 'already_queued', 'a replay must report the existing intent');
+dzn_u_fix_assert((int) $replay['intent_id'] === (int) $queued['intent_id'] && TeacherStatementEmailService::uiStatus($replay) === 'queued', 'a replay must reuse the same intent and still report queued');
+$intents = static fn(): int => (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_statement_email_intents WHERE statement_id=%d", $statementId));
+dzn_u_fix_assert($intents() === 1, 'a replayed enqueue must never create a second email intent');
+
+// The worker must deliver a Teacher-created intent through the teacher-scoped seam, not admin authority.
+$delivered = static fn() => true;
+add_filter('pre_wp_mail', $delivered, 10, 1);
+wp_set_current_user($userA);
+$run = $email->processDue(5);
+remove_filter('pre_wp_mail', $delivered, 10);
+dzn_u_fix_assert((int) ($run['transport_accepted'] ?? 0) >= 1, 'the worker must deliver the teacher self-service intent');
+$intent = (array) $wpdb->get_row($wpdb->prepare("SELECT state,attempt_count,transport_accepted_at,delivered_at FROM {$p}finance_statement_email_intents WHERE statement_id=%d", $statementId));
+dzn_u_fix_assert((string) ($intent['state'] ?? '') === 'transport_accepted', 'the delivered intent must record transport acceptance');
+dzn_u_fix_assert($intent['transport_accepted_at'] !== null && $intent['delivered_at'] === null, 'transport acceptance is not delivery');
+dzn_u_fix_assert((int) $intent['attempt_count'] === 1, 'one delivery attempt must be recorded');
+
+$afterSend = $email->enqueueOwn($statementId);
+dzn_u_fix_assert(($afterSend['queued'] ?? null) === true && (string) $afterSend['reason'] === 'already_transport_accepted', 'a replay after acceptance must not queue another email');
+dzn_u_fix_assert($intents() === 1, 'a replay after acceptance must never create a second email intent');
+
+// Another Teacher must never read or enqueue this statement, and no intent may be created for it.
+wp_set_current_user($userB);
+$foreignOwnRead = false;
+try { $read->ownStatement($statementId); } catch (\Throwable $e) { $foreignOwnRead = true; }
+dzn_u_fix_assert($foreignOwnRead, 'Teacher B must not read Teacher A statement through the own-statement seam');
+$foreignEmail = $email->enqueueOwn($statementId);
+dzn_u_fix_assert(($foreignEmail['queued'] ?? null) === false && (string) $foreignEmail['reason'] === 'statement_not_found', 'Teacher B must not enqueue Teacher A statement');
+dzn_u_fix_assert($foreignEmail['intent_id'] === null && TeacherStatementEmailService::uiStatus($foreignEmail) === 'failed', 'a refused cross-teacher enqueue must report failed and carry no intent');
+dzn_u_fix_assert($intents() === 1, 'a refused cross-teacher enqueue must never create an intent');
+
+// The disposable run keeps no delivery intent; the recorded statement evidence stays untouched.
+$wpdb->query($wpdb->prepare("DELETE FROM {$p}finance_statement_email_attempts WHERE intent_id IN (SELECT id FROM {$p}finance_statement_email_intents WHERE statement_id=%d)", $statementId));
+$wpdb->query($wpdb->prepare("DELETE FROM {$p}finance_statement_email_intents WHERE statement_id=%d", $statementId));
 
 /* ---------------------------------------------------------------- paid status */
 wp_set_current_user($userA);

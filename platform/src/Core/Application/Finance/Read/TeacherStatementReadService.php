@@ -122,9 +122,38 @@ final class TeacherStatementReadService {
     }
     /** Current authenticated ready Teacher's own statements; no caller-supplied teacher ID. */
     public function ownStatements():array{
+        $teacherId=$this->ownTeacherId();
+        $rows=array();foreach($this->statements->statementsFor($teacherId) as $statement){FinanceStatementIntegrity::assertTotals((int)$statement->id,$this->statements,$this->snapshots,$this->evaluations);$rows[]=$this->shape($statement);}return $rows;
+    }
+    /**
+     * One statement of the current authenticated ready Teacher, by id, without finance-admin authority.
+     *
+     * Ownership is resolved from the authenticated Teacher principal and enforced again against the
+     * statement's recorded `teacher_id`, so another Teacher's statement is indistinguishable from an
+     * unknown id. The administrator seam (`statement()`) is unchanged and still requires
+     * `dzn_view_finance_authority`; this path never widens a capability.
+     */
+    public function ownStatement(int $statementId):array{
+        $teacherId=$this->ownTeacherId();
+        $statement=$this->statements->byId($statementId);
+        if(!$statement||(int)$statement->teacher_id!==$teacherId)throw new \InvalidArgumentException('finance_statement_not_found');
+        FinanceStatementIntegrity::assertTotals($statementId,$this->statements,$this->snapshots,$this->evaluations);
+        return $this->shape($statement);
+    }
+    /** The authenticated Teacher principal that holds active teacher authority on this request. */
+    private function ownTeacherId():int{
         $principal=(new \Delnavazan\Platform\Portals\PortalPrincipalResolver())->resolve('teacher');
-        if(!(new \Delnavazan\Platform\Core\Infrastructure\Repository\PrincipalInvitationRepository())->hasActiveTeacherAuthority((int)get_current_user_id(),(int)$principal['id']))throw new \InvalidArgumentException('teacher_onboarding_required');
-        $rows=array();foreach($this->statements->statementsFor((int)$principal['id']) as $statement){FinanceStatementIntegrity::assertTotals((int)$statement->id,$this->statements,$this->snapshots,$this->evaluations);$rows[]=$this->shape($statement);}return $rows;
+        $teacherId=(int)$principal['id'];
+        if(!(new \Delnavazan\Platform\Core\Infrastructure\Repository\PrincipalInvitationRepository())->hasActiveTeacherAuthority((int)get_current_user_id(),$teacherId))throw new \InvalidArgumentException('teacher_onboarding_required');
+        return $teacherId;
+    }
+    /** Whether that WordPress user holds active Teacher authority for that Teacher; no statement is read. */
+    public function hasOwnTeacherAuthority(int $userId,int $teacherId):bool{
+        return $userId>0&&$teacherId>0&&(new \Delnavazan\Platform\Core\Infrastructure\Repository\PrincipalInvitationRepository())->hasActiveTeacherAuthority($userId,$teacherId);
+    }
+    /** Delivery identity of the authenticated Teacher for their own statement email; no caller-supplied id. */
+    public function ownTeacherIdentity():array{
+        return $this->identity($this->ownTeacherId());
     }
     /**
      * §11.1 `statementReconciliation`: do this statement's lines still equal a fresh derivation from the
@@ -174,6 +203,17 @@ final class TeacherStatementReadService {
             $labels[(int)$row->id]=array('label'=>$label,'reference'=>$reference,'student'=>$student,'course'=>$course);
         }
         return $labels;
+    }
+    /** PII-minimised delivery contact identity of one Teacher. */
+    private function identity(int $teacherId):array{
+        global $wpdb;$p=$wpdb->prefix.'dzn_';
+        $row=$wpdb->get_row($wpdb->prepare("SELECT display_name,reference_code,email,locale,timezone,calendar_preference FROM {$p}teachers WHERE id=%d AND status='active' AND archived_at IS NULL",$teacherId));
+        if(!$row)throw new \InvalidArgumentException('teacher_onboarding_required');
+        return array(
+            'name'=>(string)($row->display_name??''),'reference'=>(string)($row->reference_code??''),
+            'email'=>(string)($row->email??''),'locale'=>(string)($row->locale??''),
+            'timezone'=>(string)($row->timezone??''),'calendar_preference'=>(string)($row->calendar_preference??''),
+        );
     }
     private function shape(object $statement):array{
         $golden=$this->goldenBonus((int)$statement->id);

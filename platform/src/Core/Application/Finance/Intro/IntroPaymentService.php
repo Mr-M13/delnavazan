@@ -2,6 +2,7 @@
 namespace Delnavazan\Platform\Core\Application\Finance\Intro;
 
 use Delnavazan\Platform\Core\Application\BookingAllocationService;
+use Delnavazan\Platform\Core\Application\ExceptionService;
 use Delnavazan\Platform\Core\Application\PaymentExecution\PaymentExecutionIdempotency;
 use Delnavazan\Platform\Core\Application\PortalNotificationRecorder;
 use Delnavazan\Platform\Core\Infrastructure\Repository\BookingAllocationRepository;
@@ -32,7 +33,8 @@ final class IntroPaymentService {
     public function __construct(
         private ?IntroPaymentRepository $repository = null,
         private ?BookingCalendarProjectionService $projector = null,
-        private ?\Closure $coordination = null
+        private ?\Closure $coordination = null,
+        private ?\Closure $operatorException = null
     ) {
         $this->repository ??= new IntroPaymentRepository();
         $this->projector ??= new BookingCalendarProjectionService();
@@ -149,6 +151,10 @@ final class IntroPaymentService {
      * Record one verified Stripe event. Signature, account binding and duplicate event identity
      * have already been proved by the existing webhook intake.
      *
+     * A refund carries its own provider refund identity (`refund_reference`). When it is supplied it
+     * replaces the event id as the recorded identity, so the `charge.refunded`, `refund.created` and
+     * `refund.updated` deliveries of one refund converge instead of counting the same money twice.
+     *
      * @return array{accepted:bool,reason:?string,obligation_id:int,idempotent:bool}
      */
     public function recordProviderEvent(array $event): array {
@@ -159,11 +165,16 @@ final class IntroPaymentService {
         $amount = $event['amount_minor'] === null ? null : (int) $event['amount_minor'];
         $currency = $event['currency'] === null ? null : strtoupper(trim((string) $event['currency']));
         $occurredAt = isset($event['provider_occurred_at']) && is_string($event['provider_occurred_at']) ? $event['provider_occurred_at'] : null;
+        $refundReference = isset($event['refund_reference']) && is_string($event['refund_reference']) ? trim($event['refund_reference']) : '';
+        // Only a real Stripe refund identity may replace the event identity. Any other shape keeps
+        // the event id, which is unique on its own, instead of inventing a refund key.
+        if (preg_match('/^re_[A-Za-z0-9]+$/D', $refundReference) !== 1) $refundReference = '';
         if (!$this->isIntroReference($reference)) throw new \InvalidArgumentException('intro_payment_obligation_required');
         if ($provider !== self::PROVIDER_KEY || preg_match('/^evt_[A-Za-z0-9]+$/D', $eventReference) !== 1) throw new \InvalidArgumentException('intro_payment_provider_event_required');
         if (!in_array($kind, array('payment_succeeded', 'payment_failed', 'refund_recorded'), true)) throw new \InvalidArgumentException('intro_payment_event_not_supported');
         $digest = $this->referenceDigest($reference);
-        $eventDigest = PaymentExecutionIdempotency::eventReference($eventReference);
+        // One refund object is one money fact: its own identity outranks the delivery event identity.
+        $eventDigest = PaymentExecutionIdempotency::eventReference($kind === 'refund_recorded' && $refundReference !== '' ? $refundReference : $eventReference);
         $now = gmdate('Y-m-d H:i:s');
         $actor = max(0, (int) get_current_user_id());
         $dispatch = null;
@@ -183,28 +194,37 @@ final class IntroPaymentService {
                 if ($kind === 'payment_succeeded' && (string) $existing->result_state === 'rejected' && (string) $existing->reason_code === 'intro_payment_state_conflict') {
                     $this->notifyUnreconciledPayment($obligation);
                 }
+                if ((string) $existing->result_state === 'rejected') {
+                    $this->recordRejectedProviderEvent($obligation, $kind, (string) $existing->reason_code, $existing->amount_minor === null ? null : (int) $existing->amount_minor, $existing->currency === null ? null : (string) $existing->currency);
+                }
                 return array('accepted' => (string) $existing->result_state === 'accepted', 'reason' => $existing->reason_code === null ? null : (string) $existing->reason_code, 'obligation_id' => (int) $obligation->id, 'idempotent' => true);
             }
             $reason = null;
+            // A captured event must carry a usable amount and currency before it can be compared
+            // with the obligation. A failed event carries no money, so only its state is checked.
             if ($kind === 'payment_succeeded' || $kind === 'refund_recorded') {
                 if ($amount === null || $amount < 1 || $currency === null || preg_match('/^[A-Z]{3}$/D', $currency) !== 1) {
                     $reason = 'intro_payment_amount_required';
                 } elseif ($kind === 'payment_succeeded' && (int) $obligation->amount_minor !== $amount) {
                     $reason = 'intro_payment_amount_mismatch';
-                } elseif ($kind === 'refund_recorded' && $amount > (int) $obligation->amount_minor) {
-                    $reason = 'intro_payment_amount_mismatch';
+                } elseif ($kind === 'refund_recorded' && $amount > (int) $obligation->amount_minor - (int) ($obligation->refunded_amount_minor ?? 0)) {
+                    // The cumulative refunded amount can never exceed the captured amount.
+                    $reason = 'intro_payment_refund_exceeds_amount';
                 } elseif (strtoupper((string) $obligation->currency) !== $currency) {
                     $reason = 'intro_payment_currency_mismatch';
-                } elseif ($kind === 'payment_succeeded' && in_array((string) $obligation->state, array(self::STATE_REFUNDED, self::STATE_CANCELLED, self::STATE_EXPIRED), true)) {
-                    $reason = 'intro_payment_state_conflict';
-                    // The money is captured but the obligation is closed: the event is
-                    // rejected, so no booking moves. Finance must reconcile it.
-                    $unreconciled = $obligation;
-                } elseif ($kind === 'refund_recorded' && !in_array((string) $obligation->state, array(self::STATE_PAID, self::STATE_REFUNDED), true)) {
-                    $reason = 'intro_payment_state_conflict';
-                } elseif ($kind === 'payment_failed' && in_array((string) $obligation->state, array(self::STATE_PAID, self::STATE_REFUNDED, self::STATE_CANCELLED, self::STATE_EXPIRED), true)) {
-                    $reason = 'intro_payment_state_conflict';
                 }
+            }
+            // The state gate is evaluated for every event kind, never inside the amount branch:
+            // a failed event against a paid obligation is a conflict, not an accepted fact.
+            if ($reason === null && $kind === 'payment_succeeded' && in_array((string) $obligation->state, array(self::STATE_REFUNDED, self::STATE_CANCELLED, self::STATE_EXPIRED), true)) {
+                $reason = 'intro_payment_state_conflict';
+                // The money is captured but the obligation is closed: the event is
+                // rejected, so no booking moves. Finance must reconcile it.
+                $unreconciled = $obligation;
+            } elseif ($reason === null && $kind === 'refund_recorded' && !in_array((string) $obligation->state, array(self::STATE_PAID, self::STATE_REFUNDED), true)) {
+                $reason = 'intro_payment_state_conflict';
+            } elseif ($reason === null && $kind === 'payment_failed' && in_array((string) $obligation->state, array(self::STATE_PAID, self::STATE_REFUNDED, self::STATE_CANCELLED, self::STATE_EXPIRED), true)) {
+                $reason = 'intro_payment_state_conflict';
             }
             $resultState = $reason === null ? 'accepted' : 'rejected';
             $this->repository->insertEvent(array(
@@ -234,11 +254,19 @@ final class IntroPaymentService {
                     $session = $this->repository->activeSession((int) $obligation->id, true);
                     if ($session) $this->repository->closeSession((int) $session->id, 'failed', 'payment_failed', $now);
                 } elseif ($kind === 'refund_recorded') {
-                    if ((string) $obligation->state !== self::STATE_REFUNDED) {
-                        $this->repository->updateObligation((int) $obligation->id, (int) $obligation->version, array(
-                            'state' => self::STATE_REFUNDED, 'refunded_at' => $now, 'updated_at' => $now, 'updated_by' => $actor,
-                        ));
+                    // Cumulative, not terminal: a partial refund keeps the captured payment as the
+                    // obligation's state and only adds to the refunded amount. The obligation becomes
+                    // `refunded` when the recorded refunds cover the captured amount exactly.
+                    $refundedAmount = (int) ($obligation->refunded_amount_minor ?? 0) + (int) $amount;
+                    $changes = array(
+                        'refunded_amount_minor' => $refundedAmount,
+                        'updated_at' => $now, 'updated_by' => $actor,
+                    );
+                    if ($refundedAmount >= (int) $obligation->amount_minor) {
+                        $changes['state'] = self::STATE_REFUNDED;
+                        $changes['refunded_at'] = $now;
                     }
+                    $this->repository->updateObligation((int) $obligation->id, (int) $obligation->version, $changes);
                 }
             }
             $this->repository->commit();
@@ -248,6 +276,9 @@ final class IntroPaymentService {
         }
         if ($dispatch !== null) $this->confirmPaidBooking($dispatch);
         if ($unreconciled !== null) $this->notifyUnreconciledPayment($unreconciled);
+        // Every rejected event is preserved as an operational exception: an accepted-looking
+        // webhook that moved nothing must never be invisible to finance.
+        if ($resultState === 'rejected') $this->recordRejectedProviderEvent($obligation, $kind, (string) $reason, $amount, $currency);
         return array('accepted' => $resultState === 'accepted', 'reason' => $reason, 'obligation_id' => (int) $obligation->id, 'idempotent' => false);
     }
 
@@ -488,6 +519,40 @@ final class IntroPaymentService {
             PortalNotificationRecorder::admin('booking.payment_unreconciled.admin', 'intro_payment_unreconciled', (int) $obligation->id, array('reference' => (string) $obligation->reference_code), $link);
         } catch (\Throwable $error) {
             if (function_exists('do_action')) do_action('dzn_intro_payment_unreconciled_notification_failed', (int) $obligation->id, get_class($error));
+        }
+    }
+
+    /**
+     * A verified provider event was refused against this obligation. The evidence row keeps the
+     * reason, but a rejected row alone is passive; this durable operational exception is the
+     * operator-facing record. It is fingerprinted per request, reason and event kind, so a webhook
+     * retry converges on the one open row instead of spawning duplicates.
+     */
+    private function recordRejectedProviderEvent(object $obligation, string $kind, string $reason, ?int $amount, ?string $currency): void {
+        if ($reason === '') return;
+        $requestId = (int) $obligation->booking_request_id;
+        $detail = 'kind=' . $kind . ';reason=' . $reason . ';amount_minor=' . (int) $amount . ';currency=' . (string) $currency;
+        if ($this->operatorException !== null) {
+            ($this->operatorException)($requestId, $reason, $detail, (int) $obligation->id);
+            return;
+        }
+        if (!class_exists(ExceptionService::class)) return;
+        try {
+            (new ExceptionService())->recordTrusted(array(
+                'exception_type' => 'intro_payment_unreconciled',
+                'severity' => $kind === 'payment_failed' ? 'warning' : 'error',
+                'entity_type' => 'booking_request',
+                'entity_id' => $requestId,
+                'fingerprint_key' => $kind . ':' . $reason,
+                'summary' => 'Intro payment event refused: ' . $reason,
+                'safe_detail' => $detail,
+                'error_code' => $reason,
+                'retry_available' => false,
+            ));
+        } catch (\Throwable $error) {
+            // The obligation and its rejected evidence are already committed; a failed
+            // operator record must be observable without discarding the payment decision.
+            if (function_exists('do_action')) do_action('dzn_intro_payment_unreconciled_exception_failed', (int) $obligation->id, get_class($error));
         }
     }
 

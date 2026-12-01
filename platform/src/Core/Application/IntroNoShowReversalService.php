@@ -7,15 +7,17 @@ use Delnavazan\Platform\Core\Infrastructure\Repository\PostIntroRepository;
 /**
  * Reverse a Student no-show that was recorded by mistake.
  *
- * A no-show is a closure: it cancels the confirmation, cancels the Teacher delivery, closes
- * the booking request and retires the coordination case. The closure row is immutable
- * evidence and keeps the states it replaced, so this service restores exactly those states
- * instead of inventing new ones.
+ * A no-show can be written in two shapes. The coordination authority closes the booking: it
+ * cancels the confirmation, cancels the Teacher delivery, closes the booking request and retires
+ * the coordination case, and the closure row keeps the states it replaced. The enrolment
+ * workspace can also record the outcome on its own, leaving the confirmed booking untouched.
+ * Both shapes are reversed here, and each proves its own case: a closure restores exactly the
+ * states it replaced, and a recorded outcome restores nothing because nothing was closed.
  *
- * The reversal is deliberately narrow. It applies only to a no-show that itself closed a
- * confirmed booking, only while the preparation is still the non-delivered exception, and
- * only while no commercial artefact exists. A no-show that was reclassified from another
- * cancellation is not reversed here: that closure had a different cause and a different fix.
+ * The reversal is deliberately narrow. It applies only while the preparation is still the
+ * non-delivered exception and only while no commercial artefact exists. A no-show that was
+ * reclassified from another cancellation is not reversed here: that closure had a different
+ * cause and a different fix.
  *
  * Nothing is deleted. The confirmation is restored, the request returns to the state the
  * confirmed booking held, the coordination case is reopened, the outcome becomes `delivered`
@@ -83,6 +85,50 @@ final class IntroNoShowReversalService {
     }
 
     /**
+     * Pure decision for a no-show recorded without closing the booking.
+     *
+     * The enrolment workspace records an outcome on its own, so a mistaken no-show can exist
+     * while the confirmation, the delivery and the request are still exactly the confirmed
+     * booking. In that shape there is nothing to restore: the trial really is still confirmed,
+     * and only the outcome is wrong. A cancelled confirmation is a closure and is never handled
+     * here — a closure has to prove which states it replaced.
+     *
+     * @param array{request?:?object,confirmation?:?object,cancellation?:?object,outcome?:?object,preparation?:?object,case?:?object,lesson_exists?:bool,invitation_exists?:bool} $state
+     */
+    public static function recordedDecision(array $state): string {
+        $request = $state['request'] ?? null;
+        if (!is_object($request)) return 'intro_no_show_reversal_request_missing';
+        if (($request->privacy_erased_at ?? null) !== null) return 'intro_no_show_reversal_request_unavailable';
+
+        $confirmation = $state['confirmation'] ?? null;
+        if (!is_object($confirmation)) return 'intro_no_show_reversal_booking_missing';
+        if ((string) $confirmation->state !== 'confirmed') return 'intro_no_show_reversal_not_applicable';
+        // An existing closure row always routes to decision(): the closure path owns that shape.
+        if (!empty($state['cancellation'])) return 'intro_no_show_reversal_not_applicable';
+        // This path restores nothing, so the request must already be the confirmed booking.
+        if ((string) $request->lifecycle_status !== 'closed' || (string) $request->resolution_state !== 'teacher_confirmed') return 'intro_no_show_reversal_not_applicable';
+
+        $outcome = $state['outcome'] ?? null;
+        if (!is_object($outcome)) return 'intro_no_show_reversal_outcome_missing';
+        if ((int) $outcome->confirmation_id !== (int) $confirmation->id) return 'intro_no_show_reversal_outcome_mismatch';
+        if ((string) $outcome->outcome !== 'student_no_show') return 'intro_no_show_reversal_not_a_no_show';
+
+        // The continuation authority cannot add a candidate to a retired case, and a case
+        // retired for another reason is not this service's to reopen.
+        $case = $state['case'] ?? null;
+        if (is_object($case) && in_array((string) $case->state, array('withdrawn', 'declined', 'unable_to_arrange', 'abandoned'), true)) return 'intro_no_show_reversal_outside_scope';
+
+        $preparation = $state['preparation'] ?? null;
+        if (!is_object($preparation)) return 'intro_no_show_reversal_preparation_missing';
+        if ((string) $preparation->state !== 'exception' || (string) $preparation->exception_code !== 'intro_student_no_show') return 'intro_no_show_reversal_outside_scope';
+        foreach (self::DOWNSTREAM as $column) {
+            if ((int) ($preparation->$column ?? 0) > 0) return 'intro_no_show_reversal_outside_scope';
+        }
+        if (!empty($state['lesson_exists']) || !empty($state['invitation_exists'])) return 'intro_no_show_reversal_outside_scope';
+        return '';
+    }
+
+    /**
      * Read-only applicability, for the operator surface.
      *
      * @return array{applicable:bool,code:string,confirmation_id:int,cancellation_id:int,outcome_id:int,preparation_id:int,intro_ends_at:string}
@@ -93,18 +139,49 @@ final class IntroNoShowReversalService {
         $request = $this->cancellations->requestForRead($requestId);
         $confirmation = $this->cancellations->confirmationForRequest($requestId, false);
         $cancellation = $confirmation ? $this->cancellations->cancellationForConfirmation((int) $confirmation->id, false) : null;
+        $case = $this->cancellations->coordinationCaseForRequest($requestId, false);
         $outcome = $this->repository->outcomeByBooking($requestId, false);
         $preparation = $this->repository->preparationByBooking($requestId, false);
-        $code = self::decision(array(
+        $state = array(
             'request' => $request,
             'confirmation' => $confirmation,
             'cancellation' => $cancellation,
             'outcome' => $outcome,
             'preparation' => $preparation,
+            'case' => $case,
             'lesson_exists' => $this->repository->lessonForBooking($requestId) !== null,
             'invitation_exists' => $this->repository->notificationForBookingKind($requestId, 'post_intro_invitation') !== null,
-        ));
+        );
+        // A cancelled confirmation is a closure that keeps the states it replaced; anything else
+        // is an outcome recorded on a booking that is still confirmed. Both are reversible, by
+        // different evidence, and neither may borrow the other's proof.
+        $code = ($confirmation !== null && (string) $confirmation->state !== 'cancelled') ? self::recordedDecision($state) : self::decision($state);
         return $this->assessment($code === '', $code, $confirmation, $cancellation, $outcome, $preparation);
+    }
+
+    /**
+     * Restore the records a no-show closure replaced, in the order the closure wrote them.
+     *
+     * Only a closure has states to restore. The recorded-outcome shape calls none of this: its
+     * confirmation, delivery and request are already the confirmed booking.
+     *
+     * @return array{0:string,1:string,2:string,3:string,4:bool} previous confirmation, delivery, lifecycle, resolution, case reopened
+     */
+    private function restoreClosure(object $confirmation, object $cancellation, int $requestId, ?object $case, string $now, int $actor): array {
+        $confirmationState = (string) $cancellation->previous_confirmation_state;
+        $deliveryState = (string) $cancellation->previous_delivery_state;
+        $lifecycle = (string) $cancellation->previous_request_lifecycle;
+        $resolution = (string) $cancellation->previous_request_resolution;
+        $this->cancellations->transitionConfirmation((int) $confirmation->id, (int) $confirmation->version, 'cancelled', $confirmationState, $now, $actor);
+        $this->cancellations->transitionDelivery((int) $confirmation->delivery_id, 'cancelled', $deliveryState, $now);
+        $this->cancellations->restoreRequest($requestId, 'student_no_show', $lifecycle, $resolution, $now, $actor);
+        $reopened = false;
+        if ($case !== null) {
+            if ((string) $case->state !== 'student_no_show') throw new \RuntimeException('Coordination Case changed concurrently');
+            $this->cancellations->reopenCoordinationCase($requestId, 'student_no_show', $now, $actor);
+            $reopened = true;
+        }
+        return array($confirmationState, $deliveryState, $lifecycle, $resolution, $reopened);
     }
 
     /**
@@ -140,7 +217,7 @@ final class IntroNoShowReversalService {
             $case = $this->cancellations->coordinationCaseForRequest($requestId, true);
             $lesson = $this->repository->lessonForBooking($requestId);
             $invitation = $this->repository->notificationForBookingKind($requestId, 'post_intro_invitation');
-            $refusal = self::decision(array(
+            $refusal = ($cancellation !== null || (string) $confirmation->state === 'cancelled') ? self::decision(array(
                 'request' => $request,
                 'confirmation' => $confirmation,
                 'cancellation' => $cancellation,
@@ -148,21 +225,33 @@ final class IntroNoShowReversalService {
                 'preparation' => $preparation,
                 'lesson_exists' => $lesson !== null,
                 'invitation_exists' => $invitation !== null,
+            )) : self::recordedDecision(array(
+                'request' => $request,
+                'confirmation' => $confirmation,
+                'cancellation' => $cancellation,
+                'outcome' => $outcome,
+                'preparation' => $preparation,
+                'case' => $case,
+                'lesson_exists' => $lesson !== null,
+                'invitation_exists' => $invitation !== null,
             ));
             if ($refusal !== '') throw new \InvalidArgumentException($refusal);
 
-            $confirmationState = (string) $cancellation->previous_confirmation_state;
-            $deliveryState = (string) $cancellation->previous_delivery_state;
-            $lifecycle = (string) $cancellation->previous_request_lifecycle;
-            $resolution = (string) $cancellation->previous_request_resolution;
-
-            // Restore the records the closure replaced, in the same order the closure wrote them.
-            $this->cancellations->transitionConfirmation((int) $confirmation->id, (int) $confirmation->version, 'cancelled', $confirmationState, $now, $actor);
-            $this->cancellations->transitionDelivery((int) $confirmation->delivery_id, 'cancelled', $deliveryState, $now);
-            $this->cancellations->restoreRequest($requestId, 'student_no_show', $lifecycle, $resolution, $now, $actor);
-            if ($case !== null) {
-                if ((string) $case->state !== 'student_no_show') throw new \RuntimeException('Coordination Case changed concurrently');
-                $this->cancellations->reopenCoordinationCase($requestId, 'student_no_show', $now, $actor);
+            // A closure has states to restore; a recorded outcome on a confirmed booking has
+            // none, because the booking was never closed. The correction is the same in both.
+            $closed = (string) $confirmation->state === 'cancelled';
+            if ($closed) {
+                list($confirmationState, $deliveryState, $lifecycle, $resolution, $caseReopened) = $this->restoreClosure($confirmation, $cancellation, $requestId, $case, $now, $actor);
+            } else {
+                $confirmationState = (string) $confirmation->state;
+                $deliveryState = (string) $confirmation->delivery_state;
+                $lifecycle = (string) $request->lifecycle_status;
+                $resolution = (string) $request->resolution_state;
+                $caseReopened = false;
+                if ($case !== null && (string) $case->state === 'student_no_show') {
+                    $this->cancellations->reopenCoordinationCase($requestId, 'student_no_show', $now, $actor);
+                    $caseReopened = true;
+                }
             }
 
             $this->repository->correctOutcome((int) $outcome->id, PostIntroPreparationService::OUTCOME_STUDENT_NO_SHOW, PostIntroPreparationService::OUTCOME_DELIVERED, mb_substr('Reversal: ' . $note, 0, 500), PostIntroPreparationService::SOURCE_CORRECTION, $actor, $now);
@@ -177,7 +266,7 @@ final class IntroNoShowReversalService {
                 'updated_at' => $now,
             ));
 
-            $retraction = $this->cancellations->retractionJobForCancellation((int) $cancellation->id, true);
+            $retraction = $cancellation !== null ? $this->cancellations->retractionJobForCancellation((int) $cancellation->id, true) : null;
             $this->repository->insertAuditEvent(array(
                 'aggregate_type' => 'booking_request',
                 'aggregate_id' => $requestId,
@@ -186,7 +275,8 @@ final class IntroNoShowReversalService {
                 'actor_id' => $actor,
                 'reason_code' => self::REASON_CODE,
                 'safe_detail' => (string) wp_json_encode(array(
-                    'cancellation_id' => (int) $cancellation->id,
+                    'reversal_basis' => $closed ? 'closure_evidence' : 'recorded_outcome',
+                    'cancellation_id' => (int) ($cancellation->id ?? 0),
                     'confirmation_id' => (int) $confirmation->id,
                     'previous_confirmation_state' => (string) $confirmation->state,
                     'restored_confirmation_state' => $confirmationState,
@@ -197,7 +287,7 @@ final class IntroNoShowReversalService {
                     'previous_request_resolution' => (string) $request->resolution_state,
                     'restored_request_resolution' => $resolution,
                     'coordination_case_id' => (int) ($case->id ?? 0),
-                    'coordination_case_reopened' => $case !== null,
+                    'coordination_case_reopened' => $caseReopened,
                     'outcome_id' => (int) $outcome->id,
                     'previous_outcome' => PostIntroPreparationService::OUTCOME_STUDENT_NO_SHOW,
                     'preparation_id' => (int) $preparation->id,

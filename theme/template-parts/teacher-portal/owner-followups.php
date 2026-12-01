@@ -140,7 +140,7 @@ $count = static fn ( array $rows ): string => dzn_theme_teacher_portal_digits( c
 			<h3 id="tp-followup-payments" class="dzn-tp-class-section__title">پرداخت به مدرس‌ها</h3>
 			<span class="dzn-tp-class-section__count"><?php echo esc_html( $count( $payments ) ); ?></span>
 		</div>
-		<p class="dzn-tp-help">صورت‌حساب‌های صادرشده‌ای که هنوز پرداخت نشده‌اند. ثبت پرداخت در پرتال مالی مدرس و در بخش مالی نمایش داده می‌شود.</p>
+		<p class="dzn-tp-help">صورت‌حساب‌های صادرشده‌ای که هنوز پرداخت نشده‌اند؛ صورت‌حساب مدرس آرشیوشده هم تا زمانی که پرداخت نشود در این فهرست می‌ماند. ثبت پرداخت در پرتال مالی مدرس و در بخش مالی نمایش داده می‌شود.</p>
 		<?php if ( ! empty( $failed['payments'] ) ) : ?>
 			<p class="dzn-tp-empty-state dzn-tp-empty-state--compact" role="status">فهرست پرداخت‌ها در این لحظه در دسترس نیست؛ صفحه را دوباره باز کنید.</p>
 		<?php elseif ( ! $payments ) : ?>
@@ -154,6 +154,9 @@ $count = static fn ( array $rows ): string => dzn_theme_teacher_portal_digits( c
 							<p class="dzn-tp-followup-item__title"><?php echo esc_html( (string) ( $row['teacher'] ?? '' ) ); ?></p>
 							<span class="dzn-tp-followup-amount"><?php echo esc_html( $money( (int) ( $row['amount_minor'] ?? 0 ), (string) ( $row['currency'] ?? '' ) ) ); ?></span>
 						</div>
+						<?php if ( ! empty( $row['archived'] ) ) : ?>
+							<p class="dzn-tp-followup-item__meta"><span class="dzn-tp-followup-badge is-alert"><?php echo esc_html( (string) ( $row['archived_label'] ?? 'مدرس آرشیوشده' ) ); ?></span> این صورت‌حساب هنوز پرداخت نشده و پرداخت آن لازم است.</p>
+						<?php endif; ?>
 						<p class="dzn-tp-followup-item__meta"><?php echo esc_html( (string) ( $row['period'] ?? '' ) ); ?><?php echo '' !== (string) ( $row['teacher_reference'] ?? '' ) ? ' · ' . esc_html( (string) $row['teacher_reference'] ) : ''; ?></p>
 						<?php if ( '' !== $digits ) : ?>
 							<div class="dzn-tp-followup-actions">

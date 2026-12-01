@@ -131,7 +131,9 @@ final class ManualRefundService {
      *
      * `remaining_minor` is clamped for callers that need a non-negative amount to request, but the
      * over-refund is returned separately instead of being silently floored away: accepted refunds
-     * beyond the settled amount are a conflict an operator must see, never a zero balance.
+     * beyond the settled amount are a conflict an operator must see, never a zero balance. The
+     * over-refund counts accepted evidence only; a concurrent outstanding reservation is a balance
+     * constraint, not evidence that money was already returned.
      *
      * @return array{settled_minor:int,refunded_minor:int,reserved_minor:int,remaining_minor:int,over_refund_minor:int}
      */
@@ -146,7 +148,7 @@ final class ManualRefundService {
             'refunded_minor' => $refunded,
             'reserved_minor' => $reserved,
             'remaining_minor' => max(0, $available),
-            'over_refund_minor' => max(0, -$available),
+            'over_refund_minor' => max(0, $refunded - $settled),
         );
     }
 

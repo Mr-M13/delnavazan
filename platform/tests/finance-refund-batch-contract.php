@@ -102,6 +102,8 @@ $contains($refund, array(
     'refundBalance(', 'over_refund_minor', 'recordOverRefundException', "'manual_refund_over_refund_detected'",
     'RefundEvidencePolicy::OVER_REFUND_REASON',
 ), 'A manual refund must refuse an over-refund explicitly and route it to a commercial exception');
+$assert(str_contains($refund, "'over_refund_minor' => max(0, \$refunded - \$settled)"), 'The over-refund balance must count accepted evidence only, never a concurrent reservation');
+$assert(str_contains($refund, "'remaining_minor' => max(0, \$available)"), 'The remaining balance must still subtract outstanding reservations');
 $contains($refundAssessment, array(
     'refundBalance(', 'over_refund_minor', "'over_refund_detected'",
 ), 'The Stripe refund assessment must report an over-refund instead of a silent zero balance');

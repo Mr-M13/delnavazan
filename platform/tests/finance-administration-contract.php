@@ -444,12 +444,14 @@ $assert($repeatedException === $firstException && $freshStore->inserts === 2, 'A
 if (!function_exists('current_user_can')) { function current_user_can(string $capability): bool { return true; } }
 if (!function_exists('get_current_user_id')) { function get_current_user_id(): int { return 7; } }
 
-final class DznFinanceRegionalPricingFakeWpdb {
+final class DznFinanceAdminFakeWpdb {
     public string $prefix = 'wp_';
     public int $insert_id = 0;
     public string $last_error = '';
     /** Simulated persistence failure for one region, so a mid-bundle failure is reproducible. */
     public ?string $failRegionInsert = null;
+    /** Simulated lost compare-and-swap on a policy supersession, so the atomic save can be driven. */
+    public bool $failPolicySupersede = false;
     private bool $suppress = false;
     private array $tables = array();
     private ?array $snapshot = null;
@@ -488,6 +490,19 @@ final class DznFinanceRegionalPricingFakeWpdb {
         return array_map(static fn(array $row): object => (object) $row, $this->select($sql));
     }
 
+    /** Scalar read, used by the digest-only audit seam's idempotency-key check. */
+    public function get_var(string $sql): mixed {
+        $rows = $this->select($sql);
+        if ($rows === array()) return null;
+        $row = reset($rows);
+        if (preg_match('/^\s*SELECT\s+([a-z0-9_.`]+)/i', $sql, $match) === 1) {
+            $parts = explode('.', str_replace('`', '', $match[1]));
+            $column = end($parts);
+            if (array_key_exists($column, $row)) return $row[$column];
+        }
+        return reset($row);
+    }
+
     public function insert(string $table, array $data): int|false {
         $this->last_error = '';
         $short = $this->shortName($table);
@@ -503,7 +518,7 @@ final class DznFinanceRegionalPricingFakeWpdb {
                 }
             }
         }
-        foreach (array('commercial_commands' => 'command_key_digest', 'platform_audit_events' => 'idempotency_key') as $uniqueTable => $column) {
+        foreach (array('commercial_commands' => 'command_key_digest', 'finance_policy_commands' => 'command_key_digest', 'platform_audit_events' => 'idempotency_key') as $uniqueTable => $column) {
             if ($short !== $uniqueTable || !isset($data[$column])) continue;
             foreach ($this->tables[$short] ?? array() as $row) {
                 if ((string) ($row[$column] ?? '') === (string) $data[$column]) {
@@ -522,6 +537,12 @@ final class DznFinanceRegionalPricingFakeWpdb {
     public function update(string $table, array $data, array $where): int {
         $this->last_error = '';
         $short = $this->shortName($table);
+        // A lost compare-and-swap on the policy lifecycle is how the pre-fix non-atomic save left a
+        // second active version behind, so the failure must be reproducible.
+        if ($short === 'finance_policies' && $this->failPolicySupersede && (string) ($data['status'] ?? '') === 'superseded') {
+            $this->last_error = 'Simulated lost policy supersession compare-and-swap';
+            return 0;
+        }
         $changed = 0;
         foreach ($this->tables[$short] ?? array() as $id => $row) {
             $matches = true;
@@ -552,6 +573,24 @@ final class DznFinanceRegionalPricingFakeWpdb {
             $flat = preg_replace('/\s+/', ' ', $where) ?? $where;
             $flat = preg_replace('/\s+FOR UPDATE$/i', '', $flat) ?? $flat;
             $rows = array_values(array_filter($rows, fn(array $row): bool => $this->matches($row, $flat)));
+        }
+        if (preg_match('/\bORDER BY\s+(.+?)(?:\s+LIMIT\s+\d+)?(?:\s+FOR UPDATE)?$/is', $sql, $order) === 1) {
+            $terms = array_values(array_filter(array_map('trim', explode(',', $order[1]))));
+            usort($rows, function (array $a, array $b) use ($terms): int {
+                foreach ($terms as $term) {
+                    if (preg_match('/^([a-z0-9_]+)(?:\s+(ASC|DESC))?$/i', $term, $parts) !== 1) return 0;
+                    $column = $parts[1];
+                    $direction = strtoupper($parts[2] ?? 'ASC') === 'DESC' ? -1 : 1;
+                    $left = $a[$column] ?? null;
+                    $right = $b[$column] ?? null;
+                    if ($left === $right) continue;
+                    if ($left === null) return -1 * $direction;
+                    if ($right === null) return 1 * $direction;
+                    $comparison = is_numeric($left) && is_numeric($right) ? ((float) $left <=> (float) $right) : strcmp((string) $left, (string) $right);
+                    if ($comparison !== 0) return $comparison * $direction;
+                }
+                return 0;
+            });
         }
         return $rows;
     }
@@ -594,7 +633,7 @@ require_once $root . '/src/Core/Infrastructure/Repository/RegionalPricingReposit
 require_once $root . '/src/Core/Infrastructure/Repository/CommercialAuthorityRepository.php';
 require_once $root . '/src/Core/Application/Finance/Pricing/RegionalPricingService.php';
 
-$GLOBALS['wpdb'] = new DznFinanceRegionalPricingFakeWpdb();
+$GLOBALS['wpdb'] = new DznFinanceAdminFakeWpdb();
 $db = $GLOBALS['wpdb'];
 $pricingService = new \Delnavazan\Platform\Core\Application\Finance\Pricing\RegionalPricingService();
 $effectiveFrom = gmdate('Y-m-d H:i:s', time() - 60);
@@ -654,5 +693,133 @@ try { $pricingService->saveBundle(array_merge($bundle('bundle-failure-0001'), ar
 catch (RuntimeException $error) { $conflict = $error->getMessage() === 'command_replay_conflict'; }
 $assert($conflict, 'A command key reused for a different bundle must be refused');
 $assert($db->count('finance_regional_prices') === 3 && $db->count('platform_audit_events') === 3, 'A refused replay must leave the committed bundle untouched');
+
+// ---------------------------------------------------------------------------------------------
+// Finance policy save atomicity: record + supersede in one transaction, one active version.
+//
+// `saveFinancePolicy` recorded the new version and then ran the supersede in a `catch (\Throwable) {}`
+// loop, so a failed second step committed the new version alone and left two versions recorded active;
+// `renderPolicySettings` then showed whichever active row it met first. These guards prove the write is
+// atomic, that the "at most one active version" invariant holds at the write boundary and in the read,
+// that replay is idempotent, and that legacy double-active data is diagnosed instead of silently picked.
+// ---------------------------------------------------------------------------------------------
+$policyServiceSource = $read('src/Core/Application/Finance/FinancePolicyService.php');
+$policyRepositorySource = $read('src/Core/Infrastructure/Repository/FinancePolicyRepository.php');
+$saveFinancePolicySource = static function (string $source): string {
+    $start = strpos($source, 'private static function saveFinancePolicy(): void');
+    $end = $start === false ? false : strpos($source, 'private static function saveCommercialPolicy', $start);
+    return $start === false || $end === false ? '' : substr($source, $start, $end - $start);
+};
+$savePolicy = $saveFinancePolicySource($finance);
+$assert($savePolicy !== '', 'The Finance policy save handler must exist');
+$assert(!str_contains($savePolicy, 'catch (\Throwable)') && !str_contains($savePolicy, 'wp_generate_uuid4()'), 'The Finance policy save must not swallow a supersession failure and must not mint a fresh command key');
+$contains($savePolicy, array('AdminCommandInput::key($_POST, \'finance-settings-policy-\'', 'replaceActive(', '-record', '-supersede'), 'The Finance policy save must replay one posted key through one atomic record-and-supersede command');
+$contains($policyServiceSource, array(
+    'public function replaceActive(string $policyKey,array $input,string $recordRawKey,string $supersedeRawKey):array',
+    'public function policyState(string $policyKey):array',
+    'compare-and-swap inside the recorded save',
+), 'The policy authority must expose one atomic save and a conflict-aware read');
+$assert(str_contains($policyServiceSource, 'if($this->policies->supersede((int)$target->id,$now,$actor)!==1)throw new FinanceRefusalException'), 'A lost supersession must refuse the whole save instead of being swallowed');
+$assert(str_contains($policyRepositorySource, "status='active'") && str_contains($policyRepositorySource, 'public function activeVersions'), 'The policy repository must read every active version under the held root');
+$contains($finance, array('Policy data conflict.', 'policyState($key)'), 'The Settings read must diagnose two active versions instead of picking one');
+
+require_once $root . '/src/Core/Infrastructure/Repository/FinanceRepository.php';
+require_once $root . '/src/Core/Infrastructure/Repository/FinancePolicyRepository.php';
+require_once $root . '/src/Core/Application/Finance/FinancePolicyService.php';
+$policyModule = 'Delnavazan\\Platform\\Core\\Application\\Finance\\FinancePolicyService';
+$policyRepositoryClass = 'Delnavazan\\Platform\\Core\\Infrastructure\\Repository\\FinancePolicyRepository';
+
+$policyDb = new DznFinanceAdminFakeWpdb();
+$GLOBALS['wpdb'] = $policyDb;
+$policyDb->insert('wp_dzn_finance_policy_roots', array('root_key' => 'finance_policy'));
+$seedPolicy = static function (string $key, int $version, string $value, string $status, string $effectiveFrom) use ($policyDb): void {
+    $policyDb->insert('wp_dzn_finance_policies', array(
+        'policy_key' => $key, 'policy_version' => $version, 'policy_value' => $value, 'value_type' => 'policy_reference',
+        'effective_from' => $effectiveFrom, 'status' => $status, 'reason_code' => null,
+        'evidence_channel' => 'staff_record', 'evidence_reference_digest' => str_repeat('a', 64), 'evidence_at' => '2026-11-01 09:00:00',
+        'recorded_at' => '2026-11-01 09:00:00', 'recorded_by' => 7, 'created_at' => '2026-11-01 09:00:00', 'created_by' => 7, 'updated_at' => '2026-11-01 09:00:00',
+    ));
+};
+$policyInput = static fn(string $value, string $effectiveFrom = '2026-12-01 10:00:00'): array => array(
+    'policy_value' => $value, 'value_type' => 'policy_reference', 'effective_from' => $effectiveFrom,
+    'evidence_channel' => 'authenticated_platform', 'evidence_reference' => 'finance-settings:test:' . $effectiveFrom,
+    'evidence_at' => gmdate('Y-m-d H:i:s'),
+);
+$activeVersions = static function (string $key) use ($policyDb): array {
+    $versions = array();
+    foreach ($policyDb->rows('finance_policies') as $row) if ((string) $row['policy_key'] === $key && (string) $row['status'] === 'active') $versions[] = (int) $row['policy_version'];
+    sort($versions, SORT_NUMERIC);
+    return $versions;
+};
+$assertRefusal = static function (callable $command, string $expected, string $message) use ($assert): void {
+    $reason = null;
+    try { $command(); } catch (\Delnavazan\Platform\Core\Application\Finance\FinanceRefusalException $error) { $reason = $error->reasonCode(); }
+    $assert($reason === $expected, $message . ' (got ' . var_export($reason, true) . ')');
+};
+
+$policyService = new $policyModule(new $policyRepositoryClass());
+$policyKey = 'STUDENT_NO_SHOW_COMPENSATION_POLICY';
+$seedPolicy($policyKey, 1, 'payable', 'active', '2026-11-01 00:00:00');
+
+// 1. A failure on the supersede step commits nothing: no new version, and the prior version stays the
+//    only active one. The attempted save is recorded as exactly one refused command, not a success.
+$policyDb->failPolicySupersede = true;
+$assertRefusal(
+    static fn() => $policyService->replaceActive($policyKey, $policyInput('non_payable'), 'policy-save-fail-record', 'policy-save-fail-supersede'),
+    'finance_policy_version_conflict',
+    'A lost supersede compare-and-swap must refuse the whole save'
+);
+$assert($policyDb->count('finance_policies') === 1, 'A failed supersede must roll the new version back');
+$assert($activeVersions($policyKey) === array(1), 'A failed supersede must leave zero new active versions');
+$refusedCommands = array_values(array_filter($policyDb->rows('finance_policy_commands'), static fn(array $row): bool => (string) $row['result_state'] === 'refused'));
+$assert(count($refusedCommands) === 1 && $refusedCommands[0]['result_policy_id'] === null, 'A refused save must record one refused command row with no typed result');
+$assert((string) $refusedCommands[0]['reason_code'] === 'finance_policy_version_conflict', 'The refused save must carry its declared reason code');
+$policyDb->failPolicySupersede = false;
+
+// 2. An identical retry converges on the recorded refusal; it never records a second active version.
+$assertRefusal(
+    static fn() => $policyService->replaceActive($policyKey, $policyInput('non_payable'), 'policy-save-fail-record', 'policy-save-fail-supersede'),
+    'finance_policy_version_conflict',
+    'A retry of a refused save must converge on its refusal'
+);
+$assert($policyDb->count('finance_policies') === 1 && $policyDb->count('finance_policy_commands') === 1, 'A refused replay must not append a second version or command row');
+
+// 3. Success commits the new version and the supersession together: exactly one active version, with
+//    the version history and both command receipts intact.
+$saved = $policyService->replaceActive($policyKey, $policyInput('non_payable'), 'policy-save-ok-record', 'policy-save-ok-supersede');
+$assert((int) $saved['policy_version'] === 2 && ($saved['idempotent'] ?? true) === false, 'A saved policy must record the next version');
+$assert((int) $saved['superseded']['policy_version'] === 1 && $saved['superseded']['superseded'] === true, 'The save must report the supersession it committed');
+$assert($activeVersions($policyKey) === array(2) && $saved['active_versions'] === array(2), 'A successful save must leave exactly one active version');
+$policyRows = array_values(array_filter($policyDb->rows('finance_policies'), static fn(array $row): bool => (string) $row['policy_key'] === $policyKey));
+$assert(count($policyRows) === 2, 'A successful save must keep the superseded version as history');
+$assert($policyDb->count('finance_policy_commands') === 3, 'A successful save must record one record and one supersede command');
+$supersedeReceipt = array_values(array_filter($policyDb->rows('finance_policy_commands'), static fn(array $row): bool => (string) $row['operation'] === 'supersede'));
+$assert(count($supersedeReceipt) === 1 && (string) $supersedeReceipt[0]['result_state'] === 'superseded' && (int) $supersedeReceipt[0]['policy_version'] === 1, 'The supersede command must record its own declared state and typed result');
+$auditedIds = array_map(static fn(array $row): int => (int) $row['aggregate_id'], $policyDb->rows('platform_audit_events'));
+$assert(in_array((int) $saved['policy_id'], $auditedIds, true) && in_array((int) $saved['superseded']['policy_id'], $auditedIds, true), 'Both policy transitions must stay audited');
+
+// 4. Replay is idempotent: the same posted key returns the recorded result and writes nothing.
+$auditCount = $policyDb->count('platform_audit_events');
+$replayed = $policyService->replaceActive($policyKey, $policyInput('non_payable'), 'policy-save-ok-record', 'policy-save-ok-supersede');
+$assert(($replayed['idempotent'] ?? false) === true && (int) $replayed['policy_version'] === 2, 'A replay must converge on the recorded version');
+$assert($policyDb->count('finance_policies') === 2 && $policyDb->count('finance_policy_commands') === 3 && $policyDb->count('platform_audit_events') === $auditCount, 'A replay must not duplicate a version, a command receipt or an audit row');
+$assert($activeVersions($policyKey) === array(2), 'A replay must not create a duplicate active version');
+
+// 5. Legacy data with two active versions: the write fails closed and the read diagnoses it. No
+//    version is picked, no history is deleted, and no new version is recorded.
+$legacyKey = 'INTERRUPTION_COMPENSATION_POLICY';
+$seedPolicy($legacyKey, 1, 'payable', 'active', '2026-11-01 00:00:00');
+$seedPolicy($legacyKey, 2, 'non_payable', 'active', '2026-11-05 00:00:00');
+$assertRefusal(
+    static fn() => $policyService->replaceActive($legacyKey, $policyInput('payable'), 'policy-save-legacy-record', 'policy-save-legacy-supersede'),
+    'finance_policy_version_conflict',
+    'A save over legacy double-active data must refuse instead of silently picking one'
+);
+$assert($activeVersions($legacyKey) === array(1, 2), 'A refused legacy save must preserve both recorded versions');
+$assert(count(array_filter($policyDb->rows('finance_policies'), static fn(array $row): bool => (string) $row['policy_key'] === $legacyKey)) === 2, 'A refused legacy save must not record a third version');
+$diagnosis = $policyService->policyState($legacyKey);
+$assert($diagnosis['state'] === 'conflict' && $diagnosis['active_versions'] === array(1, 2) && $diagnosis['value'] === null, 'The administrative read must fail closed and name every active version');
+$healthy = $policyService->policyState($policyKey);
+$assert($healthy['state'] === 'active' && $healthy['value'] === 'non_payable' && $healthy['version'] === 2, 'A single-active key must read its one recorded version');
 
 echo "finance-administration-contract: OK\n";

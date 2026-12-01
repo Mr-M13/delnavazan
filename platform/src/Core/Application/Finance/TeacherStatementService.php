@@ -2,6 +2,7 @@
 namespace Delnavazan\Platform\Core\Application\Finance;
 
 use Delnavazan\Platform\Core\Application\Finance\Integrity\{FinancePayabilityIntegrity,FinanceSnapshotIntegrity,FinanceStatementIntegrity};
+use Delnavazan\Platform\Core\Application\Finance\Statements\StatementPeriod;
 use Delnavazan\Platform\Core\Infrastructure\Repository\{FinancePayabilityRepository,FinanceSnapshotRepository,FinanceStatementRepository};
 use Delnavazan\Platform\Core\Support\Identifier;
 
@@ -33,17 +34,29 @@ final class TeacherStatementService {
         $this->goldenHour??=new GoldenHourPayService();
     }
 
-    /** §10.2 `draft`: one immutable line per Lesson, recorded totals and the timezone triple. */
-    public function draft(int $teacherId,string $periodStartUtc,string $periodEndUtc,string $rawKey):array{
+    /**
+     * §10.2 `draft`: one immutable line per Lesson, recorded totals and the timezone triple.
+     *
+     * `$periodBinding` is the binding the caller resolved when it constructed the period
+     * (`timezone` + `timezone_policy_version`, or both null while the policy is unset). It is
+     * carried, never re-resolved: a statement keeps the zone its period was constructed with even
+     * after a later policy version is recorded. A caller that passes no binding is telling this
+     * seam the period was constructed elsewhere without one, so the policy is read exactly once,
+     * here, and then carried.
+     *
+     * @param array{timezone:?string,timezone_policy_version:?int}|null $periodBinding
+     */
+    public function draft(int $teacherId,string $periodStartUtc,string $periodEndUtc,string $rawKey,?array $periodBinding=null):array{
         FinanceSupport::requireCapability(self::CAPABILITY);
         $actor=FinanceSupport::actor();$now=FinanceSupport::now();$digest=FinanceSupport::key($rawKey);
+        $binding=StatementPeriod::bindingOf($periodBinding)??$this->periodBinding($now);
         $payload=FinanceSupport::payload(array('teacher_id'=>$teacherId,'start'=>$periodStartUtc,'end'=>$periodEndUtc,'operation'=>'draft'));
         $command=array('command_domain'=>FinanceRule::DOMAIN,'operation'=>'draft','command_key_digest'=>$digest,'command_payload_digest'=>$payload,'teacher_id'=>$teacherId,'statement_id'=>null,'result_state'=>FinanceRule::commandSuccessState('draft'),'result_statement_id'=>null,'reason_code'=>null,'created_at'=>$now,'created_by'=>$actor);
         $lock=static fn()=>FinanceSupport::lockPolicyRootThenTeacher($teacherId,$actor);
-        return FinanceSupport::runCommand($lock,'finance_statement_commands',$command,function()use($teacherId,$periodStartUtc,$periodEndUtc,$actor,$now,$digest,$payload,&$command){
+        return FinanceSupport::runCommand($lock,'finance_statement_commands',$command,function()use($teacherId,$periodStartUtc,$periodEndUtc,$binding,$actor,$now,$digest,$payload,&$command){
             if($existing=$this->statements->command($digest))return $this->replay($existing,$payload,'draft');
             if(!FinanceRule::periodValid($periodStartUtc,$periodEndUtc))throw new FinanceRefusalException('statement_period_too_long','A statement period is a half-open UTC range of at most '.FinanceRule::MAX_STATEMENT_PERIOD_DAYS.' days',array('teacher_id'=>$teacherId));
-            $built=$this->buildDraft($teacherId,$periodStartUtc,$periodEndUtc,null,$actor,$now,$digest);
+            $built=$this->buildDraft($teacherId,$periodStartUtc,$periodEndUtc,null,$actor,$now,$digest,$binding);
             $command['statement_id']=$built['statement_id'];$command['result_statement_id']=$built['statement_id'];
             $commandId=$this->statements->insertCommand($command);
             return $built+array('command_id'=>$commandId);
@@ -156,7 +169,7 @@ final class TeacherStatementService {
             if(!$predecessor)throw new FinanceRefusalException('finance_parent_not_live','The statement does not exist');
             $scope=array('teacher_id'=>(int)$predecessor->teacher_id,'statement_id'=>$statementId);
             if((string)$predecessor->state!=='issued')throw new FinanceRefusalException('statement_state_transition_conflict','Only an issued statement can be superseded (current state: '.(string)$predecessor->state.')',$scope);
-            $built=$this->buildDraft((int)$predecessor->teacher_id,(string)$predecessor->period_start_utc,(string)$predecessor->period_end_utc,$statementId,$actor,$now,$digest);
+            $built=$this->buildDraft((int)$predecessor->teacher_id,(string)$predecessor->period_start_utc,(string)$predecessor->period_end_utc,$statementId,$actor,$now,$digest,$this->supersessionBinding($predecessor,$now));
             if($this->statements->supersede($statementId,(int)$built['statement_id'],$actor,$now)!==1)throw new FinanceRefusalException('statement_state_transition_conflict','The supersession lost its compare-and-swap against the current state',$scope);
             $this->statements->insertEvent(array('statement_id'=>$statementId,'event_sequence'=>$this->statements->nextEventSequence($statementId),'event_type'=>'superseded','from_state'=>'issued','to_state'=>'superseded','superseded_by_statement_id'=>(int)$built['statement_id'],'reason_code'=>$reason,'evidence_channel'=>'authenticated_platform','evidence_reference_digest'=>FinanceIdempotency::evidence('finance-supersede-'.$digest),'evidence_at'=>$now,'occurred_at'=>$now,'recorded_at'=>$now,'recorded_by'=>$actor,'created_at'=>$now,'created_by'=>$actor));
             FinanceSupport::audit('finance_statements',$statementId,'supersede',$actor,$digest,$reason,$now,null);
@@ -175,15 +188,17 @@ final class TeacherStatementService {
      * immutable line is appended per Lesson in the deterministic order (`occurrence_starts_at_utc`, then
      * `lesson_id`).
      */
-    private function buildDraft(int $teacherId,string $startUtc,string $endUtc,?int $predecessorId,int $actor,string $now,string $commandDigest):array{
+    private function buildDraft(int $teacherId,string $startUtc,string $endUtc,?int $predecessorId,int $actor,string $now,string $commandDigest,array $binding):array{
         $this->facts->teacher($teacherId,true);
         if(!FinanceRule::periodValid($startUtc,$endUtc))throw new FinanceRefusalException('statement_period_too_long','A statement period is a half-open UTC range of at most '.FinanceRule::MAX_STATEMENT_PERIOD_DAYS.' days',array('teacher_id'=>$teacherId));
         if($endUtc>$now)throw new FinanceRefusalException('statement_period_not_elapsed','A statement covers an interval that has already happened',array('teacher_id'=>$teacherId));
         if($this->statements->liveInPeriod($teacherId,$startUtc,$endUtc,$predecessorId??0,true)!==array())throw new FinanceRefusalException('statement_period_overlap','Two live statements of one Teacher may not overlap in time',array('teacher_id'=>$teacherId));
-        $timezone=$this->policies->resolve(FinanceRule::UNSET_POLICY_KEY,$now);
-        $periodZone=$timezone['set']?(string)$timezone['value']:null;
-        $periodLabel=$periodZone===null?null:$this->renderPeriodLabel($startUtc,$endUtc,$periodZone);
-        $timezoneVersion=$timezone['set']?(int)$timezone['version']:null;
+        // The period's timezone binding was resolved when the period was constructed; it is carried,
+        // never re-read from the current policy, so a later policy version cannot change this period.
+        $binding=StatementPeriod::bindingOf($binding)??$this->periodBinding($now);
+        $periodZone=$binding['timezone'];
+        $periodLabel=$periodZone===null?null:StatementPeriod::label($startUtc,$endUtc,$periodZone);
+        $timezoneVersion=$binding['timezone_policy_version'];
         $set=$this->periodLessons($teacherId,$startUtc,$endUtc);
         $lines=array();
         foreach($set['active'] as $lessonId=>$context){
@@ -407,12 +422,27 @@ final class TeacherStatementService {
     private function payableAmount(int $lessonId,int $baseAmountMinor,string $currency,int $snapshotId,int $correctionId=0):int{
         return (int)$this->goldenHour->committedTotal($lessonId,$baseAmountMinor,$currency,$snapshotId,$correctionId)['total_minor'];
     }
-    /** §10.1: the human-facing period label rendered in the recorded IANA zone. */
-    private function renderPeriodLabel(string $startUtc,string $endUtc,string $timezone):string{
-        $zone=new \DateTimeZone($timezone);
-        $start=(new \DateTimeImmutable($startUtc,new \DateTimeZone('UTC')))->setTimezone($zone);
-        $end=(new \DateTimeImmutable($endUtc,new \DateTimeZone('UTC')))->setTimezone($zone);
-        return $start->format('Y-m-d H:i').'–'.$end->format('Y-m-d H:i').' '.$timezone;
+    /** The statement timezone policy, read once for a period constructed without a binding. */
+    private function periodBinding(string $now):array{
+        return StatementPeriod::resolve($this->policies,$now);
+    }
+    /**
+     * A supersession is the next version of the *same* period, so it inherits that period's recorded
+     * binding instead of re-reading the current policy: recording a later policy version must never
+     * relabel or re-zone an existing period.
+     *
+     * The one exception is a retracted (withdrawn) policy version, which can never be issued again.
+     * The period's own row keeps its meaning regardless; the successor is the live version of the
+     * period and must be issuable, so it binds the current policy. Leaving it on the withdrawn
+     * version would make the period permanently unissuable with no recovery path.
+     */
+    private function supersessionBinding(object $predecessor,string $now):array{
+        $zone=$predecessor->period_timezone===null?null:(string)$predecessor->period_timezone;
+        $version=$predecessor->timezone_policy_version===null?null:(int)$predecessor->timezone_policy_version;
+        if($zone===null||$version===null)return $this->periodBinding($now);
+        $recorded=$this->policies->versionRow(FinanceRule::UNSET_POLICY_KEY,$version);
+        if($recorded&&(string)$recorded->policy_value===$zone&&in_array((string)$recorded->status,array('active','superseded'),true))return StatementPeriod::binding($zone,$version);
+        return $this->periodBinding($now);
     }
     /**
      * §15.3/§10.3: an identical statement replay converges on the recorded statement — and only after

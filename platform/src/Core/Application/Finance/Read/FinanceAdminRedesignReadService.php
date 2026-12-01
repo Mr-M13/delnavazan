@@ -14,7 +14,10 @@ use Delnavazan\Platform\Core\Support\PersianCalendar;
  * settlements, never from a checkout attempt. `outstanding` is a presentation subtraction of those
  * settlements from the canonical offer amount. Teacher `earned` is the recorded payable snapshot
  * plus its committed golden-hour bonus; it is never a forecast or a statement that has not been
- * issued. Nothing here writes a financial fact.
+ * issued. Teacher `earned` is anchored to the Lesson occurrence date and teacher `paid` to the
+ * recorded payment date; the two bases are labelled and never subtracted from each other. Amounts
+ * are grouped by their recorded currency, and no figure ever sums two currencies. Nothing here
+ * writes a financial fact.
  */
 final class FinanceAdminRedesignReadService {
     private string $p;
@@ -404,40 +407,73 @@ final class FinanceAdminRedesignReadService {
             $previous['start_utc'], $current['end_utc']
         )) ?: array();
         foreach ($rows as $row) $lessonStats[(int)$row->teacher_id] = $row;
+        // Earned figures are anchored to the Lesson occurrence date and are kept per recorded currency.
+        // A corrected snapshot's currency and amount are the effective base; its golden-hour detail is
+        // the detail of the effective snapshot version, not only the uncorrected correction id 0.
         $earned = array();
         $rows = $wpdb->get_results($wpdb->prepare(
             "SELECT snapshot.teacher_id,
-                    COALESCE(SUM(snapshot.derived_amount_minor),0) base_minor,
-                    COALESCE(SUM(golden.total_bonus_minor),0) bonus_minor,
-                    COALESCE(SUM(snapshot.derived_amount_minor+COALESCE(golden.total_bonus_minor,0)),0) earned_minor
+                    COALESCE(correction.corrected_currency,snapshot.currency) currency,
+                    COALESCE(SUM(COALESCE(correction.corrected_derived_amount_minor,snapshot.derived_amount_minor)),0) base_minor
              FROM {$this->p}finance_lesson_snapshots snapshot
              INNER JOIN {$this->p}finance_payability_evaluations evaluation ON evaluation.snapshot_id=snapshot.id AND evaluation.applicable_slot=1 AND evaluation.disposition='payable'
-             LEFT JOIN {$this->p}finance_golden_hour_details golden ON golden.snapshot_id=snapshot.id AND golden.snapshot_correction_id=0
+             LEFT JOIN {$this->p}finance_snapshot_corrections correction ON correction.snapshot_id=snapshot.id AND correction.applicable_slot=1
              WHERE snapshot.teacher_id IN ({$in}) AND snapshot.occurrence_starts_at_utc>=%s AND snapshot.occurrence_starts_at_utc<%s
-             GROUP BY snapshot.teacher_id",
+             GROUP BY snapshot.teacher_id,COALESCE(correction.corrected_currency,snapshot.currency)",
             $current['start_utc'], $current['end_utc']
         )) ?: array();
-        foreach ($rows as $row) $earned[(int)$row->teacher_id] = $row;
+        foreach ($rows as $row) {
+            $teacherId = (int)$row->teacher_id;
+            $currency = (string)$row->currency;
+            $earned[$teacherId][$currency] ??= array('currency'=>$currency,'base_minor'=>0,'bonus_minor'=>0,'earned_minor'=>0);
+            $earned[$teacherId][$currency]['base_minor'] += (int)$row->base_minor;
+        }
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT snapshot.teacher_id,
+                    golden.currency currency,
+                    COALESCE(SUM(golden.total_bonus_minor),0) bonus_minor
+             FROM {$this->p}finance_lesson_snapshots snapshot
+             INNER JOIN {$this->p}finance_payability_evaluations evaluation ON evaluation.snapshot_id=snapshot.id AND evaluation.applicable_slot=1 AND evaluation.disposition='payable'
+             LEFT JOIN {$this->p}finance_snapshot_corrections correction ON correction.snapshot_id=snapshot.id AND correction.applicable_slot=1
+             INNER JOIN {$this->p}finance_golden_hour_details golden ON golden.snapshot_version_reference=CONCAT('S',snapshot.id,':C',COALESCE(correction.id,0))
+             WHERE snapshot.teacher_id IN ({$in}) AND snapshot.occurrence_starts_at_utc>=%s AND snapshot.occurrence_starts_at_utc<%s
+             GROUP BY snapshot.teacher_id,golden.currency",
+            $current['start_utc'], $current['end_utc']
+        )) ?: array();
+        foreach ($rows as $row) {
+            $teacherId = (int)$row->teacher_id;
+            $currency = (string)$row->currency;
+            $earned[$teacherId][$currency] ??= array('currency'=>$currency,'base_minor'=>0,'bonus_minor'=>0,'earned_minor'=>0);
+            $earned[$teacherId][$currency]['bonus_minor'] += (int)$row->bonus_minor;
+        }
+        foreach ($earned as $teacherId => $byCurrency) {
+            foreach ($byCurrency as $currency => $facts) {
+                $earned[$teacherId][$currency]['earned_minor'] = (int)$facts['base_minor'] + (int)$facts['bonus_minor'];
+            }
+        }
+        // Paid figures are anchored to the payment date and keep the statement's own currency, so two
+        // settlement currencies are never reduced to one number by this read.
         $paid = array();
         $rows = $wpdb->get_results($wpdb->prepare(
-            "SELECT statement.teacher_id,
+            "SELECT statement.teacher_id,statement.currency currency,
                     COALESCE(SUM(CASE WHEN event.event_type='payment_recorded'
                                       THEN COALESCE(event.amount_minor,statement.payable_amount_minor)
                                       ELSE -COALESCE(event.amount_minor,statement.payable_amount_minor) END),0) paid_minor
              FROM {$this->p}finance_statement_events event
              INNER JOIN {$this->p}finance_statements statement ON statement.id=event.statement_id
              WHERE event.event_type IN ('payment_recorded','payment_reversed') AND event.occurred_at>=%s AND event.occurred_at<%s
-             GROUP BY statement.teacher_id",
+             GROUP BY statement.teacher_id,statement.currency",
             $current['start_utc'], $current['end_utc']
         )) ?: array();
-        foreach ($rows as $row) $paid[(int)$row->teacher_id]['current'] = (int)$row->paid_minor;
-        $latestPaid = $wpdb->get_results(
+        foreach ($rows as $row) $paid[(int)$row->teacher_id][] = array('currency'=>(string)$row->currency,'paid_minor'=>(int)$row->paid_minor);
+        $latestPaid = array();
+        $rows = $wpdb->get_results(
             "SELECT statement.teacher_id,MAX(event.occurred_at) latest_paid_at
              FROM {$this->p}finance_statement_events event
              INNER JOIN {$this->p}finance_statements statement ON statement.id=event.statement_id
              WHERE event.event_type='payment_recorded' GROUP BY statement.teacher_id"
         ) ?: array();
-        foreach ($latestPaid as $row) $paid[(int)$row->teacher_id]['latest'] = (string)$row->latest_paid_at;
+        foreach ($rows as $row) $latestPaid[(int)$row->teacher_id] = (string)$row->latest_paid_at;
         $latestStatements = array();
         $rows = $wpdb->get_results(
             "SELECT statement.id,statement.teacher_id,statement.state,statement.payable_amount_minor,statement.currency,statement.period_start_utc,statement.period_end_utc,statement.updated_at
@@ -470,12 +506,25 @@ final class FinanceAdminRedesignReadService {
             $id = (int)$teacher->id;
             if ($query !== '' && !str_contains(strtolower((string)$teacher->display_name . ' ' . (string)$teacher->reference_code), $query)) continue;
             $stats = $lessonStats[$id] ?? null;
-            $earn = $earned[$id] ?? null;
             $rate = $rates[$id] ?? null;
             $snapshotRate = $snapshotRates[$id] ?? null;
             $statement = $latestStatements[$id] ?? null;
-            $paidCurrent = (int)($paid[$id]['current'] ?? 0);
-            $latestPayment = (string)($paid[$id]['latest'] ?? '');
+            $earnedTotals = FinanceReportBasis::totalsByCurrency($earned[$id] ?? array(), array('base_minor','bonus_minor','earned_minor'));
+            $paidTotals = FinanceReportBasis::totalsByCurrency($paid[$id] ?? array(), array('paid_minor'));
+            $earnedCurrency = FinanceReportBasis::singleCurrency($earnedTotals);
+            $paidCurrency = FinanceReportBasis::singleCurrency($paidTotals);
+            // A scalar earned/paid figure exists only when every fact shares one currency. A mixed
+            // row keeps a null scalar and its per-currency rows, so no surface can add two currencies.
+            $earnedRow = $earnedCurrency === null ? null : $earnedTotals[0];
+            $paidRow = $paidCurrency === null ? null : $paidTotals[0];
+            $currencies = array();
+            foreach (array_merge($earnedTotals, $paidTotals) as $totalRow) {
+                $currency = (string)($totalRow['currency'] ?? '');
+                if ($currency !== '') $currencies[$currency] = true;
+            }
+            if ($statement !== null && (string)$statement->currency !== '') $currencies[(string)$statement->currency] = true;
+            ksort($currencies, SORT_STRING);
+            $latestPayment = (string)($latestPaid[$id] ?? '');
             $status = $statement === null ? 'No statement' : match ((string)$statement->state) {
                 'draft' => 'Draft', 'issued' => 'Issued · payment pending', 'paid' => 'Paid', 'reversed' => 'Payment reversed', 'superseded' => 'Superseded', 'withdrawn' => 'Withdrawn', default => ucfirst((string)$statement->state),
             };
@@ -488,7 +537,7 @@ final class FinanceAdminRedesignReadService {
                 'previous_lessons' => (int)($stats->previous_lessons ?? 0),
                 'previous_minutes' => (int)($stats->previous_minutes ?? 0),
                 'rate_minor' => $snapshotRate ? (int)$snapshotRate->rate_amount_minor : ($rate ? (int)$rate->amount_minor : ($globalRate['amount_minor'] ?? null)),
-                'rate_currency' => $snapshotRate ? (string)$snapshotRate->currency : ($rate ? (string)$rate->currency : ($globalRate['currency'] ?? 'TOM')),
+                'rate_currency' => $snapshotRate ? (string)$snapshotRate->currency : ($rate ? (string)$rate->currency : (string)($globalRate['currency'] ?? '')),
                 // Only a recorded row is a base rate. The inherited rows created on activation are
                 // the saved global default in force for that Teacher, so they are labelled as the
                 // default they came from; a Teacher with no row yet is labelled as the unapplied
@@ -497,25 +546,38 @@ final class FinanceAdminRedesignReadService {
                     : ($rate ? ((string)($rate->rate_origin ?? '') === 'global_inherited' ? 'Global default' : 'Teacher-specific')
                     : ($globalRate ? 'Global default (not yet applied)' : 'Not configured')),
                 'rate_version' => $snapshotRate ? (int)$snapshotRate->rate_version : ($rate ? (int)$rate->rate_version : null),
-                'base_minor' => (int)($earn->base_minor ?? 0),
-                'bonus_minor' => (int)($earn->bonus_minor ?? 0),
-                'earned_minor' => (int)($earn->earned_minor ?? 0),
-                'paid_minor' => $paidCurrent,
+                // Earned is population = payable snapshots, date = the Lesson occurrence date.
+                'earned_basis' => FinanceReportBasis::EARNED_BASIS,
+                'earned_basis_label' => FinanceReportBasis::label(FinanceReportBasis::EARNED_BASIS),
+                'earned_by_currency' => $earnedTotals,
+                'earned_currency_state' => FinanceReportBasis::currencyState($earnedTotals),
+                'base_minor' => $earnedRow === null ? null : (int)$earnedRow['base_minor'],
+                'bonus_minor' => $earnedRow === null ? null : (int)$earnedRow['bonus_minor'],
+                'earned_minor' => $earnedRow === null ? null : (int)$earnedRow['earned_minor'],
+                // Paid is population = recorded settlements, date = the payment date.
+                'paid_basis' => FinanceReportBasis::PAID_BASIS,
+                'paid_basis_label' => FinanceReportBasis::label(FinanceReportBasis::PAID_BASIS),
+                'paid_by_currency' => $paidTotals,
+                'paid_currency_state' => FinanceReportBasis::currencyState($paidTotals),
+                'paid_minor' => $paidRow === null ? null : (int)$paidRow['paid_minor'],
+                'currencies' => array_keys($currencies),
+                'currency_state' => count($currencies) > 1 ? 'mixed' : (count($currencies) === 1 ? 'single' : 'none'),
                 'latest_paid_at' => $latestPayment,
                 'latest_statement_id' => $statement ? (int)$statement->id : 0,
                 'latest_statement_state' => $statement ? (string)$statement->state : '',
                 'latest_statement_period' => $statement ? ((string)$statement->period_start_utc . ' → ' . (string)$statement->period_end_utc) : '',
                 'latest_statement_amount_minor' => $statement ? (int)$statement->payable_amount_minor : 0,
-                'latest_statement_currency' => $statement ? (string)$statement->currency : 'TOM',
+                'latest_statement_currency' => $statement ? (string)$statement->currency : '',
                 'status_label' => $status,
             );
         }
         $sort = (string)($filters['sort'] ?? 'teacher');
         usort($out, static function(array $a,array $b) use ($sort): int {
             return match ($sort) {
-                'earned' => $b['earned_minor'] <=> $a['earned_minor'],
-                'paid' => $b['paid_minor'] <=> $a['paid_minor'],
-                'outstanding' => ($b['earned_minor'] - $b['paid_minor']) <=> ($a['earned_minor'] - $a['paid_minor']),
+                // Each figure keeps its own basis, so a sort never compares earned against paid.
+                'earned' => (int)($b['earned_minor'] ?? 0) <=> (int)($a['earned_minor'] ?? 0),
+                'paid' => (int)($b['paid_minor'] ?? 0) <=> (int)($a['paid_minor'] ?? 0),
+                'statement' => (int)($b['latest_statement_amount_minor'] ?? 0) <=> (int)($a['latest_statement_amount_minor'] ?? 0),
                 'status' => strcmp($a['status_label'], $b['status_label']),
                 'hours' => ($b['current_minutes'] + $b['previous_minutes']) <=> ($a['current_minutes'] + $a['previous_minutes']),
                 default => strcmp($a['teacher_name'], $b['teacher_name']),

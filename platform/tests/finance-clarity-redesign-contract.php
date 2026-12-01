@@ -74,6 +74,51 @@ $assert(!str_contains($finance, 'dzn_finance_stripe_refund'), 'No unguarded Stri
 // Teacher summary and workflow ordering.
 $contains($finance, array('renderTeacherSummary($redesign', 'Completed classes', 'Teaching hours', 'Golden-hour bonus', 'Earned', 'Paid', 'Latest payment', 'Latest statement'), 'Teacher summary must show current/previous teaching, rate, bonus, earned, paid and latest statement');
 $contains($studentRead, array('teacherSummaries', 'previousMonthForInstant', 'finance_lesson_snapshots', 'finance_golden_hour_details', 'payment_recorded'), 'Teacher summary must use Persian months and recorded snapshot/payment facts');
+
+// Reporting population, currency and date basis: one concern across the three finance surfaces.
+$statementRepository = $read('src/Core/Infrastructure/Repository/FinanceStatementRepository.php');
+$ownerFollowup = $read('src/Core/Application/OwnerFollowupReadService.php');
+$reportBasis = $read('src/Core/Application/Finance/Read/FinanceReportBasis.php');
+$issuedReadStart = strpos($statementRepository, 'public function issuedWithTeacher');
+$issuedReadEnd = strpos($statementRepository, 'public function byId');
+$assert($issuedReadStart !== false && $issuedReadEnd !== false && $issuedReadEnd > $issuedReadStart, 'The unpaid statement read must remain locatable');
+$issuedRead = substr($statementRepository, $issuedReadStart, $issuedReadEnd - $issuedReadStart);
+$assert(!str_contains($issuedRead, "teacher.status='active'") && !str_contains($issuedRead, 'teacher.archived_at IS NULL'), 'An issued statement of an archived Teacher must not be dropped from the unpaid read');
+$contains($issuedRead, array('statement.period_timezone', 'teacher.status teacher_status', 'teacher.archived_at teacher_archived_at'), 'The unpaid statement read must expose the statement timezone and the Teacher archive fact');
+$contains($ownerFollowup, array("'archived' => \$archived", "'archived_label'", 'labelTimezone', 'policyTimezone', 'FinanceRule::UNSET_POLICY_KEY'), 'The owner follow-up must mark an archived Teacher and label the period from the recorded/policy timezone');
+$unpaidReadStart = strpos($ownerFollowup, 'public function unpaidStatements');
+$unpaidReadEnd = strpos($ownerFollowup, 'public static function labelTimezone');
+$assert($unpaidReadStart !== false && $unpaidReadEnd !== false && $unpaidReadEnd > $unpaidReadStart, 'The unpaid statement read and its label clock must remain locatable');
+$assert(!str_contains(substr($ownerFollowup, $unpaidReadStart, $unpaidReadEnd - $unpaidReadStart), "'Asia/Tehran'"), 'The owner follow-up must not silently default the statement label to Asia/Tehran');
+$contains($reportBasis, array("EARNED_BASIS = 'occurrence_date'", "PAID_BASIS = 'payment_date'", 'function totalsByCurrency', 'function singleCurrency', 'function currencyState'), 'The reporting basis must declare the two date bases and the no-cross-currency rule');
+$contains($studentRead, array('FinanceReportBasis::EARNED_BASIS', 'FinanceReportBasis::PAID_BASIS', "'earned_by_currency'", "'paid_by_currency'", 'golden.snapshot_version_reference'), 'Teacher earned and paid must keep their own basis and per-currency facts, including the effective golden-hour detail');
+$assert(!str_contains($studentRead, "'latest_statement_currency' => \$statement ? (string)\$statement->currency : 'TOM'"), 'A missing statement currency must never become TOM');
+$assert(!preg_match("/'(?:bonus|earned|paid)_minor'[^\n]*'TOM'/", $finance), 'The teacher summary must not hardcode TOM for earned, bonus or paid money');
+$contains($finance, array('occurrence date', 'payment date', 'Per currency · never summed'), 'The teacher summary must label the earned/paid date basis and a mixed-currency figure');
+$assert(!str_contains($finance, 'Earned minus paid'), 'No surface may subtract the occurrence-date earned figure from the payment-date paid figure');
+
+// The pure basis rule: each figure keeps its date basis and currencies are never summed.
+require_once $root . '/src/Core/Application/Finance/Read/FinanceReportBasis.php';
+require_once $root . '/src/Core/Application/OwnerFollowupReadService.php';
+$basis = \Delnavazan\Platform\Core\Application\Finance\Read\FinanceReportBasis::class;
+$assert($basis::label('occurrence_date') === 'Occurrence date' && $basis::label('payment_date') === 'Payment date' && $basis::label('unknown') === '', 'Each figure must carry its declared date basis');
+$mixedTotals = $basis::totalsByCurrency(array(
+    array('currency' => 'AUD', 'paid_minor' => 1000),
+    array('currency' => 'TOM', 'paid_minor' => 2500),
+    array('currency' => 'AUD', 'paid_minor' => 500),
+), array('paid_minor'));
+$assert(count($mixedTotals) === 2 && $mixedTotals[0]['currency'] === 'AUD' && $mixedTotals[0]['paid_minor'] === 1500 && $mixedTotals[1]['currency'] === 'TOM' && $mixedTotals[1]['paid_minor'] === 2500, 'Two currencies must stay separate instead of being summed');
+$assert($basis::singleCurrency($mixedTotals) === null && $basis::currencyState($mixedTotals) === 'mixed', 'A mixed-currency set must not resolve to one number');
+$singleTotals = $basis::totalsByCurrency(array(array('currency' => 'AUD', 'earned_minor' => 10), array('currency' => 'AUD', 'earned_minor' => 5)), array('earned_minor'));
+$assert($basis::singleCurrency($singleTotals) === 'AUD' && $singleTotals[0]['earned_minor'] === 15 && $basis::currencyState($singleTotals) === 'single', 'One currency may be totalled, and the state names it');
+$assert($basis::currencyState(array()) === 'none', 'No facts must not be reported as a currency');
+$followupClock = \Delnavazan\Platform\Core\Application\OwnerFollowupReadService::class;
+$assert($followupClock::labelTimezone('Australia/Brisbane', 'Asia/Tehran') === 'Australia/Brisbane', 'The statement timezone must win for the label');
+$assert($followupClock::labelTimezone('', 'Australia/Brisbane') === 'Australia/Brisbane', 'A statement without a recorded timezone must use the live policy');
+$assert($followupClock::labelTimezone('', '', 'Asia/Tehran') === 'Asia/Tehran', 'Without a statement or policy timezone the Academy clock applies');
+$assert($followupClock::labelTimezone('', '', '') === 'UTC', 'The last-resort label clock must be deterministic');
+$assert($followupClock::labelTimezone('Not/AZone', 'Asia/Tehran') === 'Asia/Tehran', 'An invalid recorded identifier must be skipped, not rendered');
+
 $before($finance, 'Preview eligible teachers</button>', 'Generate drafts</button>', 'Preview must precede generation');
 $before($finance, 'Generate drafts</button>', 'Issue / publish reviewed drafts (', 'Generation must precede issue');
 $before($finance, 'Issue / publish reviewed drafts (', 'Send to teachers (', 'Issue must precede send');
@@ -119,7 +164,9 @@ $contains($finance, array("current_user_can(ManualPaymentSettlementService::MANA
 $contains($finance, array('Manual ledger', 'Manual academy bookkeeping only', 'Online checkout, Stripe settlement, teacher rates, student receipts and teacher payments never write to this ledger', 'dzn_cashbook_record'), 'Manual ledger must remain independent and manually written');
 
 // Custom-period round-trip: the operator local dates must rebuild the exact UTC boundaries.
+require_once $root . '/src/Core/Application/Finance/FinanceRule.php';
 require_once $root . '/src/Core/Support/PersianCalendar.php';
+require_once $root . '/src/Core/Application/Finance/Statements/StatementPeriod.php';
 require_once $root . '/src/Core/Application/Finance/Statements/TeacherStatementBatchService.php';
 $periodService = (new ReflectionClass(\Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementBatchService::class))->newInstanceWithoutConstructor();
 $custom = $periodService->customPeriod('2025-01-01', '2025-01-31');
@@ -128,6 +175,28 @@ $assert($custom['period_end'] === '2025-01-31 20:30:00', 'A custom period must e
 $assert($custom['custom_start'] === '2025-01-01' && $custom['custom_end'] === '2025-01-31', 'A custom period must retain the entered local dates');
 $customAgain = $periodService->customPeriod($custom['custom_start'], $custom['custom_end']);
 $assert($customAgain['period_start'] === $custom['period_start'] && $customAgain['period_end'] === $custom['period_end'], 'A preview/generate round-trip must not shift the custom period boundaries');
+
+// The period timezone is bound once at construction and both statement entry points share the one
+// conversion: the same operator local dates are the same UTC boundaries, whatever the zone.
+$statementPeriodClass = \Delnavazan\Platform\Core\Application\Finance\Statements\StatementPeriod::class;
+$boundPeriod = $periodService->customPeriod('2025-01-01', '2025-01-31', $statementPeriodClass::binding('Australia/Brisbane', 3));
+$assert($boundPeriod['period_start'] === '2024-12-31 14:00:00' && $boundPeriod['period_end'] === '2025-01-31 14:00:00', 'A bound custom period must convert the entered local dates in its own zone');
+$assert($boundPeriod['statement_timezone'] === 'Australia/Brisbane' && $boundPeriod['timezone_policy_version'] === 3, 'A bound period must carry its zone and exact policy version');
+$operatorPeriod = $statementPeriodClass::fromLocalDates('2025-01-01', '2025-01-31', $statementPeriodClass::binding('Australia/Brisbane', 3));
+$assert($operatorPeriod['start_utc'] === $boundPeriod['period_start'] && $operatorPeriod['end_utc'] === $boundPeriod['period_end'], 'The individual statement form and the batch workflow must produce identical UTC boundaries');
+$assert(!str_contains($statementPeriodClass::label($boundPeriod['period_start'], $boundPeriod['period_end'], 'Australia/Brisbane'), 'Asia/Tehran'), 'A period label must render in the bound zone, never a fallback');
+
+// The statement authority carries a constructed period's binding and never re-reads the policy at
+// draft time, so a later policy version cannot change what an existing period means; the individual
+// handler uses the one conversion rather than reading an operator date as a UTC midnight.
+$assert(!str_contains($finance, 'statementDate('), 'The individual statement form must not read an operator date as a UTC midnight');
+$assert(str_contains($finance, 'StatementPeriod::fromLocalDates('), 'The individual statement form must use the one period conversion');
+$assert(str_contains($finance, 'carriedPeriodBinding'), 'A previewed period binding must be carried through generate/issue/send');
+$statementService = $read('src/Core/Application/Finance/TeacherStatementService.php');
+$assert(str_contains($statementService, 'supersessionBinding'), 'A supersession must inherit the period binding of the statement it replaces');
+$assert(str_contains($statementService, 'StatementPeriod::bindingOf($binding)'), 'A draft must use the binding its period carried');
+$assert(!str_contains($statementService, '$this->policies->resolve('), 'The statement authority must never re-resolve the timezone policy while drafting');
+$assert(str_contains($statementService, 'StatementPeriod::label('), 'The statement period label must render in the bound period zone');
 
 // Teacher statement disbursement and reversal authority.
 $financeRule = $read('src/Core/Application/Finance/FinanceRule.php');

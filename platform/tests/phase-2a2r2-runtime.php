@@ -175,14 +175,16 @@ dzn_r2_fix_assert(dzn_r2_fix_count('refund_review_cases')===0,'a refused refund 
 $refund=$refunds->recordRefundEvidence($refundInput,dzn_r2_fix_key('refund-a'));
 $refundId=(int)$refund['refund_review_id'];
 dzn_r2_fix_assert($refund['academic_consequence']===null,'the refund academic consequence must stay unresolved');
+// A recorded refund review is created for review: `open` publishes no intent and alerts nobody, so
+// the case must own the review-required intent the moment it exists, exactly once.
+dzn_r2_fix_assert((string)$refund['state']==='review_required','a recorded refund review must be created for review, never left silently open');
+dzn_r2_fix_assert(count(array_keys($intents('refund_review',$refundId),'REFUND_REVIEW_REQUIRED',true))===1,'recording a refund must publish the review-required intent exactly once');
 dzn_r2_fix_assert((new RefundReviewReadService())->one($refundId)['amount_minor']===25000,'the review must adopt the exact amount carried by the authoritative refund evidence');
-// §5.1: an open refund/reversal review blocks closure of the recurring enrolment that owns the
+// §5.1: an unresolved refund/reversal review blocks closure of the recurring enrolment that owns the
 // reviewed purchase, even though every protection and recovery case is already resolved.
-dzn_r2_fix_rejected(fn()=>$enrolmentService->close($recurringId,dzn_r2_fix_evidence('close-while-refund-open'),dzn_r2_fix_key('close-while-refund-open')),'recurring_enrolment_not_closable','closing a recurring enrolment with an open refund review');
+dzn_r2_fix_rejected(fn()=>$enrolmentService->close($recurringId,dzn_r2_fix_evidence('close-while-refund-open'),dzn_r2_fix_key('close-while-refund-open')),'recurring_enrolment_not_closable','closing a recurring enrolment with an unresolved refund review');
 dzn_r2_fix_assert((new RecurringEnrolmentReadService())->one($recurringId)['state']==='active','a refused close must leave the recurring enrolment untouched');
-$refunds->routeForReview($refundId,dzn_r2_fix_evidence('route'),dzn_r2_fix_key('route'));
-dzn_r2_fix_rejected(fn()=>$enrolmentService->close($recurringId,dzn_r2_fix_evidence('close-while-refund-routed'),dzn_r2_fix_key('close-while-refund-routed')),'recurring_enrolment_not_closable','closing a recurring enrolment with a review-required refund case');
-dzn_r2_fix_assert(in_array('REFUND_REVIEW_REQUIRED',$intents('refund_review',$refundId),true),'routing a refund must record the review-required intent');
+dzn_r2_fix_assert(in_array('REFUND_REVIEW_REQUIRED',$intents('refund_review',$refundId),true),'recording a refund must record the review-required intent');
 $refunds->resolve($refundId,array('resolution_note'=>'approved_by_owner','evidence_channel'=>'staff_record','evidence_reference'=>'resolve-a','evidence_at'=>gmdate('Y-m-d H:i:s')),dzn_r2_fix_key('resolve-a'));
 $refundRead=(new RefundReviewReadService())->one($refundId);
 dzn_r2_fix_assert($refundRead['state']==='resolved'&&$refundRead['academic_consequence']===null&&$refundRead['academic_consequence_state']==='unresolved','a resolved review must still report the unresolved academic consequence');

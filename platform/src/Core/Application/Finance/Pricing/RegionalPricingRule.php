@@ -61,6 +61,63 @@ final class RegionalPricingRule {
         return self::REGIONS[self::region($regionCode)];
     }
 
+    /**
+     * One evaluation instant as a comparable UTC `Y-m-d H:i:s` string.
+     *
+     * Selection always happens at an instant: the quote, the checkout and the read that renders a
+     * price each resolve against the instant they are evaluated at, never against "whatever row is
+     * marked active".
+     */
+    public static function instant(?string $asOf = null): string {
+        $instant = trim((string) ($asOf ?? ''));
+        if ($instant === '') return gmdate('Y-m-d H:i:s');
+        if (preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D', $instant) !== 1) {
+            throw new \InvalidArgumentException('invalid_effective_instant');
+        }
+        $parsed = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $instant, new \DateTimeZone('UTC'));
+        $errors = \DateTimeImmutable::getLastErrors();
+        if ($parsed === false || ($errors !== false && ($errors['warning_count'] > 0 || $errors['error_count'] > 0))) {
+            throw new \InvalidArgumentException('invalid_effective_instant');
+        }
+        return $parsed->format('Y-m-d H:i:s');
+    }
+
+    /**
+     * Whether one recorded price row's declared effective interval contains the instant.
+     *
+     * `effective_from` is inclusive and `effective_until` is exclusive; a null `effective_until` is
+     * open-ended. A row is therefore never selected before its declared effective time, and a
+     * superseded row keeps answering the instants that genuinely fall inside its recorded
+     * interval instead of being treated as if it had never applied.
+     */
+    public static function effectiveAt(object $row, string $instant): bool {
+        $from = trim((string) ($row->effective_from ?? ''));
+        if ($from === '' || $instant < $from) return false;
+        $until = $row->effective_until === null ? '' : trim((string) $row->effective_until);
+        return $until === '' || $instant < $until;
+    }
+
+    /**
+     * The one row in force at an instant, from the rows of a single region.
+     *
+     * The newest declared `effective_from` wins, with the row id breaking a same-instant tie, so an
+     * amended price recorded in the same second as its predecessor still takes effect. Returns null
+     * when nothing was in force yet — a future-dated row must never be selected early.
+     *
+     * @param list<object> $rows
+     */
+    public static function selectEffective(array $rows, string $instant): ?object {
+        $selected = null;
+        foreach ($rows as $row) {
+            if (!self::effectiveAt($row, $instant)) continue;
+            if ($selected === null) { $selected = $row; continue; }
+            $from = (string) $row->effective_from;
+            $best = (string) $selected->effective_from;
+            if ($from > $best || ($from === $best && (int) ($row->id ?? 0) > (int) ($selected->id ?? 0))) $selected = $row;
+        }
+        return $selected;
+    }
+
     public static function currency(string $currency): string {
         $currency = strtoupper(trim($currency));
         if (!in_array($currency, self::CURRENCIES, true)) throw new \InvalidArgumentException('unsupported_currency');

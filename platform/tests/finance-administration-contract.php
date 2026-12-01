@@ -46,6 +46,15 @@ $contains($shell, array(
 $assert(!str_contains($shell, "['Teacher rates (temporary)'") && !str_contains($shell, "['Finance policies'"), 'Redundant Finance navigation entries must be removed');
 $contains($menu, array('FINANCE_WORKSPACE_CAP', "'dzn_view_finance_authority'", "'dzn_view_payment_execution_authority'", "'dzn_view_cash_ledger'", "'dzn_manage_commercial_catalogue'"), 'Finance navigation must delegate to existing capabilities');
 $contains($finance, array('current_user_can(Menu::FINANCE_WORKSPACE_CAP)', "check_admin_referer('dzn_finance_settings')", "current_user_can('dzn_view_payment_execution_authority')", "current_user_can('dzn_view_cash_ledger')", "current_user_can('dzn_view_finance_authority')"), 'Every Finance surface must stay capability- and nonce-gated');
+$contains($finance, array(
+    '$financeView = current_user_can(\'dzn_view_finance_authority\')',
+    '$teacherAuthority = $financeView || current_user_can(FinanceSettingsService::MANAGE_TEACHER_RATE_CAPABILITY)',
+    '$policyAuthority = $financeView || current_user_can(\'dzn_manage_finance_policies\')',
+    'catalogue-only operator must never see them',
+    'if ($teacherAuthority) self::renderTeacherSettings',
+    'if ($policyAuthority) self::renderPolicySettings',
+), 'Finance settings must separate catalogue pricing from Teacher pay, policy and golden-hour authority');
+$assert(!str_contains($finance, "if (!current_user_can('dzn_view_finance_authority') && !current_user_can(RegionalPricingService::MANAGE_CAPABILITY))"), 'Catalogue-only access must not open every Finance settings section');
 
 // Additive migration and rollback-safe preservation.
 $assert(str_contains($platform, "DZN_PLATFORM_SCHEMA_VERSION', '61'"), 'Schema version must include all current additive migrations');

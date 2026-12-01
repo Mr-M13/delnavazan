@@ -61,7 +61,14 @@ shows the evidence behind the channel state:
   body differs from the local copy, the panel shows a review warning so the operator can reconcile
   the wording or update the Telnyx template.
 - **Refresh provider templates** — re-runs the read-only Telnyx discovery from the editor and returns
-  to the same event. It never sends a message and never changes a published local version.
+  to the same event. It never sends a message and never changes a published local version. It also
+  unlinks a stored record that Telnyx no longer returns (a retired template deleted by the reviewed
+  prune workflow), because a record that outlives its template would keep claiming the event.
+- **Mapping status** — a template record can only claim the event the closed registry registers its
+  name for, so a retired name that still carries an old discovery mapping never competes with the
+  current template. If two approved provider templates genuinely claim one event and language, the
+  panel reports **Ambiguous provider mapping**, names both, and delivery stays refused until the
+  provider catalogue is corrected and refreshed.
 
 A contract mismatch or an unapproved template is not a mapping problem an administrator can
 override: correct the provider template in Telnyx, wait for approval, then refresh.

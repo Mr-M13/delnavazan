@@ -24,9 +24,19 @@ final class TelnyxTemplateAuthority {
         $language=self::providerLanguage($locale);
         $rows=$this->repository->templatesForEvent('telnyx',$eventKey,$language);
         $approved=array_values(array_filter($rows,static fn(object $row):bool=>strtoupper((string)($row->status??''))==='APPROVED'));
-        if(count($approved)>1)return self::result(self::AMBIGUOUS,'','','',null,'Multiple approved provider templates claim the same event and language.');
-        if($approved===array()){
-            if($rows!==array())return self::result(self::NOT_APPROVED,'','','',null,'The discovered provider template is not approved.');
+        // Only a name the closed registry registers for this event may claim it. A record left
+        // behind by a retired or provider-pruned template keeps the event_key it was discovered
+        // with, and counting it here would make the event read as ambiguous forever after a
+        // rename. Such a record can never become the mapping anyway: its definition is absent, so
+        // the contract check below would refuse it. Ambiguity stays ambiguous between two
+        // registered names, which the registry does not currently allow.
+        $claiming=array_values(array_filter($approved,static function(object $row)use($eventKey):bool{
+            $definition=TelnyxTemplateRegistry::definitionForName((string)($row->template_name??''));
+            return $definition!==null&&(string)($definition['event_key']??'')===$eventKey;
+        }));
+        if(count($claiming)>1)return self::result(self::AMBIGUOUS,'','','',null,'Multiple approved provider templates claim the same event and language: '.implode(', ',array_map(static fn(object $row):string=>(string)($row->template_name??''),$claiming)).'.');
+        if($claiming===array()){
+            if($rows!==array()&&$approved===array())return self::result(self::NOT_APPROVED,'','','',null,'The discovered provider template is not approved.');
             // Discovery deliberately clears event_key when provider variables do not match the
             // registry. Look up the one registered provider name as well, otherwise that invalid
             // evidence could be mistaken for "not discovered" and a manual option could override it.
@@ -36,9 +46,13 @@ final class TelnyxTemplateAuthority {
                 if(strtoupper((string)($named->status??''))!=='APPROVED')return self::result(self::NOT_APPROVED,(string)$named->template_name,(string)$named->language,array(),$named,'The discovered provider template is not approved.');
                 return self::result(self::CONTRACT_MISMATCH,(string)$named->template_name,(string)$named->language,self::order((string)($named->variable_order??'')),$named,'The approved provider template does not match the local event contract.');
             }
+            if($approved!==array()){
+                $stale=$approved[0];
+                return self::result(self::CONTRACT_MISMATCH,(string)($stale->template_name??''),(string)($stale->language??''),self::order((string)($stale->variable_order??'')),$stale,'The approved provider template is not registered for this notification event.');
+            }
             return self::result(self::NOT_MAPPED,'','','',null,'No approved provider template is mapped.');
         }
-        $row=$approved[0];
+        $row=$claiming[0];
         $name=trim((string)($row->template_name??''));
         $definition=TelnyxTemplateRegistry::definitionForName($name);
         $event=NotificationCatalogue::get($eventKey);

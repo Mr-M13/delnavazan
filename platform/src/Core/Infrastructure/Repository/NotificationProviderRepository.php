@@ -31,6 +31,16 @@ class NotificationProviderRepository {
     }
     /** @return object[] */
     public function templates(string $provider='telnyx'):array{return $this->rows("SELECT * FROM {$this->p}telnyx_templates WHERE provider=%s ORDER BY template_name,language",$provider);}
+    /**
+     * Drop the event claim of a provider record that no longer exists at the provider.
+     *
+     * A retired template that was pruned at Telnyx is never returned by discovery again, so the
+     * event_key it was discovered with would otherwise outlive it and keep claiming the event.
+     * The row itself is kept as evidence; only the claim is cleared.
+     */
+    public function clearTemplateMapping(int $id,string $now):void{
+        $this->update('telnyx_templates',array('event_key'=>null,'audience'=>null,'variable_order'=>'','updated_at'=>$now),array('id'=>$id));
+    }
     public function upsertTemplate(array $data):void{
         $existing=$this->templateByName((string)$data['provider'],(string)$data['template_name'],(string)$data['language']);
         if($existing){

@@ -10,7 +10,8 @@ use Delnavazan\Platform\Core\Infrastructure\Repository\NotificationProviderRepos
  * Discovery never sends a message. It reads the WABA's templates, records their approved/pending
  * status, captures the static provider template text (placeholders only, never a rendered message)
  * and maps the Delnavazan naming convention to a local event. Unknown templates are retained as
- * unmapped so an operator can see them instead of silently ignoring them.
+ * unmapped so an operator can see them instead of silently ignoring them, and a stored record that
+ * the provider no longer returns loses its event claim so a retired template cannot outlive itself.
  */
 final class TelnyxTemplateDiscoveryService {
     public function __construct(private $settings,private $http=null,private ?NotificationProviderRepository $repository=null){$this->repository??=new NotificationProviderRepository();}
@@ -21,15 +22,15 @@ final class TelnyxTemplateDiscoveryService {
 
     /** @return array{ok:bool,error:?string,templates:array<int,array>} */
     public function discover():array{
-        if(!$this->configured())return array('ok'=>false,'error'=>'telnyx_template_discovery_unconfigured','templates'=>array());
-        $key=(string)$this->settings->value('sms','api_key');$waba=$this->waba();$all=array();$page=1;
+        if(!$this->configured())return array('ok'=>false,'error'=>'telnyx_template_discovery_unconfigured','templates'=>array(),'complete'=>false);
+        $key=(string)$this->settings->value('sms','api_key');$waba=$this->waba();$all=array();$page=1;$complete=true;
         do{
             $url='https://api.telnyx.com/v2/whatsapp/message_templates?page[number]='.$page.'&page[size]=250&filter[waba_id]='.rawurlencode($waba);
             $response=$this->get($url,array('timeout'=>20,'redirection'=>0,'headers'=>array('Authorization'=>'Bearer '.$key,'Accept'=>'application/json')));
-            if(is_wp_error($response))return array('ok'=>false,'error'=>'telnyx_template_discovery_transport','templates'=>array());
+            if(is_wp_error($response))return array('ok'=>false,'error'=>'telnyx_template_discovery_transport','templates'=>array(),'complete'=>false);
             $status=(int)wp_remote_retrieve_response_code($response);
             $body=json_decode((string)wp_remote_retrieve_body($response),true);
-            if($status<200||$status>=300)return array('ok'=>false,'error'=>'telnyx_template_discovery_http_'.$status,'templates'=>array());
+            if($status<200||$status>=300)return array('ok'=>false,'error'=>'telnyx_template_discovery_http_'.$status,'templates'=>array(),'complete'=>false);
             foreach((array)($body['data']??array()) as $template){
                 $name=(string)($template['name']??'');$language=(string)($template['language']??'');
                 if($name==='')continue;
@@ -51,17 +52,21 @@ final class TelnyxTemplateDiscoveryService {
                     'rejection_reason'=>(string)($template['rejection_reason']??''),
                 );
             }
-            $pages=(int)($body['meta']['total_pages']??1);$page++;
+            $pages=(int)($body['meta']['total_pages']??0);
+            // A response without pagination metadata cannot prove the catalogue is complete.
+            if($pages<1){$complete=false;$pages=1;}
+            $page++;
         }while($page<=$pages);
-        return array('ok'=>true,'error'=>null,'templates'=>$all);
+        return array('ok'=>true,'error'=>null,'templates'=>$all,'complete'=>$complete);
     }
 
     /** Persist the discovered mapping on an explicit admin action. Never sends. */
     public function sync():array{
         $discovery=$this->discover();
         if(!($discovery['ok']??false))return array('ok'=>false,'error'=>(string)($discovery['error']??'telnyx_template_discovery_failed'),'discovered'=>0,'mapped'=>0,'approved'=>0);
-        $now=NotificationSupport::now();$mapped=0;$approved=0;
+        $now=NotificationSupport::now();$mapped=0;$approved=0;$cleared=0;$seen=array();
         foreach($discovery['templates'] as $template){
+            $seen[(string)$template['name'].'|'.(string)$template['language']]=true;
             if(($template['status']??'')==='APPROVED')$approved++;
             if(($template['event_key']??null)!==null&&($template['status']??'')==='APPROVED')$mapped++;
             $this->repository->upsertTemplate(array(
@@ -73,7 +78,18 @@ final class TelnyxTemplateDiscoveryService {
                 'last_verified_at'=>$now,'created_at'=>$now,'updated_at'=>$now,
             ));
         }
-        return array('ok'=>true,'error'=>null,'discovered'=>count($discovery['templates']),'approved'=>$approved,'mapped'=>$mapped);
+        // The provider catalogue is authoritative and complete: a record that is no longer returned
+        // was deleted at Telnyx (typically a retired template pruned by the reviewed workflow). Its
+        // stored event claim must not survive the template, or the event keeps reading as ambiguous.
+        // Only a discovery whose pagination proves completeness may unlink anything.
+        if(($discovery['complete']??false)===true){
+            foreach($this->repository->templates('telnyx') as $row){
+                if(isset($seen[(string)$row->template_name.'|'.(string)$row->language]))continue;
+                if((string)($row->event_key??'')===''&&(string)($row->audience??'')===''&&(string)($row->variable_order??'')==='')continue;
+                $this->repository->clearTemplateMapping((int)$row->id,$now);$cleared++;
+            }
+        }
+        return array('ok'=>true,'error'=>null,'discovered'=>count($discovery['templates']),'approved'=>$approved,'mapped'=>$mapped,'cleared'=>$cleared);
     }
 
     public function status():array{

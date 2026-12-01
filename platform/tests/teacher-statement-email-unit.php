@@ -9,6 +9,7 @@ require_once $root . '/src/Core/Application/Finance/Pricing/PricingMoney.php';
 require_once $root . '/src/Core/Application/Finance/Statements/TeacherStatementEmailRenderer.php';
 
 use Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementEmailRenderer;
+use Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementEmailService;
 
 $assert = static function (bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); };
 $renderer = new TeacherStatementEmailRenderer();
@@ -41,5 +42,17 @@ $assert(str_contains($fa['html'], 'مدیر هنری دلنوازان (ایرا�
 $en = $renderer->render($statement, $lines, array('name' => 'Sample Teacher', 'reference' => 'DZN-TCH-0002', 'locale' => 'en'), array('locale' => 'en'));
 $assert(str_contains($en['html'], 'dir="ltr"') && str_contains($en['subject'], 'Delnavazan teacher statement'), 'English rendering must be LTR');
 $assert(str_contains($en['html'], 'Sample Teacher') && str_contains($en['html'], 'Total payable'), 'English email must use English labels');
+
+// The enqueue outcome contract shared by the teacher self-service and administrator actions: the portal
+// status is decided only by the explicit `queued` key, never by an `ok` key the service never returns.
+require_once $root . '/src/Core/Application/Finance/Statements/TeacherStatementEmailService.php';
+$status = static fn(array $outcome): string => TeacherStatementEmailService::uiStatus($outcome);
+$assert($status(array('queued' => true, 'reason' => 'queued', 'intent_id' => 7, 'state' => 'pending')) === 'queued', 'A queued outcome must report queued');
+$assert($status(array('queued' => true, 'reason' => 'already_queued', 'intent_id' => 7, 'state' => 'pending')) === 'queued', 'An idempotent replay must report queued');
+$assert($status(array('queued' => true, 'reason' => 'already_transport_accepted', 'intent_id' => 7, 'state' => 'transport_accepted')) === 'queued', 'An already accepted intent must report queued');
+$assert($status(array('queued' => false, 'reason' => 'statement_not_found', 'intent_id' => null, 'state' => null)) === 'failed', 'A refused outcome must report failed');
+$assert($status(array('queued' => false, 'reason' => 'statement_not_issued', 'intent_id' => null, 'state' => null)) === 'failed', 'A non-issued statement must report failed');
+$assert($status(array('ok' => true, 'reason' => 'queued')) === 'failed', 'A legacy ok key must never be read as success');
+$assert($status(array('queued' => false, 'reason' => 'statement_not_found', 'ok' => true)) === 'failed', 'A failed outcome must stay failed even if an ok key is present');
 
 echo "teacher-statement-email-unit: OK\n";

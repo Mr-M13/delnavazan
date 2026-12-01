@@ -14,12 +14,16 @@ use Delnavazan\Platform\Core\Support\Identifier;
  * through at most two conditional statements, each reporting its affected-row count. Resolution returns
  * the interval that *covers* the requested instant, never the live row, and detects withdrawn coverage
  * at the winning specificity before any scope fallback.
+ *
+ * Admissibility is decided by {@see TeacherRateIntervalRule}: a successor may begin exactly at its
+ * predecessor's end, a closure may land exactly on its successor's start, and only an interval that
+ * shares an instant with a neighbour is refused. Backdating is refused only where the new interval
+ * would rewrite authority a committed snapshot already locked.
  */
 final class TeacherRateService {
     private const CAPABILITY='dzn_manage_teacher_rates';
     /** The authority that may approve a Teacher activation (see `recordInherited`). */
     private const INHERITANCE_CAPABILITY='dzn_manage_onboarding';
-    private const OPEN_END='9999-12-31 23:59:59';
 
     public function __construct(private ?TeacherRateRepository $rates=null,private ?FinanceFacts $facts=null){
         $this->rates??=new TeacherRateRepository();
@@ -76,8 +80,8 @@ final class TeacherRateService {
             if(preg_match('/^[A-Z]{3}$/D',$currency)!==1)throw new FinanceRefusalException('finance_amount_not_exact','An explicit ISO-4217 currency is required',array('teacher_id'=>$teacherId));
             if($existing=$this->rates->command($digest))return $this->replay($existing,$payload,'record');
             $this->assertIntervalFree($teacherId,$scopeKind,$courseScopeId,$effectiveFrom);
-            $consumed=$this->rates->snapshotInstants($teacherId);
-            if($consumed!==array()&&max($consumed)>=$effectiveFrom)throw new FinanceRefusalException('rate_effective_from_precedes_snapshot','A rate is never inserted into an interval a committed snapshot has already resolved',array('teacher_id'=>$teacherId));
+            $locked=$this->rates->lockedAuthority($teacherId);
+            if(TeacherRateIntervalRule::rewritesLockedInstant($locked,$scopeKind,$courseScopeId,$effectiveFrom))throw new FinanceRefusalException('rate_effective_from_precedes_snapshot','A rate is never recorded over an instant a committed snapshot has already locked',array('teacher_id'=>$teacherId));
             $proof=FinanceSupport::evidence($input);
             $predecessor=$this->rates->liveForScope($teacherId,$scopeKind,$courseScopeId,true);
             $version=$this->rates->maxVersion($teacherId,$scopeKind,$courseScopeId)+1;
@@ -86,14 +90,24 @@ final class TeacherRateService {
             // scope. The closure and the status move are each a conditional statement whose affected-row
             // count is checked, and both run inside this command's single transaction, so a failure after
             // the predecessor moved rolls the whole command back instead of leaving a closed gap.
+            //
+            // A live row an earlier `close` already ended at or before this instant is **not closed a
+            // second time**: its edge is already recorded, so only its status and live slot move. Asking
+            // for a second closure would match no row, and refusing there is what made a legitimate
+            // gap fill after an explicit closure impossible.
             $moved=null;
             if($predecessor){
                 $moved=(int)$predecessor->id;
-                if($this->rates->closeInterval($moved,$effectiveFrom,$now,$actor)!==1)throw new FinanceRefusalException('teacher_rate_state_not_resolvable','The successor could not close its predecessor\'s open interval',array('teacher_id'=>$teacherId,'rate_id'=>$moved));
-                if($this->rates->moveStatus($moved,'active','superseded',$now,$actor)!==1)throw new FinanceRefusalException('teacher_rate_state_not_resolvable','The supersession lost its compare-and-swap against the predecessor\'s live status',array('teacher_id'=>$teacherId,'rate_id'=>$moved));
+                $predecessorEnd=$predecessor->effective_until===null?null:(string)$predecessor->effective_until;
+                if($predecessorEnd!==null&&$predecessorEnd>$effectiveFrom)throw new FinanceRefusalException('teacher_rate_timeline_overlap','Two intervals of one rate scope may not overlap',array('teacher_id'=>$teacherId,'rate_id'=>$moved));
                 $sequence=$this->rates->eventCount($moved)+1;
-                $this->rates->insertEvent(array('rate_id'=>$moved,'event_sequence'=>$sequence,'event_type'=>'closed','from_status'=>'active','to_status'=>'active','effective_until'=>$effectiveFrom,'reason_code'=>'operator_decision','evidence_channel'=>$proof['channel'],'evidence_reference_digest'=>$proof['digest'],'evidence_at'=>$proof['at'],'occurred_at'=>$now,'recorded_at'=>$now,'recorded_by'=>$actor,'created_at'=>$now,'created_by'=>$actor));
-                $this->rates->insertEvent(array('rate_id'=>$moved,'event_sequence'=>$sequence+1,'event_type'=>'superseded','from_status'=>'active','to_status'=>'superseded','effective_until'=>$effectiveFrom,'reason_code'=>'operator_decision','evidence_channel'=>$proof['channel'],'evidence_reference_digest'=>$proof['digest'],'evidence_at'=>$proof['at'],'occurred_at'=>$now,'recorded_at'=>$now,'recorded_by'=>$actor,'created_at'=>$now,'created_by'=>$actor));
+                if($predecessorEnd===null){
+                    if($this->rates->closeInterval($moved,$effectiveFrom,$now,$actor)!==1)throw new FinanceRefusalException('teacher_rate_state_not_resolvable','The successor could not close its predecessor\'s open interval',array('teacher_id'=>$teacherId,'rate_id'=>$moved));
+                    $this->rates->insertEvent(array('rate_id'=>$moved,'event_sequence'=>$sequence,'event_type'=>'closed','from_status'=>'active','to_status'=>'active','effective_until'=>$effectiveFrom,'reason_code'=>'operator_decision','evidence_channel'=>$proof['channel'],'evidence_reference_digest'=>$proof['digest'],'evidence_at'=>$proof['at'],'occurred_at'=>$now,'recorded_at'=>$now,'recorded_by'=>$actor,'created_at'=>$now,'created_by'=>$actor));
+                    $sequence++;
+                }
+                if($this->rates->moveStatus($moved,'active','superseded',$now,$actor)!==1)throw new FinanceRefusalException('teacher_rate_state_not_resolvable','The supersession lost its compare-and-swap against the predecessor\'s live status',array('teacher_id'=>$teacherId,'rate_id'=>$moved));
+                $this->rates->insertEvent(array('rate_id'=>$moved,'event_sequence'=>$sequence,'event_type'=>'superseded','from_status'=>'active','to_status'=>'superseded','effective_until'=>$predecessorEnd??$effectiveFrom,'reason_code'=>'operator_decision','evidence_channel'=>$proof['channel'],'evidence_reference_digest'=>$proof['digest'],'evidence_at'=>$proof['at'],'occurred_at'=>$now,'recorded_at'=>$now,'recorded_by'=>$actor,'created_at'=>$now,'created_by'=>$actor));
                 FinanceSupport::audit('finance_teacher_rates',$moved,'supersede',$actor,$digest,null,$now,null);
             }
             $rateId=$this->rates->insertRate(array(
@@ -126,7 +140,7 @@ final class TeacherRateService {
             $row=$this->rates->byId($rateId,true);
             if(!$row||$row->effective_until!==null)throw new FinanceRefusalException('teacher_rate_state_not_resolvable','An interval is only ever closed once');
             if(!FinanceRule::utc($effectiveUntil)||$effectiveUntil<=(string)$row->effective_from)throw new FinanceRefusalException('teacher_rate_timeline_overlap','A closure must be strictly later than the interval start');
-            $this->assertIntervalFree((int)$row->teacher_id,(string)$row->scope_kind,(int)$row->course_scope_id,$effectiveUntil,$rateId);
+            $this->assertBoundFree((int)$row->teacher_id,(string)$row->scope_kind,(int)$row->course_scope_id,(string)$row->effective_from,$effectiveUntil,$rateId);
             $proof=FinanceSupport::evidence($input);
             if($this->rates->closeInterval($rateId,$effectiveUntil,$now,$actor)!==1)throw new FinanceRefusalException('teacher_rate_state_not_resolvable','The closure lost its compare-and-swap');
             $this->rates->insertEvent(array('rate_id'=>$rateId,'event_sequence'=>$this->rates->eventCount($rateId)+1,'event_type'=>'closed','from_status'=>(string)$row->status,'to_status'=>(string)$row->status,'effective_until'=>$effectiveUntil,'reason_code'=>'operator_decision','evidence_channel'=>$proof['channel'],'evidence_reference_digest'=>$proof['digest'],'evidence_at'=>$proof['at'],'occurred_at'=>$now,'recorded_at'=>$now,'recorded_by'=>$actor,'created_at'=>$now,'created_by'=>$actor));
@@ -158,7 +172,8 @@ final class TeacherRateService {
             // instant be free of another interval — a row a successor already closed is rewritten by
             // nothing, so its own past instant is never re-judged against a later successor's interval.
             if($row->effective_until===null){
-                $this->assertIntervalFree((int)$row->teacher_id,(string)$row->scope_kind,(int)$row->course_scope_id,$now,$rateId);
+                if($now<=(string)$row->effective_from)throw new FinanceRefusalException('teacher_rate_timeline_overlap','A retraction must be strictly later than the interval start');
+                $this->assertBoundFree((int)$row->teacher_id,(string)$row->scope_kind,(int)$row->course_scope_id,(string)$row->effective_from,$now,$rateId);
                 if($this->rates->closeInterval($rateId,$now,$now,$actor)!==1)throw new FinanceRefusalException('teacher_rate_state_not_resolvable','The retraction closure lost its compare-and-swap');
             }
             $from=(string)$row->status;
@@ -248,17 +263,35 @@ final class TeacherRateService {
         }
         return array('rate_id'=>(int)$rate->id,'result_state'=>(string)$row->result_state,'recorded'=>true,'idempotent'=>true,'command_id'=>(int)$row->id);
     }
-    /** §7.1: no two intervals of one scope may overlap; the record-time proof runs before any write. */
-    private function assertIntervalFree(int $teacherId,string $scopeKind,int $courseScopeId,string $effectiveFrom,int $ignoreRateId=0):void{
+    /**
+     * §7.1: a recorded interval must not share an instant with another interval of its own scope.
+     *
+     * The candidate is open-ended and begins at `effectiveFrom`, so the strict half-open proof reduces
+     * to `start < neighbour end`; a successor may therefore begin exactly at a neighbour's end and a
+     * gap is filled without inventing an overlap. The scope's single live row is the exception: this
+     * command closes it at `effectiveFrom` in the same transaction, so it only conflicts when the
+     * candidate starts at or before its own start.
+     */
+    private function assertIntervalFree(int $teacherId,string $scopeKind,int $courseScopeId,string $effectiveFrom):void{
+        foreach($this->rates->ratesForTeacher($teacherId) as $row){
+            if((string)$row->scope_kind!==$scopeKind||(int)$row->course_scope_id!==$courseScopeId)continue;
+            if(TeacherRateIntervalRule::conflicts($effectiveFrom,null,$row))throw new FinanceRefusalException('teacher_rate_timeline_overlap','Two intervals of one rate scope may not overlap',array('teacher_id'=>$teacherId));
+        }
+    }
+
+    /**
+     * §7.2: a closure or withdrawal writes the row's exclusive end, so the row's interval becomes
+     * `[row start, bound)` and must not share an instant with any neighbour of its scope.
+     *
+     * Both bounds are judged: a neighbour that begins exactly at `bound` composes with the row, while a
+     * neighbour that begins inside `[row start, bound)` — or one the bound cuts through — is a genuine
+     * overlap. Closing exactly where the next interval starts therefore no longer looks like a conflict.
+     */
+    private function assertBoundFree(int $teacherId,string $scopeKind,int $courseScopeId,string $rowStart,string $bound,int $ignoreRateId):void{
         foreach($this->rates->ratesForTeacher($teacherId) as $row){
             if((string)$row->scope_kind!==$scopeKind||(int)$row->course_scope_id!==$courseScopeId)continue;
             if((int)$row->id===$ignoreRateId)continue;
-            $end=$row->effective_until===null?self::OPEN_END:(string)$row->effective_until;
-            if($row->effective_until===null){
-                if((int)$row->active_slot===1&&$effectiveFrom>(string)$row->effective_from)continue;
-                throw new FinanceRefusalException('teacher_rate_timeline_overlap','Two intervals of one rate scope may not overlap',array('teacher_id'=>$teacherId));
-            }
-            if($effectiveFrom<$end)throw new FinanceRefusalException('teacher_rate_timeline_overlap','Two intervals of one rate scope may not overlap',array('teacher_id'=>$teacherId));
+            if(TeacherRateIntervalRule::overlaps($rowStart,$bound,$row))throw new FinanceRefusalException('teacher_rate_timeline_overlap','Two intervals of one rate scope may not overlap',array('teacher_id'=>$teacherId));
         }
     }
 }

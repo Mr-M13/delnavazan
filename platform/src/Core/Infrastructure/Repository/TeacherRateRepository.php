@@ -54,9 +54,14 @@ final class TeacherRateRepository extends FinanceRepository {
     public function referencedBySnapshot(int $rateId):int{
         return (int)$this->value("SELECT COUNT(*) FROM {$this->p}finance_lesson_snapshots WHERE rate_id=%d",$rateId);
     }
-    /** §7.4: the snapshot instants of one Teacher, ascending — the rate registry's consuming facts. */
-    public function snapshotInstants(int $teacherId):array{
-        return array_map('strval',array_column($this->many("SELECT snapshot_instant_utc FROM {$this->p}finance_lesson_snapshots WHERE teacher_id=%d ORDER BY snapshot_instant_utc",$teacherId),'snapshot_instant_utc'));
+    /**
+     * §7.4: the authority one Teacher's snapshots already locked — when each instant was locked and
+     * which scope won there. A snapshot an operator explicitly corrected locks the corrected rate's
+     * scope instead of the scope it originally captured, so the consumption guard judges the authority
+     * that actually stands rather than the one that was first written.
+     */
+    public function lockedAuthority(int $teacherId):array{
+        return $this->many("SELECT DISTINCT s.snapshot_instant_utc,COALESCE(r.scope_kind,s.scope_kind) AS scope_kind,COALESCE(r.course_scope_id,s.course_id) AS course_scope_id FROM {$this->p}finance_lesson_snapshots s LEFT JOIN {$this->p}finance_snapshot_corrections c ON c.snapshot_id=s.id AND c.superseded_at IS NULL LEFT JOIN {$this->p}finance_teacher_rates r ON r.id=c.corrected_rate_id WHERE s.teacher_id=%d ORDER BY s.snapshot_instant_utc",$teacherId);
     }
     public function ratesForTeacher(int $teacherId):array{
         return $this->many("SELECT * FROM {$this->p}finance_teacher_rates WHERE teacher_id=%d ORDER BY scope_kind,course_scope_id,effective_from,id",$teacherId);

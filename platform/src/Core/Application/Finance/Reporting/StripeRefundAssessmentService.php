@@ -36,6 +36,7 @@ final class StripeRefundAssessmentService {
             'provider' => null,
             'mode' => 'unknown',
             'remaining_minor' => 0,
+            'over_refund_minor' => 0,
             'remaining_currency' => '',
             'verified_payment_intent' => false,
             'verified_charge' => false,
@@ -64,7 +65,9 @@ final class StripeRefundAssessmentService {
             return $out;
         }
         $out['provider'] = (string)$settlement->provider_key;
-        $out['remaining_minor'] = (new ManualRefundService())->remainingMinor($obligationId);
+        $balance = (new ManualRefundService())->refundBalance($obligationId);
+        $out['remaining_minor'] = (int)$balance['remaining_minor'];
+        $out['over_refund_minor'] = (int)$balance['over_refund_minor'];
         $out['remaining_currency'] = (string)$settlement->currency;
         if ((string)$settlement->provider_key !== 'stripe') {
             $out['reasons'][] = 'not_a_stripe_settlement';
@@ -72,6 +75,11 @@ final class StripeRefundAssessmentService {
         }
         if ((string)$settlement->processing_state !== 'accepted') {
             $out['reasons'][] = 'settlement_evidence_not_accepted';
+            return $out;
+        }
+        if ((int)$out['over_refund_minor'] > 0) {
+            // Accepted refunds already exceed the settlement: this is a conflict, not a zero balance.
+            $out['reasons'][] = 'over_refund_detected';
             return $out;
         }
         if ($out['remaining_minor'] < 1) {

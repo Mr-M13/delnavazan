@@ -1,7 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Core\Application\Finance;
 
-use Delnavazan\Platform\Core\Application\{CommercialIdempotency,CommercialPaymentService,CommercialSupport};
+use Delnavazan\Platform\Core\Application\{CommercialExceptionService,CommercialIdempotency,CommercialPaymentService,CommercialSupport};
 use Delnavazan\Platform\Core\Application\Finance\Pricing\PricingMoney;
 use Delnavazan\Platform\Core\Application\RefundReviewService;
 use Delnavazan\Platform\Core\Infrastructure\Repository\{CommercialAuthorityRepository,CommercialPaymentRepository,ManualRefundReservationRepository};
@@ -51,12 +51,14 @@ final class ManualRefundService {
         private ?CommercialAuthorityRepository $authority = null,
         private ?CommercialPaymentRepository $payments = null,
         private ?RefundReviewService $reviews = null,
-        private ?ManualRefundReservationRepository $reservations = null
+        private ?ManualRefundReservationRepository $reservations = null,
+        private ?CommercialExceptionService $exceptions = null
     ) {
         $this->authority ??= new CommercialAuthorityRepository();
         $this->payments ??= new CommercialPaymentRepository();
         $this->reviews ??= new RefundReviewService();
         $this->reservations ??= new ManualRefundReservationRepository();
+        $this->exceptions ??= new CommercialExceptionService();
     }
 
     /**
@@ -109,18 +111,72 @@ final class ManualRefundService {
             return $this->continueReservation($existing);
         }
 
-        if ($this->remainingMinor((int) $obligation->id) < 1) {
+        $balance = $this->refundBalance((int) $obligation->id);
+        if ($balance['remaining_minor'] < 1) {
+            if ($balance['over_refund_minor'] > 0) {
+                // Accepted refund evidence already exceeds the settlement. This cannot arise from a
+                // refund this release recorded, so it is a legacy/foreign-data conflict: surface it
+                // in the controlled commercial exception vocabulary before refusing the request.
+                $this->recordOverRefundException($offer, $obligation, $purchase, $balance);
+                throw new \InvalidArgumentException('manual_refund_over_refund_detected');
+            }
             throw new \InvalidArgumentException('manual_refund_already_complete');
         }
         $reservation = $this->reserve($offer, $obligation, $purchase, $settlement, $input, $currency, $requestKeyDigest, $evidenceKeyDigest, $refundedOn, $note);
         return $this->continueReservation($reservation);
     }
 
+    /**
+     * The explicit refund balance of one obligation.
+     *
+     * `remaining_minor` is clamped for callers that need a non-negative amount to request, but the
+     * over-refund is returned separately instead of being silently floored away: accepted refunds
+     * beyond the settled amount are a conflict an operator must see, never a zero balance.
+     *
+     * @return array{settled_minor:int,refunded_minor:int,reserved_minor:int,remaining_minor:int,over_refund_minor:int}
+     */
+    public function refundBalance(int $obligationId): array {
+        $settlement = $this->payments->settlementForObligation($obligationId);
+        $settled = $settlement ? max(0, (int) $settlement->amount_minor) : 0;
+        $refunded = $this->refundedMinor($obligationId);
+        $reserved = $this->reservations->sumReserved($obligationId);
+        $available = $settled - $refunded - $reserved;
+        return array(
+            'settled_minor' => $settled,
+            'refunded_minor' => $refunded,
+            'reserved_minor' => $reserved,
+            'remaining_minor' => max(0, $available),
+            'over_refund_minor' => max(0, -$available),
+        );
+    }
+
     /** Refundable balance including accepted refunds and outstanding reservations. */
     public function remainingMinor(int $obligationId): int {
-        $settlement = $this->payments->settlementForObligation($obligationId);
-        if (!$settlement) return 0;
-        return max(0, (int) $settlement->amount_minor - $this->refundedMinor($obligationId) - $this->reservations->sumReserved($obligationId));
+        return $this->refundBalance($obligationId)['remaining_minor'];
+    }
+
+    /** Accepted refund evidence beyond the settled amount, never floored away. */
+    public function overRefundMinor(int $obligationId): int {
+        return $this->refundBalance($obligationId)['over_refund_minor'];
+    }
+
+    private function recordOverRefundException(object $offer, object $obligation, object $purchase, array $balance): void {
+        try {
+            $this->exceptions->recordAfterFailure(array(
+                'reason_code' => RefundEvidencePolicy::OVER_REFUND_REASON,
+                'severity' => 'error',
+                'summary' => 'Accepted refund evidence exceeds the settled amount for this obligation',
+                'student_id' => (int) $offer->beneficiary_student_id,
+                'teacher_id' => (int) $offer->teacher_id,
+                'offer_id' => (int) $offer->id,
+                'purchase_id' => (int) $purchase->id,
+                'obligation_id' => (int) $obligation->id,
+                'fingerprint_value' => 'manual_refund:obligation:' . (int) $obligation->id,
+            ));
+        } catch (\Throwable) {
+            // The refund is refused regardless; a failed exception write must not turn a controlled
+            // refusal into a fatal, but the refusal itself stays visible to the operator.
+        }
     }
 
     /** Sum of accepted refund evidence for one obligation. */

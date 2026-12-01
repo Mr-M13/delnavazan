@@ -1021,5 +1021,13 @@ $gateDb->resolutions = array();
 $assert(count(FinanceReconciliationGate::openBlocking($periodFindings, $reconciliationRepository->findingResolutions(array($fingerprint)))) === 1, 'An open finding must refuse the statement');
 $GLOBALS['wpdb'] = $previousWpdb;
 
+// Finance diagnostics must classify the durable severity vocabulary it actually records.
+$diagnostics = $read('src/Core/Application/Diagnostics/DiagnosticRegistry.php');
+$contains($diagnostics, array(
+    "severity IN ('blocking','error','critical')",
+    'finance_exceptions_high',
+    "state='draft' AND updated_at",
+), 'Finance diagnostics must count a blocking exception as high severity and only stale drafts as stalled statements');
+$assert(!str_contains($diagnostics, "state IN ('draft','pending')"), 'Finance diagnostics must not query a statement state that does not exist');
 
 echo "finance-administration-contract: OK\n";

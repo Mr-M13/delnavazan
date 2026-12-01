@@ -7,27 +7,30 @@
  * conflict, out-of-order (`stale_provider_event`) safety, the bounded worker principal and the fact that
  * an anonymous request never establishes an administrator.
  *
- * Correction round 8 adds four proofs: [C8-1] a non-POST delivery still reaches the controlled handler and
- * every precheck refusal is receipted with the exact bytes that arrived, [C8-2] the event object's active
- * mapping must own exactly the obligation the event names (a mismatch, a historical mapping and an absent
- * mapping are each refused and submit no evidence), [C8-3] a duplicate delivery converges through the one
- * shared path (the concurrent form is proved by `tests/phase-2a2t-concurrency-runner.sh`) and [C8-4] a
- * drain whose re-delivered body no longer matches the recorded immutable facts appends the controlled
- * conflict decision instead of translating it.
+ * Correction round 8 adds four proofs: [C8-1] a non-POST delivery reaches the controlled handler and is
+ * refused, [C8-2] the event object's active mapping must own exactly the obligation the event names (a
+ * mismatch, a historical mapping and an absent mapping are each refused and submit no evidence), [C8-3]
+ * a duplicate delivery converges through the one shared path (the concurrent form is proved by
+ * `tests/phase-2a2t-concurrency-runner.sh`) and [C8-4] a drain whose re-delivered body no longer matches
+ * the recorded immutable facts appends the controlled conflict decision instead of translating it.
  *
-* Correction round 9 adds [C9-1] the durable per-event decision claim — the completion of an event that
-* was recorded and then left owing its decision, the takeover of an abandoned claim, and the settled
-* shape of the claim itself — and [C9-3] the §9.2 transport matrix, in which only an operator-configured,
+ * Correction round 9 adds [C9-1] the durable per-event decision claim — the completion of an event that
+ * was recorded and then left owing its decision, the takeover of an abandoned claim, and the settled
+ * shape of the claim itself — and [C9-3] the §9.2 transport matrix, in which only an operator-configured,
  * allowlisted proxy header may stand in for direct TLS. [C9-4] proves that an `OPTIONS` delivery is
- * answered ahead of WordPress's own `OPTIONS` handler and receipted like every other non-`POST`
- * delivery, through the one controlled path and with the exact raw body it carried.
+ * answered ahead of WordPress's own `OPTIONS` handler through the one controlled path.
+ *
+ * [H1-1]/[H1-2]/[H1-3] add webhook receipt hygiene: a non-`POST` probe, an unsigned request and an
+ * unattributable account write no receipt; a bounded fixed-window limiter refuses a throttled delivery
+ * with `429` before any evidence is written; and the retention sweep deletes only old non-authoritative
+ * plumbing while keeping accepted evidence and authoritative decisions.
  */
 if(getenv('DZN_PHASE_2A2T_WEBHOOK_TEST')!=='authority'||!defined('WP_CLI')||!WP_CLI||!in_array(wp_get_environment_type(),array('local','development'),true)){fwrite(STDERR,"Phase 2A.2-T webhook runtime refused.\n");exit(1);}
 require __DIR__.'/phase-2a2r1-fixture.php';
 require __DIR__.'/phase-2a2r2-fixture.php';
 use Delnavazan\Platform\Core\Application\{CollectionIntentService,CommercialPaymentService,RenewalCycleService};
-use Delnavazan\Platform\Core\Application\PaymentExecution\{PaymentEventIntakeService,PaymentExecutionIdempotency,PaymentExecutionIntegrity,PaymentExecutionRule,PaymentExecutionSupport,PaymentProviderAccountService,PaymentProviderRegistry,PaymentProviderObjectService};
-use Delnavazan\Platform\Integrations\Payment\Stripe\{StripeEventTranslator,StripeSignatureVerifier,StripeWebhookController};
+use Delnavazan\Platform\Core\Application\PaymentExecution\{PaymentEventIntakeService,PaymentEventRetentionService,PaymentExecutionIdempotency,PaymentExecutionIntegrity,PaymentExecutionRule,PaymentExecutionSupport,PaymentProviderAccountService,PaymentProviderRegistry,PaymentProviderObjectService};
+use Delnavazan\Platform\Integrations\Payment\Stripe\{StripeEventTranslator,StripeSignatureVerifier,StripeWebhookController,StripeWebhookRateLimit};
 global $wpdb;$p=$wpdb->prefix.'dzn_';
 function dzn_tw_assert(bool $ok,string $message):void{if(!$ok)throw new RuntimeException($message);}
 function dzn_tw_key(string $label):string{return 'dzn-2a2tw-'.$label.'-'.wp_generate_uuid4();}
@@ -87,17 +90,23 @@ $body=static function(string $eventReference,string $type,int $amount,?string $o
 $headers=static fn(string $body):array=>array('stripe-signature'=>'t='.time().',v1='.hash_hmac('sha256',time().'.'.$body,'whsec_test_disposable'));
 
 // 1. A stale/future/malformed signature is refused with its exact reason and a durable refused receipt.
+// [H1-1] A request that cannot be attributed (unknown account) or that carries no signature header is
+// refused without writing a receipt at all.
 $payload=$body('evt-'.wp_generate_uuid4(),'payment_intent.succeeded',(int)$obligation['amount_minor']);
 $bad=$intake->receive('stripe',$selector,$payload,array('stripe-signature'=>'t='.(time()-100000).',v1='.str_repeat('a',64)));
 dzn_tw_assert((string)$bad['reason_code']==='signature_outside_tolerance','a stale signature must be refused with signature_outside_tolerance');
 $malformed=$intake->receive('stripe',$selector,$payload,array('stripe-signature'=>'t='.time().',v1=not-a-signature'));
 dzn_tw_assert((string)$malformed['reason_code']==='signature_invalid','a malformed signature must be refused with signature_invalid');
+dzn_tw_assert((int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_event_receipts WHERE verification_state='refused'")===2,'a verifiable refusal must stay receipted');
+$receiptsBeforeUnattributable=(int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_event_receipts");
 $unknown=$intake->receive('stripe','no-such-account',$payload,$headers($payload));
 dzn_tw_assert((string)$unknown['reason_code']==='webhook_account_unresolved','an unresolvable account selector must be refused before parsing');
-dzn_tw_assert((int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_event_receipts WHERE verification_state='refused'")>=3,'every refusal must be receipted');
+$unsigned=$intake->receive('stripe',$selector,$payload,array());
+dzn_tw_assert((string)$unsigned['reason_code']==='signature_invalid','a request with no signature header must be refused');
+dzn_tw_assert((int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_event_receipts")===$receiptsBeforeUnattributable,'an unattributable or unsigned request must write no receipt');
 dzn_tw_assert((int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_events")===0,'an unverified request must never become an event');
 
-// 2. [C8-1] Every method reaches the controlled handler, and every refusal receipts the exact raw body.
+// 2. [C8-1] Every method reaches the controlled handler, and a non-POST probe writes no receipt.
 $routePath='/delnavazan-platform/v1/payment-provider-events/(?P<provider>[a-z0-9_]{1,32})/(?P<account>[A-Za-z0-9_-]{1,32})';
 $routes=rest_get_server()->get_routes();
 dzn_tw_assert(isset($routes[$routePath]),'the account-scoped webhook route must be registered');
@@ -108,18 +117,18 @@ $methodBody=(string)wp_json_encode(array('id'=>'evt-method-'.wp_generate_uuid4()
 $methodRequest=new \WP_REST_Request('GET','/delnavazan-platform/v1/payment-provider-events/stripe/'.$selector);
 $methodRequest->set_header('content-type','application/json');
 $methodRequest->set_body($methodBody);
+$receiptsBeforeMethod=(int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_event_receipts");
 $methodResponse=rest_do_request($methodRequest);
 dzn_tw_assert($methodResponse->get_status()===405,'a non-POST delivery must be refused with the controlled method_not_allowed status');
-$methodReceipt=$wpdb->get_row("SELECT * FROM {$p}payment_provider_event_receipts ORDER BY id DESC LIMIT 1");
-dzn_tw_assert($methodReceipt&&(string)$methodReceipt->refusal_reason_code==='method_not_allowed','a non-POST delivery must be receipted as method_not_allowed');
-dzn_tw_assert((int)$methodReceipt->body_bytes===strlen($methodBody)&&hash_equals((string)$methodReceipt->request_digest,PaymentExecutionIdempotency::payloadDigest($methodBody)),'a refused delivery must be receipted with the exact raw body bytes that arrived');
+dzn_tw_assert((int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_event_receipts")===$receiptsBeforeMethod,'a non-POST probe must write no receipt');
 dzn_tw_assert((int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_events")===0,'a refused method must never become an event');
 // A POST refused before parsing — the wrong content type, or a transport the precheck decides first on a
-// runtime without TLS — is receipted with the same exact bytes; the precheck decides what may be parsed,
-// never which bytes are recorded.
+// runtime without TLS — is attributable (resolved account + signature header) and is receipted with the
+// same exact bytes; the precheck decides what may be parsed, never which bytes are recorded.
 $shapeBody=(string)wp_json_encode(array('id'=>'evt-shape-'.wp_generate_uuid4(),'type'=>'payment_intent.succeeded'));
 $shapeRequest=new \WP_REST_Request('POST','/delnavazan-platform/v1/payment-provider-events/stripe/'.$selector);
 $shapeRequest->set_header('content-type','text/plain');
+$shapeRequest->set_header('stripe-signature','t='.time().',v1='.str_repeat('a',64));
 $shapeRequest->set_body($shapeBody);
 $shapeResponse=rest_do_request($shapeRequest);
 dzn_tw_assert($shapeResponse->get_status()===400,'a non-JSON delivery must be refused before parsing');
@@ -127,7 +136,7 @@ $shapeReceipt=$wpdb->get_row("SELECT * FROM {$p}payment_provider_event_receipts 
 dzn_tw_assert(in_array((string)$shapeReceipt->refusal_reason_code,array('unsupported_content_type','https_required'),true),'a non-JSON delivery must carry its controlled refusal reason');
 dzn_tw_assert((int)$shapeReceipt->body_bytes===strlen($shapeBody)&&hash_equals((string)$shapeReceipt->request_digest,PaymentExecutionIdempotency::payloadDigest($shapeBody)),'a refused delivery must be receipted with the exact raw body bytes that arrived');
 $oversized=str_repeat('x',PaymentExecutionRule::MAX_WEBHOOK_BYTES+1);
-$oversizedResult=$intake->receive('stripe',$selector,$oversized,array(),array('precheck_refusal'=>'payload_too_large'));
+$oversizedResult=$intake->receive('stripe',$selector,$oversized,array('stripe-signature'=>'t='.time().',v1='.str_repeat('a',64)),array('precheck_refusal'=>'payload_too_large'));
 dzn_tw_assert((int)$oversizedResult['status']===413&&(string)$oversizedResult['reason_code']==='payload_too_large','an oversized delivery must be refused with payload_too_large');
 $oversizedReceipt=$wpdb->get_row("SELECT * FROM {$p}payment_provider_event_receipts ORDER BY id DESC LIMIT 1");
 dzn_tw_assert((int)$oversizedReceipt->body_bytes===strlen($oversized)&&hash_equals((string)$oversizedReceipt->request_digest,PaymentExecutionIdempotency::payloadDigest($oversized)),'an oversized delivery must be receipted with the exact raw body bytes that arrived');
@@ -289,6 +298,7 @@ $proxyBody=(string)wp_json_encode(array('id'=>'evt-proxy-'.wp_generate_uuid4(),'
 $proxyRequest=new \WP_REST_Request('POST','/delnavazan-platform/v1/payment-provider-events/stripe/'.$selector);
 $proxyRequest->set_header('content-type','application/json');
 $proxyRequest->set_header('x-forwarded-proto','https');
+$proxyRequest->set_header('stripe-signature','t='.time().',v1='.str_repeat('a',64));
 $proxyRequest->set_body($proxyBody);
 rest_do_request($proxyRequest);
 $proxyReceipt=$wpdb->get_row("SELECT * FROM {$p}payment_provider_event_receipts ORDER BY id DESC LIMIT 1");
@@ -301,8 +311,8 @@ delete_option(PaymentExecutionRule::TRUSTED_PROXY_OPTION);
 // `rest_handle_options_request()`, itself a `rest_pre_dispatch` filter, so the endpoint intercepts its own
 // route shapes ahead of that handler. The proof is ordered exactly as the defect is: the interception is
 // registered at a lower priority than the core handler, the pre-dispatch chain the core handler shares
-// answers this endpoint's OPTIONS with the controlled `method_not_allowed` refusal, the receipt carries
-// the exact raw body, and no other route's OPTIONS handling changes.
+// answers this endpoint's OPTIONS with the controlled `method_not_allowed` refusal, no receipt is
+// written, and no other route's OPTIONS handling changes.
 $server=rest_get_server();
 $hook=$GLOBALS['wp_filter']['rest_pre_dispatch']??null;
 dzn_tw_assert(is_object($hook)&&isset($hook->callbacks),'the REST pre-dispatch hook must be inspectable');
@@ -323,10 +333,7 @@ $receiptsBefore=(int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_e
 $eventsBefore=(int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_events");
 $optionsResponse=rest_ensure_response(apply_filters('rest_pre_dispatch',null,$server,$optionsRequest));
 dzn_tw_assert($optionsResponse instanceof \WP_REST_Response&&$optionsResponse->get_status()===405,'an OPTIONS delivery must be refused with the controlled method_not_allowed status before WordPress answers it');
-$optionsReceipt=$wpdb->get_row("SELECT * FROM {$p}payment_provider_event_receipts ORDER BY id DESC LIMIT 1");
-dzn_tw_assert($optionsReceipt!==null&&(string)$optionsReceipt->verification_state==='refused'&&(string)$optionsReceipt->refusal_reason_code==='method_not_allowed','an OPTIONS delivery must be durably receipted as method_not_allowed');
-dzn_tw_assert((int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_event_receipts")===$receiptsBefore+1,'an OPTIONS delivery must write exactly one receipt');
-dzn_tw_assert((int)$optionsReceipt->body_bytes===strlen($optionsBody)&&hash_equals((string)$optionsReceipt->request_digest,PaymentExecutionIdempotency::payloadDigest($optionsBody)),'an OPTIONS refusal must be receipted with the exact raw body bytes that arrived');
+dzn_tw_assert((int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_event_receipts")===$receiptsBefore,'an OPTIONS probe must write no receipt');
 dzn_tw_assert((int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_events")===$eventsBefore,'a refused OPTIONS delivery must never become an event');
 // The bare provider route shape is intercepted identically, an OPTIONS delivery cannot be answered twice,
 // and nothing outside this endpoint's two route shapes is touched.
@@ -334,18 +341,91 @@ $bareOptions=new \WP_REST_Request('OPTIONS','/delnavazan-platform/v1/payment-pro
 $bareOptions->set_header('content-type','application/json');
 $bareOptions->set_body($optionsBody);
 $bareResponse=rest_ensure_response(apply_filters('rest_pre_dispatch',null,$server,$bareOptions));
-dzn_tw_assert($bareResponse instanceof \WP_REST_Response&&$bareResponse->get_status()===405,'the bare provider route must receipt an OPTIONS delivery too');
-dzn_tw_assert((string)$wpdb->get_var("SELECT refusal_reason_code FROM {$p}payment_provider_event_receipts ORDER BY id DESC LIMIT 1")==='method_not_allowed','the bare provider route OPTIONS delivery must be receipted as method_not_allowed');
+dzn_tw_assert($bareResponse instanceof \WP_REST_Response&&$bareResponse->get_status()===405,'the bare provider route must refuse an OPTIONS delivery too');
+dzn_tw_assert((int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_event_receipts")===$receiptsBefore,'the bare provider route OPTIONS delivery must write no receipt');
 dzn_tw_assert(StripeWebhookController::interceptOptions(null,$server,new \WP_REST_Request('OPTIONS','/delnavazan-platform/v1/booking-requests'))===null,'another route OPTIONS handling must be left untouched');
 dzn_tw_assert(StripeWebhookController::interceptOptions(null,$server,new \WP_REST_Request('POST','/delnavazan-platform/v1/payment-provider-events/stripe/'.$selector))===null,'only an OPTIONS delivery may be intercepted');
 dzn_tw_assert(StripeWebhookController::interceptOptions(new \WP_REST_Response(null,200),$server,$optionsRequest)->get_status()===200,'an OPTIONS delivery another filter already answered must be left alone');
-// A path WordPress may serve untrailingslashed is receipted under OPTIONS as well, so the endpoint's
-// receipts never depend on a path-normalisation difference between the router and the interception.
+// A path WordPress may serve untrailingslashed is refused under OPTIONS as well, so the endpoint's
+// answer never depends on a path-normalisation difference between the router and the interception.
 $slashedOptions=new \WP_REST_Request('OPTIONS','/delnavazan-platform/v1/payment-provider-events/stripe/'.$selector.'/');
 $slashedOptions->set_header('content-type','application/json');
 $slashedOptions->set_body($optionsBody);
 $slashedResponse=StripeWebhookController::interceptOptions(null,$server,$slashedOptions);
-dzn_tw_assert($slashedResponse instanceof \WP_REST_Response&&$slashedResponse->get_status()===405,'an untrailingslashed OPTIONS delivery must be receipted and refused identically');
-$slashedReceipt=$wpdb->get_row("SELECT * FROM {$p}payment_provider_event_receipts ORDER BY id DESC LIMIT 1");
-dzn_tw_assert((string)$slashedReceipt->refusal_reason_code==='method_not_allowed'&&(int)$slashedReceipt->body_bytes===strlen($optionsBody),'an untrailingslashed OPTIONS refusal must carry its exact raw body');
+dzn_tw_assert($slashedResponse instanceof \WP_REST_Response&&$slashedResponse->get_status()===405,'an untrailingslashed OPTIONS delivery must be refused identically');
+dzn_tw_assert((int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_event_receipts")===$receiptsBefore,'an untrailingslashed OPTIONS probe must write no receipt');
+
+// 13. [H1-2] A throttled delivery stops at the boundary: no receipt, event, decision, claim or attempt.
+StripeWebhookRateLimit::reset();
+add_filter('dzn_payment_webhook_rate_limit',static fn():int=>2);
+add_filter('dzn_payment_webhook_account_rate_limit',static fn():int=>2);
+$rateRequest=static function()use($selector,$payload,$headers):\WP_REST_Response{
+    $request=new \WP_REST_Request('POST','/delnavazan-platform/v1/payment-provider-events/stripe/'.$selector);
+    $request->set_header('content-type','application/json');
+    $request->set_header('stripe-signature',(string)($headers($payload)['stripe-signature']??''));
+    $request->set_body($payload);
+    return rest_do_request($request);
+};
+$rateRequest();$rateRequest();
+$receiptsBeforeThrottle=(int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_event_receipts");
+$eventsBeforeThrottle=(int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_events");
+$decisionsBeforeThrottle=(int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_event_decisions");
+$claimsBeforeThrottle=(int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_event_decision_claims");
+$attemptsBeforeThrottle=(int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_execution_attempts");
+$throttled=$rateRequest();
+dzn_tw_assert($throttled->get_status()===429,'a delivery over the fixed window must be throttled with 429');
+dzn_tw_assert(trim((string)$throttled->get_header('Retry-After'))!=='','a throttled delivery must name its retry instant');
+dzn_tw_assert((int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_event_receipts")===$receiptsBeforeThrottle,'a throttled delivery must write no receipt');
+dzn_tw_assert((int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_events")===$eventsBeforeThrottle,'a throttled delivery must write no event');
+dzn_tw_assert((int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_event_decisions")===$decisionsBeforeThrottle,'a throttled delivery must write no decision');
+dzn_tw_assert((int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_event_decision_claims")===$claimsBeforeThrottle,'a throttled delivery must write no claim');
+dzn_tw_assert((int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_execution_attempts")===$attemptsBeforeThrottle,'a throttled delivery must write no attempt');
+StripeWebhookRateLimit::reset();
+
+// 14. [H1-3] Retention deletes only old non-authoritative plumbing and never authoritative authority.
+$now=PaymentExecutionSupport::now();
+$old=gmdate('Y-m-d H:i:s',strtotime($now.' UTC')-(PaymentEventRetentionService::DEFAULT_RETENTION_DAYS+10)*86400);
+$uid=static fn():string=>\Delnavazan\Platform\Core\Support\Identifier::uid();
+$insert=static function(string $table,array $row)use($wpdb,$p):int{
+    $ok=$wpdb->insert($p.$table,$row);
+    return $ok===false?0:(int)$wpdb->insert_id;
+};
+$insertReceipt=static function(string $state,string $receivedAt)use($insert,$uid):int{
+    return $insert('payment_provider_event_receipts',array('uid'=>$uid(),'provider_key'=>'stripe','payment_provider_account_id'=>null,'request_digest'=>hash('sha256',$uid()),'verification_state'=>$state,'body_bytes'=>2,'received_at'=>$receivedAt,'created_at'=>$receivedAt));
+};
+$insertEvent=static function(int $receiptId,string $receivedAt)use($insert,$uid,$accountId):int{
+    return $insert('payment_provider_events',array('uid'=>$uid(),'receipt_id'=>$receiptId,'provider_key'=>'stripe','payment_provider_account_id'=>$accountId,'event_reference_digest'=>hash('sha256',$uid()),'event_fact_digest'=>hash('sha256',$uid()),'event_type'=>'payment_succeeded','raw_type_digest'=>hash('sha256',$uid()),'payload_digest'=>hash('sha256',$uid()),'received_at'=>$receivedAt,'created_at'=>$receivedAt));
+};
+$insertDecision=static function(int $eventId,string $state,string $recordedAt)use($insert,$uid):int{
+    return $insert('payment_provider_event_decisions',array('uid'=>$uid(),'provider_event_id'=>$eventId,'decision_sequence'=>1,'decision_state'=>$state,'decided_at'=>$recordedAt,'recorded_at'=>$recordedAt,'created_at'=>$recordedAt));
+};
+$insertClaim=static function(int $eventId,string $at)use($insert,$uid):int{
+    return $insert('payment_provider_event_decision_claims',array('uid'=>$uid(),'provider_event_id'=>$eventId,'claim_state'=>'settled','claim_generation'=>1,'claim_token_digest'=>hash('sha256',$uid()),'claimed_at'=>$at,'settled_at'=>$at,'active_claim_slot'=>null,'lease_expires_at'=>null,'created_at'=>$at,'updated_at'=>$at));
+};
+$oldRefusedReceipt=$insertReceipt('refused',$old);
+$oldPlumbingReceipt=$insertReceipt('verified',$old);
+$oldPlumbingEvent=$insertEvent($oldPlumbingReceipt,$old);
+$insertClaim($oldPlumbingEvent,$old);
+$insertDecision($oldPlumbingEvent,'refused',$old);
+$oldAuthorityReceipt=$insertReceipt('verified',$old);
+$oldAuthorityEvent=$insertEvent($oldAuthorityReceipt,$old);
+$insertDecision($oldAuthorityEvent,'translated',$old);
+$oldLinkedRefusalReceipt=$insertReceipt('verified',$old);
+$oldLinkedRefusalEvent=$insertEvent($oldLinkedRefusalReceipt,$old);
+$wpdb->update($p.'payment_provider_event_decisions',array('obligation_id'=>$obligationId),array('provider_event_id'=>$oldLinkedRefusalEvent));
+$insertDecision($oldLinkedRefusalEvent,'refused',$old);
+$recentReceipt=$insertReceipt('refused',$now);
+$pruned=(new PaymentEventRetentionService())->prune($now);
+// The plumbing event's receipt becomes unowned only after its event is pruned, so the next pass takes it.
+$prunedAgain=(new PaymentEventRetentionService())->prune($now);
+dzn_tw_assert($pruned['receipts']>=1,'retention must delete an old receipt with no event');
+dzn_tw_assert($pruned['events']>=1&&$pruned['decisions']>=1&&$pruned['claims']>=1,'retention must delete an old event, its prunable decision and its terminal claim');
+dzn_tw_assert($prunedAgain['receipts']>=1,'a later pass must delete the receipt its pruned event no longer owns');
+$remaining=static fn(string $table,int $id):int=>(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}{$table} WHERE id=%d",$id));
+dzn_tw_assert($remaining('payment_provider_event_receipts',$oldRefusedReceipt)===0,'an old unowned receipt must be pruned');
+dzn_tw_assert($remaining('payment_provider_event_receipts',$oldPlumbingReceipt)===0,'an old plumbing event receipt must be pruned once its event is pruned');
+dzn_tw_assert($remaining('payment_provider_events',$oldPlumbingEvent)===0,'an old non-authoritative event must be pruned');
+dzn_tw_assert($remaining('payment_provider_events',$oldAuthorityEvent)===1,'an event with a translated decision must be retained');
+dzn_tw_assert($remaining('payment_provider_events',$oldLinkedRefusalEvent)===1,'a refused decision linked to an obligation is authority and must be retained');
+dzn_tw_assert($remaining('payment_provider_event_receipts',$recentReceipt)===1,'a receipt inside the retention window must be retained');
 echo "phase-2a2t-webhook-runtime: OK\n";

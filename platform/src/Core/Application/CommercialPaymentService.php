@@ -1,6 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Core\Application;
 
+use Delnavazan\Platform\Core\Application\Finance\RefundEvidencePolicy;
 use Delnavazan\Platform\Core\Infrastructure\Repository\{CommercialAuthorityRepository,CommercialPaymentRepository};
 use Delnavazan\Platform\Core\Support\Identifier;
 
@@ -491,6 +492,22 @@ final class CommercialPaymentService {
     /** A non-success fact is durable evidence with no financial or academic consequence. */
     private function recordNonSettlement(object $offer,object $obligation,string $kind,string $providerKey,string $providerDigest,string $factDigest,?int $amount,?string $currency,?string $occurredAt,?string $accountDigest,array $evidence,string $digest,string $payload,int $actor,string $now):array{
         $purchase=$this->repository->purchaseByOffer((int)$offer->id);
+        // A refund is money returned, so it is measured against the settled amount. A fact that would
+        // exceed the remaining refundable amount is still preserved, but it is rejected with a
+        // controlled reason and excluded from the refunded total: it can never silently over-refund.
+        // The caller already holds the Student account-root lock, so this read is serialised with
+        // every other refund ingestion for the same account.
+        if($kind==='refund'&&$amount!==null){
+            $settlement=$this->payments->settlementForObligation((int)$obligation->id,true);
+            $decision=RefundEvidencePolicy::assess(
+                $settlement?(int)$settlement->amount_minor:0,
+                $this->payments->acceptedRefundTotalForObligation((int)$obligation->id),
+                $amount
+            );
+            if(!$decision['accepted']){
+                return $this->reject($offer,$obligation,$providerKey,$providerDigest,$factDigest,$kind,$amount,$currency,$occurredAt,(string)$obligation->obligation_reference_digest,$accountDigest,$evidence,$actor,$now,$decision['reason_code']??RefundEvidencePolicy::OVER_REFUND_REASON);
+            }
+        }
         $evidenceId=$this->payments->insertEvidence(array(
             'uid'=>Identifier::uid(),'reference_code'=>null,'provider_key'=>$providerKey,'provider_account_digest'=>$accountDigest,
             'evidence_reference_digest'=>$providerDigest,'evidence_fact_digest'=>$factDigest,'evidence_kind'=>$kind,'amount_minor'=>$amount,'currency'=>$currency,
@@ -523,7 +540,7 @@ final class CommercialPaymentService {
         return $this->evidenceOutcome($row);
     }
 
-    /** Refuse a success that cannot be accepted, and keep the evidence plus its reason durable. */
+    /** Refuse evidence that cannot be accepted, and keep the evidence plus its reason durable. */
     private function reject(object $offer,object $obligation,string $providerKey,string $providerDigest,string $factDigest,string $kind,?int $amount,?string $currency,?string $occurredAt,?string $obligationDigest,?string $accountDigest,array $evidence,int $actor,string $now,string $reason):array{
         $purchase=$this->repository->purchaseByOffer((int)$offer->id);
         $evidenceId=$this->payments->insertEvidence(array(
@@ -534,8 +551,10 @@ final class CommercialPaymentService {
             'purchase_id'=>$purchase?(int)$purchase->id:null,'obligation_id'=>(int)$obligation->id,'created_at'=>$now,'created_by'=>$actor,
         ));
         $this->exceptions->recordWithinTransaction(array(
-            'reason_code'=>$reason,'severity'=>in_array($reason,array('amount_mismatch','currency_mismatch','conflicting_payment_evidence','late_payment_after_offer_window'),true)?'error':'warning',
-            'summary'=>'Verified provider evidence could not be accepted for this obligation',
+            'reason_code'=>$reason,'severity'=>in_array($reason,array('amount_mismatch','currency_mismatch','conflicting_payment_evidence','late_payment_after_offer_window',RefundEvidencePolicy::OVER_REFUND_REASON),true)?'error':'warning',
+            'summary'=>$reason===RefundEvidencePolicy::OVER_REFUND_REASON
+                ?'A provider refund would exceed the settled amount; it is preserved as evidence and excluded from the refundable total'
+                :'Verified provider evidence could not be accepted for this obligation',
             'student_id'=>(int)$offer->beneficiary_student_id,'offer_id'=>(int)$offer->id,
             'obligation_id'=>(int)$obligation->id,'evidence_id'=>$evidenceId,'teacher_id'=>(int)$offer->teacher_id,
             'fingerprint_value'=>$providerKey.':'.$providerDigest,

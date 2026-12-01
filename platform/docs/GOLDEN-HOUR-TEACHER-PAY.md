@@ -71,6 +71,26 @@ payability authorities. Finance failure is recorded as pending and never reverse
 completion. Repeated completion, capture or statement drafting converges on the one committed
 snapshot.
 
+## Window-definition integrity
+
+A committed detail stores the window definitions the bonus was calculated from. That stored list is
+the only window authority a later correction may recalculate against, so every reader validates the
+same shape through `GoldenHourWindowDefinition`: the pay calculator, the Teacher projection, the pay
+presentation and the migration repair.
+
+- A blank or malformed recorded definition is refused with one controlled code,
+  `golden_hour_window_definition_invalid`. The refusal names the policy version and the exact window
+  (a blank value is shown as `<blank>`) and the Lesson stays Finance-pending. It is never an uncaught
+  date-parsing error and never a silent zero bonus.
+- A detail that already recorded zero eligible seconds restates zero from its own recorded facts. It
+  never needs, and never receives, an invented window.
+- Migration `088_golden_hour_window_definition_repair` fills a missing or unreadable definition only
+  from that row's own recorded legacy breakdown, audits every restored definition as
+  `golden_hour_window_definitions_repaired`, and touches no base, bonus, eligible or committed
+  amount. A row whose legacy record cannot name a readable window is left unrecorded and reported
+  once as `golden_hour_window_definition_review_required` in `platform_audit_events` (aggregate
+  `finance_golden_hour_details`) for operator correction.
+
 ## Validation
 
 - `php platform/tests/golden-hour-pay-unit.php`

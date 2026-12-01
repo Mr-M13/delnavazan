@@ -10,6 +10,7 @@
 $root = dirname(__DIR__);
 $read = static fn(string $path): string => (string) file_get_contents($root . '/' . $path);
 $rule = $read('src/Core/Application/Finance/GoldenHourRule.php');
+$definition = $read('src/Core/Application/Finance/GoldenHourWindowDefinition.php');
 $calculator = $read('src/Core/Application/Finance/GoldenHourCalculator.php');
 $resolver = $read('src/Core/Application/Finance/GoldenHourWindowResolver.php');
 $projection = $read('src/Core/Application/Finance/GoldenHourTeacherWindowProjection.php');
@@ -139,6 +140,15 @@ $assert(str_contains($settingsService, "public const OVERRIDE_REASONS = array(")
 $assert(str_contains($settingsService, 'function recordActivationOverride(') && str_contains($settingsService, "teacher_rate_override_evidence_missing") && str_contains($inheritance, 'recordActivationOverride(') && !str_contains($inheritance, 'markOverride('), 'The activation consequence must re-prove the preserved rate and never call the unguarded operator path.');
 $assert(str_contains($settingsService, "\$this->repository->audit(\$id, \$key, 'record', \$actor, \$now, \$detail)") && !str_contains($settingsService, '$wpdb->insert($wpdb->prefix'), 'Every settings append must record chained evidence through the repository.');
 $assert(str_contains($pay, 'GoldenHourRule::effectiveBonus(') && str_contains($rule, 'self::rulesAt(') && !str_contains($pay, "effective_from'] ?? '') > \$occurrence"), 'Pay resolution must use the append-only rule successor closure through the effective-bonus authority rather than an inline effective-date filter.');
+
+// Window-definition integrity: one validated shape, no invented window, one controlled refusal.
+$assert(str_contains($definition, "REFUSAL_CODE = 'golden_hour_window_definition_invalid'") && str_contains($definition, 'policyLabel') && str_contains($definition, 'fromBreakdown'), 'One window-definition authority must own the validated shape, the declared refusal code and the deterministic legacy restoration.');
+$assert(str_contains($calculator, 'GoldenHourWindowDefinition::normalizeList') && str_contains($projection, 'GoldenHourWindowDefinition::complete') && str_contains($pay, 'GoldenHourWindowDefinition::normalizeList'), 'The calculator, the Teacher projection and the pay service must read one validated window shape.');
+$assert(str_contains($pay, 'recordedCalculation') && str_contains($pay, 'GoldenHourWindowDefinition::REFUSAL_CODE') && !str_contains($pay, "\$group['window_start'] ?? '00:00'") && !str_contains($pay, "\$group['window_end'] ?? '24:00'"), 'A correction must refuse an unreadable recorded window instead of falling back to a default window.');
+$assert(str_contains($definition, "'start_missing'") && str_contains($definition, "'end_missing'") && str_contains($definition, "'<blank>'"), 'A blank start or finish must be named as blank in the refusal.');
+$assert(str_contains($migration, 'golden_hour_window_definitions_from_breakdown') && str_contains($migration, "'088_golden_hour_window_definition_repair'") && str_contains($migration, 'golden_hour_window_definition_review_required'), 'The migration must restore only what the legacy breakdown recorded and report the rest for operator correction.');
+$assert(str_contains($migration, 'golden_hour_window_definitions_repaired') && !str_contains($migration, "window_start'??'')"), 'The repair must audit every restored definition and never write an invented blank window.');
+$assert(str_contains($admin, "'golden_hour_window_definition_invalid'"), 'An unreadable recorded window must have an operator sentence.');
 
 if ($fail !== array()) {
     fwrite(STDERR, "Golden-hour pay contract failures:\n - " . implode("\n - ", $fail) . "\n");

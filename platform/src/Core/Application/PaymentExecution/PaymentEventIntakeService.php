@@ -742,7 +742,9 @@ final class PaymentEventIntakeService {
         if($introReference!==null&&$this->introReference((string)$introReference)){
             if($envelope->providerAccountReference()!==null&&!hash_equals($this->accountDigest((int)$event->payment_provider_account_id),PaymentExecutionIdempotency::reference((string)$envelope->providerAccountReference())))return $this->refusal('unmapped_provider_account');
             if(PaymentExecutionSupport::workerPrincipalId()<1)return $this->refusal('payment_worker_principal_required');
-            try{return $this->worker->run(fn():array=>$this->translateIntro($event,$envelope,(string)$introReference));}
+            $introMode=$this->providerModeForEvent($event);
+            if($introMode===null)return $this->refusal('unmapped_provider_account');
+            try{return $this->worker->run(fn():array=>$this->translateIntro($event,$envelope,(string)$introReference,$introMode));}
             catch(\RuntimeException $e){if($e->getMessage()==='payment_worker_principal_required')return $this->refusal('payment_worker_principal_required');throw $e;}
         }
         // §9.6: the provider occurrence instant is authority, never the receive order.
@@ -796,6 +798,8 @@ final class PaymentEventIntakeService {
 
     /** Submit the normalised facts to R1 and run the bounded R2 consequence under the worker context. */
     private function translate(object $event,ProviderEventEnvelope $envelope,?int $obligationId):array{
+        $providerMode=$this->providerModeForEvent($event);
+        if($providerMode===null)return $this->refusal('unmapped_provider_account');
         $evidenceKind=$this->evidenceKind((string)$envelope->eventType());
         $occurredAt=$envelope->providerOccurredAt()??(string)$event->received_at;
         $canonicalObligationReference=$this->canonicalObligationReference($obligationId);
@@ -810,6 +814,7 @@ final class PaymentEventIntakeService {
             'provider_occurred_at'=>$occurredAt,
             'obligation_reference'=>$canonicalObligationReference??$envelope->obligationReference(),
             'provider_account_reference'=>$envelope->providerAccountReference(),
+            'provider_mode'=>$providerMode,
             'evidence_channel'=>'provider_evidence','evidence_at'=>$occurredAt,
             'evidence_reference'=>'dzn_phase_2a2t_event:'.(string)$event->uid,
         );
@@ -841,13 +846,21 @@ final class PaymentEventIntakeService {
         return preg_match('/^DZN-INTRO-[0-9ABCDEFGHJKMNPQRSTVWXYZ]{26}$/D',trim($reference))===1;
     }
 
-    private function translateIntro(object $event,ProviderEventEnvelope $envelope,string $reference):array{
+    /** The verified provider account's mode, or null when the fact cannot prove test or live. */
+    private function providerModeForEvent(object $event):?string{
+        $account=$this->repository->account((int)$event->payment_provider_account_id);
+        $mode=$account?strtolower(trim((string)($account->mode??''))):'';
+        return in_array($mode,array('test','live'),true)?$mode:null;
+    }
+
+    private function translateIntro(object $event,ProviderEventEnvelope $envelope,string $reference,string $providerMode):array{
         try{
             $result=(new IntroPaymentService())->recordProviderEvent(array(
                 'reference'=>$reference,'provider_key'=>(string)$envelope->providerKey(),
                 'event_reference'=>(string)$envelope->eventReference(),'event_kind'=>(string)$envelope->eventType(),
                 'amount_minor'=>$envelope->amountMinor(),'currency'=>$envelope->currency(),
                 'provider_occurred_at'=>$envelope->providerOccurredAt(),
+                'provider_mode'=>$providerMode,
                 // A refund's own `re_…` identity dedupes the several deliveries of one refund, so a
                 // repeated delivery can never be counted as a second refund of the same money.
                 'refund_reference'=>$envelope->evidenceReference(),

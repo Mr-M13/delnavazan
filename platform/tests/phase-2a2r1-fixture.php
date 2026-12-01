@@ -85,7 +85,7 @@ function dzn_r1_fix_obligation(array $offer,int $sequence):array{
 function dzn_r1_fix_settle(array $offer,int $sequence,string $reference,?int $amount=null,string $kind='success'):array{
     $obligation=dzn_r1_fix_obligation($offer,$sequence);
     return (new CommercialPaymentService())->ingest(array(
-        'provider_key'=>'synthetic_provider','provider_reference'=>$reference,'evidence_kind'=>$kind,
+        'provider_key'=>'synthetic_provider','provider_mode'=>'live','provider_reference'=>$reference,'evidence_kind'=>$kind,
         'amount_minor'=>$kind==='success'?(string)($amount??(int)$obligation['amount_minor']):null,
         'currency'=>$kind==='success'?$offer['currency']:null,
         'obligation_reference'=>$offer['offer_uid'].':'.$sequence,'provider_occurred_at'=>gmdate('Y-m-d H:i:s'),

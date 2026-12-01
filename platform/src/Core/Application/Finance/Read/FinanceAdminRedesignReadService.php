@@ -69,7 +69,7 @@ final class FinanceAdminRedesignReadService {
             "SELECT offer_row.currency,COALESCE(SUM(obligation.amount_minor),0) amount_minor,COUNT(*) count
              FROM {$this->p}commercial_offer_obligations obligation
              INNER JOIN {$this->p}commercial_offers offer_row ON offer_row.id=obligation.offer_id
-             LEFT JOIN {$this->p}commercial_obligation_settlements settlement ON settlement.obligation_id=obligation.id
+             LEFT JOIN {$this->p}commercial_obligation_settlements settlement ON settlement.obligation_id=obligation.id AND settlement.provider_mode IN ('live','manual','platform')
              WHERE settlement.id IS NULL AND obligation.amount_minor>0
                AND obligation.due_at>=%s AND obligation.due_at<%s
                AND (offer_row.state='accepted' OR (offer_row.state='issued' AND (offer_row.expires_at IS NULL OR offer_row.expires_at>UTC_TIMESTAMP())))
@@ -104,8 +104,8 @@ final class FinanceAdminRedesignReadService {
             array_push($args, $like, $like, $like, $like, $like, $like, $like);
         }
         $status = (string)($filters['status'] ?? '');
-        if ($status === 'outstanding') $where[] = 'COALESCE(offer_row.amount_due_minor,0)>COALESCE((SELECT SUM(settlement.amount_minor) FROM '.$this->p.'commercial_obligation_settlements settlement INNER JOIN '.$this->p.'commercial_offer_obligations paid_obligation ON paid_obligation.id=settlement.obligation_id WHERE paid_obligation.offer_id=offer_row.id),0)';
-        elseif ($status === 'overdue') $where[] = "EXISTS (SELECT 1 FROM {$this->p}commercial_offer_obligations overdue LEFT JOIN {$this->p}commercial_obligation_settlements overdue_paid ON overdue_paid.obligation_id=overdue.id WHERE overdue.offer_id=offer_row.id AND overdue_paid.id IS NULL AND overdue.due_at IS NOT NULL AND overdue.due_at<UTC_TIMESTAMP())";
+        if ($status === 'outstanding') $where[] = 'COALESCE(offer_row.amount_due_minor,0)>COALESCE((SELECT SUM(settlement.amount_minor) FROM '.$this->p.'commercial_obligation_settlements settlement INNER JOIN '.$this->p.'commercial_offer_obligations paid_obligation ON paid_obligation.id=settlement.obligation_id WHERE paid_obligation.offer_id=offer_row.id AND settlement.provider_mode IN (\'live\',\'manual\',\'platform\')),0)';
+        elseif ($status === 'overdue') $where[] = "EXISTS (SELECT 1 FROM {$this->p}commercial_offer_obligations overdue LEFT JOIN {$this->p}commercial_obligation_settlements overdue_paid ON overdue_paid.obligation_id=overdue.id AND overdue_paid.provider_mode IN ('live','manual','platform') WHERE overdue.offer_id=offer_row.id AND overdue_paid.id IS NULL AND overdue.due_at IS NOT NULL AND overdue.due_at<UTC_TIMESTAMP())";
         elseif ($status === 'instalments') $where[] = "offer_row.plan_kind='two_instalments'";
         $order = $this->studentOrder((string)($filters['sort'] ?? 'student'));
         $whereSql = implode(' AND ', $where);
@@ -129,14 +129,14 @@ final class FinanceAdminRedesignReadService {
                        offer_row.state offer_state,offer_row.plan_kind,offer_row.currency,offer_row.amount_due_minor,
                        offer_row.discount_total_minor,offer_row.promotion_amount_minor,offer_row.account_adjustment_amount_minor,
                        offer_row.committed_sessions,offer_row.issued_at,offer_row.expires_at,
-                       (COALESCE(offer_row.amount_due_minor,0)-COALESCE((SELECT SUM(outstanding_settlement.amount_minor) FROM {$this->p}commercial_obligation_settlements outstanding_settlement INNER JOIN {$this->p}commercial_offer_obligations outstanding_obligation ON outstanding_obligation.id=outstanding_settlement.obligation_id WHERE outstanding_obligation.offer_id=offer_row.id),0)) outstanding_minor,
+                       (COALESCE(offer_row.amount_due_minor,0)-COALESCE((SELECT SUM(outstanding_settlement.amount_minor) FROM {$this->p}commercial_obligation_settlements outstanding_settlement INNER JOIN {$this->p}commercial_offer_obligations outstanding_obligation ON outstanding_obligation.id=outstanding_settlement.obligation_id WHERE outstanding_obligation.offer_id=offer_row.id AND outstanding_settlement.provider_mode IN ('live','manual','platform')),0)) outstanding_minor,
                        (SELECT COUNT(*) FROM {$this->p}terms renewal WHERE renewal.enrolment_id=e.id AND renewal.sequence_number>1) renewals,
                        (SELECT COUNT(*) FROM {$this->p}lessons replacement WHERE replacement.enrolment_id=e.id AND (replacement.replacement_for_lesson_id IS NOT NULL OR replacement.canonical_replacement_origin_lesson_id IS NOT NULL) AND replacement.lifecycle_state='completed') replacements_used,
-                       COALESCE((SELECT SUM(settlement.amount_minor) FROM {$this->p}commercial_obligation_settlements settlement INNER JOIN {$this->p}commercial_offer_obligations paid_obligation ON paid_obligation.id=settlement.obligation_id WHERE paid_obligation.offer_id=offer_row.id),0) confirmed_paid_minor,
-                       COALESCE((SELECT SUM(refund.amount_minor) FROM {$this->p}commercial_payment_evidence refund INNER JOIN {$this->p}commercial_offer_obligations refunded_obligation ON refunded_obligation.id=refund.obligation_id WHERE refunded_obligation.offer_id=offer_row.id AND refund.evidence_kind='refund' AND refund.processing_state='accepted'),0) refunded_minor,
-                       (SELECT MIN(unpaid.due_at) FROM {$this->p}commercial_offer_obligations unpaid LEFT JOIN {$this->p}commercial_obligation_settlements unpaid_paid ON unpaid_paid.obligation_id=unpaid.id WHERE unpaid.offer_id=offer_row.id AND unpaid_paid.id IS NULL) next_due_at,
-                       (SELECT MIN(undated.obligation_sequence) FROM {$this->p}commercial_offer_obligations undated LEFT JOIN {$this->p}commercial_obligation_settlements undated_paid ON undated_paid.obligation_id=undated.id WHERE undated.offer_id=offer_row.id AND undated_paid.id IS NULL AND undated.due_at IS NULL) undated_sequence,
-                       (SELECT GROUP_CONCAT(DISTINCT evidence.provider_key ORDER BY evidence.provider_key) FROM {$this->p}commercial_obligation_settlements settlement INNER JOIN {$this->p}commercial_offer_obligations paid_obligation ON paid_obligation.id=settlement.obligation_id INNER JOIN {$this->p}commercial_payment_evidence evidence ON evidence.id=settlement.evidence_id WHERE paid_obligation.offer_id=offer_row.id) providers
+                       COALESCE((SELECT SUM(settlement.amount_minor) FROM {$this->p}commercial_obligation_settlements settlement INNER JOIN {$this->p}commercial_offer_obligations paid_obligation ON paid_obligation.id=settlement.obligation_id WHERE paid_obligation.offer_id=offer_row.id AND settlement.provider_mode IN ('live','manual','platform')),0) confirmed_paid_minor,
+                       COALESCE((SELECT SUM(refund.amount_minor) FROM {$this->p}commercial_payment_evidence refund INNER JOIN {$this->p}commercial_offer_obligations refunded_obligation ON refunded_obligation.id=refund.obligation_id WHERE refunded_obligation.offer_id=offer_row.id AND refund.evidence_kind='refund' AND refund.processing_state='accepted' AND refund.provider_mode IN ('live','manual','platform')),0) refunded_minor,
+                       (SELECT MIN(unpaid.due_at) FROM {$this->p}commercial_offer_obligations unpaid LEFT JOIN {$this->p}commercial_obligation_settlements unpaid_paid ON unpaid_paid.obligation_id=unpaid.id AND unpaid_paid.provider_mode IN ('live','manual','platform') WHERE unpaid.offer_id=offer_row.id AND unpaid_paid.id IS NULL) next_due_at,
+                       (SELECT MIN(undated.obligation_sequence) FROM {$this->p}commercial_offer_obligations undated LEFT JOIN {$this->p}commercial_obligation_settlements undated_paid ON undated_paid.obligation_id=undated.id AND undated_paid.provider_mode IN ('live','manual','platform') WHERE undated.offer_id=offer_row.id AND undated_paid.id IS NULL AND undated.due_at IS NULL) undated_sequence,
+                       (SELECT GROUP_CONCAT(DISTINCT evidence.provider_key ORDER BY evidence.provider_key) FROM {$this->p}commercial_obligation_settlements settlement INNER JOIN {$this->p}commercial_offer_obligations paid_obligation ON paid_obligation.id=settlement.obligation_id INNER JOIN {$this->p}commercial_payment_evidence evidence ON evidence.id=settlement.evidence_id WHERE paid_obligation.offer_id=offer_row.id AND settlement.provider_mode IN ('live','manual','platform')) providers
                 FROM {$this->p}enrolments e {$joins}
                 WHERE {$whereSql} ORDER BY {$order},student.display_name,student.id LIMIT {$perPage} OFFSET {$offset}";
         $rows = $args ? $wpdb->get_results($wpdb->prepare($sql, ...$args)) : $wpdb->get_results($sql);
@@ -249,9 +249,9 @@ final class FinanceAdminRedesignReadService {
         if ($offer) {
             $obligations = $wpdb->get_results($wpdb->prepare(
                 "SELECT obligation.*,settlement.settled_at,settlement.amount_minor settled_minor,
-                        COALESCE((SELECT SUM(refund.amount_minor) FROM {$this->p}commercial_payment_evidence refund WHERE refund.obligation_id=obligation.id AND refund.evidence_kind='refund' AND refund.processing_state='accepted'),0) refunded_minor
+                        COALESCE((SELECT SUM(refund.amount_minor) FROM {$this->p}commercial_payment_evidence refund WHERE refund.obligation_id=obligation.id AND refund.evidence_kind='refund' AND refund.processing_state='accepted' AND refund.provider_mode IN ('live','manual','platform')),0) refunded_minor
                  FROM {$this->p}commercial_offer_obligations obligation
-                 LEFT JOIN {$this->p}commercial_obligation_settlements settlement ON settlement.obligation_id=obligation.id
+                 LEFT JOIN {$this->p}commercial_obligation_settlements settlement ON settlement.obligation_id=obligation.id AND settlement.provider_mode IN ('live','manual','platform')
                  WHERE obligation.offer_id=%d ORDER BY obligation.obligation_sequence",
                 (int)$offer->id
             )) ?: array();
@@ -326,7 +326,7 @@ final class FinanceAdminRedesignReadService {
                     student.display_name student_name,student.reference_code student_reference,obligation.obligation_sequence
              FROM {$this->p}commercial_offer_obligations obligation
              INNER JOIN {$this->p}commercial_offers offer_row ON offer_row.id=obligation.offer_id
-             LEFT JOIN {$this->p}commercial_obligation_settlements settlement ON settlement.obligation_id=obligation.id
+             LEFT JOIN {$this->p}commercial_obligation_settlements settlement ON settlement.obligation_id=obligation.id AND settlement.provider_mode IN ('live','manual','platform')
              LEFT JOIN {$this->p}students student ON student.id=offer_row.beneficiary_student_id
              WHERE settlement.id IS NULL AND obligation.amount_minor>0 AND obligation.due_at IS NOT NULL AND obligation.due_at<UTC_TIMESTAMP()
                AND (offer_row.state='accepted' OR (offer_row.state='issued' AND (offer_row.expires_at IS NULL OR offer_row.expires_at>UTC_TIMESTAMP())))
@@ -356,7 +356,7 @@ final class FinanceAdminRedesignReadService {
         $counts = array(
             'failed_checkout' => (int)$wpdb->get_var("SELECT COUNT(*) FROM {$this->p}checkout_sessions WHERE state='failed'"),
             'unsettled_checkout' => (int)$wpdb->get_var("SELECT COUNT(*) FROM {$this->p}checkout_sessions cs WHERE cs.state='completed' AND NOT EXISTS (SELECT 1 FROM {$this->p}commercial_payment_evidence evidence WHERE evidence.obligation_id=cs.obligation_id AND evidence.evidence_kind='success' AND evidence.processing_state='accepted')"),
-            'overdue' => (int)$wpdb->get_var("SELECT COUNT(*) FROM {$this->p}commercial_offer_obligations obligation INNER JOIN {$this->p}commercial_offers offer_row ON offer_row.id=obligation.offer_id LEFT JOIN {$this->p}commercial_obligation_settlements settlement ON settlement.obligation_id=obligation.id WHERE settlement.id IS NULL AND obligation.amount_minor>0 AND obligation.due_at IS NOT NULL AND obligation.due_at<UTC_TIMESTAMP() AND (offer_row.state='accepted' OR (offer_row.state='issued' AND (offer_row.expires_at IS NULL OR offer_row.expires_at>UTC_TIMESTAMP())))"),
+            'overdue' => (int)$wpdb->get_var("SELECT COUNT(*) FROM {$this->p}commercial_offer_obligations obligation INNER JOIN {$this->p}commercial_offers offer_row ON offer_row.id=obligation.offer_id LEFT JOIN {$this->p}commercial_obligation_settlements settlement ON settlement.obligation_id=obligation.id AND settlement.provider_mode IN ('live','manual','platform') WHERE settlement.id IS NULL AND obligation.amount_minor>0 AND obligation.due_at IS NOT NULL AND obligation.due_at<UTC_TIMESTAMP() AND (offer_row.state='accepted' OR (offer_row.state='issued' AND (offer_row.expires_at IS NULL OR offer_row.expires_at>UTC_TIMESTAMP())))"),
             'refund_cases' => (int)$wpdb->get_var("SELECT COUNT(*) FROM {$this->p}refund_review_cases WHERE state IN ('open','review_required')"),
             'refund_reservations' => (int)$wpdb->get_var("SELECT COUNT(*) FROM {$this->p}finance_manual_refund_reservations WHERE state IN ('reserved','evidence_failed','failed')"),
             'payability_pending' => $payability,

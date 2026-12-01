@@ -459,14 +459,14 @@ $attemptUid = substr((string) $firstCheckout['redirect_url'], strlen('https://ch
 $checkoutStatus = (new IntroCheckoutReturnReadService())->read(array('attempt_uid' => $attemptUid));
 dzn_fin_runtime_assert(($checkoutStatus['payment_state'] ?? '') === 'processing' && ($checkoutStatus['checkout_state'] ?? '') === 'open', 'Owner-bound intro return status must report an open unpaid attempt');
 
-$event = $intro->recordProviderEvent(array('reference' => $obligation['reference'], 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroRuntime' . $suffix, 'event_kind' => 'payment_succeeded', 'amount_minor' => 1000, 'currency' => 'AUD', 'provider_occurred_at' => $now));
+$event = $intro->recordProviderEvent(array('reference' => $obligation['reference'], 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroRuntime' . $suffix, 'event_kind' => 'payment_succeeded', 'amount_minor' => 1000, 'currency' => 'AUD', 'provider_occurred_at' => $now, 'provider_mode' => 'live'));
 dzn_fin_runtime_assert($event['accepted'] === true, 'A verified success event must be accepted');
 $paid = $wpdb->get_row($wpdb->prepare("SELECT state,paid_at FROM {$p}intro_payment_obligations WHERE id=%d", (int) $obligation['obligation_id']));
 dzn_fin_runtime_assert($paid && (string) $paid->state === 'paid' && $paid->paid_at !== null, 'Successful payment must mark the obligation paid');
 $confirmationState = (string) $wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}booking_request_confirmations WHERE id=%d", $confirmationId));
 dzn_fin_runtime_assert($confirmationState !== 'awaiting_payment' && $confirmationState !== 'confirmed', 'Payment must release the payment gate without falsely confirming before Calendar/Meet');
 dzn_fin_runtime_assert(dzn_fin_runtime_count('lessons') === 0, 'Payment completion must not create a standard lesson or post-intro enrolment');
-$duplicateEvent = $intro->recordProviderEvent(array('reference' => $obligation['reference'], 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroRuntime' . $suffix, 'event_kind' => 'payment_succeeded', 'amount_minor' => 1000, 'currency' => 'AUD', 'provider_occurred_at' => $now));
+$duplicateEvent = $intro->recordProviderEvent(array('reference' => $obligation['reference'], 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroRuntime' . $suffix, 'event_kind' => 'payment_succeeded', 'amount_minor' => 1000, 'currency' => 'AUD', 'provider_occurred_at' => $now, 'provider_mode' => 'live'));
 dzn_fin_runtime_assert($duplicateEvent['idempotent'] === true && dzn_fin_runtime_count('intro_payment_events') === 1, 'Duplicate webhook must not duplicate payment evidence');
 
 $request2 = (int) $wpdb->insert($p . 'booking_requests', array('uid' => Identifier::uid(), 'reference_code' => null, 'student_id' => $studentId, 'requested_instrument_id' => $instrumentA, 'selected_intro_course_id' => $introCourseId, 'lifecycle_status' => 'submitted', 'resolution_state' => 'unresolved', 'retention_due_at' => gmdate('Y-m-d H:i:s', time() + 86400), 'version' => 1, 'created_at' => $now, 'updated_at' => $now, 'created_by' => 1, 'updated_by' => 1));
@@ -478,7 +478,7 @@ $delivery2 = (int) $wpdb->insert_id;
 $confirmation2 = (int) $wpdb->insert($p . 'booking_request_confirmations', array('uid' => Identifier::uid(), 'delivery_id' => $delivery2, 'booking_request_id' => $request2, 'requested_time_id' => $requestedTimeId2, 'teacher_id' => $teacherForBooking, 'connection_id' => 0, 'state' => 'awaiting_payment', 'version' => 1, 'starts_at_utc' => gmdate('Y-m-d H:i:s', time() + 86400), 'ends_at_utc' => gmdate('Y-m-d H:i:s', time() + 88200), 'schedule_timezone' => 'Australia/Sydney', 'local_wall_date' => gmdate('Y-m-d', time() + 86400), 'local_wall_time' => '10:00:00', 'provider_code' => 'google_calendar', 'provider_event_digest' => null, 'failure_reason_code' => null, 'attempt_count' => 0, 'next_attempt_at' => $now, 'confirmed_at' => null, 'created_at' => $now, 'created_by' => 1, 'updated_at' => $now, 'updated_by' => 1));
 $confirmation2 = (int) $wpdb->insert_id;
 $obligation2 = $intro->ensureObligation(array('booking_request_id' => $request2, 'confirmation_id' => $confirmation2, 'student_id' => $studentId, 'teacher_id' => $teacherForBooking, 'course_id' => $introCourseId, 'region_code' => 'AU', 'currency' => 'AUD', 'amount_minor' => 1000), 'runtime-intro-fail-' . $suffix);
-$failed = $intro->recordProviderEvent(array('reference' => $obligation2['reference'], 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroFail' . $suffix, 'event_kind' => 'payment_failed', 'amount_minor' => 1000, 'currency' => 'AUD', 'provider_occurred_at' => $now));
+$failed = $intro->recordProviderEvent(array('reference' => $obligation2['reference'], 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroFail' . $suffix, 'event_kind' => 'payment_failed', 'amount_minor' => 1000, 'currency' => 'AUD', 'provider_occurred_at' => $now, 'provider_mode' => 'live'));
 dzn_fin_runtime_assert($failed['accepted'] === true, 'A failed payment event is recorded');
 $failedRow = $wpdb->get_row($wpdb->prepare("SELECT state,failure_reason_code FROM {$p}intro_payment_obligations WHERE id=%d", (int) $obligation2['obligation_id']));
 dzn_fin_runtime_assert($failedRow && (string) $failedRow->state === 'pending' && (string) $failedRow->failure_reason_code === 'payment_failed', 'Failed payment must remain unpaid and retryable');
@@ -532,7 +532,7 @@ $evidenceBefore = dzn_fin_runtime_count('commercial_payment_evidence');
 $settle = static function (int $obligationIndex, int $amountMinor, string $suffixLabel) use ($wpdb, $p, $obligations, $now): void {
     $obligation = $obligations[$obligationIndex];
     $evidence = $wpdb->insert($p . 'commercial_payment_evidence', array(
-        'uid' => Identifier::uid(), 'reference_code' => null, 'provider_key' => 'stripe',
+        'uid' => Identifier::uid(), 'reference_code' => null, 'provider_key' => 'stripe', 'provider_mode' => 'live',
         'provider_account_digest' => hash('sha256', 'runtime-account'), 'evidence_reference_digest' => hash('sha256', 'runtime-evidence-' . $suffixLabel),
         'evidence_fact_digest' => hash('sha256', 'runtime-fact-' . $suffixLabel), 'evidence_kind' => 'payment',
         'amount_minor' => $amountMinor, 'currency' => 'AUD', 'obligation_reference_digest' => null,
@@ -543,7 +543,7 @@ $settle = static function (int $obligationIndex, int $amountMinor, string $suffi
     dzn_fin_runtime_assert($evidence === 1, 'Instalment settlement evidence fixture required');
     $settlement = $wpdb->insert($p . 'commercial_obligation_settlements', array(
         'uid' => Identifier::uid(), 'obligation_id' => (int) $obligation->id, 'evidence_id' => (int) $wpdb->insert_id,
-        'amount_minor' => $amountMinor, 'currency' => 'AUD', 'settled_at' => $now, 'created_at' => $now, 'created_by' => 1,
+        'provider_mode' => 'live', 'amount_minor' => $amountMinor, 'currency' => 'AUD', 'settled_at' => $now, 'created_at' => $now, 'created_by' => 1,
     ));
     dzn_fin_runtime_assert($settlement === 1, 'Instalment settlement fixture required');
 };

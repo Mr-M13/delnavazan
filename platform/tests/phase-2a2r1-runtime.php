@@ -98,7 +98,7 @@ $settle=function(array $offer,int $sequence,string $reference,int $amount,string
     $tail=array_values(array_filter($obligations,fn($row)=>$row['obligation_sequence']===$sequence));
     dzn_r1_assert(count($tail)===1,'the offer must expose the obligation being settled');
     return $payments->ingest(array(
-        'provider_key'=>'synthetic_provider','provider_reference'=>$reference,'evidence_kind'=>$kind,
+        'provider_key'=>'synthetic_provider','provider_mode'=>'live','provider_reference'=>$reference,'evidence_kind'=>$kind,
         'amount_minor'=>$kind==='success'?(string)$amount:null,'currency'=>$kind==='success'?$offer['currency']:null,
         'obligation_reference'=>$offer['offer_uid'].':'.$sequence,'provider_occurred_at'=>$occurredAt,
         'evidence_channel'=>'provider_evidence','evidence_reference'=>'evidence-'.$reference,'evidence_at'=>gmdate('Y-m-d H:i:s'),
@@ -225,10 +225,10 @@ $settlementsBefore=(int)$count('commercial_obligation_settlements');
 $duplicate=$settle($offerA,1,'prov-a-1',21375,gmdate('Y-m-d H:i:s'));
 dzn_r1_assert($duplicate['idempotent']===true,'duplicate provider evidence must converge on the recorded outcome');
 dzn_r1_assert((int)$count('commercial_obligation_settlements')===$settlementsBefore,'duplicate evidence must not settle twice');
-$mismatch=$payments->ingest(array('provider_key'=>'synthetic_provider','provider_reference'=>'prov-a-mismatch','evidence_kind'=>'success','amount_minor'=>'100','currency'=>'AUD','obligation_reference'=>$offerB['offer_uid'].':1','provider_occurred_at'=>gmdate('Y-m-d H:i:s'),'evidence_channel'=>'provider_evidence','evidence_reference'=>'evidence-mismatch','evidence_at'=>gmdate('Y-m-d H:i:s')),dzn_r1_key('mismatch'));
+$mismatch=$payments->ingest(array('provider_key'=>'synthetic_provider','provider_mode'=>'live','provider_reference'=>'prov-a-mismatch','evidence_kind'=>'success','amount_minor'=>'100','currency'=>'AUD','obligation_reference'=>$offerB['offer_uid'].':1','provider_occurred_at'=>gmdate('Y-m-d H:i:s'),'evidence_channel'=>'provider_evidence','evidence_reference'=>'evidence-mismatch','evidence_at'=>gmdate('Y-m-d H:i:s')),dzn_r1_key('mismatch'));
 dzn_r1_assert($mismatch['processing_state']==='rejected'&&$mismatch['reason_code']==='amount_mismatch','an amount mismatch must fail closed with its controlled reason');
 dzn_r1_assert((int)$count('commercial_obligation_settlements')===$settlementsBefore,'a mismatched amount must never settle');
-$unmatched=$payments->ingest(array('provider_key'=>'synthetic_provider','provider_reference'=>'prov-unknown','evidence_kind'=>'success','amount_minor'=>'100','currency'=>'AUD','obligation_reference'=>'unknown-offer-uid:1','provider_occurred_at'=>gmdate('Y-m-d H:i:s'),'evidence_channel'=>'provider_evidence','evidence_reference'=>'evidence-unknown','evidence_at'=>gmdate('Y-m-d H:i:s')),dzn_r1_key('unmatched'));
+$unmatched=$payments->ingest(array('provider_key'=>'synthetic_provider','provider_mode'=>'live','provider_reference'=>'prov-unknown','evidence_kind'=>'success','amount_minor'=>'100','currency'=>'AUD','obligation_reference'=>'unknown-offer-uid:1','provider_occurred_at'=>gmdate('Y-m-d H:i:s'),'evidence_channel'=>'provider_evidence','evidence_reference'=>'evidence-unknown','evidence_at'=>gmdate('Y-m-d H:i:s')),dzn_r1_key('unmatched'));
 dzn_r1_assert($unmatched['processing_state']==='unmatched'&&$unmatched['reason_code']==='unmatched_payment_evidence','unattributable evidence must be preserved and routed, never guessed');
 $lessonsBefore=$count('lessons');
 $refund=$settle($offerA,1,'prov-a-refund',21375,gmdate('Y-m-d H:i:s'),'refund');
@@ -415,7 +415,7 @@ dzn_r1_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}comme
 $settlementsK=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_obligation_settlements s INNER JOIN {$p}commercial_offer_obligations o ON o.id=s.obligation_id WHERE o.offer_id=%d",(int)$offerK['offer_id']));
 $evidenceK=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_payment_evidence WHERE offer_id=%d",(int)$offerK['offer_id']));
 $originalDigest=(string)$wpdb->get_var($wpdb->prepare("SELECT evidence_fact_digest FROM {$p}commercial_payment_evidence WHERE offer_id=%d LIMIT 1",(int)$offerK['offer_id']));
-$conflictingK=$payments->ingest(array('provider_key'=>'synthetic_provider','provider_reference'=>'prov-k-1','evidence_kind'=>'success','amount_minor'=>'1','currency'=>'AUD','obligation_reference'=>$offerK['offer_uid'].':1','provider_occurred_at'=>gmdate('Y-m-d H:i:s'),'evidence_channel'=>'provider_evidence','evidence_reference'=>'evidence-k-conflict','evidence_at'=>gmdate('Y-m-d H:i:s')),dzn_r1_key('evidence-k-conflict'));
+$conflictingK=$payments->ingest(array('provider_key'=>'synthetic_provider','provider_mode'=>'live','provider_reference'=>'prov-k-1','evidence_kind'=>'success','amount_minor'=>'1','currency'=>'AUD','obligation_reference'=>$offerK['offer_uid'].':1','provider_occurred_at'=>gmdate('Y-m-d H:i:s'),'evidence_channel'=>'provider_evidence','evidence_reference'=>'evidence-k-conflict','evidence_at'=>gmdate('Y-m-d H:i:s')),dzn_r1_key('evidence-k-conflict'));
 dzn_r1_assert(($conflictingK['conflicting']??false)===true&&($conflictingK['conflict_reason']??'')==='conflicting_payment_evidence','a materially different replay must be reported as a conflicting evidence fact');
 dzn_r1_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_obligation_settlements s INNER JOIN {$p}commercial_offer_obligations o ON o.id=s.obligation_id WHERE o.offer_id=%d",(int)$offerK['offer_id']))===$settlementsK,'a conflicting replay must never manufacture a second settlement');
 dzn_r1_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_payment_evidence WHERE offer_id=%d",(int)$offerK['offer_id']))===$evidenceK,'a conflicting replay must never rewrite or duplicate the original evidence');

@@ -35,7 +35,7 @@ $contains($dashboard, array(
     "AcademyDashboardScreen::shows('coverage')",
     'AcademyCoverageController::renderAtlas',
 ), 'The Overview must expose only its attention inbox and the coverage clock.');
-$overviewRender = substr($dashboard, strpos($dashboard, 'public static function screen()'), strpos($dashboard, 'private static function hero()') - strpos($dashboard, 'public static function screen()'));
+$overviewRender = substr($dashboard, strpos($dashboard, 'public static function screen()'), strpos($dashboard, 'private static function pendingActions') - strpos($dashboard, 'public static function screen()'));
 foreach (array(
     'self::hero()', 'self::overviewCategories()', 'self::quickActions()', 'self::kpiCards(', 'self::pipelinePanel(',
     'self::activityPanel(', 'self::journeyQueue(', 'self::todayClasses()', 'self::scheduledIntroClasses()',
@@ -131,12 +131,12 @@ $contains($css, array(
     '--dzn-teal-deep: #104a4d',
     '--dzn-bg: #fbf8f2',
     '.dzn-admin-shell',
-    '.dzn-dash-hero',
-    '.dzn-kpi',
-    '.dzn-chart__plot',
-    '.dzn-pipeline',
+    '.dzn-attention',
+    '.dzn-attention-stat',
+    '.dzn-action-card',
+    '.dzn-intro-response',
     '@media (max-width: 782px)',
-), 'The admin design layer must carry Delnavazan brand tokens and responsive dashboard styles.');
+), 'The admin design layer must carry Delnavazan brand tokens and responsive attention-inbox styles.');
 $expect(!str_contains($css, '@import'), 'The admin stylesheet must not import the public theme stylesheet.');
 $expect(str_contains($bootstrap, 'AdminShellController::register()'), 'The shell must remain registered by the plugin bootstrap.');
 

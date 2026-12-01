@@ -105,7 +105,7 @@ if ( str_contains( $menu, 'dzn-academy-operations' )
     || ! str_contains( $theme_operations, "'slug' => 'dzn-system-health'" )
     || ! str_contains( $menu, "add_menu_page('Delnavazan', 'Delnavazan', 'read', self::ROOT_SLUG" )
     || ! str_contains( $operations, '<h1>Overview</h1>' )
-    || ! str_contains( $operations, 'Today’s work is collected here.' ) ) {
+    || ! str_contains( $operations, 'Needs Attention' ) ) {
     throw new RuntimeException( 'The Overview dashboard must be the operational default without a second Operations route.' );
 }
 if ( ! str_contains( $operations, 'Absence reports needing administrator review' )
@@ -113,8 +113,8 @@ if ( ! str_contains( $operations, 'Absence reports needing administrator review'
     || ! str_contains( $operations, "'dzn-attendance-review'" )
     || ! str_contains( $operations, "'Review attendance'" )
     || ! str_contains( $operations, 'Classes needing schedule or integrity review' )
-    || ! str_contains( $operations, 'Confirm proposed time' )
-    || ! str_contains( $operations, 'Open class to change manually' ) ) {
+    || ! str_contains( $operations, "'Review class resolutions'" )
+    || ! str_contains( $operations, "'class_queue' => 'resolutions'" ) ) {
     throw new RuntimeException( 'Overview pending work must surface Student absences, class issues and class-time decisions.' );
 }
 if ( ! str_contains( (string) file_get_contents( $root . '/delnavazan-platform.php' ), 'RescheduleReviewController::register()' ) ) {
@@ -123,9 +123,9 @@ if ( ! str_contains( (string) file_get_contents( $root . '/delnavazan-platform.p
 if ( str_contains( file_get_contents( $root . '/delnavazan-platform.php' ), 'AdminDashboardController::register()' ) ) {
     throw new RuntimeException( 'The generic WordPress dashboard must not duplicate the Academy console.' );
 }
-if ( ! str_contains( $operations, "'booking_request_id' => (int) \$r->request_id" )
-    || ! str_contains( $operations, "'accepted_service_arrangement_id' => (int) \$r->arrangement_id" )
-    || ! str_contains( $operations, "'teacher_assignment_id' => (int) \$r->assignment_id" ) ) {
+if ( ! str_contains( $operations, "'booking_request_id' => (int) (\$details[0]['request_id'] ?? 0)" )
+    || ! str_contains( $operations, "'case_id' => \$caseId" )
+    || ! str_contains( $operations, "stageQueue((string) \$stage, 5)" ) ) {
     throw new RuntimeException( 'Journey links must carry authoritative record context to the next step' );
 }
 if ( str_contains( $operations, 'SELECT br.id request_id' )
@@ -133,20 +133,20 @@ if ( str_contains( $operations, 'SELECT br.id request_id' )
     || ! str_contains( $journey_read, 'SELECT br.id request_id' ) ) {
     throw new RuntimeException( 'Journey data must remain in its capability-gated application read projection, even when the Overview no longer renders journeys.' );
 }
-if ( ! str_contains( $operations, "private static function todayClasses(): void" )
+if ( ! str_contains( $operations, 'private static function classAttentionRows(): array' )
     || ! str_contains( $operations, "current_user_can('dzn_manage_lessons')" )
     || ! str_contains( $operations, '(new CoreReadService())->classOperatorRows()' )
-    || ! str_contains( $operations, 'Today’s classes' )
-    || ! str_contains( $operations, 'private static function scheduleDateInAcademyTimezone(object $row): string' )
+    || ! str_contains( $operations, 'Ready to schedule' )
+    || str_contains( $operations, 'private static function todayClasses(): void' )
     || str_contains( $operations, 'FROM {$p}lessons' )
     || ! str_contains( $core_read, 'public function lessonOperatorRows(): array' )
     || ! str_contains( $lesson_operations_read, "current_user_can('dzn_manage_lessons')" ) ) {
     throw new RuntimeException( 'Overview class state must reuse the existing capability-gated Classes projection.' );
 }
-if ( ! str_contains( $operations, '<th>Journey stage</th>' )
-    || ! str_contains( $operations, "'Identity unresolved'" )
-    || ! str_contains( $operations, "'Not accepted'" )
-    || ! str_contains( $operations, "'No Teacher Assignment'" )
+if ( ! str_contains( $operations, "'Bookings awaiting coordination'" )
+    || ! str_contains( $operations, "'Identities awaiting review'" )
+    || ! str_contains( $operations, "'Service arrangements awaiting acceptance'" )
+    || ! str_contains( $operations, "'Enrolments awaiting a Teacher assignment'" )
     || str_contains( $operations, "'#'.(int)\$r->request_id" )
     || str_contains( $operations, "'#'.(int)\$r->case_id" )
     || str_contains( $operations, "(string)\$r->request_state" )

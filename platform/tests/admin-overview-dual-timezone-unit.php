@@ -1,6 +1,6 @@
 <?php
 /**
- * Overview dual-timezone clock: the Academy time is dominant, the class's own
+ * Overview dual-timezone clock: the Academy time is dominant, the record's own
  * timezone is secondary, and an unsaved or invalid Academy policy never leaks the
  * policy default into the dashboard.
  */
@@ -15,16 +15,11 @@ $expect = static function (bool $ok, string $message): void { if (!$ok) throw ne
 
 $dual = new ReflectionMethod(AcademyOperationsController::class, 'dualClock');
 $dual->setAccessible(true);
-$classClock = new ReflectionMethod(AcademyOperationsController::class, 'classClock');
-$classClock->setAccessible(true);
 $short = new ReflectionMethod(AcademyOperationsController::class, 'zoneShortLabel');
 $short->setAccessible(true);
 
 $reset = static function (): void {
     AcademyClock::reset();
-    $reflection = new ReflectionProperty(AcademyOperationsController::class, 'academyTodayCache');
-    $reflection->setAccessible(true);
-    $reflection->setValue(null, null);
 };
 
 // The WordPress seams this resolver reads. A saved policy arrives through get_option;
@@ -79,15 +74,13 @@ $expect($clock['local'] === '24 Oct 18:00 Tehran', 'A local previous-day time ca
 // 6. Unknown instants stay empty; the caller keeps its own fallback label.
 $expect($dual->invoke(null, null, 'Asia/Tehran', false) === array('time' => '', 'zone' => '', 'local' => '', 'title' => ''), 'An unresolved instant must return empty strings, not an invented time');
 
-// 7. Class rows: the Academy time is dominant and the class zone is secondary.
+// 7. Intro requests awaiting a Teacher: the Academy time is dominant and the learner's slot
+// timezone is secondary, because that is exactly how the attention inbox renders the row.
 $reset();
-$row = (object) array('schedule_starts_at_utc' => '2026-10-24 09:00:00', 'schedule_timezone' => 'Asia/Tehran', 'schedule_label' => '2026-10-24 · 18:30 Asia/Tehran');
-$clock = $classClock->invoke(null, $row);
-$expect($clock['time'] === '19:00' && $clock['zone'] === 'Brisbane · 24 Oct', 'A dated class row must show the Academy time and date');
-$expect($clock['local'] === '12:30 Tehran', 'A class row must show the class timezone beneath the Academy time');
-
-$unscheduled = (object) array('schedule_starts_at_utc' => '', 'schedule_timezone' => '', 'schedule_label' => 'Not scheduled');
-$expect($classClock->invoke(null, $unscheduled)['time'] === 'Not scheduled', 'A row without an instant must keep its existing label');
+$clock = $dual->invoke(null, $instant, 'Asia/Tehran', true);
+$expect($clock['time'] === '19:00' && $clock['zone'] === 'Brisbane · 24 Oct', 'A dated intro request must show the Academy time and date');
+$expect($clock['local'] === '12:30 Tehran', 'An intro request must show the learner slot timezone beneath the Academy time');
+$expect($dual->invoke(null, null, 'Asia/Tehran', true)['time'] === '', 'A request without a UTC instant must let the caller keep its local label');
 
 // 8. Short zone labels stay readable and never rewrite fixed offsets.
 $expect($short->invoke(null, 'Australia/Brisbane') === 'Brisbane', 'A region zone must render as its city');

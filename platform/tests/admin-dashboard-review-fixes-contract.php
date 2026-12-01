@@ -32,7 +32,13 @@ $contains($queueRead, array(
 ), 'Pipeline and queue must share one eligible stage rule source.');
 $expect(!str_contains($dashboardRead, 'SUM(cc.id IS NULL)'), 'Dashboard pipeline must not sum joined rows.');
 $contains($dashboardRead, array('new AcademyJourneyReadService())->stageCounts()'), 'Dashboard must use the shared queue stage counts.');
-$contains($dashboard, array('AcademyJourneyReadService::PIPELINE_STAGES'), 'Dashboard labels must come from the shared stage map.');
+// The Overview no longer renders a pipeline strip: it reads the shared stage counts and opens the
+// stage that needs work. It must not keep a second stage-label map of its own.
+$contains($dashboard, array(
+    "\$pipeline = (array) (\$summary['pipeline'] ?? array())",
+    '$journey->stageQueue(',
+), 'The attention inbox must read the shared stage counts and the exact stage records.');
+$expect(!str_contains($dashboard, 'PIPELINE_STAGES'), 'The Overview must not duplicate the shared stage label map.');
 
 // A resolved item must leave the Overview. The assignment stage may only count an Enrolment that is
 // still open, and the post-intro card may only count provisioning that has not completed — a later
@@ -75,11 +81,12 @@ $contains($statementAdmin, array(
 ), 'Reconciliation differences must use a class label/link and currency formatting.');
 $expect(!str_contains($statementAdmin, "(string)\$difference['lesson_id']"), 'Reconciliation must not print the raw lesson ID.');
 
-// 4. KPI cards without data access are non-links.
+// 4. The Overview counts are attention totals, not restricted KPI tiles.
 $contains($dashboard, array(
-    '$isLink = $value !== null',
-    'dzn-kpi--restricted',
-), 'Restricted KPI cards must render as non-links.');
-$expect(!str_contains($dashboard, '$isLink = str_starts_with($target'), 'KPI link state must depend on data access, not only the target URL.');
+    'dzn-attention-stat',
+    "'Open', \$total",
+    'dzn-badge dzn-badge--red',
+), 'The attention inbox must show its own open/urgent/waiting totals.');
+$expect(!str_contains($dashboard, 'dzn-kpi'), 'The Overview must not render KPI tiles beside the attention inbox.');
 
 echo "Admin dashboard review fixes contract passed\n";

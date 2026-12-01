@@ -37,7 +37,9 @@ final class RescheduleReviewController {
         }catch(\Throwable $e){
             $status='error';
         }
-        $url=add_query_arg(array('page'=>'dzn-academy-dashboard','reschedule_status'=>$status),admin_url('admin.php')).'#dzn-pending-reschedules';
+        // The Overview no longer renders a reschedule queue, so return the operator to the
+        // canonical class workspace that owns class time changes.
+        $url=add_query_arg(array('page'=>'dzn-enrolment-workspace','type'=>'class','reschedule_status'=>$status),admin_url('admin.php'));
         wp_safe_redirect($url);exit;
     }
 }

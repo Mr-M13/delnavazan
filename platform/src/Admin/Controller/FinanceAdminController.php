@@ -21,6 +21,7 @@ use Delnavazan\Platform\Core\Application\Finance\Read\TeacherStatementReadServic
 use Delnavazan\Platform\Core\Application\Finance\Reporting\{StripeRefundAssessmentService,StudentReceiptsReportService};
 use Delnavazan\Platform\Core\Application\Finance\Statements\{StatementPeriod,StatementTemplateRule,StatementTemplateService,TeacherStatementBatchService,TeacherStatementBatchWorkflowService,TeacherStatementDisbursementAuthority,TeacherStatementEmailService,TeacherStatementScheduleService};
 use Delnavazan\Platform\Core\Application\Finance\TeacherStatementService;
+use Delnavazan\Platform\Core\Application\RefundReviewReadService;
 use Delnavazan\Platform\Core\Application\RefundReviewService;
 use Delnavazan\Platform\Core\Support\PersianCalendar;
 use Delnavazan\Platform\Core\Infrastructure\Repository\{CommercialAuthorityRepository,CourseRepository};
@@ -1347,6 +1348,15 @@ final class FinanceAdminController {
         }
         echo '</tbody></table>';
         echo '<h4>Refund review cases</h4>';
+        // A case is recorded for review, so an unresolved case that owns no review-required
+        // notification intent is a refund that was recorded without its alert reaching the outbox.
+        // The count is bounded: it never claims to be a total and never scans the whole table.
+        $notificationGaps = array('count' => 0, 'bounded' => false, 'limit' => 0);
+        try { $notificationGaps = (new RefundReviewReadService())->notificationGaps(100); } catch (\Throwable) { $notificationGaps = array('count' => 0, 'bounded' => false, 'limit' => 0); }
+        if ((int) ($notificationGaps['count'] ?? 0) > 0) {
+            $gapCount = (int) $notificationGaps['count'] . (!empty($notificationGaps['bounded']) ? ' or more' : '');
+            echo '<div class="notice notice-warning inline"><p><strong>Review alerts missing:</strong> ' . esc_html($gapCount) . ' unresolved refund review case(s) have no review-required notification intent recorded. Each case below is still authoritative; decide it here, and report the missing alert rather than assuming one was sent.</p></div>';
+        }
         echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>Case</th><th>Student</th><th>Offer / instalment</th><th>Amount</th><th>State</th><th>Note</th><th>Action</th></tr></thead><tbody>';
         if (!$reviews) echo '<tr><td colspan="7">No refund review case has been recorded.</td></tr>';
         foreach ($reviews as $review) {

@@ -32,7 +32,8 @@ final class TeacherStatementEmailService {
         private ?FinanceSettingsService $settings = null,
         private ?\Closure $statementLoader = null,
         private ?\Closure $lineLoader = null,
-        private ?\Closure $teacherLoader = null
+        private ?\Closure $teacherLoader = null,
+        private ?\Closure $ownStatementLoader = null
     ) {
         $this->statements ??= new TeacherStatementReadService();
         $this->read ??= new FinanceAdminReadService();
@@ -55,20 +56,35 @@ final class TeacherStatementEmailService {
 
     /** Queue the authenticated Teacher's own issued statement without granting finance-admin access. */
     public function enqueueOwn(int $statementId, bool $retry = false): array {
-        $owned = false;
-        foreach ($this->statements->ownStatements() as $statement) {
-            if ((int) ($statement['statement_id'] ?? 0) === $statementId) { $owned = true; break; }
+        try {
+            // Ownership is enforced at the teacher read boundary: a foreign or unknown statement fails
+            // closed and is reported exactly like a missing statement.
+            $statement = $this->loadOwnStatement($statementId);
+            $teacher = $this->loadOwnTeacher();
+        } catch (\InvalidArgumentException $error) {
+            $reason = trim($error->getMessage()) === 'finance_statement_not_found' ? 'statement_not_found' : 'teacher_onboarding_required';
+            return $this->outcome(false, $reason, null, null);
         }
-        if (!$owned) return $this->outcome(false, 'statement_not_found', null, null);
-        return $this->enqueueValidated($statementId, $retry);
+        return $this->enqueueValidated($statementId, $retry, $statement, $teacher);
     }
 
-    private function enqueueValidated(int $statementId, bool $retry = false): array {
-        $statement = $this->loadStatement($statementId);
+    /**
+     * The portal status for one enqueue outcome, shared by the teacher self-service and administrator
+     * actions so both read the same explicit keys.
+     *
+     * Success is decided only by `queued`. `reason`, `intent_id` and `state` carry the detail; the
+     * outcome never carries an `ok` key, and a caller must never assume one.
+     */
+    public static function uiStatus(array $outcome): string {
+        return !empty($outcome['queued']) ? 'queued' : 'failed';
+    }
+
+    private function enqueueValidated(int $statementId, bool $retry = false, ?array $statement = null, ?array $teacher = null): array {
+        $statement ??= $this->loadStatement($statementId);
         if ((string) ($statement['state'] ?? '') !== 'issued') {
             return $this->outcome(false, 'statement_not_issued', null, null);
         }
-        $teacher = $this->loadTeacher((int) $statement['teacher_id']);
+        $teacher ??= $this->loadTeacher((int) $statement['teacher_id']);
         $to = trim((string) ($teacher['email'] ?? ''));
         $valid = function_exists('is_email') ? (bool) is_email($to) : filter_var($to, FILTER_VALIDATE_EMAIL) !== false;
         if ($to === '' || !$valid) {
@@ -152,6 +168,15 @@ final class TeacherStatementEmailService {
     private function loadStatement(int $id): array {
         return $this->statementLoader !== null ? (array) ($this->statementLoader)($id) : $this->statements->statement($id);
     }
+    private function loadOwnStatement(int $id): array {
+        return $this->ownStatementLoader !== null ? (array) ($this->ownStatementLoader)($id) : $this->statements->ownStatement($id);
+    }
+    private function loadOwnTeacher(): array {
+        return $this->statements->ownTeacherIdentity();
+    }
+    private function loadOwnLines(int $id): array {
+        return $this->statements->statementLines($id);
+    }
     private function loadLines(int $id): array {
         return $this->lineLoader !== null ? (array) ($this->lineLoader)($id) : $this->read->statementLines($id);
     }
@@ -211,9 +236,12 @@ final class TeacherStatementEmailService {
         $reason = 'statement_email_transport_failed';
         try {
             if ($actor > 0) wp_set_current_user($actor);
-            $statement = $this->loadStatement((int) $intent->statement_id);
-            $teacher = $this->loadTeacher((int) $statement['teacher_id']);
-            $lines = $this->loadLines((int) $intent->statement_id);
+            // Read through the boundary that authorised the queue: an intent created by the statement's
+            // own Teacher is served by the teacher-scoped seam, an administrator intent by the admin seam.
+            $own = $this->statements->hasOwnTeacherAuthority($actor, (int) $intent->teacher_id);
+            $statement = $own ? $this->loadOwnStatement((int) $intent->statement_id) : $this->loadStatement((int) $intent->statement_id);
+            $teacher = $own ? $this->loadOwnTeacher() : $this->loadTeacher((int) $statement['teacher_id']);
+            $lines = $own ? $this->loadOwnLines((int) $intent->statement_id) : $this->loadLines((int) $intent->statement_id);
             $template = $this->settings->template();
             $academy = function_exists('get_bloginfo') ? (string) get_bloginfo('name') : 'Delnavazan';
             $academy = $academy !== '' ? $academy : 'Delnavazan';

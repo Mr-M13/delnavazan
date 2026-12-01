@@ -10,16 +10,22 @@ namespace Delnavazan\Platform\Core\Application\Finance;
  * does not exist on a spring-forward day pays nothing, and the repeated fall-back hour is anchored
  * once. Boundaries are half-open (`[start, end)`); overlapping windows are merged
  * before money is calculated and the highest percentage wins each minute, so bonuses never stack.
+ *
+ * Every window is validated through GoldenHourWindowDefinition before a single minute is measured,
+ * so a blank or malformed stored definition is refused with one controlled code that names the
+ * policy version and the window instead of paying zero or letting a date parse error escape.
  */
 final class GoldenHourCalculator {
     /**
      * @param list<array{weekdays:list<int>,start:string,end:string,bonus_basis_points:int}> $windows
      * @return array{total_seconds:int,eligible_seconds:int,eligible_minutes:int,seconds_by_basis_points:array<int,int>,highest_basis_points:int}
      */
-    public static function eligibility(string $startsAtUtc, string $endsAtUtc, array $windows, string $timezone): array {
+    public static function eligibility(string $startsAtUtc, string $endsAtUtc, array $windows, string $timezone, string $policyLabel = ''): array {
         if (!GoldenHourRule::utc($startsAtUtc) || !GoldenHourRule::utc($endsAtUtc) || $endsAtUtc <= $startsAtUtc) {
             throw new \InvalidArgumentException('golden_hour_interval_invalid');
         }
+        // The validated shape is the same one the pay service stores and the projection presents.
+        $windows = GoldenHourWindowDefinition::normalizeList($windows, $policyLabel, $timezone);
         $utc = new \DateTimeZone('UTC');
         $lessonStart = (new \DateTimeImmutable($startsAtUtc, $utc))->getTimestamp();
         $lessonEnd = (new \DateTimeImmutable($endsAtUtc, $utc))->getTimestamp();
@@ -96,9 +102,9 @@ final class GoldenHourCalculator {
      * @param list<array{weekdays:list<int>,start:string,end:string,bonus_basis_points:int}> $windows
      * @return array{total_seconds:int,eligible_seconds:int,eligible_minutes:int,seconds_by_basis_points:array<int,int>,highest_basis_points:int,bonus_minor:int,total_minor:int,breakdown:list<array{basis_points:int,seconds:int,minutes:int,bonus_minor:int}>}
      */
-    public static function calculate(int $baseAmountMinor, string $startsAtUtc, string $endsAtUtc, array $windows, string $timezone): array {
+    public static function calculate(int $baseAmountMinor, string $startsAtUtc, string $endsAtUtc, array $windows, string $timezone, string $policyLabel = ''): array {
         if ($baseAmountMinor < 0) throw new \InvalidArgumentException('golden_hour_amount_invalid');
-        $eligibility = self::eligibility($startsAtUtc, $endsAtUtc, $windows, $timezone);
+        $eligibility = self::eligibility($startsAtUtc, $endsAtUtc, $windows, $timezone, $policyLabel);
         $denominator = $eligibility['total_seconds'] * GoldenHourRule::BASIS_POINTS_SCALE;
         $bonus = 0;
         $breakdown = array();

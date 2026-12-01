@@ -26,7 +26,7 @@ final class GoldenHourTeacherWindowProjection {
             return self::result('unavailable',$policy,$teacherTimezone,'',self::bands(array()),array());
         }
         $enabled=!empty($policy['enabled']);
-        $periods=self::periods($policy);
+        $periods=self::periods($policy,$policyTimezone);
         $weekdays=array_values(array_unique(array_map('intval',(array)($policy['weekdays']??array(1,2,3,4,5,6,7)))));
         if($weekdays===array())$weekdays=array(1,2,3,4,5,6,7);
         // The current editor stores one row per weekday group in `rules`. Honour every row that its
@@ -40,7 +40,9 @@ final class GoldenHourTeacherWindowProjection {
                 if($ruleWeekdays===array())$ruleWeekdays=$weekdays;
                 $ruleStart=trim((string)($rule['start']??''));
                 $ruleEnd=trim((string)($rule['end']??''));
-                if(!self::time($ruleStart)||!self::time($ruleEnd)||$ruleStart===$ruleEnd)continue;
+                // The same validated window shape the pay calculator reads. A row that cannot name a
+                // real window is not presented as one, and it is never reinterpreted here.
+                if(!GoldenHourWindowDefinition::complete(array('weekdays'=>$ruleWeekdays,'timezone'=>$policyTimezone,'start'=>$ruleStart,'end'=>$ruleEnd,'bonus_basis_points'=>(int)($rule['bonus_basis_points']??0))))continue;
                 $ruleSets[]=array(
                     'weekdays'=>$ruleWeekdays,
                     'periods'=>array(array('start'=>$ruleStart,'end'=>$ruleEnd)),
@@ -179,25 +181,25 @@ final class GoldenHourTeacherWindowProjection {
     }
 
     /** @return list<array{start:string,end:string}> */
-    private static function periods(array $policy):array{
+    private static function periods(array $policy,string $policyTimezone):array{
+        $weekdays=array_values(array_unique(array_map('intval',(array)($policy['weekdays']??array(1,2,3,4,5,6,7)))));
+        if($weekdays===array())$weekdays=array(1,2,3,4,5,6,7);
+        // The shared validated window shape, so a stored period cannot reach the resolver unreadable.
+        $readable=static fn(string $start,string $end):bool=>GoldenHourWindowDefinition::complete(array('weekdays'=>$weekdays,'timezone'=>$policyTimezone,'start'=>$start,'end'=>$end,'bonus_basis_points'=>0));
         $periods=array();
         foreach((array)($policy['periods']??array())as$period){
             if(!is_array($period))continue;
             $start=trim((string)($period['start']??''));
             $end=trim((string)($period['end']??''));
-            if(self::time($start)&&self::time($end)&&$start!==$end)$periods[]=array('start'=>$start,'end'=>$end);
+            if($readable($start,$end))$periods[]=array('start'=>$start,'end'=>$end);
         }
         if($periods===array()&&!empty($policy['rules_configured']))return array();
         if($periods===array()){
             $start=trim((string)($policy['start']??''));
             $end=trim((string)($policy['end']??''));
-            if(self::time($start)&&self::time($end)&&$start!==$end)$periods[]=array('start'=>$start,'end'=>$end);
+            if($readable($start,$end))$periods[]=array('start'=>$start,'end'=>$end);
         }
         return $periods;
-    }
-
-    private static function time(string $value):bool{
-        return preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D',$value)===1||$value==='24:00';
     }
 
     private static function zone(string $timezone):?\DateTimeZone{

@@ -21,6 +21,7 @@ use Delnavazan\Platform\Core\Application\Finance\Read\TeacherStatementReadServic
 use Delnavazan\Platform\Core\Application\Finance\Reporting\{StripeRefundAssessmentService,StudentReceiptsReportService};
 use Delnavazan\Platform\Core\Application\Finance\Statements\{StatementPeriod,StatementTemplateRule,StatementTemplateService,TeacherStatementBatchService,TeacherStatementBatchWorkflowService,TeacherStatementDisbursementAuthority,TeacherStatementEmailService,TeacherStatementScheduleService};
 use Delnavazan\Platform\Core\Application\Finance\TeacherStatementService;
+use Delnavazan\Platform\Core\Application\RefundReviewReadService;
 use Delnavazan\Platform\Core\Application\RefundReviewService;
 use Delnavazan\Platform\Core\Support\PersianCalendar;
 use Delnavazan\Platform\Core\Infrastructure\Repository\{CommercialAuthorityRepository,CourseRepository};
@@ -1347,6 +1348,15 @@ final class FinanceAdminController {
         }
         echo '</tbody></table>';
         echo '<h4>Refund review cases</h4>';
+        // A case is recorded for review, so an unresolved case that owns no review-required
+        // notification intent is a refund that was recorded without its alert reaching the outbox.
+        // The count is bounded: it never claims to be a total and never scans the whole table.
+        $notificationGaps = array('count' => 0, 'bounded' => false, 'limit' => 0);
+        try { $notificationGaps = (new RefundReviewReadService())->notificationGaps(100); } catch (\Throwable) { $notificationGaps = array('count' => 0, 'bounded' => false, 'limit' => 0); }
+        if ((int) ($notificationGaps['count'] ?? 0) > 0) {
+            $gapCount = (int) $notificationGaps['count'] . (!empty($notificationGaps['bounded']) ? ' or more' : '');
+            echo '<div class="notice notice-warning inline"><p><strong>Review alerts missing:</strong> ' . esc_html($gapCount) . ' unresolved refund review case(s) have no review-required notification intent recorded. Each case below is still authoritative; decide it here, and report the missing alert rather than assuming one was sent.</p></div>';
+        }
         echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>Case</th><th>Student</th><th>Offer / instalment</th><th>Amount</th><th>State</th><th>Note</th><th>Action</th></tr></thead><tbody>';
         if (!$reviews) echo '<tr><td colspan="7">No refund review case has been recorded.</td></tr>';
         foreach ($reviews as $review) {
@@ -1552,14 +1562,26 @@ final class FinanceAdminController {
         $current = $data['current_period'] ?? array('label_fa' => '', 'label' => '');
         $previous = $data['previous_period'] ?? array('label_fa' => '', 'label' => '');
         echo '<section class="dzn-finance-settings-section" id="teacher-payment-summary"><h3>Teacher payment summary</h3>';
-        echo '<p>Completed classes and teaching hours for this and the previous Persian month. <strong>Earned</strong> is the recorded payable snapshot plus its committed golden-hour bonus; <strong>paid</strong> is a recorded statement settlement. They are never merged.</p>';
+        echo '<p>Completed classes and teaching hours for this and the previous Persian month. <strong>Earned</strong> is the recorded payable snapshot plus its committed golden-hour bonus, on the <strong>Lesson occurrence date</strong>. <strong>Paid</strong> is a recorded statement settlement, on the <strong>payment date</strong>. The two bases answer different questions, so they are shown separately and never subtracted from each other. Every amount is read with the currency it recorded; two currencies are shown separately and never added together.</p>';
         echo '<p class="description">Current period: ' . esc_html((string)($current['label_fa'] ?? '')) . ' (' . esc_html((string)($current['start_utc'] ?? '')) . ' → ' . esc_html((string)($current['end_utc'] ?? '')) . ' UTC). Previous: ' . esc_html((string)($previous['label_fa'] ?? '')) . '.</p>';
         echo '<form method="get" class="dzn-finance-filter"><input type="hidden" name="page" value="' . esc_attr(self::MENU_SLUG) . '"><input type="hidden" name="tab" value="' . esc_attr(self::TAB_STATEMENTS) . '">';
         echo '<label for="teacher-q">Search teacher</label><input id="teacher-q" type="search" name="teacher_q" value="' . esc_attr($filters['q']) . '">';
-        echo '<label for="teacher-sort">Sort</label><select id="teacher-sort" name="teacher_sort"><option value="teacher"' . selected($filters['sort'], 'teacher', false) . '>Teacher</option><option value="hours"' . selected($filters['sort'], 'hours', false) . '>Teaching hours</option><option value="earned"' . selected($filters['sort'], 'earned', false) . '>Earned</option><option value="paid"' . selected($filters['sort'], 'paid', false) . '>Paid</option><option value="outstanding"' . selected($filters['sort'], 'outstanding', false) . '>Earned minus paid</option><option value="status"' . selected($filters['sort'], 'status', false) . '>Statement status</option></select>';
+        echo '<label for="teacher-sort">Sort</label><select id="teacher-sort" name="teacher_sort"><option value="teacher"' . selected($filters['sort'], 'teacher', false) . '>Teacher</option><option value="hours"' . selected($filters['sort'], 'hours', false) . '>Teaching hours</option><option value="earned"' . selected($filters['sort'], 'earned', false) . '>Earned (occurrence date)</option><option value="paid"' . selected($filters['sort'], 'paid', false) . '>Paid (payment date)</option><option value="statement"' . selected($filters['sort'], 'statement', false) . '>Latest statement amount</option><option value="status"' . selected($filters['sort'], 'status', false) . '>Statement status</option></select>';
         echo '<button class="button">Apply</button></form>';
-        echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>Teacher</th><th>Completed classes<br><small>current / previous</small></th><th>Teaching hours<br><small>current / previous</small></th><th>Base rate</th><th>Golden-hour bonus<br><small>current month</small></th><th>Earned<br><small>current month</small></th><th>Paid<br><small>current month</small></th><th>Latest payment</th><th>Latest statement</th></tr></thead><tbody>';
+        echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>Teacher</th><th>Completed classes<br><small>current / previous</small></th><th>Teaching hours<br><small>current / previous</small></th><th>Base rate</th><th>Golden-hour bonus<br><small>current month · occurrence date</small></th><th>Earned<br><small>current month · occurrence date</small></th><th>Paid<br><small>current month · payment date</small></th><th>Latest payment<br><small>payment date</small></th><th>Latest statement<br><small>statement period</small></th></tr></thead><tbody>';
         if (!$data['rows']) echo '<tr><td colspan="9">No active teacher matches these filters.</td></tr>';
+        // One money string per recorded currency; a figure never crosses currencies.
+        $moneyLines = static function (array $rows, string $amountKey): string {
+            $parts = array();
+            foreach ($rows as $entry) {
+                $currency = (string)($entry['currency'] ?? '');
+                if ($currency === '') { continue; }
+                $parts[] = PricingMoney::format((int)($entry[$amountKey] ?? 0), $currency);
+            }
+            return $parts === array() ? '—' : implode(' + ', $parts);
+        };
+        $currencyNote = static fn (array $row, string $stateKey): string => (string)($row[$stateKey] ?? '') === 'mixed'
+            ? '<br><small>Per currency · never summed</small>' : '';
         foreach ($data['rows'] as $row) {
             $url = add_query_arg(array('page' => self::MENU_SLUG, 'tab' => self::TAB_STATEMENTS, 'teacher_id' => (int)$row['teacher_id']), admin_url('admin.php')) . '#individual-statement-review';
             $currency = (string)$row['rate_currency'];
@@ -1568,11 +1590,12 @@ final class FinanceAdminController {
             echo '<td>' . (int)$row['current_lessons'] . ' / ' . (int)$row['previous_lessons'] . '</td>';
             echo '<td>' . esc_html(number_format((int)$row['current_minutes'] / 60, 1)) . ' / ' . esc_html(number_format((int)$row['previous_minutes'] / 60, 1)) . '</td>';
             echo '<td>' . esc_html($row['rate_minor'] === null ? 'Not configured' : $fmt((int)$row['rate_minor'], $currency)) . '<br><small>' . esc_html($row['rate_source']) . '</small></td>';
-            echo '<td>' . esc_html($fmt((int)$row['bonus_minor'], 'TOM')) . '</td>';
-            echo '<td><strong>' . esc_html($fmt((int)$row['earned_minor'], 'TOM')) . '</strong></td>';
-            echo '<td>' . esc_html($fmt((int)$row['paid_minor'], 'TOM')) . '</td>';
+            echo '<td>' . esc_html($moneyLines((array)$row['earned_by_currency'], 'bonus_minor')) . $currencyNote($row, 'earned_currency_state') . '</td>';
+            echo '<td><strong>' . esc_html($moneyLines((array)$row['earned_by_currency'], 'earned_minor')) . '</strong>' . $currencyNote($row, 'earned_currency_state') . '</td>';
+            echo '<td>' . esc_html($moneyLines((array)$row['paid_by_currency'], 'paid_minor')) . $currencyNote($row, 'paid_currency_state') . '</td>';
             echo '<td>' . esc_html($row['latest_paid_at'] !== '' ? $row['latest_paid_at'] : '—') . '</td>';
-            echo '<td><span class="dzn-finance-pill">' . esc_html($row['status_label']) . '</span>' . ($row['latest_statement_id'] > 0 ? '<br><small>#' . (int)$row['latest_statement_id'] . ' · ' . esc_html($row['latest_statement_period']) . '</small>' : '') . '</td></tr>';
+            $statementCurrency = (string)($row['latest_statement_currency'] ?? '');
+            echo '<td><span class="dzn-finance-pill">' . esc_html($row['status_label']) . '</span>' . ($row['latest_statement_id'] > 0 ? '<br><small>#' . (int)$row['latest_statement_id'] . ' · ' . esc_html($row['latest_statement_period']) . ('' !== $statementCurrency ? ' · ' . esc_html($statementCurrency) : '') . '</small>' : '') . '</td></tr>';
         }
         echo '</tbody></table>';
         if ((int)$data['pages'] > 1) {

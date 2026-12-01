@@ -17,6 +17,8 @@ use Delnavazan\Platform\Core\Application\{CommercialIdempotency,CommercialPaymen
 use Delnavazan\Platform\Core\Application\CommercialTermFundingService;
 use Delnavazan\Platform\Core\Application\Finance\{ManualPaymentSettlementService,ManualRefundService};
 use Delnavazan\Platform\Core\Application\PaymentRefundNotificationService;
+use Delnavazan\Platform\Core\Application\PaymentExecution\{PaymentExecutionSupport,PaymentExecutionWorkerContext};
+use Delnavazan\Platform\Core\Application\RefundReviewReadService;
 use Delnavazan\Platform\Core\Application\RefundReviewService;
 use Delnavazan\Platform\Core\Infrastructure\Repository\ManualRefundReservationRepository;
 use Delnavazan\Platform\Core\Support\Identifier;
@@ -292,5 +294,151 @@ $review = new RefundReviewService();
 $review->resolve((int) $refund['refund_review_id'], array('resolution_note' => 'Refund verified and completed manually.', 'evidence_channel' => 'staff_record', 'evidence_reference' => 'REFUND-RESOLVE', 'evidence_at' => gmdate('Y-m-d H:i:s')), dzn_r1_fix_key('refund-resolve'));
 $reviewRow = $wpdb->get_row($wpdb->prepare("SELECT state,resolution_note FROM {$p}refund_review_cases WHERE id=%d", (int) $refund['refund_review_id']));
 dzn_manual_runtime_assert($reviewRow !== null && (string) $reviewRow->state === 'resolved' && (string) $reviewRow->resolution_note === 'Refund verified and completed manually.', 'The manual refund review must resolve with its decision note');
+
+/*
+ * A recorded refund review is never silent. Every case — provider-ingested or human-recorded — is
+ * created *for review* with one append-only `opened` → `review_required` history and exactly one
+ * REFUND_REVIEW_REQUIRED intent, a replay adds nothing, resolve/dismiss stay human-only, and an
+ * unavailable outbox leaves the case and its history intact instead of losing the refund.
+ */
+$reviewEventTypes = static function (int $caseId) use ($wpdb, $p): array {
+    return $wpdb->get_col($wpdb->prepare(
+        "SELECT event_type FROM {$p}refund_review_events WHERE refund_review_id=%d ORDER BY event_sequence",
+        $caseId
+    )) ?: array();
+};
+$requireReviewIntentCount = static function (int $caseId, int $expected) use ($reviewIntents): void {
+    $recorded = array_keys($reviewIntents($caseId), 'REFUND_REVIEW_REQUIRED', true);
+    dzn_manual_runtime_assert(count($recorded) === $expected, 'The refund review case must own exactly ' . $expected . ' review-required intent(s), recorded: ' . count($recorded));
+};
+$purchaseId = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}commercial_purchases WHERE offer_id=%d", (int) $offer['offer_id']));
+dzn_manual_runtime_assert($purchaseId > 0, 'The refund review surface needs the accepted purchase');
+$reviewObligation = (int) dzn_r1_fix_obligation($offer, 2)['obligation_id'];
+$refundEvidenceWith = static function (int $amountMinor, string $label) use ($offer): int {
+    $ingest = (new CommercialPaymentService())->ingest(array(
+        'provider_key' => 'manual',
+        'provider_reference' => 'manual:refund:review-alerting:' . $label . ':' . wp_generate_uuid4(),
+        'evidence_kind' => 'refund',
+        'amount_minor' => $amountMinor,
+        'currency' => (string) $offer['currency'],
+        'obligation_reference' => (string) $offer['offer_uid'] . ':2',
+        'provider_occurred_at' => gmdate('Y-m-d H:i:s'),
+        'evidence_channel' => 'staff_record',
+        'evidence_reference' => 'refund-review-alerting:' . $label . ':' . wp_generate_uuid4(),
+        'evidence_at' => gmdate('Y-m-d H:i:s'),
+    ), dzn_r1_fix_key('refund-review-alerting-' . $label));
+    return (int) ($ingest['evidence_id'] ?? 0);
+};
+$reviewInput = static function (int $evidenceId, string $reference) use ($purchaseId, $reviewObligation, $offer): array {
+    return array(
+        'purchase_id' => $purchaseId, 'obligation_id' => $reviewObligation, 'evidence_id' => $evidenceId,
+        'kind' => 'refund', 'amount_minor' => null, 'currency' => (string) $offer['currency'],
+        'evidence_channel' => 'staff_record', 'evidence_reference' => $reference, 'evidence_at' => gmdate('Y-m-d H:i:s'),
+    );
+};
+
+/* 1. A human-recorded case is created for review, publishes one intent, and replays without a second alert. */
+$humanEvidence = $refundEvidenceWith(100, 'human');
+dzn_manual_runtime_assert($humanEvidence > 0, 'The human review proof needs accepted refund evidence');
+$humanKey = dzn_r1_fix_key('review-alerting-human');
+$humanCase = (new RefundReviewService())->recordRefundEvidence($reviewInput($humanEvidence, 'refund-review-alerting-human'), $humanKey);
+$humanReviewId = (int) $humanCase['refund_review_id'];
+dzn_manual_runtime_assert((string) $humanCase['state'] === 'review_required', 'A human-recorded refund review must be created for review, never left silently open');
+dzn_manual_runtime_assert($reviewEventTypes($humanReviewId) === array('opened', 'review_required'), 'A recorded refund review must keep exactly the opened → review_required history');
+$requireReviewIntentCount($humanReviewId, 1);
+dzn_manual_runtime_assert(wp_next_scheduled(PaymentRefundNotificationService::DISPATCH_HOOK, array(PaymentRefundNotificationService::REFUND_REVIEW_REQUIRED_EVENT, $humanReviewId)) !== false, 'A recorded refund review must queue the existing refund-review notification dispatch');
+
+$humanReplay = (new RefundReviewService())->recordRefundEvidence($reviewInput($humanEvidence, 'refund-review-alerting-human'), $humanKey);
+dzn_manual_runtime_assert(!empty($humanReplay['idempotent']) && (int) $humanReplay['refund_review_id'] === $humanReviewId, 'A replayed refund-review command must converge on the recorded case');
+dzn_manual_runtime_assert($reviewEventTypes($humanReviewId) === array('opened', 'review_required'), 'A replayed refund-review command must append no event');
+$requireReviewIntentCount($humanReviewId, 1);
+
+$secondRoute = '';
+try {
+    (new RefundReviewService())->routeForReview($humanReviewId, dzn_r1_fix_evidence('review-alerting-route'), dzn_r1_fix_key('review-alerting-route'));
+} catch (\Throwable $error) {
+    $secondRoute = $error->getMessage();
+}
+dzn_manual_runtime_assert($secondRoute === 'invalid_refund_review_state', 'A case already under review must refuse a second routing instead of publishing a second alert, got: ' . $secondRoute);
+$requireReviewIntentCount($humanReviewId, 1);
+
+$resolvedReview = (new RefundReviewService())->resolve($humanReviewId, array(
+    'resolution_note' => 'Synthetic human decision.', 'evidence_channel' => 'staff_record',
+    'evidence_reference' => 'refund-review-alerting-resolve', 'evidence_at' => gmdate('Y-m-d H:i:s'),
+), dzn_r1_fix_key('review-alerting-resolve'));
+dzn_manual_runtime_assert((string) $resolvedReview['state'] === 'resolved' && $resolvedReview['academic_consequence'] === null, 'A human resolution must keep the academic consequence unresolved');
+dzn_manual_runtime_assert($reviewEventTypes($humanReviewId) === array('opened', 'review_required', 'resolved'), 'A human resolution must append exactly one event to the history');
+$requireReviewIntentCount($humanReviewId, 1);
+dzn_manual_runtime_assert(in_array('REFUND_RESOLVED', $reviewIntents($humanReviewId), true), 'A human resolution must still publish the resolved intent');
+
+/* 2. Dismissal stays the human terminal decision and publishes no review-required alert. */
+$dismissEvidence = $refundEvidenceWith(200, 'dismiss');
+$dismissCase = (new RefundReviewService())->recordRefundEvidence($reviewInput($dismissEvidence, 'refund-review-alerting-dismiss'), dzn_r1_fix_key('review-alerting-dismiss'));
+$dismissReviewId = (int) $dismissCase['refund_review_id'];
+$dismissed = (new RefundReviewService())->dismiss($dismissReviewId, array(
+    'evidence_channel' => 'staff_record', 'evidence_reference' => 'refund-review-alerting-dismiss-decision',
+    'evidence_at' => gmdate('Y-m-d H:i:s'),
+), dzn_r1_fix_key('review-alerting-dismiss-decision'));
+dzn_manual_runtime_assert((string) $dismissed['state'] === 'dismissed', 'A human dismissal must remain available from review_required');
+dzn_manual_runtime_assert($reviewEventTypes($dismissReviewId) === array('opened', 'review_required', 'dismissed'), 'A human dismissal must append exactly one event and never invent a resolution');
+$requireReviewIntentCount($dismissReviewId, 1);
+
+/* 3. An unavailable notification outbox must never lose the refund case. */
+$offlineEvidence = $refundEvidenceWith(300, 'outbox-offline');
+$offlineEvidenceB = $refundEvidenceWith(500, 'outbox-offline-b');
+$offlineRenamed = $wpdb->query("RENAME TABLE {$p}platform_outbox TO {$p}platform_outbox_unavailable");
+dzn_manual_runtime_assert($offlineRenamed !== false, 'The outbox outage fixture must take the intent outbox offline');
+$priorSuppression = $wpdb->suppress_errors(true);
+try {
+    $survivor = (new RefundReviewService())->recordRefundEvidence($reviewInput($offlineEvidence, 'refund-review-alerting-outbox-offline'), dzn_r1_fix_key('review-alerting-outbox-offline'));
+    $survivorB = (new RefundReviewService())->recordRefundEvidence($reviewInput($offlineEvidenceB, 'refund-review-alerting-outbox-offline-b'), dzn_r1_fix_key('review-alerting-outbox-offline-b'));
+} finally {
+    $wpdb->suppress_errors($priorSuppression);
+    $wpdb->query("RENAME TABLE {$p}platform_outbox_unavailable TO {$p}platform_outbox");
+}
+$survivorId = (int) $survivor['refund_review_id'];
+dzn_manual_runtime_assert($survivorId > 0 && (string) $survivor['state'] === 'review_required', 'A failed notification intent must not lose the recorded refund review case');
+dzn_manual_runtime_assert($reviewEventTypes($survivorId) === array('opened', 'review_required'), 'A failed notification intent must still leave the append-only history intact');
+$requireReviewIntentCount($survivorId, 0);
+$requireReviewIntentCount((int) $survivorB['refund_review_id'], 0);
+
+$gaps = (new RefundReviewReadService())->notificationGaps(100);
+dzn_manual_runtime_assert((int) $gaps['count'] >= 2 && $gaps['bounded'] === false, 'Every unresolved case without a review-required intent must be counted by the operator diagnostic');
+$boundedGaps = (new RefundReviewReadService())->notificationGaps(1);
+dzn_manual_runtime_assert($boundedGaps['count'] === 1 && $boundedGaps['bounded'] === true, 'The operator diagnostic must report a bounded count instead of scanning every case');
+
+/* 4. The provider/system path is unchanged: one case, one intent, the same history. */
+$workerPrincipal = 0;
+$workerOption = 'dzn_platform_payment_worker_principal';
+$systemEvidence = $refundEvidenceWith(400, 'system');
+$workerReady = false;
+try {
+    dzn_manual_runtime_assert(get_role(PaymentExecutionSupport::WORKER_ROLE) !== null, 'The payment worker role must be provisioned for the system refund path');
+    $workerPrincipal = (int) wp_insert_user(array(
+        'user_login' => 'refund-worker-' . wp_generate_uuid4(),
+        'user_pass' => wp_generate_password(24),
+        'role' => PaymentExecutionSupport::WORKER_ROLE,
+    ));
+    dzn_manual_runtime_assert($workerPrincipal > 0, 'The system refund proof needs a payment worker principal');
+    update_option($workerOption, $workerPrincipal);
+    $systemCase = null;
+    (new PaymentExecutionWorkerContext())->run(static function () use (&$systemCase, $reviewInput, $systemEvidence): void {
+        $systemCase = (new RefundReviewService())->recordRefundEvidence(
+            array_merge($reviewInput($systemEvidence, 'dzn-test-refund-review-alerting:system'), array('evidence_channel' => 'provider_evidence')),
+            'dzn-test-refund-review-alerting:system',
+            true
+        );
+    });
+    $workerReady = true;
+    dzn_manual_runtime_assert(is_array($systemCase) && (string) $systemCase['state'] === 'review_required', 'A provider refund review must still be created for review');
+    $systemReviewId = (int) $systemCase['refund_review_id'];
+    dzn_manual_runtime_assert($reviewEventTypes($systemReviewId) === array('opened', 'review_required'), 'A provider refund review must keep one opened → review_required history');
+    $requireReviewIntentCount($systemReviewId, 1);
+} finally {
+    if ($workerPrincipal > 0) delete_option($workerOption);
+    if ($workerPrincipal > 0) require_once ABSPATH . 'wp-admin/includes/user.php';
+    if ($workerPrincipal > 0 && function_exists('wp_delete_user') && $workerReady) wp_delete_user($workerPrincipal);
+}
+dzn_manual_runtime_assert($workerReady, 'The provider refund review must record and alert exactly like the recorded path');
 
 echo "Finance manual payment runtime: PASS\n";

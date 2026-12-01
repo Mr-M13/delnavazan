@@ -96,9 +96,12 @@ final class TeacherDeliveryConfirmationService {
             ),'teacher-confirm-complete:'.$lessonId.':'.(int)$version->id.':'.$teacherId);
         }
 
-        // Finance is a separate orchestration seam. A missing rate or service-area fact leaves the
-        // Lesson Finance pending and never reverses the attendance/completion truth.
-        try{(new Finance\LessonFinanceOrchestrationService())->captureAfterCompletion($lessonId,'teacher_confirmation');}catch(\Throwable){}
+        // Finance is a separate orchestration seam. The seam proves the completion it is acting for,
+        // captures without granting this Teacher a Finance capability, and records a durable,
+        // operator-visible debt when capture cannot complete. A missing rate or service-area fact
+        // leaves the Lesson Finance pending and never reverses the attendance/completion truth.
+        try{(new Finance\LessonFinanceOrchestrationService())->captureAfterCompletion($lessonId,'teacher_confirmation');}
+        catch(\Throwable $error){error_log('[Delnavazan finance] teacher confirmation snapshot capture failed: '.$error->getMessage());}
 
         $effective=$guard->effective($lessonId);
         $lesson=$this->lessons->lesson($lessonId);

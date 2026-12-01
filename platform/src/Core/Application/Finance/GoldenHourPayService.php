@@ -130,7 +130,7 @@ final class GoldenHourPayService {
         if (!$base) return;
         $baseData = $this->decode($base);
         if ((string) ($baseData['currency'] ?? '') !== $currency) throw new \RuntimeException('golden_hour_currency_mismatch');
-        $calculation = $this->calculateFromRecordedPolicy($baseData, $correctedBaseMinor);
+        $calculation = self::recordedCalculation($baseData, $correctedBaseMinor);
         $data = array(
             'snapshot_id' => $snapshotId,
             'snapshot_correction_id' => $correctionId,
@@ -154,7 +154,7 @@ final class GoldenHourPayService {
             'eligible_seconds' => (int) $calculation['eligible_seconds'],
             'eligible_minutes' => (int) $calculation['eligible_minutes'],
             'window_breakdown' => wp_json_encode($calculation['breakdown'], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
-            'window_definitions' => wp_json_encode($calculation['window_definitions'], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
+            'window_definitions' => $calculation['window_definitions'] === null ? null : wp_json_encode($calculation['window_definitions'], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
             'total_bonus_minor' => (int) $calculation['bonus_minor'],
             'committed_total_minor' => (int) $calculation['total_minor'],
             'calculation_version' => GoldenHourRule::RULE_VERSION,
@@ -277,12 +277,16 @@ final class GoldenHourPayService {
                 'bonus_basis_points' => (int) $rule['bonus_basis_points'],
             );
         }
+        $policyLabel = 'policy version ' . (int) $policy['setting_version'];
+        // The same validated shape is stored, corrected and presented. A policy row that cannot name
+        // a real window refuses the capture instead of committing a zero or unreadable bonus.
+        $windows = GoldenHourWindowDefinition::normalizeList($windows, $policyLabel, (string) $policy['timezone']);
         $resolved['window_definitions'] = $windows;
         if ($windows === array()) {
             $resolved['outcome'] = GoldenHourRule::OUTCOME_ZERO;
             return $resolved;
         }
-        $calculation = GoldenHourCalculator::calculate($baseAmountMinor, $occurrence, (string) $context['occurrence_ends_at_utc'], $windows, (string) $policy['timezone']);
+        $calculation = GoldenHourCalculator::calculate($baseAmountMinor, $occurrence, (string) $context['occurrence_ends_at_utc'], $windows, (string) $policy['timezone'], $policyLabel);
         $resolved['eligible_seconds'] = (int) $calculation['eligible_seconds'];
         $resolved['eligible_minutes'] = (int) $calculation['eligible_minutes'];
         $resolved['bonus_minor'] = (int) $calculation['bonus_minor'];
@@ -292,26 +296,41 @@ final class GoldenHourPayService {
         return $resolved;
     }
 
-    /** @return array{bonus_minor:int,total_minor:int,eligible_minutes:int,eligible_seconds:int,breakdown:array,window_definitions:array,outcome:string,review_reason:?string} */
-    private function calculateFromRecordedPolicy(array $recorded, int $baseAmountMinor): array {
-        $windows = json_decode((string) ($recorded['window_definitions'] ?? '[]'), true);
-        $windows = is_array($windows) ? $windows : array();
-        if ($windows === array()) {
-            $breakdown = json_decode((string) ($recorded['window_breakdown'] ?? '[]'), true);
-            $breakdown = is_array($breakdown) ? $breakdown : array();
-            foreach ($breakdown as $group) {
-                $basisPoints = (int) ($group['basis_points'] ?? 0);
-                if ($basisPoints <= 0) continue;
-                $windows[] = array(
-                    'source' => (string) ($recorded['service_area_key'] ?? ''),
-                    'timezone' => (string) ($recorded['policy_timezone'] ?? GoldenHourRule::GLOBAL_IRAN_TIMEZONE),
-                    'weekdays' => array_values(array_map('intval', (array) ($group['weekdays'] ?? array(1,2,3,4,5,6,7)))),
-                    'start' => (string) ($group['window_start'] ?? '00:00'),
-                    'end' => (string) ($group['window_end'] ?? '24:00'),
-                    'bonus_basis_points' => $basisPoints,
-                );
-            }
+    /**
+     * Recalculate a committed detail against its recorded window definitions.
+     *
+     * This is the only calculation a correction may run, and it is pure so the refusal it raises is
+     * provable without a database. The recorded definition list is the authority: a definition that
+     * is blank or malformed is refused with one controlled code that names the policy version and the
+     * window, never a raw date-parsing error and never a silent zero. Only a detail that already
+     * recorded zero eligible seconds may restate zero bonus without a readable window, because the
+     * recorded facts then fix the answer on their own.
+     *
+     * @return array{bonus_minor:int,total_minor:int,eligible_minutes:int,eligible_seconds:int,breakdown:array,window_definitions:?array,outcome:string,review_reason:?string}
+     */
+    public static function recordedCalculation(array $recorded, int $baseAmountMinor, string $policyLabel = ''): array {
+        if ($policyLabel === '') {
+            $policyLabel = 'policy version ' . (int) ($recorded['policy_setting_version'] ?? 0)
+                . ' (global version ' . (int) ($recorded['global_policy_setting_version'] ?? 0) . ')';
         }
+        $raw = $recorded['window_definitions'] ?? null;
+        if (is_string($raw)) {
+            $decoded = $raw === '' ? null : json_decode($raw, true);
+            $raw = is_array($decoded) ? $decoded : null;
+        }
+        if (!is_array($raw)) {
+            // The record cannot name the window it was calculated from. If it also recorded no
+            // eligible second, the recorded facts alone fix the corrected bonus at zero.
+            if ((int) ($recorded['eligible_seconds'] ?? 0) === 0) {
+                return array('bonus_minor'=>0,'total_minor'=>$baseAmountMinor,'eligible_minutes'=>0,'eligible_seconds'=>0,'breakdown'=>array(),'window_definitions'=>null,'outcome'=>(string) ($recorded['calculation_outcome'] ?? GoldenHourRule::OUTCOME_NO_OVERLAP),'review_reason'=>$recorded['review_reason'] ?? null);
+            }
+            throw new FinanceRefusalException(
+                GoldenHourWindowDefinition::REFUSAL_CODE,
+                'Golden-hour ' . $policyLabel . ' records eligible time but no readable window definition; correct the recorded policy before this bonus is recalculated.',
+                array('policy' => $policyLabel, 'window' => 0, 'shape' => '<missing>', 'problem' => 'definition_missing')
+            );
+        }
+        $windows = GoldenHourWindowDefinition::normalizeList($raw, $policyLabel, (string) ($recorded['policy_timezone'] ?? ''));
         if ($windows === array()) {
             return array('bonus_minor'=>0,'total_minor'=>$baseAmountMinor,'eligible_minutes'=>0,'eligible_seconds'=>0,'breakdown'=>array(),'window_definitions'=>array(),'outcome'=>(string) ($recorded['calculation_outcome'] ?? GoldenHourRule::OUTCOME_NO_OVERLAP),'review_reason'=>$recorded['review_reason'] ?? null);
         }
@@ -320,7 +339,8 @@ final class GoldenHourPayService {
             (string) $recorded['lesson_starts_at_utc'],
             (string) $recorded['lesson_ends_at_utc'],
             $windows,
-            (string) ($windows[0]['timezone'] ?? GoldenHourRule::GLOBAL_IRAN_TIMEZONE)
+            (string) ($windows[0]['timezone'] ?? GoldenHourRule::GLOBAL_IRAN_TIMEZONE),
+            $policyLabel
         );
         return array(
             'bonus_minor' => (int) $calculation['bonus_minor'],
@@ -337,8 +357,16 @@ final class GoldenHourPayService {
     private function decode(object $row): array {
         $breakdown = json_decode((string) ($row->window_breakdown ?? '[]'), true);
         $breakdown = is_array($breakdown) ? $breakdown : array();
-        $windowDefinitions = json_decode((string) ($row->window_definitions ?? '[]'), true);
-        $windowDefinitions = is_array($windowDefinitions) ? $windowDefinitions : array();
+        // A missing or unparseable definition is not an empty list: the correction path must refuse
+        // it (or restate a recorded zero) instead of recalculating against an invented window.
+        $recordedDefinitions = $row->window_definitions ?? null;
+        $windowDefinitions = null;
+        if (is_array($recordedDefinitions)) {
+            $windowDefinitions = $recordedDefinitions;
+        } elseif ($recordedDefinitions !== null && (string) $recordedDefinitions !== '') {
+            $decoded = json_decode((string) $recordedDefinitions, true);
+            $windowDefinitions = is_array($decoded) ? $decoded : null;
+        }
         $highest = 0;
         foreach ($breakdown as $group) $highest = max($highest, (int) ($group['basis_points'] ?? 0));
         return array(
@@ -420,6 +448,9 @@ final class GoldenHourPayService {
     /** Display the applied policy windows in the teacher's own timezone for their schedule. */
     private function teacherWindowDisplay(array $windows, string $lessonStartsAtUtc, ?string $teacherTimezone): string {
         if ($windows === array() || $lessonStartsAtUtc === '') return '';
+        // A stored definition that is not a readable window is never presented as one: the pay paths
+        // refuse it, and the display skips it instead of inventing a window.
+        if (!GoldenHourRule::utc($lessonStartsAtUtc)) return '';
         $utc = new \DateTimeZone('UTC');
         $lesson = new \DateTimeImmutable($lessonStartsAtUtc, $utc);
         $teacherZone = null;
@@ -428,14 +459,12 @@ final class GoldenHourPayService {
         }
         $items = array();
         foreach ($windows as $window) {
-            $timezone = (string) ($window['timezone'] ?? '');
-            if ($timezone === '' || !in_array($timezone, timezone_identifiers_list(), true)) continue;
-            $zone = new \DateTimeZone($timezone);
+            // The same validated shape the calculator and the projection use.
+            if (!GoldenHourWindowDefinition::complete($window)) continue;
+            $zone = new \DateTimeZone((string) $window['timezone']);
             $date = $lesson->setTimezone($zone)->format('Y-m-d');
             $startTime = (string) ($window['start'] ?? '');
             $endTime = (string) ($window['end'] ?? '');
-            if (preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D', $startTime) !== 1) continue;
-            if (preg_match('/^(?:(?:[01][0-9]|2[0-3]):[0-5][0-9]|24:00)$/D', $endTime) !== 1) continue;
             // The same resolver the calculator uses: a spring-forward gap cannot present a window
             // that will not pay, and the repeated fall-back hour is anchored once.
             foreach (GoldenHourWindowResolver::forLocalDate($date, $startTime, $endTime, $zone) as $interval) {

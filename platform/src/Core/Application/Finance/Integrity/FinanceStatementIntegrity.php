@@ -5,12 +5,16 @@ use Delnavazan\Platform\Core\Application\Finance\{FinanceRule,FinanceSupport};
 use Delnavazan\Platform\Core\Infrastructure\Repository\{FinancePayabilityRepository,FinanceSnapshotRepository,FinanceStatementRepository};
 
 /**
- * Pure, non-mutating proof of a statement's recorded totals, its line set and its derivation (§10.3).
+ * Pure, non-mutating proof of a statement's recorded totals, its line set, its owner and its derivation (§10.3).
  *
  * `assertTotals()` recomputes every total and the `derivation_digest` from the stored lines and compares
- * them exactly with the recorded values. Any inequality fails closed with `statement_totals_mismatch` or
- * `statement_derivation_mismatch`; it never adjusts a total, never re-sums into the record and never
- * silently drops a line.
+ * them exactly with the recorded values. Any inequality fails closed with `statement_totals_mismatch`,
+ * `statement_derivation_mismatch` or `statement_owner_mismatch`; it never adjusts a total, never re-sums
+ * into the record and never silently drops a line.
+ *
+ * The derivation digest is versioned by the statement's own recorded `rule_version`: a v2 statement binds
+ * its owner, timezone representation and every line's owner, while a v1 row recorded before that binding
+ * still re-proves itself under the v1 field set. Existing statements are never invalidated or rewritten.
  */
 final class FinanceStatementIntegrity {
     public static function lineDigest(object $line):string{
@@ -25,12 +29,30 @@ final class FinanceStatementIntegrity {
         }
         return FinanceSupport::digest(FinanceRule::STATEMENT_LINE_DIGEST_FIELDS,$values);
     }
-    /** §10.2: the statement's derivation digest over its recorded period, currency and ordered lines. */
+    /**
+     * The digest version a recorded statement re-proves itself under.
+     *
+     * `null` means the recorded `rule_version` is not a declared statement version, so the row can never
+     * be re-proved and `assertTotals()` refuses it instead of guessing a formula.
+     */
+    public static function derivationVersion(object $statement):?string{
+        $rule=(string)($statement->rule_version??'');
+        if($rule===FinanceRule::STATEMENT_RULE_VERSION)return 'v2';
+        if($rule===FinanceRule::STATEMENT_LEGACY_RULE_VERSION)return 'v1';
+        return null;
+    }
+    /**
+     * §10.2 (v2): the digest over the recorded owner, period, currency, timezone representation and
+     * ordered lines, with every line's own owner bound in.
+     */
     public static function derivationDigest(object $statement,array $lines):string{
         $ordered=array();
-        foreach($lines as $line)$ordered[]=array('line_sequence'=>(int)$line->line_sequence,'lesson_id'=>(int)$line->lesson_id,'line_digest'=>(string)$line->derivation_digest);
-        return FinanceSupport::digest(array('period_start_utc','period_end_utc','currency','statement_version','rule_version','line_count','payable_amount_minor','excluded_archived_count','lines'),array(
+        foreach($lines as $line)$ordered[]=array('line_sequence'=>(int)$line->line_sequence,'lesson_id'=>(int)$line->lesson_id,'teacher_id'=>(int)$line->teacher_id,'line_digest'=>(string)$line->derivation_digest);
+        return FinanceSupport::digest(FinanceRule::STATEMENT_DIGEST_FIELDS,array(
+            'teacher_id'=>(int)$statement->teacher_id,
             'period_start_utc'=>(string)$statement->period_start_utc,'period_end_utc'=>(string)$statement->period_end_utc,
+            'period_timezone'=>$statement->period_timezone===null?null:(string)$statement->period_timezone,
+            'period_label'=>$statement->period_label===null?null:(string)$statement->period_label,
             'currency'=>(string)$statement->currency,'statement_version'=>(int)$statement->statement_version,
             'rule_version'=>(string)$statement->rule_version,'line_count'=>(int)$statement->total_line_count,
             'payable_amount_minor'=>(int)$statement->payable_amount_minor,'excluded_archived_count'=>(int)$statement->excluded_archived_count,
@@ -38,8 +60,53 @@ final class FinanceStatementIntegrity {
         ));
     }
     /**
-     * Recompute the recorded totals and digest, compare exactly, and prove every line against its own
-     * snapshot, payability evaluation and currency.
+     * The v1 digest, kept only so a statement recorded under `finance_statement_v1` still re-proves from
+     * its own storage. It is never written by a new draft.
+     */
+    public static function legacyDerivationDigest(object $statement,array $lines):string{
+        $ordered=array();
+        foreach($lines as $line)$ordered[]=array('line_sequence'=>(int)$line->line_sequence,'lesson_id'=>(int)$line->lesson_id,'line_digest'=>(string)$line->derivation_digest);
+        return FinanceSupport::digest(FinanceRule::STATEMENT_LEGACY_DIGEST_FIELDS,array(
+            'period_start_utc'=>(string)$statement->period_start_utc,'period_end_utc'=>(string)$statement->period_end_utc,
+            'currency'=>(string)$statement->currency,'statement_version'=>(int)$statement->statement_version,
+            'rule_version'=>(string)$statement->rule_version,'line_count'=>(int)$statement->total_line_count,
+            'payable_amount_minor'=>(int)$statement->payable_amount_minor,'excluded_archived_count'=>(int)$statement->excluded_archived_count,
+            'lines'=>$ordered,
+        ));
+    }
+    /** The digest the recorded statement must reproduce under its own declared rule version, or `null`. */
+    public static function recordedDerivationDigest(object $statement,array $lines):?string{
+        return match(self::derivationVersion($statement)){
+            'v2'=>self::derivationDigest($statement,$lines),
+            'v1'=>self::legacyDerivationDigest($statement,$lines),
+            default=>null,
+        };
+    }
+    /** Whether the recorded `derivation_digest` reproduces under the statement's own declared version. */
+    public static function derivationMatches(object $statement,array $lines):bool{
+        $expected=self::recordedDerivationDigest($statement,$lines);
+        return $expected!==null&&hash_equals((string)$statement->derivation_digest,$expected);
+    }
+    /**
+     * Identity-only ownership diagnosis: which recorded lines name a Teacher other than the statement's
+     * own. It reads no amount, no rate and no lesson label, so an administrator can see the conflict
+     * without exposing compensation.
+     *
+     * @param iterable<object> $lines
+     * @return array{mismatched:bool,statement_teacher_id:int,line_sequences:list<int>,line_teacher_ids:list<int>}
+     */
+    public static function ownershipDiagnostic(object $statement,iterable $lines):array{
+        $owner=(int)$statement->teacher_id;$sequences=array();$teachers=array();
+        foreach($lines as $line){
+            if((int)$line->teacher_id===$owner)continue;
+            $sequences[]=(int)$line->line_sequence;$teachers[]=(int)$line->teacher_id;
+        }
+        return array('mismatched'=>$sequences!==array(),'statement_teacher_id'=>$owner,'line_sequences'=>$sequences,'line_teacher_ids'=>$teachers);
+    }
+    /**
+     * Recompute the recorded totals and digest, compare exactly, prove that every line belongs to the
+     * statement's own Teacher, and prove every line against its own snapshot, payability evaluation and
+     * currency.
      *
      * @return array<string,int|string> the recomputed totals
      */
@@ -53,8 +120,13 @@ final class FinanceStatementIntegrity {
         if((string)$statement->state==='issued'&&($statement->issued_at===null||$statement->issued_by===null))throw new \RuntimeException('statement_derivation_mismatch');
         if(in_array((string)$statement->state,array('draft','withdrawn'),true)&&($statement->issued_at!==null||$statement->issued_by!==null))throw new \RuntimeException('statement_derivation_mismatch');
         $lines=$statements->lines($statementId);
+        $statementTeacherId=(int)$statement->teacher_id;
         $total=0;$payable=0;$nonPayable=0;$pending=0;$amount=0;$currencies=array();
         foreach($lines as $line){
+            // §10.2: a statement's lines belong to the statement's own Teacher. A line naming another
+            // Teacher is a recorded ownership conflict and is refused before any total is computed, so a
+            // tampered statement can never carry — or later expose — another Teacher's line.
+            if((int)$line->teacher_id!==$statementTeacherId)throw new \RuntimeException('statement_owner_mismatch');
             $total++;
             $disposition=(string)$line->disposition;
             if(!FinanceRule::member($disposition,FinanceRule::DISPOSITIONS))throw new \RuntimeException('statement_derivation_mismatch');
@@ -77,7 +149,7 @@ final class FinanceStatementIntegrity {
         if(in_array((string)$statement->state,array('issued','paid','reversed'),true)&&(int)$statement->pending_line_count>0)throw new \RuntimeException('statement_derivation_mismatch');
         $recomputed=array('total_line_count'=>$total,'payable_line_count'=>$payable,'payable_amount_minor'=>$amount,'non_payable_line_count'=>$nonPayable,'pending_line_count'=>$pending);
         foreach($recomputed as $key=>$value)if((int)$statement->{$key}!==(int)$value)throw new \RuntimeException('statement_totals_mismatch');
-        if(!hash_equals((string)$statement->derivation_digest,self::derivationDigest($statement,$lines)))throw new \RuntimeException('statement_derivation_mismatch');
+        if(!self::derivationMatches($statement,$lines))throw new \RuntimeException('statement_derivation_mismatch');
         return $recomputed;
     }
     /** §10.1: the all-or-nothing timezone triple, proved exactly as the read model requires. */

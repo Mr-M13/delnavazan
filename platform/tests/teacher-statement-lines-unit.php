@@ -96,4 +96,86 @@ $assert($statement === $statementCopy || $statement['payable_amount_minor'] === 
 $assert($lines[0]['line_amount_minor'] === 4500000, 'Line amount must not be mutated by rendering');
 $assert($lines[1]['line_amount_minor'] === 0, 'Non-payable line amount must remain zero');
 
+// ---------------------------------------------------------------- statement owner + digest binding
+// The statement derivation digest is versioned. A v2 statement binds its owner, its recorded timezone
+// representation and every line's owner; a v1 row recorded before that binding still re-proves itself,
+// so this change never invalidates an existing statement.
+if (!function_exists('wp_salt')) {
+    function wp_salt(string $scheme = 'auth'): string { return 'teacher-statement-lines-unit-' . $scheme; }
+}
+require_once $root . '/src/Core/Application/Finance/FinanceRule.php';
+require_once $root . '/src/Core/Application/Finance/FinanceIdempotency.php';
+require_once $root . '/src/Core/Application/Finance/FinanceSupport.php';
+require_once $root . '/src/Core/Application/Finance/Integrity/FinanceStatementIntegrity.php';
+
+use Delnavazan\Platform\Core\Application\Finance\FinanceRule;
+use Delnavazan\Platform\Core\Application\Finance\FinanceSupport;
+use Delnavazan\Platform\Core\Application\Finance\Integrity\FinanceStatementIntegrity;
+
+$digestLines = static function (int $teacherId): array {
+    return array((object) array(
+        'line_sequence' => 1, 'lesson_id' => 101, 'teacher_id' => $teacherId,
+        'derivation_digest' => str_repeat('a', 64),
+    ));
+};
+$digestStatement = static fn (int $teacherId, string $zone, string $label, string $rule): object => (object) array(
+    'teacher_id' => $teacherId, 'period_start_utc' => '2026-10-01 00:00:00', 'period_end_utc' => '2026-11-01 00:00:00',
+    'period_timezone' => $zone, 'period_label' => $label, 'currency' => 'TOM', 'statement_version' => 1,
+    'rule_version' => $rule, 'total_line_count' => 1, 'payable_amount_minor' => 4500000,
+    'excluded_archived_count' => 0, 'derivation_digest' => '',
+);
+$v2Rule = FinanceRule::STATEMENT_RULE_VERSION;
+$v1Rule = FinanceRule::STATEMENT_LEGACY_RULE_VERSION;
+
+$base = $digestStatement(7, 'Asia/Tehran', 'October 2026', $v2Rule);
+$baseDigest = FinanceStatementIntegrity::derivationDigest($base, $digestLines(7));
+$assert(strlen($baseDigest) === 64, 'the v2 statement digest must be a 64-character digest');
+
+// Owner, timezone and period label are all bound into v2.
+$assert(FinanceStatementIntegrity::derivationDigest($digestStatement(8, 'Asia/Tehran', 'October 2026', $v2Rule), $digestLines(8)) !== $baseDigest, 'changing the statement owner must change the derivation digest');
+$assert(FinanceStatementIntegrity::derivationDigest($digestStatement(7, 'Australia/Brisbane', 'October 2026', $v2Rule), $digestLines(7)) !== $baseDigest, 'changing the recorded timezone must change the derivation digest');
+$assert(FinanceStatementIntegrity::derivationDigest($digestStatement(7, 'Asia/Tehran', 'October 2026 (tampered)', $v2Rule), $digestLines(7)) !== $baseDigest, 'changing the period label must change the derivation digest');
+$assert(FinanceStatementIntegrity::derivationDigest($base, $digestLines(8)) !== $baseDigest, 'changing a line owner must change the derivation digest');
+
+// A recorded v2 digest verifies, and a tampered owner or zone no longer does.
+$recordedV2 = clone $base; $recordedV2->derivation_digest = $baseDigest;
+$assert(FinanceStatementIntegrity::derivationMatches($recordedV2, $digestLines(7)), 'a recorded v2 digest must re-prove itself');
+$tamperedOwner = clone $recordedV2; $tamperedOwner->teacher_id = 8;
+$assert(!FinanceStatementIntegrity::derivationMatches($tamperedOwner, $digestLines(7)), 'a tampered statement owner must break the v2 digest');
+$tamperedZone = clone $recordedV2; $tamperedZone->period_timezone = 'Australia/Brisbane';
+$assert(!FinanceStatementIntegrity::derivationMatches($tamperedZone, $digestLines(7)), 'a tampered recorded timezone must break the v2 digest');
+
+// A legacy v1 statement still verifies under the v1 field set and is never rewritten.
+$legacy = $digestStatement(7, 'Asia/Tehran', 'October 2026', $v1Rule);
+$legacyDigest = FinanceStatementIntegrity::legacyDerivationDigest($legacy, $digestLines(7));
+$legacy->derivation_digest = $legacyDigest;
+$assert(FinanceStatementIntegrity::derivationVersion($legacy) === 'v1', 'a finance_statement_v1 row keeps its own digest version');
+$assert(FinanceStatementIntegrity::derivationMatches($legacy, $digestLines(7)), 'a legacy v1 statement must still verify');
+$assert($legacyDigest !== FinanceStatementIntegrity::derivationDigest($legacy, $digestLines(7)), 'the v1 and v2 formulas must not be interchangeable');
+// The v1 formula is the exact pre-change field order, so an already stored digest is not invalidated.
+$assert($legacyDigest === FinanceSupport::digest(array('period_start_utc', 'period_end_utc', 'currency', 'statement_version', 'rule_version', 'line_count', 'payable_amount_minor', 'excluded_archived_count', 'lines'), array(
+    'period_start_utc' => '2026-10-01 00:00:00', 'period_end_utc' => '2026-11-01 00:00:00', 'currency' => 'TOM',
+    'statement_version' => 1, 'rule_version' => $v1Rule, 'line_count' => 1, 'payable_amount_minor' => 4500000,
+    'excluded_archived_count' => 0,
+    'lines' => array(array('line_sequence' => 1, 'lesson_id' => 101, 'line_digest' => str_repeat('a', 64))),
+)), 'the legacy v1 formula must stay byte-identical to the pre-change formula');
+
+// An undeclared rule version can never be re-proved.
+$unknownVersion = $digestStatement(7, 'Asia/Tehran', 'October 2026', 'finance_statement_v0');
+$assert(
+    FinanceStatementIntegrity::derivationVersion($unknownVersion) === null
+    && FinanceStatementIntegrity::recordedDerivationDigest($unknownVersion, $digestLines(7)) === null
+    && !FinanceStatementIntegrity::derivationMatches($unknownVersion, $digestLines(7)),
+    'an undeclared statement rule version must fail closed'
+);
+
+// The ownership diagnosis reads identity only: it flags the foreign line and carries no amount.
+$mixedLines = array_merge($digestLines(7), array((object) array(
+    'line_sequence' => 2, 'lesson_id' => 102, 'teacher_id' => 8, 'derivation_digest' => str_repeat('b', 64),
+)));
+$diagnosis = FinanceStatementIntegrity::ownershipDiagnostic($base, $mixedLines);
+$assert($diagnosis['mismatched'] === true && $diagnosis['line_sequences'] === array(2) && $diagnosis['line_teacher_ids'] === array(8), 'the ownership diagnosis must name the foreign line and its teacher');
+$assert(!array_key_exists('line_amount_minor', $diagnosis) && !array_key_exists('payable_amount_minor', $diagnosis), 'the ownership diagnosis must never carry an amount');
+$assert(FinanceStatementIntegrity::ownershipDiagnostic($base, $digestLines(7))['mismatched'] === false, 'a statement whose lines all name its own Teacher has no ownership conflict');
+
 echo "teacher-statement-lines-unit: OK\n";

@@ -39,7 +39,8 @@ final class TeacherStatementReadService {
      * The recorded lesson lines of one of this Teacher's own statements, formatted for presentation.
      *
      * Ownership is enforced by the authenticated teacher principal and again inside the SQL query, so a
-     * statement id belonging to another Teacher can never be read. Amounts are the immutable values
+     * statement id belonging to another Teacher can never be read, and a line that names another Teacher
+     * is refused as an ownership conflict before any amount is hydrated. Amounts are the immutable values
      * recorded at draft time; the golden-hour detail is read from the recorded snapshot version and is
      * never recalculated from the current rate or policy. The method fails closed when the line set is
      * incomplete, when a recorded golden-hour total no longer matches its line, or when the payable lines
@@ -55,13 +56,23 @@ final class TeacherStatementReadService {
         global $wpdb;$p=$wpdb->prefix.'dzn_';
         $teacher=$wpdb->get_row($wpdb->prepare("SELECT id,archived_at FROM {$p}teachers WHERE id=%d",$teacherId));
         if(!$teacher||$teacher->archived_at!==null)throw new \InvalidArgumentException('finance_statement_not_found');
+        // §10.2: every recorded line must belong to the statement's own Teacher. The count is read with
+        // no amount column, so a tampered statement is diagnosed as an ownership conflict without
+        // exposing another Teacher's pay, and it is refused before any line is hydrated.
+        $foreignLines=(int)$wpdb->get_var($wpdb->prepare(
+            "SELECT COUNT(*) FROM {$p}finance_statement_lines WHERE statement_id=%d AND teacher_id<>%d",
+            $statementId,
+            $teacherId
+        ));
+        if($foreignLines>0)throw new \RuntimeException('statement_owner_mismatch');
         $rows=$wpdb->get_results($wpdb->prepare(
             "SELECT line.*,COALESCE(NULLIF(course.name_en,''),course.name_fa) course_name
              FROM {$p}finance_statement_lines line
              INNER JOIN {$p}finance_statements statement ON statement.id=line.statement_id
              LEFT JOIN {$p}courses course ON course.id=line.course_id
-             WHERE line.statement_id=%d AND statement.teacher_id=%d ORDER BY line.line_sequence",
+             WHERE line.statement_id=%d AND line.teacher_id=%d AND statement.teacher_id=%d ORDER BY line.line_sequence",
             $statementId,
+            $teacherId,
             $teacherId
         ))?:array();
         // Fail closed on an incomplete statement: the stored lines must equal the recorded count.
@@ -184,6 +195,36 @@ final class TeacherStatementReadService {
         }
         unset($difference);
         return array('statement_id'=>$statementId,'currency'=>(string)$statement->currency,'recorded_totals'=>$recomputed,'derived_differences'=>$differences,'reconciled'=>$differences===array());
+    }
+
+    /**
+     * Identity-only ownership diagnosis for one Teacher's statements: which recorded lines name a
+     * Teacher other than the statement's own.
+     *
+     * This is the administrator's read seam for a statement that fails `assertTotals()`. It returns no
+     * amount, rate or lesson label, so the conflict is visible without exposing compensation, and it
+     * never repairs or rewrites anything.
+     *
+     * @return list<array{statement_id:int,statement_version:int,period_start_utc:string,period_end_utc:string,statement_teacher_id:int,mismatched_line_count:int,mismatched_line_sequences:list<int>,mismatched_line_teacher_ids:list<int>}>
+     */
+    public function ownershipMismatches(int $teacherId):array{
+        FinanceSupport::requireCapability(self::CAPABILITY);
+        $out=array();
+        foreach($this->statements->statementsFor($teacherId) as $statement){
+            $diagnostic=FinanceStatementIntegrity::ownershipDiagnostic($statement,$this->statements->lines((int)$statement->id));
+            if(!$diagnostic['mismatched'])continue;
+            $out[]=array(
+                'statement_id'=>(int)$statement->id,
+                'statement_version'=>(int)$statement->statement_version,
+                'period_start_utc'=>(string)$statement->period_start_utc,
+                'period_end_utc'=>(string)$statement->period_end_utc,
+                'statement_teacher_id'=>$diagnostic['statement_teacher_id'],
+                'mismatched_line_count'=>count($diagnostic['line_sequences']),
+                'mismatched_line_sequences'=>$diagnostic['line_sequences'],
+                'mismatched_line_teacher_ids'=>$diagnostic['line_teacher_ids'],
+            );
+        }
+        return $out;
     }
 
     /** @param list<int> $lessonIds @return array<int,array{label:string,reference:string,student:string,course:string}> */

@@ -2,6 +2,7 @@
 namespace Delnavazan\Platform\Core\Application\Finance\Pricing;
 
 use Delnavazan\Platform\Core\Application\CommercialRule;
+use Delnavazan\Platform\Core\Application\Finance\FinanceIdempotency;
 use Delnavazan\Platform\Core\Application\Finance\FinanceSupport;
 use Delnavazan\Platform\Core\Infrastructure\Repository\{CommercialAuthorityRepository,RegionalPricingRepository};
 use Delnavazan\Platform\Core\Support\Identifier;
@@ -23,6 +24,14 @@ use Delnavazan\Platform\Core\Support\Identifier;
 final class RegionalPricingService {
     public const MANAGE_CAPABILITY = 'dzn_manage_commercial_catalogue';
     public const VIEW_CAPABILITY = 'dzn_view_finance_authority';
+
+    /**
+     * The one bundle command. Its receipt lands in the shared commercial command ledger, the
+     * repository's single durable idempotency device, tagged with its own command domain so no
+     * commercial reader can mistake it for a commercial command.
+     */
+    private const BUNDLE_COMMAND_DOMAIN = 'regional_pricing_v1';
+    private const BUNDLE_COMMAND_OPERATION = 'save_bundle';
 
     public function __construct(
         private ?RegionalPricingRepository $repository = null,
@@ -101,45 +110,59 @@ final class RegionalPricingService {
      * amounts are never rewritten, so every already-issued quote keeps the interval it was priced
      * in. The declared instant is what every later read resolves against.
      *
+     * This single-region entry point owns its own transaction. The whole-bundle writer below uses
+     * `writeRegion()` instead, so one operator action is one transaction rather than one per region.
+     *
      * @return array{region_code:string,changed:bool,price_id:int}
      */
     public function saveRegion(array $input): array {
         if (!current_user_can(self::MANAGE_CAPABILITY) && !current_user_can('manage_options')) throw new \RuntimeException('Unauthorized');
+        $this->repository->begin();
+        try {
+            $result = $this->writeRegion($input);
+            $this->repository->commit();
+            return $result;
+        } catch (\Throwable $error) {
+            $this->repository->rollback();
+            throw $error;
+        }
+    }
+
+    /**
+     * One region's versioned write. The caller owns the transaction, so a failure anywhere in a
+     * bundle rolls back every region, every commercial price row, every audit row and the command
+     * receipt together.
+     *
+     * @return array{region_code:string,changed:bool,price_id:int}
+     */
+    private function writeRegion(array $input): array {
         $data = RegionalPricingRule::standardPrice($input);
         $actor = $this->actor();
         $now = gmdate('Y-m-d H:i:s');
         $effectiveFrom = trim((string) ($input['effective_from'] ?? '')) !== '' ? (string) $input['effective_from'] : $now;
         if (!preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D', $effectiveFrom)) throw new \InvalidArgumentException('invalid_effective_from');
         if ($effectiveFrom > gmdate('Y-m-d H:i:s')) throw new \InvalidArgumentException('invalid_effective_from');
-        $this->repository->begin();
-        try {
-            $existing = $this->repository->active($data['region_code'], true);
-            if ($existing && $effectiveFrom < (string) $existing->effective_from) throw new \InvalidArgumentException('invalid_effective_from');
-            if ($existing
-                && (int) $existing->standard_amount_minor === $data['standard_amount_minor']
-                && (string) $existing->currency === $data['currency']
-                && (string) $existing->introductory_mode === $data['introductory_mode']
-                && (int) ($existing->introductory_amount_minor ?? 0) === (int) ($data['introductory_amount_minor'] ?? 0)) {
-                $this->syncProducts($data['region_code'], $data['currency'], $data['standard_amount_minor'], (string) $existing->effective_from, $now, $actor);
-                $this->repository->commit();
-                return array('region_code' => $data['region_code'], 'changed' => false, 'price_id' => (int) $existing->id);
-            }
-            if ($existing) $this->repository->supersede((int) $existing->id, $effectiveFrom, $now, $actor);
-            $id = $this->repository->insert(array(
-                'uid' => Identifier::uid(), 'region_code' => $data['region_code'], 'currency' => $data['currency'],
-                'standard_amount_minor' => $data['standard_amount_minor'], 'introductory_mode' => $data['introductory_mode'],
-                'introductory_amount_minor' => $data['introductory_amount_minor'], 'status' => 'active', 'active_slot' => 1,
-                'effective_from' => $effectiveFrom, 'effective_until' => null, 'reason_code' => 'operator_decision',
-                'created_at' => $now, 'created_by' => $actor, 'updated_at' => $now, 'updated_by' => $actor,
-            ));
-            $this->syncProducts($data['region_code'], $data['currency'], $data['standard_amount_minor'], $effectiveFrom, $now, $actor);
-            $this->audit('finance_regional_prices', $id, 'record', $actor, $data['region_code']);
-            $this->repository->commit();
-            return array('region_code' => $data['region_code'], 'changed' => true, 'price_id' => $id);
-        } catch (\Throwable $error) {
-            $this->repository->rollback();
-            throw $error;
+        $existing = $this->repository->active($data['region_code'], true);
+        if ($existing && $effectiveFrom < (string) $existing->effective_from) throw new \InvalidArgumentException('invalid_effective_from');
+        if ($existing
+            && (int) $existing->standard_amount_minor === $data['standard_amount_minor']
+            && (string) $existing->currency === $data['currency']
+            && (string) $existing->introductory_mode === $data['introductory_mode']
+            && (int) ($existing->introductory_amount_minor ?? 0) === (int) ($data['introductory_amount_minor'] ?? 0)) {
+            $this->syncProducts($data['region_code'], $data['currency'], $data['standard_amount_minor'], (string) $existing->effective_from, $now, $actor);
+            return array('region_code' => $data['region_code'], 'changed' => false, 'price_id' => (int) $existing->id);
         }
+        if ($existing) $this->repository->supersede((int) $existing->id, $effectiveFrom, $now, $actor);
+        $id = $this->repository->insert(array(
+            'uid' => Identifier::uid(), 'region_code' => $data['region_code'], 'currency' => $data['currency'],
+            'standard_amount_minor' => $data['standard_amount_minor'], 'introductory_mode' => $data['introductory_mode'],
+            'introductory_amount_minor' => $data['introductory_amount_minor'], 'status' => 'active', 'active_slot' => 1,
+            'effective_from' => $effectiveFrom, 'effective_until' => null, 'reason_code' => 'operator_decision',
+            'created_at' => $now, 'created_by' => $actor, 'updated_at' => $now, 'updated_by' => $actor,
+        ));
+        $this->syncProducts($data['region_code'], $data['currency'], $data['standard_amount_minor'], $effectiveFrom, $now, $actor);
+        $this->audit('finance_regional_prices', $id, 'record', $actor, $data['region_code']);
+        return array('region_code' => $data['region_code'], 'changed' => true, 'price_id' => $id);
     }
 
     /**
@@ -205,26 +228,111 @@ final class RegionalPricingService {
     }
 
     /**
-     * Save the whole validated form. All rows are validated first; the existing per-region writer
-     * remains the only writer and preserves effective-dated history and historical offers.
+     * Save the whole validated form as one atomic command.
+     *
+     * Every region is validated first; then one transaction covers every region, every commercial
+     * price row, every audit row and the command receipt. A failure in any region rolls all of them
+     * back, so an operator never sees a failure beside a partially applied bundle.
+     *
+     * A submission carrying a `command_key` is replayed when that key already committed: the prior
+     * result is returned instead of writing a second bundle. Without a key the write still converges
+     * — an unchanged region keeps its recorded row and writes no audit event — so a double submit
+     * never duplicates regional prices or history.
      *
      * @return array{effective_from:string,introductory_mode:string,saved:int,rows:list<array<string,mixed>>}
      */
     public function saveBundle(array $input): array {
-        $preview = $this->previewBundle($input);
-        $saved = 0;
-        foreach ($preview['rows'] as $row) {
-            $this->saveRegion(array(
-                'region_code' => $row['region_code'],
-                'currency' => $row['currency'],
-                'standard_price' => PricingMoney::fromMinor((int)$row['standard_amount_minor'], (string)$row['currency']),
-                'introductory_mode' => $preview['introductory_mode'],
-                'introductory_price' => $row['introductory_amount_minor'] === null ? '' : PricingMoney::fromMinor((int)$row['introductory_amount_minor'], (string)$row['currency']),
-                'effective_from' => $preview['effective_from'],
-            ));
-            $saved++;
+        if (!current_user_can(self::MANAGE_CAPABILITY) && !current_user_can('manage_options')) throw new \RuntimeException('Unauthorized');
+        $rawKey = $input['command_key'] ?? '';
+        if ($rawKey !== null && !is_scalar($rawKey)) throw new \InvalidArgumentException('command_key_invalid');
+        $commandKey = trim((string) $rawKey);
+        $keyDigest = $commandKey === '' ? null : FinanceIdempotency::commandKey($commandKey);
+        $payload = null;
+        $preview = null;
+        $this->repository->begin();
+        try {
+            $preview = $this->previewBundle($input);
+            $payload = FinanceIdempotency::payload($this->bundleFacts($preview));
+            if ($keyDigest !== null && ($prior = $this->commercial->command($keyDigest))) {
+                $result = $this->replayBundle($prior, $payload, $preview);
+                $this->repository->commit();
+                return $result;
+            }
+            $saved = 0;
+            foreach ($preview['rows'] as $row) {
+                $this->writeRegion(array(
+                    'region_code' => $row['region_code'],
+                    'currency' => $row['currency'],
+                    'standard_price' => PricingMoney::fromMinor((int)$row['standard_amount_minor'], (string)$row['currency']),
+                    'introductory_mode' => $preview['introductory_mode'],
+                    'introductory_price' => $row['introductory_amount_minor'] === null ? '' : PricingMoney::fromMinor((int)$row['introductory_amount_minor'], (string)$row['currency']),
+                    'effective_from' => $preview['effective_from'],
+                ));
+                $saved++;
+            }
+            if ($keyDigest !== null) {
+                $this->commercial->insertCommand(array(
+                    'uid' => Identifier::uid(), 'command_domain' => self::BUNDLE_COMMAND_DOMAIN,
+                    'operation' => self::BUNDLE_COMMAND_OPERATION,
+                    'command_key_digest' => $keyDigest, 'command_payload_digest' => $payload,
+                    'result_state' => 'committed', 'result_id' => null,
+                    'created_at' => gmdate('Y-m-d H:i:s'), 'created_by' => $this->actor(),
+                ));
+            }
+            $this->repository->commit();
+            return array('effective_from' => $preview['effective_from'], 'introductory_mode' => $preview['introductory_mode'], 'saved' => $saved, 'rows' => $preview['rows']);
+        } catch (\Throwable $error) {
+            $this->repository->rollback();
+            // A concurrent submission of the same rendered form may have committed between our
+            // lookup and our insert; the unique command key is the arbiter, and the winner's
+            // receipt is the result both submissions report.
+            if ($keyDigest !== null && $payload !== null && $preview !== null
+                && $this->commercial->duplicate($error) === 'command_key_digest'
+                && ($prior = $this->commercial->command($keyDigest))) {
+                return $this->replayBundle($prior, $payload, $preview);
+            }
+            throw $error;
         }
-        return array('effective_from' => $preview['effective_from'], 'introductory_mode' => $preview['introductory_mode'], 'saved' => $saved, 'rows' => $preview['rows']);
+    }
+
+    /** The canonical facts one bundle command commits; the payload digest of these facts is its replay guard. */
+    private function bundleFacts(array $preview): array {
+        $regions = array();
+        foreach ($preview['rows'] as $row) {
+            $regions[] = array(
+                'region_code' => (string) $row['region_code'],
+                'currency' => (string) $row['currency'],
+                'standard_amount_minor' => (int) $row['standard_amount_minor'],
+                'introductory_mode' => (string) $row['introductory_mode'],
+                'introductory_amount_minor' => $row['introductory_amount_minor'] === null ? null : (int) $row['introductory_amount_minor'],
+            );
+        }
+        return array(
+            'operation' => self::BUNDLE_COMMAND_OPERATION,
+            'effective_from' => (string) $preview['effective_from'],
+            'introductory_mode' => (string) $preview['introductory_mode'],
+            'regions' => $regions,
+        );
+    }
+
+    /**
+     * The recorded result of an earlier commit of the same command key. A key reused for a
+     * materially different bundle is refused rather than silently converged.
+     */
+    private function replayBundle(object $command, string $payload, array $preview): array {
+        if (!hash_equals((string) ($command->command_payload_digest ?? ''), $payload)) throw new \RuntimeException('command_replay_conflict');
+        if ((string) ($command->command_domain ?? '') !== self::BUNDLE_COMMAND_DOMAIN
+            || (string) ($command->operation ?? '') !== self::BUNDLE_COMMAND_OPERATION) throw new \RuntimeException('Contaminated regional price bundle command');
+        $rows = array();
+        foreach ($preview['rows'] as $row) {
+            $row['changed'] = false;
+            $rows[] = $row;
+        }
+        return array(
+            'effective_from' => (string) $preview['effective_from'],
+            'introductory_mode' => (string) $preview['introductory_mode'],
+            'saved' => count($rows), 'rows' => $rows, 'idempotent' => true,
+        );
     }
 
     /**

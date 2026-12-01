@@ -342,4 +342,227 @@ $assert($commandInput::instant(array('payment_at' => $capturedAt), 'payment_at',
 $assert($commandInput::instant(array(), 'payment_at', 'fallback') === 'fallback', 'A legacy form without a captured instant must keep the current fallback behaviour');
 $assert($commandInput::instant(array('payment_at' => '2999-01-01 00:00:00'), 'payment_at', 'fallback') === 'fallback', 'A future captured instant must be refused in favour of the fallback');
 
+// ---------------------------------------------------------------------------------------------
+// Whole-bundle regional pricing: one transaction, replay-safe command, truthful audit.
+//
+// The saved bundle used to open one transaction per region, so a failure in region N left the
+// earlier regions (and their commercial prices and audit rows) live while the operator saw an
+// error. These guards drive the real service and repository against an in-memory WordPress
+// stand-in whose START TRANSACTION behaves like InnoDB: a nested start commits the previous
+// work, so the old per-region transaction model fails this test instead of hiding behind it.
+// ---------------------------------------------------------------------------------------------
+if (!function_exists('current_user_can')) { function current_user_can(string $capability): bool { return true; } }
+if (!function_exists('get_current_user_id')) { function get_current_user_id(): int { return 7; } }
+
+final class DznFinanceRegionalPricingFakeWpdb {
+    public string $prefix = 'wp_';
+    public int $insert_id = 0;
+    public string $last_error = '';
+    /** Simulated persistence failure for one region, so a mid-bundle failure is reproducible. */
+    public ?string $failRegionInsert = null;
+    private bool $suppress = false;
+    private array $tables = array();
+    private ?array $snapshot = null;
+    private int $next = 1;
+
+    public function suppress_errors(bool $suppress = true): bool { $previous = $this->suppress; $this->suppress = $suppress; return $previous; }
+
+    public function prepare(string $sql, ...$args): string {
+        if (count($args) === 1 && is_array($args[0])) $args = $args[0];
+        $index = 0;
+        return (string) preg_replace_callback('/%[ds]/', static function (array $match) use (&$index, $args): string {
+            $value = $args[$index++] ?? '';
+            return $match[0] === '%d' ? (string) (int) $value : "'" . str_replace("'", "''", (string) $value) . "'";
+        }, $sql);
+    }
+
+    public function query(string $sql): int|false {
+        $statement = strtoupper(trim($sql));
+        if (str_starts_with($statement, 'SET TRANSACTION')) return 0;
+        if ($statement === 'START TRANSACTION') {
+            // InnoDB implicitly commits an open transaction when a new one starts.
+            $this->snapshot = $this->deepCopy();
+            return 0;
+        }
+        if ($statement === 'COMMIT') { $this->snapshot = null; return 0; }
+        if ($statement === 'ROLLBACK') { if ($this->snapshot !== null) $this->tables = $this->snapshot; $this->snapshot = null; return 0; }
+        return 0;
+    }
+
+    public function get_row(string $sql): ?object {
+        $rows = $this->select($sql);
+        return $rows === array() ? null : (object) reset($rows);
+    }
+
+    public function get_results(string $sql): array {
+        return array_map(static fn(array $row): object => (object) $row, $this->select($sql));
+    }
+
+    public function insert(string $table, array $data): int|false {
+        $this->last_error = '';
+        $short = $this->shortName($table);
+        if ($short === 'finance_regional_prices' && $this->failRegionInsert !== null && (string) ($data['region_code'] ?? '') === $this->failRegionInsert) {
+            $this->last_error = 'Simulated regional price persistence failure';
+            return false;
+        }
+        if ($short === 'finance_regional_prices' && (int) ($data['active_slot'] ?? 0) === 1) {
+            foreach ($this->tables[$short] ?? array() as $row) {
+                if ((string) $row['region_code'] === (string) $data['region_code'] && (int) $row['active_slot'] === 1) {
+                    $this->last_error = "Duplicate entry for key 'region_active'";
+                    return false;
+                }
+            }
+        }
+        foreach (array('commercial_commands' => 'command_key_digest', 'platform_audit_events' => 'idempotency_key') as $uniqueTable => $column) {
+            if ($short !== $uniqueTable || !isset($data[$column])) continue;
+            foreach ($this->tables[$short] ?? array() as $row) {
+                if ((string) ($row[$column] ?? '') === (string) $data[$column]) {
+                    $this->last_error = "Duplicate entry for key '" . $column . "'";
+                    return false;
+                }
+            }
+        }
+        $id = $this->next++;
+        $data['id'] = $id;
+        $this->tables[$short][$id] = $data;
+        $this->insert_id = $id;
+        return 1;
+    }
+
+    public function update(string $table, array $data, array $where): int {
+        $this->last_error = '';
+        $short = $this->shortName($table);
+        $changed = 0;
+        foreach ($this->tables[$short] ?? array() as $id => $row) {
+            $matches = true;
+            foreach ($where as $column => $expected) {
+                if ($expected === null || !array_key_exists($column, $row) || (string) $row[$column] !== (string) $expected) { $matches = false; break; }
+            }
+            if (!$matches) continue;
+            $this->tables[$short][$id] = array_merge($row, $data);
+            $changed++;
+        }
+        return $changed;
+    }
+
+    public function rows(string $table): array { return array_values($this->tables[$this->shortName($table)] ?? array()); }
+    public function count(string $table): int { return count($this->tables[$this->shortName($table)] ?? array()); }
+
+    private function shortName(string $table): string {
+        return str_contains($table, 'dzn_') ? substr($table, strpos($table, 'dzn_') + 4) : $table;
+    }
+
+    private function select(string $sql): array {
+        if (preg_match('/\bFROM\s+(?:`?\w+`?\.)?`?(\w+)`?/i', $sql, $match) !== 1) return array();
+        $short = $this->shortName($match[1]);
+        $rows = array_values($this->tables[$short] ?? array());
+        $where = '';
+        if (preg_match('/\bWHERE\s+(.+?)(?:\s+ORDER BY\s+.+)?(?:\s+FOR UPDATE)?$/is', $sql, $match) === 1) $where = trim($match[1]);
+        if ($where !== '') {
+            $flat = preg_replace('/\s+/', ' ', $where) ?? $where;
+            $flat = preg_replace('/\s+FOR UPDATE$/i', '', $flat) ?? $flat;
+            $rows = array_values(array_filter($rows, fn(array $row): bool => $this->matches($row, $flat)));
+        }
+        return $rows;
+    }
+
+    private function matches(array $row, string $where): bool {
+        foreach (preg_split('/\s+AND\s+/i', $where) ?: array() as $condition) {
+            $condition = trim($condition);
+            // Support the effective-interval predicates the pricing reads use, not only equality.
+            if (preg_match("/^([a-z0-9_]+)\\s*<=\\s*'([^']*)'$/i", $condition, $match) === 1) {
+                if (!array_key_exists($match[1], $row) || $row[$match[1]] === null || (string) $row[$match[1]] > $match[2]) return false;
+                continue;
+            }
+            if (preg_match("/^\\(([a-z0-9_]+)\\s+IS\\s+NULL\\s+OR\\s+\\1\\s*>\\s*'([^']*)'\\)$/i", $condition, $match) === 1) {
+                if (array_key_exists($match[1], $row) && $row[$match[1]] !== null && (string) $row[$match[1]] <= $match[2]) return false;
+                continue;
+            }
+            if (preg_match('/^([a-z0-9_]+)\\s+IS\\s+NULL$/i', $condition, $match) === 1) {
+                if (($row[$match[1]] ?? null) !== null) return false;
+                continue;
+            }
+            if (preg_match("/^([a-z0-9_]+)\\s*=\\s*(?:'((?:[^'\\\\]|\\\\.)*)'|(-?\\d+))$/i", $condition, $match) !== 1) return false;
+            $column = $match[1];
+            $expected = isset($match[3]) && $match[3] !== '' ? $match[3] : (string) ($match[2] ?? '');
+            if (!array_key_exists($column, $row) || $row[$column] === null || (string) $row[$column] !== $expected) return false;
+        }
+        return true;
+    }
+
+    private function deepCopy(): array {
+        $copy = array();
+        foreach ($this->tables as $table => $rows) foreach ($rows as $id => $row) $copy[$table][$id] = $row;
+        return $copy;
+    }
+}
+
+require_once $root . '/src/Core/Support/Identifier.php';
+require_once $root . '/src/Core/Application/Finance/Pricing/PricingMoney.php';
+require_once $root . '/src/Core/Application/Finance/Pricing/RegionalPricingRule.php';
+require_once $root . '/src/Core/Infrastructure/Repository/RegionalPricingRepository.php';
+require_once $root . '/src/Core/Infrastructure/Repository/CommercialAuthorityRepository.php';
+require_once $root . '/src/Core/Application/Finance/Pricing/RegionalPricingService.php';
+
+$GLOBALS['wpdb'] = new DznFinanceRegionalPricingFakeWpdb();
+$db = $GLOBALS['wpdb'];
+$pricingService = new \Delnavazan\Platform\Core\Application\Finance\Pricing\RegionalPricingService();
+$effectiveFrom = gmdate('Y-m-d H:i:s', time() - 60);
+$bundle = static fn(string $key): array => array(
+    'introductory_mode' => 'free',
+    'effective_from' => $effectiveFrom,
+    'regions' => array(
+        'AU' => array('standard_price' => '40.00', 'introductory_price' => ''),
+        'US' => array('standard_price' => '55.00', 'introductory_price' => ''),
+        'GB' => array('standard_price' => '60.00', 'introductory_price' => ''),
+    ),
+    'command_key' => $key,
+);
+
+// A persistence failure in the third region leaves nothing behind: no regional row, no commercial
+// price row, no audit row for the regions that had already been written, and no command receipt.
+$db->failRegionInsert = 'GB';
+$failed = false;
+try { $pricingService->saveBundle($bundle('bundle-failure-0001')); } catch (RuntimeException $error) { $failed = str_contains($error->getMessage(), 'Regional price persistence failed'); }
+$assert($failed, 'A mid-bundle persistence failure must surface as a failure');
+$db->failRegionInsert = null;
+$assert($db->count('finance_regional_prices') === 0, 'A failure in region N must roll back every region written before it');
+$assert($db->count('commercial_prices') === 0, 'A failed bundle must roll back the commercial prices it had already written');
+$assert($db->count('platform_audit_events') === 0, 'A failed bundle must leave no audit row for any region');
+$assert($db->count('commercial_commands') === 0, 'A failed bundle must leave no committed command receipt');
+
+// The same command key may retry after the failure, and the retry commits the whole bundle.
+$committed = $pricingService->saveBundle($bundle('bundle-failure-0001'));
+$assert((int) $committed['saved'] === 3 && !isset($committed['idempotent']), 'A retry after a rolled-back bundle must commit every region');
+$assert($db->count('finance_regional_prices') === 3, 'A committed bundle must apply exactly one active price per region');
+$assert($db->count('commercial_commands') === 1, 'A committed bundle must record exactly one command receipt');
+$auditRows = $db->rows('platform_audit_events');
+$assert(count($auditRows) === 3, 'Only the committed regions may be audited');
+$auditedRegions = array_map(static fn(array $row): string => (string) $row['safe_detail'], $auditRows);
+sort($auditedRegions);
+$assert($auditedRegions === array('AU', 'GB', 'US'), 'The audit trail must name exactly the regions the bundle committed');
+$activeIds = array_map(static fn(array $row): int => (int) $row['id'], $db->rows('finance_regional_prices'));
+$auditedIds = array_map(static fn(array $row): int => (int) $row['aggregate_id'], $auditRows);
+sort($activeIds);
+sort($auditedIds);
+$assert($auditedIds === $activeIds, 'Every audit row must point at the regional price row the bundle committed');
+
+// The same rendered form submitted twice replays the recorded result instead of writing again.
+$replay = $pricingService->saveBundle($bundle('bundle-failure-0001'));
+$assert(($replay['idempotent'] ?? false) === true, 'An existing command key must return the prior result');
+$assert((int) $replay['saved'] === 3 && (string) $replay['effective_from'] === (string) $committed['effective_from'], 'The replayed result must be the committed bundle');
+$assert($db->count('finance_regional_prices') === 3 && $db->count('platform_audit_events') === 3 && $db->count('commercial_commands') === 1, 'A replay must not duplicate prices, audit or command rows');
+
+// A fresh form (new command key) with the same values converges: nothing is rewritten or re-audited.
+$converged = $pricingService->saveBundle($bundle('bundle-double-submit-0002'));
+$assert((int) $converged['saved'] === 3 && count(array_filter($converged['rows'], static fn(array $row): bool => (bool) $row['changed'])) === 0, 'A repeated identical bundle must report no region as changed');
+$assert($db->count('finance_regional_prices') === 3 && $db->count('platform_audit_events') === 3, 'A repeated identical bundle must not duplicate prices or audit history');
+
+// Reusing one command key for a materially different bundle is refused, never silently applied.
+$conflict = false;
+try { $pricingService->saveBundle(array_merge($bundle('bundle-failure-0001'), array('regions' => array('AU' => array('standard_price' => '41.00', 'introductory_price' => ''))))); }
+catch (RuntimeException $error) { $conflict = $error->getMessage() === 'command_replay_conflict'; }
+$assert($conflict, 'A command key reused for a different bundle must be refused');
+$assert($db->count('finance_regional_prices') === 3 && $db->count('platform_audit_events') === 3, 'A refused replay must leave the committed bundle untouched');
+
 echo "finance-administration-contract: OK\n";

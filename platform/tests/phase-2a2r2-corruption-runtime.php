@@ -128,10 +128,10 @@ $probe('recovery_cases',$recoveryId,'state','recovering','open','recovery_case_i
 
 // 5. Refund/reversal evidence and the unresolved academic-consequence seam.
 $probe('refund_review_cases',$refundId,'kind','bogus','refund','refund_review_integrity_conflict',fn()=>(new RefundReviewReadService())->one($refundId),'a corrupted refund kind');
-$probe('refund_review_cases',$refundId,'state','bogus','open','refund_review_integrity_conflict',fn()=>(new RefundReviewReadService())->one($refundId),'a corrupted refund state');
+$probe('refund_review_cases',$refundId,'state','bogus','review_required','refund_review_integrity_conflict',fn()=>(new RefundReviewReadService())->one($refundId),'a corrupted refund state');
 $probe('refund_review_cases',$refundId,'currency','ZZZ','AUD','refund_review_integrity_conflict',fn()=>(new RefundReviewReadService())->one($refundId),'a corrupted refund currency');
-$probe('refund_review_cases',$refundId,'state','resolved','open','refund_review_integrity_conflict',fn()=>(new RefundReviewReadService())->one($refundId),'a refund state its history never reached');
-$probe('refund_review_cases',$refundId,'refund_review_version','4','1','refund_review_integrity_conflict',fn()=>(new RefundReviewReadService())->one($refundId),'a refund version its history does not support');
+$probe('refund_review_cases',$refundId,'state','resolved','review_required','refund_review_integrity_conflict',fn()=>(new RefundReviewReadService())->one($refundId),'a refund state its history never reached');
+$probe('refund_review_cases',$refundId,'refund_review_version','4','2','refund_review_integrity_conflict',fn()=>(new RefundReviewReadService())->one($refundId),'a refund version its history does not support');
 $probe('refund_review_cases',$refundId,'amount_minor','99999','25000','refund_review_integrity_conflict',fn()=>(new RefundReviewReadService())->one($refundId),'a refund sum the authoritative evidence never carried');
 // R2 never records an academic consequence: a stored value is corruption, and it still reports unresolved.
 $probe('refund_review_cases',$refundId,'academic_consequence','clawback',null,'refund_review_integrity_conflict',fn()=>(new RefundReviewReadService())->one($refundId),'an invented academic consequence');
@@ -195,7 +195,7 @@ $probe('renewal_cycles',$cycleId,'state','closed','payment_required','renewal_cy
 $probe('collection_intents',$intentId,'kind','bogus','manual_payment_required','collection_intent_integrity_conflict',fn()=>(new CollectionReadService())->events($intentId),'a collection-intent history read of a malformed aggregate');
 $probe('recovery_cases',$recoveryId,'state','bogus','open','recovery_case_integrity_conflict',fn()=>(new RecoveryReadService())->events($recoveryId),'a recovery-case history read of a malformed aggregate');
 $probe('recovery_cases',$recoveryId,'renewal_cycle_id','0',(string)$cycleId,'recovery_case_integrity_conflict',fn()=>(new RecoveryReadService())->events($recoveryId),'a recovery history read of an orphaned aggregate');
-$probe('refund_review_cases',$refundId,'state','bogus','open','refund_review_integrity_conflict',fn()=>(new RefundReviewReadService())->events($refundId),'a refund-review history read of a malformed aggregate');
+$probe('refund_review_cases',$refundId,'state','bogus','review_required','refund_review_integrity_conflict',fn()=>(new RefundReviewReadService())->events($refundId),'a refund-review history read of a malformed aggregate');
 $probe('recurring_protections',$protectionId,'state','bogus','active','recurring_protection_integrity_conflict',fn()=>(new RecurringProtectionReadService())->events($protectionId),'a protection history read of a malformed aggregate');
 dzn_r2_fix_assert(count((new RenewalCycleReadService())->events($cycleId))===3&&(new RecoveryReadService())->events($recoveryId)[0]['event_type']==='opened','every restored aggregate history must stay readable through the public seam');
 

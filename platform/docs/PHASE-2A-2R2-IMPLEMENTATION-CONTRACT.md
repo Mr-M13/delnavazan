@@ -159,6 +159,12 @@ No mutable attempt counter exists; attempts are append-only events.
 
 States: `open`, `review_required`, `resolved`, `dismissed`.
 
+- Every recorded case is created *for review*: `record_refund_evidence` writes the append-only
+  `opened` → `review_required` history and publishes exactly one `REFUND_REVIEW_REQUIRED` intent in
+  the same transaction, for the provider path and the human/API path alike. An unavailable intent
+  outbox never rolls the case back; the operator refund workspace counts unresolved cases that own
+  no intent. `open` remains readable for a case recorded by an earlier build and is routable through
+  `route_for_review`, whose intent is idempotent on (aggregate, aggregate id, intent).
 - `open` records R1 `refund`/`reversal` evidence against a purchase/obligation.
 - `review_required` requires human review.
 - `resolved` records the human decision and preserves `academic_consequence` as `NULL` until the

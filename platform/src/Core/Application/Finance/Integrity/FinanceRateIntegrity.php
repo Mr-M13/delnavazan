@@ -63,4 +63,36 @@ final class FinanceRateIntegrity {
         $end=$rate->effective_until===null?'9999-12-31 23:59:59':(string)$rate->effective_until;
         return $end>$instantUtc;
     }
+    /**
+     * §11.1: the open-ended tail of one Teacher's recorded timeline at an instant.
+     *
+     * The timeline is reported, never repaired: an instant that a configured interval began before,
+     * that every interval of that Teacher stopped before, and that no later interval covers, is an
+     * open-ended tail gap — the common "no rate was recorded after the last one" case a per-scope
+     * next-interval comparison cannot see, because there is no next interval. `rate` names the last
+     * live interval that was configured (or `null` when only withdrawn intervals preceded the instant)
+     * so the report can point at it; no rate is invented and no amount is defaulted.
+     *
+     * No gap is returned when the instant is covered, or when no interval began before it — a period
+     * that precedes the whole recorded timeline is *not* a tail gap and stays with the snapshot and
+     * rate proofs. A withdrawn interval no longer offers coverage; a closed or superseded one still
+     * covers the interval it recorded.
+     *
+     * @param array<int,object> $rates every rate row of one Teacher, in any order
+     * @return array{gap:bool,rate:?object}
+     */
+    public static function uncoveredTail(array $rates,string $instantUtc):array{
+        if(!FinanceRule::utc($instantUtc))throw new \InvalidArgumentException('Valid UTC instant required');
+        $startedBefore=false;$covered=false;$last=null;
+        foreach($rates as $rate){
+            $withdrawn=(string)($rate->status??'')==='withdrawn';
+            if(!$withdrawn&&self::covers($rate,$instantUtc)){$covered=true;continue;}
+            if((string)($rate->effective_from??'')>=$instantUtc)continue;
+            $startedBefore=true;
+            if($withdrawn)continue;
+            if($last===null||(string)$rate->effective_from>(string)$last->effective_from)$last=$rate;
+        }
+        $gap=$startedBefore&&!$covered;
+        return array('gap'=>$gap,'rate'=>$gap?$last:null);
+    }
 }

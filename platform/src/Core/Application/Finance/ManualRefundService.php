@@ -286,11 +286,12 @@ final class ManualRefundService {
     /**
      * Recover a reservation whose accepted evidence was committed before the review transition.
      *
-     * The review case is created through the existing RefundReviewService authority and routed to
-     * `review_required` through the same transition a human route uses, which publishes the
-     * REFUND_REVIEW_REQUIRED intent and fires the refund notification producer. The reservation then
-     * records `review_open` with the evidence and review ids, so the append-only history shows why it
-     * left `reserved`. Every step is idempotent on the reservation uid.
+     * The review case is created through the existing RefundReviewService authority, which records it
+     * *for review*: the case owns its `review_required` history and its REFUND_REVIEW_REQUIRED intent
+     * from the moment it exists, and the refund notification producer is fired with it. A case an
+     * earlier build left `open` is still routed here. The reservation then records `review_open` with
+     * the evidence and review ids, so the append-only history shows why it left `reserved`. Every step
+     * is idempotent on the reservation uid.
      */
     private function recoverAcceptedEvidence(object $reservation, object $evidence): void {
         $evidenceId = (int) $evidence->id;
@@ -413,8 +414,9 @@ final class ManualRefundService {
             $review = $existing;
         }
         $reviewId = (int) ($review['refund_review_id'] ?? 0);
-        // An `open` case alone publishes no intent and produces no Student notice, so a manual refund
-        // routes its case to `review_required` through the same R2 transition a human route uses.
+        // `record_refund_evidence` records the case for review and publishes REFUND_REVIEW_REQUIRED
+        // with it. This still routes a case an earlier build left `open`, so its alert is published
+        // exactly once through the idempotent intent.
         if ($reviewId > 0 && (string) ($review['state'] ?? '') === 'open') {
             $review = $this->routeReview(self::reviewRouteReference($reservation), $reviewId);
         }

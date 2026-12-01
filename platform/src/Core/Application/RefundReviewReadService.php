@@ -16,6 +16,31 @@ final class RefundReviewReadService {
         $validated=$this->validated($id);
         return array_map(static fn($e)=>array('event_sequence'=>(int)$e->event_sequence,'event_type'=>(string)$e->event_type,'from_state'=>$e->from_state===null?null:(string)$e->from_state,'to_state'=>(string)$e->to_state,'occurred_at'=>(string)$e->occurred_at),$validated[1]);
     }
+    /**
+     * Bounded operator-visible count of unresolved cases that own no review-required intent.
+     *
+     * Every case is recorded *for review*, so an unresolved case without a REFUND_REVIEW_REQUIRED
+     * intent is a case whose alert was never written (a notification seam that failed when the case
+     * was recorded). The count is capped so the read never scans the whole aggregate table: the
+     * caller learns whether the number is exact or truncated and must not present it as a total.
+     *
+     * @return array{count:int,bounded:bool,limit:int}
+     */
+    public function notificationGaps(int $limit=100):array{
+        RecurringSupport::requireCapability(self::CAPABILITY);
+        global $wpdb;$p=$wpdb->prefix.'dzn_';
+        $limit=max(1,min(100,$limit));
+        $ids=$wpdb->get_col($wpdb->prepare(
+            "SELECT review.id FROM {$p}refund_review_cases review
+             WHERE review.state IN ('open','review_required')
+               AND NOT EXISTS (SELECT 1 FROM {$p}platform_outbox intent
+                               WHERE intent.aggregate_type='refund_review' AND intent.aggregate_id=review.id
+                                 AND intent.event_type='REFUND_REVIEW_REQUIRED')
+             ORDER BY review.id LIMIT %d",
+            $limit+1
+        ))?:array();
+        return array('count'=>min(count($ids),$limit),'bounded'=>count($ids)>$limit,'limit'=>$limit);
+    }
     /** The proved aggregate as `array($row,$events)`, shared by both public read seams. */
     private function validated(int $id):array{
         RecurringSupport::requireCapability(self::CAPABILITY);

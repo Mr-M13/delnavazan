@@ -118,6 +118,32 @@ $contains($readService, array('refundReviews', 'refunded_minor', 'dzn_view_recur
 $contains($finance, array('current_user_can(ManualPaymentSettlementService::VIEW_CAPABILITY)', "current_user_can('dzn_view_recurring_authority')"), 'The refund workspace must not render for an operator holding only one of the two read authorities');
 
 /*
+ * A recorded refund review may never stay silent. A case is created *for review* — one
+ * `opened` → `review_required` history and exactly one REFUND_REVIEW_REQUIRED intent, for the
+ * provider path and the human/API path alike — while resolve and dismiss stay human-only.
+ */
+$reviewRead = $read('src/Core/Application/RefundReviewReadService.php');
+$assert(substr_count($refundReview, "'REFUND_REVIEW_REQUIRED',\$actor") === 1, 'A refund review case must publish the review-required intent from exactly one statement');
+$contains($refundReview, array(
+    "\$state='review_required';",
+    "'reason_code'=>\$system?'provider_evidence_received':'recorded_for_review'",
+    "\$notified=\$this->publishReviewRequired(\$id,\$actor)",
+    "\$this->republishReviewRequired(\$id,\$actor)",
+    "dzn_phase_2a2r2_refund_review_notification_deferred",
+), 'A recorded refund review must be created for review, publish one intent and retry a failed intent without losing the case');
+$assert(str_contains($refundReview, "if(\$operation==='route_for_review')\$notified=\$this->publishReviewRequired(\$caseId,\$actor)"), 'Routing a legacy open case must publish through the same guarded statement');
+$contains($refundReview, array(
+    "\$this->transition(\$caseId,array('open'),'review_required','route_for_review'",
+    "array('open','review_required'),'dismissed','dismiss'",
+    "if(!\$case||(string)\$case->state!=='review_required')throw new \\InvalidArgumentException('invalid_refund_review_state');",
+), 'Route, resolve and dismiss must stay capability-protected transitions over the recorded states');
+$contains($reviewRead, array(
+    'notificationGaps', 'platform_outbox', "state IN ('open','review_required')",
+    "event_type='REFUND_REVIEW_REQUIRED'", 'LIMIT',
+), 'An unresolved review case with no review-required intent must be counted by one bounded read');
+$contains($finance, array('notificationGaps(', 'Review alerts missing'), 'The bounded notification-gap count must be visible in the operator refund workspace');
+
+/*
  * Provider refund behaviour: one refund is one money fact, and a refund can never silently exceed
  * the settled amount. These are pure unit checks: the rule and the translator write nothing.
  */

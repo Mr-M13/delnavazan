@@ -860,4 +860,138 @@ $assert($diagnosis['state'] === 'conflict' && $diagnosis['active_versions'] === 
 $healthy = $policyService->policyState($policyKey);
 $assert($healthy['state'] === 'active' && $healthy['value'] === 'non_payable' && $healthy['version'] === 2, 'A single-active key must read its one recorded version');
 
+// A blocking reconciliation finding must gate statement issuance, and a run may only claim a match in
+// its own unit. The decision units are pure, so they are exercised directly here, and the one read the
+// issuance gate depends on is exercised against a recording fake database.
+$reconciliationService = $read('src/Core/Application/Finance/FinanceReconciliationService.php');
+$statementService = $read('src/Core/Application/Finance/TeacherStatementService.php');
+$gate = $read('src/Core/Application/Finance/Integrity/FinanceReconciliationGate.php');
+$rateIntegrity = $read('src/Core/Application/Finance/Integrity/FinanceRateIntegrity.php');
+require_once $root . '/src/Admin/OperatorRefusalCopy.php';
+
+// The issuance gate reads the open blocking findings of the Teacher and the statement's period, and the
+// informational findings of the same run are never part of that read.
+$contains($statementService, array(
+    'FinanceReconciliationGate::openBlocking',
+    '$this->reconciliation->openBlockingFindings(',
+    '$this->reconciliation->findingResolutions(',
+    'FinanceReconciliationGate::REASON',
+), 'Statement issuance must refuse an unresolved blocking reconciliation finding for the statement period');
+$contains($gate, array(
+    "REASON='reconciliation_finding_open'",
+    'public static function openBlocking',
+    'public static function fingerprint',
+    "\$severity!=='blocking'",
+), 'The reconciliation gate must be a pure blocking-only decision over finding locations');
+$contains($reconciliationService, array(
+    'FinanceReconciliationIntegrity::counters($scope,$findings)',
+    "if(\$tail['gap'])",
+    'FinanceRateIntegrity::uncoveredTail(',
+    "if((string)\$finding['severity']==='blocking')FinanceSupport::exception(FinanceReconciliationGate::REASON",
+), 'A run must count in like units, report the open-ended rate gap and record each blocking finding as a resolvable debt');
+$contains($rateIntegrity, array('public static function uncoveredTail', 'function covers'), 'The open-ended rate gap must be one pure coverage test of the recorded timeline');
+$assert(substr_count($reconciliationService, "'matched_count'=>max(0,") === 0, 'A run must never derive a matched count by subtracting findings from Teachers');
+
+// The refusal code is a declared blocking exception reason with an operator sentence: the coverage
+// ratchet must pass without regenerating its baseline.
+$assert(in_array('reconciliation_finding_open', \Delnavazan\Platform\Core\Application\Finance\FinanceRule::EXCEPTION_REASON_CODES, true), 'The reconciliation gate refusal must be a declared exception reason');
+$assert(in_array('reconciliation_finding_open', \Delnavazan\Platform\Core\Application\Finance\FinanceRule::FINDING_CODES, true) === false, 'The gate refusal must not be a finding code');
+$assert(\Delnavazan\Platform\Core\Application\Finance\FinanceSupport::blocking('reconciliation_finding_open') === true, 'The reconciliation gate refusal must raise a blocking exception');
+$assert(\Delnavazan\Platform\Admin\OperatorRefusalCopy::sentence('reconciliation_finding_open') !== null, 'The reconciliation gate refusal must carry an operator sentence');
+
+require_once $root . '/src/Core/Application/Finance/Integrity/FinanceReconciliationIntegrity.php';
+require_once $root . '/src/Core/Application/Finance/Integrity/FinanceRateIntegrity.php';
+require_once $root . '/src/Core/Application/Finance/Integrity/FinanceReconciliationGate.php';
+require_once $root . '/src/Core/Infrastructure/Repository/FinanceRepository.php';
+require_once $root . '/src/Core/Infrastructure/Repository/FinanceReconciliationRepository.php';
+
+use Delnavazan\Platform\Core\Application\Finance\Integrity\FinanceRateIntegrity;
+use Delnavazan\Platform\Core\Application\Finance\Integrity\FinanceReconciliationGate;
+use Delnavazan\Platform\Core\Application\Finance\Integrity\FinanceReconciliationIntegrity;
+use Delnavazan\Platform\Core\Infrastructure\Repository\FinanceReconciliationRepository;
+
+// ---- matched_count counts Teacher-periods, never Teachers minus findings. --------------------------
+$counters = FinanceReconciliationIntegrity::counters(array(11, 12), array(
+    array('finding_code' => 'teacher_rate_timeline_gap', 'severity' => 'blocking', 'teacher_id' => 11),
+    array('finding_code' => 'payability_pending', 'severity' => 'blocking', 'teacher_id' => 11),
+));
+$assert($counters['line_count'] === 2 && $counters['matched_count'] === 1, 'A matched count must be the compared Teacher-periods that produced no finding');
+$assert($counters['mismatch_count'] === 2 && $counters['unresolved_count'] === 2, 'Mismatches and unresolved counts must stay findings, not Teacher-periods');
+$assert($counters['matched_count'] >= 0, 'A matched count can never go negative because it is not a subtraction of findings');
+$clean = FinanceReconciliationIntegrity::counters(array(11, 12, 13), array(
+    array('finding_code' => 'override_applied', 'severity' => 'informational', 'teacher_id' => 11),
+));
+$assert($clean['matched_count'] === 2 && $clean['mismatch_count'] === 1 && $clean['unresolved_count'] === 0, 'An informational finding is still a reported difference, so its Teacher-period is not matched — but it never counts as unresolved');
+
+// ---- The open-ended rate gap is a tail, not a next-interval comparison. --------------------------
+$rate = static fn(string $from, ?string $until, string $status = 'active'): object => (object) array(
+    'effective_from' => $from, 'effective_until' => $until, 'status' => $status,
+);
+$tail = FinanceRateIntegrity::uncoveredTail(array(
+    $rate('2026-01-01 00:00:00', '2026-06-30 23:59:59'),
+), '2026-07-01 00:00:00');
+$assert($tail['gap'] === true && (string) $tail['rate']->effective_from === '2026-01-01 00:00:00', 'A timeline that stops before the period must be reported as a gap naming its last interval');
+$assert(FinanceRateIntegrity::uncoveredTail(array($rate('2026-01-01 00:00:00', null)), '2027-01-01 00:00:00')['gap'] === false, 'An open-ended interval must cover any later period');
+$assert(FinanceRateIntegrity::uncoveredTail(array($rate('2026-01-01 00:00:00', '2026-06-30 23:59:59'), $rate('2026-07-01 00:00:00', null, 'superseded')), '2026-08-01 00:00:00')['gap'] === false, 'A later interval must cover the period instead of reporting a gap');
+$assert(FinanceRateIntegrity::uncoveredTail(array($rate('2026-01-01 00:00:00', '2026-06-30 23:59:59')), '2025-07-01 00:00:00')['gap'] === false, 'A period that precedes the whole recorded timeline is not a tail gap');
+$assert(FinanceRateIntegrity::uncoveredTail(array(), '2026-07-01 00:00:00')['gap'] === false, 'A Teacher with no recorded rate yet must not be reported as a tail gap');
+$withdrawn = FinanceRateIntegrity::uncoveredTail(array($rate('2026-01-01 00:00:00', '2026-06-30 23:59:59', 'withdrawn')), '2026-07-01 00:00:00');
+$assert($withdrawn['gap'] === true && $withdrawn['rate'] === null, 'A withdrawn interval can never cover the period, and no live interval is invented');
+
+// ---- The issuance gate: blocking, resolved, stale and informational findings. --------------------
+// A finding detected by a run and the same finding reloaded from the database must resolve on one
+// fingerprint, or resolving the debt could never clear it.
+$detectedAt = '2026-07-02 03:00:00';
+$detected = array('finding_code' => 'teacher_rate_timeline_gap', 'severity' => 'blocking', 'teacher_id' => 7, 'lesson_id' => null, 'statement_id' => null, 'snapshot_id' => null, 'detected_at' => $detectedAt);
+$stored = (object) array('id' => '11', 'finding_code' => 'teacher_rate_timeline_gap', 'severity' => 'blocking', 'teacher_id' => '7', 'lesson_id' => null, 'statement_id' => null, 'snapshot_id' => null, 'detected_at' => $detectedAt, 'run_id' => '3', 'period_start_utc' => '2026-07-01 00:00:00', 'period_end_utc' => '2026-08-01 00:00:00');
+$assert(FinanceReconciliationGate::fingerprint($detected) === FinanceReconciliationGate::fingerprint($stored), 'A detected finding and its stored row must share one resolution fingerprint');
+$fingerprint = FinanceReconciliationGate::fingerprint($stored);
+$assert(count(FinanceReconciliationGate::openBlocking(array($stored), array())) === 1, 'An unresolved blocking finding must block');
+$assert(FinanceReconciliationGate::openBlocking(array($stored), array($fingerprint => '2026-07-03 00:00:00')) === array(), 'A finding resolved after it was detected must no longer block');
+$assert(count(FinanceReconciliationGate::openBlocking(array($stored), array($fingerprint => '2026-07-01 00:00:00'))) === 1, 'A resolution recorded before the finding was detected must not close it');
+$informational = (object) array_merge((array) $stored, array('severity' => 'informational'));
+$assert(FinanceReconciliationGate::openBlocking(array($informational), array()) === array(), 'An informational finding must never block issuance');
+$assert(count(FinanceReconciliationGate::openBlocking(array($stored), array(FinanceReconciliationGate::fingerprint((object) array_merge((array) $stored, array('lesson_id' => '12'))) => '2026-07-03 00:00:00'))) === 1, 'A resolution at another location must not close this finding');
+
+// The one read the issuance gate performs returns the period's blocking findings and their resolutions,
+// and it prepares the period as a half-open overlap rather than a text scan.
+final class DznFinanceReconciliationGateFakeWpdb {
+    public string $prefix = 'wp_';
+    public string $last_error = '';
+    public int $insert_id = 0;
+    /** @var list<object> */
+    public array $findings = array();
+    /** @var list<object> */
+    public array $resolutions = array();
+    /** @var list<string> */
+    public array $queries = array();
+    public function prepare(string $sql, ...$args): string {
+        $this->queries[] = $sql;
+        return (string) preg_replace('/%[ds]/', "'%s'", $sql);
+    }
+    public function get_results(string $sql): array {
+        $this->queries[] = $sql;
+        if (str_contains($sql, 'finance_reconciliation_findings')) return $this->findings;
+        if (str_contains($sql, 'finance_exceptions')) return $this->resolutions;
+        return array();
+    }
+}
+$previousWpdb = $GLOBALS['wpdb'] ?? null;
+$gateDb = new DznFinanceReconciliationGateFakeWpdb();
+$gateDb->findings = array($stored);
+$GLOBALS['wpdb'] = $gateDb;
+$reconciliationRepository = new FinanceReconciliationRepository();
+$periodFindings = $reconciliationRepository->openBlockingFindings(7, '2026-07-01 00:00:00', '2026-08-01 00:00:00');
+$assert(count($periodFindings) === 1, 'The issuance gate must read the period blocking findings');
+$assert(str_contains($gateDb->queries[0], "finding.severity='blocking'") && str_contains($gateDb->queries[0], "run.state='completed'") && str_contains($gateDb->queries[0], 'run.period_start_utc<%s AND run.period_end_utc>%s'), 'The gate read must filter blocking findings of a completed run by period overlap');
+$assert($reconciliationRepository->findingResolutions(array()) === array(), 'A gate read with no findings must not query resolutions');
+$gateDb->resolutions = array((object) array('fingerprint' => $fingerprint, 'resolved_at' => '2026-07-03 00:00:00'));
+$resolutions = $reconciliationRepository->findingResolutions(array($fingerprint));
+$assert(($resolutions[$fingerprint] ?? null) === '2026-07-03 00:00:00', 'The gate must read the latest resolution instant of a finding location');
+$assert(FinanceReconciliationGate::openBlocking($periodFindings, $resolutions) === array(), 'A resolved finding must allow the statement to issue');
+$gateDb->resolutions = array();
+$assert(count(FinanceReconciliationGate::openBlocking($periodFindings, $reconciliationRepository->findingResolutions(array($fingerprint)))) === 1, 'An open finding must refuse the statement');
+$GLOBALS['wpdb'] = $previousWpdb;
+
+
 echo "finance-administration-contract: OK\n";

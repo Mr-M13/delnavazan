@@ -60,17 +60,12 @@ final class FinancePolicyService {
         $lock=static fn()=>FinanceSupport::lockPolicyRoot(true);
         return FinanceSupport::runCommand($lock,'finance_policy_commands',$command,function()use($policyKey,$input,$value,$valueType,$effectiveFrom,$actor,$now,$payload,$digest,&$command){
             $this->assertKey($policyKey);
-            if($effectiveFrom===''||!FinanceRule::utc($effectiveFrom))throw new FinanceRefusalException('finance_policy_effective_from_missing','A finance policy version always records its effective instant',array());
-            if(!in_array($valueType,FinanceRule::POLICY_VALUE_TYPES,true)||$value==='')throw new FinanceRefusalException('finance_policy_value_type_invalid','A finance policy version is always value-bearing',array());
-            $this->assertValue($policyKey,$value,$valueType);
+            $this->assertVersionInput($policyKey,$value,$valueType,$effectiveFrom);
             $proof=FinanceSupport::evidence($input);
             $existing=$this->policies->command($digest);
             if($existing)return $this->replay($existing,$payload,'record');
-            $latest=$this->policies->latest($policyKey,true);
+            $latest=$this->assertAdmissible($policyKey,$effectiveFrom);
             $version=$latest?(int)$latest->policy_version+1:1;
-            if($latest&&$effectiveFrom<=(string)$latest->effective_from)throw new FinanceRefusalException('finance_policy_timeline_overlap','No two versions of one policy key may claim one instant');
-            $consumed=$this->policies->consumptionMaximum($policyKey);
-            if($consumed!==null&&$effectiveFrom<=$consumed)throw new FinanceRefusalException('policy_effective_from_precedes_recorded_consumption','A policy version may never be recorded into time a recorded dependent Finance fact has already consumed');
             $policyId=$this->policies->insertPolicy(array(
                 'policy_key'=>$policyKey,'policy_version'=>$version,'policy_value'=>$value,'value_type'=>$valueType,
                 'effective_from'=>$effectiveFrom,'status'=>'active','reason_code'=>null,
@@ -84,6 +79,92 @@ final class FinancePolicyService {
             $command['policy_version']=$version;$command['policy_id']=$policyId;$command['result_policy_id']=$policyId;
             $commandId=$this->policies->insertCommand($command);
             return array('policy_id'=>$policyId,'policy_key'=>$policyKey,'policy_version'=>$version,'policy_value'=>$value,'value_type'=>$valueType,'recorded'=>true,'command_id'=>$commandId);
+        });
+    }
+
+    /**
+     * §6.1/§6.2: record one successor and supersede the version it replaces in ONE transaction.
+     *
+     * The administrator surface used to call {@see record()} and then a `supersede()` loop whose
+     * exception was swallowed. A failed second step therefore committed the new version alone, left two
+     * versions recorded `active`, and the Settings read silently showed the first one it found. Both
+     * commands now run inside the one held global policy root and the one transaction: the new version
+     * is committed only when the single prior active version has moved to `superseded`. Any failure —
+     * including a lost compare-and-swap on the supersede step — rolls the new version back and returns a
+     * declared refusal (or re-raises the persistence failure), never a partial success.
+     *
+     * A retry replays both commands through their posted keys, so it converges on the recorded outcome
+     * instead of recording a second active version; a retry after a failure that happened outside this
+     * transaction (the pre-fix partial state) completes the missing supersede instead of leaving it.
+     *
+     * @return array{policy_id:int,policy_key:string,policy_version:int,policy_value:string,value_type:string,status:string,superseded:?array,active_versions:list<int>,recorded:bool,idempotent:bool,command_id:?int}
+     */
+    public function replaceActive(string $policyKey,array $input,string $recordRawKey,string $supersedeRawKey):array{
+        FinanceSupport::requireCapability(self::CAPABILITY);
+        $actor=FinanceSupport::actor();
+        $now=FinanceSupport::now();
+        $recordDigest=FinanceSupport::key($recordRawKey);
+        $supersedeDigest=FinanceSupport::key($supersedeRawKey);
+        list($value,$valueType,$effectiveFrom)=$this->recordFacts($input);
+        $payload=FinanceSupport::payload(array('key'=>$policyKey,'value'=>$value,'value_type'=>$valueType,'effective_from'=>$effectiveFrom));
+        $command=array('command_domain'=>FinanceRule::DOMAIN,'operation'=>'record','command_key_digest'=>$recordDigest,'command_payload_digest'=>$payload,'policy_key'=>$policyKey,'policy_version'=>null,'policy_id'=>null,'result_state'=>'recorded','result_policy_id'=>null,'reason_code'=>null,'created_at'=>$now,'created_by'=>$actor);
+        $lock=static fn()=>FinanceSupport::lockPolicyRoot(true);
+        return FinanceSupport::runCommand($lock,'finance_policy_commands',$command,function()use($policyKey,$input,$value,$valueType,$effectiveFrom,$actor,$now,$payload,$recordDigest,$supersedeDigest,&$command){
+            $this->assertKey($policyKey);
+            $this->assertVersionInput($policyKey,$value,$valueType,$effectiveFrom);
+            $existing=$this->policies->command($recordDigest);
+            $fresh=false;
+            $commandId=null;
+            if($existing){
+                $recorded=$this->replay($existing,$payload,'record');
+                $version=(int)$recorded['policy_version'];
+                $policyId=(int)$recorded['policy_id'];
+            }else{
+                $active=$this->policies->activeVersions($policyKey,true);
+                if(count($active)>1)throw new FinanceRefusalException('finance_policy_version_conflict',$this->multipleActiveSummary($policyKey,$active));
+                $latest=$this->assertAdmissible($policyKey,$effectiveFrom);
+                $version=$latest?(int)$latest->policy_version+1:1;
+                $proof=FinanceSupport::evidence($input);
+                $policyId=$this->policies->insertPolicy(array(
+                    'policy_key'=>$policyKey,'policy_version'=>$version,'policy_value'=>$value,'value_type'=>$valueType,
+                    'effective_from'=>$effectiveFrom,'status'=>'active','reason_code'=>null,
+                    'evidence_channel'=>$proof['channel'],'evidence_reference_digest'=>$proof['digest'],'evidence_at'=>$proof['at'],
+                    'recorded_at'=>$now,'recorded_by'=>$actor,'created_at'=>$now,'created_by'=>$actor,'updated_at'=>$now,
+                ));
+                FinanceSupport::audit('finance_policies',$policyId,'record',$actor,$recordDigest,null,$now,null);
+                $command['policy_version']=$version;$command['policy_id']=$policyId;$command['result_policy_id']=$policyId;
+                $commandId=$this->policies->insertCommand($command);
+                $fresh=true;
+            }
+            // The one predecessor this save replaces: every other version of this key still recorded active.
+            $others=array_values(array_filter($this->policies->activeVersions($policyKey,true),static fn(object $row):bool=>(int)$row->id!==$policyId));
+            if(count($others)>1)throw new FinanceRefusalException('finance_policy_version_conflict',$this->multipleActiveSummary($policyKey,$others));
+            $existingSupersede=$this->policies->command($supersedeDigest);
+            $supersedeResult=null;
+            if($others===array()){
+                // Nothing left to move: the first version of a key, a key whose whole history is withdrawn,
+                // or a completed save being replayed. A recorded supersede is still re-proved, never assumed.
+                if($existingSupersede){
+                    $supersedePayload=FinanceSupport::payload(array('key'=>$policyKey,'version'=>(int)$existingSupersede->policy_version,'operation'=>'supersede'));
+                    $supersedeResult=$this->replay($existingSupersede,$supersedePayload,'supersede');
+                }
+            }else{
+                $target=$others[0];
+                $supersedePayload=FinanceSupport::payload(array('key'=>$policyKey,'version'=>(int)$target->policy_version,'operation'=>'supersede'));
+                if($existingSupersede){
+                    $supersedeResult=$this->replay($existingSupersede,$supersedePayload,'supersede');
+                }else{
+                    // No catch: a lost compare-and-swap refuses the whole save and rolls the new version back.
+                    if($this->policies->supersede((int)$target->id,$now,$actor)!==1)throw new FinanceRefusalException('finance_policy_version_conflict','The policy supersession lost its compare-and-swap inside the recorded save');
+                    FinanceSupport::audit('finance_policies',(int)$target->id,'supersede',$actor,$supersedeDigest,null,$now,null);
+                    $this->policies->insertCommand(array('command_domain'=>FinanceRule::DOMAIN,'operation'=>'supersede','command_key_digest'=>$supersedeDigest,'command_payload_digest'=>$supersedePayload,'policy_key'=>$policyKey,'policy_version'=>(int)$target->policy_version,'policy_id'=>(int)$target->id,'result_state'=>'superseded','result_policy_id'=>(int)$target->id,'reason_code'=>null,'created_at'=>$now,'created_by'=>$actor));
+                    $supersedeResult=array('policy_id'=>(int)$target->id,'policy_key'=>$policyKey,'policy_version'=>(int)$target->policy_version,'superseded'=>true);
+                }
+            }
+            // §6.1 read-back proof of the invariant at the write boundary, inside the same transaction.
+            $after=$this->policies->activeVersions($policyKey,true);
+            if(count($after)>1||($fresh&&(count($after)!==1||(int)$after[0]->id!==$policyId)))throw new FinanceRefusalException('finance_policy_version_conflict','The recorded save would leave more than one active policy version');
+            return array('policy_id'=>$policyId,'policy_key'=>$policyKey,'policy_version'=>$version,'policy_value'=>$value,'value_type'=>$valueType,'status'=>'active','superseded'=>$supersedeResult,'active_versions'=>array_map(static fn(object $row):int=>(int)$row->policy_version,$after),'recorded'=>true,'idempotent'=>$existing!==null,'command_id'=>$commandId);
         });
     }
 
@@ -130,9 +211,57 @@ final class FinancePolicyService {
         });
     }
 
+    /**
+     * §6.1: the administrative read of the one version recorded `active`, or a fail-closed diagnosis.
+     *
+     * A key must have at most one active version. When legacy data carries two, this read never picks one
+     * of them as the value in force: it reports `conflict` with every recorded active version so the
+     * caller can render an operator-visible diagnosis instead of a plausible-looking wrong value.
+     *
+     * @return array{key:string,state:string,active_versions:list<int>,version:?int,value:?string,value_type:?string,effective_from:?string}
+     */
+    public function policyState(string $policyKey):array{
+        FinanceSupport::requireCapability('dzn_view_finance_authority');
+        $this->assertKey($policyKey);
+        $active=array();
+        foreach($this->policies->versions($policyKey) as $row)if((string)$row->status==='active')$active[]=$row;
+        if(count($active)>1){
+            $versions=array_map(static fn(object $row):int=>(int)$row->policy_version,$active);
+            sort($versions,SORT_NUMERIC);
+            return array('key'=>$policyKey,'state'=>'conflict','active_versions'=>$versions,'version'=>null,'value'=>null,'value_type'=>null,'effective_from'=>null);
+        }
+        if($active===array())return array('key'=>$policyKey,'state'=>'unset','active_versions'=>array(),'version'=>null,'value'=>null,'value_type'=>null,'effective_from'=>null);
+        $row=$active[0];
+        return array('key'=>$policyKey,'state'=>'active','active_versions'=>array((int)$row->policy_version),'version'=>(int)$row->policy_version,'value'=>(string)$row->policy_value,'value_type'=>(string)$row->value_type,'effective_from'=>(string)$row->effective_from);
+    }
+
     /** §5.4: a structural invariant can never be recorded as a configurable policy. */
     private function assertKey(string $policyKey):void{
         if(!FinanceRule::policyKey($policyKey))throw new FinanceRefusalException('finance_policy_key_not_allowed','Structural finance invariants are not configurable finance policies');
+    }
+    /** §6.2: the exact value/type/instant triple a record command carries. */
+    private function recordFacts(array $input):array{
+        return array((string)($input['policy_value']??''),(string)($input['value_type']??''),(string)($input['effective_from']??''));
+    }
+    /** §6.2: every declared admission check a new version must pass before it is inserted. */
+    private function assertVersionInput(string $policyKey,string $value,string $valueType,string $effectiveFrom):void{
+        if($effectiveFrom===''||!FinanceRule::utc($effectiveFrom))throw new FinanceRefusalException('finance_policy_effective_from_missing','A finance policy version always records its effective instant',array());
+        if(!in_array($valueType,FinanceRule::POLICY_VALUE_TYPES,true)||$value==='')throw new FinanceRefusalException('finance_policy_value_type_invalid','A finance policy version is always value-bearing',array());
+        $this->assertValue($policyKey,$value,$valueType);
+    }
+    /** §6.3: the temporal admissibility guard, always read under the held global policy root. */
+    private function assertAdmissible(string $policyKey,string $effectiveFrom):?object{
+        $latest=$this->policies->latest($policyKey,true);
+        if($latest&&$effectiveFrom<=(string)$latest->effective_from)throw new FinanceRefusalException('finance_policy_timeline_overlap','No two versions of one policy key may claim one instant');
+        $consumed=$this->policies->consumptionMaximum($policyKey);
+        if($consumed!==null&&$effectiveFrom<=$consumed)throw new FinanceRefusalException('policy_effective_from_precedes_recorded_consumption','A policy version may never be recorded into time a recorded dependent Finance fact has already consumed');
+        return $latest;
+    }
+    /** The bounded, operator-facing diagnosis of a key whose recorded lifecycle holds two active versions. */
+    private function multipleActiveSummary(string $policyKey,array $active):string{
+        $versions=array_map(static fn(object $row):int=>(int)$row->policy_version,$active);
+        sort($versions,SORT_NUMERIC);
+        return 'Finance policy '.$policyKey.' has '.count($versions).' versions recorded active ('.implode(', ',$versions).'); no new version is recorded until exactly one is active and the duplicate is withdrawn';
     }
     /** §6.1: the value each key accepts; an unset key is simply absent, never a null-valued row. */
     private function assertValue(string $policyKey,string $value,string $valueType):void{

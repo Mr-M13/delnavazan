@@ -143,27 +143,15 @@ final class FinanceAdminController {
             } elseif ($operation === 'save_intro_payability') {
                 $value = isset($_POST['intro_payability']) ? 'payable' : 'non_payable';
                 $now = gmdate('Y-m-d H:i:s');
-                $service = new FinancePolicyService();
-                $prior = $service->history('INTRO_PAYABILITY_POLICY');
-                $service->record('INTRO_PAYABILITY_POLICY', array(
+                $command = AdminCommandInput::key($_POST, 'finance-settings-intro-payability-');
+                (new FinancePolicyService())->replaceActive('INTRO_PAYABILITY_POLICY', array(
                     'policy_value' => $value,
                     'value_type' => 'policy_reference',
                     'effective_from' => $now,
                     'evidence_channel' => 'authenticated_platform',
                     'evidence_reference' => 'finance-settings:intro-payability:' . $now,
                     'evidence_at' => $now,
-                ), 'finance-settings-intro-payability-' . $now . '-' . wp_generate_uuid4());
-                foreach ($prior as $row) {
-                    if ((string) $row['status'] === 'active') {
-                        try {
-                            $service->supersede('INTRO_PAYABILITY_POLICY', (int) $row['policy_version'], array(
-                                'evidence_channel' => 'authenticated_platform',
-                                'evidence_reference' => 'finance-settings:intro-payability-supersede:' . $now,
-                                'evidence_at' => $now,
-                            ), 'finance-settings-intro-payability-supersede-' . (int) $row['policy_version'] . '-' . $now);
-                        } catch (\Throwable) { /* a concurrent supersession leaves the recorded version intact */ }
-                    }
-                }
+                ), $command . '-record', $command . '-supersede');
                 $result = 'intro_payability_saved';
             } elseif ($operation === 'copy_golden_hour_rule') {
                 $source = absint($_POST['golden_rule_index'] ?? 999);
@@ -2137,7 +2125,7 @@ final class FinanceAdminController {
         }
         echo '<section class="dzn-finance-subsection" id="intro-payability"><h3>Teacher payability for introductory lessons</h3><p>This controls whether an introductory lesson is compensable to the Teacher. It is separate from whether a Student is charged for an introductory lesson; changing either setting never changes the other.</p>';
         if (current_user_can('dzn_manage_finance_policies')) {
-            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" onsubmit="return confirm(\'Record a new introductory-lesson teacher-payability policy? Existing snapshots are not rewritten.\')"><input type="hidden" name="action" value="dzn_finance_settings"><input type="hidden" name="finance_operation" value="save_intro_payability">';
+            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" onsubmit="return confirm(\'Record a new introductory-lesson teacher-payability policy? Existing snapshots are not rewritten.\')"><input type="hidden" name="action" value="dzn_finance_settings"><input type="hidden" name="finance_operation" value="save_intro_payability"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">';
             wp_nonce_field('dzn_finance_settings');
             echo '<label class="dzn-finance-checkbox"><input type="checkbox" name="intro_payability" value="1"' . checked((string)($introPayability['value'] ?? '') === 'payable', true, false) . '> Introductory lessons are payable to the Teacher</label>';
             echo '<p class="description">Current policy: ' . esc_html($introPayability['set'] ? (string)$introPayability['value'] : 'Unset') . ' · version ' . esc_html($introPayability['version'] === null ? '—' : (string)$introPayability['version']) . '. Student introductory pricing is configured only in Regional pricing above.</p><button class="button">Save payability policy</button></form>';
@@ -2348,17 +2336,22 @@ final class FinanceAdminController {
         if (current_user_can('dzn_view_finance_authority')) {
             foreach (FinanceRule::POLICY_KEYS as $key) {
                 if ($key === 'INTRO_PAYABILITY_POLICY') continue; // Dedicated control in Teacher compensation above.
-                $history = $finance->history($key);
-                $active = null;
-                foreach ($history as $row) if ((string) $row['status'] === 'active' && $active === null) $active = $row;
-                echo '<tr><td><code>' . esc_html($key) . '</code></td><td>' . esc_html($financeDescriptions[$key] ?? '') . '</td><td>' . esc_html($active ? (string) $active['policy_value'] : 'Unset') . '</td><td>' . esc_html($active ? (string) $active['policy_version'] : '—') . '</td><td>' . esc_html($active ? (string) $active['effective_from'] : '—') . '</td></tr>';
+                $state = $finance->policyState($key);
+                if ($state['state'] === 'conflict') {
+                    // Two versions are recorded active, so no single version is in force. Never pick one:
+                    // show the diagnosis and let an operator withdraw the duplicate (history is kept).
+                    echo '<tr class="dzn-finance-policy-conflict"><td><code>' . esc_html($key) . '</code></td><td>' . esc_html($financeDescriptions[$key] ?? '') . '</td><td colspan="3"><strong>Policy data conflict.</strong> Versions ' . esc_html(implode(', ', array_map('strval', $state['active_versions']))) . ' are all recorded as active, so no single version is in force. Withdraw the duplicate version before recording a new one; recorded history is preserved.</td></tr>';
+                    continue;
+                }
+                $active = $state['state'] === 'active' ? $state : null;
+                echo '<tr><td><code>' . esc_html($key) . '</code></td><td>' . esc_html($financeDescriptions[$key] ?? '') . '</td><td>' . esc_html($active ? (string) $active['value'] : 'Unset') . '</td><td>' . esc_html($active ? (string) $active['version'] : '—') . '</td><td>' . esc_html($active ? (string) $active['effective_from'] : '—') . '</td></tr>';
             }
         } else {
             echo '<tr><td colspan="5">Finance policy history requires finance view authority.</td></tr>';
         }
         echo '</tbody></table>';
         if (current_user_can('dzn_manage_finance_policies')) {
-            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-inline-form" onsubmit="return confirm(\'Record a new finance policy version? Existing transactions and statements are not rewritten.\')"><input type="hidden" name="action" value="dzn_finance_settings"><input type="hidden" name="finance_operation" value="save_finance_policy">';
+            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-inline-form" onsubmit="return confirm(\'Record a new finance policy version? Existing transactions and statements are not rewritten.\')"><input type="hidden" name="action" value="dzn_finance_settings"><input type="hidden" name="finance_operation" value="save_finance_policy"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">';
             wp_nonce_field('dzn_finance_settings');
             echo '<label>Policy<select name="policy_key">';
             foreach (FinanceRule::POLICY_KEYS as $key) if ($key !== 'INTRO_PAYABILITY_POLICY') echo '<option value="' . esc_attr($key) . '">' . esc_html($key) . '</option>';
@@ -2392,28 +2385,18 @@ final class FinanceAdminController {
     private static function saveFinancePolicy(): void {
         if (!current_user_can('dzn_manage_finance_policies')) throw new \RuntimeException('Unauthorized');
         $key = strtoupper(preg_replace('/[^A-Za-z0-9_]/', '', (string) ($_POST['policy_key'] ?? '')) ?? '');
-        $service = new FinancePolicyService();
-        $prior = current_user_can('dzn_view_finance_authority') ? $service->history($key) : array();
         $now = gmdate('Y-m-d H:i:s');
-        $service->record($key, array(
+        // One rendered form posts one key, so a double-click or a browser retry replays both recorded
+        // commands instead of recording a second active version.
+        $command = AdminCommandInput::key($_POST, 'finance-settings-policy-' . $key . '-');
+        (new FinancePolicyService())->replaceActive($key, array(
             'policy_value' => sanitize_text_field((string) ($_POST['policy_value'] ?? '')),
             'value_type' => sanitize_key((string) ($_POST['value_type'] ?? 'policy_reference')),
             'effective_from' => sanitize_text_field((string) ($_POST['effective_from'] ?? $now)),
             'evidence_channel' => 'authenticated_platform',
             'evidence_reference' => 'finance-settings:' . $key . ':' . $now,
             'evidence_at' => $now,
-        ), 'finance-settings-policy-' . $key . '-' . $now . '-' . wp_generate_uuid4());
-        foreach ($prior as $row) {
-            if ((string) $row['status'] === 'active') {
-                try {
-                    $service->supersede($key, (int) $row['policy_version'], array(
-                        'evidence_channel' => 'authenticated_platform',
-                        'evidence_reference' => 'finance-settings-supersede:' . $key . ':' . $now,
-                        'evidence_at' => $now,
-                    ), 'finance-settings-supersede-' . $key . '-' . (int) $row['policy_version'] . '-' . wp_generate_uuid4());
-                } catch (\Throwable) { /* A supersession conflict leaves the recorded version intact. */ }
-            }
-        }
+        ), $command . '-record', $command . '-supersede');
     }
 
     private static function saveCommercialPolicy(): void {

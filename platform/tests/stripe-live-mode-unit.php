@@ -49,6 +49,11 @@ function wp_remote_get(string $url,array $options=array()){
     if($GLOBALS['http_response'] instanceof RuntimeException)return $GLOBALS['http_response'];
     return $GLOBALS['http_response'];
 }
+function wp_remote_post(string $url,array $options=array()){
+    $GLOBALS['http_calls'][]=array($url,$options);
+    if($GLOBALS['http_response'] instanceof RuntimeException)return $GLOBALS['http_response'];
+    return $GLOBALS['http_response'];
+}
 function rest_url(string $path=''):string{return 'https://delnavazan.test/wp-json/'.ltrim($path,'/');}
 function home_url(string $path=''):string{return 'https://delnavazan.test/'.ltrim($path,'/');}
 function has_action(string $hook,$callback=null){return 1;}
@@ -174,7 +179,7 @@ $GLOBALS['wpdb']=new class{
 
 function live_assert(bool $condition,string $message):void{if(!$condition)throw new RuntimeException($message);}
 
-use Delnavazan\Platform\Core\Application\PaymentExecution\{PaymentExecutionRule,PaymentProviderRegistry,StripeLiveConfigurationService,StripeLiveReadinessService,StripeProviderMode,StripeTestConfigurationService,StripeTestModeReadinessService};
+use Delnavazan\Platform\Core\Application\PaymentExecution\{PaymentExecutionRequest,PaymentExecutionRule,PaymentExecutionSupport,PaymentProviderRegistry,ProviderReferenceClaims,StripeLiveConfigurationService,StripeLiveReadinessService,StripeProviderMode,StripeTestConfigurationService,StripeTestModeReadinessService};
 use Delnavazan\Platform\Core\Infrastructure\Repository\{CommercialPaymentRepository,PaymentProviderRepository,PaymentSecretRepository};
 use Delnavazan\Platform\Integrations\Payment\Stripe\{StripeCheckoutAdapter,StripeEventTranslator,StripePaymentAdapter,StripeSignatureVerifier};
 use Delnavazan\Platform\Core\Application\PaymentExecution\ProviderVerificationContext;
@@ -390,5 +395,69 @@ live_assert($adapter->create($request)['state']==='unavailable'&&$calls===0,'Rot
 // --- the separate test readiness path still reports its own checks -------------------------------
 $testReadiness=(new StripeTestModeReadinessService())->read();
 live_assert(isset($testReadiness['checks']['test_account'])&&$testReadiness['checks']['test_account']['state']==='ready','Test readiness stopped observing the test account');
+
+// --- cancel_collection cancels the stored intent; provider failures are never customer declines ---
+$testService->activateTestCheckout();
+$testAccount=null;foreach($GLOBALS['wpdb']->accounts as $account)if((string)$account->mode==='test')$testAccount=$account;
+live_assert($testAccount!==null&&(string)$testAccount->execution_state==='enabled','The test account was not enabled for execution');
+$executionPort=new StripePaymentAdapter(new PaymentProviderRepository(),new PaymentSecretRepository());
+$syntheticIntent='pi_synthetic_intent_0001';
+// One full port call: seal a descriptor, preflight it, consume the capability, and return the outcome
+// with the exact HTTP call the adapter issued.
+$dispatch=static function(string $operation,string $idempotencyKey)use($executionPort,$testAccount,$syntheticIntent):array{
+    $request=new PaymentExecutionRequest('stripe','test',$operation,(int)$testAccount->id,11,22,null,33,null,1500,'aud',$idempotencyKey,PaymentExecutionSupport::now(),str_repeat('A',64));
+    $claims=new ProviderReferenceClaims((string)$testAccount->reference_code,array('student'=>'cus_synthetic','obligation'=>$syntheticIntent,'collection_intent'=>$syntheticIntent));
+    $descriptor=$executionPort->sealDispatchDescriptor($request,$claims);
+    $preflight=$executionPort->preflightDispatchDescriptor($request,$descriptor,$request->idempotencyKeyDigest());
+    live_assert($preflight->isOk(),'A sealed dispatch descriptor was refused for '.$operation);
+    $method=match($operation){'submit_collection'=>'submit','cancel_collection'=>'cancel',default=>'reconcile'};
+    $before=count($GLOBALS['http_calls']);
+    $outcome=$executionPort->{$method}($request,$preflight->capability());
+    return array($outcome,$GLOBALS['http_calls'][$before]??null);
+};
+
+// A cancel names the stored intent's own /cancel endpoint and never creates a second intent.
+$GLOBALS['http_response']=array('response'=>array('code'=>200),'body'=>json_encode(array('id'=>$syntheticIntent,'object'=>'payment_intent','status'=>'canceled','amount'=>1500,'currency'=>'aud')));
+[$outcome,$call]=$dispatch('cancel_collection','idem-cancel-1');
+live_assert($outcome->outcomeState()==='accepted_by_provider','A cancelled collection was not accepted: '.$outcome->outcomeState());
+live_assert($outcome->providerReference()===$syntheticIntent,'The cancel outcome lost the intent it cancelled');
+live_assert($call!==null&&$call[0]==='https://api.stripe.com/v1/payment_intents/'.$syntheticIntent.'/cancel','cancel_collection did not call the stored intent cancel endpoint: '.($call[0]??'no call'));
+live_assert(($call[1]['headers']['Idempotency-Key']??'')==='idem-cancel-1','The cancel request dropped its idempotency key');
+live_assert(($call[1]['body']??null)===array(),'A cancel sent a create-shaped amount/currency body');
+
+// A submit still creates the intent it is supposed to create, with the sealed amount and currency.
+$GLOBALS['http_response']=array('response'=>array('code'=>200),'body'=>json_encode(array('id'=>'pi_synthetic_new_0001','object'=>'payment_intent','status'=>'requires_payment_method')));
+[$outcome,$call]=$dispatch('submit_collection','idem-submit-1');
+live_assert($outcome->outcomeState()==='accepted_by_provider','A submitted collection was not accepted: '.$outcome->outcomeState());
+live_assert($call!==null&&$call[0]==='https://api.stripe.com/v1/payment_intents','submit_collection stopped creating an intent: '.($call[0]??'no call'));
+live_assert(($call[1]['body']['amount']??null)===1500&&($call[1]['body']['currency']??null)==='aud','A submit lost its sealed amount or currency');
+live_assert(($call[1]['headers']['Idempotency-Key']??'')==='idem-submit-1','The submit request dropped its idempotency key');
+
+// Authority, throttling and provider-side failures are infrastructure, never the student's decline.
+$failures=array(
+    array(401,array('error'=>array('type'=>'authentication_error','message'=>'Invalid API Key provided')),'unavailable','provider_unavailable'),
+    array(403,array('error'=>array('type'=>'invalid_request_error','code'=>'more_permissions_required')),'unavailable','provider_unavailable'),
+    array(408,array('error'=>array('type'=>'api_error')),'unavailable','provider_unavailable'),
+    array(429,array('error'=>array('type'=>'rate_limit_error')),'unavailable','provider_unavailable'),
+    array(500,array('error'=>array('type'=>'api_error')),'unavailable','provider_unavailable'),
+    array(503,array('error'=>array('type'=>'api_error')),'unavailable','provider_unavailable'),
+    array(402,array('error'=>array('type'=>'card_error','code'=>'card_declined','decline_code'=>'insufficient_funds')),'declined','provider_declined'),
+    array(402,array('error'=>array('type'=>'card_error','code'=>'expired_card')),'declined','provider_declined'),
+    array(400,array('error'=>array('type'=>'invalid_request_error','code'=>'parameter_invalid_integer')),'invalid_request','provider_request_rejected'),
+);
+foreach($failures as $index=>$failure){
+    [$status,$errorBody,$expectedState,$expectedReason]=$failure;
+    $GLOBALS['http_response']=array('response'=>array('code'=>$status),'body'=>json_encode($errorBody));
+    [$outcome,$call]=$dispatch('cancel_collection','idem-failure-'.$index);
+    live_assert($outcome->outcomeState()===$expectedState,'Status '.$status.' mapped to '.$outcome->outcomeState().' instead of '.$expectedState);
+    live_assert($outcome->outcomeReasonCode()===$expectedReason,'Status '.$status.' recorded '.var_export($outcome->outcomeReasonCode(),true).' instead of '.$expectedReason);
+    live_assert($call!==null&&str_ends_with((string)$call[0],'/cancel'),'A failed cancel did not reach the cancel endpoint');
+}
+// A transport failure is reported as unavailable, not as a decline, and no attempt reference is invented.
+$GLOBALS['http_response']=new RuntimeException('stripe_unreachable');
+[$outcome,$call]=$dispatch('cancel_collection','idem-transport');
+live_assert($outcome->outcomeState()==='unavailable'&&$outcome->outcomeReasonCode()==='provider_unavailable','A transport failure was not classified as unavailable');
+live_assert($outcome->providerReference()===null,'A failed call invented a provider reference');
+$GLOBALS['http_response']=null;
 
 echo "Stripe live mode unit: activation gating, encrypted isolation, webhook verification, exact-body signatures, rollback passed\n";

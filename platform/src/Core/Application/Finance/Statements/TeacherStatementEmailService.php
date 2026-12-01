@@ -13,7 +13,9 @@ use Delnavazan\Platform\Core\Support\Identifier;
  * lease and records an attempt. `wp_mail()` returning true is recorded as **transport accepted**, not
  * delivered: this platform has no downstream delivery callback, so `delivered_at` stays NULL unless a
  * future provider integration proves it. Interrupted workers are reclaimable after lease expiry.
- * A retry reuses the same intent and never creates a second financial or statement fact.
+ * A retry reuses the same intent and never creates a second financial or statement fact. The statement
+ * state is re-read immediately before sending, so a queued intent for a statement that was superseded,
+ * withdrawn or paid in the meantime is closed without a send.
  */
 final class TeacherStatementEmailService {
     public const CAPABILITY = 'dzn_manage_finance_statements';
@@ -105,7 +107,7 @@ final class TeacherStatementEmailService {
                 'lease_expires_at' => null, 'last_error_code' => null, 'updated_at' => $now, 'updated_by' => $actor,
             ));
             $existing = $this->outbox->find((int) $existing->id);
-            $this->recordEvent($statementId, 'email_queued', 'retry', $actor);
+            $this->recordEvent($statementId, 'email_queued', 'retry', $actor, 'issued');
             $this->schedule();
             return $this->outcome(true, 'queued_retry', (int) $existing->id, $existing);
         }
@@ -125,7 +127,7 @@ final class TeacherStatementEmailService {
             if ($existing) return $this->outcome(true, 'already_queued', (int) $existing->id, $existing);
             throw $error;
         }
-        $this->recordEvent($statementId, 'email_queued', null, $actor);
+        $this->recordEvent($statementId, 'email_queued', null, $actor, 'issued');
         $this->schedule();
         return $this->outcome(true, 'queued', $id, $this->outbox->find($id));
     }
@@ -233,6 +235,8 @@ final class TeacherStatementEmailService {
         $actor = (int) $intent->created_by;
         $now = gmdate('Y-m-d H:i:s');
         $transportAccepted = false;
+        $refused = false;
+        $observedState = null;
         $reason = 'statement_email_transport_failed';
         try {
             if ($actor > 0) wp_set_current_user($actor);
@@ -240,18 +244,27 @@ final class TeacherStatementEmailService {
             // own Teacher is served by the teacher-scoped seam, an administrator intent by the admin seam.
             $own = $this->statements->hasOwnTeacherAuthority($actor, (int) $intent->teacher_id);
             $statement = $own ? $this->loadOwnStatement((int) $intent->statement_id) : $this->loadStatement((int) $intent->statement_id);
-            $teacher = $own ? $this->loadOwnTeacher() : $this->loadTeacher((int) $statement['teacher_id']);
-            $lines = $own ? $this->loadOwnLines((int) $intent->statement_id) : $this->loadLines((int) $intent->statement_id);
-            $template = $this->settings->template();
-            $academy = function_exists('get_bloginfo') ? (string) get_bloginfo('name') : 'Delnavazan';
-            $academy = $academy !== '' ? $academy : 'Delnavazan';
-            $statement['teacher_name'] = (string) ($teacher['name'] ?? '');
-            $statement['teacher_reference'] = (string) ($teacher['reference'] ?? '');
-            $transportAccepted = $this->renderer->send((string) $intent->recipient_email, $statement, $lines, array(
-                'name' => (string) ($teacher['name'] ?? ''), 'reference' => (string) ($teacher['reference'] ?? ''),
-                'email' => (string) $intent->recipient_email, 'locale' => (string) $intent->locale,
-            ), array('locale' => (string) $intent->locale, 'logo_url' => (string) ($template['logo_url'] ?? ''), 'academy_name' => $academy, 'timezone' => (string) ($teacher['timezone'] ?? ''), 'calendar' => (string) ($teacher['calendar_preference'] ?? '')));
-            if (!$transportAccepted) $reason = 'statement_email_transport_failed';
+            $observedState = isset($statement['state']) ? (string) $statement['state'] : null;
+            if ($observedState !== 'issued') {
+                // The intent was queued against an issued statement. Between queueing and sending that
+                // statement may have been superseded, withdrawn or paid; a non-issued document must never
+                // be mailed. Close the intent without sending and record the state actually observed.
+                $refused = true;
+                $reason = 'statement_not_issued';
+            } else {
+                $teacher = $own ? $this->loadOwnTeacher() : $this->loadTeacher((int) $statement['teacher_id']);
+                $lines = $own ? $this->loadOwnLines((int) $intent->statement_id) : $this->loadLines((int) $intent->statement_id);
+                $template = $this->settings->template();
+                $academy = function_exists('get_bloginfo') ? (string) get_bloginfo('name') : 'Delnavazan';
+                $academy = $academy !== '' ? $academy : 'Delnavazan';
+                $statement['teacher_name'] = (string) ($teacher['name'] ?? '');
+                $statement['teacher_reference'] = (string) ($teacher['reference'] ?? '');
+                $transportAccepted = $this->renderer->send((string) $intent->recipient_email, $statement, $lines, array(
+                    'name' => (string) ($teacher['name'] ?? ''), 'reference' => (string) ($teacher['reference'] ?? ''),
+                    'email' => (string) $intent->recipient_email, 'locale' => (string) $intent->locale,
+                ), array('locale' => (string) $intent->locale, 'logo_url' => (string) ($template['logo_url'] ?? ''), 'academy_name' => $academy, 'timezone' => (string) ($teacher['timezone'] ?? ''), 'calendar' => (string) ($teacher['calendar_preference'] ?? '')));
+                if (!$transportAccepted) $reason = 'statement_email_transport_failed';
+            }
         } catch (\Throwable $error) {
             $message = trim($error->getMessage());
             $reason = preg_match('/^[a-z0-9_]{3,64}$/D', $message) === 1 ? $message : 'statement_email_processing_failed';
@@ -272,7 +285,8 @@ final class TeacherStatementEmailService {
                     'next_attempt_at' => $now, 'updated_at' => $now, 'updated_by' => $actor,
                 ));
                 $state = self::STATE_TRANSPORT_ACCEPTED; $outcome = 'transport_accepted';
-            } elseif ($attemptCount >= $maxAttempts) {
+            } elseif ($refused || $attemptCount >= $maxAttempts) {
+                // A non-issued statement is terminal, not retryable: the intent can never send this document.
                 $this->outbox->updateIntent((int) $fresh->id, (int) $fresh->intent_version, array(
                     'state' => self::STATE_FAILED, 'lease_token_digest' => null, 'lease_expires_at' => null,
                     'last_error_code' => $reason, 'next_attempt_at' => $now, 'updated_at' => $now, 'updated_by' => $actor,
@@ -296,17 +310,22 @@ final class TeacherStatementEmailService {
             $this->outbox->rollback();
             throw $error;
         }
-        $this->recordEvent((int) $intent->statement_id, $transportAccepted ? 'email_transport_accepted' : 'email_failed', $transportAccepted ? null : $reason, $actor);
+        // An event is anchored to the state actually observed; when the statement could not be read at all
+        // there is no state to assert, so the intent's own `last_error_code` remains the record.
+        if ($observedState !== null) {
+            $this->recordEvent((int) $intent->statement_id, $transportAccepted ? 'email_transport_accepted' : 'email_failed', $transportAccepted ? null : $reason, $actor, $observedState);
+        }
         return array('state' => $state, 'transport_accepted' => $transportAccepted, 'reason' => $transportAccepted ? null : $reason);
     }
 
-    private function recordEvent(int $statementId, string $eventType, ?string $reason, int $actor): bool {
+    /** Record one email fact against the statement state actually observed, never a fabricated transition. */
+    private function recordEvent(int $statementId, string $eventType, ?string $reason, int $actor, string $statementState): bool {
         try {
             $now = gmdate('Y-m-d H:i:s');
             $this->statementsRepository->insertEvent(array(
                 'statement_id' => $statementId,
                 'event_sequence' => $this->statementsRepository->nextEventSequence($statementId),
-                'event_type' => $eventType, 'from_state' => 'issued', 'to_state' => 'issued', 'superseded_by_statement_id' => null,
+                'event_type' => $eventType, 'from_state' => $statementState, 'to_state' => $statementState, 'superseded_by_statement_id' => null,
                 'reason_code' => $reason ?? 'operator_decision', 'evidence_channel' => 'authenticated_platform',
                 'evidence_reference_digest' => FinanceIdempotency::evidence('statement-email:' . $statementId . ':' . $eventType . ':' . $now . ':' . Identifier::uid()),
                 'evidence_at' => $now, 'occurred_at' => $now, 'recorded_at' => $now, 'recorded_by' => $actor,

@@ -322,4 +322,86 @@ $assert($commandInput::instant(array('payment_at' => $capturedAt), 'payment_at',
 $assert($commandInput::instant(array(), 'payment_at', 'fallback') === 'fallback', 'A legacy form without a captured instant must keep the current fallback behaviour');
 $assert($commandInput::instant(array('payment_at' => '2999-01-01 00:00:00'), 'payment_at', 'fallback') === 'fallback', 'A future captured instant must be refused in favour of the fallback');
 
+// §13.2 concurrency: one open exception per fingerprint is a database invariant, not a read-then-write
+// convention. A stored generated `open_fingerprint` is unique while the row is open and NULL once it is
+// resolved, so resolved history is never constrained; the writer treats the insert as the arbitration
+// point and reads a losing concurrent insert back instead of raising a second exception.
+$contains($migration, array(
+    '087_finance_exception_dedupe', 'install_finance_exception_dedupe', 'verify_finance_exception_dedupe_schema',
+    "open_fingerprint char(64) AS (CASE WHEN state='open' THEN fingerprint ELSE NULL END) STORED",
+    'ADD UNIQUE KEY open_fingerprint(open_fingerprint)', 'merge_finance_exception_duplicates',
+    'exception_duplicate_merged', 'Duplicate merged into exception #',
+), 'The exception dedupe migration must add a unique open-fingerprint scope and reconcile duplicates');
+$assert(substr_count($migration, 'finance_exception_dedupe') >= 5, 'The dedupe migration must be scheduled, required, verified and repeated before schema activation');
+$assert(str_contains($platform, "DZN_PLATFORM_SCHEMA_VERSION', '61'"), 'The dedupe migration is additive and keeps schema 61');
+$assert(!str_contains($migration, 'DELETE FROM {$p}finance_exceptions') && !str_contains($migration, 'TRUNCATE'), 'Duplicate reconciliation must never delete an exception row');
+$support = $read('src/Core/Application/Finance/FinanceSupport.php');
+$contains($support, array(
+    'insert is the arbitration point',
+    'for($attempt=1;$attempt<=2;$attempt++)',
+    'occurrence_count=occurrence_count+1',
+    "SELECT * FROM {\$p}finance_exceptions WHERE fingerprint=%s AND state='open' FOR UPDATE",
+), 'The exception writer must let the unique index arbitrate the insert and converge a loser on the winner');
+
+// Behaviour without WordPress: a losing concurrent insert converges on the winner row, a repeat on one
+// fingerprint reuses it, and different fingerprints stay distinct.
+require_once $root . '/src/Core/Support/Identifier.php';
+final class DznFakeFinanceExceptionStore {
+    public string $prefix = 'wp_';
+    public string $last_error = '';
+    public int $insert_id = 0;
+    public int $inserts = 0;
+    public int $updates = 0;
+    public array $rows = array();
+    private bool $loseRace;
+    public function __construct(bool $loseRace = false) { $this->loseRace = $loseRace; }
+    public function suppress_errors(bool $suppress = true): bool { return false; }
+    public function prepare(string $query, ...$args): string {
+        if (count($args) === 1 && is_array($args[0])) $args = $args[0];
+        $index = 0;
+        return (string) preg_replace_callback('/%[sd]/', static function (array $match) use (&$index, $args): string {
+            $value = $args[$index++] ?? '';
+            return $match[0] === '%d' ? (string) (int) $value : (string) $value;
+        }, $query);
+    }
+    public function get_row(string $query): ?object {
+        return preg_match("/fingerprint='?([0-9a-f]+)'? AND state='open'/", $query, $match) === 1 ? ($this->rows[$match[1]] ?? null) : null;
+    }
+    public function insert(string $table, array $data) {
+        $this->inserts++;
+        $fingerprint = (string) ($data['fingerprint'] ?? '');
+        if ($this->loseRace && !isset($this->rows[$fingerprint])) {
+            $this->rows[$fingerprint] = (object) array('id' => 77, 'occurrence_count' => 1);
+            $this->last_error = 'Duplicate entry for key open_fingerprint';
+            return false;
+        }
+        if (isset($this->rows[$fingerprint])) { $this->last_error = 'Duplicate entry for key open_fingerprint'; return false; }
+        $id = count($this->rows) + 1;
+        $this->rows[$fingerprint] = (object) array('id' => $id, 'occurrence_count' => 1);
+        $this->insert_id = $id; $this->last_error = '';
+        return 1;
+    }
+    public function update(string $table, array $data, array $where) { $this->updates++; return 1; }
+    public function query(string $sql) {
+        if (preg_match('/WHERE id=(\d+)$/', $sql, $match) === 1 && str_contains($sql, 'occurrence_count=occurrence_count+1')) {
+            foreach ($this->rows as $row) if ((int) $row->id === (int) $match[1]) $row->occurrence_count++;
+        }
+        return 1;
+    }
+}
+$financeSupport = 'Delnavazan\\Platform\\Core\\Application\\Finance\\FinanceSupport';
+$losingStore = new DznFakeFinanceExceptionStore(true);
+$GLOBALS['wpdb'] = $losingStore;
+$convergedId = $financeSupport::exception('snapshot_missing_for_lesson', 'Synthetic concurrent raise', array('teacher_id' => 11, 'lesson_id' => 22), 1, '2026-11-01 10:00:00', null);
+$assert($convergedId === 77, 'A losing concurrent exception insert must converge on the winner row');
+$assert($losingStore->inserts === 1 && count($losingStore->rows) === 1, 'A losing concurrent raise must leave exactly one open row');
+$assert(array_values($losingStore->rows)[0]->occurrence_count === 2, 'The converged occurrence must still be counted on the winner');
+$freshStore = new DznFakeFinanceExceptionStore(false);
+$GLOBALS['wpdb'] = $freshStore;
+$firstException = $financeSupport::exception('snapshot_missing_for_lesson', 'Synthetic distinct scope', array('lesson_id' => 22), 1, '2026-11-01 10:00:00', null);
+$secondException = $financeSupport::exception('snapshot_missing_for_lesson', 'Synthetic distinct scope', array('lesson_id' => 23), 1, '2026-11-01 10:00:00', null);
+$assert($firstException !== $secondException && count($freshStore->rows) === 2, 'Different fingerprints must remain distinct open exceptions');
+$repeatedException = $financeSupport::exception('snapshot_missing_for_lesson', 'Synthetic distinct scope', array('lesson_id' => 22), 1, '2026-11-01 10:00:00', null);
+$assert($repeatedException === $firstException && $freshStore->inserts === 2, 'A repeated identical raise must reuse the existing row');
+
 echo "finance-administration-contract: OK\n";

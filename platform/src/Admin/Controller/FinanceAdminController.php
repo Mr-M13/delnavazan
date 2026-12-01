@@ -205,9 +205,9 @@ final class FinanceAdminController {
                     'effective_until' => '',
                 ));
                 $result = $rules === array() ? 'golden_hour_rules_cleared' : 'golden_hour_rule_retired';
-            } elseif ($operation === 'clear_golden_hour_rules') {
-                (new GoldenHourPolicyService())->removeAll();
-                $result = 'golden_hour_history_cleared';
+            } elseif ($operation === 'disable_golden_hour_policy') {
+                (new GoldenHourPolicyService())->disable(GoldenHourRule::GLOBAL_IRAN_KEY);
+                $result = 'golden_hour_disabled';
             } elseif ($operation === 'save_global_teacher_rate') {
                 (new FinanceSettingsService())->saveGlobalTeacherRate(array(
                     'amount' => (string) ($_POST['teacher_global_amount'] ?? ''),
@@ -243,12 +243,6 @@ final class FinanceAdminController {
             } elseif ($operation === 'save_golden_hour_policy') {
                 (new GoldenHourPolicyService())->save(GoldenHourRule::GLOBAL_IRAN_KEY, self::goldenHourInput());
                 $result = 'golden_hour_saved';
-            } elseif ($operation === 'edit_golden_hour_policy') {
-                (new GoldenHourPolicyService())->editVersion(absint($_POST['golden_setting_id'] ?? 0), self::goldenHourInput());
-                $result = 'golden_hour_updated';
-            } elseif ($operation === 'remove_golden_hour_policy') {
-                (new GoldenHourPolicyService())->removeVersion(absint($_POST['golden_setting_id'] ?? 0));
-                $result = 'golden_hour_removed';
             } elseif ($operation === 'save_finance_policy') {
                 self::saveFinancePolicy();
                 $result = 'policy_saved';
@@ -2137,7 +2131,7 @@ final class FinanceAdminController {
         $service = new GoldenHourPolicyService();
         $current = $service->latest(GoldenHourRule::GLOBAL_IRAN_KEY);
         $rules = self::goldenRules($current);
-        $history = (new \Delnavazan\Platform\Core\Infrastructure\Repository\FinanceSettingsRepository())->history(GoldenHourRule::POLICY_KEY_PREFIX . GoldenHourRule::GLOBAL_IRAN_KEY);
+        $history = $service->recordedHistory(GoldenHourRule::GLOBAL_IRAN_KEY);
         $policyTimezone = trim((string) ($current['timezone'] ?? ''));
         if ($policyTimezone === '') $policyTimezone = GoldenHourRule::GLOBAL_IRAN_TIMEZONE;
         $maxBonus = (int)($current['bonus_basis_points'] ?? 0);
@@ -2172,7 +2166,7 @@ final class FinanceAdminController {
             echo '<p class="description">Time zone: <strong>' . esc_html($policyTimezone) . '</strong> (the stored policy setting). Each row’s effective date is honoured; earlier committed lesson details are never rewritten. A blank row is ignored.</p>';
             echo '<p><button class="button button-primary">Save golden-hour rules</button></p></form>';
             if ($rules !== array()) {
-                echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-inline-form" onsubmit="return confirm(\'Remove every golden-hour rule and its policy history? This cannot be undone. Committed compensation will not be rewritten.\')"><input type="hidden" name="action" value="dzn_finance_settings"><input type="hidden" name="finance_operation" value="clear_golden_hour_rules">' . wp_nonce_field('dzn_finance_settings', '_wpnonce', true, false) . '<button class="button button-link-delete">Remove all golden-hour rules and history</button></form>';
+                echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-inline-form" onsubmit="return confirm(\'Disable the golden-hour bonus in a new policy version? Previous versions stay recorded and committed compensation is not rewritten.\')"><input type="hidden" name="action" value="dzn_finance_settings"><input type="hidden" name="finance_operation" value="disable_golden_hour_policy">' . wp_nonce_field('dzn_finance_settings', '_wpnonce', true, false) . '<button class="button button-link-delete">Disable the golden-hour bonus</button></form>';
             }
             echo '<div class="dzn-finance-split"><form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-region-card"><h4>Copy a row to selected days</h4><input type="hidden" name="action" value="dzn_finance_settings"><input type="hidden" name="finance_operation" value="copy_golden_hour_rule">';
             wp_nonce_field('dzn_finance_settings');
@@ -2184,16 +2178,11 @@ final class FinanceAdminController {
             echo '<div class="dzn-finance-region-card"><h4>Preview</h4><p>' . esc_html(GoldenHourRule::previewText($exampleMinor, $currency, $maxBonus, $policyTimezone)) . '</p><p class="description">The preview uses the global teacher rate. Actual bonuses use each Teacher’s effective snapshotted rate.</p></div></div>';
         }
         if ($history) {
-            echo '<details class="dzn-finance-golden-history"><summary>Policy history · Iran (' . count($history) . ' versions)</summary><table class="widefat striped"><thead><tr><th>Version</th><th>Status</th><th>Rules</th><th>Time zone</th><th>Effective from</th><th>Effective until</th><th>Recorded</th><th>Actions</th></tr></thead><tbody>';
-            foreach (array_slice($history, 0, 20) as $row) {
-                $decoded = json_decode((string) $row->setting_value, true);
-                $decoded = is_array($decoded) ? $decoded : array();
-                $decodedTimezone = trim((string) ($decoded['timezone'] ?? ''));
-                $isActive = (string) $row->status === 'active';
-                echo '<tr><td>v' . (int)$row->setting_version . '</td><td>' . esc_html((string)$row->status) . '</td><td>' . esc_html(self::goldenRulesText($decoded)) . '</td><td>' . esc_html($decodedTimezone !== '' ? $decodedTimezone : '—') . '</td><td>' . esc_html((string)($decoded['effective_from'] ?? '—')) . '</td><td>' . esc_html((string)($decoded['effective_until'] ?? '—')) . '</td><td>' . esc_html((string)$row->created_at) . '</td><td>';
-                if (!$isActive) echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" onsubmit="return confirm(\'Remove this previous policy version? Committed lesson details are retained.\')"><input type="hidden" name="action" value="dzn_finance_settings"><input type="hidden" name="finance_operation" value="remove_golden_hour_policy"><input type="hidden" name="golden_setting_id" value="' . (int)$row->id . '">' . wp_nonce_field('dzn_finance_settings', '_wpnonce', true, false) . '<button class="button button-small">Remove</button></form>';
-                else echo 'Active';
-                echo '</td></tr>';
+            echo '<details class="dzn-finance-golden-history"><summary>Policy history · Iran (' . count($history) . ' versions)</summary><p class="description">History is append-only. A version’s end is the next version’s start, so nothing here can be edited or removed in place.</p><table class="widefat striped"><thead><tr><th>Version</th><th>Status</th><th>Rules</th><th>Time zone</th><th>Effective from</th><th>Effective until</th><th>Recorded</th></tr></thead><tbody>';
+            foreach (array_slice($history, 0, 25) as $version) {
+                $until = $version['effective_until'] === null ? 'open' : (string) $version['effective_until'];
+                $decodedTimezone = trim((string) ($version['timezone'] ?? ''));
+                echo '<tr><td>v' . (int) ($version['setting_version'] ?? 0) . '</td><td>' . esc_html((string) ($version['status'] ?? '')) . '</td><td>' . esc_html(self::goldenRulesText($version)) . '</td><td>' . esc_html($decodedTimezone !== '' ? $decodedTimezone : '—') . '</td><td>' . esc_html((string) ($version['effective_from'] ?? '—')) . '</td><td>' . esc_html($until) . '</td><td>' . esc_html((string) ($version['recorded_at'] ?? '')) . '</td></tr>';
             }
             echo '</tbody></table></details>';
         }
@@ -2484,7 +2473,7 @@ final class FinanceAdminController {
             'golden_hour_rule_copied' => array('success', 'The golden-hour row was copied to the selected days in a new policy version.'),
             'golden_hour_rule_retired' => array('success', 'The golden-hour row was retired in a new policy version. Committed compensation was not rewritten.'),
             'golden_hour_rules_cleared' => array('success', 'The final golden-hour row was retired. The bonus is now disabled; previous policy versions were retained.'),
-            'golden_hour_history_cleared' => array('success', 'All golden-hour rules and policy history were removed. Committed compensation was retained.'),
+            'golden_hour_disabled' => array('success', 'A new policy version disables the golden-hour bonus. Previous versions stay recorded for the instants they covered.'),
             'statement_workflow_generated' => array('success', 'Draft statements were generated. No statement was issued and no email was sent. Review the drafts, then issue and send separately.'),
             'statement_workflow_issued' => array('success', 'Each selected draft passed its own issuance gate or reported its own controlled failure. No email was sent.'),
             'statement_workflow_sent' => array('success', 'Issued statements were queued for their own recorded Teacher addresses. Transport acceptance is not the same as confirmed delivery.'),
@@ -2493,9 +2482,7 @@ final class FinanceAdminController {
             'teacher_default_saved' => array('success', 'The global Toman teacher-rate default was saved as a new effective version.'),
             'teacher_rate_saved' => array('success', 'The teacher-specific Toman rate was recorded and marked as an override.'),
             'teacher_default_resumed' => array('success', 'A new effective rate version now resumes the global teacher default.'),
-            'golden_hour_saved' => array('success', 'The effective-dated Iran golden-hour policy was saved. Committed, completed and paid compensation was not rewritten.'),
-            'golden_hour_updated' => array('success', 'The previous Iran golden-hour policy version was updated. Committed lesson details were retained.'),
-            'golden_hour_removed' => array('success', 'The previous Iran golden-hour policy version was removed. Committed lesson details were retained.'),
+            'golden_hour_saved' => array('success', 'The effective-dated Iran golden-hour policy was saved as a new version. Committed, completed and paid compensation was not rewritten.'),
             'template_saved' => array('success', 'The statement template was saved. Financial calculations were not changed.'),
             'template_reset' => array('success', 'The statement template was reset to the delivered default.'),
             'policy_saved' => array('success', 'A new policy version was recorded.'),
@@ -2561,8 +2548,8 @@ final class FinanceAdminController {
                     'staff_summary_email_invalid' => 'Enter a valid staff email address for the administrative summary.',
                     'staff_summary_transport_failed' => 'The mail transport did not accept the administrative summary. No teacher statement was sent.',
                     'statement_workflow_failed' => 'The statement workflow did not complete. No financial record was changed by the failed step.',
-                    'golden_hour_active_version_requires_replacement' => 'The active policy version cannot be removed. Create a replacement version first.',
-                    'golden_hour_policy_version_not_found' => 'That policy version no longer exists.',
+                    'teacher_rate_override_reason_invalid' => 'The override reason was not recognised. Reload the Teacher and retry.',
+                    'teacher_rate_override_evidence_missing' => 'That Teacher has no recorded non-inherited rate to preserve. Reload the Teacher before retrying.',
                     'golden_hour_effective_from_invalid' => 'Enter the effective-from instant as YYYY-MM-DD HH:MM:SS in UTC.',
                     'golden_hour_effective_until_invalid' => 'The optional effective-until instant must be valid and later than effective-from.',
                     'golden_hour_effective_from_before_current' => 'A new policy version cannot be effective before the current version.',

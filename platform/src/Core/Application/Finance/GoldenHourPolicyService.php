@@ -39,6 +39,22 @@ final class GoldenHourPolicyService {
     }
 
     /**
+     * The recorded versions with their derived interval closure, newest first.
+     *
+     * History is append-only, so each version's `effective_until` is the successor's own
+     * `effective_from` rather than a value written back into an older row.
+     *
+     * @return list<array<string,mixed>>
+     */
+    public function recordedHistory(string $area): array {
+        $defaults = $this->definitions();
+        if (!isset($defaults[$area])) throw new \InvalidArgumentException('golden_hour_area_invalid');
+        $versions = array();
+        foreach ($this->settings->history($this->key($area)) as $row) $versions[] = $this->decode($row, $defaults[$area]);
+        return array_reverse(GoldenHourRule::closeIntervals($versions));
+    }
+
+    /**
      * Resolve the policy version that covers the Lesson occurrence instant.
      * The occurrence date, not the date an administrator opens a page, decides effectiveness.
      */
@@ -111,8 +127,7 @@ final class GoldenHourPolicyService {
                 'updated_at' => $now,
                 'updated_by' => $actor,
             ));
-            $this->settings->audit($id, $this->key($area), 'golden_hour_policy_saved', $actor, $now, 'area=' . $area . ';new=' . $this->auditShape($normalized));
-            $this->settings->audit($id, $this->key($area), 'golden_hour_policy_previous', $actor, $now, 'area=' . $area . ';prev=' . $this->auditShape($current));
+            $this->settings->audit($id, $this->key($area), 'golden_hour_policy_saved', $actor, $now, 'area=' . $area . ';prev=' . (int) ($current['setting_version'] ?? 0) . ';new=' . $this->auditShape($normalized));
             $this->settings->commit();
             $normalized['setting_id'] = $id;
             return array('area'=>$area,'setting_id'=>$id,'setting_version'=>$version,'saved'=>true,'idempotent'=>false) + $normalized;
@@ -122,87 +137,29 @@ final class GoldenHourPolicyService {
         }
     }
 
-    /** Edit one recorded policy version in place, with explicit audit evidence. */
-    public function editVersion(int $settingId, array $input): array {
-        FinanceSupport::requireCapability(self::CAPABILITY);
-        $actor = FinanceSupport::actor(); $now = FinanceSupport::now();
-        $row = $this->settings->byId($settingId, true);
-        if (!$row || (string) $row->setting_key !== $this->key(GoldenHourRule::GLOBAL_IRAN_KEY) || (string) $row->setting_type !== 'golden_hour_policy') {
-            throw new \InvalidArgumentException('golden_hour_policy_version_not_found');
-        }
-        $default = $this->definitions()[GoldenHourRule::GLOBAL_IRAN_KEY];
-        $old = $this->decode($row, $default);
-        // Editing a recorded version keeps that version's stored zone; the request cannot move it.
-        $input['stored_timezone'] = (string) $old['timezone'];
-        $normalized = GoldenHourRule::normalizePolicy(GoldenHourRule::GLOBAL_IRAN_KEY, $input, $default);
-        foreach ($this->settings->history($this->key(GoldenHourRule::GLOBAL_IRAN_KEY)) as $other) {
-            if ((int) $other->id === $settingId) continue;
-            $decoded = $this->decode($other, $default);
-            if ((string) $decoded['effective_from'] === (string) $normalized['effective_from']) {
-                throw new \InvalidArgumentException('golden_hour_effective_from_conflict');
-            }
-        }
-        $normalized['setting_version'] = (int) $row->setting_version;
-        $this->settings->begin();
-        try {
-            $this->settings->updateValue($settingId, array(
-                'setting_value' => wp_json_encode($normalized, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
-                'updated_at' => $now,
-                'updated_by' => $actor,
-            ));
-            $this->settings->audit($settingId, $this->key(GoldenHourRule::GLOBAL_IRAN_KEY), 'golden_hour_policy_version_edited', $actor, $now, 'prev=' . $this->auditShape($old) . ';new=' . $this->auditShape($normalized));
-            $this->settings->commit();
-            $normalized['setting_id'] = $settingId;
-            return $normalized;
-        } catch (\Throwable $error) {
-            $this->settings->rollback();
-            throw $error;
-        }
-    }
-
-    /** Remove one previous non-active policy version. Committed lesson details are untouched. */
-    public function removeVersion(int $settingId): array {
-        FinanceSupport::requireCapability(self::CAPABILITY);
-        $actor = FinanceSupport::actor(); $now = FinanceSupport::now();
-        $row = $this->settings->byId($settingId, true);
-        if (!$row || (string) $row->setting_key !== $this->key(GoldenHourRule::GLOBAL_IRAN_KEY) || (string) $row->setting_type !== 'golden_hour_policy') {
-            throw new \InvalidArgumentException('golden_hour_policy_version_not_found');
-        }
-        if ((string) $row->status === 'active' || (int) $row->active_slot === 1) {
-            throw new \InvalidArgumentException('golden_hour_active_version_requires_replacement');
-        }
-        $old = $this->decode($row, $this->definitions()[GoldenHourRule::GLOBAL_IRAN_KEY]);
-        $this->settings->begin();
-        try {
-            $this->settings->deleteById($settingId);
-            $this->settings->audit($settingId, $this->key(GoldenHourRule::GLOBAL_IRAN_KEY), 'golden_hour_policy_version_removed', $actor, $now, 'removed=' . $this->auditShape($old));
-            $this->settings->commit();
-            return array('setting_id' => $settingId, 'removed' => true, 'setting_version' => (int) $row->setting_version);
-        } catch (\Throwable $error) {
-            $this->settings->rollback();
-            throw $error;
-        }
-    }
-
     /**
-     * Erase the editable Golden Hour policy and every one of its prior versions.
-     * This deliberately does not touch `finance_golden_hour_details`: those are immutable facts
-     * captured for completed lessons and statement reconciliation, not configuration history.
+     * Disable the policy by appending an explicit, effective-dated disabled version.
+     *
+     * No recorded version is removed or rewritten; the earlier versions keep resolving for the
+     * instants they covered, and the disabled version covers every instant from its own start.
      */
-    public function removeAll(): array {
+    public function disable(string $area): array {
         FinanceSupport::requireCapability(self::CAPABILITY);
-        $actor = FinanceSupport::actor(); $now = FinanceSupport::now();
-        $key = $this->key(GoldenHourRule::GLOBAL_IRAN_KEY);
-        $this->settings->begin();
-        try {
-            $removed = $this->settings->deleteByKey($key);
-            $this->settings->audit(0, $key, 'golden_hour_policy_history_removed', $actor, $now, 'versions=' . $removed);
-            $this->settings->commit();
-            return array('removed' => true, 'versions_removed' => $removed);
-        } catch (\Throwable $error) {
-            $this->settings->rollback();
-            throw $error;
+        $defaults = $this->definitions();
+        if (!isset($defaults[$area])) throw new \InvalidArgumentException('golden_hour_area_invalid');
+        $current = $this->latest($area);
+        $from = FinanceSupport::now();
+        if ($current['configured'] && (string) $current['effective_from'] >= $from) {
+            // The pending version keeps its own instant; this closure starts one second after it.
+            $from = gmdate('Y-m-d H:i:s', (int) strtotime((string) $current['effective_from'] . ' UTC') + 1);
         }
+        return $this->save($area, array(
+            'enabled' => '',
+            'timezone' => (string) ($defaults[$area]['timezone'] ?? GoldenHourRule::GLOBAL_IRAN_TIMEZONE),
+            'rules' => array(),
+            'effective_from' => $from,
+            'effective_until' => '',
+        ));
     }
 
     public function preview(int $baseMinor, string $currency, string $area, array $input): string {
@@ -250,6 +207,8 @@ final class GoldenHourPolicyService {
         $decoded['configured'] = true;
         $decoded['setting_id'] = (int) ($row->id ?? 0);
         $decoded['setting_version'] = (int) ($row->setting_version ?? 0);
+        $decoded['status'] = (string) ($row->status ?? '');
+        $decoded['recorded_at'] = (string) ($row->created_at ?? '');
         $decoded['global'] = !empty($fallback['global']);
         return $decoded;
     }

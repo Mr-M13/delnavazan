@@ -34,9 +34,10 @@ final class GoldenHourTeacherWindowProjection {
         $periods=self::periods($policy);
         $weekdays=array_values(array_unique(array_map('intval',(array)($policy['weekdays']??array(1,2,3,4,5,6,7)))));
         if($weekdays===array())$weekdays=array(1,2,3,4,5,6,7);
-        // The current editor stores one row per weekday group in `rules`. Honour
-        // every row; the legacy weekday/period fields only describe the first row.
-        $rules=is_array($policy['rules']??null)?array_values(array_filter($policy['rules'],'is_array')):array();
+        // The current editor stores one row per weekday group in `rules`. Honour every row that its
+        // identical-window successor has not replaced, so a superseded row is never displayed beside
+        // the row that replaced it. The legacy weekday/period fields only describe the first row.
+        $rules=is_array($policy['rules']??null)?GoldenHourRule::collapseSuccessors(array_values(array_filter($policy['rules'],'is_array'))):array();
         $ruleSets=array();
         if($rules!==array()){
             foreach($rules as$rule){

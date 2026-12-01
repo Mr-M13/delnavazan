@@ -259,6 +259,9 @@ final class GoldenHourPayService {
         );
         if (empty($policy['enabled'])) return $resolved;
         $rules = is_array($policy['rules'] ?? null) ? array_values($policy['rules']) : array();
+        // A later row for the identical window closes its predecessor at that row's own instant, so a
+        // reduced percentage takes effect instead of the earlier, larger window winning the maximum.
+        $rules = GoldenHourRule::rulesAt($rules, $occurrence);
         $maxBonus = (int) $policy['bonus_basis_points'];
         foreach ($rules as $rule) $maxBonus = max($maxBonus, (int) ($rule['bonus_basis_points'] ?? 0));
         if ($maxBonus <= 0) {
@@ -268,7 +271,6 @@ final class GoldenHourPayService {
         $windows = array();
         if ($rules !== array()) {
             foreach ($rules as $rule) {
-                if ((string) ($rule['effective_from'] ?? '') > $occurrence) continue;
                 if ((int) ($rule['bonus_basis_points'] ?? 0) <= 0) continue;
                 $windows[] = array(
                     'source' => GoldenHourRule::GLOBAL_IRAN_KEY,

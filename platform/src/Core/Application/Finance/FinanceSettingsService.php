@@ -25,6 +25,9 @@ final class FinanceSettingsService {
     public const MANAGE_TEACHER_RATE_CAPABILITY = 'dzn_manage_teacher_rates';
     public const TEACHER_CURRENCY = 'TOM';
 
+    /** The controlled reasons an override marker may record; never free text. */
+    public const OVERRIDE_REASONS = array('explicit_teacher_rate', 'existing_rate_preserved');
+
     public function __construct(
         private ?FinanceSettingsRepository $repository = null,
         private ?TeacherRateService $rates = null
@@ -129,7 +132,7 @@ final class FinanceSettingsService {
                 if ($this->inheritedCurrent($teacherId, $amountMinor, $teacherEffectiveFrom)) continue;
                 $live = $this->liveTeacherRate($teacherId);
                 if ($live !== null && (string) ($live->rate_origin ?? '') !== 'global_inherited') {
-                    $this->markOverride($teacherId);
+                    $this->markOverride($teacherId, 'existing_rate_preserved');
                     continue;
                 }
                 try {
@@ -178,7 +181,7 @@ final class FinanceSettingsService {
             'evidence_reference' => (string) ($input['evidence_reference'] ?? ('finance-settings:teacher-rate:' . $teacherId)),
             'evidence_at' => gmdate('Y-m-d H:i:s'),
         ), $rawKey);
-        if ($scope === 'teacher') $this->markOverride($teacherId);
+        if ($scope === 'teacher') $this->markOverride($teacherId, 'explicit_teacher_rate');
         return $result;
     }
 
@@ -210,11 +213,42 @@ final class FinanceSettingsService {
         return array_values(array_unique(array_map('intval', array_filter($decoded, 'is_numeric'))));
     }
 
-    public function markOverride(int $teacherId): void {
-        if ($teacherId < 1) return;
+    /**
+     * Mark one Teacher as explicitly overridden.
+     *
+     * Operator-initiated, so it requires the teacher-rate authority; the reason is a controlled
+     * member of {@see OVERRIDE_REASONS}, the actor is the authenticated operator and the appended
+     * override set records its own audit event. No earlier setting version is rewritten.
+     */
+    public function markOverride(int $teacherId, string $reason): void {
+        FinanceSupport::requireCapability(self::MANAGE_TEACHER_RATE_CAPABILITY);
+        $this->recordOverride($teacherId, $reason);
+    }
+
+    /**
+     * The durable consequence of canonical Teacher activation: an already recorded explicit or
+     * unclassified rate must survive a later global default.
+     *
+     * This is not an operator rate edit, so it carries no rate authority — activation can be driven
+     * by the Teacher's own progress refresh. It is still guarded: an authenticated actor is required,
+     * the preserved rate is re-proved from the recorded teacher-rate facts, the reason is fixed here
+     * rather than supplied by the caller, and the append is audited.
+     */
+    public function recordActivationOverride(int $teacherId): void {
+        FinanceSupport::actor();
+        $live = $this->liveTeacherRate($teacherId);
+        if ($live === null || (string) ($live->rate_origin ?? '') === 'global_inherited') throw new \RuntimeException('teacher_rate_override_evidence_missing');
+        $this->recordOverride($teacherId, 'existing_rate_preserved');
+    }
+
+    private function recordOverride(int $teacherId, string $reason): void {
+        if ($teacherId < 1) throw new \InvalidArgumentException('teacher_required');
+        if (!in_array($reason, self::OVERRIDE_REASONS, true)) throw new \InvalidArgumentException('teacher_rate_override_reason_invalid');
         $overrides = $this->overrides();
-        if (!in_array($teacherId, $overrides, true)) $overrides[] = $teacherId;
-        $this->store(self::TEACHER_OVERRIDES_KEY, 'teacher_ids', $overrides);
+        if (in_array($teacherId, $overrides, true)) return;
+        $overrides[] = $teacherId;
+        sort($overrides, SORT_NUMERIC);
+        $this->store(self::TEACHER_OVERRIDES_KEY, 'teacher_ids', array_values($overrides), 'reason=' . $reason . ';teacher=' . $teacherId);
     }
 
     public function teacherHistory(int $teacherId): array {
@@ -261,7 +295,8 @@ final class FinanceSettingsService {
         return $wpdb->get_results("SELECT id FROM {$p}teachers WHERE status='active' AND archived_at IS NULL ORDER BY id") ?: array();
     }
 
-    private function store(string $key, string $type, mixed $value): array {
+    /** Append one immutable configuration version (never an in-place update) and its evidence. */
+    private function store(string $key, string $type, mixed $value, ?string $reason = null): array {
         $actor = FinanceSupport::actor();
         $now = gmdate('Y-m-d H:i:s');
         $this->repository->begin();
@@ -275,14 +310,8 @@ final class FinanceSettingsService {
                 'status' => 'active', 'active_slot' => 1, 'created_at' => $now, 'created_by' => $actor,
                 'updated_at' => $now, 'updated_by' => $actor,
             ));
-            global $wpdb;
-            $audited = $wpdb->insert($wpdb->prefix . 'dzn_platform_audit_events', array(
-                'aggregate_type' => 'finance_settings', 'aggregate_id' => $id, 'event_type' => 'record',
-                'actor_type' => 'user', 'actor_id' => $actor, 'reason_code' => null,
-                'safe_detail' => substr($key, 0, 191), 'idempotency_key' => hash('sha256', 'finance_settings:' . $key . ':' . $version . ':' . $now),
-                'occurred_at' => $now,
-            ));
-            if ($audited === false) throw new \RuntimeException('Finance setting audit evidence could not be recorded');
+            $detail = $key . ($reason === null ? '' : ';' . $reason);
+            $this->repository->audit($id, $key, 'record', $actor, $now, $detail);
             $this->repository->commit();
             return array('setting_id' => $id, 'setting_version' => $version, 'saved' => true);
         } catch (\Throwable $error) {

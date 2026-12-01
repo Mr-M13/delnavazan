@@ -42,7 +42,7 @@ final class TeacherRateInheritanceService {
             if ($origin !== 'global_inherited') {
                 // Unknown/legacy and explicit rates are never reinterpreted. Preserve them and make the
                 // override durable so a future global save cannot overwrite them.
-                $this->settings->markOverride($teacherId);
+                $this->settings->recordActivationOverride($teacherId);
                 return array('applied' => false, 'reason' => 'existing_rate_preserved', 'rate_id' => (int) $existing->id, 'effective_from' => (string) $existing->effective_from);
             }
             if ((int) $existing->amount_minor === (int) $global['amount_minor']

@@ -1,6 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Core\Application;
 
+use Delnavazan\Platform\Core\Application\PaymentExecution\PaymentExecutionWorkerContext;
 use Delnavazan\Platform\Core\Infrastructure\Repository\RefundReviewRepository;
 use Delnavazan\Platform\Core\Support\Identifier;
 
@@ -14,8 +15,22 @@ final class RefundReviewService {
     private const CAPABILITY='dzn_manage_refund_reviews';
     public function __construct(private ?RefundReviewRepository $repository=null){$this->repository??=new RefundReviewRepository();}
 
-    public function recordRefundEvidence(array $input,string $key):array{
-        RecurringSupport::requireCapability(self::CAPABILITY);
+    /**
+     * Record one refund/chargeback review case.
+     *
+     * `$system` is the verified provider-event path. It runs under the payment worker principal,
+     * which deliberately never holds `dzn_manage_refund_reviews`; the ingestion capability and the
+     * proven worker context are the authority, the case is routed to `review_required` in the same
+     * transaction, and the existing REFUND_REVIEW_REQUIRED intent is published so a human is
+     * actually alerted. A human still owns resolution and dismissal.
+     */
+    public function recordRefundEvidence(array $input,string $key,bool $system=false):array{
+        if($system){
+            if(!PaymentExecutionWorkerContext::active()||!current_user_can('dzn_ingest_payment_provider_events'))
+                throw new \RuntimeException('payment_worker_principal_required');
+        }else{
+            RecurringSupport::requireCapability(self::CAPABILITY);
+        }
         $actor=RecurringSupport::actor();
         $evidence=RecurringSupport::evidence($input);
         $purchaseId=RecurringSupport::positiveInt($input['purchase_id']??null,'Valid R1 purchase required');
@@ -23,8 +38,8 @@ final class RefundReviewService {
         $evidenceId=RecurringSupport::positiveInt($input['evidence_id']??null,'Valid R1 payment evidence required');
         $kind=(string)($input['kind']??'');
         if(!in_array($kind,RecurringRule::REFUND_REVIEW_KINDS,true))throw new \InvalidArgumentException('Controlled refund review kind required');
-        // §5.5: the case records *R1 refund/reversal evidence*. A reversal has no authoritative R1
-        // representation yet (`CommercialRule::EVIDENCE_KINDS` records none), so R2 refuses to
+        // §5.5: the case records *R1 refund/chargeback evidence*. A reversal has no authoritative
+        // R1 representation yet (`CommercialRule::EVIDENCE_KINDS` records none), so R2 refuses to
         // represent one rather than dressing an ordinary payment as a reversal.
         if(!RecurringRule::reviewEvidenceKind($kind))throw new \InvalidArgumentException('reversal_evidence_not_supported');
         $digest=RecurringSupport::keyString($key);
@@ -34,16 +49,19 @@ final class RefundReviewService {
             // The review is created from an existing R1 purchase, so the buyer's commercial account
             // root is taken before the new aggregate row is written.
             RecurringSupport::guardPurchase($purchaseId,$actor);
-            // §5.5: the case records R1 refund/reversal evidence against a purchase *and* obligation.
+            // §5.5: the case records R1 refund/chargeback evidence against a purchase *and* obligation.
             // The evidence must really belong to that purchase and that obligation, be *accepted*, and
-            // *be* refund evidence: its recorded kind must be the reviewed kind and its exact amount and
+            // *be* refund/chargeback evidence: its recorded kind must be the reviewed kind and its exact amount and
             // currency the reviewed amount and currency. R2 therefore adopts the reviewed sum from the
             // authoritative evidence instead of trusting a caller's assertion, so an ordinary successful
             // payment can never be represented as a refund of an amount it never carried.
             $settled=$this->assertEvidenceOwnership($purchaseId,$obligationId,$evidenceId,$kind,$input);
             $payload=RecurringIdempotency::payload(array('domain'=>RecurringRule::DOMAIN,'operation'=>'record_refund_evidence','purchase_id'=>$purchaseId,'obligation_id'=>$obligationId,'evidence_id'=>$evidenceId,'kind'=>$kind,'amount_minor'=>$settled['amount_minor'],'currency'=>$settled['currency'],'evidence_reference_digest'=>$evidence['digest']));
             if($winner=$this->repository->command($digest)){$result=$this->replay($winner,$payload);$this->repository->commit();return $result;}
-            if($this->repository->forEvidence($evidenceId))throw new \InvalidArgumentException('refund_review_already_exists');
+            if($existing=$this->repository->forEvidence($evidenceId)){
+                if($system){$this->repository->commit();return array('refund_review_id'=>(int)$existing->id,'state'=>(string)$existing->state,'academic_consequence'=>null,'created'=>false,'idempotent'=>true);}
+                throw new \InvalidArgumentException('refund_review_already_exists');
+            }
             $now=RecurringSupport::now();
             $note=trim((string)($input['note'] ?? ''));
             $id=$this->repository->insertCase(array(
@@ -56,14 +74,32 @@ final class RefundReviewService {
                 'from_state'=>null,'to_state'=>'open','reason_code'=>'opened','evidence_channel'=>$evidence['channel'],
                 'evidence_reference_digest'=>$evidence['digest'],'evidence_at'=>$evidence['at'],'occurred_at'=>$now,'recorded_at'=>$now,'recorded_by'=>$actor,'created_at'=>$now,'created_by'=>$actor,
             ));
+            $state='open';
+            if($system){
+                // The provider event is not a human decision: route it immediately, in the same
+                // transaction, so it cannot sit silently in `open` waiting for a manual click and
+                // so the REFUND_REVIEW_REQUIRED intent is published exactly once with the case.
+                $state='review_required';
+                $this->repository->updateCase($id,1,array('state'=>$state),$now,$actor);
+                $this->repository->insertEvent(array(
+                    'uid'=>Identifier::uid(),'refund_review_id'=>$id,'event_sequence'=>$this->repository->nextSequence($id),
+                    'event_type'=>'review_required','from_state'=>'open','to_state'=>$state,'reason_code'=>'provider_evidence_received',
+                    'evidence_channel'=>$evidence['channel'],'evidence_reference_digest'=>$evidence['digest'],'evidence_at'=>$evidence['at'],
+                    'occurred_at'=>$now,'recorded_at'=>$now,'recorded_by'=>$actor,'created_at'=>$now,'created_by'=>$actor,
+                ));
+                RecurringSupport::publishIntent('refund_review',$id,'REFUND_REVIEW_REQUIRED',$actor);
+                // Mirror the human route_for_review transition: the refund notification producer
+                // follows this hook, not the inserted state alone.
+                RecurringSupport::hook('dzn_phase_2a2r2_after_refund_review_event_insert','route_for_review',$id);
+            }
             $this->repository->insertCommand(array(
                 'uid'=>Identifier::uid(),'command_domain'=>RecurringRule::DOMAIN,'operation'=>'record_refund_evidence',
                 'command_key_digest'=>$digest,'command_payload_digest'=>$payload,'refund_review_id'=>$id,
-                'result_state'=>'open','result_id'=>$id,'created_at'=>$now,'created_by'=>$actor,
+                'result_state'=>$state,'result_id'=>$id,'created_at'=>$now,'created_by'=>$actor,
             ));
             RecurringSupport::hook('dzn_phase_2a2r2_after_refund_review_event_insert','record_refund_evidence',$id);
             $this->repository->commit();
-            return array('refund_review_id'=>$id,'state'=>'open','academic_consequence'=>null,'created'=>true);
+            return array('refund_review_id'=>$id,'state'=>$state,'academic_consequence'=>null,'created'=>true);
         }catch(\Throwable $e){
             $this->repository->rollback();
             if($this->repository->duplicate($e)==='command_key_digest'&&($winner=$this->repository->command($digest)))return $this->replay($winner,$payload);

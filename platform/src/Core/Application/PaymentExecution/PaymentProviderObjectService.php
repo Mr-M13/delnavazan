@@ -70,6 +70,87 @@ final class PaymentProviderObjectService {
         }
     }
 
+    /**
+     * Record a mapping from one verified provider event.
+     *
+     * This is deliberately not the administrator `link` path: the event-ingestion worker holds
+     * `dzn_ingest_payment_provider_events`, never `dzn_manage_payment_providers`, and may only
+     * record the object identity the provider itself signed. The mapping grants no authority; a
+     * later event still has to pass R1's exact obligation, amount and currency checks. A mapping
+     * that already exists to the same canonical row is returned idempotently; a conflicting or
+     * historical mapping is reported and left untouched for attribution to refuse.
+     */
+    public function linkVerifiedEvent(array $input,string $key):array{
+        if(!PaymentExecutionWorkerContext::active())throw new \RuntimeException('payment_worker_principal_required');
+        PaymentExecutionSupport::requireCapability('dzn_ingest_payment_provider_events');
+        $actor=PaymentExecutionSupport::actor();
+        $accountId=PaymentExecutionSupport::positiveInt($input['provider_account_id']??null,'Valid provider account required');
+        $objectKind=(string)($input['object_kind']??'');
+        if(!PaymentExecutionRule::member($objectKind,PaymentExecutionRule::OBJECT_KINDS))throw new \InvalidArgumentException('Controlled provider object kind required');
+        $canonicalKind=(string)($input['canonical_kind']??'');
+        if(!PaymentExecutionRule::member($canonicalKind,PaymentExecutionRule::CANONICAL_KINDS))throw new \InvalidArgumentException('Controlled canonical kind required');
+        $canonicalId=PaymentExecutionSupport::positiveInt($input['canonical_id']??null,'Valid canonical row required');
+        $reference=trim((string)($input['object_reference']??''));
+        if($reference==='')throw new \InvalidArgumentException('Provider object reference required');
+        $referenceDigest=PaymentExecutionIdempotency::reference($reference);
+        $digest=PaymentExecutionSupport::keyString($key);
+        $payload=PaymentExecutionIdempotency::payload(array('domain'=>PaymentExecutionRule::DOMAIN,'operation'=>'link_provider_object_from_verified_event','provider_account_id'=>$accountId,'object_kind'=>$objectKind,'canonical_kind'=>$canonicalKind,'canonical_id'=>$canonicalId,'object_reference_digest'=>$referenceDigest));
+        $this->repository->begin();
+        try{
+            $existing=$this->repository->objectByReferenceDigest($accountId,$objectKind,$referenceDigest);
+            if($existing){
+                PaymentExecutionIntegrity::mapping($existing);
+                $this->repository->commit();
+                return array(
+                    'provider_object_id'=>(int)$existing->id,
+                    'state'=>(string)$existing->state,
+                    'created'=>false,
+                    'conflict'=>!((int)$existing->active_slot===1&&(string)$existing->canonical_kind===$canonicalKind&&(int)$existing->canonical_id===$canonicalId),
+                );
+            }
+            if($this->repository->objectCommand($digest)){
+                $this->repository->commit();
+                return array('provider_object_id'=>null,'state'=>'conflict','created'=>false,'conflict'=>true);
+            }
+            $account=$this->repository->account($accountId,true);
+            if(!$account)throw new \InvalidArgumentException('payment_provider_account_required');
+            PaymentExecutionIntegrity::account($account);
+            if((string)$account->state==='closed')throw new \InvalidArgumentException('payment_provider_account_inactive');
+            if(!$this->canonicalExists($canonicalKind,$canonicalId))throw new \InvalidArgumentException('payment_provider_object_canonical_conflict');
+            $now=PaymentExecutionSupport::now();
+            $objectId=$this->repository->insertObject(array(
+                'uid'=>Identifier::uid(),'reference_code'=>null,'payment_provider_account_id'=>$accountId,
+                'object_kind'=>$objectKind,'canonical_kind'=>$canonicalKind,'canonical_id'=>$canonicalId,
+                'object_reference_digest'=>$referenceDigest,'state'=>'linked','active_slot'=>1,'link_version'=>1,
+                'created_at'=>$now,'updated_at'=>$now,'created_by'=>$actor,'updated_by'=>$actor,
+            ));
+            $eventId=$this->repository->insertObjectEvent(array(
+                'uid'=>Identifier::uid(),'payment_provider_object_id'=>$objectId,'event_sequence'=>1,
+                'event_type'=>'linked','from_state'=>null,'to_state'=>'linked','reason_code'=>'provider_object_linked_from_verified_event',
+                'evidence_channel'=>'authenticated_platform',
+                'evidence_reference_digest'=>PaymentExecutionIdempotency::reference('verified-provider-event:'.trim((string)($input['source_reference']??$reference))),
+                'evidence_at'=>$now,'occurred_at'=>$now,'recorded_at'=>$now,'recorded_by'=>$actor,'created_at'=>$now,'created_by'=>$actor,
+            ));
+            $this->repository->insertObjectCommand(array(
+                'uid'=>Identifier::uid(),'command_domain'=>PaymentExecutionRule::DOMAIN,'operation'=>'link_provider_object_from_verified_event',
+                'command_key_digest'=>$digest,'command_payload_digest'=>$payload,'payment_provider_object_id'=>$objectId,
+                'result_state'=>'linked','result_id'=>$eventId,'created_at'=>$now,'created_by'=>$actor,
+            ));
+            PaymentExecutionSupport::hook('dzn_phase_2a2t_after_provider_object_event','link_provider_object_from_verified_event',$objectId);
+            $this->repository->commit();
+            return array('provider_object_id'=>$objectId,'state'=>'linked','created'=>true,'conflict'=>false);
+        }catch(\Throwable $e){
+            $this->repository->rollback();
+            if($this->repository->duplicate($e)!==null){
+                $existing=$this->repository->objectByReferenceDigest($accountId,$objectKind,$referenceDigest);
+                if($existing&&(int)$existing->active_slot===1&&(string)$existing->canonical_kind===$canonicalKind&&(int)$existing->canonical_id===$canonicalId)
+                    return array('provider_object_id'=>(int)$existing->id,'state'=>'linked','created'=>false,'conflict'=>false);
+                return array('provider_object_id'=>$existing?(int)$existing->id:null,'state'=>$existing?(string)$existing->state:'conflict','created'=>false,'conflict'=>true);
+            }
+            throw $e;
+        }
+    }
+
     public function supersede(int $objectId,array $input,string $key):array{
         return $this->transition($objectId,'superseded','provider_object_superseded',$input,$key);
     }

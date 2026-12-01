@@ -1,7 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Core\Application\Finance\Statements;
 
-use Delnavazan\Platform\Core\Application\Finance\{FinanceSupport};
+use Delnavazan\Platform\Core\Application\Finance\{FinancePolicyService,FinanceSupport};
 use Delnavazan\Platform\Core\Infrastructure\Repository\StatementBatchRunRepository;
 use Delnavazan\Platform\Core\Support\Identifier;
 use Delnavazan\Platform\Core\Support\PersianCalendar;
@@ -10,10 +10,10 @@ use Delnavazan\Platform\Core\Support\PersianCalendar;
  * Recoverable draft-only statement scheduling on the Persian calendar.
  *
  * Default off. When enabled, a daily worker prepares drafts for the previous completed Persian
- * month using the Asia/Tehran half-open month boundary. It never issues or emails a statement:
- * those remain explicit administrator actions. One durable run row per Persian month makes the
- * job idempotent and gives an administrator a retryable history. A UTC calendar month is never
- * relabelled as Persian.
+ * month, interpreted in the period's bound statement timezone (the timezone policy resolved once
+ * when the period is constructed). It never issues or emails a statement: those remain explicit
+ * administrator actions. One durable run row per Persian month makes the job idempotent and gives an
+ * administrator a retryable history. A UTC calendar month is never relabelled as Persian.
  */
 final class TeacherStatementScheduleService {
     public const HOOK = 'dzn_monthly_statement_draft';
@@ -60,8 +60,11 @@ final class TeacherStatementScheduleService {
     /** @return array<string,mixed> */
     public function runPreviousMonth(bool $requireEnabled = true): array {
         if ($requireEnabled && !$this->enabled()) return array('state' => 'disabled');
-        $period = PersianCalendar::previousMonthForInstant(gmdate('Y-m-d H:i:s'), PersianCalendar::DEFAULT_TIMEZONE);
-        return $this->runPersianMonth($period['key']);
+        // The same binding every statement entry point resolves: the zone of the period being built,
+        // read once here so the month boundaries and the recorded timezone can never disagree.
+        $binding = StatementPeriod::resolve(new FinancePolicyService(), gmdate('Y-m-d H:i:s'));
+        $period = PersianCalendar::previousMonthForInstant(gmdate('Y-m-d H:i:s'), StatementPeriod::boundaryTimezone($binding['timezone']));
+        return $this->runPersianMonth($period['key'], $binding);
     }
     /**
      * Legacy UTC month entry point retained for callers that explicitly want a UTC month.
@@ -88,9 +91,9 @@ final class TeacherStatementScheduleService {
     }
 
     /** @return array<string,mixed> */
-    public function runPersianMonth(string $month): array {
+    public function runPersianMonth(string $month, ?array $binding = null): array {
         FinanceSupport::requireCapability(self::MANAGE_CAPABILITY);
-        $period = (new TeacherStatementBatchService())->persianPeriod($month);
+        $period = (new TeacherStatementBatchService())->persianPeriod($month, $binding);
         return $this->runPeriod($period, 'persian_month:' . $month);
     }
 

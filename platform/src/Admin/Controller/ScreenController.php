@@ -519,12 +519,19 @@ final class ScreenController {
 
     private static function draftTeacherStatement(array $post): int {
         $teacherId = absint($post['teacher_id'] ?? 0);
-        $start = trim((string) ($post['period_start'] ?? ''));
-        $end = trim((string) ($post['period_end'] ?? ''));
-        if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $start) !== 1 || preg_match('/^\d{4}-\d{2}-\d{2}$/D', $end) !== 1) throw new \InvalidArgumentException('A valid statement period is required');
-        $startUtc = $start . ' 00:00:00';
-        $endUtc = gmdate('Y-m-d', strtotime($end . ' +1 day')) . ' 00:00:00';
-        $result = (new \Delnavazan\Platform\Core\Application\Finance\TeacherStatementService())->draft($teacherId, $startUtc, $endUtc, AdminCommandInput::key($post, 'teacher-workspace-draft-'));
+        // The operator enters inclusive local calendar dates. Both statement entry points bind the
+        // period timezone once and interpret those dates in it, so the profile form and the batch
+        // workflow can never read one date as two different instants.
+        $binding = \Delnavazan\Platform\Core\Application\Finance\Statements\StatementPeriod::resolve(
+            new \Delnavazan\Platform\Core\Application\Finance\FinancePolicyService(),
+            gmdate('Y-m-d H:i:s')
+        );
+        $period = \Delnavazan\Platform\Core\Application\Finance\Statements\StatementPeriod::fromLocalDates(
+            trim((string) ($post['period_start'] ?? '')),
+            trim((string) ($post['period_end'] ?? '')),
+            $binding
+        );
+        $result = (new \Delnavazan\Platform\Core\Application\Finance\TeacherStatementService())->draft($teacherId, $period['start_utc'], $period['end_utc'], AdminCommandInput::key($post, 'teacher-workspace-draft-'), $binding);
         return (int) ($result['statement_id'] ?? $teacherId);
     }
 

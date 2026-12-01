@@ -38,6 +38,9 @@ final class OperatorRefusalCopy {
         'promotion_offer_superseded'                  => 'The offer this promotion belonged to was superseded. Apply the promotion to the current offer.',
         'manual_refund_evidence_required'             => 'Record the refund reference before saving the refund.',
         'manual_refund_obligation_sequence_invalid'   => 'Choose the obligation the refund belongs to.',
+        'manual_refund_release_reason_invalid'        => 'Choose one of the listed release reasons. A release frees held refundable balance, so its reason must be a recorded code.',
+        'manual_refund_evidence_already_accepted'     => 'A refund was already accepted for this reservation, so it was not released. The refund is now in review; resolve or dismiss it in refund review.',
+        'manual_refund_evidence_review_failed'        => 'A refund was already accepted for this reservation and was not released, but its review case could not be opened. Retry the refund with the same reference to recover the review.',
         'post_intro_proposal_missing'                 => 'The continuation proposal is missing. Rebuild the continuation before this action.',
         'post_intro_provisional_acceptance_missing'   => 'The Student has not accepted provisionally yet. Wait for acceptance, or record the agreement.',
         'post_intro_preparation_missing'              => 'The continuation preparation is missing. Record the introductory stage first.',
@@ -56,6 +59,7 @@ final class OperatorRefusalCopy {
         'manual_payment_received_before_offer'        => 'That payment date is before the offer was issued. Check the receipt date.',
         'manual_payment_already_settled'              => 'That obligation is already settled. Review the payment instead of recording it again.',
         'manual_payment_amount_required'              => 'The obligation has no payable amount. Review the offer before recording a payment.',
+        'intro_payment_refund_exceeds_amount'         => 'The recorded refunds for this introductory payment already cover the captured amount. Review the payment in Finance before recording another refund.',
         'statement_reversal_required'                 => 'This statement is paid. Reverse the payment before changing its recorded authority.',
     );
 

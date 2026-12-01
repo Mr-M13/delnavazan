@@ -48,8 +48,10 @@ function wp_salt(string $scheme = ''): string { return 'test-salt'; }
 require_once dirname(__DIR__) . '/src/Core/Application/PermissionRegistry.php';
 require_once dirname(__DIR__) . '/src/Core/Application/StaffAccessService.php';
 require_once dirname(__DIR__) . '/src/Core/Application/AccessRoleService.php';
+require_once dirname(__DIR__) . '/src/Core/Application/Finance/Statements/TeacherStatementDisbursementAuthority.php';
 
 use Delnavazan\Platform\Core\Application\AccessRoleService;
+use Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementDisbursementAuthority;
 use Delnavazan\Platform\Core\Application\PermissionRegistry;
 
 $fail = static function (bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); };
@@ -62,6 +64,29 @@ $fail(count($roles['full_administrator']['permissions']) === count(PermissionReg
 $fail($roles['full_administrator']['protected'] === true, 'Full administrator must be protected');
 $fail(!in_array('manage_options', PermissionRegistry::capabilitiesFor($roles['academy_coordinator']['permissions']), true), 'A template role must not project manage_options');
 $fail(in_array('classes.regular.delete', $roles['academy_coordinator']['permissions'], true) === false, 'Least privilege: coordinator must not delete classes');
+
+/* The Finance officer manages statements but never executes payments. Teacher disbursement needs
+   both authorities, so this template must not be able to mark a statement paid or reverse it. */
+$financeOfficerCaps = PermissionRegistry::capabilitiesFor($roles['finance_officer']['permissions']);
+$fail(in_array('dzn_manage_finance_statements', $financeOfficerCaps, true), 'The Finance officer template must keep statement management');
+$fail(!in_array('dzn_manage_payment_execution', $financeOfficerCaps, true), 'Least privilege: the Finance officer template must not execute payments');
+$fail(!in_array('finance.payments.execute', $roles['finance_officer']['permissions'], true), 'Least privilege: the Finance officer template must not request payment execution');
+$fullAdministratorCaps = PermissionRegistry::capabilitiesFor($roles['full_administrator']['permissions']);
+$fail(in_array('dzn_manage_finance_statements', $fullAdministratorCaps, true) && in_array('dzn_manage_payment_execution', $fullAdministratorCaps, true), 'The protected full administrator must keep both disbursement authorities');
+
+/* The single disbursement authority requires both capabilities; neither one alone may pay. */
+$GLOBALS['dzn_actor_caps'] = array('dzn_manage_finance_statements');
+$fail(!TeacherStatementDisbursementAuthority::canDisburse(), 'Statement management alone must not disburse');
+$GLOBALS['dzn_actor_caps'] = array('dzn_manage_payment_execution');
+$fail(!TeacherStatementDisbursementAuthority::canDisburse(), 'Payment execution alone must not manage a statement');
+$GLOBALS['dzn_actor_caps'] = array('dzn_view_finance_authority', 'dzn_view_payment_execution_authority');
+$fail(!TeacherStatementDisbursementAuthority::canDisburse(), 'Read-only finance viewing must not disburse');
+$GLOBALS['dzn_actor_caps'] = array('read');
+$fail(!TeacherStatementDisbursementAuthority::canDisburse(), 'A Teacher-role account must not disburse');
+$GLOBALS['dzn_actor_caps'] = array('dzn_manage_finance_statements', 'dzn_manage_payment_execution');
+$fail(TeacherStatementDisbursementAuthority::canDisburse(), 'Both authorities must allow a teacher disbursement');
+$GLOBALS['dzn_actor_caps'] = array('manage_options');
+$fail(!TeacherStatementDisbursementAuthority::canDisburse(), 'manage_options alone must not become disbursement authority');
 
 /* Direct grant projects the canonical capability. */
 $result = $service->saveAssignment(2, array(), array('diagnostics.health.view'), array(), 1);
@@ -83,6 +108,15 @@ $GLOBALS['dzn_user_meta'] = array();
 $GLOBALS['dzn_users'][2]->caps = array();
 $fresh = $service->effective(2);
 $fail($fresh['permissions'] === array(), 'A fresh account with no grants must have no permissions');
+
+/* Payment execution projects only its own capability and never statement management. */
+$service->saveAssignment(2, array(), array('finance.payments.execute'), array(), 1);
+$fail(in_array('dzn_manage_payment_execution', $GLOBALS['dzn_users'][2]->caps, true), 'Payment execution must project its canonical capability');
+$fail(!in_array('dzn_manage_finance_statements', $GLOBALS['dzn_users'][2]->caps, true), 'Payment execution must not project statement management');
+$service->saveAssignment(2, array(), array('finance.payments.execute', 'finance.statements.statements'), array(), 1);
+$fail(in_array('dzn_manage_payment_execution', $GLOBALS['dzn_users'][2]->caps, true) && in_array('dzn_manage_finance_statements', $GLOBALS['dzn_users'][2]->caps, true), 'An explicit combined assignment must project both disbursement authorities');
+$GLOBALS['dzn_user_meta'] = array();
+$GLOBALS['dzn_users'][2]->caps = array();
 
 /* Self-grant, administrator and primary administrator protections. */
 foreach (array(

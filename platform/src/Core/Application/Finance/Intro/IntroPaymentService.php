@@ -310,7 +310,10 @@ final class IntroPaymentService {
      * @return array{accepted:bool,reason:?string,obligation_id:int,idempotent:bool,manual:bool}
      */
     public function recordManualSettlement(string $obligationUid, array $input, string $commandKey): array {
-        if (!current_user_can('dzn_manage_payment_execution')) throw new \RuntimeException('Unauthorized');
+        // Manual settlement is payment evidence as well as payment execution. The standard path
+        // reaches the ingestion authority through CommercialPaymentService; this path writes its
+        // own event, so it proves the same authority here instead of skipping it.
+        if (!current_user_can('dzn_manage_payment_execution') || !current_user_can('dzn_ingest_commercial_payment_evidence')) throw new \RuntimeException('Unauthorized');
         $obligationUid = trim($obligationUid);
         $commandKey = trim($commandKey);
         if (preg_match('/^[0-9ABCDEFGHJKMNPQRSTVWXYZ]{26}$/D', $obligationUid) !== 1 || $commandKey === '') {

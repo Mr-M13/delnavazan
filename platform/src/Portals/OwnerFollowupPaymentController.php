@@ -2,7 +2,7 @@
 namespace Delnavazan\Platform\Portals;
 
 use Delnavazan\Platform\Admin\Controller\AdminCommandInput;
-use Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementPaymentService;
+use Delnavazan\Platform\Core\Application\Finance\Statements\{TeacherStatementDisbursementAuthority,TeacherStatementPaymentService};
 use Delnavazan\Platform\Core\Application\OwnerFollowupAuthority;
 
 /**
@@ -22,6 +22,9 @@ final class OwnerFollowupPaymentController {
     public static function handle(): void {
         if (!OwnerFollowupAuthority::isOperator()) {
             wp_die('این صفحه فقط برای حساب مدیر هنری است.', 'دسترسی غیرمجاز', array('response' => 403));
+        }
+        if (!TeacherStatementDisbursementAuthority::canDisburse()) {
+            wp_die('ثبت پرداخت به اختیار اجرای پرداخت نیاز دارد.', 'دسترسی غیرمجاز', array('response' => 403));
         }
         check_admin_referer(self::ACTION);
         $statementId = isset($_POST['statement_id']) ? absint($_POST['statement_id']) : 0;

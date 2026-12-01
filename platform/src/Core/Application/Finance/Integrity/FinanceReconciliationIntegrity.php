@@ -27,6 +27,35 @@ final class FinanceReconciliationIntegrity {
         }
         if((int)$run->mismatch_count!==count($findings))throw new \RuntimeException('upstream_aggregate_invalid');
     }
+    /**
+     * §11.2: the declared counters of one completed run, each in its own unit.
+     *
+     * `line_count` and `matched_count` both count Teacher-periods — the one unit a run compares — so
+     * `matched_count` is the number of compared Teacher-periods that produced *no* finding, never the
+     * number of Teachers minus the number of findings. `mismatch_count` counts the findings those
+     * Teacher-periods produced and `unresolved_count` counts the blocking findings among them, which is
+     * what `assertRun()` and the operator surface already expect.
+     *
+     * @param array<int,int>                      $scope the compared Teacher ids
+     * @param array<int,array<string,mixed>>      $findings the run's findings, in sequence
+     * @return array{line_count:int,matched_count:int,mismatch_count:int,unresolved_count:int}
+     */
+    public static function counters(array $scope,array $findings):array{
+        $compared=array();
+        foreach($scope as $teacherId)$compared[(int)$teacherId]=true;
+        $withFindings=array();$unresolved=0;
+        foreach($findings as $finding){
+            $teacherId=isset($finding['teacher_id'])?(int)$finding['teacher_id']:0;
+            if(isset($compared[$teacherId]))$withFindings[$teacherId]=true;
+            if((string)($finding['severity']??'')==='blocking')$unresolved++;
+        }
+        return array(
+            'line_count'=>count($compared),
+            'matched_count'=>count($compared)-count($withFindings),
+            'mismatch_count'=>count($findings),
+            'unresolved_count'=>$unresolved,
+        );
+    }
     /** §11.2: the run's findings digest over the declared, ordered finding facts. */
     public static function findingsDigest(array $findings):string{
         $ordered=array();

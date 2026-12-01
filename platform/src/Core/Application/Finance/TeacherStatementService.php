@@ -1,9 +1,9 @@
 <?php
 namespace Delnavazan\Platform\Core\Application\Finance;
 
-use Delnavazan\Platform\Core\Application\Finance\Integrity\{FinancePayabilityIntegrity,FinanceSnapshotIntegrity,FinanceStatementIntegrity};
+use Delnavazan\Platform\Core\Application\Finance\Integrity\{FinancePayabilityIntegrity,FinanceReconciliationGate,FinanceSnapshotIntegrity,FinanceStatementIntegrity};
 use Delnavazan\Platform\Core\Application\Finance\Statements\StatementPeriod;
-use Delnavazan\Platform\Core\Infrastructure\Repository\{FinancePayabilityRepository,FinanceSnapshotRepository,FinanceStatementRepository};
+use Delnavazan\Platform\Core\Infrastructure\Repository\{FinancePayabilityRepository,FinanceReconciliationRepository,FinanceSnapshotRepository,FinanceStatementRepository};
 use Delnavazan\Platform\Core\Support\Identifier;
 
 /**
@@ -24,7 +24,8 @@ final class TeacherStatementService {
         private ?FinancePayabilityRepository $evaluations=null,
         private ?FinanceFacts $facts=null,
         private ?FinancePolicyService $policies=null,
-        private ?GoldenHourPayService $goldenHour=null
+        private ?GoldenHourPayService $goldenHour=null,
+        private ?FinanceReconciliationRepository $reconciliation=null
     ){
         $this->statements??=new FinanceStatementRepository();
         $this->snapshots??=new FinanceSnapshotRepository();
@@ -32,6 +33,7 @@ final class TeacherStatementService {
         $this->facts??=new FinanceFacts();
         $this->policies??=new FinancePolicyService();
         $this->goldenHour??=new GoldenHourPayService();
+        $this->reconciliation??=new FinanceReconciliationRepository();
     }
 
     /**
@@ -112,8 +114,16 @@ final class TeacherStatementService {
             }
             // Gate 5: no pending line.
             if((int)$statement->pending_line_count>0)throw new FinanceRefusalException('payability_pending','A pending payability blocks statement issuance',$scope);
-            // Gate 9: no open blocking exception for this Teacher and period.
+            // Gate 9: no open blocking exception for this Teacher and period, and no open blocking
+            // reconciliation finding whose own run covers it. Both debts are closed through the one
+            // reconciliation resolution authority: a resolved finding no longer blocks, and an
+            // informational finding never does (§10.5 rule 9, §11.1).
             foreach($this->statements->blockingExceptions((int)$statement->teacher_id,(string)$statement->period_start_utc,(string)$statement->period_end_utc) as $exception)throw new FinanceRefusalException((string)$exception->reason_code,'An open blocking exception blocks statement issuance',$scope);
+            $findings=$this->reconciliation->openBlockingFindings((int)$statement->teacher_id,(string)$statement->period_start_utc,(string)$statement->period_end_utc);
+            if($findings!==array()){
+                $resolutions=$this->reconciliation->findingResolutions(array_map(static fn($finding)=>FinanceReconciliationGate::fingerprint($finding),$findings));
+                foreach(FinanceReconciliationGate::openBlocking($findings,$resolutions) as $finding)throw new FinanceRefusalException(FinanceReconciliationGate::REASON,'An unresolved reconciliation finding blocks statement issuance',$scope);
+            }
             // Gates 10–11: no other live statement overlaps the period or states one of its Lessons.
             if($this->statements->liveInPeriod((int)$statement->teacher_id,(string)$statement->period_start_utc,(string)$statement->period_end_utc,$statementId,true)!==array())throw new FinanceRefusalException('statement_period_overlap','Two live statements of one Teacher may not overlap in time',$scope);
             if($this->statements->statedElsewhere((int)$statement->teacher_id,array_keys($stated),$statementId)!==array())throw new FinanceRefusalException('lesson_stated_twice','A live statement of this Teacher already states one of these Lessons',$scope);

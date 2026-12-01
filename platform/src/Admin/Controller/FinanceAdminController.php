@@ -19,7 +19,7 @@ use Delnavazan\Platform\Core\Application\Finance\Read\FinanceAdminRedesignReadSe
 use Delnavazan\Platform\Core\Application\Finance\Read\TeacherRateReadService;
 use Delnavazan\Platform\Core\Application\Finance\Read\TeacherStatementReadService;
 use Delnavazan\Platform\Core\Application\Finance\Reporting\{StripeRefundAssessmentService,StudentReceiptsReportService};
-use Delnavazan\Platform\Core\Application\Finance\Statements\{StatementTemplateRule,StatementTemplateService,TeacherStatementBatchService,TeacherStatementBatchWorkflowService,TeacherStatementEmailService,TeacherStatementScheduleService};
+use Delnavazan\Platform\Core\Application\Finance\Statements\{StatementTemplateRule,StatementTemplateService,TeacherStatementBatchService,TeacherStatementBatchWorkflowService,TeacherStatementDisbursementAuthority,TeacherStatementEmailService,TeacherStatementScheduleService};
 use Delnavazan\Platform\Core\Application\Finance\TeacherStatementService;
 use Delnavazan\Platform\Core\Application\RefundReviewService;
 use Delnavazan\Platform\Core\Support\PersianCalendar;
@@ -411,8 +411,11 @@ final class FinanceAdminController {
         // A standard settlement is ingested through CommercialPaymentService, which also requires
         // the payment-evidence ingestion authority. Refuse by name instead of letting the service
         // throw an opaque Unauthorized after the operator has filled the form. See OPS-26.
-        if ($kind === 'standard' && !current_user_can(ManualPaymentSettlementService::INGEST_CAPABILITY)) {
+        if ($kind === 'standard' && !ManualPaymentSettlementService::canSettleStandard()) {
             wp_die('Recording an offline standard payment requires both the payment-execution and the payment-evidence ingestion authorities.', 'Delnavazan', array('response' => 403));
+        }
+        if ($kind === 'intro' && !ManualPaymentSettlementService::canSettleIntro()) {
+            wp_die('Recording an offline introductory payment requires both the payment-execution and the payment-evidence ingestion authorities.', 'Delnavazan', array('response' => 403));
         }
         check_admin_referer('dzn_finance_manual_payment');
         $_POST = wp_unslash($_POST);
@@ -452,6 +455,11 @@ final class FinanceAdminController {
         check_admin_referer('dzn_finance_statement');
         $_POST = wp_unslash($_POST);
         $operation = sanitize_key((string) ($_POST['statement_operation'] ?? ''));
+        // A statement manager may draft/issue/supersede the recorded amount owed. Recording or
+        // reversing the actual disbursement is payment execution and needs its own authority.
+        if (in_array($operation, array('record_payment', 'reverse_payment'), true) && !TeacherStatementDisbursementAuthority::canDisburse()) {
+            wp_die('Forbidden', 403);
+        }
         $teacherId = absint($_POST['teacher_id'] ?? 0);
         $statementId = absint($_POST['statement_id'] ?? 0);
         $args = array('page' => self::MENU_SLUG, 'tab' => self::TAB_STATEMENTS);
@@ -756,7 +764,13 @@ final class FinanceAdminController {
         return $choices;
     }
 
-    /** Route, resolve or dismiss one manual refund review. */
+    /**
+     * Route, resolve or dismiss one manual refund review.
+     *
+     * This is a review lifecycle over evidence that already exists, so its canonical authority is
+     * `dzn_manage_refund_reviews`. It intentionally does not require payment-evidence ingestion,
+     * which would only be needed if this action created a provider or commercial payment fact.
+     */
     public static function handleRefundReview(): void {
         if (!current_user_can('dzn_manage_refund_reviews')) wp_die('Forbidden', 403);
         check_admin_referer('dzn_finance_refund_review');
@@ -1219,7 +1233,7 @@ final class FinanceAdminController {
             }
             $introPending = in_array((string) $row->state, array('pending', 'failed'), true);
             $introAction = '—';
-            if ($introPending && current_user_can(ManualPaymentSettlementService::MANAGE_CAPABILITY)) {
+            if ($introPending && ManualPaymentSettlementService::canSettleIntro()) {
                 $introAction = '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-inline-form">'
                     . '<input type="hidden" name="action" value="dzn_finance_manual_payment"><input type="hidden" name="payment_kind" value="intro">'
                     . '<input type="hidden" name="obligation_uid" value="' . esc_attr((string) $row->uid) . '">'
@@ -1244,7 +1258,9 @@ final class FinanceAdminController {
 
     /** Administrator-only manual refunds and their review lifecycle. */
     private static function renderRefundWorkspace(FinanceAdminReadService $read): void {
-        if (!current_user_can('dzn_view_recurring_authority')) return;
+        // A refund is payment evidence. Its read view needs the canonical payment-execution view
+        // authority as well as the refund/recurring view authority; the two are not interchangeable.
+        if (!current_user_can('dzn_view_recurring_authority') || !current_user_can(ManualPaymentSettlementService::VIEW_CAPABILITY)) return;
         $canManage = current_user_can('dzn_manage_refund_reviews');
         $settlements = $read->recentSettlements(25);
         $reservations = $read->manualRefundReservations(50);
@@ -1723,6 +1739,7 @@ final class FinanceAdminController {
         $teacherId = absint($_GET['teacher_id'] ?? 0);
         if ($teacherId < 1 && $teachers) $teacherId = (int) $teachers[0]->id;
         $canManage = current_user_can('dzn_manage_finance_statements');
+        $canDisburse = TeacherStatementDisbursementAuthority::canDisburse();
         $statementTimezone = $read->statementTimezone();
         echo '<details class="dzn-finance-settings-section" id="individual-statement-review"><summary><strong>Individual statement review</strong> · Teacher rate and statement management also remains in the Teachers profile</summary>';
         echo '<form method="get" class="dzn-finance-inline-form"><input type="hidden" name="page" value="' . esc_attr(self::MENU_SLUG) . '"><input type="hidden" name="tab" value="' . esc_attr(self::TAB_STATEMENTS) . '"><label for="finance-statement-teacher">Teacher</label><select id="finance-statement-teacher" name="teacher_id">';
@@ -1752,37 +1769,46 @@ final class FinanceAdminController {
                         . wp_nonce_field('dzn_finance_statement', '_wpnonce', true, false)
                         . '<input type="hidden" name="statement_operation" value="withdraw"><button class="button button-small" onclick="return confirm(\'Withdraw this draft? It becomes terminal and cannot be issued later.\')">Withdraw</button></form>';
                 } else {
-                    $action .= '<input type="hidden" name="statement_operation" value="supersede"><button class="button button-small" onclick="return confirm(\'Supersede this issued statement? A new draft version is created from current recorded facts.\')">Supersede</button></form>'
-                        . '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-inline-form" style="margin-top:6px">'
-                        . '<input type="hidden" name="action" value="dzn_finance_statement"><input type="hidden" name="teacher_id" value="' . (int) $teacherId . '"><input type="hidden" name="statement_id" value="' . (int) $statement['statement_id'] . '"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">'
-                        . wp_nonce_field('dzn_finance_statement', '_wpnonce', true, false)
-                        . '<input type="hidden" name="statement_operation" value="record_payment">'
-                        . '<label>Paid on <input type="date" name="payment_date" value="' . esc_attr(gmdate('Y-m-d')) . '" required></label>'
-                        . '<label>Method <select name="payment_method"><option value="manual_bank_transfer">Bank transfer</option><option value="cash">Cash</option><option value="other">Other</option></select></label>'
-                        . '<label>Reference <input type="text" name="payment_reference" maxlength="191" required></label>'
-                        . '<label>Account label <input type="text" name="payment_account_label" maxlength="191" placeholder="Bank / account label"></label>'
-                        . '<label>Note <input type="text" name="payment_note" maxlength="190"></label>'
-                        . '<button class="button button-small" onclick="return confirm(\'Mark this statement as paid? This records an append-only settlement event.\')">Mark paid</button></form>';
+                    $action .= '<input type="hidden" name="statement_operation" value="supersede"><button class="button button-small" onclick="return confirm(\'Supersede this issued statement? A new draft version is created from current recorded facts.\')">Supersede</button></form>';
+                    if ($canDisburse) {
+                        $action .= '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-inline-form" style="margin-top:6px">'
+                            . '<input type="hidden" name="action" value="dzn_finance_statement"><input type="hidden" name="teacher_id" value="' . (int) $teacherId . '"><input type="hidden" name="statement_id" value="' . (int) $statement['statement_id'] . '"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">'
+                            . wp_nonce_field('dzn_finance_statement', '_wpnonce', true, false)
+                            . '<input type="hidden" name="statement_operation" value="record_payment">'
+                            . '<label>Paid on <input type="date" name="payment_date" value="' . esc_attr(gmdate('Y-m-d')) . '" required></label>'
+                            . '<label>Method <select name="payment_method"><option value="manual_bank_transfer">Bank transfer</option><option value="cash">Cash</option><option value="other">Other</option></select></label>'
+                            . '<label>Reference <input type="text" name="payment_reference" maxlength="191" required></label>'
+                            . '<label>Account label <input type="text" name="payment_account_label" maxlength="191" placeholder="Bank / account label"></label>'
+                            . '<label>Note <input type="text" name="payment_note" maxlength="190"></label>'
+                            . '<button class="button button-small" onclick="return confirm(\'Mark this statement as paid? This records an append-only settlement event.\')">Mark paid</button></form>';
+                    } else {
+                        $action .= '<div><small>Payment-execution authority is required to record a settlement.</small></div>';
+                    }
                 }
-            } elseif ($canManage && $state === 'paid') {
+            } elseif ($state === 'paid') {
                 $paymentBits = array('Payment recorded');
                 if (!empty($statement['paid_at'])) $paymentBits[] = 'on ' . (string) $statement['paid_at'];
                 if ($statement['payment_amount_minor'] !== null) $paymentBits[] = PricingMoney::format((int) $statement['payment_amount_minor'], (string) ($statement['payment_currency'] ?: $statement['currency']));
                 if (!empty($statement['payment_method_code'])) $paymentBits[] = ucwords(str_replace('_', ' ', (string) $statement['payment_method_code']));
                 if (!empty($statement['payment_account_label'])) $paymentBits[] = (string) $statement['payment_account_label'];
-                $action = '<div><small>' . esc_html(implode(' · ', $paymentBits)) . '</small></div>'
-                    . (!empty($statement['payment_recorded']) ? '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-inline-form" style="margin-top:6px">'
-                        . '<input type="hidden" name="action" value="dzn_finance_statement"><input type="hidden" name="teacher_id" value="' . (int) $teacherId . '"><input type="hidden" name="statement_id" value="' . (int) $statement['statement_id'] . '"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">'
-                        . wp_nonce_field('dzn_finance_statement', '_wpnonce', true, false)
-                        . '<input type="hidden" name="statement_operation" value="reverse_payment">'
-                        . '<label>Reversed on <input type="date" name="reversal_date" value="' . esc_attr(gmdate('Y-m-d')) . '" required></label>'
-                        . '<label>Method <select name="reversal_method"><option value="">Same as payment</option><option value="manual_bank_transfer">Bank transfer</option><option value="cash">Cash</option><option value="other">Other</option></select></label>'
-                        . '<label>Reference <input type="text" name="reversal_reference" maxlength="191" required></label>'
-                        . '<label>Account label <input type="text" name="reversal_account_label" maxlength="191"></label>'
-                        . '<label>Note <input type="text" name="reversal_note" maxlength="190"></label>'
-                        . '<button class="button button-small" onclick="return confirm(\'Record an append-only reversal of this payment? This does not move money.\')">Reverse payment</button></form>'
-                        : '<div><small>No payment event is recorded; review Finance before reversing.</small></div>');
-            } elseif ($canManage && $state === 'reversed') {
+                $action = '<div><small>' . esc_html(implode(' · ', $paymentBits)) . '</small></div>';
+                if (!empty($statement['payment_recorded'])) {
+                    $action .= $canDisburse
+                        ? '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-inline-form" style="margin-top:6px">'
+                            . '<input type="hidden" name="action" value="dzn_finance_statement"><input type="hidden" name="teacher_id" value="' . (int) $teacherId . '"><input type="hidden" name="statement_id" value="' . (int) $statement['statement_id'] . '"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">'
+                            . wp_nonce_field('dzn_finance_statement', '_wpnonce', true, false)
+                            . '<input type="hidden" name="statement_operation" value="reverse_payment">'
+                            . '<label>Reversed on <input type="date" name="reversal_date" value="' . esc_attr(gmdate('Y-m-d')) . '" required></label>'
+                            . '<label>Method <select name="reversal_method"><option value="">Same as payment</option><option value="manual_bank_transfer">Bank transfer</option><option value="cash">Cash</option><option value="other">Other</option></select></label>'
+                            . '<label>Reference <input type="text" name="reversal_reference" maxlength="191" required></label>'
+                            . '<label>Account label <input type="text" name="reversal_account_label" maxlength="191"></label>'
+                            . '<label>Note <input type="text" name="reversal_note" maxlength="190"></label>'
+                            . '<button class="button button-small" onclick="return confirm(\'Record an append-only reversal of this payment? This does not move money.\')">Reverse payment</button></form>'
+                        : '<div><small>Payment-execution authority is required to reverse a settlement.</small></div>';
+                } else {
+                    $action .= '<div><small>No payment event is recorded; review Finance before reversing.</small></div>';
+                }
+            } elseif ($state === 'reversed') {
                 $reversalBits = array('Payment reversed');
                 if (!empty($statement['reversed_at'])) $reversalBits[] = 'on ' . (string) $statement['reversed_at'];
                 if ($statement['reversal_amount_minor'] !== null) $reversalBits[] = PricingMoney::format((int) $statement['reversal_amount_minor'], (string) ($statement['reversal_currency'] ?: $statement['currency']));

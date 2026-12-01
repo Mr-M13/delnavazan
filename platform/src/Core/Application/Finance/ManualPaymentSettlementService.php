@@ -32,6 +32,15 @@ final class ManualPaymentSettlementService {
     public static function canSettleStandard(): bool {
         return current_user_can( self::MANAGE_CAPABILITY ) && current_user_can( self::INGEST_CAPABILITY );
     }
+
+    /**
+     * An introductory settlement records payment evidence too, so it needs the same two
+     * authorities as a standard settlement. The intro service writes its own event rather than
+     * calling CommercialPaymentService, so the screen and the service must ask explicitly.
+     */
+    public static function canSettleIntro(): bool {
+        return self::canSettleStandard();
+    }
     public const PROVIDER_KEY = 'manual';
 
     public function __construct(
@@ -104,6 +113,7 @@ final class ManualPaymentSettlementService {
      */
     public function markIntroPaid(array $input, string $commandKey): array {
         FinanceSupport::requireCapability(self::MANAGE_CAPABILITY);
+        FinanceSupport::requireCapability(self::INGEST_CAPABILITY);
         $obligationUid = self::uid((string) ($input['obligation_uid'] ?? ''), 'obligation_uid');
         $evidenceReference = self::evidenceReference($input['evidence_reference'] ?? null);
         $occurredAt = self::occurredAt($input['received_on'] ?? null);

@@ -594,6 +594,7 @@ final class FinanceAdminReadService {
      */
     public function refundReviews(int $limit = 50): array {
         FinanceSupport::requireCapability('dzn_view_recurring_authority');
+        FinanceSupport::requireCapability('dzn_view_payment_execution_authority');
         global $wpdb;
         $limit = max(1, min(100, $limit));
         $rows = $wpdb->get_results(
@@ -616,6 +617,7 @@ final class FinanceAdminReadService {
     /** @return list<object> */
     public function manualRefundReservations(int $limit = 100): array {
         FinanceSupport::requireCapability('dzn_view_recurring_authority');
+        FinanceSupport::requireCapability('dzn_view_payment_execution_authority');
         global $wpdb;
         $limit = max(1, min(500, $limit));
         return $wpdb->get_results(

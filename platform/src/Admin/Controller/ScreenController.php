@@ -103,14 +103,18 @@ final class ScreenController {
             : ($screen === 'exception'
             ? 'dzn_manage_exceptions'
             : (self::ENTITIES[$screen][1] ?? ''))));
-        if ($capability === '' || !current_user_can($capability)) {
+        // A Teacher action may need more than one authority. Recording a statement settlement is
+        // payment execution as well as statement management, so both must be held.
+        $capabilities = is_array($capability) ? $capability : array($capability);
+        if ($capabilities === array() || array_filter($capabilities, static fn(string $cap): bool => !current_user_can($cap)) !== array()) {
             wp_die('Access denied.', 'Delnavazan', ['response' => 403]);
         }
         NonceLifecycleDiagnostic::logStage('mutation_load_hook');
         self::handleMutation();
     }
 
-    private static function teacherActionCapability(string $action): string {
+    /** @return string|string[] One capability, or every capability an action needs. */
+    private static function teacherActionCapability(string $action): string|array {
         return match ($action) {
             'create_teacher', 'update_teacher_profile', 'archive', 'restore' => 'dzn_manage_teachers',
             'issue_teacher_invitation_by_email' => 'dzn_issue_teacher_invitations',
@@ -124,7 +128,8 @@ final class ScreenController {
             'reset_teacher_onboarding' => 'dzn_manage_onboarding',
             'save_teacher_rate' => 'dzn_manage_teacher_rates',
             'set_teacher_booking_priority' => 'dzn_manage_teacher_rates',
-            'draft_teacher_statement', 'issue_teacher_statement', 'record_teacher_statement_payment' => 'dzn_manage_finance_statements',
+            'draft_teacher_statement', 'issue_teacher_statement' => 'dzn_manage_finance_statements',
+            'record_teacher_statement_payment' => array('dzn_manage_finance_statements', 'dzn_manage_payment_execution'),
             'resolve_teacher_attendance' => 'dzn_manage_canonical_attendance_review',
             'confirm_teacher_reschedule', 'cancel_teacher_reschedule' => 'dzn_manage_lessons',
             'pause_teacher_student', 'resume_teacher_student' => 'dzn_manage_canonical_enrolment_lifecycle',

@@ -53,10 +53,14 @@ $assert(StudentWorkspaceFilters::directoryStatus('active', false, false, true) =
 $assert(StudentWorkspaceFilters::directoryStatus('active', false, false, false) === 'Awaiting enrolment', 'An active student without an enrolment or intro is awaiting enrolment.');
 $assert(StudentWorkspaceFilters::directoryStatus('active', false, false, false, 'declined') === 'Declined', 'A declined latest request is declined, not awaiting enrolment.');
 $assert(StudentWorkspaceFilters::directoryStatus('active', false, true, false, 'declined') === 'Introductory', 'An active intro still wins over a declined request.');
+$assert(StudentWorkspaceFilters::directoryStatus('active', false, false, false, 'student_no_show') === 'Intro no-show', 'A closed Student no-show is neither awaiting enrolment nor a decline.');
+$assert(StudentWorkspaceFilters::directoryStatus('active', false, true, false, 'student_no_show') === 'Introductory', 'A live intro still wins over a no-show history.');
+$assert(StudentWorkspaceFilters::directoryStatus('active', false, false, true, 'student_no_show') === 'Active', 'An active enrolment still wins over a no-show history.');
 
 $statusLabels = StudentWorkspaceFilters::statusLabels();
-foreach (array('All students','Active','Introductory','Awaiting enrolment','Declined','Renewal due','Payment due','Inactive','Archived') as $label) {
+foreach (array('All students','Active','Introductory','Awaiting enrolment','Declined','Intro no-show','Renewal due','Payment due','Inactive','Archived') as $label) {
     $assert(in_array($label, $statusLabels, true), 'Missing filter label: ' . $label);
 }
+$assert(in_array('no_show', StudentWorkspaceFilters::STATUSES, true), 'The no-show status must be a filterable canonical status.');
 
 echo "student-workspace-filters-unit: pass\n";

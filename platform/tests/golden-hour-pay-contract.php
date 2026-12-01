@@ -30,6 +30,9 @@ $enrolmentRepository = $read('src/Core/Infrastructure/Repository/EnrolmentReposi
 $enrolmentArea = $read('src/Core/Application/EnrolmentServiceAreaService.php');
 $attendance = $read('src/Core/Application/CanonicalAttendanceSettlementService.php');
 $completionWorker = $read('src/Integrations/LessonCompletionAutomationWorker.php');
+$captureContext = $read('src/Core/Application/Finance/LessonFinanceCaptureContext.php');
+$captureRecovery = $read('src/Core/Application/Finance/LessonFinanceCaptureRecoveryService.php');
+$reconciliationController = $read('src/Admin/Controller/FinanceReconciliationController.php');
 $theme = $read('../theme/inc/platform-bridge.php');
 $classes = $read('../theme/template-parts/teacher-portal/class-row.php');
 $finance = $read('../theme/template-parts/teacher-portal/finance.php');
@@ -76,6 +79,14 @@ $assert(str_contains($pay, 'throw') && str_contains($snapshot, 'captureForSnapsh
 $assert(str_contains($snapshot, 'GoldenHourPayService') && str_contains($snapshot, 'captureForSnapshot'), 'The existing snapshot capture must be the compensation commitment point.');
 $assert(str_contains($orchestration, 'captureAfterCompletion') && str_contains($orchestration, 'finance_pending'), 'Completion must invoke Finance orchestration with a Finance-pending outcome.');
 $assert(str_contains($orchestration, 'LessonFinanceSnapshotService') && str_contains($orchestration, 'LessonPayabilityService'), 'Orchestration must reuse the existing Finance authorities.');
+$assert(str_contains($snapshot, 'function captureForCompletion(') && str_contains($snapshot, 'LessonFinanceCaptureContext'), 'Automated completion capture must use the explicit completion-context seam.');
+$assert(str_contains($orchestration, 'LessonFinanceCaptureContext::forCompletedLesson') && str_contains($orchestration, 'captureForCompletion'), 'A caller without Finance authority must prove the canonical completion before capture.');
+$assert(str_contains($captureContext, "'teacher_confirmation'=>'canonical_lesson_completed'") && str_contains($captureContext, "'presumed_completion'=>'canonical_lesson_presumed_completed'"), 'Each completion trigger must bind to the exact canonical completion reason it records.');
+$assert(str_contains($captureContext, "record_model??'')!=='canonical_term_lesson_v1'") && str_contains($captureContext, "lifecycle_state??'')!=='completed'") && str_contains($captureContext, "to_state='completed'"), 'The proof must read durable canonical completion evidence, never a caller-supplied system flag.');
+$assert(str_contains($snapshot, 'on_behalf_of_teacher=') && str_contains($captureContext, 'capture_reason='), 'The capture audit must record the completion reason and whose Lesson was captured.');
+$assert(str_contains($orchestration, 'recordPending') && str_contains($orchestration, 'pendingToken') && str_contains($captureRecovery, "DEBT_REASON='snapshot_missing_for_lesson'"), 'A failed capture must persist a converged, retryable debt instead of only a bare pending state.');
+$assert(str_contains($captureRecovery, 'capture_recovered') && str_contains($captureRecovery, "state'=>'resolved'"), 'A successful capture must clear the durable debt and audit the recovery.');
+$assert(str_contains($reconciliationController, 'RETRY_ACTION') && str_contains($reconciliationController, 'retryCapture') && str_contains($reconciliationController, "current_user_can('dzn_manage_finance_statements')"), 'The operator must be able to retry a pending snapshot under the statement authority.');
 $assert(str_contains($screen, 'captureAfterCompletion') && str_contains($attendance, 'captureAfterCompletion') && str_contains($completionWorker, 'captureAfterCompletion'), 'The completion, attendance-settlement and automated-completion workflows must invoke the same orchestration.');
 $assert(str_contains($statement, 'GoldenHourPayService') && str_contains($statement, 'committedTotal') && str_contains($statement, "\$effective['snapshot']->id"), 'Statements must use the same committed snapshot-version projection.');
 $assert(str_contains($statement, "\$disposition==='payable'?\$this->payableAmount"), 'Only the canonical payable disposition may earn a golden-hour bonus; cancellations and non-payable lessons remain zero.');

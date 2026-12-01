@@ -15,6 +15,7 @@ final class StudentWorkspaceFilters {
         'introductory',
         'awaiting_enrolment',
         'declined',
+        'no_show',
         'renewal_due',
         'payment_due',
         'inactive',
@@ -104,6 +105,7 @@ final class StudentWorkspaceFilters {
             'introductory' => 'Introductory',
             'awaiting_enrolment' => 'Awaiting enrolment',
             'declined' => 'Declined',
+            'no_show' => 'Intro no-show',
             'renewal_due' => 'Renewal due',
             'payment_due' => 'Payment due',
             'inactive' => 'Inactive',
@@ -139,6 +141,11 @@ final class StudentWorkspaceFilters {
         if ($activeEnrolment) return 'Active';
         if ($introActive) return 'Introductory';
         if ($latestRequestResolution === 'declined') return 'Declined';
+        // A closed Student no-show is not a live introduction and not a decline, and the
+        // Student is not waiting to be enrolled: nothing was ever started. Saying
+        // "Awaiting enrolment" over a lesson nobody attended invites the operator to
+        // chase an enrolment that will never come.
+        if ($latestRequestResolution === 'student_no_show') return 'Intro no-show';
         if ($status === 'active') return 'Awaiting enrolment';
         return $status === '' ? 'Not recorded' : ucfirst(str_replace('_', ' ', $status));
     }

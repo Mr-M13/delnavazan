@@ -38,6 +38,8 @@ $assert(str_contains($confirmation, 'recordTeacherConfirmedDelivery'), 'Confirma
 $assert(str_contains($confirmation, 'completeTeacherConfirmedDelivery'), 'Confirmation must complete through canonical Lesson authority');
 $assert(str_contains($confirmation, "'teacher-confirm-delivery:'") && str_contains($confirmation, "'teacher-confirm-complete:'"), 'Confirmation keys must be deterministic per Lesson and schedule version');
 $assert(str_contains($confirmation, 'captureAfterCompletion'), 'Confirmation must use the existing Finance orchestration seam');
+$assert(!str_contains($confirmation, 'dzn_manage_finance_statements'), 'Teacher confirmation must never acquire the Finance statement authority or any Finance capability');
+$assert(str_contains($confirmation, 'LessonFinanceOrchestrationService'), 'Teacher confirmation must delegate Finance to the completion-proof orchestration seam');
 $assert(!str_contains($confirmation, 'replacement_allowance') && !str_contains($confirmation, 'payable_amount'), 'Confirmation must never create a replacement or financial amount');
 
 $assert(str_contains($delivery, 'function recordTeacherConfirmedDelivery('), 'Delivery authority must expose a Teacher-confirmation path');

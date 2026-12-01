@@ -151,5 +151,9 @@ $assert(str_contains($filtersSource, "DEFAULT_STATUS = 'active'"), 'The first pa
 $assert(str_contains((string) file_get_contents(dirname(__DIR__) . '/src/Core/Application/StudentWorkspaceReadService.php'), "s.archived_at IS NULL AND s.status<>'archived'"), 'Archived records must not remain duplicate candidates.');
 $assert(str_contains((string) file_get_contents(dirname(__DIR__) . '/src/Core/Application/StudentWorkspaceReadService.php'), 'booking-account-'), 'Legacy booking principals must be recognised as booking self-authentication.');
 $assert(str_contains((string) file_get_contents(dirname(__DIR__) . '/src/Core/Application/StudentWorkspaceReadService.php'), 'A shared phone/WhatsApp alone is common'), 'Phone-only matches must not be treated as duplicate identities.');
+$assert(str_contains($filtersSource, "'no_show'") && str_contains($filtersSource, "'Intro no-show'"), 'A closed Student no-show needs its own directory status instead of "Awaiting enrolment".');
+$assert(str_contains($filtersSource, '$latestRequestResolution === \'student_no_show\'') && str_contains($filtersSource, 'if ($introActive) return') && strpos($filtersSource, '$latestRequestResolution === \'student_no_show\'') > strpos($filtersSource, 'if ($introActive) return'), 'The no-show label must follow the live intro and enrolment precedence.');
+$assert(str_contains($repository, '({$latestRequestResolution})=\'student_no_show\' THEN \'no_show\'') && str_contains($repository, 'COALESCE({$latestRequestResolution},\'\')<>\'student_no_show\''), 'The directory SQL must classify and exclude a no-show the same way it does a decline.');
+$assert(str_contains($controller, "'intro no-show' => 'muted'"), 'The no-show badge needs a status tone.');
 
 echo "Student workspaces contract passed\n";

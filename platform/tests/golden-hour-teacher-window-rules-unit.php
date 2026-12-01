@@ -2,6 +2,7 @@
 use Delnavazan\Platform\Core\Application\Finance\GoldenHourTeacherWindowProjection;
 
 $root = dirname(__DIR__);
+require_once $root . '/src/Core/Application/Finance/GoldenHourWindowResolver.php';
 require_once $root . '/src/Core/Application/Finance/GoldenHourTeacherWindowProjection.php';
 
 $assert = static function (bool $condition, string $message): void {

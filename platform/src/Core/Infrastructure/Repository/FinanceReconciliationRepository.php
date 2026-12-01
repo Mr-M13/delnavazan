@@ -21,6 +21,36 @@ final class FinanceReconciliationRepository extends FinanceRepository {
     public function findingsForTeacher(int $teacherId):array{
         return $this->many("SELECT finding.* FROM {$this->p}finance_reconciliation_findings finding INNER JOIN {$this->p}finance_reconciliation_runs run ON run.id=finding.run_id WHERE finding.teacher_id=%d OR run.teacher_id=%d ORDER BY finding.id DESC LIMIT 200",$teacherId,$teacherId);
     }
+    /**
+     * §10.5 rule 9/§11.1: the blocking findings of one Teacher whose own run covers a period.
+     *
+     * A finding belongs to the period its run compared, so a run that compared another period never
+     * blocks this one. Only a `completed` run is evidence; a failed run records its failure instead.
+     * The severity filter is applied here so an informational finding can never reach the gate.
+     */
+    public function openBlockingFindings(int $teacherId,string $startUtc,string $endUtc):array{
+        return $this->many("SELECT finding.id,finding.finding_code,finding.severity,finding.teacher_id,finding.lesson_id,finding.statement_id,finding.snapshot_id,finding.detected_at,run.id AS run_id,run.period_start_utc,run.period_end_utc FROM {$this->p}finance_reconciliation_findings finding INNER JOIN {$this->p}finance_reconciliation_runs run ON run.id=finding.run_id WHERE run.state='completed' AND finding.severity='blocking' AND COALESCE(finding.teacher_id,run.teacher_id)=%d AND run.period_start_utc<%s AND run.period_end_utc>%s ORDER BY finding.id",$teacherId,$endUtc,$startUtc);
+    }
+    /**
+     * §11.1/§14.1: the latest resolution instant recorded at each finding location.
+     *
+     * Resolution is append-only history: the finding rows are never rewritten, so a location is closed
+     * by the newest `resolved_at` an exception at that location records. A location with no row at all
+     * is absent from the map and stays open, which is what keeps an unrecorded resolution from passing
+     * the gate.
+     *
+     * @param array<int,string> $fingerprints
+     * @return array<string,string> fingerprint => resolution instant
+     */
+    public function findingResolutions(array $fingerprints):array{
+        $fingerprints=array_values(array_unique(array_filter($fingerprints,'is_string')));
+        if($fingerprints===array())return array();
+        $marks=implode(',',array_fill(0,count($fingerprints),'%s'));
+        $rows=$this->many("SELECT fingerprint,MAX(resolved_at) AS resolved_at FROM {$this->p}finance_exceptions WHERE fingerprint IN ({$marks}) AND resolved_at IS NOT NULL GROUP BY fingerprint",...$fingerprints);
+        $resolutions=array();
+        foreach($rows as $row)$resolutions[(string)$row->fingerprint]=(string)$row->resolved_at;
+        return $resolutions;
+    }
     public function exceptionById(int $id,bool $lock=false):?object{
         return $this->one("SELECT * FROM {$this->p}finance_exceptions WHERE id=%d".($lock?' FOR UPDATE':''),$id);
     }

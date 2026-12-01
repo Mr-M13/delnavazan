@@ -146,14 +146,19 @@ $refundInput=array('purchase_id'=>$purchaseId,'obligation_id'=>$funded['obligati
 $rollback('injected failure while recording refund evidence',$refundHook,fn()=>$refunds->recordRefundEvidence($refundInput,dzn_r2_fix_key('failure-refund')),array());
 dzn_r2_fix_assert(dzn_r2_fix_count('refund_review_cases')===0,'a failed refund-record must not create the review row');
 $refundId=(int)$refunds->recordRefundEvidence($refundInput,dzn_r2_fix_key('failure-refund'))['refund_review_id'];
+dzn_r2_fix_assert((string)dzn_r2_fix_column('refund_review_cases',$refundId,'state')==='review_required','a recorded refund review must be created for review, never left silently open');
 $refundHistory=array(array('refund_review_events','refund_review_id',$refundId),array('refund_review_commands','refund_review_id',$refundId));
-$rollback('injected failure while routing a refund review',$refundHook,fn()=>$refunds->routeForReview($refundId,dzn_r2_fix_evidence('failure-route'),dzn_r2_fix_key('failure-route')),$refundHistory);
-$refunds->routeForReview($refundId,dzn_r2_fix_evidence('failure-route'),dzn_r2_fix_key('failure-route'));
-dzn_r2_fix_assert((string)dzn_r2_fix_column('refund_review_cases',$refundId,'state')==='review_required','the retried refund routing must converge');
 $rollback('injected failure while resolving a refund review',$refundHook,fn()=>$refunds->resolve($refundId,array('resolution_note'=>'approved','evidence_channel'=>'staff_record','evidence_reference'=>'failure-resolve','evidence_at'=>gmdate('Y-m-d H:i:s')),dzn_r2_fix_key('failure-resolve')),$refundHistory);
 $refunds->resolve($refundId,array('resolution_note'=>'approved','evidence_channel'=>'staff_record','evidence_reference'=>'failure-resolve','evidence_at'=>gmdate('Y-m-d H:i:s')),dzn_r2_fix_key('failure-resolve'));
 dzn_r2_fix_assert((string)dzn_r2_fix_column('refund_review_cases',$refundId,'state')==='resolved','the retried refund resolution must converge');
 dzn_r2_fix_assert(dzn_r2_fix_column('refund_review_cases',$refundId,'academic_consequence')===null,'a failed or retried refund review must never record an academic consequence');
+// A dismissed case is created the same way and dismissed only by a human command.
+$dismissEvidence=dzn_r2_fix_refund_evidence((int)$funded['offer_id'],(int)$funded['obligation_id'],'failure-dismiss',1000,'AUD');
+$dismissId=(int)$refunds->recordRefundEvidence(array_merge($refundInput,array('evidence_id'=>$dismissEvidence,'amount_minor'=>1000,'evidence_reference'=>'failure-refund-dismiss')),dzn_r2_fix_key('failure-refund-dismiss'))['refund_review_id'];
+$dismissHistory=array(array('refund_review_events','refund_review_id',$dismissId),array('refund_review_commands','refund_review_id',$dismissId));
+$rollback('injected failure while dismissing a refund review',$refundHook,fn()=>$refunds->dismiss($dismissId,dzn_r2_fix_evidence('failure-dismiss-decision'),dzn_r2_fix_key('failure-dismiss-decision')),$dismissHistory);
+$refunds->dismiss($dismissId,dzn_r2_fix_evidence('failure-dismiss-decision'),dzn_r2_fix_key('failure-dismiss-decision'));
+dzn_r2_fix_assert((string)dzn_r2_fix_column('refund_review_cases',$dismissId,'state')==='dismissed','the retried refund dismissal must converge');
 
 // 17. The delegated binding: the R1 next Term is durable, the R2 cycle update rolls back and the
 //     retry converges without creating a second Term, funding plan or entitlement binding.

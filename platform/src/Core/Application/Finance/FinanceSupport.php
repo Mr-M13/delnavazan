@@ -23,7 +23,7 @@ final class FinanceSupport {
         'snapshot_correction_incomplete','payability_pending','payability_conflicts_with_delivery_fact',
         'payability_supersession_conflict','statement_period_overlap','statement_totals_mismatch','statement_derivation_mismatch',
         'statement_timezone_representation_invalid','lesson_stated_twice','lesson_not_finalised_in_period',
-        'currency_mismatch_for_statement','upstream_aggregate_invalid',
+        'currency_mismatch_for_statement','upstream_aggregate_invalid','reconciliation_finding_open',
     );
 
     public static function requireCapability(string $capability):void{

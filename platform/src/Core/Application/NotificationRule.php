@@ -57,6 +57,10 @@ final class NotificationRule {
      * `platform_outbox`. Finance statement/reconciliation intents, teacher invitations
      * and other seams share the same table and must never be counted as notification
      * delivery failures by their absence from `INTENTS`.
+     *
+     * The Finance intents are closed by `FinanceOutboxIntentDispositionService` as
+     * `not_applicable` with a recorded reason, because no authorised audience pair can route
+     * them and both facts are already surfaced in the Finance surfaces.
      */
     public const OUTBOX_AGGREGATES=array('renewal_cycle','collection_intent','recovery_case','refund_review','student_account_claim');
 
@@ -428,8 +432,13 @@ final class NotificationRule {
         array('dispatch',false,array('status','scheduled_for','available_at')),
         array('intent_version',false,array('intent_key','workflow_version')),
     );
-    /** The status superset §12 requires: the new vocabulary plus the existing Phase-1 `prepared`. */
-    public const OUTBOX_STATUS_VOCABULARY=array('pending','scheduled','queued','leased','dispatched','delivered','failed','cancelled','expired','suppressed','prepared');
+    /**
+     * The status superset §12 requires: the new vocabulary plus the existing Phase-1 `prepared`.
+     * `not_applicable` is the terminal disposition of a shared-seam intent that has no routable
+     * delivery path (the Finance intents): the row stays, with its reason in
+     * `failure_reason_code`, so it never masquerades as pending work.
+     */
+    public const OUTBOX_STATUS_VOCABULARY=array('pending','scheduled','queued','leased','dispatched','delivered','failed','cancelled','expired','suppressed','prepared','not_applicable');
 
     /** §7.2 — the eighteen S-owned tables migration 032 declares, each exactly once. */
     public const OWNED_TABLES=array(

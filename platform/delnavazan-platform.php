@@ -168,6 +168,7 @@ add_action( 'plugins_loaded', static function () {
 	Delnavazan\Platform\Integrations\TeacherStatementEmailWorker::register();
 	Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementScheduleService::register();
 	Delnavazan\Platform\Core\Application\Finance\FinanceNotificationService::register();
+	Delnavazan\Platform\Core\Application\FinanceOutboxIntentDispositionService::register();
 	Delnavazan\Platform\Core\Application\PaymentRefundNotificationService::register();
 	Delnavazan\Platform\Core\Application\RenewalAutomationNotificationService::register();
 	Delnavazan\Platform\Core\Application\AdminIntroWhatsAppNotifier::register();

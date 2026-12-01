@@ -40,14 +40,14 @@ dzn_fin_runtime_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM information_sc
 // A migrated legacy detail can carry a blank window definition. The repair may restore only the exact
 // window its own breakdown recorded; it must never invent one, and a correction of a record it could
 // not restore must refuse with the declared code instead of a date parse error.
-dzn_fin_runtime_assert(in_array('087_golden_hour_window_definition_repair', (array) get_option('dzn_platform_completed_migrations', array()), true), 'Migration 087 must be recorded');
+dzn_fin_runtime_assert(in_array('088_golden_hour_window_definition_repair', (array) get_option('dzn_platform_completed_migrations', array()), true), 'Migration 088 must be recorded');
 $ghNow = gmdate('Y-m-d H:i:s');
 $ghBreakdown = static fn(string $start, string $end): string => wp_json_encode(array(array('basis_points'=>2000,'seconds'=>3600,'minutes'=>60,'bonus_minor'=>800,'window_start'=>$start,'window_end'=>$end,'weekdays'=>array(1,2,3,4,5))));
 $ghRows = array(
-    990087001 => array('window_breakdown' => $ghBreakdown('16:00','21:00'), 'window_definitions' => wp_json_encode(array(array('source'=>'AU','timezone'=>'Australia/Brisbane','weekdays'=>array(1,2,3,4,5),'start'=>'','end'=>'21:00','bonus_basis_points'=>2000)))),
-    990087002 => array('window_breakdown' => $ghBreakdown('',''), 'window_definitions' => null),
+    990088001 => array('window_breakdown' => $ghBreakdown('16:00','21:00'), 'window_definitions' => wp_json_encode(array(array('source'=>'AU','timezone'=>'Australia/Brisbane','weekdays'=>array(1,2,3,4,5),'start'=>'','end'=>'21:00','bonus_basis_points'=>2000)))),
+    990088002 => array('window_breakdown' => $ghBreakdown('',''), 'window_definitions' => null),
 );
-foreach (array(990087001, 990087002) as $ghSnapshot) {
+foreach (array(990088001, 990088002) as $ghSnapshot) {
     dzn_fin_runtime_assert($wpdb->insert($p . 'finance_golden_hour_details', array(
         'snapshot_id' => $ghSnapshot, 'snapshot_correction_id' => 0, 'snapshot_version_reference' => 'S' . $ghSnapshot . ':C0',
         'lesson_id' => $ghSnapshot, 'policy_setting_version' => 3, 'service_area_key' => 'AU', 'policy_timezone' => 'Australia/Brisbane',
@@ -58,11 +58,11 @@ foreach (array(990087001, 990087002) as $ghSnapshot) {
         'calculation_outcome' => 'bonus_applied', 'created_at' => $ghNow, 'created_by' => 1,
     )) === 1, 'The synthetic golden-hour detail fixture must insert');
 }
-$doneGh = array_values(array_filter((array) get_option('dzn_platform_completed_migrations', array()), static fn($migration): bool => $migration !== '087_golden_hour_window_definition_repair'));
+$doneGh = array_values(array_filter((array) get_option('dzn_platform_completed_migrations', array()), static fn($migration): bool => $migration !== '088_golden_hour_window_definition_repair'));
 update_option('dzn_platform_completed_migrations', $doneGh, false);
 Migrator::maybe_upgrade();
-$ghRepairId = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}finance_golden_hour_details WHERE snapshot_version_reference=%s", 'S990087001:C0'));
-$ghMissing = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_golden_hour_details WHERE snapshot_version_reference=%s", 'S990087002:C0'));
+$ghRepairId = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}finance_golden_hour_details WHERE snapshot_version_reference=%s", 'S990088001:C0'));
+$ghMissing = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_golden_hour_details WHERE snapshot_version_reference=%s", 'S990088002:C0'));
 $ghRestored = json_decode((string) $wpdb->get_var($wpdb->prepare("SELECT window_definitions FROM {$p}finance_golden_hour_details WHERE id=%d", $ghRepairId)), true);
 dzn_fin_runtime_assert(is_array($ghRestored) && count($ghRestored) === 1 && (string) $ghRestored[0]['start'] === '16:00' && (string) $ghRestored[0]['end'] === '21:00' && (string) $ghRestored[0]['timezone'] === 'Australia/Brisbane', 'The repair must restore exactly the recorded legacy window');
 dzn_fin_runtime_assert($ghMissing !== null && $ghMissing->window_definitions === null && (int) $ghMissing->committed_total_minor === 4800, 'An unreadable legacy window must stay unrecorded with its committed amounts intact');
@@ -70,14 +70,14 @@ dzn_fin_runtime_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM
 dzn_fin_runtime_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->prefix}dzn_platform_audit_events WHERE aggregate_type='finance_golden_hour_details' AND aggregate_id=%d AND event_type='golden_hour_window_definition_review_required'", (int) $ghMissing->id)) === 1, 'An unreadable paying window must be reported for operator correction');
 $ghRefusal = null;
 try {
-    (new \Delnavazan\Platform\Core\Application\Finance\GoldenHourPayService())->correctBase(990087002, 990087002, 7001, 4200, 'AUD', 1, $ghNow);
+    (new \Delnavazan\Platform\Core\Application\Finance\GoldenHourPayService())->correctBase(990088002, 990088002, 7001, 4200, 'AUD', 1, $ghNow);
 } catch (\Delnavazan\Platform\Core\Application\Finance\FinanceRefusalException $error) {
     $ghRefusal = $error;
 }
 dzn_fin_runtime_assert($ghRefusal !== null && $ghRefusal->reasonCode() === 'golden_hour_window_definition_invalid', 'A correction of an unreadable recorded window must refuse with the declared code');
 dzn_fin_runtime_assert(str_contains($ghRefusal->summary(), 'policy version 3'), 'The refusal must name the recorded policy version');
 $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->prefix}dzn_platform_audit_events WHERE aggregate_type='finance_golden_hour_details' AND aggregate_id IN (%d,%d)", $ghRepairId, (int) $ghMissing->id));
-$wpdb->query($wpdb->prepare("DELETE FROM {$p}finance_golden_hour_details WHERE snapshot_version_reference IN (%s,%s)", 'S990087001:C0', 'S990087002:C0'));
+$wpdb->query($wpdb->prepare("DELETE FROM {$p}finance_golden_hour_details WHERE snapshot_version_reference IN (%s,%s)", 'S990088001:C0', 'S990088002:C0'));
 
 /* ---------------------------------------------------------------- regional price authority + conflicts */
 foreach (array('commercial_commands','commercial_capacity_claim_intervals','commercial_capacity_claims','commercial_recurring_patterns','commercial_obligation_settlements','commercial_payment_facts','commercial_payment_evidence','commercial_term_funding_plans','commercial_entitlements','commercial_purchases','commercial_offer_obligations','commercial_offer_policies','commercial_offer_adjustments','commercial_offers','commercial_promotion_redemptions','commercial_account_adjustment_events','commercial_account_adjustments','commercial_promotions','commercial_prices','commercial_products','commercial_policies','commercial_account_roots','commercial_exceptions') as $table) $wpdb->query("DELETE FROM {$p}{$table}");

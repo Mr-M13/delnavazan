@@ -84,7 +84,7 @@ presentation and the migration repair.
   date-parsing error and never a silent zero bonus.
 - A detail that already recorded zero eligible seconds restates zero from its own recorded facts. It
   never needs, and never receives, an invented window.
-- Migration `087_golden_hour_window_definition_repair` fills a missing or unreadable definition only
+- Migration `088_golden_hour_window_definition_repair` fills a missing or unreadable definition only
   from that row's own recorded legacy breakdown, audits every restored definition as
   `golden_hour_window_definitions_repaired`, and touches no base, bonus, eligible or committed
   amount. A row whose legacy record cannot name a readable window is left unrecorded and reported

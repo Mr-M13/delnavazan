@@ -52,7 +52,7 @@ $assert($wpdb->insert($p . 'finance_settings', array(
     'created_at' => $now, 'created_by' => 1, 'updated_at' => $now, 'updated_by' => 1,
 )) === 1, 'Legacy unreadable-window fixture insert failed');
 $wpdb->query("DROP TABLE IF EXISTS {$p}finance_golden_hour_details");
-$done = array_values(array_filter((array) get_option('dzn_platform_completed_migrations', array()), static fn($id) => !in_array($id, array('058_golden_hour_pay_snapshot_details','059_golden_hour_iran_global','087_golden_hour_window_definition_repair'), true)));
+$done = array_values(array_filter((array) get_option('dzn_platform_completed_migrations', array()), static fn($id) => !in_array($id, array('058_golden_hour_pay_snapshot_details','059_golden_hour_iran_global','088_golden_hour_window_definition_repair'), true)));
 update_option('dzn_platform_completed_migrations', $done, false);
 update_option('dzn_platform_schema_version', '56', false);
 Migrator::maybe_upgrade();

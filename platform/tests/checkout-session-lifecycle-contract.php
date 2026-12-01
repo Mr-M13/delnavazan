@@ -15,4 +15,6 @@ if(strpos($adapter,"'state'=>'failed'")===false||strpos($adapter,'DZN_STRIPE_CHE
     throw new RuntimeException('Stripe Checkout must fail closed unless explicitly activated for test mode');
 if(strpos($service,"'checkout_state' => 'pending'")===false)
     throw new RuntimeException('Ambiguous provider outcomes must remain pending');
+foreach(array('creationLapsed','provider_creation_lapsed') as $needle)
+    if(strpos($service,$needle)===false)throw new RuntimeException('A stale creating attempt must be closed and replaced instead of blocking payment: '.$needle);
 echo "Checkout session lifecycle source contract passed\n";

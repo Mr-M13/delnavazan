@@ -967,9 +967,10 @@ final class TeacherWorkspaceReadService {
         }
         $statements = self::canReadFinance() ? ($wpdb->get_results(
             "SELECT s.teacher_id,s.id,s.state,s.period_label,s.period_start_utc,s.period_end_utc,s.payable_amount_minor,s.currency,s.issued_at,s.statement_version,
-                    pe.occurred_at paid_at
+                    pe.occurred_at paid_at,pr.occurred_at reversed_at
              FROM {$p}finance_statements s
              LEFT JOIN {$p}finance_statement_events pe ON pe.statement_id=s.id AND pe.event_type='payment_recorded'
+             LEFT JOIN {$p}finance_statement_events pr ON pr.statement_id=s.id AND pr.event_type='payment_reversed'
              WHERE s.teacher_id IN ({$marks})
                AND NOT EXISTS (SELECT 1 FROM {$p}finance_statements s2 WHERE s2.teacher_id=s.teacher_id AND (s2.period_start_utc>s.period_start_utc OR (s2.period_start_utc=s.period_start_utc AND s2.id>s.id)))"
         ) ?: array()) : array();
@@ -995,6 +996,8 @@ final class TeacherWorkspaceReadService {
         $currency = (string) ($statement->currency ?? '');
         $period = (string) ($statement->period_label ?: $this->shortDate((string) $statement->period_start_utc) . ' – ' . $this->shortDate((string) $statement->period_end_utc));
         $paidAt = isset($statement->paid_at) ? (string) $statement->paid_at : '';
+        $reversedAt = isset($statement->reversed_at) ? (string) $statement->reversed_at : '';
+        if ($reversedAt !== '' || $state === 'reversed') return array('state' => 'reversed', 'label' => 'Payment reversed', 'detail' => 'Payment was reversed' . ($reversedAt !== '' ? ' on ' . $this->shortDate($reversedAt) : '') . '; review Finance.', 'amount_minor' => $amount, 'currency' => $currency, 'period' => $period, 'statement_id' => (int) $statement->id);
         if ($paidAt !== '' || $state === 'paid') return array('state' => 'paid', 'label' => 'Up to date', 'detail' => 'Payment recorded' . ($paidAt !== '' ? ' on ' . $this->shortDate($paidAt) : '') . '.', 'amount_minor' => $amount, 'currency' => $currency, 'period' => $period, 'statement_id' => (int) $statement->id);
         if ($state === 'issued') return array('state' => 'pending', 'label' => 'Payment pending', 'detail' => 'Statement issued; no payment is recorded.', 'amount_minor' => $amount, 'currency' => $currency, 'period' => $period, 'statement_id' => (int) $statement->id);
         if ($state === 'draft') return array('state' => 'awaiting_statement', 'label' => 'Statement awaiting issuance', 'detail' => 'A draft statement exists but is not issued.', 'amount_minor' => $amount, 'currency' => $currency, 'period' => $period, 'statement_id' => (int) $statement->id);

@@ -178,7 +178,52 @@ final class TeacherStatementReadService {
     private function shape(object $statement):array{
         $golden=$this->goldenBonus((int)$statement->id);
         $payment=$this->statements->paymentFor((int)$statement->id);
-        return array('statement_id'=>(int)$statement->id,'teacher_id'=>(int)$statement->teacher_id,'period_start_utc'=>(string)$statement->period_start_utc,'period_end_utc'=>(string)$statement->period_end_utc,'period_timezone'=>$statement->period_timezone===null?null:(string)$statement->period_timezone,'period_label'=>$statement->period_label===null?null:(string)$statement->period_label,'currency'=>(string)$statement->currency,'state'=>(string)$statement->state,'payment_state'=>$payment===null?'unpaid':'paid','paid_at'=>$payment===null?null:(string)$payment->occurred_at,'payment_evidence_at'=>$payment===null?null:($payment->evidence_at===null?null:(string)$payment->evidence_at),'statement_version'=>(int)$statement->statement_version,'timezone_policy_version'=>$statement->timezone_policy_version===null?null:(int)$statement->timezone_policy_version,'total_line_count'=>(int)$statement->total_line_count,'payable_line_count'=>(int)$statement->payable_line_count,'payable_amount_minor'=>(int)$statement->payable_amount_minor,'golden_hour_bonus_minor'=>$golden['bonus_minor'],'golden_hour_lesson_count'=>$golden['lesson_count'],'non_payable_line_count'=>(int)$statement->non_payable_line_count,'pending_line_count'=>(int)$statement->pending_line_count,'excluded_archived_count'=>(int)$statement->excluded_archived_count,'issued_at'=>$statement->issued_at===null?null:(string)$statement->issued_at,'issued_by'=>$statement->issued_by===null?null:(int)$statement->issued_by,'superseded_by_statement_id'=>$statement->superseded_by_statement_id===null?null:(int)$statement->superseded_by_statement_id);
+        $reversal=$this->statements->reversalFor((int)$statement->id);
+        $paymentAmount=$payment===null?null:(property_exists($payment,'amount_minor')&&$payment->amount_minor!==null?(int)$payment->amount_minor:(int)$statement->payable_amount_minor);
+        $paymentCurrency=$payment===null?null:(property_exists($payment,'currency')&&$payment->currency!==null?(string)$payment->currency:(string)$statement->currency);
+        $reversalAmount=$reversal===null?null:(property_exists($reversal,'amount_minor')&&$reversal->amount_minor!==null?(int)$reversal->amount_minor:$paymentAmount);
+        $reversalCurrency=$reversal===null?null:(property_exists($reversal,'currency')&&$reversal->currency!==null?(string)$reversal->currency:$paymentCurrency);
+        $paymentState=$reversal!==null||(string)$statement->state==='reversed'?'reversed':($payment===null?'unpaid':'paid');
+        return array(
+            'statement_id'=>(int)$statement->id,
+            'teacher_id'=>(int)$statement->teacher_id,
+            'period_start_utc'=>(string)$statement->period_start_utc,
+            'period_end_utc'=>(string)$statement->period_end_utc,
+            'period_timezone'=>$statement->period_timezone===null?null:(string)$statement->period_timezone,
+            'period_label'=>$statement->period_label===null?null:(string)$statement->period_label,
+            'currency'=>(string)$statement->currency,
+            'state'=>(string)$statement->state,
+            'payment_state'=>$paymentState,
+            'payment_recorded'=>$payment!==null,
+            'paid_at'=>$payment===null?null:(string)$payment->occurred_at,
+            'payment_evidence_at'=>$payment===null?null:($payment->evidence_at===null?null:(string)$payment->evidence_at),
+            'payment_amount_minor'=>$paymentAmount,
+            'payment_currency'=>$paymentCurrency,
+            'payment_method_code'=>$payment===null?null:(property_exists($payment,'method_code')&&$payment->method_code!==null?(string)$payment->method_code:null),
+            'payment_account_label'=>$payment===null?null:(property_exists($payment,'account_label')&&$payment->account_label!==null?(string)$payment->account_label:null),
+            'payment_note'=>$payment===null?null:(property_exists($payment,'note')&&$payment->note!==null?(string)$payment->note:null),
+            'reversed_at'=>$reversal===null?null:(string)$reversal->occurred_at,
+            'reversal_amount_minor'=>$reversalAmount,
+            'reversal_currency'=>$reversalCurrency,
+            'reversal_method_code'=>$reversal===null?null:(property_exists($reversal,'method_code')&&$reversal->method_code!==null?(string)$reversal->method_code:null),
+            'reversal_account_label'=>$reversal===null?null:(property_exists($reversal,'account_label')&&$reversal->account_label!==null?(string)$reversal->account_label:null),
+            'reversal_note'=>$reversal===null?null:(property_exists($reversal,'note')&&$reversal->note!==null?(string)$reversal->note:null),
+            'reversal_reason_code'=>$reversal===null?null:($reversal->reason_code===null?null:(string)$reversal->reason_code),
+            'reverses_event_id'=>$reversal===null?null:(property_exists($reversal,'reverses_event_id')&&$reversal->reverses_event_id!==null?(int)$reversal->reverses_event_id:null),
+            'statement_version'=>(int)$statement->statement_version,
+            'timezone_policy_version'=>$statement->timezone_policy_version===null?null:(int)$statement->timezone_policy_version,
+            'total_line_count'=>(int)$statement->total_line_count,
+            'payable_line_count'=>(int)$statement->payable_line_count,
+            'payable_amount_minor'=>(int)$statement->payable_amount_minor,
+            'golden_hour_bonus_minor'=>$golden['bonus_minor'],
+            'golden_hour_lesson_count'=>$golden['lesson_count'],
+            'non_payable_line_count'=>(int)$statement->non_payable_line_count,
+            'pending_line_count'=>(int)$statement->pending_line_count,
+            'excluded_archived_count'=>(int)$statement->excluded_archived_count,
+            'issued_at'=>$statement->issued_at===null?null:(string)$statement->issued_at,
+            'issued_by'=>$statement->issued_by===null?null:(int)$statement->issued_by,
+            'superseded_by_statement_id'=>$statement->superseded_by_statement_id===null?null:(int)$statement->superseded_by_statement_id,
+        );
     }
 
     /** @return array{bonus_minor:int,lesson_count:int} */

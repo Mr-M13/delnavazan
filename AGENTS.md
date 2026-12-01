@@ -214,12 +214,19 @@ is optional strict parity. Docker is required only for the runtime suites.
   `DZN_CLOCK_BASELINE_UPDATE=1` only after the list genuinely shrinks),
   `php platform/tests/permission-registry-unit.php` (a "View" permission may not grant a write
   capability) and `php platform/tests/delegated-access-unit.php` (role templates, least privilege,
-  inheritance and denial overrides). The Overview dual-clock surface is covered by
-  `php platform/tests/admin-overview-dual-timezone-unit.php`: the saved Academy timezone policy is
-  the dominant clock on Today’s classes, Scheduled Introductory Classes and the intro response
-  queue, the class’s own schedule timezone is shown beneath it, and an unsaved or invalid policy
-  never becomes the policy default. One resolver, `AcademyClock`, is the single Academy clock for
-  the Overview rows and the coverage clock, so those two surfaces can never disagree;
+  inheritance and denial overrides). The Overview is exactly two sections — the Needs Attention
+  inbox and the Coverage Clock — and that shape is covered by
+  `php platform/tests/admin-overview-completion-contract.php`,
+  `php platform/tests/admin-dashboard-ux-contract.php`,
+  `php platform/tests/admin-dashboard-screen-unit.php` and the navigation contracts: classes,
+  introductory bookings and money stay in their own workspaces instead of being repeated, and the
+  introductory requests still inside a Teacher acceptance window are bundled into Needs Attention
+  with the authoritative remaining time and the number of Teachers already offered. That bundle's
+  clock is covered by `php platform/tests/admin-overview-dual-timezone-unit.php`: the saved Academy
+  timezone policy is the dominant clock, the learner's own slot timezone is shown beneath it, and an
+  unsaved or invalid policy never becomes the policy default. One resolver, `AcademyClock`, is the
+  single Academy clock for the Overview rows and the coverage clock, so those two surfaces can never
+  disagree;
   `php platform/tests/instrument-coverage-clock-contract.php` proves the coverage clock reads that
   resolver and swaps its instrument, week and focus selection in place instead of reloading the
   page. The booking-coordination case surface is covered by

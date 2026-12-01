@@ -23,26 +23,27 @@ foreach (glob($root . '/src/Admin/Controller/*.php') ?: array() as $controllerFi
 $bootstrap = $read('delnavazan-platform.php');
 $css = $read('src/Admin/Assets/admin.css');
 
-// The landing page is task-first, not a raw record dump.
+// The landing page is an attention inbox, not a raw record dump.
 $contains($dashboard, array(
     'AcademyDashboardReadService',
     'AcademyDashboardScreen::shows(',
     'Needs Attention',
-    'Scheduled Introductory Classes',
-    'Today’s classes',
-    'Finance snapshot',
     'Coverage Clock',
-    'scheduledIntroClasses',
     'pendingActions',
     'attentionAreas',
     'dzn-attention-group',
     "AcademyDashboardScreen::shows('coverage')",
     'AcademyCoverageController::renderAtlas',
-), 'The streamlined Overview must expose its retained operational sections.');
+), 'The Overview must expose only its attention inbox and the coverage clock.');
 $overviewRender = substr($dashboard, strpos($dashboard, 'public static function screen()'), strpos($dashboard, 'private static function hero()') - strpos($dashboard, 'public static function screen()'));
-foreach (array('self::hero()', 'self::overviewCategories()', 'self::quickActions()', 'self::kpiCards(', 'self::pipelinePanel(', 'self::activityPanel(', 'self::journeyQueue(') as $removed) {
+foreach (array(
+    'self::hero()', 'self::overviewCategories()', 'self::quickActions()', 'self::kpiCards(', 'self::pipelinePanel(',
+    'self::activityPanel(', 'self::journeyQueue(', 'self::todayClasses()', 'self::scheduledIntroClasses()',
+    'self::financePanel(', "shows('schedule')", "shows('finance')",
+) as $removed) {
     $expect(!str_contains($overviewRender, $removed), 'Removed Overview section is still rendered: ' . $removed);
 }
+$expect(strpos($overviewRender, 'pendingActions(') < strpos($overviewRender, 'coveragePanel()'), 'Needs Attention must be the first Overview section and coverage follows it.');
 $expect(!str_contains($dashboard, "'#'.(int)"), 'The dashboard must not show raw record identifiers as navigation labels.');
 $expect(!str_contains($dashboard, 'INSERT INTO') && !str_contains($dashboard, 'UPDATE '), 'The dashboard controller must remain read-only.');
 $contains($readService, array('public function summary(int $days = 30)'), 'The Overview activity window must be a real 30-day dataset.');
@@ -68,9 +69,8 @@ $expect(!str_contains($readService, 'INSERT ') && !str_contains($readService, 'U
 $contains($screenOptions, array(
     "public const OPTION = 'dzn_academy_sections'",
     'public static function sections(): array',
-    'Needs Attention',
-    'Finance snapshot',
-    'Coverage Clock',
+    "'actions' => 'Needs Attention'",
+    "'coverage' => 'Coverage Clock'",
     "add_action('current_screen'",
     "add_filter('screen_settings'",
     "add_filter('set_screen_option_' . self::OPTION",
@@ -78,7 +78,9 @@ $contains($screenOptions, array(
     'add_screen_option(self::OPTION',
     'wp_screen_options[value]',
     'get_user_meta(get_current_user_id(), self::OPTION, true)',
-), 'Native Screen Options must expose the four retained sections.');
+), 'Native Screen Options must expose the two retained sections.');
+$expect(!str_contains($screenOptions, "'schedule' =>"), 'Screen Options must no longer offer a class-schedule section.');
+$expect(!str_contains($screenOptions, "'finance' =>"), 'Screen Options must no longer offer a finance snapshot section.');
 $contains($shell, array(
     'AcademyDashboardScreen::register()',
     "add_action('admin_enqueue_scripts', [__CLASS__, 'enqueueAssets'])",
@@ -86,15 +88,22 @@ $contains($shell, array(
     'dzn-admin-page',
 ), 'The shell must register Screen Options and the shared admin design layer.');
 
-// Settings stays one area with four work sections; every protected route remains registered.
+// Settings stays one area with its work sections; every protected route remains registered.
 $contains($shell, array(
     'SETTINGS_SECTIONS',
     "'general' => ['General'",
     "'notifications' => ['Notifications'",
     "'integrations' => ['Integrations'",
     "'diagnostics' => ['Diagnostics'",
+    "'godmode' => ['God Mode'",
     'renderSettingsNavigation',
-), 'Settings must expose the four agreed sections.');
+), 'Settings must expose the agreed sections, with God Mode as a Settings section.');
+$expect(!str_contains($shell, "'godmode' => ['God Mode', [\n            ['God Mode'"), 'God Mode must not be a primary navigation destination.');
+$tabsStart = strpos($shell, 'private const TABS = [');
+$tabsEnd = strpos($shell, 'The visible Settings navigation is exactly');
+$tabsBlock = substr($shell, (int) $tabsStart, (int) $tabsEnd - (int) $tabsStart);
+$expect(!str_contains($tabsBlock, "'godmode' =>"), 'God Mode must live in Settings, not in the primary navigation.');
+$contains($shell, array("'dzn-god-mode' => 'settings'", "'dzn-god-mode' => 'dzn_access_god_mode'"), 'God Mode must resolve as a protected Settings section.');
 foreach (array(
     "'dzn-general'", "'dzn-integration-email'", "'dzn-integration-whatsapp'", "'dzn-integration-sms'",
     "'dzn-communications'", "'dzn-communications-templates'", "'dzn-integrations'", "'dzn-integration-google'",

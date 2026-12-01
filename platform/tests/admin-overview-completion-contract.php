@@ -27,16 +27,25 @@ $enrolmentWorkspace = $read('src/Admin/Controller/EnrolmentWorkspaceController.p
 $css = $read('src/Admin/Assets/admin.css');
 $bootstrap = $read('delnavazan-platform.php');
 
-// Seven primary areas and the approved brand asset.
+// Eight primary areas in the agreed order, and the approved brand asset.
 foreach (array(
     "'overview' => ['Overview'",
-    "'teachers' => ['Teachers'",
-    "'students' => ['Students'",
     "'enrolment' => ['Enrolment'",
+    "'students' => ['Students'",
+    "'teachers' => ['Teachers'",
+    "'notifications' => ['Notifications'",
     "'finance' => ['Finance'",
+    "'crm' => ['CRM'",
     "'settings' => ['Settings'",
 ) as $tab) $expect(str_contains($shell, $tab), 'Missing primary area: ' . $tab);
-$expect(6 === preg_match_all("/\\n        '([a-z]+)' => \\['(?:Overview|Teachers|Students|Enrolment|Finance|Settings)'/", $shell), 'Exactly six primary areas must be declared after consolidating classes into Enrolment.');
+$expect(8 === preg_match_all("/\\n        '([a-z]+)' => \\['(?:Overview|Enrolment|Students|Teachers|Notifications|Finance|CRM|Settings)'/", $shell), 'Exactly eight primary areas must be declared.');
+$previousPosition = -1;
+foreach (array("'overview' => ['Overview'", "'enrolment' => ['Enrolment'", "'students' => ['Students'", "'teachers' => ['Teachers'", "'notifications' => ['Notifications'", "'finance' => ['Finance'", "'crm' => ['CRM'", "'settings' => ['Settings'") as $entry) {
+    $position = strpos($shell, $entry);
+    $expect($position !== false && $position > $previousPosition, 'Primary navigation order is wrong at: ' . $entry);
+    $previousPosition = $position;
+}
+$expect(!str_contains($shell, "'godmode' => ['God Mode', [\n"), 'God Mode must not be a primary destination.');
 $contains($shell, array(
     "['Overview', 'dzn-academy-dashboard', 'dzn_view_booking_requests']",
     "['Enrolment', 'dzn-enrolment-desk', Menu::ENROLMENT_WORKSPACE_CAP]",
@@ -47,34 +56,35 @@ $expect(!str_contains($shell, '<svg viewBox="0 0 24 24"'), 'The improvised dashb
 $contains($menu, array("['Overview', 'dzn_view_booking_requests', 'dzn-academy-dashboard'"), 'The registered Overview route must keep its page slug and capability.');
 $contains($dashboard, array('<h1>Overview</h1>'), 'The visible page title must be Overview.');
 
-// The simplified Overview keeps operational panels, without its former shortcuts.
+// The Overview is an attention inbox plus the coverage clock, and nothing else.
 $renderStart = strpos($dashboard, 'public static function screen()');
 $renderEnd = strpos($dashboard, 'private static function hero()', $renderStart);
 $render = substr($dashboard, $renderStart, $renderEnd - $renderStart);
 $contains($render, array(
     "AcademyDashboardScreen::shows('actions')",
     'self::pendingActions($summary)',
-    'self::todayClasses()',
-    'self::scheduledIntroClasses()',
-    'self::financePanel($summary)',
     'self::coveragePanel()',
-), 'Overview must render the retained panels and introductory classes.');
-$notContains($render, array('self::hero()', 'self::quickActions()', 'self::kpiCards(', 'self::pipelinePanel(', 'self::activityPanel(', 'self::journeyQueue('), 'Removed Overview sections must not render.');
-$contains($dashboard, array('Needs Attention', 'Scheduled Introductory Classes', 'id="dzn-pending-work"', 'Intro class outcomes due', 'Post-intro enrolments needing attention', 'Payment webhooks refused'), 'Attention and intro sections must be retained.');
+), 'Overview must render the attention inbox and the coverage clock.');
+$notContains($render, array(
+    'self::hero()', 'self::quickActions()', 'self::kpiCards(', 'self::pipelinePanel(', 'self::activityPanel(',
+    'self::journeyQueue(', 'self::todayClasses()', 'self::scheduledIntroClasses()', 'self::financePanel(',
+    "shows('schedule')", "shows('finance')",
+), 'Removed Overview sections must not render.');
+$expect(strpos($render, 'self::pendingActions($summary)') < strpos($render, 'self::coveragePanel()'), 'Needs Attention must render above the coverage clock.');
+$contains($dashboard, array('Needs Attention', 'id="dzn-pending-work"', 'Intro class outcomes due', 'Post-intro enrolments needing attention', 'Payment webhooks refused'), 'The attention inbox must retain every administrator task it collects.');
 $contains($dashboard, array(
     'introResponseQueue()',
+    'introResponseRequests()',
     'Intro requests awaiting Teacher response',
     'pendingTeacherResponses(',
     'data-dzn-offer-deadline',
     'data-dzn-offer-countdown',
     'Teachers offered',
     'offered_teacher_count',
-), 'Overview intro classes and requests must show the remaining Teacher acceptance time and how many Teachers were offered.');
-
-// Needs Attention is one inbox across every operational area, rendered above the class schedule.
-$attentionStart = strpos($dashboard, "if (AcademyDashboardScreen::shows('actions'))");
-$scheduleStart = strpos($dashboard, "if (AcademyDashboardScreen::shows('schedule'))");
-$expect($attentionStart !== false && $scheduleStart !== false && $attentionStart < $scheduleStart, 'Needs Attention must render above Today’s classes.');
+), 'The attention inbox must carry the introductory requests still inside a Teacher acceptance window, with the remaining time and how many Teachers were offered.');
+$attentionStart = strpos($dashboard, 'private static function pendingActions');
+$attentionEnd = strpos($dashboard, 'private static function attentionStat', $attentionStart);
+$expect(str_contains(substr($dashboard, (int) $attentionStart, (int) $attentionEnd - (int) $attentionStart), 'self::introResponseQueue()'), 'Introductory requests awaiting a Teacher must render inside the attention inbox, not as a separate panel.');
 $contains($dashboard, array(
     'private static function attentionAreas',
     "'learners' => 'Learners & bookings'",
@@ -108,12 +118,14 @@ $contains($dashboard, array(
     'dzn-action-card__more',
     'array_slice($details, 0, 3)',
 ), 'The attention inbox must stay compact: a glanceable summary, collapsible area groups and at most three record rows per card.');
-$contains($css, array('.dzn-attention-summary', '.dzn-attention-chip', '.dzn-attention-group > summary', '.dzn-action-card__more'), 'The compact attention inbox needs its summary, chip, disclosure and overflow styling.');
+$contains($css, array('.dzn-attention-summary', '.dzn-attention-chip', '.dzn-attention-group > summary', '.dzn-action-card__more', '.dzn-attention-stat', '.dzn-attention-group__description', '.dzn-attention-intro', '.dzn-intro-response'), 'The compact attention inbox needs its summary statistics, chips, disclosure, category description and introductory-request styling.');
 $contains($dashboard, array('dzn-action-card__details', "'learner_name'", "'requested_time'", "'source'", 'Open intro bookings', 'stageQueue((string) $stage, 5)', "'action' => 'Review acceptance'"), 'Every learner card must list the records it counts and open the section that resolves the missing link.');
 $contains($journey, array('public function stageQueue', 'ELIGIBLE_SQL', 'stageSql($stage)', 'contact.full_name', 'booking_request_requested_times', 'Ready for final acceptance', 'active_candidates'), 'The stage queue must reuse the canonical eligible/stage predicates, the current contact snapshot and the acceptance readiness facts.');
 $contains($dashboard, array('notificationAttention(', 'dzn-system-health', "'component' => 'notifications'", 'dzn-notifications', "'retry_exhausted'", "'stuck_lease'", "'orphan_outbox_row'", "'unregistered_intent'", 'Open notification diagnostics'), 'Notification failures must land on the diagnostics surface with one resolving path per failure class.');
 $notContains($dashboard, array("'dzn-communications'", 'Open communications diagnostics'), 'Notification failures must not point at the legacy communications stub.');
-$contains($screenOptions, array("'actions' => 'Needs Attention'", "'finance' => 'Finance snapshot'", "'coverage' => 'Coverage Clock'"), 'Screen Options must describe retained sections.');
+$contains($screenOptions, array("'actions' => 'Needs Attention'", "'coverage' => 'Coverage Clock'"), 'Screen Options must describe the two retained sections.');
+$expect(!str_contains($screenOptions, "'finance' => 'Finance snapshot'"), 'The finance snapshot is no longer an Overview section.');
+$expect(!str_contains($screenOptions, "'schedule' =>"), 'The class schedule is no longer an Overview section.');
 
 // Today’s classes only, with authoritative details and canonical actions.
 $contains($dashboard, array(

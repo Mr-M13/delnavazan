@@ -12,24 +12,27 @@ require_once dirname(__DIR__) . '/src/Admin/AcademyDashboardScreen.php';
 
 $screen = 'Delnavazan\\Platform\\Admin\\AcademyDashboardScreen';
 $sections = $screen::sections();
-if (count($sections) !== 4) throw new RuntimeException('Screen Options must expose four Overview sections');
-foreach (array('actions', 'schedule', 'finance', 'coverage') as $key) {
+if (count($sections) !== 2) throw new RuntimeException('Screen Options must expose two Overview sections');
+foreach (array('actions', 'coverage') as $key) {
     if (!isset($sections[$key])) throw new RuntimeException('Missing dashboard section: ' . $key);
 }
+foreach (array('schedule', 'finance') as $removed) {
+    if (isset($sections[$removed])) throw new RuntimeException('A removed Overview section is still offered: ' . $removed);
+}
 
-$saved = $screen::save(false, 'dzn_academy_sections', array('actions' => '1', 'schedule' => '0', 'unknown' => '1'));
-if (!isset($saved['actions'], $saved['schedule']) || (int) $saved['actions'] !== 1 || (int) $saved['schedule'] !== 0) {
+$saved = $screen::save(false, 'dzn_academy_sections', array('actions' => '1', 'coverage' => '0', 'unknown' => '1'));
+if (!isset($saved['actions'], $saved['coverage']) || (int) $saved['actions'] !== 1 || (int) $saved['coverage'] !== 0) {
     throw new RuntimeException('Screen Options must persist known section values');
 }
 if (isset($saved['unknown'])) throw new RuntimeException('Screen Options must discard unknown section keys');
-if (count($saved) !== 4) throw new RuntimeException('Screen Options must persist every known section key');
+if (count($saved) !== 2) throw new RuntimeException('Screen Options must persist every known section key');
 
-$GLOBALS['dzn_screen_meta']['dzn_academy_sections'] = array('actions' => 0, 'schedule' => 1);
+$GLOBALS['dzn_screen_meta']['dzn_academy_sections'] = array('actions' => 0, 'coverage' => 1);
 $visible = $screen::visible();
-if (!empty($visible['actions']) || empty($visible['schedule']) || empty($visible['finance'])) {
+if (!empty($visible['actions']) || empty($visible['coverage'])) {
     throw new RuntimeException('Stored section visibility or unset defaults were not applied');
 }
-if ($screen::shows('actions') || !$screen::shows('schedule')) throw new RuntimeException('shows() must reflect the stored map');
+if ($screen::shows('actions') || !$screen::shows('coverage')) throw new RuntimeException('shows() must reflect the stored map');
 
 $wrong = $screen::save('sentinel', 'another_option', array('actions' => 1));
 if ($wrong !== array()) throw new RuntimeException('save() must ignore a different screen option');

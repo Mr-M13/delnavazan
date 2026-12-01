@@ -74,7 +74,7 @@ try{
             $result['action']='replay_conflicting_fact';
             $offer=$state['offer'];
             $result['outcome']=(new \Delnavazan\Platform\Core\Application\CommercialPaymentService())->ingest(array(
-                'provider_key'=>'synthetic_provider','provider_reference'=>(string)$state['provider_reference'],'evidence_kind'=>'success',
+                'provider_key'=>'synthetic_provider','provider_mode'=>'live','provider_reference'=>(string)$state['provider_reference'],'evidence_kind'=>'success',
                 'amount_minor'=>'1','currency'=>'AUD','obligation_reference'=>$offer['offer_uid'].':1',
                 'provider_occurred_at'=>gmdate('Y-m-d H:i:s'),'evidence_channel'=>'provider_evidence',
                 'evidence_reference'=>'evidence-conflicting-replay','evidence_at'=>gmdate('Y-m-d H:i:s'),
@@ -106,7 +106,7 @@ try{
         if($worker==='w1')$hold('dzn_phase_2a2r1_after_unattributed_evidence_insert');
         $amount=$worker==='w1'?(int)$state['amount_a']:(int)$state['amount_b'];
         $result['outcome']=(new \Delnavazan\Platform\Core\Application\CommercialPaymentService())->ingest(array(
-            'provider_key'=>'synthetic_provider','provider_reference'=>(string)$state['provider_reference'],'evidence_kind'=>'success',
+            'provider_key'=>'synthetic_provider','provider_mode'=>'live','provider_reference'=>(string)$state['provider_reference'],'evidence_kind'=>'success',
             'amount_minor'=>(string)$amount,'currency'=>'AUD','obligation_reference'=>(string)$state['obligation_reference'],
             'provider_occurred_at'=>(string)$state['provider_occurred_at'],'evidence_channel'=>'provider_evidence',
             'evidence_reference'=>'evidence-unattributed-'.$worker,'evidence_at'=>gmdate('Y-m-d H:i:s'),

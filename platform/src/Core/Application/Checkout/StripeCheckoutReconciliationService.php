@@ -78,7 +78,7 @@ final class StripeCheckoutReconciliationService {
         $repair=$existing!==null
             &&(string)$existing->processing_state==='unmatched'
             &&(string)$existing->reason_code==='unmatched_payment_evidence';
-        $result=$this->worker->run(function()use($repair,$event,$eventId,$obligationReference):array{
+        $result=$this->worker->run(function()use($repair,$event,$eventId,$obligationReference,$sessionMode):array{
             if($repair)return $this->payments->repairUnmatchedEvidence(
                 $eventId,
                 $obligationReference,
@@ -86,13 +86,14 @@ final class StripeCheckoutReconciliationService {
                 (string)$event['provider_occurred_at'],
                 (int)$event['amount_minor'],
                 (string)$event['currency'],
-                'dzn_stripe_checkout_reconcile_repair:'.$eventId
+                'dzn_stripe_checkout_reconcile_repair:'.$eventId,
+                $sessionMode
             );
             return $this->payments->ingest(array(
                 'provider_key'=>'stripe','provider_reference'=>$eventId,'evidence_kind'=>'success',
                 'amount_minor'=>(int)$event['amount_minor'],'currency'=>(string)$event['currency'],
                 'obligation_reference'=>$obligationReference,'provider_occurred_at'=>(string)$event['provider_occurred_at'],
-                'provider_account_reference'=>(string)$event['account_reference'],'evidence_channel'=>'provider_evidence',
+                'provider_account_reference'=>(string)$event['account_reference'],'provider_mode'=>$sessionMode,'evidence_channel'=>'provider_evidence',
                 'evidence_at'=>gmdate('Y-m-d H:i:s'),'evidence_reference'=>'dzn_checkout_reconcile:'.$eventId,
             ),'dzn_stripe_checkout_reconcile:'.$eventId);
         });

@@ -73,6 +73,9 @@ $assert(str_contains($teacher, "'dzn_teacher_report_delivery'"), 'The delivered 
 $assert(str_contains($teacher, 'TeacherDeliveryConfirmationService'), 'Delivered confirmation must use the canonical teacher-confirmation seam');
 $assert(str_contains($teacher, "'teacher-confirmation:'"), 'Teacher confirmation key must be deterministic');
 $assert(str_contains($read('src/Core/Application/TeacherDeliveryConfirmationService.php'), "'teacher-confirm-delivery:'"), 'Teacher delivery key must be deterministic and replay-stable');
+$financeOrchestration = $read('src/Core/Application/Finance/LessonFinanceOrchestrationService.php');
+$assert(str_contains($financeOrchestration, 'LessonFinanceCaptureContext::forCompletedLesson') && str_contains($financeOrchestration, 'captureForCompletion'), 'Presumed completion must capture Finance through the canonical completion proof, not a Finance capability');
+$assert(str_contains($read('src/Core/Application/Finance/LessonFinanceCaptureRecoveryService.php'), "DEBT_REASON='snapshot_missing_for_lesson'") && str_contains($financeOrchestration, 'recordPending'), 'A Finance capture blocker must leave a durable, retryable operator debt');
 $assert(str_contains($intake, 'authoriseOwnership') && str_contains($intake, 'hasTeacherPrincipal') && str_contains($intake, 'hasStudentPrincipal'), 'Report authority must stay bound to the owning principal');
 $assert(str_contains($screen, 'record_canonical_delivery') && str_contains($screen, 'reconcile_canonical_delivery') && str_contains($screen, 'dispute_canonical_delivery'), 'Administrators must have completed/not-delivered/disputed correction actions');
 $assert(str_contains($screen, 'dzn_manage_canonical_lesson_delivery'), 'Administrative corrections must stay capability-protected');

@@ -802,7 +802,6 @@ service_area_key_invalid
 sms_routing_invalid
 snapshot_correction_incomplete
 snapshot_derivation_mismatch
-snapshot_lesson_not_finalised
 staff_access_audit_failed
 staff_access_audit_unavailable
 staff_access_effective_grant_mismatch

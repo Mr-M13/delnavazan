@@ -33,8 +33,25 @@ final class LessonFinanceSnapshotService {
     }
 
     /** §8.2 `capture`: the one immutable snapshot of a Lesson, or a recorded blocker. */
-    public function capture(int $lessonId,string $rawKey):array{
+    public function capture(int $lessonId,string $rawKey,?string $auditReason=null):array{
         FinanceSupport::requireCapability(self::CAPABILITY);
+        $detail=$auditReason===null?null:substr('capture_reason='.substr(preg_replace('/[^a-z0-9_]/','',strtolower($auditReason))??'',0,64),0,190);
+        return $this->captureCommand($lessonId,$rawKey,$detail);
+    }
+    /**
+     * §8.2 automated capture after a completion the canonical lifecycle already accepted.
+     *
+     * This seam requires no Finance capability and grants none: the supplied
+     * {@see LessonFinanceCaptureContext} proves from durable canonical completion evidence that the
+     * capture is a consequence of a legitimate completion, and that proof is bound to this Lesson
+     * and Teacher. Every downstream check, lock, digest and idempotency rule is unchanged.
+     */
+    public function captureForCompletion(int $lessonId,string $rawKey,LessonFinanceCaptureContext $context):array{
+        $context->assertFor($lessonId);
+        return $this->captureCommand($lessonId,$rawKey,$context->auditDetail());
+    }
+
+    private function captureCommand(int $lessonId,string $rawKey,?string $auditDetail):array{
         $actor=FinanceSupport::actor();$now=FinanceSupport::now();$digest=FinanceSupport::key($rawKey);
         $hint=$this->facts->lesson($lessonId);
         if(!$hint)throw new FinanceRefusalException('finance_parent_not_live','The canonical Lesson does not exist');
@@ -43,6 +60,7 @@ final class LessonFinanceSnapshotService {
         $activity=(string)$wpdb->get_var($wpdb->prepare("SELECT activity_type FROM {$wpdb->prefix}dzn_lessons WHERE id=%d",$lessonId));
         GodModeRule::assertBillable(array('activity_type'=>$activity));
         $teacherId=(int)$hint->teacher_id;
+        if($auditDetail!==null)$auditDetail=substr($auditDetail.';on_behalf_of_teacher='.$teacherId,0,190);
         $payload=FinanceSupport::payload(array('lesson_id'=>$lessonId,'operation'=>'capture'));
         $command=array('command_domain'=>FinanceRule::DOMAIN,'operation'=>'capture','command_key_digest'=>$digest,'command_payload_digest'=>$payload,'teacher_id'=>$teacherId,'lesson_id'=>$lessonId,'snapshot_id'=>null,'correction_id'=>null,'result_state'=>FinanceRule::commandSuccessState('capture'),'result_snapshot_id'=>null,'result_correction_id'=>null,'reason_code'=>null,'created_at'=>$now,'created_by'=>$actor);
         $lock=static fn()=>FinanceSupport::lockPolicyRootThenTeacher($teacherId,$actor);
@@ -111,7 +129,7 @@ final class LessonFinanceSnapshotService {
             $golden=(new GoldenHourPayService())->captureForSnapshot(
                 $lessonId,$snapshotId,$context,$derivedAmount,(string)$rate->currency,$rate,$actor,$now,$digest
             );
-            FinanceSupport::audit('finance_lesson_snapshots',$snapshotId,'capture',$actor,$digest,null,$now,null);
+            FinanceSupport::audit('finance_lesson_snapshots',$snapshotId,'capture',$actor,$digest,null,$now,$auditDetail);
             $command['snapshot_id']=$snapshotId;$command['result_snapshot_id']=$snapshotId;
             $commandId=$this->snapshots->insertCommand($command);
             return array('snapshot_id'=>$snapshotId,'lesson_id'=>$lessonId,'rate_id'=>(int)$rate->id,'rate_version'=>(int)$rate->rate_version,'derived_amount_minor'=>$derivedAmount,'golden_hour_bonus_minor'=>(int)($golden['total_bonus_minor']??0),'total_amount_minor'=>(int)($golden['committed_total_minor']??$derivedAmount),'golden_hour'=>$golden,'currency'=>(string)$rate->currency,'snapshot_instant_utc'=>$instant,'captured'=>true,'command_id'=>$commandId);

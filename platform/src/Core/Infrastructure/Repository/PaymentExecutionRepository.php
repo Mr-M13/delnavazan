@@ -28,8 +28,19 @@ final class PaymentExecutionRepository {
     }
 
     // --- attempts and results (append-only, at most one of each per command) --------------------------
-    public function attemptForCommand(int $commandId):?object{return $this->one("SELECT * FROM {$this->p}payment_execution_attempts WHERE execution_command_id=%d",$commandId);}
+    public function attemptForCommand(int $commandId):?object{return $this->one("SELECT * FROM {$this->p}payment_execution_attempts WHERE execution_command_id=%d ORDER BY attempt_sequence ASC LIMIT 1",$commandId);}
+    public function attemptById(int $attemptId):?object{return $this->one("SELECT * FROM {$this->p}payment_execution_attempts WHERE id=%d",$attemptId);}
+    public function latestAttemptForCommand(int $commandId):?object{return $this->one("SELECT * FROM {$this->p}payment_execution_attempts WHERE execution_command_id=%d ORDER BY attempt_sequence DESC LIMIT 1",$commandId);}
+    /** The sequence the next append takes. The unique index, not this read, is what arbitrates it. */
+    public function nextAttemptSequence(int $commandId):int{
+        global $wpdb;
+        return 1+(int)$wpdb->get_var($wpdb->prepare("SELECT COALESCE(MAX(attempt_sequence),0) FROM {$this->p}payment_execution_attempts WHERE execution_command_id=%d",$commandId));
+    }
     public function insertAttempt(array $data):int{return $this->insert('payment_execution_attempts',$data);}
+    public function attempts():array{
+        global $wpdb;
+        return $wpdb->get_results("SELECT * FROM {$this->p}payment_execution_attempts ORDER BY id ASC")?:array();
+    }
     public function resultForCommand(int $commandId,bool $lock=false):?object{return $this->one("SELECT * FROM {$this->p}payment_execution_results WHERE execution_command_id=%d".($lock?' FOR UPDATE':''),$commandId);}
     public function insertResult(array $data):int{return $this->insert('payment_execution_results',$data);}
     public function results():array{
@@ -87,6 +98,22 @@ final class PaymentExecutionRepository {
         return (int)$wpdb->query($wpdb->prepare(
             "UPDATE {$this->p}payment_execution_dispatches SET dispatch_state='released',active_claim_slot=NULL,settled_at=%s,updated_at=%s WHERE id=%d AND dispatch_state='claimed' AND claim_generation=%d AND claim_token_digest=%s",
             $now,$now,$dispatchId,$observedGeneration,$observedToken
+        ));
+    }
+    /**
+     * Fenced `in_flight → claimed` release for retry.
+     *
+     * It ends the call generation without settling the claim, because the recorded outcome was not a
+     * charge answer: the provider was unavailable or was never called. The command row, its sealed
+     * descriptor and the deterministically re-derivable provider idempotency key are untouched, and the
+     * live subject slot stays held, so re-dispatch under that same key can never be a second charge and
+     * no opposing command can start in between. Only the current generation's own token may release it.
+     */
+    public function releaseForRetry(int $dispatchId,int $observedGeneration,string $observedToken,string $now):int{
+        global $wpdb;
+        return (int)$wpdb->query($wpdb->prepare(
+            "UPDATE {$this->p}payment_execution_dispatches SET dispatch_state='claimed',lease_expires_at=NULL,settled_at=NULL,updated_at=%s WHERE id=%d AND dispatch_state='in_flight' AND claim_generation=%d AND claim_token_digest=%s AND active_claim_slot=1",
+            $now,$dispatchId,$observedGeneration,$observedToken
         ));
     }
     /** Fenced generation-1 `in_flight → released` no-call abort: provably call-free (§8.3 [C7-2]). */

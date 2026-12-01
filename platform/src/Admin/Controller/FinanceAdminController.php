@@ -2662,6 +2662,7 @@ final class FinanceAdminController {
                     'manual_refund_settlement_required' => 'Only a settled obligation can be refunded.',
                     'manual_refund_before_settlement' => 'The refund date is earlier than the settlement date.',
                     'manual_refund_already_complete' => 'This obligation has already been fully refunded.',
+                    'manual_refund_over_refund_detected' => 'Accepted refund evidence for this obligation already exceeds the settled amount. Nothing was reserved; review the refund exception in Finance before recording another refund.',
                     'manual_refund_amount_required' => 'Enter a refund amount greater than zero.',
                     'manual_refund_exceeds_remaining' => 'The refund amount is more than the remaining settled balance.',
                     'manual_refund_evidence_reference_required' => 'Enter the refund/bank evidence reference.',

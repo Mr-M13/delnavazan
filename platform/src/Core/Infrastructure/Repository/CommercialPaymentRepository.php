@@ -30,6 +30,19 @@ final class CommercialPaymentRepository {
         return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}commercial_payment_evidence WHERE purchase_id=%d ORDER BY id",$purchaseId))?:array();
     }
     public function insertEvidence(array $data):int{return $this->insert('commercial_payment_evidence',$data,'Payment evidence persistence failed');}
+    /**
+     * Accepted refunds already counted against one obligation.
+     *
+     * Only accepted refund evidence participates, so rejected over-refund facts stay visible in the
+     * ledger without ever reducing the refundable total.
+     */
+    public function acceptedRefundTotalForObligation(int $obligationId): int {
+        global $wpdb;
+        return (int)$wpdb->get_var($wpdb->prepare(
+            "SELECT COALESCE(SUM(amount_minor),0) FROM {$this->p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='refund' AND processing_state='accepted'",
+            $obligationId
+        ));
+    }
 
     public function factForEvidence(int $evidenceId,bool $lock=false):?object{return $this->one("SELECT * FROM {$this->p}commercial_payment_facts WHERE evidence_id=%d".($lock?' FOR UPDATE':''),$evidenceId);}
     public function factsForPurchase(int $purchaseId):array{

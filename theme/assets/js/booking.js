@@ -41,6 +41,18 @@
   let selectedDate = '';
   let dateCursor;
 
+  const focusField = (field) => {
+    if (!field) return;
+    // Settle on the control (and its inline message) instead of racing the step's smooth
+    // scroll-to-top, which would otherwise leave the student at the wrong end of the card.
+    field.focus({ preventScroll: true });
+    field.scrollIntoView({ block: 'center' });
+  };
+  const isOffscreen = (element) => {
+    const box = element.getBoundingClientRect();
+    const viewport = window.innerHeight || document.documentElement.clientHeight;
+    return box.bottom < 0 || box.top > viewport;
+  };
   const showError = (message, action) => {
     errorBox.replaceChildren();
     if (message) errorBox.append(document.createTextNode(message));
@@ -52,6 +64,55 @@
       errorBox.append(' ', link);
     }
     errorBox.hidden = !message;
+    // The summary lives at the top of the card, so an error raised from the review step would
+    // otherwise be invisible. Never hide a refusal off-screen.
+    if (message && isOffscreen(errorBox)) errorBox.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  };
+  // Field-level guidance: the browser's native bubble disappears and speaks the browser locale,
+  // so every invalid control keeps a visible, Persian explanation next to it until it is fixed.
+  const fieldErrors = new WeakMap();
+  let fieldErrorSequence = 0;
+  const fieldErrorNode = (field) => {
+    const existing = fieldErrors.get(field);
+    if (existing) return existing;
+    const anchor = field.type === 'checkbox' || field.type === 'radio' ? (field.closest('label') || field) : field;
+    const node = document.createElement('p');
+    node.className = 'dzn-booking__field-error';
+    node.setAttribute('data-field-error', '');
+    node.setAttribute('role', 'alert');
+    node.hidden = true;
+    anchor.insertAdjacentElement('afterend', node);
+    const describedBy = (field.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
+    let errorId = (field.id || 'dzn-booking-field-' + (++fieldErrorSequence)) + '-error';
+    if (document.getElementById(errorId)) errorId = 'dzn-booking-field-' + (++fieldErrorSequence) + '-error';
+    node.id = errorId;
+    if (!describedBy.includes(errorId)) field.setAttribute('aria-describedby', describedBy.concat(errorId).join(' '));
+    fieldErrors.set(field, node);
+    return node;
+  };
+  const setFieldError = (field, message) => {
+    const node = fieldErrorNode(field);
+    node.textContent = message;
+    node.hidden = false;
+    field.setAttribute('aria-invalid', 'true');
+  };
+  const clearFieldError = (field) => {
+    const node = fieldErrors.get(field);
+    if (node) { node.hidden = true; node.textContent = ''; }
+    field.removeAttribute('aria-invalid');
+  };
+  const validityMessage = (field) => {
+    const validity = field.validity;
+    if (validity.valueMissing && field.hasAttribute('data-adult-attested')) return 'برای ادامه باید تأیید کنید که ۱۸ سال یا بیشتر دارید.';
+    if (validity.valueMissing && (field.type === 'checkbox' || field.type === 'radio')) return 'برای ادامه، این گزینه را علامت بزنید.';
+    if (validity.valueMissing) return 'این بخش الزامی است؛ لطفاً آن را کامل کنید.';
+    if (validity.tooShort) return 'این بخش باید دست‌کم ' + faDigits(field.minLength) + ' نویسه داشته باشد.';
+    if (validity.tooLong) return 'این بخش نباید بیش از ' + faDigits(field.maxLength) + ' نویسه باشد.';
+    if (validity.typeMismatch && field.type === 'email') return 'ایمیل را به شکل name@example.com وارد کنید.';
+    if (validity.typeMismatch && field.type === 'tel') return 'شمارهٔ موبایل را با پیش‌شمارهٔ بین‌المللی وارد کنید؛ مثلاً +61 412 345 678.';
+    if (validity.patternMismatch) return 'قالب این بخش درست نیست؛ آن را مطابق نمونهٔ کنار بخش وارد کنید.';
+    if (validity.customError && field.validationMessage) return field.validationMessage;
+    return 'مقدار این بخش معتبر نیست؛ لطفاً آن را بررسی کنید.';
   };
   // Re-rendering a step must never move the page under the student's pointer
   // or keyboard focus. Capture the viewport and restore it after the DOM work.
@@ -642,10 +703,15 @@
   const validateSection = (step) => {
     const section = root.querySelector('[data-step="' + step + '"]');
     const fields = Array.from(section.querySelectorAll('input, select, textarea'));
-    const invalid = fields.find((field) => field.required && !field.checkValidity());
-    if (!invalid) return true;
-    invalid.reportValidity();
-    invalid.focus();
+    let firstInvalid = null;
+    fields.forEach((field) => {
+      if (field.checkValidity()) { clearFieldError(field); return; }
+      if (!firstInvalid) firstInvalid = field;
+      setFieldError(field, validityMessage(field));
+    });
+    if (!firstInvalid) return true;
+    showError('برای ادامه، موارد مشخص‌شده در فرم را کامل یا اصلاح کنید.');
+    focusField(firstInvalid);
     return false;
   };
   const validateAccountPassword = () => {
@@ -653,12 +719,20 @@
     accountPasswordConfirmation.setCustomValidity('');
     if (accountPassword.value === accountPasswordConfirmation.value) return true;
     accountPasswordConfirmation.setCustomValidity('تکرار رمز با رمز حساب یکسان نیست.');
-    accountPasswordConfirmation.reportValidity();
-    accountPasswordConfirmation.focus();
-    showError('رمز حساب و تکرار آن باید یکسان باشند.');
     return false;
   };
-  if (accountPasswordConfirmation) accountPasswordConfirmation.addEventListener('input', () => accountPasswordConfirmation.setCustomValidity(''));
+  root.addEventListener('input', (event) => {
+    const field = event.target;
+    if (!field || !field.matches || !field.matches('input, select, textarea')) return;
+    if (accountPassword && accountPasswordConfirmation && (field === accountPassword || field === accountPasswordConfirmation)) {
+      // Correcting either box invalidates the pairing message until the next check.
+      accountPasswordConfirmation.setCustomValidity('');
+      clearFieldError(accountPassword);
+      clearFieldError(accountPasswordConfirmation);
+      return;
+    }
+    clearFieldError(field);
+  });
   const fieldValue = (name) => root.querySelector('[data-contact="' + name + '"]').value.trim();
   const buildReview = () => {
     const panel = root.querySelector('[data-review]');
@@ -713,7 +787,7 @@
     }
     if (currentStep() === 'contact') {
       if (timezoneRefreshPending || availabilityPreviewPending) return;
-      if (!validateSection('contact') || !validateAccountPassword()) return;
+      if (!validateAccountPassword() || !validateSection('contact')) return;
       if (!await assessSlots()) {
         if (timezoneRefreshPending) return;
         goTo('availability');
@@ -753,7 +827,7 @@
 
   root.querySelector('[data-submit]').addEventListener('click', async (event) => {
     showError('');
-    if (submissionPending || !validateSection('contact') || !validateAccountPassword()) return;
+    if (submissionPending || !validateAccountPassword() || !validateSection('contact')) return;
     if (!(await confirmIran())) {
       goTo('contact');
       country.focus();
@@ -847,7 +921,7 @@
 
     } catch (error) {
       const messages = {
-        invalid_request: 'بعضی از اطلاعات درخواست معتبر نیست. زمان پیشنهادی، منطقهٔ زمانی و اطلاعات تماس را بررسی کنید.',
+        invalid_request: 'بعضی از اطلاعات فرم معتبر نیست. نام کامل، ایمیل، موبایل، کشور، شهر، منطقهٔ زمانی و زمان‌های پیشنهادی را بررسی کنید و دوباره ارسال کنید.',
         blocked_time: 'زمان انتخاب‌شده طبق سیاست دلنوازان قابل درخواست نیست. زمان دیگری انتخاب کنید.',
         student_slot_conflict: 'این زمان با کلاس یا درخواست دیگری از شما تداخل دارد. زمان دیگری انتخاب کنید.',
         student_instrument_already_enrolled: 'شما در این ساز ثبت‌نام فعال دارید و امکان درخواست کلاس آشنایی دوباره وجود ندارد. برای ادامهٔ کلاس فعلی، از پرتال هنرجو وارد بخش مالی شوید.',
@@ -857,15 +931,64 @@
         teacher_busy: 'همین حالا درخواست دیگری در حال ثبت است. اطلاعات این فرم باقی مانده است؛ چند لحظه بعد با همین صفحه دوباره ارسال کنید.',
         idempotency_conflict: 'برای جلوگیری از ثبت درخواست تکراری، دوباره تلاش نکنید. با دلنوازان تماس بگیرید تا وضعیت درخواست قبلی بررسی شود.',
         csrf_invalid: 'اعتبار فرم منقضی شده است. صفحه را تازه‌سازی کنید و دوباره تلاش کنید.',
-        account_authentication_failed: 'ساخت یا ورود به حساب انجام نشد. ایمیل و رمز را بررسی کنید؛ اگر قبلاً حساب دارید می‌توانید از صفحهٔ ورود یا بازیابی رمز استفاده کنید.',
+        account_password_invalid: 'رمز حساب پذیرفته نشد.',
+        account_authentication_failed: 'ساخت یا ورود به حساب انجام نشد. اگر از قبل حساب دارید، باید همان رمز حساب را وارد کنید و رمز باید با تکرارش یکسان باشد. اگر رمز را فراموش کرده‌اید، از پیوند بازیابی رمز استفاده کنید؛ اگر مطمئنید رمز درست است، با پشتیبانی تماس بگیرید.',
         student_identity_conflict: 'این ایمیل از قبل به یک پروندهٔ هنرجو در دلنوازان متصل است. برای جلوگیری از ایجاد پروندهٔ تکراری، لطفاً با پشتیبانی تماس بگیرید تا پروندهٔ موجود بررسی شود.',
         submission_unavailable: 'سامانه نتوانست ثبت درخواست را تأیید کند. اطلاعات این فرم باقی مانده است؛ همین صفحه را با همین اطلاعات دوباره ارسال کنید.'
       };
       const code = error instanceof Error ? error.message : '';
       const payload = error && error.payload ? error.payload : {};
+      const reason = String(payload.reason || '');
       const action = code === 'account_authentication_failed' && payload.login_url
         ? { url: String(payload.login_url), label: 'ورود یا بازیابی رمز' }
         : null;
+      if (code === 'account_password_invalid') {
+        const passwordMessages = {
+          too_short: 'رمز حساب باید دست‌کم ۸ نویسه باشد؛ رمز کوتاه‌تری وارد کرده‌اید.',
+          too_long: 'رمز حساب بیش از حد بلند است؛ حداکثر ۴۰۹۶ نویسه مجاز است.',
+          mismatch: 'رمز حساب و تکرار آن یکسان نیستند؛ هر دو را یکسان وارد کنید.'
+        };
+        const detail = passwordMessages[reason] || 'رمز حساب شرایط لازم را ندارد؛ دست‌کم ۸ نویسه و تکرار یکسان لازم است.';
+        const field = reason === 'mismatch' ? accountPasswordConfirmation : accountPassword;
+        goTo('contact');
+        showError(messages[code] + ' ' + detail);
+        if (field) { setFieldError(field, detail); focusField(field); }
+        return;
+      }
+      if (code === 'account_authentication_failed') {
+        // The email and password live on the contact step; send the student back to the field
+        // that needs fixing instead of leaving them on a review screen with no visible remedy.
+        goTo('contact');
+        showError(messages[code], action);
+        focusField(accountPassword || root.querySelector('[data-contact="email"]'));
+        return;
+      }
+      if (code === 'invalid_request') {
+        const fieldHint = String(payload.field || '');
+        const fieldGuidance = {
+          contact: 'نام کامل، ایمیل، موبایل، کشور، شهر و منطقهٔ زمانی را بررسی کنید.',
+          mobile: 'شمارهٔ موبایل را با پیش‌شمارهٔ بین‌المللی وارد کنید؛ مثلاً +61 412 345 678.',
+          whatsapp: 'شمارهٔ واتساپ باید شمارهٔ موبایل معتبر با پیش‌شمارهٔ بین‌المللی باشد.',
+          requested_times: 'زمان‌های پیشنهادی باید در بازهٔ مجاز باشند و با هم تداخل نداشته باشند؛ زمان‌های دیگری انتخاب کنید.',
+          instrument: 'دورهٔ انتخابی معتبر نیست؛ ساز را دوباره انتخاب کنید.',
+          privacy: 'نسخهٔ سیاست حریم خصوصی صفحه قدیمی است؛ صفحه را تازه‌سازی کنید و درخواست را دوباره ارسال کنید.',
+          adult_attestation: 'برای ادامه باید ۱۸ سال یا بیشتر بودن خود را تأیید کنید.',
+          request: 'صفحه را تازه‌سازی کنید و دوباره تلاش کنید.'
+        };
+        const guidance = fieldGuidance[fieldHint];
+        if (guidance) {
+          goTo(fieldHint === 'instrument' ? 'instrument' : fieldHint === 'requested_times' ? 'availability' : 'contact');
+          showError('بعضی از اطلاعات فرم پذیرفته نشد. ' + guidance);
+          if (fieldHint === 'mobile' || fieldHint === 'whatsapp') {
+            const mobileField = root.querySelector('[data-contact="mobile"]');
+            if (mobileField) { setFieldError(mobileField, guidance); focusField(mobileField); }
+          }
+          return;
+        }
+      }
+      // A time refusal is only fixable on the availability step, not on the review screen.
+      const fixStep = { blocked_time: 'availability', student_slot_conflict: 'availability', lead_time_too_short: 'availability' }[code];
+      if (fixStep) goTo(fixStep);
       showError(messages[code] || 'پاسخ سامانه دریافت نشد. فرم را نبندید؛ با همین صفحه و همان اطلاعات دوباره تلاش کنید. ارسال مجدد با همان کلید از ثبت تکراری جلوگیری می‌کند.', action);
     } finally {
       submissionPending = false;

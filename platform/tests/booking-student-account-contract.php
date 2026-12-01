@@ -34,6 +34,26 @@ foreach (array('student_id IS NULL','current_identity_resolution_id IS NULL',"e.
 foreach (array('account_authentication_failed','BookingAccountAuthenticationException','wp_login_url','hash_equals','mb_strlen','unset( $password, $confirmation )') as $needle) {
     $expect(strpos($all, $needle) !== false, 'Missing generic credential handling contract: ' . $needle);
 }
+// A password that fails the published shape is a fixable form error. It must name the failed rule
+// so the form can show exact guidance instead of the generic credential message.
+$passwordException = (string) file_get_contents($root . '/src/Core/Application/BookingAccountPasswordException.php');
+foreach (array('extends \\InvalidArgumentException', 'TOO_SHORT', 'TOO_LONG', 'MISMATCH', 'reasonCode()') as $needle) {
+    $expect(strpos($passwordException, $needle) !== false, 'Missing password-shape exception contract: ' . $needle);
+}
+$expect(strpos($service, 'BookingAccountPasswordException::TOO_SHORT') !== false, 'A short password must be a named shape refusal.');
+$expect(strpos($service, 'BookingAccountPasswordException::TOO_LONG') !== false, 'An over-long password must be a named shape refusal.');
+$expect(strpos($service, 'BookingAccountPasswordException::MISMATCH') !== false, 'A mismatched confirmation must be a named shape refusal.');
+$expect(strpos($controller, "'account_password_invalid'") !== false && strpos($controller, "'reason' => \$e->reasonCode()") !== false, 'The REST response must carry the password-shape reason for field guidance.');
+$expect(strpos($controller, "'field' => BookingAccountPasswordException::MISMATCH") !== false, 'The REST response must name the field the student has to fix.');
+$expect(strpos($controller, 'catch ( BookingAccountPasswordException') < strpos($controller, 'catch ( \\InvalidArgumentException $e )'), 'The shape refusal must be handled before the generic invalid-request catch.');
+$expect(strpos($controller, 'catch ( BookingAccountPasswordException') < strpos($controller, 'catch ( BookingAccountAuthenticationException'), 'The shape refusal must be handled before the generic credential failure.');
+$expect(strpos($javascript, 'account_password_invalid') !== false, 'The booking form must map the password-shape refusal to actionable text.');
+$expect(strpos($javascript, 'setFieldError') !== false && strpos($javascript, 'fieldErrors') !== false, 'Invalid fields must keep visible inline guidance instead of a vanishing native bubble.');
+$expect(strpos($javascript, 'reportValidity') === false, 'Field errors must not rely on the transient native validation bubble.');
+$expect(strpos($javascript, 'scrollIntoView') !== false, 'A refusal raised off-screen must be brought into view.');
+$expect(strpos($theme, 'id="dzn-booking-password-help"') !== false && strpos($theme, 'aria-describedby="dzn-booking-password-help"') !== false, 'The password shape must be explained before submission.');
+$expect(strpos($controller, 'INVALID_REQUEST_FIELDS') !== false && strpos($controller, "'field' => \$field") !== false, 'A refused request must name the part of the form that can fix it.');
+$expect(strpos($javascript, 'fieldGuidance') !== false && strpos($javascript, "payload.field") !== false, 'The form must turn the refused field into actionable guidance.');
 $expect(strpos($controller, "unset( \$payload['account_password'], \$payload['account_password_confirmation'] )") !== false, 'Password fields must leave the booking payload before validation/digest/persistence.');
 $expect(str_contains($controller, 'allowAuth') && str_contains($controller, 'recordAuthFailure'), 'Existing-account password checks must be throttled per email and address.');
 $expect(strpos($service, '$authGate') < strpos($service, 'wp_authenticate'), 'The authentication gate must run before wp_authenticate.');
@@ -89,5 +109,27 @@ $expect(str_contains($controller, "'consent_status' => \$consentStatus") && str_
 $expect(str_contains($controller, "'recording_unavailable'") && str_contains($controller, 'set_transient('), 'Student must see consent write failure on portal.');
 $expect(str_contains($javascript, "status === 'saved'") && str_contains($javascript, "status === 'not_requested'") && str_contains($javascript, "[data-consent-result]"), 'Frontend must distinguish booking success from consent persistence');
 $expect(!str_contains($javascript, 'location.assign(result.dashboard_url)'), 'Do not redirect before consent outcome is visible');
+
+// Exercise the published password shape itself: every refusal must be a named, fixable reason,
+// and an authenticated session must not be asked for a password at all.
+require_once $root . '/src/Core/Application/BookingAccountPasswordException.php';
+require_once $root . '/src/Core/Application/BookingStudentAccountService.php';
+$serviceReflection = new ReflectionClass( \Delnavazan\Platform\Core\Application\BookingStudentAccountService::class );
+$serviceObject = $serviceReflection->newInstanceWithoutConstructor();
+$shapeCheck = $serviceReflection->getMethod( 'assertPasswordShape' );
+$shapeCheck->setAccessible( true );
+$shapeReason = static function ( string $password, string $confirmation ) use ( $shapeCheck, $serviceObject ): string {
+    try {
+        $shapeCheck->invoke( $serviceObject, $password, $confirmation, 0 );
+        return 'accepted';
+    } catch ( \Delnavazan\Platform\Core\Application\BookingAccountPasswordException $e ) {
+        return $e->reasonCode();
+    }
+};
+$expect('too_short' === $shapeReason('short', 'short'), 'A short booking password must be refused as too_short.');
+$expect('too_long' === $shapeReason(str_repeat('a', 4097), str_repeat('a', 4097)), 'An over-long booking password must be refused as too_long.');
+$expect('mismatch' === $shapeReason('long-enough', 'different-value'), 'A mismatched confirmation must be refused as mismatch.');
+$expect('accepted' === $shapeReason('long-enough', 'long-enough'), 'A valid booking password must pass the shape check.');
+$expect(null === $shapeCheck->invoke($serviceObject, '', '', 7), 'An authenticated session must not be asked for a password.');
 
 echo "Booking student account source contract passed\n";

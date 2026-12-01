@@ -52,7 +52,9 @@ final class BookingStudentAccountService {
     private function assertPasswordShape(string $password, string $confirmation, int $sessionUserId): void {
         if ( $sessionUserId > 0 && $password === '' && $confirmation === '' ) return;
         $length = function_exists( 'mb_strlen' ) ? mb_strlen( $password ) : strlen( $password );
-        if ( $length < 8 || $length > 4096 || ! hash_equals( $password, $confirmation ) ) throw new BookingAccountAuthenticationException( 'Account authentication failed' );
+        if ( $length < 8 ) throw new BookingAccountPasswordException( BookingAccountPasswordException::TOO_SHORT );
+        if ( $length > 4096 ) throw new BookingAccountPasswordException( BookingAccountPasswordException::TOO_LONG );
+        if ( ! hash_equals( $password, $confirmation ) ) throw new BookingAccountPasswordException( BookingAccountPasswordException::MISMATCH );
     }
 
     private function resolveAccount(string $email, string $password, string $displayName, int $sessionUserId, int &$createdUserId, ?callable $authGate = null, ?callable $authFailure = null): object {

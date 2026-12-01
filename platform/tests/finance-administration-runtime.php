@@ -133,6 +133,32 @@ $rateCount = dzn_fin_runtime_count('finance_teacher_rates');
 $again = (new TeacherRateInheritanceService())->applyForTeacher($teacherId);
 dzn_fin_runtime_assert(empty($again['applied']) && dzn_fin_runtime_count('finance_teacher_rates') === $rateCount, 'Repeated activation must not append a duplicate rate version');
 
+/* Activation after the last global save. The operator who approves onboarding may hold only the
+   onboarding authority, so inheritance must be a consequence of that activation rather than a new
+   finance rate decision, and must never require the operator to re-save the global default. */
+$laterTeacher = (new TeacherService())->create(array('display_name' => 'Finance Later ' . $suffix, 'email' => 'finance-later-' . $suffix . '@example.com', 'country_code' => 'IR', 'timezone' => 'Asia/Tehran'));
+dzn_fin_runtime_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_teacher_rates WHERE teacher_id=%d", $laterTeacher)) === 0, 'A Teacher activated after the last global save must start with no rate');
+$laterActivation = gmdate('Y-m-d H:i:s', time() - 3600);
+$wpdb->insert($p . 'teacher_onboarding_states', array('teacher_id' => $laterTeacher, 'state' => 'active', 'readiness_state' => 'ready', 'profile_state' => 'complete', 'availability_state' => 'complete', 'agreement_state' => 'not_required', 'activated_at' => $laterActivation, 'version' => 1, 'created_at' => $now, 'updated_at' => $laterActivation, 'created_by' => 1, 'updated_by' => 1));
+$onboardingOperator = (int) wp_insert_user(array('user_login' => 'finance-onboarding-' . $suffix, 'user_pass' => wp_generate_password(24), 'role' => 'subscriber'));
+dzn_fin_runtime_assert($onboardingOperator > 0, 'Onboarding operator fixture required');
+get_userdata($onboardingOperator)->add_cap('dzn_manage_onboarding');
+wp_set_current_user($onboardingOperator);
+do_action('dzn_teacher_activated', $laterTeacher);
+wp_set_current_user(1);
+$laterRate = $wpdb->get_row($wpdb->prepare("SELECT id,amount_minor,currency,effective_from,effective_until,status,rate_origin FROM {$p}finance_teacher_rates WHERE teacher_id=%d AND scope_kind='teacher' AND status='active'", $laterTeacher));
+dzn_fin_runtime_assert($laterRate !== null && (int) $laterRate->amount_minor === 450000 && (string) $laterRate->currency === 'TOM' && (string) $laterRate->rate_origin === 'global_inherited' && (string) $laterRate->effective_from === $laterActivation, 'Activation after the global save must materialise the saved default at the activation instant, without the finance rate capability');
+$laterRateId = (int) $laterRate->id;
+$resolvedAtActivation = (new TeacherRateService())->resolveFor($laterTeacher, $courseA, $laterActivation);
+dzn_fin_runtime_assert($resolvedAtActivation['resolved'] && (int) $resolvedAtActivation['rate']->id === $laterRateId, 'The inherited row must cover the activation instant');
+$resolvedBeforeActivation = (new TeacherRateService())->resolveFor($laterTeacher, $courseA, gmdate('Y-m-d H:i:s', strtotime($laterActivation) - 1));
+dzn_fin_runtime_assert(!$resolvedBeforeActivation['resolved'] && ($resolvedBeforeActivation['reason'] ?? '') === 'rate_missing_for_lesson' && !empty($resolvedBeforeActivation['gap']), 'The inherited interval must stay half-open: nothing covers the instant before activation');
+$laterCount = dzn_fin_runtime_count('finance_teacher_rates');
+wp_set_current_user($onboardingOperator);
+do_action('dzn_teacher_activated', $laterTeacher);
+wp_set_current_user(1);
+dzn_fin_runtime_assert(dzn_fin_runtime_count('finance_teacher_rates') === $laterCount && (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}finance_teacher_rates WHERE teacher_id=%d AND status='active' AND effective_until IS NULL", $laterTeacher)) === $laterRateId, 'Replayed activation must converge on the one live interval instead of appending a duplicate');
+
 $snapshotsBefore = dzn_fin_runtime_count('finance_lesson_snapshots');
 $statementsBefore = dzn_fin_runtime_count('finance_statements');
 $settings->saveGlobalTeacherRate(array('amount' => '460000', 'effective_from' => gmdate('Y-m-d H:i:s'), 'apply_to_teachers' => '1'));
@@ -141,6 +167,17 @@ dzn_fin_runtime_assert($newInherited && (int) $newInherited->amount_minor === 46
 $oldRate = $wpdb->get_row($wpdb->prepare("SELECT amount_minor,status,effective_until FROM {$p}finance_teacher_rates WHERE id=%d", $firstRateId));
 dzn_fin_runtime_assert($oldRate && (int) $oldRate->amount_minor === 450000 && (string) $oldRate->status === 'superseded' && $oldRate->effective_until !== null, 'A superseded inherited rate must stay as immutable history');
 dzn_fin_runtime_assert(dzn_fin_runtime_count('finance_lesson_snapshots') === $snapshotsBefore && dzn_fin_runtime_count('finance_statements') === $statementsBefore, 'Rate changes must not alter historical snapshots or statements');
+
+/* The rate inherited on activation takes part in exactly the same versioning as one created by a
+   global save: the later default supersedes it and the old interval is closed, never rewritten. */
+$laterUpdated = $wpdb->get_row($wpdb->prepare("SELECT id,amount_minor,effective_from,status,rate_origin FROM {$p}finance_teacher_rates WHERE teacher_id=%d AND scope_kind='teacher' ORDER BY id DESC LIMIT 1", $laterTeacher));
+$laterHistory = $wpdb->get_row($wpdb->prepare("SELECT status,effective_until FROM {$p}finance_teacher_rates WHERE id=%d", $laterRateId));
+dzn_fin_runtime_assert($laterUpdated && (int) $laterUpdated->amount_minor === 460000 && (string) $laterUpdated->status === 'active' && (string) $laterUpdated->rate_origin === 'global_inherited', 'A later global save must still update the rate inherited on activation');
+dzn_fin_runtime_assert($laterHistory && (string) $laterHistory->status === 'superseded' && (string) $laterHistory->effective_until === (string) $laterUpdated->effective_from, 'The activation interval must be closed by the later global save, not rewritten');
+dzn_fin_runtime_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_teacher_rates WHERE teacher_id=%d AND status='active' AND effective_until IS NULL", $laterTeacher)) === 1, 'Inheritance must keep exactly one live teacher-scope interval');
+$resolveBeforeBoundary = (new TeacherRateService())->resolveFor($laterTeacher, $courseA, gmdate('Y-m-d H:i:s', strtotime((string) $laterUpdated->effective_from) - 1));
+$resolveAtBoundary = (new TeacherRateService())->resolveFor($laterTeacher, $courseA, (string) $laterUpdated->effective_from);
+dzn_fin_runtime_assert($resolveBeforeBoundary['resolved'] && (int) $resolveBeforeBoundary['rate']->amount_minor === 450000 && $resolveAtBoundary['resolved'] && (int) $resolveAtBoundary['rate']->amount_minor === 460000, 'The inherited history must preserve the exact half-open interval boundary');
 
 $futureEffective = gmdate('Y-m-d H:i:s', time() + 86400);
 $settings->saveGlobalTeacherRate(array('amount' => '470000', 'effective_from' => $futureEffective, 'apply_to_teachers' => '1'));

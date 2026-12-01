@@ -124,8 +124,17 @@ Teacher pay is separate from student prices and is **always in Iranian toman (`T
   recorded through `TeacherRateService` with `rate_origin=explicit`, and marks that Teacher as an
   override. A course-specific explicit rate keeps precedence for its Course but does not block the
   teacher-scope global default.
-- A newly activated Teacher inherits the later of the global rate's effective date and the recorded
-  onboarding activation instant; an inherited rate is never effective before activation.
+- Activation is the single materialisation point for a Teacher who was not active when the global
+  default was last saved. The onboarding approval records `activated_at`, emits `dzn_teacher_activated`,
+  and the inheritance service writes a real per-Teacher rate row with the saved amount, currency and
+  `rate_origin=global_inherited`. A newly activated Teacher therefore resolves a rate for their first
+  Lesson without the operator re-saving the global default.
+- The inherited write reuses the same record command, interval proof, snapshot-instant guard and
+  idempotency digest as an operator write, but it is a consequence of the activation the onboarding
+  authority already approved: it accepts `dzn_manage_onboarding` beside `dzn_manage_teacher_rates`
+  and may only record an inherited teacher-scope row (never an explicit amount, date or course scope).
+- An inherited rate is effective from the later of the global rate's effective date and the recorded
+  onboarding activation instant; it is never effective before activation.
 - “Resume global default” records a new inherited effective rate version and removes the override marker.
 - Historical lesson snapshots and statements keep the rate row/version they recorded.
 
@@ -320,8 +329,11 @@ No production deployment or production price change is part of this change.
 - **Global teacher default materialisation.** Saving the global default writes effective-dated rate rows
   for currently active, non-overridden Teachers. The authoritative onboarding approval emits
   `dzn_teacher_activated`, which applies the current global Toman rate to the newly activated Teacher
-  idempotently. Explicit teacher-scope rates are preserved as overrides; course-specific rates keep
-  their Course precedence.
+  idempotently — including when the approving operator holds only the onboarding authority, and
+  without requiring the global default to be saved again. Explicit teacher-scope rates are preserved
+  as overrides; course-specific rates keep their Course precedence. The Finance summary labels an
+  inherited row as the global default it is, and shows a Teacher who has no row yet as the default
+  “not yet applied” rather than as a recorded base rate.
 - **Conversion and fees.** The user-specified AUD account view is not derived from online payments in
   this change. Stripe/accounting conversion, fees and taxes remain provider/accounting facts and do not
   write the manual Central Ledger. The ledger stays manual by design.

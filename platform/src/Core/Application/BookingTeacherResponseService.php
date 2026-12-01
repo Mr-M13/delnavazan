@@ -421,6 +421,13 @@ final class BookingTeacherResponseService {
                 'student_id'=>(int)$delivery->student_id,'teacher_id'=>(int)$teacher->id,
                 'course_id'=>(int)$delivery->selected_intro_course_id,'region_code'=>(string)$pricing['region_code'],
                 'currency'=>(string)$pricing['currency'],'amount_minor'=>(int)$pricing['amount_minor'],
+                // The exact source the quote was priced from travels with the obligation: the
+                // latest contact snapshot, the effective-dated regional price row and the instant
+                // it was selected at. A later price change therefore cannot re-describe it.
+                'regional_price_id'=>(int)($pricing['price_id']??0),
+                'price_effective_from'=>($pricing['price_effective_from']??null)===null?null:(string)$pricing['price_effective_from'],
+                'contact_snapshot_id'=>(int)($pricing['contact_snapshot_id']??0),
+                'priced_at'=>(string)($pricing['priced_at']??''),
                 // The payment deadline is min(created_at + 7 days, class start). The
                 // obligation service owns the arithmetic; the acceptance supplies the start.
                 'starts_at_utc'=>(string)$delivery->starts_at_utc,

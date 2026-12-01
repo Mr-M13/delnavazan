@@ -36,11 +36,14 @@ namespace {
         public array $obligations = array();
         public array $events = array();
         public array $commands = array();
+        public array $auditRows = array();
         public int $nextId = 1;
         public function __construct() {}
         public function begin(): void {}
         public function commit(): void {}
         public function rollback(): void {}
+        public function auditByDigest(string $digest): ?object { foreach ($this->auditRows as $row) if (hash_equals((string) ($row['idempotency_key'] ?? ''), $digest)) return (object) $row; return null; }
+        public function insertAudit(array $data): int { $this->auditRows[] = $data; return count($this->auditRows); }
         public function obligationByBookingRequest(int $bookingRequestId, bool $lock = false): ?object { foreach ($this->obligations as $row) if ((int) $row->booking_request_id === $bookingRequestId) return $row; return null; }
         public function obligationByReference(string $digest, bool $lock = false): ?object { foreach ($this->obligations as $row) if (hash_equals((string) $row->reference_digest, $digest)) return $row; return null; }
         public function obligationByUid(string $uid, bool $lock = false): ?object { foreach ($this->obligations as $row) if ((string) $row->uid === $uid) return $row; return null; }
@@ -283,5 +286,61 @@ namespace {
 
     $badReference = 'DZN-INTRO-NOTVALID';
     $assert(!$service->isIntroReference($badReference), 'Malformed intro references must not enter the intro decision path.');
+
+    // ------------------------------------------------- quote → obligation → checkout stays one price
+    // A quote names the effective-dated price row, its declared effective instant and the contact
+    // snapshot it came from. The obligation records that source once, at creation.
+    $sourced = $service->ensureObligation(array(
+        'booking_request_id' => 13, 'confirmation_id' => 24, 'student_id' => 33, 'teacher_id' => 44, 'course_id' => 55,
+        'region_code' => 'AU', 'currency' => 'AUD', 'amount_minor' => 4000,
+        'regional_price_id' => 11, 'price_effective_from' => '2026-01-01 00:00:00',
+        'contact_snapshot_id' => 904, 'priced_at' => '2026-06-15 12:00:00',
+    ), 'intro-unit-sourced');
+    $assert($sourced['created'] === true && $sourced['amount_minor'] === 4000, 'A priced quote must create one obligation at the quoted amount.');
+    $sourceAudit = null;
+    foreach ($repository->auditRows as $row) if ((string) ($row['event_type'] ?? '') === 'intro_payment_priced' && (int) ($row['aggregate_id'] ?? 0) === $sourced['obligation_id']) { $sourceAudit = $row; break; }
+    $assert($sourceAudit !== null, 'Creating a paid intro must record the price version it was quoted from.');
+    $sourceDetail = json_decode((string) $sourceAudit['safe_detail'], true);
+    $assert((string) $sourceAudit['aggregate_type'] === 'intro_payment_obligation' && (int) $sourceAudit['aggregate_id'] === $sourced['obligation_id'], 'The pricing-source evidence must be attached to the obligation it priced.');
+    $assert((int) $sourceDetail['regional_price_id'] === 11 && (string) $sourceDetail['price_effective_from'] === '2026-01-01 00:00:00'
+        && (int) $sourceDetail['contact_snapshot_id'] === 904 && (int) $sourceDetail['amount_minor'] === 4000 && (string) $sourceDetail['region_code'] === 'AU',
+        'The pricing-source evidence must name the selected price row, its effective instant, the contact snapshot and the amount.');
+    // A re-quote that names the same price converges instead of writing a second opinion.
+    $requoted = $service->ensureObligation(array(
+        'booking_request_id' => 13, 'confirmation_id' => 24, 'student_id' => 33, 'teacher_id' => 44, 'course_id' => 55,
+        'region_code' => 'AU', 'currency' => 'AUD', 'amount_minor' => 4000,
+        'regional_price_id' => 11, 'price_effective_from' => '2026-01-01 00:00:00',
+        'contact_snapshot_id' => 904, 'priced_at' => '2026-06-16 12:00:00',
+    ), 'intro-unit-sourced-again');
+    $assert($requoted['created'] === false && $requoted['obligation_id'] === $sourced['obligation_id'], 'A re-quote at the same amount must converge on the recorded obligation.');
+
+    // A later quote — here a backdated price row that declares itself effective before the first
+    // quote — resolves a different amount, and the recorded obligation must refuse it rather than
+    // silently re-price an accepted purchase.
+    $repriced = false;
+    try {
+        $service->ensureObligation(array_merge($context, array('amount_minor' => 7000, 'regional_price_id' => 21, 'price_effective_from' => '2026-06-01 00:00:00')), 'intro-unit-repriced');
+    } catch (InvalidArgumentException $error) {
+        $repriced = $error->getMessage() === 'intro_payment_conflict';
+    }
+    $assert($repriced, 'A backdated or later price change must be refused for an existing obligation, never applied silently.');
+    $held = $repository->obligations[$created['obligation_id']];
+    $assert((int) $held->amount_minor === 4000 && (string) $held->currency === 'AUD' && (string) $held->region_code === 'AU', 'The recorded obligation must keep the amount, currency and region it was quoted at.');
+
+    // Checkout builds its provider request from that recorded obligation, so the amount quoted at
+    // acceptance is exactly the amount charged, whatever the regional authority says afterwards.
+    require_once dirname(__DIR__) . '/src/Core/Application/Checkout/CheckoutRequest.php';
+    require_once dirname(__DIR__) . '/src/Core/Application/Finance/Intro/IntroCheckoutInitiationService.php';
+    $checkoutClass = new \ReflectionClass(\Delnavazan\Platform\Core\Application\Finance\Intro\IntroCheckoutInitiationService::class);
+    $checkoutRequest = $checkoutClass->getMethod('request')->invoke(
+        $checkoutClass->newInstanceWithoutConstructor(),
+        33,
+        $repository->obligations[$sourced['obligation_id']],
+        'intro-checkout-idempotency-material',
+        '01ARZ3NDEKTSV4RRFFQ69G5FAV'
+    );
+    $assert($checkoutRequest instanceof \Delnavazan\Platform\Core\Application\Checkout\CheckoutRequest, 'Checkout must build one provider-neutral request.');
+    $assert($checkoutRequest->amountMinor() === 4000 && $checkoutRequest->currency() === 'AUD' && $checkoutRequest->obligationId() === $sourced['obligation_id'], 'The checkout amount and currency must come from the recorded obligation, never from a re-resolved price.');
+
     echo "intro-payment-unit: OK\n";
 }

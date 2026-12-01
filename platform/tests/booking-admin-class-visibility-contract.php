@@ -75,13 +75,20 @@ $contains($screen, array(
 ), 'Admin Classes must render confirmed intros with their booking-request handoff');
 $contains($academy, array(
     'classOperatorRows()',
-    'confirmed_intro_booking_v1',
-    'classUrl',
+    'Integrity review needed',
+    'Schedule needs review',
+    'Ready to schedule',
     "page' => 'dzn-enrolment-workspace'",
-    'scheduleUtcInstant',
-    'setTimezone(self::academyTimezone())',
-    'scheduleDateInAcademyTimezone',
-    'validScheduleTimezone',
-), 'Academy today/upcoming must use the composite projection and classify dates through the row schedule timezone');
+), 'Academy class attention must read the composite projection and hand confirmed intros to the Enrolment workspace');
+foreach (array('classUrl(', 'scheduleDateInAcademyTimezone', 'todayInAcademyTimezone', 'todayClasses') as $forbidden) {
+    $expect(!str_contains($academy, $forbidden), 'the Overview must not re-render today/upcoming classes: ' . $forbidden);
+}
+$enrolment = $read('Core/Application/EnrolmentWorkspaceReadService.php');
+$contains($enrolment, array(
+    'local_date',
+    'is_today',
+    'academyToday()',
+    "\$localDate !== '' && \$localDate === \$today",
+), 'Enrolment must classify today/upcoming through the row local date and the Academy today');
 
 echo "PASS confirmed introductory bookings in Admin Classes/Academy without Lesson fabrication\n";

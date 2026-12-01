@@ -115,7 +115,9 @@ $assert(str_contains($teacherAbsence, 'termReplacementAllocation') && str_contai
 $assert(str_contains($portalEnrolmentRead, 'replacement_pending_allocated') && str_contains($portalEnrolmentRead, 'replacement_available'), 'The Student portal must expose used, pending and available replacement counts');
 $assert(str_contains($absenceReadPort, 'absence_excess') && str_contains($absenceReadPort, 'absence_allocated'), 'The portal must distinguish an allocated absence from an excess report');
 $assert(str_contains($bridge, 'replacement_pending_allocated') && str_contains($termTimeline, 'replacement_limit_message'), 'Themed portal must show pending allocation and the excess message');
-$assert(str_contains($admin, 'dzn-academy-reschedule-history') && str_contains($admin, 'expired'), 'Admin must see confirmed, rejected, failed and expired proposals');
+$rescheduleAdmin = $read('src/Admin/Controller/RescheduleReviewController.php');
+$assert(str_contains($admin, 'Review class resolutions') && ! str_contains($admin, 'dzn-academy-reschedule-history'), 'The Overview must not re-render a reschedule history; escalated time changes deep-link to the class resolutions queue');
+$assert(str_contains($rescheduleAdmin, 'confirmAsAdministrator') && str_contains($rescheduleAdmin, 'cancelAsAdministrator') && str_contains($rescheduleAdmin, "'page'=>'dzn-enrolment-workspace'"), 'Administrator reschedule decisions must stay capability-guarded and return to the Enrolment class workspace');
 $assert(str_contains($capacity, "lesson_type??'')==='replacement'") && substr_count($capacity, "==='replacement'") >= 3, 'Replacement issuance must not bind, satisfy or reopen a standard protected capacity interval');
 $assert(str_contains($capacity, 'claimsWholeTerm&&!$isReplacement'), 'A replacement allowance must not be mistaken for a missing funded session');
 

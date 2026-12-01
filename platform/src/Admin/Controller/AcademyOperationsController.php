@@ -32,6 +32,10 @@ final class AcademyOperationsController {
         if (!current_user_can(self::CAP)) wp_die('Forbidden', 403);
         $summary = (new AcademyDashboardReadService())->summary();
         echo '<div class="wrap dzn-academy-dashboard"><h1>Overview</h1>';
+        // Every clock on this page reads the Academy time zone. When no Academy zone is recorded
+        // the resolver falls back to the WordPress site timezone, so name that inheritance here
+        // instead of showing site time as if it were the Academy policy.
+        if (!AcademyClock::recorded()) echo '<p class="dzn-settings-meta dzn-academy-clock-source">Academy clock: <bdi>' . esc_html(AcademyClock::identifier()) . '</bdi> inherited from the WordPress site timezone — no Academy time zone is recorded. <a href="' . esc_url(admin_url('admin.php?page=' . PoliciesController::MENU_SLUG . '#academy-clock')) . '">Record the Academy time zone</a>.</p>';
         // The Overview answers one question: what needs an administrator now. Classes and
         // introductory bookings are worked in Enrolment, and money is worked in Finance, so
         // those panels are no longer repeated here. The introductory requests that are still

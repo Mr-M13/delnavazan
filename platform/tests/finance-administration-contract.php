@@ -70,7 +70,27 @@ $assert(!str_contains($pricing, '250') && !str_contains($pricing, '150'), 'No ha
 $contains($money, array('toMinor', 'fromMinor', 'minorDigits', 'TOM', 'Persian/Arabic'), 'Money conversion must handle exact minor units and Persian digits');
 $contains($rule, array('REGIONS', 'COUNTRY_TO_REGION', 'DEFAULT_REGION', 'regionForCountry', 'INTRO_FREE', 'INTRO_PAID', 'currency_region_mismatch'), 'Regional and introductory rules must be structural and preserved');
 $assert(str_contains($rule, "DEFAULT_REGION = 'US'"), 'A country without a linked regional price must default to US dollars.');
+
+// `effective_from` is an activation gate, not a label. A regional price is selected by the interval
+// that contains the evaluation instant, so a future-dated price is never charged early and a
+// backdated change stays a new version instead of rewriting the one a quote was priced in.
+$pricingRepo = $read('src/Core/Infrastructure/Repository/RegionalPricingRepository.php');
+$contains($pricingRepo, array(
+    'public function effectiveAt', 'public function effectiveAll',
+    'effective_from<=%s', '(effective_until IS NULL OR effective_until>%s)',
+    'public function supersede',
+), 'A regional price must be selected by its declared effective interval, and a change must close rather than rewrite history');
+$contains($rule, array('public static function instant', 'public static function effectiveAt', 'public static function selectEffective'), 'The effective-interval rule must be one testable, shared rule');
+$contains($pricing, array('public function activeForRegion(string $regionCode, ?string $asOf = null)', 'RegionalPricingRule::instant'), 'Every regional price read must resolve at an explicit evaluation instant');
 $introPricing = $read('src/Core/Application/Finance/Pricing/IntroPricingService.php');
+$assert(!str_contains($introPricing, 'snapshot_sequence=1'), 'Introductory pricing must read the latest contact snapshot, never the superseded first one');
+$contains($introPricing, array(
+    'ORDER BY latest.snapshot_sequence DESC,latest.id DESC LIMIT 1',
+    'activeForRegion($region, $instant)', 'price_id', 'price_effective_from', 'contact_snapshot_id', 'priced_at',
+), 'Introductory pricing must price from the latest snapshot at the quote instant and name the selected price version');
+$introCheckoutUnit = $read('src/Core/Application/Finance/Intro/IntroCheckoutInitiationService.php');
+$assert(!str_contains($introCheckoutUnit, 'RegionalPricingService') && !str_contains($introCheckoutUnit, 'IntroPricingService'), 'Checkout must charge the recorded obligation and never re-resolve a regional price');
+
 $contains($introPricing, array('RegionalPricingRule::regionForCountry'), 'Teacher acceptance must resolve the same USD default as presentation.');
 $postIntro = $read('src/Core/Application/PostIntroPreparationService.php');
 $contains($postIntro, array('RegionalPricingRule::regionForCountry'), 'Post-intro finance must resolve the same USD default as presentation.');
@@ -448,7 +468,21 @@ final class DznFinanceRegionalPricingFakeWpdb {
 
     private function matches(array $row, string $where): bool {
         foreach (preg_split('/\s+AND\s+/i', $where) ?: array() as $condition) {
-            if (preg_match("/^([a-z0-9_]+)\\s*=\\s*(?:'((?:[^'\\\\]|\\\\.)*)'|(-?\\d+))$/i", trim($condition), $match) !== 1) return false;
+            $condition = trim($condition);
+            // Support the effective-interval predicates the pricing reads use, not only equality.
+            if (preg_match("/^([a-z0-9_]+)\\s*<=\\s*'([^']*)'$/i", $condition, $match) === 1) {
+                if (!array_key_exists($match[1], $row) || $row[$match[1]] === null || (string) $row[$match[1]] > $match[2]) return false;
+                continue;
+            }
+            if (preg_match("/^\\(([a-z0-9_]+)\\s+IS\\s+NULL\\s+OR\\s+\\1\\s*>\\s*'([^']*)'\\)$/i", $condition, $match) === 1) {
+                if (array_key_exists($match[1], $row) && $row[$match[1]] !== null && (string) $row[$match[1]] <= $match[2]) return false;
+                continue;
+            }
+            if (preg_match('/^([a-z0-9_]+)\\s+IS\\s+NULL$/i', $condition, $match) === 1) {
+                if (($row[$match[1]] ?? null) !== null) return false;
+                continue;
+            }
+            if (preg_match("/^([a-z0-9_]+)\\s*=\\s*(?:'((?:[^'\\\\]|\\\\.)*)'|(-?\\d+))$/i", $condition, $match) !== 1) return false;
             $column = $match[1];
             $expected = isset($match[3]) && $match[3] !== '' ? $match[3] : (string) ($match[2] ?? '');
             if (!array_key_exists($column, $row) || $row[$column] === null || (string) $row[$column] !== $expected) return false;

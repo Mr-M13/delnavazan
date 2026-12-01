@@ -88,6 +88,15 @@ final class StudentCheckoutInitiationService {
                 $this->sessions->close((int) $active->id, 'expired', 'provider_session_expired', $now);
                 $active = null;
             }
+            // A provider call that never reported back leaves the attempt in `creating` with the
+            // active slot held and no redirect URL. Inside the creation window the next request
+            // replays its provider idempotency key; once that window has lapsed the attempt can
+            // never be replayed, so closing it and releasing the slot is the only way the Student
+            // can start a payable attempt again.
+            if ($active && (string) $active->state === 'creating' && $this->creationLapsed($active, $now)) {
+                $this->sessions->close((int) $active->id, 'expired', 'provider_creation_lapsed', $now);
+                $active = null;
+            }
             if ($active) {
                 $sessionMode = (string) ($active->provider_mode ?? StripeProviderMode::TEST);
                 if ((int) $active->student_id !== $studentId
@@ -109,8 +118,9 @@ final class StudentCheckoutInitiationService {
                 }
                 $createdAt = strtotime((string) $active->created_at . ' UTC');
                 if ($createdAt === false || time() - $createdAt >= self::PROVIDER_IDEMPOTENCY_REPLAY_SECONDS) {
-                    // Stripe may prune an older key. Keep the unresolved attempt active for reconciliation
-                    // rather than risk creating a second provider session with the same key.
+                    // Only an open attempt without a stored reference reaches this guard, and Stripe
+                    // may already have pruned its key. Keep it active for reconciliation rather than
+                    // risk creating a second provider session with the same key.
                     $this->authority->commit();
                     return array('checkout_state' => 'pending', 'redirect_url' => null);
                 }
@@ -216,6 +226,14 @@ final class StudentCheckoutInitiationService {
 
     private function expired(object $session, string $now): bool {
         return $session->expires_at !== null && (string) $session->expires_at <= $now;
+    }
+
+    /** A `creating` attempt is live only inside the creation window it recorded when inserted. */
+    private function creationLapsed(object $session, string $now): bool {
+        $expiresAt = $session->expires_at === null ? '' : trim((string) $session->expires_at);
+        if ($expiresAt !== '') return $expiresAt <= $now;
+        $createdAt = strtotime((string) $session->created_at . ' UTC');
+        return $createdAt !== false && time() - $createdAt >= self::CREATION_WINDOW_SECONDS;
     }
 
     private function providerIdempotencyKey(string $obligationUid, string $attemptUid): string {

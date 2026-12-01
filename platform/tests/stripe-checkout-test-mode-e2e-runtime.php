@@ -425,6 +425,42 @@ wp_set_current_user($studentPrincipal);
 $introOpen = $introCheckout->initiate(array('intro_obligation_uid' => (string) $introObligation['uid']));
 wp_set_current_user(1);
 dzn_checkout_e2e_assert(($introOpen['checkout_state'] ?? null) === 'open' && $introAttempt !== '' && $introSessionReference !== '', 'The real Stripe adapter must create a paid intro Checkout attempt');
+
+// A provider call that never reported back leaves the attempt in `creating` with the active slot
+// held and no redirect URL. Inside the creation window a retry must replay the same durable
+// attempt; once that window lapses the attempt must be closed, its slot released and replaced so
+// the Student can start a payable attempt again.
+$introAttempts = static function () use ($wpdb, $p, $introObligation): array {
+    return $wpdb->get_results($wpdb->prepare("SELECT uid,state,active_slot,close_reason FROM {$p}intro_checkout_sessions WHERE intro_obligation_id=%d ORDER BY id", (int) $introObligation['obligation_id'])) ?: array();
+};
+$introStage = static function (array $changes) use ($wpdb, $p, $introObligation): void {
+    dzn_checkout_e2e_assert($wpdb->update($p . 'intro_checkout_sessions', $changes, array('intro_obligation_id' => (int) $introObligation['obligation_id'], 'active_slot' => 1)) === 1, 'The active intro attempt could not be staged');
+};
+$introFirstAttempt = $introAttempt;
+$introStage(array('state' => 'creating', 'expires_at' => gmdate('Y-m-d H:i:s', time() + 240), 'closed_at' => null, 'close_reason' => null));
+wp_set_current_user($studentPrincipal);
+$introReplay = $introCheckout->initiate(array('intro_obligation_uid' => (string) $introObligation['uid']));
+wp_set_current_user(1);
+dzn_checkout_e2e_assert(($introReplay['checkout_state'] ?? null) === 'open' && $introAttempt === $introFirstAttempt, 'A fresh creating attempt must replay its own durable attempt');
+dzn_checkout_e2e_assert(count($introAttempts()) === 1, 'A fresh creating attempt must not create a second provider session');
+
+$introStage(array('state' => 'creating', 'expires_at' => gmdate('Y-m-d H:i:s', time() - 60), 'created_at' => gmdate('Y-m-d H:i:s', time() - 360), 'closed_at' => null, 'close_reason' => null));
+wp_set_current_user($studentPrincipal);
+$introReplaced = $introCheckout->initiate(array('intro_obligation_uid' => (string) $introObligation['uid']));
+wp_set_current_user(1);
+$introRows = $introAttempts();
+dzn_checkout_e2e_assert(($introReplaced['checkout_state'] ?? null) === 'open' && count($introRows) === 2, 'A stale creating attempt must be replaced with one new payable attempt');
+dzn_checkout_e2e_assert((string) $introRows[0]->state === 'expired' && $introRows[0]->active_slot === null && (string) $introRows[0]->close_reason === 'provider_creation_lapsed', 'The stale creating attempt must be closed as creation-lapsed and release the active slot');
+dzn_checkout_e2e_assert((string) $introRows[1]->state === 'open' && (int) $introRows[1]->active_slot === 1 && (string) $introRows[1]->uid === $introAttempt && $introAttempt !== $introFirstAttempt, 'The replacement attempt must own the new provider session');
+
+$introStage(array('state' => 'open', 'expires_at' => gmdate('Y-m-d H:i:s', time() - 60)));
+wp_set_current_user($studentPrincipal);
+$introExpired = $introCheckout->initiate(array('intro_obligation_uid' => (string) $introObligation['uid']));
+wp_set_current_user(1);
+$introRows = $introAttempts();
+dzn_checkout_e2e_assert(($introExpired['checkout_state'] ?? null) === 'open' && count($introRows) === 3, 'A lapsed open attempt must be replaced with one new payable attempt');
+dzn_checkout_e2e_assert((string) $introRows[1]->state === 'expired' && (string) $introRows[1]->close_reason === 'provider_session_expired', 'An open attempt must keep expiring on the existing provider-session window');
+dzn_checkout_e2e_assert((string) $introRows[2]->state === 'open' && (string) $introRows[2]->uid === $introAttempt && $introAttempt !== (string) $introRows[1]->uid, 'The replacement attempt must own the new provider session');
 $introBody = (string) wp_json_encode(array(
     'id' => 'evt_IntroWebhook' . bin2hex(random_bytes(6)), 'type' => 'checkout.session.completed', 'created' => time(),
     'data' => array('object' => array(

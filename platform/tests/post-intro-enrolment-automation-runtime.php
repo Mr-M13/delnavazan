@@ -1086,6 +1086,61 @@ try {
 }
 dzn_pia_assert($prerequisiteRefusal !== null && $prerequisiteRefusal->getMessage() === 'checkout_prerequisite_pending', 'normal Checkout for instalment 2 must be refused before instalment 1 settles');
 
+// A provider call that never reported back leaves the attempt in `creating` with the active slot
+// held and no redirect URL. Inside the creation window a retry replays the same durable attempt;
+// once that window lapses the attempt is closed, its slot released and replaced so the Student can
+// start a payable attempt again.
+$recordingCheckout = new class implements CheckoutSessionPort {
+    public array $attempts = array();
+    public function key(): string { return 'stripe'; }
+    public function create(\Delnavazan\Platform\Core\Application\Checkout\CheckoutRequest $request): array {
+        $this->attempts[] = $request->attemptUid();
+        return array('state' => 'failed', 'reason_code' => 'provider_request_rejected');
+    }
+    public function retrieve(string $providerReference): array { throw new RuntimeException('retrieve must not be called'); }
+    public function completionEvent(string $providerReference, int $sessionCreatedAt): array { throw new RuntimeException('completionEvent must not be called'); }
+};
+$attemptFixture = static function (string $state, string $expiresAt, string $createdAt) use ($wpdb, $p, $twoPrep, $twoOffer, $twoObligations): string {
+    $uid = \Delnavazan\Platform\Core\Support\Identifier::uid();
+    dzn_pia_assert($wpdb->insert($p . 'checkout_sessions', array(
+        'uid' => $uid, 'student_id' => (int) $twoPrep->student_id, 'offer_id' => (int) $twoOffer->id,
+        'obligation_id' => (int) $twoObligations[0]->id, 'amount_minor' => (int) $twoObligations[0]->amount_minor,
+        'currency' => (string) $twoObligations[0]->currency, 'state' => $state, 'active_slot' => 1,
+        'request_key_digest' => hash('sha256', 'post-intro-checkout-' . $uid), 'provider_key' => 'stripe',
+        'provider_mode' => 'test', 'provider_reference_digest' => null, 'created_at' => $createdAt,
+        'created_by' => 1, 'expires_at' => $expiresAt, 'closed_at' => null, 'close_reason' => null,
+    )) === 1, 'A disposable checkout attempt fixture is required');
+    return $uid;
+};
+$attemptRow = static function (string $uid) use ($wpdb, $p): ?object {
+    return $wpdb->get_row($wpdb->prepare("SELECT uid,state,active_slot,close_reason FROM {$p}checkout_sessions WHERE uid=%s", $uid));
+};
+$checkoutService = new StudentCheckoutInitiationService(null, null, null, $recordingCheckout);
+
+$freshAttemptUid = $attemptFixture('creating', gmdate('Y-m-d H:i:s', time() + 240), gmdate('Y-m-d H:i:s'));
+$freshInitiation = $checkoutService->initiate(array('obligation_uid' => (string) $twoObligations[0]->uid));
+dzn_pia_assert(($freshInitiation['checkout_state'] ?? '') === 'unavailable' && $recordingCheckout->attempts === array($freshAttemptUid), 'a fresh creating attempt must replay its own durable provider key');
+$freshRow = $attemptRow($freshAttemptUid);
+dzn_pia_assert($freshRow !== null && (string) $freshRow->state === 'failed' && $freshRow->active_slot === null, 'the replayed attempt must be the same row, closed only by the reported provider failure');
+
+$staleAttemptUid = $attemptFixture('creating', gmdate('Y-m-d H:i:s', time() - 60), gmdate('Y-m-d H:i:s', time() - 360));
+$recordingCheckout->attempts = array();
+$checkoutService->initiate(array('obligation_uid' => (string) $twoObligations[0]->uid));
+dzn_pia_assert(count($recordingCheckout->attempts) === 1 && $recordingCheckout->attempts[0] !== $staleAttemptUid, 'a stale creating attempt must be replaced, never replayed');
+$staleRow = $attemptRow($staleAttemptUid);
+dzn_pia_assert($staleRow !== null && (string) $staleRow->state === 'expired' && $staleRow->active_slot === null && (string) $staleRow->close_reason === 'provider_creation_lapsed', 'a stale creating attempt must be closed as creation-lapsed and release the active slot');
+$staleReplacement = $attemptRow($recordingCheckout->attempts[0]);
+dzn_pia_assert($staleReplacement !== null && (string) $staleReplacement->uid !== $staleAttemptUid && (string) $staleReplacement->state === 'failed', 'a stale creating attempt must be replaced by one new attempt');
+
+$openAttemptUid = $attemptFixture('open', gmdate('Y-m-d H:i:s', time() - 60), gmdate('Y-m-d H:i:s', time() - 3600));
+$recordingCheckout->attempts = array();
+$checkoutService->initiate(array('obligation_uid' => (string) $twoObligations[0]->uid));
+dzn_pia_assert(count($recordingCheckout->attempts) === 1 && $recordingCheckout->attempts[0] !== $openAttemptUid, 'a lapsed open attempt must be replaced, never replayed');
+$openRow = $attemptRow($openAttemptUid);
+dzn_pia_assert($openRow !== null && (string) $openRow->state === 'expired' && $openRow->active_slot === null && (string) $openRow->close_reason === 'provider_session_expired', 'a lapsed open attempt must keep expiring on the existing provider-session window');
+$openReplacement = $attemptRow($recordingCheckout->attempts[0]);
+dzn_pia_assert($openReplacement !== null && (string) $openReplacement->uid !== $openAttemptUid, 'a lapsed open attempt must be replaced by one new attempt');
+
 // A different plan after issuance is a conflict, never a second offer.
 $planConflict = null;
 try {

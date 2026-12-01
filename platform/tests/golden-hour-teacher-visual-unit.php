@@ -8,6 +8,8 @@ if(!function_exists('esc_url')){function esc_url($value):string{return htmlspeci
 
 $root=dirname(__DIR__);
 require_once $root.'/src/Core/Application/Finance/GoldenHourRule.php';
+require_once $root.'/src/Core/Application/Finance/FinanceRefusalException.php';
+require_once $root.'/src/Core/Application/Finance/GoldenHourWindowDefinition.php';
 require_once $root.'/src/Core/Application/Finance/GoldenHourWindowResolver.php';
 require_once $root.'/src/Core/Application/Finance/GoldenHourTeacherWindowProjection.php';
 

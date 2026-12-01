@@ -13,16 +13,31 @@ use Delnavazan\Platform\Core\Support\Identifier;
  */
 final class RefundReviewService {
     private const CAPABILITY='dzn_manage_refund_reviews';
-    public function __construct(private ?RefundReviewRepository $repository=null){$this->repository??=new RefundReviewRepository();}
+    /** @var \Closure(string,int,string,int):void */
+    private \Closure $publishIntent;
+    /**
+     * @param \Closure(string,int,string,int):void|null $publishIntent test seam for the outbox write
+     */
+    public function __construct(private ?RefundReviewRepository $repository=null,?\Closure $publishIntent=null){
+        $this->repository??=new RefundReviewRepository();
+        $this->publishIntent=$publishIntent??static function(string $aggregate,int $aggregateId,string $intent,int $actor):void{
+            RecurringSupport::publishIntent($aggregate,$aggregateId,$intent,$actor);
+        };
+    }
 
     /**
-     * Record one refund/chargeback review case.
+     * Record one refund/chargeback review case *for review*, whatever created it.
      *
      * `$system` is the verified provider-event path. It runs under the payment worker principal,
      * which deliberately never holds `dzn_manage_refund_reviews`; the ingestion capability and the
-     * proven worker context are the authority, the case is routed to `review_required` in the same
-     * transaction, and the existing REFUND_REVIEW_REQUIRED intent is published so a human is
-     * actually alerted. A human still owns resolution and dismissal.
+     * proven worker context are the authority. The human/API path authorises through
+     * `dzn_manage_refund_reviews`.
+     *
+     * Both paths record the same two append-only facts — `opened` then `review_required` — in one
+     * transaction and publish exactly one REFUND_REVIEW_REQUIRED intent, because an `open` case
+     * publishes nothing and notifies nobody: a case left there was invisible to operators until a
+     * human happened to route it by hand. A human still owns resolution and dismissal, and
+     * `academic_consequence` stays NULL, so no decision, clawback or settlement change is implied.
      */
     public function recordRefundEvidence(array $input,string $key,bool $system=false):array{
         if($system){
@@ -74,24 +89,25 @@ final class RefundReviewService {
                 'from_state'=>null,'to_state'=>'open','reason_code'=>'opened','evidence_channel'=>$evidence['channel'],
                 'evidence_reference_digest'=>$evidence['digest'],'evidence_at'=>$evidence['at'],'occurred_at'=>$now,'recorded_at'=>$now,'recorded_by'=>$actor,'created_at'=>$now,'created_by'=>$actor,
             ));
-            $state='open';
-            if($system){
-                // The provider event is not a human decision: route it immediately, in the same
-                // transaction, so it cannot sit silently in `open` waiting for a manual click and
-                // so the REFUND_REVIEW_REQUIRED intent is published exactly once with the case.
-                $state='review_required';
-                $this->repository->updateCase($id,1,array('state'=>$state),$now,$actor);
-                $this->repository->insertEvent(array(
-                    'uid'=>Identifier::uid(),'refund_review_id'=>$id,'event_sequence'=>$this->repository->nextSequence($id),
-                    'event_type'=>'review_required','from_state'=>'open','to_state'=>$state,'reason_code'=>'provider_evidence_received',
-                    'evidence_channel'=>$evidence['channel'],'evidence_reference_digest'=>$evidence['digest'],'evidence_at'=>$evidence['at'],
-                    'occurred_at'=>$now,'recorded_at'=>$now,'recorded_by'=>$actor,'created_at'=>$now,'created_by'=>$actor,
-                ));
-                RecurringSupport::publishIntent('refund_review',$id,'REFUND_REVIEW_REQUIRED',$actor);
-                // Mirror the human route_for_review transition: the refund notification producer
-                // follows this hook, not the inserted state alone.
-                RecurringSupport::hook('dzn_phase_2a2r2_after_refund_review_event_insert','route_for_review',$id);
-            }
+            // Every new case is created *for review*: `open` publishes no intent and notifies
+            // nobody, so a case left there is exactly the silent refund review this path used to
+            // create. The provider path and the human/API path therefore share one transition, one
+            // append-only history (opened → review_required) and exactly one
+            // REFUND_REVIEW_REQUIRED intent. No decision is taken here: `academic_consequence` stays
+            // NULL and a human still owns resolution and dismissal.
+            $state='review_required';
+            $this->repository->updateCase($id,1,array('state'=>$state),$now,$actor);
+            $this->repository->insertEvent(array(
+                'uid'=>Identifier::uid(),'refund_review_id'=>$id,'event_sequence'=>$this->repository->nextSequence($id),
+                'event_type'=>'review_required','from_state'=>'open','to_state'=>$state,
+                'reason_code'=>$system?'provider_evidence_received':'recorded_for_review',
+                'evidence_channel'=>$evidence['channel'],'evidence_reference_digest'=>$evidence['digest'],'evidence_at'=>$evidence['at'],
+                'occurred_at'=>$now,'recorded_at'=>$now,'recorded_by'=>$actor,'created_at'=>$now,'created_by'=>$actor,
+            ));
+            $notified=$this->publishReviewRequired($id,$actor);
+            // The refund notification producers follow this hook, not the inserted state alone, so
+            // the same operation name is used for a provider case and a recorded one.
+            RecurringSupport::hook('dzn_phase_2a2r2_after_refund_review_event_insert','route_for_review',$id);
             $this->repository->insertCommand(array(
                 'uid'=>Identifier::uid(),'command_domain'=>RecurringRule::DOMAIN,'operation'=>'record_refund_evidence',
                 'command_key_digest'=>$digest,'command_payload_digest'=>$payload,'refund_review_id'=>$id,
@@ -99,6 +115,7 @@ final class RefundReviewService {
             ));
             RecurringSupport::hook('dzn_phase_2a2r2_after_refund_review_event_insert','record_refund_evidence',$id);
             $this->repository->commit();
+            if(!$notified)$this->republishReviewRequired($id,$actor);
             return array('refund_review_id'=>$id,'state'=>$state,'academic_consequence'=>null,'created'=>true);
         }catch(\Throwable $e){
             $this->repository->rollback();
@@ -114,8 +131,17 @@ final class RefundReviewService {
         return array('refund_review_id'=>(int)$case->id,'state'=>(string)$case->state,'academic_consequence'=>null,'created'=>false,'idempotent'=>true);
     }
 
+    /**
+     * Route one case to review.
+     *
+     * A newly recorded case is already `review_required`, so this transition now serves a case an
+     * earlier build left `open` (and an operator re-driving it). The intent is idempotent, so
+     * routing a case that already owns one publishes nothing new.
+     */
     public function routeForReview(int $caseId,array $input,string $key):array{return $this->transition($caseId,array('open'),'review_required','route_for_review',$input,$key);}
+    /** Human-only terminal dismissal; both unresolved states remain dismissible. */
     public function dismiss(int $caseId,array $input,string $key):array{return $this->transition($caseId,array('open','review_required'),'dismissed','dismiss',$input,$key);}
+    /** Human-only resolution of a case under review; `academic_consequence` stays unresolved. */
     public function resolve(int $caseId,array $input,string $key):array{
         RecurringSupport::requireCapability(self::CAPABILITY);
         $actor=RecurringSupport::actor();
@@ -178,15 +204,41 @@ final class RefundReviewService {
                 'command_key_digest'=>$digest,'command_payload_digest'=>$payload,'refund_review_id'=>$caseId,
                 'result_state'=>$to,'result_id'=>$caseId,'created_at'=>$now,'created_by'=>$actor,
             ));
-            if($operation==='route_for_review')RecurringSupport::publishIntent('refund_review',$caseId,'REFUND_REVIEW_REQUIRED',$actor);
+            $notified=true;
+            if($operation==='route_for_review')$notified=$this->publishReviewRequired($caseId,$actor);
             RecurringSupport::hook('dzn_phase_2a2r2_after_refund_review_event_insert',$operation,$caseId);
             $this->repository->commit();
+            if(!$notified)$this->republishReviewRequired($caseId,$actor);
             return array('refund_review_id'=>$caseId,'state'=>$to,'academic_consequence'=>null,'created'=>true);
         }catch(\Throwable $e){
             $this->repository->rollback();
             if($this->repository->duplicate($e)==='command_key_digest'&&($winner=$this->repository->command($digest)))return $this->replay($winner,$payload);
             throw $e;
         }
+    }
+
+    /**
+     * Publish the one REFUND_REVIEW_REQUIRED intent for a case without ever unwinding the case.
+     *
+     * The case is the durable record of a refund that really happened, so an unavailable
+     * notification seam must not roll it back: a refused outbox write returns `false` and the case
+     * (with its append-only history) still commits. Nothing is silently lost — the intent is
+     * idempotent on (aggregate, aggregate id, intent), the single retry after the transaction is
+     * bounded, and the refund workspace counts every unresolved case that owns no intent.
+     */
+    private function publishReviewRequired(int $caseId,int $actor):bool{
+        try{
+            ($this->publishIntent)('refund_review',$caseId,'REFUND_REVIEW_REQUIRED',$actor);
+            return true;
+        }catch(\Throwable){
+            return false;
+        }
+    }
+
+    /** One bounded retry outside the closed transaction; a still-failing alert is a visible gap. */
+    private function republishReviewRequired(int $caseId,int $actor):void{
+        if($this->publishReviewRequired($caseId,$actor))return;
+        RecurringSupport::hook('dzn_phase_2a2r2_refund_review_notification_deferred',$caseId);
     }
 
     private function replay(object $command,string $payload):array{

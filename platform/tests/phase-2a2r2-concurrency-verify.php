@@ -112,7 +112,10 @@ if($mode==='renewal_vs_schedule'){
     dzn_r2_fix_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_obligation_settlements WHERE obligation_id=%d",(int)$state['funded']['obligation_id']))===1,'exactly one settlement may exist for the obligation');
     dzn_r2_fix_assert((string)$wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}commercial_entitlements WHERE id=%d",(int)$state['funded']['entitlement_id']))==='term_bound','a refund review must never reverse or rewrite the bound entitlement');
     $contiguous('refund_review_events','refund_review_id',(int)$review->id);
-    $paired('refund_review_events','refund_review_commands','refund_review_id',(int)$review->id);
+    // A review is recorded for review in one command (`opened` → `review_required`), so its one
+    // command legitimately owns two append-only events — the same shape the provider path records.
+    dzn_r2_fix_assert((string)$review->state==='review_required','the refund review must be created for review and own its alert');
+    dzn_r2_fix_assert(count($wpdb->get_col($wpdb->prepare("SELECT id FROM {$p}refund_review_commands WHERE refund_review_id=%d",(int)$review->id))?:array())===1,'a recorded refund review must own exactly one command');
 }elseif($mode==='unrelated_recurring_enrolments'){
     // Unrelated Students own unrelated commercial account roots, so neither worker may block the other.
     dzn_r2_fix_assert(is_file($gate.'/w1.started'),'the holder worker must be gated inside its own open transaction');

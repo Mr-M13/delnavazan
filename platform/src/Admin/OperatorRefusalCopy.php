@@ -56,6 +56,7 @@ final class OperatorRefusalCopy {
         'manual_payment_received_before_offer'        => 'That payment date is before the offer was issued. Check the receipt date.',
         'manual_payment_already_settled'              => 'That obligation is already settled. Review the payment instead of recording it again.',
         'manual_payment_amount_required'              => 'The obligation has no payable amount. Review the offer before recording a payment.',
+        'statement_reversal_required'                 => 'This statement is paid. Reverse the payment before changing its recorded authority.',
     );
 
     /** The sentence for a refusal code, or null when this registry does not own it. */

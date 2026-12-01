@@ -215,13 +215,16 @@ final class FinanceAdminReadService {
     private function teacherPaymentRows(string $start, string $end): array {
         global $wpdb;
         $rows = $wpdb->get_results($wpdb->prepare(
-            "SELECT statement.currency,COALESCE(SUM(statement.payable_amount_minor),0) amount_minor,
-                    COUNT(DISTINCT statement.teacher_id) teachers
+            "SELECT COALESCE(event.currency,statement.currency) currency,
+                    COALESCE(SUM(CASE WHEN event.event_type='payment_recorded'
+                                      THEN COALESCE(event.amount_minor,statement.payable_amount_minor)
+                                      ELSE -COALESCE(event.amount_minor,statement.payable_amount_minor) END),0) amount_minor,
+                    COUNT(DISTINCT CASE WHEN event.event_type='payment_recorded' THEN statement.teacher_id END) teachers
              FROM {$this->p}finance_statement_events event
              INNER JOIN {$this->p}finance_statements statement ON statement.id=event.statement_id
-             WHERE event.event_type='payment_recorded' AND event.to_state='paid'
+             WHERE event.event_type IN ('payment_recorded','payment_reversed') AND event.to_state IN ('paid','reversed')
                AND event.occurred_at>=%s AND event.occurred_at<%s
-             GROUP BY statement.currency",
+             GROUP BY COALESCE(event.currency,statement.currency)",
             $start, $end
         ));
         if ($wpdb->last_error !== '') throw new \RuntimeException('finance_monthly_activity_unavailable');

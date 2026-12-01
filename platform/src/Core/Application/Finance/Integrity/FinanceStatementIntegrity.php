@@ -73,8 +73,8 @@ final class FinanceStatementIntegrity {
         }
         if(count($currencies)>1)throw new \RuntimeException('currency_mismatch_for_statement');
         if($currencies!==array()&&!isset($currencies[(string)$statement->currency]))throw new \RuntimeException('currency_mismatch_for_statement');
-        // §10.5 rule 5: an `issued` statement can never carry a pending line.
-        if(in_array((string)$statement->state,array('issued','paid'),true)&&(int)$statement->pending_line_count>0)throw new \RuntimeException('statement_derivation_mismatch');
+        // §10.5 rule 5: an issued, paid or reversed statement can never carry a pending line.
+        if(in_array((string)$statement->state,array('issued','paid','reversed'),true)&&(int)$statement->pending_line_count>0)throw new \RuntimeException('statement_derivation_mismatch');
         $recomputed=array('total_line_count'=>$total,'payable_line_count'=>$payable,'payable_amount_minor'=>$amount,'non_payable_line_count'=>$nonPayable,'pending_line_count'=>$pending);
         foreach($recomputed as $key=>$value)if((int)$statement->{$key}!==(int)$value)throw new \RuntimeException('statement_totals_mismatch');
         if(!hash_equals((string)$statement->derivation_digest,self::derivationDigest($statement,$lines)))throw new \RuntimeException('statement_derivation_mismatch');

@@ -243,10 +243,15 @@ final class FinanceRule {
     public const CORRECTION_DIGEST_FIELDS=array('snapshot_id','lesson_id','corrected_rate_id','corrected_rate_version','corrected_rate_amount_minor','corrected_currency','corrected_derived_amount_minor','intro_policy_key','intro_policy_version','prior_snapshot_digest');
 
     /**
-     * Durable exception and refusal reasons (contract §5.2.1, 47 members).
+     * Durable exception and refusal reasons (contract §5.2.1, 48 members).
      *
      * Written to `finance_exceptions.reason_code`, to every refused command result, and to a
      * chain/event `reason_code` that records a refusal.
+     *
+     * `reconciliation_finding_open` is the debt a blocking reconciliation finding records (§11.1) and
+     * the refusal a statement issuance answers with while that debt is unresolved (§10.5 rule 9). It is
+     * not a finding code: the finding keeps its own vocabulary member, and this code is the one open
+     * row an operator resolves through the reconciliation resolution authority.
      */
     public const EXCEPTION_REASON_CODES=array(
         'finance_vocabulary_member_not_allowed','finance_parent_not_declared','finance_parent_not_live',
@@ -262,7 +267,7 @@ final class FinanceRule {
         'statement_supersession_required','statement_reversal_required','statement_totals_mismatch','statement_derivation_mismatch',
         'statement_owner_mismatch',
         'statement_timezone_representation_invalid','statement_payment_instant_invalid','statement_payment_evidence_invalid','lesson_stated_twice','lesson_not_finalised_in_period',
-        'currency_mismatch_for_statement','upstream_aggregate_invalid',
+        'currency_mismatch_for_statement','upstream_aggregate_invalid','reconciliation_finding_open',
     );
 
     /** Reconciliation finding codes written to `finance_reconciliation_findings.finding_code` (contract §5.2.1, 21 members). */

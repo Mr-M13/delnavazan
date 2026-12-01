@@ -19,11 +19,12 @@ namespace Delnavazan\Platform\Core\Application {
 }
 namespace {
     function get_current_user_id(): int { return 1; }
-    function current_user_can(string $capability): bool { return $capability === 'dzn_manage_payment_execution' || $capability === 'dzn_view_payment_execution_authority'; }
+    function current_user_can(string $capability): bool { return in_array($capability, array('dzn_manage_payment_execution','dzn_view_payment_execution_authority','dzn_ingest_commercial_payment_evidence'), true); }
     function wp_salt(string $scheme = 'auth'): string { return 'intro-payment-unit-test-key-material'; }
     function wp_json_encode($value, int $flags = 0) { return json_encode($value, $flags); }
 
     require_once dirname(__DIR__) . '/src/Core/Support/Identifier.php';
+    require_once dirname(__DIR__) . '/src/Core/Application/PaymentProvenance.php';
     require_once dirname(__DIR__) . '/src/Core/Application/PaymentExecution/PaymentExecutionIdempotency.php';
     require_once dirname(__DIR__) . '/src/Core/Application/PaymentExecution/PaymentExecutionSupport.php';
     require_once dirname(__DIR__) . '/src/Core/Application/PaymentExecution/StripeProviderMode.php';
@@ -79,63 +80,63 @@ namespace {
     $reference = (string) $repository->obligations[$created['obligation_id']]->reference_code;
     $assert($service->isIntroReference($reference), 'The generated intro reference must be recognised by webhook intake.');
 
-    $mismatch = $service->recordProviderEvent(array('reference' => $reference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroMismatch1', 'event_kind' => 'payment_succeeded', 'amount_minor' => 1, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s')));
+    $mismatch = $service->recordProviderEvent(array('reference' => $reference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroMismatch1', 'event_kind' => 'payment_succeeded', 'amount_minor' => 1, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live'));
     $assert($mismatch['accepted'] === false && $mismatch['reason'] === 'intro_payment_amount_mismatch', 'A wrong amount must be rejected, never mark paid.');
     $assert((string) $repository->obligations[$created['obligation_id']]->state === 'pending', 'Rejected amount must leave the obligation pending.');
     $assert(count($operatorRecords) === 1 && $operatorRecords[0]['reason'] === 'intro_payment_amount_mismatch' && $operatorRecords[0]['request_id'] === 11 && $operatorRecords[0]['obligation_id'] === $created['obligation_id'], 'A captured amount mismatch must leave one operator-visible record naming the obligation and the reason.');
     $assert(str_contains($operatorRecords[0]['detail'], 'kind=payment_succeeded') && str_contains($operatorRecords[0]['detail'], 'amount_minor=1'), 'The operator record must carry the fact that was refused, never a bare count.');
 
-    $failed = $service->recordProviderEvent(array('reference' => $reference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroFailed1', 'event_kind' => 'payment_failed', 'amount_minor' => 4000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s')));
+    $failed = $service->recordProviderEvent(array('reference' => $reference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroFailed1', 'event_kind' => 'payment_failed', 'amount_minor' => 4000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live'));
     $assert($failed['accepted'] === true, 'A verified failed payment event is recorded.');
     $assert((string) $repository->obligations[$created['obligation_id']]->failure_reason_code === 'payment_failed', 'Failed payment must be visible without marking paid.');
     $assert((string) $repository->obligations[$created['obligation_id']]->state === 'pending', 'Failed payment must remain retryable.');
-    $duplicate = $service->recordProviderEvent(array('reference' => $reference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroFailed1', 'event_kind' => 'payment_failed', 'amount_minor' => 4000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s')));
+    $duplicate = $service->recordProviderEvent(array('reference' => $reference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroFailed1', 'event_kind' => 'payment_failed', 'amount_minor' => 4000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live'));
     $assert($duplicate['idempotent'] === true && count($repository->events) === 2, 'A duplicate webhook event must not append another event.');
 
     // A verified payment after the obligation closed is rejected, but finance must see it.
     $repository->obligations[$created['obligation_id']]->state = 'expired';
-    $afterExpiry = $service->recordProviderEvent(array('reference' => $reference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroAfterExpiry1', 'event_kind' => 'payment_succeeded', 'amount_minor' => 4000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s')));
+    $afterExpiry = $service->recordProviderEvent(array('reference' => $reference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroAfterExpiry1', 'event_kind' => 'payment_succeeded', 'amount_minor' => 4000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live'));
     $assert($afterExpiry['accepted'] === false && $afterExpiry['reason'] === 'intro_payment_state_conflict', 'A payment after expiry must be rejected without moving the obligation.');
     $assert((string) $repository->obligations[$created['obligation_id']]->state === 'expired', 'The closed obligation must stay closed.');
     $alerts = \Delnavazan\Platform\Core\Application\PortalNotificationRecorder::$alerts;
     $assert(count($alerts) === 1, 'A captured payment after closure must alert finance once.');
     $alert = reset($alerts);
     $assert($alert['event_key'] === 'booking.payment_unreconciled.admin' && $alert['source_kind'] === 'intro_payment_unreconciled' && $alert['source_id'] === $created['obligation_id'] && $alert['variables']['reference'] === $reference, 'The alert must identify the obligation and its reference.');
-    $replay = $service->recordProviderEvent(array('reference' => $reference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroAfterExpiry1', 'event_kind' => 'payment_succeeded', 'amount_minor' => 4000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s')));
+    $replay = $service->recordProviderEvent(array('reference' => $reference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroAfterExpiry1', 'event_kind' => 'payment_succeeded', 'amount_minor' => 4000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live'));
     $assert($replay['idempotent'] === true && count(\Delnavazan\Platform\Core\Application\PortalNotificationRecorder::$alerts) === 1, 'A webhook retry must not duplicate the finance alert.');
     $assert(end($operatorRecords)['reason'] === 'intro_payment_state_conflict', 'The rejected captured payment must also leave an operator exception, on the retry as on the first delivery.');
 
     // ---------------------------------------------------------------- cumulative refunds
     $second = $service->ensureObligation(array('booking_request_id' => 12, 'confirmation_id' => 23, 'student_id' => 33, 'teacher_id' => 44, 'course_id' => 55, 'region_code' => 'AU', 'currency' => 'AUD', 'amount_minor' => 4000), 'intro-unit-refund');
     $refundReference = (string) $repository->obligations[$second['obligation_id']]->reference_code;
-    $paid = $service->recordProviderEvent(array('reference' => $refundReference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroPaid2', 'event_kind' => 'payment_succeeded', 'amount_minor' => 4000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s')));
+    $paid = $service->recordProviderEvent(array('reference' => $refundReference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroPaid2', 'event_kind' => 'payment_succeeded', 'amount_minor' => 4000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live'));
     $assert($paid['accepted'] === true && (string) $repository->obligations[$second['obligation_id']]->state === 'paid', 'A verified success must settle the obligation before any refund is judged.');
 
-    $partial = $service->recordProviderEvent(array('reference' => $refundReference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroRefund2A', 'refund_reference' => 're_IntroRefund2A', 'event_kind' => 'refund_recorded', 'amount_minor' => 1000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s')));
+    $partial = $service->recordProviderEvent(array('reference' => $refundReference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroRefund2A', 'refund_reference' => 're_IntroRefund2A', 'event_kind' => 'refund_recorded', 'amount_minor' => 1000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live'));
     $assert($partial['accepted'] === true, 'A partial refund is accepted evidence.');
     $assert((string) $repository->obligations[$second['obligation_id']]->state === 'paid', 'A partial refund must not claim the payment was fully refunded.');
     $assert((int) $repository->obligations[$second['obligation_id']]->refunded_amount_minor === 1000, 'A partial refund must record its cumulative refunded amount.');
     $assert($repository->obligations[$second['obligation_id']]->refunded_at === null, 'A partial refund must not stamp a full refund instant.');
 
-    $partialDelivery = $service->recordProviderEvent(array('reference' => $refundReference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroRefund2A2', 'refund_reference' => 're_IntroRefund2A', 'event_kind' => 'refund_recorded', 'amount_minor' => 1000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s')));
+    $partialDelivery = $service->recordProviderEvent(array('reference' => $refundReference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroRefund2A2', 'refund_reference' => 're_IntroRefund2A', 'event_kind' => 'refund_recorded', 'amount_minor' => 1000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live'));
     $assert($partialDelivery['idempotent'] === true, 'The second delivery of one refund object must be idempotent even when its event id differs.');
     $assert((int) $repository->obligations[$second['obligation_id']]->refunded_amount_minor === 1000, 'A re-delivered refund object must never be counted twice.');
 
-    $more = $service->recordProviderEvent(array('reference' => $refundReference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroRefund2B', 'refund_reference' => 're_IntroRefund2B', 'event_kind' => 'refund_recorded', 'amount_minor' => 1500, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s')));
+    $more = $service->recordProviderEvent(array('reference' => $refundReference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroRefund2B', 'refund_reference' => 're_IntroRefund2B', 'event_kind' => 'refund_recorded', 'amount_minor' => 1500, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live'));
     $assert($more['accepted'] === true && (int) $repository->obligations[$second['obligation_id']]->refunded_amount_minor === 2500, 'Successive partial refunds must accumulate.');
 
-    $over = $service->recordProviderEvent(array('reference' => $refundReference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroRefund2C', 'refund_reference' => 're_IntroRefund2C', 'event_kind' => 'refund_recorded', 'amount_minor' => 1600, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s')));
+    $over = $service->recordProviderEvent(array('reference' => $refundReference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroRefund2C', 'refund_reference' => 're_IntroRefund2C', 'event_kind' => 'refund_recorded', 'amount_minor' => 1600, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live'));
     $assert($over['accepted'] === false && $over['reason'] === 'intro_payment_refund_exceeds_amount', 'A refund above the remaining captured amount must be refused.');
     $assert((int) $repository->obligations[$second['obligation_id']]->refunded_amount_minor === 2500 && (string) $repository->obligations[$second['obligation_id']]->state === 'paid', 'A refused over-refund must leave the recorded amount and state untouched.');
     $assert(end($operatorRecords)['reason'] === 'intro_payment_refund_exceeds_amount', 'A refused refund must reach the operator, not only the evidence table.');
 
     // A failed event against a paid obligation is a conflict, never an accepted fact.
-    $failedAgainstPaid = $service->recordProviderEvent(array('reference' => $refundReference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroFailed2', 'event_kind' => 'payment_failed', 'amount_minor' => 4000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s')));
+    $failedAgainstPaid = $service->recordProviderEvent(array('reference' => $refundReference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroFailed2', 'event_kind' => 'payment_failed', 'amount_minor' => 4000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live'));
     $assert($failedAgainstPaid['accepted'] === false && $failedAgainstPaid['reason'] === 'intro_payment_state_conflict', 'A failed event against a paid obligation must be refused.');
     $assert((string) $repository->obligations[$second['obligation_id']]->state === 'paid' && $repository->obligations[$second['obligation_id']]->failure_reason_code === null, 'The paid obligation must not be rewritten by a failed event.');
     $assert(end($operatorRecords)['reason'] === 'intro_payment_state_conflict' && str_contains(end($operatorRecords)['detail'], 'kind=payment_failed'), 'A failed-versus-paid conflict must be visible to the operator.');
 
-    $full = $service->recordProviderEvent(array('reference' => $refundReference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroRefund2D', 'refund_reference' => 're_IntroRefund2D', 'event_kind' => 'refund_recorded', 'amount_minor' => 1500, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s')));
+    $full = $service->recordProviderEvent(array('reference' => $refundReference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroRefund2D', 'refund_reference' => 're_IntroRefund2D', 'event_kind' => 'refund_recorded', 'amount_minor' => 1500, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live'));
     $assert($full['accepted'] === true && (string) $repository->obligations[$second['obligation_id']]->state === 'refunded', 'Refunds that cover the captured amount must close the obligation as refunded.');
     $assert((int) $repository->obligations[$second['obligation_id']]->refunded_amount_minor === 4000 && $repository->obligations[$second['obligation_id']]->refunded_at !== null, 'A fully refunded obligation must record its full amount and the refund instant.');
 
@@ -211,7 +212,7 @@ namespace {
     $recoveryStripe->retrieveResult = $providerFacts;
     $recoveryStripe->eventResult = array(
         'state' => 'found', 'mode' => 'test', 'provider_reference' => 'evt_IntroRecovered1',
-        'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'amount_minor' => 4000, 'currency' => 'AUD',
+        'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live', 'amount_minor' => 4000, 'currency' => 'AUD',
         'obligation_reference' => $recoveryReference, 'attempt_uid' => $recoveryUid,
         'account_reference' => 'stripe_test', 'reason_code' => null,
     );
@@ -341,6 +342,49 @@ namespace {
     );
     $assert($checkoutRequest instanceof \Delnavazan\Platform\Core\Application\Checkout\CheckoutRequest, 'Checkout must build one provider-neutral request.');
     $assert($checkoutRequest->amountMinor() === 4000 && $checkoutRequest->currency() === 'AUD' && $checkoutRequest->obligationId() === $sourced['obligation_id'], 'The checkout amount and currency must come from the recorded obligation, never from a re-resolved price.');
+
+    // ------------------------------------------------- provenance: test, live, manual and unproven
+    // A test-mode payment is a real fact, but it is marked as test so no live total can consume it.
+    $testMode = $service->ensureObligation(array('booking_request_id' => 14, 'confirmation_id' => 25, 'student_id' => 33, 'teacher_id' => 44, 'course_id' => 55, 'region_code' => 'AU', 'currency' => 'AUD', 'amount_minor' => 4000), 'intro-unit-test-mode');
+    $testReference = (string) $repository->obligations[$testMode['obligation_id']]->reference_code;
+    $testEvent = $service->recordProviderEvent(array('reference' => $testReference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroTestMode1', 'event_kind' => 'payment_succeeded', 'amount_minor' => 4000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'test'));
+    $assert($testEvent['accepted'] === true, 'A verified test-mode payment must still settle through the existing pre-launch path.');
+    $testRows = array_values(array_filter($repository->events, static fn($row) => (string) $row->provider_event_reference_digest === \Delnavazan\Platform\Core\Application\PaymentExecution\PaymentExecutionIdempotency::eventReference('evt_IntroTestMode1')));
+    $assert(count($testRows) === 1 && (string) $testRows[0]->provider_mode === 'test', 'Intro payment evidence must record its proven test mode.');
+    $assert((string) $repository->obligations[$testMode['obligation_id']]->provider_mode === 'test', 'A test-mode intro payment fact must carry the test marker.');
+
+    $liveMode = $service->ensureObligation(array('booking_request_id' => 15, 'confirmation_id' => 26, 'student_id' => 33, 'teacher_id' => 44, 'course_id' => 55, 'region_code' => 'AU', 'currency' => 'AUD', 'amount_minor' => 4000), 'intro-unit-live-mode');
+    $liveReference = (string) $repository->obligations[$liveMode['obligation_id']]->reference_code;
+    $liveEvent = $service->recordProviderEvent(array('reference' => $liveReference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroLiveMode1', 'event_kind' => 'payment_succeeded', 'amount_minor' => 4000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live'));
+    $assert($liveEvent['accepted'] === true, 'A verified live payment must settle.');
+    $assert((string) $repository->obligations[$liveMode['obligation_id']]->provider_mode === 'live', 'A live intro payment fact must be marked live.');
+
+    // An unproven mode fails closed and writes nothing, instead of being guessed as live.
+    $unproven = $service->ensureObligation(array('booking_request_id' => 16, 'confirmation_id' => 27, 'student_id' => 33, 'teacher_id' => 44, 'course_id' => 55, 'region_code' => 'AU', 'currency' => 'AUD', 'amount_minor' => 4000), 'intro-unit-unproven-mode');
+    $unprovenReference = (string) $repository->obligations[$unproven['obligation_id']]->reference_code;
+    $eventsBefore = count($repository->events);
+    $refusedMode = false;
+    try {
+        $service->recordProviderEvent(array('reference' => $unprovenReference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroUnproven1', 'event_kind' => 'payment_succeeded', 'amount_minor' => 4000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s')));
+    } catch (InvalidArgumentException $error) {
+        $refusedMode = $error->getMessage() === 'Controlled provider mode required';
+    }
+    $assert($refusedMode && count($repository->events) === $eventsBefore, 'Missing provider provenance must fail closed, not label the fact live.');
+    $invalidMode = false;
+    try {
+        $service->recordProviderEvent(array('reference' => $unprovenReference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroUnproven2', 'event_kind' => 'payment_succeeded', 'amount_minor' => 4000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'sandbox'));
+    } catch (InvalidArgumentException $error) {
+        $invalidMode = $error->getMessage() === 'Controlled provider mode required';
+    }
+    $assert($invalidMode && count($repository->events) === $eventsBefore, 'An uncontrolled provider mode must be refused.');
+    $assert((string) $repository->obligations[$unproven['obligation_id']]->state === 'pending', 'A refused unproven mode must leave the obligation pending.');
+
+    // Staff-recorded offline money is explicit `manual`, never an unproven guess.
+    $manual = $service->recordManualSettlement((string) $repository->obligations[$unproven['obligation_id']]->uid, array('evidence_reference' => 'bank-transfer-synthetic-1', 'provider_occurred_at' => gmdate('Y-m-d H:i:s')), 'intro-unit-manual-command');
+    $assert($manual['accepted'] === true && $manual['manual'] === true, 'A manual intro settlement must keep working.');
+    $assert((string) $repository->obligations[$unproven['obligation_id']]->provider_mode === 'manual', 'A manual intro settlement must be marked manual, not live or test.');
+    $manualRows = array_values(array_filter($repository->events, static fn($row) => (string) $row->provider_key === 'manual'));
+    $assert(count($manualRows) === 1 && (string) $manualRows[0]->provider_mode === 'manual', 'Manual intro evidence must record its explicit provenance.');
 
     echo "intro-payment-unit: OK\n";
 }

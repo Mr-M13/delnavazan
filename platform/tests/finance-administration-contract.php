@@ -703,6 +703,25 @@ catch (RuntimeException $error) { $conflict = $error->getMessage() === 'command_
 $assert($conflict, 'A command key reused for a different bundle must be refused');
 $assert($db->count('finance_regional_prices') === 3 && $db->count('platform_audit_events') === 3, 'A refused replay must leave the committed bundle untouched');
 
+// ---------------------------------------------------------------- test-mode settlement provenance
+$provenance = $read('src/Core/Application/PaymentProvenance.php');
+$commercial = $read('src/Core/Application/CommercialPaymentService.php');
+$intake = $read('src/Core/Application/PaymentExecution/PaymentEventIntakeService.php');
+$statementRepo = $read('src/Core/Infrastructure/Repository/FinanceStatementRepository.php');
+$receipts = $read('src/Core/Application/Finance/Reporting/StudentReceiptsReportService.php');
+$adminRead = $read('src/Core/Application/Finance/Read/FinanceAdminReadService.php');
+$export = $read('src/Core/Application/Finance/FinanceExportService.php');
+$intro = $read('src/Core/Application/Finance/Intro/IntroPaymentService.php');
+$contains($provenance, array("const TEST='test'", "const LIVE='live'", "const MANUAL='manual'", "const UNKNOWN='unknown'", 'LIVE_REVENUE_MODES', 'providerMode(', 'isLiveRevenue(', 'liveRevenueSql('), 'Payment provenance must be one controlled value with an explicit fail-closed unknown');
+$contains($migration, array("'089_test_mode_settlement_marker'", 'install_test_mode_settlement_marker', 'verify_test_mode_settlement_marker_schema', "provider_mode varchar(16) NOT NULL DEFAULT 'unknown'", "provider_mode NOT IN ('test','live','manual','platform','unknown')"), 'Migration 089 must add a controlled, non-null provenance column and verify it');
+$assert(str_contains($platform, "DZN_PLATFORM_SCHEMA_VERSION', '61'"), 'The provenance migration is additive and does not bump the package schema version');
+$contains($commercial, array("PaymentProvenance::storedMode", "===PaymentProvenance::UNKNOWN", "'provider_mode'=>\$providerMode", "'provider_mode'=>PaymentProvenance::PLATFORM", 'insertSettlement', 'insertFact'), 'Commercial evidence, facts and settlements must record the proven mode at ingestion');
+$contains($intake, array('providerModeForEvent', "'provider_mode'=>\$providerMode"), 'Verified webhook intake must pass the account-proven mode into every evidence path');
+$contains($intro, array('PaymentProvenance::providerMode', "'provider_mode' => \$providerMode", 'PaymentProvenance::MANUAL', 'PaymentProvenance::UNKNOWN'), 'Intro payment obligations and events must record test, live or manual provenance');
+$contains($statementRepo, array("settlement.provider_mode NOT IN ('live','manual','platform')", 'commercial_term_funding_plans plan'), 'A test or unproven settlement must not make its Term eligible for a teacher statement');
+$contains($receipts, array('excluded_totals', 'excluded_row_count', 'live_revenue', 'PaymentProvenance::isLiveRevenue'), 'A test-mode receipt must stay queryable but be excluded from live totals');
+$contains($adminRead, array("evidence.provider_mode IN ('live','manual','platform')", "event.provider_mode IN ('live','manual','platform')", 'monthlyActivity'), 'Monthly live totals must exclude test and unproven settlements');
+$contains($export, array('settlement.provider_mode', "'provider_mode'"), 'Payment exports must expose provenance and never hide test evidence');
 // ---------------------------------------------------------------------------------------------
 // Finance policy save atomicity: record + supersede in one transaction, one active version.
 //

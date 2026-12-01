@@ -91,7 +91,7 @@ $offerFor=function(array $scenario,int $productId,string $label,bool $twoInstalm
 };
 $settle=function(array $offer,string $reference,int $amount) use($payments):array{
     return $payments->ingest(array(
-        'provider_key'=>'synthetic_provider','provider_reference'=>$reference,'evidence_kind'=>'success',
+        'provider_key'=>'synthetic_provider','provider_mode'=>'live','provider_reference'=>$reference,'evidence_kind'=>'success',
         'amount_minor'=>(string)$amount,'currency'=>$offer['currency'],
         'obligation_reference'=>$offer['offer_uid'].':1','provider_occurred_at'=>gmdate('Y-m-d H:i:s'),
         'evidence_channel'=>'provider_evidence','evidence_reference'=>'evidence-'.$reference,'evidence_at'=>gmdate('Y-m-d H:i:s'),
@@ -182,7 +182,7 @@ dzn_promo_assert((string)$readA['obligations'][0]['offer_uid']===(string)$applie
 dzn_promo_assert($readA['obligations'][0]['offer_has_promotion']===true&&(int)$readA['obligations'][0]['amount_minor']===22500,'the read seam must expose the confirmed discounted amount');
 
 // A verified payment against the superseded obligation is preserved but refused.
-$stale=$payments->ingest(array('provider_key'=>'synthetic_provider','provider_reference'=>'promo-a-stale','evidence_kind'=>'success','amount_minor'=>'25000','currency'=>'AUD','obligation_reference'=>$offerA['offer_uid'].':1','provider_occurred_at'=>gmdate('Y-m-d H:i:s'),'evidence_channel'=>'provider_evidence','evidence_reference'=>'evidence-promo-a-stale','evidence_at'=>gmdate('Y-m-d H:i:s')),dzn_promo_key('promo-a-stale'));
+$stale=$payments->ingest(array('provider_key'=>'synthetic_provider','provider_mode'=>'live','provider_reference'=>'promo-a-stale','evidence_kind'=>'success','amount_minor'=>'25000','currency'=>'AUD','obligation_reference'=>$offerA['offer_uid'].':1','provider_occurred_at'=>gmdate('Y-m-d H:i:s'),'evidence_channel'=>'provider_evidence','evidence_reference'=>'evidence-promo-a-stale','evidence_at'=>gmdate('Y-m-d H:i:s')),dzn_promo_key('promo-a-stale'));
 dzn_promo_assert($stale['processing_state']==='rejected'&&$stale['reason_code']==='invalid_or_expired_offer','a superseded offer must never settle');
 dzn_promo_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_obligation_settlements WHERE obligation_id=%d",(int)$offerA['obligations'][0]['obligation_id']))===0,'a stale checkout payment must not create settlement truth');
 
@@ -191,7 +191,7 @@ $settledA=$settle($appliedA,'promo-a-current',22500);
 dzn_promo_assert($settledA['processing_state']==='accepted','the discounted obligation must settle at the authorised amount');
 $redemptionA=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_promotion_redemptions WHERE offer_id=%d",(int)$appliedA['offer_id']));
 dzn_promo_assert($redemptionA!==null&&(string)$redemptionA->state==='consumed'&&(int)$redemptionA->promotion_id===(int)$pct10['promotion_id'],'settlement must consume the exact promotion snapshot');
-$duplicateA=$payments->ingest(array('provider_key'=>'synthetic_provider','provider_reference'=>'promo-a-current','evidence_kind'=>'success','amount_minor'=>'22500','currency'=>'AUD','obligation_reference'=>$appliedA['offer_uid'].':1','provider_occurred_at'=>gmdate('Y-m-d H:i:s'),'evidence_channel'=>'provider_evidence','evidence_reference'=>'evidence-promo-a-current','evidence_at'=>gmdate('Y-m-d H:i:s')),dzn_promo_key('promo-a-duplicate'));
+$duplicateA=$payments->ingest(array('provider_key'=>'synthetic_provider','provider_mode'=>'live','provider_reference'=>'promo-a-current','evidence_kind'=>'success','amount_minor'=>'22500','currency'=>'AUD','obligation_reference'=>$appliedA['offer_uid'].':1','provider_occurred_at'=>gmdate('Y-m-d H:i:s'),'evidence_channel'=>'provider_evidence','evidence_reference'=>'evidence-promo-a-current','evidence_at'=>gmdate('Y-m-d H:i:s')),dzn_promo_key('promo-a-duplicate'));
 dzn_promo_assert($duplicateA['idempotent']===true,'a duplicate verified webhook must converge');
 dzn_promo_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_promotion_redemptions WHERE promotion_id=%d",(int)$pct10['promotion_id']))===1,'a duplicate webhook must not duplicate redemption');
 dzn_promo_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_obligation_settlements s INNER JOIN {$p}commercial_offer_obligations o ON o.id=s.obligation_id WHERE o.offer_id=%d",(int)$appliedA['offer_id']))===1,'a duplicate webhook must not duplicate settlement');

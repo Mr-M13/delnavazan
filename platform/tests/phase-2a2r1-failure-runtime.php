@@ -97,7 +97,7 @@ $purchasesBefore=$count('commercial_purchases');
 $unattributedReference='prov-fail-unattributed';
 $ingestUnattributed=static function(string $reference):array{
     return (new \Delnavazan\Platform\Core\Application\CommercialPaymentService())->ingest(array(
-        'provider_key'=>'synthetic_provider','provider_reference'=>$reference,'evidence_kind'=>'success',
+        'provider_key'=>'synthetic_provider','provider_mode'=>'live','provider_reference'=>$reference,'evidence_kind'=>'success',
         'amount_minor'=>'100','currency'=>'AUD','obligation_reference'=>'unknown-offer-reference:1',
         'provider_occurred_at'=>gmdate('Y-m-d H:i:s'),'evidence_channel'=>'provider_evidence',
         'evidence_reference'=>'evidence-'.$reference,'evidence_at'=>gmdate('Y-m-d H:i:s'),

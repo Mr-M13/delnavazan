@@ -389,6 +389,7 @@ final class ManualRefundService {
             'currency' => (string) $reservation->currency,
             'obligation_reference' => $this->obligationReference($reservation),
             'provider_occurred_at' => (string) $reservation->refunded_on,
+            'provider_mode' => 'manual',
             'evidence_channel' => 'staff_record',
             'evidence_reference' => 'refund-reservation:' . (string) $reservation->uid,
             'evidence_at' => gmdate('Y-m-d H:i:s'),

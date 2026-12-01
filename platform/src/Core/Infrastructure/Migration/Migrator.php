@@ -4324,12 +4324,12 @@ final class Migrator {
 					// A detail that recorded no eligible second restates zero from its own facts, so only a
 					// paying row is reported for operator correction.
 					if((int)$row->eligible_seconds>0){
-						\Delnavazan\Platform\Core\Application\Finance\FinanceSupport::audit($table,$id,'golden_hour_window_definition_review_required',0,'golden-hour-window-review:'.$id,null,$now,substr($label,0,190));
+						\Delnavazan\Platform\Core\Application\Finance\FinanceSupport::audit('finance_golden_hour_details',$id,'golden_hour_window_definition_review_required',0,'golden-hour-window-review:'.$id,null,$now,substr($label,0,190));
 					}
 					continue;
 				}
 				if($wpdb->update($table,array('window_definitions'=>wp_json_encode($restored)),array('id'=>$id))===false)throw new \RuntimeException('Golden-hour window-definition repair failed');
-				\Delnavazan\Platform\Core\Application\Finance\FinanceSupport::audit($table,$id,'golden_hour_window_definitions_repaired',0,'golden-hour-window-repair:'.$id,null,$now,substr($label.';repaired_windows='.count($restored),0,190));
+				\Delnavazan\Platform\Core\Application\Finance\FinanceSupport::audit('finance_golden_hour_details',$id,'golden_hour_window_definitions_repaired',0,'golden-hour-window-repair:'.$id,null,$now,substr($label.';repaired_windows='.count($restored),0,190));
 			}
 		}while(count($rows)===500);
 	}

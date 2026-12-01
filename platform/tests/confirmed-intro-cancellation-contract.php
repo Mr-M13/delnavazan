@@ -80,6 +80,14 @@ $postIntroRepo = $read('src/Core/Infrastructure/Repository/PostIntroRepository.p
 $expect(str_contains($postIntroRepo, 'function auditEventByKey(') && str_contains($postIntroRepo, 'platform_audit_events'), 'The reversal needs its audit key lookup for an idempotent replay');
 $expect(str_contains($controller, "'intro_no_show_reversal'") && str_contains($controller, 'IntroNoShowReversalService') && str_contains($controller, 'continuation_window_expired') && str_contains($controller, "empty(\$post['acknowledge'])"), 'The admin command must exist, require acknowledgement and explain an expired continuation window honestly');
 $expect(str_contains($view, 'noShowReversalForm') && str_contains($view, "'intro_no_show_reversal'") && str_contains($view, '->assess(') && str_contains($view, 'Reverse the recorded no-show'), 'The reversal control must render only from the read-only assessment of a reversible no-show');
+// The same mistake has a second shape: the workspace records an outcome without closing the
+// booking, so nothing was replaced and nothing may be restored. That shape must prove itself
+// separately and must never borrow the closure evidence.
+$expect(str_contains($reversal, 'public static function recordedDecision(array $state): string'), 'A no-show recorded without closing the booking needs its own pure decision');
+$expect(str_contains($reversal, "if ((string) \$confirmation->state !== 'confirmed')") && str_contains($reversal, "!empty(\$state['cancellation'])") && str_contains($reversal, "resolution_state !== 'teacher_confirmed'"), 'A recorded-outcome reversal must require a still confirmed confirmation, no closure row and the confirmed-booking resolution');
+$expect(str_contains($reversal, "\$closed = (string) \$confirmation->state === 'cancelled'") && str_contains($reversal, 'if ($closed)') && str_contains($reversal, '$this->restoreClosure('), 'Only a closure may restore records; a recorded outcome must skip every transition');
+$expect(str_contains($reversal, "'reversal_basis'") && str_contains($reversal, "'closure_evidence'") && str_contains($reversal, "'recorded_outcome'") && str_contains($reversal, "(int) (\$cancellation->id ?? 0)"), 'The reversal audit must record which evidence shape it used and tolerate a reversal with no closure row');
+$expect(str_contains($view, 'The confirmed booking is still in place, so only the recorded outcome is wrong'), 'The operator surface must explain the recorded-outcome shape without claiming a closure was reopened');
 foreach (array('request_missing', 'request_unavailable', 'not_applicable', 'booking_missing', 'evidence_missing', 'not_a_no_show', 'not_a_confirmed_closure', 'previous_state_invalid', 'outcome_missing', 'outcome_mismatch', 'preparation_missing', 'outside_scope', 'note_required') as $suffix) {
     $expect(str_contains($refusalCopy, "'intro_no_show_reversal_" . $suffix . "'"), 'Missing operator sentence for intro_no_show_reversal_' . $suffix);
 }

@@ -513,16 +513,21 @@ final class EnrolmentWorkspaceView {
         $primaryOperation = $journey !== null ? (string) $journey['primary']['operation'] : '';
         $closedStatus = in_array($journeyStatus, array('declined', 'closed'), true);
         $activeStatuses = in_array($journeyStatus, array('identity', 'new', 'awaiting_teacher', 'needs_review'), true);
+        // A no-show recorded by mistake is the one outcome this page can correct. Compute that
+        // once: the case may be a closed closure or a still-confirmed booking with a wrong outcome.
+        $reversal = null;
+        if (!empty($case['outcome']) && (string) $case['outcome']['outcome'] === 'student_no_show'
+            && current_user_can('dzn_manage_post_intro_automation') && current_user_can('dzn_manage_booking_request_coordination')) {
+            $reversal = (new IntroNoShowReversalService())->assess((int) $case['id']);
+        }
+        $reversible = $reversal !== null && $reversal['applicable'];
         if ($closedStatus) {
-            // A no-show recorded by mistake is the one closure this page can correct, and only
-            // while its own evidence still describes a reversible mistake.
-            $reversal = null;
-            if (!empty($case['outcome']) && (string) $case['outcome']['outcome'] === 'student_no_show'
-                && current_user_can('dzn_manage_post_intro_automation') && current_user_can('dzn_manage_booking_request_coordination')) {
-                $reversal = (new IntroNoShowReversalService())->assess((int) $case['id']);
-            }
-            if ($reversal !== null && $reversal['applicable']) {
-                echo '<p class="dzn-inline-note">This request is closed with a Student no-show. If that no-show was recorded by mistake, reverse it below to restore the confirmed booking.</p>';
+            // A no-show recorded by mistake is the one outcome this page can correct, and only
+            // while its own evidence still describes a reversible mistake. It is either a
+            // closure the coordination authority wrote, or an outcome recorded on a booking that
+            // is still confirmed; assess() decides which shape applies.
+            if ($reversible) {
+                echo '<p class="dzn-inline-note">A Student no-show is recorded on this request. If that no-show was recorded by mistake, reverse it below to restore the confirmed booking.</p>';
                 self::noShowReversalForm($case);
             } else {
                 echo '<p class="dzn-inline-note">This request is closed; review the history below. No further action applies.</p>';
@@ -540,6 +545,10 @@ final class EnrolmentWorkspaceView {
         if ($case['confirmed'] && empty($case['outcome']) && current_user_can('dzn_manage_post_intro_automation')) self::outcomeForm($case);
         if ($case['confirmed'] && empty($case['outcome']) && !current_user_can('dzn_manage_post_intro_automation')) echo '<p>Outcome recording requires post-intro automation access.</p>';
         if ($case['confirmed'] && !empty($case['outcome'])) echo '<p class="dzn-inline-note">The introductory outcome is recorded as <strong>' . esc_html((string) $case['outcome']['label']) . '</strong>. The post-intro decision is shown above.</p>';
+        if ($reversible) {
+            echo '<p class="dzn-inline-note">The confirmed booking is still in place, so only the recorded outcome is wrong. Reversing it resumes the continuation and its payment invitation. No attendance is invented and nothing is deleted.</p>';
+            self::noShowReversalForm($case);
+        }
         }
         echo '</div></details>';
         if (!$case['confirmed'] && !in_array($case['stage_key'], array('identity', 'provisioning_pending', 'provisioning_failed', 'intro_payment_pending'), true)) echo '<p class="description">A normal confirmed match requires an active central Google organizer and provider projection. No control on this page invents either.</p>';
@@ -777,7 +786,7 @@ final class EnrolmentWorkspaceView {
      */
     private static function noShowReversalForm(array $case): void {
         echo '<details class="dzn-action-panel dzn-action-panel--danger" id="dzn-intro-no-show-reversal"><summary><strong>Reverse the recorded no-show</strong><br><small>Administrator action. Restores the confirmed booking and resumes the normal continuation, including the payment invitation when the continuation window is still open.</small></summary><div class="dzn-action-panel__body">';
-        echo '<p class="dzn-inline-note"><strong>Use this only when the no-show was recorded by mistake.</strong> The confirmation, the request state and the coordination case the no-show closed are restored, and the continuation workflow resumes from the confirmed booking. No attendance is invented and nothing is deleted: the closure stays in the history with a reversal audit event.</p>';
+        echo '<p class="dzn-inline-note"><strong>Use this only when the no-show was recorded by mistake.</strong> Nothing is edited by hand: a no-show that closed the booking restores exactly the states the closure recorded, and a no-show recorded while the booking is still confirmed is simply corrected. The continuation workflow then resumes from the confirmed booking. No attendance is invented and nothing is deleted: the original record stays in the history with a reversal audit event.</p>';
         echo '<p class="description">This is not a rebooking. If the Student genuinely did not attend, record the outcome again afterwards, or start a new introductory request.</p>';
         self::formStart('intro_no_show_reversal', array('request_id' => (int) $case['id']));
         echo '<p><label>Why was the no-show recorded by mistake?<textarea name="note" rows="3" maxlength="500" required placeholder="What happened, and who confirmed the mistake"></textarea></label></p>';

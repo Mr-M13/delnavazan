@@ -399,9 +399,9 @@ final class EnrolmentWorkspaceController {
                 return 'Introductory stage recorded as completed administratively (' . $completionState . '; provider event: ' . $providerState . '). '
                     . 'The normal continuation now runs: the payment invitation is prepared and no class exists until the payment is verified.';
             case 'intro_no_show_reversal':
-                // A no-show recorded by mistake is reversed through the closure evidence it wrote:
-                // the confirmation, the delivery and the request return to the states the confirmed
-                // booking held, the coordination case reopens, and the continuation is resumed.
+                // A no-show recorded by mistake is reversed from the record it wrote. A closure
+                // restores the states its evidence row kept; an outcome recorded on a still
+                // confirmed booking is simply corrected. Either way the continuation resumes.
                 self::requireCap('dzn_manage_post_intro_automation');
                 self::requireCap('dzn_manage_booking_request_coordination');
                 if ($requestId < 1) throw new \InvalidArgumentException('intro_no_show_reversal_request_missing');
@@ -411,13 +411,13 @@ final class EnrolmentWorkspaceController {
                 $reversal = (new \Delnavazan\Platform\Core\Application\IntroNoShowReversalService())->reverse($requestId, 'intro-no-show-reversal-' . $idempotency, $reversalNote);
                 $reversalSuffix = !empty($reversal['replayed']) ? ' (this command was already applied)' : '';
                 if ((string) ($reversal['preparation_state'] ?? '') === 'prepared') {
-                    return 'No-show reversed' . $reversalSuffix . ': the confirmed booking, its outcome and its coordination case are restored, and the payment invitation is queued. No attendance evidence was invented and nothing was deleted.';
+                    return 'No-show reversed' . $reversalSuffix . ': the outcome is corrected back to delivered on the confirmed booking, and the payment invitation is queued. No attendance evidence was invented and nothing was deleted.';
                 }
                 if ((string) ($reversal['exception_code'] ?? '') === 'continuation_window_expired') {
-                    return 'No-show reversed' . $reversalSuffix . ': the confirmed booking and its outcome are restored. The six-day continuation window has closed, so the automatic payment invitation cannot be issued on this request; create a new introductory booking for the Student.';
+                    return 'No-show reversed' . $reversalSuffix . ': the outcome is corrected and the confirmed booking is preserved, but the six-day continuation window has closed, so the automatic payment invitation cannot be issued on this request; create a new introductory booking for the Student.';
                 }
                 $reversalState = (string) ($reversal['preparation_state'] ?? '');
-                return 'No-show reversed' . $reversalSuffix . ': the confirmed booking and its outcome are restored. The continuation is now '
+                return 'No-show reversed' . $reversalSuffix . ': the outcome is corrected on the confirmed booking. The continuation is now '
                     . ($reversalState !== '' ? $reversalState : 'pending') . ' and the payment invitation follows its normal state.';
             case 'retry_booking_projection':
                 self::requireCap('dzn_manage_booking_request_coordination');

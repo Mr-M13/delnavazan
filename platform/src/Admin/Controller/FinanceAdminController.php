@@ -186,7 +186,6 @@ final class FinanceAdminController {
                 }
                 (new GoldenHourPolicyService())->save(GoldenHourRule::GLOBAL_IRAN_KEY, array(
                     'enabled' => !empty($current['enabled']) ? '1' : '',
-                    'timezone' => GoldenHourRule::GLOBAL_IRAN_TIMEZONE,
                     'rules' => $rules,
                     'effective_from' => gmdate('Y-m-d H:i:s'),
                     'effective_until' => '',
@@ -201,7 +200,6 @@ final class FinanceAdminController {
                 $rules = array_values($rules);
                 (new GoldenHourPolicyService())->save(GoldenHourRule::GLOBAL_IRAN_KEY, array(
                     'enabled' => $rules !== array() && !empty($current['enabled']) ? '1' : '',
-                    'timezone' => GoldenHourRule::GLOBAL_IRAN_TIMEZONE,
                     'rules' => $rules,
                     'effective_from' => gmdate('Y-m-d H:i:s'),
                     'effective_until' => '',
@@ -2115,15 +2113,17 @@ final class FinanceAdminController {
         $current = $service->latest(GoldenHourRule::GLOBAL_IRAN_KEY);
         $rules = self::goldenRules($current);
         $history = (new \Delnavazan\Platform\Core\Infrastructure\Repository\FinanceSettingsRepository())->history(GoldenHourRule::POLICY_KEY_PREFIX . GoldenHourRule::GLOBAL_IRAN_KEY);
+        $policyTimezone = trim((string) ($current['timezone'] ?? ''));
+        if ($policyTimezone === '') $policyTimezone = GoldenHourRule::GLOBAL_IRAN_TIMEZONE;
         $maxBonus = (int)($current['bonus_basis_points'] ?? 0);
         foreach ($rules as $rule) $maxBonus = max($maxBonus, (int)($rule['bonus_basis_points'] ?? 0));
         echo '<section id="golden-hour-pay" class="dzn-finance-golden"><h3>Golden-hour pay bonus · Iran</h3>';
-        echo '<p>Configure editable local-time rows in <strong>Asia/Tehran</strong>. Each row has weekday(s), a start and finish time, a bonus percentage and an effective date. A row may cross midnight, for example <code>22:00–02:00</code>. Overlaps are refused. The policy applies to otherwise payable lessons only; completed, approved or paid compensation is never rewritten.</p>';
+        echo '<p>Configure editable local-time rows in <strong>' . esc_html($policyTimezone) . '</strong>. The time zone is the policy\'s recorded setting and cannot be changed by this form. Each row has weekday(s), a start and finish time, a bonus percentage and an effective date. A row may cross midnight, for example <code>22:00–02:00</code>. Overlaps are refused. A spring-forward window that does not exist pays nothing. The policy applies to otherwise payable lessons only; completed, approved or paid compensation is never rewritten.</p>';
         if (!$canManage) {
             echo '<p class="description">Golden-hour changes require teacher-rate authority. Coverage-dashboard access alone is not sufficient.</p>';
         } else {
             echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-golden-card" onsubmit="return confirm(\'Save these effective-dated Iran golden-hour rules? Committed compensation will not be rewritten.\')">';
-            echo '<input type="hidden" name="action" value="dzn_finance_settings"><input type="hidden" name="finance_operation" value="save_golden_hour_policy"><input type="hidden" name="golden_area" value="' . esc_attr(GoldenHourRule::GLOBAL_IRAN_KEY) . '"><input type="hidden" name="golden_timezone" value="' . esc_attr(GoldenHourRule::GLOBAL_IRAN_TIMEZONE) . '"><input type="hidden" name="golden_effective_from" value="' . esc_attr(gmdate('Y-m-d H:i:s')) . '">';
+            echo '<input type="hidden" name="action" value="dzn_finance_settings"><input type="hidden" name="finance_operation" value="save_golden_hour_policy"><input type="hidden" name="golden_area" value="' . esc_attr(GoldenHourRule::GLOBAL_IRAN_KEY) . '"><input type="hidden" name="golden_effective_from" value="' . esc_attr(gmdate('Y-m-d H:i:s')) . '">';
             wp_nonce_field('dzn_finance_settings');
             echo '<p><label class="dzn-finance-checkbox"><input type="checkbox" name="golden_enabled" value="1"' . checked(!empty($current['enabled']), true, false) . '> Enable the global Iran golden-hour bonus</label></p>';
             echo '<table class="widefat striped dzn-finance-table dzn-finance-golden-table"><thead><tr><th>Days</th><th>Local start</th><th>Local finish</th><th>Bonus %</th><th>Effective from (UTC)</th><th>Action</th></tr></thead><tbody>';
@@ -2144,7 +2144,7 @@ final class FinanceAdminController {
             foreach ($weekdayLabels as $day => $label) echo '<label class="dzn-finance-checkbox"><input type="checkbox" name="golden_rules[' . $newIndex . '][weekdays][]" value="' . $day . '"> ' . esc_html($label) . '</label>';
             echo '</td><td><input name="golden_rules[' . $newIndex . '][start]" pattern="[0-2][0-9]:[0-5][0-9]" placeholder="06:00"></td><td><input name="golden_rules[' . $newIndex . '][end]" pattern="([0-2][0-9]:[0-5][0-9]|24:00)" placeholder="10:00"></td><td><input type="number" name="golden_rules[' . $newIndex . '][bonus_percentage]" min="0" max="100" step="0.01" placeholder="25"></td><td><input name="golden_rules[' . $newIndex . '][effective_from]" value="' . esc_attr(gmdate('Y-m-d H:i:s')) . '" pattern="\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}"></td><td><span class="description">New row</span></td></tr>';
             echo '</tbody></table>';
-            echo '<p class="description">Time zone: <strong>' . esc_html(GoldenHourRule::GLOBAL_IRAN_TIMEZONE) . '</strong>. Each row’s effective date is honoured; earlier committed lesson details are never rewritten. A blank row is ignored.</p>';
+            echo '<p class="description">Time zone: <strong>' . esc_html($policyTimezone) . '</strong> (the stored policy setting). Each row’s effective date is honoured; earlier committed lesson details are never rewritten. A blank row is ignored.</p>';
             echo '<p><button class="button button-primary">Save golden-hour rules</button></p></form>';
             if ($rules !== array()) {
                 echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-inline-form" onsubmit="return confirm(\'Remove every golden-hour rule and its policy history? This cannot be undone. Committed compensation will not be rewritten.\')"><input type="hidden" name="action" value="dzn_finance_settings"><input type="hidden" name="finance_operation" value="clear_golden_hour_rules">' . wp_nonce_field('dzn_finance_settings', '_wpnonce', true, false) . '<button class="button button-link-delete">Remove all golden-hour rules and history</button></form>';
@@ -2156,15 +2156,16 @@ final class FinanceAdminController {
             echo '</select></label><fieldset><legend>Copy to days</legend>';
             foreach ($weekdayLabels as $day => $label) echo '<label class="dzn-finance-checkbox"><input type="checkbox" name="copy_days[]" value="' . $day . '"> ' . esc_html($label) . '</label>';
             echo '</fieldset><button class="button">Copy row</button></form>';
-            echo '<div class="dzn-finance-region-card"><h4>Preview</h4><p>' . esc_html(GoldenHourRule::previewText($exampleMinor, $currency, $maxBonus, GoldenHourRule::GLOBAL_IRAN_TIMEZONE)) . '</p><p class="description">The preview uses the global teacher rate. Actual bonuses use each Teacher’s effective snapshotted rate.</p></div></div>';
+            echo '<div class="dzn-finance-region-card"><h4>Preview</h4><p>' . esc_html(GoldenHourRule::previewText($exampleMinor, $currency, $maxBonus, $policyTimezone)) . '</p><p class="description">The preview uses the global teacher rate. Actual bonuses use each Teacher’s effective snapshotted rate.</p></div></div>';
         }
         if ($history) {
-            echo '<details class="dzn-finance-golden-history"><summary>Policy history · Iran (' . count($history) . ' versions)</summary><table class="widefat striped"><thead><tr><th>Version</th><th>Status</th><th>Rules (Asia/Tehran)</th><th>Effective from</th><th>Effective until</th><th>Recorded</th><th>Actions</th></tr></thead><tbody>';
+            echo '<details class="dzn-finance-golden-history"><summary>Policy history · Iran (' . count($history) . ' versions)</summary><table class="widefat striped"><thead><tr><th>Version</th><th>Status</th><th>Rules</th><th>Time zone</th><th>Effective from</th><th>Effective until</th><th>Recorded</th><th>Actions</th></tr></thead><tbody>';
             foreach (array_slice($history, 0, 20) as $row) {
                 $decoded = json_decode((string) $row->setting_value, true);
                 $decoded = is_array($decoded) ? $decoded : array();
+                $decodedTimezone = trim((string) ($decoded['timezone'] ?? ''));
                 $isActive = (string) $row->status === 'active';
-                echo '<tr><td>v' . (int)$row->setting_version . '</td><td>' . esc_html((string)$row->status) . '</td><td>' . esc_html(self::goldenRulesText($decoded)) . '</td><td>' . esc_html((string)($decoded['effective_from'] ?? '—')) . '</td><td>' . esc_html((string)($decoded['effective_until'] ?? '—')) . '</td><td>' . esc_html((string)$row->created_at) . '</td><td>';
+                echo '<tr><td>v' . (int)$row->setting_version . '</td><td>' . esc_html((string)$row->status) . '</td><td>' . esc_html(self::goldenRulesText($decoded)) . '</td><td>' . esc_html($decodedTimezone !== '' ? $decodedTimezone : '—') . '</td><td>' . esc_html((string)($decoded['effective_from'] ?? '—')) . '</td><td>' . esc_html((string)($decoded['effective_until'] ?? '—')) . '</td><td>' . esc_html((string)$row->created_at) . '</td><td>';
                 if (!$isActive) echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" onsubmit="return confirm(\'Remove this previous policy version? Committed lesson details are retained.\')"><input type="hidden" name="action" value="dzn_finance_settings"><input type="hidden" name="finance_operation" value="remove_golden_hour_policy"><input type="hidden" name="golden_setting_id" value="' . (int)$row->id . '">' . wp_nonce_field('dzn_finance_settings', '_wpnonce', true, false) . '<button class="button button-small">Remove</button></form>';
                 else echo 'Active';
                 echo '</td></tr>';
@@ -2263,7 +2264,8 @@ final class FinanceAdminController {
         }
         return array(
             'enabled' => isset($_POST['golden_enabled']) ? '1' : '',
-            'timezone' => (string) ($_POST['golden_timezone'] ?? GoldenHourRule::GLOBAL_IRAN_TIMEZONE),
+            // The policy zone is recorded state. It is never read from the request body, so this
+            // submission cannot move bonus eligibility to another clock.
             'rules' => $rules,
             'effective_from' => (string) ($_POST['golden_effective_from'] ?? gmdate('Y-m-d H:i:s')),
             'effective_until' => (string) ($_POST['golden_effective_until'] ?? ''),
@@ -2272,7 +2274,7 @@ final class FinanceAdminController {
 
     /** The preview follows the global teacher-rate setting; actual pay uses the teacher's snapshotted rate. */
     private static function goldenHourPreviewScript(): void {
-        echo '<script>(function(){var forms=document.querySelectorAll("[data-dzn-golden-form]");forms.forEach(function(form){var pct=form.querySelector("[name=golden_bonus_percentage]"),tz=form.querySelector("[name=golden_timezone]"),out=form.querySelector("[data-dzn-golden-preview]");if(!pct||!out)return;var update=function(){var p=Math.max(0,Math.min(100,parseFloat(String(pct.value||"0"))||0)),b=Math.max(0,parseFloat(String(form.getAttribute("data-dzn-example-base")||"0").replace(/,/g,""))||0),c=form.getAttribute("data-dzn-currency")||"";var bonus=b*p/100,total=b+bonus;var f=function(n){return n.toLocaleString(undefined,{minimumFractionDigits:c==="TOM"?0:2,maximumFractionDigits:c==="TOM"?0:2});};out.textContent="A base rate of "+f(b)+" "+c+"/hour becomes "+f(total)+" "+c+"/hour during an eligible window ("+p+"% · "+(tz?tz.value:"Asia/Tehran")+"). A 60-minute lesson entirely inside a window earns a "+f(bonus)+" "+c+" bonus.";};[pct,tz].forEach(function(el){if(el)el.addEventListener("input",update);});update();});})();</script>';
+        echo '<script>(function(){var forms=document.querySelectorAll("[data-dzn-golden-form]");forms.forEach(function(form){var pct=form.querySelector("[name=golden_bonus_percentage]"),out=form.querySelector("[data-dzn-golden-preview]");if(!pct||!out)return;var tz=form.getAttribute("data-dzn-golden-timezone")||"Asia/Tehran";var update=function(){var p=Math.max(0,Math.min(100,parseFloat(String(pct.value||"0"))||0)),b=Math.max(0,parseFloat(String(form.getAttribute("data-dzn-example-base")||"0").replace(/,/g,""))||0),c=form.getAttribute("data-dzn-currency")||"";var bonus=b*p/100,total=b+bonus;var f=function(n){return n.toLocaleString(undefined,{minimumFractionDigits:c==="TOM"?0:2,maximumFractionDigits:c==="TOM"?0:2});};out.textContent="A base rate of "+f(b)+" "+c+"/hour becomes "+f(total)+" "+c+"/hour during an eligible window ("+p+"% · "+tz+"). A 60-minute lesson entirely inside a window earns a "+f(bonus)+" "+c+" bonus.";};pct.addEventListener("input",update);update();});})();</script>';
     }
 
     private static function renderPolicySettings(): void {

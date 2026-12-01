@@ -446,17 +446,21 @@ final class GoldenHourPayService {
             if ($timezone === '' || !in_array($timezone, timezone_identifiers_list(), true)) continue;
             $zone = new \DateTimeZone($timezone);
             $date = $lesson->setTimezone($zone)->format('Y-m-d');
-            $start = new \DateTimeImmutable($date.' '.(string) ($window['start'] ?? '00:00').':00', $zone);
-            $endTime = (string) ($window['end'] ?? '24:00');
-            $end = $endTime === '24:00'
-                ? (new \DateTimeImmutable($date.' 00:00:00', $zone))->modify('+1 day')
-                : new \DateTimeImmutable($date.' '.$endTime.':00', $zone);
-            if ($end <= $start) $end = $end->modify('+1 day');
-            // The Teacher presentation intentionally shows only their own local clock.
-            if ($teacherZone !== null) {
-                $teacherStart = $start->setTimezone($teacherZone);
-                $teacherEnd = $end->setTimezone($teacherZone);
-                $items[] = $teacherStart->format('H:i') . '–' . $teacherEnd->format('H:i') . ' ' . $teacherTimezone;
+            $startTime = (string) ($window['start'] ?? '');
+            $endTime = (string) ($window['end'] ?? '');
+            if (preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D', $startTime) !== 1) continue;
+            if (preg_match('/^(?:(?:[01][0-9]|2[0-3]):[0-5][0-9]|24:00)$/D', $endTime) !== 1) continue;
+            // The same resolver the calculator uses: a spring-forward gap cannot present a window
+            // that will not pay, and the repeated fall-back hour is anchored once.
+            foreach (GoldenHourWindowResolver::forLocalDate($date, $startTime, $endTime, $zone) as $interval) {
+                $start = new \DateTimeImmutable('@'.$interval['start']);
+                $end = new \DateTimeImmutable('@'.$interval['end']);
+                // The Teacher presentation intentionally shows only their own local clock.
+                if ($teacherZone !== null) {
+                    $teacherStart = $start->setTimezone($teacherZone);
+                    $teacherEnd = $end->setTimezone($teacherZone);
+                    $items[] = $teacherStart->format('H:i') . '–' . $teacherEnd->format('H:i') . ' ' . $teacherTimezone;
+                }
             }
         }
         return implode('; ', array_values(array_unique($items)));

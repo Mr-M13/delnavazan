@@ -10,7 +10,8 @@ use Delnavazan\Platform\Core\Application\Finance\Pricing\PricingMoney;
  * The existing AcademyDemandWindowRule remains the structural source of the serviced areas. This
  * class adds the pay rule around those same windows. A policy stores an exact integer percentage in
  * basis points (10,000 = 100%), never a floating-point amount, and every window is interpreted in
- * the configured area timezone rather than the Teacher's or the browser's timezone.
+ * the policy's recorded timezone — never the Teacher's or the browser's timezone, and never a zone
+ * supplied by a request body.
  */
 final class GoldenHourRule {
     public const RULE_VERSION = 'golden_hour_pay_v2';
@@ -115,15 +116,27 @@ final class GoldenHourRule {
         return $basisPoints;
     }
 
+    /** Validate and canonicalise the one policy timezone. It is never read from a request body. */
+    public static function normalizeTimezone(mixed $value): string {
+        $timezone = trim((string) $value);
+        if ($timezone === '' || strlen($timezone) > 64) throw new \InvalidArgumentException('golden_hour_timezone_invalid');
+        $identifiers = timezone_identifiers_list();
+        if (in_array($timezone, $identifiers, true)) return $timezone;
+        foreach ($identifiers as $identifier) {
+            if (strcasecmp($identifier, $timezone) === 0) return $identifier;
+        }
+        throw new \InvalidArgumentException('golden_hour_timezone_invalid');
+    }
+
     /** A normalised, validated policy value, still unpersisted. */
     public static function normalizePolicy(string $area, array $input, array $defaults): array {
         $definitions = self::defaults();
         $definitions[self::GLOBAL_IRAN_KEY] = self::globalDefinition();
         if (!isset($definitions[$area])) throw new \InvalidArgumentException('golden_hour_area_invalid');
-        $timezone = trim((string) ($input['timezone'] ?? $defaults['timezone']));
-        if ($timezone === '' || strlen($timezone) > 64 || !in_array($timezone, timezone_identifiers_list(), true)) {
-            throw new \InvalidArgumentException('golden_hour_timezone_invalid');
-        }
+        // The stored policy zone is server-side state, never a request field: the policy service
+        // supplies a recorded version's zone as `stored_timezone`, and a new policy uses its area
+        // definition. A `timezone` key in the input is deliberately ignored.
+        $timezone = self::normalizeTimezone($input['stored_timezone'] ?? $defaults['timezone']);
         // `rules` is authoritative only when it was deliberately submitted by the
         // current editor. Older policy versions stored an empty `rules` array while
         // still relying on their legacy weekday/period fields, so the marker keeps

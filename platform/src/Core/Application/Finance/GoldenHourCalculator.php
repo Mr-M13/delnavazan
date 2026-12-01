@@ -6,7 +6,9 @@ namespace Delnavazan\Platform\Core\Application\Finance;
  *
  * The lesson interval is canonical UTC. Each window is a wall-clock definition in the service
  * area's IANA timezone, so daylight-saving transitions shift the UTC window exactly as they shift
- * the coverage dashboard. Boundaries are half-open (`[start, end)`); overlapping windows are merged
+ * the coverage dashboard. Window resolution is delegated to GoldenHourWindowResolver: a window that
+ * does not exist on a spring-forward day pays nothing, and the repeated fall-back hour is anchored
+ * once. Boundaries are half-open (`[start, end)`); overlapping windows are merged
  * before money is calculated and the highest percentage wins each minute, so bonuses never stack.
  */
 final class GoldenHourCalculator {
@@ -36,19 +38,25 @@ final class GoldenHourCalculator {
             $basisPoints = (int) ($window['bonus_basis_points'] ?? 0);
             if ($basisPoints <= 0) continue;
             $zone = new \DateTimeZone($windowTimezone);
-            $firstLocalDate = (new \DateTimeImmutable('@'.$lessonStart))->setTimezone($zone)->setTime(0, 0)->modify('-1 day');
-            $lastLocalDate = (new \DateTimeImmutable('@'.$lessonEnd))->setTimezone($zone)->setTime(0, 0)->modify('+1 day');
-            for ($date = $firstLocalDate; $date <= $lastLocalDate; $date = $date->modify('+1 day')) {
+            // Iterate local calendar dates around the Lesson, not local midnights: some zones have
+            // no midnight on a transition day. Noon is always a stable anchor.
+            $firstLocalDate = (new \DateTimeImmutable('@'.$lessonStart))->setTimezone($zone)->format('Y-m-d');
+            $lastLocalDate = (new \DateTimeImmutable('@'.$lessonEnd))->setTimezone($zone)->format('Y-m-d');
+            $firstDate = (new \DateTimeImmutable($firstLocalDate.' 12:00:00', $utc))->modify('-1 day');
+            $lastDate = (new \DateTimeImmutable($lastLocalDate.' 12:00:00', $utc))->modify('+1 day');
+            for ($date = $firstDate; $date <= $lastDate; $date = $date->modify('+1 day')) {
                 $weekday = (int) $date->format('N');
                 $weekdays = array_map('intval', (array) ($window['weekdays'] ?? array()));
                 if (!in_array($weekday, $weekdays, true)) continue;
-                $windowStart = self::wall($date->format('Y-m-d'), (string) $window['start'], $zone);
-                $windowEnd = self::wall($date->format('Y-m-d'), (string) $window['end'], $zone);
-                if ($windowEnd <= $windowStart) $windowEnd = $windowEnd->modify('+1 day');
-                $startTs = max($lessonStart, $windowStart->getTimestamp());
-                $endTs = min($lessonEnd, $windowEnd->getTimestamp());
-                if ($endTs <= $startTs) continue; // Half-open [start, end): exact end is not eligible.
-                $intervals[] = array($startTs, $endTs, $basisPoints);
+                // One authority resolves the wall-clock rule, including a spring-forward gap
+                // (which cannot pay) and the repeated fall-back hour (anchored once).
+                $resolved = GoldenHourWindowResolver::forLocalDate($date->format('Y-m-d'), (string) $window['start'], (string) $window['end'], $zone);
+                foreach ($resolved as $interval) {
+                    $startTs = max($lessonStart, $interval['start']);
+                    $endTs = min($lessonEnd, $interval['end']);
+                    if ($endTs <= $startTs) continue; // Half-open [start, end): exact end is not eligible.
+                    $intervals[] = array($startTs, $endTs, $basisPoints);
+                }
             }
         }
         if ($intervals === array()) {
@@ -105,10 +113,5 @@ final class GoldenHourCalculator {
             );
         }
         return $eligibility + array('bonus_minor'=>$bonus,'total_minor'=>$baseAmountMinor + $bonus,'breakdown'=>$breakdown);
-    }
-
-    private static function wall(string $date, string $time, \DateTimeZone $zone): \DateTimeImmutable {
-        if ($time === '24:00') return (new \DateTimeImmutable($date.' 00:00:00', $zone))->modify('+1 day');
-        return new \DateTimeImmutable($date.' '.$time.':00', $zone);
     }
 }

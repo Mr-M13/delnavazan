@@ -3,6 +3,7 @@ namespace Delnavazan\Platform\Core\Application\Diagnostics;
 
 use Delnavazan\Platform\Core\Application\AccessRoleService;
 use Delnavazan\Platform\Core\Application\DiagnosticsService;
+use Delnavazan\Platform\Core\Application\FinanceOutboxIntentDispositionService;
 use Delnavazan\Platform\Core\Application\IntegrationSettingsService;
 use Delnavazan\Platform\Core\Application\NotificationDiagnosticsReadService;
 use Delnavazan\Platform\Core\Application\PermissionRegistry;
@@ -602,11 +603,53 @@ final class DiagnosticRegistry {
     }
 
     private function checkOutbox(): array {
+        global $wpdb;
         $leased = $this->int("SELECT COUNT(*) FROM {$this->p()}platform_outbox WHERE status='leased'");
         $pending = $this->int("SELECT COUNT(*) FROM {$this->p()}platform_outbox WHERE status='pending'");
         $failed = $this->int("SELECT COUNT(*) FROM {$this->p()}platform_outbox WHERE status IN ('failed','dead')");
-        if ($failed > 0) return array('state' => 'degraded', 'detail' => $failed . ' outbox item(s) are terminal; ' . $pending . ' pending.', 'technical_code' => 'outbox_terminal_failures', 'related' => array('page=dzn-system-health'));
-        return array('state' => 'healthy', 'detail' => $pending . ' pending and ' . $leased . ' leased outbox item(s).', 'technical_code' => 'outbox_progressing');
+        // The Finance intents are not S-routable work: they are closed `not_applicable` with a
+        // recorded reason. Only a row that stays pending past the threshold is a real failure, so
+        // an ordinary pending delivery is never reported as a stuck finance intent.
+        $financeIntents = array_keys(FinanceOutboxIntentDispositionService::INTENT_REASONS);
+        $placeholders = implode(',', array_fill(0, count($financeIntents), '%s'));
+        $financePending = $this->int($wpdb->prepare(
+            "SELECT COUNT(*) FROM {$this->p()}platform_outbox WHERE status='pending' AND event_type IN ({$placeholders})",
+            ...$financeIntents
+        ));
+        $cutoff = FinanceOutboxIntentDispositionService::stuckCutoff(gmdate('Y-m-d H:i:s'));
+        $financeStuck = $this->int($wpdb->prepare(
+            "SELECT COUNT(*) FROM {$this->p()}platform_outbox WHERE status='pending' AND event_type IN ({$placeholders}) AND available_at < %s",
+            ...array_merge($financeIntents, array($cutoff))
+        ));
+        $financeSettled = $this->int($wpdb->prepare(
+            "SELECT COUNT(*) FROM {$this->p()}platform_outbox WHERE status=%s AND event_type IN ({$placeholders})",
+            ...array_merge(array(FinanceOutboxIntentDispositionService::TERMINAL_STATUS), $financeIntents)
+        ));
+        if ($failed > 0) {
+            return array(
+                'state' => 'degraded',
+                'detail' => $failed . ' outbox item(s) are terminal; ' . $pending . ' pending'
+                    . ($financeStuck > 0 ? '; ' . $financeStuck . ' finance intent(s) have stayed pending beyond the disposition window' : '') . '.',
+                'technical_code' => 'outbox_terminal_failures',
+                'related' => array('page=dzn-system-health'),
+            );
+        }
+        if ($financeStuck > 0) {
+            return array(
+                'state' => 'degraded',
+                'detail' => $financeStuck . ' finance notification intent(s) have stayed pending for more than '
+                    . (FinanceOutboxIntentDispositionService::STUCK_AFTER_SECONDS / 3600) . ' hours; '
+                    . $financePending . ' finance intent(s) are pending. The disposition worker is not closing them.',
+                'technical_code' => 'outbox_finance_intents_stuck',
+                'related' => array('page=dzn-system-health'),
+            );
+        }
+        return array(
+            'state' => 'healthy',
+            'detail' => $pending . ' pending and ' . $leased . ' leased outbox item(s); '
+                . $financeSettled . ' finance intent(s) closed as not applicable.',
+            'technical_code' => 'outbox_progressing',
+        );
     }
 
     private function checkRescheduleJobs(): array {

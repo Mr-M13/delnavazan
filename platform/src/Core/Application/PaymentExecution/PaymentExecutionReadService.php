@@ -35,18 +35,17 @@ final class PaymentExecutionReadService {
     /** Execution commands by derived result state (§13 diagnostics). */
     public function commandStates():array{
         PaymentExecutionSupport::requireCapability(self::VIEW_CAPABILITY);
-        $counts=array('authorised'=>0,'dispatching'=>0,'completed'=>0,'refused'=>0,'conflicted'=>0);
+        $counts=array('authorised'=>0,'dispatching'=>0);
+        foreach(PaymentExecutionRule::RESULT_STATES as $state)$counts[$state]=0;
         foreach($this->commands(200) as $row)if(isset($counts[$row['derived_state']]))$counts[$row['derived_state']]++;
         return $counts;
     }
-    /** Attempts by provider-neutral outcome. */
+    /** Attempts by provider-neutral outcome: every append, including a retryable one. */
     public function attemptOutcomes():array{
         PaymentExecutionSupport::requireCapability(self::VIEW_CAPABILITY);
         $counts=array_fill_keys(PaymentExecutionRule::OUTCOME_STATES,0);
-        foreach($this->repository->commands() as $command){
-            $attempt=$this->repository->attemptForCommand((int)$command->id);
-            if($attempt&&isset($counts[(string)$attempt->outcome_state]))$counts[(string)$attempt->outcome_state]++;
-        }
+        foreach($this->repository->attempts() as $attempt)
+            if(isset($counts[(string)$attempt->outcome_state]))$counts[(string)$attempt->outcome_state]++;
         return $counts;
     }
     /** Outstanding dispatch claims by state, age and fencing generation — never a token or a digest. */
@@ -79,7 +78,8 @@ final class PaymentExecutionReadService {
         PaymentExecutionIntegrity::commandRowIsImmutable(array_keys(get_object_vars($command)));
         PaymentExecutionIntegrity::commandShape($command);
         if($claim)PaymentExecutionIntegrity::dispatchClaim($claim,$result);
-        if($result)PaymentExecutionIntegrity::result($result,$result->result_id===null?null:$this->repository->attemptForCommand((int)$command->id),(int)$command->id);
+        if($result)PaymentExecutionIntegrity::result($result,$result->result_id===null?null:$this->repository->attemptById((int)$result->result_id),(int)$command->id);
+        $attempt=$this->repository->latestAttemptForCommand((int)$command->id);
         return array(
             'execution_command_id'=>(int)$command->id,'operation'=>(string)$command->operation,
             'provider_key'=>(string)$command->provider_key,'mode'=>(string)$command->mode,
@@ -91,6 +91,11 @@ final class PaymentExecutionReadService {
             'derived_state'=>PaymentExecutionIntegrity::commandState($command,$claim,$result),
             'result_state'=>$result?(string)$result->result_state:null,
             'reason_code'=>$result?$result->reason_code:null,
+            'attempt_sequence'=>$attempt?(int)$attempt->attempt_sequence:null,
+            'attempt_outcome'=>$attempt?(string)$attempt->outcome_state:null,
+            'attempt_reason_code'=>$attempt?$attempt->outcome_reason_code:null,
+            'retryable'=>$attempt!==null&&$result===null&&$claim!==null&&(string)$claim->dispatch_state==='claimed'
+                &&PaymentExecutionRule::retryableOutcome((string)$attempt->outcome_state),
             'dispatch_state'=>$claim?(string)$claim->dispatch_state:null,
             'claim_generation'=>$claim?(int)$claim->claim_generation:null,
             'authorised_at'=>(string)$command->authorised_at,

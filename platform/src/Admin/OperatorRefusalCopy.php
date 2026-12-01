@@ -51,6 +51,7 @@ final class OperatorRefusalCopy {
         'delivery_outcome_exists'                     => 'A delivery outcome is already recorded for this class. Use Correct or Dispute instead of recording again.',
         'schedule_required_for_delivery_outcome'      => 'Schedule the class before recording its delivery outcome.',
         'lesson_not_completed_for_reconciliation'     => 'Only a completed class can be reconciled. Record the outcome first.',
+        'reconciliation_finding_open'                 => 'An unresolved reconciliation difference blocks this statement. Resolve it in Finance → Reconciliation, then issue again.',
         'completion_event_missing'                    => 'The completion event is missing, so this class cannot be reconciled. Review the class history.',
         'academy_obligation_cannot_be_removed'        => 'An academy obligation already exists for this class and cannot be removed here. Review it in Finance.',
         'canonical_delivery_integrity_conflict'       => 'The delivery record fails its integrity check. Review the class history; nothing was changed.',

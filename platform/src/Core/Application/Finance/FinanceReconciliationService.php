@@ -1,7 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Core\Application\Finance;
 
-use Delnavazan\Platform\Core\Application\Finance\Integrity\{FinancePayabilityIntegrity,FinanceRateIntegrity,FinanceReconciliationIntegrity,FinanceSnapshotIntegrity,FinanceStatementIntegrity};
+use Delnavazan\Platform\Core\Application\Finance\Integrity\{FinancePayabilityIntegrity,FinanceRateIntegrity,FinanceReconciliationGate,FinanceReconciliationIntegrity,FinanceSnapshotIntegrity,FinanceStatementIntegrity};
 use Delnavazan\Platform\Core\Infrastructure\Repository\{FinancePayabilityRepository,FinanceReconciliationRepository,FinanceSnapshotRepository,FinanceStatementRepository,TeacherRateRepository};
 use Delnavazan\Platform\Core\Support\Identifier;
 
@@ -12,6 +12,12 @@ use Delnavazan\Platform\Core\Support\Identifier;
  * no Finance fact, resolves no exception by itself and repairs nothing. Amounts are compared as exact
  * integers with no tolerance, and every difference carries one bounded finding code and one exact pair of
  * values.
+ *
+ * A *blocking* finding additionally records its own durable debt — one converged open
+ * `finance_exceptions` row at the finding's location (`reconciliation_finding_open`) — so the operator
+ * surface can show it and statement issuance refuses until that row is resolved. Recording the debt
+ * repairs nothing: the finding history stays append-only, no amount moves, and only the reconciliation
+ * resolution authority can close it.
  */
 final class FinanceReconciliationService {
     private const CAPABILITY='dzn_manage_finance_statements';
@@ -62,9 +68,9 @@ final class FinanceReconciliationService {
                 $commandId=$this->reconciliation->insertCommand($command);
                 return array('run_id'=>$runId,'state'=>'failed','failure_reason_code'=>'upstream_aggregate_invalid','findings'=>0,'command_id'=>$commandId);
             }
-            $mismatch=count($findings);$blocking=0;
-            foreach($findings as $finding)if((string)$finding['severity']==='blocking')$blocking++;
-            $runId=$this->reconciliation->insertRun(array('uid'=>Identifier::uid(),'reference_code'=>null,'period_start_utc'=>$periodStartUtc,'period_end_utc'=>$periodEndUtc,'teacher_id'=>$teacherId,'rule_version'=>FinanceRule::RECONCILIATION_RULE_VERSION,'state'=>'completed','failure_reason_code'=>null,'line_count'=>count($scope),'matched_count'=>max(0,count($scope)-$mismatch),'mismatch_count'=>$mismatch,'unresolved_count'=>$blocking,'findings_digest'=>FinanceReconciliationIntegrity::findingsDigest($findings),'created_at'=>$now,'created_by'=>$actor));
+            $counters=FinanceReconciliationIntegrity::counters($scope,$findings);
+            $mismatch=$counters['mismatch_count'];$blocking=$counters['unresolved_count'];
+            $runId=$this->reconciliation->insertRun(array('uid'=>Identifier::uid(),'reference_code'=>null,'period_start_utc'=>$periodStartUtc,'period_end_utc'=>$periodEndUtc,'teacher_id'=>$teacherId,'rule_version'=>FinanceRule::RECONCILIATION_RULE_VERSION,'state'=>'completed','failure_reason_code'=>null,'line_count'=>$counters['line_count'],'matched_count'=>$counters['matched_count'],'mismatch_count'=>$counters['mismatch_count'],'unresolved_count'=>$counters['unresolved_count'],'findings_digest'=>FinanceReconciliationIntegrity::findingsDigest($findings),'created_at'=>$now,'created_by'=>$actor));
             $this->reconciliation->assignPublicHandle($runId);
             FinanceSupport::audit('finance_reconciliation_runs',$runId,'run',$actor,$digest,null,$now,null);
             $sequence=0;
@@ -79,6 +85,11 @@ final class FinanceReconciliationService {
                     'detected_at'=>$now,'created_at'=>$now,'created_by'=>$actor,
                 ));
                 FinanceSupport::audit('finance_reconciliation_findings',$findingId,'finding',$actor,$digest,(string)$finding['finding_code'],$now,null);
+                // §11.1/§10.5 rule 9: a blocking finding is a durable debt, not a line in a report. It
+                // converges on one open `finance_exceptions` row at its recorded location, so the operator
+                // surface shows it, statement issuance refuses while it is open, and the one reconciliation
+                // resolution authority closes it. The finding row itself is never rewritten.
+                if((string)$finding['severity']==='blocking')FinanceSupport::exception(FinanceReconciliationGate::REASON,FinanceReconciliationGate::summary($finding),FinanceReconciliationGate::scope($finding),$actor,$now,(string)$finding['finding_code']);
             }
             // §17: a blocking finding raises the one reconciliation intent, once per run.
             if($blocking>0)FinanceSupport::outboxIntent('finance_reconciliation_runs',$runId,'FINANCE_RECONCILIATION_EXCEPTION_RAISED',$now);
@@ -147,13 +158,19 @@ final class FinanceReconciliationService {
         $statements=array();
         foreach($this->statements->statementsFor($teacherId) as $statement)if((string)$statement->period_start_utc<$endUtc&&(string)$statement->period_end_utc>$startUtc)$statements[]=$statement;
         // Rate timeline: overlaps and gaps are reported per Teacher, never repaired.
-        try{FinanceRateIntegrity::timeline($this->rates->ratesForTeacher($teacherId));}catch(\Throwable$e){$findings[]=array('finding_code'=>'teacher_rate_timeline_overlap','severity'=>'blocking','teacher_id'=>$teacherId);}
+        $teacherRates=$this->rates->ratesForTeacher($teacherId);
+        try{FinanceRateIntegrity::timeline($teacherRates);}catch(\Throwable$e){$findings[]=array('finding_code'=>'teacher_rate_timeline_overlap','severity'=>'blocking','teacher_id'=>$teacherId);}
         $scopes=array();
-        foreach($this->rates->ratesForTeacher($teacherId) as $rate)$scopes[(string)$rate->scope_kind.'|'.(int)$rate->course_scope_id][]=$rate;
+        foreach($teacherRates as $rate)$scopes[(string)$rate->scope_kind.'|'.(int)$rate->course_scope_id][]=$rate;
         foreach($scopes as $rows){
             usort($rows,static fn($a,$b)=>strcmp((string)$a->effective_from,(string)$b->effective_from));
             for($index=1;$index<count($rows);$index++)if($rows[$index-1]->effective_until!==null&&(string)$rows[$index-1]->effective_until!==(string)$rows[$index]->effective_from)$findings[]=array('finding_code'=>'teacher_rate_timeline_gap','severity'=>'blocking','teacher_id'=>$teacherId,'rate_id'=>(int)$rows[$index]->id);
         }
+        // §11.1: the open-ended tail. A per-scope next-interval comparison cannot see a timeline that
+        // simply stops, so a Teacher whose last configured interval ended at or before the period is
+        // reported too. The gap is reported, never repaired: no rate is invented for the period.
+        $tail=FinanceRateIntegrity::uncoveredTail($teacherRates,$startUtc);
+        if($tail['gap'])$findings[]=array('finding_code'=>'teacher_rate_timeline_gap','severity'=>'blocking','teacher_id'=>$teacherId,'rate_id'=>$tail['rate']===null?null:(int)$tail['rate']->id);
         foreach($period['active'] as $lessonId=>$context){
             $scope=array('teacher_id'=>$teacherId,'lesson_id'=>(int)$lessonId);
             $snapshot=$this->snapshots->byLesson((int)$lessonId);

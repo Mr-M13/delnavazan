@@ -8,7 +8,7 @@
 if(getenv('DZN_PHASE_2A2U_STATEMENT_TEST')!=='authority'||!defined('WP_CLI')||!WP_CLI||!in_array(wp_get_environment_type(),array('local','development'),true)){fwrite(STDERR,"Phase 2A.2-U statement runtime refused.\n");exit(1);}
 require __DIR__.'/phase-2a2u-fixture.php';
 use Delnavazan\Platform\Core\Application\CanonicalLessonAuthorityService;
-use Delnavazan\Platform\Core\Application\Finance\{FinanceCorrectionService,FinancePolicyService,FinanceRule,LessonFinanceSnapshotService,LessonPayabilityService,TeacherStatementService};
+use Delnavazan\Platform\Core\Application\Finance\{FinanceCorrectionService,FinancePolicyService,FinanceRule,FinanceSupport,LessonFinanceSnapshotService,LessonPayabilityService,TeacherStatementService};
 use Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementEmailService;
 use Delnavazan\Platform\Core\Application\Finance\Integrity\FinanceStatementIntegrity;
 global $wpdb;$p=$wpdb->prefix.'dzn_';
@@ -63,6 +63,34 @@ $totals=FinanceStatementIntegrity::assertTotals($statementId);
 dzn_u_fix_assert((int)$totals['total_line_count']===3&&(int)$totals['payable_amount_minor']===24000,'assertTotals recomputes the recorded totals exactly');
 $orderCheck=$wpdb->get_results($wpdb->prepare("SELECT lesson_id,line_sequence FROM {$p}finance_statement_lines WHERE statement_id=%d ORDER BY line_sequence",$statementId));
 dzn_u_fix_assert(count($orderCheck)===3&&(int)$orderCheck[0]->line_sequence===1,'lines are sequenced in the deterministic order');
+
+// §10.2: the v2 derivation binds the owner, the recorded timezone representation and every line owner.
+dzn_u_fix_assert((string)$row->rule_version===FinanceRule::STATEMENT_RULE_VERSION,'a new draft records the v2 statement rule version');
+// A row recorded under the legacy v1 rule still re-proves itself from storage and is never rewritten.
+$legacyLines=$wpdb->get_results($wpdb->prepare("SELECT line_sequence,lesson_id,derivation_digest FROM {$p}finance_statement_lines WHERE statement_id=%d ORDER BY line_sequence,id",$statementId));
+$legacyOrdered=array();foreach($legacyLines as $legacyLine)$legacyOrdered[]=array('line_sequence'=>(int)$legacyLine->line_sequence,'lesson_id'=>(int)$legacyLine->lesson_id,'line_digest'=>(string)$legacyLine->derivation_digest);
+$legacyDigest=FinanceSupport::digest(array('period_start_utc','period_end_utc','currency','statement_version','rule_version','line_count','payable_amount_minor','excluded_archived_count','lines'),array(
+    'period_start_utc'=>(string)$row->period_start_utc,'period_end_utc'=>(string)$row->period_end_utc,'currency'=>(string)$row->currency,
+    'statement_version'=>(int)$row->statement_version,'rule_version'=>FinanceRule::STATEMENT_LEGACY_RULE_VERSION,
+    'line_count'=>(int)$row->total_line_count,'payable_amount_minor'=>(int)$row->payable_amount_minor,
+    'excluded_archived_count'=>(int)$row->excluded_archived_count,'lines'=>$legacyOrdered,
+));
+$wpdb->update($p.'finance_statements',array('rule_version'=>FinanceRule::STATEMENT_LEGACY_RULE_VERSION,'derivation_digest'=>$legacyDigest),array('id'=>$statementId));
+$legacyRow=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_statements WHERE id=%d",$statementId));
+dzn_u_fix_assert(FinanceStatementIntegrity::derivationVersion($legacyRow)==='v1','a legacy statement keeps its own digest version');
+FinanceStatementIntegrity::assertTotals($statementId);
+$wpdb->update($p.'finance_statements',array('rule_version'=>(string)$row->rule_version,'derivation_digest'=>(string)$row->derivation_digest),array('id'=>$statementId));
+FinanceStatementIntegrity::assertTotals($statementId);
+// A v2 statement whose recorded owner is changed no longer reproduces its digest.
+$wpdb->update($p.'finance_statements',array('teacher_id'=>(int)$row->teacher_id+1),array('id'=>$statementId));
+dzn_u_fix_refused(fn()=>FinanceStatementIntegrity::assertTotals($statementId),'statement_owner_mismatch','a statement whose recorded owner no longer matches its lines');
+$wpdb->update($p.'finance_statements',array('teacher_id'=>(int)$row->teacher_id),array('id'=>$statementId));
+// A line that names another Teacher is refused as an ownership conflict, never totalled.
+$ownerLine=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_statement_lines WHERE statement_id=%d ORDER BY line_sequence LIMIT 1",$statementId));
+$wpdb->update($p.'finance_statement_lines',array('teacher_id'=>(int)$ownerLine->teacher_id+1),array('id'=>(int)$ownerLine->id));
+dzn_u_fix_refused(fn()=>FinanceStatementIntegrity::assertTotals($statementId),'statement_owner_mismatch','a statement line owned by another Teacher');
+$wpdb->update($p.'finance_statement_lines',array('teacher_id'=>(int)$ownerLine->teacher_id),array('id'=>(int)$ownerLine->id));
+FinanceStatementIntegrity::assertTotals($statementId);
 
 // §10.5: the one-time issuance evidence is stamped by the conditional transition, exactly once.
 $issued=$statements->issue($statementId,dzn_u_fix_key('issue-clean'));

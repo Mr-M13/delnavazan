@@ -2631,6 +2631,7 @@ final class FinanceAdminController {
                     'lesson_stated_twice' => 'A live statement already states one of these Lessons.',
                     'statement_state_transition_conflict' => 'The statement state changed. Refresh before retrying.',
                     'statement_derivation_mismatch' => 'The statement derivation no longer matches the period. Draft a fresh statement.',
+                    'statement_owner_mismatch' => 'The statement lines do not name the recorded Teacher, so its totals cannot be proved. Nothing was changed; review the statement record.',
                     'statement_batch_month_invalid' => 'Choose a valid completed month in YYYY-MM form.',
                     'statement_batch_key_required' => 'The batch command key was missing. Retry the batch.',
                     'statement_batch_failed' => 'The batch could not start. No statement was changed.',

@@ -135,6 +135,24 @@ $contains($read('src/Core/Application/Finance/FinanceSettingsService.php'), arra
 $assert(!str_contains($read('src/Core/Infrastructure/Repository/TeacherRateRepository.php'), 'updated_by=%d'), 'Teacher-rate interval closure must not write a non-existent updated_by column');
 $contains($read('src/Core/Application/TeacherOnboardingService.php'), array("do_action( 'dzn_teacher_activated'", "decision === 'approve'"), 'The authoritative onboarding approval must emit the activation event');
 $contains($platform, array('dzn_teacher_activated', 'TeacherRateInheritanceService', 'dzn_teacher_rate_inheritance_failed'), 'Runtime must apply rate inheritance on activation and expose failures');
+// Activation inheritance is a system consequence of an approval the onboarding authority already
+// owns. It therefore gets its own narrow seam over the existing record command instead of borrowing
+// the operator-only rate capability, and it may only ever record an inherited origin.
+$rateService = $read('src/Core/Application/Finance/TeacherRateService.php');
+$contains($rateService, array(
+    'recordInherited', 'Only an inherited rate may be materialised here',
+    'Only an inherited teacher-scope rate may be materialised here',
+    'INHERITANCE_CAPABILITY', "'dzn_manage_onboarding'",
+    'private function write(', 'assertIntervalFree', 'rate_effective_from_precedes_snapshot',
+    "if(\$existing=\$this->rates->command(\$digest))return \$this->replay(\$existing,\$payload,'record');",
+), 'Activation inheritance must reuse the record command, the interval proof and the snapshot-instant guard through a narrowly scoped inherited seam');
+$assert(substr_count($rateService, 'FinanceSupport::requireCapability(self::CAPABILITY)') >= 2, 'Operator rate commands must keep their own capability gate after the shared write extraction');
+$inheritance = $read('src/Core/Application/Finance/TeacherRateInheritanceService.php');
+$contains($inheritance, array('recordInherited(', 'single materialisation point', 'converge on the existing row'), 'Activation must materialise a real inherited rate through the inherited seam');
+$assert(!str_contains($inheritance, '->record('), 'Activation inheritance must not borrow the operator-only record authority');
+$contains($read('src/Core/Application/Finance/Read/FinanceAdminRedesignReadService.php'), array(
+    'rate_origin', "'Global default'", "'Teacher-specific'", "'Global default (not yet applied)'",
+), 'The Finance summary must label an inherited row as the global default it is and must not present an unapplied default as a recorded base rate');
 
 $contains($finance, array('Manual academy bookkeeping only', 'Online checkout, Stripe settlement, teacher rates, student receipts and teacher payments never write to this ledger', 'Reconciliation', 'Not reconciled'), 'Manual ledger must remain manual and independent');
 $contains($finance, array('dzn_cashbook_record', 'wp_nonce_field(\'cashbook_record\')'), 'Manual ledger entry must reuse the existing cashbook command and nonce');
@@ -147,6 +165,33 @@ $contains($finance, array('renderInstalmentSchedules', 'instalment-schedules', '
 $readOnly = substr($financeRead, strpos($financeRead, 'public function instalmentSchedules'), strpos($financeRead, 'public function introPaymentCounts') - strpos($financeRead, 'public function instalmentSchedules'));
 $assert(preg_match('/\b(?:INSERT|UPDATE|DELETE|REPLACE)\b/i', $readOnly) !== 1, 'Instalment visibility must never write financial state');
 $assert(strpos($readOnly, 'FinanceSupport::requireCapability') !== false, 'Instalment visibility must retain the payment view capability');
+
+// The teacher self-service statement email reports success from the explicit enqueue outcome and reads
+// the statement through the Teacher own-statement seam; it never widens the finance-admin capability.
+$statementController = $read('src/Admin/Controller/FinanceStatementController.php');
+$statementEmail = $read('src/Core/Application/Finance/Statements/TeacherStatementEmailService.php');
+$statementRead = $read('src/Core/Application/Finance/Read/TeacherStatementReadService.php');
+$contains($statementController, array(
+    'TeacherStatementEmailService::uiStatus($result)',
+    '->enqueueOwn($statementId)',
+    "check_admin_referer('dzn_teacher_statement_email')",
+), 'The teacher statement email action must report the shared enqueue outcome');
+$assert(!str_contains($statementController, "['ok']"), 'The teacher statement email action must not assume an ok result key');
+$assert(substr_count($statementController, "'dzn_view_finance_authority'") === 1, 'The teacher statement email action must not require the finance-admin view capability');
+$contains($statementEmail, array(
+    "'queued' => \$queued, 'reason' => \$reason, 'intent_id' => \$intentId",
+    'public static function uiStatus',
+    'public function enqueueOwn',
+    'private function loadOwnStatement',
+    'hasOwnTeacherAuthority',
+), 'The statement email service must expose queued/reason/intent_id/state and resolve the Teacher own-statement seam');
+$assert(!str_contains($statementEmail, "'ok' =>"), 'The statement email outcome must never carry an ok key');
+$contains($statementRead, array(
+    'public function ownStatement',
+    'private function ownTeacherId',
+    'public function ownTeacherIdentity',
+    'FinanceSupport::requireCapability(self::CAPABILITY)',
+), 'The statement read seam must keep the administrator path capability-protected beside the own-statement path');
 
 // An open Finance exception must be resolvable from the admin, through the audited service, and a
 // run must still repair nothing. See OPS-24.

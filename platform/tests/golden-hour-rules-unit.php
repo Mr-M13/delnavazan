@@ -78,6 +78,27 @@ try {
 } catch (Throwable $error) { $bad = $error->getMessage() === 'golden_hour_window_invalid'; }
 $check($bad, 'A zero-length row must be refused');
 
+// The policy zone is recorded state. A submitted zone is ignored, a recorded zone is validated and
+// canonicalised, and a corrupt recorded zone is refused rather than silently moved.
+$submitted = GoldenHourRule::normalizePolicy(GoldenHourRule::GLOBAL_IRAN_KEY, array(
+    'enabled' => '1', 'timezone' => 'Europe/London', 'effective_from' => '2026-11-01 00:00:00',
+    'rules' => array(array('weekdays' => array(1), 'start' => '06:00', 'end' => '10:00', 'bonus_percentage' => '20')),
+), $defaults);
+$check($submitted['timezone'] === GoldenHourRule::GLOBAL_IRAN_TIMEZONE, 'A submitted timezone must not change the policy zone.');
+$stored = GoldenHourRule::normalizePolicy(GoldenHourRule::GLOBAL_IRAN_KEY, array(
+    'enabled' => '1', 'stored_timezone' => 'asia/tehran', 'effective_from' => '2026-11-01 00:00:00',
+    'rules' => array(array('weekdays' => array(1), 'start' => '06:00', 'end' => '10:00', 'bonus_percentage' => '20')),
+), $defaults);
+$check($stored['timezone'] === 'Asia/Tehran', 'A recorded policy zone must be canonicalised on save, not replaced.');
+$invalidStored = false;
+try {
+    GoldenHourRule::normalizePolicy(GoldenHourRule::GLOBAL_IRAN_KEY, array(
+        'enabled' => '1', 'stored_timezone' => 'Not/AZone', 'effective_from' => '2026-11-01 00:00:00',
+        'rules' => array(array('weekdays' => array(1), 'start' => '06:00', 'end' => '10:00', 'bonus_percentage' => '20')),
+    ), $defaults);
+} catch (Throwable $error) { $invalidStored = $error->getMessage() === 'golden_hour_timezone_invalid'; }
+$check($invalidStored, 'A corrupt recorded policy zone must be refused instead of silently rewritten.');
+
 if ($fail !== array()) {
     fwrite(STDERR, "golden-hour-rules-unit failures:\n - " . implode("\n - ", $fail) . "\n");
     exit(1);

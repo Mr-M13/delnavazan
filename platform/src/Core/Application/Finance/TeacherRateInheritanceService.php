@@ -4,9 +4,18 @@ namespace Delnavazan\Platform\Core\Application\Finance;
 /**
  * Applies the current global Toman teacher-rate default when a Teacher becomes eligible.
  *
- * A new inherited rate is never effective before the Teacher's recorded activation instant.
- * Rates carrying `rate_origin = global_inherited` are updated by a later global default;
- * explicit or unknown historical rates are preserved and marked as overrides.
+ * Design: activation is the single materialisation point for a Teacher who was not active when
+ * the last global default was saved. The onboarding approval that records `activated_at` emits
+ * `dzn_teacher_activated`, and this service records the real per-Teacher rate row through
+ * {@see TeacherRateService::recordInherited()} — the saved amount, currency and provenance, never a
+ * read-time default. A Teacher therefore resolves a rate at their first Lesson without the operator
+ * re-saving the global default, and the next global save still updates every inherited row.
+ *
+ * A new inherited rate is never effective before the Teacher's recorded activation instant (the
+ * later of the global `effective_from` and `activated_at`). Rates carrying
+ * `rate_origin = global_inherited` are updated by a later global default; explicit or unknown
+ * historical rates are preserved and marked as overrides. The record command makes a replay
+ * converge on the existing row, so repeated activation never appends a second live interval.
  */
 final class TeacherRateInheritanceService {
     public function __construct(
@@ -46,7 +55,7 @@ final class TeacherRateInheritanceService {
                 throw new \RuntimeException('teacher_rate_effective_instant_conflict');
             }
         }
-        $result = $this->rates->record($teacherId, array(
+        $result = $this->rates->recordInherited($teacherId, array(
             'scope_kind' => 'teacher', 'course_scope_id' => 0,
             'amount_minor' => (int) $global['amount_minor'], 'currency' => FinanceSettingsService::TEACHER_CURRENCY,
             'effective_from' => $effectiveFrom, 'compensation_basis' => 'per_session',

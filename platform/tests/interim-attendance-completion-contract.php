@@ -28,6 +28,8 @@ $screen = $read('src/Admin/Controller/ScreenController.php');
 $financeRule = $read('src/Core/Application/Finance/FinanceRule.php');
 $financeFacts = $read('src/Core/Application/Finance/FinanceFacts.php');
 $payability = $read('src/Core/Application/Finance/LessonPayabilityService.php');
+$payabilityController = $read('src/Admin/Controller/FinancePayabilityController.php');
+$statementService = $read('src/Core/Application/Finance/TeacherStatementService.php');
 $bootstrap = $read('delnavazan-platform.php');
 
 // The presumed completion is a distinct lifecycle reason, not a Phase-O delivered outcome.
@@ -89,6 +91,21 @@ $assert(str_contains($financeRule, "'presumed_completion_review'") && str_contai
 $assert(str_contains($read('src/Core/Application/CanonicalLessonDeliveryReadService.php'), "(string)\$effective->outcome_code==='delivered'"), 'Only an explicit delivered outcome may be reported as verified attendance');
 $assert(str_contains($payability, "case 'presumed_completion':"), 'Payability must explicitly evaluate presumed completion');
 $assert(str_contains($financeRule, "array('row'=>6,'fact'=>'presumed_completion','disposition'=>'pending','basis_code'=>'presumed_completion_review'"), 'Presumed completion must remain pending, not payable');
+
+// Payability is re-derived whenever a canonical delivery outcome changes, and the audited operator
+// control resolves a pending review without editing the append-only chain or the statement guards.
+$assert(str_contains($delivery, 'rederiveAfterDeliveryChange') && str_contains($delivery, 'dzn_canonical_delivery_payability_rederive_failed'), 'A delivery outcome change must re-derive payability after its own commit, without reversing delivery');
+$assert(str_contains($payability, 'public function rederiveAfterDeliveryChange(') && str_contains($payability, "'lesson-payability-rederive:'"), 'The re-derivation must be append-only and keyed to the exact delivery outcome');
+$assert(str_contains($payability, 'public function evaluateByOperator(') && str_contains($payability, 'public function override('), 'The operator control must reuse the existing evaluate/override commands');
+$assert(str_contains($payability, 'FinanceSupport::operatorReason($input)') && str_contains($payability, 'FinanceSupport::evidence($input)'), 'An operator re-derivation must validate its reason and evidence through FinanceSupport');
+$assert(str_contains($payability, 'statementsForLesson($lessonId)') && str_contains($payability, 'statement_supersession_required') && str_contains($payability, 'statement_reversal_required') && str_contains($payability, 'assertStatementGuard'), 'A payability append must keep the issued/paid/reversed statement guard');
+$assert(!str_contains($payability, '->update(') && !str_contains($payability, 'DELETE FROM'), 'Payability must never edit or delete a recorded evaluation');
+$assert(str_contains($payability, 'in_array($field,$integerFields,true)') && str_contains($payability, 'FinancePayabilityIntegrity::digest($values)'), 'A replay must rebuild the derivation digest in the recorded types before proving it');
+$assert(str_contains($payabilityController, "const MANAGE_CAPABILITY='dzn_manage_lesson_payability'") && str_contains($payabilityController, 'check_admin_referer(') && str_contains($payabilityController, 'admin_post_dzn_finance_payability'), 'The payability action must be capability- and nonce-gated');
+$assert(str_contains($payabilityController, 'evaluateByOperator') && str_contains($payabilityController, '->override('), 'The operator screen must call the audited evaluate and override commands');
+$assert(str_contains($payabilityController, 'name="reason_code"') && str_contains($payabilityController, 'name="evidence_reference"') && str_contains($payabilityController, 'name="evidence_at"'), 'The operator action must require a controlled reason and a recorded evidence triple');
+$assert(str_contains($payabilityController, 'Snapshotted classes with no payability evaluation'), 'The operator screen must also resolve a snapshotted Lesson that has no evaluation yet');
+$assert(str_contains($statementService, 'pending_line_count>0') && str_contains($statementService, 'statement_state_transition_conflict'), 'The statement authority must keep refusing a pending line and any non-draft issue');
 
 // Provider independence and no competing attendance storage.
 $assert(!str_contains($policy, 'google') && !str_contains($policy, 'meet'), 'The completion policy must be provider-independent');

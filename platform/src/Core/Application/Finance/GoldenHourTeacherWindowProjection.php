@@ -74,16 +74,17 @@ final class GoldenHourTeacherWindowProjection {
                 foreach($ruleSets as$set){
                     if(!in_array((int)$policyDate->format('N'),$set['weekdays'],true))continue;
                     foreach($set['periods'] as$period){
-                        $startWall=self::wall($policyDate->format('Y-m-d'),(string)$period['start'],$policyZone);
-                        $endWall=self::wall($policyDate->format('Y-m-d'),(string)$period['end'],$policyZone);
-                        if($endWall<=$startWall)$endWall=$endWall->modify('+1 day');
-                        $clipStart=$startWall->setTimezone($teacherZone);
-                        $clipEnd=$endWall->setTimezone($teacherZone);
-                        if($clipEnd<=$dayStart||$clipStart>=$dayEnd)continue;
-                        if($clipStart<$dayStart)$clipStart=$dayStart;
-                        if($clipEnd>$dayEnd)$clipEnd=$dayEnd;
-                        if($clipEnd<=$clipStart)continue;
-                        $intervals[]=array('start'=>$clipStart,'end'=>$clipEnd,'basis_points'=>(int)$set['basis_points']);
+                        // The same resolver the pay calculator uses, so a spring-forward gap cannot
+                        // project a window that will never pay and the repeated hour is anchored once.
+                        foreach(GoldenHourWindowResolver::forLocalDate($policyDate->format('Y-m-d'),(string)$period['start'],(string)$period['end'],$policyZone)as$resolved){
+                            $clipStart=(new \DateTimeImmutable('@'.$resolved['start']))->setTimezone($teacherZone);
+                            $clipEnd=(new \DateTimeImmutable('@'.$resolved['end']))->setTimezone($teacherZone);
+                            if($clipEnd<=$dayStart||$clipStart>=$dayEnd)continue;
+                            if($clipStart<$dayStart)$clipStart=$dayStart;
+                            if($clipEnd>$dayEnd)$clipEnd=$dayEnd;
+                            if($clipEnd<=$clipStart)continue;
+                            $intervals[]=array('start'=>$clipStart,'end'=>$clipEnd,'basis_points'=>(int)$set['basis_points']);
+                        }
                     }
                 }
             }
@@ -161,11 +162,6 @@ final class GoldenHourTeacherWindowProjection {
 
     private static function time(string $value):bool{
         return preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D',$value)===1||$value==='24:00';
-    }
-
-    private static function wall(string $date,string $time,\DateTimeZone $zone):\DateTimeImmutable{
-        if($time==='24:00')return (new \DateTimeImmutable($date.' 00:00:00',$zone))->modify('+1 day');
-        return new \DateTimeImmutable($date.' '.$time.':00',$zone);
     }
 
     private static function zone(string $timezone):?\DateTimeZone{

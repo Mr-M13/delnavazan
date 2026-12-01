@@ -8,12 +8,15 @@ $root = dirname(__DIR__);
 require_once $root . '/src/Core/Application/AcademyDemandWindowRule.php';
 require_once $root . '/src/Core/Application/Finance/Pricing/PricingMoney.php';
 require_once $root . '/src/Core/Application/Finance/GoldenHourRule.php';
+require_once $root . '/src/Core/Application/Finance/GoldenHourWindowResolver.php';
 require_once $root . '/src/Core/Application/Finance/GoldenHourCalculator.php';
 require_once $root . '/src/Core/Application/Finance/GoldenHourAreaResolver.php';
+require_once $root . '/src/Core/Application/Finance/GoldenHourTeacherWindowProjection.php';
 
 use Delnavazan\Platform\Core\Application\Finance\GoldenHourAreaResolver;
 use Delnavazan\Platform\Core\Application\Finance\GoldenHourCalculator;
 use Delnavazan\Platform\Core\Application\Finance\GoldenHourRule;
+use Delnavazan\Platform\Core\Application\Finance\GoldenHourTeacherWindowProjection;
 
 $failures = array();
 $check = static function (bool $condition, string $message) use (&$failures): void {
@@ -56,6 +59,39 @@ $dstWinter = GoldenHourCalculator::calculate(4000, '2026-10-25 16:00:00', '2026-
 $dstSpring = GoldenHourCalculator::calculate(4000, '2026-03-29 15:00:00', '2026-03-29 20:00:00', array($window('16:00','21:00',2000)), 'Europe/London');
 $check($dstSummer['bonus_minor'] === 800 && $dstWinter['bonus_minor'] === 800 && $dstSpring['bonus_minor'] === 800, 'A local window must survive both daylight-saving transitions.');
 
+// Spring-forward gap: the local 01:00–02:00 window does not exist on 29 March 2026 in London, so
+// it must pay nothing instead of being stretched into an invented day-long window.
+$springPolicy = array(
+    'enabled' => true, 'timezone' => 'Europe/London', 'weekdays' => array(7),
+    'start' => '01:00', 'end' => '02:00',
+    'periods' => array(array('start' => '01:00', 'end' => '02:00')),
+    'bonus_basis_points' => 2000, 'rules_configured' => true, 'configured' => true,
+    'rules' => array(array('weekdays' => array(7), 'start' => '01:00', 'end' => '02:00', 'bonus_basis_points' => 2000)),
+);
+$gapLesson = GoldenHourCalculator::calculate(4000, '2026-03-29 00:00:00', '2026-03-29 03:00:00', array($window('01:00','02:00',2000,array(7))), 'Europe/London');
+$check($gapLesson['eligible_minutes'] === 0 && $gapLesson['bonus_minor'] === 0, 'A window that does not exist on a spring-forward day must pay zero.');
+$check($gapLesson['total_seconds'] === 10800, 'The payable lesson duration must stay untouched by a nonexistent window.');
+$gapPartial = GoldenHourCalculator::calculate(4000, '2026-03-29 00:00:00', '2026-03-29 03:00:00', array($window('00:30','01:30',2000,array(7))), 'Europe/London');
+$check($gapPartial['eligible_minutes'] === 30 && $gapPartial['bonus_minor'] === 133, 'A window crossing a spring-forward gap must pay only its existing half hour.');
+$springProjection = GoldenHourTeacherWindowProjection::forPolicy($springPolicy, 'UTC', new \DateTimeImmutable('2026-03-29 00:00:00', new \DateTimeZone('UTC')), 1, true);
+$check($springProjection['days'][0]['has_window'] === false && $springProjection['days'][0]['intervals'] === array(), 'The Teacher projection must not present a spring-forward window that cannot pay.');
+$check($gapLesson['eligible_minutes'] === $springProjection['days'][0]['total_minutes'], 'The calculator and the Teacher projection must agree that a nonexistent window pays nothing.');
+
+// Fall-back fold: 25 October 2026 in London repeats 01:00–02:00. The documented rule anchors a
+// repeated wall time on its later (post-transition) occurrence, exactly once, in every caller.
+$foldWindow = array($window('01:00','02:00',2000,array(7)));
+$foldFirst = GoldenHourCalculator::calculate(4000, '2026-10-25 00:00:00', '2026-10-25 02:00:00', $foldWindow, 'Europe/London');
+$foldSecond = GoldenHourCalculator::calculate(4000, '2026-10-25 00:00:00', '2026-10-25 02:00:00', $foldWindow, 'Europe/London');
+$check($foldFirst === $foldSecond, 'The repeated fall-back hour must resolve deterministically.');
+$check($foldFirst['eligible_minutes'] === 60, 'A window inside the repeated hour must be anchored on exactly one occurrence, not two.');
+$foldSpan = GoldenHourCalculator::calculate(4000, '2026-10-24 23:00:00', '2026-10-25 04:00:00', array($window('00:30','03:00',2000,array(7))), 'Europe/London');
+$check($foldSpan['eligible_minutes'] === 210, 'A window spanning the fold must keep its real elapsed duration, unchanged from the intended local window.');
+$foldPolicy = $springPolicy;
+$foldPolicy['start'] = '01:00';
+$foldPolicy['end'] = '02:00';
+$foldProjection = GoldenHourTeacherWindowProjection::forPolicy($foldPolicy, 'UTC', new \DateTimeImmutable('2026-10-25 00:00:00', new \DateTimeZone('UTC')), 1, true);
+$check($foldProjection['days'][0]['total_minutes'] === $foldFirst['eligible_minutes'], 'The calculator and the Teacher projection must agree on the repeated fall-back hour.');
+
 // Additional global Iran window: each window keeps its own timezone.
 $multi = GoldenHourCalculator::calculate(4000, '2026-10-05 12:30:00', '2026-10-05 13:30:00', array(
     array('source'=>'GLOBAL_IRAN','timezone'=>'Asia/Tehran','weekdays'=>array(1,2,3,4,5,6,7),'start'=>'16:00','end'=>'21:00','bonus_basis_points'=>3000),
@@ -97,7 +133,6 @@ $check($global['area'] === GoldenHourRule::GLOBAL_IRAN_KEY && $global['timezone'
 $check($global['periods'] === array(array('start'=>'06:00','end'=>'10:00'), array('start'=>'22:00','end'=>'02:00')), 'Multiple Iran periods, including an overnight period, must be preserved.');
 $check(!$globalDefaults['enabled'] && $globalDefaults['bonus_basis_points'] === 0, 'The structural default must be disabled at 0%.');
 foreach (array(
-    array('timezone' => 'Not/AZone', 'message' => 'invalid timezone'),
     array('periods' => array(array('start'=>'10:00','end'=>'10:00')), 'message' => 'zero-length period'),
     array('periods' => array(array('start'=>'25:00','end'=>'10:00')), 'message' => 'invalid start time'),
     array('periods' => array_fill(0, 13, array('start'=>'06:00','end'=>'10:00')), 'message' => 'too many periods'),
@@ -110,6 +145,33 @@ foreach (array(
     $input = array_merge($input, $probe);
     unset($input['message']);
     try { GoldenHourRule::normalizePolicy(GoldenHourRule::GLOBAL_IRAN_KEY, $input, $globalDefaults); $failures[] = 'Invalid policy accepted: ' . $probe['message']; } catch (InvalidArgumentException $expected) {}
+}
+
+// The policy timezone is stored state. A request-shaped `timezone` key is ignored, while the
+// service-supplied stored zone is validated and accepted.
+$postShaped = GoldenHourRule::normalizePolicy(GoldenHourRule::GLOBAL_IRAN_KEY, array(
+    'enabled' => '1', 'timezone' => 'Europe/London', 'weekdays' => array(1,2,3,4,5),
+    'periods' => array(array('start'=>'16:00','end'=>'21:00')), 'bonus_percentage' => '20',
+    'effective_from' => '2026-10-01 00:00:00', 'effective_until' => '',
+), $globalDefaults);
+$check($postShaped['timezone'] === 'Asia/Tehran', 'A submitted timezone must never change the stored policy zone.');
+$postInvalid = GoldenHourRule::normalizePolicy(GoldenHourRule::GLOBAL_IRAN_KEY, array(
+    'enabled' => '1', 'timezone' => 'Not/AZone', 'weekdays' => array(1,2,3,4,5),
+    'periods' => array(array('start'=>'16:00','end'=>'21:00')), 'bonus_percentage' => '20',
+    'effective_from' => '2026-10-01 00:00:00', 'effective_until' => '',
+), $globalDefaults);
+$check($postInvalid['timezone'] === 'Asia/Tehran', 'An invalid submitted timezone must be ignored rather than invalidate the save.');
+$stored = GoldenHourRule::normalizePolicy(GoldenHourRule::GLOBAL_IRAN_KEY, array(
+    'enabled' => '1', 'stored_timezone' => 'europe/london', 'weekdays' => array(1,2,3,4,5),
+    'periods' => array(array('start'=>'16:00','end'=>'21:00')), 'bonus_percentage' => '20',
+    'effective_from' => '2026-10-01 00:00:00', 'effective_until' => '',
+), $globalDefaults);
+$check($stored['timezone'] === 'Europe/London', 'A recorded policy zone must be validated and canonicalised, not replaced.');
+foreach (array('Not/AZone', '', str_repeat('A', 65)) as $invalidZone) {
+    $input = array('enabled' => '1', 'stored_timezone' => $invalidZone, 'weekdays' => array(1,2,3,4,5),
+        'periods' => array(array('start'=>'16:00','end'=>'21:00')), 'bonus_percentage' => '20',
+        'effective_from' => '2026-10-01 00:00:00', 'effective_until' => '');
+    try { GoldenHourRule::normalizePolicy(GoldenHourRule::GLOBAL_IRAN_KEY, $input, $globalDefaults); $failures[] = 'Invalid stored timezone accepted: ' . $invalidZone; } catch (InvalidArgumentException $expected) {}
 }
 
 // Overnight calculation: 22:00–02:00 Asia/Tehran crosses local midnight.

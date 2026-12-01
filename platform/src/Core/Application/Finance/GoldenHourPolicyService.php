@@ -92,8 +92,11 @@ final class GoldenHourPolicyService {
         if (!isset($defaults[$area])) throw new \InvalidArgumentException('golden_hour_area_invalid');
         $actor = FinanceSupport::actor();
         $now = FinanceSupport::now();
-        $normalized = GoldenHourRule::normalizePolicy($area, $input, $defaults[$area]);
         $current = $this->latest($area);
+        // The zone is stored policy state. A saved version inherits the recorded zone; a brand-new
+        // policy uses its area definition. No caller can move eligibility to another clock.
+        if (!empty($current['configured'])) $input['stored_timezone'] = (string) $current['timezone'];
+        $normalized = GoldenHourRule::normalizePolicy($area, $input, $defaults[$area]);
         if ($current['configured'] && $normalized['effective_from'] < (string) $current['effective_from']) {
             throw new \InvalidArgumentException('golden_hour_effective_from_before_current');
         }

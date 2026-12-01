@@ -17,10 +17,11 @@ if (getenv('DZN_TEACHER_STATEMENT_RUNTIME_TEST') !== 'authority' || !defined('WP
 require __DIR__ . '/phase-2a2u-fixture.php';
 
 use Delnavazan\Platform\Core\Application\CanonicalLessonAuthorityService;
+use Delnavazan\Platform\Core\Application\CanonicalLessonDeliveryService;
 use Delnavazan\Platform\Core\Application\Finance\{FinancePolicyService, GoldenHourPolicyService, GoldenHourRule, LessonFinanceSnapshotService, LessonPayabilityService, TeacherStatementService};
 use Delnavazan\Platform\Core\Application\Finance\Pricing\PricingMoney;
 use Delnavazan\Platform\Core\Application\Finance\Read\TeacherStatementReadService;
-use Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementPaymentService;
+use Delnavazan\Platform\Core\Application\Finance\Statements\{TeacherStatementEmailService,TeacherStatementPaymentService};
 
 global $wpdb;
 $p = $wpdb->prefix . 'dzn_';
@@ -126,6 +127,14 @@ dzn_u_fix_assert($statementId > 0, 'draft statement required');
 $issued = $statements->issue($statementId, dzn_u_fix_key('ts-issue'));
 dzn_u_fix_assert((string) $issued['state'] === 'issued', 'statement must be issued');
 
+// An issued statement keeps its recorded line: a payability override of one of its Lessons is refused
+// with the statement-supersession rule and the recorded line set does not move.
+$issuedLines = $wpdb->get_results($wpdb->prepare("SELECT * FROM {$p}finance_statement_lines WHERE statement_id=%d ORDER BY id", $statementId), ARRAY_A);
+dzn_u_fix_refused(fn() => $payability->override((int) $payableA2['lesson_id'], 'non_payable', 'operator_decision', array(
+    'evidence_channel' => 'staff_record', 'evidence_reference' => 'ts-override-issued', 'evidence_at' => gmdate('Y-m-d H:i:s'),
+), dzn_u_fix_key('ts-override-issued')), 'statement_supersession_required', 'an override of a Lesson an issued statement records');
+dzn_u_fix_assert($issuedLines === $wpdb->get_results($wpdb->prepare("SELECT * FROM {$p}finance_statement_lines WHERE statement_id=%d ORDER BY id", $statementId), ARRAY_A), 'a refused override must not change an issued statement line');
+
 // Multiple lessons: two payable (with golden-hour bonus) and one non-payable.
 $row = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_statements WHERE id=%d", $statementId));
 dzn_u_fix_assert((int) $row->total_line_count === 3, 'statement must carry exactly three lesson lines');
@@ -168,6 +177,60 @@ $invalidDenied = false;
 try { $read->statementLines(99999999); } catch (\Throwable $e) { $invalidDenied = true; }
 dzn_u_fix_assert($invalidDenied, 'an unknown statement id must be denied');
 
+/* ---------------------------------------------------------------- teacher self-service statement email */
+// The Teacher principal holds no finance-admin authority, yet must enqueue and read their own statement.
+$email = new TeacherStatementEmailService();
+wp_set_current_user($userA);
+dzn_u_fix_assert(!current_user_can('dzn_view_finance_authority'), 'a Teacher must not hold the finance-admin view capability');
+$ownStatement = $read->ownStatement($statementId);
+dzn_u_fix_assert((int) $ownStatement['statement_id'] === $statementId, 'Teacher A must read their own statement without finance-admin authority');
+
+$adminSeamRefused = false;
+try { $email->enqueue($statementId); } catch (\Throwable $e) { $adminSeamRefused = true; }
+dzn_u_fix_assert($adminSeamRefused, 'the administrator enqueue seam must stay capability-protected for a Teacher');
+
+$queued = $email->enqueueOwn($statementId);
+dzn_u_fix_assert(($queued['queued'] ?? null) === true, 'Teacher A must be able to enqueue their own statement');
+dzn_u_fix_assert((string) $queued['reason'] === 'queued' && (string) $queued['state'] === 'pending', 'a fresh self-service enqueue must be pending');
+dzn_u_fix_assert((int) ($queued['intent_id'] ?? 0) > 0 && !array_key_exists('ok', $queued), 'the enqueue outcome must carry the intent id and no ok key');
+dzn_u_fix_assert(TeacherStatementEmailService::uiStatus($queued) === 'queued', 'the teacher self-service action must report queued on success');
+
+$replay = $email->enqueueOwn($statementId);
+dzn_u_fix_assert(($replay['queued'] ?? null) === true && (string) $replay['reason'] === 'already_queued', 'a replay must report the existing intent');
+dzn_u_fix_assert((int) $replay['intent_id'] === (int) $queued['intent_id'] && TeacherStatementEmailService::uiStatus($replay) === 'queued', 'a replay must reuse the same intent and still report queued');
+$intents = static fn(): int => (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_statement_email_intents WHERE statement_id=%d", $statementId));
+dzn_u_fix_assert($intents() === 1, 'a replayed enqueue must never create a second email intent');
+
+// The worker must deliver a Teacher-created intent through the teacher-scoped seam, not admin authority.
+$delivered = static fn() => true;
+add_filter('pre_wp_mail', $delivered, 10, 1);
+wp_set_current_user($userA);
+$run = $email->processDue(5);
+remove_filter('pre_wp_mail', $delivered, 10);
+dzn_u_fix_assert((int) ($run['transport_accepted'] ?? 0) >= 1, 'the worker must deliver the teacher self-service intent');
+$intent = (array) $wpdb->get_row($wpdb->prepare("SELECT state,attempt_count,transport_accepted_at,delivered_at FROM {$p}finance_statement_email_intents WHERE statement_id=%d", $statementId));
+dzn_u_fix_assert((string) ($intent['state'] ?? '') === 'transport_accepted', 'the delivered intent must record transport acceptance');
+dzn_u_fix_assert($intent['transport_accepted_at'] !== null && $intent['delivered_at'] === null, 'transport acceptance is not delivery');
+dzn_u_fix_assert((int) $intent['attempt_count'] === 1, 'one delivery attempt must be recorded');
+
+$afterSend = $email->enqueueOwn($statementId);
+dzn_u_fix_assert(($afterSend['queued'] ?? null) === true && (string) $afterSend['reason'] === 'already_transport_accepted', 'a replay after acceptance must not queue another email');
+dzn_u_fix_assert($intents() === 1, 'a replay after acceptance must never create a second email intent');
+
+// Another Teacher must never read or enqueue this statement, and no intent may be created for it.
+wp_set_current_user($userB);
+$foreignOwnRead = false;
+try { $read->ownStatement($statementId); } catch (\Throwable $e) { $foreignOwnRead = true; }
+dzn_u_fix_assert($foreignOwnRead, 'Teacher B must not read Teacher A statement through the own-statement seam');
+$foreignEmail = $email->enqueueOwn($statementId);
+dzn_u_fix_assert(($foreignEmail['queued'] ?? null) === false && (string) $foreignEmail['reason'] === 'statement_not_found', 'Teacher B must not enqueue Teacher A statement');
+dzn_u_fix_assert($foreignEmail['intent_id'] === null && TeacherStatementEmailService::uiStatus($foreignEmail) === 'failed', 'a refused cross-teacher enqueue must report failed and carry no intent');
+dzn_u_fix_assert($intents() === 1, 'a refused cross-teacher enqueue must never create an intent');
+
+// The disposable run keeps no delivery intent; the recorded statement evidence stays untouched.
+$wpdb->query($wpdb->prepare("DELETE FROM {$p}finance_statement_email_attempts WHERE intent_id IN (SELECT id FROM {$p}finance_statement_email_intents WHERE statement_id=%d)", $statementId));
+$wpdb->query($wpdb->prepare("DELETE FROM {$p}finance_statement_email_intents WHERE statement_id=%d", $statementId));
+
 /* ---------------------------------------------------------------- paid status */
 wp_set_current_user($userA);
 $before = $read->statementLines($statementId, true);
@@ -193,6 +256,75 @@ dzn_u_fix_rate($teacherA, array(
 wp_set_current_user($userA);
 $after = $read->statementLines($statementId, true);
 dzn_u_fix_assert($after === $before, 'a later rate change must not alter the issued statement lines');
+
+/* ---------------------------------------------------------------- payability re-derivation and the audited operator control */
+// A delivery outcome change is a canonical fact: the delivery authority re-derives payability
+// append-only, and the audited operator override is the only way a pending review is resolved.
+wp_set_current_user(1);
+$chainC = dzn_u_fix_chain($fixture);
+$teacherC = (int) $chainC['teacher_id'];
+$wpdb->update($p . 'teachers', array('timezone' => 'UTC'), array('id' => $teacherC));
+$userC = dzn_ts_link_teacher($teacherC, 'ts-teacher-c-' . $suffix);
+dzn_u_fix_assert($userC > 0, 'the re-derivation Teacher principal must exist');
+dzn_u_fix_rate($teacherC, array(
+    'scope_kind' => 'teacher', 'course_scope_id' => 0, 'amount_minor' => 12000, 'currency' => 'AUD',
+    'effective_from' => gmdate('Y-m-d H:i:s', time() - 3600), 'compensation_basis' => 'per_session',
+), 'ts-rate-c');
+$reDerived = dzn_u_fix_occurrence($chainC, $fixture, 'ts-c-1', 2, 1);
+dzn_u_fix_settle(array($reDerived));
+dzn_u_fix_outcome($reDerived, 'delivered', 'ts-c-1', 'authorised');
+dzn_u_fix_complete($reDerived, 'ts-c-1');
+$reDeriveLesson = (int) $reDerived['lesson_id'];
+$snapshots->capture($reDeriveLesson, dzn_u_fix_key('ts-cap-c'));
+$firstEvaluation = $payability->evaluate($reDeriveLesson, dzn_u_fix_key('ts-eval-c'));
+dzn_u_fix_assert((string) $firstEvaluation['disposition'] === 'payable', 'the delivered re-derivation fixture must start payable');
+$evaluationCount = static function () use ($wpdb, $p, $reDeriveLesson): int {
+    return (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_payability_evaluations WHERE lesson_id=%d", $reDeriveLesson));
+};
+dzn_u_fix_assert($evaluationCount() === 1, 'one evaluation must exist before the delivery change');
+
+$deliveryService = new CanonicalLessonDeliveryService();
+$disputeInput = array('outcome_code' => 'review_required', 'reason_code' => 'late_report_dispute') + dzn_u_fix_evidence('ts-c-dispute');
+$deliveryService->dispute($reDeriveLesson, $disputeInput, dzn_u_fix_key('ts-c-dispute'));
+$afterDispute = $payability->effective($reDeriveLesson);
+dzn_u_fix_assert((string) $afterDispute['disposition'] === 'pending' && (string) $afterDispute['basis_code'] === 'delivery_review_required', 'a disputed completion must re-derive pending payability');
+dzn_u_fix_assert($evaluationCount() === 2, 'the delivery change must append exactly one evaluation');
+$supersededEvaluation = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_payability_evaluations WHERE id=%d", (int) $firstEvaluation['evaluation_id']));
+dzn_u_fix_assert($supersededEvaluation->applicable_slot === null && (int) $supersededEvaluation->superseded_by_evaluation_id === (int) $afterDispute['evaluation_id'], 'the superseded evaluation keeps its row and names its successor');
+
+$overrideInput = array('reason_code' => 'operator_decision', 'evidence_channel' => 'staff_record', 'evidence_reference' => 'ts-operator-review', 'evidence_at' => gmdate('Y-m-d H:i:s'), 'note' => 'Reviewed the late report with the Teacher.');
+$overrideKey = dzn_u_fix_key('ts-operator-override');
+$resolved = $payability->override($reDeriveLesson, 'payable', 'operator_decision', $overrideInput, $overrideKey);
+dzn_u_fix_assert((string) $payability->effective($reDeriveLesson)['disposition'] === 'payable', 'the audited override must resolve the pending review');
+$resolvedReplay = $payability->override($reDeriveLesson, 'payable', 'operator_decision', $overrideInput, $overrideKey);
+dzn_u_fix_assert(!empty($resolvedReplay['idempotent']) && (int) $resolvedReplay['evaluation_id'] === (int) $resolved['evaluation_id'], 'an identical override replay must converge on the recorded evaluation');
+dzn_u_fix_assert($evaluationCount() === 3, 'the override replay must not append a second evaluation');
+
+$disputeOutcomeId = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}canonical_lesson_delivery_outcomes WHERE lesson_id=%d AND applicable_slot=1", $reDeriveLesson));
+$correctInput = array('outcome_code' => 'delivered', 'reason_code' => 'administrator_resolved_dispute') + dzn_u_fix_evidence('ts-c-correct');
+$correctKey = dzn_u_fix_key('ts-c-correct');
+$deliveryService->correct($reDeriveLesson, $disputeOutcomeId, $correctInput, $correctKey);
+$afterCorrection = $payability->effective($reDeriveLesson);
+dzn_u_fix_assert((string) $afterCorrection['disposition'] === 'payable' && (string) $afterCorrection['basis_code'] === 'delivered_occurrence' && $afterCorrection['override_id'] === null, 'a verified delivery correction must re-derive the fact-based payability');
+dzn_u_fix_assert($evaluationCount() === 4, 'the delivery correction must append exactly one evaluation');
+$correctReplay = $deliveryService->correct($reDeriveLesson, $disputeOutcomeId, $correctInput, $correctKey);
+dzn_u_fix_assert(!empty($correctReplay['idempotent']), 'an identical delivery correction must converge');
+dzn_u_fix_assert($evaluationCount() === 4, 'an identical delivery replay must not append another evaluation');
+
+// The paid statement is the recorded authority: a payability override and a delivery-driven
+// re-derivation are both refused (a paid statement needs its payment reversed first) and the paid
+// lines never move.
+wp_set_current_user(1);
+dzn_u_fix_refused(fn() => $payability->override((int) $payableA['lesson_id'], 'non_payable', 'operator_evidence_correction', array(
+    'evidence_channel' => 'staff_record', 'evidence_reference' => 'ts-override-paid', 'evidence_at' => gmdate('Y-m-d H:i:s'),
+), dzn_u_fix_key('ts-override-paid')), 'statement_reversal_required', 'an override of a Lesson a paid statement records');
+$deliveryService->dispute((int) $payableA['lesson_id'], array('outcome_code' => 'review_required', 'reason_code' => 'late_report_dispute') + dzn_u_fix_evidence('ts-paid-dispute'), dzn_u_fix_key('ts-paid-dispute'));
+dzn_u_fix_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_exceptions WHERE reason_code=%s AND lesson_id=%d", 'statement_reversal_required', (int) $payableA['lesson_id'])) >= 1, 'a refused re-derivation of a paid statement Lesson must record durable evidence');
+dzn_u_fix_assert((string) $wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}finance_statements WHERE id=%d", $statementId)) === 'paid', 'the paid statement state must not move');
+wp_set_current_user($userA);
+dzn_u_fix_assert($read->statementLines($statementId, true) === $paidLines, 'a refused payability change must not alter the paid statement lines');
+wp_set_current_user(1);
+dzn_u_fix_refused(fn() => $statements->issue($statementId, dzn_u_fix_key('ts-issue-paid')), 'statement_state_transition_conflict', 'issuing a paid statement again');
 
 /* ---------------------------------------------------------------- emit HTTP handshake for the shell wrapper */
 function dzn_ts_cookie_nonce(int $userId, string $action): array {

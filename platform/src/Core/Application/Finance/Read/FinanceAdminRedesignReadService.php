@@ -446,7 +446,7 @@ final class FinanceAdminRedesignReadService {
         ) ?: array();
         foreach ($rows as $row) $latestStatements[(int)$row->teacher_id] = $row;
         $rateRows = $wpdb->get_results(
-            "SELECT teacher_id,amount_minor,currency,rate_version,effective_from FROM {$this->p}finance_teacher_rates WHERE scope_kind='teacher' AND status='active' ORDER BY teacher_id,effective_from DESC,rate_version DESC"
+            "SELECT teacher_id,amount_minor,currency,rate_version,effective_from,rate_origin FROM {$this->p}finance_teacher_rates WHERE scope_kind='teacher' AND status='active' ORDER BY teacher_id,effective_from DESC,rate_version DESC"
         ) ?: array();
         $rates = array();
         foreach ($rateRows as $row) if (!isset($rates[(int)$row->teacher_id])) $rates[(int)$row->teacher_id] = $row;
@@ -489,7 +489,13 @@ final class FinanceAdminRedesignReadService {
                 'previous_minutes' => (int)($stats->previous_minutes ?? 0),
                 'rate_minor' => $snapshotRate ? (int)$snapshotRate->rate_amount_minor : ($rate ? (int)$rate->amount_minor : ($globalRate['amount_minor'] ?? null)),
                 'rate_currency' => $snapshotRate ? (string)$snapshotRate->currency : ($rate ? (string)$rate->currency : ($globalRate['currency'] ?? 'TOM')),
-                'rate_source' => $snapshotRate ? 'Recorded snapshot rate' : ($rate ? 'Teacher-specific' : ($globalRate ? 'Global default' : 'Not configured')),
+                // Only a recorded row is a base rate. The inherited rows created on activation are
+                // the saved global default in force for that Teacher, so they are labelled as the
+                // default they came from; a Teacher with no row yet is labelled as the unapplied
+                // default it would receive, never as if the rate were already recorded.
+                'rate_source' => $snapshotRate ? 'Recorded snapshot rate'
+                    : ($rate ? ((string)($rate->rate_origin ?? '') === 'global_inherited' ? 'Global default' : 'Teacher-specific')
+                    : ($globalRate ? 'Global default (not yet applied)' : 'Not configured')),
                 'rate_version' => $snapshotRate ? (int)$snapshotRate->rate_version : ($rate ? (int)$rate->rate_version : null),
                 'base_minor' => (int)($earn->base_minor ?? 0),
                 'bonus_minor' => (int)($earn->bonus_minor ?? 0),

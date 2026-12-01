@@ -26,16 +26,32 @@ final class PaymentExecutionRule {
     public const CANONICAL_KINDS=array('student','purchase','obligation','collection_intent','recurring_enrolment');
     public const OBJECT_STATES=array('linked','superseded','detached');
 
-    /** Execution commands this phase can record. */
+    /** Execution commands this phase can record. The derived state a command reports is either
+     * `dispatching`/`authorised` or exactly one recorded terminal result state. */
     public const OPERATIONS=array('submit_collection','cancel_collection','reconcile_collection');
-    public const COMMAND_STATES=array('authorised','dispatching','completed','refused','conflicted');
+    public const COMMAND_STATES=array('authorised','dispatching','completed','refused','conflicted','declined','requires_action','invalid_request');
     /** Durable per-command dispatch-claim lifecycle (the phase's own mutable execution row). */
     public const DISPATCH_STATES=array('claimed','in_flight','settled','released');
-    /** Terminal results a `payment_execution_results` row may record; `authorised` is never stored. */
-    public const RESULT_STATES=array('completed','refused','conflicted');
+    /**
+     * Terminal results a `payment_execution_results` row may record; `authorised` is never stored.
+     *
+     * `completed` is only ever a confirmed provider success. A failed port call records the provider-
+     * neutral outcome that produced it (`declined`, `requires_action`, `invalid_request`) so a command's
+     * state can never again claim success for an attempt the provider refused or rejected.
+     */
+    public const RESULT_STATES=array('completed','refused','conflicted','declined','requires_action','invalid_request');
     public const COMMAND_CONFLICT_REASON='duplicate_command_key_materially_different_payload';
     /** Provider-neutral attempt outcomes: never a provider's own status string. */
     public const OUTCOME_STATES=array('accepted_by_provider','declined','requires_action','unavailable','invalid_request','not_attempted');
+    /**
+     * The outcomes that are *not* terminal for their command: the port provably produced no charge
+     * answer, so the same immutable command may dispatch again under the same deterministically
+     * re-derivable provider idempotency key (which is what makes the retry incapable of a second charge).
+     *
+     * `unavailable` is an authority, throttling, transport or provider-side failure; `not_attempted`
+     * means the adapter issued no request at all. Every other outcome is terminal and recorded once.
+     */
+    public const RETRYABLE_OUTCOMES=array('unavailable','not_attempted');
     public const ATTEMPT_REASONS=array(
         'provider_accepted','provider_declined','provider_requires_action','provider_unavailable',
         'payment_execution_not_authorised','provider_account_inactive','provider_execution_disabled',
@@ -250,12 +266,36 @@ final class PaymentExecutionRule {
         return self::DISPATCH_CALL_TIMEOUT_SECONDS+self::DISPATCH_LEASE_MARGIN_SECONDS<=self::DISPATCH_LEASE_SECONDS;
     }
     /** `released` is reachable from `claimed` (pre-lease refusal) and from a generation-1 `in_flight`
-     * no-call abort; a takeover generation is never released. */
+     * no-call abort; a takeover generation is never released. `claimed` is reachable again from a live
+     * `in_flight` claim whose owner recorded a non-terminal outcome: that release for retry keeps the
+     * claim's live subject slot, so no opposing command can start while the same command may re-dispatch. */
     public static function dispatchTransition(string $from,string $to):bool{
-        return in_array($from.'|'.$to,array('claimed|in_flight','claimed|released','in_flight|settled','in_flight|released'),true);
+        return in_array($from.'|'.$to,array('claimed|in_flight','claimed|released','in_flight|settled','in_flight|released','in_flight|claimed'),true);
     }
     public static function terminalDispatchState(string $state):bool{return in_array($state,array('settled','released'),true);}
     public static function acceptedOutcome(string $outcomeState):bool{return $outcomeState==='accepted_by_provider';}
+    /**
+     * The terminal result a provider-neutral outcome records, or `null` when the outcome is not terminal
+     * for its command and may therefore be retried under the same command and idempotency key.
+     *
+     * Only a confirmed provider success becomes `completed`. A customer decline, a required customer
+     * action and a rejected request each keep their own state; an outage stays unresolved and terminal
+     * only once a later attempt answers it.
+     */
+    public static function resultStateForOutcome(string $outcomeState):?string{
+        return match($outcomeState){
+            'accepted_by_provider'=>'completed',
+            'declined'=>'declined',
+            'requires_action'=>'requires_action',
+            'invalid_request'=>'invalid_request',
+            'unavailable','not_attempted'=>null,
+            default=>throw new \InvalidArgumentException('Controlled payment execution outcome required'),
+        };
+    }
+    /** Whether a recorded outcome leaves the command retryable under its own idempotency key. */
+    public static function retryableOutcome(string $outcomeState):bool{
+        return in_array($outcomeState,self::RETRYABLE_OUTCOMES,true);
+    }
     /** Refusals that belong to the sealed dispatch descriptor of §6.4. */
     public static function descriptorReason(string $reason):bool{
         return in_array($reason,array('dispatch_descriptor_incomplete','dispatch_descriptor_unavailable'),true);

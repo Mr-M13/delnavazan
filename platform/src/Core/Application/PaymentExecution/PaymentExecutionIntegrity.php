@@ -69,13 +69,21 @@ final class PaymentExecutionIntegrity {
         );
         if(!$descriptor->complete())throw new \RuntimeException('payment_execution_dispatch_descriptor_incomplete');
         if(!hash_equals((string)$claim->descriptor_digest,PaymentExecutionDispatchSeal::digest($descriptor)))throw new \RuntimeException('payment_execution_dispatch_descriptor_tampered');
-        // Rule 5 ([C5-1]): one claim/result pairing is permitted, and only one.
-        if($result&&!($state==='released'&&(string)$result->result_state==='refused'&&(string)$result->reason_code==='dispatch_descriptor_unavailable')){
-            throw new \RuntimeException('payment_execution_dispatch_corrupt');
+        // Rule 5 ([C5-1]): one claim/result pairing is permitted, and only one. A settled claim pairs
+        // with its own command's single terminal result (including a failed provider outcome); a released
+        // claim — which ended without a settlement — may only coexist with its own descriptor refusal.
+        if($result){
+            $paired=$state==='settled'
+                ||($state==='released'&&(string)$result->result_state==='refused'&&(string)$result->reason_code==='dispatch_descriptor_unavailable');
+            if(!$paired)throw new \RuntimeException('payment_execution_dispatch_corrupt');
         }
     }
 
-    /** Rule 3/4: exactly one result per command; `completed` names this command's own single attempt. */
+    /**
+     * Rule 3/4: exactly one result per command. `completed` names this command's own successful attempt;
+     * a recorded failed outcome keeps its provider-neutral state with a controlled reason and names no
+     * attempt, because the attempt ledger — not the result row — is the append-only record of every try.
+     */
     public static function result(?object $result,?object $attempt,int $commandId):void{
         if(!$result)throw new \RuntimeException('payment_execution_result_required');
         $state=(string)$result->result_state;
@@ -86,18 +94,26 @@ final class PaymentExecutionIntegrity {
             if((int)$result->result_id!==(int)$attempt->id)throw new \RuntimeException('payment_execution_result_corrupt');
             if(!PaymentExecutionRule::member((string)$attempt->outcome_state,PaymentExecutionRule::OUTCOME_STATES))throw new \RuntimeException('payment_execution_result_corrupt');
             if(!PaymentExecutionRule::member((string)$attempt->outcome_reason_code,PaymentExecutionRule::ATTEMPT_REASONS))throw new \RuntimeException('payment_execution_result_corrupt');
-            if((int)$attempt->attempt_sequence!==1)throw new \RuntimeException('payment_execution_result_corrupt');
+            if((string)$attempt->outcome_state!=='accepted_by_provider')throw new \RuntimeException('payment_execution_result_corrupt');
+            if((int)$attempt->attempt_sequence<1)throw new \RuntimeException('payment_execution_result_corrupt');
         }else{
             if($result->result_id!==null)throw new \RuntimeException('payment_execution_result_corrupt');
             $reason=(string)$result->reason_code;
             if($state==='refused'&&$reason!==PaymentExecutionRule::COMMAND_CONFLICT_REASON&&!PaymentExecutionRule::member($reason,PaymentExecutionRule::ATTEMPT_REASONS))throw new \RuntimeException('payment_execution_result_corrupt');
             if($state==='conflicted'&&$reason!==PaymentExecutionRule::COMMAND_CONFLICT_REASON)throw new \RuntimeException('payment_execution_result_corrupt');
+            // A recorded failed provider outcome always carries the controlled reason of the failure it
+            // reports; an empty or invented reason would hide a charge answer behind an unreadable row.
+            if(in_array($state,array('declined','requires_action','invalid_request'),true)&&!PaymentExecutionRule::member($reason,PaymentExecutionRule::ATTEMPT_REASONS))throw new \RuntimeException('payment_execution_result_corrupt');
         }
     }
 
-    /** An append-only attempt row: sequence 1, controlled vocabulary, no raw provider status string. */
+    /**
+     * An append-only attempt row: a positive sequence, controlled vocabulary, no raw provider status
+     * string. A command may append a second attempt only when the previous outcome was non-terminal
+     * (a retryable outage or an uncalled request) — never after a recorded terminal result.
+     */
     public static function attempt(object $attempt):void{
-        if((string)$attempt->attempt_sequence!=='1'&&(int)$attempt->attempt_sequence!==1)throw new \RuntimeException('payment_execution_attempt_corrupt');
+        if((int)$attempt->attempt_sequence<1)throw new \RuntimeException('payment_execution_attempt_corrupt');
         if(!PaymentExecutionRule::member((string)$attempt->outcome_state,PaymentExecutionRule::OUTCOME_STATES))throw new \RuntimeException('payment_execution_attempt_corrupt');
         if((string)$attempt->outcome_reason_code!==''&&!PaymentExecutionRule::member((string)$attempt->outcome_reason_code,PaymentExecutionRule::ATTEMPT_REASONS))throw new \RuntimeException('payment_execution_attempt_corrupt');
         if(!PaymentExecutionSupport::digestOrNull($attempt->provider_reference_digest))throw new \RuntimeException('payment_execution_attempt_corrupt');

@@ -130,41 +130,96 @@ dzn_t_assert($noCallAdapter->totalCalls()===0,'an unconsumable capability must m
 $fourthAttempt=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}payment_execution_attempts WHERE execution_command_id=%d",(int)$fourth['execution_command_id']));
 dzn_t_assert($fourthAttempt===null,'a no-call abort must write no attempt');
 
-// 6. Crash recovery: a crash before the call and a crash after the call, each recovered by redrive().
-$crashAdapter=new ContractPaymentAdapter();
-$crashAdapter->withholdCall(true);
-PaymentProviderRegistry::registerExecutionPort($crashAdapter);
-$crashService=new PaymentExecutionService();
-$crashed=$crashService->submitCollection(array('provider_account_id'=>$accountId,'obligation_id'=>(int)$third['obligation_id'],'collection_intent_id'=>$intentId),$claims,dzn_t_key('crash-before'));
-$crashedId=(int)$crashed['execution_command_id'];
-dzn_t_assert((string)($crashed['derived_state']??'')==='dispatching','a withheld call must leave the command dispatching');
-$crashAdapter->withholdCall(false);
-$recovered=$crashService->redrive($crashedId);
-dzn_t_assert((string)($recovered['derived_state']??'')==='completed','redrive() must complete the withheld command');
-$crashedClaim=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}payment_execution_dispatches WHERE execution_command_id=%d",$crashedId));
-dzn_t_assert($crashedClaim&&(string)$crashedClaim->dispatch_state==='settled','the recovered claim must settle exactly once');
-$crashedAttempts=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}payment_execution_attempts WHERE execution_command_id=%d",$crashedId));
-dzn_t_assert($crashedAttempts===1,'recovery must produce exactly one attempt');
-// A crash *after* the call: the lease is expired by hand, then redrive() must reconcile, not re-issue.
+// 6. Provider outcomes. A confirmed acceptance is the only `completed` result; a decline and a rejected
+// request are terminal failures the operator can see; a transient outage stays unresolved — retryable
+// under the same immutable command and the same deterministically re-derivable provider idempotency key,
+// so the retry re-sends one request and can never authorise a second charge.
+$outageAdapter=new ContractPaymentAdapter();
+$outageAdapter->forceOutcome('unavailable');
+PaymentProviderRegistry::registerExecutionPort($outageAdapter);
+$outageService=new PaymentExecutionService();
+$outageKey=dzn_t_key('outage-before');
+$outaged=$outageService->submitCollection(array('provider_account_id'=>$accountId,'obligation_id'=>$secondObligationId,'collection_intent_id'=>$intentId),$claims,$outageKey);
+$outagedId=(int)$outaged['execution_command_id'];
+dzn_t_assert((string)($outaged['derived_state']??'')==='dispatching','a transient provider outage must leave the command dispatching');
+dzn_t_assert(($outaged['retryable']??false)===true&&(string)($outaged['attempt_outcome']??'')==='unavailable','a transient outage must be reported as a retryable unavailable attempt');
+dzn_t_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}payment_execution_results WHERE execution_command_id=%d",$outagedId))===0,'a transient outage must record no terminal result');
+$outagedClaim=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}payment_execution_dispatches WHERE execution_command_id=%d",$outagedId));
+dzn_t_assert($outagedClaim&&(string)$outagedClaim->dispatch_state==='claimed'&&$outagedClaim->active_claim_slot===1&&$outagedClaim->lease_expires_at===null,'the outage must release its call generation for retry and keep the live subject slot');
+$outagedAttempt=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}payment_execution_attempts WHERE execution_command_id=%d",$outagedId));
+dzn_t_assert($outagedAttempt&&(int)$outagedAttempt->attempt_sequence===1&&(string)$outagedAttempt->outcome_state==='unavailable'&&(string)$outagedAttempt->outcome_reason_code==='provider_unavailable','the outage must be recorded as one controlled attempt');
+$outageAdapter->forceOutcome(null);
+$recovered=$outageService->redrive($outagedId);
+dzn_t_assert((string)($recovered['derived_state']??'')==='completed','redrive() must complete a retried command');
+$retriedClaim=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}payment_execution_dispatches WHERE execution_command_id=%d",$outagedId));
+dzn_t_assert($retriedClaim&&(string)$retriedClaim->dispatch_state==='settled'&&$retriedClaim->active_claim_slot===null,'the retried claim must settle exactly once');
+$retryAttempts=$wpdb->get_results($wpdb->prepare("SELECT * FROM {$p}payment_execution_attempts WHERE execution_command_id=%d ORDER BY attempt_sequence ASC",$outagedId));
+dzn_t_assert(count($retryAttempts)===2&&(string)$retryAttempts[1]->outcome_state==='accepted_by_provider','the retry must append exactly one further attempt');
+$retriedResult=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}payment_execution_results WHERE execution_command_id=%d",$outagedId));
+dzn_t_assert($retriedResult&&(string)$retriedResult->result_state==='completed'&&(int)$retriedResult->result_id===(int)$retryAttempts[1]->id,'the completed result must name the accepted retry attempt, not the outage');
+$outageCalls=$outageAdapter->callLog();
+dzn_t_assert(count($outageCalls)===2&&$outageCalls[0]['idempotency_key_digest']===$outageCalls[1]['idempotency_key_digest'],'the retry must re-send the same provider idempotency key, never a new charge');
+// A confirmed charge is never re-dispatched: redrive() and a replayed key both answer from the record.
+$callsBeforeRedrive=$outageAdapter->totalCalls();
+$replayedCompleted=$outageService->redrive($outagedId);
+dzn_t_assert((string)($replayedCompleted['derived_state']??'')==='completed'&&$outageAdapter->totalCalls()===$callsBeforeRedrive,'a completed charge must never be retried');
+$replayedKey=$outageService->submitCollection(array('provider_account_id'=>$accountId,'obligation_id'=>$secondObligationId,'collection_intent_id'=>$intentId),$claims,$outageKey);
+dzn_t_assert((int)$replayedKey['execution_command_id']===$outagedId&&(string)$replayedKey['result_state']==='completed'&&$outageAdapter->totalCalls()===$callsBeforeRedrive,'a replayed key must converge on the recorded result without a second call');
+
+// A crash *after* the provider call: the claim is left `in_flight` under an expired lease, so redrive()
+// must reconcile the provider's own object instead of re-issuing the mutating call.
 $afterAdapter=new ContractPaymentAdapter();
-$afterAdapter->withholdCall(true);
+$afterAdapter->forceOutcome('unavailable');
 PaymentProviderRegistry::registerExecutionPort($afterAdapter);
 $afterService=new PaymentExecutionService();
-$after=$afterService->submitCollection(array('provider_account_id'=>$accountId,'obligation_id'=>(int)$third['obligation_id'],'collection_intent_id'=>$intentId),$claims,dzn_t_key('crash-after'));
+$after=$afterService->submitCollection(array('provider_account_id'=>$accountId,'obligation_id'=>$secondObligationId,'collection_intent_id'=>$intentId),$claims,dzn_t_key('outage-after'));
 $afterId=(int)$after['execution_command_id'];
-$afterAdapter->withholdCall(false);
+$afterAdapter->forceOutcome(null);
 $afterAdapter->preseed('dzn-phase2a2t-'.(string)$wpdb->get_var($wpdb->prepare("SELECT uid FROM {$p}payment_execution_commands WHERE id=%d",$afterId)),'ref-reconciled');
-$wpdb->query($wpdb->prepare("UPDATE {$p}payment_execution_dispatches SET lease_expires_at=%s WHERE execution_command_id=%d",gmdate('Y-m-d H:i:s',time()-5),$afterId));
+$wpdb->query($wpdb->prepare("UPDATE {$p}payment_execution_dispatches SET dispatch_state='in_flight',lease_expires_at=%s WHERE execution_command_id=%d",gmdate('Y-m-d H:i:s',time()-5),$afterId));
 $reconciled=$afterService->redrive($afterId);
 dzn_t_assert((string)($reconciled['derived_state']??'')==='completed','the post-call crash must be reconciled');
-$reconciledAttempt=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}payment_execution_attempts WHERE execution_command_id=%d",$afterId));
-dzn_t_assert($reconciledAttempt&&(string)$reconciledAttempt->outcome_reason_code==='provider_reconciled','the reconciliation must be adopted as the single attempt');
+$reconciledAttempt=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}payment_execution_attempts WHERE execution_command_id=%d ORDER BY attempt_sequence DESC LIMIT 1",$afterId));
+dzn_t_assert($reconciledAttempt&&(int)$reconciledAttempt->attempt_sequence===2&&(string)$reconciledAttempt->outcome_reason_code==='provider_reconciled','the reconciliation must be adopted as the second attempt');
 dzn_t_assert($afterAdapter->calls('reconcile')===1&&$afterAdapter->mutatingCalls()===1,'reconcile-before-re-issue must issue no second mutating call');
 
-// 7. Read model: derived states, dispatch diagnostics and the capability-gated view.
+// A provider decline is terminal and is never published as a success or retried on redrive.
+$declineAdapter=new ContractPaymentAdapter();
+$declineAdapter->forceOutcome('declined');
+PaymentProviderRegistry::registerExecutionPort($declineAdapter);
+$declineService=new PaymentExecutionService();
+$declined=$declineService->submitCollection(array('provider_account_id'=>$accountId,'obligation_id'=>$secondObligationId,'collection_intent_id'=>$intentId),$claims,dzn_t_key('declined'));
+$declinedId=(int)$declined['execution_command_id'];
+dzn_t_assert((string)($declined['derived_state']??'')==='declined','a provider decline must be recorded as declined');
+dzn_t_assert((string)$declined['derived_state']!=='completed','a provider decline must never be recorded as completed');
+$declinedRow=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}payment_execution_results WHERE execution_command_id=%d",$declinedId));
+dzn_t_assert($declinedRow&&(string)$declinedRow->result_state==='declined'&&(string)$declinedRow->reason_code==='provider_declined'&&$declinedRow->result_id===null,'the declined result must carry its own state, reason and no attempt link');
+$declinedClaim=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}payment_execution_dispatches WHERE execution_command_id=%d",$declinedId));
+dzn_t_assert($declinedClaim&&(string)$declinedClaim->dispatch_state==='settled','a declined attempt settles its claim');
+$declinedCalls=$declineAdapter->totalCalls();
+$declinedAgain=$declineService->redrive($declinedId);
+dzn_t_assert((string)($declinedAgain['derived_state']??'')==='declined'&&$declineAdapter->totalCalls()===$declinedCalls,'a recorded decline must never be retried by redrive()');
+
+// A request the provider rejected for its own shape is its own terminal state, not a success.
+$invalidAdapter=new ContractPaymentAdapter();
+$invalidAdapter->forceOutcome('invalid_request');
+PaymentProviderRegistry::registerExecutionPort($invalidAdapter);
+$invalidService=new PaymentExecutionService();
+$invalid=$invalidService->submitCollection(array('provider_account_id'=>$accountId,'obligation_id'=>$secondObligationId,'collection_intent_id'=>$intentId),$claims,dzn_t_key('invalid-request'));
+dzn_t_assert((string)($invalid['derived_state']??'')==='invalid_request','a rejected request must be recorded as invalid_request');
+$invalidRow=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}payment_execution_results WHERE execution_command_id=%d",(int)$invalid['execution_command_id']));
+dzn_t_assert($invalidRow&&(string)$invalidRow->result_state==='invalid_request'&&(string)$invalidRow->reason_code==='provider_request_rejected','the rejected result must keep its controlled reason');
+
+// 7. Read model: derived states, the recorded attempt and its retryability, dispatch diagnostics and the
+// capability-gated view.
 $read=new PaymentExecutionReadService();
 dzn_t_assert((string)$read->command($commandId)['derived_state']==='completed','the read model must derive the completed state');
-dzn_t_assert(array_key_exists('refused',$read->commandStates())&&array_key_exists('released_claims',$read->descriptorRefusals()),'the diagnostics must report command states and descriptor refusals');
+$declinedView=$read->command($declinedId);
+dzn_t_assert((string)$declinedView['derived_state']==='declined'&&(string)$declinedView['attempt_outcome']==='declined','the read model must report a decline and the attempt that produced it');
+dzn_t_assert(($declinedView['retryable']??true)===false,'a recorded decline must not be reported as retryable');
+dzn_t_assert(array_key_exists('refused',$read->commandStates())&&array_key_exists('declined',$read->commandStates())&&array_key_exists('invalid_request',$read->commandStates()),'the diagnostics must count every recorded result state');
+dzn_t_assert(array_key_exists('released_claims',$read->descriptorRefusals()),'the diagnostics must report descriptor refusals');
+dzn_t_assert((int)($read->attemptOutcomes()['unavailable']??0)>=2&&(int)($read->attemptOutcomes()['declined']??0)>=1,'the diagnostics must count every appended attempt outcome');
 dzn_t_assert((new PaymentExecutionService())->derivedState($commandId)==='completed','the derived state must be reproducible');
 
 // 8. The closed outbound boundary reports only locked vocabulary: a credential that is not configured, a

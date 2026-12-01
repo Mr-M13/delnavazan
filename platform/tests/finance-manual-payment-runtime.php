@@ -318,6 +318,7 @@ $reviewObligation = (int) dzn_r1_fix_obligation($offer, 2)['obligation_id'];
 $refundEvidenceWith = static function (int $amountMinor, string $label) use ($offer): int {
     $ingest = (new CommercialPaymentService())->ingest(array(
         'provider_key' => 'manual',
+        'provider_mode' => 'manual',
         'provider_reference' => 'manual:refund:review-alerting:' . $label . ':' . wp_generate_uuid4(),
         'evidence_kind' => 'refund',
         'amount_minor' => $amountMinor,

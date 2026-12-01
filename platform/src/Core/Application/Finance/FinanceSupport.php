@@ -209,13 +209,12 @@ final class FinanceSupport {
      * Ensure one open `finance_exceptions` row exists for a condition, converging an identical repeat
      * on the same fingerprint rather than duplicating evidence.
      *
-     * §13.2: the database, not a read-then-write convention, arbitrates this. `open_fingerprint` is a
-     * stored generated column that is the fingerprint while the row is open and `NULL` once it is
-     * resolved, so its unique index admits exactly one open row per fingerprint without constraining
-     * resolved history. Under READ COMMITTED two concurrent evaluations can both miss the row; the
-     * insert is the arbitration point, and the loser reads the winner back and adds its occurrence to
-     * that row. A row that is resolved between the failed insert and the read-back frees the slot, so
-     * the insert is retried once.
+     * §13.2: the database, not a read-then-write convention, arbitrates this. `open_fingerprint` is the
+     * fingerprint while the row is open and `NULL` once it is resolved, so its unique index admits
+     * exactly one open row per fingerprint without constraining resolved history. Under READ COMMITTED
+     * two concurrent evaluations can both miss the row; the insert is the arbitration point, and the
+     * loser reads the winner back and adds its occurrence to that row. A row that is resolved between
+     * the failed insert and the read-back frees the slot, so the insert is retried once.
      */
     public static function exception(string $reasonCode,string $summary,?array $scope,int $actor,string $occurredAt,?string $safeDetail=null):int{
         global $wpdb;$p=$wpdb->prefix.'dzn_';
@@ -235,7 +234,7 @@ final class FinanceSupport {
             $old=$wpdb->suppress_errors(true);
             $ok=$wpdb->insert($p.'finance_exceptions',array(
                 'uid'=>\Delnavazan\Platform\Core\Support\Identifier::uid(),'reference_code'=>null,
-                'reason_code'=>$reasonCode,'severity'=>self::severity($reasonCode),'state'=>'open','fingerprint'=>$fingerprint,
+                'reason_code'=>$reasonCode,'severity'=>self::severity($reasonCode),'state'=>'open','fingerprint'=>$fingerprint,'open_fingerprint'=>$fingerprint,
                 'summary'=>substr($summary,0,255),'safe_detail'=>$safeDetail===null?null:substr($safeDetail,0,190),
                 'teacher_id'=>$scope['teacher_id']??null,'lesson_id'=>$scope['lesson_id']??null,
                 'statement_id'=>$scope['statement_id']??null,'snapshot_id'=>$scope['snapshot_id']??null,

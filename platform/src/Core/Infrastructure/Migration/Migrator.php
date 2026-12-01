@@ -3842,10 +3842,9 @@ final class Migrator {
 	 * Schema 061 / migration 087: exactly one open `finance_exceptions` row per fingerprint.
 	 *
 	 * `FinanceSupport::exception()` used to read the open row and then insert, so under READ COMMITTED
-	 * two concurrent evaluations of one condition could both insert. `open_fingerprint` is a stored
-	 * generated column that is the fingerprint while the row is open and `NULL` once it is resolved,
-	 * so a unique index on it admits exactly one open row per fingerprint and never constrains the
-	 * resolved history that follows.
+	 * two concurrent evaluations of one condition could both insert. `open_fingerprint` carries the
+	 * fingerprint while the row is open and is `NULL` once the row is resolved, so a unique index on it
+	 * admits exactly one open row per fingerprint and never constrains the resolved history that follows.
 	 *
 	 * Pre-existing open duplicates are reconciled before the index exists, and are never deleted: the
 	 * earliest row survives as the open row and absorbs the duplicates' occurrence counts and latest
@@ -3856,11 +3855,12 @@ final class Migrator {
 	private static function install_finance_exception_dedupe():void{
 		global $wpdb; $p=$wpdb->prefix.'dzn_'; $table=$p.'finance_exceptions';
 		if(!$wpdb->get_row("SHOW COLUMNS FROM {$table} LIKE 'open_fingerprint'")){
-			self::merge_finance_exception_duplicates($table);
-			if($wpdb->query("ALTER TABLE {$table} ADD COLUMN open_fingerprint char(64) AS (CASE WHEN state='open' THEN fingerprint ELSE NULL END) STORED")===false)throw new \RuntimeException('Finance exception dedupe migration failed: '.$wpdb->last_error);
+			if($wpdb->query("ALTER TABLE {$table} ADD COLUMN open_fingerprint char(64) NULL AFTER fingerprint")===false)throw new \RuntimeException('Finance exception dedupe migration failed: '.$wpdb->last_error);
 		}
+		self::merge_finance_exception_duplicates($table);
+		if($wpdb->query("UPDATE {$table} SET open_fingerprint=NULL WHERE state<>'open' AND open_fingerprint IS NOT NULL")===false)throw new \RuntimeException('Finance exception dedupe clear failed: '.$wpdb->last_error);
+		if($wpdb->query("UPDATE {$table} SET open_fingerprint=fingerprint WHERE state='open' AND (open_fingerprint IS NULL OR open_fingerprint<>fingerprint)")===false)throw new \RuntimeException('Finance exception dedupe backfill failed: '.$wpdb->last_error);
 		if(!self::has_index($table,'open_fingerprint',true)){
-			self::merge_finance_exception_duplicates($table);
 			if($wpdb->query("ALTER TABLE {$table} ADD UNIQUE KEY open_fingerprint(open_fingerprint)")===false)throw new \RuntimeException('Finance exception dedupe index migration failed: '.$wpdb->last_error);
 		}
 	}
@@ -3869,9 +3869,10 @@ final class Migrator {
 	 * Close later open rows that share one fingerprint instead of deleting them.
 	 *
 	 * The earliest row keeps its id, its own evidence and its audit trail; it absorbs the merged rows'
-	 * occurrence counts and latest seen instant. Each merged row becomes `resolved` with a note naming
-	 * the survivor, so its row and every reference to its id remain valid, and one digest-keyed audit
-	 * row on the survivor records the merge. Idempotent: a repeat finds no open duplicate.
+	 * occurrence counts and latest seen instant. Each merged row becomes `resolved` (and releases its
+	 * open-fingerprint slot) with a note naming the survivor, so its row and every reference to its id
+	 * remain valid, and one digest-keyed audit row on the survivor records the merge. Idempotent: a
+	 * repeat finds no open duplicate.
 	 */
 	private static function merge_finance_exception_duplicates(string $table):void{
 		global $wpdb;
@@ -3887,7 +3888,7 @@ final class Migrator {
 				$occurrences+=(int)$duplicate->occurrence_count;
 				if($lastSeen===null||(string)$duplicate->last_seen_at>$lastSeen)$lastSeen=(string)$duplicate->last_seen_at;
 				$note=substr('Duplicate merged into exception #'.$keep.' during reconciliation',0,190);
-				if($wpdb->query($wpdb->prepare("UPDATE {$table} SET state='resolved',resolved_at=%s,resolved_by=0,resolution_note=%s,updated_at=%s,updated_by=0 WHERE id=%d AND state='open'",$now,$note,$now,$mergedId))===false)throw new \RuntimeException('Finance exception duplicate reconciliation failed: '.$wpdb->last_error);
+				if($wpdb->query($wpdb->prepare("UPDATE {$table} SET state='resolved',open_fingerprint=NULL,resolved_at=%s,resolved_by=0,resolution_note=%s,updated_at=%s,updated_by=0 WHERE id=%d AND state='open'",$now,$note,$now,$mergedId))===false)throw new \RuntimeException('Finance exception duplicate reconciliation failed: '.$wpdb->last_error);
 				self::audit_finance_exception_merge($keep,$mergedId,$duplicate->reference_code,$now);
 			}
 			$sql=$lastSeen===null
@@ -3911,13 +3912,15 @@ final class Migrator {
 		if($wpdb->last_error!=='')throw new \RuntimeException('Finance exception merge audit failed: '.$wpdb->last_error);
 	}
 
-	/** Fail closed unless the open-fingerprint scope is present, unique and actually duplicate-free. */
+	/** Fail closed unless the open-fingerprint scope is present, unique and consistent with each row. */
 	private static function verify_finance_exception_dedupe_schema():void{
 		global $wpdb; $p=$wpdb->prefix.'dzn_'; $table=$p.'finance_exceptions';
 		$column=$wpdb->get_row("SHOW COLUMNS FROM {$table} LIKE 'open_fingerprint'");
 		if(!$column||strtolower((string)$column->Type)!=='char(64)'||$column->Null!=='YES')throw new \RuntimeException('Migration verification failed: finance exception open fingerprint column');
 		if(!self::has_index($table,'open_fingerprint',true))throw new \RuntimeException('Migration verification failed: finance exception open fingerprint must be unique');
 		if((int)$wpdb->get_var("SELECT COUNT(*) FROM (SELECT fingerprint FROM {$table} WHERE state='open' GROUP BY fingerprint HAVING COUNT(*)>1) duplicated")!==0)throw new \RuntimeException('Migration verification failed: two open finance exceptions share one fingerprint');
+		$inconsistent=(int)$wpdb->get_var("SELECT COUNT(*) FROM {$table} WHERE (state='open' AND (open_fingerprint IS NULL OR open_fingerprint<>fingerprint)) OR (state<>'open' AND open_fingerprint IS NOT NULL)");
+		if($inconsistent!==0)throw new \RuntimeException('Migration verification failed: finance exception open fingerprint disagrees with its state');
 	}
 
 	/** §5.4: the declared reason-code views, mirrored for the verifier without loading the application layer. */

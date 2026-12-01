@@ -328,10 +328,12 @@ $assert($commandInput::instant(array('payment_at' => '2999-01-01 00:00:00'), 'pa
 // point and reads a losing concurrent insert back instead of raising a second exception.
 $contains($migration, array(
     '087_finance_exception_dedupe', 'install_finance_exception_dedupe', 'verify_finance_exception_dedupe_schema',
-    "open_fingerprint char(64) AS (CASE WHEN state='open' THEN fingerprint ELSE NULL END) STORED",
-    'ADD UNIQUE KEY open_fingerprint(open_fingerprint)', 'merge_finance_exception_duplicates',
-    'exception_duplicate_merged', 'Duplicate merged into exception #',
-), 'The exception dedupe migration must add a unique open-fingerprint scope and reconcile duplicates');
+    'ADD COLUMN open_fingerprint char(64) NULL AFTER fingerprint',
+    'ADD UNIQUE KEY open_fingerprint(open_fingerprint)',
+    "SET open_fingerprint=fingerprint WHERE state='open'",
+    "SET open_fingerprint=NULL WHERE state<>'open'",
+    'merge_finance_exception_duplicates', 'exception_duplicate_merged', 'Duplicate merged into exception #',
+), 'The exception dedupe migration must add a unique open-fingerprint slot and reconcile duplicates');
 $assert(substr_count($migration, 'finance_exception_dedupe') >= 5, 'The dedupe migration must be scheduled, required, verified and repeated before schema activation');
 $assert(str_contains($platform, "DZN_PLATFORM_SCHEMA_VERSION', '61'"), 'The dedupe migration is additive and keeps schema 61');
 $assert(!str_contains($migration, 'DELETE FROM {$p}finance_exceptions') && !str_contains($migration, 'TRUNCATE'), 'Duplicate reconciliation must never delete an exception row');
@@ -339,9 +341,16 @@ $support = $read('src/Core/Application/Finance/FinanceSupport.php');
 $contains($support, array(
     'insert is the arbitration point',
     'for($attempt=1;$attempt<=2;$attempt++)',
+    "'open_fingerprint'=>\$fingerprint",
     'occurrence_count=occurrence_count+1',
     "SELECT * FROM {\$p}finance_exceptions WHERE fingerprint=%s AND state='open' FOR UPDATE",
 ), 'The exception writer must let the unique index arbitrate the insert and converge a loser on the winner');
+$contains($read('src/Core/Infrastructure/Repository/FinanceReconciliationRepository.php'), array(
+    "SET state='resolved',open_fingerprint=NULL",
+), 'Resolving an exception must release its open-fingerprint slot');
+$contains($read('src/Core/Application/Finance/LessonFinanceCaptureRecoveryService.php'), array(
+    "'state'=>'resolved','open_fingerprint'=>null",
+), 'The capture-recovery resolver must release the open-fingerprint slot');
 
 // Behaviour without WordPress: a losing concurrent insert converges on the winner row, a repeat on one
 // fingerprint reuses it, and different fingerprints stay distinct.

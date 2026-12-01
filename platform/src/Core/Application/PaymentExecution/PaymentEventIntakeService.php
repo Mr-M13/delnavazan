@@ -778,7 +778,14 @@ final class PaymentEventIntakeService {
                 // §9.6: the provider occurrence instant is authority, never the receive order. The
                 // stale check runs after attribution because a refund or dispute may adopt its
                 // obligation from the mapped PaymentIntent or Charge rather than event metadata.
-                if($resolved!==null&&$this->isStale($resolved,$envelope->providerOccurredAt()))return $this->refusal('stale_provider_event','ignored');
+                // Only a settlement attempt can be stale against the settlement it would create:
+                // a refund or chargeback necessarily happens after the payment, and a delayed
+                // Checkout delivery can make its object older than the recorded settlement while
+                // the refund itself is new money-out evidence. Refund identity dedupes by `re_…`,
+                // so no stale guard is needed (or correct) there.
+                if($resolved!==null
+                    &&in_array((string)$envelope->eventType(),array('payment_succeeded','payment_failed','payment_requires_action'),true)
+                    &&$this->isStale($resolved,$envelope->providerOccurredAt()))return $this->refusal('stale_provider_event','ignored');
                 return $this->translate($event,$envelope,$resolved);
             });
         }catch(\RuntimeException $e){

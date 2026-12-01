@@ -58,6 +58,20 @@ $contains($refund, array(
     'lockAccountRoot', 'sumReserved', 'dzn_manual_refund_before_review', 'existingForEvidence',
     'manual_refund_request_conflict', 'evidence_recorded', 'review_open', 'release(',
 ), 'Manual refunds must reserve the balance atomically, persist idempotency fingerprints and recover evidence-to-review failures');
+$contains($refund, array(
+    'RELEASE_REASON_CODES', "'abandoned_before_evidence'", "'duplicate_request'", "'operator_recorded_error'", "'superseded_by_replacement'",
+    'acceptedRefundEvidence', 'evidenceByProviderReference', 'evidenceProviderReference', 'recoverAcceptedEvidence',
+    'reviewInput', 'routeReview', 'reviewRouteReference',
+    'manual_refund_evidence_already_accepted', 'manual_refund_evidence_review_failed',
+    'refund_evidence_already_accepted', 'manual_refund_release_reason_invalid',
+), 'A manual refund release must use a controlled reason, prove accepted evidence is absent by its deterministic reference and route recovered evidence into an alerted review');
+$assert(str_contains($refund, 'in_array($reasonCode, self::RELEASE_REASON_CODES, true)'), 'The release reason must be validated against the declared vocabulary');
+$assert(!str_contains($refund, "'/^[a-z0-9_]{3,64}$/D', \$reasonCode"), 'The release reason must never be free-text matched');
+$assert(str_contains($refund, 'routeReview(self::reviewRouteReference($reservation), $reviewId)'), 'A manual refund review case must be routed to review_required, never left silently open');
+$assert(str_contains($refund, "routeReview('refund-legacy-review:'"), 'The legacy refund recovery path must not leave an unnotified open review case');
+$contains($refundReview, array('REFUND_REVIEW_REQUIRED', "'review_required'", 'route_for_review'), 'The provider refund path must keep publishing the review-required intent A1 introduced');
+$contains($finance, array('releaseReasonChoices', 'ManualRefundService::RELEASE_REASON_CODES', 'manual_refund_evidence_already_accepted'), 'The release form must offer the controlled reasons and explain the accepted-evidence refusal');
+$assert(!str_contains($finance, 'value="operator_released"'), 'The release form must never post a free-text release reason');
 $contains($read('src/Core/Infrastructure/Migration/Migrator.php'), array('060_manual_refund_reservations','finance_manual_refund_reservations','finance_manual_refund_events'), 'Schema 060 must persist the refund reservation and append-only event history');
 $contains($read('src/Core/Infrastructure/Migration/Migrator.php'), array('061_statement_email_outbox','finance_statement_email_intents','finance_statement_email_attempts'), 'Schema 061 must persist durable statement-email intents and attempts');
 $contains($repository, array('teachersWithWork', 'hasEmailEvent'), 'The batch candidate read must remain present');

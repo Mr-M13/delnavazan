@@ -109,6 +109,12 @@ final class PostIntroRepository {
         if ($wpdb->insert($this->p . 'platform_audit_events', $data) === false) throw new \RuntimeException('intro_correction_audit_failed');
     }
 
+    /** A recorded audit event for this idempotency key, so a replayed command reports the first result. */
+    public function auditEventByKey(string $key): ?object {
+        global $wpdb;
+        return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}platform_audit_events WHERE idempotency_key=%s LIMIT 1", $key));
+    }
+
     public function preparation(int $id, bool $lock = false): ?object {
         global $wpdb;
         return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}post_intro_preparations WHERE id=%d" . ($lock ? ' FOR UPDATE' : ''), $id));

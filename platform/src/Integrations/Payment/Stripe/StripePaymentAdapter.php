@@ -120,19 +120,51 @@ final class StripePaymentAdapter implements PaymentExecutionPort {
         }finally{unset($key);}
     }
 
-    /** The single outbound path, authenticated with the account's own mode-scoped key. */
+    /**
+     * Stripe's own card-failure family. Only these codes may ever be recorded as a customer decline.
+     * https://docs.stripe.com/declines/codes
+     */
+    private const CARD_DECLINE_CODES=array(
+        'card_declined','expired_card','incorrect_cvc','incorrect_number','incorrect_zip','invalid_cvc',
+        'invalid_expiry_month','invalid_expiry_year','invalid_number','card_not_supported',
+        'currency_not_supported','duplicate_charge','fraud','issuer_not_available','lost_card',
+        'pickup_card','restricted_card','revocation_of_authorization','security_violation','stolen_card',
+        'transaction_not_allowed','withdrawal_count_limit_exceeded','processing_error',
+    );
+
+    /**
+     * The single outbound path, authenticated with the account's own mode-scoped key.
+     *
+     * The URL is derived from the controlled operation alone. `submit_collection` creates the intent,
+     * `cancel_collection` cancels the already-stored intent through its own `/cancel` endpoint (it never
+     * posts a second intent), and `reconcile_collection` reads that stored intent. The request body and
+     * headers are otherwise identical, so the idempotency key and the call timeout are preserved.
+     */
     private function outbound(array $fields,string $operation,string $apiKey):PaymentExecutionOutcome{
         if(!function_exists('wp_remote_post')||!function_exists('wp_remote_get'))return new PaymentExecutionOutcome('unavailable','provider_unavailable',null,null);
-        $url='https://api.stripe.com/v1/'.($operation==='reconcile'?'payment_intents/'.rawurlencode((string)($fields['provider_object_references']['obligation']??'')):'payment_intents');
+        $command=(string)($fields['operation']??'');
+        $intentReference=(string)($fields['provider_object_references']['obligation']??'');
+        $cancelling=$command==='cancel_collection';
+        // Cancelling a collection without its stored intent is a malformed command: no request is sent,
+        // so the provider can never receive a cancel for an empty object name.
+        if($cancelling&&$intentReference==='')return new PaymentExecutionOutcome('invalid_request','provider_request_rejected',null,null);
+        $intentPath='payment_intents/'.rawurlencode($intentReference);
+        $url=match($command){
+            'reconcile_collection'=>'https://api.stripe.com/v1/'.$intentPath,
+            'cancel_collection'=>'https://api.stripe.com/v1/'.$intentPath.'/cancel',
+            default=>'https://api.stripe.com/v1/payment_intents',
+        };
         $headers=array(
             'Authorization'=>'Basic '.base64_encode($apiKey.':'),
             'Idempotency-Key'=>(string)$fields['idempotency_key'],
             'Accept'=>'application/json',
         );
         $this->outboundCalls++;
+        // A cancel takes no amount or currency: the intent it names already owns them.
+        $payload=$cancelling?array():array('amount'=>(int)$fields['amount_minor'],'currency'=>strtolower((string)$fields['currency']));
         $response=$operation==='reconcile'
             ?wp_remote_get($url,array('timeout'=>PaymentExecutionRule::DISPATCH_CALL_TIMEOUT_SECONDS,'redirection'=>0,'sslverify'=>true,'headers'=>$headers))
-            :wp_remote_post($url,array('timeout'=>PaymentExecutionRule::DISPATCH_CALL_TIMEOUT_SECONDS,'redirection'=>0,'sslverify'=>true,'body'=>array('amount'=>(int)$fields['amount_minor'],'currency'=>strtolower((string)$fields['currency'])),'headers'=>$headers));
+            :wp_remote_post($url,array('timeout'=>PaymentExecutionRule::DISPATCH_CALL_TIMEOUT_SECONDS,'redirection'=>0,'sslverify'=>true,'body'=>$payload,'headers'=>$headers));
         if(function_exists('is_wp_error')&&is_wp_error($response))return new PaymentExecutionOutcome('unavailable','provider_unavailable',null,null);
         $code=(int)(function_exists('wp_remote_retrieve_response_code')?wp_remote_retrieve_response_code($response):0);
         $body=function_exists('wp_remote_retrieve_body')?(string)wp_remote_retrieve_body($response):'';
@@ -142,7 +174,24 @@ final class StripePaymentAdapter implements PaymentExecutionPort {
             $reference=isset($decoded['id'])&&is_string($decoded['id'])?$decoded['id']:null;
             return new PaymentExecutionOutcome('accepted_by_provider','provider_accepted',$reference,gmdate('Y-m-d H:i:s'));
         }
-        return new PaymentExecutionOutcome('declined','provider_declined',null,null);
+        return $this->failureOutcome($code,$decoded);
+    }
+
+    /**
+     * Provider error classification. An authority, throttling, transport or provider-side failure is
+     * never the customer's decline: it is recorded as `unavailable`. A well-formed request that Stripe
+     * rejected for its own shape is `invalid_request`. Only Stripe's card-failure family is `declined`.
+     */
+    private function failureOutcome(int $code,array $decoded):PaymentExecutionOutcome{
+        if($code===0||$code===401||$code===403||$code===408||$code===429||$code>=500)
+            return new PaymentExecutionOutcome('unavailable','provider_unavailable',null,null);
+        $error=isset($decoded['error'])&&is_array($decoded['error'])?$decoded['error']:array();
+        $type=isset($error['type'])&&is_string($error['type'])?$error['type']:'';
+        $declineCode=isset($error['decline_code'])&&is_string($error['decline_code'])?$error['decline_code']:'';
+        $providerCode=isset($error['code'])&&is_string($error['code'])?$error['code']:'';
+        if($declineCode!==''||($type==='card_error'&&in_array($providerCode,self::CARD_DECLINE_CODES,true)))
+            return new PaymentExecutionOutcome('declined','provider_declined',null,null);
+        return new PaymentExecutionOutcome('invalid_request','provider_request_rejected',null,null);
     }
 
     /** Redaction helper: no provider error body, credential or key-shaped token may reach a log. */

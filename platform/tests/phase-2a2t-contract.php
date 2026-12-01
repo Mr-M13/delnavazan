@@ -13,6 +13,9 @@ $seal=file_get_contents($root.'/src/Core/Application/PaymentExecution/PaymentExe
 $vault=file_get_contents($root.'/src/Core/Application/PaymentExecution/PaymentSecretVault.php');
 $accountService=file_get_contents($root.'/src/Core/Application/PaymentExecution/PaymentProviderAccountService.php');
 $objectService=file_get_contents($root.'/src/Core/Application/PaymentExecution/PaymentProviderObjectService.php');
+$refundReview=file_get_contents($root.'/src/Core/Application/RefundReviewService.php');
+$commercialRule=file_get_contents($root.'/src/Core/Application/CommercialRule.php');
+$recurringRule=file_get_contents($root.'/src/Core/Application/RecurringRule.php');
 $worker=file_get_contents($root.'/src/Core/Application/PaymentExecution/PaymentExecutionWorkerContext.php');
 $execRepository=file_get_contents($root.'/src/Core/Infrastructure/Repository/PaymentExecutionRepository.php');
 $providerRepository=file_get_contents($root.'/src/Core/Infrastructure/Repository/PaymentProviderRepository.php');
@@ -209,8 +212,14 @@ if(!str_contains($verifier,'hash_equals'))throw new RuntimeException('The signat
 if(str_contains($verifier,'foreach')&&str_contains($verifier,'activeSecret(')&&substr_count($verifier,'activeSecret(')>1)throw new RuntimeException('Exactly one secret may ever be tried');
 if(!str_contains($verifier,'SIGNATURE_TOLERANCE_SECONDS')||!str_contains($verifier,'TIMESTAMP_TOLERANCE_CLAMP_SECONDS'))throw new RuntimeException('The signature tolerance must be bounded and clamped');
 if(!str_contains($verifier,"'webhook_secret_unconfigured'"))throw new RuntimeException('A missing signing secret must fail closed');
-foreach(array('payment_succeeded','payment_failed','payment_requires_action','refund_recorded','mandate_recorded','provider_recurring_semantics_unresolved','unrecognised_provider_event') as $type)
+foreach(array('payment_succeeded','payment_failed','payment_requires_action','refund_recorded','chargeback_recorded','mandate_recorded','provider_recurring_semantics_unresolved','unrecognised_provider_event') as $type)
     if(!str_contains($translator,$type))throw new RuntimeException('The translation mapping is incomplete: '.$type);
+if(!str_contains($translator,'charge.dispute.created')||!str_contains($translator,'charge.dispute.updated')||!str_contains($translator,'charge.dispute.closed'))throw new RuntimeException('Stripe dispute events must translate into the controlled chargeback fact');
+if(!str_contains($translator,'evidenceReference')||!str_contains($translator,'relatedObjectReferences'))throw new RuntimeException('A refund/dispute evidence reference and its related PaymentIntent/Charge must survive translation');
+if(!str_contains($objectService,'linkVerifiedEvent')||!str_contains($intake,'linkVerifiedObjects'))throw new RuntimeException('A verified event must be the production writer of PaymentIntent/Charge mappings');
+if(!str_contains($intake,'$envelope->evidenceReference()')||!str_contains($intake,"'chargeback_recorded'=>'chargeback'"))throw new RuntimeException('Refund identity and chargeback evidence must reach R1');
+if(!str_contains($refundReview,'bool $system=false')||!str_contains($refundReview,'PaymentExecutionWorkerContext')||!str_contains($recurringRule,"'chargeback'"))throw new RuntimeException('A provider chargeback must produce a system-routed review case');
+if(!str_contains($commercialRule,"'chargeback'")||!str_contains($commercialRule,'chargeback_evidence_received'))throw new RuntimeException('Chargeback evidence and its exception must be controlled R1 vocabulary');
 if(!str_contains($translator,"'provider_evidence'")&&!str_contains($intake,"'provider_evidence'"))throw new RuntimeException('Evidence must be submitted on the provider_evidence channel');
 if(!str_contains($intake,"'evidence_submitted'")||!str_contains($intake,"'conflicting_provider_event'")||!str_contains($intake,"'stale_provider_event'"))throw new RuntimeException('The decision vocabulary is incomplete');
 if(!str_contains($intake,'intentForObligation'))throw new RuntimeException('The R2 consequence must resolve the exact intent');

@@ -748,26 +748,46 @@ final class PaymentEventIntakeService {
         // §9.6: the provider occurrence instant is authority, never the receive order.
         $obligationId=$envelope->obligationReference()===null?null:$this->obligationFor((string)$envelope->obligationReference());
         if($envelope->obligationReference()!==null&&$obligationId===null)return $this->refusal('ambiguous_obligation_attribution');
-        if($obligationId!==null&&$this->isStale($obligationId,$envelope->providerOccurredAt()))return $this->refusal('stale_provider_event','ignored');
         if($envelope->providerAccountReference()!==null&&!hash_equals($this->accountDigest((int)$event->payment_provider_account_id),PaymentExecutionIdempotency::reference((string)$envelope->providerAccountReference())))return $this->refusal('unmapped_provider_account');
-        // [C8-2] Attribution is exact or refused (§10 rule 1).
-        if($envelope->providerObjectReference()!==null){
-            $objectReference=(string)$envelope->providerObjectReference();
-            $eventAccount=$this->repository->account((int)$event->payment_provider_account_id);
-            $eventMode=$eventAccount?(string)$eventAccount->mode:'';
-            $checkoutMode=StripeProviderMode::modeFromCheckoutReference($objectReference);
-            $isCheckoutSession=(string)$event->provider_key==='stripe'
-                &&$checkoutMode!==null
-                &&in_array($eventType,array('payment_succeeded','payment_failed','payment_requires_action'),true);
-            if($isCheckoutSession&&$checkoutMode!==$eventMode)return $this->refusal('unmapped_provider_object');
-            $attribution=$isCheckoutSession
-                ?$this->checkoutSessionAttribution($objectReference,$obligationId,$eventMode)
-                :$this->objectAttribution((int)$event->payment_provider_account_id,$objectReference,$obligationId);
-            if($attribution!==null)return $this->refusal($attribution);
-        }
         if(PaymentExecutionSupport::workerPrincipalId()<1)return $this->refusal('payment_worker_principal_required');
         try{
-            return $this->worker->run(fn():array=>$this->translate($event,$envelope,$obligationId));
+            return $this->worker->run(function()use($event,$envelope,$obligationId):array{
+                // A Checkout Session is authoritative before any mapping is written: the exact local
+                // session, its mode and its obligation must agree, so a metadata mismatch can never
+                // create a mapping to the wrong obligation.
+                $objectReference=$envelope->providerObjectReference();
+                $checkoutMode=$objectReference!==null?StripeProviderMode::modeFromCheckoutReference($objectReference):null;
+                $isCheckoutSession=(string)$event->provider_key==='stripe'
+                    &&$checkoutMode!==null
+                    &&in_array((string)$envelope->eventType(),array('payment_succeeded','payment_failed','payment_requires_action'),true);
+                if($isCheckoutSession){
+                    $eventAccount=$this->repository->account((int)$event->payment_provider_account_id);
+                    $eventMode=$eventAccount?(string)$eventAccount->mode:'';
+                    if($checkoutMode!==$eventMode)return $this->refusal('unmapped_provider_object');
+                    $checkoutRefusal=$this->checkoutSessionAttribution((string)$objectReference,$obligationId,$eventMode);
+                    if($checkoutRefusal!==null)return $this->refusal($checkoutRefusal);
+                }
+                // A verified event is the only production writer of object mappings. It runs under
+                // the worker principal, never under the administrator provider-object capability,
+                // and the mapping only lets attribution find the obligation the provider already
+                // names; R1 still validates every amount, currency and obligation fact.
+                $this->linkVerifiedObjects($event,$envelope,$obligationId);
+                $attribution=$this->attributionFor($event,$envelope,$obligationId);
+                if($attribution['refusal']!==null)return $this->refusal($attribution['refusal']);
+                $resolved=$attribution['obligation_id'];
+                // §9.6: the provider occurrence instant is authority, never the receive order. The
+                // stale check runs after attribution because a refund or dispute may adopt its
+                // obligation from the mapped PaymentIntent or Charge rather than event metadata.
+                // Only a settlement attempt can be stale against the settlement it would create:
+                // a refund or chargeback necessarily happens after the payment, and a delayed
+                // Checkout delivery can make its object older than the recorded settlement while
+                // the refund itself is new money-out evidence. Refund identity dedupes by `re_…`,
+                // so no stale guard is needed (or correct) there.
+                if($resolved!==null
+                    &&in_array((string)$envelope->eventType(),array('payment_succeeded','payment_failed','payment_requires_action'),true)
+                    &&$this->isStale($resolved,$envelope->providerOccurredAt()))return $this->refusal('stale_provider_event','ignored');
+                return $this->translate($event,$envelope,$resolved);
+            });
         }catch(\RuntimeException $e){
             if($e->getMessage()==='payment_worker_principal_required')return $this->refusal('payment_worker_principal_required');
             throw $e;
@@ -781,7 +801,10 @@ final class PaymentEventIntakeService {
         $canonicalObligationReference=$this->canonicalObligationReference($obligationId);
         $input=array(
             'provider_key'=>(string)$envelope->providerKey(),
-            'provider_reference'=>(string)$envelope->eventReference(),
+            // Refund/dispute evidence is keyed by its own `re_…`/`dp_…` identity so the
+            // charge.refunded, refund.created and refund.updated deliveries of one refund converge
+            // on one evidence row. Every other event keeps the event id as its evidence reference.
+            'provider_reference'=>$envelope->evidenceReference()??(string)$envelope->eventReference(),
             'evidence_kind'=>$evidenceKind,
             'amount_minor'=>$envelope->amountMinor(),'currency'=>$envelope->currency(),
             'provider_occurred_at'=>$occurredAt,
@@ -854,23 +877,27 @@ final class PaymentEventIntakeService {
      */
     private function consequence(string $eventType,?int $obligationId,?int $purchaseId,?int $evidenceId,string $occurredAt):array{
         $blank=array('collection_intent_id'=>null,'renewal_cycle_id'=>null,'renewal_cycle_state'=>null,'collection_intent_state'=>null,'r2_consequence_state'=>'not_applicable','r2_reason_code'=>null);
-        if($eventType!=='payment_succeeded'&&$eventType!=='payment_failed'&&$eventType!=='refund_recorded')return $blank;
+        if(!in_array($eventType,array('payment_succeeded','payment_failed','refund_recorded','chargeback_recorded'),true))return $blank;
         if($obligationId===null)return $blank;
+        // Refund and chargeback review is a commercial consequence of accepted evidence, not of a
+        // recurring collection intent. A one-off Checkout purchase has no intent and must still
+        // produce a routed review case, so this branch precedes the intent lookup.
+        if($eventType==='refund_recorded'||$eventType==='chargeback_recorded'){
+            if($purchaseId===null||$evidenceId===null)return array_merge($blank,array('r2_consequence_state'=>'refused','r2_reason_code'=>'accepted_payment_evidence_required'));
+            $kind=$eventType==='refund_recorded'?'refund':'chargeback';
+            $this->refundReview($kind,$obligationId,$purchaseId,$evidenceId,$occurredAt);
+            $intent=$this->execution->intentForObligation($obligationId);
+            $state=$intent?$this->intentState($intent):$blank;
+            return array_merge($state,array('r2_consequence_state'=>'applied','r2_reason_code'=>null));
+        }
         $intent=$this->execution->intentForObligation($obligationId);
         if(!$intent)return $blank;
         $intentState=(string)$intent->state;
-        $cycle=$this->execution->cycleForIntent((int)$intent->id);
-        $state=array('collection_intent_id'=>(int)$intent->id,'renewal_cycle_id'=>$cycle?(int)$cycle->id:(int)$intent->renewal_cycle_id,
-            'renewal_cycle_state'=>$cycle?(string)$cycle->state:null,'collection_intent_state'=>$intentState);
+        $state=$this->intentState($intent);
         if($eventType==='payment_failed'){
             if($intentState!=='submitted')return array_merge($state,array('r2_consequence_state'=>'refused','r2_reason_code'=>'collection_intent_not_submitted'));
             $this->r2($state,'failure',$occurredAt);
             return array_merge($state,array('collection_intent_state'=>'failed','r2_consequence_state'=>'applied','r2_reason_code'=>null));
-        }
-        if($eventType==='refund_recorded'){
-            if($purchaseId===null||$evidenceId===null)return array_merge($state,array('r2_consequence_state'=>'refused','r2_reason_code'=>'accepted_payment_evidence_required'));
-            $this->r2($state,'refund',$occurredAt,$purchaseId,$evidenceId,(int)$intent->obligation_id);
-            return array_merge($state,array('r2_consequence_state'=>'applied','r2_reason_code'=>null));
         }
         // payment_succeeded: confirm the intent, then confirm the cycle, from one decision unit.
         if($intentState==='confirmed'){
@@ -889,14 +916,35 @@ final class PaymentEventIntakeService {
         return array_merge($state,array('r2_consequence_state'=>'refused','r2_reason_code'=>'renewal_cycle_not_collectable'));
     }
 
+    /** @return array<string,mixed> */
+    private function intentState(object $intent):array{
+        $cycle=$this->execution->cycleForIntent((int)$intent->id);
+        return array('collection_intent_id'=>(int)$intent->id,'renewal_cycle_id'=>$cycle?(int)$cycle->id:(int)$intent->renewal_cycle_id,
+            'renewal_cycle_state'=>$cycle?(string)$cycle->state:null,'collection_intent_state'=>(string)$intent->state);
+    }
+
+    /**
+     * Record and route one provider refund or chargeback review.
+     *
+     * The evidence is already accepted by R1; this only creates the human review obligation. The
+     * deterministic reference makes a redelivered event idempotent, and the service itself returns
+     * the existing case for the same evidence rather than creating a second one.
+     */
+    private function refundReview(string $kind,int $obligationId,int $purchaseId,int $evidenceId,string $occurredAt):void{
+        $reference='dzn_phase_2a2t_refund_review:'.$obligationId.':'.$evidenceId.':'.$kind;
+        $input=array('purchase_id'=>$purchaseId,'obligation_id'=>$obligationId,'evidence_id'=>$evidenceId,'kind'=>$kind,
+            'evidence_channel'=>'provider_evidence','evidence_reference'=>$reference,'evidence_at'=>$occurredAt);
+        $this->decisionWorkUnit('r2_'.$kind,fn():array=>(new RefundReviewService())->recordRefundEvidence($input,$reference,true));
+    }
+
     /** Delegate exactly one R2 command with a deterministic, decision-derived key (§10.1 rule 2). */
-    private function r2(array $state,string $step,string $occurredAt,?int $purchaseId=null,?int $evidenceId=null,?int $obligationId=null):void{
+    private function r2(array $state,string $step,string $occurredAt):void{
         $reference='dzn_phase_2a2t_r2_consequence:'.(int)$state['collection_intent_id'].':'.$step;
         $input=array('evidence_channel'=>'provider_evidence','evidence_reference'=>$reference,'evidence_at'=>$occurredAt,'confirmed'=>true);
         // [C10-2]/[C11-1] Each R2 command is its own work unit: the window is proved and renewed immediately
         // before it and then fences every statement the command runs inside its own transaction, so a
         // generation whose window closes mid-command commits no part of that consequence.
-        $this->decisionWorkUnit('r2_'.$step,function()use($step,$state,$input,$reference,$purchaseId,$evidenceId,$obligationId):void{
+        $this->decisionWorkUnit('r2_'.$step,function()use($step,$state,$input,$reference):void{
             if($step==='confirm_intent'){
                 (new CollectionIntentService())->confirm((int)$state['collection_intent_id'],$input,$reference);
             }elseif($step==='confirm_cycle'){
@@ -904,12 +952,6 @@ final class PaymentEventIntakeService {
             }elseif($step==='failure'){
                 $input['failure_reason_code']='provider_payment_failed';
                 (new CollectionIntentService())->recordFailure((int)$state['collection_intent_id'],$input,$reference);
-            }elseif($step==='refund'){
-                $input['purchase_id']=$purchaseId;
-                $input['evidence_id']=$evidenceId;
-                $input['obligation_id']=$obligationId;
-                $input['kind']='refund';
-                (new RefundReviewService())->recordRefundEvidence($input,$reference);
             }
         });
     }
@@ -985,6 +1027,89 @@ final class PaymentEventIntakeService {
         return (string)$wpdb->get_var($wpdb->prepare("SELECT account_reference_digest FROM {$p}payment_provider_accounts WHERE id=%d",$accountId));
     }
     /**
+     * Record the PaymentIntent/Charge identities a verified Checkout Session names.
+     *
+     * Only a Checkout Session is authoritative enough to create a mapping from an inbound event:
+     * its exact local row, mode and obligation have already been proved, and its PaymentIntent is
+     * the identity future refunds and disputes attribute through. A bare `payment_intent.succeeded`
+     * event is never allowed to move an object onto an obligation from metadata alone. The writer
+     * is idempotent and refuses to rewrite an existing mapping; a conflict is left for attribution
+     * to see.
+     */
+    private function linkVerifiedObjects(object $event,ProviderEventEnvelope $envelope,?int $obligationId):void{
+        if($obligationId===null)return;
+        if((string)$envelope->eventType()!=='payment_succeeded')return;
+        if(!str_starts_with((string)($envelope->providerObjectReference()??''),'cs_'))return;
+        $accountId=(int)$event->payment_provider_account_id;
+        $references=array();
+        foreach($envelope->relatedObjectReferences() as $reference)$references[]=(string)$reference;
+        $seen=array();
+        foreach($references as $reference){
+            $kind=$this->providerObjectKind($reference);
+            if($kind===null)continue;
+            $digest=PaymentExecutionIdempotency::reference($reference);
+            $identity=$kind.':'.$digest;
+            if(isset($seen[$identity]))continue;
+            $seen[$identity]=true;
+            (new PaymentProviderObjectService())->linkVerifiedEvent(array(
+                'provider_account_id'=>$accountId,'object_kind'=>$kind,'canonical_kind'=>'obligation',
+                'canonical_id'=>$obligationId,'object_reference'=>$reference,'source_reference'=>(string)$envelope->eventReference(),
+            ),'dzn_phase_2a2t_link_verified_object:'.(string)$event->uid.':'.$kind.':'.$digest);
+        }
+    }
+    /** Only the two object kinds a payment event can safely attribute: an intent or a charge. */
+    private function providerObjectKind(string $reference):?string{
+        if(str_starts_with($reference,'pi_'))return 'intent';
+        if(str_starts_with($reference,'ch_'))return 'charge';
+        return null;
+    }
+    /**
+     * Resolve attribution through the event object and the objects it names.
+     *
+     * The event object is the primary identity; related PaymentIntent/Charge identities are used
+     * only when the event object has no local mapping (a refund has no intent metadata) or when
+     * they agree with it. Distinct canonical obligations are always refused as ambiguous.
+     *
+     * @return array{refusal:?string,obligation_id:?int}
+     */
+    private function attributionFor(object $event,ProviderEventEnvelope $envelope,?int $obligationId):array{
+        $accountId=(int)$event->payment_provider_account_id;
+        $objectReference=$envelope->providerObjectReference();
+        $eventAccount=$this->repository->account($accountId);
+        $eventMode=$eventAccount?(string)$eventAccount->mode:'';
+        if($objectReference!==null){
+            $checkoutMode=StripeProviderMode::modeFromCheckoutReference($objectReference);
+            $isCheckoutSession=(string)$event->provider_key==='stripe'
+                &&$checkoutMode!==null
+                &&in_array((string)$envelope->eventType(),array('payment_succeeded','payment_failed','payment_requires_action'),true);
+            if($isCheckoutSession){
+                if($checkoutMode!==$eventMode)return array('refusal'=>'unmapped_provider_object','obligation_id'=>$obligationId);
+                return array('refusal'=>$this->checkoutSessionAttribution($objectReference,$obligationId,$eventMode),'obligation_id'=>$obligationId);
+            }
+        }
+        $references=array();
+        if($objectReference!==null)$references[]=$objectReference;
+        foreach($envelope->relatedObjectReferences() as $reference)$references[]=(string)$reference;
+        $owned=array();
+        foreach(array_unique($references) as $reference){
+            foreach($this->repository->activeObjectsByReferenceDigest($accountId,PaymentExecutionIdempotency::reference($reference)) as $mapping){
+                PaymentExecutionIntegrity::mapping($mapping);
+                if((string)$mapping->state!=='linked')continue;
+                $ownedId=$this->canonicalObligation($mapping);
+                if($ownedId!==null)$owned[$ownedId]=true;
+            }
+        }
+        if($owned===array()){
+            if($objectReference!==null)return array('refusal'=>$this->objectAttribution($accountId,$objectReference,$obligationId),'obligation_id'=>$obligationId);
+            return array('refusal'=>null,'obligation_id'=>$obligationId);
+        }
+        if(count($owned)>1)return array('refusal'=>'ambiguous_obligation_attribution','obligation_id'=>$obligationId);
+        $ownedId=(int)array_key_first($owned);
+        if($obligationId!==null&&$obligationId!==$ownedId)return array('refusal'=>'ambiguous_obligation_attribution','obligation_id'=>$obligationId);
+        return array('refusal'=>null,'obligation_id'=>$obligationId??$ownedId);
+    }
+
+    /**
      * [C8-2] Exact provider-object-to-obligation attribution (§10 rule 1).
      *
      * The event's own provider object must carry **exactly one active mapping**, and the canonical
@@ -1038,7 +1163,7 @@ final class PaymentEventIntakeService {
     private function evidenceKind(string $eventType):string{
         return match($eventType){
             'payment_succeeded'=>'success','payment_failed'=>'failure','payment_requires_action'=>'attempt',
-            'refund_recorded'=>'refund','mandate_recorded'=>'mandate',default=>'attempt',
+            'refund_recorded'=>'refund','chargeback_recorded'=>'chargeback','mandate_recorded'=>'mandate',default=>'attempt',
         };
     }
     private function recordedBy():?int{

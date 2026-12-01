@@ -316,6 +316,8 @@ $expectedTypes=array(
     'checkout.session.async_payment_failed'=>'payment_failed','payment_intent.succeeded'=>'payment_succeeded',
     'payment_intent.payment_failed'=>'payment_failed','charge.refunded'=>'refund_recorded',
     'refund.created'=>'refund_recorded','refund.updated'=>'refund_recorded',
+    'charge.dispute.created'=>'chargeback_recorded','charge.dispute.updated'=>'chargeback_recorded',
+    'charge.dispute.closed'=>'chargeback_recorded',
 );
 $translator=new StripeEventTranslator($verifier);
 foreach($expectedTypes as $rawType=>$expectedType){
@@ -324,10 +326,43 @@ foreach($expectedTypes as $rawType=>$expectedType){
         'livemode'=>true,'metadata'=>array('obligation_reference'=>'SYNTHETIC:1','provider_account_reference'=>StripeProviderMode::LIVE_ACCOUNT_REFERENCE),
         'amount'=>100,'currency'=>'aud');
     if(str_starts_with($rawType,'checkout.session.'))$object=array_merge($object,array('mode'=>'payment','status'=>'complete','payment_status'=>$rawType==='checkout.session.async_payment_failed'?'unpaid':'paid','amount_total'=>100));
+    if($rawType==='charge.refunded')$object['refunds']=array('data'=>array(array('id'=>'re_'.str_repeat('R',16),'amount'=>100,'currency'=>'aud','status'=>'succeeded','created'=>time())));
     $raw=json_encode(array('id'=>'evt_'.hash('sha256',$rawType),'type'=>$rawType,'livemode'=>true,'created'=>time(),'data'=>array('object'=>$object)));
     $translated=$translator->translate($raw,array(),$context,gmdate('Y-m-d H:i:s'));
     live_assert(count($translated)===1&&$translated[0]->eventType()===$expectedType,'Required event did not translate: '.$rawType);
 }
+
+// --- refund and dispute facts: per-refund identity, amount and occurrence, never the charge total ---
+$refundCreated=1700000000;
+$refundId='re_'.str_repeat('F',16);
+$intentId='pi_'.str_repeat('I',16);
+$chargeId='ch_'.str_repeat('C',16);
+$refund=array('id'=>$refundId,'object'=>'refund','amount'=>2500,'currency'=>'aud','status'=>'succeeded','created'=>$refundCreated,
+    'payment_intent'=>$intentId,'charge'=>$chargeId);
+$chargeObject=array('id'=>$chargeId,'object'=>'charge','livemode'=>true,'amount'=>10000,'amount_refunded'=>2500,'currency'=>'aud',
+    'created'=>$refundCreated-100,'payment_intent'=>$intentId,'refunds'=>array('data'=>array($refund)));
+$refundChargeRaw=json_encode(array('id'=>'evt_refund_charge','type'=>'charge.refunded','livemode'=>true,'created'=>$refundCreated+10,'data'=>array('object'=>$chargeObject)));
+$refundChargeEvent=$translator->translate($refundChargeRaw,array(),$context,gmdate('Y-m-d H:i:s'));
+live_assert(count($refundChargeEvent)===1&&$refundChargeEvent[0]->eventType()==='refund_recorded','charge.refunded did not translate');
+live_assert($refundChargeEvent[0]->amountMinor()===2500,'charge.refunded adopted the full charge amount instead of the refund amount');
+live_assert($refundChargeEvent[0]->evidenceReference()===$refundId,'charge.refunded did not identify the per-refund evidence reference');
+live_assert($refundChargeEvent[0]->providerOccurredAt()===gmdate('Y-m-d H:i:s',$refundCreated),'charge.refunded did not use the refund creation instant');
+live_assert(in_array($intentId,$refundChargeEvent[0]->relatedObjectReferences(),true),'charge.refunded did not carry its PaymentIntent identity');
+$refundCreatedRaw=json_encode(array('id'=>'evt_refund_created','type'=>'refund.created','livemode'=>true,'created'=>$refundCreated+10,'data'=>array('object'=>$refund)));
+$refundCreatedEvent=$translator->translate($refundCreatedRaw,array(),$context,gmdate('Y-m-d H:i:s'));
+live_assert(count($refundCreatedEvent)===1&&$refundCreatedEvent[0]->evidenceReference()===$refundId,'refund.created did not share the refund evidence reference');
+live_assert($refundCreatedEvent[0]->amountMinor()===2500&&$refundCreatedEvent[0]->providerOccurredAt()===gmdate('Y-m-d H:i:s',$refundCreated),'refund.created facts did not converge with charge.refunded');
+$pendingRefund=array_merge($refund,array('status'=>'pending'));
+$pendingRaw=json_encode(array('id'=>'evt_refund_pending','type'=>'refund.created','livemode'=>true,'created'=>$refundCreated+10,'data'=>array('object'=>$pendingRefund)));
+$pendingEvent=$translator->translate($pendingRaw,array(),$context,gmdate('Y-m-d H:i:s'));
+live_assert(count($pendingEvent)===1&&$pendingEvent[0]->eventType()==='unrecognised_provider_event','A pending refund was recorded as money returned');
+$dispute=array('id'=>'dp_'.str_repeat('D',16),'object'=>'dispute','amount'=>2500,'currency'=>'aud','status'=>'needs_response','created'=>$refundCreated,
+    'charge'=>$chargeId,'payment_intent'=>$intentId);
+$disputeRaw=json_encode(array('id'=>'evt_dispute','type'=>'charge.dispute.created','livemode'=>true,'created'=>$refundCreated+10,'data'=>array('object'=>$dispute)));
+$disputeEvent=$translator->translate($disputeRaw,array(),$context,gmdate('Y-m-d H:i:s'));
+live_assert(count($disputeEvent)===1&&$disputeEvent[0]->eventType()==='chargeback_recorded','A dispute did not translate into a chargeback fact');
+live_assert($disputeEvent[0]->amountMinor()===2500&&$disputeEvent[0]->evidenceReference()===$dispute['id'],'The dispute amount or identity was lost');
+live_assert(in_array($intentId,$disputeEvent[0]->relatedObjectReferences(),true),'The dispute did not carry its PaymentIntent identity');
 
 // --- rollback stops live charging and preserves credentials and history --------------------------
 $liveService->deactivate();

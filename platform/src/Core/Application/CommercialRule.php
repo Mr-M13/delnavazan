@@ -47,7 +47,7 @@ final class CommercialRule {
     public const CLAIM_INTERVAL_STATES=array('protected','satisfied','released');
     public const CLAIM_SOURCE_KINDS=array('q_succession','regular_pattern');
     public const CLAIM_RELEASE_REASONS=array('payment_opportunity_lapsed','commercial_resolution','commitment_cancelled');
-    public const EVIDENCE_KINDS=array('attempt','success','failure','refund','mandate');
+    public const EVIDENCE_KINDS=array('attempt','success','failure','refund','chargeback','mandate');
     /**
      * Internal evidence produced by the Platform itself, never accepted from a provider or a
      * browser. `promotion` is the zero-value settlement of a fully discounted offer.
@@ -65,6 +65,7 @@ final class CommercialRule {
         'invalid_or_expired_offer','conflicting_payment_evidence','missing_instalment_predecessor',
         'capacity_handoff_failed','duplicate_entitlement_binding','funding_term_mismatch',
         'late_payment_after_offer_window','capacity_conflict_during_transition','refund_evidence_received',
+        'chargeback_evidence_received',
     );
 
     /** Informational reconciliation signal; never a payment failure. */

@@ -448,7 +448,7 @@ final class CommercialPaymentService {
 
     /** Preserve unattributable evidence and route it; never guess which obligation it belongs to. */
     private function recordUnattributed(array $input,string $providerKey,string $providerDigest,string $factDigest,string $kind,?int $amount,?string $currency,?string $occurredAt,?string $obligationDigest,?string $accountDigest,array $evidence,int $actor,string $now):array{
-        $requiresAttribution=in_array($kind,array('success','refund'),true);
+        $requiresAttribution=in_array($kind,array('success','refund','chargeback'),true);
         $this->payments->begin();
         try{
             $existing=$this->payments->evidenceByProviderReference($providerKey,$providerDigest,true);
@@ -498,10 +498,14 @@ final class CommercialPaymentService {
             'ingested_at'=>$now,'processing_state'=>'accepted','reason_code'=>null,'offer_id'=>(int)$offer->id,
             'purchase_id'=>$purchase?(int)$purchase->id:null,'obligation_id'=>(int)$obligation->id,'created_at'=>$now,'created_by'=>$actor,
         ));
-        if($kind==='refund'){
+        if($kind==='refund'||$kind==='chargeback'){
+            $chargeback=$kind==='chargeback';
             $this->exceptions->recordWithinTransaction(array(
-                'reason_code'=>'refund_evidence_received','severity'=>'warning',
-                'summary'=>'Refund evidence recorded; academic and commercial consequences require explicit authority',
+                'reason_code'=>$chargeback?'chargeback_evidence_received':'refund_evidence_received',
+                'severity'=>$chargeback?'error':'warning',
+                'summary'=>$chargeback
+                    ?'Chargeback evidence recorded; settlement and academic consequences require explicit authority'
+                    :'Refund evidence recorded; academic and commercial consequences require explicit authority',
                 'student_id'=>(int)$offer->beneficiary_student_id,'offer_id'=>(int)$offer->id,
                 'obligation_id'=>(int)$obligation->id,'evidence_id'=>$evidenceId,'teacher_id'=>(int)$offer->teacher_id,
                 'fingerprint_value'=>$evidenceId,

@@ -1,7 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Core\Application\Finance\Statements;
 
-use Delnavazan\Platform\Core\Application\Finance\{FinanceSupport,TeacherStatementService};
+use Delnavazan\Platform\Core\Application\Finance\{FinancePolicyService,FinanceRule,FinanceSupport,TeacherStatementService};
 use Delnavazan\Platform\Core\Infrastructure\Repository\FinanceStatementRepository;
 use Delnavazan\Platform\Core\Support\PersianCalendar;
 
@@ -13,8 +13,11 @@ use Delnavazan\Platform\Core\Support\PersianCalendar;
  * issuance gate. The batch is therefore an operator convenience, not a second financial authority.
  *
  * Generating drafts never issues or emails. Issuing and sending are separate operations so an
- * administrator can review a draft first. Persian-month boundaries are Asia/Tehran half-open
- * boundaries; a UTC calendar month is never relabelled as Persian.
+ * administrator can review a draft first. A Persian-month or custom period is constructed once: the
+ * statement timezone policy is resolved at that construction and the period's inclusive local dates
+ * are interpreted in that zone — the same conversion the individual statement form uses — so one
+ * operator-entered date can never mean two different instants. A UTC calendar month is never
+ * relabelled as Persian.
  */
 final class TeacherStatementBatchService {
     public const VIEW_CAPABILITY = 'dzn_view_finance_authority';
@@ -23,11 +26,13 @@ final class TeacherStatementBatchService {
     public function __construct(
         private ?TeacherStatementService $statements = null,
         private ?TeacherStatementEmailService $email = null,
-        private ?FinanceStatementRepository $repository = null
+        private ?FinanceStatementRepository $repository = null,
+        private ?FinancePolicyService $policies = null
     ) {
         $this->statements ??= new TeacherStatementService();
         $this->email ??= new TeacherStatementEmailService();
         $this->repository ??= new FinanceStatementRepository();
+        $this->policies ??= new FinancePolicyService();
     }
 
     /**
@@ -95,6 +100,8 @@ final class TeacherStatementBatchService {
             'period_label' => $period['period_label'],
             'calendar' => $period['calendar'],
             'timezone' => $period['timezone'],
+            'statement_timezone' => $period['statement_timezone'],
+            'timezone_policy_version' => $period['timezone_policy_version'],
             'period_start' => $period['period_start'],
             'period_end' => $period['period_end'],
             'custom_start' => $period['custom_start'] ?? null,
@@ -208,7 +215,7 @@ final class TeacherStatementBatchService {
                     $result['issue_state'] = 'not_attempted';
                     $counts['skipped']++;
                 } else {
-                    $draft = $this->statements->draft($teacherId, (string) $preview['period_start'], (string) $preview['period_end'], $batchKey . ':draft:' . $teacherId);
+                    $draft = $this->statements->draft($teacherId, (string) $preview['period_start'], (string) $preview['period_end'], $batchKey . ':draft:' . $teacherId, StatementPeriod::bindingOf($preview));
                     $statementId = (int) $draft['statement_id'];
                     $result['statement_id'] = $statementId;
                     $result['draft_state'] = 'created';
@@ -251,6 +258,8 @@ final class TeacherStatementBatchService {
             'period_label' => $preview['period_label'],
             'calendar' => $preview['calendar'],
             'timezone' => $preview['timezone'],
+            'statement_timezone' => $preview['statement_timezone'],
+            'timezone_policy_version' => $preview['timezone_policy_version'],
             'period_start' => $preview['period_start'],
             'period_end' => $preview['period_end'],
             'custom_start' => $preview['custom_start'] ?? null,
@@ -264,9 +273,10 @@ final class TeacherStatementBatchService {
         );
     }
 
-    /** A completed Persian month as a half-open Asia/Tehran range. */
-    public function persianPeriod(string $month): array {
-        $range = PersianCalendar::monthRange($month, PersianCalendar::DEFAULT_TIMEZONE);
+    /** A completed Persian month as a half-open range in the period's bound statement timezone. */
+    public function persianPeriod(string $month, ?array $binding = null): array {
+        $binding = $this->binding($binding);
+        $range = PersianCalendar::monthRange($month, StatementPeriod::boundaryTimezone($binding['timezone']));
         if ($range['end_utc'] > gmdate('Y-m-d H:i:s')) throw new \InvalidArgumentException('statement_period_not_elapsed');
         return array(
             'month' => $range['key'],
@@ -274,21 +284,27 @@ final class TeacherStatementBatchService {
             'period_label' => 'Persian month ' . $range['label_fa'] . ' (' . $range['label'] . ')',
             'calendar' => 'persian',
             'timezone' => $range['timezone'],
+            'statement_timezone' => $binding['timezone'],
+            'timezone_policy_version' => $binding['timezone_policy_version'],
             'period_start' => $range['start_utc'],
             'period_end' => $range['end_utc'],
         );
     }
 
-    /** A completed custom inclusive local date range in Asia/Tehran. */
-    public function customPeriod(string $startDate, string $endDate): array {
-        $range = PersianCalendar::customRange($startDate, $endDate, PersianCalendar::DEFAULT_TIMEZONE);
+    /** A completed custom inclusive local date range in the period's bound statement timezone. */
+    public function customPeriod(string $startDate, string $endDate, ?array $binding = null): array {
+        $binding = $this->binding($binding);
+        $range = StatementPeriod::fromLocalDates($startDate, $endDate, $binding);
+        if (!FinanceRule::periodValid($range['start_utc'], $range['end_utc'])) throw new \InvalidArgumentException('statement_period_too_long');
         if ($range['end_utc'] > gmdate('Y-m-d H:i:s')) throw new \InvalidArgumentException('statement_period_not_elapsed');
         return array(
             'month' => substr($range['start_local'], 0, 7),
             'period_key' => 'custom:' . $startDate . ':' . $endDate,
-            'period_label' => 'Custom ' . $range['label'] . ' (' . $range['timezone'] . ')',
+            'period_label' => 'Custom ' . $startDate . ' – ' . $endDate . ' (' . $range['timezone'] . ')',
             'calendar' => 'custom',
             'timezone' => $range['timezone'],
+            'statement_timezone' => $binding['timezone'],
+            'timezone_policy_version' => $binding['timezone_policy_version'],
             'period_start' => $range['start_utc'],
             'period_end' => $range['end_utc'],
             'custom_start' => $startDate,
@@ -296,7 +312,7 @@ final class TeacherStatementBatchService {
         );
     }
 
-    /** @return array{month:string,period_start:string,period_end:string,period_key:string,period_label:string,calendar:string,timezone:string} */
+    /** @return array{month:string,period_start:string,period_end:string,period_key:string,period_label:string,calendar:string,timezone:string,statement_timezone:?string,timezone_policy_version:?int} */
     private function period(string $month): array {
         $month = trim($month);
         if (preg_match('/^\d{4}-(0[1-9]|1[0-2])$/D', $month) !== 1) throw new \InvalidArgumentException('statement_batch_month_invalid');
@@ -304,18 +320,23 @@ final class TeacherStatementBatchService {
         if (!$start) throw new \InvalidArgumentException('statement_batch_month_invalid');
         $end = $start->modify('+1 month');
         if ($end->format('Y-m-d H:i:s') > gmdate('Y-m-d H:i:s')) throw new \InvalidArgumentException('statement_period_not_elapsed');
+        // A UTC calendar month keeps UTC boundaries by definition; its statement timezone is still the
+        // bound policy zone, recorded as the triple and used for the label, never a fallback.
+        $binding = $this->binding(null);
         return array(
             'month' => $month,
             'period_key' => 'utc_month:' . $month,
             'period_label' => 'UTC month ' . $month,
             'calendar' => 'gregorian_utc',
             'timezone' => 'UTC',
+            'statement_timezone' => $binding['timezone'],
+            'timezone_policy_version' => $binding['timezone_policy_version'],
             'period_start' => $start->format('Y-m-d H:i:s'),
             'period_end' => $end->format('Y-m-d H:i:s'),
         );
     }
 
-    /** @return array{month:string,period_start:string,period_end:string,period_key:string,period_label:string,calendar:string,timezone:string} */
+    /** @return array{month:string,period_start:string,period_end:string,period_key:string,period_label:string,calendar:string,timezone:string,statement_timezone:?string,timezone_policy_version:?int} */
     private function normalisePeriod(array $period): array {
         foreach (array('period_start', 'period_end') as $key) {
             $value = (string) ($period[$key] ?? '');
@@ -323,12 +344,18 @@ final class TeacherStatementBatchService {
         }
         if ((string) $period['period_end'] <= (string) $period['period_start']) throw new \InvalidArgumentException('statement_period_invalid');
         if ((string) $period['period_end'] > gmdate('Y-m-d H:i:s')) throw new \InvalidArgumentException('statement_period_not_elapsed');
+        // A period built by `customPeriod`/`persianPeriod` already carries its binding; one handed in
+        // as raw boundaries is bound here, once, at this construction — never later at draft time.
+        $binding = StatementPeriod::bindingOf($period) ?? $this->binding(null);
+        $declared = isset($period['timezone']) ? trim((string) $period['timezone']) : '';
         $normalised = array(
             'month' => (string) ($period['month'] ?? substr((string) $period['period_start'], 0, 7)),
             'period_key' => (string) ($period['period_key'] ?? 'custom'),
             'period_label' => (string) ($period['period_label'] ?? 'Custom period'),
             'calendar' => (string) ($period['calendar'] ?? 'custom'),
-            'timezone' => (string) ($period['timezone'] ?? PersianCalendar::DEFAULT_TIMEZONE),
+            'timezone' => $declared !== '' ? $declared : StatementPeriod::boundaryTimezone($binding['timezone']),
+            'statement_timezone' => $binding['timezone'],
+            'timezone_policy_version' => $binding['timezone_policy_version'],
             'period_start' => (string) $period['period_start'],
             'period_end' => (string) $period['period_end'],
         );
@@ -343,6 +370,11 @@ final class TeacherStatementBatchService {
             $normalised[$key] = $value;
         }
         return $normalised;
+    }
+
+    /** The period's timezone binding: the one it carries, or the policy read once now. */
+    private function binding(?array $binding): array {
+        return StatementPeriod::bindingOf($binding) ?? StatementPeriod::resolve($this->policies ?? null, gmdate('Y-m-d H:i:s'));
     }
 
     private function reason(\Throwable $error): string {

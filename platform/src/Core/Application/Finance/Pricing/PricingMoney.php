@@ -9,8 +9,13 @@ namespace Delnavazan\Platform\Core\Application\Finance\Pricing;
  * same conversion is used by the public pricing surface, checkout and administration.
  */
 final class PricingMoney {
-    /** Currencies whose minor unit is not two decimal places. */
-    private const ZERO_DIGIT_CURRENCIES = array('TOM', 'IRR', 'JPY', 'KRW', 'VND', 'CLP', 'ISK', 'HUF');
+    /**
+     * Currencies whose minor unit is not two decimal places.
+     *
+     * HUF and ISK are two-decimal currencies for Stripe even though their cash convention can be
+     * zero-decimal; treating them as zero-decimal would silently multiply an entered price by 100.
+     */
+    private const ZERO_DIGIT_CURRENCIES = array('TOM', 'IRR', 'JPY', 'KRW', 'VND', 'CLP');
 
     public static function minorDigits(string $currency): int {
         $currency = strtoupper(trim($currency));
@@ -18,7 +23,14 @@ final class PricingMoney {
         return 2;
     }
 
-    /** Normalise Persian/Arabic digits and common thousands/decimal separators. */
+    /**
+     * Normalise Persian/Arabic digits and common thousands/decimal separators.
+     *
+     * A comma is a decimal separator only when it is the sole separator and the trailing group has
+     * one or two digits ("40,50" => 40.50). Otherwise a comma or dot is a thousands separator and
+     * must form complete three-digit groups. Ambiguous or malformed grouping is left in place so
+     * `toMinor()` refuses it instead of silently turning "1,2345" into 12345.
+     */
     public static function normalizeNumber(string $value): string {
         $value = trim($value);
         $value = strtr($value, array(
@@ -26,9 +38,44 @@ final class PricingMoney {
             '۵' => '5', '۶' => '6', '۷' => '7', '۸' => '8', '۹' => '9',
             '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4',
             '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
-            '٫' => '.', '٬' => '', '،' => '', ',' => '', ' ' => '', "\u{200f}" => '', "\u{200e}" => '',
+            '٫' => '.', '٬' => '', '،' => '', "\u{200f}" => '', "\u{200e}" => '',
         ));
+        $value = preg_replace('/\s+/u', '', $value) ?? $value;
+        $dot = strrpos($value, '.');
+        $comma = strrpos($value, ',');
+        if ($dot !== false && $comma !== false) {
+            if ($dot > $comma) {
+                $whole = substr($value, 0, $dot);
+                $grouped = self::stripThousands($whole, ',');
+                return $grouped === null ? $value : $grouped . substr($value, $dot);
+            }
+            if (substr_count($value, ',') !== 1) return $value;
+            $whole = substr($value, 0, $comma);
+            $grouped = self::stripThousands($whole, '.');
+            return $grouped === null ? $value : $grouped . '.' . substr($value, $comma + 1);
+        }
+        if ($comma !== false) {
+            $parts = explode(',', $value);
+            $last = (string) end($parts);
+            if (count($parts) === 2 && preg_match('/^-?\d+$/', $parts[0]) === 1 && $last !== '' && strlen($last) <= 2) {
+                return $parts[0] . '.' . $last;
+            }
+            return self::stripThousands($value, ',') ?? $value;
+        }
+        if ($dot !== false && substr_count($value, '.') > 1) {
+            return self::stripThousands($value, '.') ?? $value;
+        }
         return $value;
+    }
+
+    /** Remove a thousands separator only when every group after the first has exactly three digits. */
+    private static function stripThousands(string $value, string $separator): ?string {
+        $parts = explode($separator, $value);
+        if (count($parts) < 2) return $value;
+        $first = array_shift($parts);
+        if (preg_match('/^-?\d{1,3}$/', $first) !== 1) return null;
+        foreach ($parts as $part) if (preg_match('/^\d{3}$/', $part) !== 1) return null;
+        return str_replace($separator, '', $value);
     }
 
     /**
@@ -76,7 +123,8 @@ final class PricingMoney {
     public static function format(int $minor, string $currency, bool $persian = false): string {
         $amount = self::fromMinor($minor, $currency);
         [$whole, $fraction] = array_pad(explode('.', $amount, 2), 2, '');
-        $grouped = number_format((float) $whole, 0, '.', ',');
+        // Group the exact decimal string; casting to float loses precision above 2^53.
+        $grouped = (string) preg_replace('/\B(?=(\d{3})+(?!\d))/', ',', $whole);
         if ($fraction !== '') $grouped .= '.' . $fraction;
         $symbols = array('AUD' => 'A$', 'NZD' => 'NZ$', 'USD' => 'US$', 'CAD' => 'C$', 'EUR' => '€', 'GBP' => '£', 'TOM' => 'تومان');
         $symbol = $symbols[strtoupper($currency)] ?? strtoupper($currency);

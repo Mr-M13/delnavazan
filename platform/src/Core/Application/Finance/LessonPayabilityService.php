@@ -10,7 +10,10 @@ use Delnavazan\Platform\Core\Infrastructure\Repository\{FinancePayabilityReposit
  * Payability is a versioned derivation from canonical facts under
  * `FinanceRule::PAYABILITY_DERIVATION_VERSION`, plus an audited, additive administrator override. The
  * evaluation chain is append-only with exactly one applicable row per Lesson; a `pending` disposition
- * blocks statement issuance and can never be silently treated as payable or non-payable.
+ * blocks statement issuance and can never be silently treated as payable or non-payable. A canonical
+ * delivery change re-derives through the same chain (§9.2), the audited operator control resolves a
+ * `pending` review (§9.3), and a Lesson an issued, paid or reversed statement records only changes
+ * through that statement's supersession or payment reversal (§10.6, §12.2).
  */
 final class LessonPayabilityService {
     private const CAPABILITY='dzn_manage_lesson_payability';
@@ -103,6 +106,52 @@ final class LessonPayabilityService {
     /** §9.2 `evaluate`: append a new evaluation only when it differs from the effective one. */
     public function evaluate(int $lessonId,string $rawKey):array{
         FinanceSupport::requireCapability(self::CAPABILITY);
+        return $this->appendDerived($lessonId,$rawKey,'operator_decision',null);
+    }
+
+    /**
+     * The audited operator re-derivation (§9.2/§9.4): the same derivation, one operator reason and one
+     * evidence triple. It appends a new evaluation instead of editing the recorded chain, so an operator
+     * can re-derive a Lesson that a delivery change, a policy version or a repaired snapshot fact moved.
+     */
+    public function evaluateByOperator(int $lessonId,array $input,string $rawKey):array{
+        FinanceSupport::requireCapability(self::CAPABILITY);
+        $reason=FinanceSupport::operatorReason($input);
+        $proof=FinanceSupport::evidence($input);
+        return $this->appendDerived($lessonId,$rawKey,$reason,$proof);
+    }
+
+    /**
+     * Re-derive the payability of a Lesson whose effective canonical delivery outcome has just changed
+     * (record, correction, reconciliation or dispute).
+     *
+     * The canonical delivery authority is the authority here: the change itself is the fact, so the
+     * caller needs no payability discretion and this method can never override a recorded verdict. It
+     * only appends the derivation the new facts decide, with its own command key per delivery outcome,
+     * so a repeated correction (or an exact delivery replay) converges on the same evaluation row. A
+     * Lesson with no Finance snapshot has nothing to re-derive yet and is skipped; a Lesson an issued
+     * statement records is refused with `statement_supersession_required`, and a paid or reversed one
+     * with `statement_reversal_required`.
+     *
+     * @return array|null the appended/converged evaluation, or null when there is nothing to re-derive
+     */
+    public function rederiveAfterDeliveryChange(int $lessonId,int $deliveryOutcomeId):?array{
+        if($deliveryOutcomeId<1)return null;
+        // Only an actor who already holds one of the authorities that can change canonical delivery or
+        // payability may cause the append; the derivation itself carries no operator discretion.
+        if(!current_user_can(self::CAPABILITY)&&!current_user_can('dzn_manage_canonical_lesson_delivery')&&!current_user_can('dzn_submit_own_delivery_claim'))return null;
+        if(!$this->facts->lesson($lessonId))return null;
+        // Payability is a derivation from a committed snapshot. Before the first capture there is no
+        // snapshot to derive from, and the completion orchestration owns that first evaluation.
+        if(!$this->snapshots->byLesson($lessonId))return null;
+        $context=$this->facts->context($lessonId);
+        $outcome=$context['outcome'];
+        if(!$outcome||(int)$outcome->id!==$deliveryOutcomeId)return null;
+        return $this->appendDerived($lessonId,'lesson-payability-rederive:'.$lessonId.':'.$deliveryOutcomeId,'operator_decision',null);
+    }
+
+    /** §9.2 in one place: the append-only derivation, with an optional operator proof. */
+    private function appendDerived(int $lessonId,string $rawKey,string $reasonCode,?array $proof):array{
         $actor=FinanceSupport::actor();$now=FinanceSupport::now();$digest=FinanceSupport::key($rawKey);
         $hint=$this->facts->lesson($lessonId);
         if(!$hint)throw new FinanceRefusalException('finance_parent_not_live','The canonical Lesson does not exist');
@@ -110,7 +159,7 @@ final class LessonPayabilityService {
         $payload=FinanceSupport::payload(array('lesson_id'=>$lessonId,'operation'=>'evaluate'));
         $command=array('command_domain'=>FinanceRule::DOMAIN,'operation'=>'evaluate','command_key_digest'=>$digest,'command_payload_digest'=>$payload,'teacher_id'=>$teacherId,'lesson_id'=>$lessonId,'evaluation_id'=>null,'override_id'=>null,'result_state'=>FinanceRule::commandSuccessState('evaluate'),'result_evaluation_id'=>null,'result_override_id'=>null,'reason_code'=>null,'created_at'=>$now,'created_by'=>$actor);
         $lock=static fn()=>FinanceSupport::lockPolicyRootThenTeacher($teacherId,$actor);
-        return FinanceSupport::runCommand($lock,'finance_payability_commands',$command,function()use($lessonId,$actor,$now,$payload,$digest,&$command){
+        return FinanceSupport::runCommand($lock,'finance_payability_commands',$command,function()use($lessonId,$actor,$now,$payload,$digest,$reasonCode,$proof,&$command){
             if($existing=$this->evaluations->command($digest))return $this->replay($existing,$payload,'evaluate');
             $context=$this->facts->context($lessonId,true);
             $effective=FinanceSnapshotIntegrity::effective($lessonId,$this->snapshots);
@@ -125,8 +174,13 @@ final class LessonPayabilityService {
             $current=$this->evaluations->applicable($lessonId,true);
             $values=array('lesson_id'=>$lessonId,'disposition'=>$derived['disposition'],'basis_code'=>$derived['basis_code'],'lesson_kind'=>$context['kind'],'delivery_outcome_id'=>$outcome?(int)$outcome->id:null,'delivery_state'=>$outcome?(string)$outcome->delivery_state:null,'attendance_state'=>$outcome?(string)$outcome->attendance_state:null,'remedy_class'=>$outcome?(string)$outcome->remedy_class:null,'academy_obligation_id'=>$context['obligation']?(int)$context['obligation']->id:null,'schedule_version_id'=>$context['schedule_version_id']>0?$context['schedule_version_id']:null,'snapshot_id'=>(int)$snapshot->id,'override_id'=>null,'policy_key'=>$derived['policy_key'],'policy_version'=>$derived['policy_version']);
             $recomputed=FinancePayabilityIntegrity::digest($values);
-            $proof=FinanceSupport::evidence(array('evidence_channel'=>'authenticated_platform','evidence_reference'=>'finance-evaluate-'.$digest,'evidence_at'=>$now));
             if($current&&(string)$current->derivation_digest===$recomputed&&$current->override_id===null)return array('evaluation_id'=>(int)$current->id,'lesson_id'=>$lessonId,'disposition'=>(string)$current->disposition,'appended'=>false,'idempotent'=>true);
+            // A Lesson an issued statement already records keeps its line (§10.5/§12.2): only a
+            // statement supersession may restate it, and a paid statement needs its payment reversed
+            // first. A pending Lesson is never inside an issued statement, so resolving it is never
+            // blocked.
+            $this->assertStatementGuard($lessonId,(int)$context['teacher_id']);
+            $proof??=FinanceSupport::evidence(array('evidence_channel'=>'authenticated_platform','evidence_reference'=>'finance-evaluate-'.$digest,'evidence_at'=>$now));
             $sequence=$this->evaluations->nextEvaluationSequence($lessonId);
             // §15.4: the appended evaluation carries an empty slot until its predecessor has released the
             // Lesson's one applicable slot — the declared `UNIQUE lesson_applicable` admits exactly one
@@ -139,7 +193,7 @@ final class LessonPayabilityService {
                 'academy_obligation_id'=>$values['academy_obligation_id'],'schedule_version_id'=>$values['schedule_version_id'],
                 'snapshot_id'=>$values['snapshot_id'],'override_id'=>null,
                 'policy_key'=>$derived['policy_key'],'policy_version'=>$derived['policy_version'],
-                'derivation_digest'=>$recomputed,'rule_version'=>FinanceRule::PAYABILITY_DERIVATION_VERSION,'reason_code'=>'operator_decision',
+                'derivation_digest'=>$recomputed,'rule_version'=>FinanceRule::PAYABILITY_DERIVATION_VERSION,'reason_code'=>$reasonCode,
                 'evidence_channel'=>$proof['channel'],'evidence_reference_digest'=>$proof['digest'],'evidence_at'=>$proof['at'],
                 'superseded_at'=>null,'superseded_by_evaluation_id'=>null,
                 'recorded_at'=>$now,'recorded_by'=>$actor,'created_at'=>$now,'created_by'=>$actor,
@@ -154,6 +208,23 @@ final class LessonPayabilityService {
             $commandId=$this->evaluations->insertCommand($command);
             return array('evaluation_id'=>$evaluationId,'lesson_id'=>$lessonId,'disposition'=>$derived['disposition'],'basis_code'=>$derived['basis_code'],'appended'=>true,'command_id'=>$commandId);
         });
+    }
+
+    /**
+     * A Lesson an issued, paid or reversed statement already records may only change through that
+     * statement's own lifecycle: an issued statement needs its supersession (§10.6), and a paid (or
+     * reversed) one needs its payment reversed first — exactly as a snapshot correction is refused
+     * (§12.2). The check runs under the held Teacher root and reads the statement rows without
+     * mutating them. A `pending` Lesson is never inside an issued statement, so resolving it is
+     * never blocked by this guard.
+     */
+    private function assertStatementGuard(int $lessonId,int $teacherId):void{
+        foreach($this->statements->statementsForLesson($lessonId) as $statement){
+            $scope=array('teacher_id'=>$teacherId,'statement_id'=>(int)$statement->id,'lesson_id'=>$lessonId);
+            $state=(string)$statement->state;
+            if($state==='issued')throw new FinanceRefusalException('statement_supersession_required','A payability change to a Lesson an issued statement records must be paired with its supersession',$scope);
+            if($state==='paid'||$state==='reversed')throw new FinanceRefusalException('statement_reversal_required','A payability change to a Lesson a paid statement records must first reverse its payment',$scope);
+        }
     }
 
     /** §9.3 `override`: append a new evaluation carrying the audited override, leaving the derivation intact. */
@@ -172,11 +243,7 @@ final class LessonPayabilityService {
             FinanceSupport::requireReason($reasonCode);
             if(!FinanceRule::operatorReason($reasonCode))throw new FinanceRefusalException('finance_vocabulary_member_not_allowed','An override reason is chosen from the declared operator set');
             $context=$this->facts->context($lessonId,true);
-            foreach($this->statements->statementsForLesson($lessonId) as $statement){
-                $state=(string)$statement->state;
-                if($state==='issued')throw new FinanceRefusalException('statement_supersession_required','An override that would change an issued statement must be paired with its supersession',array('teacher_id'=>(int)$context['teacher_id'],'statement_id'=>(int)$statement->id,'lesson_id'=>$lessonId));
-                if($state==='paid'||$state==='reversed')throw new FinanceRefusalException('statement_reversal_required','An override that would change a paid statement must first reverse its payment',array('teacher_id'=>(int)$context['teacher_id'],'statement_id'=>(int)$statement->id,'lesson_id'=>$lessonId));
-            }
+            $this->assertStatementGuard($lessonId,(int)$context['teacher_id']);
             $current=$this->evaluations->applicable($lessonId,true);
             if(!$current)throw new FinanceRefusalException('payability_override_target_invalid','An override names the exact prior evaluation it replaces',array('teacher_id'=>(int)$context['teacher_id'],'lesson_id'=>$lessonId));
             $snapshot=$this->snapshots->byId((int)$current->snapshot_id);
@@ -246,8 +313,17 @@ final class LessonPayabilityService {
         $evaluation=FinanceSupport::replayResultRow((int)$row->result_evaluation_id,fn(int $id)=>$this->evaluations->evaluationById($id,true),array(
             'lesson_id'=>(int)$row->lesson_id,
         ),'finance_payability_evaluations');
+        // Rebuild the digest in the exact types the append recorded: the repository returns every
+        // column as a string, while the evaluation was digested with integer identifiers. This is the
+        // same normalisation the chain validator applies, so the proof still reproduces the recorded
+        // digest and a materially different row still fails closed.
+        $integerFields=array('lesson_id','delivery_outcome_id','academy_obligation_id','schedule_version_id','snapshot_id','override_id','policy_version');
         $values=array();
-        foreach(FinanceRule::EVALUATION_DIGEST_FIELDS as $field)$values[$field]=$evaluation->{$field}??null;
+        foreach(FinanceRule::EVALUATION_DIGEST_FIELDS as $field){
+            $value=$evaluation->{$field}??null;
+            if($value!==null&&in_array($field,$integerFields,true))$value=(int)$value;
+            $values[$field]=$value;
+        }
         if(!hash_equals((string)$evaluation->derivation_digest,FinancePayabilityIntegrity::digest($values)))throw new FinanceRefusalException('upstream_aggregate_invalid','The replayed evaluation no longer reproduces its recorded derivation digest');
         if(!FinanceRule::member((string)$evaluation->disposition,FinanceRule::DISPOSITIONS)||!FinanceRule::member((string)$evaluation->basis_code,FinanceRule::BASIS_CODES))throw new FinanceRefusalException('upstream_aggregate_invalid','The replayed evaluation no longer carries a declared disposition and basis');
         $snapshot=$this->snapshots->byId((int)$evaluation->snapshot_id,true);

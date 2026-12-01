@@ -2,6 +2,7 @@
 namespace Delnavazan\Platform\Core\Application;
 
 use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalLessonAuthorityRepository,CanonicalLessonDeliveryRepository,CanonicalLessonScheduleRepository};
+use Delnavazan\Platform\Core\Application\Finance\LessonPayabilityService;
 use Delnavazan\Platform\Core\Support\Identifier;
 
 /**
@@ -36,7 +37,8 @@ final class CanonicalLessonDeliveryService {
     public function __construct(
         private ?CanonicalLessonDeliveryRepository $repository=null,
         private ?CanonicalLessonAuthorityRepository $lessons=null,
-        private ?CanonicalLessonScheduleRepository $schedules=null
+        private ?CanonicalLessonScheduleRepository $schedules=null,
+        private ?LessonPayabilityService $payability=null
     ){
         $this->repository??=new CanonicalLessonDeliveryRepository();
         $this->lessons??=new CanonicalLessonAuthorityRepository();
@@ -209,11 +211,33 @@ final class CanonicalLessonDeliveryService {
         try{
             $result=$work($digest,$facts,$payload);
             $this->repository->commit();
-            return $result;
         }catch(\Throwable$e){
             $this->repository->rollback();
-            if(is_array($facts)&&is_string($payload)&&$this->repository->duplicate($e)==='command_key_digest'&&($winner=$this->repository->command($digest)))return $this->replay($winner,$payload,$operation,$lessonId,$facts,$intent);
-            throw $e;
+            if(is_array($facts)&&is_string($payload)&&$this->repository->duplicate($e)==='command_key_digest'&&($winner=$this->repository->command($digest))){
+                $result=$this->replay($winner,$payload,$operation,$lessonId,$facts,$intent);
+            }else{
+                throw $e;
+            }
+        }
+        // The delivery outcome is the fact; payability is derived from it. Each outcome change appends
+        // its own evaluation through the existing append-only Finance command, after this authority's
+        // own transaction has committed, so a Finance refusal can never reverse canonical delivery.
+        $this->rederivePayability($result);
+        return $result;
+    }
+
+    /** Best-effort, post-commit re-derivation of the Lesson's payability from the new delivery fact. */
+    private function rederivePayability(array $result):void{
+        $lessonId=(int)($result['lesson_id']??0);
+        $outcomeId=(int)($result['outcome_id']??0);
+        if($lessonId<1||$outcomeId<1)return;
+        try{
+            ($this->payability??=new LessonPayabilityService())->rederiveAfterDeliveryChange($lessonId,$outcomeId);
+        }catch(\Throwable$error){
+            // The recorded refusal (for example `statement_supersession_required`) is already durable
+            // evidence; canonical delivery truth is never rolled back for a Finance blocker.
+            error_log('[Delnavazan finance] payability re-derivation after a delivery change failed for lesson '.$lessonId.': '.$error->getMessage());
+            if(function_exists('do_action'))do_action('dzn_canonical_delivery_payability_rederive_failed',$lessonId,$outcomeId,get_class($error));
         }
     }
 

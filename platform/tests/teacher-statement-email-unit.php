@@ -52,6 +52,22 @@ $assert($status(array('queued' => true, 'reason' => 'already_queued', 'intent_id
 $assert($status(array('queued' => true, 'reason' => 'already_transport_accepted', 'intent_id' => 7, 'state' => 'transport_accepted')) === 'queued', 'An already accepted intent must report queued');
 $assert($status(array('queued' => false, 'reason' => 'statement_not_found', 'intent_id' => null, 'state' => null)) === 'failed', 'A refused outcome must report failed');
 $assert($status(array('queued' => false, 'reason' => 'statement_not_issued', 'intent_id' => null, 'state' => null)) === 'failed', 'A non-issued statement must report failed');
+
+// The declared statement-event vocabulary and the written email facts must be one list. The service
+// writes email_queued / email_transport_accepted / email_failed; leaving them undeclared makes the
+// ledger and its schema contract disagree.
+require_once $root . '/src/Core/Application/Finance/FinanceRule.php';
+$assert(
+    \Delnavazan\Platform\Core\Application\Finance\FinanceRule::STATEMENT_EMAIL_EVENT_TYPES === array('email_queued', 'email_transport_accepted', 'email_failed'),
+    'The email-event vocabulary must name exactly the three facts the service writes'
+);
+$assert(
+    array_values(array_diff(
+        \Delnavazan\Platform\Core\Application\Finance\FinanceRule::STATEMENT_EMAIL_EVENT_TYPES,
+        \Delnavazan\Platform\Core\Application\Finance\FinanceRule::STATEMENT_EVENT_TYPES
+    )) === array(),
+    'Every recorded email event must be a declared statement event'
+);
 $assert($status(array('ok' => true, 'reason' => 'queued')) === 'failed', 'A legacy ok key must never be read as success');
 $assert($status(array('queued' => false, 'reason' => 'statement_not_found', 'ok' => true)) === 'failed', 'A failed outcome must stay failed even if an ok key is present');
 

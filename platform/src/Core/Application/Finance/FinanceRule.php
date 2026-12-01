@@ -161,8 +161,16 @@ final class FinanceRule {
     public const COMPENSATION_BASES=array('per_session');
     /** §5.2 statement state. */
     public const STATEMENT_STATES=array('draft','issued','paid','reversed','superseded','withdrawn');
-    /** §5.2 statement event type. */
-    public const STATEMENT_EVENT_TYPES=array('drafted','issued','payment_recorded','payment_reversed','superseded','withdrawn');
+    /** §5.2 statement event type. Email events are delivery facts, so they never transition the statement. */
+    public const STATEMENT_EVENT_TYPES=array('drafted','issued','payment_recorded','payment_reversed','superseded','withdrawn','email_queued','email_transport_accepted','email_failed');
+    /**
+     * The statement-email facts recorded on `finance_statement_events`.
+     *
+     * One vocabulary for every email-event read: `email_queued` is the queued intent, `email_transport_accepted`
+     * is `wp_mail()` returning true (never delivery), and `email_failed` is a controlled refusal or transport
+     * failure. These are observations of the statement, so their `from_state` and `to_state` are its real state.
+     */
+    public const STATEMENT_EMAIL_EVENT_TYPES=array('email_queued','email_transport_accepted','email_failed');
     /** §5.2 correction kind. */
     public const CORRECTION_KINDS=array('snapshot_correction','payability_override','statement_supersession');
     /** §7.2 teacher-rate event type. */

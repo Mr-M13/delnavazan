@@ -25,9 +25,19 @@ final class FinanceStatementRepository extends FinanceRepository {
     public function liveStatements(int $teacherId,bool $lock=false):array{
         return $this->many("SELECT * FROM {$this->p}finance_statements WHERE teacher_id=%d AND state IN ('draft','issued','paid') ORDER BY period_start_utc".($lock?' FOR UPDATE':''),$teacherId);
     }
-    /** Whether an issued statement was already successfully emailed. */
+    /**
+     * The one authoritative email-event read for a statement.
+     *
+     * The declared vocabulary decides what counts as an email fact; no caller may inline a literal type.
+     * Returns the latest fact (queued, transport accepted or failed) so a reader never has to guess.
+     */
+    public function latestEmailEvent(int $statementId):?object{
+        $types=FinanceRule::STATEMENT_EMAIL_EVENT_TYPES;
+        return $this->one("SELECT event_type,occurred_at FROM {$this->p}finance_statement_events WHERE statement_id=%d AND event_type IN (".implode(',',array_fill(0,count($types),'%s')).") ORDER BY id DESC LIMIT 1",$statementId,...$types);
+    }
+    /** Whether any email fact (queued, transport accepted or failed) was recorded for this statement. */
     public function hasEmailEvent(int $statementId):bool{
-        return (int)$this->value("SELECT COUNT(*) FROM {$this->p}finance_statement_events WHERE statement_id=%d AND event_type='emailed'",$statementId)>0;
+        return $this->latestEmailEvent($statementId)!==null;
     }
     public function liveInPeriod(int $teacherId,string $startUtc,string $endUtc,int $excludeId=0,bool $lock=false):array{
         return $this->many("SELECT * FROM {$this->p}finance_statements WHERE teacher_id=%d AND state IN ('draft','issued','paid') AND id<>%d AND period_start_utc<%s AND period_end_utc>%s".($lock?' FOR UPDATE':''),$teacherId,$excludeId,$endUtc,$startUtc);

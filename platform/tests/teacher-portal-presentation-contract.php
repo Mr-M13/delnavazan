@@ -177,7 +177,7 @@ namespace {
     $check('the follow-up screen offers call and SMS actions for the Teacher', str_contains($followupHtml, 'href="tel:+989120000000"') && str_contains($followupHtml, 'href="sms:+989120000001"'));
     $check('the follow-up intro list carries the learner contact so the operator can reach them', str_contains($followupHtml, 'href="tel:+989125550101"') && str_contains($followupHtml, 'href="sms:+989125550101"') && str_contains($followupHtml, 'href="mailto:sara@example.invalid"') && str_contains($followupHtml, 'sara@example.invalid'));
     $check('a follow-up intro row without contact details renders no empty action block', substr_count($followupHtml, 'class="dzn-tp-followup-actions"') === 3);
-    $check('the follow-up payment posts through the guarded front-end action', str_contains($followupHtml, 'value="dzn_owner_followup_payment"') && str_contains($followupHtml, 'name="command_key"') && str_contains($followupHtml, '_wpnonce'));
+    $check('the follow-up payment posts through the guarded front-end action', str_contains($followupHtml, 'value="dzn_owner_followup_payment"') && str_contains($followupHtml, 'name="command_key"') && str_contains($followupHtml, 'name="payment_at"') && str_contains($followupHtml, '_wpnonce'));
 
     // 1c. Attendance confirmation is a fallback: Meet-confirmed classes must not show it.
     $autoClass = $class(array('completion_available' => false, 'completion_completed' => false, 'completion_claimed' => false, 'temporal_state' => 'ended', 'attendance_evidence' => array('state' => 'confirmed', 'minutes' => 25, 'threshold_minutes' => 20, 'reason' => 'overlap_confirmed')));

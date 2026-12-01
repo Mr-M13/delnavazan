@@ -54,6 +54,8 @@
 .dzn-booking__step input[type="tel"] { direction: ltr; text-align: left; }
 .dzn-booking__fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
 .dzn-booking__field-help { margin: .2rem 0 0; color: var(--dzn-color-text-muted); font-size: .9rem; }
+.dzn-booking__field-error { margin: .3rem 0 0; color: var(--dzn-color-error); font-size: .9rem; font-weight: 600; line-height: 1.7; }
+.dzn-booking__step [aria-invalid="true"] { border-color: var(--dzn-color-error); box-shadow: 0 0 0 1px var(--dzn-color-error); }
 .dzn-booking__field--wide { grid-column: 1 / -1; }
 
 /* Timezone */

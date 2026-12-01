@@ -4,6 +4,7 @@ namespace Delnavazan\Platform\Public;
 use Delnavazan\Platform\Core\Application\BookingStudentAccountService;
 use Delnavazan\Platform\Core\Application\BookingAccountAuthenticationException;
 use Delnavazan\Platform\Core\Application\BookingAccountIdentityConflict;
+use Delnavazan\Platform\Core\Application\BookingAccountPasswordException;
 use Delnavazan\Platform\Core\Application\BookingContentionException;
 use Delnavazan\Platform\Core\Application\BookingLeadTimeException;
 use Delnavazan\Platform\Core\Application\BookingRequestValidationService;
@@ -15,6 +16,26 @@ use Delnavazan\Platform\Core\Application\BookingRequestRateLimitException;
 final class BookingRequestRestController {
     private const CSRF_COOKIE = 'dzn_booking_csrf';
     private const CSRF_TTL_SECONDS = 7200;
+    /** Fixed validation sentences mapped to the part of the public form that can fix them. */
+    private const INVALID_REQUEST_FIELDS = array(
+        'Valid contact, country, city, and IANA timezone required' => 'contact',
+        'Valid WhatsApp number required' => 'whatsapp',
+        'WhatsApp mobile relationship required' => 'whatsapp',
+        'At least one requested time required' => 'requested_times',
+        'Too many requested times' => 'requested_times',
+        'Malformed requested time' => 'requested_times',
+        'Requested local date, time, and IANA timezone required' => 'requested_times',
+        'Requested time outside booking horizon' => 'requested_times',
+        'Duplicate requested time' => 'requested_times',
+        'Overlapping requested times' => 'requested_times',
+        'Active Instrument required' => 'instrument',
+        'Valid active Intro Course for Instrument required' => 'instrument',
+        'Privacy notice acknowledgement required' => 'privacy',
+        'Unsupported privacy notice version' => 'privacy',
+        'Adult self-attestation must be boolean' => 'adult_attestation',
+        'Unsupported public intake field' => 'request',
+        'Malformed public intake field' => 'request',
+    );
 
     public static function register(): void {
         register_rest_route( 'delnavazan-platform/v1', '/booking-requests', array(
@@ -89,6 +110,15 @@ final class BookingRequestRestController {
                 }
             }
             return new \WP_REST_Response( array( 'success' => true, 'request_reference' => $result['request_reference'], 'dashboard_url' => home_url( '/student-portal/' ), 'consent_status' => $consentStatus ), 201 );
+        } catch ( BookingAccountPasswordException $e ) {
+            // A password that fails the published shape is a fixable form error, not a credential
+            // failure: say exactly which rule failed so the student can correct it in place.
+            return new \WP_REST_Response( array(
+                'success' => false,
+                'code' => 'account_password_invalid',
+                'reason' => $e->reasonCode(),
+                'field' => BookingAccountPasswordException::MISMATCH === $e->reasonCode() ? 'account_password_confirmation' : 'account_password',
+            ), 400 );
         } catch ( BookingAccountAuthenticationException ) {
             return new \WP_REST_Response( array( 'success' => false, 'code' => 'account_authentication_failed', 'login_url' => wp_login_url( home_url( '/enrol/' ) ) ), 401 );
         } catch ( BookingLeadTimeException $e ) {
@@ -109,7 +139,13 @@ final class BookingRequestRestController {
         } catch ( \InvalidArgumentException $e ) {
             if ( $e->getMessage() === 'csrf_invalid' ) return new \WP_REST_Response( array( 'success' => false, 'code' => 'csrf_invalid' ), 403 );
             $code = $e->getMessage() === BookingRequestValidationService::BLOCKED_TIME_MESSAGE ? 'blocked_time' : 'invalid_request';
-            return new \WP_REST_Response( array( 'success' => false, 'code' => $code ), 400 );
+            // Name the part of the form that needs attention. The messages are fixed validation
+            // sentences and never echo submitted values, so no personal data leaves here.
+            $field = 'blocked_time' === $code ? 'requested_times' : 'contact';
+            foreach ( self::INVALID_REQUEST_FIELDS as $validationMessage => $hint ) {
+                if ( $e->getMessage() === $validationMessage ) { $field = $hint; break; }
+            }
+            return new \WP_REST_Response( array( 'success' => false, 'code' => $code, 'field' => $field ), 400 );
         } catch ( IdempotencyConflictException ) {
             return new \WP_REST_Response( array( 'success' => false, 'code' => 'idempotency_conflict' ), 409 );
         } catch ( BookingRequestSlotConflictException ) {

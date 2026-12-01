@@ -254,17 +254,16 @@ final class TeacherStatementService {
         return array('statement_id'=>$statementId,'teacher_id'=>$teacherId,'statement_version'=>$version,'currency'=>$currency,'totals'=>$totals,'timezone_recorded'=>$periodZone!==null,'state'=>'draft');
     }
 
-    /** The statement's derivation digest over its recorded period, currency, version and ordered lines. */
+    /** The statement's derivation digest, computed by the one integrity formula the read seam re-proves. */
     private function statementDigest(array $statementRow,array $lines):string{
         $ordered=array();
-        foreach($lines as $line)$ordered[]=array('line_sequence'=>(int)$line['values']['line_sequence'],'lesson_id'=>(int)$line['values']['lesson_id'],'line_digest'=>(string)$line['digest']);
-        return FinanceSupport::digest(array('period_start_utc','period_end_utc','currency','statement_version','rule_version','line_count','payable_amount_minor','excluded_archived_count','lines'),array(
-            'period_start_utc'=>(string)$statementRow['period_start_utc'],'period_end_utc'=>(string)$statementRow['period_end_utc'],
-            'currency'=>(string)$statementRow['currency'],'statement_version'=>(int)$statementRow['statement_version'],
-            'rule_version'=>(string)$statementRow['rule_version'],'line_count'=>(int)$statementRow['total_line_count'],
-            'payable_amount_minor'=>(int)$statementRow['payable_amount_minor'],'excluded_archived_count'=>(int)$statementRow['excluded_archived_count'],
-            'lines'=>$ordered,
-        ));
+        foreach($lines as $line)$ordered[]=(object)array(
+            'line_sequence'=>(int)$line['values']['line_sequence'],
+            'lesson_id'=>(int)$line['values']['lesson_id'],
+            'teacher_id'=>(int)$line['context']['teacher_id'],
+            'derivation_digest'=>(string)$line['digest'],
+        );
+        return FinanceStatementIntegrity::derivationDigest((object)$statementRow,$ordered);
     }
     /** The period's finance-relevant Lesson set, split into the stated set and the counted archive exclusions. */
     public function periodLessons(int $teacherId,string $startUtc,string $endUtc):array{

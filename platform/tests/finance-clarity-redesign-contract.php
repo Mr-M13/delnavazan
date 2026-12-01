@@ -128,4 +128,29 @@ $assert($custom['custom_start'] === '2025-01-01' && $custom['custom_end'] === '2
 $customAgain = $periodService->customPeriod($custom['custom_start'], $custom['custom_end']);
 $assert($customAgain['period_start'] === $custom['period_start'] && $customAgain['period_end'] === $custom['period_end'], 'A preview/generate round-trip must not shift the custom period boundaries');
 
+// Teacher statement disbursement and reversal authority.
+$financeRule = $read('src/Core/Application/Finance/FinanceRule.php');
+$migrator = $read('src/Core/Infrastructure/Migration/Migrator.php');
+$reversal = $read('src/Core/Application/Finance/Statements/TeacherStatementReversalService.php');
+$payment = $read('src/Core/Application/Finance/Statements/TeacherStatementPaymentService.php');
+$correction = $read('src/Core/Application/Finance/FinanceCorrectionService.php');
+$payability = $read('src/Core/Application/Finance/LessonPayabilityService.php');
+$operatorCopy = $read('src/Admin/OperatorRefusalCopy.php');
+$teacherRead = $read('src/Core/Application/Finance/Read/TeacherStatementReadService.php');
+$workspace = $read('src/Core/Application/TeacherWorkspaceReadService.php');
+$adminRead = $read('src/Core/Application/Finance/Read/FinanceAdminReadService.php');
+$contains($financeRule, array('reverse_payment', 'reversed', 'payment_reversed', 'statement_reversal_required'), 'Teacher statement vocabulary must declare reversal states, event and refusal');
+$contains($migrator, array('085_teacher_statement_disbursements', 'install_teacher_statement_disbursements', 'verify_teacher_statement_disbursements_schema', 'account_label', 'reverses_event_id', 'reverses_event'), 'The disbursement migration must add the append-only payment columns and their index');
+$contains($reversal, array('class TeacherStatementReversalService', 'payment_reversed', 'reverses_event_id', "state!=='paid'", 'reversePayment'), 'A paid statement must reverse through an append-only, version-checked event');
+$contains($repository, array('function reversalFor', 'function reversePayment', 'function statementsForLesson'), 'The statement repository must expose reversal and lesson-in-statement lookups');
+$contains($payment, array('account_label', 'note', 'amount_minor', 'currency', 'method_code'), 'A recorded payment must persist its amount, currency, method and account label');
+$contains($finance, array('reverse_payment', 'reversal_reference', 'payment_account_label', 'payment_note', 'statement_reversed'), 'The admin must offer payment details and an append-only reversal action');
+$contains($correction, array('statement_reversal_required', 'paid'), 'A paid statement must block snapshot correction until its payment is reversed');
+$contains($payability, array('statement_reversal_required', 'statementsForLesson'), 'A paid statement must block payability override until its payment is reversed');
+$contains($operatorCopy, array('statement_reversal_required'), 'The reversal refusal must have an operator-facing sentence');
+$contains($teacherRead, array('payment_amount_minor', 'reversed_at', 'reversal_note'), 'The teacher statement read must expose payment and reversal facts');
+$contains($workspace, array('payment_reversed', 'Payment reversed'), 'The teacher workspace must show a reversed payment state');
+$contains($adminRead, array('payment_reversed', 'COALESCE(event.amount_minor'), 'The admin payment report must net reversals');
+$contains($studentRead, array('Payment reversed'), 'The admin redesign must label a reversed statement');
+
 echo "finance-clarity-redesign-contract: OK\n";

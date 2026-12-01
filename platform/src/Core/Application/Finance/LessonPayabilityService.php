@@ -2,7 +2,7 @@
 namespace Delnavazan\Platform\Core\Application\Finance;
 
 use Delnavazan\Platform\Core\Application\Finance\Integrity\{FinancePayabilityIntegrity,FinanceSnapshotIntegrity};
-use Delnavazan\Platform\Core\Infrastructure\Repository\{FinancePayabilityRepository,FinanceSnapshotRepository};
+use Delnavazan\Platform\Core\Infrastructure\Repository\{FinancePayabilityRepository,FinanceSnapshotRepository,FinanceStatementRepository};
 
 /**
  * Lesson payability authority (contract §9).
@@ -19,12 +19,14 @@ final class LessonPayabilityService {
         private ?FinancePayabilityRepository $evaluations=null,
         private ?FinanceSnapshotRepository $snapshots=null,
         private ?FinanceFacts $facts=null,
-        private ?FinancePolicyService $policies=null
+        private ?FinancePolicyService $policies=null,
+        private ?FinanceStatementRepository $statements=null
     ){
         $this->evaluations??=new FinancePayabilityRepository();
         $this->snapshots??=new FinanceSnapshotRepository();
         $this->facts??=new FinanceFacts();
         $this->policies??=new FinancePolicyService();
+        $this->statements??=new FinanceStatementRepository();
     }
 
     /**
@@ -170,6 +172,11 @@ final class LessonPayabilityService {
             FinanceSupport::requireReason($reasonCode);
             if(!FinanceRule::operatorReason($reasonCode))throw new FinanceRefusalException('finance_vocabulary_member_not_allowed','An override reason is chosen from the declared operator set');
             $context=$this->facts->context($lessonId,true);
+            foreach($this->statements->statementsForLesson($lessonId) as $statement){
+                $state=(string)$statement->state;
+                if($state==='issued')throw new FinanceRefusalException('statement_supersession_required','An override that would change an issued statement must be paired with its supersession',array('teacher_id'=>(int)$context['teacher_id'],'statement_id'=>(int)$statement->id,'lesson_id'=>$lessonId));
+                if($state==='paid'||$state==='reversed')throw new FinanceRefusalException('statement_reversal_required','An override that would change a paid statement must first reverse its payment',array('teacher_id'=>(int)$context['teacher_id'],'statement_id'=>(int)$statement->id,'lesson_id'=>$lessonId));
+            }
             $current=$this->evaluations->applicable($lessonId,true);
             if(!$current)throw new FinanceRefusalException('payability_override_target_invalid','An override names the exact prior evaluation it replaces',array('teacher_id'=>(int)$context['teacher_id'],'lesson_id'=>$lessonId));
             $snapshot=$this->snapshots->byId((int)$current->snapshot_id);

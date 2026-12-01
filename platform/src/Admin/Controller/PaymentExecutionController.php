@@ -2,6 +2,7 @@
 namespace Delnavazan\Platform\Admin\Controller;
 
 use Delnavazan\Platform\Core\Application\Checkout\{CheckoutSessionDiagnosticsService,StripeCheckoutReconciliationService};
+use Delnavazan\Platform\Core\Application\Finance\Intro\IntroCheckoutReconciliationService;
 use Delnavazan\Platform\Core\Application\PaymentExecution\{PaymentEventIntakeService,PaymentExecutionReadService,PaymentProviderReadService};
 
 /**
@@ -26,6 +27,9 @@ final class PaymentExecutionController {
         register_rest_route('delnavazan-platform/v1','/admin/payment-execution/checkout-reconcile',array(
             'methods'=>'POST','permission_callback'=>array(__CLASS__,'reconciliationPermitted'),'callback'=>array(__CLASS__,'reconcileCheckout'),
         ));
+        register_rest_route('delnavazan-platform/v1','/admin/payment-execution/intro-payment-reconcile',array(
+            'methods'=>'POST','permission_callback'=>array(__CLASS__,'reconciliationPermitted'),'callback'=>array(__CLASS__,'reconcileIntroPayment'),
+        ));
     }
     public static function reconciliationPermitted(\WP_REST_Request $request):bool{
         $nonce=(string)$request->get_header('x_wp_nonce');
@@ -37,6 +41,24 @@ final class PaymentExecutionController {
             if(!is_array($params)||$request->get_file_params()!==array()||$request->get_url_params()!==array()||$request->get_query_params()!==array())
                 throw new \InvalidArgumentException('checkout_reconciliation_unavailable');
             $result=(new StripeCheckoutReconciliationService())->reconcile($params);
+            return new \WP_REST_Response($result,200);
+        }catch(\Throwable){
+            return new \WP_REST_Response(array('state'=>'unresolved','reason_code'=>'checkout_reconciliation_unavailable'),503);
+        }
+    }
+    /**
+     * Guarded recovery of one lost introductory Checkout outcome.
+     *
+     * It accepts only a local obligation UID, needs the same management capability and REST nonce as
+     * the commercial recovery, reads the locally owned attempt back from Stripe and can settle or
+     * release that attempt. It cannot refund, charge or create a checkout session.
+     */
+    public static function reconcileIntroPayment(\WP_REST_Request $request):\WP_REST_Response{
+        try{
+            $params=$request->get_json_params();
+            if(!is_array($params)||$request->get_file_params()!==array()||$request->get_url_params()!==array()||$request->get_query_params()!==array())
+                throw new \InvalidArgumentException('checkout_reconciliation_unavailable');
+            $result=(new IntroCheckoutReconciliationService())->reconcile($params);
             return new \WP_REST_Response($result,200);
         }catch(\Throwable){
             return new \WP_REST_Response(array('state'=>'unresolved','reason_code'=>'checkout_reconciliation_unavailable'),503);

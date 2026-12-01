@@ -848,6 +848,9 @@ final class PaymentEventIntakeService {
                 'event_reference'=>(string)$envelope->eventReference(),'event_kind'=>(string)$envelope->eventType(),
                 'amount_minor'=>$envelope->amountMinor(),'currency'=>$envelope->currency(),
                 'provider_occurred_at'=>$envelope->providerOccurredAt(),
+                // A refund's own `re_…` identity dedupes the several deliveries of one refund, so a
+                // repeated delivery can never be counted as a second refund of the same money.
+                'refund_reference'=>$envelope->evidenceReference(),
             ));
         }catch(\InvalidArgumentException){
             return $this->refusal('provider_event_not_authoritative');

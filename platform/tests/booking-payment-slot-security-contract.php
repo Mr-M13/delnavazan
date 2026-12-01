@@ -84,4 +84,38 @@ $contains($view, array('payment_deadline_lapsed', 'مهلت پرداخت گذش�
 $studentOccupancy = $read('src/Core/Infrastructure/Repository/StudentOccupancyQuery.php');
 $contains($studentOccupancy, array("'pending_projection','awaiting_conference','retryable','awaiting_payment','confirmed'"), 'Student occupancy keeps the unpaid intro self-scoped.');
 
+// 8. Refunds are cumulative, never terminal on the first partial refund, and every captured-but-
+//    refused event is visible to an operator instead of only to the evidence table.
+$expect(str_contains($payment, "'refunded_amount_minor' => \$refundedAmount"), 'A refund must record the cumulative refunded amount.');
+$expect(str_contains($payment, '$refundedAmount >= (int) $obligation->amount_minor'), 'Only refunds that cover the captured amount may close the obligation as refunded.');
+$refundBranch = substr($payment, (int) strpos($payment, '$refundedAmount = (int)'));
+$guardPosition = strpos($refundBranch, 'if ($refundedAmount >= (int) $obligation->amount_minor)');
+$fullStatePosition = strpos($refundBranch, "\$changes['state'] = self::STATE_REFUNDED");
+$expect($guardPosition !== false && $fullStatePosition !== false && $fullStatePosition > $guardPosition, 'A partial refund must not be recorded as a full refund; the state change belongs inside the full-amount guard.');
+$contains($payment, array("'intro_payment_refund_exceeds_amount'", '(int) $obligation->amount_minor - (int) ($obligation->refunded_amount_minor ?? 0)'), 'A refund above the remaining captured amount must be refused, never accepted.');
+$expect(str_contains($payment, "\$reason === null && \$kind === 'payment_failed'"), 'The failed-event state gate must sit outside the captured-amount branch.');
+$contains($payment, array('recordRejectedProviderEvent(', "'intro_payment_unreconciled'", 'recordTrusted(', "'error_code' => \$reason"), 'Every rejected provider event must leave an operator-visible exception record.');
+$contains($migration, array('086_intro_payment_reconciliation', 'refunded_amount_minor bigint unsigned NOT NULL DEFAULT 0', 'refunded_amount_minor=amount_minor', 'verify_intro_payment_reconciliation_schema'), 'The refunded amount must be migrated additively and backfilled.');
+$expect(str_contains($migration, "\$required[] = '086_intro_payment_reconciliation';"), 'The refunded-amount migration must join the required ledger.');
+
+// 9. A lost webhook is recoverable from the locally owned attempt only, without moving money.
+$reconciliation = $read('src/Core/Application/Finance/Intro/IntroCheckoutReconciliationService.php');
+$controllerSource = $read('src/Admin/Controller/PaymentExecutionController.php');
+$contains($reconciliation, array(
+    "CAPABILITY = 'dzn_manage_payment_execution'",
+    'array_keys($input) !== array(\'intro_obligation_uid\')',
+    'sessionsForObligation(',
+    'PaymentExecutionIdempotency::reference($providerReference)',
+    'stripe->retrieve($providerReference)',
+    'completionEvent(',
+    'correlationProblem(',
+    'eventProblem(',
+    'recordProviderEvent(',
+    "'intro_payment_reconciled'",
+), 'Recovery must prove the local attempt against Stripe and settle through the existing intro payment authority.');
+$expect(!str_contains($reconciliation, 'v1/refunds') && !str_contains($reconciliation, 'StripePaymentAdapter') && !str_contains($reconciliation, '->create('), 'Recovery must never refund, charge or create a provider object.');
+$expect(str_contains($reconciliation, "'provider_session_expired'"), 'An attempt Stripe already expired may only be closed locally for a retry.');
+$expect(str_contains($controllerSource, "'/admin/payment-execution/intro-payment-reconcile'") && str_contains($controllerSource, 'IntroCheckoutReconciliationService'), 'Recovery must be reachable only through the nonce- and capability-gated admin REST route.');
+$contains($repo, array('sessionsForObligation('), 'Recovery reads a bounded set of locally recorded attempts.');
+
 echo "Booking payment slot security contract passed\n";

@@ -3,7 +3,7 @@ namespace Delnavazan\Platform\Admin\Controller;
 
 use Delnavazan\Platform\Core\Application\Finance\Read\{FinanceTeacherOptionsReadService,TeacherStatementReadService};
 use Delnavazan\Platform\Core\Application\Finance\Pricing\PricingMoney;
-use Delnavazan\Platform\Core\Application\Finance\Statements\StatementTemplateService;
+use Delnavazan\Platform\Core\Application\Finance\Statements\{StatementTemplateService,TeacherStatementEmailService};
 use Delnavazan\Platform\Core\Application\Finance\FinanceSettingsService;
 
 /**
@@ -104,7 +104,7 @@ final class FinanceStatementController {
         }catch(\Throwable){$statement=null;}
         if($statement===null)wp_die('Forbidden','Statement unavailable',array('response'=>403));
         // Only a finalised statement is a financial document the Teacher may download.
-        if(!in_array((string)($statement['state']??''),array('issued','paid','superseded'),true))wp_die('This statement is not finalised and cannot be downloaded.','Statement unavailable',array('response'=>409));
+        if(!in_array((string)($statement['state']??''),array('issued','paid','reversed','superseded'),true))wp_die('This statement is not finalised and cannot be downloaded.','Statement unavailable',array('response'=>409));
         try{
             $lines=(new TeacherStatementReadService())->statementLines($statementId);
         }catch(\Throwable $error){
@@ -130,8 +130,8 @@ final class FinanceStatementController {
         $statementId=absint($_POST['statement_id']??0);
         $status='failed';
         try{
-            $result=(new \Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementEmailService())->enqueueOwn($statementId);
-            $status=!empty($result['ok'])?'queued':'failed';
+            $result=(new TeacherStatementEmailService())->enqueueOwn($statementId);
+            $status=TeacherStatementEmailService::uiStatus($result);
         }catch(\Throwable){$status='failed';}
         wp_safe_redirect(add_query_arg(array('teacher-view'=>'finance','statement_email'=>$status),home_url('/teacher-portal/')),303);
         exit;

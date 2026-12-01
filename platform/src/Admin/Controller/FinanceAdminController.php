@@ -508,11 +508,30 @@ final class FinanceAdminController {
                 (new \Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementPaymentService())->record($statementId, array(
                     'paid_at' => $paidAt,
                     'method_code' => sanitize_key((string) ($_POST['payment_method'] ?? 'manual_bank_transfer')),
+                    'account_label' => sanitize_text_field((string) ($_POST['payment_account_label'] ?? '')),
+                    'note' => sanitize_textarea_field((string) ($_POST['payment_note'] ?? '')),
                     'evidence_channel' => 'authenticated_platform',
                     'evidence_reference' => sanitize_text_field((string) ($_POST['payment_reference'] ?? '')),
                     'reason' => 'operator_decision',
                 ), $key);
                 $args['finance_result'] = 'statement_paid';
+            } elseif ($operation === 'reverse_payment') {
+                if ($statementId < 1) throw new \InvalidArgumentException('statement_required');
+                $reversalDate = trim((string) ($_POST['reversal_date'] ?? ''));
+                $reversedAt = $now;
+                if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $reversalDate) === 1) {
+                    $reversedAt = $reversalDate === gmdate('Y-m-d') ? $now : $reversalDate . ' 23:59:59';
+                }
+                (new \Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementReversalService())->reverse($statementId, array(
+                    'reversed_at' => $reversedAt,
+                    'method_code' => sanitize_key((string) ($_POST['reversal_method'] ?? '')),
+                    'account_label' => sanitize_text_field((string) ($_POST['reversal_account_label'] ?? '')),
+                    'note' => sanitize_textarea_field((string) ($_POST['reversal_note'] ?? '')),
+                    'evidence_channel' => 'authenticated_platform',
+                    'evidence_reference' => sanitize_text_field((string) ($_POST['reversal_reference'] ?? '')),
+                    'reason' => 'operator_decision',
+                ), $key);
+                $args['finance_result'] = 'statement_reversed';
             } else {
                 throw new \InvalidArgumentException('statement_operation_invalid');
             }
@@ -715,7 +734,7 @@ final class FinanceAdminController {
         try {
             (new ManualRefundService())->release(
                 absint($_POST['reservation_id'] ?? 0),
-                sanitize_key((string) ($_POST['reason_code'] ?? 'operator_released')),
+                sanitize_key((string) ($_POST['reason_code'] ?? '')),
                 sanitize_text_field((string) ($_POST['command_key'] ?? ''))
             );
             $args['finance_result'] = 'refund_reservation_released';
@@ -726,6 +745,23 @@ final class FinanceAdminController {
         }
         wp_safe_redirect(add_query_arg($args, admin_url('admin.php')) . '#refund-reviews');
         exit;
+    }
+
+    /**
+     * The controlled release reasons, in the order the release form offers them.
+     *
+     * @return array<string,string> code => operator label
+     */
+    private static function releaseReasonChoices(): array {
+        $labels = array(
+            'abandoned_before_evidence' => 'The attempt was abandoned before any refund evidence existed',
+            'duplicate_request' => 'The same refund was requested twice',
+            'operator_recorded_error' => 'The wrong amount or reference was entered',
+            'superseded_by_replacement' => 'A replacement refund request superseded this one',
+        );
+        $choices = array();
+        foreach (ManualRefundService::RELEASE_REASON_CODES as $code) $choices[$code] = $labels[$code] ?? $code;
+        return $choices;
     }
 
     /** Route, resolve or dismiss one manual refund review. */
@@ -1185,6 +1221,10 @@ final class FinanceAdminController {
         if (!$intro['rows']) echo '<tr><td colspan="9">No paid introductory obligations match these filters.</td></tr>';
         foreach ($intro['rows'] as $row) {
             $eventLabel = $row->last_event_kind ? (string) $row->last_event_kind . ' · ' . (string) $row->last_event_result . ($row->last_event_reason ? ' · ' . (string) $row->last_event_reason : '') : 'No provider event yet';
+            $amountCell = esc_html(PricingMoney::format((int) $row->amount_minor, (string) $row->currency));
+            if ((int) ($row->refunded_amount_minor ?? 0) > 0) {
+                $amountCell .= '<br><small>' . esc_html('Refunded ' . PricingMoney::format((int) $row->refunded_amount_minor, (string) $row->currency)) . '</small>';
+            }
             $introPending = in_array((string) $row->state, array('pending', 'failed'), true);
             $introAction = '—';
             if ($introPending && current_user_can(ManualPaymentSettlementService::MANAGE_CAPABILITY)) {
@@ -1197,7 +1237,7 @@ final class FinanceAdminController {
                     . '<label>Received<input type="date" name="received_on" value="' . esc_attr(gmdate('Y-m-d')) . '" max="' . esc_attr(gmdate('Y-m-d')) . '" required></label>'
                     . '<button class="button button-small">Mark paid</button></form>';
             }
-            echo '<tr><td>' . esc_html((string) $row->created_at) . '</td><td>' . esc_html((string) ($row->student_name ?: '—')) . '<br><small>' . esc_html((string) ($row->student_reference ?: '')) . '</small></td><td>' . esc_html((string) ($row->course_name ?: '—')) . '</td><td>' . esc_html(PricingMoney::format((int) $row->amount_minor, (string) $row->currency)) . '</td><td><span class="dzn-finance-pill">' . esc_html((string) $row->state) . '</span></td><td>' . esc_html((string) ($row->checkout_state ?: 'not started')) . '<br><small>' . esc_html((string) ($row->expires_at ?: '')) . '</small></td><td>' . esc_html($eventLabel) . '</td><td><code>' . esc_html((string) $row->reference_code) . '</code></td><td>' . $introAction . '</td></tr>';
+            echo '<tr><td>' . esc_html((string) $row->created_at) . '</td><td>' . esc_html((string) ($row->student_name ?: '—')) . '<br><small>' . esc_html((string) ($row->student_reference ?: '')) . '</small></td><td>' . esc_html((string) ($row->course_name ?: '—')) . '</td><td>' . $amountCell . '</td><td><span class="dzn-finance-pill">' . esc_html((string) $row->state) . '</span></td><td>' . esc_html((string) ($row->checkout_state ?: 'not started')) . '<br><small>' . esc_html((string) ($row->expires_at ?: '')) . '</small></td><td>' . esc_html($eventLabel) . '</td><td><code>' . esc_html((string) $row->reference_code) . '</code></td><td>' . $introAction . '</td></tr>';
         }
         echo '</tbody></table>';
         if ((int) $intro['pages'] > 1) {
@@ -1265,8 +1305,12 @@ final class FinanceAdminController {
             $reservationState = (string) $reservation->state;
             $action = '—';
             if ($canManage && $reservationState === 'reserved' && $reservation->evidence_id === null) {
+                $reasons = '';
+                foreach (self::releaseReasonChoices() as $code => $label) {
+                    $reasons .= '<option value="' . esc_attr($code) . '">' . esc_html($label) . '</option>';
+                }
                 $action = '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" style="display:inline" onsubmit="return confirm(\'Release this reservation? Only do this when no refund evidence exists.\')">'
-                    . '<input type="hidden" name="action" value="dzn_finance_refund_release"><input type="hidden" name="reservation_id" value="' . $reservationId . '"><input type="hidden" name="reason_code" value="operator_released"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">'
+                    . '<input type="hidden" name="action" value="dzn_finance_refund_release"><input type="hidden" name="reservation_id" value="' . $reservationId . '"><select name="reason_code" aria-label="Release reason">' . $reasons . '</select> <input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">'
                     . wp_nonce_field('dzn_finance_refund_release', '_wpnonce', true, false)
                     . '<button class="button button-small">Release reservation</button></form>';
             }
@@ -1724,8 +1768,36 @@ final class FinanceAdminController {
                         . '<label>Paid on <input type="date" name="payment_date" value="' . esc_attr(gmdate('Y-m-d')) . '" required></label>'
                         . '<label>Method <select name="payment_method"><option value="manual_bank_transfer">Bank transfer</option><option value="cash">Cash</option><option value="other">Other</option></select></label>'
                         . '<label>Reference <input type="text" name="payment_reference" maxlength="191" required></label>'
+                        . '<label>Account label <input type="text" name="payment_account_label" maxlength="191" placeholder="Bank / account label"></label>'
+                        . '<label>Note <input type="text" name="payment_note" maxlength="190"></label>'
                         . '<button class="button button-small" onclick="return confirm(\'Mark this statement as paid? This records an append-only settlement event.\')">Mark paid</button></form>';
                 }
+            } elseif ($canManage && $state === 'paid') {
+                $paymentBits = array('Payment recorded');
+                if (!empty($statement['paid_at'])) $paymentBits[] = 'on ' . (string) $statement['paid_at'];
+                if ($statement['payment_amount_minor'] !== null) $paymentBits[] = PricingMoney::format((int) $statement['payment_amount_minor'], (string) ($statement['payment_currency'] ?: $statement['currency']));
+                if (!empty($statement['payment_method_code'])) $paymentBits[] = ucwords(str_replace('_', ' ', (string) $statement['payment_method_code']));
+                if (!empty($statement['payment_account_label'])) $paymentBits[] = (string) $statement['payment_account_label'];
+                $action = '<div><small>' . esc_html(implode(' · ', $paymentBits)) . '</small></div>'
+                    . (!empty($statement['payment_recorded']) ? '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-inline-form" style="margin-top:6px">'
+                        . '<input type="hidden" name="action" value="dzn_finance_statement"><input type="hidden" name="teacher_id" value="' . (int) $teacherId . '"><input type="hidden" name="statement_id" value="' . (int) $statement['statement_id'] . '"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">'
+                        . wp_nonce_field('dzn_finance_statement', '_wpnonce', true, false)
+                        . '<input type="hidden" name="statement_operation" value="reverse_payment">'
+                        . '<label>Reversed on <input type="date" name="reversal_date" value="' . esc_attr(gmdate('Y-m-d')) . '" required></label>'
+                        . '<label>Method <select name="reversal_method"><option value="">Same as payment</option><option value="manual_bank_transfer">Bank transfer</option><option value="cash">Cash</option><option value="other">Other</option></select></label>'
+                        . '<label>Reference <input type="text" name="reversal_reference" maxlength="191" required></label>'
+                        . '<label>Account label <input type="text" name="reversal_account_label" maxlength="191"></label>'
+                        . '<label>Note <input type="text" name="reversal_note" maxlength="190"></label>'
+                        . '<button class="button button-small" onclick="return confirm(\'Record an append-only reversal of this payment? This does not move money.\')">Reverse payment</button></form>'
+                        : '<div><small>No payment event is recorded; review Finance before reversing.</small></div>');
+            } elseif ($canManage && $state === 'reversed') {
+                $reversalBits = array('Payment reversed');
+                if (!empty($statement['reversed_at'])) $reversalBits[] = 'on ' . (string) $statement['reversed_at'];
+                if ($statement['reversal_amount_minor'] !== null) $reversalBits[] = PricingMoney::format((int) $statement['reversal_amount_minor'], (string) ($statement['reversal_currency'] ?: $statement['currency']));
+                if (!empty($statement['reversal_method_code'])) $reversalBits[] = ucwords(str_replace('_', ' ', (string) $statement['reversal_method_code']));
+                if (!empty($statement['reversal_account_label'])) $reversalBits[] = (string) $statement['reversal_account_label'];
+                if (!empty($statement['reversal_note'])) $reversalBits[] = (string) $statement['reversal_note'];
+                $action = '<div><small>' . esc_html(implode(' · ', $reversalBits)) . '</small></div>';
             }
             echo '<tr><td><a href="' . esc_url($url) . '">' . esc_html((string) $statement['statement_id']) . '</a></td><td>' . esc_html((string) $statement['period_start_utc'] . ' → ' . (string) $statement['period_end_utc']) . '</td><td>' . esc_html($state) . '</td><td>' . esc_html((string) $statement['currency']) . '</td><td>' . esc_html(PricingMoney::format((int) $statement['payable_amount_minor'], (string) $statement['currency'])) . '</td><td>' . esc_html((string) $statement['total_line_count']) . '</td><td>' . esc_html((string) ($statement['issued_at'] ?? '—')) . '</td><td>' . $action . '</td></tr>';
         }
@@ -2574,6 +2646,9 @@ final class FinanceAdminController {
                     'manual_refund_reservation_required' => 'The refund reservation no longer exists.',
                     'manual_refund_reservation_not_releasable' => 'Only a pre-evidence reservation can be released.',
                     'manual_refund_reservation_released' => 'This reservation was released; use a new evidence reference to request another refund.',
+                    'manual_refund_release_reason_invalid' => 'Choose one of the listed release reasons. A release frees held refundable balance, so its reason must be a recorded code.',
+                    'manual_refund_evidence_already_accepted' => 'A refund was already accepted for this reservation, so it was not released. The refund is now in review; resolve or dismiss it in refund review.',
+                    'manual_refund_evidence_review_failed' => 'A refund was already accepted for this reservation and was not released, but its review case could not be opened. Retry the refund with the same reference to recover the review.',
                     'manual_refund_request_conflict' => 'This idempotency key or evidence reference was already used with a different refund payload.',
                     'manual_refund_reservation_release_failed' => 'The reservation was not released. No evidence, review or balance was changed.',
                 );

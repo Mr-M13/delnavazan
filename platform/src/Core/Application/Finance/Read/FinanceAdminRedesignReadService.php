@@ -420,10 +420,13 @@ final class FinanceAdminRedesignReadService {
         foreach ($rows as $row) $earned[(int)$row->teacher_id] = $row;
         $paid = array();
         $rows = $wpdb->get_results($wpdb->prepare(
-            "SELECT statement.teacher_id,COALESCE(SUM(statement.payable_amount_minor),0) paid_minor
+            "SELECT statement.teacher_id,
+                    COALESCE(SUM(CASE WHEN event.event_type='payment_recorded'
+                                      THEN COALESCE(event.amount_minor,statement.payable_amount_minor)
+                                      ELSE -COALESCE(event.amount_minor,statement.payable_amount_minor) END),0) paid_minor
              FROM {$this->p}finance_statement_events event
              INNER JOIN {$this->p}finance_statements statement ON statement.id=event.statement_id
-             WHERE event.event_type='payment_recorded' AND event.occurred_at>=%s AND event.occurred_at<%s
+             WHERE event.event_type IN ('payment_recorded','payment_reversed') AND event.occurred_at>=%s AND event.occurred_at<%s
              GROUP BY statement.teacher_id",
             $current['start_utc'], $current['end_utc']
         )) ?: array();
@@ -474,7 +477,7 @@ final class FinanceAdminRedesignReadService {
             $paidCurrent = (int)($paid[$id]['current'] ?? 0);
             $latestPayment = (string)($paid[$id]['latest'] ?? '');
             $status = $statement === null ? 'No statement' : match ((string)$statement->state) {
-                'draft' => 'Draft', 'issued' => 'Issued · payment pending', 'paid' => 'Paid', 'superseded' => 'Superseded', 'withdrawn' => 'Withdrawn', default => ucfirst((string)$statement->state),
+                'draft' => 'Draft', 'issued' => 'Issued · payment pending', 'paid' => 'Paid', 'reversed' => 'Payment reversed', 'superseded' => 'Superseded', 'withdrawn' => 'Withdrawn', default => ucfirst((string)$statement->state),
             };
             $out[] = array(
                 'teacher_id' => $id,

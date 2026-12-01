@@ -29,8 +29,8 @@ final class TeacherStatementPaymentService {
     }
 
     /**
-     * @param array{paid_at?:string,method_code?:string,evidence_channel?:string,evidence_reference?:string,reason?:string} $input
-     * @return array{statement_id:int,state:string,paid_at:string,idempotent?:bool,command_id:int}
+     * @param array{paid_at?:string,method_code?:string,account_label?:string,note?:string,evidence_channel?:string,evidence_reference?:string,reason?:string} $input
+     * @return array{statement_id:int,state:string,paid_at:string,amount_minor:int,currency:string,method_code:string,account_label:?string,note:?string,idempotent?:bool,command_id:int}
      */
     public function record(int $statementId,array $input,string $rawKey):array{
         FinanceSupport::requireCapability(self::CAPABILITY);
@@ -42,6 +42,10 @@ final class TeacherStatementPaymentService {
         if(!in_array($method,self::METHODS,true))throw new FinanceRefusalException('finance_vocabulary_member_not_allowed','A settlement method is one of the declared kinds',array('statement_id'=>$statementId));
         $reference=trim((string)($input['evidence_reference']??''));
         if($reference==='')throw new FinanceRefusalException('statement_payment_evidence_invalid','A settlement requires an external evidence reference',array('statement_id'=>$statementId));
+        $accountLabel=trim((string)($input['account_label']??''));
+        if(strlen($accountLabel)>191)throw new FinanceRefusalException('finance_vocabulary_member_not_allowed','A settlement account label is at most 191 characters',array('statement_id'=>$statementId));
+        $note=trim((string)($input['note']??''));
+        if(strlen($note)>190)throw new FinanceRefusalException('finance_vocabulary_member_not_allowed','A settlement note is at most 190 characters',array('statement_id'=>$statementId));
         $reason=(string)($input['reason']??'operator_decision');
         if(!FinanceRule::operatorReason($reason))throw new FinanceRefusalException('finance_vocabulary_member_not_allowed','A settlement reason is an operator reason',array('statement_id'=>$statementId));
         $hint=$this->statements->byId($statementId);
@@ -49,7 +53,7 @@ final class TeacherStatementPaymentService {
         $teacherId=(int)$hint->teacher_id;
         $channel=(string)($input['evidence_channel']??'authenticated_platform');
         $evidence=FinanceSupport::evidence(array('evidence_channel'=>$channel,'evidence_reference'=>$reference,'evidence_at'=>$paidAt));
-        $payload=FinanceSupport::payload(array('statement_id'=>$statementId,'operation'=>'record_payment','paid_at'=>$paidAt,'method_code'=>$method,'evidence_reference_digest'=>$evidence['digest']));
+        $payload=FinanceSupport::payload(array('statement_id'=>$statementId,'operation'=>'record_payment','paid_at'=>$paidAt,'method_code'=>$method,'account_label'=>$accountLabel,'note'=>$note,'amount_minor'=>(int)$hint->payable_amount_minor,'currency'=>(string)$hint->currency,'evidence_reference_digest'=>$evidence['digest']));
         $command=array(
             'command_domain'=>FinanceRule::DOMAIN,'operation'=>'record_payment','command_key_digest'=>$digest,
             'command_payload_digest'=>$payload,'teacher_id'=>$teacherId,'statement_id'=>$statementId,
@@ -61,13 +65,13 @@ final class TeacherStatementPaymentService {
             if(!$statement)throw new FinanceRefusalException('finance_parent_not_live','The statement does not exist');
             FinanceSupport::lockPolicyRootThenTeacher((int)$statement->teacher_id,$actor);
         };
-        return FinanceSupport::runCommand($lock,'finance_statement_commands',$command,function()use($statementId,$paidAt,$method,$evidence,$reason,$actor,$now,$digest,$payload,&$command):array{
+        return FinanceSupport::runCommand($lock,'finance_statement_commands',$command,function()use($statementId,$paidAt,$method,$accountLabel,$note,$evidence,$reason,$actor,$now,$digest,$payload,&$command):array{
             if($existing=$this->statements->command($digest)){
                 if(!hash_equals((string)$existing->command_payload_digest,$payload))throw new FinanceRefusalException('command_replay_conflict','The replay payload differs from the recorded settlement command');
                 FinanceSupport::assertReplayState($existing,'record_payment');
                 $event=$this->statements->paymentFor($statementId);
                 if(!$event)throw new FinanceRefusalException('command_replay_conflict','The recorded settlement has no payment event');
-                return array('statement_id'=>$statementId,'state'=>'paid','paid_at'=>(string)$event->occurred_at,'idempotent'=>true,'command_id'=>(int)$existing->id);
+                return array('statement_id'=>$statementId,'state'=>'paid','paid_at'=>(string)$event->occurred_at,'amount_minor'=>(int)$event->amount_minor,'currency'=>(string)$event->currency,'method_code'=>(string)$event->method_code,'account_label'=>$event->account_label!==null?(string)$event->account_label:null,'note'=>$event->note!==null?(string)$event->note:null,'idempotent'=>true,'command_id'=>(int)$existing->id);
             }
             $statement=$this->statements->byId($statementId,true);
             if(!$statement)throw new FinanceRefusalException('finance_parent_not_live','The statement does not exist');
@@ -82,10 +86,12 @@ final class TeacherStatementPaymentService {
                 'event_type'=>'payment_recorded','from_state'=>'issued','to_state'=>'paid','superseded_by_statement_id'=>null,
                 'reason_code'=>$reason,'evidence_channel'=>$evidence['channel'],'evidence_reference_digest'=>$evidence['digest'],
                 'evidence_at'=>$paidAt,'occurred_at'=>$paidAt,'recorded_at'=>$now,'recorded_by'=>$actor,'created_at'=>$now,'created_by'=>$actor,
+                'amount_minor'=>(int)$statement->payable_amount_minor,'currency'=>(string)$statement->currency,
+                'method_code'=>$method,'account_label'=>$accountLabel!==''?$accountLabel:null,'note'=>$note!==''?$note:null,'reverses_event_id'=>null,
             ));
             FinanceSupport::audit('finance_statements',$statementId,'record_payment',$actor,$digest,null,$now,null);
             $commandId=$this->statements->insertCommand($command);
-            return array('statement_id'=>$statementId,'state'=>'paid','paid_at'=>$paidAt,'method_code'=>$method,'command_id'=>$commandId);
+            return array('statement_id'=>$statementId,'state'=>'paid','paid_at'=>$paidAt,'amount_minor'=>(int)$statement->payable_amount_minor,'currency'=>(string)$statement->currency,'method_code'=>$method,'account_label'=>$accountLabel!==''?$accountLabel:null,'note'=>$note!==''?$note:null,'command_id'=>$commandId);
         });
     }
 }

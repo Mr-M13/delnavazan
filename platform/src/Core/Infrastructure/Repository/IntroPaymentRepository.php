@@ -130,6 +130,22 @@ class IntroPaymentRepository {
         global $wpdb;
         return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}intro_checkout_sessions WHERE uid=%s", $uid));
     }
+    /**
+     * The newest checkout attempts of one obligation, newest first.
+     *
+     * Reconciliation is bounded: it proves at most a handful of locally owned attempts against the
+     * provider instead of scanning, and it never invents an attempt the student did not start.
+     *
+     * @return list<object>
+     */
+    public function sessionsForObligation(int $obligationId, int $limit = 5): array {
+        global $wpdb;
+        $limit = max(1, min(10, $limit));
+        return $wpdb->get_results($wpdb->prepare(
+            "SELECT * FROM {$this->p}intro_checkout_sessions WHERE intro_obligation_id=%d ORDER BY id DESC LIMIT {$limit}",
+            $obligationId
+        )) ?: array();
+    }
     public function insertSession(array $data): int { return $this->insert('intro_checkout_sessions', $data); }
     public function recordOpen(int $id, string $providerReferenceDigest, string $expiresAt): void {
         global $wpdb;

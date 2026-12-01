@@ -163,6 +163,33 @@ $readOnly = substr($financeRead, strpos($financeRead, 'public function instalmen
 $assert(preg_match('/\b(?:INSERT|UPDATE|DELETE|REPLACE)\b/i', $readOnly) !== 1, 'Instalment visibility must never write financial state');
 $assert(strpos($readOnly, 'FinanceSupport::requireCapability') !== false, 'Instalment visibility must retain the payment view capability');
 
+// The teacher self-service statement email reports success from the explicit enqueue outcome and reads
+// the statement through the Teacher own-statement seam; it never widens the finance-admin capability.
+$statementController = $read('src/Admin/Controller/FinanceStatementController.php');
+$statementEmail = $read('src/Core/Application/Finance/Statements/TeacherStatementEmailService.php');
+$statementRead = $read('src/Core/Application/Finance/Read/TeacherStatementReadService.php');
+$contains($statementController, array(
+    'TeacherStatementEmailService::uiStatus($result)',
+    '->enqueueOwn($statementId)',
+    "check_admin_referer('dzn_teacher_statement_email')",
+), 'The teacher statement email action must report the shared enqueue outcome');
+$assert(!str_contains($statementController, "['ok']"), 'The teacher statement email action must not assume an ok result key');
+$assert(substr_count($statementController, "'dzn_view_finance_authority'") === 1, 'The teacher statement email action must not require the finance-admin view capability');
+$contains($statementEmail, array(
+    "'queued' => \$queued, 'reason' => \$reason, 'intent_id' => \$intentId",
+    'public static function uiStatus',
+    'public function enqueueOwn',
+    'private function loadOwnStatement',
+    'hasOwnTeacherAuthority',
+), 'The statement email service must expose queued/reason/intent_id/state and resolve the Teacher own-statement seam');
+$assert(!str_contains($statementEmail, "'ok' =>"), 'The statement email outcome must never carry an ok key');
+$contains($statementRead, array(
+    'public function ownStatement',
+    'private function ownTeacherId',
+    'public function ownTeacherIdentity',
+    'FinanceSupport::requireCapability(self::CAPABILITY)',
+), 'The statement read seam must keep the administrator path capability-protected beside the own-statement path');
+
 // An open Finance exception must be resolvable from the admin, through the audited service, and a
 // run must still repair nothing. See OPS-24.
 $reconciliation = $read('src/Admin/Controller/FinanceReconciliationController.php');

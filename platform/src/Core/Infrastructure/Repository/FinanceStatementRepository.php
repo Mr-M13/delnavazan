@@ -76,6 +76,21 @@ final class FinanceStatementRepository extends FinanceRepository {
     public function paymentFor(int $statementId):?object{
         return $this->one("SELECT * FROM {$this->p}finance_statement_events WHERE statement_id=%d AND event_type='payment_recorded' ORDER BY event_sequence DESC,id DESC LIMIT 1",$statementId);
     }
+    /** The append-only payment reversal event of one statement, if recorded. */
+    public function reversalFor(int $statementId):?object{
+        return $this->one("SELECT * FROM {$this->p}finance_statement_events WHERE statement_id=%d AND event_type='payment_reversed' ORDER BY event_sequence DESC,id DESC LIMIT 1",$statementId);
+    }
+    /** §10.6: the one conditional `paid → reversed` transition, which never rewrites its payment event. */
+    public function reversePayment(int $statementId,int $actor,string $now):int{
+        global $wpdb;$table=$this->declared('finance_statements');
+        $changed=$wpdb->query($wpdb->prepare("UPDATE {$table} SET state='reversed',updated_at=%s,updated_by=%d WHERE id=%d AND state='paid'",$now,$actor,$statementId));
+        if($changed===false)throw new \RuntimeException('Statement reversal persistence failed: '.$wpdb->last_error);
+        return (int)$changed;
+    }
+    /** Statements in an authoritative state that already state this Lesson, for correction guards. */
+    public function statementsForLesson(int $lessonId):array{
+        return $this->many("SELECT DISTINCT statement.* FROM {$this->p}finance_statements statement INNER JOIN {$this->p}finance_statement_lines line ON line.statement_id=statement.id WHERE line.lesson_id=%d AND statement.state IN ('issued','paid','reversed') ORDER BY statement.id",$lessonId);
+    }
     public function supersede(int $statementId,int $successorId,int $actor,string $now):int{
         global $wpdb;$table=$this->declared('finance_statements');
         $changed=$wpdb->query($wpdb->prepare("UPDATE {$table} SET state='superseded',superseded_at=%s,superseded_by_statement_id=%d,updated_at=%s,updated_by=%d WHERE id=%d AND state='issued'",$now,$successorId,$now,$actor,$statementId));

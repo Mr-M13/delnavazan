@@ -2059,7 +2059,11 @@ final class FinanceAdminController {
     }
 
     private static function renderSettings(FinanceAdminReadService $read): void {
-        if (!current_user_can('dzn_view_finance_authority') && !current_user_can(RegionalPricingService::MANAGE_CAPABILITY)) { self::denied('Finance settings authority is required.'); return; }
+        $financeView = current_user_can('dzn_view_finance_authority');
+        $pricingAuthority = current_user_can(RegionalPricingService::MANAGE_CAPABILITY);
+        $teacherAuthority = $financeView || current_user_can(FinanceSettingsService::MANAGE_TEACHER_RATE_CAPABILITY);
+        $policyAuthority = $financeView || current_user_can('dzn_manage_finance_policies');
+        if (!$financeView && !$pricingAuthority && !$teacherAuthority && !$policyAuthority) { self::denied('Finance settings authority is required.'); return; }
         $pricing = new RegionalPricingService();
         $settings = new FinanceSettingsService();
         $regions = array();
@@ -2098,8 +2102,14 @@ final class FinanceAdminController {
         echo '<script>(function(){var form=document.getElementById("regional-pricing-form");if(!form)return;var table=form.querySelector(".dzn-finance-pricing-table"),preview=document.getElementById("dzn-finance-pricing-preview");if(!table||!preview)return;function render(){var paid=form.querySelector("[name=introductory_mode]:checked")&&form.querySelector("[name=introductory_mode]:checked").value==="paid";table.classList.toggle("dzn-finance-pricing-paid",paid);form.classList.toggle("dzn-finance-pricing-paid",paid);var rows=[];table.querySelectorAll("tbody tr").forEach(function(tr){var cells=tr.querySelectorAll("td"),std=cells[2]?cells[2].querySelector("input"):null,intro=cells[3]?cells[3].querySelector("input"):null;if(!std||std.value.trim()==="")return;rows.push((cells[0]?cells[0].innerText.trim():"Region")+" · "+(cells[1]?cells[1].innerText.trim():"")+" · standard "+std.value+(paid&&intro&&intro.value.trim()!==""?" · introductory "+intro.value:" · introductory free"));});preview.innerHTML="<strong>Preview</strong><p>"+(rows.length?rows.join("<br>"):"No region has a standard price yet.")+"</p>";}form.addEventListener("input",render);form.addEventListener("change",render);render();})();</script></section>';
 
         self::renderSellableCourses();
-        self::renderTeacherSettings($read, $settings);
-        self::renderPolicySettings();
+        // Regional student pricing is a catalogue concern, but Teacher pay, policy history and
+        // golden-hour rules are finance facts. A catalogue-only operator must never see them.
+        if (!$teacherAuthority && !$policyAuthority) {
+            echo '<section class="dzn-finance-settings-section" id="finance-authority-required"><h2>Teacher compensation and finance policies</h2><p>Teacher compensation, finance policies, introductory payability and golden-hour settings require finance view authority.</p></section>';
+            return;
+        }
+        if ($teacherAuthority) self::renderTeacherSettings($read, $settings);
+        if ($policyAuthority) self::renderPolicySettings();
     }
 
     /** Read-only course products previously shown on the Student pricing route. */

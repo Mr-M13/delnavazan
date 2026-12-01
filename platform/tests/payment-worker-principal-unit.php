@@ -25,3 +25,16 @@ foreach(['unset','missing','inactive','combined_role','wrong_role','direct_grant
     $cases++;
 }
 echo "Payment worker principal: $cases scenarios passed\n";
+
+// [H1-3] Retention may only delete non-authoritative intake plumbing. The policy is asserted here so a
+// future edit cannot quietly widen the sweep to accepted evidence, settlements, review cases, statement
+// events or audit events, and the conservative defaults stay the ones the scheduled pass runs with.
+require dirname(__DIR__).'/src/Core/Application/PaymentExecution/PaymentEventRetentionService.php';
+$retention = \Delnavazan\Platform\Core\Application\PaymentExecution\PaymentEventRetentionService::class;
+if ($retention::PRUNABLE_DECISION_STATES !== array('refused', 'ignored')) throw new RuntimeException('Retention may only prune refused/ignored decisions');
+foreach (array('translated', 'conflicted', 'recorded', 'pending') as $state) if (in_array($state, $retention::PRUNABLE_DECISION_STATES, true)) throw new RuntimeException('Retention must never prune authoritative decision state '.$state);
+foreach (array('commercial_evidence_id', 'obligation_id', 'purchase_id', 'collection_intent_id', 'renewal_cycle_id', 'execution_command_id') as $column) if (!in_array($column, $retention::PROTECTED_LINK_COLUMNS, true)) throw new RuntimeException('Retention must treat '.$column.' as authority');
+if (count($retention::OWNED_TABLES) !== 4 || !in_array('payment_provider_event_receipts', $retention::OWNED_TABLES, true) || !in_array('payment_provider_events', $retention::OWNED_TABLES, true)) throw new RuntimeException('Retention storage scope changed');
+foreach (array('commercial_payment_evidence', 'commercial_obligation_settlements', 'refund_review_cases', 'statement_events', 'audit_events') as $table) if (in_array($table, $retention::OWNED_TABLES, true)) throw new RuntimeException('Retention must never own '.$table);
+if ($retention::retentionDays() !== 90 || $retention::batch() !== 250) throw new RuntimeException('Retention must keep conservative defaults');
+echo "Payment event retention policy passed\n";

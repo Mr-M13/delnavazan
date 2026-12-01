@@ -19,15 +19,20 @@ namespace Delnavazan\Platform\Core\Application {
 }
 namespace {
     function get_current_user_id(): int { return 1; }
+    function current_user_can(string $capability): bool { return $capability === 'dzn_manage_payment_execution' || $capability === 'dzn_view_payment_execution_authority'; }
     function wp_salt(string $scheme = 'auth'): string { return 'intro-payment-unit-test-key-material'; }
     function wp_json_encode($value, int $flags = 0) { return json_encode($value, $flags); }
 
     require_once dirname(__DIR__) . '/src/Core/Support/Identifier.php';
     require_once dirname(__DIR__) . '/src/Core/Application/PaymentExecution/PaymentExecutionIdempotency.php';
+    require_once dirname(__DIR__) . '/src/Core/Application/PaymentExecution/PaymentExecutionSupport.php';
+    require_once dirname(__DIR__) . '/src/Core/Application/PaymentExecution/StripeProviderMode.php';
+    require_once dirname(__DIR__) . '/src/Core/Application/ProviderReferenceVault.php';
     require_once dirname(__DIR__) . '/src/Core/Infrastructure/Repository/IntroPaymentRepository.php';
     require_once dirname(__DIR__) . '/src/Core/Application/Finance/Intro/IntroPaymentService.php';
+    require_once dirname(__DIR__) . '/src/Core/Application/Finance/Intro/IntroCheckoutReconciliationService.php';
 
-    final class IntroPaymentFakeRepository extends \Delnavazan\Platform\Core\Infrastructure\Repository\IntroPaymentRepository {
+    class IntroPaymentFakeRepository extends \Delnavazan\Platform\Core\Infrastructure\Repository\IntroPaymentRepository {
         public array $obligations = array();
         public array $events = array();
         public array $commands = array();
@@ -48,11 +53,20 @@ namespace {
         public function insertEvent(array $data): int { $id = $this->nextId++; $data['id'] = $id; $this->events[$id] = (object) $data; return $id; }
         public function activeSession(int $obligationId, bool $lock = false): ?object { return null; }
         public function closeSession(int $id, string $state, string $reason, string $at): void {}
+        public function confirmation(int $id, bool $lock = false): ?object { return null; }
     }
 
     $assert = static function (bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); };
     $repository = new IntroPaymentFakeRepository();
-    $service = new \Delnavazan\Platform\Core\Application\Finance\Intro\IntroPaymentService($repository);
+    $operatorRecords = array();
+    $service = new \Delnavazan\Platform\Core\Application\Finance\Intro\IntroPaymentService(
+        $repository,
+        null,
+        null,
+        static function (int $requestId, string $reason, string $detail, int $obligationId) use (&$operatorRecords): void {
+            $operatorRecords[] = array('request_id' => $requestId, 'reason' => $reason, 'detail' => $detail, 'obligation_id' => $obligationId);
+        }
+    );
     $context = array('booking_request_id' => 11, 'confirmation_id' => 22, 'student_id' => 33, 'teacher_id' => 44, 'course_id' => 55, 'region_code' => 'AU', 'currency' => 'AUD', 'amount_minor' => 4000);
     $created = $service->ensureObligation($context, 'intro-unit-create');
     $assert($created['created'] === true && $created['amount_minor'] === 4000 && $created['state'] === 'pending', 'Paid intro must create one pending obligation.');
@@ -65,6 +79,8 @@ namespace {
     $mismatch = $service->recordProviderEvent(array('reference' => $reference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroMismatch1', 'event_kind' => 'payment_succeeded', 'amount_minor' => 1, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s')));
     $assert($mismatch['accepted'] === false && $mismatch['reason'] === 'intro_payment_amount_mismatch', 'A wrong amount must be rejected, never mark paid.');
     $assert((string) $repository->obligations[$created['obligation_id']]->state === 'pending', 'Rejected amount must leave the obligation pending.');
+    $assert(count($operatorRecords) === 1 && $operatorRecords[0]['reason'] === 'intro_payment_amount_mismatch' && $operatorRecords[0]['request_id'] === 11 && $operatorRecords[0]['obligation_id'] === $created['obligation_id'], 'A captured amount mismatch must leave one operator-visible record naming the obligation and the reason.');
+    $assert(str_contains($operatorRecords[0]['detail'], 'kind=payment_succeeded') && str_contains($operatorRecords[0]['detail'], 'amount_minor=1'), 'The operator record must carry the fact that was refused, never a bare count.');
 
     $failed = $service->recordProviderEvent(array('reference' => $reference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroFailed1', 'event_kind' => 'payment_failed', 'amount_minor' => 4000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s')));
     $assert($failed['accepted'] === true, 'A verified failed payment event is recorded.');
@@ -84,6 +100,186 @@ namespace {
     $assert($alert['event_key'] === 'booking.payment_unreconciled.admin' && $alert['source_kind'] === 'intro_payment_unreconciled' && $alert['source_id'] === $created['obligation_id'] && $alert['variables']['reference'] === $reference, 'The alert must identify the obligation and its reference.');
     $replay = $service->recordProviderEvent(array('reference' => $reference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroAfterExpiry1', 'event_kind' => 'payment_succeeded', 'amount_minor' => 4000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s')));
     $assert($replay['idempotent'] === true && count(\Delnavazan\Platform\Core\Application\PortalNotificationRecorder::$alerts) === 1, 'A webhook retry must not duplicate the finance alert.');
+    $assert(end($operatorRecords)['reason'] === 'intro_payment_state_conflict', 'The rejected captured payment must also leave an operator exception, on the retry as on the first delivery.');
+
+    // ---------------------------------------------------------------- cumulative refunds
+    $second = $service->ensureObligation(array('booking_request_id' => 12, 'confirmation_id' => 23, 'student_id' => 33, 'teacher_id' => 44, 'course_id' => 55, 'region_code' => 'AU', 'currency' => 'AUD', 'amount_minor' => 4000), 'intro-unit-refund');
+    $refundReference = (string) $repository->obligations[$second['obligation_id']]->reference_code;
+    $paid = $service->recordProviderEvent(array('reference' => $refundReference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroPaid2', 'event_kind' => 'payment_succeeded', 'amount_minor' => 4000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s')));
+    $assert($paid['accepted'] === true && (string) $repository->obligations[$second['obligation_id']]->state === 'paid', 'A verified success must settle the obligation before any refund is judged.');
+
+    $partial = $service->recordProviderEvent(array('reference' => $refundReference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroRefund2A', 'refund_reference' => 're_IntroRefund2A', 'event_kind' => 'refund_recorded', 'amount_minor' => 1000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s')));
+    $assert($partial['accepted'] === true, 'A partial refund is accepted evidence.');
+    $assert((string) $repository->obligations[$second['obligation_id']]->state === 'paid', 'A partial refund must not claim the payment was fully refunded.');
+    $assert((int) $repository->obligations[$second['obligation_id']]->refunded_amount_minor === 1000, 'A partial refund must record its cumulative refunded amount.');
+    $assert($repository->obligations[$second['obligation_id']]->refunded_at === null, 'A partial refund must not stamp a full refund instant.');
+
+    $partialDelivery = $service->recordProviderEvent(array('reference' => $refundReference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroRefund2A2', 'refund_reference' => 're_IntroRefund2A', 'event_kind' => 'refund_recorded', 'amount_minor' => 1000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s')));
+    $assert($partialDelivery['idempotent'] === true, 'The second delivery of one refund object must be idempotent even when its event id differs.');
+    $assert((int) $repository->obligations[$second['obligation_id']]->refunded_amount_minor === 1000, 'A re-delivered refund object must never be counted twice.');
+
+    $more = $service->recordProviderEvent(array('reference' => $refundReference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroRefund2B', 'refund_reference' => 're_IntroRefund2B', 'event_kind' => 'refund_recorded', 'amount_minor' => 1500, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s')));
+    $assert($more['accepted'] === true && (int) $repository->obligations[$second['obligation_id']]->refunded_amount_minor === 2500, 'Successive partial refunds must accumulate.');
+
+    $over = $service->recordProviderEvent(array('reference' => $refundReference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroRefund2C', 'refund_reference' => 're_IntroRefund2C', 'event_kind' => 'refund_recorded', 'amount_minor' => 1600, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s')));
+    $assert($over['accepted'] === false && $over['reason'] === 'intro_payment_refund_exceeds_amount', 'A refund above the remaining captured amount must be refused.');
+    $assert((int) $repository->obligations[$second['obligation_id']]->refunded_amount_minor === 2500 && (string) $repository->obligations[$second['obligation_id']]->state === 'paid', 'A refused over-refund must leave the recorded amount and state untouched.');
+    $assert(end($operatorRecords)['reason'] === 'intro_payment_refund_exceeds_amount', 'A refused refund must reach the operator, not only the evidence table.');
+
+    // A failed event against a paid obligation is a conflict, never an accepted fact.
+    $failedAgainstPaid = $service->recordProviderEvent(array('reference' => $refundReference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroFailed2', 'event_kind' => 'payment_failed', 'amount_minor' => 4000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s')));
+    $assert($failedAgainstPaid['accepted'] === false && $failedAgainstPaid['reason'] === 'intro_payment_state_conflict', 'A failed event against a paid obligation must be refused.');
+    $assert((string) $repository->obligations[$second['obligation_id']]->state === 'paid' && $repository->obligations[$second['obligation_id']]->failure_reason_code === null, 'The paid obligation must not be rewritten by a failed event.');
+    $assert(end($operatorRecords)['reason'] === 'intro_payment_state_conflict' && str_contains(end($operatorRecords)['detail'], 'kind=payment_failed'), 'A failed-versus-paid conflict must be visible to the operator.');
+
+    $full = $service->recordProviderEvent(array('reference' => $refundReference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroRefund2D', 'refund_reference' => 're_IntroRefund2D', 'event_kind' => 'refund_recorded', 'amount_minor' => 1500, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s')));
+    $assert($full['accepted'] === true && (string) $repository->obligations[$second['obligation_id']]->state === 'refunded', 'Refunds that cover the captured amount must close the obligation as refunded.');
+    $assert((int) $repository->obligations[$second['obligation_id']]->refunded_amount_minor === 4000 && $repository->obligations[$second['obligation_id']]->refunded_at !== null, 'A fully refunded obligation must record its full amount and the refund instant.');
+
+    // ---------------------------------------------------------------- lost-webhook recovery
+    require_once dirname(__DIR__) . '/src/Core/Infrastructure/Repository/ProviderIntegrationRepository.php';
+
+    final class IntroReconciliationFakeRepository extends IntroPaymentFakeRepository {
+        public array $sessions = array();
+        public array $audits = array();
+        public array $closedSessions = array();
+        public function sessionsForObligation(int $obligationId, int $limit = 5): array {
+            $rows = array();
+            foreach ($this->sessions as $row) if ((int) $row->intro_obligation_id === $obligationId) $rows[] = $row;
+            return array_reverse($rows);
+        }
+        public function closeSession(int $id, string $state, string $reason, string $at): void { $this->closedSessions[] = array($id, $state, $reason); }
+        public function auditByDigest(string $digest): ?object { foreach ($this->audits as $audit) if (hash_equals((string) $audit['idempotency_key'], $digest)) return (object) $audit; return null; }
+        public function insertAudit(array $data): int { $this->audits[] = $data; return count($this->audits); }
+    }
+    final class IntroReconciliationFakeStripe {
+        public int $retrieveCalls = 0;
+        public array $retrieveResult = array();
+        public array $eventResult = array();
+        public function retrieve(string $providerReference): array { $this->retrieveCalls++; return $this->retrieveResult; }
+        public function completionEvent(string $providerReference, int $sessionCreatedAt): array { return $this->eventResult; }
+    }
+    final class IntroReconciliationFakeReferences {
+        public array $rows = array();
+        public function projectionSecret(string $kind, int $mappingId, bool $lock = false): ?object { return $this->rows[$kind . ':' . $mappingId] ?? null; }
+    }
+
+    $recoveryRepository = new IntroReconciliationFakeRepository();
+    $recoveryStripe = new IntroReconciliationFakeStripe();
+    $recoveryReferences = new IntroReconciliationFakeReferences();
+    $vault = new \Delnavazan\Platform\Core\Application\ProviderReferenceVault();
+    $recoveryAlerts = array();
+    $recoveryPayments = new \Delnavazan\Platform\Core\Application\Finance\Intro\IntroPaymentService(
+        $recoveryRepository,
+        null,
+        null,
+        static function (int $requestId, string $reason, string $detail, int $obligationId) use (&$recoveryAlerts): void { $recoveryAlerts[] = $reason; }
+    );
+    $reconciler = new \Delnavazan\Platform\Core\Application\Finance\Intro\IntroCheckoutReconciliationService(
+        $recoveryRepository, $recoveryStripe, $vault, $recoveryReferences, $recoveryPayments
+    );
+
+    $recoveryUid = '01ARZ3NDEKTSV4RRFFQ69G5FAV';
+    $recoveryReference = 'DZN-INTRO-' . $recoveryUid;
+    $recoveryRepository->obligations[1] = (object) array(
+        'id' => 1, 'uid' => $recoveryUid, 'reference_code' => $recoveryReference,
+        'reference_digest' => $service->referenceDigest($recoveryReference),
+        'booking_request_id' => 21, 'confirmation_id' => 31, 'student_id' => 33, 'teacher_id' => 44, 'course_id' => 55,
+        'amount_minor' => 4000, 'currency' => 'AUD', 'state' => 'pending', 'version' => 1,
+        'refunded_amount_minor' => 0, 'payment_due_at' => '2099-01-01 00:00:00',
+    );
+    $sealed = $vault->seal('intro_checkout_session', 901, array(
+        'provider_object_reference' => 'cs_test_IntroRecovery1',
+        'checkout_uri_reference' => 'https://checkout.stripe.com/c/pay/cs_test_IntroRecovery1',
+    ));
+    $recoveryReferences->rows['intro_checkout_session:901'] = (object) array_merge(array('state' => 'active'), $sealed);
+    $recoveryRepository->sessions[901] = (object) array(
+        'id' => 901, 'uid' => $recoveryUid, 'intro_obligation_id' => 1, 'student_id' => 33,
+        'amount_minor' => 4000, 'currency' => 'AUD', 'state' => 'open', 'active_slot' => 1,
+        'provider_key' => 'stripe', 'provider_mode' => 'test',
+        'provider_reference_digest' => \Delnavazan\Platform\Core\Application\PaymentExecution\PaymentExecutionIdempotency::reference('cs_test_IntroRecovery1'),
+    );
+    $providerFacts = array(
+        'state' => 'complete', 'payment_state' => 'paid', 'mode' => 'test',
+        'provider_reference' => 'cs_test_IntroRecovery1', 'amount_minor' => 4000, 'currency' => 'AUD',
+        'obligation_reference' => $recoveryReference, 'attempt_uid' => $recoveryUid,
+        'account_reference' => 'stripe_test', 'session_created_at' => time() - 60, 'reason_code' => null,
+    );
+    $recoveryStripe->retrieveResult = $providerFacts;
+    $recoveryStripe->eventResult = array(
+        'state' => 'found', 'mode' => 'test', 'provider_reference' => 'evt_IntroRecovered1',
+        'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'amount_minor' => 4000, 'currency' => 'AUD',
+        'obligation_reference' => $recoveryReference, 'attempt_uid' => $recoveryUid,
+        'account_reference' => 'stripe_test', 'reason_code' => null,
+    );
+    $settled = $reconciler->reconcile(array('intro_obligation_uid' => $recoveryUid));
+    $assert($settled['state'] === 'settled' && $settled['reason_code'] === null, 'A paid session must be recovered as settled.');
+    $assert((string) $recoveryRepository->obligations[1]->state === 'paid', 'Recovery must settle through the existing paid transition.');
+    $recoveryEvents = array_values(array_filter($recoveryRepository->events, static fn($row) => (string) $row->event_kind === 'payment_succeeded'));
+    $assert(count($recoveryEvents) === 1, 'Recovery must record exactly one provider success event.');
+    $assert(count($recoveryRepository->audits) === 1 && $recoveryRepository->audits[0]['event_type'] === 'intro_payment_reconciled', 'Recovery must record one append-only decision event.');
+
+    // The same recovery, replayed after the state is lost, must converge on the same event identity.
+    $recoveryRepository->obligations[1]->state = 'pending';
+    $replayed = $reconciler->reconcile(array('intro_obligation_uid' => $recoveryUid));
+    $assert($replayed['state'] === 'already_settled', 'A replayed recovery must report the settlement it already holds.');
+    $assert(count($recoveryRepository->events) === 1, 'A replayed recovery must not record a second provider event.');
+    $assert(count($recoveryRepository->audits) === 2 && str_contains((string) end($recoveryRepository->audits)['safe_detail'], 'already_settled'), 'Each distinct recovery decision is an append-only audit fact, never a rewritten one.');
+
+    // A locally open attempt that Stripe reports as expired is released without touching the payment.
+    $recoveryRepository->obligations[2] = (object) array(
+        'id' => 2, 'uid' => '01ARZ3NDEKTSV4RRFFQ69G5FAW', 'reference_code' => 'DZN-INTRO-01ARZ3NDEKTSV4RRFFQ69G5FAW',
+        'reference_digest' => $service->referenceDigest('DZN-INTRO-01ARZ3NDEKTSV4RRFFQ69G5FAW'),
+        'booking_request_id' => 22, 'confirmation_id' => 32, 'student_id' => 34, 'teacher_id' => 45, 'course_id' => 56,
+        'amount_minor' => 4000, 'currency' => 'AUD', 'state' => 'pending', 'version' => 1,
+        'refunded_amount_minor' => 0, 'payment_due_at' => '2099-01-01 00:00:00',
+    );
+    $sealedExpired = $vault->seal('intro_checkout_session', 902, array(
+        'provider_object_reference' => 'cs_test_IntroRecovery2',
+        'checkout_uri_reference' => 'https://checkout.stripe.com/c/pay/cs_test_IntroRecovery2',
+    ));
+    $recoveryReferences->rows['intro_checkout_session:902'] = (object) array_merge(array('state' => 'active'), $sealedExpired);
+    $recoveryRepository->sessions[902] = (object) array(
+        'id' => 902, 'uid' => '01ARZ3NDEKTSV4RRFFQ69G5FAW', 'intro_obligation_id' => 2, 'student_id' => 34,
+        'amount_minor' => 4000, 'currency' => 'AUD', 'state' => 'open', 'active_slot' => 1,
+        'provider_key' => 'stripe', 'provider_mode' => 'test',
+        'provider_reference_digest' => \Delnavazan\Platform\Core\Application\PaymentExecution\PaymentExecutionIdempotency::reference('cs_test_IntroRecovery2'),
+    );
+    $recoveryStripe->retrieveResult = array('state' => 'expired', 'payment_state' => 'unpaid', 'mode' => 'test',
+        'provider_reference' => 'cs_test_IntroRecovery2', 'amount_minor' => 4000, 'currency' => 'AUD',
+        'obligation_reference' => 'DZN-INTRO-01ARZ3NDEKTSV4RRFFQ69G5FAW', 'attempt_uid' => '01ARZ3NDEKTSV4RRFFQ69G5FAW',
+        'account_reference' => 'stripe_test', 'session_created_at' => time() - 60, 'reason_code' => null);
+    $expired = $reconciler->reconcile(array('intro_obligation_uid' => '01ARZ3NDEKTSV4RRFFQ69G5FAW'));
+    $assert($expired['state'] === 'expired' && $expired['reason_code'] === 'provider_session_expired', 'An attempt Stripe already expired must be released as expired.');
+    $assert($recoveryRepository->closedSessions === array(array(902, 'expired', 'provider_session_expired')), 'Only the local attempt is closed; no payment is settled.');
+    $assert((string) $recoveryRepository->obligations[2]->state === 'pending', 'Releasing an expired attempt must leave the obligation and its deadline intact.');
+
+    // Provider facts that do not match the local attempt are refused, never settled.
+    $recoveryRepository->obligations[3] = (object) array(
+        'id' => 3, 'uid' => '01ARZ3NDEKTSV4RRFFQ69G5FAX', 'reference_code' => 'DZN-INTRO-01ARZ3NDEKTSV4RRFFQ69G5FAX',
+        'reference_digest' => $service->referenceDigest('DZN-INTRO-01ARZ3NDEKTSV4RRFFQ69G5FAX'),
+        'booking_request_id' => 23, 'confirmation_id' => 33, 'student_id' => 35, 'teacher_id' => 46, 'course_id' => 57,
+        'amount_minor' => 4000, 'currency' => 'AUD', 'state' => 'pending', 'version' => 1,
+        'refunded_amount_minor' => 0, 'payment_due_at' => '2099-01-01 00:00:00',
+    );
+    $sealedMismatch = $vault->seal('intro_checkout_session', 903, array(
+        'provider_object_reference' => 'cs_test_IntroRecovery3',
+        'checkout_uri_reference' => 'https://checkout.stripe.com/c/pay/cs_test_IntroRecovery3',
+    ));
+    $recoveryReferences->rows['intro_checkout_session:903'] = (object) array_merge(array('state' => 'active'), $sealedMismatch);
+    $recoveryRepository->sessions[903] = (object) array(
+        'id' => 903, 'uid' => '01ARZ3NDEKTSV4RRFFQ69G5FAX', 'intro_obligation_id' => 3, 'student_id' => 35,
+        'amount_minor' => 4000, 'currency' => 'AUD', 'state' => 'open', 'active_slot' => 1,
+        'provider_key' => 'stripe', 'provider_mode' => 'test',
+        'provider_reference_digest' => \Delnavazan\Platform\Core\Application\PaymentExecution\PaymentExecutionIdempotency::reference('cs_test_IntroRecovery3'),
+    );
+    $recoveryStripe->retrieveResult = array_merge($providerFacts, array(
+        'provider_reference' => 'cs_test_IntroRecovery3', 'amount_minor' => 3900,
+        'obligation_reference' => 'DZN-INTRO-01ARZ3NDEKTSV4RRFFQ69G5FAX', 'attempt_uid' => '01ARZ3NDEKTSV4RRFFQ69G5FAX',
+    ));
+    $refused = $reconciler->reconcile(array('intro_obligation_uid' => '01ARZ3NDEKTSV4RRFFQ69G5FAX'));
+    $assert($refused['state'] === 'unresolved' && $refused['reason_code'] === 'provider_amount_mismatch', 'A provider amount that disagrees with the obligation must be refused.');
+    $assert((string) $recoveryRepository->obligations[3]->state === 'pending' && count($recoveryRepository->events) === 1, 'A refused recovery must settle nothing.');
 
     $badReference = 'DZN-INTRO-NOTVALID';
     $assert(!$service->isIntroReference($badReference), 'Malformed intro references must not enter the intro decision path.');

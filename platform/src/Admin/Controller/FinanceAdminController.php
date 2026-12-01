@@ -1185,6 +1185,10 @@ final class FinanceAdminController {
         if (!$intro['rows']) echo '<tr><td colspan="9">No paid introductory obligations match these filters.</td></tr>';
         foreach ($intro['rows'] as $row) {
             $eventLabel = $row->last_event_kind ? (string) $row->last_event_kind . ' · ' . (string) $row->last_event_result . ($row->last_event_reason ? ' · ' . (string) $row->last_event_reason : '') : 'No provider event yet';
+            $amountCell = esc_html(PricingMoney::format((int) $row->amount_minor, (string) $row->currency));
+            if ((int) ($row->refunded_amount_minor ?? 0) > 0) {
+                $amountCell .= '<br><small>' . esc_html('Refunded ' . PricingMoney::format((int) $row->refunded_amount_minor, (string) $row->currency)) . '</small>';
+            }
             $introPending = in_array((string) $row->state, array('pending', 'failed'), true);
             $introAction = '—';
             if ($introPending && current_user_can(ManualPaymentSettlementService::MANAGE_CAPABILITY)) {
@@ -1197,7 +1201,7 @@ final class FinanceAdminController {
                     . '<label>Received<input type="date" name="received_on" value="' . esc_attr(gmdate('Y-m-d')) . '" max="' . esc_attr(gmdate('Y-m-d')) . '" required></label>'
                     . '<button class="button button-small">Mark paid</button></form>';
             }
-            echo '<tr><td>' . esc_html((string) $row->created_at) . '</td><td>' . esc_html((string) ($row->student_name ?: '—')) . '<br><small>' . esc_html((string) ($row->student_reference ?: '')) . '</small></td><td>' . esc_html((string) ($row->course_name ?: '—')) . '</td><td>' . esc_html(PricingMoney::format((int) $row->amount_minor, (string) $row->currency)) . '</td><td><span class="dzn-finance-pill">' . esc_html((string) $row->state) . '</span></td><td>' . esc_html((string) ($row->checkout_state ?: 'not started')) . '<br><small>' . esc_html((string) ($row->expires_at ?: '')) . '</small></td><td>' . esc_html($eventLabel) . '</td><td><code>' . esc_html((string) $row->reference_code) . '</code></td><td>' . $introAction . '</td></tr>';
+            echo '<tr><td>' . esc_html((string) $row->created_at) . '</td><td>' . esc_html((string) ($row->student_name ?: '—')) . '<br><small>' . esc_html((string) ($row->student_reference ?: '')) . '</small></td><td>' . esc_html((string) ($row->course_name ?: '—')) . '</td><td>' . $amountCell . '</td><td><span class="dzn-finance-pill">' . esc_html((string) $row->state) . '</span></td><td>' . esc_html((string) ($row->checkout_state ?: 'not started')) . '<br><small>' . esc_html((string) ($row->expires_at ?: '')) . '</small></td><td>' . esc_html($eventLabel) . '</td><td><code>' . esc_html((string) $row->reference_code) . '</code></td><td>' . $introAction . '</td></tr>';
         }
         echo '</tbody></table>';
         if ((int) $intro['pages'] > 1) {

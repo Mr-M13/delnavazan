@@ -75,7 +75,7 @@ final class FinanceOutboxIntentDispositionService {
      */
     public static function stuckCutoff(string $now):string{
         $current=strtotime($now.' UTC');
-        if($current===false)throw new \InvalidArgumentException('finance_intent_clock_required');
+        if($current===false)throw new \InvalidArgumentException('Finance intent clock is not readable');
         return gmdate('Y-m-d H:i:s',$current-self::STUCK_AFTER_SECONDS);
     }
 
@@ -90,7 +90,7 @@ final class FinanceOutboxIntentDispositionService {
         $finance=FinanceRule::OUTBOX_INTENTS;
         sort($declared);
         sort($finance);
-        if($declared!==$finance)throw new \LogicException('finance_outbox_disposition_vocabulary_mismatch');
+        if($declared!==$finance)throw new \LogicException('Finance outbox disposition vocabulary does not match the declared Finance intents');
     }
 
     /** Close due Finance intents. Returns the counts and the reasons actually recorded. */

@@ -183,6 +183,44 @@ $contains($read('src/Core/Application/Finance/Read/FinanceAdminRedesignReadServi
     'rate_origin', "'Global default'", "'Teacher-specific'", "'Global default (not yet applied)'",
 ), 'The Finance summary must label an inherited row as the global default it is and must not present an unapplied default as a recorded base rate');
 
+// §7.1/§7.4 interval admissibility is one strict half-open proof, and it is executable here: adjacent
+// intervals compose, a genuine overlap is refused, gap fill after an explicit closure is admissible,
+// and the backdating guard fires only where the new interval would rewrite authority a committed
+// snapshot already locked. Pure and WordPress-free, so the edges are proved without a database.
+require_once $root . '/src/Core/Application/Finance/TeacherRateIntervalRule.php';
+$intervalRule = 'Delnavazan\Platform\Core\Application\Finance\TeacherRateIntervalRule';
+$intervalRow = static fn(string $from, ?string $until, ?int $slot = null) => (object) array('effective_from' => $from, 'effective_until' => $until, 'active_slot' => $slot);
+$predecessorInterval = $intervalRow('2026-01-01 00:00:00', '2026-03-01 00:00:00');
+$successorInterval = $intervalRow('2026-03-01 00:00:00', '2026-05-01 00:00:00');
+$assert($intervalRule::conflicts('2026-03-01 00:00:00', null, $predecessorInterval) === false, 'A successor that begins exactly at its predecessor end must fill the gap instead of overlapping it');
+$assert($intervalRule::conflicts('2026-02-28 00:00:00', null, $predecessorInterval) === true, 'A successor that begins one day inside its predecessor must still be a refused overlap');
+$assert($intervalRule::conflicts('2026-01-01 00:00:00', null, $predecessorInterval) === true, 'A successor may never re-open its predecessor own start instant');
+$assert($intervalRule::overlaps('2026-01-01 00:00:00', '2026-03-01 00:00:00', $successorInterval) === false, 'A closure may land exactly on the next interval start');
+$assert($intervalRule::overlaps('2026-01-01 00:00:00', '2026-03-02 00:00:00', $successorInterval) === true, 'A closure that cuts one day into the next interval must be refused');
+$assert($intervalRule::overlaps('2026-01-31 00:00:00', '2026-03-31 00:00:00', $successorInterval) === true, 'A closure that swallows the next interval must be refused');
+$liveOpenInterval = $intervalRow('2026-01-01 00:00:00', null, 1);
+$assert($intervalRule::conflicts('2026-03-01 00:00:00', null, $liveOpenInterval) === false, 'The live row is truncated by the successor that supersedes it, so it never blocks a legitimate succession');
+$assert($intervalRule::conflicts('2025-12-01 00:00:00', null, $liveOpenInterval) === true, 'An open-ended live row still reaches past a candidate that begins before it');
+$assert($intervalRule::overlaps('2026-03-01 00:00:00', '2026-05-01 00:00:00', $predecessorInterval) === false
+    && $intervalRule::overlaps('2026-01-01 00:00:00', '2026-03-01 00:00:00', $successorInterval) === false, 'Adjacent intervals must compose into one continuous half-open timeline, each side reaching the shared boundary without covering it');
+$teacherLock = (object) array('snapshot_instant_utc' => '2026-04-10 00:00:00', 'scope_kind' => 'teacher', 'course_scope_id' => 0);
+$courseLock = (object) array('snapshot_instant_utc' => '2026-04-10 00:00:00', 'scope_kind' => 'teacher_course', 'course_scope_id' => 9);
+$assert($intervalRule::rewritesLockedInstant(array($teacherLock), 'teacher', 0, '2026-02-01 00:00:00') === true, 'A teacher rate backdated over a locked teacher instant must be refused');
+$assert($intervalRule::rewritesLockedInstant(array($teacherLock), 'teacher', 0, '2026-04-10 00:00:00') === true, 'A rate that begins exactly at a locked instant covers it and must be refused');
+$assert($intervalRule::rewritesLockedInstant(array($teacherLock), 'teacher', 0, '2026-05-01 00:00:00') === false, 'A backdated interval that intersects no locked instant must stay admissible');
+$assert($intervalRule::rewritesLockedInstant(array($courseLock), 'teacher', 0, '2026-02-01 00:00:00') === false, 'A course-scope lock must not block the broader teacher scope it never resolved');
+$assert($intervalRule::rewritesLockedInstant(array($courseLock), 'teacher_course', 9, '2026-02-01 00:00:00') === true, 'A course rate backdated over a lock its own Course won must be refused');
+$assert($intervalRule::rewritesLockedInstant(array($courseLock), 'teacher_course', 7, '2026-02-01 00:00:00') === false, 'Another Course lock is not rewritten by an unrelated course rate');
+$assert($intervalRule::rewritesLockedInstant(array($teacherLock), 'teacher_course', 7, '2026-02-01 00:00:00') === true, 'A course rate backdated over a teacher-wide lock would take the instant over and must be refused');
+$assert($intervalRule::rewritesLockedInstant(array(), 'teacher', 0, '2026-02-01 00:00:00') === false, 'A Teacher with no snapshot has no locked authority to protect');
+$contains($rateService, array(
+    'TeacherRateIntervalRule::conflicts($effectiveFrom,null,$row)',
+    'TeacherRateIntervalRule::overlaps($rowStart,$bound,$row)',
+    'TeacherRateIntervalRule::rewritesLockedInstant($locked,$scopeKind,$courseScopeId,$effectiveFrom)',
+    'lockedAuthority', 'if($predecessorEnd===null){',
+), 'The rate registry must judge every edge through the one half-open proof, guard backdating against the authority a snapshot locked, and never close an already-closed predecessor twice');
+$assert(!str_contains($rateService, 'max($consumed)'), 'The backdating guard must not collapse to the newest snapshot instant of the whole Teacher');
+
 $contains($finance, array('Manual academy bookkeeping only', 'Online checkout, Stripe settlement, teacher rates, student receipts and teacher payments never write to this ledger', 'Reconciliation', 'Not reconciled'), 'Manual ledger must remain manual and independent');
 $contains($finance, array('dzn_cashbook_record', 'wp_nonce_field(\'cashbook_record\')'), 'Manual ledger entry must reuse the existing cashbook command and nonce');
 

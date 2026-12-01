@@ -370,6 +370,38 @@ $unknownResult = (new TeacherRateInheritanceService())->applyForTeacher($unknown
 dzn_fin_runtime_assert(empty($unknownResult['applied']) && ($unknownResult['reason'] ?? '') === 'existing_rate_preserved' && in_array($unknownTeacher, $settings->overrides(), true), 'An unknown historical rate must be preserved as an explicit/unknown override');
 dzn_fin_runtime_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_teacher_rates WHERE teacher_id=%d", $unknownTeacher)) === 1, 'An unknown historical rate must not be duplicated');
 
+/* ---------------------------------------------------------------- rate interval edges */
+/* The interval proof is strict and half-open: a successor may begin exactly at its predecessor's
+   recorded end, an explicit closure may be followed by a gap fill without being closed a second time,
+   and only an interval that shares an instant with a neighbour is refused. */
+$gapTeacher = (new TeacherService())->create(array('display_name' => 'Finance Gap ' . $suffix, 'email' => 'finance-gap-' . $suffix . '@example.com', 'country_code' => 'IR', 'timezone' => 'Asia/Tehran'));
+$gapBase = time();
+$gapAt = static fn(int $offset): string => gmdate('Y-m-d H:i:s', $gapBase + $offset);
+$gapRate = static fn(int $amountMinor, string $effectiveFrom, string $label): array => (new TeacherRateService())->record($gapTeacher, array('scope_kind' => 'teacher', 'course_scope_id' => 0, 'amount_minor' => $amountMinor, 'currency' => 'TOM', 'effective_from' => $effectiveFrom, 'compensation_basis' => 'per_session', 'evidence_channel' => 'staff_record', 'evidence_reference' => 'runtime-gap-' . $label, 'evidence_at' => $now), 'runtime-gap-' . $label . '-' . $suffix);
+$gapFirst = $gapRate(100000, $gapAt(-259200), 'first');
+$gapSecond = $gapRate(110000, $gapAt(-86400), 'second');
+$gapClosedAt = $gapAt(86400);
+(new TeacherRateService())->close((int) $gapSecond['rate_id'], $gapClosedAt, array('evidence_channel' => 'staff_record', 'evidence_reference' => 'runtime-gap-close', 'evidence_at' => $now), 'runtime-gap-close-' . $suffix);
+$gapFill = $gapRate(120000, $gapClosedAt, 'fill');
+$gapFillRow = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_teacher_rates WHERE id=%d", (int) $gapFill['rate_id']));
+dzn_fin_runtime_assert($gapFillRow !== null && (string) $gapFillRow->effective_from === $gapClosedAt && (int) $gapFillRow->active_slot === 1 && (string) $gapFillRow->status === 'active', 'A successor that begins exactly at its predecessor end must fill the gap and take the live slot');
+$gapSecondRow = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_teacher_rates WHERE id=%d", (int) $gapSecond['rate_id']));
+dzn_fin_runtime_assert($gapSecondRow !== null && (string) $gapSecondRow->status === 'superseded' && $gapSecondRow->active_slot === null && (string) $gapSecondRow->effective_until === $gapClosedAt, 'Gap fill must supersede the closed predecessor without rewriting its recorded end');
+dzn_fin_runtime_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_teacher_rate_events WHERE rate_id=%d AND event_type='closed'", (int) $gapSecond['rate_id'])) === 1, 'An already-closed predecessor must never be closed a second time');
+dzn_fin_runtime_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_teacher_rates WHERE teacher_id=%d AND scope_kind='teacher' AND active_slot=1", $gapTeacher)) === 1, 'Gap fill must leave exactly one live interval in the scope');
+$gapResolvedBefore = (new TeacherRateService())->resolveFor($gapTeacher, $courseA, $gapAt(86399));
+$gapResolvedAt = (new TeacherRateService())->resolveFor($gapTeacher, $courseA, $gapClosedAt);
+dzn_fin_runtime_assert($gapResolvedBefore['resolved'] && (int) $gapResolvedBefore['rate']->id === (int) $gapSecond['rate_id'], 'The instant before the shared boundary must still resolve the closed predecessor');
+dzn_fin_runtime_assert($gapResolvedAt['resolved'] && (int) $gapResolvedAt['rate']->id === (int) $gapFill['rate_id'], 'The shared boundary must resolve the gap fill, never its predecessor');
+$gapNext = $gapRate(130000, $gapAt(172800), 'next');
+$gapRefused = null;
+try { $gapRate(140000, $gapClosedAt, 'overlap'); } catch (Throwable $error) { $gapRefused = $error->getMessage(); }
+dzn_fin_runtime_assert($gapRefused === 'teacher_rate_timeline_overlap', 'A rate recorded onto an interval that already covers the instant must be refused as a genuine overlap');
+dzn_fin_runtime_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_teacher_rates WHERE teacher_id=%d", $gapTeacher)) === 4, 'A refused overlap must write no rate row');
+$gapNextRow = $wpdb->get_row($wpdb->prepare("SELECT status,effective_until FROM {$p}finance_teacher_rates WHERE id=%d", (int) $gapFill['rate_id']));
+dzn_fin_runtime_assert($gapNextRow !== null && (string) $gapNextRow->status === 'superseded' && (string) $gapNextRow->effective_until === $gapAt(172800), 'A later successor must close the gap fill at exactly its own effective instant');
+dzn_fin_runtime_assert((int) $gapFirst['rate_id'] > 0 && (int) $gapNext['rate_id'] > 0, 'The adjacent interval chain must be recorded in order');
+
 /* ---------------------------------------------------------------- statement template versioning */
 $templateSave = $settings->saveTemplate(array('header_html' => '<header><h1>{{academy_name}}</h1></header>', 'body_html' => '<p>{{period_label}}</p>', 'footer_html' => '<footer>{{teacher_name}}</footer>', 'css' => 'body{font-family:Tahoma}', 'logo_url' => '', 'locale' => 'fa'));
 $templateRead = $settings->template();

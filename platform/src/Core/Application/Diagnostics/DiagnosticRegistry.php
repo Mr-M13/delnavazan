@@ -457,17 +457,17 @@ final class DiagnosticRegistry {
 
     private function checkFinanceExceptions(): array {
         $open = $this->int("SELECT COUNT(*) FROM {$this->p()}finance_exceptions WHERE state NOT IN ('resolved','closed','dismissed')");
-        $high = $this->int("SELECT COUNT(*) FROM {$this->p()}finance_exceptions WHERE state NOT IN ('resolved','closed','dismissed') AND severity IN ('error','critical')");
+        $high = $this->int("SELECT COUNT(*) FROM {$this->p()}finance_exceptions WHERE state NOT IN ('resolved','closed','dismissed') AND severity IN ('blocking','error','critical')");
         return $high > 0
             ? array('state' => 'failed', 'detail' => $high . ' high-severity finance exception(s) are open.', 'technical_code' => 'finance_exceptions_high', 'related' => array('page=dzn-finance&tab=reconciliation'))
             : ($open > 0 ? array('state' => 'degraded', 'detail' => $open . ' finance exception(s) await review.', 'technical_code' => 'finance_exceptions_open', 'related' => array('page=dzn-finance&tab=reconciliation')) : array('state' => 'healthy', 'detail' => 'No open finance exception.', 'technical_code' => 'finance_exceptions_clear'));
     }
 
     private function checkStatements(): array {
-        $stuck = $this->int("SELECT COUNT(*) FROM {$this->p()}finance_statements WHERE state IN ('draft','pending') AND updated_at < UTC_TIMESTAMP() - INTERVAL 14 DAY");
+        $stuck = $this->int("SELECT COUNT(*) FROM {$this->p()}finance_statements WHERE state='draft' AND updated_at < UTC_TIMESTAMP() - INTERVAL 14 DAY");
         return $stuck > 0
-            ? array('state' => 'degraded', 'detail' => $stuck . ' statement(s) have not moved for fourteen days.', 'technical_code' => 'statements_stalled', 'related' => array('page=dzn-finance&tab=statements'))
-            : array('state' => 'healthy', 'detail' => 'No statement is stalled outside a terminal state.', 'technical_code' => 'statements_progressing');
+            ? array('state' => 'degraded', 'detail' => $stuck . ' draft statement(s) have not moved for fourteen days.', 'technical_code' => 'statements_stalled', 'related' => array('page=dzn-finance&tab=statements'))
+            : array('state' => 'healthy', 'detail' => 'No draft statement is stalled for fourteen days.', 'technical_code' => 'statements_progressing');
     }
 
     private function checkNotificationQueue(): array {

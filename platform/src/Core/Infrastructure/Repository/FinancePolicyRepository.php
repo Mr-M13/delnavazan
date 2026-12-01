@@ -21,6 +21,15 @@ final class FinancePolicyRepository extends FinanceRepository {
     public function versions(string $policyKey):array{
         return $this->many("SELECT * FROM {$this->p}finance_policies WHERE policy_key=%s ORDER BY policy_version",$policyKey);
     }
+    /**
+     * §6.1: every version of one key currently recorded `active`, optionally locked for the write boundary.
+     *
+     * The recorded lifecycle admits at most one active version of a key. The save command reads them all
+     * under the held global policy root so a second recorded `active` row is refused rather than picked.
+     */
+    public function activeVersions(string $policyKey,bool $lock=false):array{
+        return $this->many("SELECT * FROM {$this->p}finance_policies WHERE policy_key=%s AND status='active' ORDER BY policy_version".($lock?' FOR UPDATE':''),$policyKey);
+    }
     public function allPolicies():array{return $this->many("SELECT * FROM {$this->p}finance_policies ORDER BY policy_key,policy_version");}
     public function insertPolicy(array $data):int{return $this->insert('finance_policies',$data,'Finance policy persistence failed');}
     /** §6.1: the single conditional `active → superseded` statement. */

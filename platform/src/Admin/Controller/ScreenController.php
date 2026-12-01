@@ -524,28 +524,31 @@ final class ScreenController {
         if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $start) !== 1 || preg_match('/^\d{4}-\d{2}-\d{2}$/D', $end) !== 1) throw new \InvalidArgumentException('A valid statement period is required');
         $startUtc = $start . ' 00:00:00';
         $endUtc = gmdate('Y-m-d', strtotime($end . ' +1 day')) . ' 00:00:00';
-        $result = (new \Delnavazan\Platform\Core\Application\Finance\TeacherStatementService())->draft($teacherId, $startUtc, $endUtc, 'teacher-workspace-draft-' . wp_generate_uuid4());
+        $result = (new \Delnavazan\Platform\Core\Application\Finance\TeacherStatementService())->draft($teacherId, $startUtc, $endUtc, AdminCommandInput::key($post, 'teacher-workspace-draft-'));
         return (int) ($result['statement_id'] ?? $teacherId);
     }
 
     private static function issueTeacherStatement(array $post): int {
         $statementId = absint($post['statement_id'] ?? 0);
-        (new \Delnavazan\Platform\Core\Application\Finance\TeacherStatementService())->issue($statementId, 'teacher-workspace-issue-' . wp_generate_uuid4());
+        (new \Delnavazan\Platform\Core\Application\Finance\TeacherStatementService())->issue($statementId, AdminCommandInput::key($post, 'teacher-workspace-issue-'));
         return absint($post['teacher_id'] ?? 0);
     }
 
     private static function recordTeacherStatementPayment(array $post): int {
         $statementId = absint($post['statement_id'] ?? 0);
         $date = trim((string) ($post['payment_date'] ?? ''));
-        $paidAt = gmdate('Y-m-d H:i:s');
-        if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $date) === 1) $paidAt = $date === gmdate('Y-m-d') ? $paidAt : $date . ' 23:59:59';
+        $now = gmdate('Y-m-d H:i:s');
+        $paidAt = $now;
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $date) === 1) {
+            $paidAt = $date === gmdate('Y-m-d') ? AdminCommandInput::instant($post, 'payment_at', $now) : $date . ' 23:59:59';
+        }
         (new \Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementPaymentService())->record($statementId, array(
             'paid_at' => $paidAt,
             'method_code' => sanitize_key((string) ($post['payment_method'] ?? 'manual_bank_transfer')),
             'evidence_channel' => 'authenticated_platform',
             'evidence_reference' => sanitize_text_field((string) ($post['payment_reference'] ?? '')),
             'reason' => 'operator_decision',
-        ), 'teacher-workspace-payment-' . wp_generate_uuid4());
+        ), AdminCommandInput::key($post, 'teacher-workspace-payment-'));
         return absint($post['teacher_id'] ?? 0);
     }
 

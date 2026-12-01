@@ -1,6 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Portals;
 
+use Delnavazan\Platform\Admin\Controller\AdminCommandInput;
 use Delnavazan\Platform\Core\Application\Finance\Statements\{TeacherStatementDisbursementAuthority,TeacherStatementPaymentService};
 use Delnavazan\Platform\Core\Application\OwnerFollowupAuthority;
 
@@ -28,25 +29,26 @@ final class OwnerFollowupPaymentController {
         check_admin_referer(self::ACTION);
         $statementId = isset($_POST['statement_id']) ? absint($_POST['statement_id']) : 0;
         $reference = isset($_POST['payment_reference']) ? sanitize_text_field(wp_unslash((string) $_POST['payment_reference'])) : '';
-        $key = isset($_POST['command_key']) ? sanitize_text_field(wp_unslash((string) $_POST['command_key'])) : '';
         $result = 'paid';
-        if ($statementId < 1 || '' === $key) {
-            $result = 'unavailable';
-        } else {
-            try {
+        try {
+            $commandInput = wp_unslash($_POST);
+            $key = AdminCommandInput::key($commandInput, 'owner-followup-' . $statementId . '-');
+            if ($statementId < 1) {
+                $result = 'unavailable';
+            } else {
                 (new TeacherStatementPaymentService())->record($statementId, array(
                     'method_code' => 'manual_bank_transfer',
-                    'evidence_reference' => '' !== $reference ? $reference : 'owner-followup-' . $statementId . '-' . gmdate('YmdHis'),
+                    'evidence_reference' => '' !== $reference ? $reference : 'owner-followup-' . $statementId . '-' . $key,
                     'evidence_channel' => 'staff_record',
-                    'paid_at' => gmdate('Y-m-d H:i:s'),
+                    'paid_at' => AdminCommandInput::instant($commandInput, 'payment_at', gmdate('Y-m-d H:i:s')),
                     'reason' => 'operator_decision',
                 ), $key);
-            } catch (\Throwable $error) {
-                $code = trim($error->getMessage());
-                if ('statement_state_transition_conflict' === $code) { $result = 'already_paid'; }
-                elseif ('finance_parent_not_live' === $code) { $result = 'missing'; }
-                else { $result = 'failed'; }
             }
+        } catch (\Throwable $error) {
+            $code = trim($error->getMessage());
+            if ('statement_state_transition_conflict' === $code) { $result = 'already_paid'; }
+            elseif ('finance_parent_not_live' === $code) { $result = 'missing'; }
+            else { $result = 'failed'; }
         }
         wp_safe_redirect(add_query_arg(array('teacher-view' => 'followups', 'followup' => sanitize_key($result)), home_url('/teacher-portal/')), 303);
         exit;

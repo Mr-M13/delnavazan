@@ -1059,7 +1059,9 @@ final class Migrator {
 		global $wpdb; $table=$wpdb->prefix.'dzn_finance_statement_events';
 		foreach(array('amount_minor'=>'bigint unsigned','currency'=>'char(3)','method_code'=>'varchar(32)','account_label'=>'varchar(191)','reverses_event_id'=>'bigint unsigned','note'=>'text') as $column=>$type){
 			$row=$wpdb->get_row("SHOW COLUMNS FROM {$table} LIKE '{$column}'");
-			if(!$row||strtolower((string)$row->Type)!==$type||strtoupper((string)$row->Null)!=='YES')throw new \RuntimeException('Migration verification failed: teacher statement disbursement '.$column);
+			$actual=$row===null?'':strtolower((string)$row->Type);
+			$shape=$type==='bigint unsigned'?self::is_bigint_unsigned_type($actual):$actual===$type;
+			if(!$row||!$shape||strtoupper((string)$row->Null)!=='YES')throw new \RuntimeException('Migration verification failed: teacher statement disbursement '.$column);
 		}
 		if(!self::has_index($table,'reverses_event',false))throw new \RuntimeException('Migration verification failed: teacher statement reversal index');
 	}

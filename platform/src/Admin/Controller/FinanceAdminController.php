@@ -137,6 +137,7 @@ final class FinanceAdminController {
                     'introductory_mode' => (string) ($_POST['introductory_mode'] ?? RegionalPricingRule::INTRO_FREE),
                     'effective_from' => (string) ($_POST['effective_from'] ?? ''),
                     'regions' => $regions,
+                    'command_key' => AdminCommandInput::key($_POST, 'finance-regional-pricing-bundle-'),
                 ));
                 $result = 'price_bundle_saved';
             } elseif ($operation === 'save_intro_payability') {
@@ -2036,7 +2037,7 @@ final class FinanceAdminController {
             echo '</ul></div>';
         }
         echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" id="regional-pricing-form" onsubmit="return confirm(\'Save this whole regional pricing configuration? Every listed region is validated first. Historical offers keep their original price.\')">';
-        echo '<input type="hidden" name="action" value="dzn_finance_settings"><input type="hidden" name="finance_operation" value="save_regional_pricing_bundle">';
+        echo '<input type="hidden" name="action" value="dzn_finance_settings"><input type="hidden" name="finance_operation" value="save_regional_pricing_bundle"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">';
         wp_nonce_field('dzn_finance_settings');
         echo '<div class="dzn-finance-inline-form"><fieldset><legend>Introductory lesson mode</legend><label class="dzn-finance-checkbox"><input type="radio" name="introductory_mode" value="free"' . checked($sharedMode, RegionalPricingRule::INTRO_FREE, false) . '> Free — no charge</label><label class="dzn-finance-checkbox"><input type="radio" name="introductory_mode" value="paid"' . checked($sharedMode, RegionalPricingRule::INTRO_PAID, false) . '> Paid</label></fieldset>';
         echo '<label>Effective from (UTC)<input type="text" name="effective_from" value="' . esc_attr($effectiveFrom) . '" pattern="\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}" required></label></div>';

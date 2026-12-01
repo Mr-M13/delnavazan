@@ -630,7 +630,7 @@ final class Migrator {
 		if ( in_array( '069_booking_allocation', $completed, true ) ) { self::verify_booking_allocation_schema(); }
 		if ( in_array( '070_stripe_live_mode', $completed, true ) ) { self::verify_stripe_live_mode_schema(); }
 		if ( in_array( '074_god_mode_super_tester', $completed, true ) ) { self::verify_god_mode_super_tester_schema(); }
-		if ( (string) get_option( self::OPTION ) === (string) DZN_PLATFORM_SCHEMA_VERSION && in_array( '043_booking_teacher_response', $completed, true ) && in_array( '044_booking_notification_recovery', $completed, true ) && in_array( '045_renewal_cycle_automatic_charge_at', $completed, true ) && in_array( '046_google_oauth_openid_subject', $completed, true ) && in_array( '047_stripe_canonical_account_reference', $completed, true ) && in_array( '048_post_intro_enrolment_automation', $completed, true ) && in_array( '049_finance_administration', $completed, true ) && in_array( '050_intro_payment_authority', $completed, true ) && in_array( '051_teacher_rate_origin', $completed, true ) && in_array( '052_payment_plan_choice', $completed, true ) && in_array( '054_lesson_reschedule_authority', $completed, true ) && in_array( '055_recording_decision_authority', $completed, true ) && in_array( '056_notification_management', $completed, true ) && in_array( '057_telnyx_provider_events', $completed, true ) && in_array( '058_golden_hour_pay_snapshot_details', $completed, true ) && in_array( '059_golden_hour_iran_global', $completed, true ) && in_array( '060_manual_refund_reservations', $completed, true ) && in_array( '061_statement_email_outbox', $completed, true ) && in_array( '062_statement_batch_runs', $completed, true ) && in_array( '063_finance_notification_outbox', $completed, true ) && in_array( '064_teacher_induction_progress', $completed, true ) && in_array( '065_confirmed_intro_cancellation', $completed, true ) && in_array( '066_consent_lifecycle_authority', $completed, true ) && in_array( '067_recording_archive_authority', $completed, true ) && in_array( '068_google_meet_classroom_authority', $completed, true ) && in_array( '069_booking_allocation', $completed, true ) && in_array( '070_stripe_live_mode', $completed, true ) && in_array( '071_post_intro_feedback', $completed, true ) && in_array( '072_intro_recurring_slot_override', $completed, true ) && in_array( '073_teacher_lesson_notes', $completed, true ) && in_array( '074_god_mode_super_tester', $completed, true ) && in_array( '075_teacher_booking_declines', $completed, true ) && in_array( '076_instrument_aware_availability', $completed, true ) && in_array( '077_notification_manual_send', $completed, true ) && in_array( '078_people_directory_contacts', $completed, true ) && in_array( '079_telnyx_template_text', $completed, true ) && in_array( '080_intro_payment_expiry', $completed, true ) && in_array( '081_teacher_booking_priorities', $completed, true ) && in_array( '082_booking_reoffer_lift', $completed, true ) && in_array( '083_telnyx_receipt_evidence', $completed, true ) && in_array( '084_telnyx_correlation_scope', $completed, true ) && in_array( '085_teacher_statement_disbursements', $completed, true ) && in_array( '086_intro_payment_reconciliation', $completed, true ) && ! self::booking_reoffer_lift_needs_repair() ) { self::verify_current_schema(); self::ensure_capabilities(); return; }
+		if ( (string) get_option( self::OPTION ) === (string) DZN_PLATFORM_SCHEMA_VERSION && in_array( '043_booking_teacher_response', $completed, true ) && in_array( '044_booking_notification_recovery', $completed, true ) && in_array( '045_renewal_cycle_automatic_charge_at', $completed, true ) && in_array( '046_google_oauth_openid_subject', $completed, true ) && in_array( '047_stripe_canonical_account_reference', $completed, true ) && in_array( '048_post_intro_enrolment_automation', $completed, true ) && in_array( '049_finance_administration', $completed, true ) && in_array( '050_intro_payment_authority', $completed, true ) && in_array( '051_teacher_rate_origin', $completed, true ) && in_array( '052_payment_plan_choice', $completed, true ) && in_array( '054_lesson_reschedule_authority', $completed, true ) && in_array( '055_recording_decision_authority', $completed, true ) && in_array( '056_notification_management', $completed, true ) && in_array( '057_telnyx_provider_events', $completed, true ) && in_array( '058_golden_hour_pay_snapshot_details', $completed, true ) && in_array( '059_golden_hour_iran_global', $completed, true ) && in_array( '060_manual_refund_reservations', $completed, true ) && in_array( '061_statement_email_outbox', $completed, true ) && in_array( '062_statement_batch_runs', $completed, true ) && in_array( '063_finance_notification_outbox', $completed, true ) && in_array( '064_teacher_induction_progress', $completed, true ) && in_array( '065_confirmed_intro_cancellation', $completed, true ) && in_array( '066_consent_lifecycle_authority', $completed, true ) && in_array( '067_recording_archive_authority', $completed, true ) && in_array( '068_google_meet_classroom_authority', $completed, true ) && in_array( '069_booking_allocation', $completed, true ) && in_array( '070_stripe_live_mode', $completed, true ) && in_array( '071_post_intro_feedback', $completed, true ) && in_array( '072_intro_recurring_slot_override', $completed, true ) && in_array( '073_teacher_lesson_notes', $completed, true ) && in_array( '074_god_mode_super_tester', $completed, true ) && in_array( '075_teacher_booking_declines', $completed, true ) && in_array( '076_instrument_aware_availability', $completed, true ) && in_array( '077_notification_manual_send', $completed, true ) && in_array( '078_people_directory_contacts', $completed, true ) && in_array( '079_telnyx_template_text', $completed, true ) && in_array( '080_intro_payment_expiry', $completed, true ) && in_array( '081_teacher_booking_priorities', $completed, true ) && in_array( '082_booking_reoffer_lift', $completed, true ) && in_array( '083_telnyx_receipt_evidence', $completed, true ) && in_array( '084_telnyx_correlation_scope', $completed, true ) && in_array( '085_teacher_statement_disbursements', $completed, true ) && in_array( '086_intro_payment_reconciliation', $completed, true ) && in_array( '087_golden_hour_window_definition_repair', $completed, true ) && ! self::booking_reoffer_lift_needs_repair() ) { self::verify_current_schema(); self::ensure_capabilities(); return; }
 		self::ensure_capabilities();
 		$token = wp_generate_uuid4(); $lock = get_option( self::LOCK );
 		if ( $lock && isset( $lock['at'] ) && time() - (int) $lock['at'] >= 900 ) { delete_option( self::LOCK ); }
@@ -829,6 +829,10 @@ final class Migrator {
 			if(!in_array('086_intro_payment_reconciliation',$done,true)){
 				self::install_intro_payment_reconciliation();self::verify_intro_payment_reconciliation_schema();
 				$done[]='086_intro_payment_reconciliation';update_option(self::COMPLETED,$done,false);
+			}
+			if(!in_array('087_golden_hour_window_definition_repair',$done,true)){
+				self::install_golden_hour_window_definition_repair();self::verify_golden_hour_iran_global_schema();
+				$done[]='087_golden_hour_window_definition_repair';update_option(self::COMPLETED,$done,false);
 			}
 			self::verify_teacher_rate_origin_schema();self::verify_intro_payment_authority_schema();self::verify_finance_administration_schema();self::verify_post_intro_enrolment_automation_schema();self::verify_payment_plan_choice_schema();self::verify_stripe_canonical_account_reference();self::verify_booking_teacher_response_schema();self::verify_google_oauth_scope_policy();self::verify_renewal_recurring_enrolment_schema();self::verify_lesson_reschedule_authority_schema();self::verify_recording_decision_authority_schema();self::verify_notification_management_schema();self::verify_telnyx_provider_events_schema();self::verify_telnyx_template_text_schema();self::verify_golden_hour_pay_snapshot_details_schema();self::verify_golden_hour_iran_global_schema();self::verify_manual_refund_reservations_schema();self::verify_statement_email_outbox_schema();self::verify_statement_batch_runs_schema();self::verify_finance_notification_outbox_schema();self::verify_teacher_induction_progress_schema();self::verify_confirmed_intro_cancellation_schema();self::verify_recording_archive_authority_schema();self::verify_google_meet_classroom_authority_schema();self::verify_booking_allocation_schema();self::verify_stripe_live_mode_schema();self::verify_post_intro_feedback_schema();self::verify_intro_recurring_slot_override_schema();self::verify_teacher_lesson_notes_schema();self::verify_god_mode_super_tester_schema();self::verify_teacher_booking_declines_schema();self::verify_notification_manual_send_schema();self::verify_people_directory_contacts_schema();self::verify_booking_reoffer_lift_schema();self::verify_telnyx_receipt_evidence_schema();self::verify_telnyx_correlation_scope_schema();self::verify_teacher_statement_disbursements_schema();self::verify_intro_payment_reconciliation_schema();update_option(self::OPTION,DZN_PLATFORM_SCHEMA_VERSION,false);
 		} finally { $current = get_option( self::LOCK ); if ( is_array( $current ) && ( $current['token'] ?? '' ) === $token ) { delete_option( self::LOCK ); } }
@@ -1364,6 +1368,7 @@ final class Migrator {
 		$required[] = '084_telnyx_correlation_scope';
 		$required[] = '085_teacher_statement_disbursements';
 		$required[] = '086_intro_payment_reconciliation';
+		$required[] = '087_golden_hour_window_definition_repair';
 
 		$completed = (array) get_option( self::COMPLETED, array() );
 		foreach ( $required as $migration ) if ( ! in_array( $migration, $completed, true ) ) throw new \RuntimeException( 'Migration verification failed: completed migration ' . $migration );
@@ -4140,8 +4145,11 @@ final class Migrator {
 	/**
 	 * Schema 57: the additional global Iran/Asia-Tehran golden-hour policy provenance.
 	 *
-	 * Additive only. Existing detail rows keep their committed amounts and receive a canonical
-	 * window-definition snapshot derived from their already recorded breakdown.
+	 * Additive only. Existing detail rows keep their committed amounts and receive the window
+	 * definition their own recorded legacy breakdown already names. A row whose legacy record cannot
+	 * name a readable window keeps no definition instead of an invented blank one; the pay path
+	 * refuses that row and the repair migration reports it, so no committed bonus is recalculated
+	 * from a window the record does not contain.
 	 */
 	private static function install_golden_hour_iran_global():void{
 		global $wpdb;$p=$wpdb->prefix.'dzn_';$table=$p.'finance_golden_hour_details';
@@ -4160,20 +4168,97 @@ final class Migrator {
 		}
 		$rows=$wpdb->get_results("SELECT id,service_area_key,policy_timezone,window_breakdown,window_definitions FROM {$table} WHERE window_definitions IS NULL OR window_definitions=''")?:array();
 		foreach($rows as$row){
-			$breakdown=json_decode((string)$row->window_breakdown,true);$breakdown=is_array($breakdown)?$breakdown:array();$windows=array();
-			foreach($breakdown as$group){
-				$basisPoints=(int)($group['basis_points']??0);if($basisPoints<=0)continue;
-				$windows[]=array(
-					'source'=>(string)($row->service_area_key??''),'timezone'=>(string)($row->policy_timezone??''),
-					'weekdays'=>array_values(array_map('intval',(array)($group['weekdays']??array(1,2,3,4,5,6,7)))),
-					'start'=>(string)($group['window_start']??''),'end'=>(string)($group['window_end']??''),
-					'bonus_basis_points'=>$basisPoints,
-				);
-			}
-			$wpdb->update($table,array('window_definitions'=>wp_json_encode($windows)),array('id'=>(int)$row->id));
+			$definitions=self::golden_hour_window_definitions_from_breakdown(
+				json_decode((string)$row->window_breakdown,true),
+				(string)($row->service_area_key??''),
+				(string)($row->policy_timezone??'')
+			);
+			if($definitions===null)continue;
+			$wpdb->update($table,array('window_definitions'=>wp_json_encode($definitions)),array('id'=>(int)$row->id));
 			if($wpdb->last_error!=='')throw new \RuntimeException('Golden-hour window-definition migration failed');
 		}
 	}
+
+	/**
+	 * Deterministic restoration of a legacy window definition from its already recorded breakdown.
+	 *
+	 * Only the exact legacy start, finish, weekdays, percentage, service area and timezone can be
+	 * restored; a group that does not name all of them returns null so the caller reports the row
+	 * instead of inventing a window. This is the one shared derivation the migration, the repair and
+	 * the read path may use.
+	 *
+	 * @return list<array{source:string,timezone:string,weekdays:list<int>,start:string,end:string,bonus_basis_points:int}>|null
+	 */
+	private static function golden_hour_window_definitions_from_breakdown(mixed $breakdown,string $source,string $timezone):?array{
+		return \Delnavazan\Platform\Core\Application\Finance\GoldenHourWindowDefinition::fromBreakdown($breakdown,$source,$timezone);
+	}
+
+	/**
+	 * Migration 087: repair recorded golden-hour window definitions that the earlier derivation left
+	 * incomplete, and report the rows that cannot be restored without inventing a window.
+	 *
+	 * Idempotent and additive. It only ever fills a missing or unreadable `window_definitions` field
+	 * from that row's own recorded legacy breakdown, never touches base, bonus, eligible or committed
+	 * amounts, and never rewrites a definition that already reads. A paying row whose definition
+	 * cannot be restored is left unrecorded, so the pay path refuses it (one controlled code naming
+	 * the policy version and the window) and this migration records one audit event for the operator
+	 * to correct.
+	 */
+	private static function install_golden_hour_window_definition_repair():void{
+		global $wpdb;$p=$wpdb->prefix.'dzn_';$table=$p.'finance_golden_hour_details';
+		if($wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s',$table))!==$table)throw new \RuntimeException('Golden-hour window-definition repair requires the detail table');
+		$now=gmdate('Y-m-d H:i:s');
+		// Read every recorded detail once in bounded pages and decide in PHP, so a definition that is
+		// malformed inside a valid JSON array is inspected as carefully as a missing one.
+		$last=0;
+		do{
+			$rows=$wpdb->get_results($wpdb->prepare("SELECT id,lesson_id,snapshot_id,snapshot_correction_id,policy_setting_version,global_policy_setting_version,service_area_key,policy_timezone,window_breakdown,window_definitions,eligible_seconds FROM {$table} WHERE id>%d ORDER BY id ASC LIMIT 500",$last))?:array();
+			foreach($rows as$row){
+				$last=(int)$row->id;
+				$id=(int)$row->id;
+				$recorded=json_decode((string)($row->window_definitions??''),true);
+				if(self::golden_hour_window_definitions_read($recorded,(string)($row->policy_timezone??'')))continue;
+				$restored=self::golden_hour_window_definitions_from_breakdown(
+					json_decode((string)$row->window_breakdown,true),
+					(string)($row->service_area_key??''),
+					(string)($row->policy_timezone??'')
+				);
+				$label='policy_version='.(int)$row->policy_setting_version.';global_policy_version='.(int)$row->global_policy_setting_version.';lesson_id='.(int)$row->lesson_id.';window='.self::golden_hour_window_shape($recorded);
+				if($restored===null){
+					// A detail that recorded no eligible second restates zero from its own facts, so only a
+					// paying row is reported for operator correction.
+					if((int)$row->eligible_seconds>0){
+						\Delnavazan\Platform\Core\Application\Finance\FinanceSupport::audit($table,$id,'golden_hour_window_definition_review_required',0,'golden-hour-window-review:'.$id,null,$now,substr($label,0,190));
+					}
+					continue;
+				}
+				if($wpdb->update($table,array('window_definitions'=>wp_json_encode($restored)),array('id'=>$id))===false)throw new \RuntimeException('Golden-hour window-definition repair failed');
+				\Delnavazan\Platform\Core\Application\Finance\FinanceSupport::audit($table,$id,'golden_hour_window_definitions_repaired',0,'golden-hour-window-repair:'.$id,null,$now,substr($label.';repaired_windows='.count($restored),0,190));
+			}
+		}while(count($rows)===500);
+	}
+
+	/** Whether a recorded definition list is complete, so the repair never rewrites a readable row. */
+	private static function golden_hour_window_definitions_read(mixed $recorded,string $timezone):bool{
+		if(!is_array($recorded))return false;
+		foreach($recorded as$definition){
+			if(!\Delnavazan\Platform\Core\Application\Finance\GoldenHourWindowDefinition::complete($definition,$timezone))return false;
+		}
+		return true;
+	}
+
+	/** The recorded window identity used by the repair audit: the exact times that could not be read. */
+	private static function golden_hour_window_shape(mixed $recorded):string{
+		if(!is_array($recorded)||$recorded===array())return 'not_recorded';
+		$parts=array();
+		foreach(array_values($recorded)as$index=>$definition){
+			if(!is_array($definition)){ $parts[]='#'.($index+1).':not-a-window'; continue; }
+			$blank=static fn(mixed $value):string=>is_string($value)&&$value!==''?$value:'<blank>';
+			$parts[]='#'.($index+1).':'.$blank($definition['start']??null).'-'.$blank($definition['end']??null).' '.$blank($definition['timezone']??null);
+		}
+		return implode('|',$parts);
+	}
+
 	private static function verify_golden_hour_iran_global_schema():void{
 		global $wpdb;$p=$wpdb->prefix.'dzn_';$table=$p.'finance_golden_hour_details';
 		foreach(array('global_policy_setting_id','global_policy_setting_version','global_policy_effective_from','global_policy_effective_until','global_policy_timezone','window_definitions')as$column)if(!$wpdb->get_row("SHOW COLUMNS FROM {$table} LIKE '{$column}'"))throw new \RuntimeException('Golden-hour Iran global schema verification failed: '.$column);

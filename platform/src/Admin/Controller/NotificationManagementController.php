@@ -1207,7 +1207,7 @@ HTML;
             if(!($result['ok']??false)){
                 self::flash('error','Provider template refresh failed: '.($result['error']??'unknown_error').'. Check the Telnyx WhatsApp settings.');
             }else{
-                self::flash('success','Provider templates refreshed: '.$result['discovered'].' discovered, '.$result['mapped'].' mapped, '.$result['approved'].' approved.');
+                self::flash('success','Provider templates refreshed: '.$result['discovered'].' discovered, '.$result['mapped'].' mapped, '.$result['approved'].' approved.'.((int)($result['cleared']??0)>0?' '.(int)$result['cleared'].' record(s) no longer exist at Telnyx and were unlinked.':''));
             }
         }catch(\Throwable $error){
             self::flash('error','Provider template refresh failed. Check the Telnyx WhatsApp settings.');

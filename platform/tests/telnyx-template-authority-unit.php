@@ -39,7 +39,21 @@ $definition=TelnyxTemplateRegistry::definitions()['delnavazan_teacher_new_bookin
 $pending=new TelnyxTemplateAuthority(new DznTemplateAuthorityRepository(array($row('delnavazan_teacher_new_booking_v2_fa',$definition,'PENDING'))));
 if($pending->resolve($definition['event_key'],'fa-IR')['state']!==TelnyxTemplateAuthority::NOT_APPROVED)throw new RuntimeException('pending provider mapping must fail closed');
 $ambiguous=new TelnyxTemplateAuthority(new DznTemplateAuthorityRepository(array($row('delnavazan_teacher_new_booking_v2_fa',$definition),$row('delnavazan_teacher_new_booking_v2_fa',$definition))));
-if($ambiguous->resolve($definition['event_key'],'fa-IR')['state']!==TelnyxTemplateAuthority::AMBIGUOUS)throw new RuntimeException('ambiguous approved mappings must fail closed');
+$ambiguousResult=$ambiguous->resolve($definition['event_key'],'fa-IR');
+if($ambiguousResult['state']!==TelnyxTemplateAuthority::AMBIGUOUS)throw new RuntimeException('ambiguous approved mappings must fail closed');
+if(!str_contains($ambiguousResult['reason'],'delnavazan_teacher_new_booking_v2_fa'))throw new RuntimeException('the ambiguity reason must name the templates that claim the event');
+
+/* A retired template pruned at Telnyx keeps the event_key it was discovered with. It is not a
+ * second claim on the event: only the name the closed registry registers for it can map, so the
+ * stale record must neither block delivery nor hide the registered template. */
+$intro=TelnyxTemplateRegistry::definitions()['delnavazan_intro_confirmed_v3_fa'];
+$retired=$row('delnavazan_intro_confirmed_v2_fa',$intro);
+$current=$row('delnavazan_intro_confirmed_v3_fa',$intro);
+$renamed=new TelnyxTemplateAuthority(new DznTemplateAuthorityRepository(array($retired,$current)));
+$renamedResult=$renamed->resolve($intro['event_key'],'fa-IR');
+if($renamedResult['state']!==TelnyxTemplateAuthority::MAPPED||$renamedResult['name']!=='delnavazan_intro_confirmed_v3_fa')throw new RuntimeException('a retired provider record must not make the registered template ambiguous');
+$orphan=new TelnyxTemplateAuthority(new DznTemplateAuthorityRepository(array($retired)));
+if($orphan->resolve($intro['event_key'],'fa-IR')['state']!==TelnyxTemplateAuthority::CONTRACT_MISMATCH)throw new RuntimeException('an unregistered provider record must never map an event on its own');
 $mismatch=new TelnyxTemplateAuthority(new DznTemplateAuthorityRepository(array($row('delnavazan_teacher_new_booking_v2_fa',$definition,'APPROVED','teacher,student,course,when'))));
 if($mismatch->resolve($definition['event_key'],'fa-IR')['state']!==TelnyxTemplateAuthority::CONTRACT_MISMATCH)throw new RuntimeException('variable-order mismatch must fail closed');
 $cleared=$row('delnavazan_teacher_new_booking_v2_fa',$definition);$cleared->event_key=null;$cleared->variable_order='';

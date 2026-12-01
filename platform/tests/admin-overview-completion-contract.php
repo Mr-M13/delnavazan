@@ -1,7 +1,8 @@
 <?php
 /**
- * Source contract for the completed Overview: seven primary areas, direct actions,
- * one pending-work area, today-only class details, canonical actions and a real 30-day chart.
+ * Source contract for the completed Overview: exactly two sections — the attention inbox with
+ * grouped, record-level administrator work (including intro requests inside a Teacher acceptance
+ * window) and the coverage clock — plus the workspaces those tasks open.
  */
 $root = dirname(__DIR__);
 $read = static fn(string $path): string => (string) file_get_contents($root . '/' . $path);
@@ -17,7 +18,6 @@ $shell = $read('src/Admin/Controller/AdminShellController.php');
 $dashboard = $read('src/Admin/Controller/AcademyOperationsController.php');
 $readService = $read('src/Core/Application/AcademyDashboardReadService.php');
 $journey = $read('src/Core/Application/AcademyJourneyReadService.php');
-$lessonRead = $read('src/Core/Application/LessonOperationsReadService.php');
 $screenOptions = $read('src/Admin/AcademyDashboardScreen.php');
 $menu = $read('src/Admin/Controller/Menu.php');
 $screen = $read('src/Admin/Controller/ScreenController.php');
@@ -58,19 +58,25 @@ $contains($dashboard, array('<h1>Overview</h1>'), 'The visible page title must b
 
 // The Overview is an attention inbox plus the coverage clock, and nothing else.
 $renderStart = strpos($dashboard, 'public static function screen()');
-$renderEnd = strpos($dashboard, 'private static function hero()', $renderStart);
+$renderEnd = strpos($dashboard, 'private static function pendingActions', $renderStart);
 $render = substr($dashboard, $renderStart, $renderEnd - $renderStart);
 $contains($render, array(
     "AcademyDashboardScreen::shows('actions')",
     'self::pendingActions($summary)',
     'self::coveragePanel()',
 ), 'Overview must render the attention inbox and the coverage clock.');
-$notContains($render, array(
-    'self::hero()', 'self::quickActions()', 'self::kpiCards(', 'self::pipelinePanel(', 'self::activityPanel(',
-    'self::journeyQueue(', 'self::todayClasses()', 'self::scheduledIntroClasses()', 'self::financePanel(',
-    "shows('schedule')", "shows('finance')",
-), 'Removed Overview sections must not render.');
 $expect(strpos($render, 'self::pendingActions($summary)') < strpos($render, 'self::coveragePanel()'), 'Needs Attention must render above the coverage clock.');
+// The retired Overview renderers are gone, not merely unreferenced: no hero, KPI, pipeline,
+// activity, journey, timetable or finance render path may remain in this controller.
+$notContains($dashboard, array(
+    'function hero(', 'function overviewCategories(', 'function quickActions(', 'function kpiCards(',
+    'function pipelinePanel(', 'function activityPanel(', 'function journeyQueue(', 'function rescheduleQueue(',
+    'function todayClasses(', 'function scheduledIntroClasses(', 'function classRow(', 'function classClock(',
+    'function financePanel(', 'function manualFinanceSource(', 'function monthlyFinanceSource(',
+    'self::hero(', 'self::quickActions(', 'self::kpiCards(', 'self::pipelinePanel(', 'self::activityPanel(',
+    'self::journeyQueue(', 'self::todayClasses(', 'self::scheduledIntroClasses(', 'self::financePanel(',
+    "shows('schedule')", "shows('finance')",
+), 'Removed Overview sections must not render or survive as dead renderers.');
 $contains($dashboard, array('Needs Attention', 'id="dzn-pending-work"', 'Intro class outcomes due', 'Post-intro enrolments needing attention', 'Payment webhooks refused'), 'The attention inbox must retain every administrator task it collects.');
 $contains($dashboard, array(
     'introResponseQueue()',
@@ -79,7 +85,7 @@ $contains($dashboard, array(
     'pendingTeacherResponses(',
     'data-dzn-offer-deadline',
     'data-dzn-offer-countdown',
-    'Teachers offered',
+    'dzn-intro-response__offers',
     'offered_teacher_count',
 ), 'The attention inbox must carry the introductory requests still inside a Teacher acceptance window, with the remaining time and how many Teachers were offered.');
 $attentionStart = strpos($dashboard, 'private static function pendingActions');
@@ -127,44 +133,28 @@ $contains($screenOptions, array("'actions' => 'Needs Attention'", "'coverage' =>
 $expect(!str_contains($screenOptions, "'finance' => 'Finance snapshot'"), 'The finance snapshot is no longer an Overview section.');
 $expect(!str_contains($screenOptions, "'schedule' =>"), 'The class schedule is no longer an Overview section.');
 
-// Today’s classes only, with authoritative details and canonical actions.
+// Class decisions belong to Enrolment; the Overview only counts them and opens that workspace.
 $contains($dashboard, array(
-    'todayClasses(): void',
-    'Only classes scheduled today in the academy timezone',
-    'scheduleDateInAcademyTimezone',
-    "'Completed', 'Cancelled'",
-    'leaves this list as soon as its delivery or attendance is recorded',
-    'academyTimezone',
-    'enrichTodayRows',
-    'completed_class_count',
-    'remaining_class_count',
-    'replacement_remaining',
-    'term_label',
-    'Mark attended',
-    'Change class time',
-    'dzn_academy_mark_attended',
-    'dzn_academy_reschedule_class',
-), 'Today’s classes must show only today and expose the requested details and actions.');
+    "'area' => 'classes'",
+    'classAttentionRows',
+    'Integrity review needed',
+    'Schedule needs review',
+    'Ready to schedule',
+    "'page' => 'dzn-enrolment-workspace'",
+    "'page' => 'dzn-lesson'",
+), 'The Overview must count unresolved class decisions and open the class workspace.');
+$expect(!str_contains($dashboard, 'Mark attended') && !str_contains($dashboard, 'Change class time'), 'Attendance and time-change controls must not be repeated on the Overview.');
 
-// Every Overview clock is Academy-dominant with the class's own timezone beneath it.
+// Every Overview clock is Academy-dominant with the record's own timezone beneath it.
 $contains($dashboard, array(
     'dualClock(',
-    'classClock(',
     'academyTimezoneIdentifier(',
     'AcademyClock::identifier(',
     'zoneShortLabel(',
     'dzn-list__time-local',
-), 'Overview clocks must render the Academy time as dominant and the class time as secondary.');
+), 'Overview clocks must render the Academy time as dominant and the record time as secondary.');
 $contains($css, array('.dzn-list__time-local'), 'The secondary clock needs its own styling under the dominant Academy time.');
 $notContains($dashboard, array('Next classes', 'Today and upcoming lessons from'), 'The Overview must not render a next/upcoming class list.');
-$contains($lessonRead, array(
-    'enrichTodayRows',
-    'termReplacementAllocation',
-    'completed_standard',
-    'remaining_class_count',
-    'attendance_action_available',
-    'schedule_action_available',
-), 'Class details must reuse canonical Term, completion, replacement and schedule facts.');
 $contains($attendance, array(
     "const CAPABILITY = 'dzn_manage_canonical_attendance_review'",
     "claim_kind' => 'attendance_claim'",
@@ -177,8 +167,8 @@ $contains((string) file_get_contents($root . '/src/Admin/View/EnrolmentWorkspace
 $contains((string) file_get_contents($root . '/src/Admin/View/EnrolmentDeskView.php'), array('Open Class admin', 'Create intro', 'Create standard class', 'Create term', 'Create instrument'), 'The Enrolment desk must expose the five operator entry points without reimplementing their commands.');
 $expect(str_contains($bootstrap, 'AcademyClassOperationsController::register()'), 'Class action controllers must be registered by the plugin bootstrap.');
 
-// Finance work from PR #490 remains separate and is not duplicated inside the panel.
-$contains($dashboard, array(
+// Finance work is owned by the Finance workspace; the Overview only opens it.
+$notContains($dashboard, array(
     'Manual bookkeeping',
     'Iran Balance',
     'Australia Balance',
@@ -186,14 +176,15 @@ $contains($dashboard, array(
     'Students Paid',
     'Student Receipts',
     'Teacher Payments',
-    'OperationalCashRule::format',
-), 'The finance snapshot must keep both independent sources.');
-$financeStart = strpos($dashboard, 'private static function financePanel');
-$financeEnd = strpos($dashboard, 'private static function money');
-$financePanel = substr($dashboard, $financeStart, $financeEnd - $financeStart);
-$expect(!str_contains($financePanel, 'Issue statement'), 'Issue statement belongs in Quick actions, not the finance panel.');
+    'OperationalCashRule',
+), 'The Overview must not repeat the finance snapshot.');
+$contains($dashboard, array(
+    "'page' => 'dzn-finance'",
+    "'page' => 'dzn-finance-payability'",
+    "'page' => 'dzn-finance-reconciliation'",
+), 'Finance attention cards must open the Finance workspace that records the outcome.');
 
 // Responsive visual layer retained and extended.
-$contains($css, array('.dzn-class-facts', '.dzn-class-op', '.dzn-pending-reschedules', '@media (max-width: 782px)'), 'Today’s class details and pending-work decisions must remain responsive.');
+$contains($css, array('.dzn-attention-stat', '.dzn-attention-group', '@media (max-width: 782px)', '.dzn-intro-response'), 'The attention inbox and the intro bundle must remain responsive.');
 
 echo "Admin Overview completion contract passed\n";

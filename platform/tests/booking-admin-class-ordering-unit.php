@@ -1,12 +1,15 @@
 <?php
-/** Deterministic chronological ordering and Academy date classification for the operator class schedule. */
+/** Deterministic chronological ordering for the operator class schedule and the Academy clock boundary. */
 require dirname(__DIR__) . '/src/Core/Application/BookingAvailabilityPolicy.php';
 require dirname(__DIR__) . '/src/Core/Application/AcademyClock.php';
 require dirname(__DIR__) . '/src/Core/Application/CoreReadService.php';
 require dirname(__DIR__) . '/src/Admin/Controller/AcademyOperationsController.php';
 
 use Delnavazan\Platform\Admin\Controller\AcademyOperationsController;
+use Delnavazan\Platform\Core\Application\AcademyClock;
 use Delnavazan\Platform\Core\Application\CoreReadService;
+
+$academy = (string) file_get_contents(dirname(__DIR__) . '/src/Admin/Controller/AcademyOperationsController.php');
 
 $expect = static function (bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); };
 $row = static function (string $type, ?string $utc, string $timezone = 'UTC', int $id = 0, string $uid = '', string $label = ''): object {
@@ -49,18 +52,27 @@ $invalid = $row('legacy_phase1', 'not-a-date', 'UTC', 70);
 $expect($ordered(array($missing, $invalid, $intro0900)) === array(str_repeat('B', 26), 'canonical_term_lesson_v1:60', 'legacy_phase1:70'), 'missing/invalid starts must sort after valid rows without invented dates');
 $expect($ordered(array($invalid, $missing)) === array('canonical_term_lesson_v1:60', 'legacy_phase1:70'), 'missing/invalid rows must still be deterministic');
 
-$scheduleDate = new ReflectionMethod(AcademyOperationsController::class, 'scheduleDateInAcademyTimezone');
-$scheduleDate->setAccessible(true);
-$todayFor = new ReflectionMethod(AcademyOperationsController::class, 'todayInAcademyTimezone');
-$todayFor->setAccessible(true);
-$midnightLesson = $row('canonical_term_lesson_v1', '2026-10-23 23:30:00', 'Australia/Brisbane', 80);
-$midnightIntro = $row('confirmed_intro_booking_v1', '2026-10-24 01:00:00', 'UTC', 90, str_repeat('D', 26));
-$expect($scheduleDate->invoke(null, $midnightLesson) === '2026-10-23', 'Overview today classification must use the academy timezone, not the row schedule timezone');
-$expect($scheduleDate->invoke(null, $midnightIntro) === '2026-10-24', 'UTC date must be used when the schedule timezone is UTC');
-$expect($ordered(array($midnightIntro, $midnightLesson)) === array('canonical_term_lesson_v1:80', str_repeat('D', 26)), 'midnight ordering must use UTC instants, not local date labels');
-$nowRow = $row('canonical_term_lesson_v1', gmdate('Y-m-d H:i:s'), 'UTC', 100);
-$expect($scheduleDate->invoke(null, $nowRow) === $todayFor->invoke(null), 'Overview today classification must use the academy timezone');
-$labelOnly = $row('legacy_phase1', null, '', 110, '', '2026-10-24 · 09:00 Australia/Brisbane');
-$expect($scheduleDate->invoke(null, $labelOnly) === '2026-10-24', 'a legacy label may be used only as a fallback when UTC identity is absent');
+// The Overview no longer renders a today/upcoming timetable; it shows class attention and the
+// Academy clock. The midnight boundary therefore lives in the one resolver that also renders the
+// introductory-request deadline and the coverage clock.
+if (!function_exists('get_option')) {
+    function get_option(string $name, mixed $default = false): mixed {
+        $stored = $GLOBALS['dzn_test_policy_option'] ?? null;
+        return $name === 'dzn_booking_availability_policy' && is_array($stored) ? $stored : $default;
+    }
+}
+if (!function_exists('wp_timezone_string')) {
+    function wp_timezone_string(): string { return 'Europe/London'; }
+}
+$GLOBALS['dzn_test_policy_option'] = array();
+AcademyClock::reset();
+$dual = new ReflectionMethod(AcademyOperationsController::class, 'dualClock');
+$dual->setAccessible(true);
+$boundary = new DateTimeImmutable('2026-10-23 20:00:00', new DateTimeZone('UTC'));
+$clock = $dual->invoke(null, $boundary, 'Australia/Brisbane', true);
+$expect($clock['zone'] === 'London · 23 Oct', 'The Academy clock must carry the Academy-zone date, not the row schedule date');
+$expect($clock['time'] === '21:00', 'The dominant time must use the resolved Academy clock');
+$expect($clock['local'] === '24 Oct 06:00 Brisbane', 'The record zone must stay secondary and keep its own date across midnight');
+$expect(!str_contains($academy, 'scheduleDateInAcademyTimezone') && !str_contains($academy, 'todayInAcademyTimezone'), 'the Overview must not classify class dates itself');
 
 echo "PASS operator class ordering, tie-breaks, invalid timestamps and timezone boundaries\n";

@@ -4,6 +4,7 @@ $read=file_get_contents($root.'/src/Core/Application/AcademyJourneyReadService.p
 $dashboard=file_get_contents($root.'/src/Admin/Controller/AcademyOperationsController.php');
 $issue=file_get_contents($root.'/src/Admin/Controller/CoreDatasetReadinessController.php');
 $notification=file_get_contents($root.'/src/Core/Application/StudentAccountClaimNotificationService.php');
+$coordinationView=file_get_contents($root.'/src/Admin/View/CoordinationWorkspaceView.php');
 $claim=file_get_contents($root.'/src/Portals/StudentAccountClaimController.php');
 $validation=file_get_contents($root.'/src/Core/Application/StudentAccountClaimValidationService.php');
 $booking=file_get_contents(dirname($root).'/theme/inc/booking.php');
@@ -14,7 +15,7 @@ $assert(!str_contains($booking, 'برای ورود به حساب هنرجویی 
 $assert(!str_contains($booking, 'راه اصلی ارتباط دلنوازان در واتساپ'),'Booking must not promise WhatsApp as the primary contact channel before transport readiness');
 $assert(str_contains($booking, 'با این ایمیل یک حساب هنرجویی ساخته می‌شود') && str_contains($booking, 'اگر از قبل حساب دارید، رمز همان حساب ورود شما را تأیید می‌کند.'),'Booking must describe account creation and existing-account sign-in without promising a separate activation.');
 $assert(str_contains($booking, 'واتساپ یا پیامک فقط در صورت فعال بودن آن کانال'),'Booking must keep mobile-channel delivery conditional on configured transport');
-$assert(str_contains($dashboard,"if (\$r->enrolment_id && \$r->claim_state !== 'claimed')") && str_contains($dashboard,"'dzn_issue_student_account_claims'") ,'Dashboard must offer account claim only in the canonical enrolment stage with the existing narrow capability.');
+$assert(str_contains($coordinationView,"if (\$detail['enrolment'] && !in_array((string) \$detail['claim']['state'], array('active', 'claimed'), true))") && str_contains($coordinationView,"self::permissionNotice('dzn_issue_student_account_claims')") && str_contains($issue,"'issue_student_claim_for_enrolment' => 'dzn_issue_student_account_claims'"),'Account claim must be offered only once a canonical Enrolment exists, through the existing narrow capability.');
 $assert(str_contains($read,'student_account_claim_invitations claim ON claim.student_id=br.student_id'),'Journey read model must expose existing invitation lifecycle for contextual operator decisions.');
 $assert(str_contains($issue,"'canonical_student_course_v1'") && str_contains($issue,'StudentAccountClaimNotificationService') && str_contains($issue,"'dzn_issue_student_account_claims'"),'Claim issuance must require canonical enrolment and reuse existing notification authority.');
 $assert(str_contains($notification,'unset($issued[\'secret\'])') && !str_contains($notification,"'secret'=>"),'Notification result must not expose the raw secret.');

@@ -174,10 +174,17 @@ final class StripeWebhookController {
         return null;
     }
 
-    /** The normalised request header map: lower-cased names, one string value per name. */
+    /**
+     * The normalised request header map: lower-cased dashed names, one string value per name.
+     *
+     * WordPress canonicalises an inbound header to the underscored spelling (`stripe_signature`) when
+     * it builds the REST request, while a header set in process may keep its dashes. Both spellings are
+     * the same HTTP header (Apache and nginx treat `-` and `_` alike), so the map is keyed by the dashed
+     * form the signature verifier and the transport rule read.
+     */
     private static function requestHeaders(\WP_REST_Request $request):array{
         $headers=array();
-        foreach((array)$request->get_headers() as $name=>$value)$headers[strtolower((string)$name)]=is_array($value)?(string)reset($value):(string)$value;
+        foreach((array)$request->get_headers() as $name=>$value)$headers[str_replace('_','-',strtolower((string)$name))]=is_array($value)?(string)reset($value):(string)$value;
         return $headers;
     }
 

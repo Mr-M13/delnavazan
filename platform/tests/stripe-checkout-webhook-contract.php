@@ -33,6 +33,7 @@ if (!($methodGate < $intakeCall) || !($signatureGate < $intakeCall) || !($rateGa
 if (strpos($controller, "'method_not_allowed',405") === false) throw new RuntimeException('A non-POST delivery must be answered 405 without a receipt');
 if (strpos($controller, "'rate_limited',429") === false) throw new RuntimeException('A throttled delivery must be answered 429 without evidence');
 if (!str_contains($controller, 'Retry-After')) throw new RuntimeException('A throttled delivery must name the retry instant');
+if (!str_contains($controller, "str_replace('_','-',strtolower((string)\$name))")) throw new RuntimeException('WordPress canonicalises inbound headers to underscores; the boundary must read both spellings');
 if (!str_contains($limiter, 'MAX_BUCKETS') || !str_contains($limiter, 'hash(\'sha256\'')) throw new RuntimeException('The limiter must be bounded and store only keyed digests');
 foreach (array(
     "if(PaymentExecutionRule::provider(\$providerKey)===null)return \$this->outcome('unsupported_payment_provider');",

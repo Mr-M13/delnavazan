@@ -513,6 +513,7 @@ $addressLimit = static fn(): int => 2;
 $accountLimit = static fn(): int => 2;
 add_filter('dzn_payment_webhook_rate_limit', $addressLimit);
 add_filter('dzn_payment_webhook_account_rate_limit', $accountLimit);
+dzn_checkout_e2e_assert(StripeWebhookRateLimit::limit() === 2 && StripeWebhookRateLimit::accountLimit() === 2, 'The webhook limiter window must be configurable');
 StripeWebhookRateLimit::reset();
 // A body this suite already processed is replayed so the attributable deliveries converge and cannot
 // create new authority while the limiter is being proved.
@@ -523,8 +524,9 @@ $signedRequest = static function () use ($webhookPath, $accountMismatchBody, $he
     $request->set_body($accountMismatchBody);
     return rest_do_request($request);
 };
-$signedRequest();
-$signedRequest();
+$firstAdmitted = $signedRequest();
+$secondAdmitted = $signedRequest();
+dzn_checkout_e2e_assert($firstAdmitted->get_status() === 200 && $secondAdmitted->get_status() === 200, 'An attributable delivery inside the window must still verify through the controller: ' . $firstAdmitted->get_status() . '/' . $secondAdmitted->get_status());
 $receiptsBeforeThrottle = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_event_receipts");
 $eventsBeforeThrottle = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_events");
 $decisionsBeforeThrottle = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_event_decisions");

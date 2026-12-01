@@ -734,7 +734,7 @@ final class FinanceAdminController {
         try {
             (new ManualRefundService())->release(
                 absint($_POST['reservation_id'] ?? 0),
-                sanitize_key((string) ($_POST['reason_code'] ?? 'operator_released')),
+                sanitize_key((string) ($_POST['reason_code'] ?? '')),
                 sanitize_text_field((string) ($_POST['command_key'] ?? ''))
             );
             $args['finance_result'] = 'refund_reservation_released';
@@ -745,6 +745,23 @@ final class FinanceAdminController {
         }
         wp_safe_redirect(add_query_arg($args, admin_url('admin.php')) . '#refund-reviews');
         exit;
+    }
+
+    /**
+     * The controlled release reasons, in the order the release form offers them.
+     *
+     * @return array<string,string> code => operator label
+     */
+    private static function releaseReasonChoices(): array {
+        $labels = array(
+            'abandoned_before_evidence' => 'The attempt was abandoned before any refund evidence existed',
+            'duplicate_request' => 'The same refund was requested twice',
+            'operator_recorded_error' => 'The wrong amount or reference was entered',
+            'superseded_by_replacement' => 'A replacement refund request superseded this one',
+        );
+        $choices = array();
+        foreach (ManualRefundService::RELEASE_REASON_CODES as $code) $choices[$code] = $labels[$code] ?? $code;
+        return $choices;
     }
 
     /** Route, resolve or dismiss one manual refund review. */
@@ -1288,8 +1305,12 @@ final class FinanceAdminController {
             $reservationState = (string) $reservation->state;
             $action = '—';
             if ($canManage && $reservationState === 'reserved' && $reservation->evidence_id === null) {
+                $reasons = '';
+                foreach (self::releaseReasonChoices() as $code => $label) {
+                    $reasons .= '<option value="' . esc_attr($code) . '">' . esc_html($label) . '</option>';
+                }
                 $action = '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" style="display:inline" onsubmit="return confirm(\'Release this reservation? Only do this when no refund evidence exists.\')">'
-                    . '<input type="hidden" name="action" value="dzn_finance_refund_release"><input type="hidden" name="reservation_id" value="' . $reservationId . '"><input type="hidden" name="reason_code" value="operator_released"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">'
+                    . '<input type="hidden" name="action" value="dzn_finance_refund_release"><input type="hidden" name="reservation_id" value="' . $reservationId . '"><select name="reason_code" aria-label="Release reason">' . $reasons . '</select> <input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">'
                     . wp_nonce_field('dzn_finance_refund_release', '_wpnonce', true, false)
                     . '<button class="button button-small">Release reservation</button></form>';
             }
@@ -2625,6 +2646,9 @@ final class FinanceAdminController {
                     'manual_refund_reservation_required' => 'The refund reservation no longer exists.',
                     'manual_refund_reservation_not_releasable' => 'Only a pre-evidence reservation can be released.',
                     'manual_refund_reservation_released' => 'This reservation was released; use a new evidence reference to request another refund.',
+                    'manual_refund_release_reason_invalid' => 'Choose one of the listed release reasons. A release frees held refundable balance, so its reason must be a recorded code.',
+                    'manual_refund_evidence_already_accepted' => 'A refund was already accepted for this reservation, so it was not released. The refund is now in review; resolve or dismiss it in refund review.',
+                    'manual_refund_evidence_review_failed' => 'A refund was already accepted for this reservation and was not released, but its review case could not be opened. Retry the refund with the same reference to recover the review.',
                     'manual_refund_request_conflict' => 'This idempotency key or evidence reference was already used with a different refund payload.',
                     'manual_refund_reservation_release_failed' => 'The reservation was not released. No evidence, review or balance was changed.',
                 );

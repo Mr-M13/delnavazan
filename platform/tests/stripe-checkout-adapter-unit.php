@@ -96,3 +96,83 @@ $GLOBALS['checkout_fake_environment']='unknown';
 checkout_assert($adapter->create($request)['state']==='unavailable','Checkout was activated in an unrecognised environment');
 checkout_assert(count($GLOBALS['checkout_fake_calls'])===$calls,'Adapter sent traffic from an unrecognised environment');
 echo "Stripe Checkout adapter fake-provider unit checks passed\n";
+
+/*
+ * Payment execution: the terminal result a provider outcome records.
+ *
+ * Regression — the execution seam persisted `completed` for every port outcome, so a declined card, a
+ * rejected request and a transient outage were all indistinguishable from a confirmed charge. A
+ * transient outcome must stay unresolved (retryable under the same command and idempotency key); only a
+ * confirmed provider acceptance may ever be recorded as `completed`.
+ */
+use Delnavazan\Platform\Core\Application\PaymentExecution\PaymentExecutionIntegrity;
+use Delnavazan\Platform\Core\Application\PaymentExecution\PaymentExecutionRule;
+use Delnavazan\Platform\Integrations\Payment\Stripe\StripePaymentAdapter;
+
+$GLOBALS['wpdb']=$GLOBALS['wpdb']??(object)['prefix'=>'wp_'];
+
+// 1. Only a confirmed provider acceptance is a completed result; a decline is never one.
+$expectedResults=array(
+    'accepted_by_provider'=>'completed',
+    'declined'=>'declined',
+    'requires_action'=>'requires_action',
+    'invalid_request'=>'invalid_request',
+    'unavailable'=>null,
+    'not_attempted'=>null,
+);
+foreach($expectedResults as $outcomeState=>$resultState){
+    checkout_assert(PaymentExecutionRule::member($outcomeState,PaymentExecutionRule::OUTCOME_STATES),'The outcome vocabulary lost a member: '.$outcomeState);
+    checkout_assert(PaymentExecutionRule::resultStateForOutcome($outcomeState)===$resultState,'Outcome '.$outcomeState.' must record '.(string)$resultState);
+    if($outcomeState!=='accepted_by_provider')
+        checkout_assert(PaymentExecutionRule::resultStateForOutcome($outcomeState)!=='completed','Only a confirmed provider acceptance may be completed: '.$outcomeState);
+    if($resultState!==null)
+        checkout_assert(PaymentExecutionRule::member($resultState,PaymentExecutionRule::RESULT_STATES),'A recorded result state must be locked vocabulary: '.$resultState);
+    // A retryable outcome is exactly an outcome that records no terminal result.
+    checkout_assert(PaymentExecutionRule::retryableOutcome($outcomeState)===($resultState===null),'Retryability and terminality disagree for '.$outcomeState);
+}
+checkout_assert(PaymentExecutionRule::RETRYABLE_OUTCOMES===array('unavailable','not_attempted'),'The retryable outcome set must be exactly an outage and an uncalled request');
+checkout_assert(in_array('declined',PaymentExecutionRule::RESULT_STATES,true)&&in_array('invalid_request',PaymentExecutionRule::RESULT_STATES,true),'The result vocabulary must be able to record a provider failure');
+checkout_assert(PaymentExecutionRule::dispatchTransition('in_flight','claimed'),'A retryable outcome must be able to release its call generation for the same command');
+checkout_assert(!PaymentExecutionRule::terminalDispatchState('claimed'),'A released-for-retry claim is not terminal');
+
+// 2. The real Stripe adapter's classification: a transport/5xx outage is unavailable, a card failure is
+//    a customer decline, and a malformed rejection is invalid_request — never a success.
+$stripeAdapter=new StripePaymentAdapter();
+$classify=new ReflectionMethod(StripePaymentAdapter::class,'failureOutcome');
+$classify->setAccessible(true);
+$outcomeOf=static function(int $code,array $body)use($stripeAdapter,$classify){
+    $outcome=$classify->invoke($stripeAdapter,$code,$body);
+    checkout_assert(PaymentExecutionRule::member($outcome->outcomeState(),PaymentExecutionRule::OUTCOME_STATES),'The adapter invented an outcome state: '.$outcome->outcomeState());
+    checkout_assert(PaymentExecutionRule::member((string)$outcome->outcomeReasonCode(),PaymentExecutionRule::ATTEMPT_REASONS),'The adapter invented an attempt reason: '.(string)$outcome->outcomeReasonCode());
+    return $outcome->outcomeState();
+};
+foreach(array(0,401,403,408,429,500,502,503) as $transportCode)
+    checkout_assert($outcomeOf($transportCode,array())==='unavailable','HTTP/transport '.$transportCode.' must be a retryable outage');
+checkout_assert($outcomeOf(402,array('error'=>array('type'=>'card_error','code'=>'card_declined')))==='declined','A Stripe card decline must be a customer decline');
+checkout_assert($outcomeOf(402,array('error'=>array('decline_code'=>'insufficient_funds')))==='declined','A Stripe decline_code must be a customer decline');
+checkout_assert($outcomeOf(400,array('error'=>array('type'=>'invalid_request_error','code'=>'parameter_invalid')))==='invalid_request','A malformed request must be invalid_request');
+checkout_assert(PaymentExecutionRule::resultStateForOutcome($outcomeOf(503,array()))!=='completed','A provider outage must never record a completed command');
+
+// 3. A completed result names a confirmed attempt — including a retry that succeeded — and may never
+//    name a declined attempt.
+$attemptOf=static fn(int $id,int $sequence,string $outcomeState,?string $reason)=>(object)[
+    'id'=>$id,'execution_command_id'=>41,'attempt_sequence'=>$sequence,'outcome_state'=>$outcomeState,
+    'outcome_reason_code'=>$reason,'provider_reference_digest'=>null,
+];
+$resultOf=static fn(string $state,?int $resultId,?string $reason)=>(object)[
+    'execution_command_id'=>41,'result_state'=>$state,'result_id'=>$resultId,'reason_code'=>$reason,
+];
+PaymentExecutionIntegrity::result($resultOf('completed',700,null),$attemptOf(700,2,'accepted_by_provider','provider_accepted'),41);
+PaymentExecutionIntegrity::attempt($attemptOf(701,2,'unavailable','provider_unavailable'));
+PaymentExecutionIntegrity::result($resultOf('declined',null,'provider_declined'),null,41);
+PaymentExecutionIntegrity::result($resultOf('invalid_request',null,'provider_request_rejected'),null,41);
+foreach(array(
+    array(fn()=>PaymentExecutionIntegrity::result($resultOf('completed',700,null),$attemptOf(700,1,'declined','provider_declined'),41),'a completed result naming a declined attempt'),
+    array(fn()=>PaymentExecutionIntegrity::result($resultOf('declined',700,'provider_declined'),null,41),'a declined result naming an attempt'),
+    array(fn()=>PaymentExecutionIntegrity::result($resultOf('declined',null,'invented_reason'),null,41),'a declined result with an invented reason'),
+    array(fn()=>PaymentExecutionIntegrity::attempt($attemptOf(702,0,'unavailable','provider_unavailable')),'a non-positive attempt sequence'),
+) as $rejected){
+    $caught=null;try{$rejected[0]();}catch(RuntimeException $error){$caught=$error;}
+    checkout_assert($caught instanceof RuntimeException,$rejected[1].' was accepted as authority');
+}
+echo "Stripe Checkout adapter unit: OK\n";

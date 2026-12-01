@@ -503,7 +503,7 @@ final class PaymentExecutionRule {
 
     /** Execution commands this phase can record. */
     public const OPERATIONS=array('submit_collection','cancel_collection','reconcile_collection');
-    public const COMMAND_STATES=array('authorised','dispatching','completed','refused','conflicted');
+    public const COMMAND_STATES=array('authorised','dispatching','completed','refused','conflicted','declined','requires_action','invalid_request');
     /** [C3-1] Durable per-command dispatch-claim lifecycle (the phase's own mutable execution row).
      * [C5-1] Two terminal members, and they mean different things: `settled` ends a claim whose single
      * call outcome (or reconciled outcome) was adopted, while `released` ends a claim that was ended
@@ -511,10 +511,16 @@ final class PaymentExecutionRule {
      * of §8.3. Both clear `active_claim_slot` and release the subject's live slot. Structural, never a
      * setting. [C7-2] `released` is reached from `claimed` (the pre-lease refusal, before any lease
      * exists) or by the provably call-free no-call abort of a generation-1 `in_flight` claim whose owner
-     * acquired it directly from `claimed`; a takeover generation is never released. */
+     * acquired it directly from `claimed`; a takeover generation is never released. A *non-terminal*
+     * outcome is not a release: `in_flight → claimed` (`releaseForRetry()`) clears the lease and keeps
+     * the live subject slot, so the same immutable command may re-dispatch under its own idempotency key
+     * (§8.2 rule 7) — no other owner can start in the meantime, and a replayed key still converges. */
     public const DISPATCH_STATES=array('claimed','in_flight','settled','released');
-    /** [C2] Terminal results a `payment_execution_results` row may record; `authorised` is never stored. */
-    public const RESULT_STATES=array('completed','refused','conflicted');
+    /** [C2] Terminal results a `payment_execution_results` row may record; `authorised` is never stored.
+     * `completed` is only ever a confirmed provider success: a decline, a required customer action and a
+     * rejected request each keep their own terminal state, and an outcome that answers nothing records no
+     * terminal result at all (it stays retryable under its own idempotency key, §8.2 rule 7). */
+    public const RESULT_STATES=array('completed','refused','conflicted','declined','requires_action','invalid_request');
     public const COMMAND_CONFLICT_REASON='duplicate_command_key_materially_different_payload';
     /** Provider-neutral attempt outcomes: never a provider's own status string. */
     public const OUTCOME_STATES=array('accepted_by_provider','declined','requires_action','unavailable','invalid_request','not_attempted');
@@ -1126,12 +1132,14 @@ by the read model and the Schema 028 verifier's runtime probe):
 3. `payment_execution_results` accepts exactly one row per `execution_command_id`
    (`UNIQUE command_result(execution_command_id)`) and is insert-only: no `updated_at`, no update path,
    no delete path.
-4. A `completed` result must name, in `result_id`, the single attempt row of its own command
-   (`payment_execution_attempts.execution_command_id` must equal `execution_command_id`), and a
-   `refused`/`conflicted` result must name no attempt and must carry the controlled reason code of the
-   gate refusal (§6.4) or of the command-key arbitration that produced it. A result row that violates
-   either rule is corruption: it fails closed, manufactures no settlement and is never silently
-   repaired.
+4. A `completed` result must name, in `result_id`, the attempt row of its own command that the provider
+   actually accepted (`payment_execution_attempts.execution_command_id` must equal
+   `execution_command_id`, and that attempt's `outcome_state` must be `accepted_by_provider`), and a
+   `declined`/`requires_action`/`invalid_request`/`refused`/`conflicted` result must name no attempt and
+   must carry the controlled reason code of the outcome (§5.3), of the gate refusal (§6.4) or of the
+   command-key arbitration that produced it. A result row that violates either rule is corruption — in
+   particular a `completed` row naming a declined attempt — it fails closed, manufactures no settlement
+   and is never silently repaired.
 5. [C3-1] The dispatch claim is the **only** mutable execution row (§12.1): exactly one per command
    (`UNIQUE command_dispatch(execution_command_id)`), at most one live claim per arbitration subject
    (`UNIQUE subject_claim(arbitration_subject_kind, arbitration_subject_id, active_claim_slot)`, with
@@ -1139,14 +1147,14 @@ by the read model and the Schema 028 verifier's runtime probe):
    `released`), `dispatch_state` ∈ `DISPATCH_STATES`, and no command terminal state stored on it.
    A claim whose `dispatch_state` is not a `DISPATCH_STATES` member, or that shares a subject's live
    slot, is corruption and fails closed. A claim whose command already has a result row is corruption
-   too — with **one** permitted exception, [C5-1]: the claim is terminal in `released`, and the result
-   row it coexists with is that command's own `refused` row carrying the `dispatch_descriptor_unavailable`
-   code, written by the single fenced transaction of §8.3. [C7-2] Both release edges produce that one
-   pairing — the pre-lease `claimed → released` refusal and the fence-proven generation-1 no-call abort —
-   and the abort clears `lease_expires_at` in its own statement, so the "released carries no lease" rule
-   below is unchanged. That pairing is exactly what makes the
-   descriptor-refusal path representable without deleting a claim; any other claim carrying, or sharing a
-   command with, a result row fails closed and is never silently repaired.
+   too unless it is **terminal** — [C5-1] a `settled` claim coexists with the single terminal result of
+   the outcome it settled, and a `released` claim coexists only with that command's own `refused` row
+   carrying the `dispatch_descriptor_unavailable` code, written by the single fenced transaction of
+   §8.3. [C7-2] Both release edges produce that one pairing — the pre-lease `claimed → released` refusal
+   and the fence-proven generation-1 no-call abort — and the abort clears `lease_expires_at` in its own
+   statement, so the "released carries no lease" rule below is unchanged. That pairing is exactly what
+   makes the descriptor-refusal path representable without deleting a claim; a *live* claim carrying, or
+   sharing a command with, a result row fails closed and is never silently repaired.
    [C4-1] Its arbitration subject, idempotency-key digest and sealed descriptor columns are
    **write-once**: after the insert, only `dispatch_state`, `claim_generation`, `claim_token_digest`,
    `lease_expires_at`, `settled_at`, `active_claim_slot`, `updated_at` and `updated_by` may ever change.
@@ -1157,15 +1165,28 @@ by the read model and the Schema 028 verifier's runtime probe):
    `in_flight` state carries no `lease_expires_at`, or whose `claimed` or `released` state carries one,
    is corruption and fails closed: it is never dispatched and never silently repaired.
 6. Fields are validated against a locked vocabulary: `result_state` ∈ `RESULT_STATES`, `refused`
-   reasons ∈ the §6.4 refusal codes, `conflicted` reason = `COMMAND_CONFLICT_REASON`.
+   reasons ∈ the §6.4 refusal codes, `conflicted` reason = `COMMAND_CONFLICT_REASON`, and a recorded
+   failed provider outcome carries the controlled attempt reason of the failure it reports.
+7. The result state is **derived** from the provider-neutral outcome, never assumed
+   (`PaymentExecutionRule::resultStateForOutcome()`): `accepted_by_provider` → `completed`,
+   `declined` → `declined`, `requires_action` → `requires_action`, `invalid_request` →
+   `invalid_request`. `unavailable` (an authority, throttling, transport or provider-side failure) and
+   `not_attempted` (no request was issued) are **not terminal** for their command: they record the
+   attempt and no result row, and the claim returns to `claimed` under the same generation's own fence
+   with its live subject slot held (`releaseForRetry()`), so the same immutable command may dispatch
+   again. Because the provider idempotency key is a function of that command row alone, the retry
+   re-sends the same key and the provider deduplicates it: a retry can never authorise a second charge.
+   A command with a recorded terminal result is never re-dispatched — `redrive()` answers from the
+   record — and a replayed key converges on it.
 
-An attempt row is append-only: `attempt_sequence` is `1` for the command's single port invocation,
+An attempt row is append-only: `attempt_sequence` is a positive, monotonically increasing integer per
+command (`1` for its first port invocation, `2…` only for a re-dispatch after a non-terminal outcome),
 `outcome_state` is a `PaymentExecutionRule::OUTCOME_STATES` member, and the raw provider status string
-is never stored — only a controlled reason code. **One command authorises at most one attempt**; there
-is no mutable attempt counter on the command row and no second attempt for a replayed key: a replayed
-key converges on the recorded command — on its result when one exists, or on its pending dispatch claim
-while the dispatch is still unresolved — and never invokes the port again (§8.3). A retry after a
-recorded outcome is always a new command row with a new idempotency key.
+is never stored — only a controlled reason code. **One command authorises at most one mutating provider
+answer**: a replayed key converges on the recorded command — on its result when one exists, or on its
+pending dispatch claim while the dispatch is still unresolved — and never invokes the port again (§8.3).
+A retry after a *recorded terminal outcome* is always a new command row with a new idempotency key; a
+retry after a *non-terminal* outcome stays on the same command and the same key by design.
 
 ### 8.3 Transaction and call discipline (T-D13)
 
@@ -1280,8 +1301,13 @@ recorded outcome is always a new command row with a new idempotency key.
    active_claim_slot = NULL, settled_at = <now> WHERE id = <claim> AND dispatch_state = 'in_flight' AND
    claim_generation = <own generation> AND claim_token_digest = <own token>`), releasing the subject's
    slot for a later command; **only when that update affected exactly one row** does it append the
-   command's single attempt and its terminal result row (`completed`, naming that attempt in `result_id`)
-   in the same transaction, then publish the hook after the commit. [C4-2] A zero-row settlement means
+   attempt and the terminal result row the outcome derives (`completed`, naming that accepted attempt in
+   `result_id`, or the failed outcome's own state with its controlled reason and no attempt link) in the
+   same transaction, then publish the hook after the commit. An outcome that answers nothing
+   (`unavailable`, `not_attempted`) settles no claim and writes no result: the same conditional
+   `in_flight → claimed` release (`releaseForRetry()`, fenced on the same generation, token and live
+   slot) appends the attempt and returns the claim to the retryable state, and only the terminal outcome
+   of a later attempt is ever recorded as a result (§8.2 rule 7). [C4-2] A zero-row settlement means
    the owner has been fenced out — its lease expired and a successor took over — so it records **no**
    attempt and **no** result, discards its in-memory outcome and reports the pending state, because the
    successor's reconciliation with the same deterministic idempotency key is what adopts the provider's
@@ -1389,7 +1415,7 @@ state is `dispatching` it resolves exactly as the recorded claim dictates:
     [C7-2] handing it a capability freshly minted by a non-mutating preflight performed under the
     winner's own fence — a takeover generation always mints its own capability, because the claim is
     already `in_flight` and the generation-1 no-call abort is never available to it — and
-    adopts the reconciled provider state as the command's single attempt (`outcome_state` from
+    adopts the reconciled provider state as the command's next attempt (`outcome_state` from
     `OUTCOME_STATES`, `outcome_reason_code = provider_reconciled`, the provider reference digest when
     reconcile returns one) and settles it through the fenced transaction 2 above. Only when
     reconciliation proves the provider never received the request may the winner issue the original
@@ -2355,7 +2381,8 @@ command, and the only place a command's terminal state is ever stored:
 `PRIMARY KEY(id)`, `UNIQUE uid(uid)`, `UNIQUE command_result(execution_command_id)`,
 `KEY result_state(result_state)`, `KEY result_id(result_id)`.
 `result_state` must be a `RESULT_STATES` member; `authorised` is never stored as a result. A
-`completed` row must name the command's own attempt in `result_id`; `refused`/`conflicted` rows carry
+`completed` row must name the command's own accepted attempt in `result_id`;
+`declined`/`requires_action`/`invalid_request`/`refused`/`conflicted` rows carry
 `result_id IS NULL` and a controlled `reason_code`. The repository layer exposes no update or delete
 method for this table, and the runtime suite proves a second row for one command is rejected by the
 unique index and that no code path rewrites an existing row (§8.2, §17).
@@ -2464,10 +2491,10 @@ declare `id bigint unsigned NOT NULL AUTO_INCREMENT` with `PRIMARY KEY(id)` — 
 | `payment_execution_commands.obligation_id` | NOT NULL | `commercial_offer_obligations.id` | `KEY obligation` | the command's own obligation; ownership re-proven through `CommercialLineageValidator`/`CommercialCommitmentValidator` semantics |
 | `payment_execution_commands.purchase_id` | NULL unless the operation owns it (§8.1) | `commercial_purchases.id` | `KEY purchase` | an unowned selector must be exactly NULL; a foreign-but-valid id is contamination and fails the replay |
 | `payment_execution_commands.collection_intent_id` / `.renewal_cycle_id` | NULL unless the operation owns it (§8.1) | `collection_intents.id` / `renewal_cycles.id` | `KEY intent` / `KEY cycle` | the R2 intent and cycle must be the same row the §6.2 proof resolved; a mismatch is `collection_kind_conflict` / `renewal_cycle_not_collectable` |
-| `payment_execution_attempts.execution_command_id` | NOT NULL | `payment_execution_commands.id` | `UNIQUE attempt_sequence` + `KEY command` | closed by §8.2 rule 3: one attempt per command, and the command's `completed` result must name it |
+| `payment_execution_attempts.execution_command_id` | NOT NULL | `payment_execution_commands.id` | `UNIQUE attempt_sequence` + `KEY command` | a positive, monotonic per-command sequence: `1` for the first port invocation, `2…` only after a non-terminal outcome; the command's `completed` result must name the attempt the provider accepted (§8.2 rules 3 and 7) |
 | `payment_execution_results.execution_command_id` | NOT NULL | `payment_execution_commands.id` | `UNIQUE command_result` | `PaymentExecutionService` only, in transaction 2, under the same command row it just dispatched |
-| `payment_execution_results.result_id` | NULL except for `completed` | `payment_execution_attempts.id` | `KEY result_id` | must be the attempt of the same command; a `refused`/`conflicted` row must keep it NULL (§8.2 rule 3) |
-| `payment_execution_dispatches.execution_command_id` ([C3-1]) | NOT NULL | `payment_execution_commands.id` | `UNIQUE command_dispatch` | written by `PaymentExecutionService` in transaction 1, in the same transaction as the command row it claims; a missing or foreign command id is corruption and is refused, and a claim for a command that already has a result row is corruption (§8.2 rule 5) — [C5-1] except that one permission, the terminal `released` claim the descriptor-refusal transaction of §8.3 writes together with its own `refused` result row |
+| `payment_execution_results.result_id` | NULL except for `completed` | `payment_execution_attempts.id` | `KEY result_id` | must be the accepted attempt of the same command; every other state keeps it NULL (§8.2 rule 3) |
+| `payment_execution_dispatches.execution_command_id` ([C3-1]) | NOT NULL | `payment_execution_commands.id` | `UNIQUE command_dispatch` | written by `PaymentExecutionService` in transaction 1, in the same transaction as the command row it claims; a missing or foreign command id is corruption and is refused, and a live claim for a command that already has a result row is corruption (§8.2 rule 5) — [C5-1] a terminal claim coexists with its own command's single result row: `settled` with the outcome it settled, or `released` with the `refused` row the descriptor-refusal transaction of §8.3 writes beside it |
 | `payment_execution_dispatches.arbitration_subject_id` ([C3-1]) | NOT NULL | the row named by `arbitration_subject_kind`: `collection_intents.id` (kind `collection_intent`) or `commercial_offer_obligations.id` (kind `obligation`) | `UNIQUE subject_claim` (leading columns) + `KEY subject` | kind-scoped: the service re-reads the subject under the account-root lock in the same transaction and refuses a foreign, missing or kind-mismatched id; the unique index over the live slot is what arbitrates two opposing operations for one intent |
 | `payment_provider_event_receipts.payment_provider_account_id` | NULL only when the §9.1 selector did not resolve | `payment_provider_accounts.id` | `KEY provider_account` | written by the controller's pre-parse resolution; NULL is a recorded refusal, never an accepted scope |
 | `payment_provider_events.receipt_id` | NOT NULL | `payment_provider_event_receipts.id` | `KEY receipt` | written by the intake service in the same transaction that recorded the verified receipt (receipt → event → decision) |
@@ -2846,7 +2873,7 @@ webhook path publishes ids only through the existing `platform_outbox` seam.
 | `tests/phase-2a2t-webhook-runtime.php` | valid signature converges; missing/malformed/wrong-key-version/stale/future signature refused with the exact reason and a durable refused receipt; oversized body, wrong method, wrong content type, unknown provider key, unmapped account and unmapped object all refused without information leak; [C2-4] a missing, unknown, ambiguous, inactive or mode-mismatched account selector is refused before parsing with its exact reason and a receipt that records no account; [C2-4] an unselected second account's secret never verifies a request addressed to another account; duplicate identical event converges with no new decision; duplicate with a materially different payload digest preserves the original, records `conflicting_provider_event` and creates no authority; out-of-order `payment_failed` after settlement is `ignored` as `stale_provider_event` and changes nothing; unset worker principal leaves the event durably `received` and a later `drain()` completes it exactly once; [C4-3] an anonymous intake with a valid signature settles the obligation and confirms the R2 pair **only** through the bounded worker principal — the R1 evidence/settlement actor and the decision's `recorded_by` are the principal's user id — while the request's own identity is `0` both before the translation and after the response is produced, and the §8.4 hook observes the caller's restored identity rather than the worker's; a principal holding an extra administrative capability refuses with `payment_worker_principal_required` and settles nothing, records no R1 evidence and confirms no intent or cycle; the worker context is not re-entrant, and an entry attempt while one is active is refused before any identity change; [C8-1] the registered route declares every HTTP method (so a non-`POST` delivery reaches the handler, is receipted as `method_not_allowed` with `405`, records the exact raw body digest and byte count it carried and never becomes an event), and a request refused before parsing — a wrong content type, or an oversized body refused `413` — is receipted with those same exact bytes rather than a zero-byte substitute; [C8-2] an event whose object is actively mapped to one obligation but whose metadata names another is refused `ambiguous_obligation_attribution` with no evidence, and a superseded/detached mapping is refused `unmapped_provider_object` and never attributes evidence; [C8-4] a `drain()` whose re-delivered body keeps the event id but changes the recorded immutable facts appends the controlled conflict decision, leaves the recorded `event_fact_digest` unchanged, keeps the original deferred decision, submits no R1 evidence and never translates the changed facts; [C9-4] an `OPTIONS` delivery is answered by that interception ahead of WordPress's own `OPTIONS` handler and receipted `refused`/`method_not_allowed` with the exact raw body digest and byte count it carried, writing exactly one receipt and never becoming an event, from both registered route shapes, while another route's `OPTIONS` handling and every `POST` delivery are left untouched |
 | `tests/phase-2a2t-secret-runtime.php` | encryption round trip; ciphertext differs from the plaintext; nonce uniqueness across writes; key rotation keeps exactly one active row and preserves history; unknown cipher/key version fails closed; authentication failure records `decrypt_failed` and returns no value; a non-adapter scope cannot reveal; diagnostics/notices/exports/outbox contain `[REDACTED_SECRET]` and never a value; a WordPress salt change fails closed; a full storage scan finds no plaintext secret; [C2-5] the general production write methods reject provider secrets; [C2-6] a NULL account scope cannot be inserted and two active secrets cannot share one scope |
 | `tests/stripe-test-settings-contract.php` | Settings accepts only test-prefixed keys, stores secrets through the fixed Stripe/test vault method, creates an execution-disabled account, masks secret inputs, tests only the Stripe account endpoint, and preserves the production checkout lock |
-| `tests/phase-2a2t-corruption-runtime.php` | mutated execution command (selector shape, amount/currency), [C2-1] a mutated or duplicated `payment_execution_results` row (wrong `result_state`, `result_id` naming a foreign attempt, a second row for one command, a `completed` result with no attempt), [C3-1] a mutated dispatch claim (a claim for a command that already has a result row — [C5-1] other than the single permitted pairing of a terminal `released` claim with its own `refused`/`dispatch_descriptor_unavailable` result, a claim whose `dispatch_state` is not a `DISPATCH_STATES` member, a foreign `execution_command_id`, two live claims sharing one arbitration subject, and a `dispatching` command with no live claim), [C4-1] a mutated sealed descriptor (a tampered ciphertext, a `descriptor_digest` that no longer matches its envelope, an envelope whose sealed binding names another command's key digest, and a descriptor transplanted from another command), [C4-2] a claim whose `claim_generation` was rolled back or forged, and a settlement attempted with a stale generation or token (which must write no attempt and no result for the fenced-out owner), [C3-2] a `payment_provider_account_commands`/`_object_commands` row whose `result_id` is NULL, foreign or names another command's event row, mutated attempt, mutated event fact identity, mutated receipt verification state, corrupted account/mode, forged mapping, [C2-6] a secret row with a foreign or NULL account scope, and [C2-3] a decision row whose recorded R2 states disagree with the R2 tables — each fails closed at the owning boundary, manufactures no settlement/authority, is never silently repaired, and converges after exact restoration |
+| `tests/phase-2a2t-corruption-runtime.php` | mutated execution command (selector shape, amount/currency), [C2-1] a mutated or duplicated `payment_execution_results` row (wrong `result_state`, `result_id` naming a foreign attempt, a second row for one command, a `completed` result with no attempt), [C3-1] a mutated dispatch claim (a live claim for a command that already has a result row — [C5-1] a terminal claim coexisting with its own command's result row (`settled` + the settled outcome, or the single `released` + `refused`/`dispatch_descriptor_unavailable` pairing), a claim whose `dispatch_state` is not a `DISPATCH_STATES` member, a foreign `execution_command_id`, two live claims sharing one arbitration subject, and a `dispatching` command with no live claim), [C4-1] a mutated sealed descriptor (a tampered ciphertext, a `descriptor_digest` that no longer matches its envelope, an envelope whose sealed binding names another command's key digest, and a descriptor transplanted from another command), [C4-2] a claim whose `claim_generation` was rolled back or forged, and a settlement attempted with a stale generation or token (which must write no attempt and no result for the fenced-out owner), [C3-2] a `payment_provider_account_commands`/`_object_commands` row whose `result_id` is NULL, foreign or names another command's event row, mutated attempt, mutated event fact identity, mutated receipt verification state, corrupted account/mode, forged mapping, [C2-6] a secret row with a foreign or NULL account scope, and [C2-3] a decision row whose recorded R2 states disagree with the R2 tables — each fails closed at the owning boundary, manufactures no settlement/authority, is never silently repaired, and converges after exact restoration |
 | `tests/phase-2a2t-failure-runtime.php` | injected write boundary at every owning mutation (command insert, dispatch-claim insert, [C2-1] result insert, receipt insert, event insert, decision insert, [C2-3] R2 intent-confirm step, R2 cycle-confirm step, secret write, secret audit, mapping write, account state write) — each fully rolled back with retry convergence and no partial external-call ambiguity, and no partially applied R2 consequence left invisible; [C3-1] a crash after the claim commit and before the port call (claim `claimed`) and a crash after the port call and before transaction 2 (claim `in_flight` with an expired lease) are each recovered by `redrive()` to exactly one attempt and one settled claim, with the post-call crash reconciled rather than re-issued; [C4-1] a crash between the seal and the claim insert leaves neither a command row nor a claim row and no reachable descriptor; [C4-2] a crash between the fenced settle update and the attempt/result insert leaves the claim terminal with no attempt and no result (a recorded, visible integrity fault that is never silently repaired), while a crash after the port call but before settling leaves the claim `in_flight` for a fenced re-drive, and an owner fenced out before its settlement writes no attempt and no result; [C4-3] a failure raised inside the worker execution context still restores the caller's previous identity, and a decision refused for a §10.1 reason still records the worker principal as its `recorded_by` rather than an anonymous actor |
 | `tests/phase-2a2t-concurrency-runner.sh` | `duplicate_webhook`, `out_of_order_event`, `submit_vs_cancel`, `settlement_vs_attempt`, `mapping_change_vs_intake`, `secret_rotation_vs_intake`, `unrelated_students`, [C2-1] `duplicate_command_replay`, [C2-3] `settlement_vs_r2_consequence`, [C3-1] `submit_vs_cancel_in_flight` (two opposing operations for one intent race the live `subject_claim` slot: exactly one dispatches and the loser is refused durably with `dispatch_in_flight`, never two provider calls), [C3-1] `redrive_after_crash` (a concurrent `redrive()` on an expired `in_flight` claim yields exactly one mutating dispatch and one reconciled attempt, never two calls), [C4-2] `concurrent_expired_lease` — the required round-4 case: two `redrive()` calls observe one expired `in_flight` claim simultaneously; exactly one take-over succeeds (the other's conditional update affects `0` rows, so it writes nothing, calls nothing and reports the pending state), exactly one reconciliation is performed, at most one mutating call is issued, and the command ends with exactly one attempt, one terminal result row and one settled claim; [C4-2] `fenced_settlement_lost` (an owner whose lease is taken over between its call and its settlement records no attempt and no result, and the taker's reconciliation adopts the provider state once); [C7-2] `post_preflight_capability_failure` (two concurrent owners on one generation-1 `in_flight` claim both observe the pre-call capability refusal: exactly one fenced no-call abort affects `1` row, the loser affects `0`, writes nothing and reports the pending state, and the command ends with one refused result, no attempt and no provider call); [C8-3] `duplicate_webhook` is a real delivery race: two workers announce themselves in the gate directory, wait for each other and then submit one provider event identity simultaneously (neither holds a lock), and the verifier proves one recorded event, one decision, exactly one R1 settlement and evidence, one confirmed intent, one collected cycle and no conflict decision — so a worker that loses `UNIQUE provider_event` converges instead of translating; [C8-3] `conflicting_duplicate_webhook` re-delivers the same event identity with materially different recorded facts and proves one event, exactly two decisions of which exactly one is `conflicting_provider_event`, still exactly one R1 settlement/evidence, and a recorded event whose `payload_digest` is one of the two deliveries; [C10-2] `stale_owner_after_lease_expiry` — the owner takes the claim for an owed decision and then lets its own bounded lease lapse while it still owns it: the successor generation takes the claim over and completes the decision, the resumed stale generation is refused by the work-unit gate before its first R1/R2 unit and therefore performs no decision work, no R1/R2 consequence work and no append, and exactly one R1 settlement/evidence, one confirmed intent, one collected cycle, one decision and one settled generation-2 claim remain; [C11-1] `stale_owner_inside_r1_unit` and `stale_owner_inside_r2_unit` — the round-11 cases: the owner stalls *inside* the R1 evidence submission (respectively the R2 collection-intent confirmation) with the window that unit is running inside aged past expiry while the contender delivers the same event, so the contender owns nothing and works nowhere, the stalled generation's unit is rolled back *from inside its own transaction* (the successor's recorded observation shows no R1 evidence and no settlement at all in the R1 case, — after which the successor's own R1 and R2 units apply the ordered consequence exactly once (one confirmed intent, one collected cycle) — and in the R2 case the R1 unit that finished inside its window stays committed while the intent is still `submitted`, the cycle is still `payment_required` and neither a confirmation event nor a confirmation command exists, so that event's deliberately older occurrence instant makes the successor's re-decision the controlled `stale_provider_event` refusal and no generation confirms or collects anything), that generation releases its lapsed claim instead of holding the event, and exactly one R1 evidence/settlement, one decision appended by the successor, one released generation-1 claim and one settled successor claim remain; [C12-1] `stale_owner_at_decision_append` — the round-12 case: the owner completes every R1/R2 work unit of the decision operation and then lets the window it still exclusively holds lapse *at the append seam*, with no successor having taken its claim over, so the fenced `claimed → settled` transition of the append itself is what must refuse it — proven by that owner own generation-1 claim ending `released` with no live slot and by the absence of any generation above 1; the owner appends nothing, reports the event as still owing its decision and releases the live claim it appended nothing to, and the next delivery is the one that completes the event with exactly one decision (the controlled `stale_provider_event` refusal of the obligation the stale generation own committed R1 settlement already covers), while exactly one R1 evidence/settlement, one confirmed intent and one collected cycle stand from the work that generation did inside its window |
 | Adjacent regressions | Phase L, M, M0, N, O, P, Q, R1 and R2 runtime suites re-run green (P and Q only where their pre-existing fixture-order limitations are recorded honestly) |
@@ -3280,8 +3307,8 @@ notification record. It decides no renewal, recovery or refund policy.
 - [C5-1] The descriptor-refusal path is representable and safe: a `claimed` claim whose sealed envelope
   cannot be opened is ended `claimed → released` in the **same fenced transaction** that appends the
   command's `refused`/`dispatch_descriptor_unavailable` result, so the claim is never deleted, the live
-  subject slot is released, §8.2 rule 5 admits exactly that one claim/result pairing, and every other
-  pairing fails closed.
+  subject slot is released, §8.2 rule 5 admits that terminal pairing beside the ordinary
+  `settled`-with-its-own-terminal-result pairing, and a live claim beside a result still fails closed.
 - [C5-2] A takeover can reach a re-issue through a defined fenced path: the winner passes one
   conditional pre-call ownership check that proves its exact `claim_generation` and `claim_token_digest`
   under an unexpired lease (renewing it) and that must affect exactly one row, and only then may it make

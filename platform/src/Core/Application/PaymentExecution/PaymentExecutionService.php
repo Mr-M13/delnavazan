@@ -256,30 +256,48 @@ final class PaymentExecutionService {
         return $affected===1;
     }
 
-    /** Transaction 2: one fenced settlement writes the single attempt and its terminal result row. */
+    /**
+     * Transaction 2: one fenced settlement of the attempt the port just produced.
+     *
+     * The result state is derived from the outcome, never assumed: only a confirmed provider success is
+     * recorded as `completed`, and a decline, a required customer action or a rejected request keeps its
+     * own state. An outcome that answers nothing — the provider was unavailable or was never called —
+     * is *not* terminal: the attempt is recorded against the command and the claim returns to `claimed`
+     * under the same immutable command and the same deterministically re-derivable provider idempotency
+     * key, so a re-dispatch can never be a second charge and the operator never sees a false success.
+     */
     private function settle(int $commandId,int $generation,string $token,PaymentExecutionOutcome $outcome,object $command):array{
         $dispatch=$this->repository->dispatchForCommand($commandId);
         if(!$dispatch)throw new \RuntimeException('payment_execution_command_unowned');
+        $resultState=PaymentExecutionRule::resultStateForOutcome($outcome->outcomeState());
+        $retryable=PaymentExecutionRule::retryableOutcome($outcome->outcomeState());
         $now=PaymentExecutionSupport::now();
         $actor=PaymentExecutionSupport::actor();
         $this->repository->begin();
         try{
-            $affected=$this->repository->settleClaim((int)$dispatch->id,$generation,$token,$now);
+            if($retryable){
+                $affected=$this->repository->releaseForRetry((int)$dispatch->id,$generation,$token,$now);
+            }else{
+                $affected=$this->repository->settleClaim((int)$dispatch->id,$generation,$token,$now);
+            }
             if($affected!==1){
                 // Fenced out: the owner records no attempt and no result; the successor reconciles.
                 $this->repository->rollback();
                 return $this->pending($commandId,null);
             }
             $attemptId=$this->repository->insertAttempt(array(
-                'uid'=>Identifier::uid(),'execution_command_id'=>$commandId,'attempt_sequence'=>1,
+                'uid'=>Identifier::uid(),'execution_command_id'=>$commandId,
+                'attempt_sequence'=>$this->repository->nextAttemptSequence($commandId),
                 'outcome_state'=>$outcome->outcomeState(),'outcome_reason_code'=>$outcome->outcomeReasonCode(),
                 'provider_reference_digest'=>$outcome->providerReference()===null?null:PaymentExecutionIdempotency::reference((string)$outcome->providerReference()),
                 'provider_occurred_at'=>$outcome->providerOccurredAt(),'attempted_at'=>$now,'recorded_at'=>$now,
                 'recorded_by'=>$actor,'created_at'=>$now,'created_by'=>$actor,
             ));
-            $this->repository->insertResult(array(
-                'uid'=>Identifier::uid(),'execution_command_id'=>$commandId,'result_state'=>'completed','result_id'=>$attemptId,
-                'reason_code'=>null,'resulted_at'=>$now,'recorded_at'=>$now,'recorded_by'=>$actor,'created_at'=>$now,'created_by'=>$actor,
+            if(!$retryable)$this->repository->insertResult(array(
+                'uid'=>Identifier::uid(),'execution_command_id'=>$commandId,'result_state'=>$resultState,
+                'result_id'=>$resultState==='completed'?$attemptId:null,
+                'reason_code'=>$resultState==='completed'?null:$outcome->outcomeReasonCode(),
+                'resulted_at'=>$now,'recorded_at'=>$now,'recorded_by'=>$actor,'created_at'=>$now,'created_by'=>$actor,
             ));
             $this->repository->commit();
         }catch(\Throwable $e){
@@ -287,6 +305,7 @@ final class PaymentExecutionService {
             throw $e;
         }
         PaymentExecutionSupport::hook('dzn_phase_2a2t_after_execution_command',$commandId);
+        if($retryable)return $this->pending($commandId,$this->repository->dispatchForCommand($commandId));
         $result=$this->repository->resultForCommand($commandId);
         return $this->view($command,$result);
     }
@@ -526,10 +545,18 @@ final class PaymentExecutionService {
     }
 
     private function pending(int $commandId,?object $claim):array{
+        $attempt=$this->repository->latestAttemptForCommand($commandId);
         return array(
             'execution_command_id'=>$commandId,'derived_state'=>'dispatching','pending'=>true,
             'dispatch_state'=>$claim===null?null:(string)$claim->dispatch_state,
             'claim_generation'=>$claim===null?null:(int)$claim->claim_generation,
+            'attempt_sequence'=>$attempt?(int)$attempt->attempt_sequence:null,
+            'attempt_outcome'=>$attempt?(string)$attempt->outcome_state:null,
+            'attempt_reason_code'=>$attempt?$attempt->outcome_reason_code:null,
+            // Retryable means a recorded non-terminal outcome released the call generation, so redrive()
+            // may dispatch this same command again under its own provider idempotency key.
+            'retryable'=>$attempt!==null&&$claim!==null&&(string)$claim->dispatch_state==='claimed'
+                &&PaymentExecutionRule::retryableOutcome((string)$attempt->outcome_state),
         );
     }
 

@@ -1102,7 +1102,7 @@ final class StudentWorkspaceReadService {
                 "SELECT ob.id,ob.obligation_sequence,ob.sessions_from,ob.sessions_to,ob.sessions_covered,ob.amount_minor,ob.currency,ob.due_at,
                         st.amount_minor settled_amount,st.settled_at,ev.provider_key
                  FROM {$this->p}commercial_offer_obligations ob
-                 LEFT JOIN {$this->p}commercial_obligation_settlements st ON st.obligation_id=ob.id
+                 LEFT JOIN {$this->p}commercial_obligation_settlements st ON st.obligation_id=ob.id AND st.provider_mode IN ('live','manual','platform')
                  LEFT JOIN {$this->p}commercial_payment_evidence ev ON ev.id=st.evidence_id
                  WHERE ob.offer_id=%d ORDER BY ob.obligation_sequence,ob.id",
                 (int) $offer->id
@@ -1118,7 +1118,7 @@ final class StudentWorkspaceReadService {
             }
             $refunded = (int) $wpdb->get_var($wpdb->prepare(
                 "SELECT COALESCE(SUM(amount_minor),0) FROM {$this->p}commercial_payment_evidence
-                 WHERE offer_id=%d AND evidence_kind='refund' AND processing_state='accepted'",
+                 WHERE offer_id=%d AND evidence_kind='refund' AND processing_state='accepted' AND provider_mode IN ('live','manual','platform')",
                 (int) $offer->id
             ));
         }

@@ -135,7 +135,7 @@ $wpdb->insert($p . 'lessons', array(
 $historyLessonId = (int) $wpdb->insert_id;
 $wpdb->insert($p . 'commercial_payment_evidence', array(
     'uid' => '01WS' . strtoupper(substr(hash('sha256', 'payment' . $suffix), 0, 22)), 'reference_code' => null,
-    'provider_key' => 'manual', 'provider_account_digest' => null, 'evidence_reference_digest' => hash('sha256', 'payment-ref'),
+    'provider_key' => 'manual', 'provider_mode' => 'manual', 'provider_account_digest' => null, 'evidence_reference_digest' => hash('sha256', 'payment-ref'),
     'evidence_fact_digest' => hash('sha256', 'payment-fact'), 'evidence_kind' => 'success', 'amount_minor' => 1000,
     'currency' => 'AUD', 'obligation_reference_digest' => null, 'provider_occurred_at' => $now, 'ingested_at' => $now,
     'processing_state' => 'accepted', 'reason_code' => 'runtime_fixture', 'offer_id' => null, 'purchase_id' => null,

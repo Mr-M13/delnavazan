@@ -222,6 +222,7 @@ $crashReservationId = $reservations->insert(array(
 $reservations->commit();
 $crashIngest = (new CommercialPaymentService())->ingest(array(
     'provider_key' => 'manual',
+    'provider_mode' => 'manual',
     'provider_reference' => 'manual:refund:' . $crashUid,
     'evidence_kind' => 'refund',
     'amount_minor' => $crashAmount,

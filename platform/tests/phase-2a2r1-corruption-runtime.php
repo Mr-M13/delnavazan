@@ -432,7 +432,7 @@ $c4Probe('fact.occurrence','commercial_payment_facts',$factI,'occurred_at','%s',
 // A settlement whose evidence link points at another accepted evidence row for the same obligation.
 $syntheticInserted=$wpdb->insert($p.'commercial_payment_evidence',array(
     'uid'=>\Delnavazan\Platform\Core\Support\Identifier::uid(),'reference_code'=>null,'provider_key'=>'synthetic_provider',
-    'provider_account_digest'=>null,'evidence_reference_digest'=>hash('sha256','c4-synthetic-reference'),
+    'provider_mode'=>'live','provider_account_digest'=>null,'evidence_reference_digest'=>hash('sha256','c4-synthetic-reference'),
     'evidence_fact_digest'=>hash('sha256','c4-synthetic-fact'),'evidence_kind'=>'refund','amount_minor'=>(int)$readValue('commercial_payment_evidence',$evidenceI,'amount_minor'),
     'currency'=>(string)$readValue('commercial_payment_evidence',$evidenceI,'currency'),'obligation_reference_digest'=>null,
     'provider_occurred_at'=>(string)$readValue('commercial_payment_evidence',$evidenceI,'provider_occurred_at'),

@@ -33,7 +33,7 @@ final class StudentReceiptController {
                  INNER JOIN {$p}commercial_payment_evidence evidence ON evidence.id=settlement.evidence_id
                  LEFT JOIN {$p}students student ON student.id=offer_row.beneficiary_student_id
                  LEFT JOIN {$p}courses course ON course.id=offer_row.course_id
-                 WHERE settlement.uid=%s",
+                 WHERE settlement.uid=%s AND settlement.provider_mode IN ('live','manual','platform')",
                 $uid
             ));
             if (!$row || (int) $row->beneficiary_student_id !== (int) $principal['id']) wp_die('Receipt unavailable', 404);

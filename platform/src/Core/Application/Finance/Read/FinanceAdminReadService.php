@@ -31,7 +31,7 @@ final class FinanceAdminReadService {
             elseif ($state === 'failed') $counts['failed'] += (int) $row->total;
         }
         $counts['refunded'] = (int) $wpdb->get_var("SELECT COUNT(DISTINCT offer_id) FROM {$this->p}commercial_payment_evidence WHERE evidence_kind='refund' AND offer_id IS NOT NULL");
-        $counts['settled'] = (int) $wpdb->get_var("SELECT COUNT(DISTINCT obligation_id) FROM {$this->p}commercial_obligation_settlements WHERE obligation_id IS NOT NULL");
+        $counts['settled'] = (int) $wpdb->get_var("SELECT COUNT(DISTINCT obligation_id) FROM {$this->p}commercial_obligation_settlements WHERE obligation_id IS NOT NULL AND provider_mode IN ('live','manual','platform')");
         return $counts;
     }
 
@@ -64,6 +64,7 @@ final class FinanceAdminReadService {
              INNER JOIN {$this->p}commercial_offers offer_row ON offer_row.id=evidence.offer_id
              WHERE evidence.provider_key='stripe' AND evidence.evidence_kind='success'
                AND evidence.processing_state='accepted' AND evidence.amount_minor>0
+               AND evidence.provider_mode IN ('live','manual','platform')
                AND evidence.provider_occurred_at>=%s AND evidence.provider_occurred_at<%s
              GROUP BY evidence.currency",
             $period['start'], $period['end']
@@ -77,6 +78,7 @@ final class FinanceAdminReadService {
              FROM {$this->p}commercial_payment_evidence evidence
              WHERE evidence.provider_key='stripe' AND evidence.evidence_kind='refund'
                AND evidence.processing_state='accepted' AND evidence.amount_minor>0
+               AND evidence.provider_mode IN ('live','manual','platform')
                AND evidence.provider_occurred_at>=%s AND evidence.provider_occurred_at<%s
              GROUP BY evidence.currency",
             $period['start'], $period['end']
@@ -92,6 +94,7 @@ final class FinanceAdminReadService {
              INNER JOIN {$this->p}intro_payment_obligations obligation ON obligation.id=event.intro_obligation_id
              WHERE event.provider_key='stripe' AND event.event_kind='payment_succeeded'
                AND event.result_state='accepted' AND event.amount_minor>0
+               AND event.provider_mode IN ('live','manual','platform')
                AND event.provider_occurred_at>=%s AND event.provider_occurred_at<%s
              GROUP BY obligation.currency",
             $period['start'], $period['end']
@@ -104,6 +107,7 @@ final class FinanceAdminReadService {
              INNER JOIN {$this->p}intro_payment_obligations obligation ON obligation.id=event.intro_obligation_id
              WHERE event.provider_key='stripe' AND event.event_kind='refund_recorded'
                AND event.result_state='accepted' AND event.amount_minor>0
+               AND event.provider_mode IN ('live','manual','platform')
                AND event.provider_occurred_at>=%s AND event.provider_occurred_at<%s
              GROUP BY obligation.currency",
             $period['start'], $period['end']
@@ -117,6 +121,7 @@ final class FinanceAdminReadService {
                 INNER JOIN {$this->p}commercial_offers offer_row ON offer_row.id=evidence.offer_id
                 WHERE evidence.provider_key='stripe' AND evidence.evidence_kind='success'
                   AND evidence.processing_state='accepted' AND evidence.amount_minor>0
+                  AND evidence.provider_mode IN ('live','manual','platform')
                   AND evidence.provider_occurred_at>=%s AND evidence.provider_occurred_at<%s
                   AND offer_row.beneficiary_student_id IS NOT NULL
                 UNION
@@ -125,6 +130,7 @@ final class FinanceAdminReadService {
                 INNER JOIN {$this->p}intro_payment_obligations obligation ON obligation.id=event.intro_obligation_id
                 WHERE event.provider_key='stripe' AND event.event_kind='payment_succeeded'
                   AND event.result_state='accepted' AND event.amount_minor>0
+                  AND event.provider_mode IN ('live','manual','platform')
                   AND event.provider_occurred_at>=%s AND event.provider_occurred_at<%s
                   AND obligation.student_id IS NOT NULL
             ) paid_students",
@@ -447,7 +453,7 @@ final class FinanceAdminReadService {
         global $wpdb;
         $limit = max(1, min(100, $limit));
         $rows = $wpdb->get_results(
-            "SELECT settlement.id,settlement.settled_at,settlement.amount_minor,settlement.currency,
+            "SELECT settlement.id,settlement.settled_at,settlement.amount_minor,settlement.currency,settlement.provider_mode,
                     evidence.provider_key,evidence.evidence_kind,evidence.processing_state,evidence.reason_code,
                     offer_row.uid offer_uid,offer_row.reference_code offer_reference,
                     obligation.id obligation_id,obligation.obligation_sequence,obligation.sessions_from,obligation.sessions_to,

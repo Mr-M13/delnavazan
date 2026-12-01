@@ -107,6 +107,7 @@ final class IntroCheckoutReconciliationService {
                     'amount_minor' => (int) $event['amount_minor'],
                     'currency' => strtoupper((string) $event['currency']),
                     'provider_occurred_at' => (string) $event['provider_occurred_at'],
+                    'provider_mode' => $mode,
                 ));
                 if (empty($result['accepted'])) {
                     return $this->decide($obligation, self::DECISION_UNRESOLVED, $this->boundedReason((string) ($result['reason'] ?? '')), $actor);

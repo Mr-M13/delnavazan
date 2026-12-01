@@ -75,7 +75,7 @@ function dzn_r2_fix_refund_evidence(int $offerId,int $obligationId,string $refer
     $offerUid=(string)$wpdb->get_var($wpdb->prepare("SELECT offer_uid FROM {$p}commercial_offers WHERE id=%d",$offerId));
     dzn_r2_fix_assert($sequence>0&&$offerUid!=='','the refund evidence must resolve its own obligation');
     $result=(new CommercialPaymentService())->ingest(array(
-        'provider_key'=>'synthetic_provider','provider_reference'=>'refund-'.$reference,'evidence_kind'=>'refund',
+        'provider_key'=>'synthetic_provider','provider_mode'=>'live','provider_reference'=>'refund-'.$reference,'evidence_kind'=>'refund',
         'amount_minor'=>(string)$amount,'currency'=>$currency,
         'obligation_reference'=>$offerUid.':'.$sequence,'provider_occurred_at'=>gmdate('Y-m-d H:i:s'),
         'evidence_channel'=>'provider_evidence','evidence_reference'=>'refund-evidence-'.$reference,'evidence_at'=>gmdate('Y-m-d H:i:s'),

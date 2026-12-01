@@ -109,7 +109,7 @@ final class FinanceReconciliationController {
         echo '<div class="wrap"><h1>Finance reconciliation</h1>';
         $notice=self::notice();
         if(is_array($notice))echo '<div class="notice '.($notice['ok']?'notice-success':'notice-error').' inline is-dismissible"><p>'.esc_html((string)$notice['message']).'</p></div>';
-        echo '<p>Runs and findings are read-only and repair nothing. An open exception can be resolved with a note; the resolution is audited and changes no amount. A pending Lesson snapshot can instead be retried safely: the retry reuses the one canonical capture command and never double-counts.</p>';
+        echo '<p>Runs and findings are read-only and repair nothing. An open exception can be resolved with a note; the resolution is audited and changes no amount. A blocking finding keeps the Teacher\'s statement refused for the period it covers until that exception is resolved. A pending Lesson snapshot can instead be retried safely: the retry reuses the one canonical capture command and never double-counts.</p>';
         $exceptions=(array)$wpdb->get_results("SELECT reason_code,severity,state,COUNT(*) AS total FROM {$p}finance_exceptions GROUP BY reason_code,severity,state ORDER BY reason_code");
         echo '<h2>Exceptions by reason</h2><table class="widefat"><thead><tr><th>Reason</th><th>Severity</th><th>State</th><th>Count</th></tr></thead><tbody>';
         foreach($exceptions as $row)echo '<tr><td>'.esc_html((string)$row->reason_code).'</td><td>'.esc_html((string)$row->severity).'</td><td>'.esc_html((string)$row->state).'</td><td>'.esc_html((string)$row->total).'</td></tr>';

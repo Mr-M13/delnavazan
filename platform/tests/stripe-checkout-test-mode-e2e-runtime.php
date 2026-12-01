@@ -534,7 +534,8 @@ $claimsBeforeThrottle = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_p
 $attemptsBeforeThrottle = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_execution_attempts");
 $throttled = $signedRequest();
 dzn_checkout_e2e_assert($throttled->get_status() === 429, 'A delivery over the fixed window must be throttled with 429');
-dzn_checkout_e2e_assert(trim((string) $throttled->get_header('Retry-After')) !== '', 'A throttled delivery must name its retry instant');
+$throttledHeaders = $throttled->get_headers();
+dzn_checkout_e2e_assert(isset($throttledHeaders['Retry-After']) && (int) $throttledHeaders['Retry-After'] > 0, 'A throttled delivery must name its retry instant');
 dzn_checkout_e2e_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_event_receipts") === $receiptsBeforeThrottle, 'A throttled delivery must write no receipt');
 dzn_checkout_e2e_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_events") === $eventsBeforeThrottle, 'A throttled delivery must write no event');
 dzn_checkout_e2e_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_event_decisions") === $decisionsBeforeThrottle, 'A throttled delivery must write no decision');

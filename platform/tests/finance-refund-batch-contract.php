@@ -16,6 +16,11 @@ $email = $read('src/Core/Application/Finance/Statements/TeacherStatementEmailSer
 $emailRenderer = $read('src/Core/Application/Finance/Statements/TeacherStatementEmailRenderer.php');
 $templateRule = $read('src/Core/Application/Finance/Statements/StatementTemplateRule.php');
 $refund = $read('src/Core/Application/Finance/ManualRefundService.php');
+$refundPolicy = $read('src/Core/Application/Finance/RefundEvidencePolicy.php');
+$refundAssessment = $read('src/Core/Application/Finance/Reporting/StripeRefundAssessmentService.php');
+$commercialPayment = $read('src/Core/Application/CommercialPaymentService.php');
+$commercialPaymentRepository = $read('src/Core/Infrastructure/Repository/CommercialPaymentRepository.php');
+$commercialRule = $read('src/Core/Application/CommercialRule.php');
 $refundReview = $read('src/Core/Application/RefundReviewService.php');
 $repository = $read('src/Core/Infrastructure/Repository/FinanceStatementRepository.php');
 $rule = $read('src/Core/Application/Finance/FinanceRule.php');
@@ -81,6 +86,26 @@ $assert(str_contains($refund, 'in_array($reasonCode, self::RELEASE_REASON_CODES,
 $assert(!str_contains($refund, "'/^[a-z0-9_]{3,64}$/D', \$reasonCode"), 'The release reason must never be free-text matched');
 $assert(str_contains($refund, 'routeReview(self::reviewRouteReference($reservation), $reviewId)'), 'A manual refund review case must be routed to review_required, never left silently open');
 $assert(str_contains($refund, "routeReview('refund-legacy-review:'"), 'The legacy refund recovery path must not leave an unnotified open review case');
+
+$contains($refundPolicy, array(
+    "OVER_REFUND_REASON = 'refund_exceeds_settlement'", "'countable_minor'", "'over_refund_minor'", "'remaining_minor'",
+), 'The refund rule must name the over-refund and return an explicit, non-floored balance');
+$contains($commercialPayment, array(
+    'RefundEvidencePolicy::assess', 'acceptedRefundTotalForObligation', 'RefundEvidencePolicy::OVER_REFUND_REASON',
+    "'processing_state'=>'rejected'",
+), 'Provider refund ingestion must cap a refund at the settled amount and preserve an over-refund as rejected evidence');
+$contains($commercialPaymentRepository, array(
+    'acceptedRefundTotalForObligation', "evidence_kind='refund'", "processing_state='accepted'",
+), 'The accepted refund total must count only accepted refund evidence');
+$contains($commercialRule, array("'refund_exceeds_settlement'"), 'An over-refund must use the controlled commercial exception vocabulary');
+$contains($refund, array(
+    'refundBalance(', 'over_refund_minor', 'recordOverRefundException', "'manual_refund_over_refund_detected'",
+    'RefundEvidencePolicy::OVER_REFUND_REASON',
+), 'A manual refund must refuse an over-refund explicitly and route it to a commercial exception');
+$contains($refundAssessment, array(
+    'refundBalance(', 'over_refund_minor', "'over_refund_detected'",
+), 'The Stripe refund assessment must report an over-refund instead of a silent zero balance');
+$contains($finance, array("'manual_refund_over_refund_detected'"), 'The operator must read an explicit over-refund sentence');
 $contains($refundReview, array('REFUND_REVIEW_REQUIRED', "'review_required'", 'route_for_review'), 'The provider refund path must keep publishing the review-required intent A1 introduced');
 $contains($finance, array('releaseReasonChoices', 'ManualRefundService::RELEASE_REASON_CODES', 'manual_refund_evidence_already_accepted'), 'The release form must offer the controlled reasons and explain the accepted-evidence refusal');
 $assert(!str_contains($finance, 'value="operator_released"'), 'The release form must never post a free-text release reason');
@@ -91,5 +116,102 @@ $contains($refundReview, array("resolution_note'=>\$note === '' ? null : \$note"
 $assert(!str_contains($staff, 'dzn_manage_refund_reviews'), 'Refund authority must remain administrator-only, not part of the Finance staff bundle');
 $contains($readService, array('refundReviews', 'refunded_minor', 'dzn_view_recurring_authority', 'dzn_view_payment_execution_authority'), 'Refund reads must require the refund/recurring view authority and the canonical payment-execution view authority');
 $contains($finance, array('current_user_can(ManualPaymentSettlementService::VIEW_CAPABILITY)', "current_user_can('dzn_view_recurring_authority')"), 'The refund workspace must not render for an operator holding only one of the two read authorities');
+
+/*
+ * Provider refund behaviour: one refund is one money fact, and a refund can never silently exceed
+ * the settled amount. These are pure unit checks: the rule and the translator write nothing.
+ */
+if (!function_exists('wp_salt')) {
+    function wp_salt(string $scheme = 'auth'): string { return 'finance-refund-batch-contract-key-material'; }
+}
+if (!function_exists('wp_json_encode')) {
+    function wp_json_encode($value, int $flags = 0) { return json_encode($value, $flags); }
+}
+require_once $root . '/src/Core/Application/PaymentExecution/ProviderEventTranslator.php';
+require_once $root . '/src/Core/Application/PaymentExecution/ProviderEventEnvelope.php';
+require_once $root . '/src/Core/Application/PaymentExecution/ProviderVerificationContext.php';
+require_once $root . '/src/Core/Application/PaymentExecution/PaymentExecutionIdempotency.php';
+require_once $root . '/src/Core/Application/PaymentExecution/StripeProviderMode.php';
+require_once $root . '/src/Core/Application/CommercialIdempotency.php';
+require_once $root . '/src/Core/Application/Finance/RefundEvidencePolicy.php';
+require_once $root . '/src/Integrations/Payment/Stripe/StripeEventTranslator.php';
+
+$policyClass = 'Delnavazan\\Platform\\Core\\Application\\Finance\\RefundEvidencePolicy';
+$idempotencyClass = 'Delnavazan\\Platform\\Core\\Application\\CommercialIdempotency';
+$translatorClass = 'Delnavazan\\Platform\\Integrations\\Payment\\Stripe\\StripeEventTranslator';
+$contextClass = 'Delnavazan\\Platform\\Core\\Application\\PaymentExecution\\ProviderVerificationContext';
+$context = new $contextClass('stripe', 1, 'test', 'v1');
+// The translator's verify() path is not exercised here, so the instance is built without the
+// signature verifier (which would need the secret vault). Translation itself is pure.
+$translator = (new ReflectionClass($translatorClass))->newInstanceWithoutConstructor();
+$translate = static function (string $json) use ($translator, $context): object {
+    $events = $translator->translate($json, array(), $context, '2026-12-01 00:00:00');
+    $assertLocal = static function (bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); };
+    $assertLocal(is_array($events) && count($events) === 1, 'Expected exactly one translated refund envelope');
+    return $events[0];
+};
+$refundBody = static function (string $type, string $eventId, array $refund): string {
+    $object = $type === 'charge.refunded'
+        ? array(
+            'id' => 'ch_test_refund_cap', 'object' => 'charge', 'amount' => 10000,
+            'amount_refunded' => (int) $refund['amount'], 'currency' => 'AUD', 'created' => 1700000000,
+            'refunds' => array('data' => array($refund)), 'metadata' => array(),
+        )
+        : $refund;
+    return (string) json_encode(array('id' => $eventId, 'type' => $type, 'livemode' => false, 'data' => array('object' => $object)), JSON_UNESCAPED_SLASHES);
+};
+$refundFact = static function ($envelope) use ($idempotencyClass): array {
+    $reference = (string) ($envelope->evidenceReference() ?? $envelope->eventReference());
+    $providerDigest = $idempotencyClass::providerReference($envelope->providerKey(), $reference);
+    $obligationReference = $envelope->obligationReference();
+    $accountReference = $envelope->providerAccountReference();
+    return array(
+        'reference' => $providerDigest,
+        'fact' => $idempotencyClass::providerFact(array(
+            'provider_key' => $envelope->providerKey(), 'provider_reference_digest' => $providerDigest,
+            'evidence_kind' => 'refund', 'amount_minor' => $envelope->amountMinor(), 'currency' => $envelope->currency(),
+            'obligation_reference_digest' => $obligationReference === null ? null : $idempotencyClass::obligationReference($obligationReference),
+            'provider_occurred_at' => $envelope->providerOccurredAt(),
+            'provider_account_digest' => $accountReference === null ? null : $idempotencyClass::evidence($accountReference),
+            'offer_id' => null, 'obligation_id' => null,
+        )),
+    );
+};
+
+$succeeded = array('id' => 're_test_cap', 'object' => 'refund', 'amount' => 4000, 'currency' => 'AUD', 'status' => 'succeeded', 'created' => 1700000000, 'charge' => 'ch_test_refund_cap');
+$chargeEvent = $translate($refundBody('charge.refunded', 'evt_charge_refunded', $succeeded));
+$createdEvent = $translate($refundBody('refund.created', 'evt_refund_created', $succeeded));
+$updatedEvent = $translate($refundBody('refund.updated', 'evt_refund_updated', $succeeded));
+$assert($chargeEvent->eventType() === 'refund_recorded' && $createdEvent->eventType() === 'refund_recorded' && $updatedEvent->eventType() === 'refund_recorded', 'Every succeeded refund delivery must be recordable refund evidence');
+$assert($chargeEvent->evidenceReference() === 're_test_cap' && $createdEvent->evidenceReference() === 're_test_cap' && $updatedEvent->evidenceReference() === 're_test_cap', 'charge.refunded, refund.created and refund.updated for one refund must share its re_ identity');
+$chargeFact = $refundFact($chargeEvent);
+$createdFact = $refundFact($createdEvent);
+$updatedFact = $refundFact($updatedEvent);
+$assert($chargeFact['reference'] === $createdFact['reference'] && $chargeFact['reference'] === $updatedFact['reference'], 'One refund must have exactly one provider evidence reference');
+$assert($chargeFact['fact'] === $createdFact['fact'] && $chargeFact['fact'] === $updatedFact['fact'], 'Redelivering one refund must not produce a second immutable fact');
+$uniqueRefunds = array($chargeFact['reference'] => $chargeFact['fact']);
+foreach (array($createdFact, $updatedFact) as $duplicate) $uniqueRefunds[$duplicate['reference']] = $duplicate['fact'];
+$assert(count($uniqueRefunds) === 1, 'Duplicate charge.refunded/refund.created/refund.updated deliveries must count as one refund');
+$assert($chargeEvent->amountMinor() === 4000, 'A duplicate refund delivery must not add a second refund amount');
+
+$pending = array_merge($succeeded, array('status' => 'processing'));
+$pendingEvent = $translate($refundBody('refund.created', 'evt_refund_pending', $pending));
+$assert($pendingEvent->eventType() === 'unrecognised_provider_event', 'A refund that has not succeeded is not money returned');
+$assert($pendingEvent->evidenceReference() === 're_test_cap', 'A pending refund keeps its own identity until the status update');
+$succeededUpdate = $translate($refundBody('refund.updated', 'evt_refund_succeeded', array_merge($pending, array('status' => 'succeeded'))));
+$assert($succeededUpdate->eventType() === 'refund_recorded', 'refund.updated must record the money once it succeeds');
+$assert($refundFact($succeededUpdate)['fact'] === $chargeFact['fact'], 'A status-only refund.updated must not change the refund amount identity');
+
+$exactRefund = $policyClass::assess(10000, 0, 10000);
+$assert($exactRefund['accepted'] === true && $exactRefund['countable_minor'] === 10000 && $exactRefund['remaining_minor'] === 0, 'An exact refund must pass and exhaust the balance');
+$partialRefund = $policyClass::assess(10000, 4000, 6000);
+$assert($partialRefund['accepted'] === true && $partialRefund['remaining_minor'] === 0, 'A refund of exactly the remaining balance must pass');
+$overRefund = $policyClass::assess(10000, 0, 12000);
+$assert($overRefund['accepted'] === false && $overRefund['reason_code'] === 'refund_exceeds_settlement', 'An over-refund must be flagged with a controlled reason');
+$assert($overRefund['countable_minor'] === 0 && $overRefund['remaining_minor'] === 10000 && $overRefund['over_refund_minor'] === 2000, 'A rejected over-refund must be preserved but excluded from the total');
+$afterExhaustion = $policyClass::assess(10000, (int) $exactRefund['countable_minor'], 5000);
+$assert($afterExhaustion['accepted'] === false && $afterExhaustion['refunded_minor'] === 10000, 'A second refund after exhaustion must not be subtracted twice');
+$legacyOver = $policyClass::assess(10000, 12000, 0);
+$assert($legacyOver['over_refund_minor'] === 2000 && $legacyOver['remaining_minor'] === 0, 'An existing over-refund must be reported, never floored away');
 
 echo "finance-refund-batch-contract: OK\n";

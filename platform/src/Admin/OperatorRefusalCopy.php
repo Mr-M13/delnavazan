@@ -61,6 +61,7 @@ final class OperatorRefusalCopy {
         'manual_payment_amount_required'              => 'The obligation has no payable amount. Review the offer before recording a payment.',
         'intro_payment_refund_exceeds_amount'         => 'The recorded refunds for this introductory payment already cover the captured amount. Review the payment in Finance before recording another refund.',
         'statement_reversal_required'                 => 'This statement is paid. Reverse the payment before changing its recorded authority.',
+        'statement_owner_mismatch'                    => 'The statement lines do not name the recorded Teacher, so its totals cannot be proved. Nothing was changed; review the statement record.',
     );
 
     /** The sentence for a refusal code, or null when this registry does not own it. */

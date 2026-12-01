@@ -19,7 +19,14 @@ final class FinanceRule {
     /** The rule version recorded on every immutable per-Lesson snapshot. */
     public const SNAPSHOT_RULE_VERSION='finance_snapshot_v1';
     /** The rule version recorded on every statement. */
-    public const STATEMENT_RULE_VERSION='finance_statement_v1';
+    public const STATEMENT_RULE_VERSION='finance_statement_v2';
+    /**
+     * The superseded statement rule version.
+     *
+     * A statement recorded before v2 keeps its own version and is still re-proved from storage with the
+     * v1 digest, so an additive change never invalidates an already recorded statement.
+     */
+    public const STATEMENT_LEGACY_RULE_VERSION='finance_statement_v1';
     /** The rule version recorded on every reconciliation run. */
     public const RECONCILIATION_RULE_VERSION='finance_reconciliation_v1';
     /** U-D4: a snapshot is taken at the recorded occurrence start, never at a wall clock. */
@@ -216,11 +223,27 @@ final class FinanceRule {
     public const EVALUATION_DIGEST_FIELDS=array('lesson_id','disposition','basis_code','lesson_kind','delivery_outcome_id','delivery_state','attendance_state','remedy_class','academy_obligation_id','schedule_version_id','snapshot_id','override_id','policy_key','policy_version');
     /** §10.2: the declared digest field order of a statement line, and of the statement over its lines. */
     public const STATEMENT_LINE_DIGEST_FIELDS=array('lesson_id','disposition','basis_code','snapshot_id','snapshot_correction_id','payability_evaluation_id','rate_id','rate_version','line_amount_minor','currency');
+    /**
+     * §10.2 (v2): the declared digest field order of a statement over its recorded owner, period,
+     * currency, timezone representation and ordered lines.
+     *
+     * The owner and the timezone representation are bound into the digest, so a statement whose
+     * `teacher_id`, recorded zone or rendered period label is changed can never keep every proof green.
+     * Each ordered line also carries its own `teacher_id`, so a line re-owned in storage breaks the
+     * statement digest even though the per-line digest does not declare the owner.
+     */
+    public const STATEMENT_DIGEST_FIELDS=array('teacher_id','period_start_utc','period_end_utc','period_timezone','period_label','currency','statement_version','rule_version','line_count','payable_amount_minor','excluded_archived_count','lines');
+    /**
+     * The v1 field order, kept only so a statement recorded under `finance_statement_v1` can still be
+     * re-proved from storage. It bound neither the owner nor the timezone representation, which is
+     * exactly the gap v2 closes; a v1 row is never re-written into v2 by this change.
+     */
+    public const STATEMENT_LEGACY_DIGEST_FIELDS=array('period_start_utc','period_end_utc','currency','statement_version','rule_version','line_count','payable_amount_minor','excluded_archived_count','lines');
     /** §12.2: the declared digest field order of a snapshot correction. */
     public const CORRECTION_DIGEST_FIELDS=array('snapshot_id','lesson_id','corrected_rate_id','corrected_rate_version','corrected_rate_amount_minor','corrected_currency','corrected_derived_amount_minor','intro_policy_key','intro_policy_version','prior_snapshot_digest');
 
     /**
-     * Durable exception and refusal reasons (contract §5.2.1, 43 members).
+     * Durable exception and refusal reasons (contract §5.2.1, 47 members).
      *
      * Written to `finance_exceptions.reason_code`, to every refused command result, and to a
      * chain/event `reason_code` that records a refusal.
@@ -237,6 +260,7 @@ final class FinanceRule {
         'payability_conflicts_with_delivery_fact','payability_supersession_conflict','payability_override_target_invalid',
         'statement_period_too_long','statement_period_not_elapsed','statement_period_overlap','statement_state_transition_conflict',
         'statement_supersession_required','statement_reversal_required','statement_totals_mismatch','statement_derivation_mismatch',
+        'statement_owner_mismatch',
         'statement_timezone_representation_invalid','statement_payment_instant_invalid','statement_payment_evidence_invalid','lesson_stated_twice','lesson_not_finalised_in_period',
         'currency_mismatch_for_statement','upstream_aggregate_invalid',
     );

@@ -269,14 +269,22 @@ required accounting columns; corrections still use reversals, never edits.
 The page navigation gate is `dzn_access_finance_workspace`, which maps to one of the existing narrow
 capabilities. Each tab and write keeps its own authority:
 
-- Payments: `dzn_view_payment_execution_authority` for reads, `dzn_manage_payment_execution` (plus the canonical `dzn_ingest_commercial_payment_evidence`) for an offline payment, `dzn_view_recurring_authority` for refund reads and `dzn_manage_refund_reviews` for refund evidence/review actions;
+- Payments: `dzn_view_payment_execution_authority` for reads, `dzn_manage_payment_execution` (plus the canonical `dzn_ingest_commercial_payment_evidence`) for an offline standard or introductory payment, `dzn_view_recurring_authority` plus `dzn_view_payment_execution_authority` for refund reads and `dzn_manage_refund_reviews` for refund evidence/review actions;
 - Ledger: `dzn_view_cash_ledger` / `dzn_manage_cash_ledger`;
-- Statements: `dzn_view_finance_authority` for reads, draft/issue/withdraw/supersede, batch generation, email and template writes `dzn_manage_finance_statements`;
+- Statements: `dzn_view_finance_authority` for reads, draft/issue/withdraw/supersede, batch generation, email and template writes `dzn_manage_finance_statements`; recording or reversing a statement settlement additionally requires `dzn_manage_payment_execution`, because it executes a payment rather than managing the statement;
 - Regional prices: `dzn_manage_commercial_catalogue`;
 - Teacher rates/default: `dzn_manage_teacher_rates`;
 - Finance policies: `dzn_manage_finance_policies`;
 - Commercial policies: `dzn_manage_commercial_policies`;
 - Stripe: existing payment-provider/payment-execution capabilities.
+
+Refund review actions keep `dzn_manage_refund_reviews` and intentionally do not require
+`dzn_ingest_commercial_payment_evidence`: a review routes, resolves or dismisses evidence that is
+already recorded, and it never ingests a provider or commercial payment fact. Refund reads still
+need both the refund/recurring view authority and the canonical payment-execution view authority.
+A manual introductory settlement, by contrast, records new payment evidence and therefore needs
+the same `dzn_manage_payment_execution` plus `dzn_ingest_commercial_payment_evidence` pair as a
+standard offline settlement.
 
 Every write is nonce-checked and redirects with a safe result code. Secret Stripe values remain
 write-only and are never returned by the Finance UI.

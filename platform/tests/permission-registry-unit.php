@@ -41,6 +41,13 @@ foreach ($all as $key => $action) {
     }
 }
 
+/* Statement management is not payment execution: paying or reversing a Teacher settlement is a
+   payment-execution act and must never be implied by the statement or the statement-view grant. */
+$fail(!in_array('dzn_manage_payment_execution', $all['finance.statements.statements']['caps'], true), 'Statement management must not grant payment execution');
+$fail(!in_array('dzn_manage_payment_execution', $all['finance.statements.view']['caps'], true), 'Statement viewing must not grant payment execution');
+$fail($all['finance.payments.execute']['caps'] === ['dzn_manage_payment_execution'], 'Payment execution must be its own narrow capability');
+$fail(!in_array('dzn_manage_finance_statements', $all['finance.payments.execute']['caps'], true), 'Payment execution must not grant statement management');
+
 /* Capability projection round-trips for a single-capability permission. */
 $permission = 'diagnostics.health.view';
 $caps = PermissionRegistry::capabilitiesFor([$permission]);

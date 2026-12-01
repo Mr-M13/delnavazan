@@ -11,9 +11,11 @@ use Delnavazan\Platform\Core\Infrastructure\Repository\FinanceStatementRepositor
  * payment event: it appends one `payment_reversed` event that names the payment it reverses,
  * and moves the statement from `paid` to `reversed`. The period becomes live again so a
  * corrected statement can be drafted, issued and paid as a separate settlement.
+ *
+ * A reversal is a payment-execution correction, not statement management, so it requires both
+ * authorities through TeacherStatementDisbursementAuthority.
  */
 final class TeacherStatementReversalService {
-    private const CAPABILITY='dzn_manage_finance_statements';
     private const METHODS=array('manual_bank_transfer','cash','other');
 
     public function __construct(private ?FinanceStatementRepository $statements=null){
@@ -25,7 +27,7 @@ final class TeacherStatementReversalService {
      * @return array{statement_id:int,state:string,reversed_at:string,amount_minor:int,currency:string,method_code:string,account_label:?string,note:?string,idempotent?:bool,command_id:int}
      */
     public function reverse(int $statementId,array $input,string $rawKey):array{
-        FinanceSupport::requireCapability(self::CAPABILITY);
+        TeacherStatementDisbursementAuthority::requireDisbursement();
         if($statementId<1)throw new FinanceRefusalException('finance_parent_not_live','The statement does not exist');
         $actor=FinanceSupport::actor();$now=FinanceSupport::now();$digest=FinanceSupport::key($rawKey);
         $reversedAt=trim((string)($input['reversed_at']??$now));

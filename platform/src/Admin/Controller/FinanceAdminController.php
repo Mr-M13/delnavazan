@@ -19,7 +19,7 @@ use Delnavazan\Platform\Core\Application\Finance\Read\FinanceAdminRedesignReadSe
 use Delnavazan\Platform\Core\Application\Finance\Read\TeacherRateReadService;
 use Delnavazan\Platform\Core\Application\Finance\Read\TeacherStatementReadService;
 use Delnavazan\Platform\Core\Application\Finance\Reporting\{StripeRefundAssessmentService,StudentReceiptsReportService};
-use Delnavazan\Platform\Core\Application\Finance\Statements\{StatementTemplateRule,StatementTemplateService,TeacherStatementBatchService,TeacherStatementBatchWorkflowService,TeacherStatementDisbursementAuthority,TeacherStatementEmailService,TeacherStatementScheduleService};
+use Delnavazan\Platform\Core\Application\Finance\Statements\{StatementPeriod,StatementTemplateRule,StatementTemplateService,TeacherStatementBatchService,TeacherStatementBatchWorkflowService,TeacherStatementDisbursementAuthority,TeacherStatementEmailService,TeacherStatementScheduleService};
 use Delnavazan\Platform\Core\Application\Finance\TeacherStatementService;
 use Delnavazan\Platform\Core\Application\RefundReviewReadService;
 use Delnavazan\Platform\Core\Application\RefundReviewService;
@@ -472,9 +472,16 @@ final class FinanceAdminController {
             $now = gmdate('Y-m-d H:i:s');
             $key = AdminCommandInput::key($_POST, 'finance-statement-' . $operation . '-');
             if ($operation === 'draft') {
-                $start = self::statementDate((string) ($_POST['period_start'] ?? ''));
-                $end = self::statementDate((string) ($_POST['period_end'] ?? ''), true);
-                $result = $service->draft($teacherId, $start, $end, $key);
+                // An operator enters inclusive local calendar dates, not UTC instants. Both statement
+                // entry points interpret them in the period's bound statement timezone, so the same
+                // entered date can never mean one instant here and another in the batch workflow.
+                $binding = StatementPeriod::resolve(new FinancePolicyService(), $now);
+                $period = StatementPeriod::fromLocalDates(
+                    (string) ($_POST['period_start'] ?? ''),
+                    (string) ($_POST['period_end'] ?? ''),
+                    $binding
+                );
+                $result = $service->draft($teacherId, $period['start_utc'], $period['end_utc'], $key, $binding);
                 $args['statement_id'] = (int) $result['statement_id'];
                 $args['finance_result'] = 'statement_drafted';
             } elseif ($operation === 'issue') {
@@ -693,16 +700,37 @@ final class FinanceAdminController {
     /** @return array<string,mixed> */
     private static function workflowPeriod(): array {
         $batch = new TeacherStatementBatchService();
+        $binding = self::carriedPeriodBinding();
         $mode = sanitize_key((string) ($_POST['period_mode'] ?? 'persian_month'));
         if ($mode === 'custom') {
             return $batch->customPeriod(
                 sanitize_text_field((string) ($_POST['period_start'] ?? '')),
-                sanitize_text_field((string) ($_POST['period_end'] ?? ''))
+                sanitize_text_field((string) ($_POST['period_end'] ?? '')),
+                $binding
             );
         }
         $month = sanitize_text_field((string) ($_POST['persian_month'] ?? ''));
         if ($month === '') $month = PersianCalendar::previousMonthForInstant(gmdate('Y-m-d H:i:s'))['key'];
-        return $batch->persianPeriod($month);
+        return $batch->persianPeriod($month, $binding);
+    }
+
+    /**
+     * The timezone binding the operator previewed, carried through the form.
+     *
+     * A posted zone is honoured only when it still names the exact recorded policy version the
+     * preview bound, so the generate/issue/send step can never be steered to an arbitrary zone and a
+     * later policy version can never silently re-mean the reviewed period. A retracted version or a
+     * missing pair falls back to the current policy, which is a new period construction.
+     *
+     * @return array{timezone:?string,timezone_policy_version:?int}|null
+     */
+    private static function carriedPeriodBinding(): ?array {
+        $zone = sanitize_text_field((string) ($_POST['statement_timezone'] ?? ''));
+        $version = absint($_POST['timezone_policy_version'] ?? 0);
+        if ($zone === '' || $version < 1) return null;
+        $recorded = (new FinancePolicyService())->versionRow(FinanceRule::UNSET_POLICY_KEY, $version);
+        if (!$recorded || (string) $recorded->policy_value !== $zone || !in_array((string) $recorded->status, array('active', 'superseded'), true)) return null;
+        return StatementPeriod::binding($zone, $version);
     }
 
     /** Record one administrator-only manual refund and its review case. */
@@ -838,15 +866,6 @@ final class FinanceAdminController {
         }
         wp_safe_redirect(add_query_arg($args, admin_url('admin.php')) . '#statement-schedule');
         exit;
-    }
-
-    /** The statement period is a half-open UTC range: start date 00:00 to the day after the inclusive end. */
-    private static function statementDate(string $date, bool $inclusiveEnd = false): string {
-        if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $date) !== 1) throw new \InvalidArgumentException('statement_period_invalid');
-        $parsed = \DateTimeImmutable::createFromFormat('!Y-m-d', $date, new \DateTimeZone('UTC'));
-        if (!$parsed || $parsed->format('Y-m-d') !== $date) throw new \InvalidArgumentException('statement_period_invalid');
-        if ($inclusiveEnd) $parsed = $parsed->modify('+1 day');
-        return $parsed->format('Y-m-d') . ' 00:00:00';
     }
 
     public static function exportStatement(): void {
@@ -1614,7 +1633,7 @@ final class FinanceAdminController {
         echo '<section class="dzn-finance-settings-section" id="teacher-statement-workflow"><h3>Generate teacher statements</h3>';
         echo '<p>Generate drafts for a completed Persian month or a completed custom range. The preview shows eligible teachers, Lesson lines, applied rate versions, golden-hour bonuses, totals, missing payability evidence and existing statements before anything is written. Draft generation never issues and never sends email.</p>';
         echo '<form method="get" class="dzn-finance-filter"><input type="hidden" name="page" value="' . esc_attr(self::MENU_SLUG) . '"><input type="hidden" name="tab" value="' . esc_attr(self::TAB_STATEMENTS) . '"><input type="hidden" name="workflow_preview" value="1">';
-        echo '<label for="workflow-mode">Period</label><select id="workflow-mode" name="period_mode"><option value="persian_month"' . selected($mode, 'persian_month', false) . '>Completed Persian month (Asia/Tehran)</option><option value="custom"' . selected($mode, 'custom', false) . '>Custom completed date range</option></select>';
+        echo '<label for="workflow-mode">Period</label><select id="workflow-mode" name="period_mode"><option value="persian_month"' . selected($mode, 'persian_month', false) . '>Completed Persian month (statement timezone)</option><option value="custom"' . selected($mode, 'custom', false) . '>Custom completed date range (statement timezone)</option></select>';
         echo '<label for="workflow-month">Persian month <span class="dzn-finance-muted">(YYYY-MM)</span><input id="workflow-month" type="text" name="persian_month" value="' . esc_attr($requestedMonth !== '' ? $requestedMonth : $defaultMonth) . '" pattern="\d{3,4}-(0[1-9]|1[0-2])" placeholder="1405-08"></label>';
         echo '<label for="workflow-start">Custom start<input id="workflow-start" type="date" name="period_start" value="' . esc_attr($requestedStart) . '"></label>';
         echo '<label for="workflow-end">Custom end<input id="workflow-end" type="date" name="period_end" value="' . esc_attr($requestedEnd) . '"></label>';
@@ -1622,7 +1641,10 @@ final class FinanceAdminController {
         if ($previewError !== '') echo '<div class="notice notice-error inline"><p>Preview unavailable: ' . esc_html($previewError) . '.</p></div>';
         if ($preview !== null) {
             echo '<h4>Preview · ' . esc_html((string)$preview['period_label']) . '</h4>';
-            echo '<p class="description">' . esc_html((string)$preview['timezone']) . ' · ' . esc_html((string)$preview['period_start']) . ' → ' . esc_html((string)$preview['period_end']) . ' UTC. Existing live statements are reported, never silently replaced.</p>';
+            $policyNote = (string)($preview['statement_timezone'] ?? '') !== ''
+                ? 'Statement timezone ' . (string)$preview['statement_timezone'] . ' (policy v' . (int)($preview['timezone_policy_version'] ?? 0) . ')'
+                : 'Statement timezone policy is unset: dates are read in ' . (string)$preview['timezone'] . ' and a draft cannot be issued until a timezone is recorded';
+            echo '<p class="description">' . esc_html($policyNote) . ' · ' . esc_html((string)$preview['period_start']) . ' → ' . esc_html((string)$preview['period_end']) . ' UTC. Existing live statements are reported, never silently replaced.</p>';
             echo '<table class="widefat striped dzn-finance-table"><thead><tr><th></th><th>Teacher</th><th>Lessons<br><small>payable / pending / non-payable / archived</small></th><th>Rate versions</th><th>Golden-hour bonus</th><th>Total</th><th>Missing evidence</th><th>Existing statement</th></tr></thead><tbody>';
             if (!$preview['teachers']) echo '<tr><td colspan="8">No Teacher has active Lesson work in this period.</td></tr>';
             foreach ($preview['teachers'] as $teacher) {
@@ -1642,7 +1664,7 @@ final class FinanceAdminController {
             if ($canManage && $preview['teachers']) {
                 echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" id="workflow-generate" class="dzn-finance-inline-form" onsubmit="return confirm(\'Generate draft statements for the selected Teachers? This never issues or emails.\')">';
                 echo '<input type="hidden" name="action" value="dzn_finance_statement_workflow"><input type="hidden" name="workflow_operation" value="generate"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">';
-                echo '<input type="hidden" name="period_mode" value="' . esc_attr((string)$preview['calendar'] === 'custom' ? 'custom' : 'persian_month') . '"><input type="hidden" name="persian_month" value="' . esc_attr((string)$preview['month']) . '"><input type="hidden" name="period_start" value="' . esc_attr((string)($preview['custom_start'] ?? '')) . '"><input type="hidden" name="period_end" value="' . esc_attr((string)($preview['custom_end'] ?? '')) . '">';
+                echo '<input type="hidden" name="period_mode" value="' . esc_attr((string)$preview['calendar'] === 'custom' ? 'custom' : 'persian_month') . '"><input type="hidden" name="persian_month" value="' . esc_attr((string)$preview['month']) . '"><input type="hidden" name="period_start" value="' . esc_attr((string)($preview['custom_start'] ?? '')) . '"><input type="hidden" name="period_end" value="' . esc_attr((string)($preview['custom_end'] ?? '')) . '"><input type="hidden" name="statement_timezone" value="' . esc_attr((string)($preview['statement_timezone'] ?? '')) . '"><input type="hidden" name="timezone_policy_version" value="' . (int)($preview['timezone_policy_version'] ?? 0) . '">';
                 wp_nonce_field('dzn_finance_statement_workflow');
                 echo '<button class="button button-primary">Generate drafts</button><span class="description">Drafts only. Review below, then issue and send separately.</span></form>';
             }
@@ -1660,6 +1682,8 @@ final class FinanceAdminController {
             'period_label' => (string)($result['period_label'] ?? ''),
             'calendar' => (string)($result['calendar'] ?? ''),
             'timezone' => (string)($result['timezone'] ?? ''),
+            'statement_timezone' => (string)($result['statement_timezone'] ?? ''),
+            'timezone_policy_version' => (int)($result['timezone_policy_version'] ?? 0),
             'period_start' => (string)($result['period_start'] ?? ''),
             'period_end' => (string)($result['period_end'] ?? ''),
         );
@@ -1710,6 +1734,8 @@ final class FinanceAdminController {
         echo '<input type="hidden" name="persian_month" value="' . esc_attr($month) . '">';
         echo '<input type="hidden" name="period_start" value="' . esc_attr((string)($period['custom_start'] ?? '')) . '">';
         echo '<input type="hidden" name="period_end" value="' . esc_attr((string)($period['custom_end'] ?? '')) . '">';
+        echo '<input type="hidden" name="statement_timezone" value="' . esc_attr((string)($period['statement_timezone'] ?? '')) . '">';
+        echo '<input type="hidden" name="timezone_policy_version" value="' . (int)($period['timezone_policy_version'] ?? 0) . '">';
     }
 
     /** Collapsible history of generated and custom-period batches. */
@@ -1763,7 +1789,7 @@ final class FinanceAdminController {
         echo '</select><button class="button">View statements</button></form>';
         if ($teacherId < 1) { echo '<p>No active Teacher is available.</p></details>'; return; }
         if (!$statementTimezone['set']) {
-            echo '<div class="notice notice-warning inline"><p><strong>Statement timezone policy is unset.</strong> A draft records the timezone version in force at drafting. Until a timezone is recorded in Finance → Settings → Finance policies, a draft cannot be issued. <a href="' . esc_url(self::tabUrl(self::TAB_SETTINGS) . '#finance-policies') . '">Record the timezone policy</a>.</p></div>';
+            echo '<div class="notice notice-warning inline"><p><strong>Statement timezone policy is unset.</strong> A period is bound to the statement timezone when it is entered and a draft records that binding. Until a timezone is recorded in Finance → Settings → Finance policies, a draft records no period timezone and cannot be issued. <a href="' . esc_url(self::tabUrl(self::TAB_SETTINGS) . '#finance-policies') . '">Record the timezone policy</a>.</p></div>';
         }
         try {
             $statements = (new TeacherStatementReadService())->statements($teacherId);
@@ -1833,7 +1859,10 @@ final class FinanceAdminController {
                 if (!empty($statement['reversal_note'])) $reversalBits[] = (string) $statement['reversal_note'];
                 $action = '<div><small>' . esc_html(implode(' · ', $reversalBits)) . '</small></div>';
             }
-            echo '<tr><td><a href="' . esc_url($url) . '">' . esc_html((string) $statement['statement_id']) . '</a></td><td>' . esc_html((string) $statement['period_start_utc'] . ' → ' . (string) $statement['period_end_utc']) . '</td><td>' . esc_html($state) . '</td><td>' . esc_html((string) $statement['currency']) . '</td><td>' . esc_html(PricingMoney::format((int) $statement['payable_amount_minor'], (string) $statement['currency'])) . '</td><td>' . esc_html((string) $statement['total_line_count']) . '</td><td>' . esc_html((string) ($statement['issued_at'] ?? '—')) . '</td><td>' . $action . '</td></tr>';
+            $periodCell = '<td>' . esc_html((string) $statement['period_start_utc'] . ' → ' . (string) $statement['period_end_utc']) . ' UTC';
+            if ((string) ($statement['period_label'] ?? '') !== '') $periodCell .= '<br><small>' . esc_html((string) $statement['period_label']) . '</small>';
+            $periodCell .= '</td>';
+            echo '<tr><td><a href="' . esc_url($url) . '">' . esc_html((string) $statement['statement_id']) . '</a></td>' . $periodCell . '<td>' . esc_html($state) . '</td><td>' . esc_html((string) $statement['currency']) . '</td><td>' . esc_html(PricingMoney::format((int) $statement['payable_amount_minor'], (string) $statement['currency'])) . '</td><td>' . esc_html((string) $statement['total_line_count']) . '</td><td>' . esc_html((string) ($statement['issued_at'] ?? '—')) . '</td><td>' . $action . '</td></tr>';
         }
         echo '</tbody></table>';
         $statementId = absint($_GET['statement_id'] ?? 0);
@@ -1885,7 +1914,7 @@ final class FinanceAdminController {
         $history = array();
         try { $history = $schedule->history(10); } catch (\Throwable) { $history = array(); }
         echo '<details class="dzn-finance-settings-section" id="statement-schedule"><summary><strong>Persian-month draft-only schedule</strong></summary>';
-        echo '<p>When enabled, a daily worker prepares drafts for the <strong>previous completed Persian month</strong> using Asia/Tehran half-open month boundaries. It never issues or emails a statement automatically; the administrator reviews the ready batch, then issues and sends. Disabled by default. One Persian month is never drafted twice.</p>';
+        echo '<p>When enabled, a daily worker prepares drafts for the <strong>previous completed Persian month</strong> using half-open month boundaries in the statement timezone policy (Asia/Tehran only while that policy is unset). It never issues or emails a statement automatically; the administrator reviews the ready batch, then issues and sends. Disabled by default. One Persian month is never drafted twice.</p>';
         echo '<p><strong>Status:</strong> ' . ($enabled ? 'Enabled' : 'Disabled') . '</p>';
         if ($canManage) {
             echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-inline-form" style="display:inline">'
@@ -2642,7 +2671,8 @@ final class FinanceAdminController {
                     'intro_payment_state_conflict' => 'This introductory obligation can no longer be marked paid in its current state.',
                     'intro_payment_manual_evidence_required' => 'Enter the bank, receipt or other evidence reference for this introductory payment.',
                     'intro_payment_manual_occurred_at_invalid' => 'Enter a valid past-or-present received date.',
-                    'statement_period_invalid' => 'Enter a valid start and end date in UTC.',
+                    'statement_period_invalid' => 'Enter a valid inclusive start and end date in the statement timezone.',
+                    'statement_period_timezone_invalid' => 'The statement timezone policy is not a valid IANA time zone. Record a valid zone in Finance → Settings → Finance policies, then draft the period again.',
                     'statement_required' => 'Choose a statement first.',
                     'statement_operation_invalid' => 'The statement operation was not recognised.',
                     'statement_operation_failed' => 'The statement operation failed. No financial record was changed.',

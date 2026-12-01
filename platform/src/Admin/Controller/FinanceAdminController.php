@@ -2562,6 +2562,7 @@ final class FinanceAdminController {
                     'golden_hour_timezone_invalid' => 'Enter a valid IANA time zone such as Australia/Brisbane.',
                     'golden_hour_weekdays_invalid' => 'Choose at least one valid day of the week.',
                     'golden_hour_window_invalid' => 'Enter valid local start and end times.',
+                    'golden_hour_window_definition_invalid' => 'A recorded golden-hour policy window cannot be read, so the bonus was not calculated. Correct that policy version and try again.',
                     'golden_hour_period_required' => 'Add at least one golden-hour row.',
                     'golden_hour_periods_too_many' => 'Add no more than 12 golden-hour rows.',
                     'golden_hour_period_overlap' => 'Two golden-hour rows overlap on the same day. Adjust the times or days before saving.',

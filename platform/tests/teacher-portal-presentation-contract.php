@@ -168,7 +168,12 @@ namespace {
                 array('reference' => 'BR-2', 'learner' => 'Nobody', 'instrument' => 'Tar', 'when' => '', 'stage_key' => 'teacher_match', 'age' => '۱ ساعت پیش', 'contact' => '', 'email' => '', 'request_id' => 2),
             ),
             'onboarding' => array(array('name' => 'Maryam', 'state' => 'در انتظار بررسی شما', 'outstanding' => array('اطلاعات پروفایل کامل نیست'), 'phone' => '+98 912 000 0000')),
-            'payments' => array(array('statement_id' => 11, 'teacher' => 'Nima', 'teacher_reference' => 'DZN-TCH-11', 'period' => 'آبان ۱۴۰۵', 'amount_minor' => 18500000, 'currency' => 'TOM', 'phone' => '+98 912 000 0001')),
+            'payments' => array(
+                array('statement_id' => 11, 'teacher' => 'Nima', 'teacher_reference' => 'DZN-TCH-11', 'period' => 'آبان ۱۴۰۵', 'amount_minor' => 18500000, 'currency' => 'TOM', 'phone' => '+98 912 000 0001'),
+                // An archived Teacher keeps an issued, unpaid statement: the row must stay on the
+                // list, be marked as archived, and keep its payment action.
+                array('statement_id' => 12, 'teacher' => 'Archived Teacher', 'teacher_reference' => 'DZN-TCH-12', 'period' => 'مهر ۱۴۰۵', 'amount_minor' => 5000000, 'currency' => 'AUD', 'phone' => '', 'archived' => true, 'archived_label' => 'مدرس آرشیوشده'),
+            ),
             'failed' => array(),
         ),
     ));
@@ -178,6 +183,7 @@ namespace {
     $check('the follow-up intro list carries the learner contact so the operator can reach them', str_contains($followupHtml, 'href="tel:+989125550101"') && str_contains($followupHtml, 'href="sms:+989125550101"') && str_contains($followupHtml, 'href="mailto:sara@example.invalid"') && str_contains($followupHtml, 'sara@example.invalid'));
     $check('a follow-up intro row without contact details renders no empty action block', substr_count($followupHtml, 'class="dzn-tp-followup-actions"') === 3);
     $check('the follow-up payment posts through the guarded front-end action', str_contains($followupHtml, 'value="dzn_owner_followup_payment"') && str_contains($followupHtml, 'name="command_key"') && str_contains($followupHtml, 'name="payment_at"') && str_contains($followupHtml, '_wpnonce'));
+    $check('an archived Teacher with an unpaid statement stays on the list, marked and payable', str_contains($followupHtml, 'Archived Teacher') && str_contains($followupHtml, 'مدرس آرشیوشده') && str_contains($followupHtml, 'name="statement_id" value="12"') && str_contains($followupHtml, 'name="statement_id" value="11"'));
 
     // 1c. Attendance confirmation is a fallback: Meet-confirmed classes must not show it.
     $autoClass = $class(array('completion_available' => false, 'completion_completed' => false, 'completion_claimed' => false, 'temporal_state' => 'ended', 'attendance_evidence' => array('state' => 'confirmed', 'minutes' => 25, 'threshold_minutes' => 20, 'reason' => 'overlap_confirmed')));

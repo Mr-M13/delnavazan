@@ -226,6 +226,30 @@ $contains($reconciliation, array(
 ), 'An open Finance exception must be resolvable through the audited reconciliation authority');
 $assert(!str_contains($reconciliation, '$wpdb->update') && !str_contains($reconciliation, '$wpdb->insert'), 'The reconciliation surface must not write exception rows directly');
 
+// §10.2 ownership binding: a statement's derivation binds its owner and recorded timezone, every line
+// must name the statement's own Teacher, and the teacher read seam never selects a foreign line.
+$statementIntegrity = $read('src/Core/Application/Finance/Integrity/FinanceStatementIntegrity.php');
+$financeRule = $read('src/Core/Application/Finance/FinanceRule.php');
+$contains($financeRule, array(
+    "STATEMENT_DIGEST_FIELDS=array('teacher_id','period_start_utc'",
+    "'period_timezone','period_label'",
+    "STATEMENT_LEGACY_DIGEST_FIELDS=array('period_start_utc'",
+    "STATEMENT_LEGACY_RULE_VERSION='finance_statement_v1'",
+), 'The statement derivation must bind the owner and timezone while keeping the legacy v1 field set');
+$contains($statementIntegrity, array(
+    "'statement_owner_mismatch'",
+    'public static function derivationVersion',
+    'public static function recordedDerivationDigest',
+    'public static function ownershipDiagnostic',
+), 'The statement integrity proof must refuse a foreign line owner and re-prove each recorded digest version');
+$contains($statementRead, array(
+    'line.teacher_id=%d',
+    'statement_owner_mismatch',
+    'public function ownershipMismatches',
+), 'The teacher read seam must filter by the line owner and expose an identity-only ownership diagnosis');
+$assert(preg_match('/SELECT COUNT\(\*\) FROM \{\$p\}finance_statement_lines WHERE statement_id=%d AND teacher_id<>%d/', $statementRead) === 1, 'The ownership conflict must be counted without reading any amount');
+$contains($statementController, array('ownershipMismatches', 'statement_owner_mismatch'), 'The admin statement surface must diagnose an ownership conflict without amounts');
+
 // A rendered `command_key` is the command's idempotency key: the handler must use the posted value,
 // not mint a fresh UUID that turns a double-click or retry into a second command.
 $screen = $read('src/Admin/Controller/ScreenController.php');

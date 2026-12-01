@@ -38,7 +38,16 @@ final class FinanceStatementController {
         self::teacherSelector($teacherId,$options);
         if($teacherId<1){echo '<p>No Teacher is available for statement review.</p></div>';return;}
         $service=new TeacherStatementReadService();
-        $rows=$service->statements($teacherId);
+        try{
+            $rows=$service->statements($teacherId);
+        }catch(\Throwable $error){
+            // A statement whose lines name another Teacher fails the list proof closed. The
+            // administrator still gets an identity-only diagnosis instead of a blank page.
+            if(trim($error->getMessage())!=='statement_owner_mismatch')throw $error;
+            self::renderOwnershipMismatches($service,$teacherId);
+            echo '</div>';
+            return;
+        }
         if(!$rows){echo '<p>No statement has been drafted for this Teacher.</p></div>';return;}
         echo '<table class="widefat striped"><thead><tr><th>Statement</th><th>Period</th><th>State</th><th>Payable</th><th>Lines</th><th>Pending</th><th>Excluded</th></tr></thead><tbody>';
         foreach($rows as $row){
@@ -74,11 +83,34 @@ final class FinanceStatementController {
                     }
                     echo '</tbody></table>';
                 }
-            }catch(\Throwable){
-                echo '<p class="notice notice-error">Statement reconciliation is unavailable for this record. No repair was attempted.</p>';
+            }catch(\Throwable $error){
+                if(trim($error->getMessage())==='statement_owner_mismatch'){
+                    echo '<p class="notice notice-error">This statement records lines owned by a different Teacher, so its reconciliation cannot be proved. No amount is shown and nothing was changed.</p>';
+                }else{
+                    echo '<p class="notice notice-error">Statement reconciliation is unavailable for this record. No repair was attempted.</p>';
+                }
             }
         }
         echo '</div>';
+    }
+    /**
+     * Identity-only diagnosis for a Teacher whose recorded statement lines name another Teacher.
+     *
+     * The list proof fails closed on that conflict, so this renders the conflict instead of a blank page:
+     * the statement version, its period, its recorded owner and the offending line sequences and owners.
+     * No amount, rate or lesson label is read, so no compensation is exposed, and nothing is repaired.
+     */
+    private static function renderOwnershipMismatches(TeacherStatementReadService $service,int $teacherId):void{
+        try{$mismatches=$service->ownershipMismatches($teacherId);}catch(\Throwable){$mismatches=array();}
+        echo '<p class="notice notice-error">At least one statement of this Teacher records lines owned by a different Teacher, so its totals cannot be proved. No amount is shown and nothing was changed.</p>';
+        if(!$mismatches)return;
+        echo '<table class="widefat striped"><thead><tr><th>Statement</th><th>Period</th><th>Recorded Teacher</th><th>Line sequences owned by another Teacher</th><th>Named Teacher ids</th></tr></thead><tbody>';
+        foreach($mismatches as $mismatch){
+            $sequences=implode(', ',array_map('strval',(array)$mismatch['mismatched_line_sequences']));
+            $owners=implode(', ',array_map('strval',(array)$mismatch['mismatched_line_teacher_ids']));
+            echo '<tr><td>Statement v'.esc_html((string)$mismatch['statement_version']).'</td><td>'.esc_html(self::shortDate((string)$mismatch['period_start_utc']).' → '.self::shortDate((string)$mismatch['period_end_utc'])).'</td><td>'.esc_html((string)$mismatch['statement_teacher_id']).'</td><td>'.esc_html($sequences).'</td><td>'.esc_html($owners).'</td></tr>';
+        }
+        echo '</tbody></table>';
     }
     /**
      * Teacher-scoped statement download: renders one of the authenticated Teacher's own statements using

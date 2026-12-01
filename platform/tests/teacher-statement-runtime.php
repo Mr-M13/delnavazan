@@ -21,6 +21,7 @@ use Delnavazan\Platform\Core\Application\CanonicalLessonDeliveryService;
 use Delnavazan\Platform\Core\Application\Finance\{FinancePolicyService, GoldenHourPolicyService, GoldenHourRule, LessonFinanceSnapshotService, LessonPayabilityService, TeacherStatementService};
 use Delnavazan\Platform\Core\Application\Finance\Pricing\PricingMoney;
 use Delnavazan\Platform\Core\Application\Finance\Read\TeacherStatementReadService;
+use Delnavazan\Platform\Core\Application\Finance\Integrity\FinanceStatementIntegrity;
 use Delnavazan\Platform\Core\Application\Finance\Statements\{TeacherStatementEmailService,TeacherStatementPaymentService};
 
 global $wpdb;
@@ -170,6 +171,33 @@ dzn_u_fix_assert(!in_array($statementId, $ownB, true), 'Teacher B must not see T
 $denied = false;
 try { $read->statementLines($statementId); } catch (\Throwable $e) { $denied = true; }
 dzn_u_fix_assert($denied, 'Teacher B must be denied Teacher A statement lines');
+
+/* ---------------------------------------------------------------- line owner binding */
+// A recorded line that names another Teacher is an ownership conflict. The admin proof refuses it, the
+// teacher read seam never hands those lines to any Teacher, and the administrator can diagnose it with
+// identity only — no amount is ever read.
+$ownerLineId = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}finance_statement_lines WHERE statement_id=%d ORDER BY line_sequence,id LIMIT 1", $statementId));
+$ownerLineTeacher = (int) $wpdb->get_var($wpdb->prepare("SELECT teacher_id FROM {$p}finance_statement_lines WHERE id=%d", $ownerLineId));
+dzn_u_fix_assert($ownerLineId > 0 && $ownerLineTeacher === $teacherA, 'the fixture line must start owned by Teacher A');
+$wpdb->update($p . 'finance_statement_lines', array('teacher_id' => $teacherB), array('id' => $ownerLineId));
+$ownerProof = ''; try { FinanceStatementIntegrity::assertTotals($statementId); } catch (\Throwable $e) { $ownerProof = trim($e->getMessage()); }
+dzn_u_fix_assert($ownerProof === 'statement_owner_mismatch', 'the admin proof must refuse a statement line owned by another Teacher');
+wp_set_current_user($userA);
+$ownerRead = ''; try { $read->statementLines($statementId, true); } catch (\Throwable $e) { $ownerRead = trim($e->getMessage()); }
+dzn_u_fix_assert($ownerRead === 'statement_owner_mismatch', 'Teacher A must never read a line that names Teacher B');
+$ownerRows = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_statement_lines WHERE statement_id=%d AND teacher_id=%d", $statementId, $teacherB));
+dzn_u_fix_assert($ownerRows === 1, 'the foreign line is still recorded, so the refusal is a proof failure and never a silent drop');
+wp_set_current_user(1);
+$ownership = $read->ownershipMismatches($teacherA);
+dzn_u_fix_assert(count($ownership) === 1 && (int) $ownership[0]['statement_id'] === $statementId, 'the admin diagnosis must name the conflicting statement');
+dzn_u_fix_assert($ownership[0]['mismatched_line_count'] === 1 && $ownership[0]['mismatched_line_teacher_ids'] === array($teacherB), 'the admin diagnosis must name the foreign line owner');
+foreach (array('payable_amount_minor', 'line_amount_minor', 'amount_minor', 'rate_amount_minor') as $amountKey) {
+    dzn_u_fix_assert(!array_key_exists($amountKey, $ownership[0]), 'the admin ownership diagnosis must carry no amount: ' . $amountKey);
+}
+$wpdb->update($p . 'finance_statement_lines', array('teacher_id' => $ownerLineTeacher), array('id' => $ownerLineId));
+FinanceStatementIntegrity::assertTotals($statementId);
+wp_set_current_user($userA);
+dzn_u_fix_assert(count($read->statementLines($statementId, true)) === 3, 'restoring the recorded owner must restore the teacher read');
 
 // An invalid statement id must be denied for the owner too.
 wp_set_current_user($userA);

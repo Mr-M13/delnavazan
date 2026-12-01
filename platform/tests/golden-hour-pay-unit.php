@@ -8,14 +8,20 @@ $root = dirname(__DIR__);
 require_once $root . '/src/Core/Application/AcademyDemandWindowRule.php';
 require_once $root . '/src/Core/Application/Finance/Pricing/PricingMoney.php';
 require_once $root . '/src/Core/Application/Finance/GoldenHourRule.php';
+require_once $root . '/src/Core/Application/Finance/FinanceRefusalException.php';
+require_once $root . '/src/Core/Application/Finance/GoldenHourWindowDefinition.php';
 require_once $root . '/src/Core/Application/Finance/GoldenHourWindowResolver.php';
 require_once $root . '/src/Core/Application/Finance/GoldenHourCalculator.php';
 require_once $root . '/src/Core/Application/Finance/GoldenHourAreaResolver.php';
 require_once $root . '/src/Core/Application/Finance/GoldenHourTeacherWindowProjection.php';
+require_once $root . '/src/Core/Application/Finance/GoldenHourPayService.php';
 
+use Delnavazan\Platform\Core\Application\Finance\FinanceRefusalException;
 use Delnavazan\Platform\Core\Application\Finance\GoldenHourAreaResolver;
 use Delnavazan\Platform\Core\Application\Finance\GoldenHourCalculator;
+use Delnavazan\Platform\Core\Application\Finance\GoldenHourPayService;
 use Delnavazan\Platform\Core\Application\Finance\GoldenHourRule;
+use Delnavazan\Platform\Core\Application\Finance\GoldenHourWindowDefinition;
 use Delnavazan\Platform\Core\Application\Finance\GoldenHourTeacherWindowProjection;
 
 $failures = array();
@@ -91,6 +97,12 @@ $foldPolicy['start'] = '01:00';
 $foldPolicy['end'] = '02:00';
 $foldProjection = GoldenHourTeacherWindowProjection::forPolicy($foldPolicy, 'UTC', new \DateTimeImmutable('2026-10-25 00:00:00', new \DateTimeZone('UTC')), 1, true);
 $check($foldProjection['days'][0]['total_minutes'] === $foldFirst['eligible_minutes'], 'The calculator and the Teacher projection must agree on the repeated fall-back hour.');
+
+// The shared window validation must not change either daylight-saving rule.
+$validatedGap = GoldenHourCalculator::calculate(4000, '2026-03-29 00:00:00', '2026-03-29 03:00:00', array($window('01:00','02:00',2000,array(7))), 'Europe/London', 'policy version 3');
+$check($validatedGap['eligible_minutes'] === 0 && $validatedGap['bonus_minor'] === 0 && $validatedGap['eligible_seconds'] === $gapLesson['eligible_seconds'], 'Validating the window shape must not change the spring-forward gap rule.');
+$validatedFold = GoldenHourCalculator::calculate(4000, '2026-10-25 00:00:00', '2026-10-25 02:00:00', array($window('01:00','02:00',2000,array(7))), 'Europe/London', 'policy version 3');
+$check($validatedFold === $foldFirst, 'Validating the window shape must not change the repeated fall-back hour.');
 
 // Additional global Iran window: each window keeps its own timezone.
 $multi = GoldenHourCalculator::calculate(4000, '2026-10-05 12:30:00', '2026-10-05 13:30:00', array(
@@ -296,6 +308,86 @@ $allZeroProjection = GoldenHourTeacherWindowProjection::forPolicy($allZeroPolicy
 $check($allZeroProjection['state'] === 'inactive' && $allZeroProjection['percentage_label'] === '0', 'An all-zero policy must stay inactive at 0%.');
 $allZeroPay = GoldenHourCalculator::calculate(4000, $mixedInstant, '2026-10-05 19:30:00', array($window('22:00','23:00',0,array(1,2,3,4,5,6,7))), 'Asia/Tehran');
 $check($allZeroPay['bonus_minor'] === 0 && $allZeroPay['total_minor'] === 4000, 'An all-zero policy must pay exactly the base amount.');
+
+// A stored window definition may be blank or malformed. It is an unreadable record, not "no bonus",
+// so it is refused with one controlled code that names the policy version and the window. It is
+// never a native date-parsing error and never a silent zero.
+$recordedDetail = static function (mixed $definitions, int $eligibleSeconds): array {
+    return array(
+        'lesson_id' => 4242, 'snapshot_id' => 99, 'snapshot_correction_id' => 0,
+        'policy_setting_version' => 3, 'global_policy_setting_version' => 2,
+        'policy_timezone' => 'Asia/Tehran',
+        'lesson_starts_at_utc' => '2026-10-05 12:30:00', 'lesson_ends_at_utc' => '2026-10-05 13:30:00',
+        'eligible_seconds' => $eligibleSeconds, 'eligible_minutes' => intdiv($eligibleSeconds, 60),
+        'window_definitions' => $definitions,
+        'calculation_outcome' => $eligibleSeconds > 0 ? 'bonus_applied' : 'no_eligible_overlap',
+        'review_reason' => null,
+    );
+};
+$readableWindow = array('source'=>'GLOBAL_IRAN','timezone'=>'Asia/Tehran','weekdays'=>array(1,2,3,4,5,6,7),'start'=>'16:00','end'=>'21:00','bonus_basis_points'=>2000);
+foreach (array(
+    'blank start' => array(array('start'=>'','end'=>'21:00') + $readableWindow),
+    'blank end' => array(array('end'=>'') + $readableWindow),
+    'unreadable start' => array(array('start'=>'quarter past four') + $readableWindow),
+    'zero-length window' => array(array('start'=>'16:00','end'=>'16:00') + $readableWindow),
+    'missing weekdays' => array(array('weekdays'=>array()) + $readableWindow),
+    'unknown timezone' => array(array('timezone'=>'Not/AZone') + $readableWindow),
+    'not a window' => array('16:00-21:00'),
+) as $case => $definitions) {
+    $refusal = null;
+    try {
+        GoldenHourPayService::recordedCalculation($recordedDetail($definitions, 3600), 4000);
+        $failures[] = 'An unreadable recorded window must be refused: ' . $case;
+    } catch (FinanceRefusalException $error) {
+        $refusal = $error;
+    } catch (Throwable $error) {
+        $failures[] = 'An unreadable recorded window surfaced as ' . get_class($error) . ': ' . $case;
+    }
+    if ($refusal === null) continue;
+    $check($refusal->reasonCode() === GoldenHourWindowDefinition::REFUSAL_CODE, 'The refusal must use the declared golden-hour window code: ' . $case);
+    $check(str_contains($refusal->summary(), 'policy version 3') && str_contains($refusal->summary(), 'window 1'), 'The refusal must name the policy version and the window: ' . $case);
+}
+$blankRefusal = null;
+try {
+    GoldenHourPayService::recordedCalculation($recordedDetail(array(array('start'=>'','end'=>'') + $readableWindow), 3600), 4000);
+} catch (FinanceRefusalException $error) {
+    $blankRefusal = $error;
+}
+$check($blankRefusal !== null && str_contains($blankRefusal->summary(), 'start=<blank>'), 'A blank window must be named as blank in the refusal, never omitted.');
+
+// The same malformed window is refused by the calculator before a single bonus minute is measured.
+$calculatorRefusal = null;
+try {
+    GoldenHourCalculator::calculate(4000, '2026-10-05 12:30:00', '2026-10-05 13:30:00', array($window('', '21:00', 2000)), 'Asia/Tehran', 'policy version 3');
+} catch (FinanceRefusalException $error) {
+    $calculatorRefusal = $error;
+} catch (Throwable $error) {
+    $failures[] = 'The calculator surfaced ' . get_class($error) . ' instead of the declared refusal.';
+}
+$check($calculatorRefusal !== null && $calculatorRefusal->reasonCode() === GoldenHourWindowDefinition::REFUSAL_CODE, 'The calculator must refuse an invalid range before computing any bonus.');
+
+// A readable recorded definition still pays exactly as before.
+$recordedPaid = GoldenHourPayService::recordedCalculation($recordedDetail(array($readableWindow), 3600), 4000);
+$check($recordedPaid['bonus_minor'] === 800 && $recordedPaid['total_minor'] === 4800 && $recordedPaid['eligible_minutes'] === 60, 'A readable recorded window must still pay its committed bonus.');
+$check($recordedPaid['outcome'] === GoldenHourRule::OUTCOME_APPLIED && count($recordedPaid['window_definitions']) === 1, 'A readable recorded window must keep its definition and applied outcome.');
+$recordedPartial = GoldenHourPayService::recordedCalculation($recordedDetail(array(array('start'=>'15:30','end'=>'16:30') + $readableWindow), 1800), 4000);
+$check($recordedPartial['bonus_minor'] === 400 && $recordedPartial['eligible_minutes'] === 30, 'A readable recorded window must keep its proportional result.');
+
+// A detail that already recorded zero eligible seconds restates zero from its own facts; it never
+// needs an invented window and never reports a paying bonus.
+$recordedZero = GoldenHourPayService::recordedCalculation($recordedDetail(null, 0), 4000);
+$check($recordedZero['bonus_minor'] === 0 && $recordedZero['total_minor'] === 4000 && $recordedZero['window_definitions'] === null, 'A recorded zero-overlap detail must restate zero without inventing a window.');
+$check($recordedZero['outcome'] === 'no_eligible_overlap', 'A recorded zero-overlap detail must keep its recorded outcome.');
+$check(GoldenHourWindowDefinition::normalizeList(array(), 'policy version 3') === array(), 'A recorded empty definition list is a real record, not an unreadable one.');
+
+// The migration may restore only the exact legacy window its own breakdown recorded.
+$legacyBreakdown = array(array('basis_points'=>2000,'seconds'=>3600,'minutes'=>60,'bonus_minor'=>800,'window_start'=>'16:00','window_end'=>'21:00','weekdays'=>array(1,2,3,4,5)));
+$restored = GoldenHourWindowDefinition::fromBreakdown($legacyBreakdown, 'AU', 'Australia/Brisbane');
+$check($restored === array(array('source'=>'AU','timezone'=>'Australia/Brisbane','weekdays'=>array(1,2,3,4,5),'start'=>'16:00','end'=>'21:00','bonus_basis_points'=>2000)), 'The migration must restore exactly the legacy window its breakdown recorded.');
+$check(GoldenHourWindowDefinition::fromBreakdown(array(array('basis_points'=>2000,'seconds'=>3600,'minutes'=>60,'bonus_minor'=>800,'window_start'=>'','window_end'=>'21:00','weekdays'=>array(1))), 'AU', 'Australia/Brisbane') === null, 'A blank legacy window must be reported, never invented.');
+$check(GoldenHourWindowDefinition::fromBreakdown(array(), 'AU', 'Australia/Brisbane') === null, 'An empty breakdown cannot name a window and must not be reconstructed.');
+$check(GoldenHourWindowDefinition::fromBreakdown($legacyBreakdown, 'AU', '') === null, 'A missing recorded timezone must not be replaced by a default.');
+$check(GoldenHourWindowDefinition::fromBreakdown(array(array('basis_points'=>2000,'seconds'=>60,'minutes'=>1,'bonus_minor'=>13)), 'GLOBAL_IRAN', 'Asia/Tehran') === null, 'A breakdown that never recorded its times must not be reconstructed from a guess.');
 
 if ($failures !== array()) {
     fwrite(STDERR, "Golden-hour pay unit failures:\n - " . implode("\n - ", $failures) . "\n");

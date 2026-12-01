@@ -258,7 +258,7 @@ final class GoldenHourRule {
         return $rules;
     }
 
-    /** @param list<array{weekdays:list<int>,start:string,end:string}> $rules */
+    /** @param list<array{weekdays:list<int>,start:string,end:string,effective_from:string}> $rules */
     private static function assertNoOverlaps(array $rules): void {
         $intervals = array();
         foreach ($rules as $index => $rule) {
@@ -275,19 +275,114 @@ final class GoldenHourRule {
         foreach ($intervals as $left) {
             foreach ($intervals as $right) {
                 if ($left[0] === $right[0]) continue;
-                if ($left[1] < $right[2] && $right[1] < $left[2]) throw new \InvalidArgumentException('golden_hour_period_overlap');
+                if (!($left[1] < $right[2] && $right[1] < $left[2])) continue;
+                // A later row for the identical window succeeds the earlier row at its own effective
+                // instant, so the two never co-exist; that is succession, not an overlap. Two rows for
+                // the same window at the same instant are still refused as ambiguous.
+                if (self::sameWindow($rules[$left[0]], $rules[$right[0]]) && (string) $rules[$left[0]]['effective_from'] !== (string) $rules[$right[0]]['effective_from']) continue;
+                throw new \InvalidArgumentException('golden_hour_period_overlap');
             }
         }
     }
 
+    /** Whether two rows describe the identical local window: same weekdays, start and finish. */
+    private static function sameWindow(array $left, array $right): bool {
+        if ((string) ($left['start'] ?? '') !== (string) ($right['start'] ?? '')) return false;
+        if ((string) ($left['end'] ?? '') !== (string) ($right['end'] ?? '')) return false;
+        $days = static function (array $rule): array {
+            $value = array_values(array_unique(array_map('intval', (array) ($rule['weekdays'] ?? array()))));
+            sort($value, SORT_NUMERIC);
+            return $value;
+        };
+        return $days($left) === $days($right);
+    }
+
+    /**
+     * The rows in force at an occurrence instant.
+     *
+     * A row is in force from its own effective_from until an identical-window successor begins. The
+     * successor closes its predecessor instead of stacking with it, so a later policy may lower a
+     * percentage without the earlier, larger percentage winning the calculator's per-minute maximum.
+     *
+     * @param list<array<string,mixed>> $rules
+     * @return list<array<string,mixed>>
+     */
+    public static function rulesAt(array $rules, string $atUtc): array {
+        if (!self::utc($atUtc)) throw new \InvalidArgumentException('golden_hour_occurrence_instant_invalid');
+        $started = array();
+        foreach ($rules as $rule) {
+            if (!is_array($rule)) continue;
+            $from = (string) ($rule['effective_from'] ?? '');
+            if ($from === '' || $from > $atUtc) continue;
+            $started[] = $rule;
+        }
+        return self::collapseSuccessors($started);
+    }
+
+    /**
+     * Drop every row that an identical-window row with a later effective instant succeeds.
+     *
+     * Presentation uses the same closure as pay resolution, so a superseded row is never displayed
+     * beside the row that replaced it.
+     *
+     * @param list<array<string,mixed>> $rules
+     * @return list<array<string,mixed>>
+     */
+    public static function collapseSuccessors(array $rules): array {
+        $rows = array();
+        foreach ($rules as $rule) if (is_array($rule)) $rows[] = $rule;
+        $open = array();
+        foreach ($rows as $rule) {
+            $succeeded = false;
+            foreach ($rows as $successor) {
+                if ($successor === $rule || !self::sameWindow($rule, $successor)) continue;
+                if ((string) ($successor['effective_from'] ?? '') <= (string) ($rule['effective_from'] ?? '')) continue;
+                $succeeded = true;
+                break;
+            }
+            if (!$succeeded) $open[] = $rule;
+        }
+        return $open;
+    }
+
+    /**
+     * Close every version's half-open interval at the next version's effective instant.
+     *
+     * History is append-only, so a prior version is never rewritten to record its own end. The
+     * closure is derived from the successor already present in the recorded history, which keeps a
+     * historical occurrence resolving to the version that covered it.
+     *
+     * @param list<array<string,mixed>> $versions
+     * @return list<array<string,mixed>>
+     */
+    public static function closeIntervals(array $versions): array {
+        $ordered = array();
+        foreach ($versions as $version) if (is_array($version)) $ordered[] = $version;
+        if ($ordered === array()) return array();
+        usort($ordered, static function (array $left, array $right): int {
+            $cmp = strcmp((string) ($left['effective_from'] ?? ''), (string) ($right['effective_from'] ?? ''));
+            if ($cmp !== 0) return $cmp;
+            return (int) ($left['setting_version'] ?? 0) <=> (int) ($right['setting_version'] ?? 0);
+        });
+        foreach ($ordered as $index => $version) {
+            $next = isset($ordered[$index + 1]) ? (string) ($ordered[$index + 1]['effective_from'] ?? '') : '';
+            $until = $version['effective_until'] ?? null;
+            $until = $until === null || $until === '' ? null : (string) $until;
+            if ($next !== '' && ($until === null || $next < $until)) $until = $next;
+            $ordered[$index]['effective_until'] = $until;
+        }
+        return $ordered;
+    }
+
     /**
      * Resolve the version whose half-open effective interval covers an occurrence instant.
-     * Versions are ordered by effective date and then by recorded setting version.
+     * Versions are ordered by effective date and then by recorded setting version, and each version's
+     * interval is closed by the successor that follows it.
      */
     public static function resolveVersion(array $versions, string $atUtc): ?array {
         if (!self::utc($atUtc)) throw new \InvalidArgumentException('golden_hour_occurrence_instant_invalid');
         $eligible = array();
-        foreach ($versions as $version) {
+        foreach (self::closeIntervals($versions) as $version) {
             $from = (string) ($version['effective_from'] ?? '');
             $until = $version['effective_until'] ?? null;
             if ($from === '' || $from > $atUtc) continue;

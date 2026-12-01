@@ -89,6 +89,9 @@ $contains($settings, array(
     'TEACHER_GLOBAL_RATE_KEY', 'template_version', 'TEACHER_CURRENCY', 'TEACHER_CURRENCY = ', "'TOM'",
     'saveGlobalTeacherRate', 'saveTeacherRate', 'resumeGlobalTeacherRate', 'markOverride', 'TeacherRateService',
 ), 'Teacher global Toman rate and per-Teacher override must use the existing rate authority');
+$assert(str_contains($settings, 'public function markOverride(int $teacherId, string $reason): void') && str_contains($settings, "FinanceSupport::requireCapability(self::MANAGE_TEACHER_RATE_CAPABILITY);\n        \$this->recordOverride(\$teacherId, \$reason);"), 'An override marker must require the rate capability, an authenticated actor and an explicit reason; no public unguarded write may remain');
+$assert(str_contains($settings, 'OVERRIDE_REASONS') && str_contains($settings, 'teacher_rate_override_reason_invalid') && str_contains($settings, 'recordActivationOverride'), 'Override reasons must be a controlled set and the activation consequence must use its own guarded path');
+$assert(!str_contains($settings, 'public function markOverride(int $teacherId): void'), 'The old unguarded override write must be gone');
 $contains($finance, array('Global default', 'Teacher-specific rate', 'Amount per session (Toman)', 'Toman', 'resume_global_teacher_rate', 'Advanced · course-specific override'), 'Settings must expose a compact Toman global default, teacher-specific override and preserved advanced course override');
 
 // Statement template editor: safe, presentation-only, reset and placeholders.

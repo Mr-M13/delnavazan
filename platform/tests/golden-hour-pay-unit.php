@@ -124,6 +124,54 @@ $v2 = array('enabled'=>true,'timezone'=>'Australia/Brisbane','weekdays'=>array(1
 $check((int) GoldenHourRule::resolveVersion(array($v1,$v2), '2026-05-10 00:00:00')['bonus_basis_points'] === 2000, 'An occurrence before the new effective date must use the prior version.');
 $check((int) GoldenHourRule::resolveVersion(array($v1,$v2), '2026-06-01 00:00:00')['bonus_basis_points'] === 0, 'An occurrence on the new effective date must use the new version.');
 
+// Append-only history: nothing is rewritten, so a version's end is derived from its successor.
+$closed = GoldenHourRule::closeIntervals(array($v2,$v1));
+$check($closed[0]['effective_until'] === '2026-06-01 00:00:00', 'The earlier version must be closed by the successor effective instant.');
+$check($closed[1]['effective_until'] === null, 'The last version must stay open.');
+$check($v1['effective_until'] === null && $v2['effective_until'] === null, 'Closing an interval must not mutate the recorded versions.');
+$historical = GoldenHourRule::resolveVersion(array($v1,$v2), '2026-03-01 00:00:00');
+$check((int) $historical['setting_version'] === 1 && $historical['effective_until'] === '2026-06-01 00:00:00', 'A historical instant must keep resolving its own version inside the derived interval.');
+$explicitCap = array('effective_from'=>'2026-01-01 00:00:00','effective_until'=>'2026-04-01 00:00:00','setting_version'=>1,'bonus_basis_points'=>2000);
+$capped = GoldenHourRule::closeIntervals(array($explicitCap, $v2));
+$check($capped[0]['effective_until'] === '2026-04-01 00:00:00', 'A recorded end date must stay earlier than a later successor start.');
+$check(GoldenHourRule::resolveVersion(array($explicitCap, $v2), '2026-04-01 00:00:00') === null, 'A closed interval must not cover its own end instant.');
+
+// A same-window row may succeed a prior row at a later effective instant without a false overlap.
+$succession = GoldenHourRule::normalizePolicy(GoldenHourRule::GLOBAL_IRAN_KEY, array(
+    'enabled' => '1', 'timezone' => GoldenHourRule::GLOBAL_IRAN_TIMEZONE, 'effective_from' => '2026-01-01 00:00:00',
+    'rules' => array(
+        array('weekdays' => array(1), 'start' => '16:00', 'end' => '21:00', 'bonus_percentage' => '20', 'effective_from' => '2026-01-01 00:00:00'),
+        array('weekdays' => array(1), 'start' => '16:00', 'end' => '21:00', 'bonus_percentage' => '10', 'effective_from' => '2026-06-01 00:00:00'),
+    ),
+), $globalDefaults);
+$check(count($succession['rules']) === 2, 'A same-window successor row must be accepted at a later effective instant.');
+$beforeSuccession = GoldenHourRule::rulesAt($succession['rules'], '2026-03-01 00:00:00');
+$afterSuccession = GoldenHourRule::rulesAt($succession['rules'], '2026-07-01 00:00:00');
+$check(count($beforeSuccession) === 1 && (int) $beforeSuccession[0]['bonus_basis_points'] === 2000, 'The predecessor row must be the only row in force before the successor instant.');
+$check(count($afterSuccession) === 1 && (int) $afterSuccession[0]['bonus_basis_points'] === 1000, 'The successor must close the predecessor, so a lowered bonus takes effect instead of the earlier max.');
+$ambiguous = false;
+try {
+    GoldenHourRule::normalizePolicy(GoldenHourRule::GLOBAL_IRAN_KEY, array(
+        'enabled' => '1', 'timezone' => GoldenHourRule::GLOBAL_IRAN_TIMEZONE, 'effective_from' => '2026-01-01 00:00:00',
+        'rules' => array(
+            array('weekdays' => array(1), 'start' => '16:00', 'end' => '21:00', 'bonus_percentage' => '20', 'effective_from' => '2026-01-01 00:00:00'),
+            array('weekdays' => array(1), 'start' => '16:00', 'end' => '21:00', 'bonus_percentage' => '10', 'effective_from' => '2026-01-01 00:00:00'),
+        ),
+    ), $globalDefaults);
+} catch (Throwable $error) { $ambiguous = $error->getMessage() === 'golden_hour_period_overlap'; }
+$check($ambiguous, 'Two rows for the identical window at the same instant must stay refused as ambiguous.');
+$stillOverlapping = false;
+try {
+    GoldenHourRule::normalizePolicy(GoldenHourRule::GLOBAL_IRAN_KEY, array(
+        'enabled' => '1', 'timezone' => GoldenHourRule::GLOBAL_IRAN_TIMEZONE, 'effective_from' => '2026-01-01 00:00:00',
+        'rules' => array(
+            array('weekdays' => array(1), 'start' => '16:00', 'end' => '21:00', 'bonus_percentage' => '20', 'effective_from' => '2026-01-01 00:00:00'),
+            array('weekdays' => array(1), 'start' => '18:00', 'end' => '21:00', 'bonus_percentage' => '10', 'effective_from' => '2026-06-01 00:00:00'),
+        ),
+    ), $globalDefaults);
+} catch (Throwable $error) { $stillOverlapping = $error->getMessage() === 'golden_hour_period_overlap'; }
+$check($stillOverlapping, 'A partially overlapping later row must stay refused; only an identical window can succeed.');
+
 // The preview uses the actual configured currency, never a hard-coded pound sign.
 $preview = GoldenHourRule::previewText(4000, 'AUD', 2000, 'Australia/Brisbane');
 $check(str_contains($preview, 'A$40.00') && str_contains($preview, 'A$48.00') && str_contains($preview, 'A$8.00'), 'The preview must use the configured currency and actual amounts.');

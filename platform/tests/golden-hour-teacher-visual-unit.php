@@ -7,6 +7,7 @@ if(!function_exists('esc_attr')){function esc_attr($value):string{return htmlspe
 if(!function_exists('esc_url')){function esc_url($value):string{return htmlspecialchars((string)$value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}}
 
 $root=dirname(__DIR__);
+require_once $root.'/src/Core/Application/Finance/GoldenHourRule.php';
 require_once $root.'/src/Core/Application/Finance/GoldenHourTeacherWindowProjection.php';
 
 $assert=static function(bool $condition,string $message):void{if(!$condition)throw new RuntimeException($message);};

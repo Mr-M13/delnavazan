@@ -73,19 +73,26 @@ $assert((int) $overnight['total_bonus_minor'] === 1200 && count((array) $overnig
 $assert((int) $policies->resolveAt(GoldenHourRule::GLOBAL_IRAN_KEY, '2026-10-05 12:30:00')['bonus_basis_points'] === 2000, 'An occurrence before the new effective date must use the prior percentage.');
 $assert((int) $policies->resolveAt(GoldenHourRule::GLOBAL_IRAN_KEY, '2026-10-06 12:30:00')['bonus_basis_points'] === 3000, 'An occurrence on the new effective date must use the new percentage.');
 
-// Previous policy versions can be edited and then removed without touching committed details.
-$history = (new \Delnavazan\Platform\Core\Infrastructure\Repository\FinanceSettingsRepository())->history(GoldenHourRule::POLICY_KEY_PREFIX . GoldenHourRule::GLOBAL_IRAN_KEY);
+// Policy history is append-only: a recorded version keeps its own value, and the successor closes it.
+$repository = new \Delnavazan\Platform\Core\Infrastructure\Repository\FinanceSettingsRepository();
+$key = GoldenHourRule::POLICY_KEY_PREFIX . GoldenHourRule::GLOBAL_IRAN_KEY;
+$history = $repository->history($key);
 $previous = null;
 foreach ($history as $historyRow) if ((string) $historyRow->status === 'superseded') { $previous = $historyRow; break; }
-$assert($previous !== null, 'A previous policy version is required for the history edit/remove proof.');
-$edited = $policies->editVersion((int) $previous->id, array(
-    'enabled' => '1', 'timezone' => 'Asia/Tehran', 'weekdays' => array(1,2,3,4,5,6,7),
-    'periods' => array(array('start'=>'16:00','end'=>'21:00')), 'bonus_percentage' => '21',
-    'effective_from' => (string) json_decode((string) $previous->setting_value, true)['effective_from'], 'effective_until' => '',
-));
-$assert((int) $edited['setting_version'] === (int) $previous->setting_version && (int) $edited['bonus_basis_points'] === 2100, 'A previous policy version must be editable in place with audit evidence.');
-$removed = $policies->removeVersion((int) $previous->id);
-$assert(!empty($removed['removed']), 'A previous non-active policy version must be removable.');
+$assert($previous !== null, 'A previous policy version is required for the append-only history proof.');
+$recordedValue = (string) $previous->setting_value;
+$disabled = $policies->disable(GoldenHourRule::GLOBAL_IRAN_KEY);
+$assert(!empty($disabled['saved']) && empty($disabled['enabled']), 'Disabling the bonus must append a new disabled policy version.');
+$reloaded = $repository->byId((int) $previous->id);
+$assert($reloaded !== null && (string) $reloaded->setting_value === $recordedValue, 'A recorded policy version must never be rewritten in place.');
+$closed = $policies->recordedHistory(GoldenHourRule::GLOBAL_IRAN_KEY);
+$closedPrevious = null;
+foreach ($closed as $closedRow) if ((int) $closedRow['setting_id'] === (int) $previous->id) $closedPrevious = $closedRow;
+$assert($closedPrevious !== null && $closedPrevious['effective_until'] !== null, 'A previous version must be interval-closed by its successor without being rewritten.');
+$assert((int) $policies->resolveAt(GoldenHourRule::GLOBAL_IRAN_KEY, '2026-10-05 12:30:00')['bonus_basis_points'] === 2000, 'Interval closure must preserve the resolution of a historical instant.');
+$assert(empty($policies->resolveAt(GoldenHourRule::GLOBAL_IRAN_KEY, gmdate('Y-m-d H:i:s'))['enabled']), 'The appended disabled version must govern current instants.');
+$chain = $repository->verifyHistory($key);
+$assert($chain['ok'] === true && $chain['chained'] > 0 && $chain['head'] !== null, 'Chained version evidence must verify over the appended history.');
 
 wp_set_current_user(0);
 $unauthorised = null;

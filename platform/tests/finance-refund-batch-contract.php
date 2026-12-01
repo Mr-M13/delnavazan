@@ -18,6 +18,7 @@ $templateRule = $read('src/Core/Application/Finance/Statements/StatementTemplate
 $refund = $read('src/Core/Application/Finance/ManualRefundService.php');
 $refundReview = $read('src/Core/Application/RefundReviewService.php');
 $repository = $read('src/Core/Infrastructure/Repository/FinanceStatementRepository.php');
+$rule = $read('src/Core/Application/Finance/FinanceRule.php');
 $staff = $read('src/Admin/Controller/StaffAccessController.php');
 $readService = $read('src/Core/Application/Finance/Read/FinanceAdminReadService.php');
 
@@ -27,6 +28,17 @@ $contains($batch, array(
     'statement_already_issued', 'One Teacher', 'Email', 'draft_state', 'issue_state', 'email_state', 'enqueue(',
 ), 'The batch must use the recorded statement authority per Teacher and report isolated results');
 $contains($repository, array('teachersWithWork', 'hasEmailEvent', 'canonical_lesson_delivery_outcomes', 'canonical_lesson_schedule_versions'), 'The batch candidate read must use canonical occurrence anchors');
+
+// The declared vocabulary and the written ledger are one fact: every email event carries its real state.
+$contains($rule, array(
+    "STATEMENT_EVENT_TYPES=array('drafted','issued','payment_recorded','payment_reversed','superseded','withdrawn','email_queued','email_transport_accepted','email_failed')",
+    "STATEMENT_EMAIL_EVENT_TYPES=array('email_queued','email_transport_accepted','email_failed')",
+), 'The declared statement-event vocabulary must include the email facts the ledger actually records');
+$assert(!str_contains($repository, "event_type='emailed'") && !str_contains($readService, "'emailed'"), 'No statement-email query may name an event type the ledger never writes');
+$contains($repository, array('latestEmailEvent', 'FinanceRule::STATEMENT_EMAIL_EVENT_TYPES'), 'The repository must expose the one declared email-event read');
+$contains($readService, array('latestEmailEvent'), 'The finance read must delegate to the single email-event query');
+$contains($email, array('statement_not_issued', '$observedState', "'from_state' => \$statementState", "'to_state' => \$statementState"), 'The email service must re-check the statement before sending and anchor its event to the observed state');
+$assert(!str_contains($email, "'from_state' => 'issued'"), 'A statement-email event must never claim issued → issued unconditionally');
 
 $contains($email, array('TeacherStatementEmailService', 'TeacherStatementEmailRenderer', 'enqueue(', 'processDue(', 'statement_not_issued', 'transport_accepted', 'retryable', 'lease_expires_at', 'delivered_at'), 'Statement email must be issued-only, branded and recorded');
 $contains($emailRenderer, array(

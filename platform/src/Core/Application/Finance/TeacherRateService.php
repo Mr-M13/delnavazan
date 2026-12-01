@@ -17,6 +17,8 @@ use Delnavazan\Platform\Core\Support\Identifier;
  */
 final class TeacherRateService {
     private const CAPABILITY='dzn_manage_teacher_rates';
+    /** The authority that may approve a Teacher activation (see `recordInherited`). */
+    private const INHERITANCE_CAPABILITY='dzn_manage_onboarding';
     private const OPEN_END='9999-12-31 23:59:59';
 
     public function __construct(private ?TeacherRateRepository $rates=null,private ?FinanceFacts $facts=null){
@@ -27,6 +29,30 @@ final class TeacherRateService {
     /** §7.1/§7.2: record one complete rate version, closing and superseding its predecessor atomically. */
     public function record(int $teacherId,array $input,string $rawKey):array{
         FinanceSupport::requireCapability(self::CAPABILITY);
+        return $this->write($teacherId,$input,$rawKey);
+    }
+
+    /**
+     * Materialise the saved global default for a Teacher the academy has already activated.
+     *
+     * Inheriting the default is a consequence of an activation the caller was authorised to approve,
+     * not a new rate decision, so this seam accepts the onboarding authority beside the rate
+     * authority. It grants nothing else: only an inherited origin may be recorded, and the amount,
+     * currency and effective instant stay derived from the saved setting and the recorded activation
+     * instant. The interval proof, the snapshot-instant guard, the command digest and the replay
+     * contract are exactly the operator path's, so a replayed activation converges instead of
+     * appending a second live row.
+     */
+    public function recordInherited(int $teacherId,array $input,string $rawKey):array{
+        // Programmer-contract guards, not operator refusals: this seam may only materialise the
+        // saved default for the Teacher's own scope, so it carries no operator-facing refusal code.
+        if((string)($input['rate_origin']??'')!=='global_inherited')throw new \InvalidArgumentException('Only an inherited rate may be materialised here');
+        if((string)($input['scope_kind']??'')!=='teacher'||(int)($input['course_scope_id']??-1)!==0)throw new \InvalidArgumentException('Only an inherited teacher-scope rate may be materialised here');
+        if(!current_user_can(self::CAPABILITY)&&!current_user_can(self::INHERITANCE_CAPABILITY))throw new \RuntimeException('Unauthorized');
+        return $this->write($teacherId,$input,$rawKey);
+    }
+
+    private function write(int $teacherId,array $input,string $rawKey):array{
         $actor=FinanceSupport::actor();$now=FinanceSupport::now();$digest=FinanceSupport::key($rawKey);
         $scopeKind=(string)($input['scope_kind']??'');
         $courseScopeId=(int)($input['course_scope_id']??0);

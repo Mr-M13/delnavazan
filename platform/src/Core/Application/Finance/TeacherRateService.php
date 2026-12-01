@@ -135,7 +135,7 @@ final class TeacherRateService {
         $payload=FinanceSupport::payload(array('rate_id'=>$rateId,'effective_until'=>$effectiveUntil,'operation'=>'close'));
         $command=array('command_domain'=>FinanceRule::DOMAIN,'operation'=>'close','command_key_digest'=>$digest,'command_payload_digest'=>$payload,'teacher_id'=>$teacherId,'rate_id'=>$rateId,'scope_kind'=>(string)$hint->scope_kind,'course_scope_id'=>(int)$hint->course_scope_id,'result_state'=>'closed','result_rate_id'=>$rateId,'reason_code'=>null,'created_at'=>$now,'created_by'=>$actor);
         $lock=static fn()=>FinanceSupport::lockTeacherRoot($teacherId,$actor);
-        return FinanceSupport::runCommand($lock,'finance_teacher_rate_commands',$command,function()use($rateId,$effectiveUntil,$actor,$now,$payload,$digest,&$command){
+        return FinanceSupport::runCommand($lock,'finance_teacher_rate_commands',$command,function()use($rateId,$effectiveUntil,$actor,$now,$payload,$digest,$input,&$command){
             if($existing=$this->rates->command($digest))return $this->replay($existing,$payload,'close');
             $row=$this->rates->byId($rateId,true);
             if(!$row||$row->effective_until!==null)throw new FinanceRefusalException('teacher_rate_state_not_resolvable','An interval is only ever closed once');

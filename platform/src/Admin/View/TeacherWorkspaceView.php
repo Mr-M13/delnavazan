@@ -657,7 +657,7 @@ final class TeacherWorkspaceView {
                     self::formFields('issue_teacher_statement', $teacherId);
                     echo '<input type="hidden" name="statement_id" value="' . esc_attr((string) $statement['statement_id']) . '"><button class="button button-small button-primary">Issue</button></form>';
                 }
-                if (current_user_can('dzn_manage_finance_statements') && $state === 'issued' && empty($statement['payment_recorded'])) {
+                if (\Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementDisbursementAuthority::canDisburse() && $state === 'issued' && empty($statement['payment_recorded'])) {
                     echo '<details class="dzn-tw-disclosure"><summary>Record payment</summary><form method="post" class="dzn-tw-form">';
                     self::formFields('record_teacher_statement_payment', $teacherId);
                     echo '<input type="hidden" name="statement_id" value="' . esc_attr((string) $statement['statement_id']) . '"><input type="hidden" name="payment_at" value="' . esc_attr(gmdate('Y-m-d H:i:s')) . '"><label>Paid on <input type="date" name="payment_date" value="' . esc_attr(gmdate('Y-m-d')) . '" required></label><label>Method <select name="payment_method"><option value="manual_bank_transfer">Bank transfer</option><option value="cash">Cash</option><option value="other">Other</option></select></label><label>Evidence reference <input type="text" name="payment_reference" maxlength="191" required></label><button class="button">Record payment</button></form></details>';

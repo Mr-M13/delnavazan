@@ -1574,7 +1574,7 @@ final class FinanceAdminController {
             if ($canManage && $preview['teachers']) {
                 echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" id="workflow-generate" class="dzn-finance-inline-form" onsubmit="return confirm(\'Generate draft statements for the selected Teachers? This never issues or emails.\')">';
                 echo '<input type="hidden" name="action" value="dzn_finance_statement_workflow"><input type="hidden" name="workflow_operation" value="generate"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">';
-                echo '<input type="hidden" name="period_mode" value="' . esc_attr((string)$preview['calendar'] === 'custom' ? 'custom' : 'persian_month') . '"><input type="hidden" name="persian_month" value="' . esc_attr((string)$preview['month']) . '"><input type="hidden" name="period_start" value="' . esc_attr(substr((string)$preview['period_start'], 0, 10)) . '"><input type="hidden" name="period_end" value="' . esc_attr(substr((string)$preview['period_end'], 0, 10)) . '">';
+                echo '<input type="hidden" name="period_mode" value="' . esc_attr((string)$preview['calendar'] === 'custom' ? 'custom' : 'persian_month') . '"><input type="hidden" name="persian_month" value="' . esc_attr((string)$preview['month']) . '"><input type="hidden" name="period_start" value="' . esc_attr((string)($preview['custom_start'] ?? '')) . '"><input type="hidden" name="period_end" value="' . esc_attr((string)($preview['custom_end'] ?? '')) . '">';
                 wp_nonce_field('dzn_finance_statement_workflow');
                 echo '<button class="button button-primary">Generate drafts</button><span class="description">Drafts only. Review below, then issue and send separately.</span></form>';
             }
@@ -1640,8 +1640,8 @@ final class FinanceAdminController {
         $month = str_starts_with($key, 'persian:') ? substr($key, 8) : substr($key, 0, 7);
         echo '<input type="hidden" name="period_mode" value="' . esc_attr((string)($period['calendar'] ?? '') === 'custom' ? 'custom' : 'persian_month') . '">';
         echo '<input type="hidden" name="persian_month" value="' . esc_attr($month) . '">';
-        echo '<input type="hidden" name="period_start" value="' . esc_attr(substr((string)($period['period_start'] ?? ''), 0, 10)) . '">';
-        echo '<input type="hidden" name="period_end" value="' . esc_attr(substr((string)($period['period_end'] ?? ''), 0, 10)) . '">';
+        echo '<input type="hidden" name="period_start" value="' . esc_attr((string)($period['custom_start'] ?? '')) . '">';
+        echo '<input type="hidden" name="period_end" value="' . esc_attr((string)($period['custom_end'] ?? '')) . '">';
     }
 
     /** Collapsible history of generated and custom-period batches. */
@@ -1665,8 +1665,12 @@ final class FinanceAdminController {
                     $params['persian_month'] = substr((string)$run['retry_params']['period_key'], 8);
                 } else {
                     $params['period_mode'] = 'custom';
-                    $params['period_start'] = substr((string)$run['retry_params']['period_start'], 0, 10);
-                    $params['period_end'] = substr((string)$run['retry_params']['period_end'], 0, 10);
+                    $customStart = (string)($run['retry_params']['custom_start'] ?? '');
+                    $customEnd = (string)($run['retry_params']['custom_end'] ?? '');
+                    // New runs record the operator's local inclusive dates. Legacy runs only have the
+                    // UTC boundary, so keep the old truncated-date fallback for them.
+                    $params['period_start'] = $customStart !== '' ? $customStart : substr((string)$run['retry_params']['period_start'], 0, 10);
+                    $params['period_end'] = $customEnd !== '' ? $customEnd : substr((string)$run['retry_params']['period_end'], 0, 10);
                 }
                 $retry = '<a class="button button-small" href="' . esc_url(add_query_arg($params, admin_url('admin.php')) . '#teacher-statement-workflow') . '">Preview / retry</a>';
             }

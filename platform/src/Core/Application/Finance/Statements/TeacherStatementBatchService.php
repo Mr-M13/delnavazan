@@ -97,6 +97,8 @@ final class TeacherStatementBatchService {
             'timezone' => $period['timezone'],
             'period_start' => $period['period_start'],
             'period_end' => $period['period_end'],
+            'custom_start' => $period['custom_start'] ?? null,
+            'custom_end' => $period['custom_end'] ?? null,
             'teachers' => $teachers,
         );
     }
@@ -251,6 +253,8 @@ final class TeacherStatementBatchService {
             'timezone' => $preview['timezone'],
             'period_start' => $preview['period_start'],
             'period_end' => $preview['period_end'],
+            'custom_start' => $preview['custom_start'] ?? null,
+            'custom_end' => $preview['custom_end'] ?? null,
             'issue' => $issue,
             'email' => $sendEmail,
             'generated_at' => gmdate('Y-m-d H:i:s'),
@@ -287,6 +291,8 @@ final class TeacherStatementBatchService {
             'timezone' => $range['timezone'],
             'period_start' => $range['start_utc'],
             'period_end' => $range['end_utc'],
+            'custom_start' => $startDate,
+            'custom_end' => $endDate,
         );
     }
 
@@ -317,7 +323,7 @@ final class TeacherStatementBatchService {
         }
         if ((string) $period['period_end'] <= (string) $period['period_start']) throw new \InvalidArgumentException('statement_period_invalid');
         if ((string) $period['period_end'] > gmdate('Y-m-d H:i:s')) throw new \InvalidArgumentException('statement_period_not_elapsed');
-        return array(
+        $normalised = array(
             'month' => (string) ($period['month'] ?? substr((string) $period['period_start'], 0, 7)),
             'period_key' => (string) ($period['period_key'] ?? 'custom'),
             'period_label' => (string) ($period['period_label'] ?? 'Custom period'),
@@ -326,6 +332,17 @@ final class TeacherStatementBatchService {
             'period_start' => (string) $period['period_start'],
             'period_end' => (string) $period['period_end'],
         );
+        // The operator entered a custom range as local inclusive dates. Keep those exact dates so
+        // the next step can rebuild the same UTC half-open period instead of truncating a UTC
+        // boundary instant and reinterpreting that date in the local zone.
+        foreach (array('custom_start', 'custom_end') as $key) {
+            if (!isset($period[$key])) continue;
+            $value = trim((string) $period[$key]);
+            if ($value === '') continue;
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value) !== 1) throw new \InvalidArgumentException('statement_period_invalid');
+            $normalised[$key] = $value;
+        }
+        return $normalised;
     }
 
     private function reason(\Throwable $error): string {

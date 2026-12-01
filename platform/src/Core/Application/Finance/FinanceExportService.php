@@ -11,7 +11,7 @@ final class FinanceExportService {
         FinanceSupport::requireCapability(self::PAYMENTS_CAPABILITY);
         global $wpdb; $p = $wpdb->prefix . 'dzn_';
         $rows = $wpdb->get_results(
-            "SELECT settlement.id,settlement.uid,settlement.settled_at,settlement.amount_minor,settlement.currency,
+            "SELECT settlement.id,settlement.uid,settlement.settled_at,settlement.amount_minor,settlement.currency,settlement.provider_mode,
                     evidence.provider_key,evidence.processing_state,offer_row.uid offer_uid,offer_row.reference_code offer_reference,
                     obligation.obligation_sequence,student.display_name student_name,student.reference_code student_reference
              FROM {$p}commercial_obligation_settlements settlement
@@ -21,8 +21,8 @@ final class FinanceExportService {
              LEFT JOIN {$p}students student ON student.id=offer_row.beneficiary_student_id
              ORDER BY settlement.id"
         ) ?: array();
-        $csv = self::csvRow(array('settlement_id','settlement_uid','settled_at','amount_minor','currency','provider_key','processing_state','offer_uid','offer_reference','instalment','student_name','student_reference'));
-        foreach ($rows as $row) $csv .= self::csvRow(array($row->id, $row->uid, $row->settled_at, $row->amount_minor, $row->currency, $row->provider_key, $row->processing_state, $row->offer_uid, $row->offer_reference, $row->obligation_sequence, $row->student_name, $row->student_reference));
+        $csv = self::csvRow(array('settlement_id','settlement_uid','settled_at','amount_minor','currency','provider_mode','provider_key','processing_state','offer_uid','offer_reference','instalment','student_name','student_reference'));
+        foreach ($rows as $row) $csv .= self::csvRow(array($row->id, $row->uid, $row->settled_at, $row->amount_minor, $row->currency, $row->provider_mode, $row->provider_key, $row->processing_state, $row->offer_uid, $row->offer_reference, $row->obligation_sequence, $row->student_name, $row->student_reference));
         return $csv;
     }
 

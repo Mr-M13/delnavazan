@@ -38,6 +38,10 @@ final class CommercialPaymentService {
         $providerDigest=CommercialIdempotency::providerReference($providerKey,$providerReference);
         $kind=(string)($input['evidence_kind']??'');
         if(!in_array($kind,CommercialRule::EVIDENCE_KINDS,true))throw new \InvalidArgumentException('Controlled evidence kind required');
+        // Provenance is recorded, never guessed. An unproven fact is refused instead of being
+        // labelled live; historical rows are the only rows that may carry `unknown`.
+        $providerMode=PaymentProvenance::storedMode((string)($input['provider_mode']??''));
+        if($providerMode===PaymentProvenance::UNKNOWN)throw new \InvalidArgumentException('Controlled payment provenance required');
         $amount=($input['amount_minor']??null)===null||$input['amount_minor']===''?null:CommercialSupport::amount($input['amount_minor'],'Exact minor-unit amount required');
         $currency=($input['currency']??null)===null||$input['currency']===''?null:CommercialRule::currency((string)$input['currency']);
         if(($amount===null)!==($currency===null))throw new \InvalidArgumentException('Exact amount and explicit currency must be supplied together');
@@ -71,7 +75,7 @@ final class CommercialPaymentService {
         }
         if($obligation===null||$offer===null){
             // Unattributable evidence is never guessed: it is preserved and routed for reconciliation.
-            return $this->recordUnattributed($input,$providerKey,$providerDigest,$factDigest,$kind,$amount,$currency,$occurredAt,$obligationDigest,$accountDigest,$evidence,$actor,$now);
+            return $this->recordUnattributed($input,$providerKey,$providerDigest,$factDigest,$kind,$amount,$currency,$occurredAt,$obligationDigest,$accountDigest,$evidence,$actor,$now,$providerMode);
         }
         $studentId=(int)$offer->beneficiary_student_id;
         $digest=CommercialSupport::keyString($key);
@@ -92,35 +96,35 @@ final class CommercialPaymentService {
             // before any redemption, adjustment consumption, evidence acceptance, settlement,
             // purchase, entitlement or funding truth is created.
             CommercialLineageValidator::assertForOffer($offer,true,$this->repository);
-            if($kind!=='success')return $this->recordNonSettlement($offer,$obligation,$kind,$providerKey,$providerDigest,$factDigest,$amount,$currency,$occurredAt,$accountDigest,$evidence,$digest,$payload,$actor,$now);
+            if($kind!=='success')return $this->recordNonSettlement($offer,$obligation,$kind,$providerKey,$providerDigest,$factDigest,$amount,$currency,$occurredAt,$accountDigest,$evidence,$digest,$payload,$actor,$now,$providerMode);
 
             // Exact, provider-neutral acceptance checks. Nothing here can be influenced by a client.
             if(!in_array((string)$offer->state,array('issued','accepted'),true)){
                 $this->repository->commit();
-                return $this->reject($offer,$obligation,$providerKey,$providerDigest,$factDigest,$kind,$amount,$currency,$occurredAt,$obligationDigest,$accountDigest,$evidence,$actor,$now,'invalid_or_expired_offer');
+                return $this->reject($offer,$obligation,$providerKey,$providerDigest,$factDigest,$kind,$amount,$currency,$occurredAt,$obligationDigest,$accountDigest,$evidence,$actor,$now,'invalid_or_expired_offer',$providerMode);
             }
             // The offer window bounds the initial checkout only. An accepted commitment remains
             // collectable for its later obligations even after that original hold.
             if((string)$offer->state==='issued'&&$offer->expires_at!==null&&$occurredAt!==null&&$occurredAt>(string)$offer->expires_at){
                 $this->repository->commit();
-                return $this->reject($offer,$obligation,$providerKey,$providerDigest,$factDigest,$kind,$amount,$currency,$occurredAt,$obligationDigest,$accountDigest,$evidence,$actor,$now,'late_payment_after_offer_window');
+                return $this->reject($offer,$obligation,$providerKey,$providerDigest,$factDigest,$kind,$amount,$currency,$occurredAt,$obligationDigest,$accountDigest,$evidence,$actor,$now,'late_payment_after_offer_window',$providerMode);
             }
             if((int)$obligation->amount_minor!==(int)$amount){
                 $this->repository->commit();
-                return $this->reject($offer,$obligation,$providerKey,$providerDigest,$factDigest,$kind,$amount,$currency,$occurredAt,$obligationDigest,$accountDigest,$evidence,$actor,$now,'amount_mismatch');
+                return $this->reject($offer,$obligation,$providerKey,$providerDigest,$factDigest,$kind,$amount,$currency,$occurredAt,$obligationDigest,$accountDigest,$evidence,$actor,$now,'amount_mismatch',$providerMode);
             }
             if((string)$obligation->currency!==(string)$currency){
                 $this->repository->commit();
-                return $this->reject($offer,$obligation,$providerKey,$providerDigest,$factDigest,$kind,$amount,$currency,$occurredAt,$obligationDigest,$accountDigest,$evidence,$actor,$now,'currency_mismatch');
+                return $this->reject($offer,$obligation,$providerKey,$providerDigest,$factDigest,$kind,$amount,$currency,$occurredAt,$obligationDigest,$accountDigest,$evidence,$actor,$now,'currency_mismatch',$providerMode);
             }
             $settlement=$this->payments->settlementForObligation((int)$obligation->id,true);
             if($settlement){
                 $this->repository->commit();
-                return $this->reject($offer,$obligation,$providerKey,$providerDigest,$factDigest,$kind,$amount,$currency,$occurredAt,$obligationDigest,$accountDigest,$evidence,$actor,$now,'conflicting_payment_evidence');
+                return $this->reject($offer,$obligation,$providerKey,$providerDigest,$factDigest,$kind,$amount,$currency,$occurredAt,$obligationDigest,$accountDigest,$evidence,$actor,$now,'conflicting_payment_evidence',$providerMode);
             }
             $purchase=$this->repository->purchaseByOffer((int)$offer->id,true);
             $evidenceId=$this->payments->insertEvidence(array(
-                'uid'=>Identifier::uid(),'reference_code'=>null,'provider_key'=>$providerKey,'provider_account_digest'=>$accountDigest,
+                'uid'=>Identifier::uid(),'reference_code'=>null,'provider_key'=>$providerKey,'provider_account_digest'=>$accountDigest,'provider_mode'=>$providerMode,
                 'evidence_reference_digest'=>$providerDigest,'evidence_fact_digest'=>$factDigest,'evidence_kind'=>$kind,'amount_minor'=>$amount,'currency'=>$currency,
                 'obligation_reference_digest'=>$obligationDigest,'provider_occurred_at'=>$occurredAt,'ingested_at'=>$now,
                 'processing_state'=>'accepted','reason_code'=>null,'offer_id'=>(int)$offer->id,
@@ -128,7 +132,7 @@ final class CommercialPaymentService {
                 'created_at'=>$now,'created_by'=>$actor,
             ));
             do_action('dzn_phase_2a2r1_after_evidence_insert',$evidenceId);
-            $result=$this->settleAcceptedEvidence($offer,$obligation,$evidenceId,$purchase,(int)$amount,(string)$currency,(string)$occurredAt,$digest,$payload,$actor,$now);
+            $result=$this->settleAcceptedEvidence($offer,$obligation,$evidenceId,$purchase,(int)$amount,(string)$currency,(string)$occurredAt,$digest,$payload,$actor,$now,$providerMode);
             $this->repository->commit();
             return $result;
         }catch(\Throwable$e){
@@ -180,7 +184,7 @@ final class CommercialPaymentService {
                 'provider_occurred_at'=>$now,'provider_account_digest'=>null,'offer_id'=>$offerId,'obligation_id'=>(int)$obligation->id,
             ));
             $evidenceId=$this->payments->insertEvidence(array(
-                'uid'=>Identifier::uid(),'reference_code'=>null,'provider_key'=>$providerKey,'provider_account_digest'=>null,
+                'uid'=>Identifier::uid(),'reference_code'=>null,'provider_key'=>$providerKey,'provider_account_digest'=>null,'provider_mode'=>PaymentProvenance::PLATFORM,
                 'evidence_reference_digest'=>$providerDigest,'evidence_fact_digest'=>$factDigest,'evidence_kind'=>'promotion',
                 'amount_minor'=>0,'currency'=>(string)$offer->currency,'obligation_reference_digest'=>$obligationDigest,
                 'provider_occurred_at'=>$now,'ingested_at'=>$now,'processing_state'=>'accepted','reason_code'=>null,
@@ -198,7 +202,7 @@ final class CommercialPaymentService {
             $current=$this->repository->offer($offerId,true);
             if(!$current)throw new \InvalidArgumentException('commercial_offer_required');
             $purchase=$this->repository->purchaseByOffer($offerId,true);
-            $result=$this->settleAcceptedEvidence($current,$obligation,$evidenceId,$purchase,0,(string)$offer->currency,$now,$digest,$payload,$actor,$now,!$benefitsConsumed);
+            $result=$this->settleAcceptedEvidence($current,$obligation,$evidenceId,$purchase,0,(string)$offer->currency,$now,$digest,$payload,$actor,$now,PaymentProvenance::PLATFORM,!$benefitsConsumed);
             $benefitsConsumed=true;
         }
         if($result===null)throw new \RuntimeException('commercial_zero_value_settlement_required');
@@ -211,20 +215,20 @@ final class CommercialPaymentService {
      *
      * @return array<string,mixed>
      */
-    private function settleAcceptedEvidence(object $offer,object $obligation,int $evidenceId,?object $purchase,int $amount,string $currency,string $occurredAt,string $digest,string $payload,int $actor,string $now,bool $consumeBenefits=true):array{
+    private function settleAcceptedEvidence(object $offer,object $obligation,int $evidenceId,?object $purchase,int $amount,string $currency,string $occurredAt,string $digest,string $payload,int $actor,string $now,string $providerMode,bool $consumeBenefits=true):array{
         $studentId=(int)$offer->beneficiary_student_id;
         // Accepted purchase convergence is the ONLY boundary at which the accepted offer's
         // commercial benefits are consumed. Offer issuance merely snapshots them.
         if($consumeBenefits)$this->consumeBenefits($offer,$occurredAt,$now,$actor);
         $this->payments->insertSettlement(array(
-            'uid'=>Identifier::uid(),'obligation_id'=>(int)$obligation->id,'evidence_id'=>$evidenceId,
+            'uid'=>Identifier::uid(),'obligation_id'=>(int)$obligation->id,'evidence_id'=>$evidenceId,'provider_mode'=>$providerMode,
             'amount_minor'=>$amount,'currency'=>$currency,'settled_at'=>$now,
             'created_at'=>$now,'created_by'=>$actor,
         ));
         $purchaseId=$purchase?(int)$purchase->id:$this->createPurchase($offer,$evidenceId,$occurredAt,$now,$actor);
         $this->payments->updateEvidenceAttribution($evidenceId,array('purchase_id'=>$purchaseId));
         $this->payments->insertFact(array(
-            'uid'=>Identifier::uid(),'purchase_id'=>$purchaseId,'evidence_id'=>$evidenceId,'obligation_id'=>(int)$obligation->id,
+            'uid'=>Identifier::uid(),'purchase_id'=>$purchaseId,'evidence_id'=>$evidenceId,'obligation_id'=>(int)$obligation->id,'provider_mode'=>$providerMode,
             'amount_minor'=>$amount,'currency'=>$currency,'occurred_at'=>$occurredAt,'recorded_at'=>$now,
             'created_at'=>$now,'created_by'=>$actor,
         ));
@@ -266,10 +270,12 @@ final class CommercialPaymentService {
      *
      * @return array<string,mixed>
      */
-    public function repairUnmatchedEvidence(string $providerReference,string $obligationReference,string $accountReference,string $occurredAt,int $amount,string $currency,string $key):array{
+    public function repairUnmatchedEvidence(string $providerReference,string $obligationReference,string $accountReference,string $occurredAt,int $amount,string $currency,string $key,string $providerMode=''):array{
         CommercialSupport::requireCapability(self::CAPABILITY);
         $actor=CommercialSupport::actor();
         $now=CommercialSupport::now();
+        $repairMode=trim($providerMode)===''?PaymentProvenance::UNKNOWN:PaymentProvenance::storedMode($providerMode);
+        if(!in_array($repairMode,array(PaymentProvenance::LIVE,PaymentProvenance::TEST,PaymentProvenance::UNKNOWN),true))throw new \InvalidArgumentException('Controlled provider mode required');
         if(trim($providerReference)===''||trim($obligationReference)===''||trim($accountReference)===''||trim($key)==='')throw new \InvalidArgumentException('commercial_evidence_repair_required');
         $providerKey='stripe';
         $kind='success';
@@ -296,6 +302,9 @@ final class CommercialPaymentService {
                 ||(int)$evidence->amount_minor!==$amount||(string)$evidence->currency!==$currency
                 ||(string)$evidence->provider_occurred_at!==$occurredAt
                 ||!hash_equals((string)$evidence->provider_account_digest,$accountDigest))throw new \InvalidArgumentException('commercial_evidence_conflict');
+            $recordedMode=(string)($evidence->provider_mode??PaymentProvenance::UNKNOWN);
+            if($recordedMode!==PaymentProvenance::UNKNOWN&&$repairMode!==PaymentProvenance::UNKNOWN&&$recordedMode!==$repairMode)throw new \InvalidArgumentException('commercial_evidence_conflict');
+            $settlementMode=$recordedMode===PaymentProvenance::UNKNOWN?$repairMode:$recordedMode;
             $obligation=$this->repository->obligationByReferenceDigest($obligationDigest);
             $offer=$obligation?$this->repository->offer((int)$obligation->offer_id):null;
             if(!$obligation||!$offer)throw new \InvalidArgumentException('commercial_obligation_required');
@@ -317,11 +326,12 @@ final class CommercialPaymentService {
             ));
             $this->payments->updateEvidenceAttribution((int)$evidence->id,array(
                 'evidence_fact_digest'=>$factDigest,'obligation_reference_digest'=>$obligationDigest,
+                'provider_mode'=>$settlementMode,
                 'processing_state'=>'accepted','reason_code'=>null,'ingested_at'=>$now,
                 'offer_id'=>(int)$offer->id,'obligation_id'=>(int)$obligation->id,
             ));
             $purchase=$this->repository->purchaseByOffer((int)$offer->id,true);
-            $result=$this->settleAcceptedEvidence($offer,$obligation,(int)$evidence->id,$purchase,$amount,$currency,$occurredAt,$digest,$payload,$actor,$now);
+            $result=$this->settleAcceptedEvidence($offer,$obligation,(int)$evidence->id,$purchase,$amount,$currency,$occurredAt,$digest,$payload,$actor,$now,$settlementMode);
             $capacityRepository=new \Delnavazan\Platform\Core\Infrastructure\Repository\CommercialCapacityRepository();
             $exception=$capacityRepository->openExceptionForEvidence((int)$evidence->id);
             if($exception)$capacityRepository->resolveException((int)$exception->id,'open','resolved',$now,$actor,'Provider evidence attributed during reviewed reconciliation');
@@ -448,7 +458,7 @@ final class CommercialPaymentService {
     }
 
     /** Preserve unattributable evidence and route it; never guess which obligation it belongs to. */
-    private function recordUnattributed(array $input,string $providerKey,string $providerDigest,string $factDigest,string $kind,?int $amount,?string $currency,?string $occurredAt,?string $obligationDigest,?string $accountDigest,array $evidence,int $actor,string $now):array{
+    private function recordUnattributed(array $input,string $providerKey,string $providerDigest,string $factDigest,string $kind,?int $amount,?string $currency,?string $occurredAt,?string $obligationDigest,?string $accountDigest,array $evidence,int $actor,string $now,string $providerMode):array{
         $requiresAttribution=in_array($kind,array('success','refund','chargeback'),true);
         $this->payments->begin();
         try{
@@ -459,7 +469,7 @@ final class CommercialPaymentService {
                 return $outcome;
             }
             $evidenceId=$this->payments->insertEvidence(array(
-                'uid'=>Identifier::uid(),'reference_code'=>null,'provider_key'=>$providerKey,'provider_account_digest'=>$accountDigest,
+                'uid'=>Identifier::uid(),'reference_code'=>null,'provider_key'=>$providerKey,'provider_account_digest'=>$accountDigest,'provider_mode'=>$providerMode,
                 'evidence_reference_digest'=>$providerDigest,'evidence_fact_digest'=>$factDigest,'evidence_kind'=>$kind,'amount_minor'=>$amount,'currency'=>$currency,
                 'obligation_reference_digest'=>$obligationDigest,'provider_occurred_at'=>$occurredAt,'ingested_at'=>$now,
                 'processing_state'=>$requiresAttribution?'unmatched':'accepted',
@@ -490,7 +500,7 @@ final class CommercialPaymentService {
     }
 
     /** A non-success fact is durable evidence with no financial or academic consequence. */
-    private function recordNonSettlement(object $offer,object $obligation,string $kind,string $providerKey,string $providerDigest,string $factDigest,?int $amount,?string $currency,?string $occurredAt,?string $accountDigest,array $evidence,string $digest,string $payload,int $actor,string $now):array{
+    private function recordNonSettlement(object $offer,object $obligation,string $kind,string $providerKey,string $providerDigest,string $factDigest,?int $amount,?string $currency,?string $occurredAt,?string $accountDigest,array $evidence,string $digest,string $payload,int $actor,string $now,string $providerMode):array{
         $purchase=$this->repository->purchaseByOffer((int)$offer->id);
         // A refund is money returned, so it is measured against the settled amount. A fact that would
         // exceed the remaining refundable amount is still preserved, but it is rejected with a
@@ -505,11 +515,11 @@ final class CommercialPaymentService {
                 $amount
             );
             if(!$decision['accepted']){
-                return $this->reject($offer,$obligation,$providerKey,$providerDigest,$factDigest,$kind,$amount,$currency,$occurredAt,(string)$obligation->obligation_reference_digest,$accountDigest,$evidence,$actor,$now,$decision['reason_code']??RefundEvidencePolicy::OVER_REFUND_REASON);
+                return $this->reject($offer,$obligation,$providerKey,$providerDigest,$factDigest,$kind,$amount,$currency,$occurredAt,(string)$obligation->obligation_reference_digest,$accountDigest,$evidence,$actor,$now,$decision['reason_code']??RefundEvidencePolicy::OVER_REFUND_REASON,$providerMode);
             }
         }
         $evidenceId=$this->payments->insertEvidence(array(
-            'uid'=>Identifier::uid(),'reference_code'=>null,'provider_key'=>$providerKey,'provider_account_digest'=>$accountDigest,
+            'uid'=>Identifier::uid(),'reference_code'=>null,'provider_key'=>$providerKey,'provider_account_digest'=>$accountDigest,'provider_mode'=>$providerMode,
             'evidence_reference_digest'=>$providerDigest,'evidence_fact_digest'=>$factDigest,'evidence_kind'=>$kind,'amount_minor'=>$amount,'currency'=>$currency,
             'obligation_reference_digest'=>(string)$obligation->obligation_reference_digest,'provider_occurred_at'=>$occurredAt,
             'ingested_at'=>$now,'processing_state'=>'accepted','reason_code'=>null,'offer_id'=>(int)$offer->id,
@@ -541,10 +551,10 @@ final class CommercialPaymentService {
     }
 
     /** Refuse evidence that cannot be accepted, and keep the evidence plus its reason durable. */
-    private function reject(object $offer,object $obligation,string $providerKey,string $providerDigest,string $factDigest,string $kind,?int $amount,?string $currency,?string $occurredAt,?string $obligationDigest,?string $accountDigest,array $evidence,int $actor,string $now,string $reason):array{
+    private function reject(object $offer,object $obligation,string $providerKey,string $providerDigest,string $factDigest,string $kind,?int $amount,?string $currency,?string $occurredAt,?string $obligationDigest,?string $accountDigest,array $evidence,int $actor,string $now,string $reason,string $providerMode):array{
         $purchase=$this->repository->purchaseByOffer((int)$offer->id);
         $evidenceId=$this->payments->insertEvidence(array(
-            'uid'=>Identifier::uid(),'reference_code'=>null,'provider_key'=>$providerKey,'provider_account_digest'=>$accountDigest,
+            'uid'=>Identifier::uid(),'reference_code'=>null,'provider_key'=>$providerKey,'provider_account_digest'=>$accountDigest,'provider_mode'=>$providerMode,
             'evidence_reference_digest'=>$providerDigest,'evidence_fact_digest'=>$factDigest,'evidence_kind'=>$kind,'amount_minor'=>$amount,'currency'=>$currency,
             'obligation_reference_digest'=>$obligationDigest,'provider_occurred_at'=>$occurredAt,'ingested_at'=>$now,
             'processing_state'=>'rejected','reason_code'=>$reason,'offer_id'=>(int)$offer->id,

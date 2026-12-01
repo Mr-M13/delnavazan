@@ -91,7 +91,7 @@ try{
             $result['outcome']=(new RefundReviewService())->recordRefundEvidence(array('purchase_id'=>(int)$state['purchase_id'],'obligation_id'=>(int)$state['funded']['obligation_id'],'evidence_id'=>(int)$state['evidence_id'],'kind'=>'refund','amount_minor'=>25000,'currency'=>'AUD','evidence_channel'=>'staff_record','evidence_reference'=>'race-refund','evidence_at'=>gmdate('Y-m-d H:i:s')),dzn_r2_fix_key('race-refund'));
         }else{
             $result['action']='ingest_settlement_evidence';
-            $result['outcome']=(new CommercialPaymentService())->ingest(array('provider_key'=>'synthetic_provider','provider_reference'=>'race-provider-'.wp_generate_uuid4(),'evidence_kind'=>'success','amount_minor'=>(string)$state['funded']['amount_minor'],'currency'=>(string)$state['funded']['currency'],'obligation_reference'=>((string)$state['offer_uid']).':1','provider_occurred_at'=>gmdate('Y-m-d H:i:s'),'evidence_channel'=>'provider_evidence','evidence_reference'=>'race-evidence','evidence_at'=>gmdate('Y-m-d H:i:s')),dzn_r2_fix_key('race-evidence'));
+            $result['outcome']=(new CommercialPaymentService())->ingest(array('provider_key'=>'synthetic_provider','provider_mode'=>'live','provider_reference'=>'race-provider-'.wp_generate_uuid4(),'evidence_kind'=>'success','amount_minor'=>(string)$state['funded']['amount_minor'],'currency'=>(string)$state['funded']['currency'],'obligation_reference'=>((string)$state['offer_uid']).':1','provider_occurred_at'=>gmdate('Y-m-d H:i:s'),'evidence_channel'=>'provider_evidence','evidence_reference'=>'race-evidence','evidence_at'=>gmdate('Y-m-d H:i:s')),dzn_r2_fix_key('race-evidence'));
         }
         $result['ok']=true;
     }elseif($mode==='unrelated_recurring_enrolments'){

@@ -29,13 +29,13 @@ final class StudentPaymentHistoryReadService {
                     obligation.sessions_from,obligation.sessions_to,obligation.amount_minor obligation_amount_minor,obligation.due_at,
                     settlement.uid settlement_uid,settlement.settled_at,settlement.amount_minor settled_minor,
                     evidence.provider_key,
-                    COALESCE((SELECT SUM(refund.amount_minor) FROM {$p}commercial_payment_evidence refund WHERE refund.obligation_id=obligation.id AND refund.evidence_kind='refund' AND refund.processing_state='accepted'),0) refunded_minor,
-                    (SELECT MAX(refund.provider_occurred_at) FROM {$p}commercial_payment_evidence refund WHERE refund.obligation_id=obligation.id AND refund.evidence_kind='refund' AND refund.processing_state='accepted') last_refund_at,
+                    COALESCE((SELECT SUM(refund.amount_minor) FROM {$p}commercial_payment_evidence refund WHERE refund.obligation_id=obligation.id AND refund.evidence_kind='refund' AND refund.processing_state='accepted' AND refund.provider_mode IN ('live','manual','platform')),0) refunded_minor,
+                    (SELECT MAX(refund.provider_occurred_at) FROM {$p}commercial_payment_evidence refund WHERE refund.obligation_id=obligation.id AND refund.evidence_kind='refund' AND refund.processing_state='accepted' AND refund.provider_mode IN ('live','manual','platform')) last_refund_at,
                     (SELECT review.state FROM {$p}refund_review_cases review WHERE review.obligation_id=obligation.id ORDER BY review.id DESC LIMIT 1) refund_state,
                     COALESCE(NULLIF(course.name_en,''),course.name_fa,'Course') course_name
              FROM {$p}commercial_offers offer_row
              INNER JOIN {$p}commercial_offer_obligations obligation ON obligation.offer_id=offer_row.id
-             LEFT JOIN {$p}commercial_obligation_settlements settlement ON settlement.obligation_id=obligation.id
+             LEFT JOIN {$p}commercial_obligation_settlements settlement ON settlement.obligation_id=obligation.id AND settlement.provider_mode IN ('live','manual','platform')
              LEFT JOIN {$p}commercial_payment_evidence evidence ON evidence.id=settlement.evidence_id
              LEFT JOIN {$p}courses course ON course.id=offer_row.course_id
              WHERE offer_row.beneficiary_student_id=%d AND offer_row.state IN ('issued','accepted')

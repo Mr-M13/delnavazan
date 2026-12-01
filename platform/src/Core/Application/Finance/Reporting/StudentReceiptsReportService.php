@@ -3,6 +3,7 @@ namespace Delnavazan\Platform\Core\Application\Finance\Reporting;
 
 use Delnavazan\Platform\Core\Application\Finance\FinanceSupport;
 use Delnavazan\Platform\Core\Application\Finance\Pricing\PricingMoney;
+use Delnavazan\Platform\Core\Application\PaymentProvenance;
 use Delnavazan\Platform\Core\Support\PersianCalendar;
 
 /**
@@ -43,9 +44,20 @@ final class StudentReceiptsReportService {
         });
         $totals = array();
         $sources = array();
+        $excludedTotals = array();
+        $excludedRows = 0;
         foreach ($rows as $row) {
             $currency = strtoupper((string)$row['currency']);
             if ($currency === '') continue;
+            if (empty($row['live_revenue'])) {
+                // Test or unproven provenance is kept in the row list but can never enter a live
+                // total. It is reported separately so the evidence stays visible and queryable.
+                $excludedRows++;
+                $excludedTotals[$currency] ??= array('currency'=>$currency,'gross_minor'=>0,'refunds_minor'=>0);
+                if ((string)$row['type'] === 'refund') $excludedTotals[$currency]['refunds_minor'] += (int)$row['amount_minor'];
+                else $excludedTotals[$currency]['gross_minor'] += (int)$row['amount_minor'];
+                continue;
+            }
             $totals[$currency] ??= array('currency'=>$currency,'gross_minor'=>0,'refunds_minor'=>0,'net_minor'=>0);
             $source = (string)$row['source_key'];
             $sources[$currency][$source] ??= array('currency'=>$currency,'source_key'=>$source,'source_label'=>$row['source_label'],'gross_minor'=>0,'refunds_minor'=>0);
@@ -59,6 +71,8 @@ final class StudentReceiptsReportService {
         }
         foreach ($totals as &$total) $total['net_minor'] = (int)$total['gross_minor'] - (int)$total['refunds_minor'];
         unset($total);
+        ksort($excludedTotals);
+        $excludedTotals = array_values($excludedTotals);
         ksort($totals);
         foreach ($sources as &$group) {
             ksort($group);
@@ -77,6 +91,8 @@ final class StudentReceiptsReportService {
             'include_refunds' => $includeRefunds,
             'rows' => $rows,
             'totals' => array_values($totals),
+            'excluded_totals' => $excludedTotals,
+            'excluded_row_count' => $excludedRows,
             'sources' => $sources,
             'generated_at' => gmdate('Y-m-d H:i:s'),
         );
@@ -120,7 +136,7 @@ final class StudentReceiptsReportService {
         global $wpdb;
         $out = array();
         $standard = $wpdb->get_results($wpdb->prepare(
-            "SELECT settlement.settled_at transaction_at,settlement.amount_minor,settlement.currency,
+            "SELECT settlement.settled_at transaction_at,settlement.amount_minor,settlement.currency,settlement.provider_mode,
                     evidence.provider_key,evidence.processing_state,
                     student.display_name student_name,student.reference_code student_reference,
                     COALESCE(NULLIF(course.name_en,''),course.name_fa) course_name,
@@ -140,7 +156,7 @@ final class StudentReceiptsReportService {
         foreach ($standard as $row) $out[] = $this->row('receipt', $row);
         $intro = $wpdb->get_results($wpdb->prepare(
             "SELECT obligation.paid_at transaction_at,obligation.amount_minor,obligation.currency,
-                    obligation.provider_key,'accepted' processing_state,
+                    obligation.provider_key,'accepted' processing_state,obligation.provider_mode,
                     student.display_name student_name,student.reference_code student_reference,
                     COALESCE(NULLIF(course.name_en,''),course.name_fa) course_name,
                     obligation.reference_code offer_reference,1 obligation_sequence,
@@ -163,7 +179,7 @@ final class StudentReceiptsReportService {
         $out = array();
         $standard = $wpdb->get_results($wpdb->prepare(
             "SELECT COALESCE(evidence.provider_occurred_at,evidence.ingested_at) transaction_at,
-                    evidence.amount_minor,evidence.currency,evidence.provider_key,evidence.processing_state,
+                    evidence.amount_minor,evidence.currency,evidence.provider_mode,evidence.provider_key,evidence.processing_state,
                     student.display_name student_name,student.reference_code student_reference,
                     COALESCE(NULLIF(course.name_en,''),course.name_fa) course_name,
                     offer_row.reference_code offer_reference,obligation.obligation_sequence,
@@ -182,7 +198,7 @@ final class StudentReceiptsReportService {
         foreach ($standard as $row) $out[] = $this->row('refund', $row);
         $intro = $wpdb->get_results($wpdb->prepare(
             "SELECT event.provider_occurred_at transaction_at,event.amount_minor,obligation.currency,
-                    event.provider_key,event.result_state processing_state,
+                    event.provider_key,event.provider_mode,event.result_state processing_state,
                     student.display_name student_name,student.reference_code student_reference,
                     COALESCE(NULLIF(course.name_en,''),course.name_fa) course_name,
                     obligation.reference_code offer_reference,1 obligation_sequence,
@@ -203,6 +219,8 @@ final class StudentReceiptsReportService {
     /** @return array<string,mixed> */
     private function row(string $type, object $row): array {
         $provider = strtolower(trim((string)($row->provider_key ?? '')));
+        $providerMode = strtolower(trim((string)($row->provider_mode ?? PaymentProvenance::UNKNOWN)));
+        if ($providerMode === '') $providerMode = PaymentProvenance::UNKNOWN;
         $sourceKey = $provider === 'stripe' ? 'stripe' : ($provider === 'manual' ? 'offline' : ($provider === '' ? 'unknown' : $provider));
         $sourceLabel = $sourceKey === 'stripe' ? 'Stripe' : ($sourceKey === 'offline' ? 'Recorded offline' : ucfirst($sourceKey));
         $amount = (int)($row->amount_minor ?? 0);
@@ -214,6 +232,8 @@ final class StudentReceiptsReportService {
             'currency' => $currency,
             'amount_display' => $currency === '' ? (string)$amount : PricingMoney::format($amount, $currency),
             'provider_key' => $provider,
+            'provider_mode' => $providerMode,
+            'live_revenue' => PaymentProvenance::isLiveRevenue($providerMode),
             'source_key' => $sourceKey,
             'source_label' => $sourceLabel,
             'student_name' => (string)($row->student_name ?? ''),
@@ -243,12 +263,18 @@ final class StudentReceiptsReportService {
             $lines[] = $csvRow(array($total['currency'], $total['gross_minor'], $total['refunds_minor'], $total['net_minor']));
         }
         $lines[] = '';
-        $lines[] = $csvRow(array('Type', 'Transaction date', 'Student', 'Student reference', 'Course', 'Offer', 'Instalment', 'Currency', 'Amount minor', 'Amount', 'Source', 'Provider', 'Reference', 'Authority'));
+        $lines[] = $csvRow(array('Excluded from live totals', 'Test and unproven provenance'));
+        foreach ($report['excluded_totals'] as $total) {
+            $lines[] = $csvRow(array($total['currency'], $total['gross_minor'], $total['refunds_minor']));
+        }
+        $lines[] = '';
+        $lines[] = $csvRow(array('Type', 'Transaction date', 'Student', 'Student reference', 'Course', 'Offer', 'Instalment', 'Currency', 'Amount minor', 'Amount', 'Source', 'Provider', 'Provenance', 'In live total', 'Reference', 'Authority'));
         foreach ($report['rows'] as $entry) {
             $lines[] = $csvRow(array(
                 $entry['type'], $entry['transaction_at'], $entry['student_name'], $entry['student_reference'], $entry['course_name'],
                 $entry['offer_reference'], $entry['obligation_sequence'], $entry['currency'], $entry['amount_minor'], $entry['amount_display'],
-                $entry['source_label'], $entry['provider_key'], $entry['reference_code'], $entry['authority'],
+                $entry['source_label'], $entry['provider_key'], $entry['provider_mode'], !empty($entry['live_revenue']) ? 'yes' : 'no',
+                $entry['reference_code'], $entry['authority'],
             ));
         }
         return implode("\r\n", $lines) . "\r\n";

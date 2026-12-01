@@ -91,6 +91,7 @@ final class ManualPaymentSettlementService {
             'currency' => (string) $obligation->currency,
             'obligation_reference' => $offerUid . ':' . $sequence,
             'provider_occurred_at' => $occurredAt,
+            'provider_mode' => 'manual',
             'evidence_channel' => 'staff_record',
             'evidence_reference' => $evidenceReference,
             'evidence_at' => $now,

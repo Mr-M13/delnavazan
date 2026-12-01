@@ -3,6 +3,7 @@ namespace Delnavazan\Platform\Core\Application\Finance\Intro;
 
 use Delnavazan\Platform\Core\Application\BookingAllocationService;
 use Delnavazan\Platform\Core\Application\ExceptionService;
+use Delnavazan\Platform\Core\Application\PaymentProvenance;
 use Delnavazan\Platform\Core\Application\PaymentExecution\PaymentExecutionIdempotency;
 use Delnavazan\Platform\Core\Application\PortalNotificationRecorder;
 use Delnavazan\Platform\Core\Infrastructure\Repository\BookingAllocationRepository;
@@ -123,7 +124,7 @@ final class IntroPaymentService {
                 'booking_request_id' => $bookingRequestId, 'confirmation_id' => $confirmationId,
                 'student_id' => $studentId, 'teacher_id' => $teacherId, 'course_id' => $courseId,
                 'region_code' => $region, 'currency' => $currency, 'amount_minor' => $amount,
-                'state' => self::STATE_PENDING, 'provider_key' => self::PROVIDER_KEY,
+                'state' => self::STATE_PENDING, 'provider_key' => self::PROVIDER_KEY, 'provider_mode' => PaymentProvenance::UNKNOWN,
                 'paid_at' => null, 'failed_at' => null, 'refunded_at' => null, 'failure_reason_code' => null,
                 'payment_due_at' => $paymentDueAt,
                 'version' => 1, 'created_at' => $now, 'created_by' => $actor, 'updated_at' => $now, 'updated_by' => $actor,
@@ -176,6 +177,7 @@ final class IntroPaymentService {
     public function recordProviderEvent(array $event): array {
         $reference = trim((string) ($event['reference'] ?? ''));
         $provider = strtolower(trim((string) ($event['provider_key'] ?? '')));
+        $providerMode = PaymentProvenance::providerMode((string) ($event['provider_mode'] ?? ''));
         $eventReference = trim((string) ($event['event_reference'] ?? ''));
         $kind = (string) ($event['event_kind'] ?? '');
         $amount = $event['amount_minor'] === null ? null : (int) $event['amount_minor'];
@@ -201,6 +203,8 @@ final class IntroPaymentService {
             if (!$obligation) throw new \InvalidArgumentException('intro_payment_obligation_required');
             $existing = $this->repository->eventFor($provider, $eventDigest);
             if ($existing) {
+                $recordedMode = (string) ($existing->provider_mode ?? PaymentProvenance::UNKNOWN);
+                if ($recordedMode !== PaymentProvenance::UNKNOWN && $recordedMode !== $providerMode) throw new \InvalidArgumentException('intro_payment_conflict');
                 $retryDispatch = ($kind === 'payment_succeeded' && (string) $existing->result_state === 'accepted' && (string) $obligation->state === self::STATE_PAID) ? (int) $obligation->confirmation_id : null;
                 $this->repository->commit();
                 if ($retryDispatch !== null) $this->confirmPaidBooking($retryDispatch);
@@ -245,7 +249,7 @@ final class IntroPaymentService {
             $resultState = $reason === null ? 'accepted' : 'rejected';
             $this->repository->insertEvent(array(
                 'uid' => Identifier::uid(), 'intro_obligation_id' => (int) $obligation->id,
-                'provider_key' => $provider, 'provider_event_reference_digest' => $eventDigest,
+                'provider_key' => $provider, 'provider_mode' => $providerMode, 'provider_event_reference_digest' => $eventDigest,
                 'event_kind' => $kind, 'amount_minor' => $amount, 'currency' => $currency,
                 'provider_occurred_at' => $occurredAt, 'result_state' => $resultState, 'reason_code' => $reason,
                 'recorded_at' => $now, 'created_at' => $now,
@@ -254,7 +258,7 @@ final class IntroPaymentService {
                 if ($kind === 'payment_succeeded') {
                     if ((string) $obligation->state !== self::STATE_PAID) {
                         $this->repository->updateObligation((int) $obligation->id, (int) $obligation->version, array(
-                            'state' => self::STATE_PAID, 'paid_at' => $now, 'failed_at' => null,
+                            'state' => self::STATE_PAID, 'provider_mode' => $providerMode, 'paid_at' => $now, 'failed_at' => null,
                             'failure_reason_code' => null, 'updated_at' => $now, 'updated_by' => $actor,
                         ));
                         $session = $this->repository->activeSession((int) $obligation->id, true);
@@ -278,6 +282,7 @@ final class IntroPaymentService {
                         'refunded_amount_minor' => $refundedAmount,
                         'updated_at' => $now, 'updated_by' => $actor,
                     );
+                    if ((string) ($obligation->provider_mode ?? PaymentProvenance::UNKNOWN) === PaymentProvenance::UNKNOWN) $changes['provider_mode'] = $providerMode;
                     if ($refundedAmount >= (int) $obligation->amount_minor) {
                         $changes['state'] = self::STATE_REFUNDED;
                         $changes['refunded_at'] = $now;
@@ -354,13 +359,13 @@ final class IntroPaymentService {
             $eventDigest = PaymentExecutionIdempotency::eventReference('manual:' . $obligationUid . ':' . $keyDigest);
             $this->repository->insertEvent(array(
                 'uid' => Identifier::uid(), 'intro_obligation_id' => (int) $obligation->id,
-                'provider_key' => self::MANUAL_PROVIDER_KEY, 'provider_event_reference_digest' => $eventDigest,
+                'provider_key' => self::MANUAL_PROVIDER_KEY, 'provider_mode' => PaymentProvenance::MANUAL, 'provider_event_reference_digest' => $eventDigest,
                 'event_kind' => 'payment_succeeded', 'amount_minor' => (int) $obligation->amount_minor,
                 'currency' => (string) $obligation->currency, 'provider_occurred_at' => $occurredAt,
                 'result_state' => 'accepted', 'reason_code' => null, 'recorded_at' => $now, 'created_at' => $now,
             ));
             $this->repository->updateObligation((int) $obligation->id, (int) $obligation->version, array(
-                'state' => self::STATE_PAID, 'paid_at' => $now, 'failed_at' => null,
+                'state' => self::STATE_PAID, 'provider_mode' => PaymentProvenance::MANUAL, 'paid_at' => $now, 'failed_at' => null,
                 'failure_reason_code' => null, 'updated_at' => $now, 'updated_by' => $actor,
             ));
             $session = $this->repository->activeSession((int) $obligation->id, true);

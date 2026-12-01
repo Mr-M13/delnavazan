@@ -457,12 +457,12 @@ dzn_pia_assert(($pendingEnrolment['provisioning_message_code'] ?? '') === 'enrol
 wp_set_current_user($actor);
 $payments = new CommercialPaymentService();
 $paymentAt = gmdate('Y-m-d H:i:s');
-$rejected = $payments->ingest(array('provider_key' => 'synthetic_provider', 'provider_reference' => 'post-intro-reject-' . $suffix, 'evidence_kind' => 'success', 'amount_minor' => '1', 'currency' => 'AUD', 'obligation_reference' => (string) $offer->uid . ':1', 'provider_occurred_at' => $paymentAt, 'evidence_channel' => 'provider_evidence', 'evidence_reference' => 'post-intro-reject-evidence-' . $suffix, 'evidence_at' => $now), dzn_pia_key('rejected'));
+$rejected = $payments->ingest(array('provider_key' => 'synthetic_provider', 'provider_mode' => 'live', 'provider_reference' => 'post-intro-reject-' . $suffix, 'evidence_kind' => 'success', 'amount_minor' => '1', 'currency' => 'AUD', 'obligation_reference' => (string) $offer->uid . ':1', 'provider_occurred_at' => $paymentAt, 'evidence_channel' => 'provider_evidence', 'evidence_reference' => 'post-intro-reject-evidence-' . $suffix, 'evidence_at' => $now), dzn_pia_key('rejected'));
 dzn_pia_assert(($rejected['processing_state'] ?? '') === 'rejected', 'amount mismatch must be rejected');
 dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_purchases WHERE offer_id=%d", (int) $prep->offer_id)) === 0, 'a mismatched payment must not create a purchase');
 
 // Verified settlement enqueues exactly one durable job.
-$settled = $payments->ingest(array('provider_key' => 'synthetic_provider', 'provider_reference' => 'post-intro-success-' . $suffix, 'evidence_kind' => 'success', 'amount_minor' => (string) $obligation->amount_minor, 'currency' => (string) $obligation->currency, 'obligation_reference' => (string) $offer->uid . ':1', 'provider_occurred_at' => $paymentAt, 'evidence_channel' => 'provider_evidence', 'evidence_reference' => 'post-intro-success-evidence-' . $suffix, 'evidence_at' => $now), dzn_pia_key('success'));
+$settled = $payments->ingest(array('provider_key' => 'synthetic_provider', 'provider_mode' => 'live', 'provider_reference' => 'post-intro-success-' . $suffix, 'evidence_kind' => 'success', 'amount_minor' => (string) $obligation->amount_minor, 'currency' => (string) $obligation->currency, 'obligation_reference' => (string) $offer->uid . ':1', 'provider_occurred_at' => $paymentAt, 'evidence_channel' => 'provider_evidence', 'evidence_reference' => 'post-intro-success-evidence-' . $suffix, 'evidence_at' => $now), dzn_pia_key('success'));
 dzn_pia_assert(($settled['processing_state'] ?? '') === 'accepted', 'verified settlement must be accepted');
 $purchaseId = (int) $wpdb->get_var($wpdb->prepare("SELECT purchase_id FROM {$p}commercial_entitlements WHERE purchase_id IN (SELECT id FROM {$p}commercial_purchases WHERE offer_id=%d) LIMIT 1", (int) $prep->offer_id));
 $job = $repository->activeJobForPurchase($purchaseId);
@@ -475,7 +475,7 @@ $prep = $repository->preparationByUid($prepUid);
 dzn_pia_assert((string) $prep->state === 'payment_received', 'verified payment must move the preparation to payment_received');
 
 // Duplicate webhook: the unique purchase job and settlement replay must not create a second path.
-$replay = $payments->ingest(array('provider_key' => 'synthetic_provider', 'provider_reference' => 'post-intro-success-' . $suffix, 'evidence_kind' => 'success', 'amount_minor' => (string) $obligation->amount_minor, 'currency' => (string) $obligation->currency, 'obligation_reference' => (string) $offer->uid . ':1', 'provider_occurred_at' => $paymentAt, 'evidence_channel' => 'provider_evidence', 'evidence_reference' => 'post-intro-success-evidence-' . $suffix, 'evidence_at' => $now), dzn_pia_key('success'));
+$replay = $payments->ingest(array('provider_key' => 'synthetic_provider', 'provider_mode' => 'live', 'provider_reference' => 'post-intro-success-' . $suffix, 'evidence_kind' => 'success', 'amount_minor' => (string) $obligation->amount_minor, 'currency' => (string) $obligation->currency, 'obligation_reference' => (string) $offer->uid . ':1', 'provider_occurred_at' => $paymentAt, 'evidence_channel' => 'provider_evidence', 'evidence_reference' => 'post-intro-success-evidence-' . $suffix, 'evidence_at' => $now), dzn_pia_key('success'));
 dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}post_intro_activation_jobs WHERE purchase_id=%d", $purchaseId)) === 1, 'duplicate webhook must not duplicate the activation job');
 dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_obligation_settlements s INNER JOIN {$p}commercial_offer_obligations o ON o.id=s.obligation_id WHERE o.offer_id=%d", (int) $prep->offer_id)) === 1, 'duplicate webhook must not duplicate settlement');
 
@@ -943,7 +943,7 @@ $existingObligations = $repository->obligationsForOffer((int) $existingOffer->id
 $existingObligation = $existingObligations[0];
 $existingPaymentAt = gmdate('Y-m-d H:i:s');
 $existingPayment = $payments->ingest(array(
-    'provider_key' => 'synthetic_provider',
+    'provider_key' => 'synthetic_provider', 'provider_mode' => 'live',
     'provider_reference' => 'existing-term-success-' . $suffix,
     'evidence_kind' => 'success',
     'amount_minor' => (string) $existingObligation->amount_minor,
@@ -985,6 +985,7 @@ $repairProviderReference = 'evt_repair_' . $suffix;
 wp_set_current_user($actor);
 $unmatchedRepair = $payments->ingest(array(
     'provider_key' => 'stripe',
+    'provider_mode' => 'live',
     'provider_reference' => $repairProviderReference,
     'evidence_kind' => 'success',
     'amount_minor' => (string) $repairObligation->amount_minor,
@@ -1165,7 +1166,7 @@ dzn_pia_assert(count($beforeFirstRows) === 2 && $beforeFirstRows[1]['payment_sta
 wp_set_current_user($actor);
 $twoPaymentAt = gmdate('Y-m-d H:i:s');
 $twoFirst = $payments->ingest(array(
-    'provider_key' => 'synthetic_provider', 'provider_reference' => 'two-first-' . $suffix,
+    'provider_key' => 'synthetic_provider', 'provider_mode' => 'live', 'provider_reference' => 'two-first-' . $suffix,
     'evidence_kind' => 'success', 'amount_minor' => (string) $twoObligations[0]->amount_minor,
     'currency' => (string) $twoObligations[0]->currency, 'obligation_reference' => (string) $twoOffer->uid . ':1',
     'provider_occurred_at' => $twoPaymentAt, 'evidence_channel' => 'provider_evidence',
@@ -1208,7 +1209,7 @@ $wpdb->update($p . 'post_intro_activation_jobs', array(
 ), array('id' => (int) $twoJob->id));
 wp_set_current_user($actor);
 $twoSecond = $payments->ingest(array(
-    'provider_key' => 'synthetic_provider', 'provider_reference' => 'two-second-' . $suffix,
+    'provider_key' => 'synthetic_provider', 'provider_mode' => 'live', 'provider_reference' => 'two-second-' . $suffix,
     'evidence_kind' => 'success', 'amount_minor' => (string) $twoObligations[1]->amount_minor,
     'currency' => (string) $twoObligations[1]->currency, 'obligation_reference' => (string) $twoOffer->uid . ':2',
     'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'evidence_channel' => 'provider_evidence',
@@ -1239,7 +1240,7 @@ dzn_pia_assert(count($twoRows) === 2 && $twoRows[0]['term_paid'] === true && (in
 $twoSettlementsBefore = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_obligation_settlements s INNER JOIN {$p}commercial_offer_obligations o ON o.id=s.obligation_id WHERE o.offer_id=%d", (int) $twoOffer->id));
 wp_set_current_user($actor);
 $payments->ingest(array(
-    'provider_key' => 'synthetic_provider', 'provider_reference' => 'two-second-' . $suffix,
+    'provider_key' => 'synthetic_provider', 'provider_mode' => 'live', 'provider_reference' => 'two-second-' . $suffix,
     'evidence_kind' => 'success', 'amount_minor' => (string) $twoObligations[1]->amount_minor,
     'currency' => (string) $twoObligations[1]->currency, 'obligation_reference' => (string) $twoOffer->uid . ':2',
     'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'evidence_channel' => 'provider_evidence',
@@ -1262,7 +1263,7 @@ $oooOffer = $repository->offer((int) $oooPrep->offer_id);
 $oooObligations = $repository->obligationsForOffer((int) $oooOffer->id);
 wp_set_current_user($actor);
 $oooSecond = $payments->ingest(array(
-    'provider_key' => 'synthetic_provider', 'provider_reference' => 'ooo-second-' . $suffix,
+    'provider_key' => 'synthetic_provider', 'provider_mode' => 'live', 'provider_reference' => 'ooo-second-' . $suffix,
     'evidence_kind' => 'success', 'amount_minor' => (string) $oooObligations[1]->amount_minor,
     'currency' => (string) $oooObligations[1]->currency, 'obligation_reference' => (string) $oooOffer->uid . ':2',
     'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'evidence_channel' => 'provider_evidence',
@@ -1278,7 +1279,7 @@ $oooRows = array_values(array_filter($oooRead['obligations'], static fn(array $r
 dzn_pia_assert(count($oooRows) === 2 && $oooRows[1]['payment_state'] === 'paid_prerequisite_pending' && $oooRows[0]['term_paid'] === false, 'an out-of-sequence payment must be visible but not claim a paid term');
 wp_set_current_user($actor);
 $oooFirst = $payments->ingest(array(
-    'provider_key' => 'synthetic_provider', 'provider_reference' => 'ooo-first-' . $suffix,
+    'provider_key' => 'synthetic_provider', 'provider_mode' => 'live', 'provider_reference' => 'ooo-first-' . $suffix,
     'evidence_kind' => 'success', 'amount_minor' => (string) $oooObligations[0]->amount_minor,
     'currency' => (string) $oooObligations[0]->currency, 'obligation_reference' => (string) $oooOffer->uid . ':1',
     'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'evidence_channel' => 'provider_evidence',

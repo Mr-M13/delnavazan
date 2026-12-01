@@ -22,15 +22,10 @@ final class GoldenHourTeacherWindowProjection {
         $teacherZone=self::zone($teacherTimezone);
         $policyTimezone=trim((string)($policy['timezone']??''));
         $policyZone=self::zone($policyTimezone);
-        $percentageLabel=self::percentageLabel((int)($policy['bonus_basis_points']??0));
         if($teacherZone===null||$policyZone===null){
-            return self::result('unavailable',$policy,$teacherTimezone,'',$percentageLabel,array());
+            return self::result('unavailable',$policy,$teacherTimezone,'',self::bands(array()),array());
         }
         $enabled=!empty($policy['enabled']);
-        $basisPoints=(int)($policy['bonus_basis_points']??0);
-        if($bonusOnly&&(!$enabled||$basisPoints<=0)){
-            return self::result('inactive',$policy,$teacherTimezone,$policyTimezone,$percentageLabel,array());
-        }
         $periods=self::periods($policy);
         $weekdays=array_values(array_unique(array_map('intval',(array)($policy['weekdays']??array(1,2,3,4,5,6,7)))));
         if($weekdays===array())$weekdays=array(1,2,3,4,5,6,7);
@@ -53,10 +48,16 @@ final class GoldenHourTeacherWindowProjection {
                 );
             }
         }elseif($periods!==array()){
-            $ruleSets[]=array('weekdays'=>$weekdays,'periods'=>$periods,'basis_points'=>$basisPoints);
+            $ruleSets[]=array('weekdays'=>$weekdays,'periods'=>$periods,'basis_points'=>(int)($policy['bonus_basis_points']??0));
+        }
+        // Enablement and the headline rate follow the same rows the Teacher is shown and pay reads:
+        // a 0% first row must not hide a later paying row, and a mixed set is a range, never a mean.
+        $bands=self::bands($ruleSets);
+        if($bonusOnly&&(!$enabled||$bands['max']===null)){
+            return self::result('inactive',$policy,$teacherTimezone,$policyTimezone,$bands,array());
         }
         if($ruleSets===array()){
-            return self::result('active',$policy,$teacherTimezone,$policyTimezone,$percentageLabel,array());
+            return self::result('active',$policy,$teacherTimezone,$policyTimezone,$bands,array());
         }
         $start=$start!==null?$start->setTimezone($teacherZone):new \DateTimeImmutable('today',$teacherZone);
         $start=$start->setTime(0,0,0);
@@ -107,8 +108,8 @@ final class GoldenHourTeacherWindowProjection {
                     'end'=>$interval['end']->format('H:i'),
                     'label'=>$interval['start']->format('H:i').'–'.$interval['end']->format('H:i'),
                     'minutes'=>$minutes,
-                    'percentage'=>((int)($interval['basis_points']??$basisPoints))/100,
-                    'percentage_label'=>self::percentageLabel((int)($interval['basis_points']??$basisPoints)),
+                    'percentage'=>((int)($interval['basis_points']??0))/100,
+                    'percentage_label'=>self::percentageLabel((int)($interval['basis_points']??0)),
                 );
             }
             $out[]=array(
@@ -119,17 +120,22 @@ final class GoldenHourTeacherWindowProjection {
                 'total_minutes'=>array_sum(array_map(static fn(array $interval):int=>(int)$interval['minutes'],$localIntervals)),
             );
         }
-        return self::result('active',$policy,$teacherTimezone,$policyTimezone,$percentageLabel,$out);
+        return self::result('active',$policy,$teacherTimezone,$policyTimezone,$bands,$out);
     }
 
-    private static function result(string $state,array $policy,string $teacherTimezone,string $policyTimezone,string $percentageLabel,array $days):array{
+    private static function result(string $state,array $policy,string $teacherTimezone,string $policyTimezone,array $bands,array $days):array{
         $hasWindows=false;
         foreach($days as$day)if(!empty($day['has_window'])){$hasWindows=true;break;}
+        $rates=(array)($bands['rates']??array());
+        $single=count($rates)===1?(int)$rates[0]:null;
         return array(
             'state'=>$state,
             'enabled'=>!empty($policy['enabled']),
-            'percentage'=>((int)($policy['bonus_basis_points']??0))/100,
-            'percentage_label'=>$percentageLabel,
+            'percentage'=>$single!==null?$single/100:null,
+            'percentage_label'=>self::bandsLabel($rates),
+            'percentage_min'=>$rates!==array()?((int)$rates[0])/100:null,
+            'percentage_max'=>$rates!==array()?((int)$rates[count($rates)-1])/100:null,
+            'percentage_mixed'=>count($rates)>1,
             'timezone'=>$teacherTimezone,
             'timezone_label'=>$teacherTimezone,
             'policy_timezone'=>$policyTimezone,
@@ -140,6 +146,36 @@ final class GoldenHourTeacherWindowProjection {
             'has_windows'=>$hasWindows,
             'days'=>$days,
         );
+    }
+
+    /**
+     * The distinct positive window rates actually shown, never a blended average.
+     *
+     * @param list<array<string,mixed>> $ruleSets
+     * @return array{rates:list<int>,min:?int,max:?int,mixed:bool}
+     */
+    private static function bands(array $ruleSets):array{
+        $rates=array();
+        foreach($ruleSets as$set){
+            $points=(int)($set['basis_points']??0);
+            if($points>0)$rates[$points]=true;
+        }
+        $rates=array_keys($rates);
+        sort($rates,SORT_NUMERIC);
+        return array(
+            'rates'=>$rates,
+            'min'=>$rates!==array()?(int)$rates[0]:null,
+            'max'=>$rates!==array()?(int)$rates[count($rates)-1]:null,
+            'mixed'=>count($rates)>1,
+        );
+    }
+
+    /** One rate reads as itself; several read as a labelled range. @param list<int> $rates */
+    private static function bandsLabel(array $rates):string{
+        if($rates===array())return '0';
+        $first=self::percentageLabel((int)$rates[0]);
+        $last=self::percentageLabel((int)$rates[count($rates)-1]);
+        return $first===$last?$first:$first.'–'.$last;
     }
 
     /** @return list<array{start:string,end:string}> */

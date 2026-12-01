@@ -239,6 +239,64 @@ $preview = GoldenHourRule::previewText(4000, 'AUD', 2000, 'Australia/Brisbane');
 $check(str_contains($preview, 'A$40.00') && str_contains($preview, 'A$48.00') && str_contains($preview, 'A$8.00'), 'The preview must use the configured currency and actual amounts.');
 $check(!str_contains($preview, '£'), 'The preview must not hard-code pounds.');
 
+// A legacy period policy keeps its one recorded rate through the same effective-rule authority.
+$legacySummary = GoldenHourRule::effectiveBonus($global, '2026-10-05 12:30:00');
+$check($legacySummary['enabled'] === true && $legacySummary['rates'] === array(2500), 'A legacy period policy must keep its single recorded rate.');
+$check(count($legacySummary['rules']) === 2, 'Every legacy period must stay in force for the pay resolver.');
+
+// Regression: the policy-level rate is never taken from row 0. A 0% first row with a later
+// paying row must enable the bonus, pay the later rate and show that same rate to the Teacher.
+$mixedPolicy = GoldenHourRule::normalizePolicy(GoldenHourRule::GLOBAL_IRAN_KEY, array(
+    'enabled' => '1', 'stored_timezone' => 'Asia/Tehran', 'effective_from' => '2026-01-01 00:00:00',
+    'rules' => array(
+        array('weekdays' => array(1,2,3,4,5,6,7), 'start' => '16:00', 'end' => '21:00', 'bonus_percentage' => '0', 'effective_from' => '2026-01-01 00:00:00'),
+        array('weekdays' => array(1,2,3,4,5,6,7), 'start' => '22:00', 'end' => '23:00', 'bonus_percentage' => '30', 'effective_from' => '2026-01-01 00:00:00'),
+    ),
+), $globalDefaults);
+$check(count($mixedPolicy['rules']) === 2, 'The mixed 0%/30% policy must normalise two rows.');
+$check((int) $mixedPolicy['bonus_basis_points'] === 3000, 'The policy-level summary must be the effective maximum, never row 0.');
+$mixedInstant = '2026-10-05 18:30:00'; // 22:00 Asia/Tehran on a Monday.
+$mixedSummary = GoldenHourRule::effectiveBonus($mixedPolicy, $mixedInstant);
+$check($mixedSummary['enabled'] === true, 'A 0% first row must not disable a later paying row.');
+$check($mixedSummary['max'] === 3000 && $mixedSummary['mixed'] === false, 'Only the 30% row pays at this instant.');
+$mixedWindows = array();
+foreach ($mixedSummary['rules'] as $rule) {
+    if ((int) $rule['bonus_basis_points'] <= 0) continue;
+    $mixedWindows[] = array('source'=>'GLOBAL_IRAN','timezone'=>(string) $mixedPolicy['timezone'],'weekdays'=>$rule['weekdays'],'start'=>$rule['start'],'end'=>$rule['end'],'bonus_basis_points'=>(int) $rule['bonus_basis_points']);
+}
+$mixedPay = GoldenHourCalculator::calculate(4000, $mixedInstant, '2026-10-05 19:30:00', $mixedWindows, (string) $mixedPolicy['timezone']);
+$check($mixedPay['eligible_minutes'] === 60 && $mixedPay['bonus_minor'] === 1200, 'The applied rows must pay the real 30% window, never 0%.');
+$mixedProjection = GoldenHourTeacherWindowProjection::forPolicy($mixedPolicy, 'Asia/Tehran', new \DateTimeImmutable('2026-10-05 00:00:00', new \DateTimeZone('UTC')), 1, true);
+$check($mixedProjection['state'] === 'active' && $mixedProjection['has_windows'] === true, 'The Teacher preview must agree that the bonus is active.');
+$check($mixedProjection['percentage_label'] === '30' && (float) $mixedProjection['percentage'] === 30.0, 'The Teacher preview must show the effective 30% rate, not row 0.');
+$mixedPayingInterval = null;
+foreach ((array) ($mixedProjection['days'][0]['intervals'] ?? array()) as $interval) {
+    if ((int) ($interval['minutes'] ?? 0) === $mixedPay['eligible_minutes'] && (string) ($interval['percentage_label'] ?? '') === '30') $mixedPayingInterval = $interval;
+}
+$check($mixedPayingInterval !== null, 'The Teacher preview must present the same 30% interval that pay applies.');
+
+// A genuinely mixed policy is a labelled range, never a blended average that no window pays.
+$twoRatePolicy = $mixedPolicy;
+$twoRatePolicy['rules'][0]['bonus_basis_points'] = 1500;
+$twoRateSummary = GoldenHourRule::effectiveBonus($twoRatePolicy, $mixedInstant);
+$check($twoRateSummary['mixed'] === true && $twoRateSummary['min'] === 1500 && $twoRateSummary['max'] === 3000, 'Two paying rows must be summarised as a real range.');
+$twoRateProjection = GoldenHourTeacherWindowProjection::forPolicy($twoRatePolicy, 'Asia/Tehran', new \DateTimeImmutable('2026-10-05 00:00:00', new \DateTimeZone('UTC')), 1, true);
+$check($twoRateProjection['percentage_mixed'] === true && $twoRateProjection['percentage_label'] === '15–30', 'The Teacher preview must label a mixed policy as a range.');
+$check($twoRateProjection['percentage'] === null, 'A mixed policy must not pretend to have one percentage.');
+$rangePreview = GoldenHourRule::previewRangeText(4000, 'AUD', array(1500, 3000), 'Asia/Tehran');
+$check(str_contains($rangePreview, 'A$46.00') && str_contains($rangePreview, 'A$52.00') && str_contains($rangePreview, '15%–30%'), 'A mixed preview must show the real window range.');
+$check(!str_contains($rangePreview, 'A$49.00'), 'A mixed preview must not invent a blended rate.');
+
+// An all-zero policy stays zero and inactive everywhere.
+$allZeroPolicy = $mixedPolicy;
+$allZeroPolicy['rules'][1]['bonus_basis_points'] = 0;
+$allZeroSummary = GoldenHourRule::effectiveBonus($allZeroPolicy, $mixedInstant);
+$check($allZeroSummary['enabled'] === false && $allZeroSummary['max'] === null, 'An all-zero rule set must stay disabled.');
+$allZeroProjection = GoldenHourTeacherWindowProjection::forPolicy($allZeroPolicy, 'Asia/Tehran', new \DateTimeImmutable('2026-10-05 00:00:00', new \DateTimeZone('UTC')), 1, true);
+$check($allZeroProjection['state'] === 'inactive' && $allZeroProjection['percentage_label'] === '0', 'An all-zero policy must stay inactive at 0%.');
+$allZeroPay = GoldenHourCalculator::calculate(4000, $mixedInstant, '2026-10-05 19:30:00', array($window('22:00','23:00',0,array(1,2,3,4,5,6,7))), 'Asia/Tehran');
+$check($allZeroPay['bonus_minor'] === 0 && $allZeroPay['total_minor'] === 4000, 'An all-zero policy must pay exactly the base amount.');
+
 if ($failures !== array()) {
     fwrite(STDERR, "Golden-hour pay unit failures:\n - " . implode("\n - ", $failures) . "\n");
     exit(1);

@@ -420,31 +420,55 @@ final class InstrumentCoverageClockReadService {
     private function payOccurrences(string $date): array {
         $cacheKey = 'pay|' . $date;
         if (isset($this->goldenCache[$cacheKey])) return $this->goldenCache[$cacheKey];
+        $instant = $date . ' 12:00:00';
         try {
-            $policy = (new GoldenHourPolicyService())->resolveAt(GoldenHourRule::GLOBAL_IRAN_KEY, $date . ' 12:00:00');
+            $policy = (new GoldenHourPolicyService())->resolveAt(GoldenHourRule::GLOBAL_IRAN_KEY, $instant);
         } catch (\Throwable) {
             $definitions = (new GoldenHourPolicyService())->definitions();
             $policy = $definitions[GoldenHourRule::GLOBAL_IRAN_KEY] ?? GoldenHourRule::globalDefinition();
         }
-        $occurrences = !empty($policy['enabled']) && (int) ($policy['bonus_basis_points'] ?? 0) > 0
+        // The clock must show a golden-hour window exactly when pay can apply one, so a 0% first
+        // row never hides a later paying row and an all-zero policy shows nothing.
+        try {
+            $bonus = GoldenHourRule::effectiveBonus($policy, $instant);
+        } catch (\Throwable) {
+            $bonus = array('enabled' => false);
+        }
+        $occurrences = $bonus['enabled']
             ? GoldenHourClockProjection::aroundDate($policy, $date)
             : array();
         $this->goldenCache[$cacheKey] = $occurrences;
         return $occurrences;
     }
 
-    /** @return array{enabled:bool,percent:float,timezone:string,label:string} */
+    /** @return array{enabled:bool,percent:float,percent_min:float,percent_max:float,percent_mixed:bool,percent_label:string,timezone:string,label:string} */
     private function goldenBonus(): array {
         if (isset($this->goldenCache['bonus'])) return $this->goldenCache['bonus'];
+        $now = gmdate('Y-m-d H:i:s');
         try {
-            $policy = (new GoldenHourPolicyService())->latest(GoldenHourRule::GLOBAL_IRAN_KEY);
+            $policy = (new GoldenHourPolicyService())->resolveAt(GoldenHourRule::GLOBAL_IRAN_KEY, $now);
         } catch (\Throwable) {
             $definitions = (new GoldenHourPolicyService())->definitions();
             $policy = $definitions[GoldenHourRule::GLOBAL_IRAN_KEY] ?? GoldenHourRule::globalDefinition();
         }
+        try {
+            $summary = GoldenHourRule::effectiveBonus($policy, $now);
+        } catch (\Throwable) {
+            $summary = array('enabled' => false, 'rates' => array(), 'min' => null, 'max' => null, 'mixed' => false);
+        }
+        $rates = (array) ($summary['rates'] ?? array());
+        $single = count($rates) === 1 ? (int) $rates[0] : null;
+        $min = $rates !== array() ? (int) $rates[0] : null;
+        $max = $rates !== array() ? (int) $rates[count($rates) - 1] : null;
         $bonus = array(
-            'enabled' => !empty($policy['enabled']) && (int) ($policy['bonus_basis_points'] ?? 0) > 0,
-            'percent' => round(((int) ($policy['bonus_basis_points'] ?? 0)) / 100, 2),
+            'enabled' => !empty($summary['enabled']),
+            'percent' => $max === null ? 0 : round($max / 100, 2),
+            'percent_min' => $min === null ? 0 : round($min / 100, 2),
+            'percent_max' => $max === null ? 0 : round($max / 100, 2),
+            'percent_mixed' => count($rates) > 1,
+            'percent_label' => $rates === array()
+                ? '0'
+                : GoldenHourRule::percentageLabel((int) $rates[0]) . ($single === null ? '–' . GoldenHourRule::percentageLabel((int) $rates[count($rates) - 1]) : ''),
             'timezone' => (string) ($policy['timezone'] ?? GoldenHourRule::GLOBAL_IRAN_TIMEZONE),
             'label' => (string) ($policy['label'] ?? 'Golden Hours'),
         );
@@ -619,7 +643,7 @@ final class InstrumentCoverageClockReadService {
 
     /** @return array<string,mixed> */
     private static function unavailable(string $message): array {
-        return array('status' => 'unavailable', 'scope' => '', 'mode' => '', 'date' => '', 'weekday' => 0, 'week_start' => '', 'week_end' => '', 'week_order' => InstrumentCoverageWeek::ORDER, 'period_key' => '', 'period_label' => '', 'gap_period_label' => '', 'metric_source' => '', 'as_of_local' => '', 'priority_gaps' => array(), 'unknown_data' => array('interval_count' => 0, 'segment_count' => 0, 'duration_minutes' => 0, 'instruments' => array(), 'dates' => array(), 'ranges' => array()), 'golden_bonus' => array('enabled' => false, 'percent' => 0, 'timezone' => 'Asia/Tehran', 'label' => 'Golden Hours'), 'display_timezone' => '', 'timezone_label' => '', 'calendar' => 'gregorian', 'selected_instrument' => 0, 'instruments' => array(), 'message' => $message);
+        return array('status' => 'unavailable', 'scope' => '', 'mode' => '', 'date' => '', 'weekday' => 0, 'week_start' => '', 'week_end' => '', 'week_order' => InstrumentCoverageWeek::ORDER, 'period_key' => '', 'period_label' => '', 'gap_period_label' => '', 'metric_source' => '', 'as_of_local' => '', 'priority_gaps' => array(), 'unknown_data' => array('interval_count' => 0, 'segment_count' => 0, 'duration_minutes' => 0, 'instruments' => array(), 'dates' => array(), 'ranges' => array()), 'golden_bonus' => array('enabled' => false, 'percent' => 0, 'percent_min' => 0, 'percent_max' => 0, 'percent_mixed' => false, 'percent_label' => '0', 'timezone' => 'Asia/Tehran', 'label' => 'Golden Hours'), 'display_timezone' => '', 'timezone_label' => '', 'calendar' => 'gregorian', 'selected_instrument' => 0, 'instruments' => array(), 'message' => $message);
     }
 
     /** @return array<string,mixed> */

@@ -79,10 +79,27 @@ final class GoldenHourPolicyService {
         return GoldenHourRule::defaults();
     }
 
-    /** Whether the global Iran policy has an effective enabled bonus at an occurrence instant. */
+    /**
+     * Whether the global Iran policy has an effective enabled bonus at an occurrence instant.
+     *
+     * Enablement is read from the same per-window rows pay uses, so a 0% first row never hides a
+     * later row that pays, and a 0% row never pays on its own.
+     */
     public function anyEnabledAt(string $occurrenceStartsAtUtc): bool {
+        return $this->effectiveBonusAt($occurrenceStartsAtUtc)['enabled'];
+    }
+
+    /**
+     * The effective per-window bonus in force at an occurrence instant.
+     *
+     * Never returns the policy-level scalar as if it were the rate: a rules policy may pay a
+     * different percentage in different windows, so the summary carries every real rate.
+     *
+     * @return array{enabled:bool,rates:list<int>,min:?int,max:?int,mixed:bool,rules:list<array<string,mixed>>}
+     */
+    public function effectiveBonusAt(string $occurrenceStartsAtUtc): array {
         $policy = $this->resolveAt(GoldenHourRule::GLOBAL_IRAN_KEY, $occurrenceStartsAtUtc);
-        return !empty($policy['enabled']) && (int) $policy['bonus_basis_points'] > 0;
+        return GoldenHourRule::effectiveBonus($policy, $occurrenceStartsAtUtc);
     }
 
     /** Save one explicit, effective-dated policy version. */
@@ -164,7 +181,10 @@ final class GoldenHourPolicyService {
 
     public function preview(int $baseMinor, string $currency, string $area, array $input): string {
         $normalized = GoldenHourRule::normalizePolicy($area, $input, $this->definitions()[$area]);
-        return GoldenHourRule::previewText($baseMinor, $currency, (int) $normalized['bonus_basis_points'], (string) $normalized['timezone']);
+        $rates = array();
+        foreach ((array) ($normalized['rules'] ?? array()) as $rule) $rates[] = (int) ($rule['bonus_basis_points'] ?? 0);
+        if ($rates === array()) $rates = array((int) $normalized['bonus_basis_points']);
+        return GoldenHourRule::previewRangeText($baseMinor, $currency, $rates, (string) $normalized['timezone']);
     }
 
     private function key(string $area): string {

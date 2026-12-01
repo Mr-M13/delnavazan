@@ -218,7 +218,11 @@ final class GoldenHourRule {
             'start' => $start,
             'end' => $end,
             'periods' => $periods,
-            'bonus_basis_points' => $rules !== array() ? (int) $rules[0]['bonus_basis_points'] : self::percentageToBasisPoints($input['bonus_percentage'] ?? 0),
+            // A rule-based policy has no single rate: rows may pay different percentages. This
+            // scalar is the highest configured row, kept only for the legacy readers and the audit
+            // shape. Pay, enablement and previews resolve the real per-window rates with
+            // effectiveBonus(); none of them treats this value as the policy's rate.
+            'bonus_basis_points' => $rules !== array() ? self::highestRuleBasisPoints($rules) : self::percentageToBasisPoints($input['bonus_percentage'] ?? 0),
             'rules' => $rules,
             'rules_configured' => $rulesConfigured,
             'effective_from' => $effectiveFrom,
@@ -269,6 +273,13 @@ final class GoldenHourRule {
         }
         self::assertNoOverlaps($rules);
         return $rules;
+    }
+
+    /** The highest configured row rate; a display summary only, never per-window pay authority. @param list<array<string,mixed>> $rules */
+    private static function highestRuleBasisPoints(array $rules): int {
+        $highest = 0;
+        foreach ($rules as $rule) $highest = max($highest, (int) ($rule['bonus_basis_points'] ?? 0));
+        return $highest;
     }
 
     /** @param list<array{weekdays:list<int>,start:string,end:string,effective_from:string}> $rules */
@@ -359,6 +370,63 @@ final class GoldenHourRule {
     }
 
     /**
+     * The bonus rows in force at an occurrence instant, using the same successor closure as pay.
+     *
+     * A rule-based policy is resolved by each row's own effective date. A legacy policy never used
+     * the row editor, so its stored periods carry the one recorded percentage. This never reads a
+     * policy-level scalar as the rate of a row that pays something else.
+     *
+     * @param array<string,mixed> $policy
+     * @return list<array<string,mixed>>
+     */
+    public static function effectiveRules(array $policy, string $atUtc): array {
+        if (!self::utc($atUtc)) throw new \InvalidArgumentException('golden_hour_occurrence_instant_invalid');
+        $rules = is_array($policy['rules'] ?? null) ? array_values(array_filter($policy['rules'], static fn($rule): bool => is_array($rule))) : array();
+        if ($rules !== array()) return self::rulesAt($rules, $atUtc);
+        $periods = array();
+        foreach ((array) ($policy['periods'] ?? array()) as $period) {
+            if (!is_array($period)) continue;
+            $periods[] = array(
+                'weekdays' => array_values(array_map('intval', (array) ($policy['weekdays'] ?? array()))),
+                'start' => (string) ($period['start'] ?? ''),
+                'end' => (string) ($period['end'] ?? ''),
+                'bonus_basis_points' => (int) ($policy['bonus_basis_points'] ?? 0),
+                'effective_from' => (string) ($policy['effective_from'] ?? ''),
+            );
+        }
+        return $periods;
+    }
+
+    /**
+     * The effective per-window bonus at an occurrence instant.
+     *
+     * Rows may pay different percentages, so there is no honest single rate: the summary exposes
+     * every positive rate in force and never blends them into an amount no window pays. Callers
+     * present the one rate when it is alone and a labelled range when several apply.
+     *
+     * @param array<string,mixed> $policy
+     * @return array{enabled:bool,rates:list<int>,min:?int,max:?int,mixed:bool,rules:list<array<string,mixed>>}
+     */
+    public static function effectiveBonus(array $policy, string $atUtc): array {
+        $rows = self::effectiveRules($policy, $atUtc);
+        $rates = array();
+        foreach ($rows as $row) {
+            $points = (int) ($row['bonus_basis_points'] ?? 0);
+            if ($points > 0) $rates[$points] = true;
+        }
+        $rates = array_keys($rates);
+        sort($rates, SORT_NUMERIC);
+        return array(
+            'enabled' => !empty($policy['enabled']) && $rates !== array(),
+            'rates' => $rates,
+            'min' => $rates !== array() ? (int) $rates[0] : null,
+            'max' => $rates !== array() ? (int) $rates[count($rates) - 1] : null,
+            'mixed' => count($rates) > 1,
+            'rules' => $rows,
+        );
+    }
+
+    /**
      * Close every version's half-open interval at the next version's effective instant.
      *
      * History is append-only, so a prior version is never rewritten to record its own end. The
@@ -418,15 +486,51 @@ final class GoldenHourRule {
         $base = PricingMoney::format($baseMinor, $currency);
         $totalText = PricingMoney::format($total, $currency);
         $bonusText = PricingMoney::format($bonus, $currency);
-        $percent = rtrim(rtrim(number_format($basisPoints / 100, 2, '.', ''), '0'), '.');
         return sprintf(
             'A base rate of %s/hour becomes %s/hour during an eligible window (%s%% · %s). A 60-minute lesson entirely inside a window earns a %s bonus.',
             $base,
             $totalText,
-            $percent,
+            self::percentageLabel($basisPoints),
             $timezone,
             $bonusText
         );
+    }
+
+    /**
+     * Plain-language preview for every configured window rate.
+     *
+     * A mixed policy is shown as the real range of row rates, never as a blended average that no
+     * window pays. A single rate reads exactly like previewText().
+     *
+     * @param list<int> $basisPoints
+     */
+    public static function previewRangeText(int $baseMinor, string $currency, array $basisPoints, string $timezone): string {
+        $rates = array();
+        foreach ($basisPoints as $points) {
+            $points = (int) $points;
+            if ($points > 0) $rates[$points] = true;
+        }
+        $rates = array_keys($rates);
+        sort($rates, SORT_NUMERIC);
+        if (count($rates) <= 1) return self::previewText($baseMinor, $currency, $rates === array() ? 0 : (int) $rates[0], $timezone);
+        $low = self::percentageAmount($baseMinor, (int) $rates[0]);
+        $high = self::percentageAmount($baseMinor, (int) $rates[count($rates) - 1]);
+        return sprintf(
+            'A base rate of %s/hour earns between %s and %s/hour during an eligible window, depending on the row (%s%%–%s%% · %s). A 60-minute lesson entirely inside a window earns between %s and %s bonus.',
+            PricingMoney::format($baseMinor, $currency),
+            PricingMoney::format($baseMinor + $low, $currency),
+            PricingMoney::format($baseMinor + $high, $currency),
+            self::percentageLabel((int) $rates[0]),
+            self::percentageLabel((int) $rates[count($rates) - 1]),
+            $timezone,
+            PricingMoney::format($low, $currency),
+            PricingMoney::format($high, $currency)
+        );
+    }
+
+    /** A percentage as a short human label (12.5, 20, 0). */
+    public static function percentageLabel(int $basisPoints): string {
+        return rtrim(rtrim(number_format($basisPoints / 100, 2, '.', ''), '0'), '.');
     }
 
     /** Exact percentage of an exact minor-unit amount, rounded half-up once. */

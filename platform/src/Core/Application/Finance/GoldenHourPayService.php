@@ -258,40 +258,24 @@ final class GoldenHourPayService {
             'review_reason' => null,
         );
         if (empty($policy['enabled'])) return $resolved;
-        $rules = is_array($policy['rules'] ?? null) ? array_values($policy['rules']) : array();
-        // A later row for the identical window closes its predecessor at that row's own instant, so a
-        // reduced percentage takes effect instead of the earlier, larger window winning the maximum.
-        $rules = GoldenHourRule::rulesAt($rules, $occurrence);
-        $maxBonus = (int) $policy['bonus_basis_points'];
-        foreach ($rules as $rule) $maxBonus = max($maxBonus, (int) ($rule['bonus_basis_points'] ?? 0));
-        if ($maxBonus <= 0) {
+        // The same per-window rows drive enablement, presentation and this pay calculation. A
+        // policy-level scalar is never the rate: a 0% first row must not hide a later paying row.
+        $effective = GoldenHourRule::effectiveBonus($policy, $occurrence);
+        if (!$effective['enabled']) {
             $resolved['outcome'] = GoldenHourRule::OUTCOME_ZERO;
             return $resolved;
         }
         $windows = array();
-        if ($rules !== array()) {
-            foreach ($rules as $rule) {
-                if ((int) ($rule['bonus_basis_points'] ?? 0) <= 0) continue;
-                $windows[] = array(
-                    'source' => GoldenHourRule::GLOBAL_IRAN_KEY,
-                    'timezone' => (string) $policy['timezone'],
-                    'weekdays' => array_values(array_map('intval', (array) ($rule['weekdays'] ?? array()))),
-                    'start' => (string) ($rule['start'] ?? ''),
-                    'end' => (string) ($rule['end'] ?? ''),
-                    'bonus_basis_points' => (int) $rule['bonus_basis_points'],
-                );
-            }
-        } else {
-            foreach ((array) ($policy['periods'] ?? array()) as $period) {
-                $windows[] = array(
-                    'source' => GoldenHourRule::GLOBAL_IRAN_KEY,
-                    'timezone' => (string) $policy['timezone'],
-                    'weekdays' => array_values(array_map('intval', (array) $policy['weekdays'])),
-                    'start' => (string) $period['start'],
-                    'end' => (string) $period['end'],
-                    'bonus_basis_points' => (int) $policy['bonus_basis_points'],
-                );
-            }
+        foreach ($effective['rules'] as $rule) {
+            if ((int) ($rule['bonus_basis_points'] ?? 0) <= 0) continue;
+            $windows[] = array(
+                'source' => GoldenHourRule::GLOBAL_IRAN_KEY,
+                'timezone' => (string) $policy['timezone'],
+                'weekdays' => array_values(array_map('intval', (array) ($rule['weekdays'] ?? array()))),
+                'start' => (string) ($rule['start'] ?? ''),
+                'end' => (string) ($rule['end'] ?? ''),
+                'bonus_basis_points' => (int) $rule['bonus_basis_points'],
+            );
         }
         $resolved['window_definitions'] = $windows;
         if ($windows === array()) {

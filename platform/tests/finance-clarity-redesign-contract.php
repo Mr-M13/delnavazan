@@ -164,7 +164,9 @@ $contains($finance, array("current_user_can(ManualPaymentSettlementService::MANA
 $contains($finance, array('Manual ledger', 'Manual academy bookkeeping only', 'Online checkout, Stripe settlement, teacher rates, student receipts and teacher payments never write to this ledger', 'dzn_cashbook_record'), 'Manual ledger must remain independent and manually written');
 
 // Custom-period round-trip: the operator local dates must rebuild the exact UTC boundaries.
+require_once $root . '/src/Core/Application/Finance/FinanceRule.php';
 require_once $root . '/src/Core/Support/PersianCalendar.php';
+require_once $root . '/src/Core/Application/Finance/Statements/StatementPeriod.php';
 require_once $root . '/src/Core/Application/Finance/Statements/TeacherStatementBatchService.php';
 $periodService = (new ReflectionClass(\Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementBatchService::class))->newInstanceWithoutConstructor();
 $custom = $periodService->customPeriod('2025-01-01', '2025-01-31');
@@ -173,6 +175,28 @@ $assert($custom['period_end'] === '2025-01-31 20:30:00', 'A custom period must e
 $assert($custom['custom_start'] === '2025-01-01' && $custom['custom_end'] === '2025-01-31', 'A custom period must retain the entered local dates');
 $customAgain = $periodService->customPeriod($custom['custom_start'], $custom['custom_end']);
 $assert($customAgain['period_start'] === $custom['period_start'] && $customAgain['period_end'] === $custom['period_end'], 'A preview/generate round-trip must not shift the custom period boundaries');
+
+// The period timezone is bound once at construction and both statement entry points share the one
+// conversion: the same operator local dates are the same UTC boundaries, whatever the zone.
+$statementPeriodClass = \Delnavazan\Platform\Core\Application\Finance\Statements\StatementPeriod::class;
+$boundPeriod = $periodService->customPeriod('2025-01-01', '2025-01-31', $statementPeriodClass::binding('Australia/Brisbane', 3));
+$assert($boundPeriod['period_start'] === '2024-12-31 14:00:00' && $boundPeriod['period_end'] === '2025-01-31 14:00:00', 'A bound custom period must convert the entered local dates in its own zone');
+$assert($boundPeriod['statement_timezone'] === 'Australia/Brisbane' && $boundPeriod['timezone_policy_version'] === 3, 'A bound period must carry its zone and exact policy version');
+$operatorPeriod = $statementPeriodClass::fromLocalDates('2025-01-01', '2025-01-31', $statementPeriodClass::binding('Australia/Brisbane', 3));
+$assert($operatorPeriod['start_utc'] === $boundPeriod['period_start'] && $operatorPeriod['end_utc'] === $boundPeriod['period_end'], 'The individual statement form and the batch workflow must produce identical UTC boundaries');
+$assert(!str_contains($statementPeriodClass::label($boundPeriod['period_start'], $boundPeriod['period_end'], 'Australia/Brisbane'), 'Asia/Tehran'), 'A period label must render in the bound zone, never a fallback');
+
+// The statement authority carries a constructed period's binding and never re-reads the policy at
+// draft time, so a later policy version cannot change what an existing period means; the individual
+// handler uses the one conversion rather than reading an operator date as a UTC midnight.
+$assert(!str_contains($finance, 'statementDate('), 'The individual statement form must not read an operator date as a UTC midnight');
+$assert(str_contains($finance, 'StatementPeriod::fromLocalDates('), 'The individual statement form must use the one period conversion');
+$assert(str_contains($finance, 'carriedPeriodBinding'), 'A previewed period binding must be carried through generate/issue/send');
+$statementService = $read('src/Core/Application/Finance/TeacherStatementService.php');
+$assert(str_contains($statementService, 'supersessionBinding'), 'A supersession must inherit the period binding of the statement it replaces');
+$assert(str_contains($statementService, 'StatementPeriod::bindingOf($binding)'), 'A draft must use the binding its period carried');
+$assert(!str_contains($statementService, '$this->policies->resolve('), 'The statement authority must never re-resolve the timezone policy while drafting');
+$assert(str_contains($statementService, 'StatementPeriod::label('), 'The statement period label must render in the bound period zone');
 
 // Teacher statement disbursement and reversal authority.
 $financeRule = $read('src/Core/Application/Finance/FinanceRule.php');

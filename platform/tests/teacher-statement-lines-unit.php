@@ -111,6 +111,8 @@ require_once $root . '/src/Core/Application/Finance/Integrity/FinanceStatementIn
 use Delnavazan\Platform\Core\Application\Finance\FinanceRule;
 use Delnavazan\Platform\Core\Application\Finance\FinanceSupport;
 use Delnavazan\Platform\Core\Application\Finance\Integrity\FinanceStatementIntegrity;
+use Delnavazan\Platform\Core\Application\Finance\Statements\StatementPeriod;
+use Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementBatchService;
 
 $digestLines = static function (int $teacherId): array {
     return array((object) array(
@@ -177,5 +179,77 @@ $diagnosis = FinanceStatementIntegrity::ownershipDiagnostic($base, $mixedLines);
 $assert($diagnosis['mismatched'] === true && $diagnosis['line_sequences'] === array(2) && $diagnosis['line_teacher_ids'] === array(8), 'the ownership diagnosis must name the foreign line and its teacher');
 $assert(!array_key_exists('line_amount_minor', $diagnosis) && !array_key_exists('payable_amount_minor', $diagnosis), 'the ownership diagnosis must never carry an amount');
 $assert(FinanceStatementIntegrity::ownershipDiagnostic($base, $digestLines(7))['mismatched'] === false, 'a statement whose lines all name its own Teacher has no ownership conflict');
+
+// ---------------------------------------------------------------- statement period timezone binding
+// A period is constructed once and its statement timezone is resolved at that construction. The
+// individual statement form and the batch workflow both convert the operator's inclusive local dates
+// with the same authority, so one entered date cannot mean two different instants, a later policy
+// version cannot re-mean an existing period, and the label always renders in the bound zone.
+require_once $root . '/src/Core/Support/PersianCalendar.php';
+require_once $root . '/src/Core/Application/Finance/Statements/StatementPeriod.php';
+require_once $root . '/src/Core/Application/Finance/Statements/TeacherStatementBatchService.php';
+
+$unset = StatementPeriod::resolve(null, '2026-01-01 00:00:00');
+$assert($unset === array('timezone' => null, 'timezone_policy_version' => null), 'an unset timezone policy must bind no zone and no version');
+
+// One operator date, one instant: identical half-open UTC boundaries from both entry points.
+$individual = StatementPeriod::fromLocalDates('2025-01-01', '2025-01-31', $unset);
+$assert($individual['start_utc'] === '2024-12-31 20:30:00' && $individual['end_utc'] === '2025-01-31 20:30:00', 'an operator local date must convert to the local midnight in the period zone, not a UTC midnight');
+$assert($individual['start_utc'] !== '2025-01-01 00:00:00', 'the individual statement form must never read an operator date as UTC');
+$batchService = (new ReflectionClass(TeacherStatementBatchService::class))->newInstanceWithoutConstructor();
+$batch = $batchService->customPeriod('2025-01-01', '2025-01-31');
+$assert($batch['period_start'] === $individual['start_utc'] && $batch['period_end'] === $individual['end_utc'], 'the batch workflow must produce the same UTC boundaries for the same operator local dates');
+
+// A bound zone governs both entry points identically and the period records the exact policy version.
+$brisbane = StatementPeriod::binding('Australia/Brisbane', 3);
+$individualBound = StatementPeriod::fromLocalDates('2025-01-01', '2025-01-31', $brisbane);
+$batchBound = $batchService->customPeriod('2025-01-01', '2025-01-31', $brisbane);
+$assert($individualBound['start_utc'] === '2024-12-31 14:00:00' && $individualBound['end_utc'] === '2025-01-31 14:00:00', 'a bound period must convert the local dates in its own zone');
+$assert($batchBound['period_start'] === $individualBound['start_utc'] && $batchBound['period_end'] === $individualBound['end_utc'], 'both entry points must agree for a bound period too');
+$assert($batchBound['statement_timezone'] === 'Australia/Brisbane' && $batchBound['timezone_policy_version'] === 3, 'a constructed period must carry the zone and its exact policy version');
+$assert(StatementPeriod::bindingOf($batchBound) === $brisbane, 'a constructed period must hand its binding on unchanged');
+$assert(StatementPeriod::bindingOf($brisbane) === $brisbane, 'a bare binding must be accepted unchanged');
+$assert(StatementPeriod::bindingOf(array('period_start' => '2025-01-01 00:00:00', 'period_end' => '2025-02-01 00:00:00')) === null, 'a bare boundary array must carry no binding');
+
+// The label renders in the zone the period carries — never a silent fallback.
+$label = StatementPeriod::label($individualBound['start_utc'], $individualBound['end_utc'], 'Australia/Brisbane');
+$assert($label === '2025-01-01 00:00–2025-02-01 00:00 Australia/Brisbane', 'the period label must render the period in its bound zone');
+$assert(!str_contains($label, 'Asia/Tehran'), 'a period that carries a zone must never fall back to Asia/Tehran');
+$assert(StatementPeriod::boundaryTimezone('Australia/Brisbane') === 'Australia/Brisbane', 'a carried zone must be used as-is');
+$assert(StatementPeriod::boundaryTimezone(null) === 'Asia/Tehran', 'only a period that carries no zone at all may fall back');
+
+// A later policy version cannot change a period that is already bound: the conversion and the label
+// take the captured binding, and only the construction-time resolver reads the policy at all.
+$later = StatementPeriod::binding('Asia/Tehran', 4);
+$assert($later !== $brisbane, 'a later policy version must be a different binding');
+$assert(StatementPeriod::fromLocalDates('2025-01-01', '2025-01-31', $brisbane) === $individualBound, 're-recording the policy must not shift an existing period');
+$periodSource = file_get_contents($root . '/src/Core/Application/Finance/Statements/StatementPeriod.php');
+$assert(substr_count($periodSource, '->resolve(') === 1, 'only the construction-time resolver may read the timezone policy');
+foreach (array('fromLocalDates', 'label', 'boundaryTimezone', 'bindingOf') as $method) {
+    foreach ((new ReflectionMethod(StatementPeriod::class, $method))->getParameters() as $parameter) {
+        $assert((string) ($parameter->getType() ?? '') !== 'Delnavazan\Platform\Core\Application\Finance\FinancePolicyService', $method . ' must not read the policy, only the carried binding');
+    }
+}
+
+// A half-recorded binding is never constructed: a zone always names its policy version.
+$halfRecorded = false;
+try { StatementPeriod::binding('Asia/Tehran', null); } catch (\InvalidArgumentException $error) { $halfRecorded = $error->getMessage() === 'statement_period_timezone_invalid'; }
+$assert($halfRecorded, 'a zone without its policy version must be refused');
+$reversedDates = false;
+try { StatementPeriod::fromLocalDates('2025-01-31', '2025-01-01', $unset); } catch (\InvalidArgumentException $error) { $reversedDates = $error->getMessage() === 'statement_period_invalid'; }
+$assert($reversedDates, 'an end date before the start date must be refused');
+
+// Daylight-saving boundaries are deterministic and follow the zone database.
+$tehran = StatementPeriod::binding('Asia/Tehran', 1);
+$dstEnd = StatementPeriod::fromLocalDates('2022-09-21', '2022-09-21', $tehran);
+$assert($dstEnd['start_utc'] === '2022-09-20 19:30:00' && $dstEnd['end_utc'] === '2022-09-21 20:30:00', 'the Tehran day that ends daylight saving must keep its exact UTC boundaries');
+$assert(strtotime($dstEnd['end_utc'] . ' UTC') - strtotime($dstEnd['start_utc'] . ' UTC') === 25 * 3600, 'a 25-hour local day must convert to a 25-hour UTC interval');
+$dstStart = StatementPeriod::fromLocalDates('2022-03-21', '2022-03-21', $tehran);
+$assert($dstStart['start_utc'] === '2022-03-20 20:30:00' && $dstStart['end_utc'] === '2022-03-21 20:30:00', 'the Tehran day whose local midnight does not exist must still convert deterministically');
+$lordHowe = StatementPeriod::binding('Australia/Lord_Howe', 1);
+$halfHourShift = StatementPeriod::fromLocalDates('2026-10-04', '2026-10-04', $lordHowe);
+$assert($halfHourShift['start_utc'] === '2026-10-03 13:30:00' && $halfHourShift['end_utc'] === '2026-10-04 13:00:00', 'a half-hour daylight-saving shift must convert exactly');
+$assert(StatementPeriod::fromLocalDates('2026-10-04', '2026-10-04', $lordHowe) === $halfHourShift, 'repeating a conversion must be deterministic');
+$assert(StatementPeriod::fromLocalDates('2025-01-01', '2025-01-31', $tehran) !== $individualBound, 'the period zone, not the caller, decides the instant');
 
 echo "teacher-statement-lines-unit: OK\n";

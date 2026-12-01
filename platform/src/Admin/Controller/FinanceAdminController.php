@@ -2139,8 +2139,14 @@ final class FinanceAdminController {
         $history = $service->recordedHistory(GoldenHourRule::GLOBAL_IRAN_KEY);
         $policyTimezone = trim((string) ($current['timezone'] ?? ''));
         if ($policyTimezone === '') $policyTimezone = GoldenHourRule::GLOBAL_IRAN_TIMEZONE;
-        $maxBonus = (int)($current['bonus_basis_points'] ?? 0);
-        foreach ($rules as $rule) $maxBonus = max($maxBonus, (int)($rule['bonus_basis_points'] ?? 0));
+        // A rules policy has no single rate: preview the real window rates, never row 0 or a mean.
+        $ruleRates = array();
+        foreach ($rules as $rule) {
+            $points = (int) ($rule['bonus_basis_points'] ?? 0);
+            if ($points > 0) $ruleRates[$points] = true;
+        }
+        $ruleRates = array_keys($ruleRates);
+        sort($ruleRates, SORT_NUMERIC);
         echo '<section id="golden-hour-pay" class="dzn-finance-golden"><h3>Golden-hour pay bonus · Iran</h3>';
         echo '<p>Configure editable local-time rows in <strong>' . esc_html($policyTimezone) . '</strong>. The time zone is the policy\'s recorded setting and cannot be changed by this form. Each row has weekday(s), a start and finish time, a bonus percentage and an effective date. A row may cross midnight, for example <code>22:00–02:00</code>. Overlaps are refused. A spring-forward window that does not exist pays nothing. The policy applies to otherwise payable lessons only; completed, approved or paid compensation is never rewritten.</p>';
         if (!$canManage) {
@@ -2180,7 +2186,13 @@ final class FinanceAdminController {
             echo '</select></label><fieldset><legend>Copy to days</legend>';
             foreach ($weekdayLabels as $day => $label) echo '<label class="dzn-finance-checkbox"><input type="checkbox" name="copy_days[]" value="' . $day . '"> ' . esc_html($label) . '</label>';
             echo '</fieldset><button class="button">Copy row</button></form>';
-            echo '<div class="dzn-finance-region-card"><h4>Preview</h4><p>' . esc_html(GoldenHourRule::previewText($exampleMinor, $currency, $maxBonus, $policyTimezone)) . '</p><p class="description">The preview uses the global teacher rate. Actual bonuses use each Teacher’s effective snapshotted rate.</p></div></div>';
+            echo '<div class="dzn-finance-region-card"><h4>Preview</h4>';
+            if (count($ruleRates) === 1) {
+                echo '<p>' . esc_html(GoldenHourRule::previewText($exampleMinor, $currency, (int) $ruleRates[0], $policyTimezone)) . '</p>';
+            } else {
+                echo '<p>' . esc_html(GoldenHourRule::previewRangeText($exampleMinor, $currency, $ruleRates, $policyTimezone)) . '</p>';
+            }
+            echo '<p class="description">The preview uses the global teacher rate. Actual bonuses use each Teacher’s effective snapshotted rate.</p></div></div>';
         }
         if ($history) {
             echo '<details class="dzn-finance-golden-history"><summary>Policy history · Iran (' . count($history) . ' versions)</summary><p class="description">History is append-only. A version’s end is the next version’s start, so nothing here can be edited or removed in place.</p><table class="widefat striped"><thead><tr><th>Version</th><th>Status</th><th>Rules</th><th>Time zone</th><th>Effective from</th><th>Effective until</th><th>Recorded</th></tr></thead><tbody>';

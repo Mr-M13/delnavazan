@@ -104,7 +104,8 @@ $contains($finance, array('save_regional_pricing_bundle', 'regions[', 'introduct
 $contains($regional, array('previewBundle', 'saveBundle', 'standardPrice', 'saveRegion'), 'The regional bundle must validate the whole form through the existing versioned writer');
 $contains($finance, array('save_intro_payability', 'Introductory lessons are payable to the Teacher', 'Student introductory pricing is configured only in Regional pricing'), 'Teacher intro payability must be one distinct checkbox');
 $contains($goldenRule, array('normalizeRules', 'assertNoOverlaps', 'golden_hour_period_overlap', 'effective_from'), 'Golden-hour rules must validate overlaps and retain row effective dates');
-$contains($goldenPay, array('$rules = is_array($policy[\'rules\']', 'effective_from'), 'Golden-hour calculation must honour row rules and effective dates');
+$contains($goldenRule, array('function effectiveRules(', 'self::rulesAt(', 'effective_from'), 'Golden-hour calculation must honour row rules and effective dates');
+$contains($goldenPay, array('GoldenHourRule::effectiveBonus('), 'Golden-hour calculation must consume the shared effective-rule authority');
 $contains($finance, array('golden_rules[', 'Local start', 'Local finish', 'Bonus %', 'Retire', 'Copy row'), 'Golden-hour settings must keep editable rows and their history');
 $assert(str_contains($finance, 'overflow') || str_contains($finance, 'Overnight') || str_contains($finance, 'cross midnight'), 'Golden-hour UI must document overnight support');
 $assert(!str_contains($general, 'INTRO_BOOKING_HORIZON') && !str_contains($general, 'dzn_general_booking_horizon'), 'Booking horizon must not remain a General Settings control');

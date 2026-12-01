@@ -202,7 +202,7 @@
 			} else if (outerDemand) {
 				addDetail(list, labels.goldenTitle || 'Golden Hours', labels.noDayGoldenDemand || 'Not a Golden Hour on this day');
 			}
-			if (goldenBonus.enabled && Number(segment[12])) addDetail(list, labels.bonus || 'Bonus', numberLabel(goldenBonus.percent) + '% · ' + (labels.bonusConditional || 'only if the booking falls within the global bonus window'));
+			if (goldenBonus.enabled && Number(segment[12])) addDetail(list, labels.bonus || 'Bonus', numberLabel(goldenBonus.percent_label || goldenBonus.percent) + '% · ' + (labels.bonusConditional || 'only if the booking falls within the global bonus window'));
 			if (segment[5]) addDetail(list, labels.past || 'Past', '');
 			detailsBody.appendChild(list);
 			if (useButton) { useButton.disabled = false; useButton.setAttribute('data-dzn-clock-use-ring', String(ringIndex)); useButton.setAttribute('data-dzn-clock-use-seg', String(segmentIndex)); }
@@ -232,7 +232,7 @@
 				var dayName = day ? weekdayLabel(day) + ' ' + dateLabel(day) : '';
 				addDetail(list, dayName + ' · ' + (entry.label || entry.region), timeLabel(entry.local_start) + '–' + timeLabel(entry.local_end) + ' · ' + timeLabel((entry.timezone || '').replace(/_/g, ' ')));
 			});
-			if (goldenBonus.enabled && payApplies) addDetail(list, labels.bonus || 'Bonus', numberLabel(goldenBonus.percent) + '% · ' + (labels.bonusConditional || 'only if the booking falls within the global bonus window'));
+			if (goldenBonus.enabled && payApplies) addDetail(list, labels.bonus || 'Bonus', numberLabel(goldenBonus.percent_label || goldenBonus.percent) + '% · ' + (labels.bonusConditional || 'only if the booking falls within the global bonus window'));
 			detailsBody.appendChild(list);
 			if (useButton) useButton.disabled = true;
 			syncTabindex(); paintSelection(); paintGapList(); paintQualityList(); updateHub();

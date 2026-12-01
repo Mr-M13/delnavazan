@@ -12,12 +12,16 @@ namespace Delnavazan\Platform\Admin;
 final class AcademyDashboardScreen {
     public const OPTION = 'dzn_academy_sections';
 
-    /** @return array<string, string> */
+    /**
+     * The Overview is an attention inbox plus the academy-wide coverage clock.
+     * Classes, introductory bookings and money are operational workspaces of their
+     * own (Enrolment and Finance); repeating them here only duplicated them.
+     *
+     * @return array<string, string>
+     */
     public static function sections(): array {
         return array(
             'actions' => 'Needs Attention',
-            'schedule' => 'Today’s and introductory classes',
-            'finance' => 'Finance snapshot',
             'coverage' => 'Coverage Clock',
         );
     }

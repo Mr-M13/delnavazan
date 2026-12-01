@@ -861,6 +861,164 @@ body.dzn-admin-page .nav-tab-active:hover {
   line-height: 1.5;
 }
 
+/* Attention summary statistics: open / needs attention now / waiting */
+.dzn-attention-summary__stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+}
+
+.dzn-attention-stat {
+  display: grid;
+  gap: 1px;
+  min-inline-size: 92px;
+}
+
+.dzn-attention-stat > span {
+  color: var(--dzn-muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.dzn-attention-stat > strong {
+  color: var(--dzn-teal-deep);
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.dzn-attention-stat > small {
+  color: var(--dzn-muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.dzn-attention-stat.is-urgent > strong {
+  color: var(--dzn-accent);
+}
+
+/* Each bundle states the nature of its work before its cards. */
+.dzn-attention-group__body {
+  display: grid;
+  gap: 12px;
+}
+
+.dzn-attention-group__description {
+  margin: 0;
+  color: var(--dzn-muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+/* Introductory requests waiting on a Teacher, bundled inside the learners group. */
+.dzn-attention-intro {
+  padding: 12px;
+  border: 1px solid var(--dzn-border);
+  border-radius: var(--dzn-radius-sm);
+  background: var(--dzn-surface);
+}
+
+.dzn-attention-intro__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px 16px;
+  margin-block-end: 10px;
+}
+
+.dzn-attention-intro__head h3 {
+  margin: 0;
+  color: var(--dzn-teal-deep);
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.dzn-attention-intro__head p {
+  margin: 2px 0 0;
+  max-inline-size: 78ch;
+  color: var(--dzn-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.dzn-intro-response-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dzn-intro-response {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr) auto auto;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 0;
+  border-block-start: 1px solid var(--dzn-border);
+}
+
+.dzn-intro-response:first-child {
+  padding-block-start: 2px;
+  border-block-start: 0;
+}
+
+.dzn-intro-response__when {
+  display: grid;
+  gap: 1px;
+  color: var(--dzn-teal-deep);
+  font-size: 15px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.dzn-intro-response__when small {
+  color: var(--dzn-muted);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.dzn-intro-response__who {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.dzn-intro-response__who small {
+  color: var(--dzn-muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.dzn-intro-response__reference {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: .02em;
+}
+
+.dzn-intro-response__facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  color: var(--dzn-muted);
+  font-size: 11px;
+}
+
+.dzn-intro-response__facts b {
+  color: var(--dzn-text);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 782px) {
+  .dzn-intro-response {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+}
+
 .dzn-post-intro-attention tr.is-focused {
   outline: 2px solid var(--dzn-teal);
   outline-offset: -2px;

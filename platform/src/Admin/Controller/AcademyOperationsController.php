@@ -33,6 +33,9 @@ final class AcademyOperationsController {
     /** @var list<array<string,mixed>>|null */
     private static ?array $pendingCache = null;
 
+    /** @var list<array<string,mixed>>|null One row per introductory request with an open Teacher offer. */
+    private static ?array $introResponseCache = null;
+
     /** @var array<string,array<string,mixed>> */
     private static array $classroomCache = array();
 
@@ -46,13 +49,11 @@ final class AcademyOperationsController {
         if (!current_user_can(self::CAP)) wp_die('Forbidden', 403);
         $summary = (new AcademyDashboardReadService())->summary();
         echo '<div class="wrap dzn-academy-dashboard">';
+        // The Overview answers one question: what needs an administrator now. Classes and
+        // introductory bookings are worked in Enrolment, and money is worked in Finance, so
+        // those panels are no longer repeated here. The introductory requests that are still
+        // inside a Teacher acceptance window are part of the attention inbox instead.
         if (AcademyDashboardScreen::shows('actions')) self::pendingActions($summary);
-        if (AcademyDashboardScreen::shows('schedule')) {
-            self::todayClasses();
-            self::scheduledIntroClasses();
-            self::introResponseQueue();
-        }
-        if (AcademyDashboardScreen::shows('finance')) self::financePanel($summary);
         if (AcademyDashboardScreen::shows('coverage')) self::coveragePanel();
         if (current_user_can(Menu::ENROLMENT_WORKSPACE_CAP)) EnrolmentWorkspaceView::modal();
         echo '</div>';
@@ -164,9 +165,17 @@ final class AcademyOperationsController {
         echo '</div></section>';
     }
 
-    /** Every open administrator task, grouped by operational area and rendered once above the class schedule. */
+    /**
+     * The attention inbox: every open administrator task, bundled by the nature of the work.
+     *
+     * This is the whole Overview now. An operator opens Delnavazan to see what only they can
+     * move forward, so anything another party already owns is labelled “Waiting” and never
+     * reads as an instruction. Records are only summarised here; the card, the row and the
+     * button all open the existing authority that completes the work.
+     */
     private static function pendingActions(array $summary): void {
         $items = array_values(array_filter(self::pendingActionItems($summary), static fn(array $item): bool => (int) $item['count'] > 0));
+        $introCount = count(self::introResponseRequests());
         $total = 0;
         $urgentTotal = 0;
         $grouped = array();
@@ -175,44 +184,67 @@ final class AcademyOperationsController {
             if (!empty($item['urgent'])) $urgentTotal += (int) $item['count'];
             $grouped[(string) $item['area']][] = $item;
         }
-        echo '<section class="dzn-panel dzn-attention" id="dzn-pending-work"><div class="dzn-panel__head"><div><h2>Needs Attention</h2><p>Every open administrator task across learners, classes, finance, teachers and platform operations, collected once. Each card opens the existing authority that resolves it.</p></div>';
+        // An unanswered Teacher offer is administrator work until the Teacher answers it, so it
+        // joins the learners bundle and the open totals.
+        if ($introCount > 0) {
+            $total += $introCount;
+            $urgentTotal += $introCount;
+        }
+        $waitingTotal = max(0, $total - $urgentTotal);
+        echo '<section class="dzn-panel dzn-attention" id="dzn-pending-work"><div class="dzn-panel__head"><div><h2>Needs Attention</h2><p>Every open administrator task, bundled by the nature of the work. Each card opens the existing authority that resolves it; nothing is repeated from Enrolment or Finance.</p></div>';
         if ($total > 0) echo '<span class="dzn-badge dzn-badge--red">' . esc_html(number_format_i18n($total)) . ' open</span>';
         echo '</div>';
-        if (!$grouped) {
+        if ($total < 1) {
             echo '<p class="dzn-all-clear"><span aria-hidden="true">✓</span> No administrator task is waiting in your work areas.</p></section>';
             return;
         }
-        echo '<div class="dzn-attention-summary"><p class="dzn-attention-summary__lead"><strong>' . esc_html(number_format_i18n($urgentTotal)) . '</strong> of <strong>' . esc_html(number_format_i18n($total)) . '</strong> open items need attention now. The rest are waiting on a party or a later date.</p><nav class="dzn-attention-summary__chips" aria-label="Jump to an attention area">';
+        echo '<div class="dzn-attention-summary"><div class="dzn-attention-summary__stats">';
+        self::attentionStat('Open', $total, 'across every work area');
+        self::attentionStat('Needs attention now', $urgentTotal, 'a decision or command is waiting', true);
+        self::attentionStat('Waiting', $waitingTotal, 'on a party or a later date');
+        echo '</div><nav class="dzn-attention-summary__chips" aria-label="Jump to an attention area">';
         foreach (self::attentionAreas() as $areaKey => $areaLabel) {
-            if (empty($grouped[$areaKey])) continue;
-            $areaTotal = 0;
-            $areaUrgent = 0;
-            foreach ($grouped[$areaKey] as $item) {
+            $areaTotal = $areaKey === 'learners' ? $introCount : 0;
+            $areaUrgent = $areaKey === 'learners' ? $introCount : 0;
+            foreach ((array) ($grouped[$areaKey] ?? array()) as $item) {
                 $areaTotal += (int) $item['count'];
                 if (!empty($item['urgent'])) $areaUrgent += (int) $item['count'];
             }
+            if ($areaTotal < 1) continue;
             echo '<a class="dzn-attention-chip' . ($areaUrgent > 0 ? ' is-urgent' : '') . '" href="#dzn-attention-' . esc_attr($areaKey) . '">' . esc_html($areaLabel) . ' <strong>' . esc_html(number_format_i18n($areaTotal)) . '</strong></a>';
         }
         echo '</nav></div>';
         foreach (self::attentionAreas() as $areaKey => $areaLabel) {
-            if (empty($grouped[$areaKey])) continue;
-            usort($grouped[$areaKey], static function (array $a, array $b): int {
+            $areaItems = array_values((array) ($grouped[$areaKey] ?? array()));
+            $hasIntroRequests = $areaKey === 'learners' && $introCount > 0;
+            if (!$areaItems && !$hasIntroRequests) continue;
+            usort($areaItems, static function (array $a, array $b): int {
                 $aUrgent = empty($a['urgent']) ? 0 : 1;
                 $bUrgent = empty($b['urgent']) ? 0 : 1;
                 if ($aUrgent !== $bUrgent) return $bUrgent <=> $aUrgent;
                 return (int) $b['count'] <=> (int) $a['count'];
             });
-            $areaTotal = 0;
-            $areaUrgent = 0;
-            foreach ($grouped[$areaKey] as $item) {
+            $areaTotal = $hasIntroRequests ? $introCount : 0;
+            $areaUrgent = $hasIntroRequests ? $introCount : 0;
+            foreach ($areaItems as $item) {
                 $areaTotal += (int) $item['count'];
                 if (!empty($item['urgent'])) $areaUrgent += (int) $item['count'];
             }
-            echo '<details class="dzn-attention-group" id="dzn-attention-' . esc_attr($areaKey) . '"' . ($areaUrgent > 0 ? ' open' : '') . '><summary class="dzn-attention-group__title"><span class="dzn-attention-group__name">' . esc_html($areaLabel) . '</span><span class="dzn-badge dzn-badge--gold">' . esc_html(number_format_i18n($areaTotal)) . '</span><span class="dzn-attention-group__urgent' . ($areaUrgent > 0 ? '' : ' is-waiting') . '">' . ($areaUrgent > 0 ? esc_html(number_format_i18n($areaUrgent)) . ' need attention' : 'Waiting') . '</span></summary><div class="dzn-action-grid">';
-            foreach ($grouped[$areaKey] as $item) self::attentionCard($item);
+            echo '<details class="dzn-attention-group" id="dzn-attention-' . esc_attr($areaKey) . '"' . ($areaUrgent > 0 ? ' open' : '') . '><summary class="dzn-attention-group__title"><span class="dzn-attention-group__name">' . esc_html($areaLabel) . '</span><span class="dzn-badge dzn-badge--gold">' . esc_html(number_format_i18n($areaTotal)) . '</span><span class="dzn-attention-group__urgent' . ($areaUrgent > 0 ? '' : ' is-waiting') . '">' . ($areaUrgent > 0 ? esc_html(number_format_i18n($areaUrgent)) . ' need attention' : 'Waiting') . '</span></summary><div class="dzn-attention-group__body"><p class="dzn-attention-group__description">' . esc_html(self::attentionAreaDescription((string) $areaKey)) . '</p>';
+            if ($hasIntroRequests) self::introResponseQueue();
+            if ($areaItems) {
+                echo '<div class="dzn-action-grid">';
+                foreach ($areaItems as $item) self::attentionCard($item);
+                echo '</div>';
+            }
             echo '</div></details>';
         }
         echo '</section>';
+    }
+
+    /** One headline number for the attention summary. */
+    private static function attentionStat(string $label, int $value, string $hint, bool $urgent = false): void {
+        echo '<div class="dzn-attention-stat' . ($urgent && $value > 0 ? ' is-urgent' : '') . '"><span>' . esc_html($label) . '</span><strong>' . esc_html(number_format_i18n($value)) . '</strong><small>' . esc_html($hint) . '</small></div>';
     }
 
     /** @return array<string,string> Ordered operational areas for the attention inbox. */
@@ -224,6 +256,18 @@ final class AcademyOperationsController {
             'teachers' => 'Teachers & compliance',
             'platform' => 'Platform & operations',
         );
+    }
+
+    /** One sentence per bundle, so a group reads as a category of work rather than a list. */
+    private static function attentionAreaDescription(string $areaKey): string {
+        return match ($areaKey) {
+            'learners' => 'The learner journey from a submitted booking to a scheduled class: coordination, identity, acceptance, enrolment, Teacher assignment and the introductory lessons that are still inside a Teacher acceptance window.',
+            'classes' => 'Scheduling, integrity, time-change and absence decisions that need a staff decision before a class can move.',
+            'finance' => 'Payments, overdue obligations, refunds, statements, payability and reconciliation, each opening the Finance surface that records the outcome.',
+            'teachers' => 'Onboarding submissions waiting for a decision and Teacher profiles that still need to be completed.',
+            'platform' => 'Notification delivery failures and operational exceptions that need the platform owner.',
+            default => '',
+        };
     }
 
     /** @param array<string,mixed> $item */
@@ -572,30 +616,72 @@ final class AcademyOperationsController {
         echo '</ul></section>';
     }
 
-    /** Active introductory requests whose assigned Teacher has not answered yet. */
-    private static function introResponseQueue(): void {
-        if (!current_user_can('dzn_view_booking_requests')) return;
-        $rows = (new EnrolmentWorkspaceReadService())->pendingTeacherResponses(12);
-        echo '<section class="dzn-panel dzn-intro-responses" id="dzn-intro-responses"><div class="dzn-panel__head"><div><h2>Intro requests awaiting Teacher response</h2><p>Remaining acceptance time comes from the same authoritative offer deadline the Teacher portal enforces. The offer count shows how many Teachers this request has already been sent to.</p></div><a class="dzn-panel__link" href="' . esc_url(admin_url('admin.php?page=dzn-enrolment-workspace&type=intro')) . '">Open intro requests →</a></div>';
-        if (!$rows) {
-            echo '<p class="dzn-empty">No introductory request is waiting for a Teacher response.</p></section>';
-            return;
+    /**
+     * Introductory requests that are still inside a Teacher acceptance window.
+     *
+     * One row per request: a request offered to several Teachers is one piece of administrator
+     * work, and the row keeps the soonest window still open. That deadline is the same
+     * authoritative offer deadline the Teacher portal enforces.
+     *
+     * @return list<array<string,mixed>>
+     */
+    private static function introResponseRequests(): array {
+        if (self::$introResponseCache !== null) return self::$introResponseCache;
+        if (!current_user_can('dzn_view_booking_requests')) return self::$introResponseCache = array();
+        try {
+            $offers = (new EnrolmentWorkspaceReadService())->pendingTeacherResponses(50);
+        } catch (\Throwable) {
+            return self::$introResponseCache = array();
         }
-        echo '<ul class="dzn-list dzn-class-list dzn-intro-response-list">';
-        foreach ($rows as $row) {
-            $url = (string) ($row['url'] ?? admin_url('admin.php?page=dzn-enrolment-workspace&request_id=' . (int) $row['request_id']));
+        $requests = array();
+        foreach ($offers as $offer) {
+            $requestId = (int) ($offer['request_id'] ?? 0);
+            if ($requestId < 1) continue;
+            if (!isset($requests[$requestId])) { $requests[$requestId] = $offer; continue; }
+            $deadline = (string) ($offer['response_deadline_at'] ?? '');
+            $kept = (string) ($requests[$requestId]['response_deadline_at'] ?? '');
+            if ($deadline !== '' && ($kept === '' || $deadline < $kept)) $requests[$requestId] = $offer;
+        }
+        return self::$introResponseCache = array_values($requests);
+    }
+
+    /**
+     * The introductory requests waiting on a Teacher, as a bundle inside the attention inbox.
+     * The remaining acceptance time and the number of Teachers already offered are the two
+     * facts an operator needs before chasing or reassigning the request.
+     */
+    private static function introResponseQueue(): void {
+        $rows = self::introResponseRequests();
+        if (!$rows) return;
+        $visible = array_slice($rows, 0, 6);
+        $remaining = count($rows) - count($visible);
+        echo '<section class="dzn-attention-intro" id="dzn-intro-responses" aria-labelledby="dzn-intro-responses-title"><div class="dzn-attention-intro__head"><div><h3 id="dzn-intro-responses-title">Intro requests awaiting Teacher response</h3><p>Remaining acceptance time is the same authoritative offer deadline the Teacher portal enforces. The offer count shows how many Teachers this request has already been sent to.</p></div><a class="dzn-panel__link" href="' . esc_url(admin_url('admin.php?page=dzn-enrolment-workspace&type=intro')) . '">Open intro requests →</a></div>';
+        echo '<ul class="dzn-intro-response-list">';
+        foreach ($visible as $row) {
+            $requestId = (int) ($row['request_id'] ?? 0);
+            $url = (string) ($row['url'] ?? admin_url('admin.php?page=dzn-enrolment-workspace&request_id=' . $requestId));
             $count = (int) ($row['offered_teacher_count'] ?? 0);
-            $clock = self::dualClock(self::scheduleUtcInstant((string) ($row['starts_at_utc'] ?? '')), (string) $row['timezone'], true);
-            $timeLabel = $clock['time'] !== '' ? $clock['time'] : (string) $row['local_label'];
-            echo '<li class="dzn-list__item dzn-class-list__item"><span class="dzn-list__time"' . ($clock['title'] !== '' ? ' title="' . esc_attr($clock['title']) . '"' : '') . '><bdi>' . esc_html($timeLabel) . '</bdi>' . ($clock['zone'] !== '' ? '<small>' . esc_html($clock['zone']) . '</small>' : '') . ($clock['local'] !== '' ? '<small class="dzn-list__time-local">' . esc_html($clock['local']) . '</small>' : '') . '</span><span class="dzn-list__body"><a class="dzn-list__title" data-dzn-class-admin data-dzn-class-admin-label="' . esc_attr((string) $row['learner_name']) . '" href="' . esc_url($url) . '">' . esc_html((string) $row['learner_name']) . '</a><span class="dzn-list__meta">' . esc_html((string) $row['instrument']) . ' · ' . esc_html((string) $row['course']) . ' · ' . esc_html((string) $row['teacher_name']) . '</span><span class="dzn-class-facts">';
+            $learner = (string) ($row['learner_name'] ?? 'Learner');
+            $clock = self::dualClock(self::scheduleUtcInstant((string) ($row['starts_at_utc'] ?? '')), (string) ($row['timezone'] ?? ''), true);
+            $timeLabel = $clock['time'] !== '' ? $clock['time'] : (string) ($row['local_label'] ?? '');
+            $deadline = self::scheduleUtcInstant((string) ($row['response_deadline_at'] ?? ''));
+            echo '<li class="dzn-intro-response">';
+            echo '<span class="dzn-intro-response__when"' . ($clock['title'] !== '' ? ' title="' . esc_attr($clock['title']) . '"' : '') . '><bdi>' . esc_html($timeLabel) . '</bdi>' . ($clock['zone'] !== '' ? '<small>' . esc_html($clock['zone']) . '</small>' : '') . ($clock['local'] !== '' ? '<small class="dzn-list__time-local">' . esc_html($clock['local']) . '</small>' : '') . '</span>';
+            echo '<span class="dzn-intro-response__who"><a class="dzn-list__title" data-dzn-class-admin data-dzn-class-admin-label="' . esc_attr($learner) . '" href="' . esc_url($url) . '">' . esc_html($learner) . '</a><small>' . esc_html(implode(' · ', array_filter(array((string) ($row['instrument'] ?? ''), (string) ($row['course'] ?? ''), (string) ($row['teacher_name'] ?? ''))))) . '</small><small class="dzn-intro-response__reference">' . esc_html((string) ($row['reference'] ?? '')) . '</small></span>';
+            echo '<span class="dzn-intro-response__facts">';
             if (!empty($row['response_expired'])) {
                 echo '<span class="dzn-offer-window is-expired"' . ((string) ($row['response_deadline_iso'] ?? '') !== '' ? ' data-dzn-offer-deadline="' . esc_attr((string) $row['response_deadline_iso']) . '"' : '') . '><strong data-dzn-offer-countdown>Deadline passed</strong> · reassignment pending</span>';
             } else {
-                echo '<span class="dzn-offer-window" data-dzn-offer-deadline="' . esc_attr((string) $row['response_deadline_iso']) . '"><strong data-dzn-offer-countdown>' . esc_html((string) $row['response_remaining_label']) . '</strong> to accept</span>';
+                echo '<span class="dzn-offer-window" data-dzn-offer-deadline="' . esc_attr((string) ($row['response_deadline_iso'] ?? '')) . '"><strong data-dzn-offer-countdown>' . esc_html((string) ($row['response_remaining_label'] ?? '')) . '</strong> to accept</span>';
             }
-            echo '<span><b>' . esc_html(number_format_i18n($count)) . '</b> Teacher' . ($count === 1 ? '' : 's') . ' offered</span><span><b>' . esc_html((string) $row['reference']) . '</b></span></span></span><div class="dzn-list__action"><a class="button button-small" data-dzn-class-admin data-dzn-class-admin-label="' . esc_attr((string) $row['learner_name']) . '" href="' . esc_url($url) . '">Review request</a></div></li>';
+            echo '<span class="dzn-intro-response__offers"><b>' . esc_html(number_format_i18n($count)) . '</b> Teacher' . ($count === 1 ? '' : 's') . ' offered</span>';
+            if ($deadline !== null) echo '<span class="dzn-intro-response__deadline">Offer closes <b>' . esc_html($deadline->format('D j M, H:i')) . ' UTC</b></span>';
+            echo '</span>';
+            echo '<div class="dzn-intro-response__action"><a class="button button-small" data-dzn-class-admin data-dzn-class-admin-label="' . esc_attr($learner) . '" href="' . esc_url($url) . '">Review request</a></div></li>';
         }
-        echo '</ul></section>';
+        echo '</ul>';
+        if ($remaining > 0) echo '<p class="dzn-action-card__more">+' . esc_html(number_format_i18n($remaining)) . ' more request' . ($remaining === 1 ? '' : 's') . ' waiting on a Teacher. Open the intro queue to see every record.</p>';
+        echo '</section>';
     }
 
     private static function classroomNotice(string $status): void {

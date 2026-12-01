@@ -29,6 +29,9 @@ foreach ( $tabs as [, $destinations] ) {
         $routeCaps[$slug] = (array) $required;
     }
 }
+// God Mode is a Settings section rather than a primary destination: its route is still
+// registered by Menu.php under the capability the Settings navigation checks.
+$routeCaps['dzn-god-mode'] = array( 'dzn_access_god_mode' );
 
 // Build the capability-indexed registry WordPress creates for the shell's routes.
 global $submenu;
@@ -139,6 +142,7 @@ if ( ! str_contains( $settingsHtml, 'Settings sections' )
     || ! str_contains( $settingsHtml, 'Notifications' )
     || ! str_contains( $settingsHtml, 'Integrations' )
     || ! str_contains( $settingsHtml, 'Diagnostics' )
+    || ! str_contains( $settingsHtml, '>God Mode<' )
     || str_contains( $settingsHtml, 'Recordings' )
     || str_contains( $settingsHtml, 'Messaging' )
     || str_contains( $settingsHtml, 'System' )
@@ -164,6 +168,7 @@ if ( ! str_contains( $restrictedSettings, 'Notifications' )
     || str_contains( $restrictedSettings, '>Roles<' )
     || str_contains( $restrictedSettings, '>Integrations<' )
     || str_contains( $restrictedSettings, '>Diagnostics<' )
+    || str_contains( $restrictedSettings, '>God Mode<' )
     || str_contains( $restrictedSettings, 'Communications health' )
     || str_contains( $restrictedSettings, 'Notification templates' )
     || str_contains( $restrictedSettings, 'Staff access' )

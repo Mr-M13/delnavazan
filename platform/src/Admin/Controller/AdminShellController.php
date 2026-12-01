@@ -10,20 +10,23 @@ final class AdminShellController {
         'overview' => ['Overview', [
             ['Overview', 'dzn-academy-dashboard', 'dzn_view_booking_requests'],
         ]],
-        'teachers' => ['Teachers', [
-            ['Teachers', 'dzn-teachers-menu', Menu::TEACHER_OPERATIONS_CAP],
+        'enrolment' => ['Enrolment', [
+            ['Enrolment', 'dzn-enrolment-desk', Menu::ENROLMENT_WORKSPACE_CAP],
         ]],
         'students' => ['Students', [
             ['Directory', 'dzn-student', 'dzn_manage_students'],
         ]],
-        'enrolment' => ['Enrolment', [
-            ['Enrolment', 'dzn-enrolment-desk', Menu::ENROLMENT_WORKSPACE_CAP],
+        'teachers' => ['Teachers', [
+            ['Teachers', 'dzn-teachers-menu', Menu::TEACHER_OPERATIONS_CAP],
         ]],
         'notifications' => ['Notifications', [
             ['Notifications', 'dzn-notifications', Menu::NOTIFICATION_MANAGEMENT_CAP],
         ]],
         'finance' => ['Finance', [
             ['Finance', 'dzn-finance', Menu::FINANCE_WORKSPACE_CAP, ['tab' => 'payments']],
+        ]],
+        'crm' => ['CRM', [
+            ['CRM', 'dzn-people', Menu::PEOPLE_DIRECTORY_CAP],
         ]],
         'settings' => ['Settings', [
             ['General', 'dzn-general', 'manage_options'],
@@ -32,22 +35,19 @@ final class AdminShellController {
             ['Roles', 'dzn-delegated-access', 'manage_options'],
             ['Diagnostics', 'dzn-system-health', 'dzn_access_system_health'],
         ]],
-        'crm' => ['CRM', [
-            ['CRM', 'dzn-people', Menu::PEOPLE_DIRECTORY_CAP],
-        ]],
-        'godmode' => ['God Mode', [
-            ['God Mode', 'dzn-god-mode', 'dzn_access_god_mode'],
-        ]],
     ];
 
     /**
-     * The visible Settings navigation is exactly five sections. Legacy protected routes that still
+     * The visible Settings navigation is exactly six sections. Legacy protected routes that still
      * belong to a section (staff access, recording notices, provider details, recovery controls)
      * remain resolvable and highlight their canonical section. Retired recording-operations and
      * account-removal routes are no longer registered.
      *
      * Roles owns delegated access: the section label names the work (the role catalogue, its
      * permission map and the staff assignments), not the delegation mechanism underneath it.
+     *
+     * God Mode is an administrator-only simulation workspace, so it is the last Settings section
+     * rather than a primary destination of its own.
      */
     private const SETTINGS_SECTIONS = [
         'general' => ['General', ['dzn-general']],
@@ -60,6 +60,7 @@ final class AdminShellController {
         ]],
         'access' => ['Roles', ['dzn-delegated-access', 'dzn-staff-access']],
         'diagnostics' => ['Diagnostics', ['dzn-system-health', 'dzn-portal-capabilities', 'dzn-core-dataset-readiness']],
+        'godmode' => ['God Mode', ['dzn-god-mode']],
     ];
 
     /** Alias retained for older source contracts; the visible shape is the six sections above. */
@@ -91,7 +92,7 @@ final class AdminShellController {
 
     /** Pages share their tab while retaining their original, protected callback. */
     private const PAGE_TABS = [
-        'dzn-platform' => 'overview', 'dzn-academy-dashboard' => 'overview', 'dzn-god-mode' => 'godmode',
+        'dzn-platform' => 'overview', 'dzn-academy-dashboard' => 'overview',
         'dzn-teachers-menu' => 'teachers',
         'dzn-student' => 'students', 'dzn-student-identity-authority' => 'students',
         'dzn-people' => 'crm',
@@ -110,7 +111,7 @@ final class AdminShellController {
         'dzn-integrations' => 'settings', 'dzn-integration-google' => 'settings', 'dzn-integration-meta-pixel' => 'settings',
         'dzn-stripe-settings' => 'settings', 'dzn-staff-access' => 'settings',
         'dzn-system-health' => 'settings', 'dzn-portal-capabilities' => 'settings', 'dzn-core-dataset-readiness' => 'settings',
-        'dzn-recording-notices' => 'settings',
+        'dzn-recording-notices' => 'settings', 'dzn-god-mode' => 'settings',
     ];
 
     public static function register(): void {

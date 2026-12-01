@@ -8,11 +8,18 @@ $menu = $read('Menu.php');
 $general = $read('GeneralSettingsController.php');
 $finance = $read('FinanceAdminController.php');
 
-foreach (array('overview' => 'Overview', 'teachers' => 'Teachers', 'students' => 'Students', 'enrolment' => 'Enrolment', 'finance' => 'Finance', 'settings' => 'Settings', 'crm' => 'CRM') as $key => $label) {
+foreach (array('overview' => 'Overview', 'enrolment' => 'Enrolment', 'students' => 'Students', 'teachers' => 'Teachers', 'notifications' => 'Notifications', 'finance' => 'Finance', 'crm' => 'CRM', 'settings' => 'Settings') as $key => $label) {
     $require(str_contains($shell, "'{$key}' => ['{$label}'"), "Missing primary area {$label}");
 }
-$require(7 === preg_match_all("/\\n        '([a-z]+)' => \\['(?:Overview|Teachers|Students|Enrolment|Finance|Settings|CRM)'/", $shell), 'Exactly seven primary areas are required');
-$require(strpos($shell, "'settings' => ['Settings'") < strpos($shell, "'crm' => ['CRM'") && strpos($shell, "'crm' => ['CRM'") < strpos($shell, "'godmode' => ['God Mode'"), 'CRM must sit between Settings and God Mode');
+$require(8 === preg_match_all("/\\n        '([a-z]+)' => \\['(?:Overview|Enrolment|Students|Teachers|Notifications|Finance|CRM|Settings)'/", $shell), 'Exactly eight primary areas are required');
+$orderedAreas = array("'overview' => ['Overview'", "'enrolment' => ['Enrolment'", "'students' => ['Students'", "'teachers' => ['Teachers'", "'notifications' => ['Notifications'", "'finance' => ['Finance'", "'crm' => ['CRM'", "'settings' => ['Settings'");
+$previousArea = -1;
+foreach ($orderedAreas as $areaEntry) {
+    $areaPosition = strpos($shell, $areaEntry);
+    $require($areaPosition !== false && $areaPosition > $previousArea, 'Primary navigation order must be Overview, Enrolment, Students, Teachers, Notifications, Finance, CRM, Settings');
+    $previousArea = $areaPosition;
+}
+$require(str_contains($shell, "'godmode' => ['God Mode', ['dzn-god-mode']]"), 'God Mode must be a Settings section');
 foreach (array(
     "['Overview', 'dzn-academy-dashboard', 'dzn_view_booking_requests']",
     "['Teachers', 'dzn-teachers-menu', Menu::TEACHER_OPERATIONS_CAP]",

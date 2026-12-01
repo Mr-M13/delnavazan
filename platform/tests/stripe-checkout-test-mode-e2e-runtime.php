@@ -21,7 +21,8 @@ use Delnavazan\Platform\Core\Application\PaymentExecution\{PaymentEventIntakeSer
 use Delnavazan\Platform\Core\Application\Finance\Intro\{IntroCheckoutInitiationService,IntroPaymentService};
 use Delnavazan\Platform\Core\Infrastructure\Migration\Migrator;
 use Delnavazan\Platform\Core\Support\Identifier;
-use Delnavazan\Platform\Integrations\Payment\Stripe\{StripeCheckoutAdapter, StripeVaultCheckoutCredentialSource};
+use Delnavazan\Platform\Integrations\Payment\Stripe\{StripeCheckoutAdapter, StripeVaultCheckoutCredentialSource, StripeWebhookRateLimit};
+use Delnavazan\Platform\Core\Application\PaymentExecution\PaymentEventRetentionService;
 
 function dzn_checkout_e2e_assert(bool $condition, string $message): void {
     if (!$condition) throw new RuntimeException($message);
@@ -478,5 +479,116 @@ $introReplay = $intake->receive('stripe', $selector, $introBody, $headersFor($in
 dzn_checkout_e2e_assert(($introReplay['verification_state'] ?? null) === 'verified', 'Duplicate intro webhook must be acknowledged');
 dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}intro_payment_events WHERE intro_obligation_id=%d", (int) $introObligation['obligation_id'])) === $introEvents && $introEvents === 1, 'Duplicate intro webhook must not create duplicate payment evidence');
 dzn_checkout_e2e_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}commercial_offers") === $offersBeforeIntro, 'Intro webhook must not create a commercial offer');
+
+/* -------------------------------------------------------------------------------------------------
+ * [H1-1]/[H1-2]/[H1-3] Webhook receipt hygiene on the real registered route.
+ * ------------------------------------------------------------------------------------------------- */
+$webhookPath = '/delnavazan-platform/v1/payment-provider-events/stripe/' . $selector;
+$receiptsBeforeHygiene = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_event_receipts");
+$eventsBeforeHygiene = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_events");
+$decisionsBeforeHygiene = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_event_decisions");
+
+// A non-POST probe and an unsigned POST never reach the intake, so they write no receipt.
+$getRequest = new \WP_REST_Request('GET', $webhookPath);
+$getRequest->set_header('content-type', 'application/json');
+$getRequest->set_body((string) wp_json_encode(array('id' => 'evt_hygiene_get', 'type' => 'payment_intent.succeeded')));
+$getResponse = rest_do_request($getRequest);
+dzn_checkout_e2e_assert($getResponse->get_status() === 405, 'A GET probe must be refused with the controlled 405');
+$optionsRequest = new \WP_REST_Request('OPTIONS', $webhookPath);
+$optionsRequest->set_header('content-type', 'application/json');
+$optionsRequest->set_body((string) wp_json_encode(array('id' => 'evt_hygiene_options', 'type' => 'payment_intent.succeeded')));
+$optionsResponse = apply_filters('rest_pre_dispatch', null, rest_get_server(), $optionsRequest);
+dzn_checkout_e2e_assert($optionsResponse instanceof \WP_REST_Response && $optionsResponse->get_status() === 405, 'An OPTIONS probe must be refused with the controlled 405');
+$unsignedRequest = new \WP_REST_Request('POST', $webhookPath);
+$unsignedRequest->set_header('content-type', 'application/json');
+$unsignedRequest->set_body((string) wp_json_encode(array('id' => 'evt_hygiene_unsigned', 'type' => 'payment_intent.succeeded')));
+$unsignedResponse = rest_do_request($unsignedRequest);
+dzn_checkout_e2e_assert($unsignedResponse->get_status() === 400, 'An unsigned POST must be refused before the intake');
+dzn_checkout_e2e_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_event_receipts") === $receiptsBeforeHygiene, 'GET, OPTIONS and unsigned POST must write no receipt');
+dzn_checkout_e2e_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_events") === $eventsBeforeHygiene, 'GET, OPTIONS and unsigned POST must write no event');
+dzn_checkout_e2e_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_event_decisions") === $decisionsBeforeHygiene, 'GET, OPTIONS and unsigned POST must write no decision');
+
+// A throttled delivery creates no receipt, event, decision, claim or attempt.
+$addressLimit = static fn(): int => 2;
+$accountLimit = static fn(): int => 2;
+add_filter('dzn_payment_webhook_rate_limit', $addressLimit);
+add_filter('dzn_payment_webhook_account_rate_limit', $accountLimit);
+StripeWebhookRateLimit::reset();
+// A body this suite already processed is replayed so the attributable deliveries converge and cannot
+// create new authority while the limiter is being proved.
+$signedRequest = static function () use ($webhookPath, $accountMismatchBody, $headersFor): \WP_REST_Response {
+    $request = new \WP_REST_Request('POST', $webhookPath);
+    $request->set_header('content-type', 'application/json');
+    $request->set_header('stripe-signature', (string) ($headersFor($accountMismatchBody)['stripe-signature'] ?? ''));
+    $request->set_body($accountMismatchBody);
+    return rest_do_request($request);
+};
+$signedRequest();
+$signedRequest();
+$receiptsBeforeThrottle = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_event_receipts");
+$eventsBeforeThrottle = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_events");
+$decisionsBeforeThrottle = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_event_decisions");
+$claimsBeforeThrottle = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_event_decision_claims");
+$attemptsBeforeThrottle = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_execution_attempts");
+$throttled = $signedRequest();
+dzn_checkout_e2e_assert($throttled->get_status() === 429, 'A delivery over the fixed window must be throttled with 429');
+dzn_checkout_e2e_assert(trim((string) $throttled->get_header('Retry-After')) !== '', 'A throttled delivery must name its retry instant');
+dzn_checkout_e2e_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_event_receipts") === $receiptsBeforeThrottle, 'A throttled delivery must write no receipt');
+dzn_checkout_e2e_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_events") === $eventsBeforeThrottle, 'A throttled delivery must write no event');
+dzn_checkout_e2e_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_event_decisions") === $decisionsBeforeThrottle, 'A throttled delivery must write no decision');
+dzn_checkout_e2e_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_event_decision_claims") === $claimsBeforeThrottle, 'A throttled delivery must write no claim');
+dzn_checkout_e2e_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_execution_attempts") === $attemptsBeforeThrottle, 'A throttled delivery must write no attempt');
+remove_filter('dzn_payment_webhook_rate_limit', $addressLimit);
+remove_filter('dzn_payment_webhook_account_rate_limit', $accountLimit);
+StripeWebhookRateLimit::reset();
+
+// Retention deletes only old non-authoritative plumbing; authority, recent rows and accepted evidence stay.
+$hygieneNow = PaymentExecutionSupport::now();
+$hygieneOld = gmdate('Y-m-d H:i:s', strtotime($hygieneNow . ' UTC') - (PaymentEventRetentionService::DEFAULT_RETENTION_DAYS + 10) * 86400);
+$hygieneUid = static fn(): string => Identifier::uid();
+$hygieneInsert = static function (string $table, array $row) use ($wpdb, $p): int {
+    return $wpdb->insert($p . $table, $row) === false ? 0 : (int) $wpdb->insert_id;
+};
+$hygieneReceipt = static function (string $state, string $receivedAt) use ($hygieneInsert, $hygieneUid): int {
+    return $hygieneInsert('payment_provider_event_receipts', array('uid' => $hygieneUid(), 'provider_key' => 'stripe', 'payment_provider_account_id' => null, 'request_digest' => hash('sha256', $hygieneUid()), 'verification_state' => $state, 'body_bytes' => 2, 'received_at' => $receivedAt, 'created_at' => $receivedAt));
+};
+$hygieneEvent = static function (int $receiptId, string $receivedAt) use ($hygieneInsert, $hygieneUid, $accountId): int {
+    return $hygieneInsert('payment_provider_events', array('uid' => $hygieneUid(), 'receipt_id' => $receiptId, 'provider_key' => 'stripe', 'payment_provider_account_id' => $accountId, 'event_reference_digest' => hash('sha256', $hygieneUid()), 'event_fact_digest' => hash('sha256', $hygieneUid()), 'event_type' => 'payment_succeeded', 'raw_type_digest' => hash('sha256', $hygieneUid()), 'payload_digest' => hash('sha256', $hygieneUid()), 'received_at' => $receivedAt, 'created_at' => $receivedAt));
+};
+$hygieneDecision = static function (int $eventId, string $state, string $at) use ($hygieneInsert, $hygieneUid): int {
+    return $hygieneInsert('payment_provider_event_decisions', array('uid' => $hygieneUid(), 'provider_event_id' => $eventId, 'decision_sequence' => 1, 'decision_state' => $state, 'decided_at' => $at, 'recorded_at' => $at, 'created_at' => $at));
+};
+$hygieneClaim = static function (int $eventId, string $at) use ($hygieneInsert, $hygieneUid): int {
+    return $hygieneInsert('payment_provider_event_decision_claims', array('uid' => $hygieneUid(), 'provider_event_id' => $eventId, 'claim_state' => 'settled', 'claim_generation' => 1, 'claim_token_digest' => hash('sha256', $hygieneUid()), 'claimed_at' => $at, 'settled_at' => $at, 'active_claim_slot' => null, 'lease_expires_at' => null, 'created_at' => $at, 'updated_at' => $at));
+};
+$oldUnusedReceipt = $hygieneReceipt('refused', $hygieneOld);
+$oldPlumbingReceipt = $hygieneReceipt('verified', $hygieneOld);
+$oldPlumbingEvent = $hygieneEvent($oldPlumbingReceipt, $hygieneOld);
+$hygieneClaim($oldPlumbingEvent, $hygieneOld);
+$hygieneDecision($oldPlumbingEvent, 'refused', $hygieneOld);
+$oldAuthorityReceipt = $hygieneReceipt('verified', $hygieneOld);
+$oldAuthorityEvent = $hygieneEvent($oldAuthorityReceipt, $hygieneOld);
+$hygieneDecision($oldAuthorityEvent, 'translated', $hygieneOld);
+$oldLinkedReceipt = $hygieneReceipt('verified', $hygieneOld);
+$oldLinkedEvent = $hygieneEvent($oldLinkedReceipt, $hygieneOld);
+$wpdb->update($p . 'payment_provider_event_decisions', array('obligation_id' => $obligationId), array('provider_event_id' => $oldLinkedEvent));
+$hygieneDecision($oldLinkedEvent, 'refused', $hygieneOld);
+$recentReceipt = $hygieneReceipt('refused', $hygieneNow);
+$evidenceBeforePrune = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}commercial_payment_evidence");
+$settlementsBeforePrune = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}commercial_obligation_settlements");
+$retention = new PaymentEventRetentionService();
+$firstPrune = $retention->prune($hygieneNow);
+$secondPrune = $retention->prune($hygieneNow);
+dzn_checkout_e2e_assert($firstPrune['events'] >= 1 && $firstPrune['decisions'] >= 1 && $firstPrune['claims'] >= 1, 'Retention must delete an old non-authoritative event, its prunable decision and its terminal claim');
+dzn_checkout_e2e_assert($firstPrune['receipts'] >= 1 && $secondPrune['receipts'] >= 1, 'Retention must delete old unowned receipts');
+$hygieneCount = static fn(string $table, int $id): int => (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}{$table} WHERE id=%d", $id));
+dzn_checkout_e2e_assert($hygieneCount('payment_provider_event_receipts', $oldUnusedReceipt) === 0, 'An old unowned receipt must be pruned');
+dzn_checkout_e2e_assert($hygieneCount('payment_provider_event_receipts', $oldPlumbingReceipt) === 0, 'An old plumbing receipt must be pruned once its event is pruned');
+dzn_checkout_e2e_assert($hygieneCount('payment_provider_events', $oldPlumbingEvent) === 0, 'An old non-authoritative event must be pruned');
+dzn_checkout_e2e_assert($hygieneCount('payment_provider_events', $oldAuthorityEvent) === 1, 'An event with a translated decision must be retained');
+dzn_checkout_e2e_assert($hygieneCount('payment_provider_events', $oldLinkedEvent) === 1, 'A refused decision linked to an obligation is authority and must be retained');
+dzn_checkout_e2e_assert($hygieneCount('payment_provider_event_receipts', $recentReceipt) === 1, 'A receipt inside the retention window must be retained');
+dzn_checkout_e2e_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}commercial_payment_evidence") === $evidenceBeforePrune, 'Retention must never delete accepted payment evidence');
+dzn_checkout_e2e_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}commercial_obligation_settlements") === $settlementsBeforePrune, 'Retention must never delete a settlement');
 
 echo "stripe-checkout-test-mode-e2e-runtime: OK\n";

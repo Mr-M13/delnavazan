@@ -74,9 +74,11 @@ final class PaymentEventIntakeService {
     /**
      * Receive one inbound provider request.
      *
-     * Every request that reaches the controller is receipted — including a refusal decided before the
-     * body is parsed — so a burst of unverified traffic stays observable. The HTTP-level requirements
-     * of §9.2 are decided by the controller and passed in as a controlled `precheck_refusal` reason.
+     * A delivery is receipted only once it is attributable: a supported provider, a resolved account and
+     * a signature header must all be present. A precheck refusal decided before parsing is receipted
+     * against that resolved account so the exact raw bytes stay durable. A non-`POST` delivery, an
+     * unsupported provider, an unresolved account or a request with no signature header writes nothing;
+     * the HTTP-level requirements of §9.2 arrive as a controlled `precheck_refusal` reason.
      */
     public function receive(string $providerKey,?string $accountSelector,string $rawBody,array $headers,array $meta=array()):array{
         $now=(string)($meta['received_at']??PaymentExecutionSupport::now());
@@ -85,22 +87,19 @@ final class PaymentEventIntakeService {
         $selector=trim((string)$accountSelector);
         $precheck=isset($meta['precheck_refusal'])?(string)$meta['precheck_refusal']:null;
         $providerKey=strtolower(trim($providerKey));
-        if($precheck!==null){
-            $this->recordReceipt($providerKey,null,$selector,$rawBody,$signature,'refused',$precheck,'',$source,$now);
-            return $this->outcome($precheck);
-        }
-        if(PaymentExecutionRule::provider($providerKey)===null){
-            $this->recordReceipt($providerKey,null,$selector,$rawBody,$signature,'refused','unsupported_payment_provider','',$source,$now);
-            return $this->outcome('unsupported_payment_provider');
-        }
-        if($selector===''){
-            $this->recordReceipt($providerKey,null,$selector,$rawBody,$signature,'refused','webhook_account_unresolved','',$source,$now);
-            return $this->outcome('webhook_account_unresolved');
-        }
+        // [H1-1] A receipt is audit evidence of a delivery that could be attributed and verified, never a
+        // row for every byte a scanner sends. A method refusal, an unsupported provider, an unresolved
+        // account or a request with no signature header is answered without writing anything, so
+        // unauthenticated traffic can never grow the evidence tables.
+        if($precheck==='method_not_allowed')return $this->outcome($precheck);
+        if(PaymentExecutionRule::provider($providerKey)===null)return $this->outcome('unsupported_payment_provider');
+        if($selector==='')return $this->outcome('webhook_account_unresolved');
         $account=$this->accounts->resolveByReferenceCode($selector);
-        if(!$account){
-            $this->recordReceipt($providerKey,null,$selector,$rawBody,$signature,'refused','webhook_account_unresolved','',$source,$now);
-            return $this->outcome('webhook_account_unresolved');
+        if(!$account)return $this->outcome('webhook_account_unresolved');
+        if($signature===null||trim($signature)==='')return $this->outcome('signature_invalid');
+        if($precheck!==null){
+            $this->recordReceipt($providerKey,(int)$account->id,$selector,$rawBody,$signature,'refused',$precheck,'',$source,$now);
+            return $this->outcome($precheck);
         }
         if((string)$account->state!=='active'){
             $this->recordReceipt($providerKey,(int)$account->id,$selector,$rawBody,$signature,'refused','provider_account_inactive','',$source,$now);

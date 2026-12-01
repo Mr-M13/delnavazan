@@ -11,6 +11,9 @@ require_once __DIR__ . '/../src/Core/Application/PaymentExecution/PaymentExecuti
 require_once __DIR__ . '/../src/Core/Application/PaymentExecution/StripeProviderMode.php';
 require_once __DIR__ . '/../src/Integrations/Payment/Stripe/StripeSignatureVerifier.php';
 require_once __DIR__ . '/../src/Integrations/Payment/Stripe/StripeEventTranslator.php';
+require_once __DIR__ . '/../src/Integrations/Payment/Stripe/StripeWebhookRateLimit.php';
+
+use Delnavazan\Platform\Integrations\Payment\Stripe\StripeWebhookRateLimit;
 
 function checkout_webhook_assert(bool $condition, string $message): void {
     if (!$condition) throw new RuntimeException($message);
@@ -61,5 +64,51 @@ $liveEnvelopes = $translator->translate(json_encode($liveBase), array(), $liveCo
 checkout_webhook_assert(count($liveEnvelopes) === 1 && $liveEnvelopes[0]->eventType() === 'payment_succeeded', 'Verified live Checkout Session did not produce a live payment event');
 $liveBase['data']['object']['livemode'] = false;
 checkout_webhook_assert($translator->translate(json_encode($liveBase), array(), $liveContext, gmdate('Y-m-d H:i:s')) === array(), 'A non-live object was accepted in the live evidence path');
+
+// [H1-2] The public webhook boundary is admitted by a bounded fixed-window counter keyed by provider
+// account and client address. A throttled delivery never reaches the intake, so no evidence row is
+// created for it; the next window admits the retry.
+$now = 1000;
+$decision = StripeWebhookRateLimit::decide(array(), StripeWebhookRateLimit::key('stripe', 'acct-a', '203.0.113.9'), $now, 2, 60);
+checkout_webhook_assert($decision['allowed'] === true && $decision['count'] === 1, 'The first delivery inside a window must be admitted');
+$decision = StripeWebhookRateLimit::decide($decision['buckets'], StripeWebhookRateLimit::key('stripe', 'acct-a', '203.0.113.9'), $now, 2, 60);
+checkout_webhook_assert($decision['allowed'] === true && $decision['count'] === 2, 'A delivery up to the limit must be admitted');
+$decision = StripeWebhookRateLimit::decide($decision['buckets'], StripeWebhookRateLimit::key('stripe', 'acct-a', '203.0.113.9'), $now, 2, 60);
+checkout_webhook_assert($decision['allowed'] === false && $decision['count'] === 2, 'A delivery over the limit must be refused');
+checkout_webhook_assert($decision['retry_after'] === 20, 'A throttled delivery must name the end of its fixed window');
+$decision = StripeWebhookRateLimit::decide($decision['buckets'], StripeWebhookRateLimit::key('stripe', 'acct-a', '203.0.113.9'), $now + 61, 2, 60);
+checkout_webhook_assert($decision['allowed'] === true, 'The next fixed window must admit the retried delivery');
+checkout_webhook_assert($decision['count'] === 1, 'An expired bucket must not carry its previous count');
+$otherAddress = StripeWebhookRateLimit::decide($decision['buckets'], StripeWebhookRateLimit::key('stripe', 'acct-a', '198.51.100.4'), $now + 61, 2, 60);
+checkout_webhook_assert($otherAddress['allowed'] === true && $otherAddress['count'] === 1, 'Each client address must be counted separately');
+$otherAccount = StripeWebhookRateLimit::decide($otherAddress['buckets'], StripeWebhookRateLimit::key('stripe', 'acct-b', '198.51.100.4'), $now + 61, 2, 60);
+checkout_webhook_assert($otherAccount['allowed'] === true && $otherAccount['count'] === 1, 'Each provider account must be counted separately');
+
+$addressScopes = StripeWebhookRateLimit::scopes('stripe', 'acct-a', '203.0.113.9');
+checkout_webhook_assert(count($addressScopes) === 2, 'A delivery with an address must be judged against the address and account scopes');
+checkout_webhook_assert($addressScopes[0]['limit'] === StripeWebhookRateLimit::DEFAULT_LIMIT, 'The address scope must use the per-client allowance');
+checkout_webhook_assert($addressScopes[1]['limit'] === StripeWebhookRateLimit::DEFAULT_ACCOUNT_LIMIT, 'The account scope must use the account ceiling');
+checkout_webhook_assert($addressScopes[0]['key'] !== $addressScopes[1]['key'], 'The address and account scopes must not share a bucket');
+$accountScopes = StripeWebhookRateLimit::scopes('stripe', 'acct-a', '');
+checkout_webhook_assert(count($accountScopes) === 1 && $accountScopes[0]['limit'] === StripeWebhookRateLimit::DEFAULT_LIMIT, 'Without an address the account-only scope must apply the low allowance');
+checkout_webhook_assert(strpos(StripeWebhookRateLimit::key('stripe', 'acct-a', '203.0.113.9'), '203.0.113.9') === false, 'The limiter must store a digest, never the client address');
+checkout_webhook_assert(strpos(StripeWebhookRateLimit::key('stripe', 'acct-a', '203.0.113.9'), 'acct-a') === false, 'The limiter must store a digest, never the account reference');
+
+$scopes = array(
+    array('key' => StripeWebhookRateLimit::key('stripe', 'acct-a', '203.0.113.9'), 'limit' => 5, 'window' => 60),
+    array('key' => StripeWebhookRateLimit::key('stripe', 'acct-a', ''), 'limit' => 1, 'window' => 60),
+);
+$first = StripeWebhookRateLimit::apply(array(), $scopes, $now);
+checkout_webhook_assert($first['allowed'] === true, 'A delivery inside both scopes must be admitted');
+$second = StripeWebhookRateLimit::apply($first['buckets'], $scopes, $now);
+checkout_webhook_assert($second['allowed'] === false, 'The account ceiling must refuse a rotating address set');
+
+$bounded = array();
+for ($i = 0; $i < StripeWebhookRateLimit::MAX_BUCKETS + 50; $i++) {
+    $result = StripeWebhookRateLimit::decide($bounded, StripeWebhookRateLimit::key('stripe', 'acct-a', '198.51.100.' . $i), $now, 5, 60);
+    $bounded = $result['buckets'];
+}
+checkout_webhook_assert(count($bounded) <= StripeWebhookRateLimit::MAX_BUCKETS, 'The limiter map must stay bounded under a key flood');
+checkout_webhook_assert(isset($bounded[StripeWebhookRateLimit::key('stripe', 'acct-a', '198.51.100.' . (StripeWebhookRateLimit::MAX_BUCKETS + 49))]), 'The key being judged must survive the bound');
 
 echo "Stripe Checkout webhook translation unit passed\n";

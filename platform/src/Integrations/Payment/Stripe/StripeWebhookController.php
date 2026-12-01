@@ -8,25 +8,31 @@ use Delnavazan\Platform\Core\Application\PaymentExecution\{PaymentEventIntakeSer
  *
  * It performs no WordPress authentication: the caller is a provider, not a principal, and the entire
  * trust decision is deferred to signature verification. The account segment is resolved *before* the
- * body is read, because verification needs the matching account, mode and signing secret. Every inbound
- * request is receipted, including a refusal decided before parsing; rate limiting is deliberately not
- * applied — signature verification is the control, and a rate limit would discard legitimately retried
- * provider traffic.
+ * body is read, because verification needs the matching account, mode and signing secret.
  *
- * [C8-1] "Every inbound request" includes a request whose method is not `POST`: WordPress matches a
- * route's declared methods *before* it reaches a callback, so the route is registered for every HTTP
- * method and the controlled handler decides `method_not_allowed` itself (§9.2). The handler also always
- * hands the *exact raw bytes* that arrived to the receipt, even when a precheck refuses the request
- * before it is parsed, so the durable audit digest can never describe a body the provider did not send
- * (§9.3).
+ * [H1-1] Receipts are audit evidence of a delivery that reached signature verification, not a log of
+ * every byte an internet scanner sends. A request whose method is not `POST`, whose provider/account
+ * does not resolve, or that carries no signature header is refused at the boundary and writes no
+ * receipt. A delivery with a resolved account and a signature header is still receipted with the
+ * *exact raw bytes* that arrived — including a precheck refusal — so the durable audit digest can never
+ * describe a body the provider did not send (§9.3).
+ *
+ * [H1-2] The boundary is admitted by a bounded fixed-window limiter keyed by provider account and
+ * client address (account-only when the address is unavailable). A throttled delivery is answered
+ * `429` before the intake runs, so it creates no receipt, event, decision, claim or attempt. A
+ * legitimately retried provider delivery is not lost: the response carries `Retry-After`, and the
+ * next window admits it.
+ *
+ * [C8-1] WordPress matches a route's declared methods *before* it reaches a callback, so the route is
+ * registered for every HTTP method and the controlled handler answers `method_not_allowed` itself
+ * (§9.2) — without writing a receipt for a scanner's `GET`/`OPTIONS` probe.
  *
  * [C9-4] `OPTIONS` is the one method registration alone cannot deliver: WordPress answers it in
  * `rest_handle_options_request()`, itself a `rest_pre_dispatch` filter, so an `OPTIONS` delivery is
  * answered *before* `dispatch()` would ever resolve a route and call a callback. The endpoint therefore
- * intercepts its own two route shapes on the same hook at a priority below the core handler's, and
- * refuses the request through the very same controlled path — same precheck, same receipt, same
- * `method_not_allowed` verdict with the exact raw body — so a registered method can never silently
- * bypass the durable receipt of §9.1/§9.3.
+ * intercepts its own two route shapes on the same hook at a priority below the core handler's and
+ * refuses the request through the very same controlled path, so a registered method can never reach a
+ * different verdict than a routed method.
  */
 final class StripeWebhookController {
     /** The namespace and the two route shapes, declared once so registration and interception agree. */
@@ -116,9 +122,23 @@ final class StripeWebhookController {
     }
 
     private static function process(string $providerKey,string $accountSelector,\WP_REST_Request $request){
+        $headers=self::requestHeaders($request);
+        // [H1-1] A probe is refused before the intake is constructed: not `POST` never produces a
+        // receipt row, whatever bytes or headers it carries.
+        if(strtoupper((string)$request->get_method())!=='POST')return self::respond('method_not_allowed',405);
+        // [H1-1] No signature header means the delivery can never authenticate, so it is refused here
+        // instead of writing a refused receipt for traffic signature verification never saw.
+        if(trim((string)($headers['stripe-signature']??''))==='')return self::respond('signature_invalid',400);
+        // [H1-2] One bounded fixed-window decision, keyed by provider account and client address. A
+        // throttled delivery stops here, so it creates no evidence, decision, claim or attempt.
+        $admission=StripeWebhookRateLimit::consume(StripeWebhookRateLimit::scopes($providerKey,$accountSelector,self::clientAddress()));
+        if(empty($admission['allowed'])){
+            $response=self::respond('rate_limited',429);
+            $response->header('Retry-After',(string)max(1,(int)($admission['retry_after']??StripeWebhookRateLimit::DEFAULT_WINDOW_SECONDS)));
+            return $response;
+        }
         $intake=new PaymentEventIntakeService();
         $rawBody=(string)$request->get_body();
-        $headers=self::requestHeaders($request);
         $meta=array('received_at'=>PaymentExecutionSupport::now(),'source'=>(string)$request->get_header('x-forwarded-for'));
         $reason=self::precheck($request,$rawBody);
         if($reason!==null)$meta['precheck_refusal']=$reason;
@@ -127,14 +147,23 @@ final class StripeWebhookController {
         // for an oversized, unsupported-content-type or otherwise refused request would record a
         // zero-byte/different digest and destroy the exact-raw-body audit invariant of §9.3.
         $result=$intake->receive($providerKey,$accountSelector,$rawBody,$headers,$meta);
-        $response=new \WP_REST_Response(array('status'=>$result['verification_state']),self::status((int)$result['status']));
+        return self::respond((string)$result['verification_state'],(int)$result['status']);
+    }
+
+    /** A no-store response carrying only the controlled result word. */
+    private static function respond(string $status,int $httpStatus):\WP_REST_Response{
+        $response=new \WP_REST_Response(array('status'=>$status),$httpStatus);
         $response->header('Cache-Control','no-store');
         return $response;
     }
 
-    /** §9.2: method, transport, content type and body-size requirements, decided before parsing. */
+    /** The transport peer address the limiter is keyed by; empty falls back to the account scope. */
+    private static function clientAddress():string{
+        return isset($_SERVER['REMOTE_ADDR'])?trim((string)$_SERVER['REMOTE_ADDR']):'';
+    }
+
+    /** §9.2: transport, content type and body-size requirements, decided before parsing. */
     private static function precheck(\WP_REST_Request $request,string $rawBody):?string{
-        if(strtoupper((string)$request->get_method())!=='POST')return 'method_not_allowed';
         if(!self::transportIsHttps(self::requestHeaders($request)))return 'https_required';
         $contentType=$request->get_content_type();
         if(!is_array($contentType)||!str_contains(strtolower((string)($contentType['value']??'')),'application/json'))return 'unsupported_content_type';

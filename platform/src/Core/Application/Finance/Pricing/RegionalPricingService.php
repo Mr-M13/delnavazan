@@ -14,6 +14,12 @@ use Delnavazan\Platform\Core\Support\Identifier;
  * rows remain the immutable snapshots an accepted offer points at, but they are kept in
  * step with this authority whenever a regional price changes. There is no per-instrument
  * price and no automatic exchange-rate conversion.
+ *
+ * Every read resolves at an instant. `effective_from` is an activation gate: a price dated in the
+ * future is not selected before its effective time, and a change recorded later never rewrites the
+ * interval a previously issued quote or obligation was priced in. Writes stay append-only — a
+ * change closes the previous row and inserts a new one — so history and audit survive a price
+ * change.
  */
 final class RegionalPricingService {
     public const MANAGE_CAPABILITY = 'dzn_manage_commercial_catalogue';
@@ -35,17 +41,22 @@ final class RegionalPricingService {
         $this->commercial ??= new CommercialAuthorityRepository();
     }
 
-    /** Unauthenticated read used by the public site; returns null when the region is unconfigured. */
-    public function activeForRegion(string $regionCode): ?array {
+    /**
+     * The price in force for a region at an instant; null when the region is unconfigured then.
+     *
+     * Unauthenticated read used by the public site, the quote and the checkout surface. The default
+     * instant is now, so a scheduled future price cannot be quoted early.
+     */
+    public function activeForRegion(string $regionCode, ?string $asOf = null): ?array {
         $region = RegionalPricingRule::region($regionCode);
-        $row = $this->repository->active($region);
+        $row = $this->repository->effectiveAt($region, RegionalPricingRule::instant($asOf));
         return $row ? $this->shape($row) : null;
     }
 
     /** @return list<array<string,mixed>> */
-    public function activeAll(): array {
+    public function activeAll(?string $asOf = null): array {
         $rows = array();
-        foreach ($this->repository->activeAll() as $row) $rows[] = $this->shape($row);
+        foreach ($this->repository->effectiveAll(RegionalPricingRule::instant($asOf)) as $row) $rows[] = $this->shape($row);
         return $rows;
     }
 
@@ -94,6 +105,10 @@ final class RegionalPricingService {
 
     /**
      * Save the authoritative regional standard price and, atomically, the two intro fields.
+     *
+     * Append-only: the previous row is closed at the new row's declared `effective_from` and its
+     * amounts are never rewritten, so every already-issued quote keeps the interval it was priced
+     * in. The declared instant is what every later read resolves against.
      *
      * This single-region entry point owns its own transaction. The whole-bundle writer below uses
      * `writeRegion()` instead, so one operator action is one transaction rather than one per region.

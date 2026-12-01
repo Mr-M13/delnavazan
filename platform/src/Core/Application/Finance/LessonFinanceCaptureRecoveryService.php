@@ -64,7 +64,7 @@ final class LessonFinanceCaptureRecoveryService {
                 return null;
             }
             $changed=$wpdb->update($p.'finance_exceptions',array(
-                'state'=>'resolved','resolved_at'=>$occurredAt,'resolved_by'=>$actor,
+                'state'=>'resolved','open_fingerprint'=>null,'resolved_at'=>$occurredAt,'resolved_by'=>$actor,
                 'resolution_note'=>substr('Snapshot captured by '.$trigger,0,190),
                 'updated_at'=>$occurredAt,'updated_by'=>$actor,
             ),array('id'=>(int)$row->id,'state'=>'open'));

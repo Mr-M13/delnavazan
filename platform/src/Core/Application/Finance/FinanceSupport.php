@@ -208,6 +208,13 @@ final class FinanceSupport {
     /**
      * Ensure one open `finance_exceptions` row exists for a condition, converging an identical repeat
      * on the same fingerprint rather than duplicating evidence.
+     *
+     * §13.2: the database, not a read-then-write convention, arbitrates this. `open_fingerprint` is the
+     * fingerprint while the row is open and `NULL` once it is resolved, so its unique index admits
+     * exactly one open row per fingerprint without constraining resolved history. Under READ COMMITTED
+     * two concurrent evaluations can both miss the row; the insert is the arbitration point, and the
+     * loser reads the winner back and adds its occurrence to that row. A row that is resolved between
+     * the failed insert and the read-back frees the slot, so the insert is retried once.
      */
     public static function exception(string $reasonCode,string $summary,?array $scope,int $actor,string $occurredAt,?string $safeDetail=null):int{
         global $wpdb;$p=$wpdb->prefix.'dzn_';
@@ -217,28 +224,33 @@ final class FinanceSupport {
             'teacher_id'=>$scope['teacher_id']??null,'lesson_id'=>$scope['lesson_id']??null,
             'statement_id'=>$scope['statement_id']??null,'snapshot_id'=>$scope['snapshot_id']??null,
         ));
-        $existing=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_exceptions WHERE fingerprint=%s AND state='open' FOR UPDATE",$fingerprint));
-        if($existing){
-            $wpdb->query($wpdb->prepare("UPDATE {$p}finance_exceptions SET last_seen_at=%s,occurrence_count=occurrence_count+1,updated_at=%s,updated_by=%d WHERE id=%d",$occurredAt,$occurredAt,$actor,(int)$existing->id));
-            return (int)$existing->id;
+        $error='';
+        for($attempt=1;$attempt<=2;$attempt++){
+            $existing=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_exceptions WHERE fingerprint=%s AND state='open' FOR UPDATE",$fingerprint));
+            if($existing){
+                $wpdb->query($wpdb->prepare("UPDATE {$p}finance_exceptions SET last_seen_at=%s,occurrence_count=occurrence_count+1,updated_at=%s,updated_by=%d WHERE id=%d",$occurredAt,$occurredAt,$actor,(int)$existing->id));
+                return (int)$existing->id;
+            }
+            $old=$wpdb->suppress_errors(true);
+            $ok=$wpdb->insert($p.'finance_exceptions',array(
+                'uid'=>\Delnavazan\Platform\Core\Support\Identifier::uid(),'reference_code'=>null,
+                'reason_code'=>$reasonCode,'severity'=>self::severity($reasonCode),'state'=>'open','fingerprint'=>$fingerprint,'open_fingerprint'=>$fingerprint,
+                'summary'=>substr($summary,0,255),'safe_detail'=>$safeDetail===null?null:substr($safeDetail,0,190),
+                'teacher_id'=>$scope['teacher_id']??null,'lesson_id'=>$scope['lesson_id']??null,
+                'statement_id'=>$scope['statement_id']??null,'snapshot_id'=>$scope['snapshot_id']??null,
+                'detected_at'=>$occurredAt,'last_seen_at'=>$occurredAt,'occurrence_count'=>1,
+                'resolved_at'=>null,'resolved_by'=>null,'resolution_note'=>null,
+                'created_at'=>$occurredAt,'created_by'=>$actor,'updated_at'=>$occurredAt,'updated_by'=>$actor,
+            ));
+            $error=$wpdb->last_error;
+            $wpdb->suppress_errors($old);
+            if($ok!==false){
+                $id=(int)$wpdb->insert_id;
+                $wpdb->update($p.'finance_exceptions',array('reference_code'=>\Delnavazan\Platform\Core\Support\Identifier::reference('FINEX', $id)),array('id'=>$id));
+                return $id;
+            }
         }
-        $old=$wpdb->suppress_errors(true);
-        $ok=$wpdb->insert($p.'finance_exceptions',array(
-            'uid'=>\Delnavazan\Platform\Core\Support\Identifier::uid(),'reference_code'=>null,
-            'reason_code'=>$reasonCode,'severity'=>self::severity($reasonCode),'state'=>'open','fingerprint'=>$fingerprint,
-            'summary'=>substr($summary,0,255),'safe_detail'=>$safeDetail===null?null:substr($safeDetail,0,190),
-            'teacher_id'=>$scope['teacher_id']??null,'lesson_id'=>$scope['lesson_id']??null,
-            'statement_id'=>$scope['statement_id']??null,'snapshot_id'=>$scope['snapshot_id']??null,
-            'detected_at'=>$occurredAt,'last_seen_at'=>$occurredAt,'occurrence_count'=>1,
-            'resolved_at'=>null,'resolved_by'=>null,'resolution_note'=>null,
-            'created_at'=>$occurredAt,'created_by'=>$actor,'updated_at'=>$occurredAt,'updated_by'=>$actor,
-        ));
-        $error=$wpdb->last_error;
-        $wpdb->suppress_errors($old);
-        if($ok===false)throw new \RuntimeException('Finance exception persistence failed: '.$error);
-        $id=(int)$wpdb->insert_id;
-        $wpdb->update($p.'finance_exceptions',array('reference_code'=>\Delnavazan\Platform\Core\Support\Identifier::reference('FINEX', $id)),array('id'=>$id));
-        return $id;
+        throw new \RuntimeException('Finance exception persistence failed: '.$error);
     }
 
     /**

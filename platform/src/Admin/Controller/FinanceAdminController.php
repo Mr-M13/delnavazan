@@ -143,27 +143,15 @@ final class FinanceAdminController {
             } elseif ($operation === 'save_intro_payability') {
                 $value = isset($_POST['intro_payability']) ? 'payable' : 'non_payable';
                 $now = gmdate('Y-m-d H:i:s');
-                $service = new FinancePolicyService();
-                $prior = $service->history('INTRO_PAYABILITY_POLICY');
-                $service->record('INTRO_PAYABILITY_POLICY', array(
+                $command = AdminCommandInput::key($_POST, 'finance-settings-intro-payability-');
+                (new FinancePolicyService())->replaceActive('INTRO_PAYABILITY_POLICY', array(
                     'policy_value' => $value,
                     'value_type' => 'policy_reference',
                     'effective_from' => $now,
                     'evidence_channel' => 'authenticated_platform',
                     'evidence_reference' => 'finance-settings:intro-payability:' . $now,
                     'evidence_at' => $now,
-                ), 'finance-settings-intro-payability-' . $now . '-' . wp_generate_uuid4());
-                foreach ($prior as $row) {
-                    if ((string) $row['status'] === 'active') {
-                        try {
-                            $service->supersede('INTRO_PAYABILITY_POLICY', (int) $row['policy_version'], array(
-                                'evidence_channel' => 'authenticated_platform',
-                                'evidence_reference' => 'finance-settings:intro-payability-supersede:' . $now,
-                                'evidence_at' => $now,
-                            ), 'finance-settings-intro-payability-supersede-' . (int) $row['policy_version'] . '-' . $now);
-                        } catch (\Throwable) { /* a concurrent supersession leaves the recorded version intact */ }
-                    }
-                }
+                ), $command . '-record', $command . '-supersede');
                 $result = 'intro_payability_saved';
             } elseif ($operation === 'copy_golden_hour_rule') {
                 $source = absint($_POST['golden_rule_index'] ?? 999);
@@ -1564,14 +1552,26 @@ final class FinanceAdminController {
         $current = $data['current_period'] ?? array('label_fa' => '', 'label' => '');
         $previous = $data['previous_period'] ?? array('label_fa' => '', 'label' => '');
         echo '<section class="dzn-finance-settings-section" id="teacher-payment-summary"><h3>Teacher payment summary</h3>';
-        echo '<p>Completed classes and teaching hours for this and the previous Persian month. <strong>Earned</strong> is the recorded payable snapshot plus its committed golden-hour bonus; <strong>paid</strong> is a recorded statement settlement. They are never merged.</p>';
+        echo '<p>Completed classes and teaching hours for this and the previous Persian month. <strong>Earned</strong> is the recorded payable snapshot plus its committed golden-hour bonus, on the <strong>Lesson occurrence date</strong>. <strong>Paid</strong> is a recorded statement settlement, on the <strong>payment date</strong>. The two bases answer different questions, so they are shown separately and never subtracted from each other. Every amount is read with the currency it recorded; two currencies are shown separately and never added together.</p>';
         echo '<p class="description">Current period: ' . esc_html((string)($current['label_fa'] ?? '')) . ' (' . esc_html((string)($current['start_utc'] ?? '')) . ' → ' . esc_html((string)($current['end_utc'] ?? '')) . ' UTC). Previous: ' . esc_html((string)($previous['label_fa'] ?? '')) . '.</p>';
         echo '<form method="get" class="dzn-finance-filter"><input type="hidden" name="page" value="' . esc_attr(self::MENU_SLUG) . '"><input type="hidden" name="tab" value="' . esc_attr(self::TAB_STATEMENTS) . '">';
         echo '<label for="teacher-q">Search teacher</label><input id="teacher-q" type="search" name="teacher_q" value="' . esc_attr($filters['q']) . '">';
-        echo '<label for="teacher-sort">Sort</label><select id="teacher-sort" name="teacher_sort"><option value="teacher"' . selected($filters['sort'], 'teacher', false) . '>Teacher</option><option value="hours"' . selected($filters['sort'], 'hours', false) . '>Teaching hours</option><option value="earned"' . selected($filters['sort'], 'earned', false) . '>Earned</option><option value="paid"' . selected($filters['sort'], 'paid', false) . '>Paid</option><option value="outstanding"' . selected($filters['sort'], 'outstanding', false) . '>Earned minus paid</option><option value="status"' . selected($filters['sort'], 'status', false) . '>Statement status</option></select>';
+        echo '<label for="teacher-sort">Sort</label><select id="teacher-sort" name="teacher_sort"><option value="teacher"' . selected($filters['sort'], 'teacher', false) . '>Teacher</option><option value="hours"' . selected($filters['sort'], 'hours', false) . '>Teaching hours</option><option value="earned"' . selected($filters['sort'], 'earned', false) . '>Earned (occurrence date)</option><option value="paid"' . selected($filters['sort'], 'paid', false) . '>Paid (payment date)</option><option value="statement"' . selected($filters['sort'], 'statement', false) . '>Latest statement amount</option><option value="status"' . selected($filters['sort'], 'status', false) . '>Statement status</option></select>';
         echo '<button class="button">Apply</button></form>';
-        echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>Teacher</th><th>Completed classes<br><small>current / previous</small></th><th>Teaching hours<br><small>current / previous</small></th><th>Base rate</th><th>Golden-hour bonus<br><small>current month</small></th><th>Earned<br><small>current month</small></th><th>Paid<br><small>current month</small></th><th>Latest payment</th><th>Latest statement</th></tr></thead><tbody>';
+        echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>Teacher</th><th>Completed classes<br><small>current / previous</small></th><th>Teaching hours<br><small>current / previous</small></th><th>Base rate</th><th>Golden-hour bonus<br><small>current month · occurrence date</small></th><th>Earned<br><small>current month · occurrence date</small></th><th>Paid<br><small>current month · payment date</small></th><th>Latest payment<br><small>payment date</small></th><th>Latest statement<br><small>statement period</small></th></tr></thead><tbody>';
         if (!$data['rows']) echo '<tr><td colspan="9">No active teacher matches these filters.</td></tr>';
+        // One money string per recorded currency; a figure never crosses currencies.
+        $moneyLines = static function (array $rows, string $amountKey): string {
+            $parts = array();
+            foreach ($rows as $entry) {
+                $currency = (string)($entry['currency'] ?? '');
+                if ($currency === '') { continue; }
+                $parts[] = PricingMoney::format((int)($entry[$amountKey] ?? 0), $currency);
+            }
+            return $parts === array() ? '—' : implode(' + ', $parts);
+        };
+        $currencyNote = static fn (array $row, string $stateKey): string => (string)($row[$stateKey] ?? '') === 'mixed'
+            ? '<br><small>Per currency · never summed</small>' : '';
         foreach ($data['rows'] as $row) {
             $url = add_query_arg(array('page' => self::MENU_SLUG, 'tab' => self::TAB_STATEMENTS, 'teacher_id' => (int)$row['teacher_id']), admin_url('admin.php')) . '#individual-statement-review';
             $currency = (string)$row['rate_currency'];
@@ -1580,11 +1580,12 @@ final class FinanceAdminController {
             echo '<td>' . (int)$row['current_lessons'] . ' / ' . (int)$row['previous_lessons'] . '</td>';
             echo '<td>' . esc_html(number_format((int)$row['current_minutes'] / 60, 1)) . ' / ' . esc_html(number_format((int)$row['previous_minutes'] / 60, 1)) . '</td>';
             echo '<td>' . esc_html($row['rate_minor'] === null ? 'Not configured' : $fmt((int)$row['rate_minor'], $currency)) . '<br><small>' . esc_html($row['rate_source']) . '</small></td>';
-            echo '<td>' . esc_html($fmt((int)$row['bonus_minor'], 'TOM')) . '</td>';
-            echo '<td><strong>' . esc_html($fmt((int)$row['earned_minor'], 'TOM')) . '</strong></td>';
-            echo '<td>' . esc_html($fmt((int)$row['paid_minor'], 'TOM')) . '</td>';
+            echo '<td>' . esc_html($moneyLines((array)$row['earned_by_currency'], 'bonus_minor')) . $currencyNote($row, 'earned_currency_state') . '</td>';
+            echo '<td><strong>' . esc_html($moneyLines((array)$row['earned_by_currency'], 'earned_minor')) . '</strong>' . $currencyNote($row, 'earned_currency_state') . '</td>';
+            echo '<td>' . esc_html($moneyLines((array)$row['paid_by_currency'], 'paid_minor')) . $currencyNote($row, 'paid_currency_state') . '</td>';
             echo '<td>' . esc_html($row['latest_paid_at'] !== '' ? $row['latest_paid_at'] : '—') . '</td>';
-            echo '<td><span class="dzn-finance-pill">' . esc_html($row['status_label']) . '</span>' . ($row['latest_statement_id'] > 0 ? '<br><small>#' . (int)$row['latest_statement_id'] . ' · ' . esc_html($row['latest_statement_period']) . '</small>' : '') . '</td></tr>';
+            $statementCurrency = (string)($row['latest_statement_currency'] ?? '');
+            echo '<td><span class="dzn-finance-pill">' . esc_html($row['status_label']) . '</span>' . ($row['latest_statement_id'] > 0 ? '<br><small>#' . (int)$row['latest_statement_id'] . ' · ' . esc_html($row['latest_statement_period']) . ('' !== $statementCurrency ? ' · ' . esc_html($statementCurrency) : '') . '</small>' : '') . '</td></tr>';
         }
         echo '</tbody></table>';
         if ((int)$data['pages'] > 1) {
@@ -2166,7 +2167,7 @@ final class FinanceAdminController {
         }
         echo '<section class="dzn-finance-subsection" id="intro-payability"><h3>Teacher payability for introductory lessons</h3><p>This controls whether an introductory lesson is compensable to the Teacher. It is separate from whether a Student is charged for an introductory lesson; changing either setting never changes the other.</p>';
         if (current_user_can('dzn_manage_finance_policies')) {
-            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" onsubmit="return confirm(\'Record a new introductory-lesson teacher-payability policy? Existing snapshots are not rewritten.\')"><input type="hidden" name="action" value="dzn_finance_settings"><input type="hidden" name="finance_operation" value="save_intro_payability">';
+            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" onsubmit="return confirm(\'Record a new introductory-lesson teacher-payability policy? Existing snapshots are not rewritten.\')"><input type="hidden" name="action" value="dzn_finance_settings"><input type="hidden" name="finance_operation" value="save_intro_payability"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">';
             wp_nonce_field('dzn_finance_settings');
             echo '<label class="dzn-finance-checkbox"><input type="checkbox" name="intro_payability" value="1"' . checked((string)($introPayability['value'] ?? '') === 'payable', true, false) . '> Introductory lessons are payable to the Teacher</label>';
             echo '<p class="description">Current policy: ' . esc_html($introPayability['set'] ? (string)$introPayability['value'] : 'Unset') . ' · version ' . esc_html($introPayability['version'] === null ? '—' : (string)$introPayability['version']) . '. Student introductory pricing is configured only in Regional pricing above.</p><button class="button">Save payability policy</button></form>';
@@ -2377,17 +2378,22 @@ final class FinanceAdminController {
         if (current_user_can('dzn_view_finance_authority')) {
             foreach (FinanceRule::POLICY_KEYS as $key) {
                 if ($key === 'INTRO_PAYABILITY_POLICY') continue; // Dedicated control in Teacher compensation above.
-                $history = $finance->history($key);
-                $active = null;
-                foreach ($history as $row) if ((string) $row['status'] === 'active' && $active === null) $active = $row;
-                echo '<tr><td><code>' . esc_html($key) . '</code></td><td>' . esc_html($financeDescriptions[$key] ?? '') . '</td><td>' . esc_html($active ? (string) $active['policy_value'] : 'Unset') . '</td><td>' . esc_html($active ? (string) $active['policy_version'] : '—') . '</td><td>' . esc_html($active ? (string) $active['effective_from'] : '—') . '</td></tr>';
+                $state = $finance->policyState($key);
+                if ($state['state'] === 'conflict') {
+                    // Two versions are recorded active, so no single version is in force. Never pick one:
+                    // show the diagnosis and let an operator withdraw the duplicate (history is kept).
+                    echo '<tr class="dzn-finance-policy-conflict"><td><code>' . esc_html($key) . '</code></td><td>' . esc_html($financeDescriptions[$key] ?? '') . '</td><td colspan="3"><strong>Policy data conflict.</strong> Versions ' . esc_html(implode(', ', array_map('strval', $state['active_versions']))) . ' are all recorded as active, so no single version is in force. Withdraw the duplicate version before recording a new one; recorded history is preserved.</td></tr>';
+                    continue;
+                }
+                $active = $state['state'] === 'active' ? $state : null;
+                echo '<tr><td><code>' . esc_html($key) . '</code></td><td>' . esc_html($financeDescriptions[$key] ?? '') . '</td><td>' . esc_html($active ? (string) $active['value'] : 'Unset') . '</td><td>' . esc_html($active ? (string) $active['version'] : '—') . '</td><td>' . esc_html($active ? (string) $active['effective_from'] : '—') . '</td></tr>';
             }
         } else {
             echo '<tr><td colspan="5">Finance policy history requires finance view authority.</td></tr>';
         }
         echo '</tbody></table>';
         if (current_user_can('dzn_manage_finance_policies')) {
-            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-inline-form" onsubmit="return confirm(\'Record a new finance policy version? Existing transactions and statements are not rewritten.\')"><input type="hidden" name="action" value="dzn_finance_settings"><input type="hidden" name="finance_operation" value="save_finance_policy">';
+            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-inline-form" onsubmit="return confirm(\'Record a new finance policy version? Existing transactions and statements are not rewritten.\')"><input type="hidden" name="action" value="dzn_finance_settings"><input type="hidden" name="finance_operation" value="save_finance_policy"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">';
             wp_nonce_field('dzn_finance_settings');
             echo '<label>Policy<select name="policy_key">';
             foreach (FinanceRule::POLICY_KEYS as $key) if ($key !== 'INTRO_PAYABILITY_POLICY') echo '<option value="' . esc_attr($key) . '">' . esc_html($key) . '</option>';
@@ -2421,28 +2427,18 @@ final class FinanceAdminController {
     private static function saveFinancePolicy(): void {
         if (!current_user_can('dzn_manage_finance_policies')) throw new \RuntimeException('Unauthorized');
         $key = strtoupper(preg_replace('/[^A-Za-z0-9_]/', '', (string) ($_POST['policy_key'] ?? '')) ?? '');
-        $service = new FinancePolicyService();
-        $prior = current_user_can('dzn_view_finance_authority') ? $service->history($key) : array();
         $now = gmdate('Y-m-d H:i:s');
-        $service->record($key, array(
+        // One rendered form posts one key, so a double-click or a browser retry replays both recorded
+        // commands instead of recording a second active version.
+        $command = AdminCommandInput::key($_POST, 'finance-settings-policy-' . $key . '-');
+        (new FinancePolicyService())->replaceActive($key, array(
             'policy_value' => sanitize_text_field((string) ($_POST['policy_value'] ?? '')),
             'value_type' => sanitize_key((string) ($_POST['value_type'] ?? 'policy_reference')),
             'effective_from' => sanitize_text_field((string) ($_POST['effective_from'] ?? $now)),
             'evidence_channel' => 'authenticated_platform',
             'evidence_reference' => 'finance-settings:' . $key . ':' . $now,
             'evidence_at' => $now,
-        ), 'finance-settings-policy-' . $key . '-' . $now . '-' . wp_generate_uuid4());
-        foreach ($prior as $row) {
-            if ((string) $row['status'] === 'active') {
-                try {
-                    $service->supersede($key, (int) $row['policy_version'], array(
-                        'evidence_channel' => 'authenticated_platform',
-                        'evidence_reference' => 'finance-settings-supersede:' . $key . ':' . $now,
-                        'evidence_at' => $now,
-                    ), 'finance-settings-supersede-' . $key . '-' . (int) $row['policy_version'] . '-' . wp_generate_uuid4());
-                } catch (\Throwable) { /* A supersession conflict leaves the recorded version intact. */ }
-            }
-        }
+        ), $command . '-record', $command . '-supersede');
     }
 
     private static function saveCommercialPolicy(): void {

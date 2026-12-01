@@ -1,6 +1,9 @@
 <?php
 namespace Delnavazan\Platform\Core\Application;
 
+use Delnavazan\Platform\Core\Application\Finance\FinancePolicyService;
+use Delnavazan\Platform\Core\Application\Finance\FinanceRule;
+use Delnavazan\Platform\Core\Application\Finance\FinanceSupport;
 use Delnavazan\Platform\Core\Application\Finance\Read\TeacherStatementReadService;
 use Delnavazan\Platform\Core\Support\PersianCalendar;
 use Delnavazan\Platform\Core\Infrastructure\Repository\FinanceStatementRepository;
@@ -22,11 +25,13 @@ final class OwnerFollowupReadService {
     public function __construct(
         private ?EnrolmentWorkspaceReadService $booking = null,
         private ?TeacherOnboardingWorkspaceReadService $onboarding = null,
-        private ?FinanceStatementRepository $statements = null
+        private ?FinanceStatementRepository $statements = null,
+        private ?FinancePolicyService $policies = null
     ) {
         $this->booking ??= new EnrolmentWorkspaceReadService();
         $this->onboarding ??= new TeacherOnboardingWorkspaceReadService();
         $this->statements ??= new FinanceStatementRepository();
+        $this->policies ??= new FinancePolicyService();
     }
 
     /** @return array<int,array<string,mixed>> */
@@ -100,25 +105,67 @@ final class OwnerFollowupReadService {
     /**
      * Issued statements that still need a payment, oldest period first.
      *
+     * An archived Teacher keeps their issued statement here: the debt is recorded and payable, so
+     * the row stays actionable and is marked as archived instead of being dropped. The period label
+     * is rendered in the statement's own recorded timezone, falling back to the live finance
+     * timezone policy, then the Academy clock and finally UTC — never a silent Tehran default.
+     *
      * @return array<int,array<string,mixed>>
      */
     public function unpaidStatements(int $limit = 40): array {
         $this->guard();
         $rows = array();
+        $policyZone = null;
         foreach ($this->statements->issuedWithTeacher(max(1, $limit)) as $row) {
+            $recordedZone = trim((string) ($row->period_timezone ?? ''));
+            if ('' === $recordedZone) { $policyZone ??= $this->policyTimezone(); }
+            $timezone = self::labelTimezone($recordedZone, (string) ($policyZone ?? ''), AcademyClock::identifier());
+            $archived = '' !== trim((string) ($row->teacher_archived_at ?? ''));
             $rows[] = array(
                 'statement_id' => (int) ($row->statement_id ?? 0),
                 'teacher' => trim((string) ($row->teacher_name ?? '')) ?: 'مدرس',
                 'teacher_reference' => (string) ($row->teacher_reference ?? ''),
-                'period' => $this->persianMonth((string) ($row->period_start_utc ?? ''), (string) ($row->period_timezone ?? 'Asia/Tehran')),
+                'period' => $this->persianMonth((string) ($row->period_start_utc ?? ''), $timezone),
+                'timezone' => $timezone,
                 'amount_minor' => (int) ($row->payable_amount_minor ?? 0),
                 'currency' => (string) ($row->currency ?? ''),
                 'issued_at' => (string) ($row->issued_at ?? ''),
                 'phone' => trim((string) ($row->teacher_phone ?? '')),
                 'whatsapp' => trim((string) ($row->teacher_whatsapp ?? '')),
+                // An archived Teacher is still owed the recorded statement, so the row is marked,
+                // never hidden; the caller keeps the payment action for it.
+                'archived' => $archived,
+                'archived_label' => $archived ? 'مدرس آرشیوشده' : '',
             );
         }
         return $rows;
+    }
+
+    /**
+     * The label clock of one statement, in a deterministic order.
+     *
+     * The statement's recorded timezone wins; a statement that predates the recorded timezone triple
+     * falls back to the live finance policy, then the Academy clock, and only then to UTC. An invalid
+     * identifier is skipped rather than silently substituted, so the label is never rendered on a
+     * guessed zone.
+     */
+    public static function labelTimezone(string $recorded, string $policy = '', string $academy = ''): string {
+        foreach (array($recorded, $policy, $academy) as $candidate) {
+            $candidate = trim($candidate);
+            if ('' === $candidate) { continue; }
+            try { new \DateTimeZone($candidate); return $candidate; } catch (\Throwable $error) { continue; }
+        }
+        return 'UTC';
+    }
+
+    /** The live statement-timezone policy value, or an empty string when the key is unset. */
+    private function policyTimezone(): string {
+        try {
+            $resolved = $this->policies->resolve(FinanceRule::UNSET_POLICY_KEY, FinanceSupport::now());
+        } catch (\Throwable $error) {
+            return '';
+        }
+        return empty($resolved['set']) ? '' : (string) ($resolved['value'] ?? '');
     }
 
     /** The statement read is the finance authority's own vocabulary; reuse its shape when needed. */

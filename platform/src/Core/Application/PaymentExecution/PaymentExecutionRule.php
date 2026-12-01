@@ -48,7 +48,7 @@ final class PaymentExecutionRule {
 
     /** Normalised provider event vocabulary: the only event types that may reach authority. */
     public const EVENT_TYPES=array(
-        'payment_succeeded','payment_failed','payment_requires_action','refund_recorded',
+        'payment_succeeded','payment_failed','payment_requires_action','refund_recorded','chargeback_recorded',
         'mandate_recorded','provider_recurring_semantics_unresolved','unrecognised_provider_event',
     );
     public const DECISION_STATES=array('translated','ignored','refused','conflicted');

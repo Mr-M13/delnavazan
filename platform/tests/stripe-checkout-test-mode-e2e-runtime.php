@@ -258,11 +258,13 @@ wp_set_current_user($priorUser);
 dzn_checkout_e2e_assert(($beforeWebhook['payment_state'] ?? null) === 'processing' && ($beforeWebhook['checkout_state'] ?? null) === 'open', 'Checkout return must report an accepted offer’s unpaid attempt as processing');
 dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_obligation_settlements WHERE obligation_id=%d", $obligationId)) === $settlementsBefore, 'Checkout return must not settle payment');
 
-$bodyFor = static function (string $eventId, string $reference, string $providerAccountReference) use ($sessionReference, $obligation, $offer, $attemptUid): string {
+$paymentIntentReference = 'pi_' . bin2hex(random_bytes(12));
+$bodyFor = static function (string $eventId, string $reference, string $providerAccountReference) use ($sessionReference, $obligation, $offer, $attemptUid, $paymentIntentReference): string {
     return (string) wp_json_encode(array(
         'id' => $eventId, 'type' => 'checkout.session.completed', 'created' => time(),
         'data' => array('object' => array(
             'object' => 'checkout.session', 'id' => $sessionReference, 'livemode' => false, 'status' => 'complete', 'mode' => 'payment', 'payment_status' => 'paid',
+            'payment_intent' => $paymentIntentReference,
             'amount_total' => (int) $obligation['amount_minor'], 'currency' => strtolower((string) $offer['currency']),
             'metadata' => array('obligation_reference' => $reference, 'checkout_attempt_uid' => $attemptUid, 'provider_account_reference' => $providerAccountReference),
         )),
@@ -310,6 +312,63 @@ dzn_checkout_e2e_assert($entitlement !== null && (int) $entitlement->beneficiary
 dzn_checkout_e2e_assert(in_array((string) $entitlement->state, array('issued', 'term_bound'), true), 'The student entitlement must stay usable after settlement');
 $receiptDump = (string) wp_json_encode($wpdb->get_results("SELECT * FROM {$p}payment_provider_event_receipts") ?: array());
 dzn_checkout_e2e_assert(strpos($receiptDump, $apiKey) === false && strpos($receiptDump, $signingSecret) === false, 'Webhook receipts must never contain a credential value');
+
+// A verified refund must be attributed through the mapped PaymentIntent, recorded once per
+// refund id, and surfaced as a routed review case; a dispute must do the same as a chargeback.
+$refundAmount = intdiv((int) $obligation['amount_minor'], 2);
+dzn_checkout_e2e_assert($refundAmount > 0, 'Refund proof requires a positive obligation amount');
+$chargeReference = 'ch_' . bin2hex(random_bytes(12));
+$refundReference = 're_' . bin2hex(random_bytes(12));
+$refundCreated = time() - 30;
+$refundObject = array(
+    'id' => $refundReference, 'object' => 'refund', 'amount' => $refundAmount,
+    'currency' => strtolower((string) $offer['currency']), 'status' => 'succeeded',
+    'created' => $refundCreated, 'payment_intent' => $paymentIntentReference, 'charge' => $chargeReference,
+);
+$chargeBody = (string) wp_json_encode(array(
+    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'charge.refunded', 'created' => $refundCreated + 5, 'livemode' => false,
+    'data' => array('object' => array(
+        'id' => $chargeReference, 'object' => 'charge', 'livemode' => false,
+        'amount' => (int) $obligation['amount_minor'], 'amount_refunded' => $refundAmount,
+        'currency' => strtolower((string) $offer['currency']), 'created' => $refundCreated - 60,
+        'payment_intent' => $paymentIntentReference, 'refunds' => array('data' => array($refundObject)),
+    )),
+));
+$refundEvidenceBefore = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}commercial_payment_evidence WHERE evidence_kind='refund'");
+$refundCasesBefore = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE kind='refund'");
+$chargeRefund = $intake->receive('stripe', $selector, $chargeBody, $headersFor($chargeBody));
+dzn_checkout_e2e_assert(($chargeRefund['verification_state'] ?? null) === 'verified' && (int) ($chargeRefund['status'] ?? 0) === 200, 'A verified charge.refunded event must be accepted');
+$refundEvidenceAfter = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}commercial_payment_evidence WHERE evidence_kind='refund'");
+dzn_checkout_e2e_assert($refundEvidenceAfter === $refundEvidenceBefore + 1, 'A verified refund must record exactly one refund evidence row');
+$refundRow = $wpdb->get_row("SELECT * FROM {$p}commercial_payment_evidence WHERE evidence_kind='refund' ORDER BY id DESC LIMIT 1");
+dzn_checkout_e2e_assert($refundRow !== null && (string) $refundRow->processing_state === 'accepted' && (int) $refundRow->amount_minor === $refundAmount, 'The refund evidence must be accepted at the per-refund amount');
+$refundCase = $wpdb->get_row("SELECT * FROM {$p}refund_review_cases WHERE kind='refund' ORDER BY id DESC LIMIT 1");
+dzn_checkout_e2e_assert($refundCase !== null && (string) $refundCase->state === 'review_required' && $refundCase->academic_consequence === null, 'A verified refund must open and route one review case');
+$mappedIntents = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}payment_provider_objects WHERE canonical_kind='obligation' AND canonical_id=%d AND object_kind='intent' AND state='linked'", $obligationId));
+dzn_checkout_e2e_assert($mappedIntents === 1, 'The Checkout event must record the PaymentIntent mapping');
+$refundCreatedBody = (string) wp_json_encode(array(
+    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'refund.created', 'created' => $refundCreated + 6, 'livemode' => false,
+    'data' => array('object' => $refundObject),
+));
+$refundCreatedResult = $intake->receive('stripe', $selector, $refundCreatedBody, $headersFor($refundCreatedBody));
+dzn_checkout_e2e_assert(($refundCreatedResult['verification_state'] ?? null) === 'verified' && (int) ($refundCreatedResult['status'] ?? 0) === 200, 'A duplicate refund.created event must be acknowledged');
+dzn_checkout_e2e_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}commercial_payment_evidence WHERE evidence_kind='refund'") === $refundEvidenceAfter, 'refund.created must converge on the charge.refunded evidence, not double count it');
+dzn_checkout_e2e_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE kind='refund'") === $refundCasesBefore + 1, 'refund.created must not create a second review case');
+$disputeReference = 'dp_' . bin2hex(random_bytes(12));
+$disputeBody = (string) wp_json_encode(array(
+    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'charge.dispute.created', 'created' => $refundCreated + 7, 'livemode' => false,
+    'data' => array('object' => array(
+        'id' => $disputeReference, 'object' => 'dispute', 'amount' => $refundAmount,
+        'currency' => strtolower((string) $offer['currency']), 'status' => 'needs_response',
+        'created' => $refundCreated, 'charge' => $chargeReference, 'payment_intent' => $paymentIntentReference,
+    )),
+));
+$chargebackBefore = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}commercial_payment_evidence WHERE evidence_kind='chargeback'");
+$dispute = $intake->receive('stripe', $selector, $disputeBody, $headersFor($disputeBody));
+dzn_checkout_e2e_assert(($dispute['verification_state'] ?? null) === 'verified' && (int) ($dispute['status'] ?? 0) === 200, 'A verified dispute must be accepted');
+dzn_checkout_e2e_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}commercial_payment_evidence WHERE evidence_kind='chargeback'") === $chargebackBefore + 1, 'A verified dispute must record one chargeback evidence row');
+$disputeCase = $wpdb->get_row("SELECT * FROM {$p}refund_review_cases WHERE kind='chargeback' ORDER BY id DESC LIMIT 1");
+dzn_checkout_e2e_assert($disputeCase !== null && (string) $disputeCase->state === 'review_required' && (int) $disputeCase->amount_minor === $refundAmount, 'A verified dispute must open and route one chargeback review case');
 
 // An identical duplicate verified webhook must converge on the existing event and settlement.
 $eventsBeforeReplay = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_events");

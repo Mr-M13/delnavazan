@@ -21,7 +21,9 @@ final class ProviderEventEnvelope {
         private ?string $obligationReference,
         private ?string $providerAccountReference,
         private ?string $providerObjectReference,
-        private string $methodFamily='other'
+        private string $methodFamily='other',
+        private ?string $evidenceReference=null,
+        private array $relatedObjectReferences=array()
     ){}
     public function providerKey():string{return $this->providerKey;}
     public function eventReference():string{return $this->eventReference;}
@@ -34,10 +36,23 @@ final class ProviderEventEnvelope {
     public function obligationReference():?string{return $this->obligationReference;}
     public function providerAccountReference():?string{return $this->providerAccountReference;}
     public function providerObjectReference():?string{return $this->providerObjectReference;}
+    /**
+     * The provider object whose identity is the evidence reference, when it differs from the event
+     * reference (a Stripe refund or dispute id). Null means the event id is the evidence reference.
+     */
+    public function evidenceReference():?string{return $this->evidenceReference;}
+    /**
+     * Additional provider objects carried by the same verified event (for example the PaymentIntent
+     * and Charge behind a refund). They may resolve an attribution when the event object itself has
+     * no local mapping; they never widen it.
+     *
+     * @return list<string>
+     */
+    public function relatedObjectReferences():array{return $this->relatedObjectReferences;}
     /** Provider-neutral, adapter-only payment method family: recorded as a fact, never as authority. */
     public function methodFamily():string{return $this->methodFamily;}
     /** Whether this event carries an R1 evidence submission at all. */
     public function carriesEvidence():bool{
-        return in_array($this->eventType,array('payment_succeeded','payment_failed','payment_requires_action','refund_recorded','mandate_recorded'),true);
+        return in_array($this->eventType,array('payment_succeeded','payment_failed','payment_requires_action','refund_recorded','chargeback_recorded','mandate_recorded'),true);
     }
 }

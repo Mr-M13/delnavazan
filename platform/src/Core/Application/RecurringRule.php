@@ -38,7 +38,7 @@ final class RecurringRule {
 
     /** Refund/Reversal review states and kinds. */
     public const REFUND_REVIEW_STATES=array('open','review_required','resolved','dismissed');
-    public const REFUND_REVIEW_KINDS=array('refund','reversal');
+    public const REFUND_REVIEW_KINDS=array('refund','reversal','chargeback');
     public const REFUND_REVIEW_EVENT_TYPES=array('opened','review_required','resolved','dismissed');
 
     /** Continuous cross-Term protection states. */
@@ -56,11 +56,11 @@ final class RecurringRule {
     /**
      * The R1 payment-evidence kinds that can authorise a refund/reversal review case.
      *
-     * R1 records exactly one attributable non-settlement kind today (`refund`); a *reversal* has no
+     * R1 records the attributable non-settlement kinds `refund` and `chargeback`. A *reversal* has no
      * authoritative R1 representation, so R2 refuses to represent one until R1 provides it instead of
      * recording a caller-asserted reversal over ordinary payment evidence.
      */
-    public const REVIEW_EVIDENCE_KINDS=array('refund');
+    public const REVIEW_EVIDENCE_KINDS=array('refund','chargeback');
 
     /** The event types that legitimately record an append-only event without changing state. */
     public const SAME_STATE_EVENT_TYPES=array('collection_mode_changed','extended','attempt_recorded');

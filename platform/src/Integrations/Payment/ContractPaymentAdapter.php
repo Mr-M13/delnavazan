@@ -25,6 +25,14 @@ final class ContractPaymentAdapter implements PaymentExecutionPort {
     private bool $unconsumableCapability=false;
     private bool $withholdCall=false;
     private array $preseeded=array();
+    private ?string $forcedOutcome=null;
+    private ?string $forcedReason=null;
+    /** The controlled reason each forced outcome carries; never a provider's own status string. */
+    private const FORCED_REASONS=array(
+        'declined'=>'provider_declined','requires_action'=>'provider_requires_action',
+        'unavailable'=>'provider_unavailable','invalid_request'=>'provider_request_rejected',
+        'not_attempted'=>'provider_unavailable',
+    );
 
     public function key():string{return self::PROVIDER_KEY;}
     public function supports(PaymentExecutionRequest $request):bool{
@@ -34,8 +42,21 @@ final class ContractPaymentAdapter implements PaymentExecutionPort {
     /** Reports another claim's sealed digest, so only Core's own locked comparison can catch it. */
     public function forceForeignSealedPair(?string $claimDigest):void{$this->foreignSealedPair=$claimDigest;}
     public function forceUnconsumableCapability(bool $force):void{$this->unconsumableCapability=$force;}
-    /** The lease is acquired but no call is made — a crash between the lease and the invocation. */
+    /**
+     * The adapter issues no request at all and reports the provider as unavailable, so the suite can prove
+     * that an uncalled attempt is recorded and stays retryable (it is never a charge answer).
+     */
     public function withholdCall(bool $withhold):void{$this->withholdCall=$withhold;}
+    /**
+     * Force the next calls' provider-neutral outcome, so a suite can prove what the core records when a
+     * provider refuses, rejects or cannot answer. Only the locked outcome vocabulary is accepted.
+     */
+    public function forceOutcome(?string $outcomeState,?string $reason=null):void{
+        if($outcomeState!==null&&!PaymentExecutionRule::member($outcomeState,PaymentExecutionRule::OUTCOME_STATES))
+            throw new \InvalidArgumentException('Controlled payment execution outcome required');
+        $this->forcedOutcome=$outcomeState;
+        $this->forcedReason=$reason;
+    }
     public function preseed(string $idempotencyKey,string $reference):void{$this->preseeded[PaymentExecutionIdempotency::idempotencyKey(self::PROVIDER_KEY,$idempotencyKey)]=$reference;}
     public function calls(string $operation):int{
         $total=0;foreach($this->calls as $call)if($call['operation']===$operation)$total++;
@@ -100,6 +121,14 @@ final class ContractPaymentAdapter implements PaymentExecutionPort {
         if($this->withholdCall)return new PaymentExecutionOutcome('not_attempted','provider_unavailable',null,null);
         $keyDigest=$request->idempotencyKeyDigest();
         $this->calls[]=array('operation'=>$operation,'idempotency_key_digest'=>$keyDigest);
+        if($this->forcedOutcome!==null){
+            $reason=$this->forcedReason??(self::FORCED_REASONS[$this->forcedOutcome]??null);
+            if($reason!==null&&!PaymentExecutionRule::member($reason,PaymentExecutionRule::ATTEMPT_REASONS))
+                throw new \InvalidArgumentException('Controlled payment execution attempt reason required');
+            // The provider answered — it simply did not accept the request — so the object ledger is
+            // untouched and a later retry under the same key is the same request, never a second charge.
+            return new PaymentExecutionOutcome($this->forcedOutcome,$reason,null,null);
+        }
         if($operation==='reconcile'){
             if(isset($this->providerObjects[$keyDigest]))return new PaymentExecutionOutcome('accepted_by_provider','provider_reconciled',$this->providerObjects[$keyDigest],PaymentExecutionSupport::now());
             if(isset($this->preseeded[$keyDigest])){$this->providerObjects[$keyDigest]=$this->preseeded[$keyDigest];return new PaymentExecutionOutcome('accepted_by_provider','provider_reconciled',$this->providerObjects[$keyDigest],PaymentExecutionSupport::now());}

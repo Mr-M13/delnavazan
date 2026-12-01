@@ -105,10 +105,11 @@ foreach(array(
     "OBJECT_KINDS=array('customer','payment_method','intent','charge','subscription','mandate')",
     "CANONICAL_KINDS=array('student','purchase','obligation','collection_intent','recurring_enrolment')",
     "OPERATIONS=array('submit_collection','cancel_collection','reconcile_collection')",
-    "COMMAND_STATES=array('authorised','dispatching','completed','refused','conflicted')",
+    "COMMAND_STATES=array('authorised','dispatching','completed','refused','conflicted','declined','requires_action','invalid_request')",
     "DISPATCH_STATES=array('claimed','in_flight','settled','released')",
-    "RESULT_STATES=array('completed','refused','conflicted')",
+    "RESULT_STATES=array('completed','refused','conflicted','declined','requires_action','invalid_request')",
     "OUTCOME_STATES=array('accepted_by_provider','declined','requires_action','unavailable','invalid_request','not_attempted')",
+    "RETRYABLE_OUTCOMES=array('unavailable','not_attempted')",
     "COMMAND_CONFLICT_REASON='duplicate_command_key_materially_different_payload'",
     "EVENT_TYPES=array(", "DECISION_STATES=array('translated','ignored','refused','conflicted')",
     "SECRET_CLASSES=array('webhook_signing_secret','api_key')","CIPHER='sodium_secretbox_v1'",
@@ -129,7 +130,7 @@ if(!str_contains($rule,'public static function operationReferences')||!str_conta
 
 // §8.3: the dispatch claim is the only mutable execution row and is written inside transaction 1.
 if(!str_contains($execRepository,"'claimed|in_flight'")&&!str_contains($rule,"'claimed|in_flight'"))throw new RuntimeException('The dispatch lifecycle must be locked');
-foreach(array('acquireLease','takeoverLease','renewLease','settleClaim','releaseClaim','noCallAbort') as $method)
+foreach(array('acquireLease','takeoverLease','renewLease','settleClaim','releaseClaim','noCallAbort','releaseForRetry') as $method)
     if(!str_contains($execRepository,'function '.$method.'('))throw new RuntimeException('Missing fenced dispatch transition: '.$method);
 if(!str_contains($execRepository,'claim_generation=claim_generation+1'))throw new RuntimeException('The takeover must advance the fencing generation');
 if(!str_contains($execRepository,'dispatch_state=\'released\',lease_expires_at=NULL'))throw new RuntimeException('The generation-1 no-call abort must clear the lease in the same statement');
@@ -140,6 +141,23 @@ if(!str_contains($service,'SUBJECT')&&!str_contains($service,'subject_claim'))th
 if(!str_contains($service,"'dispatch_in_flight'"))throw new RuntimeException('The losing opposing operation must be refused with dispatch_in_flight');
 if(!str_contains($service,'acquireLease')||!str_contains($service,'settleClaim'))throw new RuntimeException('The execution service must use the fenced transitions');
 if(!str_contains($service,'providerIdempotencyKey')||!str_contains($service,"'dzn-phase2a2t-'"))throw new RuntimeException('The provider idempotency key must be deterministically re-derivable');
+// §8.3 outcome authority: the recorded result is derived from the provider-neutral outcome — never
+// assumed — and a non-terminal outcome (an outage, an uncalled request) releases the call generation for
+// the same immutable command instead of publishing a terminal result. Because the provider idempotency
+// key is a function of that command row alone, the re-dispatch re-sends the same key and cannot charge
+// twice; a recorded terminal result is never re-dispatched.
+if(str_contains($service,"'result_state'=>'completed'"))throw new RuntimeException('Every provider outcome must not be recorded as completed');
+foreach(array('resultStateForOutcome($outcome->outcomeState())','retryableOutcome($outcome->outcomeState())','releaseForRetry(','nextAttemptSequence(') as $needle)
+    if(!str_contains($service,$needle))throw new RuntimeException('The outcome-to-result mapping is incomplete: '.$needle);
+if(!str_contains($service,'if(!$retryable)$this->repository->insertResult('))throw new RuntimeException('A non-terminal outcome must write no terminal result row');
+if(!str_contains($rule,"'accepted_by_provider'=>'completed'")||!str_contains($rule,"'declined'=>'declined'")||!str_contains($rule,"'invalid_request'=>'invalid_request'"))throw new RuntimeException('Only a confirmed acceptance may record completed');
+if(!str_contains($rule,"'claimed|in_flight','claimed|released','in_flight|settled','in_flight|released','in_flight|claimed'"))throw new RuntimeException('The release-for-retry edge must be a declared dispatch transition');
+$retryReleaseStart=strpos($execRepository,'function releaseForRetry(');
+$retryRelease=substr($execRepository,$retryReleaseStart,strpos($execRepository,'function noCallAbort(',$retryReleaseStart)-$retryReleaseStart);
+foreach(array("dispatch_state='claimed'","dispatch_state='in_flight'",'claim_generation=%d','claim_token_digest=%s','active_claim_slot=1','lease_expires_at=NULL') as $needle)
+    if(!str_contains($retryRelease,$needle))throw new RuntimeException('The release-for-retry transition must keep its fence and live subject slot: '.$needle);
+$recordedResult=strpos($service,'if($result)return $this->view($command,$result);');
+if($recordedResult===false||$recordedResult>strpos($service,'if($state===\'claimed\')return $this->dispatch($commandId);'))throw new RuntimeException('A command with a recorded result must never be re-dispatched');
 if(!str_contains($service,'reconcile('))throw new RuntimeException('A takeover must reconcile before it re-issues');
 if(!str_contains($service,'proveFence'))throw new RuntimeException('A takeover re-issue must pass a conditional pre-call ownership check');
 // The pre-call preflight must be ordered before the lease acquisition it authorises (§8.3 step 2): the

@@ -15,6 +15,8 @@ $read = static function (string $path) use ($root): string {
 $assert = static function (bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); };
 
 $service = $read('src/Core/Application/Finance/Statements/TeacherStatementPaymentService.php');
+$reversalService = $read('src/Core/Application/Finance/Statements/TeacherStatementReversalService.php');
+$disbursementAuthority = $read('src/Core/Application/Finance/Statements/TeacherStatementDisbursementAuthority.php');
 $rule = $read('src/Core/Application/Finance/FinanceRule.php');
 $repo = $read('src/Core/Infrastructure/Repository/FinanceStatementRepository.php');
 $readService = $read('src/Core/Application/Finance/Read/TeacherStatementReadService.php');
@@ -22,7 +24,9 @@ $summary = $read('src/Core/Application/Finance/Read/TeacherFinanceSummaryReadSer
 $migration = $read('src/Core/Infrastructure/Migration/Migrator.php');
 $template = $read('../theme/template-parts/teacher-portal/finance.php');
 
-$assert(str_contains($service, "CAPABILITY='dzn_manage_finance_statements'"), 'Settlement must reuse the statement-management capability.');
+$assert(str_contains($disbursementAuthority, "STATEMENT_CAPABILITY = 'dzn_manage_finance_statements'") && str_contains($disbursementAuthority, "PAYMENT_EXECUTION_CAPABILITY = 'dzn_manage_payment_execution'"), 'Settlement must require statement management and payment execution, never statement management alone.');
+$assert(str_contains($service, 'TeacherStatementDisbursementAuthority::requireDisbursement()'), 'Recording a settlement must prove the disbursement authority before any write.');
+$assert(str_contains($reversalService, 'TeacherStatementDisbursementAuthority::requireDisbursement()'), 'Reversing a settlement must prove the disbursement authority before any write.');
 $assert(str_contains($service, 'FinanceStatementIntegrity::assertTotals'), 'Settlement must prove the issued statement totals before paying it.');
 $assert(str_contains($service, "event_type'=>'payment_recorded'") && str_contains($service, "'from_state'=>'issued'") && str_contains($service, "'to_state'=>'paid'"), 'Settlement must append one issued → paid event.');
 $assert(str_contains($service, 'markPaid') && str_contains($repo, "SET state='paid'") && str_contains($repo, "state='issued'"), 'The paid transition must be a compare-and-swap from issued.');

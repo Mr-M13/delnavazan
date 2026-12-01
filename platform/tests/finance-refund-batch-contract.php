@@ -89,6 +89,7 @@ $contains($read('src/Core/Infrastructure/Migration/Migrator.php'), array('061_st
 $contains($repository, array('teachersWithWork', 'hasEmailEvent'), 'The batch candidate read must remain present');
 $contains($refundReview, array("resolution_note'=>\$note === '' ? null : \$note"), 'A manual refund note must be retained on the review case');
 $assert(!str_contains($staff, 'dzn_manage_refund_reviews'), 'Refund authority must remain administrator-only, not part of the Finance staff bundle');
-$contains($readService, array('refundReviews', 'refunded_minor', 'dzn_view_recurring_authority'), 'Refund reads must be raised only for the recurring authority');
+$contains($readService, array('refundReviews', 'refunded_minor', 'dzn_view_recurring_authority', 'dzn_view_payment_execution_authority'), 'Refund reads must require the refund/recurring view authority and the canonical payment-execution view authority');
+$contains($finance, array('current_user_can(ManualPaymentSettlementService::VIEW_CAPABILITY)', "current_user_can('dzn_view_recurring_authority')"), 'The refund workspace must not render for an operator holding only one of the two read authorities');
 
 echo "finance-refund-batch-contract: OK\n";

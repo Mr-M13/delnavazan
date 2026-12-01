@@ -96,12 +96,15 @@ $contains($staffService, array('dzn_manage_payment_execution', 'dzn_ingest_comme
 $contains($manual, array(
     "INGEST_CAPABILITY = 'dzn_ingest_commercial_payment_evidence'",
     'public static function canSettleStandard',
-), 'The settlement service must name every authority a standard settlement needs');
+    'public static function canSettleIntro',
+    'FinanceSupport::requireCapability(self::INGEST_CAPABILITY)',
+), 'The settlement service must name every authority a standard or introductory settlement needs');
 $contains($finance, array(
     'ManualPaymentSettlementService::canSettleStandard()',
-    'ManualPaymentSettlementService::INGEST_CAPABILITY',
+    'ManualPaymentSettlementService::canSettleIntro()',
     'payment-evidence ingestion authorities',
-), 'The finance screen must gate the standard form on both authorities and refuse by name');
+), 'The finance screen must gate the standard and introductory forms on both authorities and refuse by name');
+$contains($intro, array("current_user_can('dzn_manage_payment_execution')", "current_user_can('dzn_ingest_commercial_payment_evidence')"), 'An introductory manual settlement must require the same ingestion authority as the standard path');
 $desk = $read('src/Admin/Controller/EnrolmentDeskController.php');
 $deskView = $read('src/Admin/View/EnrolmentDeskView.php');
 $contains($desk, array(

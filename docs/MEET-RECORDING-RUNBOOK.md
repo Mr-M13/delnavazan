@@ -232,3 +232,27 @@ simultaneously present for 1200 seconds (20 minutes)** inside `[start − 30 min
   readable for those cases.
 - **One-time portal claims still help.** They attribute roles for the portals and summaries, but they
   are no longer required for attendance.
+
+### Introductory classes: delivered by default after ten minutes
+
+An introduction is not held open waiting for attendance. The owner policy is that an introductory
+class which has ended **is delivered by default**, so the continuation payment link is never delayed
+by an integration stall.
+
+- **Deadline.** Ten minutes after the scheduled end (`ends_at_utc + 600 s`), the
+  `dzn_intro_completion_deadline` worker evaluates the classroom.
+- **Evidence first.** The worker asks the durable Meet participant evidence whether the class really
+  happened. When two participants other than the organizer were present for the threshold, the
+  outcome is recorded as provider-delivered with the attendance evidence attached.
+- **Default otherwise.** When the evidence does not qualify — no conference record, an unresolved
+  liaison, an unconfigured provider actor, one participant, a short overlap — the introduction is
+  still completed automatically (`source = automatic_completion`) and the payment link goes out. The
+  audit event is `intro_attendance.default_completed`, with the assessment state and anomalies.
+- **A mistake costs nothing.** If a class was completed although the Student and Teacher did not
+  meet, open the booking case in the Enrolment workspace and use **Re-organize this introduction**.
+  It opens the ordinary intro dialog with the same Student, course and Teacher; that command creates
+  no payment, so the replacement class is free. The original outcome and its history stay intact.
+- **Stalled continuation is visible.** If the automatic completion is recorded but the continuation
+  invitation cannot be prepared (for example the Teacher is no longer available), the classroom
+  raises the `intro_preparation_stalled` Meet alert instead of failing silently. Retry it from the
+  Enrolment workspace.

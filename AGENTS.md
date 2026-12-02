@@ -178,7 +178,13 @@ is optional strict parity. Docker is required only for the runtime suites.
   `php platform/tests/post-intro-attention-unit.php`: the Overview card and the
   protected diagnostics page render one actionable list, and a non-delivered
   introduction or a preparation that already owns a canonical Term and Teacher
-  Assignment is closed history rather than lingering work. The
+  Assignment is closed history rather than lingering work. The delivered-by-default
+  introductory completion is covered by
+  `php platform/tests/intro-default-completion-contract.php`: an ended introduction
+  is completed automatically ten minutes after its scheduled end when the Google
+  Meet evidence does not qualify, the provider path is always attempted first, and an
+  Administrator can re-organize a wrongly completed introduction without a second
+  payment. The
   time-budgeted offer surface is covered by
   `php platform/tests/booking-offer-window-unit.php`
   (the 4h–24h formula, the T−12h terminal gate and the hold exception) and

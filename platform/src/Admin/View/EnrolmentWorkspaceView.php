@@ -550,6 +550,7 @@ final class EnrolmentWorkspaceView {
             self::noShowReversalForm($case);
         }
         }
+        self::replacementIntroPanel($case);
         echo '</div></details>';
         if (!$case['confirmed'] && !in_array($case['stage_key'], array('identity', 'provisioning_pending', 'provisioning_failed', 'intro_payment_pending'), true)) echo '<p class="description">A normal confirmed match requires an active central Google organizer and provider projection. No control on this page invents either.</p>';
         echo '</section>';
@@ -865,6 +866,34 @@ final class EnrolmentWorkspaceView {
         echo '</section>';
     }
 
+    /**
+     * Owner-directed recovery for a wrongly completed introduction.
+     *
+     * A class completed by default that the Student and Teacher did not actually attend must never
+     * cost the Student a second payment. This panel carries the same Student, course and Teacher
+     * into the ordinary "Create introductory class" dialog; that command creates the booking only
+     * and never creates payment, attendance or a Teacher agreement, so the replacement is free.
+     * The original outcome and its history stay untouched.
+     *
+     * @param array<string,mixed> $case
+     */
+    private static function replacementIntroPanel(array $case): void {
+        if ((string) ($case['outcome']['outcome'] ?? '') !== 'delivered') return;
+        if (!current_user_can('dzn_manage_booking_request_coordination') || !current_user_can('dzn_manage_teacher_availability_assent')) return;
+        $url = add_query_arg(array(
+            'page' => EnrolmentWorkspaceController::PAGE,
+            'dzn_open' => 'intro',
+            'dzn_intro_student' => (int) ($case['student_id'] ?? 0),
+            'dzn_intro_course' => (int) ($case['course_id'] ?? 0),
+            'dzn_intro_teacher' => (int) ($case['teacher_id'] ?? 0),
+        ), admin_url('admin.php'));
+        echo '<details class="dzn-action-panel" id="dzn-intro-reorganize"><summary><strong>Re-organize this introduction</strong><br><small>Admin action. Opens the intro dialog with this Student, course and Teacher already chosen; the replacement carries no new payment.</small></summary><div class="dzn-action-panel__body">';
+        echo '<p class="dzn-inline-note">Use this when the introduction is recorded as delivered but the Student and Teacher did not actually meet. The replacement is a new introductory booking: <strong>no second payment is created</strong>, and the original outcome, attendance and payment history stay exactly as recorded.</p>';
+        echo '<p><a class="button" href="' . esc_url($url) . '">Choose a new time for this introduction</a></p>';
+        echo '<p class="description">The new booking still needs a Teacher-agreed slot and is checked for collisions on save. Create it from the Enrolment page the button opens.</p>';
+        echo '</div></details>';
+    }
+
     private static function reportPanel(array $report): void {
         echo '<section class="dzn-report" aria-labelledby="dzn-conversion-title"><div class="dzn-enrolment__section-head"><div><p class="dzn-eyebrow">Trustworthy conversion</p><h2 id="dzn-conversion-title">Introductory conversion</h2></div><span class="dzn-count-chip">' . esc_html((string) $report['denominator']) . ' denominator</span></div>';
         echo '<p class="description">Reporting period ' . esc_html((string) $report['period']['from']) . ' to ' . esc_html((string) $report['period']['to']) . '. A completed introduction with no payment today remains <strong>awaiting decision or payment</strong>.</p>';
@@ -922,12 +951,20 @@ final class EnrolmentWorkspaceView {
 
     /** @return array{open:bool,message:string,values:array<string,mixed>} */
     private static function introFormState(): array {
-        if ((string) ($_GET['dzn_form'] ?? '') !== 'intro') return array('open' => false, 'message' => '', 'values' => array());
+        // A completed introduction can be re-organized from its own case page. That link carries
+        // the Student, course and Teacher so the operator only chooses the new slot; the booking
+        // command still creates no payment.
+        $prefill = array();
+        foreach (array('student_id', 'course_id', 'teacher_id') as $field) {
+            $value = absint($_GET['dzn_intro_' . $field] ?? 0);
+            if ($value > 0) $prefill[$field] = $value;
+        }
+        if ((string) ($_GET['dzn_form'] ?? '') !== 'intro') return array('open' => false, 'message' => '', 'values' => $prefill);
         $key = 'dzn_intro_form_' . get_current_user_id();
         $stored = get_transient($key);
         delete_transient($key);
-        if (!is_array($stored)) return array('open' => true, 'message' => '', 'values' => array());
-        return array('open' => true, 'message' => (string) ($stored['message'] ?? ''), 'values' => is_array($stored['values'] ?? null) ? $stored['values'] : array());
+        if (!is_array($stored)) return array('open' => true, 'message' => '', 'values' => $prefill);
+        return array('open' => true, 'message' => (string) ($stored['message'] ?? ''), 'values' => is_array($stored['values'] ?? null) ? $stored['values'] : $prefill);
     }
 
     private static function timeSelect(string $name, string $label, string $value = ''): void {

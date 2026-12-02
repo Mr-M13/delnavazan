@@ -101,7 +101,7 @@ $state=$service->teacherTermsState();dzn_rda_assert($state['available']===false,
 
 // Student recording and research are independent purposes with append-only history.
 wp_set_current_user($adultUser);
-$state=$service->studentDecisionState();dzn_rda_assert($state['available']===true&&$state['capture_eligible']===false,'unanswered recording must be ineligible for capture');
+$state=$service->studentDecisionState();dzn_rda_assert($state['available']===true&&$state['capture_eligible']===true,'an unanswered Student must not be excluded from capture');
 dzn_rda_assert($state['recording']['decision']===null&&$state['research']['decision']===null,'new Student must have no recorded choices');
 dzn_rda_expect(fn()=>$service->recordOwnStudentChoice('lesson_recording','allow',$recording['uid'],'fr','student-invalid-language-01'),'recording_decision_language_invalid','unsupported Student language');
 dzn_rda_expect(fn()=>$service->recordOwnStudentChoice('lesson_recording','allow',$recording['uid'],'en','short'),'recording_decision_key_required','short Student idempotency key');
@@ -119,7 +119,7 @@ dzn_rda_assert($researchOpt['state']==='opt_in','separate research opt-in must p
 $state=$service->studentDecisionState();dzn_rda_assert($state['recording']['decision']==='allow'&&$state['research']['decision']==='opt_in','recording and research choices must remain separate');
 $decline=$service->recordOwnStudentChoice('lesson_recording','decline',$recording['uid'],'en','student-record-decline-01');
 dzn_rda_assert($decline['state']==='decline'&&$decline['decision_id']!==$allow['decision_id'],'recording decline must append a later decision');
-$state=$service->studentDecisionState();dzn_rda_assert($state['recording']['decision']==='decline'&&$state['research']['decision']==='opt_in'&&$state['capture_eligible']===false,'decline must not alter research and must be ineligible for capture');
+$state=$service->studentDecisionState();dzn_rda_assert($state['recording']['decision']==='decline'&&$state['research']['decision']==='opt_in'&&$state['capture_eligible']===true,'a recording decline must not alter research and must not disable capture');
 $withdraw=$service->recordOwnStudentChoice('research_model_training','withdraw',$research['uid'],'en','student-research-withdraw-01');
 dzn_rda_assert($withdraw['state']==='withdraw','research withdrawal must append a later decision');
 $state=$service->studentDecisionState();dzn_rda_assert($state['recording']['decision']==='decline'&&$state['research']['decision']==='withdraw','latest separate choices must be visible');

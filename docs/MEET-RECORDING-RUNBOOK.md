@@ -8,7 +8,14 @@ never moves or deletes recording files.
 ## How recording is configured
 
 - Provisioning sets the Meet space's `artifactConfig.recordingConfig.autoRecordingGeneration` to
-  `ON` (or `OFF` for a declined Student opt-out). For introductory bookings the default is `ON`.
+  `ON` for every class, including introductory bookings. **Capture is not a Student choice**: every
+  class is recorded so teaching quality can be reviewed and a dispute can be settled from the
+  record, and a lesson that was not recorded cannot be reviewed afterwards. A Student `decline`
+  recorded under the old policy stays in the append-only decision ledger as history and no longer
+  disables capture, stops a running recording or quarantines media.
+- The Student's remaining choice is research: `research_model_training` stays opt-in, is reported by
+  `RecordingDecisionAuthorityService::researchUseAllowed()`, and withdrawing it excludes the
+  recordings from datasets without touching the class recording itself.
 - Google only auto-starts the recording when *someone with the privilege to record joins the
   meeting on web*: the organizer, or the Teacher as the space COHOST. If the Teacher joins from the
   mobile app or a phone, the recording does not start.

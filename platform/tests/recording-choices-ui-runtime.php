@@ -39,15 +39,15 @@ wp_set_current_user($adultUser);
 $enrolment=$ui->student('enrolment','en');
 dzn_rda_ui_assert($enrolment['available']===true,'adult enrolment choices must be available');
 dzn_rda_ui_assert($enrolment['default_recording_choice']===null&&$enrolment['default_research_choice']===null,'enrolment must not preselect any choice');
-dzn_rda_ui_assert($enrolment['capture_eligible']===false,'unanswered recording must be ineligible for capture');
+dzn_rda_ui_assert($enrolment['capture_eligible']===true,'capture must not depend on the Student answering');
 dzn_rda_ui_assert($enrolment['forms']['recording']['notice_uid']===$recordingNotice['uid'],'recording form must cite the published notice');
 dzn_rda_ui_assert($enrolment['forms']['research']['notice_uid']===$researchNotice['uid'],'research form must cite the separate published notice');
 dzn_rda_ui_assert(!empty($enrolment['unified']['available'])===true,'unified enrolment consent must be available');
 $html=dzn_rda_ui_render_student($enrolment);
 foreach(array('ضبط کلاس، پژوهش و حریم خصوصی','privacy-policy','recording-and-ai-policy','unified_agree')as$text)dzn_rda_ui_assert(str_contains($html,$text),'enrolment component missing '.$text);
 dzn_rda_ui_assert(!preg_match('/name="unified_agree"[^>]*checked/',$html),'optional research consent must not be pre-checked');
-dzn_rda_ui_assert(str_contains($html,'ضبط کلاس به‌طور پیش‌فرض فعال است'),'default-on recording state must be stated');
-dzn_rda_ui_assert(str_contains($html,'value="decline"'),'default-on recording must expose a decline control');
+dzn_rda_ui_assert(str_contains($html,'ضبط کلاس برای همهٔ کلاس‌ها انجام می‌شود'),'the panel must state that every class is recorded');
+dzn_rda_ui_assert(!str_contains($html,'value="decline"'),'a Student must not be offered a recording opt-out');
 dzn_rda_ui_assert(!str_contains($html,'guardian'),'no guardian form may be exposed');
 
 // Account Settings: unified state, withdraw-all control at the end.

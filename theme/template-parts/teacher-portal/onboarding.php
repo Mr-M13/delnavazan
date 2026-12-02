@@ -29,7 +29,7 @@ $missing = array();
 if ( ! $profile_complete ) { $missing[] = $profile_missing ? 'اطلاعات حساب: ' . implode( '، ', $profile_missing ) : 'اطلاعات و منطقهٔ زمانی'; }
 if ( ! $availability_complete ) { $missing[] = 'دست‌کم یک زمان واقعی برای تدریس'; }
 $consent_accepted = ! empty( $model['recording_terms']['mandatory_accepted'] ) || ! empty( $model['recording_terms']['unified']['mandatory_accepted'] );
-if ( ! $consent_accepted ) { $missing[] = 'رضایت ضبط کلاس، پژوهش و حریم خصوصی (الزامی)'; }
+if ( ! $consent_accepted ) { $missing[] = 'شرایط کار ضبط‌شده، پژوهش و حریم خصوصی (الزامی)'; }
 $actions = (array) ( $model['actions'] ?? array() );
 $anchors = array( 1 => 'tp-welcome', 2 => 'tp-profile', 3 => 'tp-availability', 4 => 'tp-review', 5 => 'tp-status' );
 $step_labels = array( 1 => 'شروع', 2 => 'اطلاعات حساب', 3 => 'زمان‌های تدریس', 4 => 'بازبینی و ارسال', 5 => 'وضعیت' );
@@ -84,7 +84,7 @@ $step_available = static function ( int $number ) use ( $max_step, $submitted, $
 		<ol class="dzn-tp-list">
 			<li>اطلاعات حساب و سازهایی که تدریس می‌کنید.</li>
 			<li>زمان‌های واقعی تدریس در برنامهٔ هفتگی.</li>
-			<li>رضایت ضبط و حریم خصوصی، سپس ارسال برای بررسی مدیر.</li>
+			<li>شرایط کار ضبط‌شده و حریم خصوصی، سپس ارسال برای بررسی مدیر.</li>
 		</ol>
 		<p><a class="dzn-button" href="<?php echo esc_url( $step_url( 2 ) ); ?>">شروع راه‌اندازی</a></p>
 	</section>

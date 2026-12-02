@@ -84,7 +84,7 @@ return array(
 				'eyebrow' => '۶',
 				'title' => 'مشارکت و مراقبت از اطلاعات',
 				'paragraphs' => array(
-					'ضبط برای این پروژه در وب‌سایت غیرفعال است. مشارکت پژوهشی هنرجو اختیاری و از اجازهٔ ضبط کلاس جداست؛ خواندن این صفحه، پیشنهاد نام یا ثبت‌نام در کلاس به معنای رضایت پژوهشی نیست. پیش از گردآوری، کاربرد، دسترسی و شرایط مشارکت، از جمله ترتیبات لازم برای کودکان، باید روشن شوند.',
+					'کلاس‌های آکادمی برای کنترل کیفیت آموزش و حل اختلاف ضبط می‌شوند و این ضبط سهم هنرجو نیست. مشارکت پژوهشی هنرجو اختیاری و از ضبط کلاس جداست و هر زمان قابل پس گرفتن است؛ خواندن این صفحه، پیشنهاد نام یا ثبت‌نام در کلاس به معنای رضایت پژوهشی نیست. پیش از گردآوری، کاربرد، دسترسی و شرایط مشارکت، از جمله ترتیبات لازم برای کودکان، باید روشن شوند.',
 					'ضبط‌های خصوصی کلاس برای انتشار عمومی نیستند. هر منبع عمومی به بررسی جداگانهٔ حریم خصوصی، مجوزها و حقوق نیاز دارد. سیاست فعلی مدت نگهداری ده‌ساله و امکان درخواست انصراف را توضیح می‌دهد؛ این مقاله مدت نگهداری را افزایش نمی‌دهد و حقوق موجود را حذف نمی‌کند. جزئیات و راه درخواست تغییر یا حذف اطلاعات را در سیاست‌های زیر بخوانید.',
 				),
 			),
@@ -182,7 +182,7 @@ return array(
 				'eyebrow' => '6',
 				'title' => 'Participation and care of information',
 				'paragraphs' => array(
-					'Class recording is active by default on the website. A student or their guardian can turn recording off in the account settings; turning it off does not stop the lesson or the enrolment. Student research participation is optional and separate from permission to record lessons; reading this page, suggesting a name or enrolling in lessons does not itself opt you into research.',
+					'Academy classes are recorded for teaching-quality review and dispute resolution, and that recording is not a student choice. Student research participation is optional, separate from recording, and can be withdrawn at any time; reading this page, suggesting a name or enrolling in lessons does not itself opt you into research.',
 					'Private lesson recordings are not intended for public release. Any public resource requires separate privacy, permission and rights review. The current policy specifies 25-year retention and explains how to request withdrawal; this article does not extend retention or remove existing rights. Read the policies below for details and how to request changes or deletion of information.',
 				),
 			),

@@ -61,13 +61,18 @@ final class RecordingDecisionController {
         $key=sanitize_text_field((string)wp_unslash($_POST['idempotency_key']??''));
         try{
             if(!in_array($purpose,array(ConsentPurposeRegistry::STUDENT_RECORDING,ConsentPurposeRegistry::STUDENT_RESEARCH,ConsentPurposeRegistry::PRIVACY_TERMS),true))throw new \InvalidArgumentException('recording_decision_purpose_invalid');
+            // Every class is recorded for quality review and dispute resolution, so "stop recording"
+            // is no longer a choice a Student can make. The control is refused here instead of
+            // writing a decline that would pretend to stop capture; research withdrawal stays.
+            if($purpose===ConsentPurposeRegistry::STUDENT_RECORDING&&$choice==='decline'){
+                self::rememberStatus('student','recording_required');
+                self::redirectStudent($returnTo);
+            }
             $withdrawal=$purpose===ConsentPurposeRegistry::STUDENT_RESEARCH&&$choice==='withdraw';
-            $recordingWithdrawal=$purpose===ConsentPurposeRegistry::STUDENT_RECORDING&&$choice==='decline';
             $service=new ConsentWithdrawalService();
             if($withdrawal)$service->withdrawStudentResearch($noticeUid,$language,$key);
-            elseif($recordingWithdrawal)$service->withdrawStudentRecording($noticeUid,$language,$key);
             else (new RecordingDecisionAuthorityService())->recordOwnStudentChoice($purpose,$choice,$noticeUid,$language,$key,'portal_settings','student_portal');
-            if($purpose===ConsentPurposeRegistry::STUDENT_RECORDING)$status=$choice==='allow'?'recording_saved':'recording_declined';
+            if($purpose===ConsentPurposeRegistry::STUDENT_RECORDING)$status='recording_saved';
             elseif($purpose===ConsentPurposeRegistry::STUDENT_RESEARCH)$status=$choice==='opt_in'?'research_saved':'research_withdrawn';
             else $status='privacy_saved';
             self::rememberStatus('student',$status);

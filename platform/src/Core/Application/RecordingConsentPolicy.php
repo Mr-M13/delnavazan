@@ -5,8 +5,14 @@ namespace Delnavazan\Platform\Core\Application;
  * Pure fail-closed policy for lesson-recording authorisation.
  *
  * The gate resolves canonical facts from the database and passes them here. This class owns no I/O,
- * accepts no browser state and can therefore be tested exhaustively: any missing, stale, declined,
- * withdrawn, unresolved-guardian or policy-superseded fact denies capture.
+ * accepts no browser state and can therefore be tested exhaustively: any missing, stale or
+ * policy-superseded fact denies capture.
+ *
+ * Capture itself is not optional for a Student. Every class is recorded so that the Academy can
+ * review teaching quality and settle a dispute over what was taught, and a lesson that was not
+ * recorded cannot be reviewed afterwards. The Student's remaining choice is narrower and lives in a
+ * separate purpose: whether those recordings may also be used for research and model training
+ * (`research_model_training`), which this policy never grants and never needs.
  */
 final class RecordingConsentPolicy {
     public const REASONS=array(
@@ -42,27 +48,10 @@ final class RecordingConsentPolicy {
         if(($facts['teacher_recording_declined']??false)===true)return self::deny('teacher_recording_declined');
         if(($facts['teacher_policy_current']??true)!==true)return self::deny('teacher_policy_superseded');
         if(($facts['student_found']??false)!==true)return self::deny('student_missing');
-        $capacity=(string)($facts['student_capacity']??'');
-        if(!in_array($capacity,array('adult','minor'),true))return self::deny('student_capacity_unresolved');
-        if($capacity==='adult'){
-            $studentDecision=$facts['student_recording_decision']??null;
-            if(($facts['student_recording_declined']??false)===true||$studentDecision==='decline')return self::deny('student_recording_declined');
-            if(($facts['student_recording_current']??false)!==true){
-                if($studentDecision!==null&&($facts['student_policy_current']??true)!==true)return self::deny('student_policy_superseded');
-                return self::deny('student_recording_missing');
-            }
-            if(($facts['student_policy_current']??true)!==true)return self::deny('student_policy_superseded');
-            return self::allow();
-        }
-        if(($facts['guardian_required']??true)!==true)return self::deny('guardian_authority_invalid');
-        if(($facts['guardian_authority_valid']??false)!==true)return self::deny('guardian_authority_missing');
-        $guardianDecision=$facts['guardian_recording_decision']??null;
-        if(($facts['guardian_recording_declined']??false)===true||$guardianDecision==='decline')return self::deny('guardian_recording_declined');
-        if(($facts['guardian_recording_current']??false)!==true){
-            if($guardianDecision!==null&&($facts['guardian_policy_current']??true)!==true)return self::deny('guardian_policy_superseded');
-            return self::deny('guardian_recording_missing');
-        }
-        if(($facts['guardian_policy_current']??true)!==true)return self::deny('guardian_policy_superseded');
+        // Recording is a quality-assurance and dispute-resolution record, not a Student opt-in. A
+        // Student decline recorded earlier therefore no longer denies capture; it remains in the
+        // append-only ledger as history, and the research purpose decides whether the recording may
+        // be used for model training.
         return self::allow();
     }
 

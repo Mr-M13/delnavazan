@@ -132,27 +132,37 @@ final class RecordingDecisionAuthorityService {
     /**
      * Lesson-scoped recording eligibility used by the Google Meet classroom authority.
      *
-     * Delnavazan's classroom default is automatic recording. The only per-lesson decision that
-     * disables that default is an explicit Student (or authorised guardian) recording decline.
-     * A missing decision, a Teacher decision, and research permission do not change this setting.
-     * Research permission remains independent and never enables export.
+     * Recording is not a Student choice. Every class is recorded so the Academy can review teaching
+     * quality and settle a dispute over what was taught; a declined recording consent therefore no
+     * longer disables capture and stays in the ledger as history only. The Student's remaining
+     * choice is research use, reported here as `research_allowed`, which stays opt-in.
      */
     public function lessonRecordingEligibility(int $lessonId):array {
         global $wpdb; $p=$wpdb->prefix.'dzn_';
         $lesson=$wpdb->get_row($wpdb->prepare("SELECT id,student_id,teacher_id FROM {$p}lessons WHERE id=%d AND archived_at IS NULL LIMIT 1",$lessonId));
         if(!$lesson)return $this->eligibility(false,'lesson_not_found',null,null);
-        $student=$this->latestDecision('student',(int)$lesson->student_id,ConsentPurposeRegistry::STUDENT_RECORDING,false);
-        $guardianStudent=$this->latestDecision('student',(int)$lesson->student_id,ConsentPurposeRegistry::STUDENT_RECORDING,true);
-        // The newest Student/guardian choice wins. An explicit decline remains effective until a
-        // later choice replaces it; publishing revised wording never silently erases an opt-out.
+        $decision=$this->latestDecision('student',(int)$lesson->student_id,ConsentPurposeRegistry::STUDENT_RECORDING,false);
+        $result=$this->eligibility(true,'lesson_recording_required',$decision,null);
+        $result['research_allowed']=$this->researchUseAllowed((int)$lesson->student_id);
+        return $result;
+    }
+
+    /**
+     * Whether the Student (or their guardian) opted their class recordings into research use.
+     *
+     * Research and recording are independent purposes: an opt-in here never enables capture and a
+     * recording decline here never disables it. A missing decision means "not given", never "yes".
+     */
+    public function researchUseAllowed(int $studentId):bool {
+        if($studentId<1)return false;
+        $student=$this->latestDecision('student',$studentId,ConsentPurposeRegistry::STUDENT_RESEARCH,false);
+        $guardian=$this->latestDecision('student',$studentId,ConsentPurposeRegistry::STUDENT_RESEARCH,true);
         $decision=$student;
-        if($guardianStudent!==null&&($decision===null
-            ||(string)$guardianStudent->decided_at>(string)$decision->decided_at
-            ||((string)$guardianStudent->decided_at===(string)$decision->decided_at&&(int)$guardianStudent->id>(int)$decision->id)))$decision=$guardianStudent;
-        if($decision!==null&&(string)$decision->decision_code==='decline'){
-            return $this->eligibility(false,'student_recording_declined',$decision,null);
-        }
-        return $this->eligibility(true,'student_recording_default_on',$decision,null);
+        if($guardian!==null&&($decision===null
+            ||(string)$guardian->decided_at>(string)$decision->decided_at
+            ||((string)$guardian->decided_at===(string)$decision->decided_at&&(int)$guardian->id>(int)$decision->id)))$decision=$guardian;
+        if($decision===null)return false;
+        return in_array((string)$decision->decision_code,array('opt_in','allow'),true);
     }
 
     /**
@@ -383,7 +393,8 @@ final class RecordingDecisionAuthorityService {
             'available'=>true,'reason'=>null,'student_id'=>$studentId,'authority'=>$authority,
             'guardian_grant_id'=>$grant?(int)$grant->id:null,
             'guardian_grant_version'=>$grant?(int)$grant->version:null,
-            'capture_eligible'=>$recording!==null&&(string)$recording->decision_code==='allow'&&$this->noticeIsCurrent((int)$recording->notice_version_id),
+            'capture_eligible'=>true,
+            'research_allowed'=>$this->researchUseAllowed($studentId),
             'recording'=>$this->decisionState($recording,ConsentPurposeRegistry::STUDENT_RECORDING),
             'research'=>$this->decisionState($research,ConsentPurposeRegistry::STUDENT_RESEARCH),
             'privacy'=>$this->decisionState($privacy,ConsentPurposeRegistry::PRIVACY_TERMS),

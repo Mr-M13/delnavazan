@@ -50,7 +50,7 @@ function dzn_theme_legal_pages() {
 			'legacy'         => array(),
 			'label'          => __( 'سیاست ضبط کلاس‌ها و هوش مصنوعی', 'delnavazan-theme' ),
 			'title'          => __( 'سیاست ضبط کلاس‌ها و استفاده از هوش مصنوعی', 'delnavazan-theme' ),
-			'document_version' => '1.0-draft-2026-10-31',
+			'document_version' => '1.2-draft-2026-12-03',
 		),
 		'cookie-policy' => array(
 			'slug'           => 'cookie-policy',

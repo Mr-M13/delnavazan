@@ -160,6 +160,16 @@ $check('an account bound to another participant is never rebound', str_contains(
 $check('the organizer has no portal claim, so it can never become a mapped participant', !str_contains($claimService, 'recorder') && str_contains($claimService, "array('teacher','student')"));
 $check('auto-mapping runs before attendance is assessed', str_contains($attendanceService, 'autoMap($classroom)'));
 $check('the attendance window allows early and late classes', str_contains($attendanceRule, "RULE_VERSION='canonical_attendance_presence_v3'") && str_contains($attendanceRule, 'PRE_GRACE_SECONDS=1800') && str_contains($attendanceRule, 'POST_GRACE_SECONDS=1800') && str_contains($attendanceRule, 'THRESHOLD_SECONDS=1200'));
+// A class is observed many times; the last complete observation must be admissible evidence and a
+// recording artifact failure must never suppress participant reconciliation.
+$workspaceWorker = $read('src/Integrations/GoogleWorkspace/GoogleWorkspaceWorker.php');
+$check('recording reconciliation cannot gate attendance reconciliation', str_contains($workspaceWorker, 'dzn_meet_attendance_reconciliation_failed') && !str_contains($workspaceWorker, 'if($record!==null)'));
+$check('a later, complete observation appends evidence instead of conflicting', str_contains($attendanceService, 'substr($payloadKey,0,16)') && str_contains($attendanceService, "'observed_at'=>\$row->leave_at_utc"));
+$check('a canonical participant is never eligible to become the organizer/liaison', str_contains($attendanceService, 'participantBoundDigests') && str_contains($attendanceService, 'attendance_liaison_revoked'));
+$introAttendance = $read('src/Integrations/GoogleWorkspace/MeetIntroAttendanceService.php');
+$check('an attendance stall is surfaced to the operator instead of staying silent', str_contains($attendanceService, 'attendance_actor_unconfigured') && str_contains($attendanceService, 'attendance_liaison_unresolved') && str_contains($attendanceService, 'attendance_intake_failed'));
+$check('introductory settlement surfaces the same advisories', str_contains($introAttendance, "'attendance_actor_unconfigured'") && str_contains($introAttendance, "'attendance_liaison_unresolved'"));
+$check('recording and attendance share one alert channel', str_contains($read('src/Integrations/GoogleWorkspace/MeetRecordingService.php'), 'new MeetAlertService(') && is_file($root . '/src/Integrations/GoogleWorkspace/MeetAlertService.php'));
 
 // The queue's decisions are pure, so they are also proven as behaviour, not only as source shape.
 require_once $root . '/src/Integrations/GoogleWorkspace/MeetRecorderPlan.php';

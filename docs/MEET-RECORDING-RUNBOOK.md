@@ -208,6 +208,14 @@ the Teacher or Student into Google's own waiting room, where only a human signed
 provider exception), then `wp dzn-meet retry_classroom`, and as a last resort have the organizer join
 the meeting and admit the participant by hand.
 
+**The space policy is proved, not assumed.** `accessType`, `moderation` and the entry point are
+patched together (`entryPointAccess=ALL` unless the operator pins it), and the space is then read
+back: a seat answering 200 is not proof that Google applied the policy, and a Workspace administrator
+can still gate entry. When the read-back still reports a gated space the classroom is recorded as
+`space_access_gated`, and the Join path raises `meet_space_gated_at_join` with the effective policy
+instead of pretending the room is open. A build that rejects `entryPointAccess` falls back to the two
+stable fields and records `entry_point_access_unsupported`, so the read-back still decides.
+
 ## Attendance auto-confirmation
 
 The owner policy since v3 (`canonical_attendance_presence_v3`) is **presence, not identity**: a class

@@ -245,4 +245,17 @@ final class GoogleWorkspaceClassroomRule {
         $configured=defined('DZN_MEET_SPACE_MODERATION')?strtoupper(trim((string)constant('DZN_MEET_SPACE_MODERATION'))):'OFF';
         return in_array($configured,array('ON','OFF'),true)?$configured:'OFF';
     }
+
+    /**
+     * The space's entry point access.
+     *
+     * `ALL` lets anybody holding the link reach the call. A narrower value can leave an external
+     * participant at the door until a host admits them, which is exactly what stranded a class when
+     * the organizer companion was not in the room, so `ALL` is the default and an operator has to
+     * pin a narrower policy deliberately.
+     */
+    public static function entryPointAccess():string {
+        $configured=defined('DZN_MEET_ENTRY_POINT_ACCESS')?strtoupper(trim((string)constant('DZN_MEET_ENTRY_POINT_ACCESS'))):'ALL';
+        return in_array($configured,array('ALL','CREATOR_ORGANIZATION_ONLY'),true)?$configured:'ALL';
+    }
 }

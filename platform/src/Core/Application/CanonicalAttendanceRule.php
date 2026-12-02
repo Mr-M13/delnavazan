@@ -20,10 +20,18 @@ namespace Delnavazan\Platform\Core\Application;
  * v2 (`canonical_attendance_overlap_v2`) is retained only so cases admitted under it keep
  * validating and reading identically. It required verified Teacher and Student identities and one
  * hour of grace either side.
+ *
+ * v1 (`canonical_attendance_overlap_v1`) is the first cutover policy ever recorded. A policy row is
+ * immutable authority, and the case freezes the version of the policy that covered its occurrence,
+ * so dropping v1 from this table would make every occurrence admitted under it permanently
+ * unassessable — the case insert throws and no evidence can ever settle. It therefore keeps the same
+ * frozen limits as v2 (180 s tolerance era, 1200 s threshold, one hour either side, identity
+ * required) and is routed to the legacy identity assessment.
  */
 final class CanonicalAttendanceRule {
     public const RULE_VERSION='canonical_attendance_presence_v3';
-    public const RULE_VERSIONS=array('canonical_attendance_overlap_v2','canonical_attendance_presence_v3');
+    public const LEGACY_RULE_VERSION='canonical_attendance_overlap_v1';
+    public const RULE_VERSIONS=array(self::LEGACY_RULE_VERSION,'canonical_attendance_overlap_v2','canonical_attendance_presence_v3');
     public const THRESHOLD_SECONDS=1200;
     public const PRE_GRACE_SECONDS=1800;
     public const POST_GRACE_SECONDS=1800;
@@ -33,9 +41,14 @@ final class CanonicalAttendanceRule {
     public const EXCLUDED_OPEN_INTERVAL='open_interval';
     public const EXCLUDED_INVALID_INTERVAL='invalid_interval';
 
+    /** True for the identity-assessment versions that predate the presence rule. */
+    public static function isLegacy(string $ruleVersion):bool{
+        return $ruleVersion===self::LEGACY_RULE_VERSION||$ruleVersion==='canonical_attendance_overlap_v2';
+    }
+
     /** Frozen numeric policy for one rule version; null for an unknown version. */
     public static function policy(string $ruleVersion):?array{
-        if($ruleVersion==='canonical_attendance_overlap_v2')return array(
+        if(self::isLegacy($ruleVersion))return array(
             'threshold_seconds'=>1200,'pre_grace_seconds'=>3600,'post_grace_seconds'=>3600,
             'min_participants'=>0,'presence'=>false,
         );

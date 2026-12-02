@@ -44,6 +44,10 @@ if(!str_contains($rule,'$seconds>=self::THRESHOLD_SECONDS'))throw new RuntimeExc
 if(!str_contains($rule,'EXCLUDED_OPEN_INTERVAL')||!str_contains($rule,'EXCLUDED_IMPOSSIBLE_INTERVAL'))throw new RuntimeException('Open and impossible intervals must be explicitly excluded');
 if(!str_contains($rule,'private static function union')||!str_contains($rule,'private static function intersect'))throw new RuntimeException('Overlap must union per participant then intersect');
 if(!str_contains($rule,'canonical_attendance_overlap_v2'))throw new RuntimeException('The retired v2 rule must stay readable for admitted cases');
+if(!str_contains($rule,"LEGACY_RULE_VERSION='canonical_attendance_overlap_v1'"))throw new RuntimeException('The first cutover rule version must stay assessable: its policy row is immutable and every case admitted under it would jam');
+if(!str_contains($rule,'public static function isLegacy'))throw new RuntimeException('Legacy rule versions must be identified through one helper');
+if(!str_contains($intake,'CanonicalAttendanceRule::isLegacy('))throw new RuntimeException('Every legacy rule version must route to the identity assessment, not the presence assessment');
+if(!str_contains($intake,"'attendance_rule_version_unknown'"))throw new RuntimeException('An unassessable frozen rule version must fail with a mapped refusal instead of a generic exception');
 
 // P-1 durable provider-neutral participant identity authority.
 foreach(array("const CAPABILITY='dzn_manage_canonical_attendance_identity'",'record_participant_mapping','revoke_participant_mapping','provider_account_digest','mapping_version','public static function resolve','public static function resolveExpected')as$n)if(!str_contains($identity,$n))throw new RuntimeException('Missing Phase P identity authority contract: '.$n);
@@ -143,6 +147,17 @@ if(!str_contains($settlement,'lesson_cancelled'))throw new RuntimeException('Set
 
 // Commands are digest-only and staged.
 foreach(array('command_key_digest','provider_event_key_digest','provider_payload_digest','IdempotencyConflictException')as$n)if(!str_contains($intake.$repo,$n))throw new RuntimeException('Missing Phase P idempotency contract: '.$n);
+
+// The frozen legacy policy must stay assessable. A policy row is immutable authority and the case
+// freezes its version, so a build that cannot resolve that version jams the case forever: in
+// production one v1 policy covered every occurrence after 2026-10-29 while no case could be created.
+require_once $root.'/src/Core/Application/CanonicalAttendanceRule.php';
+$lockedV1=\Delnavazan\Platform\Core\Application\CanonicalAttendanceRule::policy('canonical_attendance_overlap_v1');
+if(!is_array($lockedV1)||$lockedV1['presence']!==false||(int)$lockedV1['min_participants']!==0)throw new RuntimeException('The first cutover rule version must resolve to the frozen legacy identity policy');
+if(!\Delnavazan\Platform\Core\Application\CanonicalAttendanceRule::isLegacy('canonical_attendance_overlap_v1')||!\Delnavazan\Platform\Core\Application\CanonicalAttendanceRule::isLegacy('canonical_attendance_overlap_v2')||\Delnavazan\Platform\Core\Application\CanonicalAttendanceRule::isLegacy('canonical_attendance_presence_v3'))throw new RuntimeException('Only the identity-era rule versions may be treated as legacy');
+$legacyWindow=\Delnavazan\Platform\Core\Application\CanonicalAttendanceRule::window('2026-11-02 10:00:00','2026-11-02 11:00:00','canonical_attendance_overlap_v1');
+if($legacyWindow['window_start_utc']!=='2026-11-02 09:00:00'||$legacyWindow['window_end_utc']!=='2026-11-02 12:00:00')throw new RuntimeException('The legacy rule version must keep one hour of grace either side');
+if(\Delnavazan\Platform\Core\Application\CanonicalAttendanceRule::policy('canonical_attendance_unknown_v9')!==null)throw new RuntimeException('An unknown rule version must never resolve to a policy');
 
 foreach(array('phase-2a2p-runtime.php','phase-2a2p-overlap-runtime.php','phase-2a2p-corruption-runtime.php','phase-2a2p-failure-runtime.php','phase-2a2p-migration-runtime.php','phase-2a2p-concurrency-runner.sh','phase-2a2p-concurrency-setup.php','phase-2a2p-concurrency-worker.php','phase-2a2p-concurrency-wait.php','phase-2a2p-concurrency-verify.php')as$f)if(!is_file($root.'/tests/'.$f))throw new RuntimeException('Missing committed Phase P validation artefact: '.$f);
 echo "phase-2a2p-contract: pass\n";

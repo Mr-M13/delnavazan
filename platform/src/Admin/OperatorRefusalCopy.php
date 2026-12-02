@@ -25,6 +25,7 @@ final class OperatorRefusalCopy {
         'intro_booking_not_found'                     => 'No introductory booking exists for this request. Confirm the intro first.',
         'schedule_version_conflict'                   => 'The class schedule changed while you were editing. Reload and review the current version.',
         'canonical_attendance_case_required'          => 'This action needs an attendance case. Open the class and record the evidence first.',
+        'attendance_rule_version_unknown'             => 'The attendance case froze a rule version this build cannot assess, so no evidence can settle it. Record a new attendance cutover from the Meet settings page, then reassess the case.',
         'canonical_lesson_integrity_conflict'         => 'The lesson record fails its integrity check. Review the class history; nothing was changed.',
         'commercial_offer_integrity_conflict'         => 'The commercial offer fails its integrity check. Review the offer before recording or refunding money.',
         'student_identity_unresolved'                 => 'The Student identity is not resolved. Resolve it before this action.',

@@ -79,9 +79,10 @@ $check('administrator exception is explicit and audited', str_contains($service,
 $check('organizer absence is supported by OPEN access', str_contains($rule, "return in_array(\$configured,array('OPEN','TRUSTED','RESTRICTED'),true)?\$configured:'OPEN';"));
 $check('recording config is Student decision-aware', str_contains($service, 'lessonRecordingEligibility'));
 $check('recording auto-generation is explicitly ON or OFF', str_contains($service, "'autoRecordingGeneration'=>\$recordingOn?'ON':'OFF'"));
-$check('Student opt-out forces recording OFF', str_contains($service, '$recordingOn=!empty($eligibility[\'eligible\'])'));
+$check('recording is not a Student choice', str_contains($service, '$recordingOn=!empty($eligibility[\'eligible\'])'));
 $decision = $read('platform/src/Core/Application/RecordingDecisionAuthorityService.php');
-$check('recording defaults on unless the Student declines', str_contains($decision, "'student_recording_default_on'") && str_contains($decision, "'student_recording_declined'"));
+$check('every class is recorded regardless of a Student recording decline', str_contains($decision, "'lesson_recording_required'") && !str_contains($decision, "'student_recording_declined'") && !str_contains($decision, "'student_recording_default_on'"));
+$check('research use stays an independent opt-in', str_contains($decision, 'researchUseAllowed') && str_contains($decision, 'ConsentPurposeRegistry::STUDENT_RESEARCH'));
 $check('reschedule reuses the existing event', str_contains($service, 'updateCalendarEvent'));
 $check('cancellation preserves the classroom row', str_contains($service, "'classroom_state'=>'cancelled'"));
 $check('teacher replacement removes other co-hosts', str_contains($service, 'removeOtherCoHosts'));

@@ -8,8 +8,10 @@ namespace Delnavazan\Platform\Core\Application;
  * Bundling only unifies the interaction; it does not merge purposes. Recording and research
  * gates continue to require their own positive decisions.
  *
- * Teacher recording consent is mandatory (they cannot work without it). Student consent is
- * optional and may be withdrawn at any time from Account Settings.
+ * Teacher recording consent is mandatory (they cannot work without it). Class recording itself is
+ * not a Student choice: every class is captured for quality review and dispute resolution. What a
+ * Student may opt into or withdraw is the use of those recordings for research, from Account
+ * Settings.
  */
 final class UnifiedConsentService {
     public const TEACHER_PURPOSES=array(
@@ -103,16 +105,19 @@ final class UnifiedConsentService {
         return (array)($state[$slot]??array());
     }
 
-    /** Withdraw every withdrawable student purpose. Privacy acknowledgement is not withdrawable. */
+    /**
+     * Withdraw every withdrawable Student choice.
+     *
+     * Capture is not withdrawable: every class is recorded for quality review and dispute
+     * resolution, so there is no recording decision to withdraw any more. What a Student can
+     * withdraw is permission to use those recordings for research and model training, which is
+     * this method's whole effect. A privacy acknowledgement was never withdrawable.
+     */
     public function withdrawStudentAll(string $baseKey,string $preferredLanguage='en'):array{
         $language=$this->language($preferredLanguage);
-        $notices=$this->resolveNotices(array(ConsentPurposeRegistry::STUDENT_RECORDING,ConsentPurposeRegistry::STUDENT_RESEARCH),$language);
-        $recordingNotice=$notices[ConsentPurposeRegistry::STUDENT_RECORDING];
+        $notices=$this->resolveNotices(array(ConsentPurposeRegistry::STUDENT_RESEARCH),$language);
         $researchNotice=$notices[ConsentPurposeRegistry::STUDENT_RESEARCH];
-        $out=array();
-        $out[ConsentPurposeRegistry::STUDENT_RESEARCH]=$this->withdrawals->withdrawStudentResearch($researchNotice['uid'],$researchNotice['language'],$this->key($baseKey,ConsentPurposeRegistry::STUDENT_RESEARCH));
-        $out[ConsentPurposeRegistry::STUDENT_RECORDING]=$this->withdrawals->withdrawStudentRecording($recordingNotice['uid'],$recordingNotice['language'],$this->key($baseKey,ConsentPurposeRegistry::STUDENT_RECORDING));
-        return $out;
+        return array(ConsentPurposeRegistry::STUDENT_RESEARCH=>$this->withdrawals->withdrawStudentResearch($researchNotice['uid'],$researchNotice['language'],$this->key($baseKey,ConsentPurposeRegistry::STUDENT_RESEARCH)));
     }
 
     /** Whether the current teacher has both mandatory positive decisions on current notices. */

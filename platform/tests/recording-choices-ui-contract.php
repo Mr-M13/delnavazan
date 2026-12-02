@@ -48,8 +48,8 @@ $need(str_contains($student,'dzn_unified_student_consent'),'the unified student 
 $need(str_contains($student,'unified_agree'),'the unified checkbox name is required');
 $need(str_contains($student,"\$policy_urls['privacy']")&&str_contains($student,"\$policy_urls['recording_ai']"),'student policy hyperlinks are required');
 $need(!preg_match('/name="unified_agree"[^>]*checked/',$student),'optional research consent must not be pre-checked');
-$need(str_contains($student,'ضبط کلاس به‌طور پیش‌فرض فعال است'),'the default-on recording state must be stated');
-$need(str_contains($student,'value="decline"'),'default-on recording must expose a decline control');
+$need(str_contains($student,'ضبط کلاس برای همهٔ کلاس‌ها انجام می‌شود'),'the class recording notice must be stated');
+$need(!str_contains($student,'value="decline"'),'recording must not expose a decline control');
 $need(str_contains($student,'پس گرفتن رضایت'),'the withdraw-all control is required');
 $need(str_contains($student,"'account' === \$context && \$consent_active"),'only Account Settings may show withdrawal');
 $need(str_contains($student,"'guardian' === \$authority"),'the guardian authority path must be exposed only when the server resolves it');
@@ -78,7 +78,7 @@ $need(str_contains($booking,'هرگز منتشر نمی‌شوند'),'online enr
 $need(!str_contains($booking,'Draft product copy'),'the public enrolment page must not expose internal draft copy');
 
 $projectCopy=$read('../theme/template-parts/recording/project-copy.php');
-foreach(array('Why this project?','An example: learning riz on setar','How will we proceed?','How could this research help?','Participation and care of information','recording is active by default')as$text)$need(str_contains($projectCopy,$text),'the Project must explain '.$text);
+foreach(array('Why this project?','An example: learning riz on setar','How will we proceed?','How could this research help?','Participation and care of information','recorded for teaching-quality review and dispute resolution')as$text)$need(str_contains($projectCopy,$text),'the Project must explain '.$text);
 $need(str_contains($infoBody,"'fa'")&&str_contains($infoBody,"'en'"),'the information page must support both languages');
 $nameForm=$read('../theme/template-parts/recording/name-suggestion.php');
 $need(str_contains($nameForm,'name="action" value="dzn_research_name"'),'the name form must use only the independent suggestion action');

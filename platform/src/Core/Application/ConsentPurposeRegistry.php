@@ -37,9 +37,11 @@ final class ConsentPurposeRegistry {
         ),
         self::STUDENT_RECORDING=>array(
             'code'=>self::STUDENT_RECORDING,'subject_scope'=>'student','notice_audience'=>'student_lesson_recording',
-            'choices'=>array('allow','decline'),'optional'=>true,'guardian_allowed'=>true,
-            'required_for_recording'=>true,'required_for_dataset'=>true,'scope_code'=>'future_lessons',
-            'label_en'=>'Student lesson recording consent','label_fa'=>'رضایت ضبط کلاس هنرجو',
+            // Recording is disclosed, not chosen: the ledger keeps the historical allow/decline
+            // vocabulary, but capture no longer depends on it. Only research use is a real choice.
+            'choices'=>array('allow','decline'),'optional'=>false,'guardian_allowed'=>true,
+            'required_for_recording'=>false,'required_for_dataset'=>false,'scope_code'=>'future_lessons',
+            'label_en'=>'Class recording notice','label_fa'=>'اطلاع‌رسانی ضبط کلاس',
         ),
         self::STUDENT_RESEARCH=>array(
             'code'=>self::STUDENT_RESEARCH,'subject_scope'=>'student','notice_audience'=>'student_research_model_training',

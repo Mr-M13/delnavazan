@@ -39,15 +39,15 @@ wp_set_current_user($adultUser);
 $enrolment=$ui->student('enrolment','en');
 dzn_rda_ui_assert($enrolment['available']===true,'adult enrolment choices must be available');
 dzn_rda_ui_assert($enrolment['default_recording_choice']===null&&$enrolment['default_research_choice']===null,'enrolment must not preselect any choice');
-dzn_rda_ui_assert($enrolment['capture_eligible']===false,'unanswered recording must be ineligible for capture');
+dzn_rda_ui_assert($enrolment['capture_eligible']===true,'capture must not depend on the Student answering');
 dzn_rda_ui_assert($enrolment['forms']['recording']['notice_uid']===$recordingNotice['uid'],'recording form must cite the published notice');
 dzn_rda_ui_assert($enrolment['forms']['research']['notice_uid']===$researchNotice['uid'],'research form must cite the separate published notice');
 dzn_rda_ui_assert(!empty($enrolment['unified']['available'])===true,'unified enrolment consent must be available');
 $html=dzn_rda_ui_render_student($enrolment);
 foreach(array('ضبط کلاس، پژوهش و حریم خصوصی','privacy-policy','recording-and-ai-policy','unified_agree')as$text)dzn_rda_ui_assert(str_contains($html,$text),'enrolment component missing '.$text);
 dzn_rda_ui_assert(!preg_match('/name="unified_agree"[^>]*checked/',$html),'optional research consent must not be pre-checked');
-dzn_rda_ui_assert(str_contains($html,'ضبط کلاس به‌طور پیش‌فرض فعال است'),'default-on recording state must be stated');
-dzn_rda_ui_assert(str_contains($html,'value="decline"'),'default-on recording must expose a decline control');
+dzn_rda_ui_assert(str_contains($html,'ضبط کلاس برای همهٔ کلاس‌ها انجام می‌شود'),'the panel must state that every class is recorded');
+dzn_rda_ui_assert(!str_contains($html,'value="decline"'),'a Student must not be offered a recording opt-out');
 dzn_rda_ui_assert(!str_contains($html,'guardian'),'no guardian form may be exposed');
 
 // Account Settings: unified state, withdraw-all control at the end.
@@ -58,7 +58,7 @@ $account=$ui->student('account','en');
 dzn_rda_ui_assert($account['recording']['decision']==='allow'&&!empty($account['recording']['decided_at']),'account must show the recording decision and date');
 dzn_rda_ui_assert(!empty($account['consent_active']),'account must report unified consent active');
 $accountHtml=dzn_rda_ui_render_student($account);
-dzn_rda_ui_assert(str_contains($accountHtml,'رضایت شما ثبت شده'),'account must show unified active consent');
+dzn_rda_ui_assert(str_contains($accountHtml,'ضبط کلاس برای همهٔ کلاس‌ها انجام می‌شود'),'account must state that every class is recorded');
 dzn_rda_ui_assert(str_contains($accountHtml,'پس گرفتن رضایت'),'opted-in student must expose withdraw-all');
 $service->recordOwnStudentChoice('research_model_training','withdraw',$researchNotice['uid'],'en','ui-runtime-research-02');
 $accountHtml=dzn_rda_ui_render_student($ui->student('account','en'));
@@ -250,7 +250,7 @@ dzn_rda_ui_assert($statusModel['status']==='','the confirmation status must be c
 $_SERVER['REQUEST_URI']='/recording-and-research/';
 dzn_rda_ui_assert(dzn_theme_route()==='recording-and-research','the canonical information URL must resolve as a public route');
 ob_start();dzn_theme_render_recording_information_route();$infoHtml=(string)ob_get_clean();
-foreach(array('پروژه پژوهشی','Research Project','An example: learning riz on setar','recording is active by default','lang="fa"','lang="en"','Privacy policy')as$text)dzn_rda_ui_assert(str_contains($infoHtml,$text),'public information route missing '.$text);
+foreach(array('پروژه پژوهشی','Research Project','An example: learning riz on setar','recorded for teaching-quality review and dispute resolution','lang="fa"','lang="en"','Privacy policy')as$text)dzn_rda_ui_assert(str_contains($infoHtml,$text),'public information route missing '.$text);
 dzn_rda_ui_assert(substr_count($infoHtml,'<form')===1 && str_contains($infoHtml,'name="action" value="dzn_research_name"'),'Only the project name suggestion form belongs on this page');
 dzn_rda_ui_assert(!str_contains($infoHtml,'dzn_unified_student_consent') && !str_contains($infoHtml,'dzn_unified_teacher_consent'),'Name suggestions must not collect recording or research decisions');
 dzn_rda_ui_assert(str_contains($infoHtml,'<article id="project-fa"') && !preg_match('/<details[^>]*id="project-en"[^>]*\bopen\b/',$infoHtml),'Persian must be an article and English must start collapsed');

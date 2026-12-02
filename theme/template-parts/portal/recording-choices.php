@@ -22,9 +22,9 @@ $status = sanitize_key( (string) ( $recording['status'] ?? '' ) );
 $messages = array(
 	'unified_saved' => array( 'success', 'رضایت شما ذخیره شد. ضبط کلاس، پژوهش و حریم خصوصی پذیرفته شد.' ),
 	'unified_skipped' => array( 'success', 'رضایت ثبت نشد. ضبط و پژوهش اختیاری است.' ),
-	'unified_withdrawn' => array( 'success', 'رضایت شما پس گرفته شد. ضبط و پژوهش جدید متوقف شد.' ),
-	'recording_saved' => array( 'success', 'انتخاب ضبط کلاس شما ذخیره شد.' ),
-	'recording_declined' => array( 'success', 'کلاس‌های شما ضبط نخواهد شد.' ),
+	'unified_withdrawn' => array( 'success', 'رضایت پژوهشی شما پس گرفته شد؛ استفادهٔ پژوهشی از ضبط‌ها متوقف و داده‌های پژوهش قرنطینه شد. ضبط کلاس برای کنترل کیفیت و حل اختلاف ادامه دارد.' ),
+	'recording_saved' => array( 'success', 'اطلاع‌رسانی ضبط کلاس ثبت شد. همهٔ کلاس‌ها برای کنترل کیفیت و حل اختلاف ضبط می‌شوند.' ),
+	'recording_required' => array( 'success', 'ضبط کلاس برای همهٔ کلاس‌ها انجام می‌شود و قابل خاموش کردن نیست. اگر می‌خواهید ضبط‌ها در پژوهش استفاده نشوند، از بخش پژوهش انصراف دهید.' ),
 	'research_saved' => array( 'success', 'انتخاب پژوهش شما ذخیره شد.' ),
 	'research_withdrawn' => array( 'success', 'مشارکت در پژوهش پس گرفته شد.' ),
 	'privacy_saved' => array( 'success', 'تأیید حریم خصوصی شما ذخیره شد.' ),
@@ -77,34 +77,16 @@ $format_date = static function ( string $value ): string {
 	<?php endif; ?>
 	<?php if ( $unified_available ) : ?>
 		<?php if ( $consent_active ) : ?>
-			<p class="dzn-portal-help" role="status"><strong>رضایت شما ثبت شده است.</strong> ضبط و پژوهش فعال است<?php echo ! empty( $recording_state['decided_at'] ) ? ' · ' . esc_html( $format_date( (string) $recording_state['decided_at'] ) ) : ''; ?>. می‌توانید هر زمان از بخش «پس گرفتن رضایت» آن را لغو کنید.</p>
+			<p class="dzn-portal-help" role="status"><strong>ضبط کلاس برای همهٔ کلاس‌ها انجام می‌شود.</strong> این ضبط‌ها برای کنترل کیفیت آموزش و حل اختلاف نگهداری می‌شوند و خاموش کردن آن‌ها ممکن نیست. انتخاب شما دربارهٔ استفادهٔ پژوهشی ثبت شده است<?php echo ! empty( $recording_state['decided_at'] ) ? ' · ' . esc_html( $format_date( (string) $recording_state['decided_at'] ) ) : ''; ?>. می‌توانید هر زمان از بخش «پس گرفتن رضایت پژوهشی» آن را لغو کنید.</p>
 		<?php else : ?>
-			<p class="dzn-portal-help" role="status"><strong>ضبط کلاس به‌طور پیش‌فرض فعال است.</strong> اگر نمی‌خواهید کلاس‌هایتان ضبط شود، از دکمهٔ زیر برای کلاس‌های آینده خاموش کنید. خاموش کردن ضبط، برگزاری کلاس یا ثبت‌نام را متوقف نمی‌کند.</p>
-			<?php
-			$recording_form = isset( $recording['forms']['recording'] ) && is_array( $recording['forms']['recording'] ) ? $recording['forms']['recording'] : array();
-			$recording_declined = 'decline' === (string) ( $recording_state['decision'] ?? '' );
-			?>
-			<?php if ( $recording_declined ) : ?>
-				<p class="dzn-portal-help" role="status">ضبط برای کلاس‌های آیندهٔ شما خاموش است. اگر نظرتان تغییر کرد، می‌توانید از فرم زیر دوباره آن را فعال کنید.</p>
-			<?php elseif ( $recording_form ) : ?>
-				<form class="dzn-recording-choices__form" method="post" action="<?php echo esc_url( (string) ( $recording_form['action_url'] ?? '' ) ); ?>">
-					<?php dzn_theme_nonce_field( 'dzn_recording_student_choice' ); ?>
-					<input type="hidden" name="purpose" value="lesson_recording">
-					<input type="hidden" name="choice" value="decline">
-					<input type="hidden" name="notice_uid" value="<?php echo esc_attr( (string) ( $recording_form['notice_uid'] ?? '' ) ); ?>">
-					<input type="hidden" name="language" value="<?php echo esc_attr( (string) ( $recording_form['language'] ?? 'fa' ) ); ?>">
-					<input type="hidden" name="idempotency_key" value="<?php echo esc_attr( (string) ( $recording_form['idempotency_key'] ?? '' ) ); ?>">
-					<input type="hidden" name="return_to" value="account">
-					<button class="dzn-button dzn-button--secondary" type="submit">خاموش کردن ضبط کلاس‌ها</button>
-				</form>
-			<?php endif; ?>
+			<p class="dzn-portal-help" role="status"><strong>ضبط کلاس برای همهٔ کلاس‌ها انجام می‌شود.</strong> هر کلاس برای کنترل کیفیت آموزش و حل اختلاف ضبط می‌شود و این ضبط قابل خاموش کردن نیست. تنها انتخاب شما این است که آیا این ضبط‌ها برای پژوهش و آموزش مدل استفاده شوند یا نه؛ بدون رضایت، استفادهٔ پژوهشی انجام نمی‌شود.</p>
 			<hr>
 			<form class="dzn-recording-choices__form" method="post" action="<?php echo esc_url( (string) ( $unified['action_url'] ?? '' ) ); ?>">
 				<?php dzn_theme_nonce_field( 'dzn_unified_student_consent' ); ?>
 				<input type="hidden" name="idempotency_key" value="<?php echo esc_attr( (string) ( $unified['idempotency_key'] ?? '' ) ); ?>">
 				<input type="hidden" name="return_to" value="<?php echo esc_attr( (string) ( $unified['return_to'] ?? 'account' ) ); ?>">
 				<label class="dzn-unified-consent"><input type="checkbox" name="unified_agree" value="1"> <span>رضایت <strong>اختیاری</strong> برای پژوهش و آموزش مدل: می‌پذیرم ضبط‌های کلاسم، در صورت ثبت این رضایت، برای پژوهش و آموزش (توسط انسان یا ماشین) استفاده شوند. این رضایت جدا از ضبط کلاس است و ضبط را کنترل نمی‌کند. <a href="<?php echo esc_url( $policy_urls['privacy'] ); ?>" target="_blank" rel="noopener">سیاست حریم خصوصی</a>، <a href="<?php echo esc_url( $policy_urls['terms'] ); ?>" target="_blank" rel="noopener">شرایط و ضوابط</a> و <a href="<?php echo esc_url( $policy_urls['recording_ai'] ); ?>" target="_blank" rel="noopener">سیاست ضبط و هوش مصنوعی</a> را خوانده‌ام.</span></label>
-				<p class="dzn-portal-help">بدون این رضایت هم ثبت‌نام و ضبط کلاس (با امکان خاموش‌کردن) ادامه پیدا می‌کند؛ فقط استفادهٔ پژوهشی/آموزش مدل انجام نمی‌شود.</p>
+				<p class="dzn-portal-help">بدون این رضایت هم ثبت‌نام و برگزاری کلاس ادامه پیدا می‌کند و ضبط کلاس برای کنترل کیفیت و حل اختلاف انجام می‌شود؛ فقط استفادهٔ پژوهشی/آموزش مدل انجام نمی‌شود.</p>
 				<button class="dzn-button" type="submit">ثبت رضایت پژوهش</button>
 			</form>
 		<?php endif; ?>
@@ -113,12 +95,12 @@ $format_date = static function ( string $value ): string {
 	<?php endif; ?>
 	<?php if ( 'account' === $context && $consent_active && $unified_available ) : ?>
 		<hr>
-		<h3 class="dzn-recording-choices__subhead">پس گرفتن رضایت</h3>
+		<h3 class="dzn-recording-choices__subhead">پس گرفتن رضایت پژوهشی</h3>
 		<form class="dzn-recording-choices__form" method="post" action="<?php echo esc_url( (string) ( $unified['withdraw_action_url'] ?? '' ) ); ?>">
 			<?php dzn_theme_nonce_field( 'dzn_unified_student_withdraw' ); ?>
 			<input type="hidden" name="idempotency_key" value="<?php echo esc_attr( (string) ( $unified['withdraw_idempotency_key'] ?? '' ) ); ?>">
 			<input type="hidden" name="return_to" value="account">
-			<p class="dzn-portal-help">با پس گرفتن رضایت، ضبط کلاس و پژوهش آینده متوقف می‌شود و داده‌های پژوهش شما قرنطینه می‌شوند. این کار اختیاری است و ثبت‌نام شما را لغو نمی‌کند.</p>
+			<p class="dzn-portal-help">با پس گرفتن رضایت پژوهشی، استفادهٔ پژوهشی از ضبط‌ها متوقف می‌شود و داده‌های پژوهش شما قرنطینه می‌شوند. ضبط کلاس برای کنترل کیفیت و حل اختلاف ادامه دارد. این کار اختیاری است و ثبت‌نام شما را لغو نمی‌کند.</p>
 			<button class="dzn-button dzn-button--secondary" type="submit">پس گرفتن رضایت · Withdraw consent</button>
 		</form>
 	<?php endif; ?>

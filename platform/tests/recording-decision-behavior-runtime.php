@@ -101,7 +101,7 @@ $state=$service->teacherTermsState();dzn_rda_assert($state['available']===false,
 
 // Student recording and research are independent purposes with append-only history.
 wp_set_current_user($adultUser);
-$state=$service->studentDecisionState();dzn_rda_assert($state['available']===true&&$state['capture_eligible']===false,'unanswered recording must be ineligible for capture');
+$state=$service->studentDecisionState();dzn_rda_assert($state['available']===true&&$state['capture_eligible']===true,'an unanswered Student must not be excluded from capture');
 dzn_rda_assert($state['recording']['decision']===null&&$state['research']['decision']===null,'new Student must have no recorded choices');
 dzn_rda_expect(fn()=>$service->recordOwnStudentChoice('lesson_recording','allow',$recording['uid'],'fr','student-invalid-language-01'),'recording_decision_language_invalid','unsupported Student language');
 dzn_rda_expect(fn()=>$service->recordOwnStudentChoice('lesson_recording','allow',$recording['uid'],'en','short'),'recording_decision_key_required','short Student idempotency key');
@@ -119,7 +119,7 @@ dzn_rda_assert($researchOpt['state']==='opt_in','separate research opt-in must p
 $state=$service->studentDecisionState();dzn_rda_assert($state['recording']['decision']==='allow'&&$state['research']['decision']==='opt_in','recording and research choices must remain separate');
 $decline=$service->recordOwnStudentChoice('lesson_recording','decline',$recording['uid'],'en','student-record-decline-01');
 dzn_rda_assert($decline['state']==='decline'&&$decline['decision_id']!==$allow['decision_id'],'recording decline must append a later decision');
-$state=$service->studentDecisionState();dzn_rda_assert($state['recording']['decision']==='decline'&&$state['research']['decision']==='opt_in'&&$state['capture_eligible']===false,'decline must not alter research and must be ineligible for capture');
+$state=$service->studentDecisionState();dzn_rda_assert($state['recording']['decision']==='decline'&&$state['research']['decision']==='opt_in'&&$state['capture_eligible']===true,'a recording decline must not alter research and must not disable capture');
 $withdraw=$service->recordOwnStudentChoice('research_model_training','withdraw',$research['uid'],'en','student-research-withdraw-01');
 dzn_rda_assert($withdraw['state']==='withdraw','research withdrawal must append a later decision');
 $state=$service->studentDecisionState();dzn_rda_assert($state['recording']['decision']==='decline'&&$state['research']['decision']==='withdraw','latest separate choices must be visible');
@@ -177,7 +177,7 @@ wp_set_current_user($versionUser);
 $versionAllow=$service->recordOwnStudentChoice('lesson_recording','allow',$recording['uid'],'en','version-student-allow-01');
 $state=$service->studentDecisionState();dzn_rda_assert($state['capture_eligible']===true,'current v1 notice must initially be eligible');
 $recordingNext=dzn_rda_notice(RecordingDecisionAuthorityService::AUDIENCE_STUDENT_RECORDING,'en',6,'published','Student recording notice v2',$now);
-$state=$service->studentDecisionState();dzn_rda_assert($state['capture_eligible']===false,'older decision must become ineligible after a newer published notice');
+$state=$service->studentDecisionState();dzn_rda_assert($state['capture_eligible']===true,'a newer notice must not make capture ineligible');
 dzn_rda_expect(fn()=>$service->recordOwnStudentChoice('lesson_recording','allow',$recording['uid'],'en','version-student-stale-01'),'recording_notice_unavailable','older notice must not authorise a new decision');
 $versionNext=$service->recordOwnStudentChoice('lesson_recording','allow',$recordingNext['uid'],'en','version-student-next-01');
 dzn_rda_assert($versionNext['state']==='allow','newer notice must authorise a new decision');
@@ -210,7 +210,7 @@ wp_set_current_user($withdrawUser);
 $withdrawAllow=$service->recordOwnStudentChoice('lesson_recording','allow',$recordingNext['uid'],'en','notice-withdrawal-allow-01');
 $state=$service->studentDecisionState();dzn_rda_assert($state['capture_eligible']===true,'withdrawal fixture must begin eligible');
 $wpdb->update($p.'recording_notice_versions',array('withdrawn_at'=>$now),array('id'=>$recordingNext['id']));
-$state=$service->studentDecisionState();dzn_rda_assert($state['capture_eligible']===false,'withdrawn notice must invalidate capture eligibility');
+$state=$service->studentDecisionState();dzn_rda_assert($state['capture_eligible']===true,'a withdrawn notice must not invalidate capture eligibility');
 $withdrawReplay=$service->recordOwnStudentChoice('lesson_recording','allow',$recordingNext['uid'],'en','notice-withdrawal-allow-01');
 dzn_rda_assert($withdrawReplay['idempotent']===true&&$withdrawReplay['decision_id']===$withdrawAllow['decision_id'],'exact replay must remain stable after notice withdrawal');
 dzn_rda_assert(dzn_rda_count('student',$withdrawStudent)===1,'withdrawn-notice replay must not append evidence');

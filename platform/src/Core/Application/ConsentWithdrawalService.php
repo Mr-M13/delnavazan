@@ -36,9 +36,18 @@ final class ConsentWithdrawalService {
     }
 
     /** Authenticated Student or guardian recording withdrawal. */
+    /**
+     * Append a Student recording decline as history.
+     *
+     * Recording is not a Student choice any more: every class is recorded so the Academy can review
+     * teaching quality and settle a dispute over what was taught. A stored decline therefore no
+     * longer stops a capture or quarantines media; it stays in the append-only ledger so the history
+     * of what the Student was told and chose is intact. Only a research withdrawal changes what may
+     * be done with a recording.
+     */
     public function withdrawStudentRecording(string $noticeUid,string $language,string $key,string $channel='portal_settings'):array{
         $result=$this->authority->recordOwnStudentChoice(ConsentPurposeRegistry::STUDENT_RECORDING,'decline',$noticeUid,$language,$key,$channel,'student_withdrawal');
-        $this->propagate('student',(int)($this->currentStudentId()??0),ConsentPurposeRegistry::STUDENT_RECORDING,(int)$result['decision_id'],0);
+        $this->event(null,'student',(int)($this->currentStudentId()??0),ConsentPurposeRegistry::STUDENT_RECORDING,'recording_notice_declined',$this->reason(ConsentPurposeRegistry::STUDENT_RECORDING),0);
         return $result;
     }
 

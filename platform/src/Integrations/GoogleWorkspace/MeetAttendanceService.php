@@ -246,7 +246,7 @@ final class MeetAttendanceService {
             $this->clearAlert($classroom,'attendance_intake_failed');
             return 'ingested';
         }catch(\Throwable $error){
-            $this->alert($classroom,'attendance_intake_failed',get_class($error),$error->getMessage());
+            $this->alert($classroom,'attendance_intake_failed',get_class($error),'lesson '.(string)($classroom->lesson_id??'').' · '.$error->getMessage());
             $this->repository->updateParticipantSession((int)$row->id,array(
                 'mapping_state'=>'intake_failed','mapped_role'=>$verified?$role:null,'mapped_participant_id'=>$participantId,
             ),array('id'=>(int)$row->id));

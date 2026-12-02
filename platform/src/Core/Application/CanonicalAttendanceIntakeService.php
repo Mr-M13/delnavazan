@@ -352,6 +352,11 @@ final class CanonicalAttendanceIntakeService {
             // The admitted case freezes the rule version of the policy that covers its occurrence, so
             // an occurrence before the next cutover keeps the rule it was actually admitted under.
             $ruleVersion=(string)($policy->rule_version??'');
+            // A policy row is immutable, so a build that cannot assess its version jams the case
+            // forever. Fail with a mapped code that names the control instead of the rule's generic
+            // exception, so the alert and the operator sentence can point at the cutover.
+            if(CanonicalAttendanceRule::policy($ruleVersion)===null)
+                throw new \InvalidArgumentException('attendance_rule_version_unknown');
             $window=CanonicalAttendanceRule::window((string)$version->starts_at_utc,(string)$version->ends_at_utc,$ruleVersion);
             $now=gmdate('Y-m-d H:i:s');
             $id=$this->repository->insertCase(array(
@@ -390,7 +395,7 @@ final class CanonicalAttendanceIntakeService {
     private function assessAndDecide(object $case,?object $lesson):array{
         // Cases admitted under the retired identity rule keep their own frozen assessment so their
         // evidence, decisions and settlement stay internally consistent.
-        if((string)($case->rule_version??'')==='canonical_attendance_overlap_v2')return $this->assessLegacyAndDecide($case,$lesson);
+        if(CanonicalAttendanceRule::isLegacy((string)($case->rule_version??'')))return $this->assessLegacyAndDecide($case,$lesson);
         $lesson??=$this->lessons->lesson((int)$case->lesson_id,true);
         $evidence=$this->repository->evidenceForCase((int)$case->id,true);
         // The liaison/organizer is excluded once, at provider ingestion: its sessions never become

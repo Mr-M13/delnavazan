@@ -140,8 +140,8 @@ $authority->recordOwnStudentChoice(ConsentPurposeRegistry::STUDENT_RESEARCH, 'op
 // cover. Requesting capture here would create an extra recording, so this block asserts the rule at
 // the policy level instead of writing one.
 dzn_ra_assert((new \Delnavazan\Platform\Core\Application\RecordingConsentPolicy())->evaluate(array(
-    'lesson_found' => true, 'lesson_state' => 'authorised', 'teacher_found' => true,
-    'teacher_terms' => 'accepted', 'teacher_recording' => 'allow',
+    'lesson_found' => true, 'lesson_canonical' => true, 'lesson_authorised' => true,
+    'teacher_terms_current' => true, 'teacher_recording_current' => true,
     'teacher_policy_current' => true, 'student_found' => true,
     'student_capacity' => 'minor', 'guardian_required' => true,
     'guardian_authority_valid' => false, 'guardian_recording_current' => false,

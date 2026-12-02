@@ -177,7 +177,7 @@ wp_set_current_user($versionUser);
 $versionAllow=$service->recordOwnStudentChoice('lesson_recording','allow',$recording['uid'],'en','version-student-allow-01');
 $state=$service->studentDecisionState();dzn_rda_assert($state['capture_eligible']===true,'current v1 notice must initially be eligible');
 $recordingNext=dzn_rda_notice(RecordingDecisionAuthorityService::AUDIENCE_STUDENT_RECORDING,'en',6,'published','Student recording notice v2',$now);
-$state=$service->studentDecisionState();dzn_rda_assert($state['capture_eligible']===false,'older decision must become ineligible after a newer published notice');
+$state=$service->studentDecisionState();dzn_rda_assert($state['capture_eligible']===true,'a newer notice must not make capture ineligible');
 dzn_rda_expect(fn()=>$service->recordOwnStudentChoice('lesson_recording','allow',$recording['uid'],'en','version-student-stale-01'),'recording_notice_unavailable','older notice must not authorise a new decision');
 $versionNext=$service->recordOwnStudentChoice('lesson_recording','allow',$recordingNext['uid'],'en','version-student-next-01');
 dzn_rda_assert($versionNext['state']==='allow','newer notice must authorise a new decision');

@@ -58,7 +58,7 @@ $account=$ui->student('account','en');
 dzn_rda_ui_assert($account['recording']['decision']==='allow'&&!empty($account['recording']['decided_at']),'account must show the recording decision and date');
 dzn_rda_ui_assert(!empty($account['consent_active']),'account must report unified consent active');
 $accountHtml=dzn_rda_ui_render_student($account);
-dzn_rda_ui_assert(str_contains($accountHtml,'رضایت شما ثبت شده'),'account must show unified active consent');
+dzn_rda_ui_assert(str_contains($accountHtml,'ضبط کلاس برای همهٔ کلاس‌ها انجام می‌شود'),'account must state that every class is recorded');
 dzn_rda_ui_assert(str_contains($accountHtml,'پس گرفتن رضایت'),'opted-in student must expose withdraw-all');
 $service->recordOwnStudentChoice('research_model_training','withdraw',$researchNotice['uid'],'en','ui-runtime-research-02');
 $accountHtml=dzn_rda_ui_render_student($ui->student('account','en'));

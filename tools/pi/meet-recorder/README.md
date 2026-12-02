@@ -17,12 +17,17 @@ teach, and the platform's recording reconciliation raises the missing-recording 
 3. This agent polls `GET /wp-json/delnavazan-platform/v1/meet/recorder/next` with its bearer token,
    receives the join URI, opens it in the signed-in `chromium-classroom` profile over the
    loopback DevTools protocol (CDP), clicks **Join**, waits for the in-call UI (recording starts),
-   reports `joined`, stays `DZN_LEAVE_AFTER` seconds, then leaves.
-4. Google keeps recording while the teacher/student remain, so a short stay is enough. A total
-   dropout followed by a teacher rejoin creates a new request and starts a new recording. Set
-   `DZN_LEAVE_AFTER` to the full class length if you prefer the organizer to stay.
-5. One companion joins one class at a time: while it is staying in a call it is not polling, so a
-   second class that starts within `DZN_LEAVE_AFTER` seconds is picked up when that stay ends.
+   reports `joined`, then leaves as soon as Meet shows the recording indicator.
+4. Google keeps recording while the teacher/student remain, so the organizer only has to be present
+   until recording is confirmed. The agent polls the indicator every 2 s, stays a short grace
+   (`DZN_LEAVE_GRACE`, default 8 s) after it appears, and leaves — normally within ~20 s of joining.
+   It never stays longer than `min(DZN_LEAVE_AFTER, DZN_RECORDING_CONFIRM_TIMEOUT)` (40 s by
+   default) even if the indicator is never seen, and it reports which branch happened
+   (`recorder_left_call_after_recording_confirmed` or `recorder_left_call_recording_unconfirmed`).
+   This matters for layout: a third participant makes Meet tile the call, so the Teacher and
+   Student see each other smaller for as long as the organizer is present.
+5. One companion joins one class at a time: while it is in a call it is not polling, so a second
+   class that starts during that short stay is picked up when the stay ends.
 
 ## One-time installation
 

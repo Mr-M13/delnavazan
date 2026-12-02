@@ -77,10 +77,11 @@ final class MeetRecorderQueue {
     /**
      * Coalesce one pending companion join for the classroom.
      *
-     * Only a classroom that is expected to record is enqueued; a cancelled classroom or a disabled
-     * recording is skipped. A classroom whose earlier recording already completed is still
-     * eligible, because an in-window rejoin is a new call. Repeated joins update the same pending
-     * request instead of creating a burst of companion joins.
+     * Every live classroom is enqueued, whatever its recording state: the organizer is also the
+     * account that opens a space which gates entry, so a class whose recording was declined still
+     * needs the companion at the door. Only a cancelled classroom is skipped. A classroom whose
+     * earlier recording already completed is still eligible, because an in-window rejoin is a new
+     * call. Repeated joins update the same pending request instead of creating a burst of joins.
      *
      * @return array<string,mixed>
      */
@@ -89,7 +90,9 @@ final class MeetRecorderQueue {
         try{$classroom=$this->repository->classroom($classroomId);}
         catch(\Throwable){return array();}
         if(!$classroom||(string)$classroom->classroom_state==='cancelled')return array();
-        if(!in_array((string)$classroom->recording_state,array('configured','recorded'),true))return array();
+        // The companion is the only organizer account, and a Meet space that gates entry admits
+        // nobody without it. A class whose recording was declined still needs the organizer at the
+        // door, so a disabled recording is not a reason to skip the join.
         $kind=preg_match('/^[a-z0-9_]{2,32}$/D',$kind)===1?$kind:'lesson';
         $trigger=preg_match('/^[a-z0-9_]{2,32}$/D',$trigger)===1?$trigger:'portal_join';
         $result=$this->locked(function() use($classroomId,$kind,$trigger):array{

@@ -75,9 +75,15 @@ auto-recording requirement; the Teacher stays a co-host on any device.
   `dzn_meet_recorder_token` option disables them.
 - Device side: `tools/pi/meet-recorder/` holds the agent, its systemd unit and its runbook. The agent
   drives the organizer profile over the **loopback** DevTools protocol (port 9222, never exposed),
-  clicks Join, confirms the in-call UI, and reports the result. It then watches for Meet's recording
-  indicator and leaves as soon as it appears (a short `DZN_LEAVE_GRACE`, default 8 s, and never
-  longer than 40 s by default). Google keeps recording while the Teacher and Student remain.
+  clicks Join, confirms the in-call UI, and reports the result. It then holds the door — clicking
+  **Admit** whenever Meet shows a participant waiting — until the recording indicator appears (a
+  short `DZN_LEAVE_GRACE`, default 8 s, then it leaves; never longer than 40 s by default), both
+  participants are inside with nobody waiting, or the `DZN_ADMIT_HOLD_SECONDS` cap (150 s) is
+  reached. Google keeps recording while the Teacher and Student remain.
+  It arrives for every class, including one whose Student declined recording, because a space can
+  gate entry and the organizer is the only account that can let anyone in. A classroom #110 incident
+  showed exactly that: a healthy, schedule-matched space, four portal links and zero participant
+  sessions, until the organizer entered by hand.
   Leaving promptly is deliberate: a third participant makes Meet tile the call, so the Teacher and
   Student see each other in a smaller frame for as long as the organizer stays.
 - Governance exception: browser automation is forbidden **inside the platform plugin** for the Meet

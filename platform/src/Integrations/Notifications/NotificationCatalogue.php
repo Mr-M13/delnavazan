@@ -690,7 +690,7 @@ final class NotificationCatalogue {
             'consent.teacher_required.teacher'=>array(
                 'label'=>'Teacher Consent Required','template'=>'consent_required','audience'=>'teacher','channels'=>array('email','website'),'review'=>array(),
                 'variables'=>array('teacher','teacher_portal_url'),
-                'fa_subject'=>'لطفاً شرایط کار ضبط‌شده و انتخاب پژوهش را بررسی کنید',
+                'fa_subject'=>'شرایط ضبط و انتخاب پژوهش',
                 'fa_email'=>"درود {{teacher}}،\n\nهمهٔ کلاس‌ها برای کنترل کیفیت آموزش و حل اختلاف ضبط می‌شوند. برای ادامهٔ همکاری لازم است شرایط کار ضبط‌شده و انتخاب خود دربارهٔ پژوهش را در پرتال مدرس بررسی کنید.\n\nبررسی و ثبت انتخاب‌ها:\n{{teacher_portal_url}}\n\nبا احترام، دلنوازان",
                 'fa_portal'=>'برای ادامهٔ همکاری، شرایط کار ضبط‌شده و انتخاب پژوهش را در پرتال مدرس بررسی کنید.',
                 'en_subject'=>'Please review your recorded-work terms and research choice',

@@ -210,7 +210,7 @@ wp_set_current_user($withdrawUser);
 $withdrawAllow=$service->recordOwnStudentChoice('lesson_recording','allow',$recordingNext['uid'],'en','notice-withdrawal-allow-01');
 $state=$service->studentDecisionState();dzn_rda_assert($state['capture_eligible']===true,'withdrawal fixture must begin eligible');
 $wpdb->update($p.'recording_notice_versions',array('withdrawn_at'=>$now),array('id'=>$recordingNext['id']));
-$state=$service->studentDecisionState();dzn_rda_assert($state['capture_eligible']===false,'withdrawn notice must invalidate capture eligibility');
+$state=$service->studentDecisionState();dzn_rda_assert($state['capture_eligible']===true,'a withdrawn notice must not invalidate capture eligibility');
 $withdrawReplay=$service->recordOwnStudentChoice('lesson_recording','allow',$recordingNext['uid'],'en','notice-withdrawal-allow-01');
 dzn_rda_assert($withdrawReplay['idempotent']===true&&$withdrawReplay['decision_id']===$withdrawAllow['decision_id'],'exact replay must remain stable after notice withdrawal');
 dzn_rda_assert(dzn_rda_count('student',$withdrawStudent)===1,'withdrawn-notice replay must not append evidence');

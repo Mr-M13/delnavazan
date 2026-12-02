@@ -308,10 +308,11 @@ dzn_ra_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}reco
 dzn_ra_assert((string) $wpdb->get_var($wpdb->prepare("SELECT disposition_state FROM {$p}recordings WHERE id=%d", $withdrawRecording['recording_id'])) === 'none', 'a recording decline must not dispose of the recording');
 dzn_ra_event($control, dzn_ra_media_payload((string) $withdrawRow->uid, hash('sha256', 'withdraw-media'), hash('sha256', 'withdraw-sha'), $bytes));
 dzn_ra_assert((string) $wpdb->get_var($wpdb->prepare("SELECT lifecycle_state FROM {$p}recordings WHERE id=%d", $withdrawRecording['recording_id'])) !== RecordingLifecycle::QUARANTINED, 'a recording decline must not quarantine the media');
-$granted = (new RecordingPlaybackGrantService())->issueForRecording((string) $withdrawRow->uid, 'runtime');
-dzn_ra_assert(!empty($granted), 'a declined recording stays available for quality review');
-$granted = (new RecordingPlaybackGrantService())->issueForRecording((string) $recording->uid, 'runtime');
-dzn_ra_assert(!empty($granted), 'a decline must not revoke already archived playback');
+$granted=(new RecordingPlaybackGrantService())->issueForRecording((string)$recording->uid,'runtime');
+dzn_ra_assert(!empty($granted),'a decline must not revoke already archived playback');
+$denial='';
+try{(new RecordingPlaybackGrantService())->issueForRecording((string)$withdrawRow->uid,'runtime');}catch(\Throwable $error){$denial=$error->getMessage();}
+dzn_ra_assert(str_contains($denial,'recording_not_archived'),'a live recording is denied for being unarchived, never for the decline');
 wp_set_current_user(1);
 
 // A new request after a decline is still authorised: capture never depends on the decision.

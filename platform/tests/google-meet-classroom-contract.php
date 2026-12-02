@@ -238,4 +238,30 @@ $runbook = $read('docs/MEET-RECORDING-RUNBOOK.md');
 $check('the runbook records that the Meet API has no audio field', str_contains($runbook, 'SpaceConfig') && str_contains($runbook, 'no audio, noise-cancellation or Studio sound field'));
 $check('the runbook records the per-device caveat', str_contains($runbook, 'per account *and* per device'));
 
+// A participant must never be handed a host-gated Calendar space when the central classroom is
+// unusable: that link opens Google's own waiting room, and only a human on the organizer account
+// can admit from it. The join resolver repairs the classroom at the moment of need (a reschedule
+// hook or a co-host assignment may have failed out of band) and then fails closed.
+$joinResolver = $read('platform/src/Integrations/GoogleWorkspace/MeetClassroomJoinService.php');
+$check('the join resolver proves the participant before any repair', str_contains($joinResolver, 'authorisedLessonContext'));
+$check('the join resolver repairs a missing or stale classroom at join time', str_contains($joinResolver, 'repairLessonClassroom') && str_contains($joinResolver, 'ensureForLesson'));
+$check('a join-time repair only runs when the central organizer is configured', str_contains($joinResolver, 'GoogleWorkspaceClassroomService::configured()'));
+$check('an unusable central classroom fails closed instead of falling back', str_contains($joinResolver, "throw new \\InvalidArgumentException('portal_capability_unknown')"));
+$check('a failed join-time repair raises one operator alert per classroom', str_contains($joinResolver, 'meet_classroom_not_ready_at_join') && str_contains($joinResolver, 'meet_classroom_missing_at_join'));
+$check('a successful join clears the stale join alerts', str_contains($joinResolver, 'clearJoinAlerts'));
+$teacherJoin = $read('platform/src/Integrations/TeacherClassJoinService.php');
+$studentJoin = $read('platform/src/Integrations/StudentClassJoinService.php');
+$check('the Teacher join uses the repairing resolver', str_contains($teacherJoin, "resolveForLesson(\$lessonUid,\$scheduleUid,'teacher')"));
+$check('the Student join uses the repairing resolver', str_contains($studentJoin, "resolveForLesson(\$lessonUid,\$scheduleUid,'student')"));
+$check('the Teacher join never serves a legacy link on top of a central row', !str_contains($teacherJoin, "hasActiveClassroomForLessonUid(\$lessonUid))throw"));
+$check('the Student join never serves a legacy link on top of a central row', !str_contains($studentJoin, "hasActiveClassroomForLessonUid(\$lessonUid))throw"));
+$teacherController = $read('platform/src/Integrations/TeacherClassJoinController.php');
+$studentController = $read('platform/src/Integrations/StudentClassJoinController.php');
+$check('the Teacher portal explains a classroom that is not prepared', str_contains($teacherController, "'classroom_preparing'"));
+$check('the Student portal explains a classroom that is not prepared', str_contains($studentController, "'classroom_preparing'"));
+$check('both portals distinguish an unconfirmed co-host', str_contains($teacherController, "'cohost_blocked'") && str_contains($studentController, "'cohost_blocked'"));
+$check('the Teacher portal has copy for the preparing state', str_contains($read('theme/inc/teacher-portal.php'), "'classroom_preparing'"));
+$check('the Student schedule has copy for the preparing state', str_contains($read('theme/template-parts/portal/schedule.php'), "'classroom_preparing'"));
+$check('a rescheduled class re-asserts its join policy', str_contains($read('platform/src/Integrations/GoogleWorkspace/GoogleWorkspaceClassroomService.php'), 'syncSpaceAccess((int)$classroom->id)'));
+
 echo "Google Meet classroom contract passed\n";

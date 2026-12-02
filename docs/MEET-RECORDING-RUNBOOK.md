@@ -193,8 +193,20 @@ detached), so the portal is the boundary, not the waiting room.
   `DZN_MEET_ACCESS_TYPE` to `TRUSTED`/`RESTRICTED` to tighten it.
 - To restore the waiting room, define `DZN_MEET_SPACE_MODERATION` as `ON` in `wp-config.php`. New and
   re-provisioned spaces pick it up immediately, and the five-minute worker converges booking spaces
-  at most hourly (audit `space_access_converged`).
+  at most hourly (audit `space_access_converged`). A rescheduled class re-asserts the policy in the
+  same request, so a lesson moved to "today" never inherits a waiting room.
 - Consequence to accept knowingly: anyone who has the Meet link can join without approval.
+
+**A join never degrades to the Calendar space.** Once the organizer is configured, pressing "Join"
+resolves the Delnavazan-owned space, and if that classroom is missing, still on an older schedule
+version or waiting on its co-host assignment, the join path repairs it inline
+(`MeetClassroomJoinService::resolveForLesson()`) and then fails closed with "the classroom is not
+ready yet" (*کلاس هنوز آماده نشده است*) plus one `meet_classroom_not_ready_at_join` /
+`meet_classroom_missing_at_join` operator alert. Serving the raw Calendar event instead would drop
+the Teacher or Student into Google's own waiting room, where only a human signed in as
+`classroom@delnavazan.com` can admit them. If that alert appears, check the alert row's detail (the
+provider exception), then `wp dzn-meet retry_classroom`, and as a last resort have the organizer join
+the meeting and admit the participant by hand.
 
 ## Attendance auto-confirmation
 

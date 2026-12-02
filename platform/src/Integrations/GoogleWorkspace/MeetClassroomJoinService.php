@@ -25,6 +25,40 @@ final class MeetClassroomJoinService {
     }
 
     public function forLesson(string $lessonUid,string $scheduleUid,string $role):?string{
+        $context=$this->authorisedLessonContext($lessonUid,$scheduleUid,$role);
+        return $context===null?null:$this->openForLesson($context);
+    }
+
+    /**
+     * Resolve the central link for a participant who is pressing Join right now.
+     *
+     * Returns null only when the central projection is not in use — the one case where the legacy
+     * Calendar reference is still the only link that exists. Once the organizer is configured, an
+     * unusable classroom is repaired inline, because the reschedule hook or the co-host assignment
+     * may have failed out of band. If it is still unusable this throws instead of letting the
+     * caller serve the Calendar space: that space is host-gated, so the participant would wait in a
+     * lobby that only a human on the organizer account could open.
+     *
+     * @throws \InvalidArgumentException when the central classroom cannot be prepared
+     */
+    public function resolveForLesson(string $lessonUid,string $scheduleUid,string $role):?string{
+        $context=$this->authorisedLessonContext($lessonUid,$scheduleUid,$role);
+        if($context===null)return null;
+        $uri=$this->openForLesson($context);
+        if($uri!==null){$this->clearJoinAlerts($context);return $uri;}
+        if(!GoogleWorkspaceClassroomService::configured())return null;
+        $this->repairLessonClassroom($context);
+        $uri=$this->openForLesson($context);
+        if($uri!==null){$this->clearJoinAlerts($context);return $uri;}
+        throw new \InvalidArgumentException('portal_capability_unknown');
+    }
+
+    /**
+     * Re-prove identity, ownership, canonical state and the join window before any provider work.
+     *
+     * @return array{lesson:object,schedule:object}|null
+     */
+    private function authorisedLessonContext(string $lessonUid,string $scheduleUid,string $role):?array{
         if(!in_array($role,array('teacher','student'),true))return null;
         $lessonUid=trim($lessonUid);$scheduleUid=trim($scheduleUid);
         if($lessonUid===''||$scheduleUid==='')return null;
@@ -37,10 +71,53 @@ final class MeetClassroomJoinService {
         PortalAccessPolicy::assertObject($role==='teacher'?'teacher_portal':'student_portal','lesson',(int)$lesson->id,$principal);
         if((int)$principal['id']!==($role==='teacher'?(int)$lesson->teacher_id:(int)$lesson->student_id))return null;
         if(!$this->withinWindow((string)$schedule->starts_at_utc,(string)$schedule->ends_at_utc))return null;
-        $classroom=$this->repository->activeClassroomForLesson((int)$lesson->id);
+        return array('lesson'=>$lesson,'schedule'=>$schedule);
+    }
+
+    private function openForLesson(array $context):?string{
+        $classroom=$this->repository->activeClassroomForLesson((int)$context['lesson']->id);
         if(!$classroom||!MeetCoHostRule::isReady((string)$classroom->classroom_state,(string)($classroom->cohost_state??'')))return null;
-        if((int)$classroom->schedule_version_id!==(int)$schedule->id)return null;
+        if((int)$classroom->schedule_version_id!==(int)$context['schedule']->id)return null;
         return $this->openUri($classroom);
+    }
+
+    /**
+     * Idempotent repair at the moment of need: `ensureForLesson()` recreates a missing classroom,
+     * re-points a classroom left on an older schedule version, and retries a pending co-host
+     * assignment. Failures are recorded as one operator alert per classroom.
+     */
+    private function repairLessonClassroom(array $context):void{
+        $lessonId=(int)$context['lesson']->id;
+        $hadClassroom=$this->repository->activeClassroomForLesson($lessonId)!==null;
+        try{
+            (new GoogleWorkspaceClassroomService($this->repository))->ensureForLesson($lessonId,(int)$context['schedule']->id);
+        }catch(\Throwable $error){
+            $this->raiseJoinAlert($lessonId,$hadClassroom,$error);
+        }
+    }
+
+    private function raiseJoinAlert(int $lessonId,bool $hadClassroom,\Throwable $error):void{
+        try{
+            if(function_exists('do_action'))do_action('dzn_meet_join_provisioning_failed',$lessonId,get_class($error),$error->getMessage());
+            $classroom=$this->repository->activeClassroomForLesson($lessonId);
+            if(!$classroom)return;
+            (new MeetAlertService($this->repository))->raise(
+                (int)$classroom->id,
+                $hadClassroom?'meet_classroom_not_ready_at_join':'meet_classroom_missing_at_join',
+                get_class($error),
+                $error->getMessage()
+            );
+        }catch(\Throwable){}
+    }
+
+    private function clearJoinAlerts(array $context):void{
+        try{
+            $classroom=$this->repository->activeClassroomForLesson((int)$context['lesson']->id);
+            if(!$classroom)return;
+            $alerts=new MeetAlertService($this->repository);
+            $alerts->resolve((int)$classroom->id,'meet_classroom_not_ready_at_join');
+            $alerts->resolve((int)$classroom->id,'meet_classroom_missing_at_join');
+        }catch(\Throwable){}
     }
 
     public function forBooking(string $confirmationUid,string $role):?string{

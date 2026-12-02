@@ -22,11 +22,11 @@ final class StudentClassJoinService {
         if($lessonUid===''||$scheduleUid==='')throw new \InvalidArgumentException('portal_object_not_portal_visible');
         if(class_exists('Delnavazan\\Platform\\Integrations\\GoogleWorkspace\\MeetClassroomJoinService')){
             $centralService=new \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetClassroomJoinService();
-            $central=$centralService->forLesson($lessonUid,$scheduleUid,'student');
+            // The resolver repairs a missing or stale central classroom at the moment of need and
+            // fails closed when it still cannot be prepared. A host-gated Calendar space must never
+            // be served instead: the participant would wait behind an admit button nobody can press.
+            $central=$centralService->resolveForLesson($lessonUid,$scheduleUid,'student');
             if($central!==null)return $central;
-            // A central row that is blocked, provisioning or missing its vaulted link must never
-            // fall through to a legacy teacher-owned Meet link.
-            if($centralService->hasActiveClassroomForLessonUid($lessonUid))throw new \InvalidArgumentException('portal_capability_unknown');
         }
         $principal=(new PortalPrincipalResolver())->resolve('student');
         global $wpdb;$p=$wpdb->prefix.'dzn_';

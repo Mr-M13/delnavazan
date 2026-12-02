@@ -114,7 +114,8 @@ $check('retraction is not acknowledged while the organizer is unavailable', str_
 
 $check('join window is the shared 30/30 policy', str_contains($join, 'ParticipantJoinWindow::contains') && !str_contains($join, 'EARLY_SECONDS=3600') && !str_contains($join, 'LATE_SECONDS=7200'));
 $check('readiness has a controlled state and reason', str_contains($join, 'function readinessForRow') && str_contains($join, "'classroom_provisioning'") && str_contains($join, "'reference_missing'"));
-$check('blocked central rows cannot fall through to legacy links', str_contains($teacherJoin, 'hasActiveClassroomForLessonUid') && str_contains($studentJoin, 'hasActiveClassroomForLessonUid') && str_contains($bookingJoin, 'hasActiveClassroomForBookingUid') && str_contains($join, "classroom_state<>'cancelled'"));
+$check('lesson joins cannot fall through to a legacy link when the central row is unusable', str_contains($teacherJoin, 'resolveForLesson') && str_contains($studentJoin, 'resolveForLesson') && str_contains($join, "throw new \\InvalidArgumentException('portal_capability_unknown')") && str_contains($join, 'repairLessonClassroom'));
+$check('booking joins still refuse a legacy link on top of a central row', str_contains($bookingJoin, 'hasActiveClassroomForBookingUid') && str_contains($join, "classroom_state<>'cancelled'"));
 
 // Recording companion: every authenticated portal join requests exactly one organizer web join.
 $recorderQueue = $read('src/Integrations/GoogleWorkspace/MeetRecorderQueue.php');

@@ -324,6 +324,9 @@ final class GoogleWorkspaceClassroomService {
             'version'=>(int)$classroom->version+1,'updated_at'=>$now,'updated_by'=>0,
         ),array('id'=>(int)$classroom->id));
         $this->audit((int)$classroom->id,'update','ready',null,$event);
+        // A rescheduled class keeps the same space. Re-assert the join policy now so a lesson moved
+        // to "today" can never inherit a waiting room from an older default.
+        try{$this->syncSpaceAccess((int)$classroom->id);}catch(\Throwable){}
         $fresh=$this->repository->classroom((int)$classroom->id);
         return $this->result($fresh,$references,false);
     }
@@ -505,11 +508,13 @@ final class GoogleWorkspaceClassroomService {
     }
 
     /**
-     * Converge the join policy of a classroom that has no Lesson to sync (a booking confirmation).
+     * Converge the join policy of one classroom space (booking or term).
      *
-     * Booking spaces are provisioned ahead of the intro class, so one created before the moderation
-     * default changed would otherwise keep its waiting room. Runs at most hourly per classroom: a
-     * successful convergence refreshes `updated_at`, which the worker uses as its guard.
+     * Booking spaces are provisioned ahead of the intro class, and a rescheduled term class keeps
+     * its original space, so a space created before the moderation default changed would otherwise
+     * keep its waiting room. Runs at most hourly per classroom from the worker: a successful
+     * convergence refreshes `updated_at`, which the worker uses as its guard. A reschedule calls it
+     * directly so a class moved to "today" is never left behind an admit button.
      */
     public function syncSpaceAccess(int $classroomId):array{
         $classroom=$this->repository->classroom($classroomId);

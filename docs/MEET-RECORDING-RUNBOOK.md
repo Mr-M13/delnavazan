@@ -256,3 +256,27 @@ by an integration stall.
   invitation cannot be prepared (for example the Teacher is no longer available), the classroom
   raises the `intro_preparation_stalled` Meet alert instead of failing silently. Retry it from the
   Enrolment workspace.
+
+## Term classes: completed by default, Teacher confirms
+
+The same owner policy applies to the weekly lessons inside a Term, with one difference: a Term
+lesson is completed by default as soon as the automated worker reaches it after the scheduled end,
+even when the Google Meet evidence never proved two-person presence.
+
+- **Missing evidence does not hold the class back.** An `open` or `ready_for_review` attendance case
+  is an absence of proof, not a contradiction, so it no longer blocks the presumed completion. The
+  only state that still blocks is `settlement_pending`, because canonical authority is being written
+  for that case at that moment. A **conflicting** report still blocks until it is settled, closed
+  without change or adjudicated.
+- **The presumption never charges.** It is a lifecycle fact only
+  (`canonical_lesson_presumed_completed`), so Finance keeps the lesson in
+  `presumed_completion_review` (pending, blocking) instead of paying it.
+- **The Teacher finishes the job.** Inside the seven-day manual window the Teacher Portal still shows
+  the delivery confirmation for a presumed lesson, and it now accepts the ordinary Google Meet
+  failures — fewer than two participants observed (`participants_below_two`), presence under the
+  1200 s threshold (`presence_below_threshold`) and a session whose leave instant never arrived
+  (`open_interval`). Confirming records verified delivery and captures Finance through the normal
+  completion-proof seam.
+- **Contradictions stay with the administrator.** An impossible or invalid interval, late evidence,
+  a duplicate event, a mismatched identity or a canonical truth conflict is never resolved by a
+  Teacher confirmation; it remains in the attendance review queue.

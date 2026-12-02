@@ -13,10 +13,16 @@ use Delnavazan\Platform\Core\Infrastructure\Repository\{
  * Interim Lesson completion policy (Delnavazan Live Class compatible).
  *
  * A scheduled occurrence stays `authorised` until its canonical UTC end. After that, an occurrence
- * with no recorded outcome, no unresolved attendance review and no conflicting report may be
- * presumed completed. The presumption is a Lesson lifecycle fact only: it is deliberately NOT a
- * Phase-O `delivered` outcome, so it never claims independently verified attendance and cannot by
- * itself make a Lesson payable.
+ * with no recorded outcome and no conflicting report is presumed completed. The presumption is a
+ * Lesson lifecycle fact only: it is deliberately NOT a Phase-O `delivered` outcome, so it never
+ * claims independently verified attendance and cannot by itself make a Lesson payable.
+ *
+ * An `open` or `ready_for_review` attendance case is an absence of proof, not a contradiction of
+ * delivery, so it no longer holds the occurrence back: the owner policy is to assume the class
+ * happened and let the Teacher confirm delivery (or an administrator adjudicate) afterwards, which
+ * upgrades the presumed lifecycle fact to verified delivery. A `settlement_pending` case is the one
+ * state that still blocks, because canonical authority is being written for it at that moment. Any
+ * conflicting report still blocks until it is settled, closed without change or adjudicated.
  *
  * The guard is provider-neutral. A future Live Class join/leave evidence source can submit claims
  * and evidence through the existing Phase-P intake authority; nothing here depends on Google Meet.
@@ -24,7 +30,8 @@ use Delnavazan\Platform\Core\Infrastructure\Repository\{
 final class CanonicalLessonCompletionPolicy {
     public const REASON_PRESUMED='canonical_lesson_presumed_completed';
     public const REASON_VERIFIED='canonical_lesson_completed';
-    private const UNRESOLVED_CASE_STATES=array('open','ready_for_review','settlement_pending');
+    /** Only an in-flight settlement blocks silence-based completion; see the class docblock. */
+    private const UNRESOLVED_CASE_STATES=array('settlement_pending');
 
     public function __construct(
         private ?CanonicalLessonAuthorityRepository $lessons=null,

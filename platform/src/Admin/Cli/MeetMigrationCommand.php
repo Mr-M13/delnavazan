@@ -33,7 +33,8 @@ final class MeetMigrationCommand {
         \WP_CLI::log('Failed booking projections: '.(int)($report['counts']['failed_booking_projections']??0));
         \WP_CLI::log('Blocked/failed classrooms: '.(int)($report['counts']['blocked_or_failed_classrooms']??0));
         \WP_CLI::log('Automatic discovery: '.(!empty($report['automatic_reconciliation'])?$report['automatic_reconciliation']:'disabled'));
-        \WP_CLI::log('Open recording alerts: '.count($repository->alerts('open',200)));
+        \WP_CLI::log('Open Meet alerts: '.count($repository->alerts('open',200)));
+        \WP_CLI::log('Organizer liaisons: '.count((new \Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalAttendanceRepository())->liaisonDigests('google_meet')).' (an account bound here is excluded from presence)');
         \WP_CLI::log('Worker scheduled: '.(wp_next_scheduled(\Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceWorker::HOOK)?'yes':'no'));
         \WP_CLI::log('Booking projection worker scheduled: '.(wp_next_scheduled(\Delnavazan\Platform\Integrations\BookingCalendarProjectionWorker::HOOK)?'yes':'no'));
         \WP_CLI::log('Provider evidence actor: '.(ProviderEvidenceSystemActor::isConfigured()?'ready':'unconfigured'));

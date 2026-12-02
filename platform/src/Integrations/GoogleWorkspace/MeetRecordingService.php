@@ -297,22 +297,8 @@ final class MeetRecordingService {
     }
 
     private function raiseAlert(int $classroomId,string $code,string $detail,?string $detailText=null):void{
-        if($this->repository->openAlert($classroomId,$code))return;
-        try{
-            $this->repository->insertAlert(array(
-                'uid'=>Identifier::uid(),'classroom_id'=>$classroomId,'alert_code'=>$code,
-                'detail_code'=>$detail,'detail_text'=>$detailText!==null?substr($detailText,0,255):null,
-                'state'=>'open','created_at'=>gmdate('Y-m-d H:i:s'),
-                'acknowledged_at'=>null,'acknowledged_by'=>null,
-            ));
-            if(function_exists('do_action'))do_action('dzn_meet_recording_alert',$classroomId,$code,$detail,$detailText);
-            if(function_exists('wp_mail')&&function_exists('get_option')){
-                $to=(string)get_option('admin_email');
-                if($to!==''&&function_exists('is_email')&&is_email($to)){
-                    wp_mail($to,'Delnavazan recording alert','Classroom #'.$classroomId.' · '.$code.' · '.$detail.($detailText?' · '.$detailText:'').'\n\nOpen Settings → Integrations for the recording health report.');
-                }
-            }
-        }catch(\Throwable){}
+        // One shared channel: recording and attendance alerts dedupe, page and resolve alike.
+        (new MeetAlertService($this->repository))->raise($classroomId,$code,$detail,$detailText);
     }
 
     private function references(object $classroom):?array{

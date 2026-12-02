@@ -123,11 +123,13 @@ final class GoogleWorkspaceWorker {
             }
             // 4. Reconcile ended classrooms: official recording artifacts and participant sessions.
             foreach($repository->dueReconciliation(10) as $classroom){
-                try{
-                    $recording=(new MeetRecordingService($repository))->reconcileClassroom((int)$classroom->id);
-                    $record=is_array($recording)&&!empty($recording['reconciled'])?($recording['conference_record_id']??null):null;
-                    if($record!==null)(new MeetAttendanceService($repository))->reconcileClassroom((int)$classroom->id);
-                }catch(\Throwable $error){do_action('dzn_meet_reconciliation_failed',(int)$classroom->id,get_class($error));}
+                // Recording and attendance are independent facts. A Drive permission, vault or
+                // artifact failure must never stop participant evidence from being ingested; the
+                // conference record is stored before any artifact verification runs.
+                try{(new MeetRecordingService($repository))->reconcileClassroom((int)$classroom->id);}
+                catch(\Throwable $error){do_action('dzn_meet_reconciliation_failed',(int)$classroom->id,get_class($error));}
+                try{(new MeetAttendanceService($repository))->reconcileClassroom((int)$classroom->id);}
+                catch(\Throwable $error){do_action('dzn_meet_attendance_reconciliation_failed',(int)$classroom->id,get_class($error));}
             }
         }finally{
             self::releaseLock();

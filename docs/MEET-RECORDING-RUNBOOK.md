@@ -210,6 +210,16 @@ simultaneously present for 1200 seconds (20 minutes)** inside `[start − 30 min
   `recorder_join` event (nearest signed-in arrival inside the same 180 s tolerance, 30 s distinct
   margin) and stores it once as a `liaison` mapping. That account is never counted. Until the binding
   succeeds, the class defers to manual review instead of risking a two-person false positive.
+  A Teacher or Student account is never eligible for this binding; if an earlier run bound one, the
+  binding is revoked automatically (`attendance_liaison_revoked`) and re-learned on the next
+  reconciliation, because excluding a participant can make the two-person threshold unreachable.
+- **Repeated observations add evidence.** Each Meet session is polled more than once — first while it
+  is still open, then again after it ends. Every distinct `(account, join, leave)` reading is ingested
+  as its own evidence row and the assessment unions them, so a class that was still in progress at the
+  first poll still settles once the leave instant is known.
+- **A stall is visible.** An unprovisioned provider-evidence actor, an unattributable organizer, and a
+  rejected intake each raise one deduplicated alert per classroom (Settings → Integrations and
+  `wp dzn-meet status`), instead of leaving the session row silently deferred.
 - **Everything else is manual.** One participant, a short overlap, an open interval (no leave time), a
   cancelled class, a conflicting recorded outcome or a closed Term produce an
   anomaly/review case and never auto-settle. Teacher or Student reports to the administrator follow

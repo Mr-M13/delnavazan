@@ -10,9 +10,9 @@ use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalAttendanceRepos
  * A booking-linked introductory Lesson is created only after an outcome is recorded, so the
  * ordinary Phase-P path can never see the occurrence. This adapter therefore re-assesses the
  * durable participant sessions against the same locked `CanonicalAttendanceRule` used for
- * standard classes and, only when the exact Teacher and Student resolve through verified
- * mappings and the qualifying overlap reaches the same threshold, records the delivered
- * introductory outcome through `PostIntroPreparationService`.
+ * standard classes: presence, not identity — two or more participants other than the
+ * organizer/liaison present together for the threshold inside the class window. A verified
+ * mapping only labels a participant; it is not required for the class to count as delivered.
  *
  * The caller never supplies an assessment: the service re-reads the classroom, confirmation,
  * sessions and identity registry, waits until the post-class window has closed, and never
@@ -26,12 +26,14 @@ final class MeetIntroAttendanceService {
         private ?GoogleWorkspaceRepository $repository=null,
         private ?PostIntroRepository $postIntro=null,
         private ?CanonicalAttendanceRepository $identities=null,
-        private ?PostIntroPreparationService $preparation=null
+        private ?PostIntroPreparationService $preparation=null,
+        private ?MeetAlertService $alerts=null
     ){
         $this->repository??=new GoogleWorkspaceRepository();
         $this->postIntro??=new PostIntroRepository();
         $this->identities??=new CanonicalAttendanceRepository();
         $this->preparation??=new PostIntroPreparationService();
+        $this->alerts??=new MeetAlertService($this->repository);
     }
 
     /**
@@ -61,7 +63,10 @@ final class MeetIntroAttendanceService {
             $record=$this->repository->conferenceRecordForClassroom((int)$classroom->id);
             if(!$record)return array('state'=>'conference_record_required','retry'=>false);
             $existing=$this->postIntro->outcomeByBooking((int)$confirmation->booking_request_id);
-            if($existing)return array('state'=>'already_recorded','outcome'=>(string)$existing->outcome,'retry'=>false);
+            if($existing){
+                $this->clearAlerts((int)$classroom->id);
+                return array('state'=>'already_recorded','outcome'=>(string)$existing->outcome,'retry'=>false);
+            }
 
             // Do not decide before the 15-minute post-class window closes: a late qualifying join
             // must be part of the same assessment, exactly as it is for a standard occurrence.
@@ -72,11 +77,25 @@ final class MeetIntroAttendanceService {
             // companion join and no learned liaison, the organizer could be mistaken for a second
             // participant. Defer to the next reconciliation instead of guessing.
             if(!$this->identities->liaisonDigests(self::PROVIDER)&&$this->repository->recorderJoinedAt((int)$classroom->id)!==null){
+                $this->alerts->raise(
+                    (int)$classroom->id,
+                    'attendance_liaison_unresolved',
+                    'recorder_join_without_liaison',
+                    'The recording companion joined but no attendee account could be correlated as its organizer, so introductory presence cannot be counted.'
+                );
                 return array('state'=>'liaison_unresolved','retry'=>true);
             }
             $assessment=$this->assess($classroom,$confirmation,(int)$record->id);
             if(empty($assessment['eligible']))return array('state'=>'not_eligible','retry'=>false,'assessment'=>$assessment);
-            if(!ProviderEvidenceSystemActor::isConfigured())return array('state'=>'actor_unconfigured','retry'=>true,'assessment'=>$assessment);
+            if(!ProviderEvidenceSystemActor::isConfigured()){
+                $this->alerts->raise(
+                    (int)$classroom->id,
+                    'attendance_actor_unconfigured',
+                    'provider_evidence_system_actor_missing',
+                    'Provision the provider evidence system actor (wp dzn-meet provision) so introductory attendance can be recorded automatically.'
+                );
+                return array('state'=>'actor_unconfigured','retry'=>true,'assessment'=>$assessment);
+            }
 
             $evidence=array(
                 'provider_code'=>self::PROVIDER,
@@ -103,9 +122,11 @@ final class MeetIntroAttendanceService {
                 });
             }catch(\Throwable $error){
                 do_action('dzn_intro_attendance_auto_failed',(int)$classroom->id,get_class($error),(string)$error->getMessage());
+                $this->alerts->raise((int)$classroom->id,'attendance_intake_failed',get_class($error),$error->getMessage());
                 return array('state'=>'settlement_failed','retry'=>true,'assessment'=>$assessment,'error'=>get_class($error));
             }
             $this->auditDelivered($confirmation,$classroom,$assessment,$evidence,$auditActor);
+            $this->clearAlerts((int)$classroom->id);
             return array(
                 'state'=>'delivered','retry'=>false,
                 'outcome_id'=>(int)($recorded['outcome_id']??0),
@@ -117,7 +138,13 @@ final class MeetIntroAttendanceService {
         }
     }
 
-    /** @return array<string,mixed> */
+    /** Clear the two advisories this adapter raises once the outcome is recorded. */
+    private function clearAlerts(int $classroomId):void{
+        $this->alerts->resolve($classroomId,'attendance_liaison_unresolved');
+        $this->alerts->resolve($classroomId,'attendance_actor_unconfigured');
+        $this->alerts->resolve($classroomId,'attendance_intake_failed');
+    }
+
     /**
      * Presence-based introductory assessment: two or more participants other than the
      * organizer/liaison, simultaneously present for the locked threshold inside the class window.

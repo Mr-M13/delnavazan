@@ -37,7 +37,12 @@ $assert(str_contains($authority, "canonical_lesson_presumed_completed"), 'The pr
 $assert(str_contains($authority, 'function presume('), 'Canonical Lesson authority must own presumption');
 $assert(str_contains($authority, 'CanonicalLessonCompletionPolicy'), 'Presumption must run the canonical completion guard');
 $assert(str_contains($policy, "REASON_PRESUMED='canonical_lesson_presumed_completed'"), 'The policy must lock the presumed reason');
-$assert(str_contains($policy, "UNRESOLVED_CASE_STATES=array('open','ready_for_review','settlement_pending')"), 'Unresolved attendance cases must block presumption');
+$assert(str_contains($policy, "UNRESOLVED_CASE_STATES=array('settlement_pending')"), 'Only an in-flight settlement may block presumption');
+// Owner policy (2026-12-02): an unresolved-but-non-contradictory attendance case is an absence of
+// proof, not a contradiction of delivery, so it must not stop the ended occurrence from being
+// presumed completed. The Teacher fallback and administrator review remain the correction paths.
+$assert(!str_contains($policy, "array('open','ready_for_review','settlement_pending')"), 'Missing automatic evidence must not block the default completion');
+$assert(str_contains($policy, "array('settled','closed_no_change','adjudicated')"), 'A conflicting report must still block presumption until it is resolved');
 $assert(str_contains($policy, 'delivery_outcome_exists'), 'An existing outcome must block presumption');
 $assert(str_contains($policy, 'attendance_conflict_unresolved'), 'A conflicting report must block presumption');
 $assert(str_contains($policy, 'occurrence_not_ended') && str_contains($policy, 'occurrence_not_started'), 'A future or running occurrence must never be presumed complete');
@@ -56,7 +61,7 @@ $repository = $read('src/Core/Infrastructure/Repository/CanonicalLessonAuthority
 $assert(str_contains($repository, 'canonical_lesson_delivery_outcomes d WHERE d.lesson_id=l.id'), 'Candidate selection must exclude Lessons that already have an outcome');
 $assert(str_contains($repository, 'v.applicable_slot=1 AND v.superseded_at IS NULL'), 'Candidate selection must exclude released or superseded schedule versions');
 $assert(str_contains($policy, 'occurrence_not_scheduled'), 'The guard must refuse a released occurrence');
-$assert(str_contains($repository, "c.state IN ('open','ready_for_review','settlement_pending')"), 'Candidate selection must exclude unresolved attendance reviews so a bounded batch cannot starve newer Lessons');
+$assert(str_contains($repository, "c.state='settlement_pending'"), 'Candidate selection must skip an occurrence whose settlement is in flight, so a bounded batch cannot presume it mid-write');
 
 // Late reports become append-only corrections, never deleted history.
 $assert(str_contains($delivery, 'function dispute('), 'A completed occurrence must support an explicit dispute correction');

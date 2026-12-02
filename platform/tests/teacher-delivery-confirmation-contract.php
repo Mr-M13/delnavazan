@@ -32,6 +32,12 @@ $assert(str_contains($confirmation, 'ManualAttendanceWindowRule::open') && str_c
 $fallback = $read('src/Core/Application/TeacherAttendanceFallbackRule.php');
 $assert(str_contains($confirmation, 'TeacherAttendanceFallbackRule::refusal') && str_contains($fallback, 'SAFE_ANOMALIES'), 'Missing or incomplete automatic evidence must expose the bounded Teacher fallback');
 $assert(str_contains($fallback, 'attendance_conflict_review_required') && str_contains($fallback, 'attendance_settlement_in_progress'), 'Conflicting evidence and a pending automatic settlement must stay with administrator review');
+// Owner policy (2026-12-02): Google Meet failing to prove two-person presence is missing evidence,
+// not a contradiction, so the Teacher who was present may complete the class.
+$assert(str_contains($fallback, "'participants_below_two'") && str_contains($fallback, "'presence_below_threshold'") && str_contains($fallback, "'open_interval'"), 'Unproven two-person presence must not block the Teacher fallback');
+$assert(!str_contains($fallback, "'impossible_interval'") && !str_contains($fallback, "'invalid_interval'") && !str_contains($fallback, "'late_evidence'"), 'Contradictory or late evidence must stay with administrator review');
+$assert(str_contains($confirmation, "in_array(\$state,array('authorised','completed'),true)"), 'A presumed-completed Lesson must still accept Teacher confirmation');
+$assert(str_contains($confirmation, "(string)\$lesson->lifecycle_state==='authorised'"), 'An already completed Lesson must never be completed twice');
 $assert(str_contains($confirmation, 'attendance_outcome_final'), 'A conflicting delivery outcome must block confirmation');
 $assert(str_contains($confirmation, 'already_automatic'), 'An already settled automatic outcome must be reported distinctly');
 $assert(str_contains($confirmation, 'recordTeacherConfirmedDelivery'), 'Confirmation must record the canonical delivered fact');

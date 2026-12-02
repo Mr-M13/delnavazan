@@ -20,8 +20,16 @@ final class PostIntroPreparationService {
     public const OUTCOME_TEACHER_CANCELLED = 'teacher_cancelled';
     public const OUTCOME_STUDENT_CANCELLED = 'student_cancelled';
     public const SOURCE_PROVIDER = 'provider_evidence';
+    /**
+     * Source of the owner-policy default: an ended introduction is treated as delivered once the
+     * short assessment deadline passes, so the continuation payment link never waits on provider
+     * evidence that may never arrive.
+     */
+    public const SOURCE_AUTOMATIC = 'automatic_completion';
     /** Source of an outcome corrected by an Administrator after it was recorded wrongly. */
     public const SOURCE_CORRECTION = 'admin_correction';
+    /** How long after the scheduled end the automatic completion policy waits for evidence. */
+    public const AUTOMATIC_COMPLETION_GRACE_SECONDS = 600;
 
     private PostIntroRepository $repository;
 
@@ -276,6 +284,32 @@ final class PostIntroPreparationService {
         if ((int) ($evidence['session_count'] ?? 0) < 1) throw new \InvalidArgumentException('intro_attendance_evidence_missing');
         $recorded = $this->recordOutcome($confirmation, self::OUTCOME_DELIVERED, '', self::SOURCE_PROVIDER, (int) get_current_user_id());
         return array_merge($recorded, array('source' => self::SOURCE_PROVIDER, 'provider_code' => 'google_meet'));
+    }
+
+    /**
+     * Record the owner-policy default completion for an ended introductory class.
+     *
+     * An introduction that ended is delivered unless the Teacher or an Administrator recorded a
+     * different outcome first, because the continuation payment link must never wait on provider
+     * evidence that may not settle. The caller attempts the provider-evidence assessment first, so
+     * this source appears only when no qualifying assessment existed at the deadline. A wrong
+     * completion is recoverable without a second payment: the Administrator schedules a replacement
+     * introduction, and `AdministratorIntroBookingService` never creates a payment obligation.
+     *
+     * It runs only under the dedicated post-intro automation principal — the same identity that
+     * already advances the preparation and sends the invitation — so no capability is widened.
+     *
+     * @return array{outcome_id:int,created:bool,state?:string,source:string,provider_code:string}
+     */
+    public function recordAutomaticCompletion(string $confirmationUid, string $key): array {
+        if (trim($key) === '') throw new \InvalidArgumentException('intro_attendance_command_key_required');
+        if ((int) get_current_user_id() < 1 || (int) get_current_user_id() !== PostIntroSystemActor::ensure()) throw new \RuntimeException('Unauthorized');
+        $confirmation = $this->repository->confirmationByUid($confirmationUid);
+        if (!$confirmation) throw new \InvalidArgumentException('intro_booking_not_found');
+        $note = 'Automatically recorded as delivered: the class ended and no qualifying Google Meet participant evidence was available within the '
+            . (self::AUTOMATIC_COMPLETION_GRACE_SECONDS / 60) . '-minute assessment deadline.';
+        $recorded = $this->recordOutcome($confirmation, self::OUTCOME_DELIVERED, $note, self::SOURCE_AUTOMATIC, (int) get_current_user_id());
+        return array_merge($recorded, array('source' => self::SOURCE_AUTOMATIC, 'provider_code' => 'google_meet'));
     }
 
     private function recordOutcome(object $confirmation, string $outcome, string $note, string $source, int $recordedBy): array {

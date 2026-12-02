@@ -15,7 +15,7 @@ use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalAttendanceRepos
  * mapping only labels a participant; it is not required for the class to count as delivered.
  *
  * The caller never supplies an assessment: the service re-reads the classroom, confirmation,
- * sessions and identity registry, waits until the post-class window has closed, and never
+ * sessions and identity registry, normally waits until the post-class window has closed, and never
  * replaces an existing manual outcome. It creates no canonical Phase-P case or Phase-O outcome.
  */
 final class MeetIntroAttendanceService {
@@ -39,9 +39,14 @@ final class MeetIntroAttendanceService {
     /**
      * Evaluate one booking classroom and record the delivered outcome when the evidence qualifies.
      *
+     * The automatic-completion deadline passes `$assessBeforeWindowEnd = true`: the owner policy
+     * records a delivered outcome ten minutes after the class ends regardless of attendance, so the
+     * evidence that is already durable is assessed first and the caller falls back to the default
+     * completion instead of waiting for the 30-minute post-class window to close.
+     *
      * @return array<string,mixed>
      */
-    public function settleClassroom(int $classroomId,?string $now=null):array{
+    public function settleClassroom(int $classroomId,?string $now=null,bool $assessBeforeWindowEnd=false):array{
         if($classroomId<1)throw new \InvalidArgumentException('meet_classroom_required');
         $now??=gmdate('Y-m-d H:i:s');
         $lock=self::LOCK_PREFIX.$classroomId;
@@ -71,7 +76,7 @@ final class MeetIntroAttendanceService {
             // Do not decide before the 15-minute post-class window closes: a late qualifying join
             // must be part of the same assessment, exactly as it is for a standard occurrence.
             $window=CanonicalAttendanceRule::window((string)$confirmation->starts_at_utc,(string)$confirmation->ends_at_utc);
-            if((string)$window['window_end_utc']>$now)return array('state'=>'window_open','window_end_utc'=>(string)$window['window_end_utc'],'retry'=>true);
+            if((string)$window['window_end_utc']>$now&&!$assessBeforeWindowEnd)return array('state'=>'window_open','window_end_utc'=>(string)$window['window_end_utc'],'retry'=>true);
 
             // The organizer/liaison must be attributable before presence is counted: with a confirmed
             // companion join and no learned liaison, the organizer could be mistaken for a second

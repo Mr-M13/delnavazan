@@ -88,6 +88,33 @@ final class GoogleWorkspaceRepository {
         return $this->rows("SELECT * FROM {$this->p}meet_classrooms WHERE classroom_state IN ('ready','rescheduled') AND ends_at_utc<=%s AND ends_at_utc>=%s AND updated_at<=%s ORDER BY ends_at_utc ASC LIMIT ".$limit,
             gmdate('Y-m-d H:i:s',$now),gmdate('Y-m-d H:i:s',$now-7*86400),gmdate('Y-m-d H:i:s',$now-1800));
     }
+    /**
+     * Booking classrooms whose introductory stage is due for the default completion decision.
+     *
+     * The owner-directed workflow treats an ended introduction as delivered by default: once the
+     * assessment deadline has passed, a classroom with no recorded outcome is selected so the
+     * continuation payment link always goes out, even when Google Meet produced no qualifying
+     * participant evidence. A wrong completion is recoverable by scheduling a replacement
+     * introduction, which carries no new payment. Only the current active slot of a confirmed,
+     * non-erased booking is eligible, and only once the confirmation schedule still matches the
+     * classroom it was created for.
+     */
+    public function dueIntroCompletions(string $dueBefore,string $oldest,string $eligibleFrom,int $limit=20):array{
+        $limit=max(1,min(100,$limit));
+        return $this->rows("SELECT m.*,c.uid AS confirmation_uid,c.booking_request_id AS request_id,c.id AS confirmation_id".
+            " FROM {$this->p}meet_classrooms m".
+            " INNER JOIN {$this->p}booking_request_confirmations c ON c.id=m.booking_confirmation_id".
+            " INNER JOIN {$this->p}booking_requests r ON r.id=c.booking_request_id".
+            " LEFT JOIN {$this->p}booking_request_intro_outcomes o ON o.booking_request_id=c.booking_request_id".
+            " WHERE (m.lesson_id IS NULL OR m.lesson_id=0) AND m.active_slot=1 AND m.booking_confirmation_id IS NOT NULL".
+            " AND m.classroom_state IN ('ready','rescheduled')".
+            " AND c.state='confirmed' AND r.privacy_erased_at IS NULL AND r.student_id>0".
+            " AND c.starts_at_utc=m.starts_at_utc AND c.ends_at_utc=m.ends_at_utc".
+            " AND m.ends_at_utc<=%s AND m.ends_at_utc>=%s AND c.ends_at_utc>=%s".
+            " AND o.id IS NULL".
+            " ORDER BY m.ends_at_utc ASC,m.id ASC LIMIT ".$limit,
+            $dueBefore,$oldest,$eligibleFrom);
+    }
     /** Future canonical classrooms for the pre-lesson configuration sync. */
     public function upcoming(int $limit=50):array{
         $limit=max(1,min(200,$limit));

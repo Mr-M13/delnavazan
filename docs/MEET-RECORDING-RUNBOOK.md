@@ -75,8 +75,11 @@ auto-recording requirement; the Teacher stays a co-host on any device.
   `dzn_meet_recorder_token` option disables them.
 - Device side: `tools/pi/meet-recorder/` holds the agent, its systemd unit and its runbook. The agent
   drives the organizer profile over the **loopback** DevTools protocol (port 9222, never exposed),
-  clicks Join, confirms the in-call UI, reports the result, and leaves after `DZN_LEAVE_AFTER`
-  seconds. Google keeps recording while the Teacher and Student remain.
+  clicks Join, confirms the in-call UI, and reports the result. It then watches for Meet's recording
+  indicator and leaves as soon as it appears (a short `DZN_LEAVE_GRACE`, default 8 s, and never
+  longer than 40 s by default). Google keeps recording while the Teacher and Student remain.
+  Leaving promptly is deliberate: a third participant makes Meet tile the call, so the Teacher and
+  Student see each other in a smaller frame for as long as the organizer stays.
 - Governance exception: browser automation is forbidden **inside the platform plugin** for the Meet
   integration, because a portal join must stay a pure redirect and never a scraping dependency. The
   companion lives outside the plugin on the operator's own hardware, is best-effort, and holds no

@@ -2,18 +2,25 @@
 """Delnavazan Meet recording companion.
 
 Polls the platform for a pending classroom join, opens that class in the signed-in organizer
-Chromium profile over the loopback DevTools protocol, clicks Join, waits for the call to start
-(which starts Google auto-recording), then leaves. The class itself never depends on this agent:
-if it is down or fails, the teacher/student still join and the platform reports the missing
-recording.
+Chromium profile over the loopback DevTools protocol, clicks Join, waits until Google actually
+shows the recording indicator (joining on web is what starts auto-recording), then leaves at once.
+The class itself never depends on this agent: if it is down or fails, the teacher/student still
+join and the platform reports the missing recording.
+
+Leaving quickly is a quality requirement, not just tidiness: while the organizer is in the call,
+Meet tiles a three-person layout, so the Teacher and Student see each other in a smaller frame.
+Google keeps recording after the organizer leaves as long as the Teacher and Student remain, so
+the companion only needs to be present until the recording indicator appears.
 
 Configuration (environment, normally /etc/dzn-meet-recorder.env):
-  DZN_BASE_URL          https://delnavazan.com
-  DZN_RECORDER_TOKEN    shared bearer token set by the platform operator
-  DZN_CDP_URL           http://127.0.0.1:9222
-  DZN_POLL_SECONDS      5
-  DZN_JOIN_TIMEOUT      75
-  DZN_LEAVE_AFTER       120   seconds to stay in the call before leaving
+  DZN_BASE_URL                 https://delnavazan.com
+  DZN_RECORDER_TOKEN           shared bearer token set by the platform operator
+  DZN_CDP_URL                  http://127.0.0.1:9222
+  DZN_POLL_SECONDS             5
+  DZN_JOIN_TIMEOUT             75
+  DZN_LEAVE_AFTER              40    maximum seconds in the call
+  DZN_RECORDING_CONFIRM_TIMEOUT 40   seconds to wait for the recording indicator
+  DZN_LEAVE_GRACE              8     seconds to stay after the indicator appears
 """
 
 from __future__ import annotations
@@ -38,7 +45,14 @@ CDP_URL = os.environ.get("DZN_CDP_URL", "http://127.0.0.1:9222").rstrip("/")
 POLL_SECONDS = max(2, int(os.environ.get("DZN_POLL_SECONDS", "5")))
 JOIN_TIMEOUT = max(10, int(os.environ.get("DZN_JOIN_TIMEOUT", "75")))
 RETRY_CLICK_AFTER = 10
-LEAVE_AFTER = max(30, int(os.environ.get("DZN_LEAVE_AFTER", "120")))
+# The call is left as soon as the recording indicator is visible, so these are ceilings rather
+# than a fixed stay. Thirty seconds is the floor for a cold Meet boot; the grace covers the moment
+# between the indicator appearing and Google's recorder actually attaching to the conference.
+LEAVE_AFTER = max(15, int(os.environ.get("DZN_LEAVE_AFTER", "40")))
+RECORDING_CONFIRM_TIMEOUT = max(15, int(os.environ.get("DZN_RECORDING_CONFIRM_TIMEOUT", str(LEAVE_AFTER))))
+LEAVE_GRACE = max(0, int(os.environ.get("DZN_LEAVE_GRACE", "8")))
+STAY_LIMIT = min(LEAVE_AFTER, RECORDING_CONFIRM_TIMEOUT)
+RECORDING_POLL_SECONDS = 2
 API = f"{BASE_URL}/wp-json/delnavazan-platform/v1/meet/recorder"
 NEXT_URL = f"{BASE_URL}/wp-json/delnavazan-platform/v1/meet/recorder/next"
 RESULT_URL = f"{BASE_URL}/wp-json/delnavazan-platform/v1/meet/recorder/result"
@@ -184,6 +198,27 @@ IN_CALL_JS = """(() => {
   }) ? 'incall' : 'waiting';
 })()"""
 
+# Meet marks an active recording with a labelled control in the call chrome and a banner at the top
+# of the stage. Both signals are read; the top-of-stage text scan is bounded to the upper area so a
+# chat message that merely says "recording" cannot be mistaken for the indicator.
+RECORDING_JS = """(() => {
+  const norm = (value) => (value || '').trim().toLowerCase();
+  for (const el of document.querySelectorAll('[aria-label], [data-tooltip]')) {
+    const label = norm(el.getAttribute('aria-label') || el.getAttribute('data-tooltip'));
+    if (label === 'recording' || label === 'stop recording' || label.startsWith('recording ')) return 'recording';
+  }
+  const limit = window.innerHeight * 0.3;
+  for (const el of document.querySelectorAll('span, div')) {
+    if (el.children.length) continue;
+    const text = norm(el.textContent);
+    if (!text || text.length > 80) continue;
+    if (!text.includes('recording') && !text.includes('being recorded')) continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0 && rect.top >= 0 && rect.top < limit) return 'recording';
+  }
+  return 'waiting';
+})()"""
+
 LEAVE_JS = """(() => {
   const buttons = [...document.querySelectorAll('button, [role="button"]')];
   const match = buttons.find((b) => {
@@ -254,6 +289,23 @@ def join_call(page: Cdp) -> bool:
     return False
 
 
+def wait_for_recording(page: Cdp) -> tuple[str, int]:
+    """Stay only until Meet shows the recording indicator, then return its branch and stay time."""
+    started = time.time()
+    deadline = started + STAY_LIMIT
+    while time.time() < deadline:
+        try:
+            if page.evaluate(RECORDING_JS) == "recording":
+                grace_deadline = min(deadline, time.time() + LEAVE_GRACE)
+                while time.time() < grace_deadline:
+                    time.sleep(0.5)
+                return "confirmed", int(time.time() - started)
+        except Exception:
+            pass
+        time.sleep(RECORDING_POLL_SECONDS)
+    return "unconfirmed", int(time.time() - started)
+
+
 def leave_call(page: Cdp) -> None:
     try:
         page.evaluate(LEAVE_JS)
@@ -308,12 +360,17 @@ def process(job: dict) -> None:
             if not join_call(page):
                 report(job, "failed", "recorder_call_not_started")
                 return
-            log(f"joined classroom {classroom_id}; recording should be active")
+            log(f"joined classroom {classroom_id}; waiting for the recording indicator")
             report(job, "joined", "recorder_in_call")
-            time.sleep(LEAVE_AFTER)
+            outcome, stayed = wait_for_recording(page)
             leave_call(page)
-            log(f"left classroom {classroom_id}")
-            report(job, "left", "recorder_left_call")
+            log(f"left classroom {classroom_id} after {stayed}s ({outcome})")
+            # Both details keep the historical `recorder_left_call` prefix the platform and the
+            # source contract already rely on, and add which branch actually ended the stay.
+            if outcome == "confirmed":
+                report(job, "left", f"recorder_left_call_after_recording_confirmed;{stayed}s")
+            else:
+                report(job, "left", f"recorder_left_call_recording_unconfirmed;{stayed}s")
         finally:
             page.close()
     except Exception as error:

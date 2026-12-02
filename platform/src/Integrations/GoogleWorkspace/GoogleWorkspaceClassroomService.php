@@ -525,17 +525,64 @@ final class GoogleWorkspaceClassroomService {
         $references=$this->openReferences($classroom);
         if($references===null)return array('updated'=>false,'reason'=>'reference_unavailable');
         $space=$this->spaceFor($references,$classroom);
+        $accessType=GoogleWorkspaceClassroomRule::accessType();
+        $moderation=GoogleWorkspaceClassroomRule::moderation();
+        $entryPoint=GoogleWorkspaceClassroomRule::entryPointAccess();
         $response=$this->api->patchSpace($space,array('config'=>array(
-            'accessType'=>GoogleWorkspaceClassroomRule::accessType(),
-            'moderation'=>GoogleWorkspaceClassroomRule::moderation(),
-        )),'config.accessType,config.moderation');
+            'accessType'=>$accessType,
+            'moderation'=>$moderation,
+            'entryPointAccess'=>$entryPoint,
+        )),'config.accessType,config.moderation,config.entryPointAccess');
+        if((int)$response['status']===400){
+            // `entryPointAccess` is documented but not accepted by every space build, and one
+            // unsupported field fails the whole patch. Retry the two fields that always existed and
+            // record it; the read-back below still decides the effective outcome.
+            $this->audit($classroomId,'update','entry_point_access_unsupported',$this->providerDetail($response),$response);
+            $entryPoint=null;
+            $response=$this->api->patchSpace($space,array('config'=>array(
+                'accessType'=>$accessType,
+                'moderation'=>$moderation,
+            )),'config.accessType,config.moderation');
+        }
         if($response['status']<200||$response['status']>=300){
             $this->audit($classroomId,'update','space_access_failed',$this->providerDetail($response),$response);
             return array('updated'=>false,'reason'=>'meet_space_access_failed','response_status'=>$response['status'],'error_class'=>$response['error_class']??null);
         }
+        $effective=$this->effectiveSpacePolicy($space);
         $this->repository->updateClassroom($classroomId,array('updated_at'=>gmdate('Y-m-d H:i:s'),'updated_by'=>0),array('id'=>$classroomId));
+        if($effective['gated']){
+            $this->audit($classroomId,'update','space_access_gated',null,$response);
+            return array('updated'=>true,'gated'=>true,'reason'=>'meet_space_gated','effective'=>$effective['policy']);
+        }
         $this->audit($classroomId,'update','space_access_converged',null,$response);
-        return array('updated'=>true,'moderation'=>GoogleWorkspaceClassroomRule::moderation(),'access_type'=>GoogleWorkspaceClassroomRule::accessType());
+        return array('updated'=>true,'gated'=>false,'moderation'=>$moderation,'access_type'=>$accessType,'entry_point_access'=>$entryPoint,'effective'=>$effective['policy']);
+    }
+
+    /**
+     * Read one space back and decide whether a participant reaches the call or the door.
+     *
+     * A PATCH answering 200 is not proof that Google applied the fields: a Workspace administrator
+     * can still gate entry, and the space itself can report a narrower policy. The read-back is what
+     * the join path trusts, so a gated space is reported instead of being assumed open.
+     *
+     * A failed read is not evidence of gating — the pre-existing behaviour (patch only, no read) must
+     * not regress into refusing joins — so an unreadable space reports unknown and is treated as open.
+     *
+     * @return array{gated:bool,policy:array<string,string>}
+     */
+    private function effectiveSpacePolicy(string $space):array{
+        $response=$this->api->getSpace($space);
+        if($response['status']<200||$response['status']>=300)return array('gated'=>false,'policy'=>array());
+        $config=(array)($response['body']['config']??array());
+        $policy=array();
+        foreach(array('accessType','moderation','entryPointAccess') as $key){
+            $value=trim((string)($config[$key]??''));
+            if($value!=='')$policy[$key]=$value;
+        }
+        $gated=($policy['moderation']??'')==='ON'
+            ||in_array($policy['accessType']??'',array('TRUSTED','RESTRICTED'),true)
+            ||($policy['entryPointAccess']??'')==='CREATOR_ORGANIZATION_ONLY';
+        return array('gated'=>$gated,'policy'=>$policy);
     }
 
     /**

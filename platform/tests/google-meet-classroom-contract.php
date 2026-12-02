@@ -264,4 +264,18 @@ $check('the Teacher portal has copy for the preparing state', str_contains($read
 $check('the Student schedule has copy for the preparing state', str_contains($read('theme/template-parts/portal/schedule.php'), "'classroom_preparing'"));
 $check('a rescheduled class re-asserts its join policy', str_contains($read('platform/src/Integrations/GoogleWorkspace/GoogleWorkspaceClassroomService.php'), 'syncSpaceAccess((int)$classroom->id)'));
 
+// A space whose policy gates entry strands the participant in Google's own lobby, and a 200 on the
+// PATCH is not proof that Google applied the policy. The space is therefore patched with an explicit
+// entry point, read back, and reported as gated when it still is — at the hourly convergence and at
+// the moment a participant presses Join.
+$classroomRule = $read('platform/src/Integrations/GoogleWorkspace/GoogleWorkspaceClassroomRule.php');
+$classroomService = $read('platform/src/Integrations/GoogleWorkspace/GoogleWorkspaceClassroomService.php');
+$check('the space entry point defaults to open', str_contains($classroomRule, 'function entryPointAccess') && str_contains($classroomRule, 'DZN_MEET_ENTRY_POINT_ACCESS'));
+$check('the space policy is patched with the entry point', str_contains($classroomService, "'entryPointAccess'=>\$entryPoint") && str_contains($classroomService, 'config.accessType,config.moderation,config.entryPointAccess'));
+$check('an unsupported entry-point field degrades to the stable fields', str_contains($classroomService, "'entry_point_access_unsupported'"));
+$check('the space policy is proved by reading it back', str_contains($classroomService, 'effectiveSpacePolicy') && str_contains($classroomService, 'getSpace('));
+$check('a gated space is recorded as gated instead of converged', str_contains($classroomService, "'space_access_gated'"));
+$check('a Join converges the space policy before serving the link', str_contains($joinResolver, 'convergeSpacePolicy'));
+$check('a gated space at Join raises one operator alert', str_contains($joinResolver, 'meet_space_gated_at_join') && str_contains($joinResolver, 'spacePolicyDetail'));
+
 echo "Google Meet classroom contract passed\n";

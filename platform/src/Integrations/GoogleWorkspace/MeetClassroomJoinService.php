@@ -14,6 +14,9 @@ use Delnavazan\Platform\Portals\{ParticipantJoinWindow,PortalAccessPolicy,Portal
  * action.
  */
 final class MeetClassroomJoinService {
+    /** How long a proved space policy is trusted before Join checks it again. */
+    private const SPACE_CHECK_SECONDS=900;
+
     public function __construct(
         private ?GoogleWorkspaceRepository $repository=null,
         private ?ProviderReferenceVault $vault=null,
@@ -78,7 +81,42 @@ final class MeetClassroomJoinService {
         $classroom=$this->repository->activeClassroomForLesson((int)$context['lesson']->id);
         if(!$classroom||!MeetCoHostRule::isReady((string)$classroom->classroom_state,(string)($classroom->cohost_state??'')))return null;
         if((int)$classroom->schedule_version_id!==(int)$context['schedule']->id)return null;
+        $this->convergeSpacePolicy((int)$classroom->id);
         return $this->openUri($classroom);
+    }
+
+    /**
+     * Prove the space policy at the moment a participant presses Join.
+     *
+     * The hourly worker converges the policy too, but a class can start before that pass, and the
+     * failure is silent: a space that gates entry shows the participant a lobby nobody can open. A
+     * gated result raises one operator alert instead, so the door is visible. The check runs at most
+     * once per classroom per {@see self::SPACE_CHECK_SECONDS}, so repeated clicks and the other
+     * participant do not repeat the provider round trip.
+     */
+    private function convergeSpacePolicy(int $classroomId):void{
+        $key='dzn_meet_space_check_'.$classroomId;
+        try{
+            if(function_exists('get_transient')&&get_transient($key))return;
+            if(function_exists('set_transient'))set_transient($key,1,self::SPACE_CHECK_SECONDS);
+            $result=(new GoogleWorkspaceClassroomService($this->repository))->syncSpaceAccess($classroomId);
+            if(!is_array($result)||empty($result['updated']))return;
+            $alerts=new MeetAlertService($this->repository);
+            if(!empty($result['gated'])){
+                $alerts->raise($classroomId,'meet_space_gated_at_join','meet_space_policy_gated',$this->spacePolicyDetail((array)($result['effective']??array())));
+                return;
+            }
+            $alerts->resolve($classroomId,'meet_space_gated_at_join');
+        }catch(\Throwable){
+            // A provider hiccup must never stop a legitimate join; the worker retries the policy.
+        }
+    }
+
+    /** @param array<string,string> $policy */
+    private function spacePolicyDetail(array $policy):string{
+        $parts=array();
+        foreach($policy as $name=>$value)$parts[]=$name.'='.$value;
+        return $parts?implode(', ',$parts):'space_reported_gated';
     }
 
     /**

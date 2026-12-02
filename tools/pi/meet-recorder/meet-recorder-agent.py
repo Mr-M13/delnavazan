@@ -2,15 +2,21 @@
 """Delnavazan Meet recording companion.
 
 Polls the platform for a pending classroom join, opens that class in the signed-in organizer
-Chromium profile over the loopback DevTools protocol, clicks Join, waits until Google actually
-shows the recording indicator (joining on web is what starts auto-recording), then leaves at once.
-The class itself never depends on this agent: if it is down or fails, the teacher/student still
-join and the platform reports the missing recording.
+Chromium profile over the loopback DevTools protocol, clicks Join, admits anyone the space holds at
+the door, and leaves again as soon as it is no longer needed. The class itself never depends on this
+agent: if it is down or fails, the teacher/student still join and the platform reports the missing
+recording.
+
+Two jobs, one presence. The organizer is the only account that can open a Meet space that gates
+entry, and joining on web is what starts auto-recording. So the agent leaves on whichever comes
+first: the recording indicator appeared, or both participants are inside and nobody is waiting.
+If the class does not record — the Student declined consent, for example — the agent still arrives,
+because the door does not care whether a recording is expected.
 
 Leaving quickly is a quality requirement, not just tidiness: while the organizer is in the call,
 Meet tiles a three-person layout, so the Teacher and Student see each other in a smaller frame.
 Google keeps recording after the organizer leaves as long as the Teacher and Student remain, so
-the companion only needs to be present until the recording indicator appears.
+the companion only needs to be present until the recording starts and the room fills.
 
 Configuration (environment, normally /etc/dzn-meet-recorder.env):
   DZN_BASE_URL                 https://delnavazan.com
@@ -18,9 +24,10 @@ Configuration (environment, normally /etc/dzn-meet-recorder.env):
   DZN_CDP_URL                  http://127.0.0.1:9222
   DZN_POLL_SECONDS             5
   DZN_JOIN_TIMEOUT             75
-  DZN_LEAVE_AFTER              40    maximum seconds in the call
+  DZN_LEAVE_AFTER              40    minimum stay while the room fills
   DZN_RECORDING_CONFIRM_TIMEOUT 40   seconds to wait for the recording indicator
-  DZN_LEAVE_GRACE              8     seconds to stay after the indicator appears
+  DZN_ADMIT_HOLD_SECONDS       150   hard cap while holding the door open
+  DZN_LEAVE_GRACE              8     seconds to stay after the exit condition appears
 """
 
 from __future__ import annotations
@@ -50,8 +57,12 @@ RETRY_CLICK_AFTER = 10
 # between the indicator appearing and Google's recorder actually attaching to the conference.
 LEAVE_AFTER = max(15, int(os.environ.get("DZN_LEAVE_AFTER", "40")))
 RECORDING_CONFIRM_TIMEOUT = max(15, int(os.environ.get("DZN_RECORDING_CONFIRM_TIMEOUT", str(LEAVE_AFTER))))
+ADMIT_HOLD_SECONDS = max(30, int(os.environ.get("DZN_ADMIT_HOLD_SECONDS", "150")))
 LEAVE_GRACE = max(0, int(os.environ.get("DZN_LEAVE_GRACE", "8")))
 STAY_LIMIT = min(LEAVE_AFTER, RECORDING_CONFIRM_TIMEOUT)
+# The doorway hold is longer than the recording hold: a late Student would otherwise arrive at a
+# space that has nobody left who can open it.
+HOLD_LIMIT = max(STAY_LIMIT, ADMIT_HOLD_SECONDS)
 RECORDING_POLL_SECONDS = 2
 API = f"{BASE_URL}/wp-json/delnavazan-platform/v1/meet/recorder"
 NEXT_URL = f"{BASE_URL}/wp-json/delnavazan-platform/v1/meet/recorder/next"
@@ -230,6 +241,29 @@ LEAVE_JS = """(() => {
   return 'clicked';
 })()"""
 
+# How many people are inside, and how many are still held at the door. Meet tags an in-call tile
+# with data-participant-id and a waiting participant with data-requested-participant-id, so the
+# agent can tell "the room is full" apart from "somebody is stuck behind the door".
+PARTICIPANTS_JS = """(() => {
+  const joined = document.querySelectorAll('[data-participant-id]').length;
+  const waiting = document.querySelectorAll('[data-requested-participant-id]').length;
+  return joined + ':' + waiting;
+})()"""
+
+# Presenting the organizer is normally enough to open the space. Some Workspace policies still hold
+# a participant behind an admit control, so a visible one is clicked as a fallback.
+ADMIT_JS = """(() => {
+  const buttons = [...document.querySelectorAll('button, [role="button"]')];
+  const match = buttons.find((b) => {
+    const text = ((b.textContent || '') + ' ' + (b.getAttribute('aria-label') || '')).trim().toLowerCase();
+    return text === 'admit' || text === 'admit all' || text === 'let them in' || text === 'let in'
+      || text === 'admit them' || text.startsWith('admit ');
+  });
+  if (!match) return 'none';
+  match.click();
+  return 'clicked';
+})()"""
+
 CONFIRM_LEAVE_JS = """(() => {
   const buttons = [...document.querySelectorAll('button, [role="button"]')];
   const match = buttons.find((b) => (b.textContent || '').trim() === 'Just leave the call');
@@ -289,17 +323,34 @@ def join_call(page: Cdp) -> bool:
     return False
 
 
-def wait_for_recording(page: Cdp) -> tuple[str, int]:
-    """Stay only until Meet shows the recording indicator, then return its branch and stay time."""
+def grace_then_leave(deadline: float, started: float) -> int:
+    """Stay a short moment after the exit condition so the change settles, then report the stay."""
+    grace_deadline = min(deadline, time.time() + LEAVE_GRACE)
+    while time.time() < grace_deadline:
+        time.sleep(0.5)
+    return int(time.time() - started)
+
+
+def wait_for_exit(page: Cdp) -> tuple[str, int]:
+    """Hold the door only as long as it is needed, then return which condition ended the stay.
+
+    Branches: `confirmed` (Google shows the recording indicator), `participants` (both the Teacher
+    and the Student are inside and nobody is waiting) or `unconfirmed` (the hold cap was reached).
+    """
     started = time.time()
-    deadline = started + STAY_LIMIT
+    deadline = started + HOLD_LIMIT
     while time.time() < deadline:
         try:
+            if page.evaluate(ADMIT_JS) == "clicked":
+                log("admitted a waiting participant")
             if page.evaluate(RECORDING_JS) == "recording":
-                grace_deadline = min(deadline, time.time() + LEAVE_GRACE)
-                while time.time() < grace_deadline:
-                    time.sleep(0.5)
-                return "confirmed", int(time.time() - started)
+                return "confirmed", grace_then_leave(deadline, started)
+            counts = str(page.evaluate(PARTICIPANTS_JS) or "").split(":")
+            joined = int(counts[0]) if counts and counts[0].strip().isdigit() else 0
+            waiting = int(counts[1]) if len(counts) > 1 and counts[1].strip().isdigit() else 0
+            # The organizer is one of the joined participants, so Teacher + Student means three.
+            if joined >= 3 and waiting == 0:
+                return "participants", grace_then_leave(deadline, started)
         except Exception:
             pass
         time.sleep(RECORDING_POLL_SECONDS)
@@ -360,15 +411,17 @@ def process(job: dict) -> None:
             if not join_call(page):
                 report(job, "failed", "recorder_call_not_started")
                 return
-            log(f"joined classroom {classroom_id}; waiting for the recording indicator")
+            log(f"joined classroom {classroom_id}; holding the door until the room is filled")
             report(job, "joined", "recorder_in_call")
-            outcome, stayed = wait_for_recording(page)
+            outcome, stayed = wait_for_exit(page)
             leave_call(page)
             log(f"left classroom {classroom_id} after {stayed}s ({outcome})")
             # Both details keep the historical `recorder_left_call` prefix the platform and the
             # source contract already rely on, and add which branch actually ended the stay.
             if outcome == "confirmed":
                 report(job, "left", f"recorder_left_call_after_recording_confirmed;{stayed}s")
+            elif outcome == "participants":
+                report(job, "left", f"recorder_left_call_after_participants_joined;{stayed}s")
             else:
                 report(job, "left", f"recorder_left_call_recording_unconfirmed;{stayed}s")
         finally:

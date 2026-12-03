@@ -59,8 +59,8 @@ $check('new provisioning never asks Calendar to create a second conference', !st
 $check('space provenance and organizer identity are sealed', str_contains($service, 'space_origin') && str_contains($service, 'space_organizer'));
 $check('legacy Calendar-created spaces are replaced on the same event', str_contains($service, 'replaceLegacyCalendarSpace') && str_contains($service, 'replacement_event_reference') && str_contains($service, 'legacy_space_replaced'));
 $check('member operations use the exact app space name', str_contains($service, 'MeetCoHostRule::canManageMembers') && str_contains($service, "spaceName(\$name)"));
-$check('participants are not added to the organizer Calendar event by default', str_contains($service, 'calendarAttendees()?$this->attendanceEmails($facts):array()') && str_contains($service, 'if($attendance!==array())$body[\'attendees\']=$attendance;'));
-$check('existing Calendar events converge to no participants', str_contains($service, 'detachCalendarAttendees') && str_contains($service, "'calendar_attendees_detached'") && str_contains($service, "'attendees'=>array()"));
+$check('the Teacher is the only participant added to the organizer Calendar event by default', str_contains($service, 'calendarAttendees()?$this->attendanceEmails($facts):$this->doorEmails($facts)') && str_contains($service, 'if($attendance!==array())$body[\'attendees\']=$attendance;'));
+$check('existing Calendar events converge to the Teacher only', str_contains($service, 'detachCalendarAttendees') && str_contains($service, "'calendar_attendees_teacher_only'") && str_contains($service, "\$this->doorEmails("));
 $check('Calendar projections do not send Google invitation or update emails', str_contains($api, 'sendUpdates=none') && !str_contains($api, 'sendUpdates=all'));
 $check('Calendar events disable Google reminder emails', str_contains($service, "'reminders'=>array('useDefault'=>false)") && substr_count($service, "'reminders'=>array('useDefault'=>false)") >= 5);
 $check('existing events converge to no reminders through an audited one-shot patch', str_contains($service, 'suppressEventReminders') && str_contains($service, "'reminders_suppressed'") && str_contains($service, "'reminders_failed'"));
@@ -295,5 +295,12 @@ $check('the door is proved from the live member list', str_contains($classroomSe
 $check('a gated space without a co-host restores the membership', str_contains($classroomService, 'cohost_restored_at_join'));
 $check('a gated space with nobody behind the door raises its own alert', str_contains($joinResolver, 'meet_space_door_unheld'));
 $check('the organizer is requested from the join resolver for both roles', str_contains($joinResolver, 'MeetRecorderQueue::requestForLessonId'));
+// Google starts a scheduled meeting for its organizer or for an invitee. A space COHOST can only
+// admit people into a meeting that is already running, so a class whose only privileged account is
+// the co-host cannot open while the organizer is away. The Teacher is therefore always an invitee,
+// added silently; the Student still stays out so the Meet link cannot bypass the portal window.
+$check('the Teacher is always an invitee so a class opens without the organizer', str_contains($classroomService, '$this->doorEmails($facts)') && str_contains($classroomService, 'private function doorEmails'));
+$check('the Student is not invited unless the operator opts in', str_contains($classroomService, 'calendarAttendees()?$this->attendanceEmails($facts)'));
+$check('attendance convergence keeps the Teacher instead of stripping everyone', str_contains($classroomService, "'calendar_attendees_teacher_only'") && str_contains($classroomService, 'array(\'teacher_email\'=>$this->teacherEmailForClassroom($classroom))'));
 
 echo "Google Meet classroom contract passed\n";

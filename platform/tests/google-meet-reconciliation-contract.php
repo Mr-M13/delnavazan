@@ -145,7 +145,11 @@ $check('the recorder queue is locked, coalesced, door-keeping and expires', str_
 $check('the companion agent claims the job, joins over CDP and reports the result', str_contains($recorderAgent, '/meet/recorder/next') && str_contains($recorderAgent, '/meet/recorder/result') && str_contains($recorderAgent, 'Target.createTarget') && str_contains($recorderAgent, 'Join') && str_contains($recorderService, 'dzn-meet-recorder.env'));
 // A steady poller must never lock itself out: the limiter window advances on its own clock.
 $check('the recorder rate limiter uses a fixed window that traffic cannot extend', str_contains($recorderController, '(int)floor(time()/60)') && str_contains($recorderController, 'set_transient($key,$count+1,120)'));
-// The first live attempt reported recorder_call_not_started: a cold Pi needs longer and a retry.
+// A job that never reached the in-call UI used to report one reason for three different failures.
+$check('the companion distinguishes a signed-out organizer from a door and a missing call', str_contains($recorderAgent, 'PAGE_STATE_JS') && str_contains($recorderAgent, 'recorder_organizer_signed_out') && str_contains($recorderAgent, 'recorder_door_held') && str_contains($recorderAgent, 'DZN_DOOR_WAIT", "20"') && str_contains($recorderEnv, 'DZN_DOOR_WAIT=20'));
+// A tab that never leaves about:blank means the join URL was never requested, which is a browser
+// fault and must not be reported as a slow meeting.
+$check('the companion navigates the classroom tab itself and reports a page that never loaded', str_contains($recorderAgent, 'Page.navigate') && str_contains($recorderAgent, 'recorder_page_not_loaded') && str_contains($recorderAgent, 'def send('));
 $check('the companion tolerates a slow Meet boot and retries a swallowed click', str_contains($recorderAgent, 'RETRY_CLICK_AFTER') && str_contains($recorderAgent, 'DZN_JOIN_TIMEOUT", "75"') && str_contains($recorderAgent, 'DISMISS_JS') && str_contains($recorderEnv, 'DZN_JOIN_TIMEOUT=75'));
 // The organizer must leave the moment recording is confirmed: a third participant makes Meet tile
 // the call, so the Teacher and Student see each other in a smaller frame while the companion stays.

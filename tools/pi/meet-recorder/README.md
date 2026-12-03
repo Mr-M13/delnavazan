@@ -35,6 +35,23 @@ teach, and the platform's recording reconciliation raises the missing-recording 
 6. One companion joins one class at a time: while it is in a call it is not polling, so a second
    class that starts during that short stay is picked up when the stay ends.
 
+## Why the companion is not in the call
+
+A job that never reaches the in-call UI used to report a single `recorder_call_not_started`, which
+could mean three very different things. The agent now classifies the entry page and reports the
+cause, so the classroom audit row says what actually happened:
+
+| Detail | Meaning | Action |
+|---|---|---|
+| `recorder_organizer_signed_out` | The `chromium-classroom` profile is not signed in as the organizer — Meet showed a Google sign-in/account screen | Sign the Pi's Chromium in as `classroom@delnavazan.com`; the companion cannot open any door without it |
+| `recorder_door_held` | Google held the **organizer** at the waiting room (`DZN_DOOR_WAIT`, 20 s) | A Workspace policy is gating the space: check Meet safety settings / Quick access for the organizer's OU |
+| `recorder_call_not_started` | No join button and no sign-in screen appeared within `DZN_JOIN_TIMEOUT` | Usually a cold browser or a slow meeting page; check the journal line, which now prints the page title and URL |
+| `recorder_page_not_loaded` | The tab never left `about:blank`, so the join URL was never requested | A browser fault, not a slow meeting: restart the Chromium companion (`classroom-browser.sh`) and check the `chromium-classroom` profile for a crash on startup |
+
+A signed-in organizer never knocks: if it does, the space or the tenant policy is the cause, not the
+agent. Each attempt logs the page title and URL when it gives up, so the journal is readable without
+attaching to the browser.
+
 ## One-time installation
 
 On the Pi as `hamed`:
@@ -81,9 +98,22 @@ profile's cookies):
 ```sh
 chromium --ozone-platform=wayland \
   --user-data-dir=/home/hamed/.config/chromium-classroom \
+  --password-store=basic \
   --remote-debugging-port=9222 --remote-allow-origins=* \
   --no-first-run --disable-sync about:blank
 ```
+
+`--password-store=basic` is load-bearing, not cosmetic. When the browser is started from SSH, cron
+or a service it is outside the graphical session, so `gnome-keyring` cannot be unlocked; Chromium
+then waits on the keyring unlock prompt and **every navigation hangs** — the tab stays on
+`about:blank` while `data:` URLs still render, which looks exactly like a slow or broken meeting
+(observed 3 December 2026: `Page.navigate` never replied and the recorder reported
+`recorder_page_not_loaded`). The basic store removes the keyring from the join path entirely.
+
+The cost is one manual step: changing the password store makes previously keyring-encrypted cookies
+unreadable, so after installing this script (and after any keyring change) sign the profile in to
+Google once as `classroom@delnavazan.com`. The browser keeps that session across restarts from then
+on. A `recorder_organizer_signed_out` row in the classroom event log means this sign-in is missing.
 
 Start it from the graphical session so it restarts after a crash or a reboot — on the Raspberry Pi
 that is one line in `~/.config/labwc/autostart`:

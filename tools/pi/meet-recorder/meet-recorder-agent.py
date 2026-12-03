@@ -36,6 +36,7 @@ import json
 import os
 import sys
 import time
+import traceback
 import urllib.error
 import urllib.request
 from urllib.parse import urlparse
@@ -51,6 +52,9 @@ TOKEN = os.environ.get("DZN_RECORDER_TOKEN", "").strip()
 CDP_URL = os.environ.get("DZN_CDP_URL", "http://127.0.0.1:9222").rstrip("/")
 POLL_SECONDS = max(2, int(os.environ.get("DZN_POLL_SECONDS", "5")))
 JOIN_TIMEOUT = max(10, int(os.environ.get("DZN_JOIN_TIMEOUT", "75")))
+# A signed-in organizer should never be held at the door. When it happens it is a policy answer, and
+# waiting the whole join timeout on it only delays the report, so the door gets its own short wait.
+DOOR_WAIT = max(5, int(os.environ.get("DZN_DOOR_WAIT", "20")))
 RETRY_CLICK_AFTER = 10
 # The call is left as soon as the recording indicator is visible, so these are ceilings rather
 # than a fixed stay. Thirty seconds is the floor for a cold Meet boot; the grace covers the moment
@@ -168,15 +172,36 @@ class Cdp:
     def __init__(self, socket_url: str) -> None:
         self.ws = websocket.create_connection(socket_url, timeout=15)
         self.next_id = 0
+        self.session_id = ""
 
     def call(self, method: str, params: dict | None = None) -> dict:
         self.next_id += 1
         identifier = self.next_id
-        self.ws.send(json.dumps({"id": identifier, "method": method, "params": params or {}}))
+        frame = {"id": identifier, "method": method, "params": params or {}}
+        if self.session_id:
+            frame["sessionId"] = self.session_id
+        self.ws.send(json.dumps(frame))
         while True:
-            message = json.loads(self.ws.recv())
+            try:
+                message = json.loads(self.ws.recv())
+            except Exception as error:
+                # The journal must name the command that went unanswered, not only the socket.
+                raise type(error)(f"{method} got no reply: {error}") from error
             if int(message.get("id", 0)) == identifier:
                 return message
+
+    def send(self, method: str, params: dict | None = None) -> None:
+        """Send a command that has no usable reply.
+
+        `Page.navigate` answers on a socket that Chromium may detach during the cross-process
+        navigation, so waiting for the reply can block until the socket times out even though the
+        page loaded. The caller polls the page instead of trusting the response.
+        """
+        self.next_id += 1
+        frame = {"id": self.next_id, "method": method, "params": params or {}}
+        if self.session_id:
+            frame["sessionId"] = self.session_id
+        self.ws.send(json.dumps(frame))
 
     def evaluate(self, expression: str) -> str:
         result = self.call("Runtime.evaluate", {"expression": expression, "returnByValue": True})
@@ -188,6 +213,24 @@ class Cdp:
             self.ws.close()
         except Exception:
             pass
+
+
+class Page(Cdp):
+    """One classroom tab, driven through a flattened session on the browser socket.
+
+    A per-tab socket is detached when the tab navigates into another renderer process, which is what
+    happens on the first Meet load; every `Runtime.evaluate` after that timed out even though the
+    page was alive. `Target.attachToTarget` keeps the session bound to the target itself, so the
+    same socket keeps answering across the navigation.
+    """
+
+    def __init__(self, target_id: str) -> None:
+        super().__init__(browser_socket())
+        self.target_id = target_id
+        reply = self.call("Target.attachToTarget", {"targetId": target_id, "flatten": True})
+        self.session_id = str(reply.get("result", {}).get("sessionId", ""))
+        if not self.session_id:
+            raise RuntimeError("cdp_attach_failed")
 
 
 JOIN_JS = """(() => {
@@ -208,6 +251,28 @@ IN_CALL_JS = """(() => {
     return text.includes('leave call') || text.includes('leave the call');
   }) ? 'incall' : 'waiting';
 })()"""
+
+# The entry screen is the only place that tells the truth about why the companion is not in the
+# call. A signed-out organizer profile, a knock at the door and a page that never rendered all look
+# like "no in-call UI" to IN_CALL_JS, so they used to collapse into one useless reason code. This
+# classifies the page instead, so the platform records an actionable cause.
+PAGE_STATE_JS = """(() => {
+  const norm = (value) => (value || '').trim().toLowerCase();
+  const buttons = [...document.querySelectorAll('button, [role="button"]')];
+  const labels = buttons.map((b) => norm(b.textContent) + ' ' + norm(b.getAttribute('aria-label')));
+  if (labels.some((t) => t.includes('leave call') || t.includes('leave the call'))) return 'incall';
+  if ((location.hostname || '').includes('accounts.google.com')) return 'signed_out';
+  const text = norm(document.body ? document.body.innerText : '').slice(0, 6000);
+  if (text.includes('choose an account') || text.includes('use another account')
+      || text.includes('sign in to continue')) return 'signed_out';
+  if (text.includes('waiting for the host') || text.includes('waiting for a host')
+      || text.includes('let you in') || text.includes('asking to be let in')
+      || text.includes('be able to join') || text.includes('waiting room')) return 'knock';
+  if (labels.some((t) => t.includes('join now') || t.includes('join the call') || t.includes('ask to join'))) return 'prejoin';
+  return 'unknown';
+})()"""
+
+ENTRY_PAGE_JS = """(() => document.title + ' :: ' + location.href)()"""
 
 # Meet marks an active recording with a labelled control in the call chrome and a banner at the top
 # of the stage. Both signals are read; the top-of-stage text scan is bounded to the upper area so a
@@ -290,29 +355,67 @@ DISMISS_JS = """(() => {
 })()"""
 
 
-def open_target(join_uri: str) -> tuple[str, str]:
+def open_target(join_uri: str) -> tuple[str, "Page"]:
+    """Open the classroom tab and start loading the meeting.
+
+    `Target.createTarget` with a URL leaves the tab on `about:blank` on this Chromium build, and the
+    per-tab debugger socket dies when the tab navigates into another renderer process — that is why
+    every command after navigation timed out. The tab is created blank, a flattened session is
+    attached to the browser socket (which survives navigation), navigation is requested without
+    waiting for its reply, and the caller polls the page state as the only proof that the meeting
+    loaded.
+    """
     control = Cdp(browser_socket())
     try:
-        created = control.call("Target.createTarget", {"url": join_uri})
+        created = control.call("Target.createTarget", {"url": "about:blank"})
         target_id = str(created.get("result", {}).get("targetId", ""))
         if not target_id:
             raise RuntimeError("cdp_target_create_failed")
     finally:
         control.close()
-    return target_id, page_socket_for(target_id)
+    page = Page(target_id)
+    page.send("Page.navigate", {"url": join_uri})
+    return target_id, page
 
 
-def join_call(page: Cdp) -> bool:
-    """Click Join when it appears, retry a swallowed click, and confirm the in-call UI."""
+def join_call(page: Cdp) -> tuple[str, str]:
+    """Click Join when it appears and report why the companion is not in the call.
+
+    Returns `(state, detail)`. `joined` means the in-call UI is up. `signed_out` means the organizer
+    Chromium profile is not signed in as the account that owns the space — the companion can never
+    open the door in that state, so it must be surfaced instead of retried. `door` means Google is
+    holding the organizer at the waiting room, which is a host-policy problem, not a missing call.
+    """
     deadline = time.time() + JOIN_TIMEOUT
     clicks = 0
     clicked_at = 0.0
+    state = "unknown"
+    knock_deadline = 0.0
+    loaded = False
     while time.time() < deadline:
         try:
-            if page.evaluate(IN_CALL_JS) == "incall":
-                return True
+            state = page.evaluate(PAGE_STATE_JS).strip() or "unknown"
+            if not loaded:
+                href = page.evaluate("location.href")
+                if href and not href.startswith("about:"):
+                    loaded = True
+                    log(f"opened {href}")
+            if state == "incall":
+                return "joined", "recorder_in_call"
+            if state == "signed_out":
+                log("organizer profile is signed out of Google")
+                return "signed_out", "recorder_organizer_signed_out"
+            if state == "knock":
+                # The organizer is the space's owner; a knock means a policy is holding it. Give
+                # Google a moment to let the owner through, then report the door instead of
+                # spending the whole join timeout on a screen that will not change by itself.
+                if knock_deadline == 0.0:
+                    knock_deadline = time.time() + DOOR_WAIT
+                    log("organizer is held at the door by Google")
+                elif time.time() >= knock_deadline:
+                    return "door", "recorder_door_held"
             page.evaluate(DISMISS_JS)
-            if clicks < 3 and (clicks == 0 or time.time() - clicked_at > RETRY_CLICK_AFTER):
+            if state == "prejoin" and (clicks == 0 or time.time() - clicked_at > RETRY_CLICK_AFTER):
                 if page.evaluate(JOIN_JS) == "clicked":
                     clicks += 1
                     clicked_at = time.time()
@@ -320,7 +423,11 @@ def join_call(page: Cdp) -> bool:
         except Exception:
             pass
         time.sleep(1.0)
-    return False
+    if not loaded:
+        # A tab that never left about:blank is a browser fault, not a slow meeting: the join URL was
+        # never requested at all and retrying the same tab cannot help.
+        return "blank", "recorder_page_not_loaded"
+    return "timeout", "recorder_call_not_started"
 
 
 def grace_then_leave(deadline: float, started: float) -> int:
@@ -405,11 +512,12 @@ def process(job: dict) -> None:
     target_id = ""
     try:
         close_stale_meet_tabs()
-        target_id, socket_url = open_target(join_uri)
-        page = Cdp(socket_url)
+        target_id, page = open_target(join_uri)
         try:
-            if not join_call(page):
-                report(job, "failed", "recorder_call_not_started")
+            state, detail = join_call(page)
+            if state != "joined":
+                log(f"classroom {classroom_id} not entered: {state} ({detail}) at {page.evaluate(ENTRY_PAGE_JS)}")
+                report(job, "failed", detail)
                 return
             log(f"joined classroom {classroom_id}; holding the door until the room is filled")
             report(job, "joined", "recorder_in_call")
@@ -427,7 +535,8 @@ def process(job: dict) -> None:
         finally:
             page.close()
     except Exception as error:
-        log(f"classroom {classroom_id} failed: {type(error).__name__}")
+        log(f"classroom {classroom_id} failed: {type(error).__name__}: {error}")
+        log(traceback.format_exc().strip().replace("\n", " | "))
         report(job, "failed", f"recorder_agent_{type(error).__name__}")
     finally:
         if target_id:

@@ -29,9 +29,11 @@ final class GoogleWorkspaceFeatureFlags {
     /**
      * Whether Teacher and Student are added as attendees of the organizer's Calendar event.
      *
-     * Default off: the event stays on the organizer calendar only, so the Google Meet link cannot
-     * bypass the authenticated portal join window. The Teacher joins as the space COHOST and the
-     * Student joins through the portal, which is all recording and attendance need.
+     * Default off: the Student never receives the Calendar copy, so the Meet link cannot bypass the
+     * authenticated portal join window. The Teacher is always an invitee of the organizer's event
+     * because Google lets an invitee start a scheduled meeting, while a space COHOST can only admit
+     * people into a meeting that is already running. Without that invitee a class cannot open until
+     * the organizer account joins, which made the recorder companion a hard dependency.
      */
     public static function calendarAttendees():bool {
         return self::resolve(self::CALENDAR_ATTENDEES, false, true, self::CALENDAR_ATTENDEES_OPTION)['effective'];

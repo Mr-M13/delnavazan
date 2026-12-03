@@ -404,12 +404,11 @@ final class GoogleWorkspaceClassroomService {
                     'dzn_schedule_version_id'=>(string)$classroom->schedule_version_id,
                 )),
             );
-            if(GoogleWorkspaceFeatureFlags::calendarAttendees()){
-                $patch['attendees']=$this->attendanceEmails(array(
-                    'teacher_email'=>$email,
-                    'student_email'=>(string)($lesson->student_email??''),
-                ));
-            }
+            // Keep the replacement Teacher able to start the room, exactly as a fresh event does.
+            $attendees=GoogleWorkspaceFeatureFlags::calendarAttendees()
+                ?$this->attendanceEmails(array('teacher_email'=>$email,'student_email'=>(string)($lesson->student_email??'')))
+                :$this->doorEmails(array('teacher_email'=>$email));
+            if($attendees!==array())$patch['attendees']=$attendees;
             $event=$this->api->updateCalendarEvent((string)$references['provider_object_reference'],$patch);
             if($event['status']<200||$event['status']>=300){
                 $this->recordProviderFailure($classroom,$event,'calendar_projection','calendar_projection_failed');
@@ -692,16 +691,18 @@ final class GoogleWorkspaceClassroomService {
     }
 
     /**
-     * Remove Teacher and Student attendees from one classroom's Calendar event.
+     * Reduce one classroom's Calendar event to the Teacher invitee only.
      *
-     * Adding participants as attendees makes Google copy the event — including its Meet link — to
-     * their own calendars, where it can be joined outside the authenticated portal window. New
-     * events are created without attendees; this convergence PATCH clears attendees from events
-     * created before that policy. The event stays on the organizer calendar as the recording
-     * projection, and the COHOST membership is unaffected.
+     * Google starts a scheduled meeting for its organizer or for an invitee. A Meet space COHOST can
+     * only admit people into a meeting that is already running, so an event with no invitees hands
+     * the class to the organizer account alone. Events created before this policy therefore keep the
+     * Teacher as their only attendee and drop every other participant: the Student still reaches the
+     * class exclusively through the authenticated portal window, because the attendee copy of the
+     * event carries the Meet link.
      *
-     * Like reminder suppression, the audit row makes it one-shot per classroom; retryable failures
-     * retry on a later worker pass and a permanent refusal is recorded without hot retries.
+     * `DZN_MEET_CALENDAR_ATTENDEES` still restores the full Teacher+Student list. Like reminder
+     * suppression, the new audit row makes the convergence one-shot per classroom; retryable
+     * failures retry on a later worker pass and a permanent refusal is recorded without hot retries.
      */
     public function detachCalendarAttendees(int $classroomId):array{
         if(GoogleWorkspaceFeatureFlags::calendarAttendees()){
@@ -709,20 +710,22 @@ final class GoogleWorkspaceClassroomService {
         }
         $classroom=$this->repository->classroom($classroomId);
         if(!$classroom)throw new \InvalidArgumentException('meet_classroom_required');
-        if($this->repository->classroomEventExists($classroomId,array('calendar_attendees_detached','calendar_attendees_detach_failed'))){
+        if($this->repository->classroomEventExists($classroomId,array('calendar_attendees_teacher_only','calendar_attendees_teacher_only_failed'))){
             return array('detached'=>false,'reason'=>'already_detached','classroom_id'=>$classroomId);
         }
         $references=$this->openReferences($classroom);
         if($references===null)return array('detached'=>false,'reason'=>'reference_unavailable','classroom_id'=>$classroomId);
+        // The Teacher stays an invitee so the room can open without the organizer; only the rest of
+        // the participant list is cleared.
         $response=$this->api->updateCalendarEvent((string)$references['provider_object_reference'],array(
-            'attendees'=>array(),
+            'attendees'=>$this->doorEmails(array('teacher_email'=>$this->teacherEmailForClassroom($classroom))),
         ));
         if($response['status']<200||$response['status']>=300){
             $retryable=MeetProvisioningRule::isRetryableResponse((int)$response['status'],$response['error_class']??null);
-            if(!$retryable)$this->audit($classroomId,'update','calendar_attendees_detach_failed',$this->providerDetail($response),$response);
+            if(!$retryable)$this->audit($classroomId,'update','calendar_attendees_teacher_only_failed',$this->providerDetail($response),$response);
             return array('detached'=>false,'reason'=>$retryable?'meet_attendees_detach_retryable':'meet_attendees_detach_failed','response_status'=>$response['status'],'classroom_id'=>$classroomId);
         }
-        $this->audit($classroomId,'update','calendar_attendees_detached',null,$response);
+        $this->audit($classroomId,'update','calendar_attendees_teacher_only',null,$response);
         $this->repository->updateClassroom($classroomId,array('updated_at'=>gmdate('Y-m-d H:i:s')),array('id'=>$classroomId));
         return array('detached'=>true,'classroom_id'=>$classroomId);
     }
@@ -1016,7 +1019,7 @@ final class GoogleWorkspaceClassroomService {
         $spaceName=GoogleWorkspaceClassroomRule::spaceName((string)($space['space_name']??''));
         $join=GoogleWorkspaceClassroomRule::meetUri((string)($space['join_uri_reference']??''));
         $meetingCode=GoogleWorkspaceClassroomRule::meetingCode($join);
-        $attendance=GoogleWorkspaceFeatureFlags::calendarAttendees()?$this->attendanceEmails($facts):array();
+        $attendance=GoogleWorkspaceFeatureFlags::calendarAttendees()?$this->attendanceEmails($facts):$this->doorEmails($facts);
         $body=array(
             'id'=>$eventId,'summary'=>(string)$facts['summary'],
             'description'=>(string)($facts['description']??''),
@@ -1045,8 +1048,13 @@ final class GoogleWorkspaceClassroomService {
                 'dzn_lesson_reference'=>(string)$facts['lesson_uid'],
             )),
         );
-        // Participants are not added by default: an attendee copy would put the Meet link in the
-        // Teacher/Student Google Calendar and bypass the authenticated portal join window.
+        // The Teacher is always an invitee of the organizer's event. A scheduled Meet is started by
+        // its organizer or by an invitee; a space COHOST can only admit people into a meeting that
+        // is already running, so without the invitee the room never opens while the organizer is
+        // away. That is why a class used to start from the Teacher's account and stopped on
+        // 2026-11-21, when every attendee was removed. The Student stays out unless
+        // DZN_MEET_CALENDAR_ATTENDEES is on: an attendee copy carries the Meet link and would
+        // bypass the authenticated portal join window.
         if($attendance!==array())$body['attendees']=$attendance;
         $response=$this->api->createCalendarEvent($body);
         $created=false;
@@ -1370,6 +1378,28 @@ final class GoogleWorkspaceClassroomService {
         if(GoogleWorkspaceClassroomRule::validEmail((string)($facts['teacher_email']??'')))$attendees[]=array('email'=>(string)$facts['teacher_email'],'optional'=>false,'responseStatus'=>'needsAction');
         if(GoogleWorkspaceClassroomRule::validEmail((string)($facts['student_email']??'')))$attendees[]=array('email'=>(string)$facts['student_email'],'optional'=>false,'responseStatus'=>'needsAction');
         return $attendees;
+    }
+
+    /**
+     * The single invitee a scheduled Meet needs: the Teacher who owns the lesson.
+     *
+     * Google starts a scheduled meeting for its organizer or for an invitee. The space COHOST
+     * membership we assign does not carry that right — it only lets the co-host admit people once
+     * somebody else has started the call — so an event with no attendees can only be opened by the
+     * organizer account. Inviting the Teacher restores the pre-2026-11-21 behaviour where the
+     * Teacher opened the room and the organizer was optional.
+     *
+     * `sendUpdates=none` on every Calendar call keeps this silent: no invitation email is sent, and
+     * `guestsCanSeeOtherGuests=false` keeps the Student invisible. Only the Teacher's own Google
+     * Calendar shows the event and its Meet link.
+     *
+     * @param array<string,mixed> $facts
+     * @return array<int,array<string,mixed>>
+     */
+    private function doorEmails(array $facts):array{
+        $email=trim((string)($facts['teacher_email']??''));
+        if(!GoogleWorkspaceClassroomRule::validEmail($email))return array();
+        return array(array('email'=>$email,'optional'=>false,'responseStatus'=>'needsAction'));
     }
 
     private function joinUri(array $event):?string{

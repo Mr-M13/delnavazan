@@ -36,6 +36,7 @@
 /* Step timeline caption */
 .dzn-booking__intro { max-width: 42rem; margin: 1.5rem auto 2rem; text-align: center; }
 .dzn-booking__intro-caption { margin: 0 auto .55rem; font-size: 1.05rem; line-height: 1.9; }
+.dzn-booking__intro-caption > ul { margin: 0; padding-inline-start: 1.15rem; display: grid; gap: .45rem; text-align: start; }
 .dzn-booking__intro-caption strong { color: var(--dzn-color-text-primary); }
 .dzn-booking__intro p.dzn-booking__intro-key { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .3rem .85rem; margin: 0 auto; color: var(--dzn-color-text-muted); font-size: .84rem; line-height: 1.7; }
 .dzn-booking__intro-key > span { display: inline-flex; align-items: center; gap: .35rem; }

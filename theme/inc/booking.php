@@ -122,7 +122,7 @@ function dzn_theme_render_booking_route(): void {
             <header class="dzn-booking__heading">
                 <p class="dzn-eyebrow">شروع مسیر موسیقی شما</p>
                 <h1>درخواست کلاس آشنایی</h1>
-                <p class="dzn-booking__heading-note"><strong><?php echo esc_html( function_exists( 'dzn_theme_introductory_pricing_note' ) ? dzn_theme_introductory_pricing_note() : 'کلاس آشنایی رایگان است.' ); ?></strong> اگر پس از کلاس آشنایی تصمیم به ادامهٔ دوره بگیرید، شهریهٔ ترم را پیش از آغاز کلاس‌های منظم می‌پردازید. روز و ساعتی که برای کلاس آشنایی هماهنگ می‌شود، همان روز و ساعت کلاس شما در سراسر ترم خواهد بود، مگر اینکه با استاد خود توافق دیگری داشته باشید.</p>
+                <p class="dzn-booking__heading-note"><strong>رایگان</strong></p>
             </header>
             <?php if ( ! $options ) : ?>
                 <section class="dzn-booking__notice" role="status">
@@ -139,18 +139,18 @@ function dzn_theme_render_booking_route(): void {
                             <li data-progress="contact"><button type="button" data-progress-target="contact"><span>۳</span>اطلاعات کاربری</button></li>
                         </ol>
                     </nav>
-                    <div class="dzn-booking__intro">
-                        <p class="dzn-booking__intro-caption"><strong>تا ۳ زمان دلخواه را به ترتیب اولویت انتخاب می‌کنید.</strong> اولین انتخاب شما اولویت ۱ است.</p>
-                        <p class="dzn-booking__intro-key">
-                            <span>رنگ هر زمان در فهرست، وضعیت تناسب آن را نشان می‌دهد:</span>
-                            <span><i class="is-strong" aria-hidden="true"></i>تناسب زمانی خوب</span>
-                            <span><i class="is-possible" aria-hidden="true"></i>امکان محدود</span>
-                            <span><i class="is-none" aria-hidden="true"></i>قابل درخواست</span>
-                        </p>
-                    </div>
                     <div class="dzn-booking__error" data-error role="alert" hidden></div>
                     <section class="dzn-booking__step is-active" data-step="instrument" aria-labelledby="dzn-booking-instrument-title">
-                        <p class="dzn-booking__kicker">مرحلهٔ اول</p>
+                        <div class="dzn-booking__intro-caption">
+                            <ul>
+                                <li>تمام کلاس‌ها <strong>به‌صورت آنلاین و خصوصی</strong>، از طریق پلتفرم گوگل با اشتراک حرفه‌ای برگزار می‌شوند.</li>
+                                <li>دلنوازان مجموعه‌ای مستقر در استرالیا با دفتر فعال در ایران برای هماهنگی استادان و سفارش ساز است.</li>
+                                <li><strong>استادان مستقر در ایران هستند</strong> و توسط مدیر هنری دلنوازان انتخاب و تأیید صلاحیت می‌شوند.</li>
+                                <li>بعد از جلسه آشنایی و تکمیل ثبت‌نام، پرداخت‌ها از طریق <strong>درگاه مالی کشور شما</strong> با سیستم بین‌المللی استرایپ، مستقل از دلنوازان انجام می‌شود.</li>
+                                <li>ما قیمت‌ها و پرسش‌های رایج شما را در <a href="<?php echo esc_url( home_url( '/' ) ); ?>">صفحه اصلی</a> پاسخ داده‌ایم؛ لطفاً مطالعه کنید.</li>
+                            </ul>
+                        </div>
+                        <p class="dzn-booking__kicker">قدم اول</p>
                         <h2 id="dzn-booking-instrument-title" tabindex="-1">دورهٔ آموزشی خود را انتخاب کنید</h2>
                         <div class="dzn-booking__instrument-grid" role="group" aria-label="انتخاب ساز">
                             <?php foreach ( $options as $option ) : ?>
@@ -175,9 +175,18 @@ function dzn_theme_render_booking_route(): void {
                         </div>
                     </section>
                     <section class="dzn-booking__step" data-step="availability" aria-labelledby="dzn-booking-availability-title" hidden>
-                        <p class="dzn-booking__kicker">مرحلهٔ دوم · زمان جلسه</p>
-                        <h2 id="dzn-booking-availability-title" tabindex="-1">چه زمانی برای شما مناسب است؟</h2>
-                        <p class="dzn-booking__step-caption">می‌توانید تا ۳ بازهٔ زمانی را انتخاب کنید؛ اولین انتخاب شما اولویت ۱ است. تاریخ و ساعت بر اساس کشور و منطقهٔ زمانی شما نمایش داده می‌شود و هماهنگی زمان با مدرس به‌صورت خودکار انجام می‌شود.</p>
+                        <p class="dzn-booking__kicker">قدم دوم · زمان جلسه</p>
+                        <h2 id="dzn-booking-availability-title" tabindex="-1">روز و ساعت خود را انتخاب کنید</h2>
+                        <p class="dzn-booking__step-caption">تاریخ و ساعت بر اساس کشور و منطقهٔ زمانی شما نمایش داده می‌شود.</p>
+                        <div class="dzn-booking__intro">
+                            <p class="dzn-booking__intro-caption">می‌توانید تا <strong>۳ زمان</strong> دلخواه را به ترتیب اولویت انتخاب کنید.</p>
+                            <p class="dzn-booking__intro-key">
+                                <span>رنگ هر زمان در فهرست، وضعیت تناسب آن را نشان می‌دهد:</span>
+                                <span><i class="is-strong" aria-hidden="true"></i>تناسب زمانی خوب</span>
+                                <span><i class="is-possible" aria-hidden="true"></i>امکان محدود</span>
+                                <span><i class="is-none" aria-hidden="true"></i>قابل درخواست</span>
+                            </p>
+                        </div>
                         <div class="dzn-booking__calendar">
                             <div class="dzn-booking__calendar-heading">
                                 <button type="button" class="dzn-booking__calendar-nav" data-calendar-prev aria-label="ماه قبل">‹</button>
@@ -187,7 +196,7 @@ function dzn_theme_render_booking_route(): void {
                             <div class="dzn-booking__calendar-grid" data-calendar-weekdays aria-hidden="true"></div>
                             <div class="dzn-booking__calendar-grid" data-calendar role="group" aria-label="انتخاب روز" tabindex="-1"></div>
                         </div>
-                        <p class="dzn-booking__time-guidance">اگر زمان مناسب را در فهرست نمی‌بینید، نزدیک‌ترین زمان را انتخاب کنید تا با مدرس هماهنگ شود. پرداختی در این مرحله انجام نمی‌شود.</p>
+                        <p class="dzn-booking__time-guidance">اگر زمان مناسب را در فهرست نمی‌بینید، نزدیک‌ترین زمان را انتخاب کنید تا با مدرس هماهنگ شود.</p>
                         <section class="dzn-booking__day-times" data-day-times hidden aria-labelledby="dzn-booking-day-title">
                             <h3 id="dzn-booking-day-title" data-day-title>زمان‌های پیشنهادی</h3>
                             <div class="dzn-booking__availability-key" role="note" aria-labelledby="dzn-booking-availability-key-title">
@@ -210,7 +219,7 @@ function dzn_theme_render_booking_route(): void {
                         </div>
                     </section>
                     <section class="dzn-booking__step" data-step="contact" aria-labelledby="dzn-booking-contact-title" hidden>
-                        <p class="dzn-booking__kicker">مرحلهٔ سوم</p>
+                        <p class="dzn-booking__kicker">قدم سوم</p>
                         <h2 id="dzn-booking-contact-title" tabindex="-1">اطلاعات کاربری خود را وارد کنید</h2>
                         <div class="dzn-booking__fields">
                             <div><label for="dzn-booking-name">نام کامل</label><input id="dzn-booking-name" data-contact="full_name" autocomplete="name" maxlength="191" value="<?php echo esc_attr( $booking_name ); ?>" required></div>
@@ -251,7 +260,7 @@ function dzn_theme_render_booking_route(): void {
                         <p class="dzn-booking__whatsapp-note">شمارهٔ موبایل شما برای تماس و هماهنگی این درخواست استفاده می‌شود. اعلان‌های واتساپ یا پیامک فقط در صورت فعال بودن آن کانال ارسال می‌شوند.</p>
                         <div class="dzn-booking__consents">
                             <label class="dzn-booking__privacy dzn-booking__consent"><input type="checkbox" data-privacy data-adult-attested required> <span><strong>۱۸ سال یا بیشتر دارم</strong> و می‌پذیرم اطلاعات تماس و زمان‌های پیشنهادی من برای بررسی این درخواست در دلنوازان ثبت شود. این اطلاعات تا زمانی که برای ارائهٔ خدمت، حل اختلاف یا الزام قانونی لازم باشد نگهداری می‌شود.<span class="dzn-booking__consent-note">برای هنرجوی زیر ۱۸ سال، پیش از ثبت با پشتیبانی تماس بگیرید.</span></span></label>
-                            <label class="dzn-booking__privacy dzn-booking__consent"><input type="checkbox" data-booking-consent> <span>رضایت <strong>اختیاری</strong> برای استفادهٔ پژوهشی و آموزش مدل: می‌پذیرم ضبط‌های کلاس من، در صورت ثبت این رضایت، برای پژوهش و آموزش (توسط انسان یا ماشین) استفاده شوند. کلاس‌ها برای کنترل کیفیت آموزش و حل اختلاف ضبط می‌شوند؛ این رضایت پژوهشی اختیاری است و هر زمان می‌توانید آن را پس بگیرید. ضبط‌ها هرگز منتشر نمی‌شوند. <a href="<?php echo esc_url( home_url( '/privacy-policy/' ) ); ?>" target="_blank" rel="noopener">سیاست حریم خصوصی</a>، <a href="<?php echo esc_url( home_url( '/terms-and-conditions/' ) ); ?>" target="_blank" rel="noopener">شرایط و ضوابط</a> و <a href="<?php echo esc_url( home_url( '/recording-and-ai-policy/' ) ); ?>" target="_blank" rel="noopener">سیاست ضبط</a> را خوانده‌ام.<span class="dzn-booking__consent-note">اختیاری؛ بدون آن هم درخواست ثبت می‌شود و ضبط کلاس برای کنترل کیفیت ادامه دارد.</span></span></label>
+                            <label class="dzn-booking__privacy dzn-booking__consent"><input type="checkbox" data-booking-consent> <span>می‌پذیرم برای ارتقای موسیقی و فرهنگ ایرانی، از اطلاعات کلاس‌های من برای استفادهٔ پژوهشی و آموزش مدل استفاده شود. ضبط‌های کلاس شما هرگز منتشر نمی‌شوند و داده‌ها فقط برای پژوهش، آموزش مدل و کنترل کیفیت استفاده می‌شوند. این رضایت پژوهشی اختیاری است و هر زمان می‌توانید آن را پس بگیرید. <a href="<?php echo esc_url( home_url( '/privacy-policy/' ) ); ?>" target="_blank" rel="noopener">سیاست حریم خصوصی</a>، <a href="<?php echo esc_url( home_url( '/terms-and-conditions/' ) ); ?>" target="_blank" rel="noopener">شرایط و ضوابط</a> و <a href="<?php echo esc_url( home_url( '/recording-and-ai-policy/' ) ); ?>" target="_blank" rel="noopener">سیاست ضبط</a> را خوانده‌ام.<span class="dzn-booking__consent-note">اختیاری؛ بدون آن هم درخواست ثبت می‌شود و ضبط کلاس برای کنترل کیفیت همچنان انجام می‌شود.</span></span></label>
                             <p class="dzn-booking__help dzn-booking__policy-links">این درخواست رایگان است و در این مرحله پرداختی انجام نمی‌شود. <a href="<?php echo esc_url( home_url( '/cancellation-and-refunds/' ) ); ?>" target="_blank" rel="noopener noreferrer">سیاست لغو و بازپرداخت</a> را بخوانید.</p>
                         </div>
                         <div class="dzn-booking__actions">
@@ -269,10 +278,12 @@ function dzn_theme_render_booking_route(): void {
                             <aside class="dzn-booking__notice dzn-booking__summary-note">
                                 <h4><?php echo esc_html( function_exists( 'dzn_theme_introductory_pricing_note' ) ? dzn_theme_introductory_pricing_note() : 'کلاس آشنایی' ); ?></h4>
                                 <ul>
-                                    <li>در این مرحله پرداختی انجام نمی‌شود؛ جزئیات پرداخت پس از تأیید استاد اعلام می‌شود.</li>
-                                    <li>زمان‌های انتخابی اولویت شما هستند و پس از بررسی استاد تأیید می‌شوند.</li>
-                                    <li>نتیجهٔ هماهنگی از طریق اطلاعات تماسی که وارد کرده‌اید با شما در میان گذاشته می‌شود.</li>
-                                    <li>در صورت ادامهٔ دوره، برنامه و شهریهٔ کلاس‌های منظم پس از کلاس آشنایی هماهنگ می‌شود.</li>
+                                    <li>زمان‌های پیشنهادی شما برای بررسی و تأیید به استاد ارسال می‌شود؛ پس از تأیید، اعلان دریافت می‌کنید.</li>
+                                    <li>ممکن است استاد برای هماهنگی زمان مناسب‌تر مستقیماً از طریق واتساپ با شما تماس بگیرد.</li>
+                                    <li>در روز و ساعت تأییدشده، دکمهٔ ورود به کلاس ۳۰ دقیقه پیش از شروع در حساب کاربری شما فعال می‌شود.</li>
+                                    <li>پس از کلاس آشنایی، درخواست تکمیل ثبت‌نام در بخش مالی حساب کاربری شما نمایش داده می‌شود.</li>
+                                    <li>با پرداخت شهریه، ۱۲ جلسه به‌صورت خودکار ایجاد می‌شود، زمان شما رزرو می‌ماند و کلاس‌ها در همان روز و ساعت ادامه پیدا می‌کنند.</li>
+                                    <li>تیم دلنوازان همیشه مشتاق شنیدن صدای گرم شماست؛ در صورت نیاز می‌توانید از طریق واتساپ، ایمیل یا اینستاگرام با ما تماس بگیرید.</li>
                                 </ul>
                             </aside>
                         </div>

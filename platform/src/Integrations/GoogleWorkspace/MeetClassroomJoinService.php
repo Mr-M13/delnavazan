@@ -81,34 +81,67 @@ final class MeetClassroomJoinService {
         $classroom=$this->repository->activeClassroomForLesson((int)$context['lesson']->id);
         if(!$classroom||!MeetCoHostRule::isReady((string)$classroom->classroom_state,(string)($classroom->cohost_state??'')))return null;
         if((int)$classroom->schedule_version_id!==(int)$context['schedule']->id)return null;
-        $this->convergeSpacePolicy((int)$classroom->id);
-        return $this->openUri($classroom);
+        $references=$this->openReferences($classroom);
+        if($references===null||!MeetCoHostRule::spaceMatches($classroom,$references)){
+            // The row says ready, but its active reference opens a different space than the one
+            // that was configured and co-hosted. That verdict describes another room, so serving
+            // this link would hand the class a lobby with nobody behind the door.
+            return null;
+        }
+        $policy=$this->convergeSpacePolicy((int)$classroom->id);
+        // Ask for the organizer here, for both roles: it is the account that admits a gated space
+        // and the one that starts the recording, so the request must not depend on which
+        // participant happened to press Join first.
+        $door=MeetRecorderQueue::requestForLessonId((int)$context['lesson']->id);
+        if(!$policy['proved']||!$policy['gated']||$policy['door_held']||$door)return $this->openUri($classroom);
+        // A gated space with no co-host behind the door and no organizer on the way cannot start:
+        // the caller repairs or reports instead of serving the lobby.
+        return null;
     }
 
     /**
-     * Prove the space policy at the moment a participant presses Join.
+     * Prove the door of the space this classroom will open.
      *
-     * The hourly worker converges the policy too, but a class can start before that pass, and the
-     * failure is silent: a space that gates entry shows the participant a lobby nobody can open. A
-     * gated result raises one operator alert instead, so the door is visible. The check runs at most
-     * once per classroom per {@see self::SPACE_CHECK_SECONDS}, so repeated clicks and the other
-     * participant do not repeat the provider round trip.
+     * The policy read-back alone is not enough: a gated space whose Teacher is not a live CO-HOST
+     * is the exact "everyone is waiting for the host" class, and `cohost_state` is a verdict from
+     * an earlier provisioning run rather than today's member list. Both are proved here.
+     *
+     * An answered check is cached for {@see self::SPACE_CHECK_SECONDS}; an unanswered one only
+     * briefly, so the next Join retries instead of trusting a lookup that never happened.
+     *
+     * @return array{proved:bool,gated:bool,door_held:bool,policy:array<string,string>}
      */
-    private function convergeSpacePolicy(int $classroomId):void{
+    private function convergeSpacePolicy(int $classroomId):array{
         $key='dzn_meet_space_check_'.$classroomId;
         try{
-            if(function_exists('get_transient')&&get_transient($key))return;
-            if(function_exists('set_transient'))set_transient($key,1,self::SPACE_CHECK_SECONDS);
-            $result=(new GoogleWorkspaceClassroomService($this->repository))->syncSpaceAccess($classroomId);
-            if(!is_array($result)||empty($result['updated']))return;
+            if(function_exists('get_transient')){
+                $cached=get_transient($key);
+                if(is_array($cached))return $cached;
+            }
+            $result=(new GoogleWorkspaceClassroomService($this->repository))->proveDoor($classroomId);
+            $state=array(
+                'proved'=>!empty($result['proved']),
+                'gated'=>!empty($result['gated']),
+                'door_held'=>!empty($result['door_held']),
+                'policy'=>(array)($result['policy']??array()),
+            );
+            if(function_exists('set_transient'))set_transient($key,$state,$state['proved']?self::SPACE_CHECK_SECONDS:60);
             $alerts=new MeetAlertService($this->repository);
-            if(!empty($result['gated'])){
-                $alerts->raise($classroomId,'meet_space_gated_at_join','meet_space_policy_gated',$this->spacePolicyDetail((array)($result['effective']??array())));
-                return;
+            if($state['gated']){
+                $alerts->raise($classroomId,'meet_space_gated_at_join','meet_space_policy_gated',$this->spacePolicyDetail($state['policy']));
+                if($state['proved']&&!$state['door_held']){
+                    $alerts->raise($classroomId,'meet_space_door_unheld','meet_space_gated_without_cohost',$this->spacePolicyDetail($state['policy']));
+                }elseif($state['door_held']){
+                    $alerts->resolve($classroomId,'meet_space_door_unheld');
+                }
+                return $state;
             }
             $alerts->resolve($classroomId,'meet_space_gated_at_join');
+            $alerts->resolve($classroomId,'meet_space_door_unheld');
+            return $state;
         }catch(\Throwable){
             // A provider hiccup must never stop a legitimate join; the worker retries the policy.
+            return array('proved'=>false,'gated'=>false,'door_held'=>false,'policy'=>array());
         }
     }
 
@@ -128,6 +161,10 @@ final class MeetClassroomJoinService {
         $lessonId=(int)$context['lesson']->id;
         $hadClassroom=$this->repository->activeClassroomForLesson($lessonId)!==null;
         try{
+            // The failed proof must not be cached across the repair, or the retry would only
+            // replay the pre-repair verdict.
+            $existing=$this->repository->activeClassroomForLesson($lessonId);
+            if($existing&&function_exists('delete_transient'))delete_transient('dzn_meet_space_check_'.(int)$existing->id);
             (new GoogleWorkspaceClassroomService($this->repository))->ensureForLesson($lessonId,(int)$context['schedule']->id);
         }catch(\Throwable $error){
             $this->raiseJoinAlert($lessonId,$hadClassroom,$error);
@@ -155,6 +192,7 @@ final class MeetClassroomJoinService {
             $alerts=new MeetAlertService($this->repository);
             $alerts->resolve((int)$classroom->id,'meet_classroom_not_ready_at_join');
             $alerts->resolve((int)$classroom->id,'meet_classroom_missing_at_join');
+            $alerts->resolve((int)$classroom->id,'meet_space_door_unheld');
         }catch(\Throwable){}
     }
 
@@ -168,6 +206,8 @@ final class MeetClassroomJoinService {
         if(!$this->withinWindow((string)$row->starts_at_utc,(string)$row->ends_at_utc))return null;
         $classroom=$this->repository->activeClassroomForBooking((int)$row->confirmation_id);
         if(!$classroom||!MeetCoHostRule::isReady((string)$classroom->classroom_state,(string)($classroom->cohost_state??'')))return null;
+        $references=$this->openReferences($classroom);
+        if($references===null||!MeetCoHostRule::spaceMatches($classroom,$references))return null;
         return $this->openUri($classroom);
     }
 
@@ -218,7 +258,11 @@ final class MeetClassroomJoinService {
 
     /** Read-model availability check used by the theme; no provider reference is returned. */
     public function readyForRow(array $row,bool $isBooking):bool{
-        return $this->readinessForRow($row,$isBooking)['state']==='ready';
+        $readiness=$this->readinessForRow($row,$isBooking);
+        // A space mismatch is repaired inline the moment Join is pressed, so the action must stay
+        // available: hiding it would make the mismatch unrecoverable from the portal itself.
+        return $readiness['state']==='ready'
+            ||($readiness['state']==='provisioning'&&$readiness['reason']==='classroom_space_mismatch');
     }
 
     /**
@@ -270,6 +314,8 @@ final class MeetClassroomJoinService {
         if(!MeetCoHostRule::isReady($state,$cohost))return $this->readiness('unavailable','classroom_not_ready');
         $reference=$this->repository->reference((int)$classroom->id);
         if(!$reference||(string)$reference->state!=='active')return $this->readiness('unavailable','reference_missing');
+        $references=$this->openReferences($classroom);
+        if($references===null||!MeetCoHostRule::spaceMatches($classroom,$references))return $this->readiness('provisioning','classroom_space_mismatch');
         return $this->readiness('ready','ready');
     }
 
@@ -284,6 +330,20 @@ final class MeetClassroomJoinService {
             $refs=$this->vault->open('meet_classroom',(int)$classroom->id,$row);
             $uri=GoogleWorkspaceClassroomRule::meetUri($refs['join_uri_reference']??'');
             return $uri;
+        }catch(\Throwable){return null;}
+    }
+
+    /**
+     * Open the sealed reference for one classroom.
+     *
+     * @return array<string,mixed>|null
+     */
+    private function openReferences(object $classroom):?array{
+        $row=$this->repository->reference((int)$classroom->id);
+        if(!$row||(string)$row->state!=='active')return null;
+        try{
+            $references=$this->vault->open('meet_classroom',(int)$classroom->id,$row);
+            return is_array($references)?$references:null;
         }catch(\Throwable){return null;}
     }
 

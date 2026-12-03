@@ -2,6 +2,7 @@
 /** Pure unit proof for the centralized Google Workspace classroom vocabulary. */
 $root = dirname(__DIR__);
 require_once $root . '/src/Integrations/GoogleWorkspace/GoogleWorkspaceClassroomRule.php';
+require_once $root . '/src/Integrations/GoogleWorkspace/MeetCoHostRule.php';
 
 $assert = static function (bool $value, string $message): void {
     if (!$value) throw new RuntimeException($message);
@@ -246,5 +247,23 @@ $fake->mappings = array(
 $learnLiaison->invoke($liaisonService(), $classroom);
 $liaisonRows = array_values(array_filter($fake->mappings, static fn(object $row): bool => (string) $row->participant_role === 'liaison' && (string) $row->state === 'verified' && $row->revoked_at === null));
 $assert(count($liaisonRows) === 1 && (string) $liaisonRows[0]->provider_account_digest === 'organizer-digest', 'A nearer Teacher arrival must never be misread as the organizer; the organizer account is learned instead.');
+
+// A readiness verdict belongs to the space it was proved for. The sealed reference is what produces
+// the join link, so a classroom re-pointed at another space must never be reported ready on the old
+// verdict: the class would wait at a door nobody inside can open.
+$spaceMatch = static fn (string $rowSpace, ?string $refSpace, string $origin = 'app'): bool =>
+    \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetCoHostRule::spaceMatches(
+        (object) array('space_name' => $rowSpace),
+        array(
+            'space_name' => $refSpace,
+            'space_origin' => $origin,
+            'provider_object_reference' => 'eventid',
+            'join_uri_reference' => 'https://meet.google.com/abc-defg-hij',
+        )
+    );
+$assert($spaceMatch('spaces/aaa', 'spaces/aaa'), 'A classroom and its active reference on the same space must match.');
+$assert(!$spaceMatch('spaces/aaa', 'spaces/bbb'), 'A classroom re-pointed at another space must not serve the old verdict.');
+$assert(!$spaceMatch('spaces/aaa', null) && !$spaceMatch('', 'spaces/aaa'), 'A missing space identity on either side must never match.');
+$assert(!$spaceMatch('spaces/aaa', 'spaces/aaa', 'calendar'), 'A Calendar-created reference must never be treated as a managed space.');
 
 echo "Google Meet classroom rule unit passed\n";

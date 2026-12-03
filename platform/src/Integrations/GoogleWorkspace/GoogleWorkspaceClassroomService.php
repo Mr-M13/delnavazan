@@ -66,7 +66,10 @@ final class GoogleWorkspaceClassroomService {
             if(in_array((string)$existing->classroom_state,array('ready','rescheduled'),true)&&(int)$existing->schedule_version_id===$scheduleVersionId
                 &&MeetCoHostRule::isReady((string)$existing->classroom_state,(string)$existing->cohost_state)){
                 $references=$this->openReferences($existing);
-                if($references!==null)return $this->result($existing,$references,true);
+                // A ready row whose active reference opens a different space describes another
+                // room: the stored co-host verdict belongs to the space that was provisioned, not
+                // to the link this row would serve. Re-provision instead of returning it.
+                if($references!==null&&MeetCoHostRule::spaceMatches($existing,$references))return $this->result($existing,$references,true);
             }
         }
         $identity='lesson:'.$lessonId;
@@ -556,6 +559,76 @@ final class GoogleWorkspaceClassroomService {
         }
         $this->audit($classroomId,'update','space_access_converged',null,$response);
         return array('updated'=>true,'gated'=>false,'moderation'=>$moderation,'access_type'=>$accessType,'entry_point_access'=>$entryPoint,'effective'=>$effective['policy']);
+    }
+
+    /**
+     * Prove that the space this classroom will open can actually admit the class right now.
+     *
+     * A 200 from a PATCH is not proof that Google applied the policy, and a stored
+     * `cohost_state` is not proof that the Teacher is a member of the space the link opens. The
+     * member list is the only place that says whether the door has someone behind it, so it is
+     * read here and a missing CO-HOST membership is restored instead of leaving a class in a
+     * lobby nobody can admit from.
+     *
+     * A provider that cannot be read is never treated as a gate: `proved` reports whether Google
+     * answered, so a hiccup can never refuse a legitimate join or trigger a repair.
+     *
+     * @return array{proved:bool,gated:bool,door_known:bool,door_held:bool,repaired:bool,policy:array<string,string>}
+     */
+    public function proveDoor(int $classroomId):array{
+        $result=array('proved'=>false,'gated'=>false,'door_known'=>false,'door_held'=>false,'repaired'=>false,'policy'=>array());
+        $access=$this->syncSpaceAccess($classroomId);
+        if(!is_array($access)||empty($access['updated']))return $result;
+        $result['proved']=true;
+        $result['gated']=!empty($access['gated']);
+        $result['policy']=(array)($access['effective']??array());
+        if(!$result['gated'])return $result;
+        $classroom=$this->repository->classroom($classroomId);
+        if(!$classroom)return $result;
+        $references=$this->openReferences($classroom);
+        if($references===null)return $result;
+        try{
+            $space=$this->spaceFor($references,$classroom);
+            $email=GoogleWorkspaceClassroomRule::email($this->teacherEmailForClassroom($classroom));
+        }catch(\Throwable){return $result;}
+        $members=$this->api->listMembers($space);
+        if($members['status']<200||$members['status']>=300)return $result;
+        $result['door_known']=true;
+        if($this->memberHoldsDoor((array)($members['body']['members']??array()),$email)){
+            $result['door_held']=true;
+            return $result;
+        }
+        if(!MeetCoHostRule::canManageMembers($references)){
+            // A Calendar-created space cannot receive a member; only its app-owned replacement can.
+            $this->audit($classroomId,'update','space_gated_without_cohost','meet_cohost_calendar_space_unsupported',$members);
+            return $result;
+        }
+        $assigned=$this->assignCoHost($space,$email);
+        $verified=(string)($assigned['state']??'')===MeetCoHostRule::VERIFIED;
+        $now=gmdate('Y-m-d H:i:s');
+        if($verified){
+            $this->repository->updateClassroom($classroomId,array(
+                'cohost_state'=>MeetCoHostRule::VERIFIED,'cohost_verified_at'=>$now,
+                'cohost_error_code'=>null,'cohost_error_detail'=>null,'cohost_next_attempt_at'=>null,
+                'updated_at'=>$now,'updated_by'=>0,
+            ),array('id'=>$classroomId));
+        }
+        // A failed restore is audited and alerted, but the row is left alone: flipping a live
+        // classroom to blocked mid-class would refuse the very join the organizer can still admit.
+        $this->audit($classroomId,'update',$verified?'cohost_restored_at_join':'cohost_restore_failed',(string)($assigned['reason']??null),(array)($assigned['response']??array()));
+        $result['repaired']=true;
+        $result['door_held']=$verified;
+        return $result;
+    }
+
+    /** @param array<int,array<string,mixed>> $members */
+    private function memberHoldsDoor(array $members,string $email):bool{
+        foreach($members as $member){
+            if(!is_array($member))continue;
+            if(strtolower(trim((string)($member['email']??'')))===strtolower($email)
+                &&(string)($member['role']??'')==='COHOST')return true;
+        }
+        return false;
     }
 
     /**

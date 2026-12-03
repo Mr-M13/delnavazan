@@ -279,4 +279,21 @@ $check('a gated space is recorded as gated instead of converged', str_contains($
 $check('a Join converges the space policy before serving the link', str_contains($joinResolver, 'convergeSpacePolicy'));
 $check('a gated space at Join raises one operator alert', str_contains($joinResolver, 'meet_space_gated_at_join') && str_contains($joinResolver, 'spacePolicyDetail'));
 
+// A stored "verified" is a verdict about one space, and the sealed reference is what produces the
+// link. A classroom re-pointed at a different space (a failed legacy replacement, a resumed pending
+// reference) must never serve that verdict to the new space: the class would wait at a door nobody
+// inside can open, which is exactly the reported "everyone is waiting for the host" class.
+$cohostRule = $read('platform/src/Integrations/GoogleWorkspace/MeetCoHostRule.php');
+$repository = $read('platform/src/Integrations/GoogleWorkspace/GoogleWorkspaceRepository.php');
+$check('a ready verdict is bound to the space it was proved for', str_contains($cohostRule, 'function spaceMatches') && str_contains($cohostRule, '($classroom->space_name'));
+$check('the join resolver refuses a classroom whose reference opens another space', str_contains($joinResolver, 'MeetCoHostRule::spaceMatches($classroom,$references)'));
+$check('the readiness row never reports a mismatched space as ready', str_contains($joinResolver, "'classroom_space_mismatch'"));
+$check('the portal keeps the Join action so a mismatched space is repaired inline', str_contains($joinResolver, "==='classroom_space_mismatch'"));
+$check('a ready row is not reused across a space change', str_contains($classroomService, 'MeetCoHostRule::spaceMatches($existing,$references)'));
+$check('the active reference is read deterministically', str_contains($repository, 'FROM {$this->p}meet_classroom_references WHERE classroom_id=%d AND active_slot=1 ORDER BY id DESC'));
+$check('the door is proved from the live member list', str_contains($classroomService, 'function proveDoor') && str_contains($classroomService, 'memberHoldsDoor'));
+$check('a gated space without a co-host restores the membership', str_contains($classroomService, 'cohost_restored_at_join'));
+$check('a gated space with nobody behind the door raises its own alert', str_contains($joinResolver, 'meet_space_door_unheld'));
+$check('the organizer is requested from the join resolver for both roles', str_contains($joinResolver, 'MeetRecorderQueue::requestForLessonId'));
+
 echo "Google Meet classroom contract passed\n";

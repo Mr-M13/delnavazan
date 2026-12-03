@@ -272,7 +272,10 @@ final class GoogleWorkspaceRepository {
 
     // ---- Sealed references ------------------------------------------------------------------
     public function reference(int $classroomId,bool $lock=false):?object{
-        return $this->row("SELECT * FROM {$this->p}meet_classroom_references WHERE classroom_id=%d AND active_slot=1".($lock?' FOR UPDATE':''),$classroomId);
+        // The opened reference is the one that produces the join link, so it must be deterministic.
+        // Retiring a previous row and inserting its replacement is not atomic; without an order an
+        // interrupted replacement can hand back either space.
+        return $this->row("SELECT * FROM {$this->p}meet_classroom_references WHERE classroom_id=%d AND active_slot=1 ORDER BY id DESC LIMIT 1".($lock?' FOR UPDATE':''),$classroomId);
     }
     public function insertReference(array $data):int{return $this->insert('meet_classroom_references',$data);}
     public function retireReference(int $id,int $actor,string $now):int{

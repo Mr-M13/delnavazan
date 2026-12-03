@@ -38,6 +38,23 @@ final class MeetCoHostRule {
             && in_array($cohostState,array(self::VERIFIED,self::EXCEPTION_APPROVED),true);
     }
 
+    /**
+     * Whether a readiness verdict still describes the space the active reference opens.
+     *
+     * `cohost_state` records the outcome of one provisioning run, and the sealed reference is what
+     * produces the join link. A classroom can be re-pointed at a different space (a failed legacy
+     * replacement, a retried projection, a resumed pending reference) while the old verdict stays
+     * on the row. In that case "verified" describes another room, and serving the reference sends
+     * the class to a door nobody inside can open. The two identities must agree before a link is
+     * served or the classroom is reported ready.
+     */
+    public static function spaceMatches(object $classroom,array $references):bool{
+        $expected=trim((string)($classroom->space_name??''));
+        $actual=trim((string)($references['space_name']??''));
+        return $expected!==''&&$actual!==''&&hash_equals($expected,$actual)
+            &&self::isAppOwnedReference($references);
+    }
+
     public static function isRetryableStatus(int $status):bool{
         return $status===0||$status===408||$status===429||$status>=500;
     }

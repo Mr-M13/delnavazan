@@ -52,6 +52,22 @@ final class MeetRecorderQueue {
         }catch(\Throwable){}
     }
 
+    /**
+     * Request the organizer companion and report whether the request exists.
+     *
+     * The join path uses this answer: a space that still gates entry is only joinable when the
+     * organizer is on its way to admit the class, so "nothing was queued" must be distinguishable
+     * from "a request already exists".
+     */
+    public static function requestForLessonId(int $lessonId):bool{
+        if($lessonId<1)return false;
+        try{
+            $classroom=(new GoogleWorkspaceRepository())->activeClassroomForLesson($lessonId);
+            if(!$classroom)return false;
+            return (new self())->enqueue((int)$classroom->id,'lesson','door_proof')!==array();
+        }catch(\Throwable){return false;}
+    }
+
     /** Best-effort enqueue for an authenticated introductory booking join request. */
     public static function enqueueForBookingUid(string $confirmationUid):void{
         global $wpdb;

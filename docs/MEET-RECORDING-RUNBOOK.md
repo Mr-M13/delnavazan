@@ -229,6 +229,30 @@ can still gate entry. When the read-back still reports a gated space the classro
 instead of pretending the room is open. A build that rejects `entryPointAccess` falls back to the two
 stable fields and records `entry_point_access_unsupported`, so the read-back still decides.
 
+**The link's space must be the space the verdict was proved for.** The classroom row (`space_name`)
+and its active sealed reference can drift apart when a space replacement half-fails: the new
+reference is sealed active, the configuration PATCH and the COHOST member never land, and
+`cohost_state` still says `verified` from the older space. The participant then receives a link into
+a fresh space with `moderation ON` and no members, so everybody — including the Teacher — waits
+behind "the host will let you in", and no recording starts because `autoRecordingGeneration` is still
+`OFF`. This is the confirmed 3 December 2026 case (classrooms 82 and 84, alerts
+`meet_calendar_conference_mismatch`). Three invariants prevent it: the active reference is read
+deterministically (`ORDER BY id DESC`), `MeetCoHostRule::spaceMatches()` binds a ready verdict to one
+space, and `ensureForLesson()` re-provisions a classroom whose row and reference disagree. The join
+path refuses such a classroom (`classroom_space_mismatch`), repairs it inline and keeps the same link,
+so the row is re-patched to `moderation OFF`/recording `ON` and the Teacher is re-created and verified
+as COHOST on the space the link actually opens.
+
+**The door is proved at Join, not remembered.** `MeetClassroomJoinService::openForLesson()` asks
+`GoogleWorkspaceClassroomService::proveDoor()` before serving the link: the effective policy read-back
+plus the live `spaces.members.list` COHOST check for the Teacher's current email. A gated space with a
+verified COHOST behind the door is served; a gated space with nobody behind it is repaired (membership
+re-created and verified, audit `cohost_restored_at_join`) before the link is served, and
+`meet_space_door_unheld` alerts the operator. A provider read that fails is unknown, never a gate: an
+unreadable space must not refuse a class. `MeetRecorderQueue::requestForLessonId()` is called from
+that single resolution point for both roles, so the organizer companion is requested no matter which
+participant pressed Join first.
+
 ## Attendance auto-confirmation
 
 The owner policy since v3 (`canonical_attendance_presence_v3`) is **presence, not identity**: a class

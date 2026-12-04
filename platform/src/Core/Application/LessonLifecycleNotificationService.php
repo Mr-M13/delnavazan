@@ -11,6 +11,7 @@ use Delnavazan\Platform\Integrations\Notifications\TelnyxConfiguration;
 use Delnavazan\Platform\Integrations\SmsIrAdapter;
 use Delnavazan\Platform\Integrations\TelnyxSmsAdapter;
 use Delnavazan\Platform\Integrations\TelnyxWhatsAppAdapter;
+use Delnavazan\Platform\Portals\PortalCapabilityService;
 
 /**
  * Lesson-lifecycle notifications for the Teacher and the enrolled Student: access-ready, reminder and
@@ -184,6 +185,10 @@ final class LessonLifecycleNotificationService {
         }
         if(!OperationalNotificationReceipt::claim($eventKey,$lessonId,$audience,'all'))return self::skipped('already_claimed',$audience);
         $variables=$this->variables($eventKey,$row);
+        // The reminder is the one lesson message a Student acts on, so it carries the signed
+        // one-tap absence link when (and only when) the public-action owner gate is enabled. Every
+        // other event, and every failure on this path, keeps the plain portal link.
+        if($eventKey===self::STUDENT_REMINDER_EVENT)$variables['absence_url']=$this->absenceLink($lessonId,$row,(string)($variables['portal_url']??''));
         $linkUrl=$audience==='student'?(string)($variables['portal_url']??''):(string)($variables['teacher_portal_url']??'');
         $recorded=($this->record)($recipientId,$eventKey,self::SOURCE_KIND,$lessonId,$variables,$linkUrl,$audience);
         $email=$this->email($eventKey,$row,$variables,$audience);
@@ -232,6 +237,28 @@ final class LessonLifecycleNotificationService {
             'when'=>$when,
             'portal_url'=>$portal,
         );
+    }
+
+    /**
+     * The signed, single-use absence link for this reminder, or the portal URL when it cannot be
+     * produced (route gate closed, no portal principal, class imminent, storage refused). The
+     * capability expires at the class start and is bound to this lesson + schedule version; the
+     * Student still passes a confirmation step, so a mail scanner that opens the GET mutates nothing.
+     */
+    private function absenceLink(int $lessonId,array $row,string $portalUrl):string{
+        $schedule=(int)($row['schedule_version_id']??0);
+        $starts=strtotime(trim((string)($row['starts_at_utc']??'')).' UTC');
+        if($schedule<1||$starts===false||$starts<=time()+60)return $portalUrl;
+        $expires=min($starts,time()+86400);
+        try{
+            if(!class_exists(PortalCapabilityService::class))return $portalUrl;
+            $minted=(new PortalCapabilityService())->mintAbsenceForReminder($lessonId,$schedule,$expires,'lesson-reminder-absence:'.$lessonId.':'.$schedule);
+            $url=trim((string)($minted['url']??''));
+            return $url!==''?$url:$portalUrl;
+        }catch(\Throwable $error){
+            do_action('dzn_absence_link_unavailable',$lessonId,$schedule,get_class($error),(string)$error->getMessage());
+            return $portalUrl;
+        }
     }
 
     /** Format one UTC instant in the recipient timezone, falling back to the schedule timezone then UTC. */
@@ -377,7 +404,7 @@ final class LessonLifecycleNotificationService {
                     s.email student_email,s.phone student_phone,s.whatsapp_phone student_whatsapp,
                     s.country_code student_country_code,s.timezone student_timezone,
                     COALESCE(NULLIF(s.display_name,''),NULLIF(s.reference_code,''),'هنرجو') student_name,
-                    v.starts_at_utc,v.schedule_timezone,
+                    v.id schedule_version_id,v.starts_at_utc,v.schedule_timezone,
                     COALESCE(NULLIF(i.name_fa,''),NULLIF(c.name_fa,''),NULLIF(c.name_en,''),'کلاس') course_name
              FROM {$p}lessons l
              INNER JOIN {$p}teachers t ON t.id=l.teacher_id AND t.status='active' AND t.archived_at IS NULL
@@ -408,6 +435,7 @@ final class LessonLifecycleNotificationService {
             'student_whatsapp'=>trim((string)($row->student_whatsapp??'')),
             'student_country_code'=>trim((string)($row->student_country_code??'')),
             'student_timezone'=>(string)($row->student_timezone??''),
+            'schedule_version_id'=>(int)($row->schedule_version_id??0),
         );
     }
 

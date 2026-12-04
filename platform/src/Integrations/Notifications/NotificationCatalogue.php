@@ -27,7 +27,7 @@ require_once __DIR__ . '/../../Core/Support/BrandIdentity.php';
  *   never rendered into a message.
  */
 final class NotificationCatalogue {
-    public const VERSION='2026-12-04.1';
+    public const VERSION='2026-12-04.2';
     public const PRIMARY_LOCALE='fa-IR';
     public const SUPPORTED_LOCALES=array('fa-IR','en');
 
@@ -499,16 +499,16 @@ final class NotificationCatalogue {
                 'whatsapp'=>array('body'=>"Hello {{name}}, reminder: your free introductory {{instrument}} class with {{teacher}} is at {{when}}, based on your timezone ({{timezone}}). Teacher local time: {{teacher_time}}. Weekly term schedule: {{term_schedule}}; if the term day or time differs from your intro choice, confirm or change it in your account. Sign in with your username and password, then use the Class button; your Teacher will admit you. This session is free, so ask your questions about the course. To cancel the intro class, use the “Cancel intro class” button. Account: {{portal_url}} — Delnavazan"),
             ),
         ));
-        $out[]=self::event('lesson.reminder.student','Class Reminder','lesson','student','LessonLifecycleNotificationService','queue',array('email','website','whatsapp','sms'),'operational',true,array('name','course','teacher','when','portal_url'),'lesson.reminder',array(
+        $out[]=self::event('lesson.reminder.student','Class Reminder','lesson','student','LessonLifecycleNotificationService','queue',array('email','website','whatsapp','sms'),'operational',true,array('name','course','teacher','when','portal_url','absence_url'),'lesson.reminder',array(
             self::PRIMARY_LOCALE=>array(
-                'email'=>array('subject'=>'دلنوازان · یادآوری کلاس','body'=>"درود {{name}}،\n\nیادآوری می‌کنیم که کلاس «{{course}}» شما با {{teacher}} در {{when}} برگزار می‌شود.\n\nپیش از ورود، در Google Meet ← Settings ← Audio گزینهٔ «Studio sound» یا «حذف نویز» را خاموش کنید تا صدای ساز درست شنیده شود. این تنظیم برای هر حساب و هر دستگاه جداگانه است.\n\nبرای مشاهدهٔ جزئیات و ورود به کلاس به حساب کاربری بروید:\n{{portal_url}}\n\nبا احترام، دلنوازان"),
-                'website'=>array('subject'=>'یادآوری کلاس','body'=>'کلاس «{{course}}» شما با {{teacher}} در {{when}} برگزار می‌شود. پیش از ورود، «Studio sound» یا حذف نویز را در Google Meet ← Settings ← Audio خاموش کنید.'),
+                'email'=>array('subject'=>'دلنوازان · یادآوری کلاس','body'=>"درود {{name}}،\n\nیادآوری می‌کنیم که کلاس «{{course}}» شما با {{teacher}} در {{when}} برگزار می‌شود.\n\nپیش از ورود، در Google Meet ← Settings ← Audio گزینهٔ «Studio sound» یا «حذف نویز» را خاموش کنید تا صدای ساز درست شنیده شود. این تنظیم برای هر حساب و هر دستگاه جداگانه است.\n\nاگر در این جلسه شرکت نمی‌کنید، از همین پیوند به ما اطلاع دهید (این اطلاع وضعیت نهایی حضور را تعیین نمی‌کند):\n{{absence_url}}\n\nبرای مشاهدهٔ جزئیات و ورود به کلاس به حساب کاربری بروید:\n{{portal_url}}\n\nبا احترام، دلنوازان"),
+                'website'=>array('subject'=>'یادآوری کلاس','body'=>'کلاس «{{course}}» شما با {{teacher}} در {{when}} برگزار می‌شود. پیش از ورود، «Studio sound» یا حذف نویز را در Google Meet ← Settings ← Audio خاموش کنید. اگر در این جلسه شرکت نمی‌کنید، از همین پیوند اطلاع دهید: {{absence_url}}'),
                 'whatsapp'=>array('body'=>'درود {{name}} عزیز، کلاس {{course}} شما با {{teacher}} در {{when}} برگزار می‌شود. برای ورود به کلاس به حساب کاربری بروید: {{portal_url}} — دلنوازان'),
                 'sms'=>array('body'=>'دلنوازان: یادآوری کلاس {{course}} با {{teacher}} در {{when}}. حساب: {{portal_url}}'),
             ),
             'en'=>array(
-                'email'=>array('subject'=>'Delnavazan · class reminder','body'=>"Hello {{name}},\n\nThis is a reminder that your {{course}} class with {{teacher}} takes place on {{when}}.\n\nBefore you join, turn off Studio sound or noise cancellation in Google Meet → Settings → Audio so the instrument is heard correctly. The setting is per Google account and per device.\n\nOpen your account for the details and to join the class:\n{{portal_url}}\n\nDelnavazan"),
-                'website'=>array('subject'=>'Class reminder','body'=>'Your {{course}} class with {{teacher}} takes place on {{when}}. Before you join, turn off Studio sound or noise cancellation in Meet > Settings > Audio.'),
+                'email'=>array('subject'=>'Delnavazan · class reminder','body'=>"Hello {{name}},\n\nThis is a reminder that your {{course}} class with {{teacher}} takes place on {{when}}.\n\nBefore you join, turn off Studio sound or noise cancellation in Google Meet → Settings → Audio so the instrument is heard correctly. The setting is per Google account and per device.\n\nIf you cannot attend this class, tell us with this link (it reports the absence; it does not settle attendance):\n{{absence_url}}\n\nOpen your account for the details and to join the class:\n{{portal_url}}\n\nDelnavazan"),
+                'website'=>array('subject'=>'Class reminder','body'=>'Your {{course}} class with {{teacher}} takes place on {{when}}. Before you join, turn off Studio sound or noise cancellation in Meet > Settings > Audio. If you cannot attend, tell us here: {{absence_url}}'),
                 'whatsapp'=>array('body'=>'Hello {{name}}, your {{course}} class with {{teacher}} takes place on {{when}}. Join the class from your account: {{portal_url}} — Delnavazan'),
                 'sms'=>array('body'=>'Delnavazan: class reminder {{course}} with {{teacher}} on {{when}}. Account: {{portal_url}}'),
             ),

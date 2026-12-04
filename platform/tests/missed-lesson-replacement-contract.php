@@ -111,6 +111,18 @@ $adminNoticeStart = strpos($absenceController, '$excess=');
 $adminNoticeEnd = strpos($absenceController, 'self::back($excess?');
 $adminNoticeBlock = ($adminNoticeStart !== false && $adminNoticeEnd !== false && $adminNoticeEnd > $adminNoticeStart) ? substr($absenceController, $adminNoticeStart, $adminNoticeEnd - $adminNoticeStart) : '';
 $assert($adminNoticeBlock !== '' && str_contains($adminNoticeBlock, 'notifyAdministrator'), 'The administrator notice must run for an allocated and an excess claim alike');
+/* The Student reminder carries a signed, single-use absence link only while the public-action owner
+ * gate is enabled; every other event, and every failure on that path, keeps the plain portal link. */
+$reminderService = $read('src/Core/Application/LessonLifecycleNotificationService.php');
+$capabilityService = $read('src/Portals/PortalCapabilityService.php');
+$publicAction = $read('src/Portals/PortalPublicActionService.php');
+$assert(str_contains($catalogue, "'absence_url'"), 'The Student reminder must declare the one-tap absence variable');
+$assert(str_contains($reminderService, '$eventKey===self::STUDENT_REMINDER_EVENT') && str_contains($reminderService, "\$variables['absence_url']"), 'Only the Student reminder may attach the one-tap absence link');
+$assert(str_contains($reminderService, 'function absenceLink(') && str_contains($reminderService, "do_action('dzn_absence_link_unavailable'"), 'A missing link must degrade to the portal and stay observable');
+$assert(str_contains($reminderService, '$expires=min($starts,time()+86400)') && str_contains($reminderService, '$starts<=time()+60'), 'The absence link must expire no later than the class start');
+$assert(str_contains($capabilityService, 'public function mintAbsenceForReminder(') && str_contains($capabilityService, 'PUBLIC_ACTION_OPTION'), 'The reminder mint must stay behind the public-action owner gate');
+$assert(str_contains($capabilityService, '$purpose=PortalRule::ABSENCE'), 'The trusted reminder mint may only produce an absence capability');
+$assert(str_contains($publicAction, 'dir="rtl"') && str_contains($publicAction, 'name="confirmation"'), 'The public absence page must stay Persian and keep the signed confirmation field');
 $assert(str_contains($dashboardRead, "rp.state IN ('committing','accepted')") && str_contains($dashboardRead, 'rp.expires_at>UTC_TIMESTAMP()'), 'Admin counts must exclude party-owned active replacements but return expired proposals');
 $assert(str_contains($termTimeline, 'replacement_limit_message'), 'The Student dashboard must surface the exhausted replacement allowance');
 $allocationRepository = $read('src/Core/Infrastructure/Repository/LessonRescheduleRepository.php');

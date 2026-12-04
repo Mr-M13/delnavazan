@@ -178,6 +178,49 @@ final class CanonicalAttendanceIntakeService {
         }
     }
 
+    /**
+     * Record a claim that arrived as a provider message and was bound to its sender out of band.
+     *
+     * The caller has already matched the message sender's phone number to `$studentId` through the
+     * durable notification contact projection, and runs inside {@see AttendanceReplySystemActor}, so
+     * the evidence carries a real principal instead of a caller-asserted identity. Inputs are still
+     * only a claim: this never settles attendance, never adjudicates and never creates a replacement.
+     * The occurrence, finality, window and Term gates are the same ones the signed-in Student path
+     * enforces, and the recorded case must belong to the resolved Student.
+     */
+    public function submitVerifiedReplyClaim(int $lessonId,int $scheduleVersionId,int $studentId,string $kind,array $input,string $key):array{
+        if($studentId<1)throw new \InvalidArgumentException('verified_reply_sender_required');
+        if(!in_array($kind,array('advance_absence_claim','attendance_claim'),true))throw new \InvalidArgumentException('verified_reply_kind_invalid');
+        if((string)($input['claim_kind']??$kind)!==$kind)throw new \InvalidArgumentException('verified_reply_kind_invalid');
+        $actor=$this->actor();
+        $intent=$this->claimIntent($kind,$input);
+        $digest=CanonicalAttendanceIdempotency::key($key);
+        $this->repository->begin();
+        try{
+            [$case,$lesson,$version,$created]=$this->lockOccurrence($lessonId,$scheduleVersionId);
+            $facts=$this->claimFacts($case,$intent);
+            $payload=CanonicalAttendanceIdempotency::payload($facts);
+            if($winner=$this->repository->command($digest)){ $replay=$this->replayClaimCommand($winner,$lessonId,$scheduleVersionId,$intent); $this->repository->commit(); return $replay; }
+            if((int)$case->student_id!==$studentId)throw new \InvalidArgumentException('verified_reply_binding_mismatch');
+            if((string)$case->state==='settled')throw new \InvalidArgumentException('verified_reply_outcome_final');
+            if(gmdate('Y-m-d H:i:s')>=(string)$case->window_end_utc)throw new \InvalidArgumentException('verified_reply_window_closed');
+            $late=$this->isAfterTermClosure((int)$case->term_id);
+            if($late)throw new \InvalidArgumentException('verified_reply_late_evidence');
+            $now=gmdate('Y-m-d H:i:s');
+            $intent['attribution']='verified_sender_reply';
+            $evidenceId=$this->insertEvidence($case,$lesson,$intent,$now,$actor);
+            if(!CanonicalAttendanceValidator::validForCase((int)$case->id,$this->repository,$this->lessons,$this->schedules,true))throw new \InvalidArgumentException('canonical_attendance_integrity_conflict');
+            $assessment=$this->assessAndDecide($case,$lesson);
+            $this->insertCommand($digest,$payload,'submit_claim',$facts,$case,$evidenceId,'recorded',$assessment['decision_id'],$now,$actor);
+            $this->repository->commit();
+            return array('case_id'=>(int)$case->id,'evidence_id'=>$evidenceId,'assessment'=>$assessment,'settlement'=>null,'created'=>$created);
+        }catch(\Throwable $e){
+            $this->repository->rollback();
+            if($this->repository->duplicate($e)==='command_key_digest'&&($winner=$this->repository->command($digest)))return $this->replayClaimCommand($winner,$lessonId,$scheduleVersionId,$intent);
+            throw $e;
+        }
+    }
+
     /** Phase-W handoff: capability proof is re-bound to the exact occurrence before intake. */
     public function submitCapabilityClaim(\Delnavazan\Platform\Portals\PublicCapabilityReadSubject $subject,string $redemptionReference):array{
         if($subject->purpose!=='lesson_absence'||$subject->studentId===null)throw new \InvalidArgumentException('portal_capability_binding_mismatch');

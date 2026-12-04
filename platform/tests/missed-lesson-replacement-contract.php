@@ -100,6 +100,7 @@ $assert(str_contains($absenceController, 'absence_recorded_no_replacement'), 'A 
 /* Every Student claim reaches the administrator, including an excess claim that owns no
  * replacement slot; the retired post-class Teacher email is never resurrected by this path. */
 $attendanceNotification = $read('src/Core/Application/CanonicalAttendanceNotificationService.php');
+$absenceRecorder = $read('src/Core/Application/AttendanceAbsenceClaimRecorder.php');
 $catalogue = $read('src/Integrations/Notifications/NotificationCatalogue.php');
 $assert(str_contains($catalogue, "'attendance.absence_reported.admin'") && str_contains($catalogue, "'attendance_review_url'"), 'The administrator absence event must exist and carry a review destination');
 $assert(! str_contains($catalogue, 'attendance.missed_class_claim.teacher'), 'The retired missed-class Teacher notice must not be resurrected');
@@ -107,10 +108,11 @@ $assert(str_contains($attendanceNotification, 'function notifyAdministrator('), 
 $assert(str_contains($attendanceNotification, 'PortalNotificationRecorder::admin(') && str_contains($attendanceNotification, "\$eventKey='attendance.absence_reported.admin'"), 'The administrator notice must record a durable admin inbox row');
 $assert(str_contains($attendanceNotification, "apply_filters('dzn_absence_admin_recipient'"), 'The administrator recipient must stay overridable through the existing filter convention');
 $assert(str_contains($attendanceNotification, "admin_url('admin.php?page=dzn-attendance-review')"), 'The administrator notice must link to the canonical review queue');
-$adminNoticeStart = strpos($absenceController, '$excess=');
-$adminNoticeEnd = strpos($absenceController, 'self::back($excess?');
-$adminNoticeBlock = ($adminNoticeStart !== false && $adminNoticeEnd !== false && $adminNoticeEnd > $adminNoticeStart) ? substr($absenceController, $adminNoticeStart, $adminNoticeEnd - $adminNoticeStart) : '';
+$adminNoticeStart = strpos($absenceRecorder, '$excess=');
+$adminNoticeEnd = strpos($absenceRecorder, 'return array(');
+$adminNoticeBlock = ($adminNoticeStart !== false && $adminNoticeEnd !== false && $adminNoticeEnd > $adminNoticeStart) ? substr($absenceRecorder, $adminNoticeStart, $adminNoticeEnd - $adminNoticeStart) : '';
 $assert($adminNoticeBlock !== '' && str_contains($adminNoticeBlock, 'notifyAdministrator'), 'The administrator notice must run for an allocated and an excess claim alike');
+$assert(str_contains($absenceController, 'AttendanceAbsenceClaimRecorder'), 'The portal claim must run through the shared absence consequence path');
 /* The Student reminder carries a signed, single-use absence link only while the public-action owner
  * gate is enabled; every other event, and every failure on that path, keeps the plain portal link. */
 $reminderService = $read('src/Core/Application/LessonLifecycleNotificationService.php');
@@ -123,6 +125,24 @@ $assert(str_contains($reminderService, '$expires=min($starts,time()+86400)') && 
 $assert(str_contains($capabilityService, 'public function mintAbsenceForReminder(') && str_contains($capabilityService, 'PUBLIC_ACTION_OPTION'), 'The reminder mint must stay behind the public-action owner gate');
 $assert(str_contains($capabilityService, '$purpose=PortalRule::ABSENCE'), 'The trusted reminder mint may only produce an absence capability');
 $assert(str_contains($publicAction, 'dir="rtl"') && str_contains($publicAction, 'name="confirmation"'), 'The public absence page must stay Persian and keep the signed confirmation field');
+/* A Student may answer the reminder on WhatsApp. The reply is matched to the sender's own
+ * occurrence, recorded as the same evidence the portal files, and never guessed or settled. */
+$replyService = $read('src/Integrations/Notifications/WhatsAppAbsenceReplyService.php');
+$replyHandler = $read('src/Integrations/Notifications/InboundWhatsAppReplyHandler.php');
+$webhook = $read('src/Integrations/Notifications/TelnyxWebhookService.php');
+$replyActor = $read('src/Core/Application/AttendanceReplySystemActor.php');
+$intake = $read('src/Core/Application/CanonicalAttendanceIntakeService.php');
+$assert(str_contains($replyHandler, 'public function handle(string $phone,string $text,string $occurredAt,string $eventDigest):array'), 'Inbound replies must arrive through the narrow handler contract');
+$assert(str_contains($webhook, 'private ?InboundWhatsAppReplyHandler $absence=null') && str_contains($webhook, '$this->inboundReply($event,$eventDigest)'), 'Only a verified non-STOP inbound message may reach the reply handler');
+$assert(str_contains($webhook, "(string)(\$event['channel']??'')!=='whatsapp'"), 'An SMS reply must never be read as a WhatsApp absence report');
+$assert(str_contains($replyService, 'public static function isAbsenceReply(') && str_contains($replyService, "'نمیام'") && str_contains($replyService, "'cannot attend'"), 'The reviewed Persian and English absence phrases must stay recognised');
+$assert(str_contains($replyService, 'AND l.student_id IN (') && str_contains($replyService, 'HORIZON_BEFORE_SECONDS') && str_contains($replyService, 'HORIZON_AFTER_SECONDS'), 'A reply must only bind to the sender own occurrence inside the reviewed horizon');
+$assert(str_contains($replyService, '}portal_notifications') && str_contains($replyService, 'self::REMINDER_EVENT'), 'An unclear occurrence set must be narrowed by the reminder actually sent');
+$assert(str_contains($replyService, "'whatsapp_absence_lesson_ambiguous'") && str_contains($replyService, "'whatsapp_absence_sender_unresolved'"), 'An unresolvable sender or occurrence must be refused instead of guessed');
+$assert(str_contains($replyService, 'AttendanceReplySystemActor::run(') && str_contains($replyService, 'submitVerifiedReplyClaim(') && str_contains($replyService, 'AttendanceAbsenceClaimRecorder'), 'The reply must be recorded under the narrow reply principal and share the claim consequences');
+$assert(str_contains($replyActor, "USER_OPTION='dzn_absence_reply_system_user_id'") && str_contains($replyActor, "'dzn_manage_canonical_attendance_review'"), 'The reply principal must stay owner-provisioned and refuse attendance authority');
+$assert(str_contains($intake, 'public function submitVerifiedReplyClaim(') && str_contains($intake, "'verified_reply_binding_mismatch'") && str_contains($intake, "'verified_reply_window_closed'"), 'A verified reply claim must keep the occurrence, finality and window gates');
+$assert(str_contains($intake, "\$intent['attribution']='verified_sender_reply'") && str_contains($intake, "'verified_reply_late_evidence'"), 'A message reply is attributed to the verified sender and still refuses late evidence');
 $assert(str_contains($dashboardRead, "rp.state IN ('committing','accepted')") && str_contains($dashboardRead, 'rp.expires_at>UTC_TIMESTAMP()'), 'Admin counts must exclude party-owned active replacements but return expired proposals');
 $assert(str_contains($termTimeline, 'replacement_limit_message'), 'The Student dashboard must surface the exhausted replacement allowance');
 $allocationRepository = $read('src/Core/Infrastructure/Repository/LessonRescheduleRepository.php');
@@ -136,7 +156,7 @@ $assert(str_contains($allocationRepository, 'COUNT(DISTINCT') || str_contains($a
 $assert(str_contains($allocationRepository, 'consumedAbsenceOccurrences') && str_contains($allocationRepository, "l.lifecycle_state<>'cancelled'"), 'An accepted absence revision counts as used and a cancelled lesson releases the Student allowance');
 $assert(str_contains($allocationRepository, "state==='superseded'"), 'A superseded absence occurrence must not remain pending after the class is moved');
 $assert(str_contains($service, "absence_eligible") && str_contains($service, "absence_allocated"), 'A Teacher proposal must require an allocated absence before either lifecycle');
-$assert(str_contains($absenceController, 'lessonAbsenceAllocation') && str_contains($absenceController, '$excess'), 'The absence controller must allocate before notifying the Teacher');
+$assert(str_contains($absenceRecorder, 'lessonAbsenceAllocation') && str_contains($absenceRecorder, '$excess'), 'The absence claim recorder must allocate before notifying the Teacher');
 $assert(str_contains($teacherAbsence, 'termReplacementAllocation') && str_contains($teacherAbsence, 'allocated_occurrence_keys'), 'Teacher absence cards must respect the Term allocation');
 $assert(str_contains($portalEnrolmentRead, 'replacement_pending_allocated') && str_contains($portalEnrolmentRead, 'replacement_available'), 'The Student portal must expose used, pending and available replacement counts');
 $assert(str_contains($absenceReadPort, 'absence_excess') && str_contains($absenceReadPort, 'absence_allocated'), 'The portal must distinguish an allocated absence from an excess report');

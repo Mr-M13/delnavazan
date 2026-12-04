@@ -1,10 +1,8 @@
 <?php
 namespace Delnavazan\Platform\Portals;
 
+use Delnavazan\Platform\Core\Application\AttendanceAbsenceClaimRecorder;
 use Delnavazan\Platform\Core\Application\CanonicalAttendanceIntakeService;
-use Delnavazan\Platform\Core\Application\CanonicalAttendanceNotificationService;
-use Delnavazan\Platform\Core\Application\ExceptionService;
-use Delnavazan\Platform\Core\Infrastructure\Repository\LessonRescheduleRepository;
 
 /**
  * Student-owned attendance reports.
@@ -63,41 +61,13 @@ final class StudentAbsenceController {
             ),'student-claim:'.get_current_user_id().':'.$lesson.':'.(int)$schedule->id.':'.$reasonCode);
             // Attendance evidence is recorded even when the Term allowance is exhausted. The
             // allocation decides whether this occurrence owns a replacement slot; an excess report
-            // must not create a Teacher task or a replacement-request notification.
-            $termId=(int)$wpdb->get_var($wpdb->prepare("SELECT term_id FROM {$p}lessons WHERE id=%d LIMIT 1",$lesson));
-            $allocation=$termId>0?(new LessonRescheduleRepository())->lessonAbsenceAllocation($lesson,(int)$schedule->id,$termId):array('eligible'=>false,'allocated'=>false);
-            $excess=!empty($allocation['eligible'])&&empty($allocation['allocated']);
-            $notifications=new CanonicalAttendanceNotificationService();
-            if(!$excess){
-                // The Teacher owns the replacement conversation. Email is best-effort; the durable
-                // pending task is the Teacher portal absence read.
-                try{$notifications->notifyTeacher($lesson,(int)$schedule->id,$claimKind);}catch(\Throwable){}
-            }else{
-                self::recordExcessException($lesson);
-            }
-            // The administrator sees every Student absence claim, including an excess claim that no
-            // longer owns a replacement slot: whether the Academy still owes a replacement is an
-            // operational decision, not the Teacher's conversation. Best-effort; the Attendance
-            // review queue is the durable administrator surface.
-            try{$notifications->notifyAdministrator($lesson,(int)$schedule->id,$claimKind,$reasonCode,$excess);}catch(\Throwable){}
+            // must not create a Teacher task or a replacement-request notification. The recorder is
+            // shared with the inbound WhatsApp reply so both channels reach the same audiences.
+            $excess=false;
+            try{$excess=!empty((new AttendanceAbsenceClaimRecorder())->afterClaim($lesson,(int)$schedule->id,$claimKind,$reasonCode)['excess']);}
+            catch(\Throwable){/* the claim is durable; notification must not reverse it */}
             self::back($excess?'absence_recorded_no_replacement':$success);
         }catch(\Throwable){self::back($failure);}
-    }
-
-    /** Durable administrator visibility for an absence the Term allowance cannot fund. */
-    private static function recordExcessException(int $lesson):void{
-        if(!class_exists(ExceptionService::class)||!isset($GLOBALS['wpdb']))return;
-        try{
-            (new ExceptionService())->recordTrusted(array(
-                'exception_type'=>'lesson_replacement_exception','severity'=>'warning',
-                'entity_type'=>'lesson','entity_id'=>$lesson,
-                'fingerprint_key'=>'replacement_entitlement_exhausted:'.$lesson,
-                'summary'=>'A Student absence was recorded after the Term replacement allowance was fully allocated; no replacement task was created.',
-                'error_code'=>'replacement_entitlement_exhausted','retry_available'=>false,
-            ));
-        }catch(\Throwable){
-            // The absence evidence is already durable; exception visibility must not reverse it.
-        }
     }
 
     private static function back(string $status):never{

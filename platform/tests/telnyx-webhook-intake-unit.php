@@ -26,15 +26,19 @@ require_once $root.'/src/Core/Infrastructure/Repository/NotificationProviderRepo
 require_once $root.'/src/Integrations/Notifications/StudentNotificationContactLookup.php';
 require_once $root.'/src/Integrations/Notifications/TelnyxWebhookSignature.php';
 require_once $root.'/src/Integrations/Notifications/TelnyxWebhookEvent.php';
+require_once $root.'/src/Integrations/Notifications/InboundWhatsAppReplyHandler.php';
 require_once $root.'/src/Integrations/Notifications/TelnyxWebhookService.php';
+require_once $root.'/src/Integrations/Notifications/WhatsAppAbsenceReplyService.php';
 use Delnavazan\Platform\Core\Application\NotificationDeliveryEvidenceService;
 use Delnavazan\Platform\Core\Application\NotificationDeliveryStateService;
 use Delnavazan\Platform\Core\Application\NotificationSuppressionService;
 use Delnavazan\Platform\Core\Application\NotificationSupport;
 use Delnavazan\Platform\Core\Infrastructure\Repository\NotificationProviderRepository;
+use Delnavazan\Platform\Integrations\Notifications\InboundWhatsAppReplyHandler;
 use Delnavazan\Platform\Integrations\Notifications\StudentNotificationContactLookup;
 use Delnavazan\Platform\Integrations\Notifications\TelnyxWebhookService;
 use Delnavazan\Platform\Integrations\Notifications\TelnyxWebhookSignature;
+use Delnavazan\Platform\Integrations\Notifications\WhatsAppAbsenceReplyService;
 
 class DznFakeProvider extends NotificationProviderRepository {
     public array $events=array();public array $messages=array();public int $replays=0;
@@ -59,6 +63,14 @@ class DznFakeContacts extends StudentNotificationContactLookup {
     public function teacherIdsForPhone(string $phone):array{return $this->teacherIds[$phone]??array();}
     public function recipientDigest(int $studentId):string{return hash_hmac('sha256','recipient:student:'.$studentId,NotificationSupport::salt());}
     public function teacherRecipientDigest(int $teacherId):string{return hash_hmac('sha256','recipient:teacher:'.$teacherId,NotificationSupport::salt());}
+}
+
+class DznFakeAbsenceReply implements InboundWhatsAppReplyHandler {
+    public array $calls=array();public string $outcome='whatsapp_absence_recorded';public ?string $detail=null;
+    public function handle(string $phone,string $text,string $occurredAt,string $eventDigest):array{
+        $this->calls[]=array($phone,$text,$occurredAt,$eventDigest);
+        return array('outcome'=>$this->outcome,'detail'=>$this->detail);
+    }
 }
 
 function dzn_telnyx_body(array $data):string{return json_encode(array('data'=>$data),JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);}
@@ -97,6 +109,30 @@ if($r['outcome']!=='suppressed'||($suppressions->calls[1][0]['subject_kind']??''
 $data['id']='evt-6';$data['payload']['from']['phone_number']='+15550003333';$body=dzn_telnyx_body($data);$headers=dzn_telnyx_headers($body,$secret);
 $r=$service->receive($body,$headers,time());
 if($r['outcome']!=='suppressed'||count($suppressions->calls)!==4)throw new RuntimeException('shared-number STOP must suppress every matching student');
+// A non-STOP inbound WhatsApp message is offered to the absence reply handler, and a replayed
+// provider event reaches it once. An SMS reply is never an absence channel.
+$replies=new DznFakeAbsenceReply();
+$replyService=new TelnyxWebhookService($signature,$provider,$evidence,$suppressions,$contacts,null,$replies);
+$inbound=array('id'=>'evt-absence-1','event_type'=>'message.received','occurred_at'=>'2026-10-30T10:02:00Z','payload'=>array('type'=>'WHATSAPP','body'=>array('direction'=>'inbound','from'=>array('phone_number'=>'+15550001111'),'text'=>array('body'=>'نمیام'))));
+$body=dzn_telnyx_body($inbound);$headers=dzn_telnyx_headers($body,$secret);
+$r=$replyService->receive($body,$headers,time());
+if($r['http']!==200||$r['outcome']!=='whatsapp_absence_recorded'||count($replies->calls)!==1)throw new RuntimeException('an inbound WhatsApp absence reply was not routed to the reply handler');
+if($replies->calls[0][0]!=='+15550001111'||$replies->calls[0][1]!=='نمیام'||strlen($replies->calls[0][3])!==64)throw new RuntimeException('the reply handler must receive the sender, the text and the stable event digest');
+$r=$replyService->receive($body,$headers,time());
+if(!$r['replayed']||count($replies->calls)!==1)throw new RuntimeException('a replayed inbound reply must not be handled twice');
+$sms=array('id'=>'evt-absence-sms','event_type'=>'message.received','occurred_at'=>'2026-10-30T10:02:30Z','payload'=>array('type'=>'SMS','from'=>array('phone_number'=>'+15550001111'),'text'=>'نمیام'));$body=dzn_telnyx_body($sms);$headers=dzn_telnyx_headers($body,$secret);
+$r=$replyService->receive($body,$headers,time());
+if($r['outcome']!=='ignored_inbound'||count($replies->calls)!==1)throw new RuntimeException('an SMS reply must never be read as a WhatsApp absence report');
+$replies->outcome='ignored_inbound';
+$inbound=array('id'=>'evt-absence-chat','event_type'=>'message.received','occurred_at'=>'2026-10-30T10:03:00Z','payload'=>array('type'=>'WHATSAPP','body'=>array('direction'=>'inbound','from'=>array('phone_number'=>'+15550001111'),'text'=>array('body'=>'سلام، ممنون'))));
+$body=dzn_telnyx_body($inbound);$headers=dzn_telnyx_headers($body,$secret);
+$r=$replyService->receive($body,$headers,time());
+if($r['outcome']!=='ignored_inbound'||count($replies->calls)!==2)throw new RuntimeException('an ordinary chat message must stay ignored');
+// The phrase review itself: Persian and English absence reports match, ordinary chat does not.
+foreach(array('نمیام','نمی‌آیم','غیبت می‌کنم','شرکت نمی‌کنم','CANNOT ATTEND',"I can't attend",'not attending') as $phrase)
+    if(!WhatsAppAbsenceReplyService::isAbsenceReply($phrase))throw new RuntimeException('a reviewed absence phrase was not recognised: '.$phrase);
+foreach(array('سلام','ممنون','Please stop by later','') as $phrase)
+    if(WhatsAppAbsenceReplyService::isAbsenceReply($phrase))throw new RuntimeException('a non-absence message was read as an absence reply: '.$phrase);
 $body='not-json';$headers=dzn_telnyx_headers($body,$secret);
 $r=$service->receive($body,$headers,time());
 if($r['http']!==400||$r['outcome']!=='webhook_payload_invalid')throw new RuntimeException('malformed verified JSON must be refused');

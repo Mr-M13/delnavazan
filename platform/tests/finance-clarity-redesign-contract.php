@@ -38,14 +38,14 @@ $platform = $read('delnavazan-platform.php');
 // Visible tabs and compatibility aliases.
 $contains($finance, array(
     "self::TAB_PAYMENTS => 'Student payments'", "self::TAB_STATEMENTS => 'Teacher payments'",
-    "self::TAB_LEDGER => 'Manual ledger'", "self::TAB_SETTINGS => 'Settings'",
+    "self::TAB_LEDGER => 'Academy ledger'", "self::TAB_SETTINGS => 'Settings'",
     "'student-payments' => self::TAB_PAYMENTS", "'teacher-statements' => self::TAB_STATEMENTS",
     "'teacher-payments' => self::TAB_STATEMENTS", "'central-ledger' => self::TAB_LEDGER",
     "'manual-ledger' => self::TAB_LEDGER",
 ), 'Four visible tabs and legacy tab aliases must be present');
 $before($finance, "self::TAB_PAYMENTS => 'Student payments'", "self::TAB_STATEMENTS => 'Teacher payments'", 'Student payments must precede Teacher payments');
-$before($finance, "self::TAB_STATEMENTS => 'Teacher payments'", "self::TAB_LEDGER => 'Manual ledger'", 'Teacher payments must precede Manual ledger');
-$before($finance, "self::TAB_LEDGER => 'Manual ledger'", "self::TAB_SETTINGS => 'Settings'", 'Manual ledger must precede Settings');
+$before($finance, "self::TAB_STATEMENTS => 'Teacher payments'", "self::TAB_LEDGER => 'Academy ledger'", 'Teacher payments must precede the Academy ledger');
+$before($finance, "self::TAB_LEDGER => 'Academy ledger'", "self::TAB_SETTINGS => 'Settings'", 'The Academy ledger must precede Settings');
 
 // Student payments order and confirmed-settlement truth.
 $before($finance, 'renderFinanceSummaryStrip($summary', 'renderAttention($attention', 'Summary must precede payments needing attention');
@@ -160,8 +160,8 @@ $assert(str_contains($finance, "'reason_code' => 'finance_policy_update'"), 'Fin
 $assert(!str_contains($finance, 'Stripe integration and safeguards'), 'Stripe configuration must be removed from Finance settings');
 $contains($finance, array("current_user_can(ManualPaymentSettlementService::MANAGE_CAPABILITY)", "current_user_can('dzn_manage_refund_reviews')", "current_user_can('dzn_manage_finance_statements')", "current_user_can(TeacherStatementBatchWorkflowService::MANAGE_CAPABILITY)", "check_admin_referer('dzn_finance_statement_workflow')", "check_admin_referer('dzn_finance_receipts_report')"), 'Every new write/read surface must keep its capability and nonce gate');
 
-// Manual ledger remains independent.
-$contains($finance, array('Manual ledger', 'Manual academy bookkeeping only', 'Online checkout, Stripe settlement, teacher rates, student receipts and teacher payments never write to this ledger', 'dzn_cashbook_record'), 'Manual ledger must remain independent and manually written');
+// Academy ledger combines automatic and manual entries.
+$contains($finance, array('Academy ledger', 'One append-only book for money held in Australia', 'Stripe and introductory payments post automatically', 'Manual invoice and cash entries', 'dzn_cashbook_record'), 'The Academy ledger must combine automatic source-linked entries with manual invoice entries');
 
 // Custom-period round-trip: the operator local dates must rebuild the exact UTC boundaries.
 require_once $root . '/src/Core/Application/Finance/FinanceRule.php';

@@ -30,13 +30,13 @@ $contains($finance, array(
     "const TAB_PAYMENTS = 'payments'", "const TAB_LEDGER = 'ledger'",
     "const TAB_STATEMENTS = 'statements'", "const TAB_SETTINGS = 'settings'",
     "self::TAB_PAYMENTS => 'Student payments'", "self::TAB_STATEMENTS => 'Teacher payments'",
-    "self::TAB_LEDGER => 'Manual ledger'", "self::TAB_SETTINGS => 'Settings'",
+    "self::TAB_LEDGER => 'Academy ledger'", "self::TAB_SETTINGS => 'Settings'",
     "'student-payments' => self::TAB_PAYMENTS", "'teacher-payments' => self::TAB_STATEMENTS",
     "'manual-ledger' => self::TAB_LEDGER", "'central-ledger' => self::TAB_LEDGER",
 ), 'Finance must expose exactly the four required visible tabs in order while preserving old tab parameters');
 $assert(strpos($finance, "self::TAB_PAYMENTS => 'Student payments'") < strpos($finance, "self::TAB_STATEMENTS => 'Teacher payments'")
-    && strpos($finance, "self::TAB_STATEMENTS => 'Teacher payments'") < strpos($finance, "self::TAB_LEDGER => 'Manual ledger'")
-    && strpos($finance, "self::TAB_LEDGER => 'Manual ledger'") < strpos($finance, "self::TAB_SETTINGS => 'Settings'"), 'The four visible Finance tabs must be ordered Student payments, Teacher payments, Manual ledger, Settings');
+    && strpos($finance, "self::TAB_STATEMENTS => 'Teacher payments'") < strpos($finance, "self::TAB_LEDGER => 'Academy ledger'")
+    && strpos($finance, "self::TAB_LEDGER => 'Academy ledger'") < strpos($finance, "self::TAB_SETTINGS => 'Settings'"), 'The four visible Finance tabs must be ordered Student payments, Teacher payments, Academy ledger, Settings');
 $assert(substr_count($finance, 'self::TAB_') >= 8, 'All four tabs must be reachable');
 $assert(!str_contains($finance, 'dzn-commercial-catalogue'), 'Ordinary pricing must not navigate to a separate catalogue page');
 $contains($shell, array(
@@ -133,7 +133,7 @@ $contains($finance, array('Finance policies', 'save_finance_policy', 'save_comme
 $contains($read('src/Admin/Controller/IntegrationControlPlaneController.php'), array('stripeSettingsContent', 'dzn-stripe-environment', 'redirectStripe'), 'Stripe configuration must live in Integrations');
 $assert(!str_contains($finance, 'sk_live_') && !str_contains($finance, 'sk_test_'), 'Secret keys must never be embedded in the Finance UI');
 
-// Manual ledger independence.
+// Academy ledger automation and manual coexistence.
 // Paid introductory payment lifecycle.
 $intro = $read('src/Core/Application/Finance/Intro/IntroPaymentService.php');
 $introRepo = $read('src/Core/Infrastructure/Repository/IntroPaymentRepository.php');
@@ -221,8 +221,9 @@ $contains($rateService, array(
 ), 'The rate registry must judge every edge through the one half-open proof, guard backdating against the authority a snapshot locked, and never close an already-closed predecessor twice');
 $assert(!str_contains($rateService, 'max($consumed)'), 'The backdating guard must not collapse to the newest snapshot instant of the whole Teacher');
 
-$contains($finance, array('Manual academy bookkeeping only', 'Online checkout, Stripe settlement, teacher rates, student receipts and teacher payments never write to this ledger', 'Reconciliation', 'Not reconciled'), 'Manual ledger must remain manual and independent');
+$contains($finance, array('One append-only book for money held in Australia', 'Stripe and introductory payments post automatically', 'Manual invoice and cash entries', 'Reconciliation', 'Not reconciled'), 'The academy ledger must combine source-linked automatic entries with manual invoice entries');
 $contains($finance, array('dzn_cashbook_record', 'wp_nonce_field(\'cashbook_record\')'), 'Manual ledger entry must reuse the existing cashbook command and nonce');
+$contains($finance, array('source_gross_minor', 'source_fee_minor', 'source_net_minor', 'fee_state', 'invoice_reference'), 'The ledger must show source provenance, fee breakdown and invoice metadata');
 
 // Instalment schedule visibility stays read-only and uses stored obligations.
 $financeRead = $read('src/Core/Application/Finance/Read/FinanceAdminReadService.php');

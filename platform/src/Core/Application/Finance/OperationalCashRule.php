@@ -5,7 +5,7 @@ namespace Delnavazan\Platform\Core\Application\Finance;
 final class OperationalCashRule {
     public const DOMAIN='academy_cashbook_v1';
     public const RULE_VERSION='academy_cashbook_v1';
-    public const TABLES=array('finance_cash_accounts','finance_cash_transactions','finance_cash_transfers','finance_cash_commands','finance_cash_reconciliations');
+    public const TABLES=array('finance_cash_accounts','finance_cash_transactions','finance_cash_transfers','finance_cash_commands','finance_cash_reconciliations','finance_cash_source_links');
     public const ACCOUNTS=array(
         'australia'=>array('label'=>'Australia account','currency'=>'AUD','currency_label'=>'Australian dollars','minor_digits'=>2),
         'iran'=>array('label'=>'Iran account','currency'=>'TOM','currency_label'=>'Tomans','minor_digits'=>0),
@@ -13,6 +13,10 @@ final class OperationalCashRule {
     public const TRANSACTION_KINDS=array('income','expense','opening_balance','balance_adjustment','transfer_out','transfer_in','reversal');
     public const EVIDENCE_CHANNELS=array('staff_record','document_reference');
     public const REASON_CODES=array('data_entry_correction','opening_balance','balance_reconciliation','other_reviewed_correction');
+    public const SOURCE_DOMAINS=array('commercial','intro_payment','teacher_statement','manual');
+    public const SOURCE_TYPES=array('student_payment','intro_payment','teacher_statement','manual_entry');
+    public const SOURCE_LEGS=array('payment','fee');
+    public const FEE_STATES=array('known','pending');
 
     public static function account(string $key):array {
         if(!isset(self::ACCOUNTS[$key])) throw new \InvalidArgumentException('Choose one of the two academy cash accounts');
@@ -60,6 +64,15 @@ final class OperationalCashRule {
         $value=is_scalar($input)?trim((string)$input):'';
         $dt=\DateTimeImmutable::createFromFormat('!Y-m-d',$value,new \DateTimeZone('UTC'));
         if(!$dt||$dt->format('Y-m-d')!==$value||$value>gmdate('Y-m-d'))throw new \InvalidArgumentException('Enter a valid transaction date no later than today');
+        return $value;
+    }
+
+    /** Parse an optional invoice due date; unlike a transaction date it may be in the future. */
+    public static function dueDate(mixed $input):?string {
+        $value=trim(is_scalar($input)?(string)$input:'');
+        if($value==='')return null;
+        $dt=\DateTimeImmutable::createFromFormat('!Y-m-d',$value,new \DateTimeZone('UTC'));
+        if(!$dt||$dt->format('Y-m-d')!==$value)throw new \InvalidArgumentException('Enter a valid invoice due date');
         return $value;
     }
 

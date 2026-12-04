@@ -3,6 +3,18 @@
 All notable changes to the Delnavazan Platform repository are documented here.
 Platform phase numbers are independent of Hamnavaz phase numbers.
 
+## Academy ledger automation — 2026-12-04
+
+Turns the operational Academy ledger into one append-only book that combines automatic,
+source-linked entries with manual invoice and cash entries. Accepted Stripe and introductory
+payments post gross income plus the Stripe processing fee as a separate expense, so the Australia
+balance reflects the amount available after fees; a fee not yet returned by Stripe stays pending
+rather than blocking the receipt. Marking a TOM Teacher statement paid posts a linked Iran expense.
+Manual entries in either account accept vendor, invoice reference and due date. The Finance ledger
+shows source badges, gross/fee/net detail, invoice metadata, a running balance and a filtered CSV
+export. Migration `090_finance_cashbook_automation` adds only `finance_cash_source_links`; it
+rewrites no cashbook, settlement or statement history. See `FINANCE-ADMINISTRATION.md` §6.
+
 ## Booking Coordination command centre — 2026-11-03
 
 Replaces the raw Booking Request Coordination forms with one operational command centre for

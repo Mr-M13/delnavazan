@@ -6,6 +6,7 @@ final class FinanceExportService {
     public const PAYMENTS_CAPABILITY = 'dzn_view_payment_execution_authority';
     public const REFUNDS_CAPABILITY = 'dzn_view_recurring_authority';
     public const STATEMENTS_CAPABILITY = 'dzn_view_finance_authority';
+    public const LEDGER_CAPABILITY = 'dzn_view_cash_ledger';
 
     public function payments(): string {
         FinanceSupport::requireCapability(self::PAYMENTS_CAPABILITY);
@@ -55,6 +56,24 @@ final class FinanceExportService {
         ) ?: array();
         $csv = self::csvRow(array('statement_uid','statement_id','teacher_id','teacher_name','teacher_reference','period_start_utc','period_end_utc','state','statement_version','currency','payable_amount_minor','total_line_count','payable_line_count','issued_at'));
         foreach ($rows as $row) $csv .= self::csvRow(array($row->uid, $row->id, $row->teacher_id, $row->teacher_name, $row->teacher_reference, $row->period_start_utc, $row->period_end_utc, $row->state, $row->statement_version, $row->currency, $row->payable_amount_minor, $row->total_line_count, $row->payable_line_count, $row->issued_at));
+        return $csv;
+    }
+
+    public function ledger(): string {
+        FinanceSupport::requireCapability(self::LEDGER_CAPABILITY);
+        global $wpdb; $p = $wpdb->prefix . 'dzn_';
+        $rows = $wpdb->get_results(
+            "SELECT tx.uid,tx.transaction_date,tx.account_key,tx.transaction_kind,tx.direction,tx.amount_minor,tx.currency,
+                    tx.description,tx.category,tx.evidence_reference,
+                    source_link.source_domain,source_link.source_type,source_link.leg source_leg,
+                    source_link.gross_minor,source_link.fee_minor,source_link.net_minor,source_link.fee_state,
+                    source_link.counterparty,source_link.invoice_reference,source_link.due_date
+             FROM {$p}finance_cash_transactions tx
+             LEFT JOIN {$p}finance_cash_source_links source_link ON source_link.transaction_id=tx.id
+             ORDER BY tx.transaction_date,tx.id"
+        ) ?: array();
+        $csv = self::csvRow(array('transaction_uid','date','account','entry_type','direction','amount_minor','currency','description','category','evidence_reference','source','source_type','leg','gross_minor','fee_minor','net_minor','fee_state','counterparty','invoice_reference','due_date'));
+        foreach ($rows as $row) $csv .= self::csvRow(array($row->uid, $row->transaction_date, $row->account_key, $row->transaction_kind, $row->direction, $row->amount_minor, $row->currency, $row->description, $row->category, $row->evidence_reference, $row->source_domain, $row->source_type, $row->source_leg, $row->gross_minor, $row->fee_minor, $row->net_minor, $row->fee_state, $row->counterparty, $row->invoice_reference, $row->due_date));
         return $csv;
     }
 

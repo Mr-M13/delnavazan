@@ -1,0 +1,26 @@
+<?php
+require_once dirname(__DIR__).'/src/Core/Application/Finance/FinanceIdempotency.php';
+require_once dirname(__DIR__).'/src/Core/Application/Finance/OperationalCashRule.php';
+require_once dirname(__DIR__).'/src/Core/Application/Finance/FinanceCashPostingRule.php';
+use Delnavazan\Platform\Core\Application\Finance\FinanceCashPostingRule as Posting;
+use Delnavazan\Platform\Core\Application\Finance\OperationalCashRule as Rule;
+$assert=static function(bool $ok,string $message):void{if(!$ok)throw new RuntimeException($message);};
+$reject=static function(callable $work,string $message)use($assert):void{$failed=false;try{$work();}catch(InvalidArgumentException){$failed=true;}$assert($failed,$message);};
+$known=Posting::receipt(15000,450,'known');
+$assert($known['gross_minor']===15000&&$known['fee_minor']===450&&$known['net_minor']===14550,'A known Stripe fee must reduce the net balance exactly');
+$pending=Posting::receipt(15000,null,'pending');
+$assert($pending['gross_minor']===15000&&$pending['fee_minor']===null&&$pending['net_minor']===15000,'A pending fee must keep the gross receipt and not invent a fee');
+$zero=Posting::receipt(15000,0,'known');
+$assert($zero['fee_minor']===0&&$zero['net_minor']===15000,'A fee-free manual payment must keep the full amount');
+$leg=Posting::feeLeg(450);
+$assert($leg['gross_minor']===450&&$leg['fee_minor']===450&&$leg['net_minor']===450,'A fee leg must describe the fee expense it appends');
+$assert(Rule::dueDate('2027-01-31')==='2027-01-31','An invoice due date may be in the future');
+$assert(Rule::dueDate('')===null,'An absent invoice due date must stay optional');
+$reject(fn()=>Posting::receipt(0,0,'known'),'A zero payment must be refused');
+$reject(fn()=>Posting::receipt(100,101,'known'),'A fee above the payment must be refused');
+$reject(fn()=>Posting::receipt(100,10,'pending'),'A pending fee cannot carry an amount');
+$reject(fn()=>Posting::receipt(100,10,'unknown'),'An uncontrolled fee state must be refused');
+$reject(fn()=>Posting::feeLeg(0),'A zero fee leg must be refused');
+$reject(fn()=>Rule::dueDate('2027-02-30'),'An invalid invoice due date must be refused');
+$assert(in_array('commercial',Rule::SOURCE_DOMAINS,true)&&in_array('teacher_statement',Rule::SOURCE_DOMAINS,true)&&in_array('fee',Rule::SOURCE_LEGS,true),'The source and leg vocabularies must stay controlled');
+echo "finance-cash-automation-unit: pass\n";

@@ -23,3 +23,4 @@ $reject(fn()=>Rule::rate('0'),'A zero exchange rate must be refused');
 $reject(fn()=>Rule::rate('1e5'),'Scientific notation must be refused');
 $assert(Rule::account('iran')['currency']==='TOM'&&Rule::account('australia')['currency']==='AUD','The account currency units must remain distinct');
 echo "operational-cashbook-rule-unit: pass\n";
+require __DIR__.'/finance-cash-automation-unit.php';

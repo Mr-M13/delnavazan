@@ -85,6 +85,7 @@ Source snapshot: current `main` schema 57, `platform/src/Core/Infrastructure/Mig
 | `finance_cash_accounts` | No direct column in this shortlist; inspect via parent IDs, digests, command IDs, or user ownership. |
 | `finance_cash_commands` | No direct column in this shortlist; inspect via parent IDs, digests, command IDs, or user ownership. |
 | `finance_cash_reconciliations` | No direct column in this shortlist; inspect via parent IDs, digests, command IDs, or user ownership. |
+| `finance_cash_source_links` | No direct column in this shortlist; inspect via transaction_id, source_uid or invoice_reference. |
 | `finance_cash_transactions` | No direct column in this shortlist; inspect via parent IDs, digests, command IDs, or user ownership. |
 | `finance_cash_transfers` | No direct column in this shortlist; inspect via parent IDs, digests, command IDs, or user ownership. |
 | `finance_exceptions` | `lesson_id`, `teacher_id` |

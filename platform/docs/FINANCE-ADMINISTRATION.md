@@ -1,7 +1,7 @@
 # Finance Administration
 
-**Status:** implementation candidate on `feat/finance-administration-redesign-20261102`.
-**Schema:** no new migration on this branch; the existing finance/statement/cashbook tables are reused.
+**Status:** implementation candidate on `feat/finance-ledger-automation-20261204`.
+**Schema:** migration `090_finance_cashbook_automation` adds `finance_cash_source_links`; the existing finance/statement/cashbook tables are reused.
 **Clarity redesign:** see `FINANCE-CLARITY-REDESIGN-2026-11-02.md`, `FINANCE-REDESIGN-MAP-2026-11-02.md` and `FINANCE-STRIPE-REFUND-ASSESSMENT-2026-11-02.md`.
 
 ## 1. What administrators see
@@ -12,7 +12,7 @@ One **Finance** destination has exactly four tabs:
 | --- | --- |
 | **Student payments** | Sourced monthly summary, payments needing attention, searchable/sortable active-student payments with exact student/obligation detail, recent settlements, outstanding obligations, instalment schedules, discounts, an auditable student receipts report, administrator-only manual refunds/reviews, a Stripe-refund implementation assessment, and collapsed introductory payments. Checkout attempts are never presented as received money; an authorised administrator can record an offline payment against one exact stored obligation. |
 | **Teacher payments** | Searchable current/previous Persian-month teacher summary, Preview → Generate drafts → Review → Issue/publish → Send, separate teacher send and administrative staff summary, collapsible batch history, individual statement review, Persian-month draft-only scheduling, statement history, recorded preview, print/download and collapsed template/sample settings. |
-| **Manual ledger** | Manual academy bookkeeping across the Australia (AUD) and Iran (TOM) accounts. Search, filters, pagination, signed amount, currency and statement reconciliation status. The view never invents a fee or a counterparty: the cashbook stores neither. This ledger is intentionally independent from Stripe, student receipts, teacher payments, teacher rates and student pricing. |
+| **Academy ledger** | One append-only operational cashbook across the Australia (AUD) and Iran (TOM) accounts. Source-linked Stripe and introductory payments, Teacher statement payments and manual invoice/cash entries share the same history. Search, filters, pagination, source badges, gross/fee/net breakdown, invoice/vendor metadata, running balance and statement reconciliation status. Automatic rows are posted by their source event; manual rows remain available for cash, bank and invoice payments. |
 | **Settings** | Regional student pricing and a read-only course product list, followed by teacher compensation (global/per-Teacher rates, introductory payability and golden-hour rules) and finance/commercial policies. Stripe Live and Test settings live under Settings → Integrations, collapsed and in that order. The coverage clock is no longer shown in Finance Settings; booking horizon remains under Settings → Policy. |
 
 The old visible finance submenu entries are removed. Their protected direct routes remain registered
@@ -108,9 +108,10 @@ evidence.
 - The paid introductory obligation uses the same paid transition and booking projection as the Stripe
   path (`IntroPaymentService::recordManualSettlement`). A projection failure after commit leaves the
   payment paid and the existing booking worker retries the projection.
-- **The manual Central Ledger is not written automatically.** Settling a Student obligation changes
-  commercial truth; the cashbook remains a separate manual record. This is deliberate and prevents a
-  bookkeeping entry from silently marking a Student paid.
+- **Accepted settlement posts to the Academy ledger automatically.** Settling a Student obligation
+  remains commercial truth and a ledger entry never marks a Student paid. The ledger receives a
+  source-linked Australia receipt in the same transaction, so the money and its source cannot drift;
+  the receipt is idempotent and reversible, not an edit to the obligation.
 
 ## 4. Teacher compensation (Toman)
 
@@ -257,12 +258,43 @@ lists confirmed student payments and accepted refunds, totals gross receipts, re
 recorded settlement/received vs accepted-refund occurrence date basis, and downloads an auditable CSV.
 It is not a tax invoice and never combines currencies.
 
-## 6. Manual ledger
+## 6. Academy ledger
 
-The ledger remains manual by design. It does not read or write Stripe settlement, student receipts,
-refunds, teacher payments, student pricing or teacher rates. It reuses the append-only academy cashbook command service (`OperationalCashLedgerService`)
-and its capabilities. The four-tab ledger view adds cross-account search, filters, pagination and the
-required accounting columns; corrections still use reversals, never edits.
+The Academy ledger is one append-only operational cashbook. It combines automatic, source-linked
+entries with manual invoice and cash entries; it is not a statutory general ledger and does not
+replace Student receipts, Teacher compensation statements, tax invoices or the payment provider's
+own balance.
+
+Automatic entries are posted inside the same database transaction as the event that created them:
+
+- **Stripe student payment.** After accepted settlement, the Australia account receives the gross
+  amount as income. When Stripe reports the processing fee, a separate fee expense is appended so the
+  balance reflects the net amount actually available. A fee that is not yet available leaves the gross
+  receipt posted with `fee_state = pending`; the fee leg can be appended later without duplicating the
+  receipt.
+- **Introductory payment.** A paid introductory lesson posts the same gross/fee/net treatment to the
+  Australia account, including manual introductory settlements (fee zero).
+- **Teacher statement payment.** Marking a TOM statement paid appends one expense to the Iran account
+  for the statement's payable amount, dated the recorded payment date and linked to that statement.
+- **Manual entry.** Cash, bank or invoice payments are entered by an administrator in either account,
+  with optional vendor, invoice reference and due date. Manual entries never mark a Student obligation
+  paid.
+
+Every automatic row writes a `finance_cash_source_links` row whose unique
+`(source_domain, source_uid, leg)` key makes replay idempotent. The link stores the source identity,
+gross/fee/net values, fee state and optional invoice metadata; the transaction row itself keeps the
+exact amount and direction. A failed automatic posting rolls back the source action, so a payment or
+statement cannot silently diverge from its ledger entry. Viewing and manual writing still use
+`dzn_view_cash_ledger` / `dzn_manage_cash_ledger`. Corrections remain reversals plus a new entry;
+posted rows are never edited or deleted.
+
+### Schema 90
+
+`090_finance_cashbook_automation` is additive. It creates only `finance_cash_source_links` with a
+unique source/leg key, a transaction reference, exact gross/fee/net amounts, fee state and optional
+counterparty/invoice/due-date fields. It does not create a second copy of any existing cashbook table
+and does not rewrite historical ledger, settlement or statement rows. The verifier checks the table
+shape, controlled source/leg/fee-state values and the gross/fee/net arithmetic.
 
 ## 7. Permissions
 
@@ -270,7 +302,7 @@ The page navigation gate is `dzn_access_finance_workspace`, which maps to one of
 capabilities. Each tab and write keeps its own authority:
 
 - Payments: `dzn_view_payment_execution_authority` for reads, `dzn_manage_payment_execution` (plus the canonical `dzn_ingest_commercial_payment_evidence`) for an offline standard or introductory payment, `dzn_view_recurring_authority` plus `dzn_view_payment_execution_authority` for refund reads and `dzn_manage_refund_reviews` for refund evidence/review actions;
-- Ledger: `dzn_view_cash_ledger` / `dzn_manage_cash_ledger`;
+- Ledger: `dzn_view_cash_ledger` / `dzn_manage_cash_ledger`; automatic source posting is a system consequence of an already-authorised payment or statement and does not borrow the operator manage capability, while viewing, manual entry and reversal still do;
 - Statements: `dzn_view_finance_authority` for reads, draft/issue/withdraw/supersede, batch generation, email and template writes `dzn_manage_finance_statements`; recording or reversing a statement settlement additionally requires `dzn_manage_payment_execution`, because it executes a payment rather than managing the statement;
 - Regional prices: `dzn_manage_commercial_catalogue`;
 - Teacher rates/default: `dzn_manage_teacher_rates`;
@@ -342,9 +374,11 @@ No production deployment or production price change is part of this change.
   as overrides; course-specific rates keep their Course precedence. The Finance summary labels an
   inherited row as the global default it is, and shows a Teacher who has no row yet as the default
   “not yet applied” rather than as a recorded base rate.
-- **Conversion and fees.** The user-specified AUD account view is not derived from online payments in
-  this change. Stripe/accounting conversion, fees and taxes remain provider/accounting facts and do not
-  write the manual Central Ledger. The ledger stays manual by design.
+- **Conversion and fees.** Stripe processing fees are read from the provider's Balance Transaction
+  and posted as a separate Australia expense leg, so the ledger balance reflects the amount available
+  after fees. A fee not yet available leaves the gross receipt posted with a pending fee marker; it is
+  never guessed. Foreign-exchange conversion remains an explicit cashbook conversion with its recorded
+  historical rate, and formal tax/accounting treatment remains outside this operational ledger.
 - **Runtime evidence.** The PR runtime gate executed the disposable WordPress + MariaDB catalogue
   lifecycle, post-intro lifecycle, Stripe E2E and OAuth scope regression successfully. Static lint,
   pure unit suites and source contracts also pass.
@@ -433,7 +467,11 @@ Pure/contract suites added:
   lesson loop, recorded totals, script-free output.
 - `tests/finance-administration-contract.php` — four tabs, one visible Finance destination, migrations
   049/050/051, shared authority reuse, paid intro lifecycle, Toman teacher rates and inheritance, template
-  editor/versioning, Stripe consolidation, manual ledger independence and capability/nonce gates.
+  editor/versioning, Stripe consolidation, Academy ledger automation/manual coexistence and capability/nonce gates.
+- `tests/finance-cash-automation-unit.php` — pure receipt/fee-leg arithmetic, pending fee and future
+  invoice due-date handling.
+- `tests/finance-cashbook-automation-contract.php` — migration 90, source-link shape, the
+  source/settlement/statement hooks, the provider-neutral fee reader and the ledger read/UI wiring.
 - `tests/finance-clarity-redesign-contract.php` — visible tab order/labels and legacy aliases, student
   page ordering, confirmed-settlement truth, receipts report, Stripe-refund assessment boundary,
   teacher summary/workflow ordering, Persian scheduling, golden-hour rows and booking-horizon move.

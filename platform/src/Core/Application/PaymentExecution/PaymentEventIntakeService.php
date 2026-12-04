@@ -3,6 +3,7 @@ namespace Delnavazan\Platform\Core\Application\PaymentExecution;
 
 use Delnavazan\Platform\Core\Application\{CollectionIntentService,CommercialExceptionService,CommercialIdempotency,CommercialPaymentService,RefundReviewService,RenewalCycleService};
 use Delnavazan\Platform\Core\Application\Finance\Intro\IntroPaymentService;
+use Delnavazan\Platform\Core\Application\PaymentProvenance;
 use Delnavazan\Platform\Core\Infrastructure\Repository\{CheckoutSessionRepository,PaymentExecutionRepository,PaymentProviderRepository,PaymentSecretRepository};
 use Delnavazan\Platform\Core\Support\Identifier;
 
@@ -817,6 +818,8 @@ final class PaymentEventIntakeService {
             'evidence_channel'=>'provider_evidence','evidence_at'=>$occurredAt,
             'evidence_reference'=>'dzn_phase_2a2t_event:'.(string)$event->uid,
         );
+        $feeContext=$this->feeContext($event,$envelope);
+        if($feeContext!==array())$input=array_merge($input,$feeContext);
         $key='dzn_phase_2a2t_evidence:'.(string)$event->uid.':'.$evidenceKind;
         // [C10-2]/[C11-1] The R1 submission is one work unit of the decision operation: the owner must
         // still hold its bounded, unexpired window before it may submit anything to R1, and every statement
@@ -833,6 +836,7 @@ final class PaymentEventIntakeService {
         $recordedObligation=$obligationId??(isset($result['obligation_id'])&&$result['obligation_id']!==null?(int)$result['obligation_id']:null);
         $offerId=isset($result['offer_id'])?(int)$result['offer_id']:null;
         if($processing!=='accepted')return $this->refusedSubmission($evidenceKind,$recordedObligation,$offerId,$purchaseId,$evidenceId);
+        $this->recoverKnownPaymentFee('commercial',$result,$feeContext,$envelope,$providerMode);
         $consequence=$this->consequence((string)$envelope->eventType(),$recordedObligation,$purchaseId,$evidenceId,$occurredAt);
         return array_merge(array(
             'decision_state'=>'translated','reason_code'=>'evidence_submitted','evidence_kind'=>$evidenceKind,
@@ -845,6 +849,42 @@ final class PaymentEventIntakeService {
         return preg_match('/^DZN-INTRO-[0-9ABCDEFGHJKMNPQRSTVWXYZ]{26}$/D',trim($reference))===1;
     }
 
+    /**
+     * Read the Stripe processing fee when the event names a Charge, PaymentIntent or Balance
+     * Transaction. A missing fee is `pending` at the ledger layer, never a reason to reject a payment.
+     */
+    private function feeContext(object $event,ProviderEventEnvelope $envelope):array{
+        $provider=(string)$envelope->providerKey();
+        if(!PaymentProviderRegistry::hasFeeReader($provider)||(string)$envelope->eventType()!=='payment_succeeded')return array();
+        $references=array();
+        foreach($envelope->relatedObjectReferences() as $reference){
+            if(str_starts_with($reference,'bt_'))$references['balance_transaction']=$reference;
+            elseif(str_starts_with($reference,'ch_'))$references['charge']=$reference;
+            elseif(str_starts_with($reference,'pi_'))$references['payment_intent']=$reference;
+        }
+        if($references===array())return array();
+        $fee=PaymentProviderRegistry::feeReader($provider)->read((int)$event->payment_provider_account_id,$references);
+        if((string)($fee['state']??'')!=='known'||$fee['fee_minor']===null)return array();
+        return array('fee_minor'=>(int)$fee['fee_minor'],'fee_state'=>'known');
+    }
+
+    /**
+     * A later delivery can name the Stripe fee for a receipt that was first posted while the fee was
+     * still pending. Appending that fee leg is best-effort: the verified payment already committed and
+     * must not be refused because an ancillary provider lookup is late.
+     */
+    private function recoverKnownPaymentFee(string $domain,array $result,array $feeContext,ProviderEventEnvelope $envelope,string $providerMode):void{
+        if($feeContext===array()||$providerMode!==PaymentProvenance::LIVE||(string)$envelope->currency()!=='AUD')return;
+        $obligationId=(int)($result['obligation_id']??0);
+        if($obligationId<1)return;
+        $prefix=$domain==='intro_payment'?'intro:obligation:':'commercial:obligation:';
+        if(function_exists('do_action'))do_action('dzn_finance_cash_known_fee',array(
+            'source_domain'=>$domain,'source_uid'=>$prefix.$obligationId,
+            'fee_minor'=>(int)$feeContext['fee_minor'],
+            'transaction_date'=>(string)$envelope->providerOccurredAt(),
+        ));
+    }
+
     /** The verified provider account's mode, or null when the fact cannot prove test or live. */
     private function providerModeForEvent(object $event):?string{
         $account=$this->repository->account((int)$event->payment_provider_account_id);
@@ -853,8 +893,9 @@ final class PaymentEventIntakeService {
     }
 
     private function translateIntro(object $event,ProviderEventEnvelope $envelope,string $reference,string $providerMode):array{
+        $feeContext=array();
         try{
-            $result=(new IntroPaymentService())->recordProviderEvent(array(
+            $input=array(
                 'reference'=>$reference,'provider_key'=>(string)$envelope->providerKey(),
                 'event_reference'=>(string)$envelope->eventReference(),'event_kind'=>(string)$envelope->eventType(),
                 'amount_minor'=>$envelope->amountMinor(),'currency'=>$envelope->currency(),
@@ -863,11 +904,15 @@ final class PaymentEventIntakeService {
                 // A refund's own `re_…` identity dedupes the several deliveries of one refund, so a
                 // repeated delivery can never be counted as a second refund of the same money.
                 'refund_reference'=>$envelope->evidenceReference(),
-            ));
+            );
+            $feeContext=$this->feeContext($event,$envelope);
+            if($feeContext!==array())$input=array_merge($input,$feeContext);
+            $result=(new IntroPaymentService())->recordProviderEvent($input);
         }catch(\InvalidArgumentException){
             return $this->refusal('provider_event_not_authoritative');
         }
         if(empty($result['accepted']))return $this->refusal('provider_event_not_authoritative');
+        $this->recoverKnownPaymentFee('intro_payment',$result,$feeContext,$envelope,$providerMode);
         return array(
             'decision_state'=>'translated','reason_code'=>empty($result['idempotent'])?'evidence_submitted':'duplicate_provider_event',
             'evidence_kind'=>$this->evidenceKind((string)$envelope->eventType()),'offer_id'=>null,'obligation_id'=>null,'purchase_id'=>null,

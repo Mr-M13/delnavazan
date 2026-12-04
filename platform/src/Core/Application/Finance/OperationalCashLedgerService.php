@@ -24,10 +24,14 @@ final class OperationalCashLedgerService {
         $reason=$kind==='balance_adjustment'?(string)($input['reason_code']??''):null;
         if($kind==='balance_adjustment'&&!in_array($reason,OperationalCashRule::REASON_CODES,true))throw new \InvalidArgumentException('Choose a correction reason');
         $evidence=OperationalCashRule::evidence($input,$kind==='opening_balance'||$kind==='balance_adjustment');
+        $counterparty=OperationalCashRule::optionalText($input['counterparty']??null,191);
+        $invoiceReference=OperationalCashRule::optionalText($input['invoice_reference']??null,191);
+        $dueDate=OperationalCashRule::dueDate($input['due_date']??null);
         if($kind==='opening_balance')$description='Opening balance · '.$description;
         if($kind==='balance_adjustment')$description='Balance adjustment · '.$description;
-        $facts=array('kind'=>$kind,'account'=>$accountKey,'currency'=>$account['currency'],'date'=>$date,'amount_minor'=>$amount,'direction'=>$direction,'reason_code'=>$reason,'description'=>$description,'category'=>$category,'evidence'=>$evidence['reference_digest']);
-        return $this->execute('record_transaction',$commandKey,$facts,array($accountKey),function(array $locked,int $actor,string $now,string $keyDigest,string $payloadDigest)use($accountKey,$account,$kind,$amount,$date,$description,$category,$evidence,$direction,$reason):array{
+        $facts=array('kind'=>$kind,'account'=>$accountKey,'currency'=>$account['currency'],'date'=>$date,'amount_minor'=>$amount,'direction'=>$direction,'reason_code'=>$reason,'description'=>$description,'category'=>$category,'counterparty'=>$counterparty,'invoice_reference'=>$invoiceReference,'due_date'=>$dueDate,'evidence'=>$evidence['reference_digest']);
+        $sourceUid='manual:'.FinanceIdempotency::commandKey($commandKey);
+        return $this->execute('record_transaction',$commandKey,$facts,array($accountKey),function(array $locked,int $actor,string $now,string $keyDigest,string $payloadDigest)use($accountKey,$account,$kind,$amount,$date,$description,$category,$evidence,$direction,$reason,$counterparty,$invoiceReference,$dueDate,$sourceUid):array{
             if($kind==='opening_balance'&&$this->hasOpeningBalance((int)$locked[$accountKey]->id))throw new \RuntimeException('This account already has an opening balance. Correct it with a reversal and a new entry.');
             $id=$this->repository->insert('finance_cash_transactions',array(
                 'uid'=>Identifier::uid(),'account_id'=>(int)$locked[$accountKey]->id,'account_key'=>$accountKey,'currency'=>$account['currency'],
@@ -38,6 +42,7 @@ final class OperationalCashLedgerService {
                 'recorded_at'=>$now,'recorded_by'=>$actor,'rule_version'=>OperationalCashRule::RULE_VERSION,
                 'created_at'=>$now,'created_by'=>$actor,
             ));
+            if(($kind==='income'||$kind==='expense')&&function_exists('do_action'))do_action('dzn_finance_cash_manual_link',$id,array('source_uid'=>$sourceUid,'amount_minor'=>$amount,'counterparty'=>$counterparty,'invoice_reference'=>$invoiceReference,'due_date'=>$dueDate));
             return array('result_id'=>$id,'result_type'=>'transaction','result_state'=>'recorded','reason_code'=>null,'details'=>array('transaction_id'=>$id,'created'=>true));
         });
     }

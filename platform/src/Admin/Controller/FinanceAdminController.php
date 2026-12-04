@@ -30,7 +30,7 @@ use Delnavazan\Platform\Core\Infrastructure\Repository\{CommercialAuthorityRepos
  * One Finance administration page with exactly four top-level tabs.
  *
  * Existing routes remain protected direct routes for compatibility, but ordinary finance work
- * happens here: Student payments, Teacher payments, Manual ledger and Settings. The four tab
+ * happens here: Student payments, Teacher payments, Academy ledger and Settings. The four tab
  * values (`payments`, `statements`, `ledger`, `settings`) remain the protected compatibility
  * parameters; only their visible labels and order changed. Each write keeps its own narrow
  * capability and nonce; the page capability is only a navigation gate.
@@ -45,7 +45,7 @@ final class FinanceAdminController {
     public const TABS = array(
         self::TAB_PAYMENTS => 'Student payments',
         self::TAB_STATEMENTS => 'Teacher payments',
-        self::TAB_LEDGER => 'Manual ledger',
+        self::TAB_LEDGER => 'Academy ledger',
         self::TAB_SETTINGS => 'Settings',
     );
     /** Old and new human-readable tab parameters that must keep resolving. */
@@ -86,7 +86,7 @@ final class FinanceAdminController {
         $read = new FinanceAdminReadService();
         echo '<div class="wrap dzn-finance-admin" dir="' . (is_rtl() ? 'rtl' : 'ltr') . '">';
         self::styles();
-        echo '<h1>Finance</h1><p class="dzn-finance-admin__intro">Student payments, teacher compensation, the manual academy ledger and the settings behind them. The manual ledger is independent from online payments and from the pricing fields; existing entries are never rewritten by a configuration change.</p>';
+        echo '<h1>Finance</h1><p class="dzn-finance-admin__intro">Student payments, teacher compensation, the academy ledger and the settings behind them. The ledger combines source-linked automatic entries with manual invoice and cash entries; existing entries are never rewritten by a configuration change.</p>';
         self::notices();
         echo '<nav class="nav-tab-wrapper dzn-finance-admin__tabs" aria-label="Finance sections">';
         foreach (self::TABS as $key => $label) {
@@ -381,6 +381,7 @@ final class FinanceAdminController {
                 'payments' => $service->payments(),
                 'refunds' => $service->refunds(),
                 'statements' => $service->statements(),
+                'ledger' => $service->ledger(),
                 default => throw new \InvalidArgumentException('export_type_invalid'),
             };
         } catch (\Throwable) {
@@ -1286,7 +1287,7 @@ final class FinanceAdminController {
         if ($stripeAssessment !== array()) {
             echo '<details class="dzn-finance-subsection" id="stripe-refund-assessment"><summary><strong>Integrated Stripe refund · implementation assessment</strong></summary>';
             echo '<p>' . esc_html((string)($stripeAssessment['summary'] ?? '')) . '</p>';
-            echo '<p class="description">This is an assessment, not a refund action. No Stripe refund can be created from this page. The manual/offline path below is separate and does not write the manual ledger.</p><ul>';
+            echo '<p class="description">This is an assessment, not a refund action. No Stripe refund can be created from this page. The manual/offline path below is separate and does not write the Academy ledger.</p><ul>';
             foreach ((array)($stripeAssessment['reasons'] ?? array()) as $reason) echo '<li><code>' . esc_html((string)$reason) . '</code></li>';
             echo '</ul></details>';
         }
@@ -1495,29 +1496,33 @@ final class FinanceAdminController {
     }
 
     private static function renderLedger(FinanceAdminReadService $read): void {
-        if (!current_user_can('dzn_view_cash_ledger')) { self::denied('Central Ledger view authority is required.'); return; }
+        if (!current_user_can('dzn_view_cash_ledger')) { self::denied('Academy ledger view authority is required.'); return; }
         $filters = array(
             'q' => self::query('q'), 'account' => self::query('account'), 'kind' => self::query('kind'),
-            'from' => self::query('from'), 'through' => self::query('through'),
+            'source' => self::query('source'), 'from' => self::query('from'), 'through' => self::query('through'),
         );
         $page = max(1, absint($_GET['paged'] ?? 1));
         $data = $read->ledger($filters, $page);
-        echo '<section class="dzn-finance-panel"><h2>Manual ledger</h2><p>Manual academy bookkeeping only, with Iran (TOM) and Australia (AUD) shown as separate currencies. Online checkout, Stripe settlement, teacher rates, student receipts and teacher payments never write to this ledger; keeping the ledger manual is intentional. The Overview balances are read-only views of this same ledger calculation.</p>';
+        echo '<section class="dzn-finance-panel"><h2>Academy ledger</h2><p>One append-only book for money held in Australia (AUD) and Iran (TOM). Stripe and introductory payments post automatically after the fee is known, and a paid Teacher statement posts automatically as an Iran expense. Manual invoice and cash entries sit beside them. Every automated row keeps its source and a gross / fee / net breakdown; nothing silently rewrites an earlier entry.</p>';
         echo '<div class="dzn-finance-cards">';
         foreach (OperationalCashRule::ACCOUNTS as $key => $meta) {
             $amount = (int) ($data['balances'][$key] ?? 0);
-            echo '<div class="dzn-finance-card"><span>' . esc_html((string) $meta['label']) . '</span><strong>' . esc_html(OperationalCashRule::format($amount, (string) $meta['currency'])) . '</strong></div>';
+            $period = $data['summary'][$key] ?? array('income' => 0, 'expense' => 0);
+            $periodNet = (int) $period['income'] - (int) $period['expense'];
+            echo '<div class="dzn-finance-card"><span>' . esc_html((string) $meta['label']) . '</span><strong>' . esc_html(OperationalCashRule::format($amount, (string) $meta['currency'])) . '</strong><small>In this view: +' . esc_html(OperationalCashRule::format((int) $period['income'], (string) $meta['currency'])) . ' · −' . esc_html(OperationalCashRule::format((int) $period['expense'], (string) $meta['currency'])) . ' · net ' . esc_html(OperationalCashRule::format($periodNet, (string) $meta['currency'])) . '</small></div>';
         }
         echo '</div>';
         self::filterForm(self::TAB_LEDGER, array(
-            'q' => array('label' => 'Search description, category or evidence', 'type' => 'search'),
+            'q' => array('label' => 'Search description, invoice, vendor or reference', 'type' => 'search'),
             'account' => array('label' => 'Account', 'type' => 'select', 'options' => array('' => 'All accounts', 'australia' => 'Australia account (AUD)', 'iran' => 'Iran account (TOM)')),
-            'kind' => array('label' => 'Type', 'type' => 'select', 'options' => array('' => 'All types', 'income' => 'Money received', 'expense' => 'Money spent', 'opening_balance' => 'Opening balance', 'balance_adjustment' => 'Balance adjustment', 'transfer_out' => 'Transfer out', 'transfer_in' => 'Transfer in', 'reversal' => 'Reversal')),
+            'source' => array('label' => 'Source', 'type' => 'select', 'options' => array('' => 'All sources', 'commercial' => 'Stripe student payment', 'intro_payment' => 'Introductory payment', 'teacher_statement' => 'Teacher statement', 'manual' => 'Manual entry')),
+            'kind' => array('label' => 'Entry type', 'type' => 'select', 'options' => array('' => 'All entry types', 'income' => 'Money in', 'expense' => 'Money out', 'opening_balance' => 'Opening balance', 'balance_adjustment' => 'Balance adjustment', 'transfer_out' => 'Transfer out', 'transfer_in' => 'Transfer in', 'reversal' => 'Reversal')),
             'from' => array('label' => 'From', 'type' => 'date'), 'through' => array('label' => 'Through', 'type' => 'date'),
         ), $filters);
-        echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>Date</th><th>Type</th><th>Reference</th><th>Category / description</th><th>Amount</th><th>Currency</th><th>Reconciliation</th></tr></thead><tbody>';
-        if (!$data['rows']) echo '<tr><td colspan="7">No manual ledger entries match these filters.</td></tr>';
-        $labels = array('income' => 'Income', 'expense' => 'Expense', 'opening_balance' => 'Opening balance', 'balance_adjustment' => 'Balance adjustment', 'transfer_out' => 'Transfer out', 'transfer_in' => 'Transfer in', 'reversal' => 'Reversal', 'conversion' => 'Conversion');
+        echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>Date</th><th>Source</th><th>Details</th><th>Invoice / vendor</th><th>Amount</th><th>Balance after</th><th>Status</th></tr></thead><tbody>';
+        if (!$data['rows']) echo '<tr><td colspan="7">No ledger entries match these filters. Adjust the filters, or record a manual entry below.</td></tr>';
+        $labels = array('income' => 'Money in', 'expense' => 'Money out', 'opening_balance' => 'Opening balance', 'balance_adjustment' => 'Balance adjustment', 'transfer_out' => 'Transfer out', 'transfer_in' => 'Transfer in', 'reversal' => 'Reversal', 'conversion' => 'Conversion');
+        $sourceLabels = array('commercial' => 'Stripe payment', 'intro_payment' => 'Intro payment', 'teacher_statement' => 'Teacher statement', 'manual' => 'Manual');
         foreach ($data['rows'] as $row) {
             $gross = (int) $row->amount_minor;
             $net = $gross * (int) $row->direction;
@@ -1527,7 +1532,23 @@ final class FinanceAdminController {
             $reconciliation = !$covered
                 ? 'Not reconciled'
                 : ($difference === null ? 'Reconciled to statement' : ($difference === 0 ? 'Reconciled · no difference' : 'Statement difference ' . ($difference > 0 ? '+' : '−') . PricingMoney::format(abs($difference), (string) $row->currency)));
-            echo '<tr><td>' . esc_html((string) $row->transaction_date) . '</td><td>' . esc_html($labels[(string) $row->transaction_kind] ?? (string) $row->transaction_kind) . '</td><td><code>' . esc_html((string) $reference) . '</code></td><td>' . esc_html(trim((string) ($row->category ?: '') . ((string) ($row->category ?: '') !== '' && (string) ($row->description ?: '') !== '' ? ' · ' : '') . (string) ($row->description ?: '—'))) . '</td><td>' . esc_html(($net < 0 ? '−' : '') . PricingMoney::format(abs($net), (string) $row->currency)) . '</td><td>' . esc_html((string) $row->currency) . '</td><td>' . esc_html($reconciliation) . '</td></tr>';
+            $source = (string) ($row->source_domain ?? '');
+            $sourceLabel = $source !== '' ? ($sourceLabels[$source] ?? ucfirst(str_replace('_', ' ', $source))) : 'Cashbook';
+            if ((string) ($row->source_leg ?? '') === 'fee') $sourceLabel .= ' fee';
+            $details = trim((string) ($row->category ?: '') . ((string) ($row->category ?: '') !== '' && (string) ($row->description ?: '') !== '' ? ' · ' : '') . (string) ($row->description ?: '—'));
+            $breakdown = '';
+            if ($row->source_gross_minor !== null && (string) ($row->source_leg ?? '') === 'payment') {
+                $breakdown = 'Gross ' . OperationalCashRule::format((int) $row->source_gross_minor, (string) $row->currency);
+                if ($row->source_fee_minor !== null) $breakdown .= ' · Fee ' . OperationalCashRule::format((int) $row->source_fee_minor, (string) $row->currency) . ' · Net ' . OperationalCashRule::format((int) $row->source_net_minor, (string) $row->currency);
+                elseif ((string) ($row->fee_state ?? '') === 'pending') $breakdown .= ' · Fee pending';
+            }
+            $invoice = [];
+            if ((string) ($row->invoice_reference ?? '') !== '') $invoice[] = '<code>' . esc_html((string) $row->invoice_reference) . '</code>';
+            if ((string) ($row->counterparty ?? '') !== '') $invoice[] = esc_html((string) $row->counterparty);
+            if ((string) ($row->due_date ?? '') !== '') $invoice[] = '<small>Due ' . esc_html((string) $row->due_date) . '</small>';
+            $status = '<span class="dzn-finance-pill">' . esc_html($labels[(string) $row->transaction_kind] ?? (string) $row->transaction_kind) . '</span><br><small>' . esc_html($reconciliation) . '</small>';
+            if ((string) ($row->fee_state ?? '') === 'pending' && (string) ($row->source_leg ?? '') === 'payment') $status .= '<br><small>Stripe fee pending</small>';
+            echo '<tr><td>' . esc_html((string) $row->transaction_date) . '<br><small><code>' . esc_html((string) $reference) . '</code></small></td><td><span class="dzn-finance-pill">' . esc_html($sourceLabel) . '</span></td><td>' . esc_html($details) . ($breakdown !== '' ? '<br><small>' . esc_html($breakdown) . '</small>' : '') . '</td><td>' . ($invoice ? implode('<br>', $invoice) : '—') . '</td><td>' . esc_html(OperationalCashRule::format($net, (string) $row->currency)) . '</td><td>' . esc_html(OperationalCashRule::format((int) $row->running_balance_minor, (string) $row->currency)) . '</td><td>' . $status . '</td></tr>';
         }
         echo '</tbody></table>';
         self::pagination($data, self::TAB_LEDGER, $filters);
@@ -1535,7 +1556,13 @@ final class FinanceAdminController {
             self::manualEntryForm();
             echo '<p><a class="button" href="' . esc_url(admin_url('admin.php?page=dzn-finance-cashbook')) . '">Open the full cashbook for transfers, statement comparisons and reversals</a></p>';
         }
-        echo '<p class="description">Entries are append-only. Mistakes are corrected by a reversal and a corrected entry; the existing academy cashbook rules remain authoritative. Online settlement and this manual ledger stay deliberately separate: a payment marked complete in Payments does not silently write a bookkeeping entry, and a ledger entry never marks a Student obligation paid.</p></section>';
+        if (current_user_can('dzn_view_cash_ledger')) {
+            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" style="display:inline;margin-inline-start:8px">'
+                . '<input type="hidden" name="action" value="dzn_finance_export"><input type="hidden" name="export_type" value="ledger">'
+                . wp_nonce_field('dzn_finance_export', '_wpnonce', true, false)
+                . '<button class="button">Export ledger CSV</button></form>';
+        }
+        echo '<p class="description">Entries are append-only. Correct a mistake with a reversal and a corrected entry; the original fact stays visible. A Stripe fee that is not available yet leaves the gross receipt posted and marks the fee pending, so a delayed provider response never hides money received. A ledger entry never marks a Student obligation paid, and a Teacher statement remains compensation rather than a tax invoice.</p></section>';
     }
 
     private static function renderStatements(FinanceAdminReadService $read): void {
@@ -2476,9 +2503,10 @@ final class FinanceAdminController {
     }
 
     private static function manualEntryForm(): void {
-        echo '<details class="dzn-finance-settings-section"><summary><strong>Record a manual ledger entry</strong></summary><p>This records bookkeeping only. It does not collect a student payment or change a teacher statement.</p><form method="post" action="' . esc_url(admin_url('admin-post.php')) . '"><input type="hidden" name="action" value="dzn_cashbook_record"><input type="hidden" name="cashbook_operation" value="record"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">';
+        echo '<details class="dzn-finance-settings-section" open><summary><strong>Record money in, money out or an invoice payment</strong></summary><p>Use this for cash, bank transfers, invoices, refunds or corrections that did not arrive through Stripe or a Teacher statement. It records bookkeeping only: it does not collect a Student payment or change a Teacher statement. Add the vendor and invoice reference when the payment is invoice-based.</p><form method="post" action="' . esc_url(admin_url('admin-post.php')) . '"><input type="hidden" name="action" value="dzn_cashbook_record"><input type="hidden" name="cashbook_operation" value="record"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">';
         wp_nonce_field('cashbook_record');
-        echo '<table class="form-table"><tbody><tr><th><label for="finance-ledger-account">Account</label></th><td><select id="finance-ledger-account" name="account_key"><option value="australia">Australia account (AUD)</option><option value="iran">Iran account (TOM)</option></select></td></tr><tr><th><label for="finance-ledger-kind">Type</label></th><td><select id="finance-ledger-kind" name="transaction_kind"><option value="income">Money received</option><option value="expense">Money spent</option><option value="opening_balance">Opening balance</option><option value="balance_adjustment">Balance adjustment</option></select></td></tr><tr><th><label for="finance-ledger-date">Date</label></th><td><input id="finance-ledger-date" type="date" name="transaction_date" required max="' . esc_attr(gmdate('Y-m-d')) . '" value="' . esc_attr(gmdate('Y-m-d')) . '"></td></tr><tr><th><label for="finance-ledger-amount">Amount</label></th><td><input id="finance-ledger-amount" name="amount" inputmode="decimal" required></td></tr><tr><th><label for="finance-ledger-category">Category</label></th><td><input id="finance-ledger-category" name="category" maxlength="100"></td></tr><tr><th><label for="finance-ledger-description">Description</label></th><td><input id="finance-ledger-description" class="large-text" name="description" required maxlength="500"></td></tr><tr><th><label for="finance-ledger-direction">Adjustment direction</label></th><td><select id="finance-ledger-direction" name="adjustment_direction"><option value="increase">Increase balance</option><option value="decrease">Decrease balance</option></select> <label for="finance-ledger-reason">Reason</label> <select id="finance-ledger-reason" name="reason_code"><option value="data_entry_correction">Data entry correction</option><option value="opening_balance">Opening balance correction</option><option value="balance_reconciliation">Statement review</option><option value="other_reviewed_correction">Other reviewed correction</option></select><p class="description">Used only for a balance adjustment.</p></td></tr><tr><th><label for="finance-ledger-evidence">Evidence reference</label></th><td><input id="finance-ledger-evidence" class="large-text" name="evidence_reference" required maxlength="191"><input type="hidden" name="evidence_channel" value="staff_record"></td></tr></tbody></table><button class="button button-primary">Record ledger entry</button></form></details>';
+        echo '<datalist id="finance-ledger-categories"><option value="Student payments"><option value="Teacher statements"><option value="Rent"><option value="Utilities"><option value="Books and materials"><option value="Travel"><option value="Bank fees"><option value="Office"><option value="Marketing"><option value="Other"></datalist>';
+        echo '<table class="form-table"><tbody><tr><th><label for="finance-ledger-account">Account</label></th><td><select id="finance-ledger-account" name="account_key"><option value="australia">Australia account (AUD)</option><option value="iran">Iran account (TOM)</option></select><p class="description">AUD entries belong in Australia; TOM entries belong in Iran. The account keeps its own currency.</p></td></tr><tr><th><label for="finance-ledger-kind">What happened</label></th><td><select id="finance-ledger-kind" name="transaction_kind"><option value="income">Money in — received</option><option value="expense">Money out — paid</option><option value="opening_balance">Opening balance</option><option value="balance_adjustment">Balance correction</option></select></td></tr><tr><th><label for="finance-ledger-date">Date</label></th><td><input id="finance-ledger-date" type="date" name="transaction_date" required max="' . esc_attr(gmdate('Y-m-d')) . '" value="' . esc_attr(gmdate('Y-m-d')) . '"></td></tr><tr><th><label for="finance-ledger-amount">Amount</label></th><td><input id="finance-ledger-amount" name="amount" inputmode="decimal" required placeholder="For example 125.50 or 98,000,000"><p class="description">Australian dollars allow cents; Tomans are whole numbers.</p></td></tr><tr><th><label for="finance-ledger-category">Category</label></th><td><input id="finance-ledger-category" name="category" maxlength="100" list="finance-ledger-categories" placeholder="For example Student payments or Rent"></td></tr><tr><th><label for="finance-ledger-description">Description</label></th><td><input id="finance-ledger-description" class="large-text" name="description" required maxlength="500" placeholder="What this money was for"></td></tr><tr><th><label for="finance-ledger-counterparty">Vendor / payer</label></th><td><input id="finance-ledger-counterparty" class="large-text" name="counterparty" maxlength="191" placeholder="Who paid or who was paid"><p class="description">Optional. Useful for invoice-based payments and reconciliation.</p></td></tr><tr><th><label for="finance-ledger-invoice">Invoice reference</label></th><td><input id="finance-ledger-invoice" class="large-text" name="invoice_reference" maxlength="191" placeholder="Invoice or bill number"><label for="finance-ledger-due">Due date</label> <input id="finance-ledger-due" type="date" name="due_date"><p class="description">Optional invoice details; they appear with the ledger row.</p></td></tr><tr><th><label for="finance-ledger-direction">Adjustment direction</label></th><td><select id="finance-ledger-direction" name="adjustment_direction"><option value="increase">Increase balance</option><option value="decrease">Decrease balance</option></select> <label for="finance-ledger-reason">Reason</label> <select id="finance-ledger-reason" name="reason_code"><option value="data_entry_correction">Data entry correction</option><option value="opening_balance">Opening balance correction</option><option value="balance_reconciliation">Statement review</option><option value="other_reviewed_correction">Other reviewed correction</option></select><p class="description">Used only for a balance correction.</p></td></tr><tr><th><label for="finance-ledger-evidence">Evidence reference</label></th><td><input id="finance-ledger-evidence" class="large-text" name="evidence_reference" required maxlength="191" placeholder="Receipt, statement, invoice or transfer reference"><input type="hidden" name="evidence_channel" value="staff_record"><p class="description">Required for every manual entry. The reference is kept with a one-way digest.</p></td></tr></tbody></table><button class="button button-primary">Record ledger entry</button></form></details>';
     }
 
     private static function exportButton(string $type, string $label): void {
@@ -2741,7 +2769,7 @@ final class FinanceAdminController {
         }
         $cashbook = self::query('cashbook_result');
         $cashbookMessages = array(
-            'recorded' => array('success', 'The manual ledger entry was recorded.'),
+            'recorded' => array('success', 'The ledger entry was recorded.'),
             'already-recorded' => array('success', 'This exact ledger entry was already recorded.'),
             'invalid' => array('error', self::query('cashbook_message') ?: 'The ledger entry was not recorded. Check the values and try again.'),
             'not-recorded' => array('error', 'The ledger entry was not recorded. Review the account history before retrying.'),

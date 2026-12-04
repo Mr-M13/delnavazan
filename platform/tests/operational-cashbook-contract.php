@@ -20,3 +20,4 @@ $assert(str_contains($controller,"'record','convert','reconcile','reverse','reve
 $assert(str_contains($controller,'current_user_can(OperationalCashLedgerService::MANAGE_CAPABILITY)')&&str_contains($plugin,'OperationalCashbookController::register()'),'The cashbook must use the Finance admin capability and be bootstrapped');
 $assert(!str_contains($service,'wp_remote_')&&!str_contains($service,'PaymentExecutionController'),'The operational cashbook must not call provider or payment execution paths');
 echo "operational-cashbook-contract: pass\n";
+require __DIR__.'/finance-cashbook-automation-contract.php';

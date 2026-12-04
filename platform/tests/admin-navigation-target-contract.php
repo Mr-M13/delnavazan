@@ -37,7 +37,7 @@ $require(str_contains($general, 'Site information') && !str_contains($general, '
 foreach (array('dzn-booking-requests','dzn-booking-request-coordination','dzn-enrolment','dzn-term','dzn-course','dzn-instrument','dzn-attendance-review','dzn-post-intro','dzn-recording-notices','dzn-core-dataset-readiness') as $slug) {
     $require(str_contains($menu . $shell . $read('RecordingNoticeAdminController.php'), $slug), 'Protected legacy route lost: ' . $slug);
 }
-foreach (array("self::TAB_PAYMENTS => 'Student payments'", "self::TAB_STATEMENTS => 'Teacher payments'", "self::TAB_LEDGER => 'Manual ledger'", "self::TAB_SETTINGS => 'Settings'") as $needle) {
+foreach (array("self::TAB_PAYMENTS => 'Student payments'", "self::TAB_STATEMENTS => 'Teacher payments'", "self::TAB_LEDGER => 'Academy ledger'", "self::TAB_SETTINGS => 'Settings'") as $needle) {
     $require(str_contains($finance, $needle), 'Finance tab missing: ' . $needle);
 }
 $require(str_contains($shell, 'count($visible) <= 1') && str_contains($shell, 'renderSettingsNavigation'), 'Shared shell must suppress redundant subnavigation');

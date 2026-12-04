@@ -14,7 +14,9 @@ use Delnavazan\Platform\Core\Infrastructure\Repository\NotificationProviderRepos
  * Trust is established by the Ed25519 signature before any JSON is parsed. The provider event id is
  * reduced to a keyed digest and recorded once; a replayed delivery is acknowledged without repeating
  * the side effect. Delivery facts use the existing monotonic evidence service, so out-of-order events
- * are retained but never regress the notification. Inbound STOP creates a purpose-wide suppression.
+ * are retained but never regress the notification. Inbound STOP creates a purpose-wide suppression;
+ * any other inbound WhatsApp text is offered to the absence reply handler, which decides on its own
+ * whether it is a Student report and which occurrence it belongs to.
  */
 final class TelnyxWebhookService {
     public function __construct(
@@ -23,7 +25,8 @@ final class TelnyxWebhookService {
         private ?NotificationDeliveryEvidenceService $evidence=null,
         private ?NotificationSuppressionService $suppressions=null,
         private ?StudentNotificationContactLookup $contacts=null,
-        private ?NotificationDeliveryStateService $states=null
+        private ?NotificationDeliveryStateService $states=null,
+        private ?InboundWhatsAppReplyHandler $absence=null
     ){
         $this->provider??=new NotificationProviderRepository();
         $this->evidence??=new NotificationDeliveryEvidenceService();
@@ -95,7 +98,7 @@ final class TelnyxWebhookService {
     /** @return array{outcome:string,notification_id:?int,attempt_id:?int,delivery_state:?string,failure_code:?string,failure_detail:?string} */
     private function process(array $event,string $eventDigest):array{
         if($event['event_type']==='message.received'){
-            if(!($event['stop']??false))return $this->result('ignored_inbound');
+            if(!($event['stop']??false))return $this->inboundReply($event,$eventDigest);
             $phone=$event['recipient_phone'];
             $subjects=array();
             if($phone!=='')foreach($this->contacts->studentIdsForPhone($phone) as $id)$subjects[]=array('student',$this->contacts->recipientDigest($id));
@@ -153,6 +156,22 @@ final class TelnyxWebhookService {
         $this->applyAggregate($notificationId);
         return $this->result($outcome,$notificationId,$attemptId,$state);
     }
+    /**
+     * A non-STOP inbound message is only meaningful for WhatsApp, and only the reply handler may
+     * interpret it. A runtime that does not ship the handler keeps the historical ignore behaviour
+     * instead of failing every inbound message.
+     */
+    private function inboundReply(array $event,string $eventDigest):array{
+        if((string)($event['channel']??'')!=='whatsapp')return $this->result('ignored_inbound');
+        $handler=$this->absence;
+        if($handler===null){
+            if(!class_exists(WhatsAppAbsenceReplyService::class))return $this->result('ignored_inbound');
+            $handler=new WhatsAppAbsenceReplyService();
+        }
+        $reply=$handler->handle((string)($event['recipient_phone']??''),(string)($event['text']??''),(string)($event['occurred_at']??''),$eventDigest);
+        return $this->result((string)($reply['outcome']??'ignored_inbound'),null,null,null,null,($reply['detail']??null));
+    }
+
     /** The aggregate transition remains capability-owned; a missing runtime leaves evidence only. */
     private function applyAggregate(int $notificationId):void{
         try{NotificationSystemActor::run(fn()=>$this->states->apply($notificationId));}

@@ -172,9 +172,11 @@ $check( 'schedule renders the backend join explanation', str_contains( $schedule
 $check( 'payments template distinguishes a disabled release', str_contains( $payments, "'disabled' === (string)" ) );
 $check( 'schedule renders machine-readable start instants', str_contains( $schedule, '<time datetime=' ) );
 $absenceController = (string) file_get_contents( dirname( __DIR__, 2 ) . '/platform/src/Portals/StudentAbsenceController.php' );
+$absenceRecorder = (string) file_get_contents( dirname( __DIR__, 2 ) . '/platform/src/Core/Application/AttendanceAbsenceClaimRecorder.php' );
 $check( 'a notice submitted after the start becomes a missed-class claim', str_contains( $absenceController, "'student_reports_missed_class'" ) && str_contains( $absenceController, '$claimKind=\'attendance_claim\'' ) );
-$check( 'an absence claim immediately notifies the owning teacher', str_contains( $absenceController, 'CanonicalAttendanceNotificationService' ) && str_contains( $absenceController, 'notifyTeacher' ) );
-$check( 'every absence claim also notifies the administrator', str_contains( $absenceController, 'notifyAdministrator' ) && str_contains( $absenceController, '$excess' ) );
+$check( 'an absence claim immediately notifies the owning teacher', str_contains( $absenceRecorder, 'notifyTeacher' ) );
+$check( 'every absence claim also notifies the administrator', str_contains( $absenceRecorder, 'notifyAdministrator' ) && str_contains( $absenceRecorder, '$excess' ) );
+$check( 'the portal and the inbound reply share one absence consequence path', str_contains( $absenceController, 'AttendanceAbsenceClaimRecorder' ) );
 
 if ( $failures ) {
 	throw new RuntimeException( 'Student schedule/payments contract failed: ' . implode( '; ', $failures ) );

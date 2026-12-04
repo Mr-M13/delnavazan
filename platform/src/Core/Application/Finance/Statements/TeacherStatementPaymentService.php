@@ -91,6 +91,15 @@ final class TeacherStatementPaymentService {
                 'amount_minor'=>(int)$statement->payable_amount_minor,'currency'=>(string)$statement->currency,
                 'method_code'=>$method,'account_label'=>$accountLabel!==''?$accountLabel:null,'note'=>$note!==''?$note:null,'reverses_event_id'=>null,
             ));
+            if((string)$statement->currency==='TOM'&&(int)$statement->payable_amount_minor>0){
+                if(function_exists('do_action'))do_action('dzn_finance_cash_teacher_statement',array(
+                    'source_uid'=>'statement:'.$statementId,
+                    'gross_minor'=>(int)$statement->payable_amount_minor,
+                    'transaction_date'=>substr($paidAt,0,10),
+                    'description'=>'Teacher statement #'.$statementId.' · '.str_replace('_',' ',$method),
+                    'category'=>'Teacher statements',
+                ));
+            }
             FinanceSupport::audit('finance_statements',$statementId,'record_payment',$actor,$digest,null,$now,null);
             $commandId=$this->statements->insertCommand($command);
             return array('statement_id'=>$statementId,'state'=>'paid','paid_at'=>$paidAt,'amount_minor'=>(int)$statement->payable_amount_minor,'currency'=>(string)$statement->currency,'method_code'=>$method,'account_label'=>$accountLabel!==''?$accountLabel:null,'note'=>$note!==''?$note:null,'command_id'=>$commandId);

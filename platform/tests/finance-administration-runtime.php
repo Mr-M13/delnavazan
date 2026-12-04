@@ -41,6 +41,8 @@ dzn_fin_runtime_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM information_sc
 // window its own breakdown recorded; it must never invent one, and a correction of a record it could
 // not restore must refuse with the declared code instead of a date parse error.
 dzn_fin_runtime_assert(in_array('088_golden_hour_window_definition_repair', (array) get_option('dzn_platform_completed_migrations', array()), true), 'Migration 088 must be recorded');
+dzn_fin_runtime_assert(in_array('090_finance_cashbook_automation', (array) get_option('dzn_platform_completed_migrations', array()), true), 'Migration 090 must be recorded');
+dzn_fin_runtime_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='{$p}finance_cash_source_links'") === 1, 'The cashbook source-link table must exist');
 $ghNow = gmdate('Y-m-d H:i:s');
 $ghBreakdown = static fn(string $start, string $end): string => wp_json_encode(array(array('basis_points'=>2000,'seconds'=>3600,'minutes'=>60,'bonus_minor'=>800,'window_start'=>$start,'window_end'=>$end,'weekdays'=>array(1,2,3,4,5))));
 $ghRows = array(
@@ -603,7 +605,7 @@ ob_start();
 FinanceAdminController::screen();
 $screenHtml = (string) ob_get_clean();
 dzn_fin_runtime_assert(substr_count($screenHtml, 'class="nav-tab') >= 4, 'The actual Finance screen must render four tabs');
-foreach (array('Student payments', 'Teacher payments', 'Manual ledger', 'Settings') as $tabLabel) dzn_fin_runtime_assert(str_contains($screenHtml, '>' . $tabLabel . '<'), 'Rendered Finance tab missing: ' . $tabLabel);
+foreach (array('Student payments', 'Teacher payments', 'Academy ledger', 'Settings') as $tabLabel) dzn_fin_runtime_assert(str_contains($screenHtml, '>' . $tabLabel . '<'), 'Rendered Finance tab missing: ' . $tabLabel);
 dzn_fin_runtime_assert(str_contains($screenHtml, 'Regional student prices') && str_contains($screenHtml, 'save_regional_pricing_bundle') && str_contains($screenHtml, 'Teacher compensation') && str_contains($screenHtml, 'Finance policies') && !str_contains($screenHtml, 'Stripe integration and safeguards'), 'Settings tab must render pricing and compensation without duplicating Stripe integration');
 
 /* The Teacher payments tab must expose the reviewed draft/issue/send workflow and the unset-timezone warning. */

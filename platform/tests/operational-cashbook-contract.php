@@ -12,7 +12,7 @@ $assert(str_contains($service,'reverse_transfer')&&str_contains($service,'revers
 $assert(str_contains($service,'balance_adjustment')&&str_contains($migration,"'balance_adjustment'"),'An opening balance can be corrected with an auditable append-only adjustment');
 $assert(str_contains($service,'finance_cash_reconciliations')&&str_contains($service,'$system-$actual'),'Reconciliation must compare recorded ledger and statement balances without mutation');
 $assert(str_contains($migration,'statement_balance_minor bigint NOT NULL')&&!str_contains($migration,'statement_balance_minor bigint unsigned NOT NULL'),'Statement reconciliation must support signed external balances');
-foreach(array('finance_cash_accounts','finance_cash_transactions','finance_cash_transfers','finance_cash_commands','finance_cash_reconciliations','finance_regional_prices','finance_settings') as $laterTable)$assert(str_contains($migration,"'$laterTable'"),'The older Phase 2A.2-U finance verifier must explicitly tolerate separately verified finance tables: '.$laterTable);
+foreach(array('finance_cash_accounts','finance_cash_transactions','finance_cash_transfers','finance_cash_commands','finance_cash_reconciliations','finance_cash_source_links','finance_regional_prices','finance_settings') as $laterTable)$assert(str_contains($migration,"'$laterTable'"),'The older Phase 2A.2-U finance verifier must explicitly tolerate separately verified finance tables: '.$laterTable);
 $assert(str_contains($service,'OperationalCashRule::statementBalance'),'Reconciliation must use the signed statement-balance parser');
 $assert(str_contains($repository,'effective_kind')&&str_contains($repository,'original.transaction_kind')&&str_contains($repository,"IN ('income','expense')"),'Reports must account for reversals while excluding transfers');
 $assert(!preg_match('/\$wpdb->(?:update|delete)\s*\(/',$repository.$service),'Cashbook entries must not be rewritten or deleted');
@@ -20,3 +20,4 @@ $assert(str_contains($controller,"'record','convert','reconcile','reverse','reve
 $assert(str_contains($controller,'current_user_can(OperationalCashLedgerService::MANAGE_CAPABILITY)')&&str_contains($plugin,'OperationalCashbookController::register()'),'The cashbook must use the Finance admin capability and be bootstrapped');
 $assert(!str_contains($service,'wp_remote_')&&!str_contains($service,'PaymentExecutionController'),'The operational cashbook must not call provider or payment execution paths');
 echo "operational-cashbook-contract: pass\n";
+require __DIR__.'/finance-cashbook-automation-contract.php';

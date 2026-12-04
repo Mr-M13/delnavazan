@@ -47,6 +47,10 @@ add_action( 'plugins_loaded', static function () {
 			&& class_exists( 'Delnavazan\\Platform\\Integrations\\Payment\\Stripe\\StripePaymentAdapter' ) ) {
 			$dzn_payment_registry::registerExecutionPort( new Delnavazan\Platform\Integrations\Payment\Stripe\StripePaymentAdapter() );
 		}
+		if ( ! $dzn_payment_registry::hasFeeReader( 'stripe' )
+			&& class_exists( 'Delnavazan\\Platform\\Integrations\\Payment\\Stripe\\StripeFeeReader' ) ) {
+			$dzn_payment_registry::registerFeeReader( new Delnavazan\Platform\Integrations\Payment\Stripe\StripeFeeReader() );
+		}
 	}
 	// Full schema verification is intentionally expensive and belongs to the
 	// activation/upgrade boundary, not the request hot path. maybe_upgrade()
@@ -62,6 +66,7 @@ add_action( 'plugins_loaded', static function () {
 	Delnavazan\Platform\Admin\Controller\CommunicationsTemplateController::register();
 	Delnavazan\Platform\Admin\Controller\NotificationManagementController::register();
 	Delnavazan\Platform\Portals\PortalNotificationController::register();
+	Delnavazan\Platform\Core\Application\Finance\FinanceCashAutomationListener::register();
 	Delnavazan\Platform\Core\Application\PortalNotificationRecorder::register();
 	Delnavazan\Platform\Core\Application\ConsentNotificationService::register();
 	Delnavazan\Platform\Core\Application\Recording\RecordingInvalidationListener::register();

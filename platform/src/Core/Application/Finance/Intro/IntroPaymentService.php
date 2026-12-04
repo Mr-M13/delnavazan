@@ -290,6 +290,19 @@ final class IntroPaymentService {
                     $this->repository->updateObligation((int) $obligation->id, (int) $obligation->version, $changes);
                 }
             }
+            if ($resultState === 'accepted' && $kind === 'payment_succeeded' && $currency === 'AUD' && $amount !== null && $amount > 0 && PaymentProvenance::isLiveRevenue($providerMode)) {
+                $feeState = (string) ($event['fee_state'] ?? (array_key_exists('fee_minor', $event) && $event['fee_minor'] !== null ? 'known' : ($provider === self::PROVIDER_KEY ? 'pending' : 'known')));
+                $fee = $feeState === 'known' ? (int) ($event['fee_minor'] ?? 0) : null;
+                if (function_exists('do_action')) do_action('dzn_finance_cash_intro_payment', array(
+                    'source_uid' => 'intro:obligation:' . (int) $obligation->id,
+                    'gross_minor' => (int) $amount,
+                    'fee_minor' => $fee,
+                    'fee_state' => $feeState,
+                    'transaction_date' => substr((string) ($occurredAt ?? $now), 0, 10),
+                    'description' => 'Introductory lesson payment · Obligation #' . (int) $obligation->id,
+                    'category' => 'Introductory payments',
+                ));
+            }
             $this->repository->commit();
         } catch (\Throwable $error) {
             $this->repository->rollback();
@@ -376,6 +389,17 @@ final class IntroPaymentService {
                 'intro_obligation_id' => (int) $obligation->id, 'result_state' => self::STATE_PAID,
                 'result_id' => (int) $obligation->id, 'created_at' => $now, 'created_by' => $actor,
             ));
+            if (strtoupper((string) $obligation->currency) === 'AUD') {
+                if (function_exists('do_action')) do_action('dzn_finance_cash_intro_payment', array(
+                    'source_uid' => 'intro:obligation:' . (int) $obligation->id,
+                    'gross_minor' => (int) $obligation->amount_minor,
+                    'fee_minor' => 0,
+                    'fee_state' => 'known',
+                    'transaction_date' => substr($occurredAt, 0, 10),
+                    'description' => 'Introductory lesson payment · Obligation #' . (int) $obligation->id,
+                    'category' => 'Introductory payments',
+                ));
+            }
             $confirmationId = (int) $obligation->confirmation_id;
             $this->repository->commit();
         } catch (\Throwable $error) {

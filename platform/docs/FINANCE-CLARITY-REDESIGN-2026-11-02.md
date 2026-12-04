@@ -3,7 +3,7 @@
 **Date:** 2026-11-02
 **Branch:** `feat/finance-administration-redesign-20261102`
 **Base:** `feat/admin-overview-finance-classroom-20261102`
-**Status:** implementation candidate; not merged and not deployed.
+**Status:** historical redesign record. The 2026-12-04 ledger automation supersedes its “Manual ledger” wording and manual-only independence statement; the current shape is in `FINANCE-ADMINISTRATION.md` §6.
 **Companion map:** `FINANCE-REDESIGN-MAP-2026-11-02.md`
 **Stripe refund assessment:** `FINANCE-STRIPE-REFUND-ASSESSMENT-2026-11-02.md`
 

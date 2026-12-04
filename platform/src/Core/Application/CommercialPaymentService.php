@@ -48,6 +48,10 @@ final class CommercialPaymentService {
         if($currency===null&&(string)($input['currency']??'')!=='')throw new \InvalidArgumentException('Supported currency required');
         $occurredAt=($input['provider_occurred_at']??null)===null||$input['provider_occurred_at']===''?null:CommercialSupport::utc($input['provider_occurred_at'],'Valid provider occurrence time required');
         if($kind==='success'&&($amount===null||$occurredAt===null))throw new \InvalidArgumentException('Successful evidence requires an exact amount and its provider occurrence time');
+        $feeState=(string)($input['fee_state']??(array_key_exists('fee_minor',$input)&&$input['fee_minor']!==null?'known':($providerKey==='stripe'?'pending':'known')));
+        if(!in_array($feeState,array('known','pending'),true))throw new \InvalidArgumentException('Controlled payment fee state required');
+        $fee=$feeState==='known'?($input['fee_minor']??null)===null||$input['fee_minor']===''?0:CommercialSupport::amount($input['fee_minor'],'Exact minor-unit fee required'):null;
+        if($fee!==null&&$amount!==null&&$fee>$amount)throw new \InvalidArgumentException('Payment fee cannot exceed the payment amount');
         if($occurredAt!==null&&$occurredAt>gmdate('Y-m-d H:i:s',time()+300))throw new \InvalidArgumentException('Provider occurrence time cannot be in the future');
         $obligationReference=trim((string)($input['obligation_reference']??''));
         $obligationDigest=$obligationReference===''?null:CommercialIdempotency::obligationReference($obligationReference);
@@ -132,7 +136,7 @@ final class CommercialPaymentService {
                 'created_at'=>$now,'created_by'=>$actor,
             ));
             do_action('dzn_phase_2a2r1_after_evidence_insert',$evidenceId);
-            $result=$this->settleAcceptedEvidence($offer,$obligation,$evidenceId,$purchase,(int)$amount,(string)$currency,(string)$occurredAt,$digest,$payload,$actor,$now,$providerMode);
+            $result=$this->settleAcceptedEvidence($offer,$obligation,$evidenceId,$purchase,(int)$amount,(string)$currency,(string)$occurredAt,$digest,$payload,$actor,$now,$providerMode,true,$fee,$feeState);
             $this->repository->commit();
             return $result;
         }catch(\Throwable$e){
@@ -215,7 +219,8 @@ final class CommercialPaymentService {
      *
      * @return array<string,mixed>
      */
-    private function settleAcceptedEvidence(object $offer,object $obligation,int $evidenceId,?object $purchase,int $amount,string $currency,string $occurredAt,string $digest,string $payload,int $actor,string $now,string $providerMode,bool $consumeBenefits=true):array{
+    private function settleAcceptedEvidence(object $offer,object $obligation,int $evidenceId,?object $purchase,int $amount,string $currency,string $occurredAt,string $digest,string $payload,int $actor,string $now,string $providerMode,bool $consumeBenefits=true,?int $fee=null,?string $feeState=null):array{
+        $feeState=$feeState??($providerMode===PaymentProvenance::LIVE?'pending':'known');
         $studentId=(int)$offer->beneficiary_student_id;
         // Accepted purchase convergence is the ONLY boundary at which the accepted offer's
         // commercial benefits are consumed. Offer issuance merely snapshots them.
@@ -233,6 +238,17 @@ final class CommercialPaymentService {
             'created_at'=>$now,'created_by'=>$actor,
         ));
         do_action('dzn_phase_2a2r1_after_settlement',$purchaseId);
+        if($amount>0&&$currency==='AUD'&&PaymentProvenance::isLiveRevenue($providerMode)){
+            if(function_exists('do_action'))do_action('dzn_finance_cash_student_payment',array(
+                'source_uid'=>'commercial:obligation:'.(int)$obligation->id,
+                'gross_minor'=>$amount,
+                'fee_minor'=>$fee,
+                'fee_state'=>$feeState,
+                'transaction_date'=>substr($occurredAt,0,10),
+                'description'=>'Student payment · Offer #'.(int)$offer->id.' · Obligation #'.(int)$obligation->id,
+                'category'=>'Student payments',
+            ));
+        }
         $entitlementId=$this->ensureEntitlement($purchaseId,$offer,$now,$actor);
         if((string)$offer->state!=='accepted')$this->repository->updateOfferState((int)$offer->id,(int)$offer->offer_version,array('state'=>'accepted','updated_at'=>$now,'updated_by'=>$actor));
         $this->repository->insertCommand(array(

@@ -136,6 +136,7 @@ return array(
         'enrolments',
         'finance_cash_commands',
         'finance_cash_reconciliations',
+        'finance_cash_source_links',
         'finance_cash_transactions',
         'finance_cash_transfers',
         'finance_exceptions',

@@ -195,8 +195,14 @@ final class StripeEventTranslator implements ProviderEventTranslator {
     private function relatedObjectReferences(array $object):array{
         $references=array();
         foreach(array('payment_intent','charge','latest_charge') as $key){
-            if(isset($object[$key])&&is_string($object[$key])&&trim($object[$key])!=='')$references[]=trim($object[$key]);
+            $value=$object[$key]??null;
+            if(is_string($value)&&trim($value)!=='')$references[]=trim($value);
+            elseif(is_array($value)&&is_string($value['id']??null))$references[]=trim($value['id']);
+            if(is_array($value)&&is_string($value['balance_transaction']??null))$references[]=trim($value['balance_transaction']);
         }
+        $balance=$object['balance_transaction']??null;
+        if(is_string($balance)&&trim($balance)!=='')$references[]=trim($balance);
+        elseif(is_array($balance)&&is_string($balance['id']??null))$references[]=trim($balance['id']);
         foreach(array('refunds','charges') as $list){
             $rows=$object[$list]['data']??null;
             if(!is_array($rows))continue;

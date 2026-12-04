@@ -3,7 +3,7 @@
 **Date:** 2026-11-02
 **Branch:** `feat/finance-administration-redesign-20261102`
 **Base:** integrated Overview/Finance/Enrolment candidate (`feat/admin-overview-finance-classroom-20261102`)
-**Purpose:** map every current Finance panel and write action to its new location before coding, and record the policy/data-model decisions this change relies on.
+**Purpose:** historical map of the 2026-11-02 Finance panel and write-action redesign. The 2026-12-04 ledger automation supersedes the “Manual ledger” label and manual-only boundary; see `FINANCE-ADMINISTRATION.md` §6 for the current Academy ledger.
 
 ## 1. Visible navigation
 

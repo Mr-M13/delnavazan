@@ -2,6 +2,7 @@
 namespace Delnavazan\Platform\Core\Application\Finance\Read;
 
 use Delnavazan\Platform\Core\Application\Finance\FinanceSupport;
+use Delnavazan\Platform\Core\Application\Finance\OperationalCashRule;
 
 /**
  * Consolidated read projections for the four-tab Finance workspace.
@@ -544,9 +545,11 @@ final class FinanceAdminReadService {
     }
 
     /**
-     * Cross-account manual ledger projection. Online payments never write here.
+     * Cross-account academy ledger projection. Source-linked Stripe, introductory, Teacher and
+     * manual entries share one append-only book; the source link supplies provenance and the
+     * gross/fee/net breakdown without changing the transaction amount itself.
      *
-     * @return array{rows:list<object>,total:int,page:int,pages:int,balances:array<string,int>}
+     * @return array{rows:list<object>,total:int,page:int,pages:int,balances:array<string,int>,summary:array<string,array{income:int,expense:int}>}
      */
     public function ledger(array $filters = array(), int $page = 1, int $perPage = 25): array {
         FinanceSupport::requireCapability('dzn_view_cash_ledger');
@@ -557,39 +560,63 @@ final class FinanceAdminReadService {
         if (in_array($account, array('australia', 'iran'), true)) { $where[] = 'tx.account_key=%s'; $args[] = $account; }
         $kind = (string) ($filters['kind'] ?? '');
         if ($kind !== '') { $where[] = 'tx.transaction_kind=%s'; $args[] = $kind; }
+        $source = (string) ($filters['source'] ?? '');
+        if (in_array($source, OperationalCashRule::SOURCE_DOMAINS, true)) { $where[] = 'source_link.source_domain=%s'; $args[] = $source; }
         $query = trim((string) ($filters['q'] ?? ''));
         if ($query !== '') {
             $like = '%' . $wpdb->esc_like($query) . '%';
-            $where[] = '(tx.description LIKE %s OR tx.category LIKE %s OR tx.evidence_reference LIKE %s)';
-            array_push($args, $like, $like, $like);
+            $where[] = '(tx.description LIKE %s OR tx.category LIKE %s OR tx.evidence_reference LIKE %s OR source_link.counterparty LIKE %s OR source_link.invoice_reference LIKE %s OR source_link.source_uid LIKE %s)';
+            array_push($args, $like, $like, $like, $like, $like, $like);
         }
         $from = (string) ($filters['from'] ?? '');
         $through = (string) ($filters['through'] ?? '');
         if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $from) === 1) { $where[] = 'tx.transaction_date>=%s'; $args[] = $from; }
         if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $through) === 1) { $where[] = 'tx.transaction_date<=%s'; $args[] = $through; }
         $whereSql = implode(' AND ', $where);
-        $countSql = "SELECT COUNT(*) FROM {$this->p}finance_cash_transactions tx WHERE {$whereSql}";
+        $joinSql = "LEFT JOIN {$this->p}finance_cash_source_links source_link ON source_link.transaction_id=tx.id";
+        $countSql = "SELECT COUNT(*) FROM {$this->p}finance_cash_transactions tx {$joinSql} WHERE {$whereSql}";
         $total = (int) ($args ? $wpdb->get_var($wpdb->prepare($countSql, ...$args)) : $wpdb->get_var($countSql));
         $perPage = max(1, min(100, $perPage));
         $pages = max(1, (int) ceil($total / $perPage));
         $page = max(1, min($pages, $page));
         $offset = ($page - 1) * $perPage;
         $sql = "SELECT tx.*,account.currency account_currency,account.display_name account_label,
+                       source_link.source_domain,source_link.source_type,source_link.source_uid,source_link.leg source_leg,
+                       source_link.gross_minor source_gross_minor,source_link.fee_minor source_fee_minor,
+                       source_link.net_minor source_net_minor,source_link.fee_state,source_link.counterparty,
+                       source_link.invoice_reference,source_link.due_date,
+                       (SELECT COALESCE(SUM(CAST(prior.amount_minor AS SIGNED)*prior.direction),0)
+                          FROM {$this->p}finance_cash_transactions prior
+                         WHERE prior.account_id=tx.account_id
+                           AND (prior.transaction_date<tx.transaction_date
+                                OR (prior.transaction_date=tx.transaction_date AND prior.id<=tx.id))) running_balance_minor,
                        (SELECT MAX(reconciliation.as_of_date) FROM {$this->p}finance_cash_reconciliations reconciliation WHERE reconciliation.account_id=tx.account_id) latest_reconciliation,
                        (SELECT reconciliation.difference_minor FROM {$this->p}finance_cash_reconciliations reconciliation WHERE reconciliation.account_id=tx.account_id ORDER BY reconciliation.as_of_date DESC,reconciliation.id DESC LIMIT 1) latest_reconciliation_difference
                 FROM {$this->p}finance_cash_transactions tx
                 INNER JOIN {$this->p}finance_cash_accounts account ON account.id=tx.account_id
+                {$joinSql}
                 WHERE {$whereSql}
                 ORDER BY tx.transaction_date DESC,tx.id DESC LIMIT {$perPage} OFFSET {$offset}";
         $rows = $args ? $wpdb->get_results($wpdb->prepare($sql, ...$args)) : $wpdb->get_results($sql);
         $balances = array();
+        $summary = array();
         foreach ($wpdb->get_results("SELECT account_key,currency FROM {$this->p}finance_cash_accounts WHERE active=1") ?: array() as $row) {
             $balances[(string) $row->account_key] = (int) $wpdb->get_var($wpdb->prepare(
                 "SELECT COALESCE(SUM(CAST(amount_minor AS SIGNED)*direction),0) FROM {$this->p}finance_cash_transactions WHERE account_key=%s",
                 (string) $row->account_key
             ));
+            $summary[(string) $row->account_key] = array('income' => 0, 'expense' => 0);
         }
-        return array('rows' => $rows ?: array(), 'total' => $total, 'page' => $page, 'pages' => $pages, 'balances' => $balances);
+        $summarySql = "SELECT tx.account_key,
+                              COALESCE(SUM(CASE WHEN tx.direction>0 THEN tx.amount_minor ELSE 0 END),0) income_minor,
+                              COALESCE(SUM(CASE WHEN tx.direction<0 THEN tx.amount_minor ELSE 0 END),0) expense_minor
+                         FROM {$this->p}finance_cash_transactions tx {$joinSql}
+                        WHERE {$whereSql} GROUP BY tx.account_key";
+        foreach (($args ? $wpdb->get_results($wpdb->prepare($summarySql, ...$args)) : $wpdb->get_results($summarySql)) ?: array() as $row) {
+            $key = (string) $row->account_key;
+            $summary[$key] = array('income' => (int) $row->income_minor, 'expense' => (int) $row->expense_minor);
+        }
+        return array('rows' => $rows ?: array(), 'total' => $total, 'page' => $page, 'pages' => $pages, 'balances' => $balances, 'summary' => $summary);
     }
 
     /** @return array{type:string,occurred_at:string}|null */

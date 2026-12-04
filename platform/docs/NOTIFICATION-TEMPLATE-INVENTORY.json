@@ -1,42 +1,42 @@
 {
-    "generated_at": "2026-11-29T14:36:57+00:00",
-    "catalogue_version": "2026-11-19.3",
+    "generated_at": "2026-12-04T07:27:01+00:00",
+    "catalogue_version": "2026-12-04.1",
     "source": "platform/src/Integrations/Notifications/NotificationCatalogue.php + TelnyxTemplateRegistry.php",
     "scope": "Repository source of truth. Published versions, prepared drafts and Meta/Telnyx approval rows are live WordPress data and are listed under live_checks_outstanding.",
     "totals": {
-        "events": 56,
-        "supported_event_channel_combinations": 224,
-        "required_templates": 448,
-        "existing_valid_templates": 448,
+        "events": 57,
+        "supported_event_channel_combinations": 228,
+        "required_templates": 456,
+        "existing_valid_templates": 456,
         "missing_templates": 0,
         "invalid_templates": 0,
         "missing_translations": 0,
         "unpublished_canonical_templates": "live_check_required",
-        "missing_provider_mappings": 26,
+        "missing_provider_mappings": 27,
         "unsupported_routes": 0,
         "events_without_registered_producer": 0
     },
     "by_category": {
-        "lesson": 24,
+        "lesson": 25,
         "booking": 11,
         "account": 12,
         "payment": 8,
         "security": 1
     },
     "by_recipient": {
+        "admin": 14,
         "teacher": 15,
         "student": 27,
-        "admin": 13,
         "guardian": 1
     },
     "events_per_channel": {
-        "website": 56,
-        "email": 56,
-        "whatsapp": 56,
-        "sms": 56
+        "website": 57,
+        "email": 57,
+        "whatsapp": 57,
+        "sms": 57
     },
     "implementation": {
-        "implemented": 46,
+        "implemented": 47,
         "partial": 10,
         "declared": 0
     },
@@ -52,6 +52,7 @@
         ]
     },
     "whatsapp_routes_without_registry_mapping": [
+        "attendance.absence_reported.admin",
         "attendance.absence_reported.teacher",
         "booking.cancelled.teacher",
         "booking.payment_unreconciled.admin",
@@ -441,6 +442,73 @@
     "unsupported_routes": [],
     "invalid_templates": [],
     "events": [
+        {
+            "event_key": "attendance.absence_reported.admin",
+            "notification": "Student Absence Report",
+            "category": "lesson",
+            "task": "classes_scheduling",
+            "recipient": "admin",
+            "producer": "CanonicalAttendanceNotificationService",
+            "producer_registered": true,
+            "producer_class_found": true,
+            "implementation": "implemented",
+            "delivery_authority": "queue",
+            "channels": [
+                "website",
+                "email",
+                "whatsapp",
+                "sms"
+            ],
+            "review_outstanding": [],
+            "templates": {
+                "website.fa-IR": {
+                    "template_key": "attendance.absence_reported.admin.website.fa-IR",
+                    "status": "present",
+                    "errors": []
+                },
+                "website.en": {
+                    "template_key": "attendance.absence_reported.admin.website.en",
+                    "status": "present",
+                    "errors": []
+                },
+                "email.fa-IR": {
+                    "template_key": "attendance.absence_reported.admin.email.fa-IR",
+                    "status": "present",
+                    "errors": []
+                },
+                "email.en": {
+                    "template_key": "attendance.absence_reported.admin.email.en",
+                    "status": "present",
+                    "errors": []
+                },
+                "whatsapp.fa-IR": {
+                    "template_key": "attendance.absence_reported.admin.whatsapp.fa-IR",
+                    "status": "present",
+                    "errors": []
+                },
+                "whatsapp.en": {
+                    "template_key": "attendance.absence_reported.admin.whatsapp.en",
+                    "status": "present",
+                    "errors": []
+                },
+                "sms.fa-IR": {
+                    "template_key": "attendance.absence_reported.admin.sms.fa-IR",
+                    "status": "present",
+                    "errors": []
+                },
+                "sms.en": {
+                    "template_key": "attendance.absence_reported.admin.sms.en",
+                    "status": "present",
+                    "errors": []
+                }
+            },
+            "provider": {
+                "whatsapp_registry_name": null,
+                "whatsapp_state": "not_mapped",
+                "sms_registry_key": "account_referral",
+                "sms_state": "approved_template_mapped"
+            }
+        },
         {
             "event_key": "attendance.absence_reported.teacher",
             "notification": "Student Absence Notice",

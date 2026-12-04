@@ -307,6 +307,9 @@ namespace {
     /* 1. The catalogue is closed, unique and editorially complete in both supported languages. */
     $events = NotificationCatalogue::events();
     $fail('catalogue is not empty', count($events) >= 25);
+    $absenceAdmin = NotificationCatalogue::get('attendance.absence_reported.admin');
+    $fail('the administrator absence notice is declared for the admin audience', is_array($absenceAdmin) && $absenceAdmin['audience'] === 'admin' && in_array('attendance_review_url', $absenceAdmin['variables'], true));
+    $fail('the administrator absence notice claims no mobile producer', !NotificationCatalogue::producesMobileChannel('attendance.absence_reported.admin', 'sms') && !NotificationCatalogue::producesMobileChannel('attendance.absence_reported.admin', 'whatsapp'));
     $persianText = static fn(string $text): bool => preg_match('/[\x{0600}-\x{06FF}]/u', $text) === 1;
     $placeholders = static function (string $text): array {
         $found = array();

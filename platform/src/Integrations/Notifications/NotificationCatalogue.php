@@ -27,7 +27,7 @@ require_once __DIR__ . '/../../Core/Support/BrandIdentity.php';
  *   never rendered into a message.
  */
 final class NotificationCatalogue {
-    public const VERSION='2026-11-19.3';
+    public const VERSION='2026-12-04.1';
     public const PRIMARY_LOCALE='fa-IR';
     public const SUPPORTED_LOCALES=array('fa-IR','en');
 
@@ -635,6 +635,20 @@ final class NotificationCatalogue {
             'en'=>array(
                 'website'=>array('subject'=>'New intro booking received','body'=>'Request {{booking_reference}} from {{learner_name}} for {{instrument}} ({{course}}) was submitted for {{requested_time}} and is awaiting coordination. Coordination queue: {{queue_url}}'),
                 'whatsapp'=>array('body'=>'Hello Delnavazan admin, a new request {{booking_reference}} for the {{instrument}} introductory class with learner {{learner_name}} at {{requested_time}} was recorded. Coordination queue: {{queue_url}} — Delnavazan'),
+            ),
+        ));
+        $out[]=self::event('attendance.absence_reported.admin','Student Absence Report','lesson','admin','CanonicalAttendanceNotificationService','queue',array('website','email'),'operational',true,array('student','teacher','course','when','timezone','claim_kind_label','allowance_state','attendance_review_url'),'attendance.absence_reported.admin',array(
+            self::PRIMARY_LOCALE=>array(
+                'email'=>array('subject'=>'دلنوازان · گزارش غیبت هنرجو','body'=>"درود،\n\n{{student}} برای جلسهٔ «{{course}}» با {{teacher}} در {{when}} ({{timezone}}) غیبت ثبت کرده است.\n\nنوع گزارش: {{claim_kind_label}}\nوضعیت سهمیهٔ جبرانی: {{allowance_state}}\n\nاین گزارش شاهدِ هنرجو است و به‌تنهایی حضور یا عدم حضور را قطعی نمی‌کند. برای بررسی پرونده و تصمیم دربارهٔ جلسهٔ جبرانی به صف بازبینی حضور بروید:\n{{attendance_review_url}}\n\nبا احترام، دلنوازان"),
+                'website'=>array('subject'=>'گزارش غیبت هنرجو','body'=>'{{student}} برای جلسهٔ «{{course}}» با {{teacher}} در {{when}} غیبت ثبت کرده است. نوع گزارش: {{claim_kind_label}} · سهمیهٔ جبرانی: {{allowance_state}}'),
+                'whatsapp'=>array('body'=>'درود، {{student}} برای جلسهٔ «{{course}}» با {{teacher}} در {{when}} غیبت ثبت کرد. نوع: {{claim_kind_label}} · سهمیه: {{allowance_state}}. بازبینی: {{attendance_review_url}} — دلنوازان'),
+                'sms'=>array('body'=>'دلنوازان: {{student}} برای {{course}} در {{when}} غیبت ثبت کرد؛ {{claim_kind_label}}. بازبینی: {{attendance_review_url}}'),
+            ),
+            'en'=>array(
+                'email'=>array('subject'=>'Delnavazan · student absence report','body'=>"Hello,\n\n{{student}} reported an absence for the {{course}} session with {{teacher}} on {{when}} ({{timezone}}).\n\nReport type: {{claim_kind_label}}\nReplacement allowance: {{allowance_state}}\n\nThis report is the student's evidence and does not by itself settle attendance. Review the case and decide on a replacement session in the attendance review queue:\n{{attendance_review_url}}\n\nDelnavazan"),
+                'website'=>array('subject'=>'Student absence report','body'=>'{{student}} reported an absence for the {{course}} session with {{teacher}} on {{when}}. Report type: {{claim_kind_label}} · Replacement allowance: {{allowance_state}}'),
+                'whatsapp'=>array('body'=>'Hello, {{student}} reported an absence for the {{course}} session with {{teacher}} on {{when}}. Type: {{claim_kind_label}} · Allowance: {{allowance_state}}. Review: {{attendance_review_url}} — Delnavazan'),
+                'sms'=>array('body'=>'Delnavazan: {{student}} reported an absence for {{course}} on {{when}}; {{claim_kind_label}}. Review: {{attendance_review_url}}'),
             ),
         ));
         foreach(array(

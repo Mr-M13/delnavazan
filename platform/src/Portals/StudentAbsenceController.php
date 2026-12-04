@@ -67,13 +67,19 @@ final class StudentAbsenceController {
             $termId=(int)$wpdb->get_var($wpdb->prepare("SELECT term_id FROM {$p}lessons WHERE id=%d LIMIT 1",$lesson));
             $allocation=$termId>0?(new LessonRescheduleRepository())->lessonAbsenceAllocation($lesson,(int)$schedule->id,$termId):array('eligible'=>false,'allocated'=>false);
             $excess=!empty($allocation['eligible'])&&empty($allocation['allocated']);
+            $notifications=new CanonicalAttendanceNotificationService();
             if(!$excess){
                 // The Teacher owns the replacement conversation. Email is best-effort; the durable
                 // pending task is the Teacher portal absence read.
-                try{(new CanonicalAttendanceNotificationService())->notifyTeacher($lesson,(int)$schedule->id,$claimKind);}catch(\Throwable){}
+                try{$notifications->notifyTeacher($lesson,(int)$schedule->id,$claimKind);}catch(\Throwable){}
             }else{
                 self::recordExcessException($lesson);
             }
+            // The administrator sees every Student absence claim, including an excess claim that no
+            // longer owns a replacement slot: whether the Academy still owes a replacement is an
+            // operational decision, not the Teacher's conversation. Best-effort; the Attendance
+            // review queue is the durable administrator surface.
+            try{$notifications->notifyAdministrator($lesson,(int)$schedule->id,$claimKind,$reasonCode,$excess);}catch(\Throwable){}
             self::back($excess?'absence_recorded_no_replacement':$success);
         }catch(\Throwable){self::back($failure);}
     }

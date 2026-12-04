@@ -97,6 +97,20 @@ $dashboardRead = $read('src/Core/Application/AcademyDashboardReadService.php');
 $termTimeline = $read('../theme/template-parts/portal/term-timeline.php');
 $assert(str_contains($absenceReadPort, "'absence_reported'") && str_contains($absenceReadPort, "'replacement_lesson_uid'"), 'The portal must expose the persisted absence report and its replacement Lesson');
 $assert(str_contains($absenceController, 'absence_recorded_no_replacement'), 'A Student must be told when the replacement allowance is exhausted');
+/* Every Student claim reaches the administrator, including an excess claim that owns no
+ * replacement slot; the retired post-class Teacher email is never resurrected by this path. */
+$attendanceNotification = $read('src/Core/Application/CanonicalAttendanceNotificationService.php');
+$catalogue = $read('src/Integrations/Notifications/NotificationCatalogue.php');
+$assert(str_contains($catalogue, "'attendance.absence_reported.admin'") && str_contains($catalogue, "'attendance_review_url'"), 'The administrator absence event must exist and carry a review destination');
+$assert(! str_contains($catalogue, 'attendance.missed_class_claim.teacher'), 'The retired missed-class Teacher notice must not be resurrected');
+$assert(str_contains($attendanceNotification, 'function notifyAdministrator('), 'The attendance notice must expose an administrator notice');
+$assert(str_contains($attendanceNotification, 'PortalNotificationRecorder::admin(') && str_contains($attendanceNotification, "\$eventKey='attendance.absence_reported.admin'"), 'The administrator notice must record a durable admin inbox row');
+$assert(str_contains($attendanceNotification, "apply_filters('dzn_absence_admin_recipient'"), 'The administrator recipient must stay overridable through the existing filter convention');
+$assert(str_contains($attendanceNotification, "admin_url('admin.php?page=dzn-attendance-review')"), 'The administrator notice must link to the canonical review queue');
+$adminNoticeStart = strpos($absenceController, '$excess=');
+$adminNoticeEnd = strpos($absenceController, 'self::back($excess?');
+$adminNoticeBlock = ($adminNoticeStart !== false && $adminNoticeEnd !== false && $adminNoticeEnd > $adminNoticeStart) ? substr($absenceController, $adminNoticeStart, $adminNoticeEnd - $adminNoticeStart) : '';
+$assert($adminNoticeBlock !== '' && str_contains($adminNoticeBlock, 'notifyAdministrator'), 'The administrator notice must run for an allocated and an excess claim alike');
 $assert(str_contains($dashboardRead, "rp.state IN ('committing','accepted')") && str_contains($dashboardRead, 'rp.expires_at>UTC_TIMESTAMP()'), 'Admin counts must exclude party-owned active replacements but return expired proposals');
 $assert(str_contains($termTimeline, 'replacement_limit_message'), 'The Student dashboard must surface the exhausted replacement allowance');
 $allocationRepository = $read('src/Core/Infrastructure/Repository/LessonRescheduleRepository.php');

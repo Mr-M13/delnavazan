@@ -10,30 +10,18 @@ use Delnavazan\Platform\Integrations\SmsIrAdapter;
 use Delnavazan\Platform\Integrations\TelnyxSmsAdapter;
 
 /**
- * Immediate Teacher notice for a Student-owned absence claim.
+ * Immediate Teacher and administrator notices for a Student-owned absence claim.
  *
  * Delivery is best-effort and happens after the attendance claim has committed. The durable pending
  * task is the Teacher portal read, not this email; a transport failure must never roll back evidence.
+ * The administrator notice is operational awareness only: the claim remains evidence and the
+ * Attendance review queue is where a human decides whether the occurrence is settled.
  */
 final class CanonicalAttendanceNotificationService {
     public function notifyTeacher(int $lessonId,int $scheduleVersionId,string $claimKind):bool{
         if($lessonId<1||$scheduleVersionId<1)return false;
         if($claimKind==='attendance_claim')return true; // Missed Class Claim notice retired; portal task remains.
-        global $wpdb;$p=$wpdb->prefix.'dzn_';
-        $row=$wpdb->get_row($wpdb->prepare(
-            "SELECT t.id teacher_id,t.email,t.phone,t.country_code,t.timezone teacher_timezone,COALESCE(NULLIF(t.display_name,''),NULLIF(t.english_name,''),t.persian_name,'') teacher_name,
-                    COALESCE(NULLIF(s.display_name,''),NULLIF(s.reference_code,''),'هنرجو') student_name,
-                    v.starts_at_utc,v.ends_at_utc,v.schedule_timezone,
-                    COALESCE(NULLIF(i.name_fa,''),NULLIF(c.name_fa,''),NULLIF(c.name_en,''),'کلاس') course_name
-             FROM {$p}lessons l
-             INNER JOIN {$p}canonical_lesson_schedule_versions v ON v.id=%d AND v.lesson_id=l.id
-             INNER JOIN {$p}teachers t ON t.id=l.teacher_id AND t.archived_at IS NULL
-             INNER JOIN {$p}students s ON s.id=l.student_id
-             LEFT JOIN {$p}courses c ON c.id=l.course_id
-             LEFT JOIN {$p}instruments i ON i.id=c.instrument_id
-             WHERE l.id=%d AND l.archived_at IS NULL LIMIT 1",
-            $scheduleVersionId,$lessonId
-        ));
+        $row=self::claimRow($lessonId,$scheduleVersionId);
         if(!$row)return false;
         $email=(string)apply_filters('dzn_attendance_notification_recipient',(string)($row->email??''),$lessonId,$scheduleVersionId);
         $emailValid=is_email($email);
@@ -69,6 +57,85 @@ final class CanonicalAttendanceNotificationService {
         }
         self::sendSms($row,$eventKey,$variables);
         return $accepted;
+    }
+
+    /**
+     * Administrator awareness for every Student-owned absence claim, including an excess claim that
+     * no longer owns a replacement slot.
+     *
+     * The durable administrator surface is the Attendance review queue; this email and its admin
+     * inbox row are best-effort and must never roll back the committed claim. Replacement
+     * entitlement is stated, never recomputed here, so the message cannot become a second authority.
+     */
+    public function notifyAdministrator(int $lessonId,int $scheduleVersionId,string $claimKind,string $reasonCode,bool $excess=false):bool{
+        if($lessonId<1||$scheduleVersionId<1)return false;
+        $row=self::claimRow($lessonId,$scheduleVersionId);
+        if(!$row)return false;
+        $reviewUrl=admin_url('admin.php?page=dzn-attendance-review');
+        $timezone=trim((string)($row->schedule_timezone??'UTC'));
+        if(!in_array($timezone,timezone_identifiers_list(),true))$timezone='UTC';
+        try{$zone=new \DateTimeZone($timezone);}catch(\Throwable){$zone=new \DateTimeZone('UTC');}
+        $when=wp_date('Y-m-d H:i',(int)strtotime((string)$row->starts_at_utc.' UTC'),$zone);
+        $claimLabel=match($claimKind){
+            'advance_absence_claim'=>'اعلام غیبت پیش از جلسه',
+            'attendance_claim'=>$reasonCode==='student_disputes_class'?'اعتراض به برگزاری جلسه':'گزارش غیبت پس از شروع جلسه',
+            default=>'گزارش هنرجو',
+        };
+        $allowance=$excess
+            ?'سهمیهٔ جبرانی ترم تکمیل شده است؛ بدون تصمیم مدیر جایگزینی ثبت نمی‌شود'
+            :'این جلسه در سهمیهٔ جبرانی ترم جای دارد';
+        $eventKey='attendance.absence_reported.admin';
+        $variables=array(
+            'student'=>trim((string)$row->student_name),
+            'teacher'=>trim((string)$row->teacher_name),
+            'course'=>trim((string)$row->course_name),
+            'when'=>$when,
+            'timezone'=>$timezone,
+            'claim_kind_label'=>$claimLabel,
+            'allowance_state'=>$allowance,
+            'attendance_review_url'=>$reviewUrl,
+            'lesson_id'=>$lessonId,
+        );
+        if(class_exists(PortalNotificationRecorder::class)){
+            PortalNotificationRecorder::admin($eventKey,'attendance_notification',$lessonId,$variables,$reviewUrl);
+        }
+        $subject='دلنوازان · گزارش غیبت هنرجو';
+        $body='درود،'."\n\n".$variables['student'].' برای جلسهٔ «'.$variables['course'].'» با '.$variables['teacher'].' در '.$when.' ('.$timezone.') غیبت ثبت کرده است.'."\n\n"
+            .'نوع گزارش: '.$claimLabel."\n".'وضعیت سهمیهٔ جبرانی: '.$allowance."\n\n"
+            .'برای بررسی پرونده و تصمیم دربارهٔ جلسهٔ جبرانی به صف بازبینی حضور بروید:'."\n".$reviewUrl."\n\n".'با احترام، دلنوازان';
+        $copy=array('subject'=>$subject,'body'=>$body);
+        if(class_exists(NotificationCopyResolver::class)){
+            $copy=NotificationCopyResolver::email($eventKey,NotificationCatalogue::PRIMARY_LOCALE,$variables,$copy);
+        }
+        $email=(string)apply_filters('dzn_absence_admin_recipient',(string)get_option('admin_email'),$lessonId,$scheduleVersionId,$claimKind,$excess);
+        if(!is_email($email))return false;
+        try{
+            return class_exists(DelnavazanEmailRenderer::class)
+                ?DelnavazanEmailRenderer::send($email,$copy['subject'],$copy['body'],array('locale'=>NotificationCatalogue::PRIMARY_LOCALE,'audience'=>'admin','cta'=>array('url'=>(string)($copy['cta_url']??$reviewUrl),'label'=>'بازبینی حضور و غیاب')))
+                :(bool)wp_mail($email,$copy['subject'],$copy['body']);
+        }catch(\Throwable){
+            return false;
+        }
+    }
+
+    /** The occurrence facts both notices read; one query, no second authority. */
+    private static function claimRow(int $lessonId,int $scheduleVersionId):?object{
+        global $wpdb;$p=$wpdb->prefix.'dzn_';
+        $row=$wpdb->get_row($wpdb->prepare(
+            "SELECT t.id teacher_id,t.email,t.phone,t.country_code,t.timezone teacher_timezone,COALESCE(NULLIF(t.display_name,''),NULLIF(t.english_name,''),t.persian_name,'') teacher_name,
+                    COALESCE(NULLIF(s.display_name,''),NULLIF(s.reference_code,''),'هنرجو') student_name,
+                    v.starts_at_utc,v.ends_at_utc,v.schedule_timezone,
+                    COALESCE(NULLIF(i.name_fa,''),NULLIF(c.name_fa,''),NULLIF(c.name_en,''),'کلاس') course_name
+             FROM {$p}lessons l
+             INNER JOIN {$p}canonical_lesson_schedule_versions v ON v.id=%d AND v.lesson_id=l.id
+             INNER JOIN {$p}teachers t ON t.id=l.teacher_id AND t.archived_at IS NULL
+             INNER JOIN {$p}students s ON s.id=l.student_id
+             LEFT JOIN {$p}courses c ON c.id=l.course_id
+             LEFT JOIN {$p}instruments i ON i.id=c.instrument_id
+             WHERE l.id=%d AND l.archived_at IS NULL LIMIT 1",
+            $scheduleVersionId,$lessonId
+        ));
+        return is_object($row)?$row:null;
     }
 
     /** Independent Teacher SMS leg; never changes the email/evidence outcome. */

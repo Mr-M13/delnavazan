@@ -51,7 +51,7 @@ final class FinanceCashAutomationService {
         $kind=(string)($entry['kind']??$entry['transaction_kind']??'');
         if(!in_array($kind,array('income','expense'),true))throw new \InvalidArgumentException('Choose money in or money out');
         $sourceUid=(string)($entry['source_uid']??'');
-        if($sourceUid==='')throw new \InvalidArgumentException('Manual ledger entries need a command identity');
+        if($sourceUid==='')throw new \InvalidArgumentException('A manual ledger entry needs a command identity');
         if($kind==='income'){
             return $this->postReceipt('manual','manual_entry',array(
                 'source_uid'=>$sourceUid,

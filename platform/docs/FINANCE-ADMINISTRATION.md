@@ -406,8 +406,18 @@ accepts `two_instalments` only with the explicit opt-in and a valid pre-offer qu
 
 The Student chooses before the canonical offer exists. A durable `post_intro_plan_choices` row records
 the active choice and an audit trail of pre-offer changes. Once the offer is issued, its plan and
-obligations are immutable; a different plan is refused with `plan_choice_conflict` and never creates a
-second offer.
+obligations are immutable; a different plan is refused with `plan_choice_conflict`. No offer row is
+ever edited, and a plan change never rewrites an existing snapshot.
+
+One guarded exception applies while nothing has been captured: an offer that is still `issued`, not
+expired and has no purchase may be **changed by the Student from the portal**. `changePlan` proves the
+absence of money under the account-root lock, expires every active hosted Checkout Session at Stripe
+(so the previous payment link can never be paid), supersedes the old offer as immutable history and
+issues a replacement offer for the same committed sessions, base amount, discount and promotion, with
+the new plan's obligations. The saved plan choice is retargeted and a `change_plan` commercial command
+records the change. If a Session is still payable, a purchase exists or the hold has expired, the
+change is refused with `plan_change_unavailable` and nothing is altered. A two-instalment replacement
+receives the same `INSTALMENT_DUE_DATE_POLICY` treatment as a first issue.
 
 A two-instalment plan funds Lessons 1–6 with tranche 1 and Lessons 7–12 with tranche 2. Normal Student
 Checkout for tranche 2 is refused until tranche 1 settles. A valid out-of-sequence payment received

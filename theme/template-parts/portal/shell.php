@@ -135,6 +135,19 @@ $show_provisioning = 'ok' === $state && $provisioning
 			<?php dzn_theme_portal_component( 'term-timeline', array( 'term' => $model['term'] ?? array() ) ); ?>
 			<?php dzn_theme_portal_component( 'schedule', array( 'items' => $model['schedule'] ?? array(), 'timezone_label' => $model['timezone_label'] ?? '' ) ); ?>
 		<?php elseif ( 'payments' === $screen ) : ?>
+			<?php
+			// The plan chooser belongs to the pending registration, so it appears on the billing
+			// screen the Student actually visits — the same card, nonce and controller as Home.
+			$payable_intro = array_values( array_filter(
+				(array) ( $model['post_intro'] ?? array() ),
+				static function ( $row ): bool {
+					return is_array( $row ) && ! empty( $row['actionable'] );
+				}
+			) );
+			if ( $payable_intro ) {
+				dzn_theme_portal_component( 'post-intro', array( 'items' => $payable_intro, 'recording' => array() ) );
+			}
+			?>
 			<?php dzn_theme_portal_component( 'payments', array( 'payments' => $model['payments'] ?? array(), 'history' => $model['payment_history'] ?? array(), 'show_summary' => 'next_instalment_due' !== (string) ( $provisioning['message_code'] ?? '' ) ) ); ?>
 		<?php elseif ( 'account' === $screen ) : ?>
 			<?php dzn_theme_portal_component( 'profile', array( 'profile' => $model['profile'] ?? array() ) ); ?>

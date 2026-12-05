@@ -1078,6 +1078,7 @@ $fakeCheckout = new class implements CheckoutSessionPort {
     public function create(\Delnavazan\Platform\Core\Application\Checkout\CheckoutRequest $request): array { throw new RuntimeException('create must not be called'); }
     public function retrieve(string $providerReference): array { throw new RuntimeException('retrieve must not be called'); }
     public function completionEvent(string $providerReference, int $sessionCreatedAt): array { throw new RuntimeException('completionEvent must not be called'); }
+    public function expire(string $providerReference): array { throw new RuntimeException('expire must not be called'); }
 };
 $prerequisiteRefusal = null;
 try {
@@ -1100,6 +1101,7 @@ $recordingCheckout = new class implements CheckoutSessionPort {
     }
     public function retrieve(string $providerReference): array { throw new RuntimeException('retrieve must not be called'); }
     public function completionEvent(string $providerReference, int $sessionCreatedAt): array { throw new RuntimeException('completionEvent must not be called'); }
+    public function expire(string $providerReference): array { throw new RuntimeException('expire must not be called'); }
 };
 $attemptFixture = static function (string $state, string $expiresAt, string $createdAt) use ($wpdb, $p, $twoPrep, $twoOffer, $twoObligations): string {
     $uid = \Delnavazan\Platform\Core\Support\Identifier::uid();

@@ -80,4 +80,28 @@ $freeAdjustment = clone $adjustment;
 $freeAdjustment->applied_amount_minor = 25000;
 promotion_unit_assert(CommercialValidator::offerValid($freeOffer, array($freeObligation), array($freeAdjustment)), 'A 100% discounted offer must be valid at zero payable');
 
+// Changing plan before any money is captured replaces the snapshot: the same payable total must
+// decompose into the other plan without losing, gaining or duplicating a single minor unit.
+promotion_unit_assert(CommercialRule::trancheRange(1) === array(1, 6), 'First instalment tranche must cover sessions 1-6');
+promotion_unit_assert(CommercialRule::trancheRange(2) === array(7, 12), 'Second instalment tranche must cover sessions 7-12');
+promotion_unit_assert(CommercialRule::trancheRange(3) === null, 'There is no third instalment tranche');
+$split = CommercialMoney::splitTwo($offer->amount_due_minor);
+promotion_unit_assert(array_sum($split) === $offer->amount_due_minor, 'A plan change must preserve the payable total exactly');
+$instalmentObligations = array();
+foreach (array(CommercialRule::trancheRange(1), CommercialRule::trancheRange(2)) as $index => $range) {
+    $instalmentObligations[] = (object) array(
+        'obligation_sequence' => $index + 1, 'sessions_from' => $range[0], 'sessions_to' => $range[1],
+        'sessions_covered' => $range[1] - $range[0] + 1, 'currency' => 'AUD', 'amount_minor' => $split[$index],
+        'obligation_reference_digest' => str_repeat('d', 64),
+    );
+}
+$twoPlan = clone $offer;
+$twoPlan->state = 'issued';
+$twoPlan->plan_kind = 'two_instalments';
+promotion_unit_assert(CommercialValidator::offerValid($twoPlan, $instalmentObligations, array($adjustment)), 'A two-instalment plan change must be a valid immutable snapshot');
+$overspend = $instalmentObligations;
+$overspend[1] = clone $overspend[1];
+$overspend[1]->amount_minor += 1;
+promotion_unit_assert(!CommercialValidator::offerValid($twoPlan, $overspend, array($adjustment)), 'A plan change may never bill more than the original payable total');
+
 echo "Promotion application financial unit passed\n";

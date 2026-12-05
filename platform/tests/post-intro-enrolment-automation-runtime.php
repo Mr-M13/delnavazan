@@ -14,7 +14,7 @@ if (getenv('DZN_POST_INTRO_RUNTIME_TEST') !== 'authority' || !defined('WP_CLI') 
     exit(1);
 }
 
-use Delnavazan\Platform\Core\Application\{BookingRequestSubmissionService,CanonicalAttendanceIdempotency,CanonicalAttendanceIdentityService,CanonicalTermAuthorityService,CatalogueService,CommercialCatalogueService,CommercialPatternService,CommercialPaymentService,CommercialPolicyService,CommercialSupport,InstalmentDeadlinePolicy,IntegrationSecretService,PostIntroContinuationService,PostIntroFulfilmentReadService,PostIntroPlanQuoteService,PostIntroPreparationService,PostIntroRecoveryService,PostIntroSystemActor,ProviderEvidenceSystemActor,ProviderIntegrationRule,ProviderIntegrationService,StudentAcceptanceAuthorityService,StudentIdentityResolutionService,TeachingEligibilityService,TeacherAvailabilityService};
+use Delnavazan\Platform\Core\Application\{BookingRequestSubmissionService,CanonicalAttendanceIdempotency,CanonicalAttendanceIdentityService,CanonicalTermAuthorityService,CatalogueService,CommercialCatalogueService,CommercialOfferService,CommercialPatternService,CommercialPaymentService,CommercialPolicyService,CommercialSupport,InstalmentDeadlinePolicy,IntegrationSecretService,PostIntroContinuationService,PostIntroFulfilmentReadService,PostIntroPlanQuoteService,PostIntroPreparationService,PostIntroRecoveryService,PostIntroSystemActor,ProviderEvidenceSystemActor,ProviderIntegrationRule,ProviderIntegrationService,StudentAcceptanceAuthorityService,StudentIdentityResolutionService,TeachingEligibilityService,TeacherAvailabilityService};
 use Delnavazan\Platform\Core\Application\Checkout\{CheckoutSessionPort,StudentCheckoutInitiationService,StudentCommercialCheckoutReadService};
 use Delnavazan\Platform\Core\Infrastructure\Repository\{CommercialAuthorityRepository,PostIntroRepository};
 use Delnavazan\Platform\Integrations\{ContractProviderAdapters,PostIntroActivationWorker,PostIntroSettlementHook};
@@ -1148,15 +1148,8 @@ dzn_pia_assert($openRow !== null && (string) $openRow->state === 'expired' && $o
 $openReplacement = $attemptRow($recordingCheckout->attempts[0]);
 dzn_pia_assert($openReplacement !== null && (string) $openReplacement->uid !== $openAttemptUid, 'a lapsed open attempt must be replaced by one new attempt');
 
-// A different plan after issuance is a conflict, never a second offer.
-$planConflict = null;
-try {
-    $continuations->continue((string) $twoPrep->uid, true, 'full', (string) $twoQuote['quote_token'], false);
-} catch (Throwable $error) {
-    $planConflict = $error;
-}
-dzn_pia_assert($planConflict !== null && $planConflict->getMessage() === 'plan_choice_conflict', 'a different plan after issuance must be refused');
-dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_offers WHERE continuation_case_id=%d", (int) $twoPrep->continuation_case_id)) === 1, 'the case must own exactly one offer');
+// A different plan while the offer is still unpaid is now allowed (supersession + provider
+// expiry); the paid-offer refusal is asserted right after tranche 1 settles below.
 
 // Before tranche 1, the read projection blocks tranche 2 and never offers a button.
 wp_set_current_user((int) $twoBooking['principal']);
@@ -1175,6 +1168,15 @@ $twoFirst = $payments->ingest(array(
     'evidence_reference' => 'two-first-evidence-' . $suffix, 'evidence_at' => $twoPaymentAt,
 ), dzn_pia_key('two-first'));
 dzn_pia_assert(($twoFirst['processing_state'] ?? '') === 'accepted' && (int) ($twoFirst['effective_sessions'] ?? 0) === 6, 'tranche 1 must fund exactly six sessions');
+// Money is captured now, so the same snapshot is immutable again: no plan change, no second offer.
+$paidPlanChange = null;
+try {
+    (new CommercialOfferService())->changePlan((int) $twoOffer->id, 'full', (int) $twoPrep->student_id);
+} catch (Throwable $error) {
+    $paidPlanChange = $error;
+}
+dzn_pia_assert($paidPlanChange !== null && $paidPlanChange->getMessage() === 'plan_change_unavailable', 'a different plan after payment must be refused');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_offers WHERE continuation_case_id=%d", (int) $twoPrep->continuation_case_id)) === 1, 'a refused plan change must never create a second offer');
 $twoPurchaseId = (int) ($twoFirst['purchase_id'] ?? 0);
 $twoJob = $repository->activeJobForPurchase($twoPurchaseId);
 dzn_pia_assert($twoJob !== null && (int) $twoJob->funding_target === 6, 'tranche 1 must queue a six-session activation target');

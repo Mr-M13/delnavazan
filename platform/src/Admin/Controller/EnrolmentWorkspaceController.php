@@ -826,6 +826,7 @@ final class EnrolmentWorkspaceController {
             'commercial_product_unresolved' => 'The commercial product for the standard Course is not uniquely configured. Fix the Catalogue, then retry.',
             'commercial_price_unresolved' => 'No price is configured for this Student’s region and product. Fix the Catalogue, then retry.',
             'plan_choice_conflict' => 'The Student already chose a different payment plan. Choose that plan or review the existing offer before retrying.',
+            'plan_change_unavailable' => 'The plan cannot change because this offer is already being paid, its hold has expired, or its payment link could not be cancelled. Review the payment state before retrying.',
             'plan_unavailable' => 'The requested payment plan is not available for this offer. Choose another plan.',
             'plan_quote_stale' => 'The commercial quote changed while you were working. Reload the case and retry.',
             'commercial_offer_exists' => 'A live commercial offer already exists for this continuation. Review it instead of creating another.',

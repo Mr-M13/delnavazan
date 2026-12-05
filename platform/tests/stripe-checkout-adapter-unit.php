@@ -70,6 +70,56 @@ checkout_assert($adapter->retrieve($response['id'])['state']==='not_found','Auth
 $GLOBALS['checkout_fake_response']=array('response'=>array('code'=>200),'body'=>json_encode(array_merge($response,array('livemode'=>true))));
 checkout_assert($adapter->retrieve($response['id'])['state']==='unavailable','Live-mode Checkout Session retrieval response was accepted');
 
+/*
+ * Expire: switching an unpaid plan must close the hosted page, so expiry has to prove the exact
+ * Session is gone — and must never report success for a Session that is still open or already paid.
+ */
+$expireQueue=array();
+$expireTransport=static function(string $url,array $options)use(&$expireQueue){
+    $GLOBALS['checkout_fake_calls'][]=array($url,$options);
+    return array_shift($expireQueue);
+};
+$expiring=new \Delnavazan\Platform\Integrations\Payment\Stripe\StripeCheckoutAdapter($credentialSource,$expireTransport);
+$expireCall=static function()use($expiring,$response){
+    $calls=count($GLOBALS['checkout_fake_calls']);
+    $result=$expiring->expire($response['id']);
+    return array($result,$calls,count($GLOBALS['checkout_fake_calls']));
+};
+$expireQueue=array(array('response'=>array('code'=>200),'body'=>json_encode(array_merge($response,array('status'=>'expired','payment_status'=>'unpaid')))));
+[$expired,$before,$after]=$expireCall();
+checkout_assert($expired['state']==='expired'&&$expired['status']==='expired','A confirmed expired Session was not accepted: '.json_encode($expired));
+checkout_assert($after===$before+1,'Expire did not call the provider exactly once');
+[$expireUrl,$expireOptions]=$GLOBALS['checkout_fake_calls'][$before];
+checkout_assert($expireUrl==='https://api.stripe.com/v1/checkout/sessions/'.$response['id'].'/expire','Expire did not address the exact Session endpoint');
+checkout_assert(($expireOptions['headers']['Idempotency-Key']??'')==='expire-'.$response['id'],'Expire did not send a stable idempotency key');
+checkout_assert(($expireOptions['sslverify']??false)===true&&($expireOptions['redirection']??-1)===0,'Expire transport protections missing');
+checkout_assert(str_starts_with(base64_decode(substr((string)$expireOptions['headers']['Authorization'],6),true)?:'','sk_test_'),'A non-test key reached expire');
+$expireQueue=array(array('response'=>array('code'=>200),'body'=>json_encode(array_merge($response,array('status'=>'complete','payment_status'=>'paid')))));
+[$paid,$before,$after]=$expireCall();
+checkout_assert($paid['state']==='complete'&&$paid['reason_code']==='provider_session_complete','An already-paid Session was not reported as complete: '.json_encode($paid));
+$expireQueue=array(
+    array('response'=>array('code'=>400),'body'=>'{}'),
+    array('response'=>array('code'=>200),'body'=>json_encode(array_merge($response,array('status'=>'open','payment_status'=>'unpaid')))),
+);
+[$open,$before,$after]=$expireCall();
+checkout_assert($open['state']==='unavailable'&&$open['reason_code']==='provider_session_still_open','A Session still open after a 4xx was treated as expired: '.json_encode($open));
+checkout_assert($after===$before+2,'A 4xx expire did not fall back to reading the Session');
+$expireQueue=array(
+    array('response'=>array('code'=>409),'body'=>'{}'),
+    array('response'=>array('code'=>200),'body'=>json_encode(array_merge($response,array('status'=>'expired','payment_status'=>'unpaid')))),
+);
+[$resolved,$before,$after]=$expireCall();
+checkout_assert($resolved['state']==='expired','A Session proven expired by the fallback read was not accepted: '.json_encode($resolved));
+$expireQueue=array(array('response'=>array('code'=>404),'body'=>'{}'));
+[$missing,$before,$after]=$expireCall();
+checkout_assert($missing['state']==='not_found'&&$missing['reason_code']==='provider_session_not_found','A missing Session was not distinguished from a live one');
+$expireQueue=array(new CheckoutFakeWpError());
+[$offline,$before,$after]=$expireCall();
+checkout_assert($offline['state']==='unavailable'&&$offline['reason_code']==='provider_unavailable','An ambiguous expire transport error was not fail-closed');
+$before=count($GLOBALS['checkout_fake_calls']);
+checkout_assert($expiring->expire('cs_live_'.str_repeat('X',20))['state']==='unavailable','A live Session reference reached test expire');
+checkout_assert(count($GLOBALS['checkout_fake_calls'])===$before,'An invalid Session reference reached the expire transport');
+
 $response['livemode']=true;
 $GLOBALS['checkout_fake_response']=array('response'=>array('code'=>200),'body'=>json_encode($response));
 checkout_assert($adapter->create($request)['state']==='unavailable','A live-mode session response was accepted');

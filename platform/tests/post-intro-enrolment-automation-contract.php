@@ -392,4 +392,36 @@ $contains($agreement, array(
     'administrator_agreement_executed',
 ), 'the owner execution service must support Intro and Full term, preserve the original time and audit the administrator action');
 
+// 15. An unpaid plan change is a supersession, never an edit: the hosted page is expired first,
+// the frozen snapshot is replaced, and the Student's saved choice follows the new offer.
+$commercialOffer = $read('platform/src/Core/Application/CommercialOfferService.php');
+$checkoutPort = $read('platform/src/Core/Application/Checkout/CheckoutSessionPort.php');
+$checkoutAdapter = $read('platform/src/Integrations/Payment/Stripe/StripeCheckoutAdapter.php');
+$changeStart = strpos($commercialOffer, 'public function changePlan(');
+$changeEnd = strpos($commercialOffer, 'public function withdraw(');
+$assert(is_int($changeStart) && is_int($changeEnd) && $changeEnd > $changeStart, 'the unpaid plan-change service must exist');
+$planChange = substr($commercialOffer, $changeStart, $changeEnd - $changeStart);
+$contains($planChange, array(
+    'purchaseByOffer(',
+    "'change_plan'",
+    "'superseded'",
+    'expireCheckoutSessions(',
+    'repointPostIntroOffer(',
+    'retargetPostIntroPlan(',
+    'INSTALMENT_DUE_DATE_POLICY',
+    'plan_change_unavailable',
+    'plan_choice_conflict',
+), 'an unpaid plan change must prove no money was captured, expire the hosted page and supersede the snapshot');
+$expireAt = strpos($planChange, 'expireCheckoutSessions(');
+$supersedeAt = strpos($planChange, "'superseded'");
+$assert(is_int($expireAt) && is_int($supersedeAt) && $expireAt < $supersedeAt, 'the hosted payment page must be closed before the old offer is superseded');
+$contains($checkoutPort, array('public function expire('), 'the Checkout port must be able to expire a hosted Session');
+$contains($checkoutAdapter, array('/expire', "'Idempotency-Key'=>'expire-'"), 'the Stripe adapter must expire the exact Session through its own idempotent endpoint');
+$contains($continuation, array('assertPlanChangeable(', 'changePlan(', 'plan_change_unavailable'), 'the Student continuation must route an unpaid plan change through the commercial authority');
+$contains($studentRead, array("'plan_changeable'", 'offerPlanOptions('), 'the Student read model must expose a changeable plan and both previews');
+$contains($studentCard, array('plan_changeable', 'plan_change_unavailable'), 'the card must offer the switch and explain a refused one');
+$contains($studentController, array('plan_change_unavailable'), 'the controller must not collapse a plan-change refusal into an unknown error');
+$contains($studentShell, array('$payable_intro', "dzn_theme_portal_component( 'post-intro'"), 'the billing screen must render the pending registration plan chooser where the Student looks for it');
+$contains($portalBridge, array('A pending post-intro payment is a bill too'), 'the billing model must carry the pending post-intro card');
+
 echo "Post-intro enrolment automation contract passed.\n";

@@ -1,6 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Core\Application;
 
+use Delnavazan\Platform\Core\Application\Checkout\{CheckoutSessionPort,CheckoutSessionReferenceService};
 use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalContinuationRepository,CheckoutSessionRepository,CommercialAuthorityRepository,PostIntroRepository};
 use Delnavazan\Platform\Core\Support\Identifier;
 
@@ -26,7 +27,9 @@ final class CommercialOfferService {
         private ?CanonicalContinuationRepository $continuations=null,
         private ?CheckoutSessionRepository $checkoutSessions=null,
         private ?PostIntroRepository $postIntro=null,
-        private ?CommercialPaymentService $payments=null
+        private ?CommercialPaymentService $payments=null,
+        private ?CheckoutSessionReferenceService $checkoutReferences=null,
+        private ?CheckoutSessionPort $checkout=null
     ){
         $this->repository??=new CommercialAuthorityRepository();
         $this->catalogue??=new CommercialCatalogueService($this->repository);
@@ -36,6 +39,8 @@ final class CommercialOfferService {
         $this->checkoutSessions??=new CheckoutSessionRepository();
         $this->postIntro??=new PostIntroRepository();
         $this->payments??=new CommercialPaymentService($this->repository);
+        $this->checkoutReferences??=new CheckoutSessionReferenceService();
+        $this->checkout??=new \Delnavazan\Platform\Integrations\Payment\Stripe\StripeCheckoutAdapter();
     }
 
     /** Issue one authoritative offer for a continuing Student's first paid Term. */
@@ -393,6 +398,181 @@ final class CommercialOfferService {
         }
     }
 
+    /**
+     * Replace one unpaid issued offer's payment plan without changing its money.
+     *
+     * Student-owned self-service: base amount, discount, promotion and adjustment snapshot carry
+     * over unchanged; only the plan and its obligation decomposition differ. The original snapshot
+     * is never edited — it becomes `superseded`, which settlement already refuses — and every
+     * Checkout attempt it owns is expired at the provider first, under the same commercial root
+     * lock, so an already-opened payment link can never charge the stale plan. The provider call is
+     * bounded by the adapter timeout and only happens while one open attempt exists.
+     */
+    public function changePlan(int $offerId,string $planKind,int $studentId,?string $instalmentDueAt=null,?int $instalmentPolicyVersion=null):array{
+        $actor=CommercialSupport::actor();
+        if($studentId<1||$actor<1)throw new \InvalidArgumentException('plan_change_unavailable');
+        if(!in_array($planKind,CommercialRule::PLAN_KINDS,true))throw new \InvalidArgumentException('plan_unavailable');
+        if(($instalmentDueAt===null)!==($instalmentPolicyVersion===null))throw new \InvalidArgumentException('instalment_due_date_policy_invalid');
+        if($planKind==='full'&&$instalmentDueAt!==null)throw new \InvalidArgumentException('instalment_due_date_policy_invalid');
+        $offerHint=$this->repository->offer($offerId);
+        if(!$offerHint||(int)$offerHint->beneficiary_student_id!==$studentId||(int)$offerHint->student_id!==$studentId){
+            throw new \InvalidArgumentException('commercial_offer_required');
+        }
+        // The requested plan is part of the key: switching two → full → two is three distinct
+        // commands, while a retried identical request replays its own recorded result.
+        $digest=CommercialSupport::keyString('student-plan-change:'.$offerId.':'.$planKind.':'.$studentId);
+        $payload='';
+        $this->repository->begin();
+        try{
+            $this->repository->lockAccountRoot($studentId,$actor);
+            $offer=$this->repository->offer($offerId,true);
+            if(!$offer||(int)$offer->beneficiary_student_id!==$studentId||(int)$offer->student_id!==$studentId){
+                throw new \InvalidArgumentException('commercial_offer_required');
+            }
+            // A concurrent request may already have produced the successor revision.
+            $latest=$this->repository->latestOfferForContinuation((int)$offer->continuation_case_id,true);
+            if(!$latest||(int)$latest->beneficiary_student_id!==$studentId||(int)$latest->student_id!==$studentId){
+                throw new \InvalidArgumentException('plan_change_unavailable');
+            }
+            if((int)$latest->id!==(int)$offer->id){
+                if((string)$latest->plan_kind===$planKind&&in_array((string)$latest->state,array('issued','accepted'),true)){
+                    $this->repository->commit();
+                    return $this->result($latest,$this->repository->obligationsForOffer((int)$latest->id),false,true);
+                }
+                throw new \InvalidArgumentException((string)$latest->plan_kind===$planKind?'plan_change_unavailable':'plan_choice_conflict');
+            }
+            if((string)$offer->plan_kind===$planKind){
+                $this->repository->commit();
+                return $this->result($offer,$this->repository->obligationsForOffer((int)$offer->id),false,true);
+            }
+            $now=CommercialSupport::now();
+            // Only a genuinely unpaid, still-open offer may be re-planned. `accepted` means verified
+            // settlement started, and any purchase row is money the snapshot must no longer move.
+            if((string)$offer->state!=='issued')throw new \InvalidArgumentException('plan_change_unavailable');
+            if($offer->expires_at!==null&&(string)$offer->expires_at<=$now)throw new \InvalidArgumentException('plan_change_unavailable');
+            if((int)$offer->amount_due_minor<1)throw new \InvalidArgumentException('plan_change_unavailable');
+            if($this->repository->purchaseByOffer((int)$offer->id,true))throw new \InvalidArgumentException('plan_change_unavailable');
+            CommercialLineageValidator::assertForOffer($offer,true,$this->repository,$this->continuations);
+            $payload=CommercialIdempotency::payload(array(
+                'domain'=>CommercialRule::DOMAIN,'operation'=>'change_plan','offer_id'=>(int)$offer->id,
+                'student_id'=>$studentId,'from_plan_kind'=>(string)$offer->plan_kind,'plan_kind'=>$planKind,
+                'amount_due_minor'=>(int)$offer->amount_due_minor,'instalment_due_at'=>$instalmentDueAt,
+                'instalment_due_date_policy_version'=>$instalmentPolicyVersion,
+            ));
+            if($winner=$this->repository->command($digest)){
+                $result=$this->replayChangePlan($winner,$payload);
+                $this->repository->commit();
+                return $result;
+            }
+
+            $oldObligations=$this->repository->obligationsForOffer((int)$offer->id,true);
+            if(!$oldObligations)throw new \RuntimeException('commercial_offer_integrity_conflict');
+            $this->expireCheckoutSessions($oldObligations,$now);
+
+            $amounts=$this->decompose($planKind,(int)$offer->amount_due_minor);
+            $committed=(int)$offer->committed_sessions;
+            $evidenceReference='student-plan-change:'.(string)$offer->uid.':'.$planKind.':'.$studentId;
+            $evidenceDigest=CommercialIdempotency::evidence($evidenceReference);
+            $newUid=Identifier::uid();
+            $newOfferId=$this->repository->insertOffer(array(
+                'uid'=>$newUid,'reference_code'=>null,'beneficiary_student_id'=>$studentId,
+                'authority_basis'=>(string)$offer->authority_basis,'principal_link_id'=>$offer->principal_link_id,
+                'guardian_grant_id'=>$offer->guardian_grant_id,'source_kind'=>(string)$offer->source_kind,
+                'continuation_case_id'=>(int)$offer->continuation_case_id,'intro_lesson_id'=>(int)$offer->intro_lesson_id,
+                'slot_authority_id'=>$offer->slot_authority_id,'reservation_id'=>$offer->reservation_id,
+                'student_id'=>$studentId,'teacher_id'=>(int)$offer->teacher_id,'course_id'=>(int)$offer->course_id,
+                'product_id'=>(int)$offer->product_id,'course_price_id'=>(int)$offer->course_price_id,
+                'region_code'=>(string)$offer->region_code,'currency'=>(string)$offer->currency,
+                'base_amount_minor'=>(int)$offer->base_amount_minor,'discount_total_minor'=>(int)$offer->discount_total_minor,
+                'amount_due_minor'=>(int)$offer->amount_due_minor,'plan_kind'=>$planKind,
+                'committed_sessions'=>$committed,'promotion_id'=>$offer->promotion_id,
+                'promotion_amount_minor'=>$offer->promotion_amount_minor,
+                'account_adjustment_id'=>$offer->account_adjustment_id,
+                'account_adjustment_amount_minor'=>$offer->account_adjustment_amount_minor,
+                'calculation_version'=>(string)$offer->calculation_version,
+                'evidence_channel'=>'authenticated_platform','evidence_reference_digest'=>$evidenceDigest,
+                'evidence_at'=>$now,'issued_at'=>$now,'expires_at'=>$offer->expires_at,
+                'state'=>'issued','offer_version'=>1,'created_at'=>$now,'created_by'=>$actor,
+                'updated_at'=>$now,'updated_by'=>$actor,
+            ));
+            do_action('dzn_phase_2a2r1_after_offer_insert',$newOfferId);
+
+            // The discount evidence is part of the immutable snapshot; reproduce it exactly.
+            foreach($this->repository->offerAdjustments((int)$offer->id) as $source){
+                $this->offerAdjustment($newOfferId,(int)$source->application_order,(string)$source->source_type,
+                    (int)$source->source_id,
+                    (object)array('kind'=>(string)$source->kind,'percentage_bp'=>$source->percentage_bp),
+                    $source->amount_minor===null?null:(int)$source->amount_minor,
+                    (int)$source->applied_amount_minor,(string)$source->currency,$now,$actor);
+            }
+
+            $sequence=0;
+            foreach($amounts as $amount){
+                $sequence++;
+                [$from,$to]=$this->sessionRange($planKind,$sequence,$committed);
+                $this->repository->insertObligation(array(
+                    'uid'=>Identifier::uid(),'offer_id'=>$newOfferId,'obligation_sequence'=>$sequence,
+                    'sessions_from'=>$from,'sessions_to'=>$to,'sessions_covered'=>$to-$from+1,
+                    'amount_minor'=>$amount,'currency'=>(string)$offer->currency,
+                    'due_at'=>$sequence===2?$instalmentDueAt:null,
+                    'obligation_reference_digest'=>CommercialSupport::obligationReference($newUid,$sequence),
+                    'created_at'=>$now,'created_by'=>$actor,
+                ));
+            }
+            do_action('dzn_phase_2a2r1_after_obligation_insert',$newOfferId);
+
+            // Every other policy is still true of the same offer; the instalment deadline belongs
+            // to the plan that was just replaced and is re-derived for the new one.
+            foreach($this->repository->offerPolicies((int)$offer->id) as $policy){
+                if((string)$policy->policy_key==='INSTALMENT_DUE_DATE_POLICY')continue;
+                $this->repository->insertOfferPolicy(array(
+                    'uid'=>Identifier::uid(),'offer_id'=>$newOfferId,'policy_key'=>(string)$policy->policy_key,
+                    'policy_version'=>(int)$policy->policy_version,
+                    'effective_from'=>$policy->effective_from===null?null:(string)$policy->effective_from,
+                    'created_at'=>$now,'created_by'=>$actor,
+                ));
+            }
+            if($instalmentDueAt!==null&&$instalmentPolicyVersion!==null){
+                $policy=$this->repository->policyVersion('INSTALMENT_DUE_DATE_POLICY',$instalmentPolicyVersion);
+                $approved=$policy&&CommercialValidator::policyValid($policy)&&$policy->policy_value!==null
+                    &&(($policy->value_type==='weeks'&&(string)$policy->policy_value==='1')
+                        ||($policy->value_type==='duration'&&(string)$policy->policy_value==='604800'));
+                if(!$approved)throw new \InvalidArgumentException('instalment_due_date_policy_invalid');
+                $this->repository->insertOfferPolicy(array(
+                    'uid'=>Identifier::uid(),'offer_id'=>$newOfferId,'policy_key'=>(string)$policy->policy_key,
+                    'policy_version'=>(int)$policy->policy_version,
+                    'effective_from'=>$policy->effective_from===null?null:(string)$policy->effective_from,
+                    'created_at'=>$now,'created_by'=>$actor,
+                ));
+            }
+
+            $this->repository->insertCommand(array(
+                'uid'=>Identifier::uid(),'command_domain'=>CommercialRule::DOMAIN,'operation'=>'change_plan',
+                'command_key_digest'=>$digest,'command_payload_digest'=>$payload,'student_id'=>$studentId,
+                'offer_id'=>$newOfferId,'result_state'=>'issued','result_id'=>$newOfferId,
+                'created_at'=>$now,'created_by'=>$actor,
+            ));
+            $this->repository->updateOfferState((int)$offer->id,(int)$offer->offer_version,array(
+                'state'=>'superseded','updated_at'=>$now,'updated_by'=>$actor,
+            ));
+            $this->repointPostIntroOffer((int)$offer->continuation_case_id,(int)$offer->id,$newOfferId,$newUid,$now);
+            $this->retargetPostIntroPlan((int)$offer->continuation_case_id,$newOfferId,$planKind,$instalmentDueAt,$instalmentPolicyVersion,$now,$actor);
+
+            $newOffer=$this->repository->offer($newOfferId,true);
+            if(!$newOffer)throw new \RuntimeException('commercial_offer_integrity_conflict');
+            CommercialLineageValidator::assertOfferAggregate($newOfferId,true,$this->repository,$this->continuations);
+            $obligations=$this->repository->obligationsForOffer($newOfferId);
+            $this->repository->commit();
+            return $this->result($newOffer,$obligations,true,false);
+        }catch(\Throwable$e){
+            $this->repository->rollback();
+            if($payload!==''&&$this->repository->duplicate($e)==='command_key_digest'&&($winner=$this->repository->command($digest))){
+                return $this->replayChangePlan($winner,$payload);
+            }
+            throw $e;
+        }
+    }
+
     /** Explicit authorised withdrawal of a still-issued offer. */
     public function withdraw(int $offerId,array $input,string $key):array{return $this->close($offerId,'withdrawn',$input,$key);}
     /** Explicit authorised expiry of a lapsed offer window. */
@@ -572,6 +752,39 @@ final class CommercialOfferService {
     }
 
     /**
+     * A superseded offer must not stay payable at the provider.
+     *
+     * An attempt that already produced a Checkout Session is expired at Stripe before the local
+     * attempt is closed. If that cannot be proven the change fails closed, because a live hosted
+     * page for the old plan would charge money the superseded snapshot can no longer accept.
+     */
+    private function expireCheckoutSessions(array $obligations,string $now):void{
+        foreach($obligations as $obligation){
+            $session=$this->checkoutSessions->activeForObligation((int)$obligation->id,true);
+            if(!$session)continue;
+            $state=(string)$session->state;
+            if($state==='open'){
+                try{
+                    $references=$this->checkoutReferences->references((int)$session->id);
+                    $providerReference=is_array($references)?(string)($references['provider_object_reference']??''):'';
+                    if($providerReference==='')throw new \InvalidArgumentException('plan_change_unavailable');
+                    $expired=$this->checkout->expire($providerReference);
+                }catch(\Throwable){
+                    throw new \InvalidArgumentException('plan_change_unavailable');
+                }
+                if(!in_array((string)($expired['state']??''),array('expired','not_found'),true)){
+                    throw new \InvalidArgumentException('plan_change_unavailable');
+                }
+            }elseif($state==='creating'){
+                // The provider call runs outside this transaction, so an attempt still inside its
+                // creation window may yet produce a Session that has no recorded reference.
+                if($session->expires_at===null||(string)$session->expires_at>$now)throw new \InvalidArgumentException('plan_change_unavailable');
+            }
+            $this->checkoutSessions->close((int)$session->id,'failed','offer_superseded',$now);
+        }
+    }
+
+    /**
      * Keep the existing post-intro workflow pointed at the live offer revision.
      *
      * Settlement and fulfilment resolve the preparation and plan choice by offer id. Updating these
@@ -588,6 +801,23 @@ final class CommercialOfferService {
         if($choice&&($choice->offer_id===null||(int)$choice->offer_id===$oldOfferId)){
             $this->postIntro->updatePlanChoice((int)$choice->id,array('offer_id'=>$newOfferId));
         }
+    }
+
+    /**
+     * The active plan choice is the portal's record of what the Student selected. A plan change
+     * moves it to the new immutable revision in the same transaction, including the instalment
+     * deadline that belongs to the new plan and nothing else.
+     */
+    private function retargetPostIntroPlan(int $caseId,int $newOfferId,string $planKind,?string $instalmentDueAt,?int $instalmentPolicyVersion,string $now,int $actor):void{
+        $preparation=$this->postIntro->preparationByContinuationCase($caseId,true);
+        if(!$preparation)return;
+        $choice=$this->postIntro->activePlanChoice((int)$preparation->id,true);
+        if(!$choice||($choice->offer_id!==null&&(int)$choice->offer_id!==$newOfferId))return;
+        $this->postIntro->updatePlanChoice((int)$choice->id,array(
+            'plan_kind'=>$planKind,'offer_id'=>$newOfferId,
+            'instalment_due_at'=>$instalmentDueAt,'policy_version'=>$instalmentPolicyVersion,
+            'chosen_at'=>$now,'chosen_by'=>$actor,
+        ));
     }
 
     /** Confirmed server-authoritative result; amounts are stored minor units, never client input. */
@@ -628,6 +858,15 @@ final class CommercialOfferService {
         $offer=$this->repository->offer((int)$command->result_id);
         if(!$offer)throw new \RuntimeException('Contaminated commercial promotion result');
         return $this->promotionResult($offer,true);
+    }
+
+    private function replayChangePlan(object $command,string $payload):array{
+        if(!hash_equals((string)$command->command_payload_digest,$payload))throw new \RuntimeException('Idempotency conflict');
+        if((string)$command->command_domain!==CommercialRule::DOMAIN||(string)$command->operation!=='change_plan')throw new \RuntimeException('Contaminated commercial plan-change command');
+        $offer=$this->repository->offer((int)$command->result_id);
+        if(!$offer||!in_array((string)$offer->plan_kind,CommercialRule::PLAN_KINDS,true)
+            ||!in_array((string)$offer->state,array('issued','accepted'),true))throw new \RuntimeException('Contaminated commercial plan-change result');
+        return $this->result($offer,$this->repository->obligationsForOffer((int)$offer->id),false,true);
     }
 
     private function close(int $offerId,string $state,array $input,string $key):array{

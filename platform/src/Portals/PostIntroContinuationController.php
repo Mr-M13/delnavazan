@@ -42,7 +42,7 @@ final class PostIntroContinuationController {
             'adult_attestation_required', 'guardian_required', 'post_intro_invitation_expired',
             'post_intro_invitation_not_found', 'post_intro_invitation_not_ready', 'checkout_temporarily_unavailable',
             'post_intro_retryable', 'checkout_pending', 'payment_received', 'activated', 'plan_choice_conflict', 'plan_quote_stale',
-            'plan_quote_required', 'plan_unavailable', 'plan_selection_in_progress',
+            'plan_quote_required', 'plan_unavailable', 'plan_selection_in_progress', 'plan_change_unavailable',
             'instalment_due_date_policy_invalid', 'instalment_due_date_schedule_unavailable',
             'post_intro_promotion_invalid', 'post_intro_promotion_already_applied',
             'post_intro_promotion_offer_closed', 'post_intro_promotion_rate_limited',

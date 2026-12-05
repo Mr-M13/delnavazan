@@ -1586,6 +1586,9 @@ function dzn_theme_platform_student_model( $screen ) {
 		}
 		$model['payments'] = dzn_theme_platform_student_payments_with_future_term( $payments_model, $current_term_sequence );
 		$model['payment_history'] = $payment_history;
+		// A pending post-intro payment is a bill too: the billing screen must be able to show its
+		// plan chooser (including the unpaid plan change), not only the general obligation list.
+		$model['post_intro'] = $post_intro;
 		return $model;
 	}
 	if ( 'account' === $screen ) {

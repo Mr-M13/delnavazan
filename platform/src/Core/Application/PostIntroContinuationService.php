@@ -55,8 +55,10 @@ final class PostIntroContinuationService {
             throw new \InvalidArgumentException('post_intro_invitation_not_ready');
         }
 
-        // The Student chooses before any offer exists. An existing live offer is immutable and
-        // always wins: a later request may only repeat its plan, never silently replace it.
+        // The Student chooses before any offer exists. An existing live offer is immutable once
+        // payment has started, but an unpaid issued offer may still be re-planned by its own
+        // Student: the old snapshot is superseded and its Checkout link expired, never edited.
+        $changePlan = false;
         $existingOffer = null;
         if ((int) ($preparation->offer_id ?? 0) > 0) {
             $existingOffer = $repository->offer((int) $preparation->offer_id);
@@ -72,10 +74,18 @@ final class PostIntroContinuationService {
         if ($existingOffer) {
             $existingPlan = (string) $existingOffer->plan_kind;
             $requestedPlan = trim((string) $planKind);
-            if ($requestedPlan !== '' && $requestedPlan !== $existingPlan) {
-                throw new \InvalidArgumentException('plan_choice_conflict');
+            if ($requestedPlan === '') $requestedPlan = $existingPlan;
+            if (!in_array($requestedPlan, CommercialRule::PLAN_KINDS, true)) {
+                throw new \InvalidArgumentException('plan_unavailable');
             }
-            $planKind = $existingPlan;
+            if ($requestedPlan !== $existingPlan) {
+                $this->assertPlanChangeable($existingOffer, $repository, $studentId);
+                if ($requestedPlan === 'two_instalments' && !$instalmentsOptIn) {
+                    throw new \InvalidArgumentException('plan_unavailable');
+                }
+                $changePlan = true;
+            }
+            $planKind = $requestedPlan;
             $quoteToken = '';
         } else {
             $planKind = trim((string) $planKind);
@@ -150,7 +160,9 @@ final class PostIntroContinuationService {
         // request into another plan's Checkout.
         if ((int) ($preparation->offer_id ?? 0) > 0) {
             $persistedOffer = $repository->offer((int) $preparation->offer_id);
-            if (!$persistedOffer || (string) $persistedOffer->plan_kind !== $planKind) {
+            // A change request may still be looking at the same (not yet superseded) snapshot.
+            $sameOffer = $changePlan && $existingOffer !== null && (int) $persistedOffer?->id === (int) $existingOffer->id;
+            if (!$persistedOffer || ((string) $persistedOffer->plan_kind !== $planKind && !$sameOffer)) {
                 throw new \InvalidArgumentException('plan_choice_conflict');
             }
         }
@@ -287,6 +299,33 @@ final class PostIntroContinuationService {
                 $this->assertPatternIdentity($preparation, $stored);
             }
 
+            // A Student who started Checkout but never paid may switch plan. The commercial
+            // authority supersedes the unpaid snapshot and expires its hosted link; the refreshed
+            // preparation then points at the new payable revision.
+            if ($changePlan && $existingOffer !== null) {
+                $instalmentDueAt = null;
+                $instalmentPolicyVersion = null;
+                if ($planKind === 'two_instalments') {
+                    $pattern = $repository->pattern((int) $preparation->pattern_id);
+                    if (!$pattern) throw new \RuntimeException('commercial_pattern_conflict');
+                    $deadline = (new InstalmentDeadlinePolicy())->forPattern($pattern, $evidenceAt);
+                    $instalmentDueAt = $deadline['due_at'];
+                    $instalmentPolicyVersion = $deadline['policy_version'];
+                }
+                (new CommercialOfferService())->changePlan(
+                    (int) $existingOffer->id,
+                    $planKind,
+                    $studentId,
+                    $instalmentDueAt,
+                    $instalmentPolicyVersion
+                );
+                $preparation = $repository->preparation((int) $preparation->id) ?? $preparation;
+                $live = $preparation->offer_id ? $repository->offer((int) $preparation->offer_id) : null;
+                if (!$live || (string) $live->plan_kind !== $planKind) {
+                    throw new \InvalidArgumentException('plan_choice_conflict');
+                }
+            }
+
             if (!$preparation->offer_id) {
                 $existing = $repository->offerByContinuationCase((int) $preparation->continuation_case_id);
                 if ($existing) {
@@ -406,7 +445,7 @@ final class PostIntroContinuationService {
                 $this->expire($preparation);
                 throw $error;
             }
-            if (in_array($message, array('plan_choice_conflict', 'plan_quote_stale', 'plan_quote_required', 'plan_unavailable', 'plan_selection_in_progress', 'instalment_due_date_policy_invalid', 'instalment_due_date_schedule_unavailable', 'post_intro_promotion_invalid', 'post_intro_promotion_already_applied', 'post_intro_promotion_offer_closed', 'post_intro_promotion_rate_limited', 'post_intro_promotion_unavailable'), true)) {
+            if (in_array($message, array('plan_choice_conflict', 'plan_change_unavailable', 'plan_quote_stale', 'plan_quote_required', 'plan_unavailable', 'plan_selection_in_progress', 'instalment_due_date_policy_invalid', 'instalment_due_date_schedule_unavailable', 'post_intro_promotion_invalid', 'post_intro_promotion_already_applied', 'post_intro_promotion_offer_closed', 'post_intro_promotion_rate_limited', 'post_intro_promotion_unavailable'), true)) {
                 throw $error;
             }
             // A committed idempotent command or a concurrent winner is not a review exception.
@@ -792,6 +831,23 @@ final class PostIntroContinuationService {
             throw new \RuntimeException('commercial_pattern_conflict');
         }
         if ((int) $pattern->teacher_id !== (int) $preparation->teacher_id) throw new \RuntimeException('commercial_pattern_teacher_conflict');
+    }
+
+    /**
+     * A plan may only be replaced while its offer is still genuinely unpaid.
+     *
+     * Once verified settlement accepts the offer, its pricing snapshot and obligation plan are
+     * immutable; a purchase row (even before the webhook lands) is treated the same way.
+     */
+    private function assertPlanChangeable(object $offer, PostIntroRepository $repository, int $studentId): void {
+        if ((int) $offer->beneficiary_student_id !== $studentId || (int) $offer->student_id !== $studentId) {
+            throw new \InvalidArgumentException('plan_choice_conflict');
+        }
+        if ((string) $offer->state !== 'issued'
+            || ($offer->expires_at !== null && (string) $offer->expires_at <= gmdate('Y-m-d H:i:s'))
+            || $repository->purchaseForOffer((int) $offer->id) !== null) {
+            throw new \InvalidArgumentException('plan_change_unavailable');
+        }
     }
 
     private function assertAdultCapacity(object $preparation, object $confirmation, int $studentId, bool $adultAttested): void {

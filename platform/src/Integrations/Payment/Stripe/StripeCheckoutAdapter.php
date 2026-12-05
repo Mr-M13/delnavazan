@@ -100,6 +100,36 @@ final class StripeCheckoutAdapter implements CheckoutSessionPort {
             'reason_code'=>null);
     }
 
+    /** Expire only one exact locally referenced Checkout Session in its own recorded mode. */
+    public function expire(string $providerReference):array{
+        $mode=StripeProviderMode::modeFromCheckoutReference($providerReference);
+        if($mode===null||!StripeProviderMode::checkoutReference($providerReference,$mode))return $this->expireUnavailable('provider_reference_invalid');
+        if(!self::activationAllowed($mode))return $this->expireUnavailable('checkout_provider_unconfigured');
+        $credentials=$this->credentialsForMode($mode);
+        if(!is_array($credentials)||!is_string($credentials['api_key']??null)||!is_string($credentials['account_reference']??null)
+            ||preg_match(StripeProviderMode::apiKeyPattern($mode),$credentials['api_key'])!==1
+            ||preg_match('/^[A-Za-z0-9_-]{1,32}$/D',$credentials['account_reference'])!==1)return $this->expireUnavailable('checkout_provider_unconfigured');
+        if($this->http===null&&(!function_exists('wp_remote_post')||!function_exists('is_wp_error')||!function_exists('wp_remote_retrieve_response_code')||!function_exists('wp_remote_retrieve_body')))return $this->expireUnavailable('checkout_provider_unconfigured');
+        $url='https://api.stripe.com/v1/checkout/sessions/'.rawurlencode($providerReference).'/expire';
+        $options=array(
+            'timeout'=>15,'redirection'=>0,'sslverify'=>true,
+            'headers'=>array(
+                'Authorization'=>'Basic '.base64_encode($credentials['api_key'].':'),
+                'Idempotency-Key'=>'expire-'.$providerReference,
+                'Content-Type'=>'application/x-www-form-urlencoded',
+            ),
+        );
+        $response=$this->http!==null?($this->http)($url,$options):wp_remote_post($url,$options);
+        if(is_wp_error($response))return $this->expireUnavailable('provider_unavailable');
+        $status=(int)wp_remote_retrieve_response_code($response);$raw=(string)wp_remote_retrieve_body($response);
+        if(strlen($raw)>131072)return $this->expireUnavailable('provider_response_unusable');
+        if($status===404)return array('state'=>'not_found','provider_reference'=>$providerReference,'status'=>null,'reason_code'=>'provider_session_not_found');
+        if($status<200||$status>=300)return $status>=400&&$status<500?$this->expireFromRetrieve($providerReference):$this->expireUnavailable('provider_unavailable');
+        $session=json_decode($raw,true);
+        if(!is_array($session)||!$this->validExpiredSession($session,$providerReference,$credentials['account_reference'],$mode))return $this->expireUnavailable('provider_response_unusable');
+        return $this->expiredResult($session,$providerReference);
+    }
+
     /** Find the exact retained success event to supply Stripe's provider occurrence time. */
     public function completionEvent(string $providerReference,int $sessionCreatedAt):array{
         $mode=StripeProviderMode::modeFromCheckoutReference($providerReference);
@@ -223,6 +253,34 @@ final class StripeCheckoutAdapter implements CheckoutSessionPort {
             &&hash_equals($providerAccountReference,(string)($metadata['provider_account_reference']??''));
     }
 
+    /** A 4xx from expire is resolved by reading the Session rather than assuming it is closed. */
+    private function expireFromRetrieve(string $providerReference):array{
+        $retrieved=$this->retrieve($providerReference);
+        $state=(string)($retrieved['state']??'unavailable');
+        if($state==='expired')return array('state'=>'expired','provider_reference'=>$providerReference,'status'=>'expired','reason_code'=>null);
+        if($state==='complete')return array('state'=>'complete','provider_reference'=>$providerReference,'status'=>'complete','reason_code'=>'provider_session_complete');
+        if($state==='not_found')return array('state'=>'not_found','provider_reference'=>$providerReference,'status'=>null,'reason_code'=>'provider_session_not_found');
+        if($state==='open')return $this->expireUnavailable('provider_session_still_open');
+        return $this->expireUnavailable((string)($retrieved['reason_code']??'provider_request_rejected'));
+    }
+
+    /** The provider response must describe this exact Session, never a borrowed or foreign one. */
+    private function validExpiredSession(array $session,string $providerReference,string $providerAccountReference,string $mode):bool{
+        if(($session['object']??'')!=='checkout.session'||($session['mode']??'')!=='payment'
+            ||($session['livemode']??null)!==($mode===StripeProviderMode::LIVE)
+            ||!hash_equals($providerReference,(string)($session['id']??''))
+            ||!in_array((string)($session['status']??''),array('open','complete','expired'),true))return false;
+        $metadata=is_array($session['metadata']??null)?$session['metadata']:array();
+        return hash_equals($providerAccountReference,(string)($metadata['provider_account_reference']??''));
+    }
+
+    private function expiredResult(array $session,string $providerReference):array{
+        $status=(string)($session['status']??'');
+        if($status==='expired')return array('state'=>'expired','provider_reference'=>$providerReference,'status'=>'expired','reason_code'=>null);
+        if($status==='complete')return array('state'=>'complete','provider_reference'=>$providerReference,'status'=>'complete','reason_code'=>'provider_session_complete');
+        return array('state'=>'terminal','provider_reference'=>$providerReference,'status'=>$status,'reason_code'=>'provider_session_not_expired');
+    }
+
     private function safeUrl(string $url):bool{
         $parts=parse_url($url);
         return is_array($parts)&&($parts['scheme']??'')==='https'&&strtolower((string)($parts['host']??''))==='checkout.stripe.com'&&!isset($parts['user'])&&!isset($parts['pass']);
@@ -231,4 +289,5 @@ final class StripeCheckoutAdapter implements CheckoutSessionPort {
     private function unavailable(string $reason):array{return array('state'=>'unavailable','redirect_url'=>null,'provider_reference'=>null,'expires_at'=>null,'reason_code'=>$reason);}
     private function retrievalUnavailable(string $reason):array{return array('state'=>'unavailable','payment_state'=>null,'provider_reference'=>null,'amount_minor'=>null,'currency'=>null,'obligation_reference'=>null,'attempt_uid'=>null,'account_reference'=>null,'reason_code'=>$reason);}
     private function eventUnavailable(string $reason):array{return array('state'=>'unavailable','provider_reference'=>null,'provider_occurred_at'=>null,'amount_minor'=>null,'currency'=>null,'obligation_reference'=>null,'attempt_uid'=>null,'account_reference'=>null,'reason_code'=>$reason);}
+    private function expireUnavailable(string $reason):array{return array('state'=>'unavailable','provider_reference'=>null,'status'=>null,'reason_code'=>$reason);}
 }

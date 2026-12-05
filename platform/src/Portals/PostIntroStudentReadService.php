@@ -69,6 +69,21 @@ final class PostIntroStudentReadService {
                     do_action('dzn_post_intro_plan_quote_failed', get_class($error), (int) $preparation->id);
                 }
             }
+            // An unpaid, still-open offer can be re-planned by its own Student; a started or closed
+            // one is immutable. This is the same truth the continuation service enforces.
+            $offerChangeable = $offer !== null && $actionable
+                && (string) $offer->state === 'issued'
+                && ($offer->expires_at === null || (string) $offer->expires_at > gmdate('Y-m-d H:i:s'))
+                && (int) ($offer->amount_due_minor ?? 0) > 0
+                && $this->repository->purchaseForOffer((int) $offer->id) === null;
+            $planOptions = is_array($quote['options'] ?? null) ? $quote['options'] : array();
+            $currency = is_array($quote) ? (string) ($quote['currency'] ?? '') : '';
+            $committedSessions = is_array($quote) ? (int) ($quote['committed_sessions'] ?? 12) : 12;
+            if ($offerChangeable) {
+                $planOptions = $this->offerPlanOptions($offer);
+                $currency = (string) $offer->currency;
+                $committedSessions = (int) $offer->committed_sessions;
+            }
             $rows[] = array(
                 'reference' => (string) $preparation->uid,
                 'state' => $state,
@@ -88,13 +103,14 @@ final class PostIntroStudentReadService {
                 'term_number' => 1,
                 'term_label' => 'ترم ۱',
                 'selected_plan_kind' => $selectedPlan,
-                'plan_locked' => $offer !== null,
+                'plan_locked' => $offer !== null && !$offerChangeable,
+                'plan_changeable' => $offerChangeable,
                 'promotion_eligible' => $promotionEligible,
                 'promotion_applied' => $promotionApplied,
-                'plan_options' => is_array($quote['options'] ?? null) ? $quote['options'] : array(),
+                'plan_options' => $planOptions,
                 'quote_token' => is_array($quote) ? (string) ($quote['quote_token'] ?? '') : '',
-                'currency' => is_array($quote) ? (string) ($quote['currency'] ?? '') : '',
-                'committed_sessions' => is_array($quote) ? (int) ($quote['committed_sessions'] ?? 12) : 12,
+                'currency' => $currency,
+                'committed_sessions' => $committedSessions,
                 'hold_expires_at' => $holdExpiresAt,
                 'survey_available' => $surveyAvailable,
                 'survey_action_url' => $surveyAvailable ? admin_url('admin-post.php?action=dzn_post_intro_survey') : null,
@@ -104,6 +120,36 @@ final class PostIntroStudentReadService {
             );
         }
         return $rows;
+    }
+
+    /**
+     * Both plan previews from the offer's own frozen amount. Used only while the offer is still
+     * changeable, so the Student sees exactly the money the commercial authority would carry over.
+     */
+    private function offerPlanOptions(object $offer): array {
+        $amount = (int) $offer->amount_due_minor;
+        $committed = (int) $offer->committed_sessions;
+        $split = \Delnavazan\Platform\Core\Application\CommercialMoney::splitTwo($amount);
+        $tranche = static function (int $sequence, int $amountMinor, int $committed): array {
+            $range = \Delnavazan\Platform\Core\Application\CommercialRule::trancheRange($sequence) ?? array(1, $committed);
+            $to = min($range[1], $committed);
+            return array(
+                'sequence' => $sequence, 'sessions_from' => $range[0], 'sessions_to' => $to,
+                'sessions_covered' => $to - $range[0] + 1, 'amount_minor' => $amountMinor, 'due_at' => null,
+            );
+        };
+        $options = array(
+            array('plan_kind' => 'full', 'amount_minor' => $amount, 'instalments' => array(
+                array('sequence' => 1, 'sessions_from' => 1, 'sessions_to' => $committed, 'sessions_covered' => $committed, 'amount_minor' => $amount, 'due_at' => null),
+            )),
+        );
+        // Two tranches only exist across the full 12-session term; a shorter commitment stays full.
+        if ($committed > \Delnavazan\Platform\Core\Application\CommercialRule::TRANCHE_ONE_TO) {
+            $options[] = array('plan_kind' => 'two_instalments', 'amount_minor' => $amount, 'instalments' => array(
+                $tranche(1, $split[0], $committed), $tranche(2, $split[1], $committed),
+            ));
+        }
+        return $options;
     }
 
     /** The frozen post-intro hold, derived from the authoritative intro end and first-slot start. */

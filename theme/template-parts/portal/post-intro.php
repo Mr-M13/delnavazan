@@ -18,6 +18,7 @@ $messages = array(
 	'checkout_pending' => 'پرداخت شما در انتظار تکمیل است. برای ادامه دوباره تلاش کنید.',
 	'post_intro_retryable' => 'ثبت پرداخت کامل نشد. اطلاعات شما محفوظ است؛ لطفاً دوباره تلاش کنید.',
 	'plan_choice_conflict' => 'طرح پرداخت این ثبت‌نام قبلاً نهایی شده است و قابل تغییر نیست.',
+	'plan_change_unavailable' => 'تغییر طرح پرداخت اکنون ممکن نیست، چون پرداخت قبلی هنوز در حال بررسی است یا لینک آن بسته نشده است. چند دقیقهٔ دیگر دوباره تلاش کنید یا با پشتیبانی تماس بگیرید.',
 	'plan_quote_stale' => 'مبلغ طرح پرداخت تغییر کرده است. لطفاً صفحه را تازه‌سازی کنید و دوباره انتخاب کنید.',
 	'plan_quote_required' => 'برای ادامه، لطفاً یکی از طرح‌های پرداخت را انتخاب کنید.',
 	'plan_unavailable' => 'این طرح پرداخت اکنون برای شما در دسترس نیست. لطفاً طرح دیگر را انتخاب کنید یا با پشتیبانی تماس بگیرید.',
@@ -104,6 +105,7 @@ if ( ! $items && ! isset( $messages[ $status ] ) ) {
 					$full = $options['full'] ?? null;
 					$two = $options['two_instalments'] ?? null;
 					$locked = ! empty( $item['plan_locked'] );
+					$changeable = ! empty( $item['plan_changeable'] );
 					$selected = (string) ( $item['selected_plan_kind'] ?? '' );
 					$currency = (string) ( $item['currency'] ?? '' );
 					$attestation = ! empty( $item['adult_attestation_required'] );
@@ -120,7 +122,10 @@ if ( ! $items && ! isset( $messages[ $status ] ) ) {
 							<?php endif; ?>
 							<button class="dzn-button" type="submit"><?php echo esc_html( (string) ( $item['action_label'] ?? 'ادامهٔ پرداخت' ) ); ?></button>
 						</form>
-					<?php elseif ( $full && $two && ! empty( $item['quote_token'] ) ) : ?>
+					<?php elseif ( $full && $two && ( ! empty( $item['quote_token'] ) || $changeable ) ) : ?>
+						<?php if ( $changeable ) : ?>
+							<p class="dzn-portal-help" role="status">طرح پرداخت قبلی شما هنوز پرداخت نشده است. با انتخاب طرح جدید، لینک پرداخت قبلی لغو می‌شود و طرح جدید برای همین ثبت‌نام ثبت خواهد شد.</p>
+						<?php endif; ?>
 						<div class="dzn-post-intro__plans">
 							<div class="dzn-post-intro__plan dzn-post-intro__plan--full">
 								<h4>پرداخت کامل ترم</h4>

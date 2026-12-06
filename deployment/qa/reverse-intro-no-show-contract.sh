@@ -92,6 +92,8 @@ must_contain "$workflow" "source_sha" "reviewed source SHA"
 must_contain "$workflow" "commit_sha" "deployed build SHA"
 must_contain "$workflow" '.post_verification.outcome == "delivered"' "outcome proof assertion"
 must_contain "$workflow" ".post_verification.audit_recorded == true" "audit proof assertion"
+must_contain "$workflow" '.post_verification.confirmation_state == "confirmed"' "restored confirmation proof assertion"
+must_contain "$workflow" '.post_verification.request_resolution == "teacher_confirmed"' "restored request proof assertion"
 
 # --- wiring and documentation ------------------------------------------------
 must_contain "$pr_gate" "reverse-intro-no-show-contract.sh" "PR gate wiring"

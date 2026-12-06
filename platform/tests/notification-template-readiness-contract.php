@@ -101,6 +101,8 @@ foreach ($subjects as $subject => $categories) {
 /* 3. One-time secrets are handled by their authority, never by general editable copy. */
 $fail('the student account invitation event is retired', NotificationCatalogue::get('account.claim_issued.student') === null);
 $invitation = NotificationCatalogue::get('teacher.invitation_issued.teacher');
+$presentation = (string) file_get_contents($root . '/src/Integrations/Notifications/TeacherInvitationPresentation.php');
+$fail('the invitation delivery renders the catalogue copy, not a parallel option', str_contains($presentation, 'activeCopy(') && !str_contains($presentation, 'get_option(self::OPTION'));
 $fail('the teacher invitation is owned by a dedicated authority', $invitation['authority'] === 'dedicated' && in_array('dedicated_authority', NotificationCatalogue::reviewFor('teacher.invitation_issued.teacher'), true));
 $fail('a dedicated event keeps every non-email copy notification-only', (static function () use ($placeholders): bool {
     foreach (array('website', 'whatsapp', 'sms') as $channel) {
@@ -159,7 +161,10 @@ $fail('the inventory is generated from the current catalogue version', (string) 
 /* 6. The administration surface separates completeness, drafts, publication, approvals, delivery and
  *    producer state, and the bulk publish path is gated by an explicit editorial approval. */
 $controller = (string) file_get_contents($root . '/src/Admin/Controller/NotificationManagementController.php');
-$fail('a dedicated event never opens the general editor', str_contains($controller, '$isDedicated') && str_contains($controller, '$editable=self::canEdit()&&!$isDedicated&&$offered;'));
+$fail('the catalogue editor is the only copy surface for every event', !str_contains($controller, '$isDedicated') && str_contains($controller, '$editable=self::canEdit()&&$offered;') && !str_contains($controller, 'dzn-communications-templates'));
+$fail('the invitation editor states the one-time-secret and optional-SMS policy', str_contains($controller, 'only copy that carries the one-time code') && str_contains($controller, 'SMS is sent only when the Teacher has a phone number'));
+$fail('the invitation copy saves through the normal catalogue path', !str_contains($controller, 'is not edited from this page'));
+$fail('the cancelled class notification is a normal queue event', (NotificationCatalogue::get('lesson.cancelled.teacher')['authority'] ?? '') === 'queue' && NotificationCatalogue::reviewFor('lesson.cancelled.teacher') === array());
 $librarySource = (string) file_get_contents($root . '/src/Integrations/Notifications/NotificationTemplateLibrary.php');
 foreach (array('Catalogue copy', 'Drafts', 'Publication', 'Approvals', 'Delivery', 'Producer') as $dimension) {
     $fail('the catalogue row reports ' . $dimension . ' separately', str_contains($controller, "'" . $dimension . "'"));

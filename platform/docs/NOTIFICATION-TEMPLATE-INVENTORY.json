@@ -1,5 +1,5 @@
 {
-    "generated_at": "2026-12-06T04:47:08+00:00",
+    "generated_at": "2026-12-06T04:58:12+00:00",
     "catalogue_version": "2026-12-04.2",
     "source": "platform/src/Integrations/Notifications/NotificationCatalogue.php + TelnyxTemplateRegistry.php",
     "scope": "Repository source of truth. Published versions, prepared drafts and Meta/Telnyx approval rows are live WordPress data and are listed under live_checks_outstanding.",
@@ -43,9 +43,6 @@
     "events_without_registered_producer": [],
     "producer_declaration_mismatch": [],
     "events_with_outstanding_review": {
-        "lesson.cancelled.teacher": [
-            "dedicated_authority"
-        ],
         "teacher.invitation_issued.teacher": [
             "security",
             "dedicated_authority"
@@ -2050,16 +2047,14 @@
             "producer_registered": true,
             "producer_class_found": true,
             "implementation": "implemented",
-            "delivery_authority": "dedicated",
+            "delivery_authority": "queue",
             "channels": [
                 "website",
                 "email",
                 "whatsapp",
                 "sms"
             ],
-            "review_outstanding": [
-                "dedicated_authority"
-            ],
+            "review_outstanding": [],
             "templates": {
                 "website.fa-IR": {
                     "template_key": "lesson.cancelled.teacher.website.fa-IR",
@@ -2105,8 +2100,8 @@
             "provider": {
                 "whatsapp_registry_name": null,
                 "whatsapp_state": "not_mapped",
-                "sms_registry_key": null,
-                "sms_state": "dedicated_secure_route"
+                "sms_registry_key": "teacher_class_cancelled",
+                "sms_state": "approved_template_mapped"
             }
         },
         {

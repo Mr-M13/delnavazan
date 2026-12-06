@@ -70,7 +70,7 @@ the live site before any delivery channel is switched on.
 | `consent.withdrawal_confirmed.student` | Student Consent Withdrawal Confirmed | student | account | queue | partial | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: no Meta template; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
 | `consent.withdrawal_confirmed.teacher` | Teacher Consent Withdrawal Confirmed | teacher | account | queue | partial | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: no Meta template; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
 | `lesson.cancelled.student` | Class Cancelled | student | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
-| `lesson.cancelled.teacher` | Class Cancelled | teacher | lesson | dedicated | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: no Meta template; SMS: dedicated secure route; Email: shell provider | dedicated_authority |
+| `lesson.cancelled.teacher` | Class Cancelled | teacher | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: no Meta template; SMS: Teacher · class cancelled (approved SMS.ir template); Email: shell provider | — |
 | `lesson.reminder.student` | Class Reminder | student | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
 | `payment.failed.student` | Payment Failed | student | payment | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
 | `payment.recovered.student` | Payment Recovered | student | payment | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
@@ -199,7 +199,6 @@ the exact approved body through the bulk endpoint.
 
 | Event key | Outstanding approval |
 |---|---|
-| `lesson.cancelled.teacher` | dedicated_authority |
 | `teacher.invitation_issued.teacher` | security, dedicated_authority |
 
 ## 6. Outstanding implementation work (not delivered functionality)

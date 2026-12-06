@@ -173,6 +173,118 @@ function dzn_rin_post_state( int $requestId, string $key ): array {
 	);
 }
 
+/**
+ * Read-only explanation of a refusal: which guard tripped and the records that
+ * caused it. Identifiers, states and timestamps only; no name, contact or note.
+ *
+ * @return array<string,mixed>
+ */
+function dzn_rin_diagnosis( int $requestId, array $assessment, ?object $request, ?object $confirmation, ?object $preparation, ?object $lesson, bool $invitation ): array {
+	global $wpdb;
+	$dzn_rin_repo = new \Delnavazan\Platform\Core\Infrastructure\Repository\PostIntroRepository();
+	$outcome      = $dzn_rin_repo->outcomeByBooking( $requestId, false );
+
+	$reflection = new \ReflectionClass( \Delnavazan\Platform\Core\Application\IntroNoShowReversalService::class );
+	$downstream = array();
+	foreach ( (array) $reflection->getReflectionConstant( 'DOWNSTREAM' )->getValue() as $column ) {
+		$value = (int) ( $preparation->$column ?? 0 );
+		if ( $value > 0 ) {
+			$downstream[ $column ] = $value;
+		}
+	}
+
+	$guards = array();
+	if ( $preparation === null ) {
+		$guards[] = 'preparation_missing';
+	} elseif ( (string) $preparation->state !== 'exception' || (string) $preparation->exception_code !== 'intro_student_no_show' ) {
+		$guards[] = 'preparation_not_no_show_exception';
+	}
+	if ( $downstream !== array() ) {
+		$guards[] = 'downstream_reference_exists';
+	}
+	if ( $lesson !== null ) {
+		$guards[] = 'lesson_exists';
+	}
+	if ( $invitation ) {
+		$guards[] = 'invitation_exists';
+	}
+
+	$schedule = null;
+	if ( $lesson !== null ) {
+		$version = $dzn_rin_repo->currentScheduleVersion( (int) $lesson->id );
+		if ( $version !== null ) {
+			$schedule = array(
+				'id'              => (int) $version->id,
+				'version_number'  => (int) $version->version_number,
+				'starts_at_utc'   => (string) $version->starts_at_utc,
+				'ends_at_utc'     => (string) $version->ends_at_utc,
+				'superseded_at'   => (string) ( $version->superseded_at ?? '' ),
+			);
+		}
+	}
+
+	$events = $wpdb->get_results( $wpdb->prepare(
+		"SELECT event_type,reason_code,actor_type,occurred_at FROM {$wpdb->prefix}dzn_platform_audit_events WHERE aggregate_type='booking_request' AND aggregate_id=%d ORDER BY id DESC LIMIT 8",
+		$requestId
+	) );
+
+	return array(
+		'refusal'      => (string) ( $assessment['code'] ?? '' ),
+		'guards'       => $guards,
+		'request'      => array(
+			'lifecycle'  => (string) ( $request->lifecycle_status ?? '' ),
+			'resolution' => (string) ( $request->resolution_state ?? '' ),
+			'created_at' => (string) ( $request->created_at ?? '' ),
+			'updated_at' => (string) ( $request->updated_at ?? '' ),
+		),
+		'confirmation' => array(
+			'id'            => (int) ( $confirmation->id ?? 0 ),
+			'state'         => (string) ( $confirmation->state ?? '' ),
+			'version'       => (int) ( $confirmation->version ?? 0 ),
+			'starts_at_utc' => (string) ( $confirmation->starts_at_utc ?? '' ),
+			'ends_at_utc'   => (string) ( $confirmation->ends_at_utc ?? '' ),
+		),
+		'outcome'      => array(
+			'id'          => (int) ( $outcome->id ?? 0 ),
+			'outcome'     => (string) ( $outcome->outcome ?? '' ),
+			'source'      => (string) ( $outcome->source ?? '' ),
+			'occurred_at' => (string) ( $outcome->occurred_at ?? '' ),
+			'recorded_at' => (string) ( $outcome->recorded_at ?? '' ),
+		),
+		'preparation'  => array(
+			'id'              => (int) ( $preparation->id ?? 0 ),
+			'state'           => (string) ( $preparation->state ?? '' ),
+			'exception_code'  => (string) ( $preparation->exception_code ?? '' ),
+			'intro_lesson_id' => (int) ( $preparation->intro_lesson_id ?? 0 ),
+			'downstream'      => $downstream,
+			'prepared_at'     => (string) ( $preparation->prepared_at ?? '' ),
+			'last_attempt_at' => (string) ( $preparation->last_attempt_at ?? '' ),
+		),
+		'lesson'       => $lesson === null ? null : array(
+			'id'           => (int) $lesson->id,
+			'status'       => (string) $lesson->status,
+			'lesson_type'  => (string) $lesson->lesson_type,
+			'record_model' => (string) ( $lesson->record_model ?? '' ),
+			'enrolment_id' => (int) ( $lesson->enrolment_id ?? 0 ),
+			'term_id'      => (int) ( $lesson->term_id ?? 0 ),
+			'created_at'   => (string) $lesson->created_at,
+			'completed_at' => (string) ( $lesson->completed_at ?? '' ),
+			'cancelled_at' => (string) ( $lesson->cancelled_at ?? '' ),
+			'archived_at'  => (string) ( $lesson->archived_at ?? '' ),
+			'schedule'     => $schedule,
+		),
+		'audit'        => array_map(
+			static fn( object $event ): array => array(
+				'event_type'  => (string) $event->event_type,
+				'reason_code' => (string) ( $event->reason_code ?? '' ),
+				'actor_type'  => (string) $event->actor_type,
+				'occurred_at' => (string) $event->occurred_at,
+			),
+			(array) $events
+		),
+	);
+}
+
 if ( ! in_array( $dzn_rin_mode, array( 'report', 'execute' ), true ) ) {
 	dzn_rin_fail( 'mode_invalid', 'arguments' );
 }
@@ -203,7 +315,8 @@ try {
 	$dzn_rin_request    = $dzn_rin_cancellations->requestForRead( $dzn_rin_request_id );
 	$dzn_rin_confirmation = $dzn_rin_cancellations->confirmationForRequest( $dzn_rin_request_id, false );
 	$dzn_rin_preparation  = $dzn_rin_post->preparationByBooking( $dzn_rin_request_id, false );
-	$dzn_rin_lesson       = $dzn_rin_post->lessonForBooking( $dzn_rin_request_id ) !== null;
+	$dzn_rin_lesson_row   = $dzn_rin_post->lessonForBooking( $dzn_rin_request_id );
+	$dzn_rin_lesson       = $dzn_rin_lesson_row !== null;
 	$dzn_rin_invitation   = $dzn_rin_post->notificationForBookingKind( $dzn_rin_request_id, 'post_intro_invitation' ) !== null;
 } catch ( \Throwable $error ) {
 	dzn_rin_fail( 'assessment_failed', 'assess', array( 'detail' => mb_substr( $error->getMessage(), 0, 200 ) ) );
@@ -247,6 +360,15 @@ $dzn_rin_report = array(
 );
 
 if ( $dzn_rin_mode === 'report' ) {
+	$dzn_rin_report['diagnosis'] = dzn_rin_diagnosis(
+		$dzn_rin_request_id,
+		$dzn_rin_assessment,
+		$dzn_rin_request,
+		$dzn_rin_confirmation,
+		$dzn_rin_preparation,
+		$dzn_rin_lesson_row,
+		$dzn_rin_invitation
+	);
 	$dzn_rin_report['reversal_performed'] = false;
 	dzn_rin_emit( $dzn_rin_report );
 }

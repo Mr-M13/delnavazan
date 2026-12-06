@@ -53,6 +53,11 @@ must_contain "$payload" "user_can( \$id, 'dzn_manage_post_intro_automation' )" "
 must_contain "$payload" "wp_set_current_user( \$dzn_rin_actor )" "real administrator principal"
 must_contain "$payload" "'preparation_error'" "post-commit preparation disclosure"
 must_contain "$payload" "requestIdForReference" "reference lookup"
+must_contain "$payload" "function dzn_rin_diagnosis" "read-only refusal diagnosis"
+must_contain "$payload" "'guards'" "refusal guard breakdown"
+must_contain "$payload" "'downstream'" "downstream reference inventory"
+must_contain "$payload" "'audit'" "recent audit trail"
+must_contain "$payload" "getReflectionConstant( 'DOWNSTREAM' )" "single downstream column source"
 
 # The tool corrects an outcome; it never invents rows or privileges.
 must_not_contain_regex "$payload" "DELETE[[:space:]]+FROM" "row deletion"

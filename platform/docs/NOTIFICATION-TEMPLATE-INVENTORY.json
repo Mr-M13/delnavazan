@@ -1,5 +1,5 @@
 {
-    "generated_at": "2026-12-06T04:37:35+00:00",
+    "generated_at": "2026-12-06T04:47:08+00:00",
     "catalogue_version": "2026-12-04.2",
     "source": "platform/src/Integrations/Notifications/NotificationCatalogue.php + TelnyxTemplateRegistry.php",
     "scope": "Repository source of truth. Published versions, prepared drafts and Meta/Telnyx approval rows are live WordPress data and are listed under live_checks_outstanding.",
@@ -440,14 +440,126 @@
             "events": "every SMS event"
         },
         {
-            "template_key": "intro_booking_request",
-            "label": "New intro booking request",
-            "body": "دلنوازان: #NAME# عزیز\nشما یک درخواست جدید دارید",
+            "template_key": "teacher_new_booking",
+            "label": "Teacher · new booking request",
+            "body": "دلنوازان: درخواست تازه #COURSE# با #STUDENT# در #WHEN#. مهلت پاسخ #RESPONSE_WINDOW#. پرتال مدرس: #TEACHER_PORTAL_URL#",
             "variables": [
-                "name"
+                "course",
+                "student",
+                "when",
+                "response_window",
+                "teacher_portal_url"
             ],
             "events": [
                 "booking.new.teacher"
+            ]
+        },
+        {
+            "template_key": "teacher_intro_cancelled",
+            "label": "Teacher · introductory lesson cancelled",
+            "body": "دلنوازان: کلاس آشنایی #COURSE# با #STUDENT# در #WHEN# لغو شد.",
+            "variables": [
+                "course",
+                "student",
+                "when"
+            ],
+            "events": [
+                "booking.cancelled.teacher"
+            ]
+        },
+        {
+            "template_key": "teacher_class_cancelled",
+            "label": "Teacher · class cancelled",
+            "body": "دلنوازان: کلاس «#COURSE#» شما با #STUDENT# در #WHEN# لغو شد.",
+            "variables": [
+                "course",
+                "student",
+                "when"
+            ],
+            "events": [
+                "lesson.cancelled.teacher"
+            ]
+        },
+        {
+            "template_key": "teacher_absence_notice",
+            "label": "Teacher · student absence notice",
+            "body": "دلنوازان: #STUDENT# برای کلاس «#COURSE#» در #WHEN# اطلاع غیبت فرستاده است.",
+            "variables": [
+                "student",
+                "course",
+                "when"
+            ],
+            "events": [
+                "attendance.absence_reported.teacher"
+            ]
+        },
+        {
+            "template_key": "teacher_change_proposed",
+            "label": "Teacher · lesson change proposed",
+            "body": "دلنوازان: تغییر زمان کلاس — درخواست ثبت شد. زمان پیشنهادی: #WHEN#. تا پاسخ هنرجو قطعی نیست. — #TEACHER_PORTAL_URL#",
+            "variables": [
+                "when",
+                "teacher_portal_url"
+            ],
+            "events": [
+                "reschedule.change.proposed.teacher"
+            ]
+        },
+        {
+            "template_key": "teacher_change_rejected",
+            "label": "Teacher · lesson change declined",
+            "body": "دلنوازان: هنرجو زمان #WHEN# را رد کرد و تغییر زمان کلاس لغو شد.",
+            "variables": [
+                "when"
+            ],
+            "events": [
+                "reschedule.change.rejected.teacher"
+            ]
+        },
+        {
+            "template_key": "teacher_replacement_proposed",
+            "label": "Teacher · replacement session proposed",
+            "body": "دلنوازان: جلسهٔ جبرانی — درخواست ثبت شد. زمان پیشنهادی: #WHEN#. تا پاسخ هنرجو قطعی نیست. — #TEACHER_PORTAL_URL#",
+            "variables": [
+                "when",
+                "teacher_portal_url"
+            ],
+            "events": [
+                "reschedule.replacement.proposed.teacher"
+            ]
+        },
+        {
+            "template_key": "teacher_replacement_accepted",
+            "label": "Teacher · replacement session accepted",
+            "body": "دلنوازان: هنرجو جلسهٔ جبرانی را برای #WHEN# پذیرفت. پرتال مدرس: #TEACHER_PORTAL_URL#",
+            "variables": [
+                "when",
+                "teacher_portal_url"
+            ],
+            "events": [
+                "reschedule.replacement.accepted.teacher"
+            ]
+        },
+        {
+            "template_key": "teacher_replacement_rejected",
+            "label": "Teacher · replacement session declined",
+            "body": "دلنوازان: هنرجو زمان #WHEN# را رد کرد و جلسهٔ جبرانی لغو شد.",
+            "variables": [
+                "when"
+            ],
+            "events": [
+                "reschedule.replacement.rejected.teacher"
+            ]
+        },
+        {
+            "template_key": "teacher_replacement_cancelled",
+            "label": "Teacher · replacement session cancelled",
+            "body": "دلنوازان: پیشنهاد جلسهٔ جبرانی توسط مدیر لغو شد. پرتال مدرس: #TEACHER_PORTAL_URL#",
+            "variables": [
+                "teacher_portal_url"
+            ],
+            "events": [
+                "reschedule.replacement.cancelled.teacher"
             ]
         }
     ],
@@ -584,7 +696,7 @@
             "provider": {
                 "whatsapp_registry_name": null,
                 "whatsapp_state": "not_mapped",
-                "sms_registry_key": "account_referral",
+                "sms_registry_key": "teacher_absence_notice",
                 "sms_state": "approved_template_mapped"
             }
         },
@@ -718,7 +830,7 @@
             "provider": {
                 "whatsapp_registry_name": null,
                 "whatsapp_state": "not_mapped",
-                "sms_registry_key": "account_referral",
+                "sms_registry_key": "teacher_intro_cancelled",
                 "sms_state": "approved_template_mapped"
             }
         },
@@ -919,7 +1031,7 @@
             "provider": {
                 "whatsapp_registry_name": "delnavazan_teacher_new_booking_v2_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
-                "sms_registry_key": "intro_booking_request",
+                "sms_registry_key": "teacher_new_booking",
                 "sms_state": "approved_template_mapped"
             }
         },
@@ -3065,7 +3177,7 @@
             "provider": {
                 "whatsapp_registry_name": "delnavazan_reschedule_change_proposed_teacher_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
-                "sms_registry_key": "account_referral",
+                "sms_registry_key": "teacher_change_proposed",
                 "sms_state": "approved_template_mapped"
             }
         },
@@ -3266,7 +3378,7 @@
             "provider": {
                 "whatsapp_registry_name": "delnavazan_reschedule_change_rejected_teacher_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
-                "sms_registry_key": "account_referral",
+                "sms_registry_key": "teacher_change_rejected",
                 "sms_state": "approved_template_mapped"
             }
         },
@@ -3467,7 +3579,7 @@
             "provider": {
                 "whatsapp_registry_name": "delnavazan_reschedule_replacement_accepted_teacher_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
-                "sms_registry_key": "account_referral",
+                "sms_registry_key": "teacher_replacement_accepted",
                 "sms_state": "approved_template_mapped"
             }
         },
@@ -3668,7 +3780,7 @@
             "provider": {
                 "whatsapp_registry_name": "delnavazan_reschedule_replacement_cancelled_teacher_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
-                "sms_registry_key": "account_referral",
+                "sms_registry_key": "teacher_replacement_cancelled",
                 "sms_state": "approved_template_mapped"
             }
         },
@@ -3936,7 +4048,7 @@
             "provider": {
                 "whatsapp_registry_name": "delnavazan_reschedule_replacement_proposed_teacher_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
-                "sms_registry_key": "account_referral",
+                "sms_registry_key": "teacher_replacement_proposed",
                 "sms_state": "approved_template_mapped"
             }
         },
@@ -4137,7 +4249,7 @@
             "provider": {
                 "whatsapp_registry_name": "delnavazan_reschedule_replacement_rejected_teacher_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
-                "sms_registry_key": "account_referral",
+                "sms_registry_key": "teacher_replacement_rejected",
                 "sms_state": "approved_template_mapped"
             }
         },

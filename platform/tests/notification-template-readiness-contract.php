@@ -258,23 +258,40 @@ $fail('the cancellation template route is a fixed public path', str_contains($re
 $fail('the cancellation template route redirects to the reviewed WhatsApp link', str_contains($redirectSource, 'BrandIdentity::introCancellationLink()') && str_contains($redirectSource, 'wp_redirect'));
 $fail('the cancellation template route is registered by the plugin', str_contains((string) file_get_contents($root . '/delnavazan-platform.php'), 'IntroCancellationRedirect::register()'));
 
-/* 9. SMS.ir uses exactly two approved templates. The generic account-referral body covers every
- *    event except a Teacher's new intro booking, which uses the intro-request template. Dedicated
- *    one-time-secret SMS keeps its own secure body and is not presented as a general mapping. */
-$fail('the new booking event is mapped to the intro-request SMS template', SmsIrTemplateRegistry::keyForEvent('booking.new.teacher') === SmsIrTemplateRegistry::INTRO_BOOKING);
-foreach (array('lesson.access.student', 'lesson.reminder.teacher', 'lesson.cancelled.teacher') as $smsEvent) {
-    $fail('every other SMS event is mapped to the account-referral template: ' . $smsEvent, SmsIrTemplateRegistry::keyForEvent($smsEvent) === SmsIrTemplateRegistry::GENERIC);
+/* 9. SMS.ir uses one reviewed body per Teacher event plus the account-referral fallback. Every
+ *    registry body must equal the catalogue SMS copy after converting `{{code}}` to `#CODE#`; the
+ *    dedicated one-time-secret invitation SMS keeps its own secure route and is not mapped here. */
+$teacherSmsTemplates = array(
+    'booking.new.teacher' => 'teacher_new_booking',
+    'booking.cancelled.teacher' => 'teacher_intro_cancelled',
+    'lesson.cancelled.teacher' => 'teacher_class_cancelled',
+    'attendance.absence_reported.teacher' => 'teacher_absence_notice',
+    'reschedule.change.proposed.teacher' => 'teacher_change_proposed',
+    'reschedule.change.rejected.teacher' => 'teacher_change_rejected',
+    'reschedule.replacement.proposed.teacher' => 'teacher_replacement_proposed',
+    'reschedule.replacement.accepted.teacher' => 'teacher_replacement_accepted',
+    'reschedule.replacement.rejected.teacher' => 'teacher_replacement_rejected',
+    'reschedule.replacement.cancelled.teacher' => 'teacher_replacement_cancelled',
+);
+foreach ($teacherSmsTemplates as $smsEvent => $templateKey) {
+    $fail('the Teacher event has its own SMS.ir template: ' . $smsEvent, SmsIrTemplateRegistry::keyForEvent($smsEvent) === $templateKey);
+    $declared = NotificationCatalogue::exactCopy($smsEvent, 'sms', NotificationCatalogue::PRIMARY_LOCALE);
+    $expectedBody = (string) preg_replace_callback('/\{\{([a-z_]+)\}\}/', static fn (array $m): string => '#' . strtoupper($m[1]) . '#', (string) ($declared['body'] ?? ''));
+    $fail('the SMS.ir body matches the reviewed catalogue copy: ' . $smsEvent, (string) (SmsIrTemplateRegistry::definitions()[$templateKey]['body'] ?? '') === $expectedBody);
+}
+foreach (array('lesson.access.student', 'lesson.reminder.teacher', 'lesson.cancelled.student', 'attendance.absence_reported.admin') as $smsEvent) {
+    $fail('events without a dedicated body use the account-referral template: ' . $smsEvent, SmsIrTemplateRegistry::keyForEvent($smsEvent) === SmsIrTemplateRegistry::GENERIC);
 }
 $genericSms = SmsIrTemplateRegistry::renderForEvent('lesson.reminder.student', array('name' => 'باران'));
 $fail('the generic approved SMS body is exact', $genericSms === 'دلنوازان: باران عزیز، لطفا به حساب کاربری خود مراجعه کنید.');
-$introSms = SmsIrTemplateRegistry::renderForEvent('booking.new.teacher', array('teacher' => 'ندا', 'course' => 'تار', 'when' => 'شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰ تا ۱۸:۰۰ به وقت Asia/Tehran'));
-$fail('the new-booking SMS uses the approved provider body', str_contains($introSms, 'دلنوازان: ندا عزیز') && str_contains($introSms, 'شما یک درخواست جدید دارید'));
-$fail('the new-booking SMS does not invent unapproved variables', !str_contains($introSms, 'تار') && !str_contains($introSms, 'شنبه ۱۰ آبان'));
+$newBookingSms = SmsIrTemplateRegistry::renderForEvent('booking.new.teacher', array('course' => 'تار', 'student' => 'باران', 'when' => 'شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰ تا ۱۸:۰۰', 'response_window' => '۲۴ ساعت', 'teacher_portal_url' => 'https://example.invalid/teacher-portal/'));
+$fail('the new-booking SMS renders every declared variable', str_contains($newBookingSms, 'درخواست تازه تار با باران') && str_contains($newBookingSms, 'مهلت پاسخ ۲۴ ساعت') && str_contains($newBookingSms, 'https://example.invalid/teacher-portal/'));
+$fail('the rendered SMS never leaks an unrendered placeholder', !str_contains($newBookingSms, '#') && !str_contains($newBookingSms, '{{'));
 $inventory = json_decode((string) file_get_contents($root . '/docs/NOTIFICATION-TEMPLATE-INVENTORY.json'), true);
-$fail('the generated inventory records both SMS.ir templates', is_array($inventory) && count((array) ($inventory['sms_registry'] ?? array())) === 2);
+$fail('the generated inventory records every SMS.ir template', is_array($inventory) && count((array) ($inventory['sms_registry'] ?? array())) === count(SmsIrTemplateRegistry::definitions()));
 $smsByEvent = array();
 foreach ((array) ($inventory['events'] ?? array()) as $inventoryEvent) if (isset($inventoryEvent['event_key'])) $smsByEvent[(string) $inventoryEvent['event_key']] = (array) ($inventoryEvent['provider'] ?? array());
-$fail('the inventory maps the new booking to the intro-request template', (string) ($smsByEvent['booking.new.teacher']['sms_registry_key'] ?? '') === SmsIrTemplateRegistry::INTRO_BOOKING);
+$fail('the inventory maps the new booking to its own template', (string) ($smsByEvent['booking.new.teacher']['sms_registry_key'] ?? '') === 'teacher_new_booking');
 $fail('the inventory maps the reminder to the account-referral template', (string) ($smsByEvent['lesson.reminder.student']['sms_registry_key'] ?? '') === SmsIrTemplateRegistry::GENERIC);
 $fail('the inventory keeps the dedicated invitation SMS outside the general mapping', (string) ($smsByEvent['teacher.invitation_issued.teacher']['sms_state'] ?? '') === 'dedicated_secure_route');
 

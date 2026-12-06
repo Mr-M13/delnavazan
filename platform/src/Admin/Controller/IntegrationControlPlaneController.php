@@ -538,7 +538,7 @@ final class IntegrationControlPlaneController {
             echo '<p><a class="button" href="'.esc_url(admin_url('admin.php?page=dzn-notifications&tab=templates&channel=whatsapp')).'">Manage WhatsApp template mapping</a></p>';
         }
         if($provider==='email'){
-            echo '<p>The dedicated teacher invitation email has its own one-time-secret delivery authority. <a href="'.esc_url(admin_url('admin.php?page=dzn-communications-templates')).'">Open the Teacher invitation template</a>.</p>';
+            echo '<p>The teacher invitation email is edited in the notification catalogue; its one-time secret is added only at the delivery boundary. <a href="'.esc_url(add_query_arg(array('page'=>'dzn-notifications','tab'=>'templates','template'=>'teacher.invitation_issued.teacher','channel'=>'email','locale'=>'fa-IR'),admin_url('admin.php'))).'">Open the Teacher invitation email</a>.</p>';
         }
         if($provider==='google'){
             $health=(new \Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceOAuthService())->health();

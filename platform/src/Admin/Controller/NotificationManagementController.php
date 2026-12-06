@@ -698,8 +698,7 @@ HTML;
         $status=$library->status($eventKey,$channel,$locale);
         $working=$library->workingCopy($eventKey,$channel,$locale);
         $offered=$library->channelOffered($eventKey,$channel);
-        $isDedicated=(string)$event['authority']==='dedicated';
-        $editable=self::canEdit()&&!$isDedicated&&$offered;
+        $editable=self::canEdit()&&$offered;
         $eventEnabled=$library->eventEnabled($eventKey);
         $state=$offered?self::effectiveChannelState($library,$eventKey,$channel):array('state'=>'unsupported','label'=>'Not offered','reason'=>'This notification does not use this delivery method.');
         $stateOn=self::channelStateIsOn((string)$state['state']);
@@ -781,11 +780,8 @@ HTML;
             echo '</ul></div>';
         }
 
-        if($isDedicated){
-            if(self::canEditTeacherInvitation())echo '<div class="notice notice-info inline"><p>This message belongs to a dedicated secure delivery authority. Edit its copy on the <a href="'.esc_url(admin_url('admin.php?page=dzn-communications-templates')).'">Teacher invitation template page</a> so the one-time code stays out of general notifications.</p></div>';
-            self::renderHistory($library,$eventKey,$channel,$locale,$status);
-            echo '</section>';
-            return;
+        if((string)$event['authority']==='dedicated'&&self::canEditTeacherInvitation()){
+            echo '<div class="notice notice-info inline"><p>This invitation email is the only copy that carries the one-time code and the claim link; the portal, WhatsApp and SMS copies stay notification-only. Email delivery is always attempted, and SMS is sent only when the Teacher has a phone number. The one-time secret is added at the delivery boundary and never appears in a preview.</p></div>';
         }
 
         if($channel==='whatsapp')self::renderProviderMapping($library,$eventKey,$channel,$locale,$status);
@@ -1384,7 +1380,6 @@ HTML;
         $eventRequired=($options['event_required']??true)!==false;
         $event=$eventRequired?NotificationCatalogue::get($input['event_key']):null;
         if($eventRequired&&$event===null){self::flash('error','Unknown notification event.');self::redirectBack('events',$filterArgs);}
-        if($event!==null&&(string)$event['authority']==='dedicated'&&in_array($input['channel'],array('email','whatsapp','sms'),true)){self::flash('error','This message belongs to a dedicated secure delivery authority and is not edited from this page.');self::redirectBack('events',$filterArgs);}
         if($event!==null&&$input['channel']!==''&&!(new NotificationTemplateLibrary())->channelOffered($input['event_key'],$input['channel'])&&in_array($input['channel'],array('email','whatsapp','sms','website'),true)){
             self::flash('error','That delivery channel is not supported by this notification.');
             self::redirectBack('events',array_merge(array('template'=>$input['event_key'],'template_channel'=>$input['channel'],'locale'=>$input['locale']),$filterArgs));
@@ -1497,7 +1492,7 @@ CSS;
     private static function canEditTeacherInvitation():bool{return current_user_can('manage_options')||current_user_can('dzn_manage_provider_integrations');}
     private static function renderDedicatedAuthorityLink():void{
         if(!self::canEditTeacherInvitation())return;
-        echo '<hr><h3>Dedicated secure authority</h3><p class="dzn-notif-note">Teacher invitations use a separate one-time-secret delivery authority. <a href="'.esc_url(admin_url('admin.php?page=dzn-communications-templates')).'">Open the Teacher invitation template</a>. The secret is never copied into the general template library or a preview.</p>';
+        echo '<hr><h3>Dedicated secure authority</h3><p class="dzn-notif-note">The Teacher invitation email is edited here like every other template. Its one-time code and claim link stay out of the portal, WhatsApp and SMS copies, and the secret is added only at the delivery boundary. <a href="'.esc_url(self::url(array('tab'=>'templates','template'=>'teacher.invitation_issued.teacher','channel'=>'email','locale'=>NotificationCatalogue::PRIMARY_LOCALE))).'">Open the Teacher invitation email</a>.</p>';
     }
 
     /** Local provider configuration only; never a live send or provider verification. */

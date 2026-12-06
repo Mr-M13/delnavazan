@@ -6,6 +6,7 @@ $assert=static function(bool $ok,string $message):void{if(!$ok)throw new Runtime
 $service=$read('src/Core/Application/Finance/LedgerCsvImportService.php');
 $controller=$read('src/Admin/Controller/FinanceAdminController.php');
 $plugin=$read('delnavazan-platform.php');
+$runtime=$read('tests/finance-administration-runtime.php');
 
 $assert(str_contains($service,'MAX_ROWS')&&str_contains($service,'MAX_BYTES'),'CSV imports must have bounded row and byte limits');
 $assert(str_contains($service,'OperationalCashRule::date')&&str_contains($service,'OperationalCashRule::amount')&&str_contains($service,'OperationalCashRule::dueDate'),'Every imported value must pass the ledger rule parsers');
@@ -21,5 +22,6 @@ $assert(str_contains($controller,'set_transient(')&&str_contains($controller,'ge
 $assert(str_contains($controller,'ledgerImportPreview')&&str_contains($controller,'ledgerImportForm'),'The Academy ledger must render the upload and preview surfaces');
 $assert(str_contains($controller,'Download CSV template'),'The ledger must offer a ready CSV template');
 $assert(str_contains($plugin,'FinanceAdminController::register()'),'The Finance controller must remain bootstrapped');
+$assert(str_contains($runtime,'LedgerCsvImportService')&&str_contains($runtime,'Re-importing the same rows must skip both as duplicates'),'The runtime gate must prove preview-first import, metadata persistence and duplicate skipping');
 
 echo "finance-ledger-csv-import-contract: pass\n";

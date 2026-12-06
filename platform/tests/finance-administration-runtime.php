@@ -11,6 +11,7 @@ if (getenv('DZN_FINANCE_RUNTIME_TEST') !== 'authority' || !defined('WP_CLI') || 
 use Delnavazan\Platform\Core\Application\CommercialCatalogueService;
 use Delnavazan\Platform\Core\Application\Finance\FinanceIdempotency;
 use Delnavazan\Platform\Core\Application\Finance\FinanceSettingsService;
+use Delnavazan\Platform\Core\Application\Finance\LedgerCsvImportService;
 use Delnavazan\Platform\Core\Application\Finance\Read\FinanceAdminReadService;
 use Delnavazan\Platform\Core\Application\Finance\Intro\{IntroCheckoutInitiationService,IntroCheckoutReturnReadService,IntroPaymentService};
 use Delnavazan\Platform\Core\Application\Finance\Pricing\{PricingMoney,RegionalPricingService};
@@ -592,6 +593,35 @@ dzn_fin_runtime_assert(count($allSchedules) === 2 && (string) $allSchedules[0]->
 dzn_fin_runtime_assert(count($scheduleRows(array('state' => 'paid'))) === 2, 'Recorded settlements must survive offer closure');
 $wpdb->update($p . 'commercial_offers', array('state' => 'issued'), array('id' => $offerId));
 $wpdb->update($p . 'commercial_offer_obligations', array('due_at' => null), array('offer_id' => $offerId));
+
+/* ---------------------------------------------------------------- preview-first CSV import */
+$importSuffix = substr(hash('sha256', wp_generate_uuid4()), 0, 10);
+$importCsv = "account,type,date,amount,description,counterparty,invoice_reference,due_date\n"
+    . "australia,expense,2025-12-30,123.45,CSV runtime expense {$importSuffix},Runtime Vendor,INV-{$importSuffix},2026-01-31\n"
+    . "iran,income,2025-12-30,9876543,CSV runtime receipt {$importSuffix},Runtime Payer,,\n";
+$importParsed = (new LedgerCsvImportService())->parse($importCsv);
+dzn_fin_runtime_assert($importParsed['errors'] === array() && count($importParsed['rows']) === 2, 'A valid two-account CSV must parse without errors');
+$importResult = (new LedgerCsvImportService())->commit($importParsed['rows'], hash('sha256', $importCsv), 'runtime.csv');
+dzn_fin_runtime_assert((int) $importResult['recorded'] === 2 && (int) $importResult['failed'] === 0, 'Committing a valid CSV must record both rows');
+$importedIds = $wpdb->get_col($wpdb->prepare(
+    "SELECT id FROM {$p}finance_cash_transactions WHERE description IN (%s,%s) ORDER BY id",
+    'CSV runtime expense ' . $importSuffix,
+    'CSV runtime receipt ' . $importSuffix
+));
+dzn_fin_runtime_assert(count($importedIds) === 2, 'An imported CSV must create exactly one transaction per row');
+foreach ($importedIds as $importedId) {
+    $importedLink = $wpdb->get_row($wpdb->prepare(
+        "SELECT * FROM {$p}finance_cash_source_links WHERE transaction_id=%d AND source_domain='manual'",
+        (int) $importedId
+    ));
+    dzn_fin_runtime_assert($importedLink !== null, 'Every imported row must carry a manual source link');
+}
+$importedExpense = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_cash_transactions WHERE id=%d", (int) $importedIds[0]));
+dzn_fin_runtime_assert($importedExpense !== null && (string) $importedExpense->description === 'CSV runtime expense ' . $importSuffix, 'The expense row must be stored verbatim');
+$importedExpenseLink = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_cash_source_links WHERE transaction_id=%d", (int) $importedIds[0]));
+dzn_fin_runtime_assert($importedExpenseLink !== null && (string) $importedExpenseLink->invoice_reference === 'INV-' . $importSuffix && (string) $importedExpenseLink->counterparty === 'Runtime Vendor' && (string) $importedExpenseLink->due_date === '2026-01-31', 'Imported invoice/vendor/due metadata must persist on the source link');
+$importAgain = (new LedgerCsvImportService())->commit($importParsed['rows'], hash('sha256', $importCsv), 'runtime.csv');
+dzn_fin_runtime_assert((int) $importAgain['recorded'] === 0 && (int) $importAgain['skipped'] === 2, 'Re-importing the same rows must skip both as duplicates');
 
 /* ---------------------------------------------------------------- actual four-tab screen render */
 $_GET = array('page' => 'dzn-finance', 'tab' => 'payments');

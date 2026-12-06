@@ -59,6 +59,7 @@ final class NotificationCatalogue {
         'booking.rescheduled.student'=>array('whatsapp'),
         'post_intro.activated.student'=>array('whatsapp'),
         'post_intro.invitation.student'=>array('whatsapp'),
+        'post_intro.survey.student'=>array('whatsapp'),
         'lesson.reminder.student'=>array('whatsapp'),
         'booking.intro_reminder.student'=>array('whatsapp'),
         'lesson.cancelled.student'=>array('whatsapp'),
@@ -406,7 +407,7 @@ final class NotificationCatalogue {
                 'email'=>array('subject'=>"دلنوازان · کلاس آشنایی شما تأیید شد",'body'=>"درود {{name}}،\n\nکلاس آشنایی «{{course}}» با {{teacher}} تأیید شد.\n\nزمان کلاس: {{when}}\n\nاین کلاس در محیط کلاس آنلاین دلنوازان برگزار می‌شود. کمی پیش از زمان کلاس وارد حساب کاربری خود شوید و کلاس را از همان‌جا آغاز کنید. دسترسی کلاس را در اختیار دیگران قرار ندهید.\n\nبرای دیدن برنامهٔ کلاس‌ها وارد حساب کاربری خود شوید:\n{{portal_url}}\n\nبرای لغو کلاس آشنایی، به واتساپ دلنوازان پیام دهید:\nhttps://wa.me/61413413004?text=%D9%84%D8%BA%D9%88%20%DA%A9%D9%84%D8%A7%D8%B3%20%D8%A2%D8%B4%D9%86%D8%A7%DB%8C%DB%8C\n\nبا احترام، دلنوازان"),
                 'website'=>array('subject'=>"کلاس آشنایی تأیید شد",'body'=>"کلاس آشنایی «{{course}}» با {{teacher}} در {{when}} برگزار می‌شود. برای لغو کلاس آشنایی به واتساپ دلنوازان پیام دهید: https://wa.me/61413413004?text=%D9%84%D8%BA%D9%88%20%DA%A9%D9%84%D8%A7%D8%B3%20%D8%A2%D8%B4%D9%86%D8%A7%DB%8C%DB%8C"),
                 'sms'=>array('body'=>'دلنوازان: کلاس آشنایی {{course}} با {{teacher}} در {{when}} تأیید شد. حساب: {{portal_url}}'),
-                'whatsapp'=>array('body'=>"درود {{name}}، کلاس آشنایی «{{course}}» با {{teacher}} در {{when}} تأیید شد. کلاس در محیط کلاس آنلاین دلنوازان برگزار می‌شود — حساب کاربری: {{portal_url}}\nبرای لغو کلاس آشنایی، دکمهٔ «لغو کلاس آشنایی» را بزنید. — دلنوازان"),
+                'whatsapp'=>array('body'=>"درود {{name}}،\n\nکلاس آشنایی «{{course}}» با {{teacher}} در {{when}} تأیید شد.\n\nاین کلاس در محیط کلاس آنلاین دلنوازان برگزار می‌شود.\nلینک حضور در کلاس ۳۰ دقیقه قبل از شروع کلاس در حساب کاریری شما در دسترس قرار خواهد گرفت.\nبعد از ورود منتظر استاد بمانید تا شما را به کلاس وارد کند.\n\nحساب کاربری شما  {{portal_url}}\n\nبرای لغو کلاس آشنایی، به واتساپ دلنوازان پیام دهید:\nhttps://wa.me/61413413004?text=%D9%84%D8%BA%D9%88%20%DA%A9%D9%84%D8%A7%D8%B3%20%D8%A2%D8%B4%D9%86%D8%A7%DB%8C%DB%8C"),
             ),
             'en'=>array(
                 'email'=>array('subject'=>'Delnavazan · your orientation class is confirmed','body'=>"Hello {{name}},\n\nYour orientation {{course}} class with {{teacher}} is confirmed.\n\nTime: {{when}}\n\nThis class takes place in the Delnavazan online classroom. Open your account a few minutes early and start the class from there. Please keep class access private.\n\nTo cancel the intro class, message Delnavazan on WhatsApp:\n{$cancel}\n\nOpen your account to see your class schedule:\n{{portal_url}}\n\nDelnavazan"),
@@ -431,7 +432,13 @@ final class NotificationCatalogue {
             self::PRIMARY_LOCALE=>array(
                 'email'=>array('subject'=>'دلنوازان · زمان کلاس آشنایی تغییر کرد','body'=>"درود {{name}}،\n\nزمان کلاس آشنایی «{{course}}» با {{teacher}} به {{when}} تغییر کرد.\n\nجزئیات در حساب کاربری:\n{{portal_url}}\n\nبا احترام، دلنوازان"),
                 'website'=>array('subject'=>'زمان کلاس آشنایی تغییر کرد','body'=>'زمان کلاس آشنایی «{{course}}» با {{teacher}} به {{when}} تغییر کرد.'),
-                'whatsapp'=>array('body'=>'درود {{name}} عزیز، زمان کلاس آشنایی «{{course}}» با {{teacher}} به {{when}} تغییر کرد. جزئیات در حساب کاربری شماست: {{portal_url}} — دلنوازان'),
+                'whatsapp'=>array('body'=>'درود {{name}} عزیز،
+
+ زمان کلاس آشنایی «{{course}}» با {{teacher}} به {{when}} تغییر کرد.
+
+ جزئیات در حساب کاربری شماست: {{portal_url}}
+
+— دلنوازان'),
             ),
             'en'=>array(
                 'email'=>array('subject'=>'Delnavazan · introductory lesson rescheduled','body'=>"Hello {{name}},\n\nYour introductory {{course}} lesson with {{teacher}} has been rescheduled to {{when}}.\n\nOpen your account:\n{{portal_url}}\n\nDelnavazan"),
@@ -443,7 +450,12 @@ final class NotificationCatalogue {
             self::PRIMARY_LOCALE=>array(
                 'email'=>array('subject'=>"دلنوازان · ثبت‌نام شما آمادهٔ تکمیل است",'body'=>"درود {{name}}،\n\nخوشحالیم که جلسه آشنایی شما با استاد {{teacher}} برای کلاس «{{course}}» برگزار شد.\nاگر مایل به ادامه همکاری با همین استاد هستید، می‌توانید به‌راحتی ثبت‌نام خود را تکمیل کنید.\n\nاین جایگاه فقط حدود یک هفته برای شما نگه داشته می‌شود؛ اگر ثبت‌نام و پرداخت تکمیل نشود، جایگاه آزاد می‌شود و در دسترس هنرجویان دیگر قرار می‌گیرد.\n\nمراحل ثبت‌نام و شروع کلاس‌ها\n\n۱. ورود به حساب کاربری\nاز طریق لینک زیر وارد حساب کاربری خود شوید و به بخش پرداخت بروید:\n{{portal_url}}\n\n۲. انتخاب روش پرداخت\nشما می‌توانید هزینه دوره ۱۲ جلسه‌ای را به یکی از دو روش زیر پرداخت کنید:\nپرداخت کامل هزینه دوره ۱۲ جلسه‌ای\nپرداخت هزینه دوره در دو قسط\n\n۳. فعال شدن دوره و برنامه کلاس‌ها\nبلافاصله پس از تکمیل پرداخت، دوره جدید شما به‌صورت خودکار در حساب کاربری فعال می‌شود و فهرست ۱۲ جلسه در اختیارتان قرار می‌گیرد.\n\nبرنامه کلاس‌های شما\nکلاس‌های دوره جدید به‌صورت پیش‌فرض با همان مدرس، در همان روز و ساعت جلسه آشنایی برنامه‌ریزی می‌شوند.\nاگر بخواهید روز یا ساعت کلاس را تغییر دهید، می‌توانید مستقیماً با مدرس خود هماهنگ کنید.\n\nهمراه شما در طول دوره\nدر هر دوره ۱۲ جلسه‌ای، امکان استفاده از دو جلسه جبرانی را دارید.\nجلسات جبرانی استفاده‌نشده به دوره بعد منتقل نمی‌شوند.\n\nاگر درباره برنامه کلاس‌ها، ثبت‌نام، پرداخت یا هر موضوع دیگری سؤالی داشتید، می‌توانید مستقیماً با پشتیبانی دلنوازان در ارتباط باشید.\n\nبرای تکمیل ثبت‌نام و شروع دوره، از اینجا وارد حساب کاربری خود شوید:\n{{portal_url}}\n\nاگر در هر مرحله به راهنمایی نیاز داشتید یا سؤالی دارید، از طریق واتساپ با ما در ارتباط باشید. با خوشحالی کمکتان می‌کنیم.\nبا مهر،\nتیم دلنوازان"),
                 'website'=>array('subject'=>"ثبت‌نام شما آمادهٔ تکمیل است",'body'=>"کلاس آشنایی «{{course}}» با {{teacher}} برگزار شد. این جایگاه فقط حدود یک هفته نگه داشته می‌شود؛ اگر ثبت‌نام و پرداخت تکمیل نشود، جایگاه آزاد می‌شود. برای تکمیل ثبت‌نام به حساب کاربری بروید."),
-                'whatsapp'=>array('body'=>'درود {{name}}، جایگاه ثبت‌نام «{{course}}» با {{teacher}} در حساب کاربری شما رزرو شده است. مهلت نگهداری جایگاه و تکمیل ثبت‌نام را در حساب خود ببینید: {{portal_url}} — دلنوازان'),
+                'whatsapp'=>array('body'=>'درود {{name}}، جلسهٔ آشنایی «{{course}}» با {{teacher}} برگزار شد و جایگاه ثبت‌نام شما آماده است.
+
+این جایگاه حدود یک هفته نگه داشته می‌شود. برای تکمیل ثبت‌نام و پرداخت وارد حساب کاربری شوید:
+{{portal_url}}
+
+برنامهٔ کلاس‌ها با همان مدرس و همان روز و ساعت جلسهٔ آشنایی تنظیم می‌شود. — دلنوازان'),
             ),
             'en'=>array(
                 'email'=>array('subject'=>'Your Delnavazan enrolment is ready','body'=>"Hello {{name}},\n\nYour introductory {{course}} lesson with {{teacher}} has been recorded as delivered. You can now complete payment and confirm your enrolment with the same Teacher.\n\nThis place is held for about one week only. If enrolment and payment are not completed, the place is released for other students.\n\nOpen your account:\n{{portal_url}}\n\nYour enrolment, weekly schedule and future lessons are activated automatically after the payment is verified, and no further Teacher approval is required.\n\nDelnavazan"),
@@ -467,19 +479,25 @@ final class NotificationCatalogue {
             self::PRIMARY_LOCALE=>array(
                 'email'=>array('subject'=>'دلنوازان · یادآوری تمدید ترم','body'=>"درود {{name}}،\n\nفقط {{remaining_sessions}} جلسه از ترم «{{course}}» با {{teacher}} باقی مانده است.\n\nبرای حفظ جایگاه کلاس، تمدید ترم را از بخش پرداخت حساب کاربری تکمیل کنید.\n\n{{instalment_note}}\n\nمهلت: {{term_end_date}}\n\nپرداخت و تمدید:\n{{payment_url}}\n\nحساب کاربری:\n{{portal_url}}\n\nاگر تا پایان ترم پرداخت را تکمیل نکنید یا با مدرس یا آکادمی هماهنگ نکنید، این جایگاه آزاد می‌شود و در دسترس هنرجویان دیگر قرار می‌گیرد.\n\nبا احترام، دلنوازان"),
                 'website'=>array('subject'=>'یادآوری تمدید ترم','body'=>'فقط {{remaining_sessions}} جلسه از ترم «{{course}}» باقی مانده است. {{instalment_note}} برای حفظ جایگاه، از بخش پرداخت حساب کاربری تمدید کنید.'),
-                'whatsapp'=>array('body'=>'درود {{name}}، فقط {{remaining_sessions}} جلسه از ترم «{{course}}» باقی مانده است. برای حفظ جایگاه، تمدید را از بخش پرداخت حساب کاربری تکمیل کنید. مهلت: {{term_end_date}} — {{payment_url}} — دلنوازان'),
+                'whatsapp'=>array('body'=>'درود {{name}}،
+
+فقط {{remaining_sessions}} جلسه از ترم «{{course}}» با {{teacher}} باقی مانده است. برای حفظ جایگاه، تمدید را از بخش پرداخت حساب کاربری تکمیل کنید.
+
+{{instalment_note}}
+
+مهلت: {{term_end_date}} — پرداخت: {{payment_url}} — حساب: {{portal_url}} — دلنوازان'),
             ),
             'en'=>array(
                 'email'=>array('subject'=>'Delnavazan · term renewal reminder','body'=>"Hello {{name}},\n\nOnly {{remaining_sessions}} sessions remain in your {{course}} term with {{teacher}}.\n\nTo keep your place, complete the renewal from the payments section of your account.\n\n{{instalment_note}}\n\nDeadline: {{term_end_date}}\n\nPay and renew:\n{{payment_url}}\n\nStudent account:\n{{portal_url}}\n\nIf payment is not completed by the end of the term and you have not spoken with your Teacher or the academy, this place will be released for other students.\n\nDelnavazan"),
                 'website'=>array('subject'=>'Term renewal reminder','body'=>'Only {{remaining_sessions}} sessions remain in your {{course}} term. {{instalment_note}} Renew from the payments section to keep your place.'),
-                'whatsapp'=>array('body'=>'Hello {{name}}, only {{remaining_sessions}} sessions remain in your {{course}} term. To keep your place, complete the renewal from the payments section of your account. Deadline: {{term_end_date}} — {{payment_url}} — Delnavazan'),
+                'whatsapp'=>array('body'=>'Hello {{name}}, only {{remaining_sessions}} sessions remain in your {{course}} term with {{teacher}}. To keep your place, complete the renewal from the payments section of your account. {{instalment_note}} Deadline: {{term_end_date}} — {{payment_url}} — Account: {{portal_url}} — Delnavazan'),
             ),
         ));
         $out[]=self::event('post_intro.activated.student','Enrolment Activated','account','student','PostIntroActivationService','queue',array('email','website','whatsapp'),'operational',true,array('name','teacher','course','portal_url'),'post_intro.activated',array(
             self::PRIMARY_LOCALE=>array(
                 'email'=>array('subject'=>'دلنوازان · ثبت‌نام شما فعال شد','body'=>"درود {{name}}،\n\nپرداخت شما تأیید شد و ثبت‌نام «{{course}}» با {{teacher}} فعال است. برنامهٔ هفتگی و کلاس‌های آیندهٔ شما در حساب کاربری نمایش داده می‌شود.\n\nمشاهدهٔ برنامه و کلاس‌ها:\n{{portal_url}}\n\nبا احترام، دلنوازان"),
                 'website'=>array('subject'=>'ثبت‌نام شما فعال شد','body'=>'ثبت‌نام «{{course}}» با {{teacher}} فعال شد و برنامهٔ کلاس‌ها در حساب کاربری نمایش داده می‌شود.'),
-                'whatsapp'=>array('body'=>'درود {{name}} عزیز، ثبت‌نام «{{course}}» شما با {{teacher}} فعال شد. برنامهٔ کلاس‌ها در حساب کاربری در دسترس است: {{portal_url}} — دلنوازان'),
+                'whatsapp'=>array('body'=>'درود {{name}}، پرداخت تأیید شد و ثبت‌نام «{{course}}» با {{teacher}} فعال است. برنامهٔ هفتگی و کلاس‌های آینده در حساب کاربری شماست: {{portal_url}} — دلنوازان'),
             ),
             'en'=>array(
                 'email'=>array('subject'=>'Your Delnavazan enrolment is active','body'=>"Hello {{name}},\n\nYour payment was verified and your {{course}} enrolment with {{teacher}} is now active. Your weekly schedule and future lessons are available in your account.\n\nOpen your account:\n{{portal_url}}\n\nDelnavazan"),
@@ -491,19 +509,24 @@ final class NotificationCatalogue {
             self::PRIMARY_LOCALE=>array(
                 'email'=>array('subject'=>"دلنوازان · یادآوری کلاس آشنایی رایگان",'body'=>"درود {{name}}،\n\nیادآوری می‌کنیم که کلاس آشنایی رایگان «{{instrument}}» شما با {{teacher}} در زمان زیر برگزار می‌شود:\n\n{{when}} — بر اساس منطقهٔ زمانی شما: {{timezone}}\n\nزمان کلاس به وقت محلی مدرس: {{teacher_time}}\n\nبرای ورود به کلاس، با نام کاربری و رمز عبوری که هنگام ساخت حساب کاربری انتخاب کردید وارد شوید و دکمهٔ «ورود به کلاس» را بزنید. مدرس در زمان کلاس شما را به اتاق دعوت می‌کند.\n\nاین جلسه رایگان است و برای آشنایی با دوره برگزار می‌شود؛ سؤال‌هایتان دربارهٔ محتوا، تمرین و مسیر یادگیری را بپرسید تا با شناخت بهتری تصمیم بگیرید.\n\nاگر ساز ندارید، استاد شما می‌تواند برای خرید ساز و لوازم جانبی و کتاب‌ها شما را راهنمایی کند.\n\nبرای لغو کلاس آشنایی، به واتساپ دلنوازان پیام دهید:\nhttps://wa.me/61413413004?text=%D9%84%D8%BA%D9%88%20%DA%A9%D9%84%D8%A7%D8%B3%20%D8%A2%D8%B4%D9%86%D8%A7%DB%8C%DB%8C\n\nورود به حساب کاربری:\n{{portal_url}}\n\nبا احترام، دلنوازان"),
                 'website'=>array('subject'=>"یادآوری کلاس آشنایی رایگان",'body'=>"کلاس آشنایی رایگان {{instrument}} با {{teacher}} در {{when}} بر اساس منطقهٔ زمانی {{timezone}} برگزار می‌شود. برای ورود به کلاس از وبسایت دلنوازان با نام کاربری و رمز خود وارد شوید و دکمهٔ «ورود به کلاس» را بزنید؛ مدرس شما را وارد می‌کند.\n\nبرای لغو کلاس آشنایی به واتساپ دلنوازان پیام دهید: https://wa.me/61413413004?text=%D9%84%D8%BA%D9%88%20%DA%A9%D9%84%D8%A7%D8%B3%20%D8%A2%D8%B4%D9%86%D8%A7%DB%8C%DB%8C"),
-                'whatsapp'=>array('body'=>"درود {{name}} عزیز، یادآوری کلاس آشنایی رایگان {{instrument}} با {{teacher}}:\n{{when}} — بر اساس منطقهٔ زمانی شما ({{timezone}}) · زمان مدرس: {{teacher_time}}\nبرنامهٔ هفتگی ترم: {{term_schedule}}؛ اگر روز یا ساعت آن با انتخاب شما برای کلاس آشنایی متفاوت است، در حساب کاربری تأیید یا اصلاح کنید.\nبا نام کاربری و رمز خود وارد شوید و دکمهٔ «کلاس» را بزنید؛ مدرس شما را وارد می‌کند. این جلسه رایگان است؛ سؤال‌هایتان را بپرسید.\nبرای لغو کلاس آشنایی، دکمهٔ «لغو کلاس آشنایی» را بزنید.\nحساب: {{portal_url}} — دلنوازان"),
+                'whatsapp'=>array('body'=>"درود {{name}} عزیز، \nیادآوری کلاس آشنایی رایگان {{instrument}} با {{teacher}}:\n{{when}} — بر اساس منطقهٔ زمانی شما ({{timezone}})\nبا نام کاربری و رمز خود وارد شوید و دکمهٔ «کلاس» را بزنید؛ مدرس شما را وارد می‌کند. \nبرای لغو کلاس آشنایی، دکمهٔ «لغو کلاس آشنایی» را بزنید.\nحساب: {{portal_url}} — دلنوازان"),
             ),
             'en'=>array(
                 'email'=>array('subject'=>'Delnavazan · free introductory class reminder','body'=>"Hello {{name}},\n\nThis is a reminder that your free introductory {{instrument}} class with {{teacher}} takes place at:\n\n{{when}} — based on your timezone: {{timezone}}\n\nTeacher local time: {{teacher_time}}\n\nTo join, sign in with the username and password you chose when you created your account, then use the Class button. Your Teacher will let you into the room when they are ready.\n\nThis session is free and is your chance to understand the course; ask about the content, practice and learning path so you can decide with confidence.\n\nTo cancel the intro class, message Delnavazan on WhatsApp:\n{$cancel}\n\nOpen your account:\n{{portal_url}}\n\nDelnavazan"),
                 'website'=>array('subject'=>'Free introductory class reminder','body'=>'Your free introductory {{instrument}} class with {{teacher}} is at {{when}}, based on your timezone ({{timezone}}). Sign in to Delnavazan with your username and password and use the Class button; your Teacher will admit you. To cancel the intro class, message Delnavazan on WhatsApp: '.$cancel),
-                'whatsapp'=>array('body'=>"Hello {{name}}, reminder: your free introductory {{instrument}} class with {{teacher}} is at {{when}}, based on your timezone ({{timezone}}). Teacher local time: {{teacher_time}}. Weekly term schedule: {{term_schedule}}; if the term day or time differs from your intro choice, confirm or change it in your account. Sign in with your username and password, then use the Class button; your Teacher will admit you. This session is free, so ask your questions about the course. To cancel the intro class, use the “Cancel intro class” button. Account: {{portal_url}} — Delnavazan"),
+                'whatsapp'=>array('body'=>"Hello {{name}}, reminder: your free introductory {{instrument}} class with {{teacher}} is at {{when}}, based on your timezone ({{timezone}}). Sign in with your username and password, then use the Class button; your Teacher will admit you. This session is free, so ask your questions about the course. To cancel the intro class, use the “Cancel intro class” button. Account: {{portal_url}} — Delnavazan"),
             ),
         ));
         $out[]=self::event('lesson.reminder.student','Class Reminder','lesson','student','LessonLifecycleNotificationService','queue',array('email','website','whatsapp','sms'),'operational',true,array('name','course','teacher','when','portal_url','absence_url'),'lesson.reminder',array(
             self::PRIMARY_LOCALE=>array(
                 'email'=>array('subject'=>"دلنوازان · یادآوری کلاس",'body'=>"درود {{name}}،\n\nیادآوری می‌کنیم که کلاس «{{course}}» شما با {{teacher}} در {{when}} برگزار می‌شود.\n\nبرای ورود به کلاس به حساب کاربری بروید:\n{{portal_url}}\n\nبا احترام، دلنوازان"),
                 'website'=>array('subject'=>"یادآوری کلاس",'body'=>"کلاس «{{course}}» شما با {{teacher}} در {{when}} برگزار می‌شود."),
-                'whatsapp'=>array('body'=>'درود {{name}} عزیز، کلاس {{course}} شما با {{teacher}} در {{when}} برگزار می‌شود. برای ورود به کلاس به حساب کاربری بروید: {{portal_url}} — دلنوازان'),
+                'whatsapp'=>array('body'=>'درود {{name}} عزیز،
+
+کلاس {{course}} شما با {{teacher}} در {{when}} برگزار می‌شود.
+برای ورود به کلاس به حساب کاربری بروید: {{portal_url}}
+
+ — دلنوازان'),
                 'sms'=>array('body'=>'دلنوازان: یادآوری کلاس {{course}} با {{teacher}} در {{when}}. حساب: {{portal_url}}'),
             ),
             'en'=>array(
@@ -517,7 +540,14 @@ final class NotificationCatalogue {
             self::PRIMARY_LOCALE=>array(
                 'email'=>array('subject'=>'دلنوازان · کلاس لغو شد','body'=>"درود {{name}}،\n\nکلاس «{{course}}» شما با {{teacher}} در {{when}} لغو شد.\n\nاگر برای هماهنگی جلسهٔ جبرانی به کمک نیاز دارید، از حساب کاربری با ما در تماس باشید:\n{{portal_url}}\n\nبا احترام، دلنوازان"),
                 'website'=>array('subject'=>'کلاس لغو شد','body'=>'کلاس «{{course}}» با {{teacher}} در {{when}} لغو شد.'),
-                'whatsapp'=>array('body'=>'درود {{name}} عزیز، کلاس {{course}} شما با {{teacher}} در زمان {{when}} لغو شد. برای هماهنگی جلسهٔ جبرانی به حساب کاربری مراجعه کنید: {{portal_url}} — دلنوازان'),
+                'whatsapp'=>array('body'=>'درود {{name}}،
+
+کلاس «{{course}}» شما با {{teacher}} در {{when}} لغو شد.
+
+اگر برای هماهنگی جلسهٔ جبرانی با استاد خود هماهنگی کنید.
+{{portal_url}}
+
+با احترام، دلنوازان'),
                 'sms'=>array('body'=>'دلنوازان: کلاس {{course}} با {{teacher}} در {{when}} لغو شد. حساب: {{portal_url}}'),
             ),
             'en'=>array(
@@ -632,7 +662,7 @@ final class NotificationCatalogue {
         $out[]=self::event('booking.submitted.admin','New Intro Booking Received','booking','admin','BookingRequestSubmissionService','queue',array('website'),'operational',true,array('booking_reference','learner_name','instrument','course','requested_time','queue_url'),'booking.submitted.admin',array(
             self::PRIMARY_LOCALE=>array(
                 'website'=>array('subject'=>'درخواست کلاس آشنایی جدید ثبت شد','body'=>'درخواست {{booking_reference}} از {{learner_name}} برای {{instrument}} ({{course}}) با زمان پیشنهادی {{requested_time}} ثبت شد و در انتظار هماهنگی است. صف هماهنگی: {{queue_url}}'),
-                'whatsapp'=>array('body'=>'درود مدیر دلنوازان، درخواست تازه‌ای با کد {{booking_reference}} برای کلاس آشنایی {{instrument}} با هنرجو {{learner_name}} در {{requested_time}} ثبت شد. صف هماهنگی: {{queue_url}} — دلنوازان'),
+                'whatsapp'=>array('body'=>'درخواست کلاس آشنایی جدید {{booking_reference}} — ساز {{instrument}}، هنرجو {{learner_name}}، زمان {{requested_time}}. صف هماهنگی: {{queue_url}} — دلنوازان'),
             ),
             'en'=>array(
                 'website'=>array('subject'=>'New intro booking received','body'=>'Request {{booking_reference}} from {{learner_name}} for {{instrument}} ({{course}}) was submitted for {{requested_time}} and is awaiting coordination. Coordination queue: {{queue_url}}'),
@@ -840,7 +870,7 @@ final class NotificationCatalogue {
                 'fa_subject'=>'پرداخت تمدید ترم لازم است',
                 'fa_email'=>"درود {{name}}،\n\nبرای ادامهٔ ترم «{{course}}»، پرداخت تمدید لازم است.\n\nمبلغ: {{amount}}\nمهلت: {{due_date}}\n\nپرداخت را از بخش پرداخت حساب کاربری انجام دهید:\n{{portal_url}}\n\nپس از تأیید پرداخت، ادامهٔ کلاس‌ها به‌صورت خودکار فعال می‌شود.\n\nبا احترام، دلنوازان",
                 'fa_portal'=>'برای ادامهٔ ترم «{{course}}» پرداخت تمدید لازم است. مبلغ: {{amount}}، مهلت: {{due_date}}.',
-                'fa_whatsapp'=>"درود {{name}} عزیز، برای ادامهٔ ترم «{{course}}» پرداخت تمدید لازم است. مبلغ: {{amount}}، مهلت: {{due_date}}. پرداخت از حساب کاربری: {{portal_url}} — دلنوازان",
+                'fa_whatsapp'=>"درود {{name}} عزیز، \n\nبرای ادامهٔ ترم «{{course}}» پرداخت شهریه لازم است. \nمبلغ: {{amount}}، \nمهلت: {{due_date}}. \n\nپرداخت از حساب کاربری: {{portal_url}}\n\nدلنوازان",
                 'en_subject'=>'Your term renewal payment is required',
                 'en_email'=>"Hello {{name}},\n\nA renewal payment is required to continue the {{course}} term.\n\nAmount: {{amount}}\nDeadline: {{due_date}}\n\nPay from the payments section of your account:\n{{portal_url}}\n\nYour classes continue automatically after the payment is verified.\n\nDelnavazan",
                 'en_portal'=>'A renewal payment is required to continue the {{course}} term. Amount: {{amount}}, deadline: {{due_date}}.',
@@ -849,7 +879,7 @@ final class NotificationCatalogue {
                 'fa_subject'=>'مهلت تمدید ترم نزدیک است',
                 'fa_email'=>"درود {{name}}،\n\nمهلت نگه‌داشتن جایگاه شما در ترم «{{course}}» در {{due_date}} به پایان می‌رسد.\n\nمبلغ تمدید: {{amount}}\n\nبرای حفظ جایگاه، پیش از این تاریخ پرداخت را از حساب کاربری تکمیل کنید:\n{{portal_url}}\n\nپس از پایان مهلت، جایگاه آزاد می‌شود و در دسترس هنرجویان دیگر قرار می‌گیرد.\n\nبا احترام، دلنوازان",
                 'fa_portal'=>'مهلت نگه‌داشتن جایگاه شما در ترم «{{course}}» در {{due_date}} پایان می‌یابد.',
-                'fa_whatsapp'=>"درود {{name}} عزیز، مهلت نگه‌داشتن جایگاه ترم «{{course}}» در {{due_date}} پایان می‌یابد. مبلغ تمدید: {{amount}}. پرداخت از حساب کاربری: {{portal_url}} — دلنوازان",
+                'fa_whatsapp'=>"درود {{name}} عزیز،\n\nمهلت رزرو جایگاه شما برای ترم جدید «{{course}}» تا {{due_date}} است. مبلغ تمدید: {{amount}}\n\nبرای ادامهٔ کلاس‌ها با همان مدرس، پیش از پایان مهلت پرداخت را از حساب کاربری تکمیل کنید:\n{{portal_url}}\n\nدر صورت تمایل به تغییر روز یا ساعت کلاس، با مدرس خود هماهنگ کنید. — دلنوازان",
                 'en_subject'=>'Your term renewal deadline is approaching',
                 'en_email'=>"Hello {{name}},\n\nYour place in the {{course}} term is held until {{due_date}}.\n\nRenewal amount: {{amount}}\n\nTo keep your place, complete the payment in your account before that date:\n{{portal_url}}\n\nAfter the deadline the place is released for other students.\n\nDelnavazan",
                 'en_portal'=>'Your place in the {{course}} term is held until {{due_date}}.',
@@ -858,7 +888,7 @@ final class NotificationCatalogue {
                 'fa_subject'=>'دورهٔ شما به پایان رسید',
                 'fa_email'=>"درود {{name}}،\n\nترم «{{course}}» به پایان رسید و تمدید آن تکمیل نشده است. جایگاه کلاس شما دیگر رزرو نیست و در دسترس هنرجویان دیگر قرار گرفته است.\n\nبرای شروع ترم تازه، از حساب کاربری اقدام کنید:\n{{portal_url}}\n\nاگر پیش از این پرداختی انجام داده‌اید و وضعیت آن در حساب کاربری به‌روز نیست، از راه‌های ارتباطی حساب کاربری با ما در تماس باشید.\n\nبا احترام، دلنوازان",
                 'fa_portal'=>'ترم «{{course}}» به پایان رسید و تمدید آن تکمیل نشد. برای شروع ترم تازه از حساب کاربری اقدام کنید.',
-                'fa_whatsapp'=>"درود {{name}} عزیز، وضعیت ترم «{{course}}» به پایان رسیده ثبت شده است. برای بررسی وضعیت ترم و اقدام لازم به حساب کاربری بروید: {{portal_url}} — دلنوازان",
+                'fa_whatsapp'=>"درود {{name}} عزیز، ترم «{{course}}» به پایان رسید و تمدید آن تکمیل نشد. برای شروع ترم تازه از حساب کاربری اقدام کنید: {{portal_url}} — دلنوازان",
                 'en_subject'=>'Your term has ended',
                 'en_email'=>"Hello {{name}},\n\nYour {{course}} term has ended and the renewal was not completed. Your class place is no longer reserved and has been made available to other students.\n\nTo start a new term, act in your account:\n{{portal_url}}\n\nIf you already made a payment and its status is not reflected in your account, contact us through your account.\n\nDelnavazan",
                 'en_portal'=>'Your {{course}} term has ended and the renewal was not completed. Start a new term from your account.',
@@ -897,7 +927,14 @@ final class NotificationCatalogue {
             self::PRIMARY_LOCALE=>array(
                 'email'=>array('subject'=>"دلنوازان · پرداخت انجام نشد",'body'=>"درود {{name}}،\n\nپرداخت شما برای دوره «{{course}}» موفق نبود.\n\nمبلغ: {{amount}}\n\nمی‌توانید پرداخت را دوباره از بخش پرداخت حساب کاربری انجام دهید:\n{{portal_url}}\n\nکلاس یا جلسهٔ شما با این پیام لغو نمی‌شود.\n\nبا احترام، دلنوازان"),
                 'website'=>array('subject'=>'پرداخت انجام نشد','body'=>'پرداخت ترم «{{course}}» انجام نشد. برای تلاش دوباره به بخش پرداخت حساب کاربری بروید.'),
-                'whatsapp'=>array('body'=>'درود {{name}} عزیز، پرداخت ترم «{{course}}» انجام نشد. مبلغ: {{amount}}. برای تلاش دوباره از حساب کاربری اقدام کنید: {{portal_url}} — دلنوازان'),
+                'whatsapp'=>array('body'=>'درود {{name}}،
+
+پرداخت شما برای دوره «{{course}}» موفق نبود. مبلغ: {{amount}}
+
+پرداخت را دوباره از بخش پرداخت حساب کاربری انجام دهید:
+{{portal_url}}
+
+کلاس شما با این پیام لغو نمی‌شود. — دلنوازان'),
             ),
             'en'=>array(
                 'email'=>array('subject'=>'Your payment did not complete','body'=>"Hello {{name}},\n\nYour payment for the {{course}} term did not complete.\n\nAmount: {{amount}}\n\nYou can try again from the payments section of your account:\n{{portal_url}}\n\nIf an amount was deducted from your account, its status is tracked and shown in your account based on the bank result. This message does not cancel your class or session.\n\nDelnavazan"),
@@ -1027,7 +1064,7 @@ final class NotificationCatalogue {
                 'fa_subject'=>'دلنوازان · '.$labelFa,
                 'fa_email'=>"درود {{name}}،\n\nبرای ".$labelFa." شما یک زمان تازه پیشنهاد شد:\n{{when}} ({{timezone}})\n\nلطفاً در حساب کاربری آن را بپذیرید یا رد کنید:\n{{portal_url}}\n\nتا پاسخ شما، زمان فعلی کلاس تغییر نمی‌کند.\n\nبا احترام، دلنوازان",
                 'fa_portal'=>$labelFa.' — زمان تازه‌ای پیشنهاد شد: {{when}} ({{timezone}}). تا پاسخ شما زمان فعلی تغییر نمی‌کند.',
-                'fa_whatsapp'=>'درود {{name}} عزیز، برای '.$labelFa.' شما زمان {{when}} ({{timezone}}) پیشنهاد شد. تا پاسخ شما زمان فعلی تغییر نمی‌کند. پذیرش یا رد در حساب کاربری: {{portal_url}} — دلنوازان',
+                'fa_whatsapp'=>'درود {{name}}، برای '.$labelFa.' شما زمان تازه‌ای پیشنهاد شد: {{when}} ({{timezone}}). تا پاسخ شما زمان فعلی تغییر نمی‌کند. پذیرش یا رد در حساب کاربری: {{portal_url}} — دلنوازان',
                 'en_subject'=>'Delnavazan · '.$labelEn,
                 'en_email'=>"Hello {{name}},\n\nA new time has been proposed for your ".$labelEn.":\n{{when}} ({{timezone}})\n\nAccept or decline it in your account:\n{{portal_url}}\n\nYour current class time does not change until you respond.\n\nDelnavazan",
                 'en_portal'=>ucfirst($labelEn).' — a new time was proposed: {{when}} ({{timezone}}). Your current time is unchanged until you respond.',
@@ -1037,7 +1074,7 @@ final class NotificationCatalogue {
                 'fa_subject'=>'دلنوازان · '.$labelFa.' · تأیید زمان پیشنهادی',
                 'fa_email'=>"درود {{name}}،\n\nزمان پیشنهادی برای ".$labelFa." تأیید شد.\n\nزمان جدید: {{when}} ({{timezone}})\n\nجزئیات در حساب کاربری در دسترس است:\n{{portal_url}}\n\nبا احترام، دلنوازان",
                 'fa_portal'=>$labelFa.' — زمان پیشنهادی تأیید شد. زمان جدید: {{when}} ({{timezone}}).',
-                'fa_whatsapp'=>'درود {{name}} عزیز، زمان پیشنهادی '.$labelFa.' تأیید شد. زمان جدید: {{when}} ({{timezone}}). جزئیات در حساب کاربری: {{portal_url}} — دلنوازان',
+                'fa_whatsapp'=>"درود {{name}} عزیز، زمان پیشنهادی ".$labelFa." تأیید شد. زمان جدید: {{when}} ({{timezone}}). جزئیات در حساب کاربری: {{portal_url}} — دلنوازان",
                 'en_subject'=>'Delnavazan · '.$labelEn.' · time confirmed',
                 'en_email'=>"Hello {{name}},\n\nThe proposed time for your ".$labelEn." was confirmed.\n\nNew time: {{when}} ({{timezone}})\n\nDetails are available in your account:\n{{portal_url}}\n\nDelnavazan",
                 'en_portal'=>ucfirst($labelEn).' — the proposed time was confirmed. New time: {{when}} ({{timezone}}).',
@@ -1047,7 +1084,7 @@ final class NotificationCatalogue {
                 'fa_subject'=>'دلنوازان · '.$labelFa.' · زمان پیشنهادی رد شد',
                 'fa_email'=>"درود {{name}}،\n\nزمان پیشنهادی برای ".$labelFa." رد شد و زمان فعلی کلاس بدون تغییر باقی می‌ماند.\n\nزمان فعلی: {{when}}\n\nاگر زمان تازه‌ای مناسب شماست، از حساب کاربری با مدرس هماهنگ کنید:\n{{portal_url}}\n\nبا احترام، دلنوازان",
                 'fa_portal'=>$labelFa.' — زمان پیشنهادی رد شد و زمان فعلی کلاس بدون تغییر می‌ماند. زمان فعلی: {{when}}.',
-                'fa_whatsapp'=>'درود {{name}} عزیز، زمان پیشنهادی '.$labelFa.' رد شد و زمان فعلی {{when}} تغییر نمی‌کند. هماهنگی زمان تازه در حساب کاربری: {{portal_url}} — دلنوازان',
+                'fa_whatsapp'=>'درود {{name}}، زمان پیشنهادی '.$labelFa.' رد شد و زمان فعلی {{when}} تغییر نمی‌کند. هماهنگی زمان تازه در حساب کاربری: {{portal_url}} — دلنوازان',
                 'en_subject'=>'Delnavazan · '.$labelEn.' · time declined',
                 'en_email'=>"Hello {{name}},\n\nThe proposed time for your ".$labelEn." was declined and your current class time stays unchanged.\n\nCurrent time: {{when}}\n\nIf you have another time in mind, coordinate with your Teacher from your account:\n{{portal_url}}\n\nDelnavazan",
                 'en_portal'=>ucfirst($labelEn).' — the proposed time was declined; your current class time is unchanged. Current time: {{when}}.',
@@ -1067,7 +1104,7 @@ final class NotificationCatalogue {
                 'fa_subject'=>'دلنوازان · '.$labelFa.' · پیشنهاد زمان لغو شد',
                 'fa_email'=>"درود {{name}}،\n\nپیشنهاد زمان برای ".$labelFa." توسط مدیر لغو شد. زمان فعلی کلاس بدون تغییر باقی می‌ماند.\n\nجزئیات در حساب کاربری:\n{{portal_url}}\n\nبا احترام، دلنوازان",
                 'fa_portal'=>$labelFa.' — پیشنهاد زمان توسط مدیر لغو شد. زمان فعلی کلاس شما بدون تغییر می‌ماند. جزئیات در حساب کاربری.',
-                'fa_whatsapp'=>'درود {{name}} عزیز، پیشنهاد زمان '.$labelFa.' توسط مدیر لغو شد. زمان فعلی کلاس تغییر نمی‌کند. جزئیات در حساب کاربری: {{portal_url}} — دلنوازان',
+                'fa_whatsapp'=>"درود {{name}} عزیز، پیشنهاد زمان ".$labelFa." توسط مدیر لغو شد. زمان فعلی کلاس تغییر نمی‌کند. جزئیات در حساب کاربری: {{portal_url}} — دلنوازان",
                 'en_subject'=>'Delnavazan · '.$labelEn.' · time cancelled',
                 'en_email'=>"Hello {{name}},\n\nThe proposed time for your ".$labelEn." was cancelled by an administrator. Your current class time stays unchanged.\n\nDetails in your account:\n{{portal_url}}\n\nDelnavazan",
                 'en_portal'=>ucfirst($labelEn).' — the proposed time was cancelled by an administrator. Your current class time is unchanged.',

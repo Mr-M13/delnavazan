@@ -197,7 +197,7 @@ $firstAppearance = static function (string $text): array {
 };
 foreach (array(
     'booking.cancelled.student' => 'delnavazan_intro_cancelled_fa',
-    'booking.rescheduled.student' => 'delnavazan_intro_rescheduled_fa',
+    'booking.rescheduled.student' => 'delnavazan_intro_rescheduled_v2_fa',
 ) as $eventKey => $templateName) {
     $event = NotificationCatalogue::get($eventKey);
     $fail('the booking event declares the WhatsApp channel: ' . $eventKey, $event !== null && in_array('whatsapp', (array) $event['channels'], true));
@@ -237,8 +237,8 @@ $cancelUrl = BrandIdentity::introCancellationLink();
 $cancelTemplateUrl = BrandIdentity::introCancellationTemplateLink();
 $fail('the cancellation template route is the clean public URL', $cancelTemplateUrl === 'https://delnavazan.com/intro-cancel/');
 foreach (array(
-    'delnavazan_intro_confirmed_v3_fa' => 'booking.confirmed.student',
-    'delnavazan_intro_reminder_v2_fa' => 'booking.intro_reminder.student',
+    'delnavazan_intro_confirmed_v4_fa' => 'booking.confirmed.student',
+    'delnavazan_intro_reminder_v3_fa' => 'booking.intro_reminder.student',
 ) as $templateName => $eventKey) {
     $buttons = (array) ($manifestByName[$templateName]['buttons'] ?? array());
     $button = (array) ($buttons[0] ?? array());
@@ -311,13 +311,13 @@ $readinessLibrary = new DznNotificationReadinessFakeLibrary(
     array(
         'booking.rescheduled.student' => array(
             'state' => TelnyxTemplateAuthority::MAPPED,
-            'mapping' => array('name' => 'delnavazan_intro_rescheduled_fa', 'language' => 'fa', 'source' => 'discovery'),
-            'primary' => array('name' => 'delnavazan_intro_rescheduled_fa', 'status' => 'APPROVED', 'variable_order' => array('name', 'course', 'teacher', 'when', 'portal_url')),
+            'mapping' => array('name' => 'delnavazan_intro_rescheduled_v2_fa', 'language' => 'fa', 'source' => 'discovery'),
+            'primary' => array('name' => 'delnavazan_intro_rescheduled_v2_fa', 'status' => 'APPROVED', 'variable_order' => array('name', 'course', 'teacher', 'when', 'portal_url')),
         ),
         'booking.confirmed.student' => array(
             'state' => TelnyxTemplateAuthority::CONTRACT_MISMATCH,
             'mapping' => array('name' => '', 'language' => '', 'source' => 'discovery'),
-            'primary' => array('name' => 'delnavazan_intro_confirmed_v3_fa', 'status' => 'APPROVED', 'variable_order' => array('name', 'course', 'teacher', 'when')),
+            'primary' => array('name' => 'delnavazan_intro_confirmed_v4_fa', 'status' => 'APPROVED', 'variable_order' => array('name', 'course', 'teacher', 'when')),
         ),
         'booking.cancelled.student' => array(
             'state' => TelnyxTemplateAuthority::NOT_MAPPED,
@@ -327,7 +327,7 @@ $readinessLibrary = new DznNotificationReadinessFakeLibrary(
         'lesson.reminder.student' => array(
             'state' => TelnyxTemplateAuthority::NOT_APPROVED,
             'mapping' => array('name' => '', 'language' => '', 'source' => 'discovery'),
-            'primary' => array('name' => 'delnavazan_class_reminder_v2_fa', 'status' => 'PENDING', 'variable_order' => array()),
+            'primary' => array('name' => 'delnavazan_class_reminder_v3_fa', 'status' => 'PENDING', 'variable_order' => array()),
         ),
     )
 );

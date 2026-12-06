@@ -266,7 +266,7 @@ namespace {
     $eventKeyCommand = 'manual-send:' . get_current_user_id() . ':event-wa';
     $eventSend = $service->send(array('event' => 'lesson.reminder.student', 'students' => array(12), 'channel' => 'whatsapp', 'message' => '', 'variables' => array('name' => 'باران', 'course' => 'تار', 'teacher' => 'ندا', 'when' => 'شنبه', 'portal_url' => 'https://example.invalid/student-portal/'), 'parameters' => array()), $eventKeyCommand);
     $payload = json_decode((string) ($GLOBALS['dzn_http_calls'][0]['args']['body'] ?? ''), true);
-    $fail('an event send uses the event\'s mapped WhatsApp template', $eventSend['sent'] === 1 && ($payload['whatsapp_message']['template']['name'] ?? '') === 'delnavazan_class_reminder_v2_fa');
+    $fail('an event send uses the event\'s mapped WhatsApp template', $eventSend['sent'] === 1 && ($payload['whatsapp_message']['template']['name'] ?? '') === 'delnavazan_class_reminder_v3_fa');
     $fail('an event send carries the ordered template variables', count((array) ($payload['whatsapp_message']['template']['components'][0]['parameters'] ?? array())) === 5);
 
     $mismatch = $service->preview(array('event' => 'lesson.reminder.student', 'segments' => array('teachers'), 'channel' => '', 'message' => '', 'variables' => array('name' => 'x', 'course' => 'x', 'teacher' => 'x', 'when' => 'x', 'portal_url' => 'x'), 'parameters' => array()));

@@ -329,7 +329,10 @@ is optional strict parity. Docker is required only for the runtime suites.
   3–500 character correction note; the default mode is `report`. It reuses the production-only
   `PURGE_ATTESTATION_TOKEN` secret and is serialized with production deploys. Preparation resumes
   after the correction commits, so the platform's own continuation authority may queue the payment
-  invitation, and an expired continuation window is reported rather than hidden. Its offline source
+  invitation, and an expired continuation window is reported rather than hidden. Report mode also
+  returns the exact refusal guard breakdown — which of the preparation, lesson, invitation or
+  downstream checks tripped, with the identifiers involved — so a stuck correction is diagnosable
+  without a database shell. Its offline source
   contract, `bash deployment/qa/reverse-intro-no-show-contract.sh`, runs in the PR gate's
   production-tooling step. A session never runs execute mode directly.
 - **Intro pre-flight diagnostic:** a failed admin "Create intro" shows only an opaque

@@ -187,7 +187,8 @@ jobs:
           jq -e '.ok == true and .reversal_performed == true' "$RUNNER_TEMP/reverse-no-show-execute.json" >/dev/null
           jq -e '.post_verification.outcome == "delivered"' "$RUNNER_TEMP/reverse-no-show-execute.json" >/dev/null
           jq -e '.post_verification.audit_recorded == true' "$RUNNER_TEMP/reverse-no-show-execute.json" >/dev/null
-          jq -e '.post_verification.lesson_exists == false' "$RUNNER_TEMP/reverse-no-show-execute.json" >/dev/null
+          jq -e '.post_verification.confirmation_state == "confirmed"' "$RUNNER_TEMP/reverse-no-show-execute.json" >/dev/null
+          jq -e '.post_verification.request_resolution == "teacher_confirmed"' "$RUNNER_TEMP/reverse-no-show-execute.json" >/dev/null
 
       - name: Preserve reversal evidence
         if: always()

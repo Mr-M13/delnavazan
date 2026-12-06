@@ -2,20 +2,21 @@
 namespace Delnavazan\Platform\Integrations\Notifications;
 
 /**
- * The two SMS.ir templates approved by the provider account.
+ * The SMS.ir templates used for event-owned SMS to Iranian (+98) destinations.
  *
- * SMS.ir is used for Iranian (+98) destinations only. It is not a fallback for another provider and
- * the catalogue copy is not silently sent as free text: every event-owned SMS hand-off is mapped to
- * one of these exact approved bodies. The generic account-referral template covers every event; the
- * new-intro-booking template is used only when a Teacher receives a new introductory request.
+ * SMS.ir is used for Iranian destinations only. It is never a fallback for another provider, and the
+ * catalogue copy is never silently sent as free text: every event-owned SMS hand-off is mapped to one
+ * of these exact reviewed bodies. Each Teacher notification has its own template so a cancellation,
+ * an absence notice and a reschedule proposal never share the generic "check your account" wording.
  *
- * The provider approval is external. This registry is the local contract that keeps the mapping
- * explicit, testable and visible in the notification editor; it never sends a message by itself.
+ * The body here is the reviewed default; the matching catalogue SMS copy must stay byte-equal after
+ * converting `{{code}}` to `#CODE#`. The provider approval is external: when the template id is
+ * configured the adapter uses the SMS.ir template endpoint, otherwise it sends the same body through
+ * the bulk endpoint. This registry never sends a message by itself.
  */
 final class SmsIrTemplateRegistry {
+    /** Fallback template for events that have no dedicated provider body. */
     public const GENERIC='account_referral';
-    public const INTRO_BOOKING='intro_booking_request';
-    public const INTRO_BOOKING_EVENT='booking.new.teacher';
 
     /**
      * @return array<string,array{label:string,body:string,variables:string[],events:string[]|string}>
@@ -28,92 +29,126 @@ final class SmsIrTemplateRegistry {
                 'variables'=>array('name'),
                 'events'=>'*',
             ),
-            self::INTRO_BOOKING=>array(
-                'label'=>'New intro booking request',
-                'body'=>"دلنوازان: #NAME# عزیز\nشما یک درخواست جدید دارید",
-                'variables'=>array('name'),
-                'events'=>array(self::INTRO_BOOKING_EVENT),
+            'teacher_new_booking'=>array(
+                'label'=>'Teacher · new booking request',
+                'body'=>'دلنوازان: درخواست تازه #COURSE# با #STUDENT# در #WHEN#. مهلت پاسخ #RESPONSE_WINDOW#. پرتال مدرس: #TEACHER_PORTAL_URL#',
+                'variables'=>array('course','student','when','response_window','teacher_portal_url'),
+                'events'=>array('booking.new.teacher'),
+            ),
+            'teacher_intro_cancelled'=>array(
+                'label'=>'Teacher · introductory lesson cancelled',
+                'body'=>'دلنوازان: کلاس آشنایی #COURSE# با #STUDENT# در #WHEN# لغو شد.',
+                'variables'=>array('course','student','when'),
+                'events'=>array('booking.cancelled.teacher'),
+            ),
+            'teacher_class_cancelled'=>array(
+                'label'=>'Teacher · class cancelled',
+                'body'=>'دلنوازان: کلاس «#COURSE#» شما با #STUDENT# در #WHEN# لغو شد.',
+                'variables'=>array('course','student','when'),
+                'events'=>array('lesson.cancelled.teacher'),
+            ),
+            'teacher_absence_notice'=>array(
+                'label'=>'Teacher · student absence notice',
+                'body'=>'دلنوازان: #STUDENT# برای کلاس «#COURSE#» در #WHEN# اطلاع غیبت فرستاده است.',
+                'variables'=>array('student','course','when'),
+                'events'=>array('attendance.absence_reported.teacher'),
+            ),
+            'teacher_change_proposed'=>array(
+                'label'=>'Teacher · lesson change proposed',
+                'body'=>'دلنوازان: تغییر زمان کلاس — درخواست ثبت شد. زمان پیشنهادی: #WHEN#. تا پاسخ هنرجو قطعی نیست. — #TEACHER_PORTAL_URL#',
+                'variables'=>array('when','teacher_portal_url'),
+                'events'=>array('reschedule.change.proposed.teacher'),
+            ),
+            'teacher_change_rejected'=>array(
+                'label'=>'Teacher · lesson change declined',
+                'body'=>'دلنوازان: هنرجو زمان #WHEN# را رد کرد و تغییر زمان کلاس لغو شد.',
+                'variables'=>array('when'),
+                'events'=>array('reschedule.change.rejected.teacher'),
+            ),
+            'teacher_replacement_proposed'=>array(
+                'label'=>'Teacher · replacement session proposed',
+                'body'=>'دلنوازان: جلسهٔ جبرانی — درخواست ثبت شد. زمان پیشنهادی: #WHEN#. تا پاسخ هنرجو قطعی نیست. — #TEACHER_PORTAL_URL#',
+                'variables'=>array('when','teacher_portal_url'),
+                'events'=>array('reschedule.replacement.proposed.teacher'),
+            ),
+            'teacher_replacement_accepted'=>array(
+                'label'=>'Teacher · replacement session accepted',
+                'body'=>'دلنوازان: هنرجو جلسهٔ جبرانی را برای #WHEN# پذیرفت. پرتال مدرس: #TEACHER_PORTAL_URL#',
+                'variables'=>array('when','teacher_portal_url'),
+                'events'=>array('reschedule.replacement.accepted.teacher'),
+            ),
+            'teacher_replacement_rejected'=>array(
+                'label'=>'Teacher · replacement session declined',
+                'body'=>'دلنوازان: هنرجو زمان #WHEN# را رد کرد و جلسهٔ جبرانی لغو شد.',
+                'variables'=>array('when'),
+                'events'=>array('reschedule.replacement.rejected.teacher'),
+            ),
+            'teacher_replacement_cancelled'=>array(
+                'label'=>'Teacher · replacement session cancelled',
+                'body'=>'دلنوازان: پیشنهاد جلسهٔ جبرانی توسط مدیر لغو شد. پرتال مدرس: #TEACHER_PORTAL_URL#',
+                'variables'=>array('teacher_portal_url'),
+                'events'=>array('reschedule.replacement.cancelled.teacher'),
             ),
         );
     }
 
     /** The approved template a local event must use. */
     public static function keyForEvent(string $eventKey):string{
-        return trim($eventKey)===self::INTRO_BOOKING_EVENT?self::INTRO_BOOKING:self::GENERIC;
+        $eventKey=trim($eventKey);
+        foreach(self::definitions() as $key=>$definition){
+            if($definition['events']==='*')continue;
+            if(in_array($eventKey,(array)$definition['events'],true))return $key;
+        }
+        return self::GENERIC;
     }
 
-    /** @return array{key:string,label:string,body:string,variables:string[]} */
+    /** The IntegrationSettingsService field that stores this template's provider id. */
+    public static function settingsField(string $key):string{
+        return 'template_'.trim($key).'_id';
+    }
+
+    /** @return array{key:string,label:string,body:string,variables:string[],events:string[]|string} */
     public static function forEvent(string $eventKey):array{
         $key=self::keyForEvent($eventKey);
         $definition=self::definitions()[$key];
-        return array('key'=>$key,'label'=>$definition['label'],'body'=>$definition['body'],'variables'=>$definition['variables']);
+        return array('key'=>$key,'label'=>$definition['label'],'body'=>$definition['body'],'variables'=>$definition['variables'],'events'=>$definition['events']);
     }
 
     /** The approved body with the event's variables rendered. */
     public static function renderForEvent(string $eventKey,array $variables):string{
         $definition=self::forEvent($eventKey);
-        $values=self::valuesForEvent($eventKey,$variables);
-        $body=strtr($definition['body'],array(
-            '#NAME#'=>$values['name'],
-            '#INSTRUMENT#'=>$values['instrument'],
-            '#DATE#'=>$values['date'],
-            '#TIME#'=>$values['time'],
-        ));
-        // A malformed or absent time must not leave a dangling «ساعت» in an approved message.
-        if($values['time']==='')$body=str_replace(' ساعت ',' ',$body);
-        return trim($body);
+        $values=self::values($variables);
+        $replace=array();
+        foreach($definition['variables'] as $code)$replace['#'.strtoupper($code).'#']=(string)($values[$code]??'');
+        return trim(strtr($definition['body'],$replace));
     }
 
     /**
-     * The provider template parameters, in the uppercase names used by the approved SMS.ir bodies.
+     * The provider template parameters, named after the uppercase placeholders in the approved body.
      *
      * @return array<int,array{name:string,value:string}>
      */
     public static function parametersForEvent(string $eventKey,array $variables):array{
         $definition=self::forEvent($eventKey);
-        $values=self::valuesForEvent($eventKey,$variables);
+        $values=self::values($variables);
         $out=array();
         foreach($definition['variables'] as $code)$out[]=array('name'=>strtoupper($code),'value'=>(string)($values[$code]??''));
         return $out;
     }
 
-    /** @return array{name:string,instrument:string,date:string,time:string} */
-    private static function valuesForEvent(string $eventKey,array $variables):array{
-        [$date,$time]=self::splitWhen((string)($variables['when']??''));
-        return array(
-            'name'=>self::name($eventKey,$variables),
-            'instrument'=>trim((string)($variables['course']??$variables['instrument']??'')),
-            'date'=>trim((string)($variables['date']??$date)),
-            'time'=>trim((string)($variables['time']??$time)),
-        );
+    /** @return array<string,string> */
+    private static function values(array $variables):array{
+        $out=array();
+        foreach($variables as $code=>$value)if(is_scalar($value))$out[(string)$code]=trim((string)$value);
+        $out['name']=self::name($variables);
+        return $out;
     }
 
-    /** The recipient's display name for the template's #NAME# slot. */
-    private static function name(string $eventKey,array $variables):string{
+    /** The recipient's display name for a template's #NAME# slot. */
+    private static function name(array $variables):string{
         foreach(array('name','teacher','student') as $code){
             if(isset($variables[$code])&&is_scalar($variables[$code])&&trim((string)$variables[$code])!=='')return trim((string)$variables[$code]);
         }
         return '';
-    }
-
-    /**
-     * Split the catalogue's human-readable `when` into date and time without changing its locale.
-     * The catalogue producers emit either a Persian sentence, a Gregorian sentence or an ISO value.
-     *
-     * @return array{0:string,1:string}
-     */
-    public static function splitWhen(string $when):array{
-        $when=trim($when);
-        if($when==='')return array('','');
-        if(preg_match('/^(.*?)(?:،\s*|\s+)ساعت\s*([0-9۰-۹]{1,2}:[0-9۰-۹]{2}(?:\s*تا\s*[0-9۰-۹]{1,2}:[0-9۰-۹]{2})?)/u',$when,$matches)===1){
-            return array(trim($matches[1]),trim($matches[2]));
-        }
-        if(preg_match('/^(.+?)[,،]\s*([0-9]{1,2}:[0-9]{2}.*)$/u',$when,$matches)===1){
-            return array(trim($matches[1]),trim((string)preg_replace('/\s+[A-Za-z_]+\/[A-Za-z_]+$/','',$matches[2])));
-        }
-        if(preg_match('/^(\d{4}-\d{2}-\d{2})(?:\s+(\d{2}:\d{2}))?/',$when,$matches)===1){
-            return array((string)$matches[1],(string)($matches[2]??''));
-        }
-        return array($when,'');
     }
 }

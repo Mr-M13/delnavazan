@@ -978,7 +978,7 @@ HTML;
     private static function renderSmsProviderMapping(string $eventKey):void{
         if(!class_exists(SmsIrTemplateRegistry::class))return;
         $template=SmsIrTemplateRegistry::forEvent($eventKey);
-        $field=$template['key']===SmsIrTemplateRegistry::INTRO_BOOKING?'template_intro_booking_id':'template_account_referral_id';
+        $field=SmsIrTemplateRegistry::settingsField((string)$template['key']);
         $templateId=0;
         try{$templateId=(int)(new IntegrationSettingsService())->value('sms_ir',$field);}catch(\Throwable){$templateId=0;}
         echo '<section class="dzn-nc-provider"><h3>SMS.ir (Iran) approved template</h3>';

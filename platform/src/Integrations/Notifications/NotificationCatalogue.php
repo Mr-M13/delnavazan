@@ -1018,16 +1018,16 @@ final class NotificationCatalogue {
                 $labelFa=$kind==='replacement'?'جلسهٔ جبرانی':'تغییر زمان کلاس';
                 $labelEn=$kind==='replacement'?'replacement session':'lesson change';
                 $faSms=array(
-                    'proposed'=>'دلنوازان: پیشنهاد '.$labelFa.' برای {{when}} ثبت شد. پرتال مدرس: {{teacher_portal_url}}',
+                    'proposed'=>'دلنوازان: '.$labelFa.' — درخواست ثبت شد. زمان پیشنهادی: {{when}}. تا پاسخ هنرجو قطعی نیست. — {{teacher_portal_url}}',
                     'accepted'=>'دلنوازان: هنرجو '.$labelFa.' را برای {{when}} پذیرفت. پرتال مدرس: {{teacher_portal_url}}',
-                    'rejected'=>'دلنوازان: هنرجو پیشنهاد '.$labelFa.' را رد کرد و زمان فعلی {{when}} تغییر نمی‌کند. پرتال مدرس: {{teacher_portal_url}}',
+                    'rejected'=>'دلنوازان: هنرجو زمان {{when}} را رد کرد و '.$labelFa.' لغو شد.',
                     'failed'=>'دلنوازان: پیشنهاد '.$labelFa.' ثبت نشد و بسته شد. پرتال مدرس: {{teacher_portal_url}}',
                     'cancelled'=>'دلنوازان: پیشنهاد '.$labelFa.' توسط مدیر لغو شد. پرتال مدرس: {{teacher_portal_url}}',
                 );
                 $enSms=array(
-                    'proposed'=>'Delnavazan: {{when}} was proposed for your '.$labelEn.'. Teacher Portal: {{teacher_portal_url}}',
+                    'proposed'=>'Delnavazan: '.$labelEn.' requested for {{when}}; not final until the student responds. Portal: {{teacher_portal_url}}',
                     'accepted'=>'Delnavazan: the student accepted {{when}} for your '.$labelEn.'. Teacher Portal: {{teacher_portal_url}}',
-                    'rejected'=>'Delnavazan: the student declined the '.$labelEn.' proposal; the time {{when}} is unchanged. Portal: {{teacher_portal_url}}',
+                    'rejected'=>'Delnavazan: the student declined {{when}}; the '.$labelEn.' was withdrawn.',
                     'failed'=>'Delnavazan: the '.$labelEn.' proposal could not be recorded and was closed. Portal: {{teacher_portal_url}}',
                     'cancelled'=>'Delnavazan: the '.$labelEn.' proposal was cancelled by an administrator. Portal: {{teacher_portal_url}}',
                 );

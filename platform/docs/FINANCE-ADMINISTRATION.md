@@ -288,6 +288,23 @@ statement cannot silently diverge from its ledger entry. Viewing and manual writ
 `dzn_view_cash_ledger` / `dzn_manage_cash_ledger`. Corrections remain reversals plus a new entry;
 posted rows are never edited or deleted.
 
+### CSV import
+
+The Academy ledger can ingest a reviewed CSV without turning the ledger into a bulk-write shortcut.
+An administrator with `dzn_manage_cash_ledger` uploads a file (at most 2 MB and 500 data rows) and
+sees a preview of every row before anything is written. The preview validates account and currency,
+income/expense type, posting date, exact AUD cents or whole TOM, description length, optional
+category, vendor, invoice reference, due date and evidence reference. It also marks rows that
+already exist in the ledger, or repeat an earlier row in the same file, and those rows are skipped.
+
+Only the rows marked ready are recorded, through the same append-only
+`OperationalCashLedgerService::record()` command as a manual entry. Each row gets a deterministic
+`csv-import:` idempotency key derived from the file hash, line number and row content, so uploading
+the same reviewed file again converges instead of posting twice. The confirmation is bound to the
+uploading user by a short-lived token; the upload alone writes nothing. A ready-made CSV template is
+available from the same panel, and imported rows remain ordinary manual-source entries that can be
+reversed but never edited.
+
 ### Schema 90
 
 `090_finance_cashbook_automation` is additive. It creates only `finance_cash_source_links` with a
@@ -482,6 +499,10 @@ Pure/contract suites added:
   invoice due-date handling.
 - `tests/finance-cashbook-automation-contract.php` — migration 90, source-link shape, the
   source/settlement/statement hooks, the provider-neutral fee reader and the ledger read/UI wiring.
+- `tests/ledger-csv-import-unit.php` — CSV parsing, account/type/date/amount/currency validation,
+  alias headers, in-file duplicates, future invoice due dates and the ready template.
+- `tests/finance-ledger-csv-import-contract.php` — bounded preview-first import, user-bound token,
+  capability and nonce gates, duplicate detection and use of the append-only ledger command.
 - `tests/finance-clarity-redesign-contract.php` — visible tab order/labels and legacy aliases, student
   page ordering, confirmed-settlement truth, receipts report, Stripe-refund assessment boundary,
   teacher summary/workflow ordering, Persian scheduling, golden-hour rows and booking-horizon move.

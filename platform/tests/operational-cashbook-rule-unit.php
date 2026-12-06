@@ -24,3 +24,4 @@ $reject(fn()=>Rule::rate('1e5'),'Scientific notation must be refused');
 $assert(Rule::account('iran')['currency']==='TOM'&&Rule::account('australia')['currency']==='AUD','The account currency units must remain distinct');
 echo "operational-cashbook-rule-unit: pass\n";
 require __DIR__.'/finance-cash-automation-unit.php';
+require __DIR__.'/ledger-csv-import-unit.php';

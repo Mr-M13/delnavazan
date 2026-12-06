@@ -10,6 +10,7 @@ use Delnavazan\Platform\Core\Application\Finance\FinanceExportService;
 use Delnavazan\Platform\Core\Application\Finance\FinanceSettingsService;
 use Delnavazan\Platform\Core\Application\Finance\GoldenHourPolicyService;
 use Delnavazan\Platform\Core\Application\Finance\GoldenHourRule;
+use Delnavazan\Platform\Core\Application\Finance\LedgerCsvImportService;
 use Delnavazan\Platform\Core\Application\Finance\ManualPaymentSettlementService;
 use Delnavazan\Platform\Core\Application\Finance\ManualRefundService;
 use Delnavazan\Platform\Core\Application\Finance\OperationalCashRule;
@@ -73,6 +74,9 @@ final class FinanceAdminController {
         add_action('admin_post_dzn_finance_refund_release', array(__CLASS__, 'handleRefundRelease'));
         add_action('admin_post_dzn_finance_statement_schedule', array(__CLASS__, 'handleStatementSchedule'));
         add_action('admin_post_dzn_finance_export', array(__CLASS__, 'handleExport'));
+        add_action('admin_post_dzn_finance_ledger_import', array(__CLASS__, 'handleLedgerImport'));
+        add_action('admin_post_dzn_finance_ledger_import_confirm', array(__CLASS__, 'handleLedgerImportConfirm'));
+        add_action('admin_post_dzn_finance_ledger_import_template', array(__CLASS__, 'handleLedgerImportTemplate'));
     }
 
     public static function menu(): void {
@@ -392,6 +396,82 @@ final class FinanceAdminController {
         header('Content-Type: text/csv; charset=UTF-8');
         header('Content-Disposition: attachment; filename="' . $filename . '"');
         echo "\xEF\xBB\xBF" . $csv;
+        exit;
+    }
+
+    /** Upload a CSV into a preview. Nothing is written until the operator confirms the preview. */
+    public static function handleLedgerImport(): void {
+        if (!current_user_can('dzn_manage_cash_ledger')) wp_die('Forbidden', 403);
+        check_admin_referer('dzn_finance_ledger_import');
+        $file = $_FILES['ledger_csv'] ?? null;
+        if (!is_array($file) || (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+            self::ledgerImportRedirect(array('ledger_import_error' => 'Choose a CSV file to upload.'));
+        }
+        if ((int) ($file['size'] ?? 0) < 1 || (int) $file['size'] > LedgerCsvImportService::MAX_BYTES) {
+            self::ledgerImportRedirect(array('ledger_import_error' => 'The CSV must be between 1 byte and 2 MB.'));
+        }
+        $name = sanitize_file_name((string) ($file['name'] ?? 'ledger.csv'));
+        if (strtolower((string) pathinfo($name, PATHINFO_EXTENSION)) !== 'csv') {
+            self::ledgerImportRedirect(array('ledger_import_error' => 'Upload a .csv file.'));
+        }
+        if (!is_uploaded_file((string) ($file['tmp_name'] ?? ''))) {
+            self::ledgerImportRedirect(array('ledger_import_error' => 'The upload could not be verified. Try again.'));
+        }
+        $csv = file_get_contents((string) $file['tmp_name']);
+        if (!is_string($csv) || trim($csv) === '') {
+            self::ledgerImportRedirect(array('ledger_import_error' => 'The CSV is empty.'));
+        }
+        $parsed = LedgerCsvImportService::parse($csv);
+        if ($parsed['errors']) {
+            self::ledgerImportRedirect(array('ledger_import_error' => implode(' ', $parsed['errors'])));
+        }
+        $token = wp_generate_uuid4();
+        set_transient('dzn_ledger_import_' . $token, array(
+            'user' => get_current_user_id(),
+            'label' => $name,
+            'hash' => hash('sha256', $csv),
+            'rows' => $parsed['rows'],
+            'created' => time(),
+        ), 30 * MINUTE_IN_SECONDS);
+        wp_safe_redirect(add_query_arg(array('page' => self::MENU_SLUG, 'tab' => self::TAB_LEDGER, 'ledger_import' => $token), admin_url('admin.php')));
+        exit;
+    }
+
+    /** Commit the exact preview the operator reviewed. */
+    public static function handleLedgerImportConfirm(): void {
+        if (!current_user_can('dzn_manage_cash_ledger')) wp_die('Forbidden', 403);
+        check_admin_referer('dzn_finance_ledger_import_confirm');
+        $token = sanitize_text_field(wp_unslash((string) ($_POST['import_token'] ?? '')));
+        $stored = $token !== '' ? get_transient('dzn_ledger_import_' . $token) : false;
+        if (!is_array($stored) || (int) ($stored['user'] ?? 0) !== get_current_user_id() || !is_array($stored['rows'] ?? null)) {
+            self::ledgerImportRedirect(array('ledger_import_error' => 'This import preview has expired. Upload the CSV again.'));
+        }
+        $result = (new LedgerCsvImportService())->commit($stored['rows'], (string) ($stored['hash'] ?? ''), (string) ($stored['label'] ?? 'ledger.csv'));
+        delete_transient('dzn_ledger_import_' . $token);
+        $args = array(
+            'ledger_import_result' => $result['failed'] > 0 ? 'partial' : 'recorded',
+            'ledger_import_recorded' => $result['recorded'],
+            'ledger_import_already' => $result['already'],
+            'ledger_import_skipped' => $result['skipped'],
+            'ledger_import_failed' => $result['failed'],
+        );
+        if ($result['errors']) $args['ledger_import_error'] = implode(' ', array_slice($result['errors'], 0, 3));
+        self::ledgerImportRedirect($args);
+    }
+
+    public static function handleLedgerImportTemplate(): void {
+        if (!current_user_can('dzn_manage_cash_ledger')) wp_die('Forbidden', 403);
+        check_admin_referer('dzn_finance_ledger_import_template');
+        nocache_headers();
+        header('Content-Type: text/csv; charset=UTF-8');
+        header('Content-Disposition: attachment; filename="delnavazan-ledger-import-template.csv"');
+        echo "\xEF\xBB\xBF" . LedgerCsvImportService::template();
+        exit;
+    }
+
+    private static function ledgerImportRedirect(array $args): void {
+        $args = array_merge(array('page' => self::MENU_SLUG, 'tab' => self::TAB_LEDGER), $args);
+        wp_safe_redirect(add_query_arg($args, admin_url('admin.php')));
         exit;
     }
 
@@ -1554,6 +1634,8 @@ final class FinanceAdminController {
         self::pagination($data, self::TAB_LEDGER, $filters);
         if (current_user_can('dzn_manage_cash_ledger')) {
             self::manualEntryForm();
+            self::ledgerImportForm();
+            self::ledgerImportPreview(self::query('ledger_import'));
             echo '<p><a class="button" href="' . esc_url(admin_url('admin.php?page=dzn-finance-cashbook')) . '">Open the full cashbook for transfers, statement comparisons and reversals</a></p>';
         }
         if (current_user_can('dzn_view_cash_ledger')) {
@@ -2509,6 +2591,59 @@ final class FinanceAdminController {
         echo '<table class="form-table"><tbody><tr><th><label for="finance-ledger-account">Account</label></th><td><select id="finance-ledger-account" name="account_key"><option value="australia">Australia account (AUD)</option><option value="iran">Iran account (TOM)</option></select><p class="description">AUD entries belong in Australia; TOM entries belong in Iran. The account keeps its own currency.</p></td></tr><tr><th><label for="finance-ledger-kind">What happened</label></th><td><select id="finance-ledger-kind" name="transaction_kind"><option value="income">Money in — received</option><option value="expense">Money out — paid</option><option value="opening_balance">Opening balance</option><option value="balance_adjustment">Balance correction</option></select></td></tr><tr><th><label for="finance-ledger-date">Date</label></th><td><input id="finance-ledger-date" type="date" name="transaction_date" required max="' . esc_attr(gmdate('Y-m-d')) . '" value="' . esc_attr(gmdate('Y-m-d')) . '"></td></tr><tr><th><label for="finance-ledger-amount">Amount</label></th><td><input id="finance-ledger-amount" name="amount" inputmode="decimal" required placeholder="For example 125.50 or 98,000,000"><p class="description">Australian dollars allow cents; Tomans are whole numbers.</p></td></tr><tr><th><label for="finance-ledger-category">Category</label></th><td><input id="finance-ledger-category" name="category" maxlength="100" list="finance-ledger-categories" placeholder="For example Student payments or Rent"></td></tr><tr><th><label for="finance-ledger-description">Description</label></th><td><input id="finance-ledger-description" class="large-text" name="description" required maxlength="500" placeholder="What this money was for"></td></tr><tr><th><label for="finance-ledger-counterparty">Vendor / payer</label></th><td><input id="finance-ledger-counterparty" class="large-text" name="counterparty" maxlength="191" placeholder="Who paid or who was paid"><p class="description">Optional. Useful for invoice-based payments and reconciliation.</p></td></tr><tr><th><label for="finance-ledger-invoice">Invoice reference</label></th><td><input id="finance-ledger-invoice" class="large-text" name="invoice_reference" maxlength="191" placeholder="Invoice or bill number"><label for="finance-ledger-due">Due date</label> <input id="finance-ledger-due" type="date" name="due_date"><p class="description">Optional invoice details; they appear with the ledger row.</p></td></tr><tr><th><label for="finance-ledger-direction">Adjustment direction</label></th><td><select id="finance-ledger-direction" name="adjustment_direction"><option value="increase">Increase balance</option><option value="decrease">Decrease balance</option></select> <label for="finance-ledger-reason">Reason</label> <select id="finance-ledger-reason" name="reason_code"><option value="data_entry_correction">Data entry correction</option><option value="opening_balance">Opening balance correction</option><option value="balance_reconciliation">Statement review</option><option value="other_reviewed_correction">Other reviewed correction</option></select><p class="description">Used only for a balance correction.</p></td></tr><tr><th><label for="finance-ledger-evidence">Evidence reference</label></th><td><input id="finance-ledger-evidence" class="large-text" name="evidence_reference" required maxlength="191" placeholder="Receipt, statement, invoice or transfer reference"><input type="hidden" name="evidence_channel" value="staff_record"><p class="description">Required for every manual entry. The reference is kept with a one-way digest.</p></td></tr></tbody></table><button class="button button-primary">Record ledger entry</button></form></details>';
     }
 
+    private static function ledgerImportForm(): void {
+        echo '<details class="dzn-finance-settings-section"><summary><strong>Import entries from a CSV</strong></summary><p>Upload a CSV, review every row, then confirm. Nothing is written from the upload alone. The import uses the same append-only ledger command as a manual entry, so re-uploading the same file does not post it twice. Duplicate-looking rows are skipped and reported.</p>';
+        echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" enctype="multipart/form-data">'
+            . '<input type="hidden" name="action" value="dzn_finance_ledger_import">'
+            . wp_nonce_field('dzn_finance_ledger_import', '_wpnonce', true, false)
+            . '<input type="file" name="ledger_csv" accept=".csv,text/csv" required> '
+            . '<button class="button button-primary">Preview CSV</button></form>';
+        echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" style="display:inline;margin-inline-start:8px">'
+            . '<input type="hidden" name="action" value="dzn_finance_ledger_import_template">'
+            . wp_nonce_field('dzn_finance_ledger_import_template', '_wpnonce', true, false)
+            . '<button class="button">Download CSV template</button></form>';
+        echo '<p class="description">Required columns: <code>account</code> (australia or iran), <code>type</code> (income or expense), <code>date</code> (YYYY-MM-DD), <code>amount</code> and <code>description</code>. Optional: category, counterparty, invoice_reference, due_date and evidence_reference. AUD allows cents; TOM is whole numbers. Dates cannot be in the future.</p></details>';
+    }
+
+    private static function ledgerImportPreview(string $token): void {
+        $token = trim($token);
+        if ($token === '') return;
+        $stored = get_transient('dzn_ledger_import_' . $token);
+        if (!is_array($stored) || (int) ($stored['user'] ?? 0) !== get_current_user_id() || !is_array($stored['rows'] ?? null)) {
+            echo '<div class="notice notice-error"><p>This import preview has expired. Upload the CSV again.</p></div>';
+            return;
+        }
+        $preview = (new LedgerCsvImportService())->preview($stored['rows']);
+        echo '<section class="dzn-finance-settings-section" style="margin-top:12px"><h3>Review CSV import · ' . esc_html((string) ($stored['label'] ?? 'ledger.csv')) . '</h3>';
+        echo '<p><strong>' . esc_html((string) $preview['valid']) . '</strong> ready to record, <strong>' . esc_html((string) $preview['duplicates']) . '</strong> duplicate' . ($preview['duplicates'] === 1 ? '' : 's') . ', <strong>' . esc_html((string) $preview['invalid']) . '</strong> with errors. Only ready rows are recorded.</p>';
+        if ($preview['errors']) echo '<div class="notice notice-warning inline"><p>' . esc_html(implode(' ', $preview['errors'])) . '</p></div>';
+        echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>Row</th><th>Date</th><th>Account</th><th>Type</th><th>Amount</th><th>Description</th><th>Status</th></tr></thead><tbody>';
+        foreach ($preview['rows'] as $row) {
+            $input = $row['input'];
+            $account = (string) ($input['account_key'] ?? '');
+            $currency = isset(OperationalCashRule::ACCOUNTS[$account]) ? (string) OperationalCashRule::ACCOUNTS[$account]['currency'] : '';
+            $amount = (int) ($row['amount_minor'] ?? 0) > 0 && $currency !== ''
+                ? OperationalCashRule::format((int) $row['amount_minor'], $currency)
+                : (string) ($input['amount'] ?? '');
+            $status = $row['errors'] ? '<span class="dzn-finance-pill">Error</span><br><small>' . esc_html(implode(' ', $row['errors'])) . '</small>'
+                : ($row['duplicate_of'] !== null ? '<span class="dzn-finance-pill">Duplicate</span><br><small>' . esc_html((string) $row['duplicate_of']) . '</small>'
+                    : '<span class="dzn-finance-pill">Ready</span>');
+            echo '<tr><td>' . esc_html((string) $row['line']) . '</td><td>' . esc_html((string) ($input['transaction_date'] ?? '')) . '</td><td>' . esc_html($account) . '</td><td>' . esc_html((string) ($input['transaction_kind'] ?? '')) . '</td><td>' . esc_html($amount) . '</td><td>' . esc_html((string) ($input['description'] ?? '')) . '</td><td>' . $status . '</td></tr>';
+        }
+        echo '</tbody></table>';
+        if ($preview['valid'] > 0) {
+            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" style="margin-top:10px">'
+                . '<input type="hidden" name="action" value="dzn_finance_ledger_import_confirm">'
+                . '<input type="hidden" name="import_token" value="' . esc_attr($token) . '">'
+                . wp_nonce_field('dzn_finance_ledger_import_confirm', '_wpnonce', true, false)
+                . '<button class="button button-primary">Record ' . esc_html((string) $preview['valid']) . ' reviewed row' . ($preview['valid'] === 1 ? '' : 's') . '</button> '
+                . '<a class="button-link" href="' . esc_url(self::tabUrl(self::TAB_LEDGER)) . '">Cancel</a></form>';
+        } else {
+            echo '<p><a class="button" href="' . esc_url(self::tabUrl(self::TAB_LEDGER)) . '">Cancel import</a></p>';
+        }
+        echo '</section>';
+    }
+
     private static function exportButton(string $type, string $label): void {
         if (!current_user_can('dzn_view_finance_authority') && !current_user_can('dzn_view_payment_execution_authority') && !current_user_can('dzn_view_recurring_authority')) return;
         echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" style="display:inline;margin-inline-start:8px">'
@@ -2775,6 +2910,19 @@ final class FinanceAdminController {
             'not-recorded' => array('error', 'The ledger entry was not recorded. Review the account history before retrying.'),
         );
         if (isset($cashbookMessages[$cashbook])) echo '<div class="notice notice-' . esc_attr($cashbookMessages[$cashbook][0]) . ' is-dismissible"><p>' . esc_html($cashbookMessages[$cashbook][1]) . '</p></div>';
+        $importState = self::query('ledger_import_result');
+        if ($importState !== '') {
+            $recorded = absint(self::query('ledger_import_recorded'));
+            $already = absint(self::query('ledger_import_already'));
+            $skipped = absint(self::query('ledger_import_skipped'));
+            $failed = absint(self::query('ledger_import_failed'));
+            $detail = self::query('ledger_import_error');
+            $summary = $recorded . ' recorded, ' . $already . ' already recorded, ' . $skipped . ' skipped, ' . $failed . ' failed.';
+            $text = ($importState === 'partial' ? 'The CSV import finished with some rows unrecorded. ' : 'The CSV import finished. ') . $summary . ($detail !== '' ? ' ' . $detail : '');
+            echo '<div class="notice notice-' . ($failed > 0 ? 'warning' : 'success') . ' is-dismissible"><p>' . esc_html($text) . '</p></div>';
+        }
+        $importError = self::query('ledger_import_error');
+        if ($importError !== '' && $importState === '') echo '<div class="notice notice-error is-dismissible"><p>' . esc_html($importError) . '</p></div>';
         $stripe = self::query('stripe_result');
         if ($stripe !== '') {
             $stripeMessages = array(

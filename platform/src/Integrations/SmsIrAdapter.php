@@ -22,7 +22,7 @@ final class SmsIrAdapter {
     /**
      * Event-owned SMS hand-off.
      *
-     * Every event is mapped to one of the two approved SMS.ir templates. When the matching provider
+     * Every event is mapped to its reviewed SMS.ir template. When the matching provider
      * template id is configured, the adapter sends through SMS.ir's template endpoint with named
      * parameters; otherwise it sends the exact approved body through the bulk endpoint. Manual sends
      * and explicit tests keep the body they supply and never use an event mapping.
@@ -45,10 +45,7 @@ final class SmsIrAdapter {
     }
 
     private function templateId(string $templateKey): int {
-        $field = $templateKey === SmsIrTemplateRegistry::INTRO_BOOKING
-            ? 'template_intro_booking_id'
-            : 'template_account_referral_id';
-        return (int)$this->settings->value('sms_ir', $field);
+        return (int)$this->settings->value('sms_ir', SmsIrTemplateRegistry::settingsField($templateKey));
     }
 
     private function deliver(string $to, string $text, int $notificationId): array {

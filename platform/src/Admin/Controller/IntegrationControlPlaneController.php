@@ -8,6 +8,7 @@ use Delnavazan\Platform\Core\Infrastructure\Repository\{CommercialPaymentReposit
 use Delnavazan\Platform\Integrations\Payment\Stripe\StripeEventTranslator;
 use Delnavazan\Platform\Integrations\IntegrationTestRunner;
 use Delnavazan\Platform\Integrations\Notifications\NotificationCatalogue;
+use Delnavazan\Platform\Integrations\Notifications\SmsIrTemplateRegistry;
 use Delnavazan\Platform\Integrations\Notifications\TelnyxConfiguration;
 use Delnavazan\Platform\Integrations\Notifications\TelnyxConfigurationService;
 use Delnavazan\Platform\Integrations\Notifications\TelnyxTemplateDiscoveryService;
@@ -518,8 +519,18 @@ final class IntegrationControlPlaneController {
             echo '<h2>SMS provider routing</h2><p>Iranian mobile numbers default to SMS.ir; other numbers default to Telnyx. Each SMS uses only its selected provider. SMS.ir remains unavailable until its account credentials and sender are configured. No automatic provider or WhatsApp fallback.</p>';
             echo '<p><strong>Current preferences:</strong> Iran: '.esc_html($routing['iran']).' · International: '.esc_html($routing['international']).'</p>';
         }
-        if($provider==='sms_ir')echo '<h2>SMS.ir connection</h2><p>SMS.ir is an independent provider. Credentials are write-only, readiness is provider-specific, and a failed or unavailable SMS.ir connection never switches a destination to Telnyx.</p><p>The two optional template IDs map the approved account-referral and new-intro-booking templates. When an ID is set, event SMS uses the SMS.ir template endpoint with named parameters; when it is blank, the exact approved body is sent through the bulk endpoint. Manual sends and tests always use the body entered in the form.</p>';
-        if($provider==='sms_ir')echo '<p><strong>The two approved SMS.ir templates:</strong> the account-referral template (<em>please check your account</em>) is used for every teacher event except a new intro request; the new-intro template (<em>you have a new request</em>) is used for <code>booking.new.teacher</code>. Enter their template IDs below; the adapter uses the template endpoint when an ID is present and the exact approved body otherwise.</p>';
+        if($provider==='sms_ir')echo '<h2>SMS.ir connection</h2><p>SMS.ir is an independent provider. Credentials are write-only, readiness is provider-specific, and a failed or unavailable SMS.ir connection never switches a destination to Telnyx.</p><p>Each optional template ID maps one approved event body. When an ID is set, the SMS for that event uses the SMS.ir template endpoint with named parameters; when it is blank, the exact approved body is sent through the bulk endpoint. Manual sends and tests always use the body entered in the form.</p>';
+        if($provider==='sms_ir'){
+            echo '<p><strong>The approved SMS.ir templates:</strong> the account-referral template (<em>please check your account</em>) covers events without a dedicated body. Teacher events each have their own reviewed body: new booking, introductory cancellation, class cancellation, absence notice, lesson-change proposed and declined, and replacement session proposed, accepted, declined and cancelled. Enter a template ID beside each body you have created in SMS.ir; the adapter uses the template endpoint when an ID is present and the exact approved body otherwise.</p>';
+            if(class_exists(SmsIrTemplateRegistry::class)){
+                echo '<table class="widefat striped"><thead><tr><th>Template</th><th>Events</th><th>Approved body</th><th>Provider ID</th></tr></thead><tbody>';
+                foreach(SmsIrTemplateRegistry::definitions() as $key=>$definition){
+                    $events=$definition['events']==='*'?'Every other event':implode(', ',(array)$definition['events']);
+                    echo '<tr><td><code dir="ltr">'.esc_html((string)$key).'</code><br>'.esc_html((string)$definition['label']).'</td><td><code dir="ltr">'.esc_html($events).'</code></td><td><pre dir="rtl" lang="fa" style="white-space:pre-wrap;margin:0">'.esc_html((string)$definition['body']).'</pre></td><td><code dir="ltr">'.esc_html(SmsIrTemplateRegistry::settingsField((string)$key)).'</code></td></tr>';
+                }
+                echo '</tbody></table>';
+            }
+        }
         if($provider==='whatsapp'){
             echo '<h2>WhatsApp via Telnyx and Meta WABA</h2><p>These are the existing WhatsApp provider fields. Saved values are preserved and secrets remain write-only. The fields below describe provider configuration only and never enable a send by themselves.</p>';
             echo '<div class="notice notice-warning inline"><p><strong>Twilio WhatsApp is not implemented in this platform.</strong> No Twilio WhatsApp credentials are read, stored or validated here, and this page cannot enable a Twilio WhatsApp send. The configured WhatsApp route uses Telnyx and approved Meta WABA templates.</p></div>';

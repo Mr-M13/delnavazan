@@ -49,12 +49,12 @@ the live site before any delivery channel is switched on.
 | Event key | Notification | Recipient | Category | Authority | Implementation | Channels | Copy | Provider | Review |
 |---|---|---|---|---|---|---|---|---|---|
 | `attendance.absence_reported.admin` | Student Absence Report | admin | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: no Meta template; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
-| `attendance.absence_reported.teacher` | Student Absence Notice | teacher | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: no Meta template; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
+| `attendance.absence_reported.teacher` | Student Absence Notice | teacher | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: no Meta template; SMS: Teacher · student absence notice (approved SMS.ir template); Email: shell provider | — |
 | `booking.cancelled.student` | Intro Cancelled | student | booking | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
-| `booking.cancelled.teacher` | Intro Cancelled | teacher | booking | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: no Meta template; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
+| `booking.cancelled.teacher` | Intro Cancelled | teacher | booking | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: no Meta template; SMS: Teacher · introductory lesson cancelled (approved SMS.ir template); Email: shell provider | — |
 | `booking.confirmed.student` | Intro Lesson Confirmed | student | booking | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
 | `booking.intro_reminder.student` | Intro Class Reminder | student | booking | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
-| `booking.new.teacher` | New Booking for Teacher | teacher | booking | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: New intro booking request (approved SMS.ir template); Email: shell provider | — |
+| `booking.new.teacher` | New Booking for Teacher | teacher | booking | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Teacher · new booking request (approved SMS.ir template); Email: shell provider | — |
 | `booking.payment_unreconciled.admin` | Intro Payment Captured After Closure | admin | booking | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: no Meta template; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
 | `booking.referral.admin` | Intro Booking Needs Coordination | admin | booking | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: no Meta template; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
 | `booking.rescheduled.student` | Intro Lesson Rescheduled | student | booking | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
@@ -86,23 +86,23 @@ the live site before any delivery channel is switched on.
 | `reschedule.change.failed.admin` | Admin · Lesson Change · Proposal Closed | admin | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: no Meta template; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
 | `reschedule.change.proposed.admin` | Admin · Lesson Change · Proposal Created | admin | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: no Meta template; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
 | `reschedule.change.proposed.student` | Lesson Change · Proposed · Student | student | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
-| `reschedule.change.proposed.teacher` | Lesson Change · Proposed · Teacher | teacher | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
+| `reschedule.change.proposed.teacher` | Lesson Change · Proposed · Teacher | teacher | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Teacher · lesson change proposed (approved SMS.ir template); Email: shell provider | — |
 | `reschedule.change.rejected.admin` | Admin · Lesson Change · Proposal Rejected | admin | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: no Meta template; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
 | `reschedule.change.rejected.student` | Lesson Change · Rejected · Student | student | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
-| `reschedule.change.rejected.teacher` | Lesson Change · Rejected · Teacher | teacher | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
+| `reschedule.change.rejected.teacher` | Lesson Change · Rejected · Teacher | teacher | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Teacher · lesson change declined (approved SMS.ir template); Email: shell provider | — |
 | `reschedule.replacement.accepted.admin` | Admin · Replacement Session · Proposal Accepted | admin | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: no Meta template; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
 | `reschedule.replacement.accepted.student` | Replacement Session · Accepted · Student | student | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
-| `reschedule.replacement.accepted.teacher` | Replacement Session · Accepted · Teacher | teacher | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
+| `reschedule.replacement.accepted.teacher` | Replacement Session · Accepted · Teacher | teacher | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Teacher · replacement session accepted (approved SMS.ir template); Email: shell provider | — |
 | `reschedule.replacement.cancelled.admin` | Admin · Replacement Session · Proposal Cancelled | admin | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: no Meta template; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
 | `reschedule.replacement.cancelled.student` | Replacement Session · Cancelled · Student | student | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
-| `reschedule.replacement.cancelled.teacher` | Replacement Session · Cancelled · Teacher | teacher | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
+| `reschedule.replacement.cancelled.teacher` | Replacement Session · Cancelled · Teacher | teacher | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Teacher · replacement session cancelled (approved SMS.ir template); Email: shell provider | — |
 | `reschedule.replacement.failed.admin` | Admin · Replacement Session · Proposal Closed | admin | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: no Meta template; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
 | `reschedule.replacement.proposed.admin` | Admin · Replacement Session · Proposal Created | admin | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: no Meta template; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
 | `reschedule.replacement.proposed.student` | Replacement Session · Proposed · Student | student | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
-| `reschedule.replacement.proposed.teacher` | Replacement Session · Proposed · Teacher | teacher | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
+| `reschedule.replacement.proposed.teacher` | Replacement Session · Proposed · Teacher | teacher | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Teacher · replacement session proposed (approved SMS.ir template); Email: shell provider | — |
 | `reschedule.replacement.rejected.admin` | Admin · Replacement Session · Proposal Rejected | admin | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: no Meta template; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
 | `reschedule.replacement.rejected.student` | Replacement Session · Rejected · Student | student | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
-| `reschedule.replacement.rejected.teacher` | Replacement Session · Rejected · Teacher | teacher | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
+| `reschedule.replacement.rejected.teacher` | Replacement Session · Rejected · Teacher | teacher | lesson | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: registry entry, approval unverified; SMS: Teacher · replacement session declined (approved SMS.ir template); Email: shell provider | — |
 | `system.inbox_check.admin` | Portal Notification Check | admin | account | queue | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: no Meta template; SMS: Account referral (approved SMS.ir template); Email: shell provider | — |
 | `teacher.invitation_issued.teacher` | Teacher Invitation | teacher | security | dedicated | implemented | website, email, whatsapp, sms | complete (fa + en) | WhatsApp: no Meta template; SMS: dedicated secure route; Email: shell provider | security, dedicated_authority |
 
@@ -162,11 +162,38 @@ the exact approved body through the bulk endpoint.
 | Template key | Label | Variables | Events |
 |---|---|---|---|
 | `account_referral` | Account referral | name | every SMS event |
-| `intro_booking_request` | New intro booking request | name | `booking.new.teacher` |
+| `teacher_new_booking` | Teacher · new booking request | course, student, when, response_window, teacher_portal_url | `booking.new.teacher` |
+| `teacher_intro_cancelled` | Teacher · introductory lesson cancelled | course, student, when | `booking.cancelled.teacher` |
+| `teacher_class_cancelled` | Teacher · class cancelled | course, student, when | `lesson.cancelled.teacher` |
+| `teacher_absence_notice` | Teacher · student absence notice | student, course, when | `attendance.absence_reported.teacher` |
+| `teacher_change_proposed` | Teacher · lesson change proposed | when, teacher_portal_url | `reschedule.change.proposed.teacher` |
+| `teacher_change_rejected` | Teacher · lesson change declined | when | `reschedule.change.rejected.teacher` |
+| `teacher_replacement_proposed` | Teacher · replacement session proposed | when, teacher_portal_url | `reschedule.replacement.proposed.teacher` |
+| `teacher_replacement_accepted` | Teacher · replacement session accepted | when, teacher_portal_url | `reschedule.replacement.accepted.teacher` |
+| `teacher_replacement_rejected` | Teacher · replacement session declined | when | `reschedule.replacement.rejected.teacher` |
+| `teacher_replacement_cancelled` | Teacher · replacement session cancelled | teacher_portal_url | `reschedule.replacement.cancelled.teacher` |
 
 `account_referral`: دلنوازان: #NAME# عزیز، لطفا به حساب کاربری خود مراجعه کنید.
 
-`intro_booking_request`: دلنوازان: #NAME# عزیز / شما یک درخواست جدید دارید
+`teacher_new_booking`: دلنوازان: درخواست تازه #COURSE# با #STUDENT# در #WHEN#. مهلت پاسخ #RESPONSE_WINDOW#. پرتال مدرس: #TEACHER_PORTAL_URL#
+
+`teacher_intro_cancelled`: دلنوازان: کلاس آشنایی #COURSE# با #STUDENT# در #WHEN# لغو شد.
+
+`teacher_class_cancelled`: دلنوازان: کلاس «#COURSE#» شما با #STUDENT# در #WHEN# لغو شد.
+
+`teacher_absence_notice`: دلنوازان: #STUDENT# برای کلاس «#COURSE#» در #WHEN# اطلاع غیبت فرستاده است.
+
+`teacher_change_proposed`: دلنوازان: تغییر زمان کلاس — درخواست ثبت شد. زمان پیشنهادی: #WHEN#. تا پاسخ هنرجو قطعی نیست. — #TEACHER_PORTAL_URL#
+
+`teacher_change_rejected`: دلنوازان: هنرجو زمان #WHEN# را رد کرد و تغییر زمان کلاس لغو شد.
+
+`teacher_replacement_proposed`: دلنوازان: جلسهٔ جبرانی — درخواست ثبت شد. زمان پیشنهادی: #WHEN#. تا پاسخ هنرجو قطعی نیست. — #TEACHER_PORTAL_URL#
+
+`teacher_replacement_accepted`: دلنوازان: هنرجو جلسهٔ جبرانی را برای #WHEN# پذیرفت. پرتال مدرس: #TEACHER_PORTAL_URL#
+
+`teacher_replacement_rejected`: دلنوازان: هنرجو زمان #WHEN# را رد کرد و جلسهٔ جبرانی لغو شد.
+
+`teacher_replacement_cancelled`: دلنوازان: پیشنهاد جلسهٔ جبرانی توسط مدیر لغو شد. پرتال مدرس: #TEACHER_PORTAL_URL#
 
 ## 5. Outstanding review
 

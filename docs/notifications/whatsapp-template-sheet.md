@@ -7,7 +7,7 @@ manifest it references.
 ## Source of truth
 
 The machine-readable manifest is `deployment/notifications/whatsapp-templates.json`
-(40 templates). Every entry is `language: fa`, `category: UTILITY` (transactional only),
+(31 templates). Every entry is `language: fa`, `category: UTILITY` (transactional only),
 with a positional `{{1}}…{{n}}` body derived from the catalogue's reviewed Persian WhatsApp copy and a
 synthetic Persian `samples` object. The body ends with the static sign-off `— دلنوازان` after the
 last parameter: Meta refuses a template that begins or ends with a parameter (error 2388299). The
@@ -75,57 +75,47 @@ override: correct the provider template in Telnyx, wait for approval, then refre
 
 ## Template table (name → event → audience → positional variables)
 
+Generated from `deployment/notifications/whatsapp-templates.json`; the full copy inventory lives in `platform/docs/NOTIFICATION-TEMPLATE-INVENTORY.md`.
+
 | Template name | Event key | Audience | Positional variables |
 |---|---|---|---|
-| `delnavazan_intro_confirmed_v2_fa` | `booking.confirmed.student` | student | `{{1}}`=name, `{{2}}`=course, `{{3}}`=teacher, `{{4}}`=when, `{{5}}`=portal_url |
+| `delnavazan_intro_confirmed_v4_fa` | `booking.confirmed.student` | student | `{{1}}`=name, `{{2}}`=course, `{{3}}`=teacher, `{{4}}`=when, `{{5}}`=portal_url |
 | `delnavazan_intro_cancelled_fa` | `booking.cancelled.student` | student | `{{1}}`=name, `{{2}}`=course, `{{3}}`=teacher, `{{4}}`=when, `{{5}}`=portal_url |
-| `delnavazan_intro_declined_fa` | `booking.declined.student` | student | `{{1}}`=name, `{{2}}`=teacher, `{{3}}`=course, `{{4}}`=portal_url |
-| `delnavazan_intro_rescheduled_fa` | `booking.rescheduled.student` | student | `{{1}}`=name, `{{2}}`=course, `{{3}}`=teacher, `{{4}}`=when, `{{5}}`=portal_url |
+| `delnavazan_intro_rescheduled_v2_fa` | `booking.rescheduled.student` | student | `{{1}}`=name, `{{2}}`=course, `{{3}}`=teacher, `{{4}}`=when, `{{5}}`=portal_url |
+| `delnavazan_admin_new_intro_v4_fa` | `booking.submitted.admin` | admin | `{{1}}`=booking_reference, `{{2}}`=instrument, `{{3}}`=learner_name, `{{4}}`=requested_time, `{{5}}`=queue_url |
+| `delnavazan_intro_reminder_v3_fa` | `booking.intro_reminder.student` | student | `{{1}}`=name, `{{2}}`=instrument, `{{3}}`=teacher, `{{4}}`=when, `{{5}}`=timezone, `{{6}}`=portal_url |
 | `delnavazan_teacher_new_booking_v2_fa` | `booking.new.teacher` | teacher | `{{1}}`=teacher, `{{2}}`=course, `{{3}}`=student, `{{4}}`=when, `{{5}}`=response_window, `{{6}}`=teacher_portal_url |
-| `delnavazan_booking_confirmation_v2_fa` | `booking.requested.student` | student | `{{1}}`=name, `{{2}}`=course, `{{3}}`=when, `{{4}}`=portal_url |
-| `delnavazan_class_access_v2_fa` | `lesson.access.student` | student | `{{1}}`=name, `{{2}}`=course, `{{3}}`=teacher, `{{4}}`=when, `{{5}}`=portal_url |
-| `delnavazan_class_cancelled_v2_fa` | `lesson.cancelled.student` | student | `{{1}}`=name, `{{2}}`=course, `{{3}}`=teacher, `{{4}}`=when, `{{5}}`=portal_url |
-| `delnavazan_class_reminder_v2_fa` | `lesson.reminder.student` | student | `{{1}}`=name, `{{2}}`=course, `{{3}}`=teacher, `{{4}}`=when, `{{5}}`=portal_url |
-| `delnavazan_payment_failed_student_fa` | `payment.failed.student` | student | `{{1}}`=name, `{{2}}`=course, `{{3}}`=amount, `{{4}}`=portal_url |
-| `delnavazan_payment_received_v2_fa` | `payment.recovered.student` | student | `{{1}}`=name, `{{2}}`=course, `{{3}}`=amount, `{{4}}`=paid_date, `{{5}}`=portal_url |
-| `delnavazan_enrolment_confirmation_v2_fa` | `post_intro.activated.student` | student | `{{1}}`=name, `{{2}}`=course, `{{3}}`=teacher, `{{4}}`=portal_url |
-| `delnavazan_refund_resolved_student_v2_fa` | `refund.resolved.student` | student | `{{1}}`=name, `{{2}}`=amount, `{{3}}`=portal_url |
-| `delnavazan_refund_review_required_student_v2_fa` | `refund.review_required.student` | student | `{{1}}`=name, `{{2}}`=amount, `{{3}}`=portal_url |
-| `delnavazan_renewal_automatic_charged_student_v2_fa` | `renewal.automatic_charged.student` | student | `{{1}}`=name, `{{2}}`=course, `{{3}}`=amount, `{{4}}`=paid_date, `{{5}}`=portal_url |
-| `delnavazan_renewal_automatic_failed_student_v2_fa` | `renewal.automatic_failed.student` | student | `{{1}}`=name, `{{2}}`=course, `{{3}}`=amount, `{{4}}`=due_date, `{{5}}`=portal_url |
-| `delnavazan_renewal_reminder_v2_fa` | `renewal.automatic_upcoming.student` | student | `{{1}}`=name, `{{2}}`=course, `{{3}}`=due_date, `{{4}}`=amount, `{{5}}`=portal_url |
-| `delnavazan_renewal_guarantee_deadline_approaching_student_v2_fa` | `renewal.guarantee_deadline_approaching.student` | student | `{{1}}`=name, `{{2}}`=course, `{{3}}`=due_date, `{{4}}`=amount, `{{5}}`=portal_url |
-| `delnavazan_payment_due_v2_fa` | `renewal.manual_payment_required.student` | student | `{{1}}`=name, `{{2}}`=course, `{{3}}`=amount, `{{4}}`=due_date, `{{5}}`=portal_url |
-| `delnavazan_renewal_term_lapsed_student_v2_fa` | `renewal.term_lapsed.student` | student | `{{1}}`=name, `{{2}}`=course, `{{3}}`=portal_url |
-| `delnavazan_class_rescheduled_v2_fa` | `reschedule.change.accepted.student` | student | `{{1}}`=name, `{{2}}`=when, `{{3}}`=timezone, `{{4}}`=portal_url |
-| `delnavazan_teacher_schedule_change_v2_fa` | `reschedule.change.accepted.teacher` | teacher | `{{1}}`=teacher, `{{2}}`=when, `{{3}}`=timezone, `{{4}}`=teacher_portal_url |
-| `delnavazan_reschedule_change_cancelled_student_fa` | `reschedule.change.cancelled.student` | student | `{{1}}`=name, `{{2}}`=portal_url |
-| `delnavazan_reschedule_change_cancelled_teacher_fa` | `reschedule.change.cancelled.teacher` | teacher | `{{1}}`=teacher, `{{2}}`=teacher_portal_url |
-| `delnavazan_reschedule_change_failed_student_fa` | `reschedule.change.failed.student` | student | `{{1}}`=name, `{{2}}`=portal_url |
-| `delnavazan_reschedule_change_failed_teacher_fa` | `reschedule.change.failed.teacher` | teacher | `{{1}}`=teacher, `{{2}}`=teacher_portal_url |
-| `delnavazan_reschedule_request_v2_fa` | `reschedule.change.proposed.student` | student | `{{1}}`=name, `{{2}}`=when, `{{3}}`=timezone, `{{4}}`=portal_url |
+| `delnavazan_class_cancelled_v3_fa` | `lesson.cancelled.student` | student | `{{1}}`=name, `{{2}}`=course, `{{3}}`=teacher, `{{4}}`=when, `{{5}}`=portal_url |
+| `delnavazan_class_reminder_v3_fa` | `lesson.reminder.student` | student | `{{1}}`=name, `{{2}}`=course, `{{3}}`=teacher, `{{4}}`=when, `{{5}}`=portal_url |
+| `delnavazan_payment_failed_student_v2_fa` | `payment.failed.student` | student | `{{1}}`=name, `{{2}}`=course, `{{3}}`=amount, `{{4}}`=portal_url |
+| `delnavazan_payment_received_v3_fa` | `payment.recovered.student` | student | `{{1}}`=name, `{{2}}`=course, `{{3}}`=amount, `{{4}}`=paid_date, `{{5}}`=portal_url |
+| `delnavazan_enrolment_ready_v4_fa` | `post_intro.invitation.student` | student | `{{1}}`=name, `{{2}}`=course, `{{3}}`=teacher, `{{4}}`=portal_url |
+| `delnavazan_term_renewal_reminder_v3_fa` | `renewal.reminder.student` | student | `{{1}}`=name, `{{2}}`=remaining_sessions, `{{3}}`=course, `{{4}}`=teacher, `{{5}}`=instalment_note, `{{6}}`=term_end_date, `{{7}}`=payment_url, `{{8}}`=portal_url |
+| `delnavazan_enrolment_confirmation_v3_fa` | `post_intro.activated.student` | student | `{{1}}`=name, `{{2}}`=course, `{{3}}`=teacher, `{{4}}`=portal_url |
+| `delnavazan_refund_resolved_student_v3_fa` | `refund.resolved.student` | student | `{{1}}`=name, `{{2}}`=amount, `{{3}}`=portal_url |
+| `delnavazan_refund_review_required_student_v3_fa` | `refund.review_required.student` | student | `{{1}}`=name, `{{2}}`=amount, `{{3}}`=portal_url |
+| `delnavazan_renewal_guarantee_deadline_approaching_student_v3_fa` | `renewal.guarantee_deadline_approaching.student` | student | `{{1}}`=name, `{{2}}`=course, `{{3}}`=due_date, `{{4}}`=amount, `{{5}}`=portal_url |
+| `delnavazan_payment_due_v3_fa` | `renewal.manual_payment_required.student` | student | `{{1}}`=name, `{{2}}`=course, `{{3}}`=amount, `{{4}}`=due_date, `{{5}}`=portal_url |
+| `delnavazan_renewal_term_lapsed_student_v4_fa` | `renewal.term_lapsed.student` | student | `{{1}}`=name, `{{2}}`=course, `{{3}}`=portal_url |
+| `delnavazan_reschedule_request_v3_fa` | `reschedule.change.proposed.student` | student | `{{1}}`=name, `{{2}}`=when, `{{3}}`=timezone, `{{4}}`=portal_url |
 | `delnavazan_reschedule_change_proposed_teacher_fa` | `reschedule.change.proposed.teacher` | teacher | `{{1}}`=teacher, `{{2}}`=when, `{{3}}`=timezone, `{{4}}`=teacher_portal_url |
-| `delnavazan_reschedule_rejected_v2_fa` | `reschedule.change.rejected.student` | student | `{{1}}`=name, `{{2}}`=when, `{{3}}`=portal_url |
+| `delnavazan_reschedule_rejected_v3_fa` | `reschedule.change.rejected.student` | student | `{{1}}`=name, `{{2}}`=when, `{{3}}`=portal_url |
 | `delnavazan_reschedule_change_rejected_teacher_fa` | `reschedule.change.rejected.teacher` | teacher | `{{1}}`=teacher, `{{2}}`=when, `{{3}}`=teacher_portal_url |
-| `delnavazan_reschedule_replacement_accepted_student_fa` | `reschedule.replacement.accepted.student` | student | `{{1}}`=name, `{{2}}`=when, `{{3}}`=timezone, `{{4}}`=portal_url |
+| `delnavazan_reschedule_replacement_accepted_student_v2_fa` | `reschedule.replacement.accepted.student` | student | `{{1}}`=name, `{{2}}`=when, `{{3}}`=timezone, `{{4}}`=portal_url |
 | `delnavazan_reschedule_replacement_accepted_teacher_fa` | `reschedule.replacement.accepted.teacher` | teacher | `{{1}}`=teacher, `{{2}}`=when, `{{3}}`=timezone, `{{4}}`=teacher_portal_url |
-| `delnavazan_reschedule_replacement_cancelled_student_fa` | `reschedule.replacement.cancelled.student` | student | `{{1}}`=name, `{{2}}`=portal_url |
+| `delnavazan_reschedule_replacement_cancelled_student_v2_fa` | `reschedule.replacement.cancelled.student` | student | `{{1}}`=name, `{{2}}`=portal_url |
 | `delnavazan_reschedule_replacement_cancelled_teacher_fa` | `reschedule.replacement.cancelled.teacher` | teacher | `{{1}}`=teacher, `{{2}}`=teacher_portal_url |
-| `delnavazan_reschedule_replacement_failed_student_fa` | `reschedule.replacement.failed.student` | student | `{{1}}`=name, `{{2}}`=portal_url |
-| `delnavazan_reschedule_replacement_failed_teacher_fa` | `reschedule.replacement.failed.teacher` | teacher | `{{1}}`=teacher, `{{2}}`=teacher_portal_url |
-| `delnavazan_reschedule_replacement_proposed_student_fa` | `reschedule.replacement.proposed.student` | student | `{{1}}`=name, `{{2}}`=when, `{{3}}`=timezone, `{{4}}`=portal_url |
+| `delnavazan_reschedule_replacement_proposed_student_v2_fa` | `reschedule.replacement.proposed.student` | student | `{{1}}`=name, `{{2}}`=when, `{{3}}`=timezone, `{{4}}`=portal_url |
 | `delnavazan_reschedule_replacement_proposed_teacher_fa` | `reschedule.replacement.proposed.teacher` | teacher | `{{1}}`=teacher, `{{2}}`=when, `{{3}}`=timezone, `{{4}}`=teacher_portal_url |
-| `delnavazan_reschedule_replacement_rejected_student_fa` | `reschedule.replacement.rejected.student` | student | `{{1}}`=name, `{{2}}`=when, `{{3}}`=portal_url |
+| `delnavazan_reschedule_replacement_rejected_student_v2_fa` | `reschedule.replacement.rejected.student` | student | `{{1}}`=name, `{{2}}`=when, `{{3}}`=portal_url |
 | `delnavazan_reschedule_replacement_rejected_teacher_fa` | `reschedule.replacement.rejected.teacher` | teacher | `{{1}}`=teacher, `{{2}}`=when, `{{3}}`=teacher_portal_url |
+| `delnavazan_enrolment_followup_fa` | `post_intro.survey.student` | student | `{{1}}`=name, `{{2}}`=course, `{{3}}`=teacher, `{{4}}`=hold_status_note, `{{5}}`=survey_url |
 
-## Positional convention
+## Versioned refresh (2026-12-06)
 
-`{{1}}` is the first code in `variables`, `{{2}}` the second, and so on. The placeholders must be
-sequential and unique, and the body must have static text before and after them. The registry stores
-the same sequence as `variable_order`, and the discovery service compares the provider template's
-placeholder count to that order, so the operator must not reorder or omit placeholders when authoring
-the body.
-
-Example — `delnavazan_class_reminder_v2_fa` (`lesson.reminder.student`): `{{1}}`=name, `{{2}}`=course,
-`{{3}}`=teacher, `{{4}}`=when, and the body reads «درود {{1}} عزیز، کلاس {{2}} شما با {{3}} در {{4}}
-برگزار میشود. برای ورود به کلاس به حساب کاربری بروید: {{5}}».
+The twenty-one student WhatsApp templates with changed reviewed copy were replaced by new
+versioned names (`_v2`, `_v3`, `_v4`) because Meta cannot edit an approved body in place, and the
+new `delnavazan_enrolment_followup_fa` template was added for the enrolment follow-up event.
+Run the creation workflow in `dry_run` first; after the new names reach `APPROVED`, refresh
+discovery in **Integrations → WhatsApp** and only then retire the superseded names with the prune
+workflow.

@@ -46,12 +46,12 @@ if(!str_contains($ambiguousResult['reason'],'delnavazan_teacher_new_booking_v2_f
 /* A retired template pruned at Telnyx keeps the event_key it was discovered with. It is not a
  * second claim on the event: only the name the closed registry registers for it can map, so the
  * stale record must neither block delivery nor hide the registered template. */
-$intro=TelnyxTemplateRegistry::definitions()['delnavazan_intro_confirmed_v3_fa'];
+$intro=TelnyxTemplateRegistry::definitions()['delnavazan_intro_confirmed_v4_fa'];
 $retired=$row('delnavazan_intro_confirmed_v2_fa',$intro);
-$current=$row('delnavazan_intro_confirmed_v3_fa',$intro);
+$current=$row('delnavazan_intro_confirmed_v4_fa',$intro);
 $renamed=new TelnyxTemplateAuthority(new DznTemplateAuthorityRepository(array($retired,$current)));
 $renamedResult=$renamed->resolve($intro['event_key'],'fa-IR');
-if($renamedResult['state']!==TelnyxTemplateAuthority::MAPPED||$renamedResult['name']!=='delnavazan_intro_confirmed_v3_fa')throw new RuntimeException('a retired provider record must not make the registered template ambiguous');
+if($renamedResult['state']!==TelnyxTemplateAuthority::MAPPED||$renamedResult['name']!=='delnavazan_intro_confirmed_v4_fa')throw new RuntimeException('a retired provider record must not make the registered template ambiguous');
 $orphan=new TelnyxTemplateAuthority(new DznTemplateAuthorityRepository(array($retired)));
 if($orphan->resolve($intro['event_key'],'fa-IR')['state']!==TelnyxTemplateAuthority::CONTRACT_MISMATCH)throw new RuntimeException('an unregistered provider record must never map an event on its own');
 $mismatch=new TelnyxTemplateAuthority(new DznTemplateAuthorityRepository(array($row('delnavazan_teacher_new_booking_v2_fa',$definition,'APPROVED','teacher,student,course,when'))));

@@ -460,7 +460,7 @@ namespace {
     $mapped = $library->status($event, 'whatsapp', 'fa-IR');
     $fail('provider mapping is recorded', $library->providerMapping('booking.confirmed.student.whatsapp.fa-IR')['name'] === 'booking_confirmed_fa');
     $fail('the workspace exposes the linked provider name', ($mapped['provider_name'] ?? '') === 'booking_confirmed_fa');
-    $fail('the workspace exposes the registered provider name before discovery', ($mapped['provider_expected_name'] ?? '') === 'delnavazan_intro_confirmed_v3_fa');
+    $fail('the workspace exposes the registered provider name before discovery', ($mapped['provider_expected_name'] ?? '') === 'delnavazan_intro_confirmed_v4_fa');
     $invalidMap = false;
     try { $library->saveProviderMapping($event, 'whatsapp', 'fa-IR', 'Bad Name!', 'fa'); } catch (InvalidArgumentException $error) { $invalidMap = true; }
     $fail('invalid provider name is refused', $invalidMap);
@@ -660,7 +660,7 @@ namespace {
     /* 11c. The positive path: a manually mapped route becomes bulk-publishable only when the draft
      *      body is the exact copy the mapping was recorded against and an editor approved it. */
     $waBody = (string) $library->activeCopy('booking.confirmed.student', 'whatsapp', 'fa-IR')['body'];
-    $library->saveProviderMapping('booking.confirmed.student', 'whatsapp', 'fa-IR', 'delnavazan_intro_confirmed_v3_fa', 'fa');
+    $library->saveProviderMapping('booking.confirmed.student', 'whatsapp', 'fa-IR', 'delnavazan_intro_confirmed_v4_fa', 'fa');
     $library->saveDraft('booking.confirmed.student', 'whatsapp', 'fa-IR', 'عنوان واتس‌اپ', $waBody);
     $fail('a mapped WhatsApp draft without editorial approval is still refused', $library->draftReviewPolicy('booking.confirmed.student', 'whatsapp', 'fa-IR')['allowed'] === false);
     $library->approveDraft('booking.confirmed.student', 'whatsapp', 'fa-IR');
@@ -681,7 +681,7 @@ namespace {
     /* 11d. A discovered but contract-invalid template is evidence, not a usable mapping: the
      *      workspace must still name it and show the approved body while sending stays blocked. */
     $provider->upsertTemplate(array(
-        'uid'=>'01TESTINTROCONFIRMEDTEXT0001','provider'=>'telnyx','template_name'=>'delnavazan_intro_confirmed_v3_fa','language'=>'fa',
+        'uid'=>'01TESTINTROCONFIRMEDTEXT0001','provider'=>'telnyx','template_name'=>'delnavazan_intro_confirmed_v4_fa','language'=>'fa',
         'provider_template_id'=>'meta-intro-confirmed','category'=>'UTILITY','status'=>'APPROVED','event_key'=>null,'audience'=>'student',
         'variable_order'=>'name,course,teacher,when','template_text'=>'درود {{1}}، کلاس «{{2}}» با {{3}} در {{4}} تأیید شد.',
         'last_verified_at'=>'2026-11-01 00:00:00','created_at'=>'2026-11-01 00:00:00','updated_at'=>'2026-11-01 00:00:00',
@@ -691,7 +691,7 @@ namespace {
     $mismatchMapping = $mismatchLibrary->providerMapping('booking.confirmed.student.whatsapp.fa-IR');
     $mismatchEvidence = $mismatchLibrary->providerEvidence('booking.confirmed.student','fa-IR');
     $fail('a contract mismatch is not presented as a usable mapping', $mismatchStatus['provider_state']==='contract_mismatch'&&$mismatchMapping['name']==='');
-    $fail('a contract mismatch still exposes the discovered provider name', is_array($mismatchEvidence['primary']??null)&&$mismatchEvidence['primary']['name']==='delnavazan_intro_confirmed_v3_fa'&&$mismatchEvidence['primary']['status']==='APPROVED');
+    $fail('a contract mismatch still exposes the discovered provider name', is_array($mismatchEvidence['primary']??null)&&$mismatchEvidence['primary']['name']==='delnavazan_intro_confirmed_v4_fa'&&$mismatchEvidence['primary']['status']==='APPROVED');
     $fail('a contract mismatch still exposes the approved provider body', str_contains((string)($mismatchEvidence['primary']['template_text']??''),'{{4}}'));
     $fail('the English route does not claim the Persian registered template name', $mismatchLibrary->providerEvidence('booking.confirmed.student','en')['expected_name']===null);
 
@@ -940,7 +940,7 @@ namespace {
     ob_start();
     $editorMethod->invoke(null, $library, $cardEvent, 'whatsapp', 'fa-IR');
     $whatsappEditorHtml = (string) ob_get_clean();
-    $fail('the WhatsApp editor names the discovered provider template', str_contains($whatsappEditorHtml, 'delnavazan_intro_confirmed_v3_fa'));
+    $fail('the WhatsApp editor names the discovered provider template', str_contains($whatsappEditorHtml, 'delnavazan_intro_confirmed_v4_fa'));
     $fail('the WhatsApp editor shows the approved provider body read-only', str_contains($whatsappEditorHtml, 'Approved provider body') && str_contains($whatsappEditorHtml, 'درود {{1}}'));
     $fail('the WhatsApp editor flags a provider body that differs from the local copy', str_contains($whatsappEditorHtml, 'Provider body differs from the reviewed local copy'));
     $fail('the WhatsApp editor offers the in-place provider refresh', str_contains($whatsappEditorHtml, 'dzn_notification_provider_refresh'));

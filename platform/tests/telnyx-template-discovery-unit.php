@@ -14,8 +14,8 @@ use Delnavazan\Platform\Core\Infrastructure\Repository\NotificationProviderRepos
 use Delnavazan\Platform\Integrations\Notifications\TelnyxTemplateDiscoveryService;
 class DznDiscoverySettings {public function value(string $provider,string $field):string{return $provider==='sms'&&$field==='api_key'?'test-key':($provider==='whatsapp'&&$field==='waba_id'?'1421107699354690':'');}}
 $pages=array(
-    1=>array('data'=>array(array('id'=>'uuid-1','template_id'=>'meta-1','name'=>'delnavazan_class_cancelled_v2_fa','language'=>'fa','category'=>'UTILITY','status'=>'APPROVED','components'=>array(array('type'=>'BODY','text'=>'سلام {{1}} {{2}} {{3}} {{4}} {{5}}')))),'meta'=>array('total_pages'=>2)),
-    2=>array('data'=>array(array('id'=>'uuid-2','template_id'=>'meta-2','name'=>'dzn_unmapped_template','language'=>'fa','category'=>'UTILITY','status'=>'PENDING','components'=>array(array('type'=>'BODY','text'=>'x'))),array('id'=>'uuid-3','template_id'=>'meta-3','name'=>'delnavazan_payment_due_v2_fa','language'=>'fa','category'=>'UTILITY','status'=>'APPROVED','components'=>array(array('type'=>'BODY','text'=>'{{1}} {{2}} {{3}} {{4}} {{5}}')))),'meta'=>array('total_pages'=>2)),
+    1=>array('data'=>array(array('id'=>'uuid-1','template_id'=>'meta-1','name'=>'delnavazan_class_cancelled_v3_fa','language'=>'fa','category'=>'UTILITY','status'=>'APPROVED','components'=>array(array('type'=>'BODY','text'=>'سلام {{1}} {{2}} {{3}} {{4}} {{5}}')))),'meta'=>array('total_pages'=>2)),
+    2=>array('data'=>array(array('id'=>'uuid-2','template_id'=>'meta-2','name'=>'dzn_unmapped_template','language'=>'fa','category'=>'UTILITY','status'=>'PENDING','components'=>array(array('type'=>'BODY','text'=>'x'))),array('id'=>'uuid-3','template_id'=>'meta-3','name'=>'delnavazan_payment_due_v3_fa','language'=>'fa','category'=>'UTILITY','status'=>'APPROVED','components'=>array(array('type'=>'BODY','text'=>'{{1}} {{2}} {{3}} {{4}} {{5}}')))),'meta'=>array('total_pages'=>2)),
 );
 $http=function(string $url,array $args)use($pages){preg_match('/page\[number\]=(\d+)/',$url,$m);$page=(int)($m[1]??1);return array('code'=>200,'body'=>json_encode($pages[$page]??array('data'=>array(),'meta'=>array('total_pages'=>2))));};
 $service=new TelnyxTemplateDiscoveryService(new DznDiscoverySettings(),$http);
@@ -46,7 +46,7 @@ final class DznDiscoveryRepository extends NotificationProviderRepository {
 $stored=array(
     (object)array('id'=>41,'provider'=>'telnyx','template_name'=>'delnavazan_intro_confirmed_v2_fa','language'=>'fa','status'=>'APPROVED','category'=>'UTILITY','event_key'=>'booking.confirmed.student','audience'=>'student','variable_order'=>'name,course,teacher,when,portal_url'),
     (object)array('id'=>42,'provider'=>'telnyx','template_name'=>'dzn_unmapped_template','language'=>'fa','status'=>'PENDING','category'=>'UTILITY','event_key'=>'','audience'=>'','variable_order'=>''),
-    (object)array('id'=>43,'provider'=>'telnyx','template_name'=>'delnavazan_class_cancelled_v2_fa','language'=>'fa','status'=>'APPROVED','category'=>'UTILITY','event_key'=>'lesson.cancelled.student','audience'=>'student','variable_order'=>'name,course,teacher,when,portal_url'),
+    (object)array('id'=>43,'provider'=>'telnyx','template_name'=>'delnavazan_class_cancelled_v3_fa','language'=>'fa','status'=>'APPROVED','category'=>'UTILITY','event_key'=>'lesson.cancelled.student','audience'=>'student','variable_order'=>'name,course,teacher,when,portal_url'),
 );
 $repository=new DznDiscoveryRepository($stored);
 $syncResult=(new TelnyxTemplateDiscoveryService(new DznDiscoverySettings(),$http,$repository))->sync();

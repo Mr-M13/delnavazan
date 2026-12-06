@@ -1,5 +1,5 @@
 {
-    "generated_at": "2026-12-04T08:25:48+00:00",
+    "generated_at": "2026-12-06T04:37:35+00:00",
     "catalogue_version": "2026-12-04.2",
     "source": "platform/src/Integrations/Notifications/NotificationCatalogue.php + TelnyxTemplateRegistry.php",
     "scope": "Repository source of truth. Published versions, prepared drafts and Meta/Telnyx approval rows are live WordPress data and are listed under live_checks_outstanding.",
@@ -12,7 +12,7 @@
         "invalid_templates": 0,
         "missing_translations": 0,
         "unpublished_canonical_templates": "live_check_required",
-        "missing_provider_mappings": 27,
+        "missing_provider_mappings": 26,
         "unsupported_routes": 0,
         "events_without_registered_producer": 0
     },
@@ -68,7 +68,6 @@
         "consent.withdrawal_confirmed.student",
         "consent.withdrawal_confirmed.teacher",
         "lesson.cancelled.teacher",
-        "post_intro.survey.student",
         "reschedule.change.failed.admin",
         "reschedule.change.proposed.admin",
         "reschedule.change.rejected.admin",
@@ -82,7 +81,7 @@
     ],
     "whatsapp_registry": [
         {
-            "provider_template": "delnavazan_intro_confirmed_v3_fa",
+            "provider_template": "delnavazan_intro_confirmed_v4_fa",
             "event_key": "booking.confirmed.student",
             "audience": "student",
             "variable_order": [
@@ -106,7 +105,7 @@
             ]
         },
         {
-            "provider_template": "delnavazan_intro_rescheduled_fa",
+            "provider_template": "delnavazan_intro_rescheduled_v2_fa",
             "event_key": "booking.rescheduled.student",
             "audience": "student",
             "variable_order": [
@@ -118,7 +117,7 @@
             ]
         },
         {
-            "provider_template": "delnavazan_class_reminder_v2_fa",
+            "provider_template": "delnavazan_class_reminder_v3_fa",
             "event_key": "lesson.reminder.student",
             "audience": "student",
             "variable_order": [
@@ -130,7 +129,7 @@
             ]
         },
         {
-            "provider_template": "delnavazan_intro_reminder_v2_fa",
+            "provider_template": "delnavazan_intro_reminder_v3_fa",
             "event_key": "booking.intro_reminder.student",
             "audience": "student",
             "variable_order": [
@@ -139,13 +138,11 @@
                 "teacher",
                 "when",
                 "timezone",
-                "teacher_time",
-                "term_schedule",
                 "portal_url"
             ]
         },
         {
-            "provider_template": "delnavazan_reschedule_request_v2_fa",
+            "provider_template": "delnavazan_reschedule_request_v3_fa",
             "event_key": "reschedule.change.proposed.student",
             "audience": "student",
             "variable_order": [
@@ -156,7 +153,7 @@
             ]
         },
         {
-            "provider_template": "delnavazan_enrolment_confirmation_v2_fa",
+            "provider_template": "delnavazan_enrolment_confirmation_v3_fa",
             "event_key": "post_intro.activated.student",
             "audience": "student",
             "variable_order": [
@@ -167,7 +164,7 @@
             ]
         },
         {
-            "provider_template": "delnavazan_enrolment_ready_v3_fa",
+            "provider_template": "delnavazan_enrolment_ready_v4_fa",
             "event_key": "post_intro.invitation.student",
             "audience": "student",
             "variable_order": [
@@ -178,19 +175,22 @@
             ]
         },
         {
-            "provider_template": "delnavazan_term_renewal_reminder_v2_fa",
+            "provider_template": "delnavazan_term_renewal_reminder_v3_fa",
             "event_key": "renewal.reminder.student",
             "audience": "student",
             "variable_order": [
                 "name",
                 "remaining_sessions",
                 "course",
+                "teacher",
+                "instalment_note",
                 "term_end_date",
-                "payment_url"
+                "payment_url",
+                "portal_url"
             ]
         },
         {
-            "provider_template": "delnavazan_payment_due_v2_fa",
+            "provider_template": "delnavazan_payment_due_v3_fa",
             "event_key": "renewal.manual_payment_required.student",
             "audience": "student",
             "variable_order": [
@@ -202,7 +202,7 @@
             ]
         },
         {
-            "provider_template": "delnavazan_payment_received_v2_fa",
+            "provider_template": "delnavazan_payment_received_v3_fa",
             "event_key": "payment.recovered.student",
             "audience": "student",
             "variable_order": [
@@ -214,7 +214,7 @@
             ]
         },
         {
-            "provider_template": "delnavazan_class_cancelled_v2_fa",
+            "provider_template": "delnavazan_class_cancelled_v3_fa",
             "event_key": "lesson.cancelled.student",
             "audience": "student",
             "variable_order": [
@@ -239,7 +239,7 @@
             ]
         },
         {
-            "provider_template": "delnavazan_admin_new_intro_v3_fa",
+            "provider_template": "delnavazan_admin_new_intro_v4_fa",
             "event_key": "booking.submitted.admin",
             "audience": "admin",
             "variable_order": [
@@ -251,7 +251,7 @@
             ]
         },
         {
-            "provider_template": "delnavazan_reschedule_rejected_v2_fa",
+            "provider_template": "delnavazan_reschedule_rejected_v3_fa",
             "event_key": "reschedule.change.rejected.student",
             "audience": "student",
             "variable_order": [
@@ -261,7 +261,7 @@
             ]
         },
         {
-            "provider_template": "delnavazan_payment_failed_student_fa",
+            "provider_template": "delnavazan_payment_failed_student_v2_fa",
             "event_key": "payment.failed.student",
             "audience": "student",
             "variable_order": [
@@ -272,7 +272,7 @@
             ]
         },
         {
-            "provider_template": "delnavazan_refund_resolved_student_v2_fa",
+            "provider_template": "delnavazan_refund_resolved_student_v3_fa",
             "event_key": "refund.resolved.student",
             "audience": "student",
             "variable_order": [
@@ -282,7 +282,7 @@
             ]
         },
         {
-            "provider_template": "delnavazan_refund_review_required_student_v2_fa",
+            "provider_template": "delnavazan_refund_review_required_student_v3_fa",
             "event_key": "refund.review_required.student",
             "audience": "student",
             "variable_order": [
@@ -292,7 +292,7 @@
             ]
         },
         {
-            "provider_template": "delnavazan_renewal_guarantee_deadline_approaching_student_v2_fa",
+            "provider_template": "delnavazan_renewal_guarantee_deadline_approaching_student_v3_fa",
             "event_key": "renewal.guarantee_deadline_approaching.student",
             "audience": "student",
             "variable_order": [
@@ -304,7 +304,7 @@
             ]
         },
         {
-            "provider_template": "delnavazan_renewal_term_lapsed_student_v3_fa",
+            "provider_template": "delnavazan_renewal_term_lapsed_student_v4_fa",
             "event_key": "renewal.term_lapsed.student",
             "audience": "student",
             "variable_order": [
@@ -335,7 +335,7 @@
             ]
         },
         {
-            "provider_template": "delnavazan_reschedule_replacement_accepted_student_fa",
+            "provider_template": "delnavazan_reschedule_replacement_accepted_student_v2_fa",
             "event_key": "reschedule.replacement.accepted.student",
             "audience": "student",
             "variable_order": [
@@ -357,7 +357,7 @@
             ]
         },
         {
-            "provider_template": "delnavazan_reschedule_replacement_cancelled_student_fa",
+            "provider_template": "delnavazan_reschedule_replacement_cancelled_student_v2_fa",
             "event_key": "reschedule.replacement.cancelled.student",
             "audience": "student",
             "variable_order": [
@@ -375,7 +375,7 @@
             ]
         },
         {
-            "provider_template": "delnavazan_reschedule_replacement_proposed_student_fa",
+            "provider_template": "delnavazan_reschedule_replacement_proposed_student_v2_fa",
             "event_key": "reschedule.replacement.proposed.student",
             "audience": "student",
             "variable_order": [
@@ -397,7 +397,7 @@
             ]
         },
         {
-            "provider_template": "delnavazan_reschedule_replacement_rejected_student_fa",
+            "provider_template": "delnavazan_reschedule_replacement_rejected_student_v2_fa",
             "event_key": "reschedule.replacement.rejected.student",
             "audience": "student",
             "variable_order": [
@@ -414,6 +414,18 @@
                 "teacher",
                 "when",
                 "teacher_portal_url"
+            ]
+        },
+        {
+            "provider_template": "delnavazan_enrolment_followup_fa",
+            "event_key": "post_intro.survey.student",
+            "audience": "student",
+            "variable_order": [
+                "name",
+                "course",
+                "teacher",
+                "hold_status_note",
+                "survey_url"
             ]
         }
     ],
@@ -771,7 +783,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "delnavazan_intro_confirmed_v3_fa",
+                "whatsapp_registry_name": "delnavazan_intro_confirmed_v4_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
@@ -838,7 +850,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "delnavazan_intro_reminder_v2_fa",
+                "whatsapp_registry_name": "delnavazan_intro_reminder_v3_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
@@ -1106,7 +1118,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "delnavazan_intro_rescheduled_fa",
+                "whatsapp_registry_name": "delnavazan_intro_rescheduled_v2_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
@@ -1173,7 +1185,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "delnavazan_admin_new_intro_v3_fa",
+                "whatsapp_registry_name": "delnavazan_admin_new_intro_v4_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
@@ -1910,7 +1922,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "delnavazan_class_cancelled_v2_fa",
+                "whatsapp_registry_name": "delnavazan_class_cancelled_v3_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
@@ -2046,7 +2058,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "delnavazan_class_reminder_v2_fa",
+                "whatsapp_registry_name": "delnavazan_class_reminder_v3_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
@@ -2113,7 +2125,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "delnavazan_payment_failed_student_fa",
+                "whatsapp_registry_name": "delnavazan_payment_failed_student_v2_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
@@ -2180,7 +2192,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "delnavazan_payment_received_v2_fa",
+                "whatsapp_registry_name": "delnavazan_payment_received_v3_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
@@ -2247,7 +2259,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "delnavazan_enrolment_confirmation_v2_fa",
+                "whatsapp_registry_name": "delnavazan_enrolment_confirmation_v3_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
@@ -2314,7 +2326,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "delnavazan_enrolment_ready_v3_fa",
+                "whatsapp_registry_name": "delnavazan_enrolment_ready_v4_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
@@ -2381,8 +2393,8 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": null,
-                "whatsapp_state": "not_mapped",
+                "whatsapp_registry_name": "delnavazan_enrolment_followup_fa",
+                "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
             }
@@ -2448,7 +2460,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "delnavazan_refund_resolved_student_v2_fa",
+                "whatsapp_registry_name": "delnavazan_refund_resolved_student_v3_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
@@ -2515,7 +2527,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "delnavazan_refund_review_required_student_v2_fa",
+                "whatsapp_registry_name": "delnavazan_refund_review_required_student_v3_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
@@ -2582,7 +2594,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "delnavazan_renewal_guarantee_deadline_approaching_student_v2_fa",
+                "whatsapp_registry_name": "delnavazan_renewal_guarantee_deadline_approaching_student_v3_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
@@ -2649,7 +2661,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "delnavazan_payment_due_v2_fa",
+                "whatsapp_registry_name": "delnavazan_payment_due_v3_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
@@ -2716,7 +2728,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "delnavazan_term_renewal_reminder_v2_fa",
+                "whatsapp_registry_name": "delnavazan_term_renewal_reminder_v3_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
@@ -2783,7 +2795,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "delnavazan_renewal_term_lapsed_student_v3_fa",
+                "whatsapp_registry_name": "delnavazan_renewal_term_lapsed_student_v4_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
@@ -2984,7 +2996,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "delnavazan_reschedule_request_v2_fa",
+                "whatsapp_registry_name": "delnavazan_reschedule_request_v3_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
@@ -3185,7 +3197,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "delnavazan_reschedule_rejected_v2_fa",
+                "whatsapp_registry_name": "delnavazan_reschedule_rejected_v3_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
@@ -3386,7 +3398,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "delnavazan_reschedule_replacement_accepted_student_fa",
+                "whatsapp_registry_name": "delnavazan_reschedule_replacement_accepted_student_v2_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
@@ -3587,7 +3599,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "delnavazan_reschedule_replacement_cancelled_student_fa",
+                "whatsapp_registry_name": "delnavazan_reschedule_replacement_cancelled_student_v2_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
@@ -3855,7 +3867,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "delnavazan_reschedule_replacement_proposed_student_fa",
+                "whatsapp_registry_name": "delnavazan_reschedule_replacement_proposed_student_v2_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"
@@ -4056,7 +4068,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "delnavazan_reschedule_replacement_rejected_student_fa",
+                "whatsapp_registry_name": "delnavazan_reschedule_replacement_rejected_student_v2_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"

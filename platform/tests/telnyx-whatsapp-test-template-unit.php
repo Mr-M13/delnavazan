@@ -6,7 +6,7 @@ use Delnavazan\Platform\Integrations\Notifications\TelnyxWhatsAppTestTemplate;
 $rows=array(
     (object)array('template_name'=>'delnavazan_intro_cancelled_fa','language'=>'fa','status'=>'APPROVED','event_key'=>'booking.cancelled.student'),
     (object)array('template_name'=>'delnavazan_teacher_new_booking_v2_fa','language'=>'fa','status'=>'APPROVED','event_key'=>'booking.new.teacher'),
-    (object)array('template_name'=>'delnavazan_payment_due_v2_fa','language'=>'fa','status'=>'PENDING','event_key'=>null),
+    (object)array('template_name'=>'delnavazan_payment_due_v3_fa','language'=>'fa','status'=>'PENDING','event_key'=>null),
 );
 $byEvent=TelnyxWhatsAppTestTemplate::resolve('booking.new.teacher',$rows);
 if($byEvent===null||$byEvent['name']!=='delnavazan_teacher_new_booking_v2_fa'||$byEvent['language']!=='fa'||$byEvent['event_key']!=='booking.new.teacher')throw new RuntimeException('event-key test template resolution failed');
@@ -16,10 +16,10 @@ $fallback=TelnyxWhatsAppTestTemplate::resolve('',$rows);
 if($fallback===null||$fallback['name']!=='delnavazan_intro_cancelled_fa')throw new RuntimeException('empty setting must select the first approved mapped template');
 if(TelnyxWhatsAppTestTemplate::resolve('booking.new.teacher',array($rows[2]))!==null)throw new RuntimeException('pending template must not be used for an explicit test');
 $multi=array(
-    (object)array('template_name'=>'delnavazan_class_cancelled_v2_fa','language'=>'en','status'=>'PENDING','event_key'=>null),
-    (object)array('template_name'=>'delnavazan_class_cancelled_v2_fa','language'=>'fa','status'=>'APPROVED','event_key'=>'lesson.cancelled.student'),
+    (object)array('template_name'=>'delnavazan_class_cancelled_v3_fa','language'=>'en','status'=>'PENDING','event_key'=>null),
+    (object)array('template_name'=>'delnavazan_class_cancelled_v3_fa','language'=>'fa','status'=>'APPROVED','event_key'=>'lesson.cancelled.student'),
 );
-$multiByName=TelnyxWhatsAppTestTemplate::resolve('delnavazan_class_cancelled_v2_fa',$multi);
+$multiByName=TelnyxWhatsAppTestTemplate::resolve('delnavazan_class_cancelled_v3_fa',$multi);
 if($multiByName===null||$multiByName['language']!=='fa'||$multiByName['event_key']!=='lesson.cancelled.student')throw new RuntimeException('a pending language variant must not hide an approved variant');
 $multiByEvent=TelnyxWhatsAppTestTemplate::resolve('lesson.cancelled.student',$multi);
 if($multiByEvent===null||$multiByEvent['language']!=='fa')throw new RuntimeException('event-key resolution must select the approved language variant');

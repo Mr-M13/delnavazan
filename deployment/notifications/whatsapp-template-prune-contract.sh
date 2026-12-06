@@ -137,8 +137,8 @@ retired_path, manifest_path = sys.argv[1], sys.argv[2]
 retired = {entry["name"] for entry in json.load(open(retired_path, encoding="utf-8"))["retired"]}
 manifest = {template["name"] for template in json.load(open(manifest_path, encoding="utf-8"))["templates"]}
 replaced = {
-    "delnavazan_enrolment_ready_v2_fa": "delnavazan_enrolment_ready_v3_fa",
-    "delnavazan_renewal_term_lapsed_student_v2_fa": "delnavazan_renewal_term_lapsed_student_v3_fa",
+    "delnavazan_enrolment_ready_v2_fa": "delnavazan_enrolment_ready_v4_fa",
+    "delnavazan_renewal_term_lapsed_student_v2_fa": "delnavazan_renewal_term_lapsed_student_v4_fa",
 }
 for obsolete, current in replaced.items():
     if obsolete not in retired:

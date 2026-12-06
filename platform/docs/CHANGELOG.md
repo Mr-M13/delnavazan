@@ -3,6 +3,16 @@
 All notable changes to the Delnavazan Platform repository are documented here.
 Platform phase numbers are independent of Hamnavaz phase numbers.
 
+## Academy ledger CSV import — 2026-12-06
+
+Adds a preview-first CSV import to the Academy ledger. A ledger manager uploads a bounded file,
+reviews every parsed row with its account, type, date, amount and duplicate/error status, then
+confirms; the upload alone never writes. Rows are validated with the same cashbook rules and
+recorded through the append-only manual-entry command with a deterministic `csv-import:`
+idempotency key, so a repeated upload converges. The panel includes a CSV template, optional vendor,
+invoice reference and due date metadata, and the existing ledger filters, running balance and CSV
+export cover imported rows.
+
 ## Academy ledger automation — 2026-12-04
 
 Turns the operational Academy ledger into one append-only book that combines automatic,

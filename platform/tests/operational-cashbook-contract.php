@@ -21,3 +21,4 @@ $assert(str_contains($controller,'current_user_can(OperationalCashLedgerService:
 $assert(!str_contains($service,'wp_remote_')&&!str_contains($service,'PaymentExecutionController'),'The operational cashbook must not call provider or payment execution paths');
 echo "operational-cashbook-contract: pass\n";
 require __DIR__.'/finance-cashbook-automation-contract.php';
+require __DIR__.'/finance-ledger-csv-import-contract.php';

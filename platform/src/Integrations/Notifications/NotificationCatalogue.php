@@ -617,7 +617,7 @@ final class NotificationCatalogue {
                 'sms'=>array('body'=>'Delnavazan: introductory {{course}} lesson with {{student}} on {{when}} was cancelled.'),
             ),
         ));
-        $out[]=self::event('lesson.cancelled.teacher','Class Cancelled','lesson','teacher','LessonLifecycleNotificationService','dedicated',array('email','website','sms'),'operational',true,array('teacher','course','student','when','teacher_portal_url'),'lesson.cancelled.teacher',array(
+        $out[]=self::event('lesson.cancelled.teacher','Class Cancelled','lesson','teacher','LessonLifecycleNotificationService','queue',array('email','website','sms'),'operational',true,array('teacher','course','student','when','teacher_portal_url'),'lesson.cancelled.teacher',array(
             self::PRIMARY_LOCALE=>array(
                 'email'=>array('subject'=>"دلنوازان · کلاس لغو شد",'body'=>"درود {{teacher}}،\n\nکلاس «{{course}}» شما با {{student}} در {{when}} لغو شد.\nلطفاً برای هماهنگی جلسهٔ جبرانی با هنرجو خود هماهنگی کنید و کلاس جبرانی را اضافه کنید. هنرجو ۲ جلسه جبرانی در ترم دارد که تعداد جلسات استفاده‌شده در وبسایت مشخص شده است.\n{{teacher_portal_url}}\n\nبا احترام، دلنوازان"),
                 'website'=>array('subject'=>"کلاس لغو شد",'body'=>"کلاس «{{course}}» با هنرجو {{student}} در {{when}} لغو شد."),
@@ -628,7 +628,7 @@ final class NotificationCatalogue {
                 'website'=>array('subject'=>'Class cancelled','body'=>'Your {{course}} class with {{student}} on {{when}} was cancelled.'),
                 'sms'=>array('body'=>'Delnavazan: your {{course}} class with {{student}} on {{when}} was cancelled.'),
             ),
-        ),array('dedicated_authority'));
+        ));
         self::appendRescheduleTeacher($out);
         return $out;
     }

@@ -15,7 +15,10 @@ use Delnavazan\Platform\Core\Infrastructure\Repository\PostIntroRepository;
  * states it replaced, and a recorded outcome restores nothing because nothing was closed.
  *
  * The reversal is deliberately narrow. It applies only while the preparation is still the
- * non-delivered exception and only while no commercial artefact exists. A no-show that was
+ * non-delivered exception and only while no commercial artefact exists. The introduction's own
+ * lesson is not a commercial artefact: every scheduled introduction owns one, and the correction
+ * that recorded the mistaken no-show withdrew it. That withdrawal is undone here, and only when
+ * the cancellation timestamp proves the same correction performed it. A no-show that was
  * reclassified from another cancellation is not reversed here: that closure had a different
  * cause and a different fix.
  *
@@ -93,7 +96,7 @@ final class IntroNoShowReversalService {
      * and only the outcome is wrong. A cancelled confirmation is a closure and is never handled
      * here — a closure has to prove which states it replaced.
      *
-     * @param array{request?:?object,confirmation?:?object,cancellation?:?object,outcome?:?object,preparation?:?object,case?:?object,lesson_exists?:bool,invitation_exists?:bool} $state
+     * @param array{request?:?object,confirmation?:?object,cancellation?:?object,outcome?:?object,preparation?:?object,case?:?object,commercial_lesson_exists?:bool,invitation_exists?:bool} $state
      */
     public static function recordedDecision(array $state): string {
         $request = $state['request'] ?? null;
@@ -124,7 +127,10 @@ final class IntroNoShowReversalService {
         foreach (self::DOWNSTREAM as $column) {
             if ((int) ($preparation->$column ?? 0) > 0) return 'intro_no_show_reversal_outside_scope';
         }
-        if (!empty($state['lesson_exists']) || !empty($state['invitation_exists'])) return 'intro_no_show_reversal_outside_scope';
+        // The booking's own introductory lesson is evidence of delivery, not a commercial
+        // relation. Only a lesson bound to an Enrolment or Term blocks; an issued invitation
+        // still means the mistake already produced a consequence a human must decide.
+        if (!empty($state['commercial_lesson_exists']) || !empty($state['invitation_exists'])) return 'intro_no_show_reversal_outside_scope';
         return '';
     }
 
@@ -150,6 +156,7 @@ final class IntroNoShowReversalService {
             'preparation' => $preparation,
             'case' => $case,
             'lesson_exists' => $this->repository->lessonForBooking($requestId) !== null,
+            'commercial_lesson_exists' => $this->repository->commercialLessonForBooking($requestId) !== null,
             'invitation_exists' => $this->repository->notificationForBookingKind($requestId, 'post_intro_invitation') !== null,
         );
         // A cancelled confirmation is a closure that keeps the states it replaced; anything else
@@ -182,6 +189,22 @@ final class IntroNoShowReversalService {
             $reopened = true;
         }
         return array($confirmationState, $deliveryState, $lifecycle, $resolution, $reopened);
+    }
+
+    /**
+     * Undo the withdrawal the mistaken correction performed, and only that one.
+     *
+     * A correction from delivered to a non-delivered outcome archives the introduction's own
+     * lesson. The reversal restores it so preparation resumes on the same lesson and schedule;
+     * the archived timestamp must equal the outcome's recorded timestamp, which proves both were
+     * written by the same correction. Any other archived lesson is left alone.
+     */
+    private function restoreWithdrawnLesson(object $outcome, int $requestId, int $actor, string $now): int {
+        $lesson = $this->repository->withdrawnIntroLessonForBooking($requestId);
+        if ($lesson === null) return 0;
+        if ((string) ($lesson->archived_at ?? '') !== (string) $outcome->recorded_at) return 0;
+        if (!$this->repository->restoreWithdrawnIntroLesson((int) $lesson->id, $actor, $now)) throw new \RuntimeException('Introductory lesson restoration changed concurrently');
+        return (int) $lesson->id;
     }
 
     /**
@@ -232,7 +255,7 @@ final class IntroNoShowReversalService {
                 'outcome' => $outcome,
                 'preparation' => $preparation,
                 'case' => $case,
-                'lesson_exists' => $lesson !== null,
+                'commercial_lesson_exists' => $this->repository->commercialLessonForBooking($requestId) !== null,
                 'invitation_exists' => $invitation !== null,
             ));
             if ($refusal !== '') throw new \InvalidArgumentException($refusal);
@@ -240,6 +263,7 @@ final class IntroNoShowReversalService {
             // A closure has states to restore; a recorded outcome on a confirmed booking has
             // none, because the booking was never closed. The correction is the same in both.
             $closed = (string) $confirmation->state === 'cancelled';
+            $restoredLessonId = 0;
             if ($closed) {
                 list($confirmationState, $deliveryState, $lifecycle, $resolution, $caseReopened) = $this->restoreClosure($confirmation, $cancellation, $requestId, $case, $now, $actor);
             } else {
@@ -252,6 +276,7 @@ final class IntroNoShowReversalService {
                     $this->cancellations->reopenCoordinationCase($requestId, 'student_no_show', $now, $actor);
                     $caseReopened = true;
                 }
+                $restoredLessonId = $this->restoreWithdrawnLesson($outcome, $requestId, $actor, $now);
             }
 
             $this->repository->correctOutcome((int) $outcome->id, PostIntroPreparationService::OUTCOME_STUDENT_NO_SHOW, PostIntroPreparationService::OUTCOME_DELIVERED, mb_substr('Reversal: ' . $note, 0, 500), PostIntroPreparationService::SOURCE_CORRECTION, $actor, $now);
@@ -290,6 +315,7 @@ final class IntroNoShowReversalService {
                     'coordination_case_reopened' => $caseReopened,
                     'outcome_id' => (int) $outcome->id,
                     'previous_outcome' => PostIntroPreparationService::OUTCOME_STUDENT_NO_SHOW,
+                    'restored_lesson_id' => $restoredLessonId,
                     'preparation_id' => (int) $preparation->id,
                     'retraction_job_state' => $retraction ? (string) $retraction->state : 'none',
                     'provider_reprojected' => false,

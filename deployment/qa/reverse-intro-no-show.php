@@ -202,8 +202,10 @@ function dzn_rin_diagnosis( int $requestId, array $assessment, ?object $request,
 	if ( $downstream !== array() ) {
 		$guards[] = 'downstream_reference_exists';
 	}
-	if ( $lesson !== null ) {
-		$guards[] = 'lesson_exists';
+	// The booking's own introductory lesson is not a commercial relation; only a lesson bound
+	// to an Enrolment or Term blocks a recorded-outcome reversal.
+	if ( $dzn_rin_repo->commercialLessonForBooking( $requestId ) !== null ) {
+		$guards[] = 'commercial_lesson_exists';
 	}
 	if ( $invitation ) {
 		$guards[] = 'invitation_exists';

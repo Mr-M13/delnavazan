@@ -67,7 +67,7 @@ $refusalCopy = $read('src/Admin/OperatorRefusalCopy.php');
 $expect(str_contains($reversal, 'public static function decision(array $state): string') && str_contains($reversal, 'public function reverse(int $requestId, string $idempotencyKey, string $note): array') && str_contains($reversal, 'public function assess(int $requestId): array'), 'The no-show reversal must expose one pure decision, one command and one read-only assessment');
 $expect(str_contains($reversal, "dzn_manage_booking_request_coordination") && str_contains($reversal, "dzn_manage_post_intro_automation") && str_contains($reversal, 'intro_no_show_reversal_note_required'), 'The no-show reversal must require both outcomes of the closure authority and an operator note');
 $expect(str_contains($reversal, "previous_confirmation_state !== 'confirmed'") && str_contains($reversal, "previous_request_resolution !== 'teacher_confirmed'") && str_contains($reversal, "previous_request_lifecycle !== 'closed'"), 'A reversal may restore only a closure that replaced a confirmed booking');
-$expect(str_contains($reversal, "exception_code !== 'intro_student_no_show'") && str_contains($reversal, 'DOWNSTREAM') && str_contains($reversal, 'invitation_exists') && str_contains($reversal, 'intro_no_show_reversal_outside_scope'), 'A reversal must refuse a preparation that already produced a lesson, invitation or commercial relation');
+$expect(str_contains($reversal, "exception_code !== 'intro_student_no_show'") && str_contains($reversal, 'DOWNSTREAM') && str_contains($reversal, 'invitation_exists') && str_contains($reversal, 'intro_no_show_reversal_outside_scope'), 'A reversal must refuse a preparation that is no longer the no-show exception, or an issued invitation');
 $expect(str_contains($reversal, 'transitionConfirmation(') && str_contains($reversal, 'transitionDelivery(') && str_contains($reversal, 'restoreRequest(') && str_contains($reversal, 'reopenCoordinationCase(') && str_contains($reversal, "'student_no_show', \$lifecycle, \$resolution"), 'A reversal must restore the confirmation, delivery and request from the closure evidence and reopen the coordination case');
 $expect(strpos($reversal, 'transitionConfirmation(') < strpos($reversal, 'restoreRequest(') && strpos($reversal, 'restoreRequest(') < strpos($reversal, 'correctOutcome(') && strpos($reversal, 'correctOutcome(') < strpos($reversal, 'insertAuditEvent('), 'A reversal must write the restored records before the corrected outcome and the audit event');
 $commitAt = strrpos($reversal, '->commit();');
@@ -78,6 +78,12 @@ $expect(!str_contains($reversal, 'BookingCalendarProjectionService') && !str_con
 $expect(str_contains($repository, "function restoreRequest(") && str_contains($repository, "lifecycle_status='closed' AND resolution_state=%s") && str_contains($repository, "function reopenCoordinationCase(") && str_contains($repository, "SET state='open',state_reason_code='confirmed_booking',closed_at=NULL") && str_contains($repository, "WHERE booking_request_id=%d AND state=%s"), 'The reversal must restore and reopen through guarded, version-safe repository statements');
 $postIntroRepo = $read('src/Core/Infrastructure/Repository/PostIntroRepository.php');
 $expect(str_contains($postIntroRepo, 'function auditEventByKey(') && str_contains($postIntroRepo, 'platform_audit_events'), 'The reversal needs its audit key lookup for an idempotent replay');
+// Every scheduled introduction owns a lesson, so the introduction's own lesson is evidence of
+// delivery, not a commercial relation. Only a lesson bound to an Enrolment or Term blocks the
+// recorded-outcome reversal, and the lesson its own correction withdrew is restored with it.
+$expect(str_contains($reversal, "!empty(\$state['commercial_lesson_exists'])") && str_contains($reversal, 'restoreWithdrawnLesson(') && str_contains($reversal, "'restored_lesson_id'"), 'A recorded-outcome reversal must block only a commercially bound lesson and restore the introduction its own correction withdrew');
+$expect(str_contains($reversal, "!empty(\$state['lesson_exists']) || !empty(\$state['invitation_exists'])"), 'A closure reversal must still refuse any lesson or issued invitation');
+$expect(str_contains($postIntroRepo, 'function commercialLessonForBooking(int $bookingRequestId): ?object') && str_contains($postIntroRepo, 'function withdrawnIntroLessonForBooking(int $bookingRequestId): ?object') && str_contains($postIntroRepo, 'function restoreWithdrawnIntroLesson(int $lessonId, int $actor, string $now): bool'), 'The reversal needs guarded repository reads and a guarded restore for the withdrawn introductory lesson');
 $expect(str_contains($controller, "'intro_no_show_reversal'") && str_contains($controller, 'IntroNoShowReversalService') && str_contains($controller, 'continuation_window_expired') && str_contains($controller, "empty(\$post['acknowledge'])"), 'The admin command must exist, require acknowledgement and explain an expired continuation window honestly');
 $expect(str_contains($view, 'noShowReversalForm') && str_contains($view, "'intro_no_show_reversal'") && str_contains($view, '->assess(') && str_contains($view, 'Reverse the recorded no-show'), 'The reversal control must render only from the read-only assessment of a reversible no-show');
 // The same mistake has a second shape: the workspace records an outcome without closing the
@@ -91,4 +97,22 @@ $expect(str_contains($view, 'The confirmed booking is still in place, so only th
 foreach (array('request_missing', 'request_unavailable', 'not_applicable', 'booking_missing', 'evidence_missing', 'not_a_no_show', 'not_a_confirmed_closure', 'previous_state_invalid', 'outcome_missing', 'outcome_mismatch', 'preparation_missing', 'outside_scope', 'note_required') as $suffix) {
     $expect(str_contains($refusalCopy, "'intro_no_show_reversal_" . $suffix . "'"), 'Missing operator sentence for intro_no_show_reversal_' . $suffix);
 }
+// Prove the lesson rule itself, not only the source text around it. The decision is pure, so it
+// runs here without WordPress and without a database.
+require_once $root . '/src/Core/Application/IntroNoShowReversalService.php';
+$recordedDecision = static function (bool $commercialLesson, bool $invitation): string {
+    return \Delnavazan\Platform\Core\Application\IntroNoShowReversalService::recordedDecision(array(
+        'request' => (object) array('lifecycle_status' => 'closed', 'resolution_state' => 'teacher_confirmed', 'privacy_erased_at' => null),
+        'confirmation' => (object) array('id' => 1, 'state' => 'confirmed'),
+        'cancellation' => null,
+        'outcome' => (object) array('confirmation_id' => 1, 'outcome' => 'student_no_show'),
+        'preparation' => (object) array('state' => 'exception', 'exception_code' => 'intro_student_no_show'),
+        'case' => null,
+        'commercial_lesson_exists' => $commercialLesson,
+        'invitation_exists' => $invitation,
+    ));
+};
+$expect($recordedDecision(false, false) === '', 'The introduction\'s own lesson must not block the recorded-outcome reversal');
+$expect($recordedDecision(true, false) === 'intro_no_show_reversal_outside_scope', 'A lesson bound to an Enrolment or Term must block the recorded-outcome reversal');
+$expect($recordedDecision(false, true) === 'intro_no_show_reversal_outside_scope', 'An issued invitation must block the recorded-outcome reversal');
 echo "Confirmed introductory booking cancellation contract passed\n";

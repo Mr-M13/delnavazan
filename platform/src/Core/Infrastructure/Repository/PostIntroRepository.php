@@ -588,6 +588,46 @@ final class PostIntroRepository {
         return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}lessons WHERE booking_request_id=%d", $bookingRequestId));
     }
 
+    /**
+     * A lesson that carries a commercial relation. The introduction's own lesson does not qualify:
+     * every scheduled introduction owns one, and a withdrawn introduction keeps its row.
+     */
+    public function commercialLessonForBooking(int $bookingRequestId): ?object {
+        global $wpdb;
+        return $wpdb->get_row($wpdb->prepare(
+            "SELECT * FROM {$this->p}lessons WHERE booking_request_id=%d AND (COALESCE(enrolment_id,0)>0 OR COALESCE(term_id,0)>0) LIMIT 1",
+            $bookingRequestId
+        ));
+    }
+
+    /**
+     * The introductory lesson a correction withdrew: archived, cancelled, and bound to no
+     * commercial record. Only that lesson may be restored by the reversal of the same correction.
+     */
+    public function withdrawnIntroLessonForBooking(int $bookingRequestId): ?object {
+        global $wpdb;
+        return $wpdb->get_row($wpdb->prepare(
+            "SELECT * FROM {$this->p}lessons WHERE booking_request_id=%d AND archived_at IS NOT NULL AND status='cancelled' AND COALESCE(enrolment_id,0)=0 AND COALESCE(term_id,0)=0 ORDER BY id DESC LIMIT 1",
+            $bookingRequestId
+        ));
+    }
+
+    /**
+     * Restore one withdrawn introduction to the delivered state it held before the correction.
+     * Guarded so a commercial, re-archived or re-bound lesson is never restored by the reversal.
+     */
+    public function restoreWithdrawnIntroLesson(int $lessonId, int $actor, string $now): bool {
+        global $wpdb;
+        $changed = $wpdb->query($wpdb->prepare(
+            "UPDATE {$this->p}lessons SET status=CASE WHEN lifecycle_state='cancelled' THEN 'completed' WHEN lifecycle_state IN ('draft','scheduled') THEN lifecycle_state ELSE 'completed' END,lifecycle_state=CASE WHEN lifecycle_state='cancelled' THEN 'completed' ELSE lifecycle_state END,completed_at=CASE WHEN lifecycle_state='cancelled' THEN COALESCE(completed_at,%s) ELSE completed_at END,cancelled_at=NULL,archived_at=NULL,archived_by=NULL,updated_at=%s,updated_by=%d WHERE id=%d AND archived_at IS NOT NULL AND status='cancelled' AND COALESCE(enrolment_id,0)=0 AND COALESCE(term_id,0)=0",
+            $now,
+            $now,
+            $actor,
+            $lessonId
+        ));
+        return 1 === $changed;
+    }
+
     public function currentScheduleVersion(int $lessonId): ?object {
         global $wpdb;
         return $wpdb->get_row($wpdb->prepare(

@@ -322,7 +322,8 @@ is optional strict parity. Docker is required only for the runtime suites.
   the states it replaced, the coordination case reopens, and one audit event records the acting
   administrator and the note. It refuses everything the service refuses: a request that is not the
   named no-show, a closure that lost its previous state, a preparation that is no longer the
-  non-delivered exception, an issued invitation, a lesson or any downstream commercial artefact.
+  non-delivered exception, an issued invitation, a lesson bound to an Enrolment or Term, or any
+  downstream commercial artefact.
   Execute mode is dispatched only through the protected, workflow-dispatch-only
   `reverse-intro-no-show.yml` from `main`, with the pinned tool source SHA, the deployed build SHA,
   the request reference, the report fingerprint, the `REVERSE_INTRO_NO_SHOW` confirm token and a

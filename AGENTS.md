@@ -72,6 +72,12 @@ how OpenCode must use them.
   diagnose and use the documented guarded retry or rollback procedure.
 - Do not access or disclose deployment secrets, and do not run direct production deploy scripts or
   production writes outside audited GitHub workflows.
+- Corrective production commands are dispatched the same way: from `main`, in the protected
+  `production` environment, bound to the exact source and deployed SHA, with a read-only report
+  first, a verified database export, the report fingerprint and the command's confirm token. Only
+  the commands enumerated in §2 may be dispatched. A session never runs one directly, never opens
+  an interactive production shell, and reports every dispatched correction with its run URL and
+  resulting audit event.
 - A docs-only or test-only merge does not need a production dispatch; say explicitly in the handoff
   whether production was redeployed and which SHA it serves.
 
@@ -308,6 +314,24 @@ is optional strict parity. Docker is required only for the runtime suites.
   `bash deployment/qa/retire-imported-enrolment-contract.sh`, and the pure decision unit harness,
   `php deployment/qa/retire-imported-enrolment-unit.php`, run in the PR gate's production-tooling
   step. A session never runs the execute mode directly.
+- **Mistaken no-show reversal:** the operator panel already owns this correction, but it sits inside
+  one case page and a closed request can look terminal from the queue. When the mistake is certain,
+  `deployment/qa/reverse-intro-no-show.sh` (report, then execute with a pre-state fingerprint and a
+  verified full database export) performs the same reversal through the shipped
+  `IntroNoShowReversalService`: the recorded outcome becomes `delivered`, a closure restores exactly
+  the states it replaced, the coordination case reopens, and one audit event records the acting
+  administrator and the note. It refuses everything the service refuses: a request that is not the
+  named no-show, a closure that lost its previous state, a preparation that is no longer the
+  non-delivered exception, an issued invitation, a lesson or any downstream commercial artefact.
+  Execute mode is dispatched only through the protected, workflow-dispatch-only
+  `reverse-intro-no-show.yml` from `main`, with the pinned tool source SHA, the deployed build SHA,
+  the request reference, the report fingerprint, the `REVERSE_INTRO_NO_SHOW` confirm token and a
+  3–500 character correction note; the default mode is `report`. It reuses the production-only
+  `PURGE_ATTESTATION_TOKEN` secret and is serialized with production deploys. Preparation resumes
+  after the correction commits, so the platform's own continuation authority may queue the payment
+  invitation, and an expired continuation window is reported rather than hidden. Its offline source
+  contract, `bash deployment/qa/reverse-intro-no-show-contract.sh`, runs in the PR gate's
+  production-tooling step. A session never runs execute mode directly.
 - **Intro pre-flight diagnostic:** a failed admin "Create intro" shows only an opaque
   `EWI-…` reference and the host keeps no readable PHP error log for it, so
   `deployment/qa/intro-preflight-diagnostic.sh` runs the same read-only pre-flight on the host
@@ -408,8 +432,14 @@ suites — both need governance review and a workflow change.
 - One concern per PR; keep diffs reviewable and inside the stated scope.
 - Preserve existing behaviour unless the PR explicitly changes it, and say so.
 - Do not edit unrelated files, reformat untouched code, or bump dependencies opportunistically.
-- Production is read-only for sessions. Never run migrations, writes, charges, notifications or
-  calendar mutations against production.
+- Production is read-only for sessions by default. A session never runs a migration, charge,
+  notification or calendar mutation against production, and never writes to the production database
+  directly. The one exception is a corrective command enumerated in §2, dispatched through its
+  protected, workflow-dispatch-only workflow from `main` with the exact source and deployed SHA, a
+  read-only report, a verified database export, the report fingerprint and the confirm token. A
+  session dispatches such a command; it never executes the script itself and never handles the
+  attestation secret. Adding a new corrective command is a governance change (§1.1) with its own
+  source contract.
 - If a required check cannot be fixed inside the branch scope, stop and report the blocker.
   Never merge around a failing check.
 

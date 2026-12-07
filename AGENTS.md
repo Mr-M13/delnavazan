@@ -350,7 +350,9 @@ is optional strict parity. Docker is required only for the runtime suites.
   `record-intro-continuation-override.yml` from `main`, with the pinned tool source SHA, the deployed
   build SHA, the request reference, the report fingerprint, the `RECORD_INTRO_OVERRIDE` confirm token
   and a 3–500 character note; it reuses the production-only `PURGE_ATTESTATION_TOKEN` secret and is
-  serialized with production deploys. Its offline source contract,
+  serialized with production deploys. Report mode also shows the invitation's dispatch state —
+  queued, handed off to the provider, or failed with a controlled error code — so delivery is
+  verifiable without a database shell. Its offline source contract,
   `bash deployment/qa/record-intro-continuation-override-contract.sh`, runs in the PR gate's
   production-tooling step. A session never runs execute mode directly.
 - **Intro pre-flight diagnostic:** a failed admin "Create intro" shows only an opaque

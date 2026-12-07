@@ -52,6 +52,8 @@ must_contain "$payload" "workflow_attestation_invalid" "workflow attestation"
 must_contain "$payload" "database_export_checksum_mismatch" "backup checksum verification"
 must_contain "$payload" "'override_recorded'" "override result"
 must_contain "$payload" "'override_matches'" "override proof"
+must_contain "$payload" "notification_kind" "invitation dispatch kind"
+must_contain "$payload" "handed_off_at" "provider hand-off evidence"
 must_contain "$payload" "'note_required'" "note requirement"
 
 # The tool may write one override row through the shipped authority and must

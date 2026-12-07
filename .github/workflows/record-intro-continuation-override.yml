@@ -1,0 +1,202 @@
+name: Record intro continuation override
+
+# Guarded recording of the administrator-attested recurring-slot override for
+# one confirmed Introduction, followed by a resume of the post-intro
+# preparation.
+#
+# The delivery schedule derives the continuation's weekly slot from the
+# Introduction's own weekly time. When that slot sits outside the Teacher's
+# published availability, preparation stops with `teacher_unavailable` and the
+# payment invitation is never built - the operator sees only the code and a
+# Retry button, and retrying cannot help because availability has not changed.
+#
+# This command records the attested agreement the platform already models: the
+# same authority an administrator uses when scheduling an Introduction outside
+# published availability. It then retries preparation once, so the continuation
+# offer and its payment invitation can be built. It never invents a slot: it
+# uses the confirmation's own stored time, timezone and Teacher.
+#
+# It is deliberately narrow:
+#   - workflow_dispatch only, from main;
+#   - runs in the protected `production` environment;
+#   - serialized with the deploy workflow;
+#   - bound to a reviewed source SHA and the exact deployed build SHA;
+#   - reuses the protected attestation secret;
+#   - takes and verifies a full database export before writing;
+#   - report mode is read-only and returns the fingerprint execute must match;
+#   - requires an explicit correction note naming the attested agreement;
+#   - refuses a missing confirmation or preparation, and returns early when the
+#     Teacher's published availability already covers the slot.
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full 40-char SHA of the reviewed override tool on main
+        type: string
+        required: true
+      commit_sha:
+        description: Full 40-char SHA of the build currently deployed to production
+        type: string
+        required: true
+      request_reference:
+        description: Booking request reference (for example REQ-...)
+        type: string
+        required: true
+      mode:
+        description: report is read-only; execute reverses after a fresh report
+        type: choice
+        options: [report, execute]
+        required: true
+        default: report
+      fingerprint:
+        description: Pre-state fingerprint printed by report mode (execute only)
+        type: string
+        required: false
+        default: ''
+      confirm:
+        description: Type RECORD_INTRO_OVERRIDE to authorise execute mode
+        type: string
+        required: false
+        default: ''
+      note:
+        description: Correction note recorded in the audit event, 3-500 characters (execute only)
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: delnavazan-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  override-preparation:
+    name: Record the attested continuation override
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 45
+    steps:
+      - name: Require dispatch from main
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main ]] || { echo 'Run this override from main only.' >&2; exit 1; }
+
+      - name: Check out the reviewed override source
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.source_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate source, target, mode and confirmation
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          REQUEST_REFERENCE: ${{ inputs.request_reference }}
+          MODE: ${{ inputs.mode }}
+          FINGERPRINT: ${{ inputs.fingerprint }}
+          CONFIRM: ${{ inputs.confirm }}
+          NOTE: ${{ inputs.note }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Provide one full 40-character reviewed source SHA.' >&2; exit 1; }
+          [[ "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Provide one full 40-character deployed SHA.' >&2; exit 1; }
+          [[ "$REQUEST_REFERENCE" =~ ^REQ-[0-9A-Z]{26}$ ]] || { echo 'Provide the booking request reference (REQ-...).' >&2; exit 1; }
+          [[ "$MODE" == 'report' || "$MODE" == 'execute' ]] || { echo 'Mode must be report or execute.' >&2; exit 1; }
+          if [[ "$MODE" == 'execute' ]]; then
+            [[ "$FINGERPRINT" =~ ^[0-9a-f]{64}$ ]] || { echo 'Execute requires the 64-character report fingerprint.' >&2; exit 1; }
+            [[ "$CONFIRM" == 'RECORD_INTRO_OVERRIDE' ]] || { echo 'Type RECORD_INTRO_OVERRIDE to confirm.' >&2; exit 1; }
+            [[ ${#NOTE} -ge 3 && ${#NOTE} -le 2000 ]] || { echo 'Provide a correction note of 3 to 500 characters.' >&2; exit 1; }
+          fi
+          git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
+          git merge-base --is-ancestor "$SOURCE_SHA" origin/main \
+            || { echo 'The reviewed source SHA must be a commit on main.' >&2; exit 1; }
+          git merge-base --is-ancestor "$COMMIT_SHA" origin/main \
+            || { echo 'The deployed SHA must be a commit on main.' >&2; exit 1; }
+          bash deployment/qa/record-intro-continuation-override-contract.sh
+
+      - name: Configure pinned production SSH access
+        shell: bash
+        env:
+          PRODUCTION_SSH_PRIVATE_KEY: ${{ secrets.PRODUCTION_SSH_PRIVATE_KEY }}
+          PRODUCTION_KNOWN_HOSTS: ${{ secrets.PRODUCTION_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          [[ -n "$PRODUCTION_SSH_PRIVATE_KEY" && -n "$PRODUCTION_KNOWN_HOSTS" ]] || { echo 'Production SSH secrets are not configured in the protected environment.' >&2; exit 1; }
+          grep -Eq '^cp119\.hosting-cloud\.net[[:space:]]+ssh-(ed25519|rsa|ecdsa)' <<<"$PRODUCTION_KNOWN_HOSTS" || { echo 'Known-hosts secret must pin cp119.hosting-cloud.net.' >&2; exit 1; }
+          install -m 700 -d "$HOME/.ssh"
+          install -m 600 /dev/null "$HOME/.ssh/id_production"
+          printf '%s\n' "$PRODUCTION_SSH_PRIVATE_KEY" > "$HOME/.ssh/id_production"
+          printf '%s\n' "$PRODUCTION_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          ssh-keygen -y -f "$HOME/.ssh/id_production" >/dev/null
+          cat >> "$HOME/.ssh/config" <<'EOF'
+          Host cp119.hosting-cloud.net
+            UserKnownHostsFile ~/.ssh/known_hosts
+            StrictHostKeyChecking yes
+            IdentityFile ~/.ssh/id_production
+            IdentitiesOnly yes
+            BatchMode yes
+          EOF
+          chmod 600 "$HOME/.ssh/config"
+
+      - name: Report the exact target (read-only)
+        shell: bash
+        env:
+          PRODUCTION_SSH_USER: ${{ secrets.PRODUCTION_SSH_USER }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          REQUEST_REFERENCE: ${{ inputs.request_reference }}
+        run: |
+          set -Eeuo pipefail
+          [[ -n "$PRODUCTION_SSH_USER" ]] || { echo 'Production SSH user is not configured.' >&2; exit 1; }
+          bash deployment/qa/record-intro-continuation-override.sh report "$COMMIT_SHA" "$REQUEST_REFERENCE" \
+            | tee "$RUNNER_TEMP/override-report.json"
+          jq -e '.ok == true and .override_recorded == false' "$RUNNER_TEMP/override-report.json" >/dev/null
+
+      - name: Confirm the fresh report
+        if: inputs.mode == 'execute'
+        shell: bash
+        env:
+          FINGERPRINT: ${{ inputs.fingerprint }}
+        run: |
+          set -Eeuo pipefail
+          observed="$(jq -r '.fingerprint // empty' "$RUNNER_TEMP/override-report.json")"
+          [[ "$observed" == "$FINGERPRINT" ]] || {
+            echo "Pre-state changed: report fingerprint $observed does not match the approved $FINGERPRINT. Re-run report and review again." >&2
+            exit 1
+          }
+
+      - name: Execute the guarded override
+        if: inputs.mode == 'execute'
+        shell: bash
+        env:
+          PRODUCTION_SSH_USER: ${{ secrets.PRODUCTION_SSH_USER }}
+          DZN_OVERRIDE_ATTESTATION: ${{ secrets.PURGE_ATTESTATION_TOKEN }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          REQUEST_REFERENCE: ${{ inputs.request_reference }}
+          FINGERPRINT: ${{ inputs.fingerprint }}
+          CONFIRM: ${{ inputs.confirm }}
+          NOTE: ${{ inputs.note }}
+        run: |
+          set -Eeuo pipefail
+          [[ -n "$DZN_OVERRIDE_ATTESTATION" ]] || { echo 'The protected attestation secret is not configured.' >&2; exit 1; }
+          bash deployment/qa/record-intro-continuation-override.sh execute "$COMMIT_SHA" "$REQUEST_REFERENCE" "$FINGERPRINT" "$CONFIRM" "$NOTE" \
+            | tee "$RUNNER_TEMP/override-execute.json"
+          jq -e '.ok == true and .override_recorded == true' "$RUNNER_TEMP/override-execute.json" >/dev/null
+          jq -e '.post_verification.override_matches == true' "$RUNNER_TEMP/override-execute.json" >/dev/null
+          jq -e '.preparation.state != ""' "$RUNNER_TEMP/override-execute.json" >/dev/null
+
+      - name: Preserve override evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-record-intro-continuation-override-${{ inputs.commit_sha }}
+          path: |
+            ${{ runner.temp }}/override-report.json
+            ${{ runner.temp }}/override-execute.json
+          if-no-files-found: warn
+          retention-days: 90

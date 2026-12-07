@@ -475,6 +475,8 @@ jobs:
           php deployment/qa/retire-imported-enrolment-unit.php
           bash -n deployment/qa/reverse-intro-no-show.sh
           bash deployment/qa/reverse-intro-no-show-contract.sh
+          bash -n deployment/qa/record-intro-continuation-override.sh
+          bash deployment/qa/record-intro-continuation-override-contract.sh
           bash -n deployment/qa/intro-preflight-diagnostic.sh
           bash deployment/qa/intro-preflight-diagnostic-contract.sh
           bash deployment/qa/backup-rollback-contract.sh

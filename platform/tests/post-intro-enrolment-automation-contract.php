@@ -307,6 +307,14 @@ $contains($admin, array(
     'record_outcome',
     'check_admin_referer',
 ), 'the admin surface must be exception-only and nonce-protected');
+$contains($admin, array(
+    'record_continuation_override',
+    'recordAdministratorAgreementOverride',
+    "'dzn_manage_booking_request_coordination'",
+    'intro_override_note_required',
+    'Record attested override and retry',
+    'continuation_override_recorded',
+), 'the availability override must be an attested, capability-gated page action');
 $assert(str_contains($migrator, "add_cap('dzn_manage_post_intro_automation')"), 'the admin exception capability must be installed');
 $assert(str_contains($plugin, 'PostIntroAdminController::register()'), 'the admin exception surface must be registered');
 $adminShell = $read('platform/src/Admin/Controller/AdminShellController.php');

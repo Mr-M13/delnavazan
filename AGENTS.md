@@ -352,7 +352,9 @@ is optional strict parity. Docker is required only for the runtime suites.
   and a 3–500 character note; it reuses the production-only `PURGE_ATTESTATION_TOKEN` secret and is
   serialized with production deploys. Report mode also shows the invitation's dispatch state —
   queued, handed off to the provider, or failed with a controlled error code — so delivery is
-  verifiable without a database shell. Its offline source contract,
+  verifiable without a database shell. The Post-intro automation page offers the same attested
+  override beside a `teacher_unavailable` preparation, showing the weekly slot it must accept, so the
+  repair does not require a dispatched command. Its offline source contract,
   `bash deployment/qa/record-intro-continuation-override-contract.sh`, runs in the PR gate's
   production-tooling step. A session never runs execute mode directly.
 - **Intro pre-flight diagnostic:** a failed admin "Create intro" shows only an opaque

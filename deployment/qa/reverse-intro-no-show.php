@@ -230,6 +230,89 @@ function dzn_rin_diagnosis( int $requestId, array $assessment, ?object $request,
 		$requestId
 	) );
 
+	// The continuation slot is the fact an operator needs when preparation stops at
+	// `teacher_unavailable`: the page stores only the error code, not the demand. Compute the same
+	// next weekly wall clock the preparation authority uses, size it with the ongoing course, and
+	// ask the availability authority for the segments that cover (or fail to cover) it.
+	$continuation = array( 'available' => false, 'reason' => 'confirmation_missing' );
+	if ( $confirmation !== null && $preparation !== null ) {
+		try {
+			$dzn_rin_tz   = (string) ( $confirmation->schedule_timezone ?? '' );
+			$dzn_rin_date = (string) ( $confirmation->local_wall_date ?? '' );
+			$dzn_rin_time = (string) ( $confirmation->local_wall_time ?? '' );
+			$dzn_rin_course_id = (int) ( $preparation->standard_course_id ?? 0 );
+			if ( $dzn_rin_course_id < 1 ) {
+				$dzn_rin_course_id = (int) ( $confirmation->course_id ?? 0 );
+			}
+			$dzn_rin_course = $dzn_rin_course_id > 0 ? $wpdb->get_row( $wpdb->prepare( "SELECT id,instrument_id,default_duration_minutes,default_buffer_minutes,status FROM {$wpdb->prefix}dzn_courses WHERE id=%d", $dzn_rin_course_id ) ) : null;
+			if ( ! $dzn_rin_course ) {
+				$continuation = array( 'available' => false, 'reason' => 'ongoing_course_missing', 'course_id' => $dzn_rin_course_id );
+			} else {
+				$dzn_rin_service = ( new \ReflectionClass( \Delnavazan\Platform\Core\Application\PostIntroPreparationService::class ) )->newInstanceWithoutConstructor();
+				$dzn_rin_clock   = new \ReflectionMethod( \Delnavazan\Platform\Core\Application\PostIntroPreparationService::class, 'nextWeeklyWallClock' );
+				$dzn_rin_clock->setAccessible( true );
+				$dzn_rin_next = $dzn_rin_clock->invoke( $dzn_rin_service, $dzn_rin_date, $dzn_rin_time, $dzn_rin_tz );
+				$dzn_rin_zone = new \DateTimeZone( $dzn_rin_tz );
+				$dzn_rin_start = \DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $dzn_rin_next['date'] . ' ' . $dzn_rin_next['time'], $dzn_rin_zone );
+				if ( ! $dzn_rin_start ) {
+					throw new \RuntimeException( 'continuation_slot_wall_clock_invalid' );
+				}
+				$dzn_rin_duration = max( 1, (int) $dzn_rin_course->default_duration_minutes );
+				$dzn_rin_start_utc = $dzn_rin_start->setTimezone( new \DateTimeZone( 'UTC' ) )->format( 'Y-m-d H:i:s' );
+				$dzn_rin_end_utc   = $dzn_rin_start->modify( '+' . $dzn_rin_duration . ' minutes' )->setTimezone( new \DateTimeZone( 'UTC' ) )->format( 'Y-m-d H:i:s' );
+				$dzn_rin_availability = new \Delnavazan\Platform\Core\Application\TeacherAvailabilityService();
+				$dzn_rin_instrument   = $dzn_rin_availability->instrumentIdForCourse( (int) $dzn_rin_course->id );
+				$dzn_rin_segments     = $dzn_rin_availability->effective( (int) ( $confirmation->teacher_id ?? 0 ), $dzn_rin_start_utc, $dzn_rin_end_utc, $dzn_rin_instrument );
+				$dzn_rin_covered = false;
+				$dzn_rin_cursor  = $dzn_rin_start_utc;
+				$dzn_rin_visible = array();
+				foreach ( $dzn_rin_segments as $dzn_rin_segment ) {
+					$dzn_rin_visible[] = array(
+						'starts_at_utc' => (string) $dzn_rin_segment['starts_at_utc'],
+						'ends_at_utc'   => (string) $dzn_rin_segment['ends_at_utc'],
+						'state'         => (string) ( $dzn_rin_segment['state'] ?? '' ),
+						'source'        => (string) ( $dzn_rin_segment['source'] ?? '' ),
+					);
+					if ( (string) ( $dzn_rin_segment['state'] ?? '' ) === 'blocked' ) {
+						continue;
+					}
+					if ( (string) $dzn_rin_segment['starts_at_utc'] > $dzn_rin_cursor ) {
+						break;
+					}
+					if ( (string) $dzn_rin_segment['ends_at_utc'] <= $dzn_rin_cursor ) {
+						continue;
+					}
+					$dzn_rin_cursor = (string) $dzn_rin_segment['ends_at_utc'];
+					if ( $dzn_rin_cursor >= $dzn_rin_end_utc ) {
+						$dzn_rin_covered = true;
+						break;
+					}
+				}
+				$continuation = array(
+					'available'        => true,
+					'schedule_timezone' => $dzn_rin_tz,
+					'local_wall_date'   => $dzn_rin_date,
+					'local_wall_time'   => $dzn_rin_time,
+					'teacher_id'        => (int) ( $confirmation->teacher_id ?? 0 ),
+					'course_id'         => (int) $dzn_rin_course->id,
+					'instrument_id'     => (int) $dzn_rin_instrument,
+					'duration_minutes'  => $dzn_rin_duration,
+					'buffer_minutes'    => (int) $dzn_rin_course->default_buffer_minutes,
+					'slot'              => array(
+						'date'          => (string) $dzn_rin_next['date'],
+						'time'          => (string) $dzn_rin_next['time'],
+						'starts_at_utc' => $dzn_rin_start_utc,
+						'ends_at_utc'   => $dzn_rin_end_utc,
+					),
+					'covered'          => $dzn_rin_covered,
+					'segments'         => $dzn_rin_visible,
+				);
+			}
+		} catch ( \Throwable $dzn_rin_error ) {
+			$continuation = array( 'available' => false, 'reason' => $dzn_rin_error->getMessage() );
+		}
+	}
+
 	return array(
 		'refusal'      => (string) ( $assessment['code'] ?? '' ),
 		'guards'       => $guards,
@@ -284,6 +367,7 @@ function dzn_rin_diagnosis( int $requestId, array $assessment, ?object $request,
 			),
 			(array) $events
 		),
+		'continuation' => $continuation,
 	);
 }
 

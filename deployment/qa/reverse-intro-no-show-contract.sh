@@ -58,6 +58,9 @@ must_contain "$payload" "'guards'" "refusal guard breakdown"
 must_contain "$payload" "'downstream'" "downstream reference inventory"
 must_contain "$payload" "'audit'" "recent audit trail"
 must_contain "$payload" "getReflectionConstant( 'DOWNSTREAM' )" "single downstream column source"
+must_contain "$payload" "'continuation' => \$continuation" "continuation slot diagnosis"
+must_contain "$payload" 'nextWeeklyWallClock' "production weekly-slot rule"
+must_contain "$payload" 'instrumentIdForCourse' "ongoing-course instrument binding"
 
 # The tool corrects an outcome; it never invents rows or privileges.
 must_not_contain_regex "$payload" "DELETE[[:space:]]+FROM" "row deletion"

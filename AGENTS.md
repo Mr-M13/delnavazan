@@ -333,7 +333,8 @@ is optional strict parity. Docker is required only for the runtime suites.
   invitation, and an expired continuation window is reported rather than hidden. Report mode also
   returns the exact refusal guard breakdown — which of the preparation, lesson, invitation or
   downstream checks tripped, with the identifiers involved — so a stuck correction is diagnosable
-  without a database shell. Its offline source
+  without a database shell — including, when a continuation is blocked, the exact weekly slot the
+  Teacher's availability must cover. Its offline source
   contract, `bash deployment/qa/reverse-intro-no-show-contract.sh`, runs in the PR gate's
   production-tooling step. A session never runs execute mode directly.
 - **Intro pre-flight diagnostic:** a failed admin "Create intro" shows only an opaque

@@ -408,7 +408,7 @@ function dzn_theme_platform_lesson_state( array $lesson, $now = null ) {
 	return $start && $start - $now <= HOUR_IN_SECONDS ? 'starting_soon' : 'upcoming';
 }
 
-function dzn_theme_platform_history_item( array $lesson, $calendar = 'gregorian', $locale = '' ) {
+function dzn_theme_platform_history_item( array $lesson, $calendar = 'gregorian', $locale = '', $timezone = '' ) {
 	$outcome = (string) ( $lesson['delivery_state_summary'] ?? 'not_recorded' );
 	$attendance = (string) ( $lesson['attendance_state_summary'] ?? 'not_recorded' );
 	$labels = array(
@@ -426,7 +426,9 @@ function dzn_theme_platform_history_item( array $lesson, $calendar = 'gregorian'
 		'ready_for_review' => 'وضعیت حضور در انتظار بررسی',
 		'open' => 'پروندهٔ حضور باز است',
 	);
-	$timezone = (string) ( $lesson['schedule_timezone'] ?? '' ) ?: ( wp_timezone_string() ?: 'UTC' );
+	// History is read by the Student, so the row's date must be the Student's wall clock. The
+	// schedule zone (usually the Teacher's) is only a fallback when the caller has no zone.
+	$timezone = trim( (string) $timezone ) ?: ( (string) ( $lesson['schedule_timezone'] ?? '' ) ?: ( wp_timezone_string() ?: 'UTC' ) );
 	$end = dzn_theme_platform_utc_timestamp( $lesson['ends_at_utc'] ?? '' );
 	$canonical = ! str_contains( (string) ( $lesson['version'] ?? '' ), 'booking_class' )
 		&& in_array( (string) ( $lesson['lifecycle_state'] ?? '' ), array( 'authorised', 'completed' ), true )
@@ -1606,7 +1608,7 @@ function dzn_theme_platform_student_model( $screen ) {
 			'action_url' => admin_url( 'admin-post.php?action=dzn_student_profile_update' ),
 			'nonce' => wp_create_nonce( 'dzn_student_profile_update' ),
 		);
-		$model['history'] = array_map( static fn( array $lesson ) => dzn_theme_platform_history_item( $lesson, $student_calendar, $student_locale ), array_slice( $history_lessons, 0, 20 ) );
+		$model['history'] = array_map( static fn( array $lesson ) => dzn_theme_platform_history_item( $lesson, $student_calendar, $student_locale, $student_timezone ), array_slice( $history_lessons, 0, 20 ) );
 		$current_enrolment = array();
 		foreach ( $enrolments as $candidate ) {
 			if ( is_array( $candidate ) && in_array( (string) ( $candidate['lifecycle_state'] ?? '' ), array( 'current', 'authorised' ), true ) ) { $current_enrolment = $candidate; break; }
@@ -1806,7 +1808,7 @@ function dzn_theme_platform_student_model( $screen ) {
 	$model['term'] = $model['terms'][0] ?? array();
 	$model['schedule'] = dzn_theme_platform_student_schedule_rows( $lessons, $booking_classes, $enrolments, $student_timezone, $now, $student_calendar, $student_locale );
 	$model['timezone_label'] = dzn_theme_platform_timezone_label( $student_timezone );
-	$model['history'] = array_map( static fn( array $lesson ) => dzn_theme_platform_history_item( $lesson, $student_calendar, $student_locale ), array_slice( $history_lessons, 0, 5 ) );
+	$model['history'] = array_map( static fn( array $lesson ) => dzn_theme_platform_history_item( $lesson, $student_calendar, $student_locale, $student_timezone ), array_slice( $history_lessons, 0, 5 ) );
 	$model['read_health'] = $read_health;
 	$model['post_intro'] = $post_intro;
 	$model['reschedule_proposals'] = dzn_theme_platform_student_reschedule_proposals( $reschedule_proposals, $student_timezone, $student_calendar, $student_locale );
@@ -3405,7 +3407,7 @@ function dzn_theme_platform_teacher_model( $screen ) {
 			$post_intro_recorded[] = array(
 				'student' => (string) $recorded_row->student_name,
 				'course' => (string) $recorded_row->course_name,
-				'when' => dzn_theme_platform_calendar_time( (string) $recorded_row->ends_at_utc, (string) $recorded_row->schedule_timezone, $teacher_calendar, $teacher_locale, 'datetime' ),
+				'when' => dzn_theme_platform_calendar_time( (string) $recorded_row->starts_at_utc, (string) $recorded_row->schedule_timezone, $teacher_calendar, $teacher_locale, 'datetime' ) . '–' . dzn_theme_platform_calendar_time( (string) $recorded_row->ends_at_utc, (string) $recorded_row->schedule_timezone, $teacher_calendar, $teacher_locale, 'time' ),
 				'outcome' => (string) ( $outcome_labels[ (string) $recorded_row->outcome ] ?? 'ثبت شد' ),
 				'source' => (string) ( $source_labels[ (string) $recorded_row->source ] ?? (string) $recorded_row->source ),
 				'source_key' => (string) $recorded_row->source,

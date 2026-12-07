@@ -435,18 +435,25 @@ final class TeacherWorkspaceReadService {
         global $wpdb;
         $p = $wpdb->prefix . 'dzn_';
         $lessons = $wpdb->get_results($wpdb->prepare(
+            // Introductory lessons are legacy-model and keep their schedule on lesson_schedule_versions, so
+            // a canonical-only read reports an empty instant and the class renders as "Not scheduled".
             "SELECT l.id,l.reference_code class_reference,l.lesson_type,l.booking_request_id,l.record_model,l.lifecycle_state,l.status,
                     s.display_name student_name,COALESCE(NULLIF(c.name_en,''),c.name_fa) course_name,
-                    v.starts_at_utc,v.ends_at_utc,v.schedule_timezone,v.local_wall_date,v.local_wall_time,
+                    COALESCE(v.starts_at_utc,lsv.starts_at_utc) starts_at_utc,
+                    COALESCE(v.ends_at_utc,lsv.ends_at_utc) ends_at_utc,
+                    COALESCE(v.schedule_timezone,lsv.schedule_timezone) schedule_timezone,
+                    COALESCE(v.local_wall_date,lsv.local_wall_date) local_wall_date,
+                    COALESCE(v.local_wall_time,lsv.local_wall_time) local_wall_time,
                     d.outcome_code,d.delivery_state,intro.outcome intro_outcome
              FROM {$p}lessons l
              LEFT JOIN {$p}students s ON s.id=l.student_id
              LEFT JOIN {$p}courses c ON c.id=l.course_id
              LEFT JOIN {$p}canonical_lesson_schedule_versions v ON v.lesson_id=l.id AND v.applicable_slot=1
+             LEFT JOIN {$p}lesson_schedule_versions lsv ON lsv.id=l.current_schedule_version_id AND lsv.lesson_id=l.id AND lsv.superseded_at IS NULL
              LEFT JOIN {$p}canonical_lesson_delivery_outcomes d ON d.lesson_id=l.id AND d.applicable_slot=1
              LEFT JOIN {$p}booking_request_intro_outcomes intro ON intro.booking_request_id=l.booking_request_id
              WHERE l.teacher_id=%d AND l.archived_at IS NULL
-             ORDER BY COALESCE(v.starts_at_utc,d.occurrence_starts_at_utc) DESC,l.id DESC LIMIT 300",
+             ORDER BY COALESCE(v.starts_at_utc,lsv.starts_at_utc,d.occurrence_starts_at_utc) DESC,l.id DESC LIMIT 300",
             $teacherId
         )) ?: array();
         $now = gmdate('Y-m-d H:i:s');

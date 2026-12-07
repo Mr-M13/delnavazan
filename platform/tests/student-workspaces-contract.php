@@ -49,6 +49,14 @@ $has($readService, array(
     'intro_teacher_name',
     "'intro' => \$intro ? array(",
 ), 'The directory and the profile must fall back to the live introductory relationship, not only to Enrolments.');
+// A class row printed a UTC instant next to the schedule's local wall time ("14:00 · 17:30
+// Asia/Tehran"). The label must come from the schedule's own wall clock.
+$has($readService, array(
+    'private function wallDate(string $date): string',
+    "\$this->wallDate(\$wall_date) . ' · ' . substr(\$wall_time, 0, 5)",
+    'private function zonedDateTime(string $utc, string $timezone',
+), 'A class label must render the schedule\'s wall clock, not a UTC instant beside a local time.');
+$assert(!str_contains($readService, "\$this->humanDate(\$start) . ' · '"), 'The class label must not mix a UTC clock with the local wall time.');
 $has($filtersSource, array(
     "'declined'",
     "'declined' => 'Declined'",

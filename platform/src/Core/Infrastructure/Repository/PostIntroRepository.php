@@ -814,7 +814,7 @@ final class PostIntroRepository {
         $limit = max(1, min(30, $limit));
         $oldest = gmdate('Y-m-d H:i:s', time() - \Delnavazan\Platform\Core\Application\ManualAttendanceWindowRule::DAYS * 86400);
         return $wpdb->get_results($wpdb->prepare(
-            "SELECT o.outcome,o.source,o.recorded_at,c.ends_at_utc,c.schedule_timezone,
+            "SELECT o.outcome,o.source,o.recorded_at,c.starts_at_utc,c.ends_at_utc,c.schedule_timezone,
                     r.reference_code,s.full_name student_name,
                     COALESCE(NULLIF(course.name_fa,''),course.name_en) course_name
              FROM {$this->p}booking_request_intro_outcomes o

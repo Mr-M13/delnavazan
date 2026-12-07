@@ -1,8 +1,8 @@
 <?php
 namespace Delnavazan\Platform\Admin\Controller;
 
-use Delnavazan\Platform\Core\Application\{PostIntroAttentionReadService,PostIntroFeedbackRule,PostIntroFulfilmentReadService,PostIntroPreparationService,PostIntroRecoveryService,PostIntroSystemActor};
-use Delnavazan\Platform\Core\Infrastructure\Repository\{PostIntroFeedbackRepository,PostIntroRepository};
+use Delnavazan\Platform\Core\Application\{IntroLessonLifecycleService,PostIntroAttentionReadService,PostIntroFeedbackRule,PostIntroFulfilmentReadService,PostIntroPreparationService,PostIntroRecoveryService,PostIntroSystemActor};
+use Delnavazan\Platform\Core\Infrastructure\Repository\{ConfirmedIntroBookingCancellationRepository,PostIntroFeedbackRepository,PostIntroRepository};
 use Delnavazan\Platform\Integrations\PostIntroActivationWorker;
 
 /** Exception-only surface for post-intro continuation automation. */
@@ -87,6 +87,30 @@ final class PostIntroAdminController {
                                     <?php wp_nonce_field(self::ACTION); ?>
                                     <button class="button">Retry preparation</button>
                                 </form>
+                                <?php if ((string) $row['exception_code'] === 'teacher_unavailable') : ?>
+                                    <?php $overrideConfirmation = (new ConfirmedIntroBookingCancellationRepository())->confirmationForRequest((int) $row['booking_request_id'], false); ?>
+                                    <?php if ($overrideConfirmation !== null) : ?>
+                                        <?php
+                                        $overrideSlot = 'the same weekly slot';
+                                        try {
+                                            $overrideSlot = (new \DateTimeImmutable((string) $overrideConfirmation->local_wall_date . ' ' . (string) $overrideConfirmation->local_wall_time, new \DateTimeZone((string) $overrideConfirmation->schedule_timezone)))->format('l H:i') . ' (' . (string) $overrideConfirmation->schedule_timezone . ')';
+                                        } catch (\Throwable $slotError) {
+                                            // Keep the neutral wording when the stored slot cannot be formatted.
+                                        }
+                                        ?>
+                                        <p><small>Weekly continuation slot: <strong><?php echo esc_html($overrideSlot); ?></strong>. Published availability does not cover it, so preparation stops. Recording the attestation accepts that slot for this booking and retries.</small></p>
+                                        <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" onsubmit="return confirm('Record the attested override and retry preparation?')">
+                                            <input type="hidden" name="action" value="<?php echo esc_attr(self::ACTION); ?>">
+                                            <input type="hidden" name="operation" value="record_continuation_override">
+                                            <input type="hidden" name="preparation_id" value="<?php echo esc_attr((string) $rowId); ?>">
+                                            <label>Attestation note
+                                                <textarea name="note" rows="2" maxlength="500" required placeholder="The Teacher agreed to this weekly slot outside published availability."></textarea>
+                                            </label>
+                                            <?php wp_nonce_field(self::ACTION); ?>
+                                            <button class="button button-primary">Record attested override and retry</button>
+                                        </form>
+                                    <?php endif; ?>
+                                <?php endif; ?>
                             <?php elseif ((string) $row['action'] === 'retry_activation') : ?>
                                 <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>">
                                     <input type="hidden" name="action" value="<?php echo esc_attr(self::ACTION); ?>">
@@ -385,6 +409,38 @@ final class PostIntroAdminController {
                 PostIntroSystemActor::provision();
             } elseif ($operation === 'retry_preparation') {
                 (new PostIntroPreparationService())->retry((int) ($_POST['preparation_id'] ?? 0));
+            } elseif ($operation === 'record_continuation_override') {
+                // The continuation slot is the introduction's own weekly time. The Teacher accepted it
+                // when the introduction was claimed; when that window sits outside the published
+                // availability the attestation must be recorded before preparation can proceed.
+                if (!current_user_can('dzn_manage_booking_request_coordination')) throw new \RuntimeException('Unauthorized');
+                $preparationId = absint($_POST['preparation_id'] ?? 0);
+                $preparation = (new PostIntroRepository())->preparation($preparationId);
+                if (!$preparation) throw new \InvalidArgumentException('post_intro_preparation_not_found');
+                if ((string) $preparation->state !== 'exception' || (string) $preparation->exception_code !== 'teacher_unavailable') {
+                    throw new \InvalidArgumentException('intro_override_not_applicable');
+                }
+                $note = sanitize_textarea_field((string) ($_POST['note'] ?? ''));
+                if (mb_strlen($note) < 3 || mb_strlen($note) > 500) throw new \InvalidArgumentException('intro_override_note_required');
+                $requestId = (int) $preparation->booking_request_id;
+                $confirmation = (new ConfirmedIntroBookingCancellationRepository())->confirmationForRequest($requestId, false);
+                if (!$confirmation) throw new \InvalidArgumentException('intro_booking_confirmation_required');
+                $courseId = (int) ($preparation->standard_course_id ?? 0);
+                if ($courseId < 1) $courseId = (int) $confirmation->course_id;
+                (new IntroLessonLifecycleService())->recordAdministratorAgreementOverride(
+                    (int) $confirmation->id,
+                    $requestId,
+                    (int) $confirmation->teacher_id,
+                    (int) get_current_user_id(),
+                    (string) $confirmation->starts_at_utc,
+                    (string) $confirmation->ends_at_utc,
+                    (string) $confirmation->schedule_timezone,
+                    (string) $confirmation->local_wall_date,
+                    (string) $confirmation->local_wall_time,
+                    $courseId > 0 ? (string) $courseId : null
+                );
+                (new PostIntroPreparationService())->retry($preparationId);
+                self::redirect('continuation_override_recorded');
             } elseif ($operation === 'retry_activation') {
                 // A failed/retryable job is requeued first. A queued job that is already overdue is
                 // executed directly; requeue refuses it because it was never released as failed.
@@ -485,6 +541,9 @@ final class PostIntroAdminController {
             'activation_retryable' => 'Activation was attempted and returned to the retry queue. Its reason is listed under Needs attention now.',
             'activation_failed' => 'Activation failed again. Its reason is listed under Needs attention now.',
             'outcome_corrected' => 'The outcome was corrected, the Lesson it created was withdrawn and the preparation was re-run.',
+            'continuation_override_recorded' => 'The attested weekly-slot override was recorded and preparation was retried. Review the preparation state below.',
+            'intro_override_not_applicable' => 'That preparation is not stopped on Teacher availability, so no override applies.',
+            'intro_override_note_required' => 'Enter an attestation note between 3 and 500 characters.',
             'intro_correction_note_required' => 'Enter a reason between 3 and 500 characters for the correction.',
             'intro_correction_outcome_invalid' => 'Choose the outcome that actually happened: Student no-show, Teacher cancelled or Student cancelled.',
             'intro_outcome_not_recorded' => 'No intro outcome is recorded for that booking, so there is nothing to correct.',

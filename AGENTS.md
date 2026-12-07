@@ -337,6 +337,22 @@ is optional strict parity. Docker is required only for the runtime suites.
   Teacher's availability must cover. Its offline source
   contract, `bash deployment/qa/reverse-intro-no-show-contract.sh`, runs in the PR gate's
   production-tooling step. A session never runs execute mode directly.
+- **Continuation slot outside availability:** when an introduction was delivered at a time the Teacher
+  had accepted outside their published availability, the post-intro preparation refuses with
+  `teacher_unavailable` and leaves only that code and a Retry button. `deployment/qa/record-intro-continuation-override.sh`
+  (report, then execute with a pre-state fingerprint and a verified full database export) records the
+  same administrator-attested recurring-slot override the platform records when an Introduction is
+  scheduled outside availability — using the confirmation's own stored time, timezone, Teacher and
+  course — and then resumes the preparation. It refuses a missing request, confirmation or
+  preparation, and a note shorter than three characters; it writes one idempotent override row keyed
+  to the confirmation and returns early when published availability already covers the slot. Execute
+  mode is dispatched only through the protected, workflow-dispatch-only
+  `record-intro-continuation-override.yml` from `main`, with the pinned tool source SHA, the deployed
+  build SHA, the request reference, the report fingerprint, the `RECORD_INTRO_OVERRIDE` confirm token
+  and a 3–500 character note; it reuses the production-only `PURGE_ATTESTATION_TOKEN` secret and is
+  serialized with production deploys. Its offline source contract,
+  `bash deployment/qa/record-intro-continuation-override-contract.sh`, runs in the PR gate's
+  production-tooling step. A session never runs execute mode directly.
 - **Intro pre-flight diagnostic:** a failed admin "Create intro" shows only an opaque
   `EWI-…` reference and the host keeps no readable PHP error log for it, so
   `deployment/qa/intro-preflight-diagnostic.sh` runs the same read-only pre-flight on the host

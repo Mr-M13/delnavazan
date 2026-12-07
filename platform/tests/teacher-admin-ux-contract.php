@@ -19,6 +19,12 @@ foreach (array('scope="col">Availability<', 'scope="col">Golden hours<') as $rem
 foreach (array('canonical_lesson_delivery_outcomes', 'booking_request_intro_outcomes', 'teacher_availability_rules', 'finance_teacher_rates', 'finance_statements', 'payment_recorded', 'GoldenHourPolicyService') as $needle) {
     if (strpos($workspace, $needle) === false) throw new RuntimeException('Teacher directory statistics must use canonical records: ' . $needle);
 }
+// Introductory Lessons are legacy-model and keep their schedule on lesson_schedule_versions. A
+// canonical-only join left both schedule columns NULL, so every intro class in the Teacher
+// workspace rendered as "Not scheduled".
+foreach (array('lesson_schedule_versions lsv', 'COALESCE(v.starts_at_utc,lsv.starts_at_utc)', 'COALESCE(v.schedule_timezone,lsv.schedule_timezone)', 'COALESCE(v.local_wall_date,lsv.local_wall_date)') as $needle) {
+    if (strpos($workspace, $needle) === false) throw new RuntimeException('Teacher class list must read legacy introductory schedules too: ' . $needle);
+}
 foreach (array('dzn-searchable-select', 'courseOptionsForTeachingEligibility()', 'instrumentOptionsForTeachingEligibility()', 'teacherOptionsForTeachingEligibility()', 'TeachingEligibilityService') as $needle) {
     if (strpos($eligibility, $needle) === false) throw new RuntimeException('Searchable canonical selector contract missing: ' . $needle);
 }

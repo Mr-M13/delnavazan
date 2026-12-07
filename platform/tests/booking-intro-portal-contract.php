@@ -84,5 +84,12 @@ $assert(str_contains($studentRead, 'Attended · recorded introductory outcome'),
 $projector = (string) file_get_contents($root . '/src/Portals/BookingUpcomingReadProjector.php');
 $postIntro = (string) file_get_contents($root . '/src/Core/Infrastructure/Repository/PostIntroRepository.php');
 $assert(str_contains($postIntro, 'function outcomeConfirmationIds') && str_contains($bridge, 'outcomeConfirmationIds') && str_contains($bridge, 'The intro outcome is recorded; the class is closed.'), 'A recorded intro outcome must close the confirmed class in the Teacher programme.');
+// The teacher's recorded-outcome row must describe the same occurrence as the pending row: start–end
+// in the schedule zone. Showing only the end instant made a 17:30 Tehran class read as 18:00.
+$assert(str_contains($postIntro, 'o.recorded_at,c.starts_at_utc,c.ends_at_utc,c.schedule_timezone'), 'The recorded intro outcome read must carry the class start instant.');
+$assert(str_contains($bridge, "\$recorded_row->starts_at_utc") && str_contains($bridge, "\$recorded_row->ends_at_utc"), 'The Teacher recorded outcome must show the class start and end, not only its end.');
+// Student history is the Student's wall clock, never the Teacher's schedule zone.
+$assert(str_contains($bridge, 'function dzn_theme_platform_history_item( array $lesson, $calendar = \'gregorian\', $locale = \'\', $timezone = \'\' )'), 'Student history must accept the Student\'s display timezone.');
+$assert(substr_count($bridge, 'dzn_theme_platform_history_item( $lesson, $student_calendar, $student_locale, $student_timezone )') === 2, 'Both Student history surfaces must pass the Student\'s own timezone.');
 $assert(str_contains($projector, "'student_whatsapp' =>") && str_contains($projector, "'student_country' =>") && str_contains($repository, 's.whatsapp_number') && str_contains($repository, 's.timezone student_timezone'), 'The Teacher booking projection must carry the contact snapshot WhatsApp, country and timezone.');
 echo "Booking intro portal contract passed\n";

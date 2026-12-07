@@ -1031,7 +1031,7 @@ final class StudentWorkspaceReadService {
              ORDER BY rp.created_at DESC,rp.id DESC LIMIT 25",
             $studentId
         )) ?: array();
-        foreach ($rows as $row) $row->label = (string) ($row->course_name ?: 'Class') . ' · proposed ' . $this->humanDate((string) $row->proposed_starts_at_utc) . ' ' . (string) $row->schedule_timezone;
+        foreach ($rows as $row) $row->label = (string) ($row->course_name ?: 'Class') . ' · proposed ' . $this->zonedDateTime((string) $row->proposed_starts_at_utc, (string) $row->schedule_timezone) . ($row->schedule_timezone ? ' ' . (string) $row->schedule_timezone : '');
         return $rows;
     }
 
@@ -1055,9 +1055,18 @@ final class StudentWorkspaceReadService {
     private function decorateLesson(object $row): void {
         $state = (string) $row->lesson_state;
         $start = $row->starts_at_utc ? (string) $row->starts_at_utc : '';
-        $row->when_label = $start !== ''
-            ? $this->humanDate($start) . ' · ' . substr((string) $row->local_wall_time, 0, 5) . ' ' . (string) $row->schedule_timezone
-            : 'Not scheduled';
+        $schedule_zone = trim((string) ($row->schedule_timezone ?? ''));
+        $wall_date = trim((string) ($row->local_wall_date ?? ''));
+        $wall_time = trim((string) ($row->local_wall_time ?? ''));
+        // The schedule's own wall clock is authoritative: the instant is UTC, so formatting it in
+        // UTC and appending the local wall time printed two different clocks ("14:00 · 17:30").
+        $when = '';
+        if ($wall_date !== '' && $wall_time !== '') {
+            $when = $this->wallDate($wall_date) . ' · ' . substr($wall_time, 0, 5) . ($schedule_zone !== '' ? ' ' . $schedule_zone : '');
+        } elseif ($start !== '') {
+            $when = $this->zonedDateTime($start, $schedule_zone);
+        }
+        $row->when_label = $when !== '' ? $when : 'Not scheduled';
         $row->type_label = ucfirst(str_replace('_', ' ', (string) $row->lesson_type));
         $row->state_label = ucfirst(str_replace('_', ' ', $state));
         $row->attendance_label = $row->attendance_state !== null && (string) $row->attendance_state !== ''
@@ -1426,6 +1435,20 @@ final class StudentWorkspaceReadService {
             $utc = new \DateTimeImmutable($value, new \DateTimeZone('UTC'));
             return function_exists('wp_date') ? wp_date($format, $utc->getTimestamp(), new \DateTimeZone('UTC')) : $utc->format($format);
         } catch (\Throwable) { return $value; }
+    }
+
+    /** A schedule's own local wall date, formatted without any timezone conversion. */
+    private function wallDate(string $date): string {
+        $parsed = \DateTimeImmutable::createFromFormat('!Y-m-d', $date, new \DateTimeZone('UTC'));
+        if (!$parsed || $parsed->format('Y-m-d') !== $date) return $date;
+        return function_exists('wp_date') ? wp_date('j M Y', $parsed->getTimestamp(), new \DateTimeZone('UTC')) : $parsed->format('j M Y');
+    }
+
+    /** A stored UTC instant rendered in the schedule's own zone. */
+    private function zonedDateTime(string $utc, string $timezone, string $format = 'j M Y H:i'): string {
+        try { $zone = new \DateTimeZone($timezone !== '' ? $timezone : 'UTC'); } catch (\Throwable) { $zone = new \DateTimeZone('UTC'); }
+        $instant = new \DateTimeImmutable($utc, new \DateTimeZone('UTC'));
+        return function_exists('wp_date') ? wp_date($format, $instant->getTimestamp(), $zone) : $instant->setTimezone($zone)->format($format);
     }
 
     private function require(): void {

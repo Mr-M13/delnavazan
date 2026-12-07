@@ -62,6 +62,41 @@ function dzn_rio_fail( string $error, string $stage, array $extra = array() ): v
 	dzn_rio_emit( array_merge( array( 'ok' => false, 'error' => $error, 'stage' => $stage ), $extra ), 1 );
 }
 
+/**
+ * Read-only dispatch state of the post-intro invitation for one confirmation.
+ *
+ * The preparation reaching `prepared` is what creates the invitation row; this
+ * block proves what then happened to it — queued, handed off to the provider,
+ * or failed with a controlled error code.
+ *
+ * @return array<string,mixed>|null
+ */
+function dzn_rio_notification( int $confirmationId ): ?array {
+	global $wpdb;
+	if ( $confirmationId < 1 ) {
+		return null;
+	}
+	$row = $wpdb->get_row( $wpdb->prepare(
+		"SELECT id,notification_kind,state,attempt_count,next_attempt_at,last_error_code,handed_off_at,created_at,updated_at FROM {$wpdb->prefix}dzn_booking_request_student_notifications WHERE confirmation_id=%d AND notification_kind=%s ORDER BY id DESC LIMIT 1",
+		$confirmationId,
+		'post_intro_invitation'
+	) );
+	if ( $row === null ) {
+		return null;
+	}
+	return array(
+		'id'              => (int) $row->id,
+		'kind'            => (string) $row->notification_kind,
+		'state'           => (string) $row->state,
+		'attempt_count'   => (int) $row->attempt_count,
+		'next_attempt_at' => (string) ( $row->next_attempt_at ?? '' ),
+		'last_error_code' => (string) ( $row->last_error_code ?? '' ),
+		'handed_off_at'   => (string) ( $row->handed_off_at ?? '' ),
+		'created_at'      => (string) $row->created_at,
+		'updated_at'      => (string) $row->updated_at,
+	);
+}
+
 if ( ! in_array( $dzn_rio_mode, array( 'report', 'execute' ), true ) ) {
 	dzn_rio_fail( 'mode_invalid', 'args' );
 }
@@ -150,6 +185,7 @@ if ( 'report' === $dzn_rio_mode ) {
 		'preparation'       => $dzn_rio_snapshot['preparation'],
 		'override'          => $dzn_rio_snapshot['override'],
 		'override_recorded' => (bool) $dzn_rio_snapshot['override']['matches'],
+		'notification'      => dzn_rio_notification( (int) $dzn_rio_confirmation->id ),
 		'fingerprint'       => $dzn_rio_fingerprint,
 	) );
 }
@@ -222,6 +258,7 @@ dzn_rio_emit( array(
 		'prepared_at'    => null === $dzn_rio_after ? '' : (string) ( $dzn_rio_after->prepared_at ?? '' ),
 	),
 	'invitation_exists'  => $dzn_rio_invitation,
+	'notification'       => dzn_rio_notification( (int) $dzn_rio_confirmation->id ),
 	'post_verification'  => array(
 		'override_matches'    => (bool) $dzn_rio_override_after['matches'],
 		'preparation_state'   => $dzn_rio_state,

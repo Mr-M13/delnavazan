@@ -16,6 +16,12 @@ final class TelnyxTemplateAuthority {
     public const NOT_APPROVED='not_approved';
     public const AMBIGUOUS='ambiguous';
     public const CONTRACT_MISMATCH='contract_mismatch';
+    /**
+     * The owner confirmed these events are service reminders on a relationship the Student or
+     * Teacher already entered, so a provider row Meta classifies as MARKETING may be used for
+     * exactly these events. Every other event still requires a Utility row.
+     */
+    private const MARKETING_EVENTS=array('post_intro.survey.student');
 
     public function __construct(private NotificationProviderRepository $repository){}
 
@@ -62,8 +68,12 @@ final class TelnyxTemplateAuthority {
         // Transactional Delnavazan events may only use Meta/Telnyx Utility templates. Marketing
         // templates are never eligible for account, operational or financial notices, even when
         // their names and placeholder counts happen to match.
-        $utility=strtoupper(trim((string)($row->category??'')))==='UTILITY';
-        $valid=$utility
+                $category=strtoupper(trim((string)($row->category??'')));
+        // Transactional events may only use a Utility row, except the named service reminders
+        // whose relationship already exists; those may use a Marketing row.
+        $utility=$category==='UTILITY';
+        $marketingAllowed=$category==='MARKETING'&&in_array($eventKey,self::MARKETING_EVENTS,true);
+        $valid=($utility||$marketingAllowed)
             &&$definition!==null
             &&$event!==null
             &&(string)($definition['event_key']??'')===$eventKey

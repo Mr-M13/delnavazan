@@ -212,6 +212,13 @@ final class PostIntroContinuationService {
                 }
             }
 
+            // Refuse before any Enrolment conversion, continuation case, offer or Checkout when the
+            // accepted arrangement belongs to a different Course than the one being sold.
+            $arrangement = $repository->arrangement((int) $preparation->arrangement_id);
+            PostIntroCourseContinuity::assertAligned((int) $preparation->standard_course_id, array(
+                'arrangement' => $arrangement ? (int) $arrangement->course_id : 0,
+            ));
+
             if (!$preparation->enrolment_id) {
                 $existing = $repository->enrolmentForArrangement((int) $preparation->arrangement_id);
                 if ($existing) {
@@ -224,6 +231,11 @@ final class PostIntroContinuationService {
                     $preparation = $this->save((int) $preparation->id, array('enrolment_id' => (int) $converted['enrolment_id']));
                 }
             }
+
+            $enrolment = $repository->enrolment((int) $preparation->enrolment_id);
+            PostIntroCourseContinuity::assertAligned((int) $preparation->standard_course_id, array(
+                'enrolment' => $enrolment ? (int) $enrolment->course_id : 0,
+            ));
 
             if (!$preparation->continuation_case_id) {
                 $existing = $repository->continuationCaseForIntro((int) $preparation->intro_lesson_id);
@@ -645,6 +657,13 @@ final class PostIntroContinuationService {
             }
         }
 
+        // The administrator route must apply the same Course continuity rule as the Student route:
+        // a mismatched arrangement never becomes an Enrolment, offer or charge.
+        $arrangement = $repository->arrangement((int) $preparation->arrangement_id);
+        PostIntroCourseContinuity::assertAligned((int) $preparation->standard_course_id, array(
+            'arrangement' => $arrangement ? (int) $arrangement->course_id : 0,
+        ));
+
         if (!$preparation->enrolment_id) {
             $existing = $repository->enrolmentForArrangement((int) $preparation->arrangement_id);
             if ($existing) {
@@ -654,6 +673,11 @@ final class PostIntroContinuationService {
                 $preparation = $this->save((int) $preparation->id, array('enrolment_id' => (int) $converted['enrolment_id']));
             }
         }
+
+        $enrolment = $repository->enrolment((int) $preparation->enrolment_id);
+        PostIntroCourseContinuity::assertAligned((int) $preparation->standard_course_id, array(
+            'enrolment' => $enrolment ? (int) $enrolment->course_id : 0,
+        ));
 
         if (!$preparation->continuation_case_id) {
             $existing = $repository->continuationCaseForIntro((int) $preparation->intro_lesson_id);

@@ -579,6 +579,11 @@ final class PostIntroPreparationService {
             $proposal = $repository->proposalVersion($issued['version_id']);
             if (!$proposal) throw new \RuntimeException('proposal_persistence_failed');
         }
+        // A proposal captured for the introductory Course (or any other Course) must never be
+        // reused for the standard continuation: the arrangement it produces could not fund a Term.
+        PostIntroCourseContinuity::assertAligned((int) $course->id, array(
+            'proposal_version' => (int) ($proposal->course_id ?? 0),
+        ));
         $preparation = $this->save($prepId, array(
             'proposal_family_id' => (int) $proposal->proposal_family_id,
             'proposal_option_id' => (int) $proposal->proposal_option_id,

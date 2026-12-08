@@ -50,6 +50,13 @@ final class PostIntroActivationService {
 
             $enrolment = $repository->enrolment((int) $preparation->enrolment_id);
             if (!$enrolment) throw new \RuntimeException('canonical_enrolment_required');
+            // Refuse before the enrolment or Term is mutated when the committed records do not
+            // name the Course the continuation was prepared for.
+            $continuationOffer = $repository->offer((int) $preparation->offer_id);
+            PostIntroCourseContinuity::assertAligned((int) $preparation->standard_course_id, array(
+                'enrolment' => (int) $enrolment->course_id,
+                'offer' => $continuationOffer ? (int) $continuationOffer->course_id : 0,
+            ));
             if ((string) $enrolment->lifecycle_state === 'authorised') {
                 (new CanonicalEnrolmentLifecycleService())->activate(
                     (int) $enrolment->id,

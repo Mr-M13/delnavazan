@@ -139,6 +139,18 @@ $contains($continuation, array(
     "'obligation_uid' => (string) \$first->uid",
 ), 'the Student continuation action must preserve ownership and reuse canonical services');
 $assert(str_contains($continuation, 'post-intro-provisional-') && str_contains($continuation, 'post-intro-final-') && str_contains($continuation, 'post-intro-conversion-') && str_contains($continuation, 'post-intro-continuation-') && str_contains($continuation, 'post-intro-pattern-') && str_contains($continuation, 'post-intro-offer-'), 'every command must use a deterministic idempotency key');
+
+// 4b. The continuation may only commit the resolved standard Course (ENR11 regression).
+$courseGuard = $read('platform/src/Core/Application/PostIntroCourseContinuity.php');
+$operatorCopy = $read('platform/src/Admin/OperatorRefusalCopy.php');
+$contains($courseGuard, array(
+    "CONFLICT = 'continuation_course_conflict'",
+    'public static function assertAligned',
+), 'the shared Course continuity guard must exist');
+$assert(str_contains($preparation, 'PostIntroCourseContinuity::assertAligned'), 'preparation must refuse a reused proposal captured for another Course');
+$assert(substr_count($continuation, 'PostIntroCourseContinuity::assertAligned') >= 4, 'both continuation routes must refuse a mismatched arrangement and enrolment before an offer or Checkout');
+$assert(str_contains($activation, 'PostIntroCourseContinuity::assertAligned'), 'activation must refuse a mismatched enrolment or offer before mutating');
+$assert(str_contains($operatorCopy, "'continuation_course_conflict'"), 'the operator must receive a sentence for a Course continuity refusal');
 $assert(str_contains($continuation, "state' => 'expired'") && str_contains($continuation, 'continuation_reservation_expired'), 'expired holds must become an explicit terminal state');
 $assert(str_contains($continuation, 'patternForSlotAuthority') && str_contains($continuation, 'assertPatternIdentity'), 'only the pattern created from this slot authority may be reused');
 $assert(str_contains($continuation, 'reservationForCase') && str_contains($continuation, 'existingReservation'), 'a replayed case must recover its durable reservation');

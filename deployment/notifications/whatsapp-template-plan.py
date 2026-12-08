@@ -79,7 +79,7 @@ def validate_manifest(manifest):
             errors.append("%s provider %r must be %r" % (label, provider, REQUIRED_PROVIDER))
             continue
 
-        if template.get("category") != REQUIRED_CATEGORY:
+        if str(template.get("category", REQUIRED_CATEGORY)).upper() != REQUIRED_CATEGORY:
             errors.append("%s category %r must be %r" % (label, template.get("category"), REQUIRED_CATEGORY))
             continue
 

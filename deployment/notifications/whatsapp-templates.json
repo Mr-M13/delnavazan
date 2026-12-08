@@ -1,653 +1,653 @@
 {
-    "version": 1,
-    "provider": "telnyx",
-    "templates": [
+  "version": 1,
+  "provider": "telnyx",
+  "templates": [
+    {
+      "name": "delnavazan_intro_confirmed_v4_fa",
+      "event_key": "booking.confirmed.student",
+      "audience": "student",
+      "language": "fa",
+      "category": "UTILITY",
+      "body": "درود {{1}}،\n\nکلاس آشنایی «{{2}}» با {{3}} در {{4}} تأیید شد.\n\nاین کلاس در محیط کلاس آنلاین دلنوازان برگزار می‌شود.\nلینک حضور در کلاس ۳۰ دقیقه قبل از شروع کلاس در حساب کاریری شما در دسترس قرار خواهد گرفت.\nبعد از ورود منتظر استاد بمانید تا شما را به کلاس وارد کند.\n\nحساب کاربری شما  {{5}}\n\nبرای لغو کلاس آشنایی، به واتساپ دلنوازان پیام دهید:\nhttps://wa.me/61413413004?text=%D9%84%D8%BA%D9%88%20%DA%A9%D9%84%D8%A7%D8%B3%20%D8%A2%D8%B4%D9%86%D8%A7%DB%8C%DB%8C",
+      "variables": [
+        "name",
+        "course",
+        "teacher",
+        "when",
+        "portal_url"
+      ],
+      "samples": {
+        "name": "باران",
+        "course": "تار",
+        "teacher": "استاد ندا",
+        "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
+        "portal_url": "https://example.invalid/student-portal/"
+      },
+      "buttons": [
         {
-            "name": "delnavazan_intro_confirmed_v4_fa",
-            "event_key": "booking.confirmed.student",
-            "audience": "student",
-            "language": "fa",
-            "category": "UTILITY",
-            "body": "درود {{1}}،\n\nکلاس آشنایی «{{2}}» با {{3}} در {{4}} تأیید شد.\n\nاین کلاس در محیط کلاس آنلاین دلنوازان برگزار می‌شود.\nلینک حضور در کلاس ۳۰ دقیقه قبل از شروع کلاس در حساب کاریری شما در دسترس قرار خواهد گرفت.\nبعد از ورود منتظر استاد بمانید تا شما را به کلاس وارد کند.\n\nحساب کاربری شما  {{5}}\n\nبرای لغو کلاس آشنایی، به واتساپ دلنوازان پیام دهید:\nhttps://wa.me/61413413004?text=%D9%84%D8%BA%D9%88%20%DA%A9%D9%84%D8%A7%D8%B3%20%D8%A2%D8%B4%D9%86%D8%A7%DB%8C%DB%8C",
-            "variables": [
-                "name",
-                "course",
-                "teacher",
-                "when",
-                "portal_url"
-            ],
-            "samples": {
-                "name": "باران",
-                "course": "تار",
-                "teacher": "استاد ندا",
-                "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
-                "portal_url": "https://example.invalid/student-portal/"
-            },
-            "buttons": [
-                {
-                    "type": "URL",
-                    "text": "لغو کلاس آشنایی",
-                    "url": "https://delnavazan.com/intro-cancel/"
-                }
-            ]
-        },
-        {
-            "name": "delnavazan_intro_cancelled_fa",
-            "event_key": "booking.cancelled.student",
-            "audience": "student",
-            "language": "fa",
-            "category": "UTILITY",
-            "body": "درود {{1}} عزیز، کلاس آشنایی «{{2}}» با {{3}} در {{4}} لغو شد. جزئیات در حساب کاربری شماست: {{5}} — دلنوازان",
-            "variables": [
-                "name",
-                "course",
-                "teacher",
-                "when",
-                "portal_url"
-            ],
-            "samples": {
-                "name": "باران",
-                "course": "تار",
-                "teacher": "استاد ندا",
-                "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
-                "portal_url": "https://example.invalid/student-portal/"
-            }
-        },
-        {
-            "name": "delnavazan_intro_rescheduled_v2_fa",
-            "event_key": "booking.rescheduled.student",
-            "audience": "student",
-            "language": "fa",
-            "category": "UTILITY",
-            "body": "درود {{1}} عزیز،\n\n زمان کلاس آشنایی «{{2}}» با {{3}} به {{4}} تغییر کرد.\n\n جزئیات در حساب کاربری شماست: {{5}}\n\n— دلنوازان",
-            "variables": [
-                "name",
-                "course",
-                "teacher",
-                "when",
-                "portal_url"
-            ],
-            "samples": {
-                "name": "باران",
-                "course": "تار",
-                "teacher": "استاد ندا",
-                "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
-                "portal_url": "https://example.invalid/student-portal/"
-            }
-        },
-        {
-            "name": "delnavazan_admin_new_intro_v4_fa",
-            "event_key": "booking.submitted.admin",
-            "audience": "admin",
-            "language": "fa",
-            "category": "UTILITY",
-            "body": "درخواست کلاس آشنایی جدید {{1}} — ساز {{2}}، هنرجو {{3}}، زمان {{4}}. صف هماهنگی: {{5}} — دلنوازان",
-            "variables": [
-                "booking_reference",
-                "instrument",
-                "learner_name",
-                "requested_time",
-                "queue_url"
-            ],
-            "samples": {
-                "booking_reference": "DZN-BKG-000123",
-                "instrument": "تار",
-                "learner_name": "باران",
-                "requested_time": "شنبه ۱۰ آبان ۱۴۰۵ ۱۷:۰۰ · Asia/Tehran",
-                "queue_url": "https://example.invalid/wp-admin/admin.php?page=dzn-booking-requests&request_id=1"
-            }
-        },
-        {
-            "name": "delnavazan_intro_reminder_v5_fa",
-            "event_key": "booking.intro_reminder.student",
-            "audience": "student",
-            "language": "fa",
-            "category": "UTILITY",
-            "body": "درود {{1}} عزیز، \nیادآوری کلاس آشنایی رایگان {{2}} با {{3}}:\n{{4}} — بر اساس منطقهٔ زمانی شما ({{5}})\nبا نام کاربری و رمز خود وارد شوید و دکمهٔ «کلاس» را بزنید؛ مدرس شما را وارد می‌کند. \nبرای لغو کلاس آشنایی، دکمهٔ «لغو کلاس آشنایی» را بزنید.\nحساب: {{6}} — دلنوازان",
-            "variables": [
-                "name",
-                "instrument",
-                "teacher",
-                "when",
-                "timezone",
-                "portal_url"
-            ],
-            "samples": {
-                "name": "باران",
-                "instrument": "تار",
-                "teacher": "ندا",
-                "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰ تا ۱۸:۰۰",
-                "timezone": "Asia/Tehran",
-                "portal_url": "https://example.invalid/student-portal/"
-            },
-            "buttons": [
-                {
-                    "type": "QUICK_REPLY",
-                    "text": "لغو کلاس آشنایی"
-                }
-            ]
-        },
-        {
-            "name": "delnavazan_teacher_new_booking_v2_fa",
-            "event_key": "booking.new.teacher",
-            "audience": "teacher",
-            "language": "fa",
-            "category": "UTILITY",
-            "body": "درود {{1}} عزیز، رزرو تازه‌ای برای کلاس {{2}} با هنرجو {{3}} در {{4}} ثبت شد. مهلت پاسخ {{5}} است؛ در غیر این صورت درخواست به مدرس بعدی ارجاع می‌شود. پرتال مدرس: {{6}} — دلنوازان",
-            "variables": [
-                "teacher",
-                "course",
-                "student",
-                "when",
-                "response_window",
-                "teacher_portal_url"
-            ],
-            "samples": {
-                "teacher": "استاد ندا",
-                "course": "تار",
-                "student": "باران",
-                "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
-                "response_window": "۲۴ ساعت",
-                "teacher_portal_url": "https://example.invalid/teacher-portal/"
-            }
-        },
-        {
-            "name": "delnavazan_class_cancelled_v3_fa",
-            "event_key": "lesson.cancelled.student",
-            "audience": "student",
-            "language": "fa",
-            "category": "UTILITY",
-            "body": "درود {{1}}،\n\nکلاس «{{2}}» شما با {{3}} در {{4}} لغو شد.\n\nاگر برای هماهنگی جلسهٔ جبرانی با استاد خود هماهنگی کنید.\n{{5}}\n\nبا احترام، دلنوازان",
-            "variables": [
-                "name",
-                "course",
-                "teacher",
-                "when",
-                "portal_url"
-            ],
-            "samples": {
-                "name": "باران",
-                "course": "تار",
-                "teacher": "استاد ندا",
-                "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
-                "portal_url": "https://example.invalid/student-portal/"
-            }
-        },
-        {
-            "name": "delnavazan_class_reminder_v3_fa",
-            "event_key": "lesson.reminder.student",
-            "audience": "student",
-            "language": "fa",
-            "category": "UTILITY",
-            "body": "درود {{1}} عزیز،\n\nکلاس {{2}} شما با {{3}} در {{4}} برگزار می‌شود.\nبرای ورود به کلاس به حساب کاربری بروید: {{5}}\n\n — دلنوازان",
-            "variables": [
-                "name",
-                "course",
-                "teacher",
-                "when",
-                "portal_url"
-            ],
-            "samples": {
-                "name": "باران",
-                "course": "تار",
-                "teacher": "استاد ندا",
-                "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
-                "portal_url": "https://example.invalid/student-portal/"
-            }
-        },
-        {
-            "name": "delnavazan_payment_failed_student_v2_fa",
-            "event_key": "payment.failed.student",
-            "audience": "student",
-            "language": "fa",
-            "category": "UTILITY",
-            "body": "درود {{1}}،\n\nپرداخت شما برای دوره «{{2}}» موفق نبود. مبلغ: {{3}}\n\nپرداخت را دوباره از بخش پرداخت حساب کاربری انجام دهید:\n{{4}}\n\nکلاس شما با این پیام لغو نمی‌شود. — دلنوازان",
-            "variables": [
-                "name",
-                "course",
-                "amount",
-                "portal_url"
-            ],
-            "samples": {
-                "name": "باران",
-                "course": "تار",
-                "amount": "۲٬۵۰۰٬۰۰۰ تومان",
-                "portal_url": "https://example.invalid/student-portal/"
-            }
-        },
-        {
-            "name": "delnavazan_payment_received_v3_fa",
-            "event_key": "payment.recovered.student",
-            "audience": "student",
-            "language": "fa",
-            "category": "UTILITY",
-            "body": "درود {{1}} عزیز، پرداخت ترم «{{2}}» تأیید شد. مبلغ: {{3}}، تاریخ: {{4}}. جزئیات در حساب کاربری: {{5}} — دلنوازان",
-            "variables": [
-                "name",
-                "course",
-                "amount",
-                "paid_date",
-                "portal_url"
-            ],
-            "samples": {
-                "name": "باران",
-                "course": "تار",
-                "amount": "۲٬۵۰۰٬۰۰۰ تومان",
-                "paid_date": "۱۲ آبان ۱۴۰۵",
-                "portal_url": "https://example.invalid/student-portal/"
-            }
-        },
-        {
-            "name": "delnavazan_enrolment_ready_v4_fa",
-            "event_key": "post_intro.invitation.student",
-            "audience": "student",
-            "language": "fa",
-            "category": "UTILITY",
-            "body": "درود {{1}}، جلسهٔ آشنایی «{{2}}» با {{3}} برگزار شد و جایگاه ثبت‌نام شما آماده است.\n\nاین جایگاه حدود یک هفته نگه داشته می‌شود. برای تکمیل ثبت‌نام و پرداخت وارد حساب کاربری شوید:\n{{4}}\n\nبرنامهٔ کلاس‌ها با همان مدرس و همان روز و ساعت جلسهٔ آشنایی تنظیم می‌شود. — دلنوازان",
-            "variables": [
-                "name",
-                "course",
-                "teacher",
-                "portal_url"
-            ],
-            "samples": {
-                "name": "باران",
-                "course": "تار",
-                "teacher": "استاد ندا",
-                "portal_url": "https://example.invalid/student-portal/"
-            }
-        },
-        {
-            "name": "delnavazan_term_renewal_reminder_v3_fa",
-            "event_key": "renewal.reminder.student",
-            "audience": "student",
-            "language": "fa",
-            "category": "UTILITY",
-            "body": "درود {{1}}،\n\nفقط {{2}} جلسه از ترم «{{3}}» با {{4}} باقی مانده است. برای حفظ جایگاه، تمدید را از بخش پرداخت حساب کاربری تکمیل کنید.\n\n{{5}}\n\nمهلت: {{6}} — پرداخت: {{7}} — حساب: {{8}} — دلنوازان",
-            "variables": [
-                "name",
-                "remaining_sessions",
-                "course",
-                "teacher",
-                "instalment_note",
-                "term_end_date",
-                "payment_url",
-                "portal_url"
-            ],
-            "samples": {
-                "name": "باران",
-                "remaining_sessions": "۴",
-                "course": "تار",
-                "teacher": "استاد ندا",
-                "instalment_note": "پرداخت اقساطی: قسط دوم تا ۳۰ آبان.",
-                "term_end_date": "۳۰ آذر ۱۴۰۵",
-                "payment_url": "https://example.invalid/student-portal/?portal-view=payments",
-                "portal_url": "https://example.invalid/student-portal/"
-            }
-        },
-        {
-            "name": "delnavazan_enrolment_confirmation_v3_fa",
-            "event_key": "post_intro.activated.student",
-            "audience": "student",
-            "language": "fa",
-            "category": "UTILITY",
-            "body": "درود {{1}}، پرداخت تأیید شد و ثبت‌نام «{{2}}» با {{3}} فعال است. برنامهٔ هفتگی و کلاس‌های آینده در حساب کاربری شماست: {{4}} — دلنوازان",
-            "variables": [
-                "name",
-                "course",
-                "teacher",
-                "portal_url"
-            ],
-            "samples": {
-                "name": "باران",
-                "course": "تار",
-                "teacher": "استاد ندا",
-                "portal_url": "https://example.invalid/student-portal/"
-            }
-        },
-        {
-            "name": "delnavazan_refund_resolved_student_v3_fa",
-            "event_key": "refund.resolved.student",
-            "audience": "student",
-            "language": "fa",
-            "category": "UTILITY",
-            "body": "درود {{1}} عزیز، بررسی درخواست بازپرداخت شما به پایان رسید. مبلغ درخواستی: {{2}}. نتیجهٔ نهایی در حساب کاربری: {{3}} — دلنوازان",
-            "variables": [
-                "name",
-                "amount",
-                "portal_url"
-            ],
-            "samples": {
-                "name": "باران",
-                "amount": "۲٬۵۰۰٬۰۰۰ تومان",
-                "portal_url": "https://example.invalid/student-portal/"
-            }
-        },
-        {
-            "name": "delnavazan_refund_review_required_student_v3_fa",
-            "event_key": "refund.review_required.student",
-            "audience": "student",
-            "language": "fa",
-            "category": "UTILITY",
-            "body": "درود {{1}} عزیز، درخواست بازپرداخت شما ثبت شد و در حال بررسی است. مبلغ درخواستی: {{2}}. نتیجه در حساب کاربری اعلام می‌شود: {{3}} — دلنوازان",
-            "variables": [
-                "name",
-                "amount",
-                "portal_url"
-            ],
-            "samples": {
-                "name": "باران",
-                "amount": "۲٬۵۰۰٬۰۰۰ تومان",
-                "portal_url": "https://example.invalid/student-portal/"
-            }
-        },
-        {
-            "name": "delnavazan_renewal_guarantee_deadline_approaching_student_v3_fa",
-            "event_key": "renewal.guarantee_deadline_approaching.student",
-            "audience": "student",
-            "language": "fa",
-            "category": "UTILITY",
-            "body": "درود {{1}} عزیز،\n\nمهلت رزرو جایگاه شما برای ترم جدید «{{2}}» تا {{3}} است. مبلغ تمدید: {{4}}\n\nبرای ادامهٔ کلاس‌ها با همان مدرس، پیش از پایان مهلت پرداخت را از حساب کاربری تکمیل کنید:\n{{5}}\n\nدر صورت تمایل به تغییر روز یا ساعت کلاس، با مدرس خود هماهنگ کنید. — دلنوازان",
-            "variables": [
-                "name",
-                "course",
-                "due_date",
-                "amount",
-                "portal_url"
-            ],
-            "samples": {
-                "name": "باران",
-                "course": "تار",
-                "due_date": "۱۵ آبان ۱۴۰۵",
-                "amount": "۲٬۵۰۰٬۰۰۰ تومان",
-                "portal_url": "https://example.invalid/student-portal/"
-            }
-        },
-        {
-            "name": "delnavazan_payment_due_v3_fa",
-            "event_key": "renewal.manual_payment_required.student",
-            "audience": "student",
-            "language": "fa",
-            "category": "UTILITY",
-            "body": "درود {{1}} عزیز، \n\nبرای ادامهٔ ترم «{{2}}» پرداخت شهریه لازم است. \nمبلغ: {{3}}، \nمهلت: {{4}}. \n\nپرداخت از حساب کاربری: {{5}}\n\nدلنوازان",
-            "variables": [
-                "name",
-                "course",
-                "amount",
-                "due_date",
-                "portal_url"
-            ],
-            "samples": {
-                "name": "باران",
-                "course": "تار",
-                "amount": "۲٬۵۰۰٬۰۰۰ تومان",
-                "due_date": "۱۵ آبان ۱۴۰۵",
-                "portal_url": "https://example.invalid/student-portal/"
-            }
-        },
-        {
-            "name": "delnavazan_renewal_term_lapsed_student_v4_fa",
-            "event_key": "renewal.term_lapsed.student",
-            "audience": "student",
-            "language": "fa",
-            "category": "UTILITY",
-            "body": "درود {{1}} عزیز، ترم «{{2}}» به پایان رسید و تمدید آن تکمیل نشد. برای شروع ترم تازه از حساب کاربری اقدام کنید: {{3}} — دلنوازان",
-            "variables": [
-                "name",
-                "course",
-                "portal_url"
-            ],
-            "samples": {
-                "name": "باران",
-                "course": "تار",
-                "portal_url": "https://example.invalid/student-portal/"
-            }
-        },
-        {
-            "name": "delnavazan_reschedule_request_v3_fa",
-            "event_key": "reschedule.change.proposed.student",
-            "audience": "student",
-            "language": "fa",
-            "category": "UTILITY",
-            "body": "درود {{1}}، برای تغییر زمان کلاس شما زمان تازه‌ای پیشنهاد شد: {{2}} ({{3}}). تا پاسخ شما زمان فعلی تغییر نمی‌کند. پذیرش یا رد در حساب کاربری: {{4}} — دلنوازان",
-            "variables": [
-                "name",
-                "when",
-                "timezone",
-                "portal_url"
-            ],
-            "samples": {
-                "name": "باران",
-                "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
-                "timezone": "Asia/Tehran",
-                "portal_url": "https://example.invalid/student-portal/"
-            }
-        },
-        {
-            "name": "delnavazan_reschedule_change_proposed_teacher_fa",
-            "event_key": "reschedule.change.proposed.teacher",
-            "audience": "teacher",
-            "language": "fa",
-            "category": "UTILITY",
-            "body": "درود {{1}} عزیز، درخواست تغییر زمان کلاس برای {{2}} ({{3}}) ثبت شد و تا پاسخ هنرجو قطعی نیست. پرتال مدرس: {{4}} — دلنوازان",
-            "variables": [
-                "teacher",
-                "when",
-                "timezone",
-                "teacher_portal_url"
-            ],
-            "samples": {
-                "teacher": "استاد ندا",
-                "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
-                "timezone": "Asia/Tehran",
-                "teacher_portal_url": "https://example.invalid/teacher-portal/"
-            }
-        },
-        {
-            "name": "delnavazan_reschedule_rejected_v3_fa",
-            "event_key": "reschedule.change.rejected.student",
-            "audience": "student",
-            "language": "fa",
-            "category": "UTILITY",
-            "body": "درود {{1}}، زمان پیشنهادی تغییر زمان کلاس رد شد و زمان فعلی {{2}} تغییر نمی‌کند. هماهنگی زمان تازه در حساب کاربری: {{3}} — دلنوازان",
-            "variables": [
-                "name",
-                "when",
-                "portal_url"
-            ],
-            "samples": {
-                "name": "باران",
-                "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
-                "portal_url": "https://example.invalid/student-portal/"
-            }
-        },
-        {
-            "name": "delnavazan_reschedule_change_rejected_teacher_fa",
-            "event_key": "reschedule.change.rejected.teacher",
-            "audience": "teacher",
-            "language": "fa",
-            "category": "UTILITY",
-            "body": "درود {{1}} عزیز، هنرجو زمان پیشنهادی تغییر زمان کلاس را رد کرد و زمان فعلی {{2}} تغییر نمی‌کند. لطفاً زمان تازه‌ای پیشنهاد دهید: {{3}} — دلنوازان",
-            "variables": [
-                "teacher",
-                "when",
-                "teacher_portal_url"
-            ],
-            "samples": {
-                "teacher": "استاد ندا",
-                "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
-                "teacher_portal_url": "https://example.invalid/teacher-portal/"
-            }
-        },
-        {
-            "name": "delnavazan_reschedule_replacement_accepted_student_v2_fa",
-            "event_key": "reschedule.replacement.accepted.student",
-            "audience": "student",
-            "language": "fa",
-            "category": "UTILITY",
-            "body": "درود {{1}} عزیز، زمان پیشنهادی جلسهٔ جبرانی تأیید شد. زمان جدید: {{2}} ({{3}}). جزئیات در حساب کاربری: {{4}} — دلنوازان",
-            "variables": [
-                "name",
-                "when",
-                "timezone",
-                "portal_url"
-            ],
-            "samples": {
-                "name": "باران",
-                "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
-                "timezone": "Asia/Tehran",
-                "portal_url": "https://example.invalid/student-portal/"
-            }
-        },
-        {
-            "name": "delnavazan_reschedule_replacement_accepted_teacher_fa",
-            "event_key": "reschedule.replacement.accepted.teacher",
-            "audience": "teacher",
-            "language": "fa",
-            "category": "UTILITY",
-            "body": "درود {{1}} عزیز، هنرجو زمان پیشنهادی جلسهٔ جبرانی را پذیرفت و {{2}} ({{3}}) قطعی شد. پرتال مدرس: {{4}} — دلنوازان",
-            "variables": [
-                "teacher",
-                "when",
-                "timezone",
-                "teacher_portal_url"
-            ],
-            "samples": {
-                "teacher": "استاد ندا",
-                "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
-                "timezone": "Asia/Tehran",
-                "teacher_portal_url": "https://example.invalid/teacher-portal/"
-            }
-        },
-        {
-            "name": "delnavazan_reschedule_replacement_cancelled_student_v2_fa",
-            "event_key": "reschedule.replacement.cancelled.student",
-            "audience": "student",
-            "language": "fa",
-            "category": "UTILITY",
-            "body": "درود {{1}} عزیز، پیشنهاد زمان جلسهٔ جبرانی توسط مدیر لغو شد. زمان فعلی کلاس تغییر نمی‌کند. جزئیات در حساب کاربری: {{2}} — دلنوازان",
-            "variables": [
-                "name",
-                "portal_url"
-            ],
-            "samples": {
-                "name": "باران",
-                "portal_url": "https://example.invalid/student-portal/"
-            }
-        },
-        {
-            "name": "delnavazan_reschedule_replacement_cancelled_teacher_fa",
-            "event_key": "reschedule.replacement.cancelled.teacher",
-            "audience": "teacher",
-            "language": "fa",
-            "category": "UTILITY",
-            "body": "درود {{1}} عزیز، پیشنهاد زمان جلسهٔ جبرانی توسط مدیر لغو شد. زمان فعلی کلاس تغییر نمی‌کند. پرتال مدرس: {{2}} — دلنوازان",
-            "variables": [
-                "teacher",
-                "teacher_portal_url"
-            ],
-            "samples": {
-                "teacher": "استاد ندا",
-                "teacher_portal_url": "https://example.invalid/teacher-portal/"
-            }
-        },
-        {
-            "name": "delnavazan_reschedule_replacement_proposed_student_v2_fa",
-            "event_key": "reschedule.replacement.proposed.student",
-            "audience": "student",
-            "language": "fa",
-            "category": "UTILITY",
-            "body": "درود {{1}}، برای جلسهٔ جبرانی شما زمان تازه‌ای پیشنهاد شد: {{2}} ({{3}}). تا پاسخ شما زمان فعلی تغییر نمی‌کند. پذیرش یا رد در حساب کاربری: {{4}} — دلنوازان",
-            "variables": [
-                "name",
-                "when",
-                "timezone",
-                "portal_url"
-            ],
-            "samples": {
-                "name": "باران",
-                "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
-                "timezone": "Asia/Tehran",
-                "portal_url": "https://example.invalid/student-portal/"
-            }
-        },
-        {
-            "name": "delnavazan_reschedule_replacement_proposed_teacher_fa",
-            "event_key": "reschedule.replacement.proposed.teacher",
-            "audience": "teacher",
-            "language": "fa",
-            "category": "UTILITY",
-            "body": "درود {{1}} عزیز، درخواست جلسهٔ جبرانی برای {{2}} ({{3}}) ثبت شد و تا پاسخ هنرجو قطعی نیست. پرتال مدرس: {{4}} — دلنوازان",
-            "variables": [
-                "teacher",
-                "when",
-                "timezone",
-                "teacher_portal_url"
-            ],
-            "samples": {
-                "teacher": "استاد ندا",
-                "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
-                "timezone": "Asia/Tehran",
-                "teacher_portal_url": "https://example.invalid/teacher-portal/"
-            }
-        },
-        {
-            "name": "delnavazan_reschedule_replacement_rejected_student_v2_fa",
-            "event_key": "reschedule.replacement.rejected.student",
-            "audience": "student",
-            "language": "fa",
-            "category": "UTILITY",
-            "body": "درود {{1}}، زمان پیشنهادی جلسهٔ جبرانی رد شد و زمان فعلی {{2}} تغییر نمی‌کند. هماهنگی زمان تازه در حساب کاربری: {{3}} — دلنوازان",
-            "variables": [
-                "name",
-                "when",
-                "portal_url"
-            ],
-            "samples": {
-                "name": "باران",
-                "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
-                "portal_url": "https://example.invalid/student-portal/"
-            }
-        },
-        {
-            "name": "delnavazan_reschedule_replacement_rejected_teacher_fa",
-            "event_key": "reschedule.replacement.rejected.teacher",
-            "audience": "teacher",
-            "language": "fa",
-            "category": "UTILITY",
-            "body": "درود {{1}} عزیز، هنرجو زمان پیشنهادی جلسهٔ جبرانی را رد کرد و زمان فعلی {{2}} تغییر نمی‌کند. لطفاً زمان تازه‌ای پیشنهاد دهید: {{3}} — دلنوازان",
-            "variables": [
-                "teacher",
-                "when",
-                "teacher_portal_url"
-            ],
-            "samples": {
-                "teacher": "استاد ندا",
-                "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
-                "teacher_portal_url": "https://example.invalid/teacher-portal/"
-            }
-        },
-        {
-            "name": "delnavazan_enrolment_followup_fa",
-            "event_key": "post_intro.survey.student",
-            "audience": "student",
-            "language": "fa",
-            "category": "UTILITY",
-            "body": "درود {{1}}، ثبت‌نام «{{2}}» با {{3}} تکمیل نشده است. {{4}} وضعیت و مهلت را در حساب کاربری ببینید: {{5}} — دلنوازان",
-            "variables": [
-                "name",
-                "course",
-                "teacher",
-                "hold_status_note",
-                "survey_url"
-            ],
-            "samples": {
-                "name": "باران",
-                "course": "تار",
-                "teacher": "استاد ندا",
-                "hold_status_note": "جایگاه شما تا پایان امروز نگه داشته می‌شود.",
-                "survey_url": "https://example.invalid/student-portal/?post_intro_survey=1"
-            }
+          "type": "URL",
+          "text": "لغو کلاس آشنایی",
+          "url": "https://delnavazan.com/intro-cancel/"
         }
-    ]
+      ]
+    },
+    {
+      "name": "delnavazan_intro_cancelled_fa",
+      "event_key": "booking.cancelled.student",
+      "audience": "student",
+      "language": "fa",
+      "category": "UTILITY",
+      "body": "درود {{1}} عزیز، کلاس آشنایی «{{2}}» با {{3}} در {{4}} لغو شد. جزئیات در حساب کاربری شماست: {{5}} — دلنوازان",
+      "variables": [
+        "name",
+        "course",
+        "teacher",
+        "when",
+        "portal_url"
+      ],
+      "samples": {
+        "name": "باران",
+        "course": "تار",
+        "teacher": "استاد ندا",
+        "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
+        "portal_url": "https://example.invalid/student-portal/"
+      }
+    },
+    {
+      "name": "delnavazan_intro_rescheduled_v2_fa",
+      "event_key": "booking.rescheduled.student",
+      "audience": "student",
+      "language": "fa",
+      "category": "UTILITY",
+      "body": "درود {{1}} عزیز،\n\n زمان کلاس آشنایی «{{2}}» با {{3}} به {{4}} تغییر کرد.\n\n جزئیات در حساب کاربری شماست: {{5}}\n\n— دلنوازان",
+      "variables": [
+        "name",
+        "course",
+        "teacher",
+        "when",
+        "portal_url"
+      ],
+      "samples": {
+        "name": "باران",
+        "course": "تار",
+        "teacher": "استاد ندا",
+        "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
+        "portal_url": "https://example.invalid/student-portal/"
+      }
+    },
+    {
+      "name": "delnavazan_admin_new_intro_v4_fa",
+      "event_key": "booking.submitted.admin",
+      "audience": "admin",
+      "language": "fa",
+      "category": "UTILITY",
+      "body": "درخواست کلاس آشنایی جدید {{1}} — ساز {{2}}، هنرجو {{3}}، زمان {{4}}. صف هماهنگی: {{5}} — دلنوازان",
+      "variables": [
+        "booking_reference",
+        "instrument",
+        "learner_name",
+        "requested_time",
+        "queue_url"
+      ],
+      "samples": {
+        "booking_reference": "DZN-BKG-000123",
+        "instrument": "تار",
+        "learner_name": "باران",
+        "requested_time": "شنبه ۱۰ آبان ۱۴۰۵ ۱۷:۰۰ · Asia/Tehran",
+        "queue_url": "https://example.invalid/wp-admin/admin.php?page=dzn-booking-requests&request_id=1"
+      }
+    },
+    {
+      "name": "delnavazan_intro_reminder_v6_fa",
+      "event_key": "booking.intro_reminder.student",
+      "audience": "student",
+      "language": "fa",
+      "category": "UTILITY",
+      "body": "درود {{1}} عزیز، \nیادآوری کلاس آشنایی {{2}} با {{3}}:\n{{4}} — بر اساس منطقهٔ زمانی شما ({{5}})\nبا نام کاربری و رمز خود وارد شوید و دکمهٔ «کلاس» را بزنید؛ مدرس شما را وارد می‌کند.\nجلسه آشنایی آنلاین، خصوصی و بدون هزینه است.\nحساب: {{6}} — دلنوازان\n\nبا دکمه «لغو کلاس آشنایی» انصراف خود را اعلام کنید.",
+      "variables": [
+        "name",
+        "instrument",
+        "teacher",
+        "when",
+        "timezone",
+        "portal_url"
+      ],
+      "samples": {
+        "name": "باران",
+        "instrument": "تار",
+        "teacher": "ندا",
+        "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰ تا ۱۸:۰۰",
+        "timezone": "Asia/Tehran",
+        "portal_url": "https://example.invalid/student-portal/"
+      },
+      "buttons": [
+        {
+          "type": "QUICK_REPLY",
+          "text": "لغو کلاس آشنایی"
+        }
+      ]
+    },
+    {
+      "name": "delnavazan_teacher_new_booking_v2_fa",
+      "event_key": "booking.new.teacher",
+      "audience": "teacher",
+      "language": "fa",
+      "category": "UTILITY",
+      "body": "درود {{1}} عزیز، رزرو تازه‌ای برای کلاس {{2}} با هنرجو {{3}} در {{4}} ثبت شد. مهلت پاسخ {{5}} است؛ در غیر این صورت درخواست به مدرس بعدی ارجاع می‌شود. پرتال مدرس: {{6}} — دلنوازان",
+      "variables": [
+        "teacher",
+        "course",
+        "student",
+        "when",
+        "response_window",
+        "teacher_portal_url"
+      ],
+      "samples": {
+        "teacher": "استاد ندا",
+        "course": "تار",
+        "student": "باران",
+        "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
+        "response_window": "۲۴ ساعت",
+        "teacher_portal_url": "https://example.invalid/teacher-portal/"
+      }
+    },
+    {
+      "name": "delnavazan_class_cancelled_v3_fa",
+      "event_key": "lesson.cancelled.student",
+      "audience": "student",
+      "language": "fa",
+      "category": "UTILITY",
+      "body": "درود {{1}}،\n\nکلاس «{{2}}» شما با {{3}} در {{4}} لغو شد.\n\nاگر برای هماهنگی جلسهٔ جبرانی با استاد خود هماهنگی کنید.\n{{5}}\n\nبا احترام، دلنوازان",
+      "variables": [
+        "name",
+        "course",
+        "teacher",
+        "when",
+        "portal_url"
+      ],
+      "samples": {
+        "name": "باران",
+        "course": "تار",
+        "teacher": "استاد ندا",
+        "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
+        "portal_url": "https://example.invalid/student-portal/"
+      }
+    },
+    {
+      "name": "delnavazan_class_reminder_v3_fa",
+      "event_key": "lesson.reminder.student",
+      "audience": "student",
+      "language": "fa",
+      "category": "UTILITY",
+      "body": "درود {{1}} عزیز،\n\nکلاس {{2}} شما با {{3}} در {{4}} برگزار می‌شود.\nبرای ورود به کلاس به حساب کاربری بروید: {{5}}\n\n — دلنوازان",
+      "variables": [
+        "name",
+        "course",
+        "teacher",
+        "when",
+        "portal_url"
+      ],
+      "samples": {
+        "name": "باران",
+        "course": "تار",
+        "teacher": "استاد ندا",
+        "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
+        "portal_url": "https://example.invalid/student-portal/"
+      }
+    },
+    {
+      "name": "delnavazan_payment_failed_student_v2_fa",
+      "event_key": "payment.failed.student",
+      "audience": "student",
+      "language": "fa",
+      "category": "UTILITY",
+      "body": "درود {{1}}،\n\nپرداخت شما برای دوره «{{2}}» موفق نبود. مبلغ: {{3}}\n\nپرداخت را دوباره از بخش پرداخت حساب کاربری انجام دهید:\n{{4}}\n\nکلاس شما با این پیام لغو نمی‌شود. — دلنوازان",
+      "variables": [
+        "name",
+        "course",
+        "amount",
+        "portal_url"
+      ],
+      "samples": {
+        "name": "باران",
+        "course": "تار",
+        "amount": "۲٬۵۰۰٬۰۰۰ تومان",
+        "portal_url": "https://example.invalid/student-portal/"
+      }
+    },
+    {
+      "name": "delnavazan_payment_received_v3_fa",
+      "event_key": "payment.recovered.student",
+      "audience": "student",
+      "language": "fa",
+      "category": "UTILITY",
+      "body": "درود {{1}} عزیز، پرداخت ترم «{{2}}» تأیید شد. مبلغ: {{3}}، تاریخ: {{4}}. جزئیات در حساب کاربری: {{5}} — دلنوازان",
+      "variables": [
+        "name",
+        "course",
+        "amount",
+        "paid_date",
+        "portal_url"
+      ],
+      "samples": {
+        "name": "باران",
+        "course": "تار",
+        "amount": "۲٬۵۰۰٬۰۰۰ تومان",
+        "paid_date": "۱۲ آبان ۱۴۰۵",
+        "portal_url": "https://example.invalid/student-portal/"
+      }
+    },
+    {
+      "name": "delnavazan_enrolment_ready_v4_fa",
+      "event_key": "post_intro.invitation.student",
+      "audience": "student",
+      "language": "fa",
+      "category": "UTILITY",
+      "body": "درود {{1}}، جلسهٔ آشنایی «{{2}}» با {{3}} برگزار شد و جایگاه ثبت‌نام شما آماده است.\n\nاین جایگاه حدود یک هفته نگه داشته می‌شود. برای تکمیل ثبت‌نام و پرداخت وارد حساب کاربری شوید:\n{{4}}\n\nبرنامهٔ کلاس‌ها با همان مدرس و همان روز و ساعت جلسهٔ آشنایی تنظیم می‌شود. — دلنوازان",
+      "variables": [
+        "name",
+        "course",
+        "teacher",
+        "portal_url"
+      ],
+      "samples": {
+        "name": "باران",
+        "course": "تار",
+        "teacher": "استاد ندا",
+        "portal_url": "https://example.invalid/student-portal/"
+      }
+    },
+    {
+      "name": "delnavazan_term_renewal_reminder_v3_fa",
+      "event_key": "renewal.reminder.student",
+      "audience": "student",
+      "language": "fa",
+      "category": "UTILITY",
+      "body": "درود {{1}}،\n\nفقط {{2}} جلسه از ترم «{{3}}» با {{4}} باقی مانده است. برای حفظ جایگاه، تمدید را از بخش پرداخت حساب کاربری تکمیل کنید.\n\n{{5}}\n\nمهلت: {{6}} — پرداخت: {{7}} — حساب: {{8}} — دلنوازان",
+      "variables": [
+        "name",
+        "remaining_sessions",
+        "course",
+        "teacher",
+        "instalment_note",
+        "term_end_date",
+        "payment_url",
+        "portal_url"
+      ],
+      "samples": {
+        "name": "باران",
+        "remaining_sessions": "۴",
+        "course": "تار",
+        "teacher": "استاد ندا",
+        "instalment_note": "پرداخت اقساطی: قسط دوم تا ۳۰ آبان.",
+        "term_end_date": "۳۰ آذر ۱۴۰۵",
+        "payment_url": "https://example.invalid/student-portal/?portal-view=payments",
+        "portal_url": "https://example.invalid/student-portal/"
+      }
+    },
+    {
+      "name": "delnavazan_enrolment_confirmation_v3_fa",
+      "event_key": "post_intro.activated.student",
+      "audience": "student",
+      "language": "fa",
+      "category": "UTILITY",
+      "body": "درود {{1}}، پرداخت تأیید شد و ثبت‌نام «{{2}}» با {{3}} فعال است. برنامهٔ هفتگی و کلاس‌های آینده در حساب کاربری شماست: {{4}} — دلنوازان",
+      "variables": [
+        "name",
+        "course",
+        "teacher",
+        "portal_url"
+      ],
+      "samples": {
+        "name": "باران",
+        "course": "تار",
+        "teacher": "استاد ندا",
+        "portal_url": "https://example.invalid/student-portal/"
+      }
+    },
+    {
+      "name": "delnavazan_refund_resolved_student_v3_fa",
+      "event_key": "refund.resolved.student",
+      "audience": "student",
+      "language": "fa",
+      "category": "UTILITY",
+      "body": "درود {{1}} عزیز، بررسی درخواست بازپرداخت شما به پایان رسید. مبلغ درخواستی: {{2}}. نتیجهٔ نهایی در حساب کاربری: {{3}} — دلنوازان",
+      "variables": [
+        "name",
+        "amount",
+        "portal_url"
+      ],
+      "samples": {
+        "name": "باران",
+        "amount": "۲٬۵۰۰٬۰۰۰ تومان",
+        "portal_url": "https://example.invalid/student-portal/"
+      }
+    },
+    {
+      "name": "delnavazan_refund_review_required_student_v3_fa",
+      "event_key": "refund.review_required.student",
+      "audience": "student",
+      "language": "fa",
+      "category": "UTILITY",
+      "body": "درود {{1}} عزیز، درخواست بازپرداخت شما ثبت شد و در حال بررسی است. مبلغ درخواستی: {{2}}. نتیجه در حساب کاربری اعلام می‌شود: {{3}} — دلنوازان",
+      "variables": [
+        "name",
+        "amount",
+        "portal_url"
+      ],
+      "samples": {
+        "name": "باران",
+        "amount": "۲٬۵۰۰٬۰۰۰ تومان",
+        "portal_url": "https://example.invalid/student-portal/"
+      }
+    },
+    {
+      "name": "delnavazan_renewal_guarantee_deadline_approaching_student_v3_fa",
+      "event_key": "renewal.guarantee_deadline_approaching.student",
+      "audience": "student",
+      "language": "fa",
+      "category": "UTILITY",
+      "body": "درود {{1}} عزیز،\n\nمهلت رزرو جایگاه شما برای ترم جدید «{{2}}» تا {{3}} است. مبلغ تمدید: {{4}}\n\nبرای ادامهٔ کلاس‌ها با همان مدرس، پیش از پایان مهلت پرداخت را از حساب کاربری تکمیل کنید:\n{{5}}\n\nدر صورت تمایل به تغییر روز یا ساعت کلاس، با مدرس خود هماهنگ کنید. — دلنوازان",
+      "variables": [
+        "name",
+        "course",
+        "due_date",
+        "amount",
+        "portal_url"
+      ],
+      "samples": {
+        "name": "باران",
+        "course": "تار",
+        "due_date": "۱۵ آبان ۱۴۰۵",
+        "amount": "۲٬۵۰۰٬۰۰۰ تومان",
+        "portal_url": "https://example.invalid/student-portal/"
+      }
+    },
+    {
+      "name": "delnavazan_payment_due_v3_fa",
+      "event_key": "renewal.manual_payment_required.student",
+      "audience": "student",
+      "language": "fa",
+      "category": "UTILITY",
+      "body": "درود {{1}} عزیز، \n\nبرای ادامهٔ ترم «{{2}}» پرداخت شهریه لازم است. \nمبلغ: {{3}}، \nمهلت: {{4}}. \n\nپرداخت از حساب کاربری: {{5}}\n\nدلنوازان",
+      "variables": [
+        "name",
+        "course",
+        "amount",
+        "due_date",
+        "portal_url"
+      ],
+      "samples": {
+        "name": "باران",
+        "course": "تار",
+        "amount": "۲٬۵۰۰٬۰۰۰ تومان",
+        "due_date": "۱۵ آبان ۱۴۰۵",
+        "portal_url": "https://example.invalid/student-portal/"
+      }
+    },
+    {
+      "name": "delnavazan_renewal_term_lapsed_student_v4_fa",
+      "event_key": "renewal.term_lapsed.student",
+      "audience": "student",
+      "language": "fa",
+      "category": "UTILITY",
+      "body": "درود {{1}} عزیز، ترم «{{2}}» به پایان رسید و تمدید آن تکمیل نشد. برای شروع ترم تازه از حساب کاربری اقدام کنید: {{3}} — دلنوازان",
+      "variables": [
+        "name",
+        "course",
+        "portal_url"
+      ],
+      "samples": {
+        "name": "باران",
+        "course": "تار",
+        "portal_url": "https://example.invalid/student-portal/"
+      }
+    },
+    {
+      "name": "delnavazan_reschedule_request_v3_fa",
+      "event_key": "reschedule.change.proposed.student",
+      "audience": "student",
+      "language": "fa",
+      "category": "UTILITY",
+      "body": "درود {{1}}، برای تغییر زمان کلاس شما زمان تازه‌ای پیشنهاد شد: {{2}} ({{3}}). تا پاسخ شما زمان فعلی تغییر نمی‌کند. پذیرش یا رد در حساب کاربری: {{4}} — دلنوازان",
+      "variables": [
+        "name",
+        "when",
+        "timezone",
+        "portal_url"
+      ],
+      "samples": {
+        "name": "باران",
+        "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
+        "timezone": "Asia/Tehran",
+        "portal_url": "https://example.invalid/student-portal/"
+      }
+    },
+    {
+      "name": "delnavazan_reschedule_change_proposed_teacher_fa",
+      "event_key": "reschedule.change.proposed.teacher",
+      "audience": "teacher",
+      "language": "fa",
+      "category": "UTILITY",
+      "body": "درود {{1}} عزیز، درخواست تغییر زمان کلاس برای {{2}} ({{3}}) ثبت شد و تا پاسخ هنرجو قطعی نیست. پرتال مدرس: {{4}} — دلنوازان",
+      "variables": [
+        "teacher",
+        "when",
+        "timezone",
+        "teacher_portal_url"
+      ],
+      "samples": {
+        "teacher": "استاد ندا",
+        "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
+        "timezone": "Asia/Tehran",
+        "teacher_portal_url": "https://example.invalid/teacher-portal/"
+      }
+    },
+    {
+      "name": "delnavazan_reschedule_rejected_v3_fa",
+      "event_key": "reschedule.change.rejected.student",
+      "audience": "student",
+      "language": "fa",
+      "category": "UTILITY",
+      "body": "درود {{1}}، زمان پیشنهادی تغییر زمان کلاس رد شد و زمان فعلی {{2}} تغییر نمی‌کند. هماهنگی زمان تازه در حساب کاربری: {{3}} — دلنوازان",
+      "variables": [
+        "name",
+        "when",
+        "portal_url"
+      ],
+      "samples": {
+        "name": "باران",
+        "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
+        "portal_url": "https://example.invalid/student-portal/"
+      }
+    },
+    {
+      "name": "delnavazan_reschedule_change_rejected_teacher_fa",
+      "event_key": "reschedule.change.rejected.teacher",
+      "audience": "teacher",
+      "language": "fa",
+      "category": "UTILITY",
+      "body": "درود {{1}} عزیز، هنرجو زمان پیشنهادی تغییر زمان کلاس را رد کرد و زمان فعلی {{2}} تغییر نمی‌کند. لطفاً زمان تازه‌ای پیشنهاد دهید: {{3}} — دلنوازان",
+      "variables": [
+        "teacher",
+        "when",
+        "teacher_portal_url"
+      ],
+      "samples": {
+        "teacher": "استاد ندا",
+        "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
+        "teacher_portal_url": "https://example.invalid/teacher-portal/"
+      }
+    },
+    {
+      "name": "delnavazan_reschedule_replacement_accepted_student_v2_fa",
+      "event_key": "reschedule.replacement.accepted.student",
+      "audience": "student",
+      "language": "fa",
+      "category": "UTILITY",
+      "body": "درود {{1}} عزیز، زمان پیشنهادی جلسهٔ جبرانی تأیید شد. زمان جدید: {{2}} ({{3}}). جزئیات در حساب کاربری: {{4}} — دلنوازان",
+      "variables": [
+        "name",
+        "when",
+        "timezone",
+        "portal_url"
+      ],
+      "samples": {
+        "name": "باران",
+        "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
+        "timezone": "Asia/Tehran",
+        "portal_url": "https://example.invalid/student-portal/"
+      }
+    },
+    {
+      "name": "delnavazan_reschedule_replacement_accepted_teacher_fa",
+      "event_key": "reschedule.replacement.accepted.teacher",
+      "audience": "teacher",
+      "language": "fa",
+      "category": "UTILITY",
+      "body": "درود {{1}} عزیز، هنرجو زمان پیشنهادی جلسهٔ جبرانی را پذیرفت و {{2}} ({{3}}) قطعی شد. پرتال مدرس: {{4}} — دلنوازان",
+      "variables": [
+        "teacher",
+        "when",
+        "timezone",
+        "teacher_portal_url"
+      ],
+      "samples": {
+        "teacher": "استاد ندا",
+        "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
+        "timezone": "Asia/Tehran",
+        "teacher_portal_url": "https://example.invalid/teacher-portal/"
+      }
+    },
+    {
+      "name": "delnavazan_reschedule_replacement_cancelled_student_v2_fa",
+      "event_key": "reschedule.replacement.cancelled.student",
+      "audience": "student",
+      "language": "fa",
+      "category": "UTILITY",
+      "body": "درود {{1}} عزیز، پیشنهاد زمان جلسهٔ جبرانی توسط مدیر لغو شد. زمان فعلی کلاس تغییر نمی‌کند. جزئیات در حساب کاربری: {{2}} — دلنوازان",
+      "variables": [
+        "name",
+        "portal_url"
+      ],
+      "samples": {
+        "name": "باران",
+        "portal_url": "https://example.invalid/student-portal/"
+      }
+    },
+    {
+      "name": "delnavazan_reschedule_replacement_cancelled_teacher_fa",
+      "event_key": "reschedule.replacement.cancelled.teacher",
+      "audience": "teacher",
+      "language": "fa",
+      "category": "UTILITY",
+      "body": "درود {{1}} عزیز، پیشنهاد زمان جلسهٔ جبرانی توسط مدیر لغو شد. زمان فعلی کلاس تغییر نمی‌کند. پرتال مدرس: {{2}} — دلنوازان",
+      "variables": [
+        "teacher",
+        "teacher_portal_url"
+      ],
+      "samples": {
+        "teacher": "استاد ندا",
+        "teacher_portal_url": "https://example.invalid/teacher-portal/"
+      }
+    },
+    {
+      "name": "delnavazan_reschedule_replacement_proposed_student_v2_fa",
+      "event_key": "reschedule.replacement.proposed.student",
+      "audience": "student",
+      "language": "fa",
+      "category": "UTILITY",
+      "body": "درود {{1}}، برای جلسهٔ جبرانی شما زمان تازه‌ای پیشنهاد شد: {{2}} ({{3}}). تا پاسخ شما زمان فعلی تغییر نمی‌کند. پذیرش یا رد در حساب کاربری: {{4}} — دلنوازان",
+      "variables": [
+        "name",
+        "when",
+        "timezone",
+        "portal_url"
+      ],
+      "samples": {
+        "name": "باران",
+        "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
+        "timezone": "Asia/Tehran",
+        "portal_url": "https://example.invalid/student-portal/"
+      }
+    },
+    {
+      "name": "delnavazan_reschedule_replacement_proposed_teacher_fa",
+      "event_key": "reschedule.replacement.proposed.teacher",
+      "audience": "teacher",
+      "language": "fa",
+      "category": "UTILITY",
+      "body": "درود {{1}} عزیز، درخواست جلسهٔ جبرانی برای {{2}} ({{3}}) ثبت شد و تا پاسخ هنرجو قطعی نیست. پرتال مدرس: {{4}} — دلنوازان",
+      "variables": [
+        "teacher",
+        "when",
+        "timezone",
+        "teacher_portal_url"
+      ],
+      "samples": {
+        "teacher": "استاد ندا",
+        "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
+        "timezone": "Asia/Tehran",
+        "teacher_portal_url": "https://example.invalid/teacher-portal/"
+      }
+    },
+    {
+      "name": "delnavazan_reschedule_replacement_rejected_student_v2_fa",
+      "event_key": "reschedule.replacement.rejected.student",
+      "audience": "student",
+      "language": "fa",
+      "category": "UTILITY",
+      "body": "درود {{1}}، زمان پیشنهادی جلسهٔ جبرانی رد شد و زمان فعلی {{2}} تغییر نمی‌کند. هماهنگی زمان تازه در حساب کاربری: {{3}} — دلنوازان",
+      "variables": [
+        "name",
+        "when",
+        "portal_url"
+      ],
+      "samples": {
+        "name": "باران",
+        "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
+        "portal_url": "https://example.invalid/student-portal/"
+      }
+    },
+    {
+      "name": "delnavazan_reschedule_replacement_rejected_teacher_fa",
+      "event_key": "reschedule.replacement.rejected.teacher",
+      "audience": "teacher",
+      "language": "fa",
+      "category": "UTILITY",
+      "body": "درود {{1}} عزیز، هنرجو زمان پیشنهادی جلسهٔ جبرانی را رد کرد و زمان فعلی {{2}} تغییر نمی‌کند. لطفاً زمان تازه‌ای پیشنهاد دهید: {{3}} — دلنوازان",
+      "variables": [
+        "teacher",
+        "when",
+        "teacher_portal_url"
+      ],
+      "samples": {
+        "teacher": "استاد ندا",
+        "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰",
+        "teacher_portal_url": "https://example.invalid/teacher-portal/"
+      }
+    },
+    {
+      "name": "delnavazan_enrolment_followup_fa",
+      "event_key": "post_intro.survey.student",
+      "audience": "student",
+      "language": "fa",
+      "category": "UTILITY",
+      "body": "درود {{1}}، ثبت‌نام «{{2}}» با {{3}} تکمیل نشده است. {{4}} وضعیت و مهلت را در حساب کاربری ببینید: {{5}} — دلنوازان",
+      "variables": [
+        "name",
+        "course",
+        "teacher",
+        "hold_status_note",
+        "survey_url"
+      ],
+      "samples": {
+        "name": "باران",
+        "course": "تار",
+        "teacher": "استاد ندا",
+        "hold_status_note": "جایگاه شما تا پایان امروز نگه داشته می‌شود.",
+        "survey_url": "https://example.invalid/student-portal/?post_intro_survey=1"
+      }
+    }
+  ]
 }

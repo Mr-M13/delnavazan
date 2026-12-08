@@ -2,6 +2,11 @@
   "provider": "telnyx",
   "retired": [
     {
+      "name": "delnavazan_intro_reminder_v5_fa",
+      "language": "fa",
+      "reason": "rejected by Meta as INCORRECT_CATEGORY; superseded by the v6 marketing submission"
+    },
+    {
       "name": "delnavazan_intro_reminder_v4_fa",
       "language": "fa",
       "reason": "superseded by the v5 cancellation quick reply"

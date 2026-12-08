@@ -20,7 +20,7 @@ final class TelnyxTemplateRegistry {
             'delnavazan_intro_cancelled_fa'=>array('event_key'=>'booking.cancelled.student','audience'=>'student','variable_order'=>array('name','course','teacher','when','portal_url')),
             'delnavazan_intro_rescheduled_v2_fa'=>array('event_key'=>'booking.rescheduled.student','audience'=>'student','variable_order'=>array('name','course','teacher','when','portal_url')),
             'delnavazan_class_reminder_v3_fa'=>array('event_key'=>'lesson.reminder.student','audience'=>'student','variable_order'=>array('name','course','teacher','when','portal_url')),
-            'delnavazan_intro_reminder_v5_fa'=>array('event_key'=>'booking.intro_reminder.student','audience'=>'student','variable_order'=>array('name','instrument','teacher','when','timezone','portal_url')),
+            'delnavazan_intro_reminder_v6_fa'=>array('event_key'=>'booking.intro_reminder.student','audience'=>'student','variable_order'=>array('name','instrument','teacher','when','timezone','portal_url')),
             'delnavazan_reschedule_request_v3_fa'=>array('event_key'=>'reschedule.change.proposed.student','audience'=>'student','variable_order'=>array('name','when','timezone','portal_url')),
             'delnavazan_enrolment_confirmation_v3_fa'=>array('event_key'=>'post_intro.activated.student','audience'=>'student','variable_order'=>array('name','course','teacher','portal_url')),
             'delnavazan_enrolment_ready_v4_fa'=>array('event_key'=>'post_intro.invitation.student','audience'=>'student','variable_order'=>array('name','course','teacher','portal_url')),

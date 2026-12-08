@@ -249,14 +249,14 @@ $fail('the intro cancellation button is labelled in Persian', (string) ($confirm
 $fail('the intro cancellation button opens the reviewed WhatsApp route', (string) ($confirmationButton['url'] ?? '') === $cancelTemplateUrl);
 foreach (array(
     'delnavazan_intro_confirmed_v4_fa' => 'booking.confirmed.student',
-    'delnavazan_intro_reminder_v5_fa' => 'booking.intro_reminder.student',
+    'delnavazan_intro_reminder_v6_fa' => 'booking.intro_reminder.student',
 ) as $templateName => $eventKey) {
     foreach (array('email', 'website') as $channel) {
         $copy = NotificationCatalogue::exactCopy($eventKey, $channel, NotificationCatalogue::PRIMARY_LOCALE);
         $fail('the intro cancellation route is in the ' . $channel . ' copy: ' . $eventKey, is_array($copy) && str_contains((string) ($copy['body'] ?? ''), $cancelUrl));
     }
 }
-$reminderButtons = (array) ($manifestByName['delnavazan_intro_reminder_v5_fa']['buttons'] ?? array());
+$reminderButtons = (array) ($manifestByName['delnavazan_intro_reminder_v6_fa']['buttons'] ?? array());
 $cancellationButton = (array) ($reminderButtons[0] ?? array());
 $fail('the intro reminder carries exactly one cancellation quick reply', count($reminderButtons) === 1);
 $fail('the reminder cancellation button is a quick reply', (string) ($cancellationButton['type'] ?? '') === 'QUICK_REPLY');

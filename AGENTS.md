@@ -318,6 +318,20 @@ is optional strict parity. Docker is required only for the runtime suites.
   `bash deployment/qa/retire-imported-enrolment-contract.sh`, and the pure decision unit harness,
   `php deployment/qa/retire-imported-enrolment-unit.php`, run in the PR gate's production-tooling
   step. A session never runs the execute mode directly.
+- **ENR11 wrong-Course repair:** the one-off correction for preparation
+  `01M91W32C8G59SVZPXDH8813MT` (ENR11) is `deployment/qa/enr11-repair.sh` (report, then execute with
+  a pre-state fingerprint and a verified full database export). It is pinned to that preparation,
+  arrangement 13, enrolment 11, introductory Course 31 to standard Course 32, and it only succeeds
+  when no offer, Term or lesson exists and the two Courses share an instrument. It updates the
+  accepted arrangement and canonical enrolment through the deployed
+  `AdministratorCourseRepairService`, records one `post_intro.course_repaired` audit event, and
+  verifies the corrected lineage afterwards; it never deletes rows. Execute mode is dispatched only
+  through the protected, workflow-dispatch-only `enr11-course-repair.yml` from `main`, with the
+  pinned tool source SHA, the deployed build SHA, the report fingerprint and the
+  `REPAIR_ENR11_COURSE` confirm token. It reuses the production-only `PURGE_ATTESTATION_TOKEN`
+  secret and is serialized with production deploys. Its offline source contract,
+  `bash deployment/qa/enr11-repair-contract.sh`, runs in the PR gate's production-tooling step. A
+  session never runs the execute mode directly.
 - **Mistaken no-show reversal:** the operator panel already owns this correction, but it sits inside
   one case page and a closed request can look terminal from the queue. When the mistake is certain,
   `deployment/qa/reverse-intro-no-show.sh` (report, then execute with a pre-state fingerprint and a

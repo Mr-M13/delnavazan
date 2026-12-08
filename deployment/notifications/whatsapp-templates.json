@@ -76,23 +76,21 @@
       }
     },
     {
-      "name": "delnavazan_admin_new_intro_v4_fa",
+      "name": "delnavazan_admin_new_intro_v5_fa",
       "event_key": "booking.submitted.admin",
       "audience": "admin",
       "language": "fa",
       "category": "UTILITY",
-      "body": "درخواست کلاس آشنایی جدید {{1}} — ساز {{2}}، هنرجو {{3}}، زمان {{4}}. صف هماهنگی: {{5}} — دلنوازان",
+      "body": "درخواست کلاس آشنایی جدید — هنرجو {{1}}، ساز {{2}}، زمان {{3}}.  {{4}} — دلنوازان",
       "variables": [
-        "booking_reference",
-        "instrument",
         "learner_name",
+        "instrument",
         "requested_time",
         "queue_url"
       ],
       "samples": {
-        "booking_reference": "DZN-BKG-000123",
-        "instrument": "تار",
         "learner_name": "باران",
+        "instrument": "تار",
         "requested_time": "شنبه ۱۰ آبان ۱۴۰۵ ۱۷:۰۰ · Asia/Tehran",
         "queue_url": "https://example.invalid/wp-admin/admin.php?page=dzn-booking-requests&request_id=1"
       }
@@ -628,24 +626,22 @@
       }
     },
     {
-      "name": "delnavazan_enrolment_followup_fa",
+      "name": "delnavazan_enrolment_followup_v2_fa",
       "event_key": "post_intro.survey.student",
       "audience": "student",
       "language": "fa",
       "category": "UTILITY",
-      "body": "درود {{1}}، ثبت‌نام «{{2}}» با {{3}} تکمیل نشده است. {{4}} وضعیت و مهلت را در حساب کاربری ببینید: {{5}} — دلنوازان",
+      "body": "درود {{1}} عزیز،\n\nثبت‌نام شما با استاد {{2}} در دوره «{{3}}» هنوز تکمیل نشده است.\nبرای نهایی‌کردن ثبت‌نام، کافی است به حساب کاربری خود مراجعه کرده و از بخش «پرداخت»، مبلغ دوره را به‌صورت کامل یا در دو قسط پرداخت کنید.\n\nپس از پرداخت، جلسات آموزشی شما به‌صورت خودکار در حساب کاربری‌تان ایجاد می‌شوند.\nاگر پرسشی دارید یا به راهنمایی نیاز دارید، خوشحال می‌شویم با ما در تماس باشید.\n\n{{4}}\n\nبا مهر،\nتیم دلنوازان",
       "variables": [
         "name",
-        "course",
         "teacher",
-        "hold_status_note",
+        "course",
         "survey_url"
       ],
       "samples": {
         "name": "باران",
-        "course": "تار",
         "teacher": "استاد ندا",
-        "hold_status_note": "جایگاه شما تا پایان امروز نگه داشته می‌شود.",
+        "course": "تار",
         "survey_url": "https://example.invalid/student-portal/?post_intro_survey=1"
       }
     }

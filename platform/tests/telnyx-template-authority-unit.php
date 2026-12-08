@@ -64,8 +64,8 @@ if($missing->resolve($definition['event_key'],'fa-IR')['state']!==TelnyxTemplate
 
 // The owner authorised one named service reminder to use a Marketing provider row: the
 // relationship already exists and the message is a reminder of it, not a purchase prompt.
-$surveyDefinition=TelnyxTemplateRegistry::definitions()['delnavazan_enrolment_followup_v2_fa'];
-$marketing=new TelnyxTemplateAuthority(new DznTemplateAuthorityRepository(array($row('delnavazan_enrolment_followup_v2_fa',$surveyDefinition,'APPROVED',null,'MARKETING'))));
+$surveyDefinition=TelnyxTemplateRegistry::definitions()['delnavazan_enrolment_followup_v3_fa'];
+$marketing=new TelnyxTemplateAuthority(new DznTemplateAuthorityRepository(array($row('delnavazan_enrolment_followup_v3_fa',$surveyDefinition,'APPROVED',null,'MARKETING'))));
 $resolved=$marketing->resolve('post_intro.survey.student','fa-IR')['state'];
 if($resolved!==TelnyxTemplateAuthority::MAPPED)throw new RuntimeException('the named service reminder may map a marketing provider row: '.$resolved);
 // Every other event keeps the Utility requirement.

@@ -1,5 +1,5 @@
 {
-    "generated_at": "2026-12-08T11:09:35+00:00",
+    "generated_at": "2026-12-08T11:26:18+00:00",
     "catalogue_version": "2026-12-04.2",
     "source": "platform/src/Integrations/Notifications/NotificationCatalogue.php + TelnyxTemplateRegistry.php",
     "scope": "Repository source of truth. Published versions, prepared drafts and Meta/Telnyx approval rows are live WordPress data and are listed under live_checks_outstanding.",
@@ -413,7 +413,7 @@
             ]
         },
         {
-            "provider_template": "delnavazan_enrolment_followup_v2_fa",
+            "provider_template": "delnavazan_enrolment_followup_v3_fa",
             "event_key": "post_intro.survey.student",
             "audience": "student",
             "variable_order": [
@@ -2498,7 +2498,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "delnavazan_enrolment_followup_v2_fa",
+                "whatsapp_registry_name": "delnavazan_enrolment_followup_v3_fa",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": "account_referral",
                 "sms_state": "approved_template_mapped"

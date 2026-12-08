@@ -46,7 +46,7 @@ final class TelnyxTemplateRegistry {
             'delnavazan_reschedule_replacement_proposed_teacher_fa'=>array('event_key'=>'reschedule.replacement.proposed.teacher','audience'=>'teacher','variable_order'=>array('teacher','when','timezone','teacher_portal_url')),
             'delnavazan_reschedule_replacement_rejected_student_v2_fa'=>array('event_key'=>'reschedule.replacement.rejected.student','audience'=>'student','variable_order'=>array('name','when','portal_url')),
             'delnavazan_reschedule_replacement_rejected_teacher_fa'=>array('event_key'=>'reschedule.replacement.rejected.teacher','audience'=>'teacher','variable_order'=>array('teacher','when','teacher_portal_url')),
-            'delnavazan_enrolment_followup_v2_fa'=>array('event_key'=>'post_intro.survey.student','audience'=>'student','variable_order'=>array('name','course','teacher','survey_url')),
+            'delnavazan_enrolment_followup_v3_fa'=>array('event_key'=>'post_intro.survey.student','audience'=>'student','variable_order'=>array('name','course','teacher','survey_url')),
         );
     }
 

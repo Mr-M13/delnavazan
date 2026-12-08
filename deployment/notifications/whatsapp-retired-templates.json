@@ -1,230 +1,235 @@
 {
-    "provider": "telnyx",
-    "retired": [
-        {
-            "name": "delnavazan_admin_new_intro_v2_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_booking_confirmation_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_booking_confirmation_v2_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_class_access_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_class_access_v2_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_class_cancelled_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_class_reminder_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_class_rescheduled_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_class_rescheduled_v2_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_enrolment_confirmation_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_enrolment_followup_v2_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_enrolment_followup_v3_fa",
-            "language": "fa",
-            "reason": "Meta classified the feedback survey as Marketing; the WhatsApp channel is retired"
-        },
-        {
-            "name": "delnavazan_enrolment_ready_v2_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_intro_confirmed_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_intro_confirmed_v2_fa",
-            "language": "fa",
-            "reason": "superseded by the v3 template with the intro cancellation button"
-        },
-        {
-            "name": "delnavazan_intro_declined_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_intro_payment_conflict_v2_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_intro_payment_lapsed_v2_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_intro_reminder_v1_fa",
-            "language": "fa",
-            "reason": "superseded by the v2 template with the intro cancellation button"
-        },
-        {
-            "name": "delnavazan_intro_reminder_v3_fa",
-            "language": "fa",
-            "reason": "superseded by the v4 template with the absence quick reply"
-        },
-        {
-            "name": "delnavazan_intro_terminal_v2_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_payment_due_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_payment_received_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_refund_resolved_student_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_refund_review_required_student_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_renewal_automatic_charged_student_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_renewal_automatic_charged_student_v2_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_renewal_automatic_failed_student_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_renewal_automatic_failed_student_v2_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_renewal_guarantee_deadline_approaching_student_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_renewal_reminder_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_renewal_reminder_v2_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_renewal_term_lapsed_student_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_renewal_term_lapsed_student_v2_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_reschedule_change_cancelled_student_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_reschedule_change_cancelled_teacher_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_reschedule_change_failed_student_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_reschedule_change_failed_teacher_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_reschedule_rejected_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_reschedule_replacement_failed_student_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_reschedule_replacement_failed_teacher_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_reschedule_request_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_teacher_new_booking_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_teacher_schedule_change_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        },
-        {
-            "name": "delnavazan_teacher_schedule_change_v2_fa",
-            "language": "fa",
-            "reason": "superseded or retired event template"
-        }
-    ]
+  "provider": "telnyx",
+  "retired": [
+    {
+      "name": "delnavazan_intro_reminder_v4_fa",
+      "language": "fa",
+      "reason": "superseded by the v5 cancellation quick reply"
+    },
+    {
+      "name": "delnavazan_admin_new_intro_v2_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_booking_confirmation_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_booking_confirmation_v2_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_class_access_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_class_access_v2_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_class_cancelled_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_class_reminder_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_class_rescheduled_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_class_rescheduled_v2_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_enrolment_confirmation_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_enrolment_followup_v2_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_enrolment_followup_v3_fa",
+      "language": "fa",
+      "reason": "Meta classified the feedback survey as Marketing; the WhatsApp channel is retired"
+    },
+    {
+      "name": "delnavazan_enrolment_ready_v2_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_intro_confirmed_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_intro_confirmed_v2_fa",
+      "language": "fa",
+      "reason": "superseded by the v3 template with the intro cancellation button"
+    },
+    {
+      "name": "delnavazan_intro_declined_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_intro_payment_conflict_v2_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_intro_payment_lapsed_v2_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_intro_reminder_v1_fa",
+      "language": "fa",
+      "reason": "superseded by the v2 template with the intro cancellation button"
+    },
+    {
+      "name": "delnavazan_intro_reminder_v3_fa",
+      "language": "fa",
+      "reason": "superseded by the v4 template with the absence quick reply"
+    },
+    {
+      "name": "delnavazan_intro_terminal_v2_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_payment_due_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_payment_received_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_refund_resolved_student_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_refund_review_required_student_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_renewal_automatic_charged_student_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_renewal_automatic_charged_student_v2_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_renewal_automatic_failed_student_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_renewal_automatic_failed_student_v2_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_renewal_guarantee_deadline_approaching_student_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_renewal_reminder_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_renewal_reminder_v2_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_renewal_term_lapsed_student_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_renewal_term_lapsed_student_v2_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_reschedule_change_cancelled_student_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_reschedule_change_cancelled_teacher_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_reschedule_change_failed_student_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_reschedule_change_failed_teacher_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_reschedule_rejected_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_reschedule_replacement_failed_student_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_reschedule_replacement_failed_teacher_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_reschedule_request_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_teacher_new_booking_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_teacher_schedule_change_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    },
+    {
+      "name": "delnavazan_teacher_schedule_change_v2_fa",
+      "language": "fa",
+      "reason": "superseded or retired event template"
+    }
+  ]
 }

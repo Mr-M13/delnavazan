@@ -1,0 +1,145 @@
+name: ENR11 course repair
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full 40-character SHA of the reviewed tooling source
+        required: true
+        type: string
+      commit_sha:
+        description: Full 40-character SHA currently deployed to production
+        required: true
+        type: string
+      preparation_uid:
+        description: Pinned ENR11 preparation UID
+        required: true
+        default: 01M91W32C8G59SVZPXDH8813MT
+        type: string
+      mode:
+        description: Report first; execute requires the fresh fingerprint
+        required: true
+        default: report
+        type: choice
+        options:
+          - report
+          - execute
+      fingerprint:
+        description: 64-hex fingerprint from the fresh report (execute only)
+        required: false
+        default: ''
+        type: string
+      confirm:
+        description: Type REPAIR_ENR11_COURSE to execute
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: delnavazan-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  repair:
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 45
+    steps:
+      - name: Require main
+        run: |
+          if [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            echo "This workflow must be dispatched from main." >&2
+            exit 1
+          fi
+
+      - name: Check out the reviewed source
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.source_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate inputs and source
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          PREPARATION_UID: ${{ inputs.preparation_uid }}
+          MODE: ${{ inputs.mode }}
+          FINGERPRINT: ${{ inputs.fingerprint }}
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "source_sha malformed" >&2; exit 1; }
+          [[ "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "commit_sha malformed" >&2; exit 1; }
+          [ "$PREPARATION_UID" = "01M91W32C8G59SVZPXDH8813MT" ] || { echo "this command is pinned to the reviewed ENR11 preparation" >&2; exit 1; }
+          if [ "$MODE" = "execute" ]; then
+            [[ "$FINGERPRINT" =~ ^[0-9a-f]{64}$ ]] || { echo "execute requires the 64-hex report fingerprint" >&2; exit 1; }
+            [ "$CONFIRM" = "REPAIR_ENR11_COURSE" ] || { echo "execute requires REPAIR_ENR11_COURSE" >&2; exit 1; }
+          fi
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$SOURCE_SHA" origin/main || { echo "source_sha is not on main" >&2; exit 1; }
+          git merge-base --is-ancestor "$COMMIT_SHA" origin/main || { echo "commit_sha is not on main" >&2; exit 1; }
+          bash deployment/qa/enr11-repair-contract.sh
+
+      - name: Configure SSH
+        env:
+          PRODUCTION_SSH_PRIVATE_KEY: ${{ secrets.PRODUCTION_SSH_PRIVATE_KEY }}
+          PRODUCTION_KNOWN_HOSTS: ${{ secrets.PRODUCTION_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          [ -n "$PRODUCTION_SSH_PRIVATE_KEY" ] || { echo "PRODUCTION_SSH_PRIVATE_KEY is not set" >&2; exit 1; }
+          [ -n "$PRODUCTION_KNOWN_HOSTS" ] || { echo "PRODUCTION_KNOWN_HOSTS is not set" >&2; exit 1; }
+          printf '%s\n' "$PRODUCTION_KNOWN_HOSTS" | grep -Fq 'cp119.hosting-cloud.net' || { echo "known hosts is not pinned to the production host" >&2; exit 1; }
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "$PRODUCTION_SSH_PRIVATE_KEY" > "$HOME/.ssh/id_production"
+          chmod 600 "$HOME/.ssh/id_production"
+          printf '%s\n' "$PRODUCTION_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+          ssh-keygen -y -f "$HOME/.ssh/id_production" >/dev/null
+          cat > "$HOME/.ssh/config" <<'CONFIG'
+          Host cp119.hosting-cloud.net
+            HostName cp119.hosting-cloud.net
+            StrictHostKeyChecking yes
+            UserKnownHostsFile ~/.ssh/known_hosts
+            IdentityFile ~/.ssh/id_production
+            IdentitiesOnly yes
+            BatchMode yes
+          CONFIG
+          chmod 600 "$HOME/.ssh/config"
+
+      - name: Report the pre-state
+        env:
+          PRODUCTION_SSH_USER: ${{ secrets.PRODUCTION_SSH_USER }}
+        run: |
+          set -Eeuo pipefail
+          bash deployment/qa/enr11-repair.sh report "${{ inputs.commit_sha }}" "${{ inputs.preparation_uid }}" | tee "$RUNNER_TEMP/enr11-report.json"
+          jq -e '.ok == true and .repair_performed == false and (.fingerprint | test("^[0-9a-f]{64}$")) and .pre_verification.arrangement_course_id == 31 and .pre_verification.enrolment_course_id == 31' "$RUNNER_TEMP/enr11-report.json" >/dev/null
+
+      - name: Match the fresh report fingerprint
+        if: inputs.mode == 'execute'
+        run: |
+          set -Eeuo pipefail
+          report_fingerprint="$(jq -r '.fingerprint' "$RUNNER_TEMP/enr11-report.json")"
+          [ "$report_fingerprint" = "${{ inputs.fingerprint }}" ] || { echo "the supplied fingerprint does not match the fresh report" >&2; exit 1; }
+
+      - name: Execute the repair
+        if: inputs.mode == 'execute'
+        env:
+          PRODUCTION_SSH_USER: ${{ secrets.PRODUCTION_SSH_USER }}
+          DZN_ENR11_ATTESTATION: ${{ secrets.PURGE_ATTESTATION_TOKEN }}
+        run: |
+          set -Eeuo pipefail
+          bash deployment/qa/enr11-repair.sh execute "${{ inputs.commit_sha }}" "${{ inputs.preparation_uid }}" "${{ inputs.fingerprint }}" REPAIR_ENR11_COURSE | tee "$RUNNER_TEMP/enr11-execute.json"
+          jq -e '.ok == true and .repair_performed == true and .post_verification.arrangement_course_is_target == true and .post_verification.enrolment_course_is_target == true and .post_verification.preparation_arrangement_linked == true and .post_verification.preparation_enrolment_linked == true and .post_verification.no_offer == true and .post_verification.no_terms == true and .post_verification.no_lessons == true and .post_verification.audit_recorded == true' "$RUNNER_TEMP/enr11-execute.json" >/dev/null
+
+      - name: Preserve the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: enr11-course-repair-${{ inputs.commit_sha }}
+          path: ${{ runner.temp }}/enr11-*.json
+          retention-days: 90
+          if-no-files-found: warn

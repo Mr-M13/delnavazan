@@ -107,7 +107,7 @@ final class CommercialCapacityService {
             if($pattern!==null&&(int)$pattern->course_id!==$courseId)throw new \InvalidArgumentException('commercial_course_continuity_conflict');
             if($pattern){
                 $sourceKind='regular_pattern';
-                $intervals=$this->patterns->intervalsFor($pattern,(int)$offer->committed_sessions);
+                $intervals=$this->patterns->intervalsFor($pattern,(int)$offer->committed_sessions,$now);
             }else{
                 // Flexible/Irregular: only the interval that was explicitly authorised is known.
                 $sourceKind='q_succession';

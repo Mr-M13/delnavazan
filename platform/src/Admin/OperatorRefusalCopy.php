@@ -19,6 +19,8 @@ final class OperatorRefusalCopy {
         'portal_capability_binding_mismatch'          => 'This portal link is bound to a different person or class. Do not share it; issue a new link from Portal capabilities.',
         'commercial_obligation_required'              => 'There is no payable obligation on this offer yet. Create or review the offer before recording money.',
         'commercial_pattern_conflict'                 => 'An active recurring pattern already exists for this Student and Course. Review the existing pattern before creating another.',
+        'commercial_pattern_not_before_invalid'       => 'The requested schedule start is not a valid UTC instant, so no recurring pattern was scheduled. Reload and retry.',
+        'commercial_pattern_not_before_unreachable'   => 'The requested schedule start is too far ahead of the authorised weekly slot, so no recurring pattern was scheduled. Review the slot authority and retry.',
         'canonical_attendance_integrity_conflict'     => 'The attendance record fails its integrity check. Review the case in Attendance review; nothing was changed.',
         'commercial_pattern_teacher_conflict'         => 'This Student already has an active pattern with a different Teacher. Resolve the existing pattern first.',
         'commercial_offer_required'                   => 'This action needs a live commercial offer. Issue the offer, then repeat the action.',

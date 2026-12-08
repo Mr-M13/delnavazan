@@ -152,14 +152,27 @@ final class PostIntroStudentReadService {
         return $options;
     }
 
-    /** The frozen post-intro hold, derived from the authoritative intro end and first-slot start. */
+    /**
+     * The payment window the portal may advertise.
+     *
+     * A hold recorded before the thirty-day window keeps its frozen expiry, so the portal shows the
+     * instant checkout will actually enforce; a request without a reservation follows the current
+     * thirty-day rule.
+     */
     private function holdExpiresAt(object $preparation, object $confirmation): ?string {
         $introLessonId = (int) ($preparation->intro_lesson_id ?? 0);
         if ($introLessonId < 1) return null;
         $slot = $this->repository->slotAuthorityForIntro($introLessonId);
         if (!$slot) return null;
         try {
-            return CanonicalContinuationRule::expiresAt((string) $confirmation->ends_at_utc, (string) $slot->starts_at_utc);
+            $caseId = (int) ($preparation->continuation_case_id ?? 0);
+            if ($caseId > 0) {
+                $reservation = $this->repository->reservationForCase($caseId);
+                if ($reservation && (string) ($reservation->expires_at ?? '') !== '') {
+                    return (string) $reservation->expires_at;
+                }
+            }
+            return CanonicalContinuationRule::expiresAt((string) $confirmation->ends_at_utc);
         } catch (\Throwable) {
             return null;
         }

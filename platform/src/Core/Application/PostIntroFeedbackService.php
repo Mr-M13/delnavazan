@@ -72,7 +72,7 @@ final class PostIntroFeedbackService {
         $confirmation = $this->postIntro->confirmationByBooking((int) $preparation->booking_request_id);
         $slot = $this->postIntro->slotAuthorityForIntro($introLessonId);
         if (!$confirmation || !$slot) throw new \InvalidArgumentException('post_intro_survey_unavailable');
-        $expiresAt = CanonicalContinuationRule::expiresAt((string) $confirmation->ends_at_utc, (string) $slot->starts_at_utc);
+        $expiresAt = CanonicalContinuationRule::expiresAt((string) $confirmation->ends_at_utc);
         if (strtotime($expiresAt . ' UTC') > time() + 86400) {
             throw new \InvalidArgumentException('post_intro_survey_unavailable');
         }

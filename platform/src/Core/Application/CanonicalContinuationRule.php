@@ -2,18 +2,20 @@
 namespace Delnavazan\Platform\Core\Application;
 
 /**
- * Locked Phase 2A.2-Q post-intro continuation rule (owner decisions Q-D1…Q-D12).
+ * Phase 2A.2-Q post-intro continuation rule (owner decisions Q-D1…Q-D12, revised 2026-12-08).
  *
  * The rule derives the ONE expected first regular class slot from the authoritative introductory
  * occurrence's own wall-clock/timezone provenance — the intro day/time is expected to become the
- * ongoing regular day/time — and freezes the hold expiry as the earlier of that slot start and six
- * days after the introductory occurrence boundary. Nothing here creates a Lesson, schedule, Term,
- * payment or entitlement.
+ * ongoing regular day/time — and gives the Student a thirty-day payment window measured from the
+ * introductory occurrence boundary. The expected slot is a scheduling preference, not a capacity
+ * deadline: a later payment keeps the same weekly wall clock and schedules the first regular lesson
+ * at the next occurrence after payment. Nothing here creates a Lesson, schedule, Term, payment or
+ * entitlement.
  */
 final class CanonicalContinuationRule {
     public const RULE_VERSION='canonical_continuation_v1';
-    /** Six-day maximum hold, measured from the authoritative introductory occurrence boundary. */
-    public const HOLD_DAYS=6;
+    /** Thirty-day payment window, measured from the authoritative introductory occurrence boundary. */
+    public const HOLD_DAYS=30;
     public const DECISION_CONTINUE='continue_with_teacher';
     public const DECISION_DIFFERENT_TEACHER='different_teacher';
     public const DECISION_CONTACT_ME='contact_me';
@@ -76,12 +78,22 @@ final class CanonicalContinuationRule {
     }
 
     /**
-     * Frozen hold expiry: the earlier of the expected first regular slot start and six days after the
-     * authoritative introductory occurrence boundary. Both bounds are exact UTC instants.
+     * Frozen payment-window expiry: thirty days after the authoritative introductory occurrence
+     * boundary. The expected first regular slot is a scheduling preference and no longer shortens
+     * the window; paying later schedules the first lesson at the next occurrence after payment.
      */
-    public static function expiresAt(string $introOccurrenceEndUtc,string $slotStartUtc):string{
+    public static function expiresAt(string $introOccurrenceEndUtc):string{
+        if(!CanonicalContinuationValidator::utc($introOccurrenceEndUtc))throw new \InvalidArgumentException('continuation_expiry_source_required');
+        return gmdate('Y-m-d H:i:s',strtotime($introOccurrenceEndUtc.' UTC')+self::HOLD_DAYS*86400);
+    }
+
+    /**
+     * Legacy six-day hold, retained only so reservations recorded before the thirty-day window stay
+     * intelligible to the integrity validator. New holds must use expiresAt().
+     */
+    public static function legacyExpiresAt(string $introOccurrenceEndUtc,string $slotStartUtc):string{
         if(!CanonicalContinuationValidator::utc($introOccurrenceEndUtc)||!CanonicalContinuationValidator::utc($slotStartUtc))throw new \InvalidArgumentException('continuation_expiry_source_required');
-        $boundary=gmdate('Y-m-d H:i:s',strtotime($introOccurrenceEndUtc.' UTC')+self::HOLD_DAYS*86400);
+        $boundary=gmdate('Y-m-d H:i:s',strtotime($introOccurrenceEndUtc.' UTC')+6*86400);
         return $slotStartUtc<$boundary?$slotStartUtc:$boundary;
     }
 

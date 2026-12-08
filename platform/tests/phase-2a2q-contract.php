@@ -34,7 +34,7 @@ if(!str_contains($migration,'$phaseQGrants')||!str_contains($migration,'dzn_subm
 if(!str_contains($migration,'CAPABILITY_OPTION_Q')||!str_contains($migration,'dzn_platform_capability_version_2a2q'))throw new RuntimeException('Phase Q capability marker is missing');
 
 // Locked owner decisions Q-D1…Q-D12.
-foreach(array("RULE_VERSION='canonical_continuation_v1'","HOLD_DAYS=6","DECISION_CONTINUE='continue_with_teacher'","DECISION_DIFFERENT_TEACHER='different_teacher'","DECISION_CONTACT_ME='contact_me'","DECISION_NOT_CONTINUING='not_continuing'","DECISION_TEACHER_UNSUITABLE='teacher_unsuitable'","HOLDING_DECISIONS=array(self::DECISION_CONTINUE)","RESERVATION_STATES=array('active','expired','released')")as$n)if(!str_contains($rule,$n))throw new RuntimeException('Missing locked Phase Q rule constant: '.$n);
+foreach(array("RULE_VERSION='canonical_continuation_v1'","HOLD_DAYS=30","DECISION_CONTINUE='continue_with_teacher'","DECISION_DIFFERENT_TEACHER='different_teacher'","DECISION_CONTACT_ME='contact_me'","DECISION_NOT_CONTINUING='not_continuing'","DECISION_TEACHER_UNSUITABLE='teacher_unsuitable'","HOLDING_DECISIONS=array(self::DECISION_CONTINUE)","RESERVATION_STATES=array('active','expired','released')")as$n)if(!str_contains($rule,$n))throw new RuntimeException('Missing locked Phase Q rule constant: '.$n);
 foreach(array('teacher_fit','schedule','price','changed_mind','technical_experience','other','prefer_not_to_say')as$n)if(!str_contains($rule,$n))throw new RuntimeException('Missing controlled feedback reason: '.$n);
 foreach(array('student_requested_different_teacher','student_requested_contact','teacher_match_unsuitable','integrity_conflict')as$n)if(!str_contains($rule,$n))throw new RuntimeException('Missing controlled intervention reason: '.$n);
 // Q-1: no weekly-recurrence derivation may exist. The introduction time is only an intent; an
@@ -47,8 +47,8 @@ if(!str_contains($repo,'canonical_continuation_slot_authorities')||!str_contains
 // Q-3: accepted-arrangement lineage is optional and never chosen by insertion id.
 if(!str_contains($repo,'acceptedArrangements')||str_contains($repo,'acceptedArrangement('))throw new RuntimeException('Accepted-arrangement lineage must be resolved without an id-ordered single row');
 if(!str_contains($service,'continuation_arrangement_ambiguous'))throw new RuntimeException('Ambiguous accepted-arrangement lineage must fail closed');
-if(!str_contains($rule,'HOLD_DAYS*86400'))throw new RuntimeException('The six-day hold bound must be an exact duration from the introductory occurrence boundary');
-if(!str_contains($rule,'return $slotStartUtc<$boundary?$slotStartUtc:$boundary;'))throw new RuntimeException('Hold expiry must be the earlier of the slot start and the six-day bound');
+if(!str_contains($rule,'HOLD_DAYS*86400'))throw new RuntimeException('The thirty-day payment window must be an exact duration from the introductory occurrence boundary');
+if(!str_contains($rule,'function expiresAt(string $introOccurrenceEndUtc):string')||!str_contains($rule,'+self::HOLD_DAYS*86400);'))throw new RuntimeException('Expiry must be the thirty-day payment window measured from the introductory occurrence boundary');
 if(!str_contains($rule,'$state===\'active\'&&$expiresAt>$now'))throw new RuntimeException('Capacity effectivity must be active AND unexpired');
 
 // Decision authority: explicit commands, self-enforced authority, no caller-trusted identity.

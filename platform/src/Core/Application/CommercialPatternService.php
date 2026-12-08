@@ -124,19 +124,36 @@ final class CommercialPatternService {
      * in the pattern timezone, so a daylight-saving transition shifts the UTC instant without
      * changing the agreed local class time.
      *
+     * When $notBeforeUtc is supplied the schedule starts at the first occurrence at or after that
+     * instant, keeping the same local weekday and wall clock. The pattern anchor itself is never
+     * rewritten: a Student who pays after the originally expected slot gets the next occurrence
+     * instead of a lesson dated in the past.
+     *
      * @return array<int,array<string,mixed>>
      */
-    public function intervalsFor(object $pattern,int $count):array{
+    public function intervalsFor(object $pattern,int $count,?string $notBeforeUtc=null):array{
         if($count<1||$count>52)throw new \InvalidArgumentException('Controlled committed session count required');
         $timezone=(string)$pattern->schedule_timezone;
         $anchorDate=(string)$pattern->anchor_local_wall_date;
         $wallTime=(string)$pattern->local_wall_time;
         $duration=(int)$pattern->duration_minutes;
         $buffer=(int)$pattern->buffer_minutes;
+        $startWeek=0;
+        if($notBeforeUtc!==null){
+            if(!CanonicalContinuationValidator::utc($notBeforeUtc))throw new \InvalidArgumentException('commercial_pattern_not_before_invalid');
+            $found=false;
+            for($week=0;$week<520;$week++){
+                $candidateDate=gmdate('Y-m-d',strtotime($anchorDate.' UTC +'.($week*7).' days'));
+                $candidate=CanonicalContinuationRule::resolveWallClock($timezone,$candidateDate,$wallTime,$duration,$buffer);
+                if((string)$candidate['starts_at_utc']>=$notBeforeUtc){$startWeek=$week;$found=true;break;}
+            }
+            if(!$found)throw new \InvalidArgumentException('commercial_pattern_not_before_unreachable');
+        }
         $rows=array();
         $previous=null;
         for($index=0;$index<$count;$index++){
-            $localDate=$index===0?$anchorDate:gmdate('Y-m-d',strtotime($anchorDate.' UTC +'.($index*7).' days'));
+            $week=$startWeek+$index;
+            $localDate=gmdate('Y-m-d',strtotime($anchorDate.' UTC +'.($week*7).' days'));
             $resolved=CanonicalContinuationRule::resolveWallClock($timezone,$localDate,$wallTime,$duration,$buffer);
             if($previous!==null&&(string)$resolved['starts_at_utc']<=(string)$previous)throw new \InvalidArgumentException('commercial_pattern_interval_conflict');
             $previous=(string)$resolved['starts_at_utc'];

@@ -243,11 +243,11 @@ $cancelTemplateUrl = BrandIdentity::introCancellationTemplateLink();
 $fail('the cancellation template route is the clean public URL', $cancelTemplateUrl === 'https://delnavazan.com/intro-cancel/');
 foreach (array(
     'delnavazan_intro_confirmed_v4_fa' => 'booking.confirmed.student',
-    'delnavazan_intro_reminder_v3_fa' => 'booking.intro_reminder.student',
+    'delnavazan_intro_reminder_v4_fa' => 'booking.intro_reminder.student',
 ) as $templateName => $eventKey) {
     $buttons = (array) ($manifestByName[$templateName]['buttons'] ?? array());
     $button = (array) ($buttons[0] ?? array());
-    $fail('the intro cancellation button is defined once: ' . $templateName, count($buttons) === 1);
+    $fail('the intro cancellation button leads the reviewed buttons: ' . $templateName, count($buttons) >= 1);
     $fail('the intro cancellation button is a URL button: ' . $templateName, (string) ($button['type'] ?? '') === 'URL');
     $fail('the intro cancellation button is labelled in Persian: ' . $templateName, (string) ($button['text'] ?? '') === 'لغو کلاس آشنایی');
     $fail('the intro cancellation button opens the reviewed WhatsApp route: ' . $templateName, (string) ($button['url'] ?? '') === $cancelTemplateUrl);
@@ -256,6 +256,14 @@ foreach (array(
         $fail('the intro cancellation route is in the ' . $channel . ' copy: ' . $eventKey, is_array($copy) && str_contains((string) ($copy['body'] ?? ''), $cancelUrl));
     }
 }
+$fail('the intro confirmation carries only the cancellation button', count((array) ($manifestByName['delnavazan_intro_confirmed_v4_fa']['buttons'] ?? array())) === 1);
+$reminderButtons = (array) ($manifestByName['delnavazan_intro_reminder_v4_fa']['buttons'] ?? array());
+$absenceButton = (array) ($reminderButtons[1] ?? array());
+$fail('the intro reminder offers the absence quick reply beside the cancellation button', count($reminderButtons) === 2);
+$fail('the absence quick reply is a quick reply button', (string) ($absenceButton['type'] ?? '') === 'QUICK_REPLY');
+$fail('the absence quick reply sends the reviewed Persian phrase', (string) ($absenceButton['text'] ?? '') === 'نمیام');
+$reminderWhatsApp = NotificationCatalogue::exactCopy('booking.intro_reminder.student', 'whatsapp', NotificationCatalogue::PRIMARY_LOCALE);
+$fail('the reminder copy names the absence button it asks the Student to press', is_array($reminderWhatsApp) && str_contains((string) ($reminderWhatsApp['body'] ?? ''), 'دکمهٔ «نمیام»'));
 $workerSource = (string) file_get_contents($root . '/src/Integrations/BookingStudentNotificationWorker.php');
 $fail('the intro confirmation and reminder fallback copy exposes the cancellation route', str_contains($workerSource, 'BrandIdentity::introCancellationLink()') && str_contains($workerSource, 'برای لغو کلاس آشنایی'));
 $redirectSource = (string) file_get_contents($root . '/src/Core/Application/IntroCancellationRedirect.php');

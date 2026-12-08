@@ -54,8 +54,25 @@ final class IntroLessonLifecycleService {
         return $this->close($requestId, 'admin', self::NO_SHOW_REASON, self::NO_SHOW_REASON, $idempotencyKey, $expectedId, $expectedVersion, $note);
     }
 
+    /**
+     * Cancel a confirmed introductory booking because its Student said they will not attend.
+     *
+     * The sender's number has already been proven to belong to $studentId by the notification
+     * contact projection, so this path does not resolve a portal session: it binds the command to
+     * that exact Student, refuses a request owned by anyone else, and records the attribution as a
+     * verified sender reply rather than an administrator decision. The closure itself is the same
+     * reviewed cancellation: the Teacher and the Student are notified and the provider projection
+     * is retracted. Nothing is inferred about attendance or payment.
+     *
+     * @return array{confirmation_id:int,state:string,message:string,provider_sync:string}
+     */
+    public function cancelFromVerifiedReply(int $requestId, int $studentId, string $reason, string $idempotencyKey, string $note = ''): array {
+        if ($studentId < 1) throw new \InvalidArgumentException('intro_reply_sender_required');
+        return $this->close($requestId, 'student', $this->reason($reason), 'cancelled', $idempotencyKey, 0, 0, $note, $studentId);
+    }
+
     /** @return array{confirmation_id:int,state:string,message:string,provider_sync:string} */
-    private function close(int $requestId, string $actorRole, string $reason, string $mode, string $idempotencyKey, int $expectedId = 0, int $expectedVersion = 0, string $note = ''): array {
+    private function close(int $requestId, string $actorRole, string $reason, string $mode, string $idempotencyKey, int $expectedId = 0, int $expectedVersion = 0, string $note = '', ?int $verifiedStudentId = null): array {
         if ($requestId < 1) throw new \InvalidArgumentException('Choose an introductory booking');
         $noShow = $mode === self::NO_SHOW_REASON;
         $idempotencyKey = trim($idempotencyKey);
@@ -76,7 +93,7 @@ final class IntroLessonLifecycleService {
             if (!$request || $request->privacy_erased_at !== null) throw new \InvalidArgumentException('Introductory booking not found');
             $confirmation = $repository->confirmationForRequest($requestId, true);
             if (!$confirmation) throw new \InvalidArgumentException('intro_booking_confirmation_required');
-            [$actorId, $actorType] = $this->authorise($actorRole, $request, $confirmation);
+            [$actorId, $actorType] = $this->authorise($actorRole, $request, $confirmation, $verifiedStudentId);
             if ($expectedId > 0 && (int) $confirmation->id !== $expectedId) throw new \RuntimeException('Booking confirmation changed concurrently');
             if ($expectedVersion > 0 && (int) $confirmation->version !== $expectedVersion) throw new \RuntimeException('Booking confirmation changed concurrently');
             if ((string) $confirmation->state === 'cancelled') {
@@ -448,7 +465,7 @@ final class IntroLessonLifecycleService {
     }
 
     /** @return array{0:int,1:string} */
-    private function authorise(string $role, object $request, object $confirmation): array {
+    private function authorise(string $role, object $request, object $confirmation, ?int $verifiedStudentId = null): array {
         if ($role === 'admin') {
             if (!current_user_can('dzn_manage_booking_request_coordination')) throw new \RuntimeException('Unauthorized');
             $actorId = (int) get_current_user_id();
@@ -456,6 +473,12 @@ final class IntroLessonLifecycleService {
             return array($actorId, 'administrator');
         }
         if (!in_array($role, array('teacher', 'student'), true)) throw new \RuntimeException('Unauthorized');
+        if ($role === 'student' && $verifiedStudentId !== null) {
+            // A verified sender reply is bound to the Student the contact projection resolved; it
+            // must still own this exact request and never borrow another Student's confirmation.
+            if ($verifiedStudentId < 1 || $verifiedStudentId !== (int) $request->student_id) throw new \InvalidArgumentException('portal_object_not_owned');
+            return array($verifiedStudentId, 'student_reply');
+        }
         $principal = (new PortalPrincipalResolver())->resolve($role);
         $id = (int) ($principal['id'] ?? 0);
         if ($role === 'teacher') {

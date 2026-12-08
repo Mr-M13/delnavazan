@@ -2,14 +2,16 @@
 namespace Delnavazan\Platform\Admin\Controller;
 
 use Delnavazan\Platform\Admin\View\AcademyTabView;
+use Delnavazan\Platform\Core\Application\AcademyIntroCommandService;
 use Delnavazan\Platform\Core\Application\AcademyTabReadService;
 
 /**
  * The Academy tab: the joined introduction and enrolment ledger.
  *
- * The controller only reads. Its one command is a validated "Open record" handoff to
- * the workspace that already owns the next decision, so the tab can grow the real
- * per-row function without inventing a second write authority here.
+ * The three booked-introduction commands are total-override operator decisions:
+ * Cancel, Reschedule and Allocate. Each command re-reads and locks its records,
+ * writes the normal workflow records in the background, and returns to this tab.
+ * It never hands the operator to another screen.
  */
 final class AcademyTabController {
     public const PAGE = 'dzn-academy';
@@ -25,17 +27,19 @@ final class AcademyTabController {
             wp_die('Forbidden', 'Delnavazan', array('response' => 403));
         }
         $read = new AcademyTabReadService();
+        $canCancel = AcademyIntroCommandService::canCancel();
+        $canOverride = AcademyIntroCommandService::canOverride();
         AcademyTabView::render(
             $read->canReadIntros() ? $read->intros() : null,
             $read->canReadEnrolments() ? $read->enrolments() : null,
-            self::notice()
+            self::notice(),
+            $canOverride ? AcademyIntroCommandService::activeTeachers() : array(),
+            $canCancel,
+            $canOverride
         );
     }
 
-    /**
-     * One authenticated row handoff. The destination is built from a server-resolved
-     * record id, never from a posted URL.
-     */
+    /** One authenticated operator command. Every record id is re-read and locked server-side. */
     public static function handlePost(): void {
         if (!current_user_can(self::CAP)) {
             wp_die('Forbidden', 'Delnavazan', array('response' => 403));
@@ -43,30 +47,47 @@ final class AcademyTabController {
         check_admin_referer(self::ACTION);
 
         $operation = sanitize_key((string) ($_POST['operation'] ?? ''));
-        $kind = sanitize_key((string) ($_POST['kind'] ?? ''));
-        $read = new AcademyTabReadService();
-
-        if ($operation !== 'open') {
-            self::redirect('That row action is not available yet.');
+        $requestId = absint($_POST['request_id'] ?? 0);
+        $confirmationId = absint($_POST['confirmation_id'] ?? 0);
+        $confirmationVersion = absint($_POST['confirmation_version'] ?? 0);
+        if ($requestId < 1 || $confirmationId < 1 || $confirmationVersion < 1) {
+            self::redirect('Choose a booked introduction first.');
         }
 
-        if ($kind === 'intro') {
-            if (!$read->canReadIntros()) self::forbidden();
-            $requestId = absint($_POST['request_id'] ?? 0);
-            if ($requestId < 1) self::redirect('Choose an introduction first.');
-            wp_safe_redirect(admin_url('admin.php?page=dzn-enrolment-workspace&request_id=' . $requestId));
-            exit;
+        $commands = new AcademyIntroCommandService();
+        try {
+            if ($operation === 'cancel_intro') {
+                $result = $commands->cancel($requestId, $confirmationId, $confirmationVersion);
+            } elseif ($operation === 'reschedule_intro') {
+                $result = $commands->reschedule(
+                    $requestId,
+                    $confirmationId,
+                    $confirmationVersion,
+                    sanitize_text_field((string) ($_POST['local_date'] ?? '')),
+                    sanitize_text_field((string) ($_POST['local_time'] ?? '')),
+                    sanitize_text_field((string) ($_POST['timezone'] ?? ''))
+                );
+            } elseif ($operation === 'allocate_intro') {
+                $result = $commands->allocate($requestId, absint($_POST['teacher_id'] ?? 0), $confirmationId, $confirmationVersion);
+            } else {
+                self::redirect('That introduction action is not available.');
+            }
+        } catch (\InvalidArgumentException | \RuntimeException $error) {
+            self::redirect(self::sentence($error->getMessage()), true);
+        } catch (\Throwable) {
+            self::redirect('The introduction action could not be completed. Please retry.', true);
         }
 
-        if ($kind === 'enrolment') {
-            if (!$read->canReadEnrolments()) self::forbidden();
-            $enrolmentId = absint($_POST['enrolment_id'] ?? 0);
-            if ($enrolmentId < 1) self::redirect('Choose an enrolment first.');
-            wp_safe_redirect(admin_url('admin.php?page=dzn-enrolment&id=' . $enrolmentId));
-            exit;
-        }
+        self::redirect((string) ($result['message'] ?? 'The introduction was updated.'));
+    }
 
-        self::redirect('Choose a record to open.');
+    /** Turn a domain refusal code into one operator sentence without leaking internals. */
+    private static function sentence(string $code): string {
+        $code = trim($code);
+        if ($code === '') return 'The introduction action was refused.';
+        if (str_contains($code, ' ')) return $code;
+        $words = str_replace(array('_', '-'), ' ', $code);
+        return ucfirst($words) . '.';
     }
 
     /** @return array{message:string,error:bool}|null */
@@ -79,10 +100,6 @@ final class AcademyTabController {
             'message' => (string) ($notice['message'] ?? ''),
             'error' => !empty($notice['error']),
         );
-    }
-
-    private static function forbidden(): never {
-        self::redirect('You do not have the authority to open that record.', true);
     }
 
     private static function redirect(string $message, bool $error = false): never {

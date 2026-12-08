@@ -2,10 +2,10 @@
 /**
  * Source and unit contract for the Academy tab.
  *
- * The tab is a read-only ledger. This contract proves it is registered in the shared
- * shell, keeps the established eight primary areas, partitions every introduction
- * into exactly one section, and presents the requested columns without borrowing an
- * older screen's view.
+ * The tab is its own primary area and a new, isolated ledger. This contract proves it
+ * is registered in the shared shell after Overview, partitions every introduction into
+ * exactly one section, presents the requested columns without borrowing an older
+ * screen, and exposes only the three total-override booked-introduction commands.
  */
 $root = dirname(__DIR__);
 $read = static fn(string $path): string => (string) file_get_contents($root . '/' . $path);
@@ -15,32 +15,49 @@ $shell = $read('src/Admin/Controller/AdminShellController.php');
 $menu = $read('src/Admin/Controller/Menu.php');
 $bootstrap = $read('delnavazan-platform.php');
 $controller = $read('src/Admin/Controller/AcademyTabController.php');
+$commands = $read('src/Core/Application/AcademyIntroCommandService.php');
 $service = $read('src/Core/Application/AcademyTabReadService.php');
 $view = $read('src/Admin/View/AcademyTabView.php');
 $css = $read('src/Admin/Assets/admin.css');
+$js = $read('src/Admin/Assets/academy-tab.js');
 
-// The Academy tab is a destination inside Overview, never a ninth primary area.
-$require(str_contains($shell, "['Academy', 'dzn-academy', Menu::ENROLMENT_WORKSPACE_CAP]"), 'Academy must be an Overview destination');
-$require(str_contains($shell, "'dzn-academy' => 'overview'"), 'Academy must resolve to the Overview area');
-$require(8 === preg_match_all("/\\n        '([a-z]+)' => \\['(?:Overview|Enrolment|Students|Teachers|Notifications|Finance|CRM|Settings)'/", $shell), 'Exactly eight primary areas must remain');
+// Academy is a primary area in its own right, immediately after Overview.
+$require(str_contains($shell, "'academy' => ['Academy'"), 'Academy must be its own primary area');
+$require(str_contains($shell, "['Academy', 'dzn-academy', Menu::ENROLMENT_WORKSPACE_CAP]"), 'Academy must be the primary area destination');
+$require(str_contains($shell, "'dzn-academy' => 'academy'"), 'Academy must resolve to the Academy area');
+$require(9 === preg_match_all("/\\n        '([a-z]+)' => \\['(?:Overview|Academy|Enrolment|Students|Teachers|Notifications|Finance|CRM|Settings)'/", $shell), 'Exactly nine primary areas must exist');
+$require(strpos($shell, "'academy' => ['Academy'") > strpos($shell, "'overview' => ['Overview'"), 'Academy must follow Overview');
+$require(strpos($shell, "'enrolment' => ['Enrolment'") > strpos($shell, "'academy' => ['Academy'"), 'Academy must precede Enrolment');
+$require(str_contains($shell, "wp_enqueue_script('dzn-academy-tab'"), 'The Academy interaction script must load only on this page');
 $require(str_contains($menu, "['Academy', self::ENROLMENT_WORKSPACE_CAP, 'dzn-academy'"), 'Academy must be a registered, capability-checked page');
 $require(str_contains($bootstrap, 'AcademyTabController::register()'), 'The plugin bootstrap must register the Academy controller');
 $require(str_contains($controller, "public const PAGE = 'dzn-academy'"), 'The canonical page slug must be dzn-academy');
-$require(str_contains($controller, 'check_admin_referer'), 'Row actions must verify a nonce');
-$require(str_contains($controller, 'wp_safe_redirect'), 'Row actions must redirect through a safe, server-built destination');
-$require(str_contains($view, 'wp_nonce_field(AcademyTabController::ACTION'), 'The action form must carry the controller nonce');
-$require(str_contains($view, 'AcademyClock::identifier()'), 'The Academy clock must be the single Academy timezone resolver');
-$require(!str_contains($view, 'EnrolmentDeskView') && !str_contains($view, 'AcademyDashboardScreen'), 'The Academy tab must not reuse an older screen design');
+$require(str_contains($controller, 'check_admin_referer'), 'Commands must verify a nonce');
+$require(str_contains($controller, 'wp_safe_redirect'), 'Commands must redirect through a safe, server-built destination');
+$require(!str_contains($controller, 'dzn-enrolment-workspace') && !str_contains($controller, 'dzn-enrolment&'), 'The Academy tab must never hand off to another screen');
+$require(!str_contains($controller, "'open'"), 'The retired Open-record handoff must be gone');
 
-// Read-only boundary.
+// Three booked-row commands, all total override, all through the new command surface.
+foreach (array('cancel_intro', 'reschedule_intro', 'allocate_intro') as $operation) {
+    $require(str_contains($controller, $operation), 'Missing Academy command: ' . $operation);
+}
+$require(str_contains($commands, 'administratorTotalOverrideReschedule'), 'Reschedule must use the total-override lifecycle path');
+$require(str_contains($commands, "booking_request.intro_teacher_allocated"), 'Teacher allocation must write its own audit evidence');
+$require(str_contains($commands, 'activeTeachers()'), 'Allocation must list active Teachers');
+$require(!str_contains($commands, 'AdministratorBookingMatchService'), 'Allocation must not reuse the refusal-only matching authority');
+$require(str_contains($commands, "teacher_email_digest"), 'Teacher allocation must queue background Meet co-host repair');
+$require(str_contains($commands, "'rescheduled'"), 'Allocation must queue the normal reschedule notification');
+
+// Read-only boundary for the ledger service.
 $require(!preg_match('/\b(INSERT|UPDATE|DELETE|REPLACE)\b/i', $service), 'The Academy read service must not write');
 $require(!str_contains($service, '->query('), 'The Academy read service must not issue raw write queries');
 $require(str_contains($service, '$wpdb->prepare('), 'Identifiers and limits must be prepared');
 $require(str_contains($service, 'privacy_erased_at IS NULL'), 'Privacy-erased introductions must never render');
 $require(str_contains($service, 'canonical_continuation_cases'), 'Converted introductions must be detected from the continuation case');
-$require(str_contains($service, 'platform_audit_events'), 'Historical import progress must be included in class progress');
+require_once $root . '/src/Core/Application/AcademyTabReadService.php';
+$require(\Delnavazan\Platform\Core\Application\AcademyTabReadService::classify(array('converted' => true), '2026-12-08 12:00:00') === 'converted', 'A converted introduction must leave the introduction ledger');
 
-// Presentation: the requested columns and the collapsed history.
+// Presentation: requested columns, in-page commands and the collapsed history.
 foreach (array(
     '<th scope="col">Student</th>',
     '<th scope="col">Instrument</th>',
@@ -55,12 +72,20 @@ foreach (array(
 ) as $column) {
     $require(str_contains($view, $column), 'Missing Academy column: ' . $column);
 }
+$require(str_contains($view, 'wp_nonce_field(AcademyTabController::ACTION'), 'Every command form must carry the controller nonce');
+$require(str_contains($view, 'AcademyClock::identifier()'), 'The Academy clock must be the single Academy timezone resolver');
+$require(!str_contains($view, 'EnrolmentDeskView') && !str_contains($view, 'AcademyDashboardScreen'), 'The Academy tab must not reuse an older screen design');
 $require(str_contains($view, '<details class="dzn-academy-section dzn-academy-past">'), 'Past introductions must be collapsed');
 $require(substr_count($view, '<details') === 1, 'Past introductions must be the only collapsed introduction section');
 $require(str_contains($view, "array('Teacher'") && str_contains($view, "array('Student'") && str_contains($view, "array('Academy'"), 'Every time must render Teacher, Student and Academy clocks');
-$require(str_contains($css, '.dzn-academy-table') && str_contains($css, '.dzn-academy-past'), 'Academy styles must be scoped to the new page');
+$require(str_contains($view, '<dialog id="dzn-academy-reschedule"') && str_contains($view, '<dialog id="dzn-academy-allocate"'), 'Reschedule and Allocate must open in-page dialogs');
+$require(!str_contains($view, 'target="_blank"') && !str_contains($view, 'window.open'), 'Commands must not open a new window');
+$require(str_contains($view, 'name="local_date"') && str_contains($view, 'name="local_time"') && str_contains($view, 'name="timezone"'), 'Reschedule must collect a new date, time and timezone');
+$require(str_contains($view, 'name="teacher_id"'), 'Allocate must collect a Teacher');
+$require(str_contains($js, 'showModal()'), 'The Academy script must open the in-page dialog');
+$require(str_contains($js, 'data-start-utc'), 'The reschedule dialog must prefill from the booked instant');
+$require(str_contains($css, '.dzn-academy-table') && str_contains($css, '.dzn-academy-past') && str_contains($css, '.dzn-academy-dialog'), 'Academy styles must be scoped to the new page');
 
-require_once $root . '/src/Core/Application/AcademyTabReadService.php';
 $classify = static fn(array $row): string => \Delnavazan\Platform\Core\Application\AcademyTabReadService::classify($row, '2026-12-08 12:00:00');
 $base = array('converted' => false, 'intro_outcome' => '', 'preparation_state' => '', 'confirmation_state' => 'confirmed', 'starts_at_utc' => '2026-12-09 10:00:00', 'ends_at_utc' => '2026-12-09 11:00:00');
 $cases = array(

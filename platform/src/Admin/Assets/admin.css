@@ -5817,6 +5817,20 @@ body.dzn-admin-page .dzn-coordination a.button-primary:focus-visible {
 .dzn-academy-empty { margin: 0; padding: 20px; color: var(--dzn-muted); }
 .dzn-academy-action-cell { width: 1%; white-space: nowrap; }
 .dzn-academy-action { margin: 0; }
+.dzn-academy-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.dzn-academy-actions .button { margin: 0; }
+.dzn-academy-button--danger { color: #b32d2e !important; border-color: #e6b8bb !important; }
+.dzn-academy-dialog { width: min(540px, calc(100vw - 40px)); padding: 0; border: 1px solid var(--dzn-border); border-radius: var(--dzn-radius); background: var(--dzn-surface); box-shadow: 0 24px 70px rgba(20, 50, 45, .28); }
+.dzn-academy-dialog::backdrop { background: rgba(18, 34, 31, .5); }
+.dzn-academy-dialog__form { display: grid; gap: 14px; padding: 24px; }
+.dzn-academy-dialog__form h2 { margin: 0; color: var(--dzn-teal-deep); font-size: 1.3rem; }
+.dzn-academy-dialog__target { margin: 0; color: var(--dzn-muted); }
+.dzn-academy-field { display: grid; gap: 6px; }
+.dzn-academy-field > span { color: var(--dzn-text); font-weight: 650; }
+.dzn-academy-field input,
+.dzn-academy-field select { width: 100%; max-width: none; }
+.dzn-academy-dialog__hint { margin: 0; padding: 10px 12px; border-inline-start: 3px solid var(--dzn-gold); background: var(--dzn-gold-soft); color: #5d471b; font-size: 12px; }
+.dzn-academy-dialog__actions { display: flex; justify-content: flex-end; gap: 8px; padding-block-start: 4px; }
 .dzn-academy-past > summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 18px 20px; cursor: pointer; background: var(--dzn-surface-soft); }
 .dzn-academy-past > summary::-webkit-details-marker { display: none; }
 .dzn-academy-past > summary::before { content: "▸"; margin-inline-end: 8px; color: var(--dzn-muted); }

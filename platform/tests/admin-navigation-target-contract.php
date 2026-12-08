@@ -8,20 +8,21 @@ $menu = $read('Menu.php');
 $general = $read('GeneralSettingsController.php');
 $finance = $read('FinanceAdminController.php');
 
-foreach (array('overview' => 'Overview', 'enrolment' => 'Enrolment', 'students' => 'Students', 'teachers' => 'Teachers', 'notifications' => 'Notifications', 'finance' => 'Finance', 'crm' => 'CRM', 'settings' => 'Settings') as $key => $label) {
+foreach (array('overview' => 'Overview', 'academy' => 'Academy', 'enrolment' => 'Enrolment', 'students' => 'Students', 'teachers' => 'Teachers', 'notifications' => 'Notifications', 'finance' => 'Finance', 'crm' => 'CRM', 'settings' => 'Settings') as $key => $label) {
     $require(str_contains($shell, "'{$key}' => ['{$label}'"), "Missing primary area {$label}");
 }
-$require(8 === preg_match_all("/\\n        '([a-z]+)' => \\['(?:Overview|Enrolment|Students|Teachers|Notifications|Finance|CRM|Settings)'/", $shell), 'Exactly eight primary areas are required');
-$orderedAreas = array("'overview' => ['Overview'", "'enrolment' => ['Enrolment'", "'students' => ['Students'", "'teachers' => ['Teachers'", "'notifications' => ['Notifications'", "'finance' => ['Finance'", "'crm' => ['CRM'", "'settings' => ['Settings'");
+$require(9 === preg_match_all("/\\n        '([a-z]+)' => \\['(?:Overview|Academy|Enrolment|Students|Teachers|Notifications|Finance|CRM|Settings)'/", $shell), 'Exactly nine primary areas are required');
+$orderedAreas = array("'overview' => ['Overview'", "'academy' => ['Academy'", "'enrolment' => ['Enrolment'", "'students' => ['Students'", "'teachers' => ['Teachers'", "'notifications' => ['Notifications'", "'finance' => ['Finance'", "'crm' => ['CRM'", "'settings' => ['Settings'");
 $previousArea = -1;
 foreach ($orderedAreas as $areaEntry) {
     $areaPosition = strpos($shell, $areaEntry);
-    $require($areaPosition !== false && $areaPosition > $previousArea, 'Primary navigation order must be Overview, Enrolment, Students, Teachers, Notifications, Finance, CRM, Settings');
+    $require($areaPosition !== false && $areaPosition > $previousArea, 'Primary navigation order must be Overview, Academy, Enrolment, Students, Teachers, Notifications, Finance, CRM, Settings');
     $previousArea = $areaPosition;
 }
 $require(str_contains($shell, "'godmode' => ['God Mode', ['dzn-god-mode']]"), 'God Mode must be a Settings section');
 foreach (array(
     "['Overview', 'dzn-academy-dashboard', 'dzn_view_booking_requests']",
+    "['Academy', 'dzn-academy', Menu::ENROLMENT_WORKSPACE_CAP]",
     "['Teachers', 'dzn-teachers-menu', Menu::TEACHER_OPERATIONS_CAP]",
     "['Directory', 'dzn-student', 'dzn_manage_students']",
     "['CRM', 'dzn-people', Menu::PEOPLE_DIRECTORY_CAP]",

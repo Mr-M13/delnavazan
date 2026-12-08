@@ -27,9 +27,10 @@ $enrolmentWorkspace = $read('src/Admin/Controller/EnrolmentWorkspaceController.p
 $css = $read('src/Admin/Assets/admin.css');
 $bootstrap = $read('delnavazan-platform.php');
 
-// Eight primary areas in the agreed order, and the approved brand asset.
+// Nine primary areas in the agreed order, and the approved brand asset.
 foreach (array(
     "'overview' => ['Overview'",
+    "'academy' => ['Academy'",
     "'enrolment' => ['Enrolment'",
     "'students' => ['Students'",
     "'teachers' => ['Teachers'",
@@ -38,9 +39,9 @@ foreach (array(
     "'crm' => ['CRM'",
     "'settings' => ['Settings'",
 ) as $tab) $expect(str_contains($shell, $tab), 'Missing primary area: ' . $tab);
-$expect(8 === preg_match_all("/\\n        '([a-z]+)' => \\['(?:Overview|Enrolment|Students|Teachers|Notifications|Finance|CRM|Settings)'/", $shell), 'Exactly eight primary areas must be declared.');
+$expect(9 === preg_match_all("/\\n        '([a-z]+)' => \\['(?:Overview|Academy|Enrolment|Students|Teachers|Notifications|Finance|CRM|Settings)'/", $shell), 'Exactly nine primary areas must be declared.');
 $previousPosition = -1;
-foreach (array("'overview' => ['Overview'", "'enrolment' => ['Enrolment'", "'students' => ['Students'", "'teachers' => ['Teachers'", "'notifications' => ['Notifications'", "'finance' => ['Finance'", "'crm' => ['CRM'", "'settings' => ['Settings'") as $entry) {
+foreach (array("'overview' => ['Overview'", "'academy' => ['Academy'", "'enrolment' => ['Enrolment'", "'students' => ['Students'", "'teachers' => ['Teachers'", "'notifications' => ['Notifications'", "'finance' => ['Finance'", "'crm' => ['CRM'", "'settings' => ['Settings'") as $entry) {
     $position = strpos($shell, $entry);
     $expect($position !== false && $position > $previousPosition, 'Primary navigation order is wrong at: ' . $entry);
     $previousPosition = $position;
@@ -48,6 +49,7 @@ foreach (array("'overview' => ['Overview'", "'enrolment' => ['Enrolment'", "'stu
 $expect(!str_contains($shell, "'godmode' => ['God Mode', [\n"), 'God Mode must not be a primary destination.');
 $contains($shell, array(
     "['Overview', 'dzn-academy-dashboard', 'dzn_view_booking_requests']",
+    "['Academy', 'dzn-academy', Menu::ENROLMENT_WORKSPACE_CAP]",
     "['Enrolment', 'dzn-enrolment-desk', Menu::ENROLMENT_WORKSPACE_CAP]",
     "'dzn-catalogue-workspace' => 'enrolment'",
     "get_theme_file_uri('assets/images/delnavazan-logo.png')",

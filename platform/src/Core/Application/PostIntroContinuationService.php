@@ -681,7 +681,20 @@ final class PostIntroContinuationService {
 
         if (!$preparation->continuation_case_id) {
             $existing = $repository->continuationCaseForIntro((int) $preparation->intro_lesson_id);
-            if (!$existing) throw new \RuntimeException('continuation_case_missing');
+            if (!$existing) {
+                (new CanonicalContinuationService())->continueAsAdministrator(
+                    (int) $preparation->intro_lesson_id,
+                    array(
+                        'ongoing_course_id' => (int) $preparation->standard_course_id,
+                        'evidence_channel' => 'staff_record',
+                        'evidence_at' => gmdate('Y-m-d H:i:s'),
+                        'evidence_reference' => 'admin-continuation:' . (string) $preparation->uid,
+                    ),
+                    'admin-continuation-case-' . (string) $preparation->uid
+                );
+                $existing = $repository->continuationCaseForIntro((int) $preparation->intro_lesson_id);
+                if (!$existing) throw new \RuntimeException('continuation_case_missing');
+            }
             $existingReservation = $repository->reservationForCase((int) $existing->id);
             if (!$existingReservation) throw new \RuntimeException('continuation_reservation_required');
             $preparation = $this->save((int) $preparation->id, array(

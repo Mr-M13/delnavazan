@@ -188,6 +188,7 @@ final class Menu {
 
         $pages = [
             ['Overview', 'dzn_view_booking_requests', 'dzn-academy-dashboard', [AcademyOperationsController::class, 'screen'], null],
+            ['Academy', self::ENROLMENT_WORKSPACE_CAP, 'dzn-academy', [AcademyTabController::class, 'screen'], null],
             ['God Mode', 'dzn_access_god_mode', 'dzn-god-mode', [GodModeController::class, 'render'], null],
             ['Finance', self::FINANCE_WORKSPACE_CAP, 'dzn-finance', [FinanceAdminController::class, 'screen'], null],
             ['Enrolment desk', EnrolmentDeskController::CAP, EnrolmentDeskController::PAGE, [EnrolmentDeskController::class, 'screen'], null],

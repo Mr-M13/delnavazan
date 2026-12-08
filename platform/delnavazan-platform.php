@@ -94,6 +94,7 @@ add_action( 'plugins_loaded', static function () {
 	Delnavazan\Platform\Admin\Controller\AdminShellController::register();
 	Delnavazan\Platform\Admin\Controller\EnrolmentWorkspaceController::register();
 	Delnavazan\Platform\Admin\Controller\EnrolmentDeskController::register();
+	Delnavazan\Platform\Admin\Controller\AcademyTabController::register();
 	Delnavazan\Platform\Admin\Controller\TeacherAvailabilityBatchController::register();
 	Delnavazan\Platform\Admin\RecordAction\RecordActionController::register();
 	Delnavazan\Platform\Admin\Controller\StaffAccessController::register();

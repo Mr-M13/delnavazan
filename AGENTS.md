@@ -233,7 +233,11 @@ is optional strict parity. Docker is required only for the runtime suites.
   `php platform/tests/admin-dashboard-screen-unit.php` and the navigation contracts: classes,
   introductory bookings and money stay in their own workspaces instead of being repeated, and the
   introductory requests still inside a Teacher acceptance window are bundled into Needs Attention
-  with the authoritative remaining time and the number of Teachers already offered. That bundle's
+  with the authoritative remaining time and the number of Teachers already offered. The Academy tab
+  is the joined introduction and enrolment ledger beneath Overview: it stays read-only, places every
+  introduction in exactly one section, and removes a converted introduction from the introduction
+  ledger so the Enrolments section owns it. That surface is covered by
+  `php platform/tests/academy-tab-contract.php`. That bundle's
   clock is covered by `php platform/tests/admin-overview-dual-timezone-unit.php`: the saved Academy
   timezone policy is the dominant clock, the learner's own slot timezone is shown beneath it, and an
   unsaved or invalid policy never becomes the policy default. One resolver, `AcademyClock`, is the

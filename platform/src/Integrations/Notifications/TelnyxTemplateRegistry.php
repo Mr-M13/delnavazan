@@ -29,7 +29,7 @@ final class TelnyxTemplateRegistry {
             'delnavazan_payment_received_v3_fa'=>array('event_key'=>'payment.recovered.student','audience'=>'student','variable_order'=>array('name','course','amount','paid_date','portal_url')),
             'delnavazan_class_cancelled_v3_fa'=>array('event_key'=>'lesson.cancelled.student','audience'=>'student','variable_order'=>array('name','course','teacher','when','portal_url')),
             'delnavazan_teacher_new_booking_v2_fa'=>array('event_key'=>'booking.new.teacher','audience'=>'teacher','variable_order'=>array('teacher','course','student','when','response_window','teacher_portal_url')),
-            'delnavazan_admin_new_intro_v4_fa'=>array('event_key'=>'booking.submitted.admin','audience'=>'admin','variable_order'=>array('booking_reference','instrument','learner_name','requested_time','queue_url')),
+            'delnavazan_admin_new_intro_v5_fa'=>array('event_key'=>'booking.submitted.admin','audience'=>'admin','variable_order'=>array('learner_name','instrument','requested_time','queue_url')),
             'delnavazan_reschedule_rejected_v3_fa'=>array('event_key'=>'reschedule.change.rejected.student','audience'=>'student','variable_order'=>array('name','when','portal_url')),
             'delnavazan_payment_failed_student_v2_fa'=>array('event_key'=>'payment.failed.student','audience'=>'student','variable_order'=>array('name','course','amount','portal_url')),
             'delnavazan_refund_resolved_student_v3_fa'=>array('event_key'=>'refund.resolved.student','audience'=>'student','variable_order'=>array('name','amount','portal_url')),
@@ -46,7 +46,7 @@ final class TelnyxTemplateRegistry {
             'delnavazan_reschedule_replacement_proposed_teacher_fa'=>array('event_key'=>'reschedule.replacement.proposed.teacher','audience'=>'teacher','variable_order'=>array('teacher','when','timezone','teacher_portal_url')),
             'delnavazan_reschedule_replacement_rejected_student_v2_fa'=>array('event_key'=>'reschedule.replacement.rejected.student','audience'=>'student','variable_order'=>array('name','when','portal_url')),
             'delnavazan_reschedule_replacement_rejected_teacher_fa'=>array('event_key'=>'reschedule.replacement.rejected.teacher','audience'=>'teacher','variable_order'=>array('teacher','when','teacher_portal_url')),
-            'delnavazan_enrolment_followup_fa'=>array('event_key'=>'post_intro.survey.student','audience'=>'student','variable_order'=>array('name','course','teacher','hold_status_note','survey_url')),
+            'delnavazan_enrolment_followup_v2_fa'=>array('event_key'=>'post_intro.survey.student','audience'=>'student','variable_order'=>array('name','teacher','course','survey_url')),
         );
     }
 

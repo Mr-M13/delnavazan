@@ -2,6 +2,16 @@
   "provider": "telnyx",
   "retired": [
     {
+      "name": "delnavazan_enrolment_followup_fa",
+      "language": "fa",
+      "reason": "provider row is MARKETING so the Utility-only authority refused it; superseded by the Utility v2"
+    },
+    {
+      "name": "delnavazan_admin_new_intro_v4_fa",
+      "language": "fa",
+      "reason": "provider row is MARKETING so the Utility-only authority refused it; superseded by the Utility v5"
+    },
+    {
       "name": "delnavazan_intro_reminder_v5_fa",
       "language": "fa",
       "reason": "rejected by Meta as INCORRECT_CATEGORY; superseded by the v6 marketing submission"
@@ -58,11 +68,6 @@
     },
     {
       "name": "delnavazan_enrolment_confirmation_fa",
-      "language": "fa",
-      "reason": "superseded or retired event template"
-    },
-    {
-      "name": "delnavazan_enrolment_followup_v2_fa",
       "language": "fa",
       "reason": "superseded or retired event template"
     },

@@ -144,7 +144,7 @@ exactly one APPROVED Utility row whose variable order matches the local contract
 | `delnavazan_reschedule_replacement_proposed_teacher_fa` | `reschedule.replacement.proposed.teacher` | teacher | teacher, when, timezone, teacher_portal_url |
 | `delnavazan_reschedule_replacement_rejected_student_v2_fa` | `reschedule.replacement.rejected.student` | student | name, when, portal_url |
 | `delnavazan_reschedule_replacement_rejected_teacher_fa` | `reschedule.replacement.rejected.teacher` | teacher | teacher, when, teacher_portal_url |
-| `delnavazan_enrolment_followup_v2_fa` | `post_intro.survey.student` | student | name, teacher, course, survey_url |
+| `delnavazan_enrolment_followup_v2_fa` | `post_intro.survey.student` | student | name, course, teacher, survey_url |
 
 Events offering WhatsApp with no registry entry (26): `attendance.absence_reported.admin`, `attendance.absence_reported.teacher`, `booking.cancelled.teacher`, `booking.payment_unreconciled.admin`, `booking.referral.admin`, `consent.admin_attention.admin`, `consent.guardian_required.guardian`, `consent.policy_updated.student`, `consent.policy_updated.teacher`, `consent.recorded.student`, `consent.recorded.teacher`, `consent.student_required.student`, `consent.teacher_required.teacher`, `consent.withdrawal_confirmed.student`, `consent.withdrawal_confirmed.teacher`, `lesson.cancelled.teacher`, `reschedule.change.failed.admin`, `reschedule.change.proposed.admin`, `reschedule.change.rejected.admin`, `reschedule.replacement.accepted.admin`, `reschedule.replacement.cancelled.admin`, `reschedule.replacement.failed.admin`, `reschedule.replacement.proposed.admin`, `reschedule.replacement.rejected.admin`, `system.inbox_check.admin`, `teacher.invitation_issued.teacher`.
 

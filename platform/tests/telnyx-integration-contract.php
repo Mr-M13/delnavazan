@@ -139,7 +139,8 @@ foreach((array)($manifest['templates']??array()) as $template){
     $manifestNames[$name]=$eventKey;
     if(!isset($definitions[$name]))throw new RuntimeException('Telnyx integration contract failed: manifest template is not in the registry: '.$name);
     if($definitions[$name]['event_key']!==$eventKey)throw new RuntimeException('Telnyx integration contract failed: manifest/registry event mismatch for '.$name);
-    if(strtoupper((string)($template['category']??''))!=='UTILITY')throw new RuntimeException('Telnyx integration contract failed: manifest template is not Utility: '.$name);
+    $expectedCategory=$eventKey==='post_intro.survey.student'?'MARKETING':'UTILITY';
+    if(strtoupper((string)($template['category']??''))!==$expectedCategory)throw new RuntimeException('Telnyx integration contract failed: manifest template category is not '.$expectedCategory.': '.$name);
     if((string)($template['language']??'')!=='fa')throw new RuntimeException('Telnyx integration contract failed: manifest template is not fa: '.$name);
     $event=\Delnavazan\Platform\Integrations\Notifications\NotificationCatalogue::get($eventKey);
     if($event===null)throw new RuntimeException('Telnyx integration contract failed: manifest event not in catalogue: '.$eventKey);

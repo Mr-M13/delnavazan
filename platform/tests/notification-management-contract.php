@@ -102,7 +102,7 @@ foreach (array('CATEGORIES', 'TASKS', 'taskKey', 'AUTHORITIES', 'IMPLEMENTATION'
 }
 $fail('one-time secret events stay security-only', !str_contains($catalogue, "'account.claim_issued.student'") && str_contains($catalogue, "'teacher.invitation_issued.teacher'"));
 $fail('account-claim mobile routes are administrator-controlled and audited', !str_contains($library, 'notification_channel_secure_route') && str_contains($library, "audit(\$enabled?'enable_channel':'disable_channel'"));
-$fail('only Utility provider templates can map transactional messages', str_contains($authority, "\$utility=strtoupper") && str_contains($authority, "not a Utility template"));
+$fail('only Utility provider templates can map transactional messages, except the named service reminder', str_contains($authority, "\$utility=\$category==='UTILITY'") && str_contains($authority, "\$marketingAllowed=\$category==='MARKETING'&&in_array(\$eventKey,self::MARKETING_EVENTS,true)") && str_contains($authority, "private const MARKETING_EVENTS=array('post_intro.survey.student')") && str_contains($authority, "not a Utility template"));
 $fail('new intro bookings record an admin inbox alert', str_contains($catalogue, "'booking.submitted.admin'") && str_contains($submission, "PortalNotificationRecorder::admin('booking.submitted.admin'"));
 
 /* 3b. Mobile activation is limited to methods a real producer sends. */

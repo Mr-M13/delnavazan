@@ -37,6 +37,10 @@ import urllib.request
 API_BASE = "https://api.telnyx.com/v2"
 ALLOWED_LANGUAGES = ("fa", "en")
 REQUIRED_CATEGORY = "UTILITY"
+# Meta classifies a reminder about a free introductory class as MARKETING, not
+# UTILITY; the manifest therefore names the category per template and this is the
+# closed set the tooling will send.
+ALLOWED_CATEGORIES = (REQUIRED_CATEGORY, "MARKETING")
 REQUIRED_PROVIDER = "telnyx"
 PAGE_SIZE = 250
 CREATE_PACING_SECONDS = 2
@@ -79,8 +83,9 @@ def validate_manifest(manifest):
             errors.append("%s provider %r must be %r" % (label, provider, REQUIRED_PROVIDER))
             continue
 
-        if str(template.get("category", REQUIRED_CATEGORY)).upper() != REQUIRED_CATEGORY:
-            errors.append("%s category %r must be %r" % (label, template.get("category"), REQUIRED_CATEGORY))
+        category = str(template.get("category", REQUIRED_CATEGORY)).upper()
+        if category not in ALLOWED_CATEGORIES:
+            errors.append("%s category %r must be one of %s" % (label, template.get("category"), ", ".join(ALLOWED_CATEGORIES)))
             continue
 
         name = template.get("name")
@@ -325,7 +330,7 @@ def create_template(api_key, waba_id, template):
         "waba_id": waba_id,
         "name": template["name"],
         "language": template["language"],
-        "category": REQUIRED_CATEGORY,
+        "category": str(template.get("category", REQUIRED_CATEGORY)).upper(),
         "components": components,
     }
     status, body = api_request(api_key, "POST", "/whatsapp/message_templates", payload)

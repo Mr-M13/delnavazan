@@ -22,9 +22,9 @@ final class DznTemplateAuthorityRepository extends NotificationProviderRepositor
     }
 }
 
-$row=static function(string $name,array $definition,string $status='APPROVED',?string $order=null):object{
+$row=static function(string $name,array $definition,string $status='APPROVED',?string $order=null,string $category='UTILITY'):object{
     return (object)array(
-        'provider'=>'telnyx','template_name'=>$name,'language'=>'fa','status'=>$status,'category'=>'UTILITY',
+        'provider'=>'telnyx','template_name'=>$name,'language'=>'fa','status'=>$status,'category'=>$category,
         'event_key'=>$definition['event_key'],'audience'=>$definition['audience'],
         'variable_order'=>$order??implode(',',$definition['variable_order']),'last_verified_at'=>'2026-11-01 00:00:00',
     );
@@ -61,4 +61,15 @@ $clearedAuthority=new TelnyxTemplateAuthority(new DznTemplateAuthorityRepository
 if($clearedAuthority->resolve($definition['event_key'],'fa-IR')['state']!==TelnyxTemplateAuthority::CONTRACT_MISMATCH)throw new RuntimeException('discovery-cleared event mapping must not fall back to a manual option');
 $missing=new TelnyxTemplateAuthority(new DznTemplateAuthorityRepository(array()));
 if($missing->resolve($definition['event_key'],'fa-IR')['state']!==TelnyxTemplateAuthority::NOT_MAPPED)throw new RuntimeException('missing provider mapping must remain not mapped');
+
+// The owner authorised one named service reminder to use a Marketing provider row: the
+// relationship already exists and the message is a reminder of it, not a purchase prompt.
+$surveyDefinition=TelnyxTemplateRegistry::definitions()['delnavazan_enrolment_followup_v2_fa'];
+$marketing=new TelnyxTemplateAuthority(new DznTemplateAuthorityRepository(array($row('delnavazan_enrolment_followup_v2_fa',$surveyDefinition,'APPROVED',null,'MARKETING'))));
+$resolved=$marketing->resolve('post_intro.survey.student','fa-IR')['state'];
+if($resolved!==TelnyxTemplateAuthority::MAPPED)throw new RuntimeException('the named service reminder may map a marketing provider row: '.$resolved);
+// Every other event keeps the Utility requirement.
+$other=new TelnyxTemplateAuthority(new DznTemplateAuthorityRepository(array($row('delnavazan_teacher_new_booking_v2_fa',$definition,'APPROVED',null,'MARKETING'))));
+$refused=$other->resolve($definition['event_key'],'fa-IR')['state'];
+if($refused!==TelnyxTemplateAuthority::CONTRACT_MISMATCH)throw new RuntimeException('a marketing provider row must stay refused for every other event: '.$refused);
 echo "Telnyx template authority unit passed\n";

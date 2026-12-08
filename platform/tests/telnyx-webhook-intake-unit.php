@@ -133,6 +133,8 @@ foreach(array('نمیام','نمی‌آیم','غیبت می‌کنم','شرکت 
     if(!WhatsAppAbsenceReplyService::isAbsenceReply($phrase))throw new RuntimeException('a reviewed absence phrase was not recognised: '.$phrase);
 foreach(array('سلام','ممنون','Please stop by later','') as $phrase)
     if(WhatsAppAbsenceReplyService::isAbsenceReply($phrase))throw new RuntimeException('a non-absence message was read as an absence reply: '.$phrase);
+if(!WhatsAppAbsenceReplyService::isIntroCancellationReply('لغو کلاس آشنایی'))throw new RuntimeException('the reminder cancellation quick reply was not recognised');
+if(WhatsAppAbsenceReplyService::isIntroCancellationReply('نمیام'))throw new RuntimeException('an absence report must not be read as an introduction cancellation');
 $body='not-json';$headers=dzn_telnyx_headers($body,$secret);
 $r=$service->receive($body,$headers,time());
 if($r['http']!==400||$r['outcome']!=='webhook_payload_invalid')throw new RuntimeException('malformed verified JSON must be refused');

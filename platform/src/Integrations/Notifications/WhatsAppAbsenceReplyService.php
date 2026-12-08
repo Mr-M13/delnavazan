@@ -41,29 +41,48 @@ final class WhatsAppAbsenceReplyService implements InboundWhatsAppReplyHandler {
 
     /** Whether the message reads as "I will not attend" in Persian or English. */
     public static function isAbsenceReply(string $text):bool{
-        $text=trim($text);
-        if($text===''||mb_strlen($text)>self::MAX_LENGTH)return false;
-        $normalised=str_replace(
-            array("\u{200c}","\u{200e}","\u{200f}","\u{064a}","\u{0643}","\u{0622}","\u{2019}","\u{2018}"),
-            array(' ','','','ی','ک','ا',"'","'"),
-            $text
-        );
-        $normalised=mb_strtolower((string)preg_replace('/\s+/u',' ',trim($normalised)));
+        $normalised=self::normalise($text);
+        if($normalised===null)return false;
         foreach(self::PHRASES as $phrase)if(str_contains($normalised,$phrase))return true;
         $compact=str_replace(' ','',$normalised);
         foreach(self::COMPACT_PHRASES as $phrase)if(str_contains($compact,$phrase))return true;
         return false;
     }
 
+    /**
+     * The reminder's own quick reply: «لغو کلاس آشنایی».
+     *
+     * It cancels the confirmed introduction and nothing else. It is deliberately separate from the
+     * enrolled-lesson absence phrases so a Term Student cannot record a class absence by pressing
+     * the introduction's cancellation button.
+     */
+    public static function isIntroCancellationReply(string $text):bool{
+        $normalised=self::normalise($text);
+        return $normalised!==null&&str_contains($normalised,'لغو کلاس');
+    }
+
+    /** The shared phrase normaliser, or null when the message is empty or too long to interpret. */
+    private static function normalise(string $text):?string{
+        $text=trim($text);
+        if($text===''||mb_strlen($text)>self::MAX_LENGTH)return null;
+        $normalised=str_replace(
+            array("\u{200c}","\u{200e}","\u{200f}","\u{064a}","\u{0643}","\u{0622}","\u{2019}","\u{2018}"),
+            array(' ','','','ی','ک','ا',"'","'"),
+            $text
+        );
+        return mb_strtolower((string)preg_replace('/\s+/u',' ',trim($normalised)));
+    }
+
     /** @return array{outcome:string,detail:?string} */
     public function handle(string $phone,string $text,string $occurredAt,string $eventDigest):array{
-        if(!self::isAbsenceReply($text))return array('outcome'=>'ignored_inbound','detail'=>null);
+        $cancellation=self::isIntroCancellationReply($text);
+        if(!$cancellation&&!self::isAbsenceReply($text))return array('outcome'=>'ignored_inbound','detail'=>null);
         $digest=trim($eventDigest);
         if($digest==='')return array('outcome'=>'whatsapp_absence_unavailable','detail'=>'reply_event_required');
         try{$studentIds=$this->studentIds($phone);}
         catch(\Throwable){return array('outcome'=>'whatsapp_absence_unavailable','detail'=>'sender_lookup_failed');}
         if($studentIds===array())return array('outcome'=>'whatsapp_absence_sender_unresolved','detail'=>null);
-        try{$occurrence=$this->occurrence($studentIds);}
+        try{$occurrence=$cancellation?array('state'=>'unresolved'):$this->occurrence($studentIds);}
         catch(\Throwable){return array('outcome'=>'whatsapp_absence_unavailable','detail'=>'occurrence_lookup_failed');}
         if($occurrence['state']==='unresolved'){
             try{$intro=$this->introOccurrence($studentIds);}

@@ -263,7 +263,7 @@ $fail('the reminder cancellation button is a quick reply', (string) ($cancellati
 $fail('the reminder cancellation button sends the reviewed Persian phrase', (string) ($cancellationButton['text'] ?? '') === 'لغو کلاس آشنایی');
 $fail('the reminder cancellation quick reply carries no platform variable', !isset($cancellationButton['url']));
 $reminderWhatsApp = NotificationCatalogue::exactCopy('booking.intro_reminder.student', 'whatsapp', NotificationCatalogue::PRIMARY_LOCALE);
-$fail('the reminder copy names the cancellation button it asks the Student to press', is_array($reminderWhatsApp) && str_contains((string) ($reminderWhatsApp['body'] ?? ''), 'دکمهٔ «لغو کلاس آشنایی» را بزنید'));
+$fail('the reminder copy names the cancellation button it asks the Student to press', is_array($reminderWhatsApp) && str_contains((string) ($reminderWhatsApp['body'] ?? ''), 'با دکمه «لغو کلاس آشنایی» انصراف خود را اعلام کنید'));
 $workerSource = (string) file_get_contents($root . '/src/Integrations/BookingStudentNotificationWorker.php');
 $fail('the intro confirmation and reminder fallback copy exposes the cancellation route', str_contains($workerSource, 'BrandIdentity::introCancellationLink()') && str_contains($workerSource, 'برای لغو کلاس آشنایی'));
 $redirectSource = (string) file_get_contents($root . '/src/Core/Application/IntroCancellationRedirect.php');

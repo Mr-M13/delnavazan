@@ -54,6 +54,7 @@ final class OperatorRefusalCopy {
         'post_intro_proposal_missing'                 => 'The continuation proposal is missing. Rebuild the continuation before this action.',
         'post_intro_provisional_acceptance_missing'   => 'The Student has not accepted provisionally yet. Wait for acceptance, or record the agreement.',
         'post_intro_preparation_missing'              => 'The continuation preparation is missing. Record the introductory stage first.',
+        'continuation_course_conflict'                => 'The continuation names a different Course than the accepted proposal, arrangement or enrolment, so no offer or charge was made. Align the Course on the case, or start a new request for the correct Course.',
         'intro_no_show_reversal_request_missing'        => 'No booking request was selected. Open the Student request in the Enrolment workspace and retry.',
         'intro_no_show_reversal_request_unavailable'    => 'This request or its Student record is erased or unavailable, so its no-show cannot be reversed. Nothing was changed.',
         'intro_no_show_reversal_not_applicable'        => 'This request is not a closed no-show, so there is nothing to reverse. Reload the case and review its current state.',

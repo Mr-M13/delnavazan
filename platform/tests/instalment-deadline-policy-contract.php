@@ -34,7 +34,7 @@ $contains($policy, array(
     'CommercialValidator::policyValid',
     'policy_value === null',
     'continuation_slot_wall_clock_invalid',
-    'intervalsFor($pattern, self::LESSON_SEQUENCE)',
+    'intervalsFor($pattern, self::LESSON_SEQUENCE, $now)',
     "return self::unset();",
     'instalment_due_date_policy_invalid',
 ), 'The deadline policy must be explicit, unset by default and derived from Lesson 7');

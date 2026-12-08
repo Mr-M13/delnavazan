@@ -44,7 +44,7 @@ final class PostIntroSurveyWorker {
         foreach ($rows as $row) {
             $result['examined']++;
             try {
-                $expiresAt = CanonicalContinuationRule::expiresAt((string) $row->intro_end_utc, (string) $row->slot_start_utc);
+                $expiresAt = CanonicalContinuationRule::expiresAt((string) $row->intro_end_utc);
                 $expires = strtotime($expiresAt . ' UTC');
                 if ($expires === false || $expires > $now + 86400 || $expires < $now - self::GRACE_SECONDS) {
                     $result['skipped']++;
@@ -96,7 +96,7 @@ final class PostIntroSurveyWorker {
         $slot = $repository->slotAuthorityForIntro($introLessonId);
         if (!$confirmation || !$slot) return false;
         try {
-            $expiresAt = CanonicalContinuationRule::expiresAt((string) $confirmation->ends_at_utc, (string) $slot->starts_at_utc);
+            $expiresAt = CanonicalContinuationRule::expiresAt((string) $confirmation->ends_at_utc);
         } catch (\Throwable) {
             return false;
         }

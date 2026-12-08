@@ -65,7 +65,7 @@ $principalA=$principalOf((int)$a['student_id']);
 $holdBefore=$qReservationCount();$termBefore=$termCount();$lessonBefore=$lessonCount();$outcomeBefore=$outcomeCount();
 $slotA=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_continuation_slot_authorities WHERE intro_lesson_id=%d",(int)$a['lesson_id']));
 dzn_q_assert($slotA&&(string)$slotA->authority_basis==='administrator_attestation','the fixture must record an explicit authoritative first-regular-slot fact');
-$expectedExpiry=CanonicalContinuationRule::expiresAt((string)$a['occurrence']->ends_at_utc,(string)$slotA->starts_at_utc);
+$expectedExpiry=CanonicalContinuationRule::expiresAt((string)$a['occurrence']->ends_at_utc);
 wp_set_current_user($principalA);
 $continued=$svc->continueWithTeacher((int)$a['lesson_id'],array('evidence_channel'=>'authenticated_platform','evidence_reference'=>'continue-a'),dzn_q_key('continue-a'));
 wp_set_current_user($admin);
@@ -78,8 +78,8 @@ $reservationA=$reservationOf((int)$caseA->id);
 dzn_q_assert((int)$reservationA->slot_authority_id===(int)$slotA->id,'the hold must bind the exact authoritative slot record');
 dzn_q_assert((string)$reservationA->starts_at_utc===(string)$slotA->starts_at_utc&&(string)$reservationA->ends_at_utc===(string)$slotA->ends_at_utc,'the hold must bind the authorised slot interval, not the introduction time');
 dzn_q_assert((string)$reservationA->schedule_timezone===(string)$slotA->schedule_timezone&&(string)$reservationA->local_wall_time===(string)$slotA->local_wall_time,'the hold must preserve the authorised wall-clock/timezone provenance');
-dzn_q_assert((string)$reservationA->expires_at===$expectedExpiry,'the hold expiry must be frozen at min(slot start, intro boundary + 6 days)');
-dzn_q_assert($expectedExpiry<=(string)gmdate('Y-m-d H:i:s',strtotime((string)$a['occurrence']->ends_at_utc.' UTC')+6*86400),'the hold must never exceed six days after the introductory occurrence boundary');
+dzn_q_assert((string)$reservationA->expires_at===$expectedExpiry,'the payment window must be frozen at the introductory boundary + 30 days');
+dzn_q_assert($expectedExpiry===(string)gmdate('Y-m-d H:i:s',strtotime((string)$a['occurrence']->ends_at_utc.' UTC')+30*86400),'the payment window must be exactly thirty days after the introductory occurrence boundary');
 $readA=$read->forIntroLesson((int)$a['lesson_id']);
 dzn_q_assert($readA['case']['current_decision']==='continue_with_teacher'&&$readA['reservation']['capacity_effective']===true,'the protected read must expose the current decision and an effective hold');
 dzn_q_assert($readA['case']['admin_action_required']===false&&$readA['reservation']['expires_at']===$expectedExpiry,'the protected read must expose the frozen expiry and no admin requirement');
@@ -304,7 +304,7 @@ dzn_q_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canoni
 $delayedReservation=$reservationOf((int)$delayedCaseAfter->id);
 dzn_q_assert($delayedReservation!==null&&(int)$delayedReservation->decision_id===$delayedDecisionId,'the converged reservation must reference the ORIGINAL continue decision');
 $delayedSlotRow=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_continuation_slot_authorities WHERE intro_lesson_id=%d",(int)$delayed['lesson_id']));
-dzn_q_assert(CanonicalContinuationRule::expiresAt((string)$delayed['occurrence']->ends_at_utc,(string)$delayedSlotRow->starts_at_utc)===(string)$delayedReservation->expires_at,'the converged hold must freeze the locked expiry rule');
+dzn_q_assert(CanonicalContinuationRule::expiresAt((string)$delayed['occurrence']->ends_at_utc)===(string)$delayedReservation->expires_at,'the converged hold must freeze the locked expiry rule');
 dzn_q_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_continuation_interventions WHERE continuation_case_id=%d AND reason_code='first_regular_slot_authority_required' AND state='required'",(int)$delayedCaseAfter->id))===0,'the missing-slot requirement must no longer be current');
 dzn_q_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_continuation_interventions WHERE continuation_case_id=%d AND reason_code='first_regular_slot_authority_required'",(int)$delayedCaseAfter->id))===1,'the historical requirement row must be retained');
 $delayedRead=$read->forIntroLesson((int)$delayed['lesson_id']);
@@ -354,14 +354,16 @@ dzn_q_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canoni
 // 9b. Q-1: capacity may only be held against an EXPLICIT authoritative slot, never a +7-day guess.
 // ---------------------------------------------------------------------------
 $introEnd=static function(array $o):string{return (string)$o['occurrence']->ends_at_utc;};
+// The expected slot is a scheduling preference: whether it falls inside, at the edge of, or after
+// the payment window, the window itself is always thirty days from the introductory boundary.
 $slotCases=array(
-    'before_six_day_limit'=>array('offsetDays'=>2,'expect'=>'slot'),
-    'exactly_six_day_limit'=>array('offsetDays'=>6,'expect'=>'equal'),
-    'after_six_day_limit'=>array('offsetDays'=>10,'expect'=>'six_day'),
+    'inside_window'=>2,
+    'at_window_edge'=>30,
+    'after_window'=>40,
 );
-foreach($slotCases as$caseLabel=>$spec){
+foreach($slotCases as$caseLabel=>$offsetDays){
     $o=$introOf(2,$caseLabel,3,false);
-    $authorisedWall=gmdate('Y-m-d H:i:s',strtotime($introEnd($o).' UTC')+((int)$spec['offsetDays'])*86400);
+    $authorisedWall=gmdate('Y-m-d H:i:s',strtotime($introEnd($o).' UTC')+$offsetDays*86400);
     $svc->recordFirstRegularSlot((int)$o['lesson_id'],array('schedule_timezone'=>'UTC','local_wall_date'=>substr($authorisedWall,0,10),'local_wall_time'=>substr($authorisedWall,11,8),'authority_basis'=>'administrator_attestation','reason_code'=>'agreed_regular_slot','evidence_channel'=>'staff_record','evidence_reference'=>'boundary-'.$caseLabel,'evidence_at'=>gmdate('Y-m-d H:i:s')),dzn_q_key('boundary-slot-'.$caseLabel));
     $principal=$principalOf((int)$o['student_id']);
     wp_set_current_user($principal);
@@ -369,15 +371,9 @@ foreach($slotCases as$caseLabel=>$spec){
     wp_set_current_user($admin);
     $case=$caseOf((int)$o['lesson_id']);
     $reservation=$reservationOf((int)$case->id);
-    $sixDay=gmdate('Y-m-d H:i:s',strtotime($introEnd($o).' UTC')+6*86400);
-    $expected=match($spec['expect']){
-        'slot'=>$authorisedWall,
-        'equal'=>$authorisedWall,
-        'six_day'=>$sixDay,
-    };
+    $windowEnd=gmdate('Y-m-d H:i:s',strtotime($introEnd($o).' UTC')+30*86400);
     dzn_q_assert((string)$reservation->starts_at_utc===$authorisedWall,'the hold must bind the explicitly authorised slot, not a derived one ('.$caseLabel.')');
-    dzn_q_assert((string)$reservation->expires_at===$expected,'the frozen expiry must follow the earlier of slot and six-day bound ('.$caseLabel.')');
-    dzn_q_assert($caseLabel!=='exactly_six_day_limit'||(string)$reservation->expires_at===$authorisedWall,'an exactly-equal slot and six-day bound must agree ('.$caseLabel.')');
+    dzn_q_assert((string)$reservation->expires_at===$windowEnd,'the payment window is thirty days from the intro boundary regardless of the expected slot ('.$caseLabel.')');
 }
 // The introduction time itself never authorises a slot: continue without a slot record holds nothing.
 $noSlot=$introOf(3,'no-slot-authority',3,false);

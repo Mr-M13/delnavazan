@@ -44,7 +44,7 @@ final class InstalmentDeadlinePolicy {
         if ($lead !== self::LEAD_SECONDS) throw new \InvalidArgumentException('instalment_due_date_policy_invalid');
 
         try {
-            $intervals = $this->patterns->intervalsFor($pattern, self::LESSON_SEQUENCE);
+            $intervals = $this->patterns->intervalsFor($pattern, self::LESSON_SEQUENCE, $now);
         } catch (\Throwable $error) {
             if (in_array($error->getMessage(), array('continuation_slot_wall_clock_invalid', 'continuation_slot_wall_clock_ambiguous'), true)) {
                 throw new \InvalidArgumentException('instalment_due_date_schedule_unavailable');

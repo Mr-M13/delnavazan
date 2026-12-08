@@ -1,0 +1,478 @@
+<?php
+namespace Delnavazan\Platform\Core\Application;
+
+/**
+ * Read-only projection for the Academy tab.
+ *
+ * The tab answers two questions from one place: which introductory lessons are in
+ * flight, and which enrolments are running. It is deliberately self-contained: it
+ * reads the current tables directly and shares no projection code with the Enrolment
+ * desk or the Overview, so an Academy row can never disagree with a retired screen.
+ *
+ * The introduction sections are mutually exclusive. A request appears in exactly one
+ * of Booked, Completed or Past, and a converted request leaves the introduction
+ * ledger entirely so the Enrolments section owns it.
+ */
+final class AcademyTabReadService {
+    /** Introduction prep states that still belong to the post-intro continuation. */
+    private const ACTIVE_PREPARATION_STATES = array(
+        'prepared', 'checkout_pending', 'payment_received', 'pending', 'preparing', 'exception',
+    );
+
+    /** Confirmation states that still describe a live or pending introductory booking. */
+    private const CONFIRMATION_STATES = array(
+        'confirmed', 'awaiting_payment', 'pending_projection', 'retryable', 'failed', 'awaiting_conference',
+    );
+
+    /** Capabilities that may read the introductory ledger. */
+    private const INTRO_CAPABILITIES = array(
+        'dzn_view_booking_requests',
+        'dzn_manage_booking_request_coordination',
+        'dzn_use_enrolment_desk',
+    );
+
+    /** Capabilities that may read the enrolment ledger. */
+    private const ENROLMENT_CAPABILITIES = array(
+        'dzn_manage_enrolments',
+        'dzn_manage_terms',
+        'dzn_manage_lessons',
+        'dzn_manage_canonical_lessons',
+        'dzn_use_enrolment_desk',
+    );
+
+    public function canReadIntros(): bool {
+        return self::canAny(self::INTRO_CAPABILITIES);
+    }
+
+    public function canReadEnrolments(): bool {
+        return self::canAny(self::ENROLMENT_CAPABILITIES);
+    }
+
+    /**
+     * The three introduction sections, each sorted newest first.
+     *
+     * @return array{booked:list<array<string,mixed>>,completed:list<array<string,mixed>>,past:list<array<string,mixed>>,counts:array{booked:int,completed:int,past:int}}
+     */
+    public function intros(int $limit = 300): array {
+        if (!$this->canReadIntros()) throw new \RuntimeException('Unauthorized');
+        $rows = $this->introRows($limit);
+        $now = gmdate('Y-m-d H:i:s');
+        $sections = array('booked' => array(), 'completed' => array(), 'past' => array());
+        foreach ($rows as $row) {
+            $bucket = self::classify($row, $now);
+            if ($bucket === 'converted' || !isset($sections[$bucket])) continue;
+            $row['stage'] = self::stage($row);
+            $sections[$bucket][] = $row;
+        }
+        foreach ($sections as &$section) self::sortNewestFirst($section);
+        unset($section);
+        return $sections + array('counts' => array(
+            'booked' => count($sections['booked']),
+            'completed' => count($sections['completed']),
+            'past' => count($sections['past']),
+        ));
+    }
+
+    /**
+     * Running enrolments with their current Term, progress and next class.
+     *
+     * @return list<array<string,mixed>>
+     */
+    public function enrolments(int $limit = 300): array {
+        if (!$this->canReadEnrolments()) throw new \RuntimeException('Unauthorized');
+        global $wpdb;
+        $p = $wpdb->prefix . 'dzn_';
+        $limit = max(1, min(1000, $limit));
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT e.id,e.reference_code,e.student_id,e.teacher_id,e.course_id,e.record_model,
+                    e.lifecycle_state,e.status,e.created_at,
+                    st.display_name student_display_name,st.first_name student_first_name,
+                    st.last_name student_last_name,st.reference_code student_reference,
+                    st.timezone student_timezone,
+                    t.display_name teacher_display_name,t.english_name teacher_english_name,
+                    t.persian_name teacher_persian_name,t.reference_code teacher_reference,
+                    t.timezone teacher_timezone,
+                    COALESCE(NULLIF(c.name_en,''),c.name_fa,'Course') course_name,
+                    COALESCE(NULLIF(i.name_en,''),i.name_fa,'Instrument') instrument_name,
+                    i.reference_code instrument_reference
+               FROM {$p}enrolments e
+               LEFT JOIN {$p}students st ON st.id=e.student_id
+               LEFT JOIN {$p}teachers t ON t.id=e.teacher_id
+               LEFT JOIN {$p}courses c ON c.id=e.course_id
+               LEFT JOIN {$p}instruments i ON i.id=c.instrument_id
+              WHERE e.archived_at IS NULL
+                AND (
+                    (e.record_model='canonical_student_course_v1'
+                        AND e.status='canonical'
+                        AND e.lifecycle_state IN ('authorised','current','paused'))
+                    OR
+                    (COALESCE(e.record_model,'legacy_phase1')<>'canonical_student_course_v1'
+                        AND e.status='active')
+                )
+              ORDER BY e.created_at DESC,e.id DESC
+              LIMIT %d",
+            $limit
+        )) ?: array();
+
+        if (!$rows) return array();
+        $ids = array_map(static fn(object $row): int => (int) $row->id, $rows);
+        $terms = $this->currentTerms($ids);
+        $termIds = array_map(static fn(array $term): int => (int) $term['id'], array_values($terms));
+        $counts = $this->termProgress($termIds);
+        $imports = $this->importedProgress($ids);
+        $next = $this->nextClasses($ids);
+
+        $enrolments = array();
+        foreach ($rows as $row) {
+            $id = (int) $row->id;
+            $term = $terms[$id] ?? null;
+            $termId = $term === null ? 0 : (int) $term['id'];
+            $completed = $termId > 0 ? max((int) ($counts[$termId]['completed'] ?? 0), (int) ($imports[$id] ?? 0)) : (int) ($imports[$id] ?? 0);
+            $enrolments[] = array(
+                'enrolment_id' => $id,
+                'reference' => (string) ($row->reference_code ?? ''),
+                'student_name' => self::personName(
+                    (string) ($row->student_display_name ?? ''),
+                    (string) ($row->student_first_name ?? ''),
+                    (string) ($row->student_last_name ?? '')
+                ),
+                'student_reference' => (string) ($row->student_reference ?? ''),
+                'student_timezone' => (string) ($row->student_timezone ?? ''),
+                'instrument_name' => (string) $row->instrument_name,
+                'instrument_reference' => (string) ($row->instrument_reference ?? ''),
+                'teacher_name' => self::personName(
+                    (string) ($row->teacher_display_name ?? ''),
+                    (string) ($row->teacher_english_name ?? ''),
+                    (string) ($row->teacher_persian_name ?? '')
+                ),
+                'teacher_reference' => (string) ($row->teacher_reference ?? ''),
+                'teacher_id' => (int) ($row->teacher_id ?? 0),
+                'teacher_timezone' => (string) ($row->teacher_timezone ?? ''),
+                'course_name' => (string) $row->course_name,
+                'term_id' => $termId,
+                'term_reference' => $term === null ? '' : (string) ($term['reference_code'] ?? ''),
+                'term_sequence' => $term === null ? 0 : (int) ($term['sequence_number'] ?? 0),
+                'term_status' => $term === null ? '' : (string) ($term['status'] ?? ''),
+                'class_total' => $term === null ? 0 : (int) ($term['lesson_allocation'] ?? 0),
+                'class_completed' => max(0, $completed),
+                'replacement_total' => $term === null ? 0 : (int) ($term['replacement_allowance'] ?? 0),
+                'replacement_used' => $termId > 0 ? (int) ($counts[$termId]['replacement'] ?? 0) : 0,
+                'next_class_utc' => $next[$id]['starts_at_utc'] ?? '',
+                'next_class_timezone' => $next[$id]['schedule_timezone'] ?? '',
+                'next_class_lesson_id' => $next[$id]['lesson_id'] ?? 0,
+            );
+        }
+        return $enrolments;
+    }
+
+    /**
+     * Partition one normalised introduction row. Pure so the bucket rules can be
+     * proved without a database.
+     *
+     * @param array<string,mixed> $row
+     * @return 'booked'|'completed'|'past'|'converted'
+     */
+    public static function classify(array $row, ?string $now = null): string {
+        if (!empty($row['converted'])) return 'converted';
+        $now = $now ?? gmdate('Y-m-d H:i:s');
+        $outcome = (string) ($row['intro_outcome'] ?? '');
+        if (in_array($outcome, array('student_no_show', 'teacher_cancelled', 'student_cancelled'), true)) {
+            return 'past';
+        }
+        $preparation = (string) ($row['preparation_state'] ?? '');
+        if ($outcome === 'delivered') {
+            return in_array($preparation, self::ACTIVE_PREPARATION_STATES, true) ? 'completed' : 'past';
+        }
+        $confirmation = (string) ($row['confirmation_state'] ?? '');
+        if ($confirmation === 'cancelled') return 'past';
+        if (!in_array($confirmation, self::CONFIRMATION_STATES, true)) return 'past';
+        $ends = (string) ($row['ends_at_utc'] ?? '');
+        if ($ends !== '' && $ends < $now) return 'past';
+        return 'booked';
+    }
+
+    /**
+     * @param array<string,mixed> $row
+     * @return array{key:string,label:string}
+     */
+    public static function stage(array $row): array {
+        $outcome = (string) ($row['intro_outcome'] ?? '');
+        $preparation = (string) ($row['preparation_state'] ?? '');
+        if ($outcome === 'student_no_show') return array('key' => 'no_show', 'label' => 'No show');
+        if ($outcome === 'teacher_cancelled') return array('key' => 'teacher_cancelled', 'label' => 'Teacher cancelled');
+        if ($outcome === 'student_cancelled') return array('key' => 'student_cancelled', 'label' => 'Student cancelled');
+        if ($outcome === 'delivered') {
+            if (in_array($preparation, array('prepared', 'checkout_pending'), true)) return array('key' => 'payment_pending', 'label' => 'Attended · payment pending');
+            if ($preparation === 'payment_received') return array('key' => 'payment_received', 'label' => 'Attended · payment received');
+            if (in_array($preparation, array('pending', 'preparing'), true)) return array('key' => 'preparing', 'label' => 'Attended · preparing enrolment');
+            if ($preparation === 'exception') return array('key' => 'exception', 'label' => 'Attended · needs review');
+            return array('key' => 'delivered', 'label' => 'Attended · not converted');
+        }
+        $confirmation = (string) ($row['confirmation_state'] ?? '');
+        if ($confirmation === 'cancelled') {
+            return (string) ($row['cancellation_reason'] ?? '') === 'student_no_show'
+                ? array('key' => 'no_show', 'label' => 'No show')
+                : array('key' => 'cancelled', 'label' => 'Cancelled');
+        }
+        if ($confirmation === 'awaiting_payment') return array('key' => 'intro_payment', 'label' => 'Intro payment pending');
+        if (in_array($confirmation, array('pending_projection', 'retryable', 'failed', 'awaiting_conference'), true)) {
+            return array('key' => 'scheduling', 'label' => 'Scheduling');
+        }
+        $ends = (string) ($row['ends_at_utc'] ?? '');
+        if ($confirmation === 'confirmed' && $ends !== '' && $ends < gmdate('Y-m-d H:i:s')) {
+            return array('key' => 'awaiting_outcome', 'label' => 'Awaiting outcome');
+        }
+        if ($confirmation === 'confirmed') return array('key' => 'scheduled', 'label' => 'Scheduled');
+        return array('key' => 'closed', 'label' => 'Closed');
+    }
+
+    /**
+     * @return list<array<string,mixed>>
+     */
+    private function introRows(int $limit): array {
+        global $wpdb;
+        $p = $wpdb->prefix . 'dzn_';
+        $limit = max(1, min(1000, $limit));
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT r.id request_id,r.reference_code request_reference,r.student_id,r.created_at request_created_at,
+                    st.display_name student_display_name,st.first_name student_first_name,
+                    st.last_name student_last_name,st.reference_code student_reference,
+                    st.timezone student_timezone,
+                    cs.full_name contact_name,
+                    COALESCE(NULLIF(i.name_en,''),i.name_fa,'Instrument') instrument_name,
+                    i.reference_code instrument_reference,
+                    c.id confirmation_id,c.state confirmation_state,c.starts_at_utc,c.ends_at_utc,
+                    c.teacher_id,
+                    COALESCE(NULLIF(t.display_name,''),NULLIF(t.english_name,''),t.persian_name,'Teacher') teacher_name,
+                    t.reference_code teacher_reference,t.timezone teacher_timezone,
+                    o.outcome intro_outcome,
+                    pi.state preparation_state,pi.enrolment_id preparation_enrolment_id,
+                    cc.enrolment_id continuation_enrolment_id,
+                    x.reason_code cancellation_reason
+               FROM {$p}booking_requests r
+               LEFT JOIN {$p}booking_request_contact_snapshots cs
+                      ON cs.booking_request_id=r.id AND cs.snapshot_sequence=1
+               LEFT JOIN {$p}students st ON st.id=r.student_id
+               LEFT JOIN {$p}instruments i ON i.id=r.requested_instrument_id
+               LEFT JOIN {$p}booking_request_confirmations c
+                      ON c.id=(SELECT MAX(c2.id) FROM {$p}booking_request_confirmations c2
+                                WHERE c2.booking_request_id=r.id)
+               LEFT JOIN {$p}teachers t ON t.id=c.teacher_id
+               LEFT JOIN {$p}booking_request_intro_outcomes o ON o.booking_request_id=r.id
+               LEFT JOIN {$p}post_intro_preparations pi ON pi.booking_request_id=r.id
+               LEFT JOIN {$p}canonical_continuation_cases cc ON cc.id=pi.continuation_case_id
+               LEFT JOIN {$p}booking_request_cancellations x
+                      ON x.id=(SELECT MAX(x2.id) FROM {$p}booking_request_cancellations x2
+                                WHERE x2.booking_request_id=r.id)
+              WHERE r.privacy_erased_at IS NULL
+                AND c.id IS NOT NULL
+              ORDER BY COALESCE(c.starts_at_utc,r.created_at) DESC,r.id DESC
+              LIMIT %d",
+            $limit
+        )) ?: array();
+
+        $normalised = array();
+        foreach ($rows as $row) {
+            $normalised[] = array(
+                'request_id' => (int) $row->request_id,
+                'request_reference' => (string) ($row->request_reference ?? ''),
+                'student_name' => self::personName(
+                    (string) ($row->student_display_name ?? ''),
+                    (string) ($row->student_first_name ?? ''),
+                    (string) ($row->student_last_name ?? ''),
+                    (string) ($row->contact_name ?? '')
+                ),
+                'student_reference' => (string) ($row->student_reference ?? ''),
+                'student_timezone' => (string) ($row->student_timezone ?? ''),
+                'instrument_name' => (string) $row->instrument_name,
+                'instrument_reference' => (string) ($row->instrument_reference ?? ''),
+                'teacher_name' => (string) $row->teacher_name,
+                'teacher_reference' => (string) ($row->teacher_reference ?? ''),
+                'teacher_id' => (int) ($row->teacher_id ?? 0),
+                'teacher_timezone' => (string) ($row->teacher_timezone ?? ''),
+                'confirmation_id' => (int) ($row->confirmation_id ?? 0),
+                'confirmation_state' => (string) ($row->confirmation_state ?? ''),
+                'starts_at_utc' => (string) ($row->starts_at_utc ?? ''),
+                'ends_at_utc' => (string) ($row->ends_at_utc ?? ''),
+                'intro_outcome' => (string) ($row->intro_outcome ?? ''),
+                'preparation_state' => (string) ($row->preparation_state ?? ''),
+                'cancellation_reason' => (string) ($row->cancellation_reason ?? ''),
+                'converted' => (int) ($row->preparation_enrolment_id ?? 0) > 0
+                    || (int) ($row->continuation_enrolment_id ?? 0) > 0,
+                'request_created_at' => (string) ($row->request_created_at ?? ''),
+            );
+        }
+        return $normalised;
+    }
+
+    /**
+     * The newest Term per enrolment, by sequence then id.
+     *
+     * @param list<int> $enrolmentIds
+     * @return array<int,array<string,mixed>>
+     */
+    private function currentTerms(array $enrolmentIds): array {
+        global $wpdb;
+        $p = $wpdb->prefix . 'dzn_';
+        $ids = array_values(array_filter(array_unique($enrolmentIds), static fn(int $id): bool => $id > 0));
+        if (!$ids) return array();
+        $placeholders = implode(',', array_fill(0, count($ids), '%d'));
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT t.id,t.enrolment_id,t.reference_code,t.sequence_number,t.status,
+                    t.lesson_allocation,t.replacement_allowance
+               FROM {$p}terms t
+               INNER JOIN (
+                    SELECT enrolment_id,MAX(sequence_number) sequence_number
+                      FROM {$p}terms
+                     WHERE archived_at IS NULL AND enrolment_id IN ({$placeholders})
+                     GROUP BY enrolment_id
+               ) latest ON latest.enrolment_id=t.enrolment_id AND latest.sequence_number=t.sequence_number
+              WHERE t.archived_at IS NULL
+              ORDER BY t.enrolment_id,t.id DESC",
+            ...$ids
+        )) ?: array();
+        $terms = array();
+        foreach ($rows as $row) {
+            $enrolmentId = (int) $row->enrolment_id;
+            if (!isset($terms[$enrolmentId])) {
+                $terms[$enrolmentId] = array(
+                    'id' => (int) $row->id,
+                    'reference_code' => (string) ($row->reference_code ?? ''),
+                    'sequence_number' => (int) $row->sequence_number,
+                    'status' => (string) $row->status,
+                    'lesson_allocation' => (int) $row->lesson_allocation,
+                    'replacement_allowance' => (int) $row->replacement_allowance,
+                );
+            }
+        }
+        return $terms;
+    }
+
+    /**
+     * @param list<int> $termIds
+     * @return array<int,array{completed:int,replacement:int}>
+     */
+    private function termProgress(array $termIds): array {
+        global $wpdb;
+        $p = $wpdb->prefix . 'dzn_';
+        $ids = array_values(array_filter(array_unique($termIds), static fn(int $id): bool => $id > 0));
+        if (!$ids) return array();
+        $placeholders = implode(',', array_fill(0, count($ids), '%d'));
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT term_id,
+                    SUM(CASE WHEN lesson_type='standard'
+                              AND (status='completed' OR lifecycle_state='completed') THEN 1 ELSE 0 END) completed,
+                    SUM(CASE WHEN lesson_type='replacement'
+                              AND COALESCE(lifecycle_state,status)<>'cancelled' THEN 1 ELSE 0 END) replacement
+               FROM {$p}lessons
+              WHERE archived_at IS NULL AND term_id IN ({$placeholders})
+              GROUP BY term_id",
+            ...$ids
+        )) ?: array();
+        $counts = array();
+        foreach ($rows as $row) {
+            $counts[(int) $row->term_id] = array(
+                'completed' => (int) $row->completed,
+                'replacement' => (int) $row->replacement,
+            );
+        }
+        return $counts;
+    }
+
+    /**
+     * Historical imports record their completed classes in the audit evidence, not
+     * in a schedule. The same evidence bootstrap uses for the desk is read here.
+     *
+     * @param list<int> $enrolmentIds
+     * @return array<int,int>
+     */
+    private function importedProgress(array $enrolmentIds): array {
+        global $wpdb;
+        $p = $wpdb->prefix . 'dzn_';
+        $ids = array_values(array_filter(array_unique($enrolmentIds), static fn(int $id): bool => $id > 0));
+        if (!$ids) return array();
+        $placeholders = implode(',', array_fill(0, count($ids), '%d'));
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT aggregate_id,safe_detail
+               FROM {$p}platform_audit_events
+              WHERE aggregate_type='enrolment'
+                AND event_type='enrolment.historical_import'
+                AND aggregate_id IN ({$placeholders})
+              ORDER BY id ASC",
+            ...$ids
+        )) ?: array();
+        $imports = array();
+        foreach ($rows as $row) {
+            $detail = json_decode((string) $row->safe_detail, true);
+            $imports[(int) $row->aggregate_id] = is_array($detail) ? (int) ($detail['completed_classes'] ?? 0) : 0;
+        }
+        return $imports;
+    }
+
+    /**
+     * The next scheduled class per enrolment across canonical and legacy schedules.
+     *
+     * @param list<int> $enrolmentIds
+     * @return array<int,array{starts_at_utc:string,schedule_timezone:string,lesson_id:int}>
+     */
+    private function nextClasses(array $enrolmentIds): array {
+        global $wpdb;
+        $p = $wpdb->prefix . 'dzn_';
+        $ids = array_values(array_filter(array_unique($enrolmentIds), static fn(int $id): bool => $id > 0));
+        if (!$ids) return array();
+        $placeholders = implode(',', array_fill(0, count($ids), '%d'));
+        $sql = "SELECT l.enrolment_id,l.id lesson_id,sv.starts_at_utc,sv.schedule_timezone
+                  FROM {$p}lessons l
+                  INNER JOIN {$p}canonical_lesson_schedule_versions sv
+                          ON sv.lesson_id=l.id AND sv.superseded_at IS NULL
+                 WHERE l.archived_at IS NULL AND l.enrolment_id IN ({$placeholders})
+                   AND sv.starts_at_utc>=UTC_TIMESTAMP()
+                   AND COALESCE(l.lifecycle_state,l.status) NOT IN ('cancelled')
+                UNION ALL
+                SELECT l.enrolment_id,l.id lesson_id,sv.starts_at_utc,sv.schedule_timezone
+                  FROM {$p}lessons l
+                  INNER JOIN {$p}lesson_schedule_versions sv
+                          ON sv.lesson_id=l.id AND sv.superseded_at IS NULL
+                 WHERE l.archived_at IS NULL AND l.enrolment_id IN ({$placeholders})
+                   AND sv.starts_at_utc>=UTC_TIMESTAMP()
+                   AND COALESCE(l.lifecycle_state,l.status) NOT IN ('cancelled')
+                 ORDER BY starts_at_utc ASC";
+        $params = array_merge($ids, $ids);
+        $rows = $wpdb->get_results($wpdb->prepare($sql, ...$params)) ?: array();
+        $next = array();
+        foreach ($rows as $row) {
+            $enrolmentId = (int) $row->enrolment_id;
+            if (isset($next[$enrolmentId])) continue;
+            $next[$enrolmentId] = array(
+                'starts_at_utc' => (string) $row->starts_at_utc,
+                'schedule_timezone' => (string) ($row->schedule_timezone ?? ''),
+                'lesson_id' => (int) $row->lesson_id,
+            );
+        }
+        return $next;
+    }
+
+    private static function personName(string $display, string $first, string $last, string $fallback = ''): string {
+        $display = trim($display);
+        if ($display !== '') return $display;
+        $combined = trim($first . ' ' . $last);
+        if ($combined !== '') return $combined;
+        $fallback = trim($fallback);
+        return $fallback !== '' ? $fallback : 'Not recorded';
+    }
+
+    /** @param list<array<string,mixed>> $rows */
+    private static function sortNewestFirst(array &$rows): void {
+        usort($rows, static function (array $a, array $b): int {
+            $left = (string) ($a['starts_at_utc'] ?? '');
+            $right = (string) ($b['starts_at_utc'] ?? '');
+            if ($left === $right) return (int) ($b['request_id'] ?? 0) <=> (int) ($a['request_id'] ?? 0);
+            return strcmp($right, $left);
+        });
+    }
+
+    private static function canAny(array $capabilities): bool {
+        foreach ($capabilities as $capability) if (current_user_can($capability)) return true;
+        return false;
+    }
+}

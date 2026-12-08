@@ -9,6 +9,7 @@ final class AdminShellController {
     private const TABS = [
         'overview' => ['Overview', [
             ['Overview', 'dzn-academy-dashboard', 'dzn_view_booking_requests'],
+            ['Academy', 'dzn-academy', Menu::ENROLMENT_WORKSPACE_CAP],
         ]],
         'enrolment' => ['Enrolment', [
             ['Enrolment', 'dzn-enrolment-desk', Menu::ENROLMENT_WORKSPACE_CAP],
@@ -92,7 +93,7 @@ final class AdminShellController {
 
     /** Pages share their tab while retaining their original, protected callback. */
     private const PAGE_TABS = [
-        'dzn-platform' => 'overview', 'dzn-academy-dashboard' => 'overview',
+        'dzn-platform' => 'overview', 'dzn-academy-dashboard' => 'overview', 'dzn-academy' => 'overview',
         'dzn-teachers-menu' => 'teachers',
         'dzn-student' => 'students', 'dzn-student-identity-authority' => 'students',
         'dzn-people' => 'crm',

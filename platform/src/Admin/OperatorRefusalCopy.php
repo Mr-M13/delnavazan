@@ -26,6 +26,7 @@ final class OperatorRefusalCopy {
         'schedule_version_conflict'                   => 'The class schedule changed while you were editing. Reload and review the current version.',
         'canonical_attendance_case_required'          => 'This action needs an attendance case. Open the class and record the evidence first.',
         'attendance_rule_version_unknown'             => 'The attendance case froze a rule version this build cannot assess, so no evidence can settle it. Record a new attendance cutover from the Meet settings page, then reassess the case.',
+        'intro_reply_sender_required'                 => 'An absence reply was accepted without a resolved Student, so no introduction could be matched to it. Resolve the sender number in the People directory, or cancel the introduction from the Booking Coordination page.',
         'absence_reply_system_actor_unconfigured'     => 'WhatsApp absence replies are not recorded because no absence-reply service user is configured. Set dzn_absence_reply_system_user_id to a user without staff capabilities, then repeat the message.',
         'absence_reply_system_actor_invalid'          => 'The configured absence-reply service user is missing, blocked or holds staff capabilities, so replies are not recorded. Point dzn_absence_reply_system_user_id at a user without staff capabilities.',
         'verified_reply_sender_required'              => 'The reply could not be tied to a Student. Check the Student phone and WhatsApp number, then record the absence from the Student portal.',

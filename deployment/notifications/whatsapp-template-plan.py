@@ -174,18 +174,30 @@ def validate_manifest(manifest):
 
 
 def validate_buttons(buttons, label):
-    """Validate the static URL buttons Meta accepts in a reviewed template.
+    """Validate the static buttons Meta accepts in a reviewed template.
 
-    Only a static https URL is allowed: no placeholder, query parameter or
-    dynamic suffix can be injected from the platform. This keeps the manifest a
-    complete, reviewable description of every provider component.
+    A URL button must be a static https address: no placeholder, query parameter
+    or dynamic suffix can be injected from the platform. A quick-reply button
+    carries one fixed phrase and no variable, so the reply the Student taps
+    arrives at the webhook as that exact text and is matched deterministically.
+    This keeps the manifest a complete, reviewable description of every provider
+    component.
     """
     for index, button in enumerate(buttons):
         prefix = "%s button[%d]" % (label, index)
         if not isinstance(button, dict):
             return "%s must be an object" % prefix
+        if button.get("type") == "QUICK_REPLY":
+            text = button.get("text")
+            if not isinstance(text, str) or not text.strip():
+                return "%s is missing text" % prefix
+            if len(text) > BUTTON_LABEL_MAX:
+                return "%s text exceeds %d characters" % (prefix, BUTTON_LABEL_MAX)
+            if "{{" in text or "}}" in text:
+                return "%s text must not contain a placeholder" % prefix
+            continue
         if button.get("type") != "URL":
-            return "%s type must be URL" % prefix
+            return "%s type must be URL or QUICK_REPLY" % prefix
         text = button.get("text")
         if not isinstance(text, str) or not text.strip():
             return "%s is missing text" % prefix

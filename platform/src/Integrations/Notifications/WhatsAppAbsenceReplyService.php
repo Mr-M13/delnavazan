@@ -4,6 +4,7 @@ namespace Delnavazan\Platform\Integrations\Notifications;
 use Delnavazan\Platform\Core\Application\AttendanceAbsenceClaimRecorder;
 use Delnavazan\Platform\Core\Application\AttendanceReplySystemActor;
 use Delnavazan\Platform\Core\Application\CanonicalAttendanceIntakeService;
+use Delnavazan\Platform\Core\Application\IntroLessonLifecycleService;
 
 /**
  * Inbound WhatsApp absence replies.
@@ -12,8 +13,11 @@ use Delnavazan\Platform\Core\Application\CanonicalAttendanceIntakeService;
  * evidence a signed-in Student would file: it never settles attendance, never adjudicates and never
  * creates a replacement. The sender is resolved through the durable notification phone projection and
  * the reply is bound to the one occurrence that Student was reminded about; a phone shared by several
- * Students or an unclear occurrence is refused instead of guessed. Recording requires the owner to
- * provision {@see AttendanceReplySystemActor}; until then the reply is ignored as unavailable.
+ * Students or an unclear occurrence is refused instead of guessed. An introductory booking has no
+ * Term replacement entitlement, so there the same reply cancels the confirmed introduction instead,
+ * through the reviewed cancellation authority and with the same verified-sender binding. Recording
+ * requires the owner to provision {@see AttendanceReplySystemActor}; until then the reply is ignored
+ * as unavailable.
  */
 final class WhatsAppAbsenceReplyService implements InboundWhatsAppReplyHandler {
     // An advance notice is useful up to a day ahead; a late report is still evidence for a few hours
@@ -61,7 +65,16 @@ final class WhatsAppAbsenceReplyService implements InboundWhatsAppReplyHandler {
         if($studentIds===array())return array('outcome'=>'whatsapp_absence_sender_unresolved','detail'=>null);
         try{$occurrence=$this->occurrence($studentIds);}
         catch(\Throwable){return array('outcome'=>'whatsapp_absence_unavailable','detail'=>'occurrence_lookup_failed');}
-        if($occurrence['state']==='unresolved')return array('outcome'=>'whatsapp_absence_lesson_unresolved','detail'=>null);
+        if($occurrence['state']==='unresolved'){
+            try{$intro=$this->introOccurrence($studentIds);}
+            catch(\Throwable){return array('outcome'=>'whatsapp_absence_unavailable','detail'=>'intro_lookup_failed');}
+            // An introduction that already began is a no-show, and a no-show is an administrator
+            // attestation, so a reply can never close it retrospectively.
+            if($intro['state']==='started')return array('outcome'=>'whatsapp_absence_intro_started','detail'=>null);
+            if($intro['state']==='ambiguous')return array('outcome'=>'whatsapp_absence_intro_ambiguous','detail'=>null);
+            if($intro['state']==='resolved')return $this->cancelIntro($intro,$digest);
+            return array('outcome'=>'whatsapp_absence_lesson_unresolved','detail'=>null);
+        }
         if($occurrence['state']==='ambiguous')return array('outcome'=>'whatsapp_absence_lesson_ambiguous','detail'=>null);
         $lessonId=(int)$occurrence['lesson_id'];
         $scheduleId=(int)$occurrence['schedule_version_id'];
@@ -136,6 +149,88 @@ final class WhatsAppAbsenceReplyService implements InboundWhatsAppReplyHandler {
             'state'=>'resolved','lesson_id'=>(int)$row->lesson_id,'schedule_version_id'=>(int)$row->schedule_version_id,
             'student_id'=>(int)$row->student_id,'starts_at_utc'=>(string)$row->starts_at_utc,
         );
+    }
+
+    /**
+     * The Student's confirmed introduction close enough to the reply to be the one meant.
+     *
+     * Only a future start can be cancelled by a reply; a started introduction is reported back as a
+     * no-show candidate for the administrator instead of being closed here.
+     *
+     * @return array{state:string,booking_request_id?:int,student_id?:int,starts_at_utc?:string}
+     */
+    private function introOccurrence(array $studentIds):array{
+        global $wpdb;
+        if(!is_object($wpdb))return array('state'=>'unresolved');
+        $p=$wpdb->prefix.'dzn_';
+        $now=time();
+        $rows=$wpdb->get_results($wpdb->prepare(
+            "SELECT c.id confirmation_id,c.booking_request_id,r.student_id,c.starts_at_utc
+               FROM {$p}booking_request_confirmations c
+               INNER JOIN {$p}booking_requests r ON r.id=c.booking_request_id
+              WHERE c.state='confirmed'
+                AND r.privacy_erased_at IS NULL
+                AND r.student_id IN (".implode(',',array_map('intval',$studentIds)).")
+                AND c.starts_at_utc>=%s AND c.starts_at_utc<=%s
+              ORDER BY c.starts_at_utc ASC",
+            gmdate('Y-m-d H:i:s',$now-self::HORIZON_BEFORE_SECONDS),
+            gmdate('Y-m-d H:i:s',$now+self::HORIZON_AFTER_SECONDS)
+        ));
+        if(!is_array($rows)||$rows===array())return array('state'=>'unresolved');
+        $rows=array_values($rows);
+        if(count($rows)>1)$rows=$this->introReminded($rows,$p);
+        if(count($rows)!==1)return array('state'=>'ambiguous');
+        $row=$rows[0];
+        $startTs=strtotime((string)$row->starts_at_utc.' UTC');
+        if($startTs===false||$startTs<=$now)return array('state'=>'started');
+        return array(
+            'state'=>'resolved','booking_request_id'=>(int)$row->booking_request_id,
+            'student_id'=>(int)$row->student_id,'starts_at_utc'=>(string)$row->starts_at_utc,
+        );
+    }
+
+    /** Narrow several confirmed introductions to the one whose reminder this Student received. */
+    private function introReminded(array $rows,string $p):array{
+        global $wpdb;
+        $confirmations=array();
+        foreach($rows as $row)$confirmations[]=(int)$row->confirmation_id;
+        $recorded=$wpdb->get_results($wpdb->prepare(
+            "SELECT confirmation_id FROM {$p}booking_request_student_notifications
+              WHERE notification_kind='intro_reminder' AND confirmation_id IN (".implode(',',array_unique($confirmations)).")"
+        ));
+        if(!is_array($recorded)||$recorded===array())return $rows;
+        $reminded=array();
+        foreach($recorded as $row)$reminded[(int)$row->confirmation_id]=true;
+        $matched=array();
+        foreach($rows as $row)if(isset($reminded[(int)$row->confirmation_id]))$matched[]=$row;
+        return $matched===array()?$rows:$matched;
+    }
+
+    /**
+     * Cancel the introduction through the reviewed cancellation authority, inside the same
+     * least-privilege system principal the claim path uses. The cancellation queues the reviewed
+     * Student and Teacher notices and the provider retraction; nothing is inferred about payment.
+     *
+     * @return array{outcome:string,detail:?string}
+     */
+    private function cancelIntro(array $intro,string $digest):array{
+        $requestId=(int)$intro['booking_request_id'];
+        $studentId=(int)$intro['student_id'];
+        try{
+            AttendanceReplySystemActor::run(static function()use($requestId,$studentId,$digest):void{
+                (new IntroLessonLifecycleService())->cancelFromVerifiedReply(
+                    $requestId,$studentId,'student_requested','whatsapp-intro-absence:'.$digest,
+                    'Cancelled from a verified WhatsApp absence reply.'
+                );
+            });
+        }catch(\RuntimeException $error){
+            if(str_starts_with($error->getMessage(),'absence_reply_system_actor_'))return array('outcome'=>'whatsapp_absence_unavailable','detail'=>$error->getMessage());
+            throw $error;
+        }catch(\InvalidArgumentException $error){
+            return array('outcome'=>'whatsapp_absence_intro_not_cancelled','detail'=>substr($error->getMessage(),0,64));
+        }
+        do_action('dzn_whatsapp_intro_absence_cancelled',$requestId,$studentId);
+        return array('outcome'=>'whatsapp_absence_intro_cancelled','detail'=>'student_requested');
     }
 
     /**

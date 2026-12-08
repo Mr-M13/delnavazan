@@ -18,6 +18,12 @@ final class AcademyTabController {
     public const ACTION = 'dzn_academy_row_action';
     public const CAP = Menu::ENROLMENT_WORKSPACE_CAP;
 
+    /** Operator sentences for Academy command refusals that can reach this controller. */
+    private const REFUSAL_SENTENCES = array(
+        'intro_lesson_not_allocatable' => 'Only a confirmed or active introduction can be allocated to another Teacher.',
+        'intro_allocation_audit_write_failed' => 'The allocation evidence could not be saved, so the Teacher allocation was not completed.',
+    );
+
     public static function register(): void {
         add_action('admin_post_' . self::ACTION, array(__CLASS__, 'handlePost'));
     }
@@ -85,6 +91,7 @@ final class AcademyTabController {
     private static function sentence(string $code): string {
         $code = trim($code);
         if ($code === '') return 'The introduction action was refused.';
+        if (isset(self::REFUSAL_SENTENCES[$code])) return self::REFUSAL_SENTENCES[$code];
         if (str_contains($code, ' ')) return $code;
         $words = str_replace(array('_', '-'), ' ', $code);
         return ucfirst($words) . '.';

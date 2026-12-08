@@ -531,7 +531,7 @@ final class PostIntroPreparationService {
         $override = $repository->recurringSlotOverrideForConfirmation((int) $confirmation->id);
         $authorisedTeacherOverride = $override && IntroRecurringSlotOverridePolicy::matches((array) $override, (array) $confirmation);
         if (! $authorisedTeacherOverride) $this->assertSlotAvailable($teacherId, (string) $slot->starts_at_utc, (string) $slot->ends_at_utc, (int) $course->id);
-        if (CanonicalContinuationRule::expiresAt((string) $confirmation->ends_at_utc, (string) $slot->starts_at_utc) <= gmdate('Y-m-d H:i:s')) {
+        if (CanonicalContinuationRule::expiresAt((string) $confirmation->ends_at_utc) <= gmdate('Y-m-d H:i:s')) {
             throw new \RuntimeException('continuation_window_expired');
         }
         $preparation = $this->save($prepId, array('slot_authority_id' => (int) $slot->id, 'updated_at' => $now));

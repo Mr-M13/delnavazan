@@ -160,7 +160,7 @@ final class PostIntroActivationService {
             }
             if ((int) $pattern->teacher_id !== (int) $preparation->teacher_id) throw new \RuntimeException('commercial_pattern_teacher_conflict');
             $count = min(52, $effectiveSessions);
-            $intervals = (new CommercialPatternService())->intervalsFor($pattern, $count);
+            $intervals = (new CommercialPatternService())->intervalsFor($pattern, $count, $evidenceAt);
 
             $lessonIds = array();
             $projections = array();

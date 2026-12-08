@@ -26,7 +26,7 @@ use Delnavazan\Platform\Core\Infrastructure\Repository\PostIntroRepository;
  * confirmed booking held, the coordination case is reopened, the outcome becomes `delivered`
  * again, and one audit event records the reversal. The preparation is then resumed: the
  * continuation authority decides whether the payment invitation may still be issued or
- * whether the six-day continuation window has closed.
+ * whether the thirty-day continuation window has closed.
  */
 final class IntroNoShowReversalService {
     public const EVENT_TYPE = 'booking_request.intro_no_show_reversed';

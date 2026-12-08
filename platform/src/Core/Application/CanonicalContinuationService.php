@@ -350,7 +350,7 @@ final class CanonicalContinuationService {
             'duration_minutes'=>(int)$slotAuthority->duration_minutes,'buffer_minutes'=>(int)$slotAuthority->buffer_minutes,
             'schedule_timezone'=>(string)$slotAuthority->schedule_timezone,'local_wall_date'=>(string)$slotAuthority->local_wall_date,'local_wall_time'=>(string)$slotAuthority->local_wall_time,
         );
-        $expires=CanonicalContinuationRule::expiresAt((string)$context->occurrence->ends_at_utc,$slot['starts_at_utc']);
+        $expires=CanonicalContinuationRule::expiresAt((string)$context->occurrence->ends_at_utc);
         $existing=$this->repository->reservationForCase((int)$case->id,true);
         if($existing){
             if((string)$existing->starts_at_utc!==$slot['starts_at_utc']||(string)$existing->expires_at!==$expires)throw new \InvalidArgumentException('continuation_reservation_conflict');

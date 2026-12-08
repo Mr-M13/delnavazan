@@ -4,10 +4,9 @@ namespace Delnavazan\Platform\Core\Application;
 /**
  * One bounded window for Teacher-owned manual attendance and introductory outcomes.
  *
- * Automatic evidence reconciliation polls for seven days after the occurrence, and the
- * post-intro continuation hold is about six days. A Teacher therefore has seven days after the
- * class end to supply the human fallback. After that window only the administrator correction
- * path remains, so an old class cannot be bulk-marked long after the fact.
+ * Automatic evidence reconciliation polls for seven days after the occurrence. A Teacher therefore
+ * has seven days after the class end to supply the human fallback. After that window only the
+ * administrator correction path remains, so an old class cannot be bulk-marked long after the fact.
  */
 final class ManualAttendanceWindowRule {
     public const DAYS=7;

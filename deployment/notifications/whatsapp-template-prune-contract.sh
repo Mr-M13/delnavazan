@@ -145,10 +145,14 @@ for obsolete, current in replaced.items():
         raise SystemExit("the obsolete Marketing template %s must be listed for pruning" % obsolete)
     if current not in manifest:
         raise SystemExit("the replacement Utility template %s must be in the current manifest" % current)
-if "delnavazan_enrolment_followup_v3_fa" not in retired:
-    raise SystemExit("the follow-up survey template must be retired because Meta classifies it as Marketing")
-if "delnavazan_enrolment_followup_v3_fa" in manifest:
-    raise SystemExit("the retired follow-up survey template must not remain in the manifest")
+# The owner accepted a Marketing provider row for this one service reminder, so the
+# current follow-up template must stay in the manifest while the obsolete names are
+# retired. The two marketing templates above still need a Utility replacement.
+if "delnavazan_enrolment_followup_v3_fa" not in manifest:
+    raise SystemExit("the current follow-up survey template must be in the manifest")
+for obsolete in ("delnavazan_enrolment_followup_fa", "delnavazan_enrolment_followup_v2_fa"):
+    if obsolete not in retired:
+        raise SystemExit("the obsolete follow-up template %s must be listed for pruning" % obsolete)
 PY
 pass 'the two transactional Marketing replacements are current and every obsolete follow-up template is retired'
 

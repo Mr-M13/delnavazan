@@ -626,7 +626,7 @@
       }
     },
     {
-      "name": "delnavazan_enrolment_followup_v2_fa",
+      "name": "delnavazan_enrolment_followup_v3_fa",
       "event_key": "post_intro.survey.student",
       "audience": "student",
       "language": "fa",

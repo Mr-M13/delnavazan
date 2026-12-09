@@ -9,6 +9,8 @@ final class AdminShellController {
     private const TABS = [
         'overview' => ['Overview', [
             ['Overview', 'dzn-academy-dashboard', 'dzn_view_booking_requests'],
+        ]],
+        'academy' => ['Academy', [
             ['Academy', 'dzn-academy', Menu::ENROLMENT_WORKSPACE_CAP],
         ]],
         'enrolment' => ['Enrolment', [
@@ -93,7 +95,7 @@ final class AdminShellController {
 
     /** Pages share their tab while retaining their original, protected callback. */
     private const PAGE_TABS = [
-        'dzn-platform' => 'overview', 'dzn-academy-dashboard' => 'overview', 'dzn-academy' => 'overview',
+        'dzn-platform' => 'overview', 'dzn-academy-dashboard' => 'overview', 'dzn-academy' => 'academy',
         'dzn-teachers-menu' => 'teachers',
         'dzn-student' => 'students', 'dzn-student-identity-authority' => 'students',
         'dzn-people' => 'crm',
@@ -165,6 +167,12 @@ final class AdminShellController {
         $scriptPath = defined('DZN_PLATFORM_DIR') ? DZN_PLATFORM_DIR . 'src/Admin/Assets/admin.js' : '';
         $scriptVersion = $scriptPath !== '' && file_exists($scriptPath) ? (string) filemtime($scriptPath) : $version;
         wp_enqueue_script('dzn-admin', $scriptUrl, array(), $scriptVersion, true);
+        if ($page === 'dzn-academy') {
+            $academyUrl = plugins_url('src/Admin/Assets/academy-tab.js', DZN_PLATFORM_FILE);
+            $academyPath = defined('DZN_PLATFORM_DIR') ? DZN_PLATFORM_DIR . 'src/Admin/Assets/academy-tab.js' : '';
+            $academyVersion = $academyPath !== '' && file_exists($academyPath) ? (string) filemtime($academyPath) : $scriptVersion;
+            wp_enqueue_script('dzn-academy-tab', $academyUrl, array('dzn-admin'), $academyVersion, true);
+        }
         $clockUrl = function_exists('get_theme_file_uri') ? get_theme_file_uri('assets/css/coverage-clock.css') : '';
         if ($clockUrl !== '') {
             $clockPath = function_exists('get_theme_file_path') ? get_theme_file_path('assets/css/coverage-clock.css') : '';

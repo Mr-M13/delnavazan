@@ -255,8 +255,27 @@ final class IntroLessonLifecycleService {
         return array('confirmation_id' => (int) $cancellation->confirmation_id, 'state' => 'cancelled', 'message' => 'This introductory lesson was already cancelled. No duplicate cancellation, notice or retraction job was created.', 'provider_sync' => 'not_required');
     }
 
+    /**
+     * Administrator total-override reschedule for a confirmed introduction.
+     *
+     * The administrator has already attested that the Teacher and the Student agreed
+     * to the new time. Availability, Teacher/Student occupancy, continuation holds and
+     * commercial capacity are therefore bypassed, while the ordinary confirmation
+     * update, notification queue, provider revision and audit remain unchanged.
+     *
+     * @return array{confirmation_id:int,state:string,local_label:string,provider_sync:string}
+     */
+    public function administratorTotalOverrideReschedule(int $requestId, array $slot, string $reason, string $idempotencyKey, int $expectedId = 0, int $expectedVersion = 0): array {
+        if (!current_user_can('dzn_manage_booking_request_coordination')
+            || !current_user_can('dzn_manage_teacher_availability_assent')
+            || !current_user_can('dzn_override_canonical_lesson_schedule_availability')) {
+            throw new \RuntimeException('Unauthorized');
+        }
+        return $this->reschedule($requestId, 'admin', $slot, $reason, $idempotencyKey, $expectedId, $expectedVersion, true, true);
+    }
+
     /** @return array{confirmation_id:int,state:string,local_label:string,provider_sync:string} */
-    public function reschedule(int $requestId, string $actorRole, array $slot, string $reason, string $idempotencyKey, int $expectedId = 0, int $expectedVersion = 0, bool $administratorOverride = false): array {
+    public function reschedule(int $requestId, string $actorRole, array $slot, string $reason, string $idempotencyKey, int $expectedId = 0, int $expectedVersion = 0, bool $administratorOverride = false, bool $totalOverride = false): array {
         if ($requestId < 1) throw new \InvalidArgumentException('Choose an introductory booking');
         if (!in_array($actorRole, array('admin', 'teacher'), true)) throw new \RuntimeException('Unauthorized');
         $reason = $this->reason($reason);
@@ -318,25 +337,27 @@ final class IntroLessonLifecycleService {
             $confirmationState = (string) $locked->state;
             $courseId = (int) ($locked->course_id ?? $request->selected_intro_course_id ?? 0);
             $coveredByPublishedAvailability = $this->coveredByPublishedAvailability($teacherId, $startsAtUtc, $occupiedEndsAtUtc, $courseId > 0 ? $courseId : null);
-            if (! $coveredByPublishedAvailability && $actorType !== 'teacher' && !($administratorOverride && $actorType === 'administrator')) {
-                throw new \InvalidArgumentException('The Teacher must explicitly choose a time outside published availability.');
-            }
-            // Booking authority, not canonical-only occupancy: an intro confirmation or a
-            // pending offer for the same Teacher must be re-read under the root. Pending
-            // offers are retired by the winner below rather than treated as hard refusals.
-            $conflict = (new BookingTeacherOccupancyReadService())->overlapping($teacherId, $startsAtUtc, $occupiedEndsAtUtc, 0, $requestId, false);
-            if ($conflict) throw new \InvalidArgumentException('The Teacher already has a class at that time. Choose another slot.');
-            try {
-                CanonicalContinuationCapacityAuthority::assertNoActiveHold($teacherId, $startsAtUtc, $occupiedEndsAtUtc);
-                CommercialCapacityAuthority::assertNoConflictingClaim($teacherId, $startsAtUtc, $occupiedEndsAtUtc);
-            } catch (\InvalidArgumentException $exception) {
-                if ($exception->getMessage() === 'teacher_slot_conflict') throw new \InvalidArgumentException('The Teacher has a reserved continuation slot at that time. Choose another slot.');
-                throw $exception;
-            }
-            // The booking being moved is not its own conflict: its confirmation is stored
-            // against one of its requested times, so exclude the request itself.
-            if ((new LessonRescheduleRepository())->studentConflict($studentId, $startsAtUtc, $occupiedEndsAtUtc, 0, $requestId)) {
-                throw new \InvalidArgumentException('The Student already has a class at that time. Choose another slot.');
+            if (! $totalOverride) {
+                if (! $coveredByPublishedAvailability && $actorType !== 'teacher' && !($administratorOverride && $actorType === 'administrator')) {
+                    throw new \InvalidArgumentException('The Teacher must explicitly choose a time outside published availability.');
+                }
+                // Booking authority, not canonical-only occupancy: an intro confirmation or a
+                // pending offer for the same Teacher must be re-read under the root. Pending
+                // offers are retired by the winner below rather than treated as hard refusals.
+                $conflict = (new BookingTeacherOccupancyReadService())->overlapping($teacherId, $startsAtUtc, $occupiedEndsAtUtc, 0, $requestId, false);
+                if ($conflict) throw new \InvalidArgumentException('The Teacher already has a class at that time. Choose another slot.');
+                try {
+                    CanonicalContinuationCapacityAuthority::assertNoActiveHold($teacherId, $startsAtUtc, $occupiedEndsAtUtc);
+                    CommercialCapacityAuthority::assertNoConflictingClaim($teacherId, $startsAtUtc, $occupiedEndsAtUtc);
+                } catch (\InvalidArgumentException $exception) {
+                    if ($exception->getMessage() === 'teacher_slot_conflict') throw new \InvalidArgumentException('The Teacher has a reserved continuation slot at that time. Choose another slot.');
+                    throw $exception;
+                }
+                // The booking being moved is not its own conflict: its confirmation is stored
+                // against one of its requested times, so exclude the request itself.
+                if ((new LessonRescheduleRepository())->studentConflict($studentId, $startsAtUtc, $occupiedEndsAtUtc, 0, $requestId)) {
+                    throw new \InvalidArgumentException('The Student already has a class at that time. Choose another slot.');
+                }
             }
             (new BookingOfferRetirementService())->retireCompeting($teacherId, $startsAtUtc, $occupiedEndsAtUtc, $requestId, $now);
             $providerColumns = $confirmationState === 'confirmed' ? ",failure_reason_code='reschedule_provider_pending:revision_required',attempt_count=0,next_attempt_at=%s" : '';
@@ -373,6 +394,7 @@ final class IntroLessonLifecycleService {
                 'starts_at_utc' => $startsAtUtc,
                 'ends_at_utc' => $endsAtUtc,
                 'timezone' => $timezone,
+                'total_override' => $totalOverride,
             ), 'intro-reschedule:' . $idempotencyKey, $now);
             if ($wpdb->query('COMMIT') === false) throw new \RuntimeException('Intro reschedule transaction commit failed');
         } catch (\Throwable $exception) {

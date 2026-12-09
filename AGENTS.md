@@ -239,9 +239,12 @@ is optional strict parity. Docker is required only for the runtime suites.
   introductory bookings and money stay in their own workspaces instead of being repeated, and the
   introductory requests still inside a Teacher acceptance window are bundled into Needs Attention
   with the authoritative remaining time and the number of Teachers already offered. The Academy tab
-  is the joined introduction and enrolment ledger beneath Overview: it stays read-only, places every
-  introduction in exactly one section, and removes a converted introduction from the introduction
-  ledger so the Enrolments section owns it. That surface is covered by
+  is its own primary area immediately after Overview and the joined introduction and enrolment
+  ledger: it places every introduction in exactly one section, and removes a converted introduction
+  from the introduction ledger so the Enrolments section owns it. Booked introductions expose three
+  total-override commands — Cancel, Reschedule and Allocate — which write the normal cancellation,
+  reschedule notification and Teacher-allocation records in the background and never hand the
+  operator to another screen. That surface is covered by
   `php platform/tests/academy-tab-contract.php`. That bundle's
   clock is covered by `php platform/tests/admin-overview-dual-timezone-unit.php`: the saved Academy
   timezone policy is the dominant clock, the learner's own slot timezone is shown beneath it, and an

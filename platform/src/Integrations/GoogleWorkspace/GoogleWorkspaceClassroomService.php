@@ -431,6 +431,68 @@ final class GoogleWorkspaceClassroomService {
         return array('classroom_id'=>(int)$classroom->id,'cohost'=>$member);
     }
 
+    /**
+     * Replace the Teacher on one organizer-owned booking space and remove the old
+     * co-host. This is the booking-confirmation analogue of replaceTeacher(): the
+     * event is preserved, only its attendees and COHOST membership move.
+     */
+    public function replaceBookingTeacher(int $confirmationId,int $newTeacherId):array{
+        if(!self::enabled())throw new \RuntimeException('meet_classroom_paused');
+        $confirmation=$this->repository->bookingConfirmation($confirmationId);
+        if(!$confirmation)throw new \InvalidArgumentException('meet_booking_confirmation_required');
+        if((string)$confirmation->state==='cancelled')throw new \InvalidArgumentException('meet_booking_not_active');
+        $classroom=$this->repository->activeClassroomForBooking($confirmationId);
+        if(!$classroom)return $this->ensureForBooking($confirmationId);
+        $references=$this->openReferences($classroom);
+        if($references===null)return $this->ensureForBooking($confirmationId);
+        if(!MeetCoHostRule::canManageMembers($references))return $this->ensureForBooking($confirmationId);
+        $email=$this->repository->teacherEmail($newTeacherId);
+        if(!GoogleWorkspaceClassroomRule::validEmail($email))throw new \InvalidArgumentException('meet_teacher_email_required');
+        $space=$this->spaceFor($references,$classroom);
+        $member=$this->assignCoHost($space,$email);
+        $now=gmdate('Y-m-d H:i:s');
+        $attempt=(int)$classroom->cohost_attempt_count+1;
+        if(($member['state']??'')!==MeetCoHostRule::VERIFIED){
+            $retryable=($member['state']??'')===MeetCoHostRule::RETRYABLE&&!MeetProvisioningRule::cohostAttemptExhausted($attempt);
+            $this->repository->updateClassroom((int)$classroom->id,array(
+                'classroom_state'=>$retryable?'provisioning':'blocked','active_slot'=>$retryable?1:null,
+                'cohost_state'=>$retryable?MeetCoHostRule::RETRYABLE:MeetCoHostRule::BLOCKED,
+                'cohost_error_code'=>$member['reason']??'meet_cohost_assignment_failed',
+                'cohost_error_detail'=>substr((string)($member['detail']??''),0,255),
+                'cohost_attempt_count'=>$attempt,
+                'cohost_next_attempt_at'=>$retryable?gmdate('Y-m-d H:i:s',time()+MeetCoHostRule::retryDelaySeconds($attempt)):null,
+                'version'=>(int)$classroom->version+1,'updated_at'=>$now,'updated_by'=>0,
+            ),array('id'=>(int)$classroom->id));
+            $this->audit((int)$classroom->id,'replace_teacher',$retryable?'retryable':'blocked',$member['reason']??'meet_cohost_assignment_failed',$member['response']??null);
+            $this->raiseClassroomAlert((int)$classroom->id,'cohost_assignment_failed',$member['reason']??'meet_cohost_assignment_failed',$member['detail']??null);
+            throw new \RuntimeException($retryable?'meet_cohost_assignment_retryable':'meet_cohost_assignment_blocked');
+        }
+        $attendees=GoogleWorkspaceFeatureFlags::calendarAttendees()
+            ?$this->attendanceEmails(array('teacher_email'=>$email,'student_email'=>(string)($confirmation->student_email??'')))
+            :$this->doorEmails(array('teacher_email'=>$email));
+        if($attendees!==array()){
+            $event=$this->api->updateCalendarEvent((string)$references['provider_object_reference'],array('attendees'=>$attendees));
+            if($event['status']<200||$event['status']>=300){
+                $this->recordProviderFailure($classroom,$event,'calendar_projection','calendar_projection_failed');
+                throw new \RuntimeException(MeetProvisioningRule::failureCode(
+                    'calendar_projection',
+                    MeetProvisioningRule::isRetryableResponse((int)$event['status'],$event['error_class']??null)
+                ));
+            }
+        }
+        $this->repository->updateClassroom((int)$classroom->id,array(
+            'teacher_id'=>$newTeacherId,'teacher_email_digest'=>$this->digestEmail($email),
+            'classroom_state'=>'ready','active_slot'=>1,'cohost_state'=>MeetCoHostRule::VERIFIED,
+            'cohost_verified_at'=>$now,'cohost_error_code'=>null,'cohost_error_detail'=>null,
+            'cohost_next_attempt_at'=>null,'cohost_attempt_count'=>0,'cohost_exception_state'=>null,'failure_reason_code'=>null,
+            'last_provider_response_code'=>null,
+            'version'=>(int)$classroom->version+1,'updated_at'=>$now,'updated_by'=>0,
+        ),array('id'=>(int)$classroom->id));
+        $this->removeOtherCoHosts($space,$email);
+        $this->audit((int)$classroom->id,'replace_teacher','ready',$member['reason']??null,$member['response']??null);
+        return array('classroom_id'=>(int)$classroom->id,'cohost'=>$member);
+    }
+
     /** Cancel the provider event but keep the classroom history and recording artifacts. */
     public function cancelLesson(int $lessonId):array{
         $classroom=$this->repository->activeClassroomForLesson($lessonId);

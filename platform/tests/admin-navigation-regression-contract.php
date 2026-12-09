@@ -310,6 +310,7 @@ if ( ! str_contains( $theme_setup, "add_filter( 'show_admin_bar', 'dzn_theme_sho
 // capability-filtered tabs, and protected integrations/diagnostic destinations.
 foreach ( array(
     "'overview' => ['Overview'",
+    "'academy' => ['Academy'",
     "'teachers' => ['Teachers'",
     "'students' => ['Students'",
     "'enrolment' => ['Enrolment'",

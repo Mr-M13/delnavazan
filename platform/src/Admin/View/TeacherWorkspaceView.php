@@ -2,6 +2,7 @@
 namespace Delnavazan\Platform\Admin\View;
 
 use Delnavazan\Platform\Admin\Controller\Menu;
+use Delnavazan\Platform\Admin\Controller\SupportViewController;
 use Delnavazan\Platform\Admin\RecordAction\RecordActionRenderer;
 use Delnavazan\Platform\Core\Application\Finance\Pricing\PricingMoney;
 use Delnavazan\Platform\Core\Application\TeacherAvailabilitySummary;
@@ -102,7 +103,7 @@ final class TeacherWorkspaceView {
         $priority = (array) ($profile['booking_priority'] ?? array());
         $archived = (string) ($record->status ?? '') === 'archived' || (string) ($record->archived_at ?? '') !== '';
         echo '<p class="dzn-tw-back"><a href="' . esc_url(self::url($page)) . '">← Back to teacher directory</a></p>';
-        echo '<header class="dzn-tw-profile-head"><div><p class="dzn-tw-eyebrow">Teacher management record</p><h1>' . esc_html((string) $record->display_name_effective) . '</h1><p><a href="mailto:' . esc_attr((string) $record->email) . '">' . esc_html((string) ($record->email ?: 'No email recorded')) . '</a>' . ((string) ($record->phone ?? '') !== '' ? ' · ' . esc_html((string) $record->phone) : '') . '</p></div><div class="dzn-tw-profile-head__side"><span class="dzn-tw-status dzn-tw-status--' . esc_attr(self::statusClass((string) $record->directory_status)) . '">' . esc_html((string) $record->onboarding_label) . '</span><span class="dzn-tw-payment dzn-tw-payment--' . esc_attr(self::paymentClass((string) ($payment['state'] ?? ''))) . '">' . esc_html((string) ($payment['label'] ?? 'Payment not recorded')) . '</span></div></header>';
+        echo '<header class="dzn-tw-profile-head"><div><p class="dzn-tw-eyebrow">Teacher management record</p><h1>' . esc_html((string) $record->display_name_effective) . '</h1><p><a href="mailto:' . esc_attr((string) $record->email) . '">' . esc_html((string) ($record->email ?: 'No email recorded')) . '</a>' . ((string) ($record->phone ?? '') !== '' ? ' · ' . esc_html((string) $record->phone) : '') . '</p></div><div class="dzn-tw-profile-head__side"><span class="dzn-tw-status dzn-tw-status--' . esc_attr(self::statusClass((string) $record->directory_status)) . '">' . esc_html((string) $record->onboarding_label) . '</span><span class="dzn-tw-payment dzn-tw-payment--' . esc_attr(self::paymentClass((string) ($payment['state'] ?? ''))) . '">' . esc_html((string) ($payment['label'] ?? 'Payment not recorded')) . '</span>' . SupportViewController::button('teacher', (int) $record->id, admin_url('admin.php?page=' . $page . '&id=' . (int) $record->id)) . '</div></header>';
         self::profileSummary($record, $stats, $payment);
         echo '<nav class="dzn-tw-section-nav" aria-label="Teacher profile sections"><a href="#teacher-details">Teacher details</a><a href="#teacher-status">Status &amp; intake</a><a href="#teacher-account">Onboarding &amp; account</a><a href="#teacher-instruments">Instruments</a><a href="#teacher-priority">Booking priority</a><a href="#teacher-availability">Availability</a><a href="#teacher-students">Students</a><a href="#teacher-classes">Classes</a><a href="#teacher-tasks">Tasks</a><a href="#teacher-finance">Finance</a><a href="#teacher-actions">Administrative actions</a></nav>';
         self::detailsSection($record, $onboarding, $page, $archived);

@@ -62,6 +62,7 @@ add_action( 'plugins_loaded', static function () {
 	Delnavazan\Platform\Public\ResearchNameSuggestionController::register();
 	Delnavazan\Platform\Admin\Controller\Menu::register();
 	Delnavazan\Platform\Admin\Controller\GodModeController::register();
+	Delnavazan\Platform\Admin\Controller\SupportViewController::register();
 	Delnavazan\Platform\Admin\Controller\GodModeTeacherController::register();
 	Delnavazan\Platform\Admin\Controller\CommunicationsTemplateController::register();
 	Delnavazan\Platform\Admin\Controller\NotificationManagementController::register();

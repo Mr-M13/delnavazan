@@ -4,6 +4,7 @@ namespace Delnavazan\Platform\Core\Application\Finance\Read;
 use Delnavazan\Platform\Core\Application\Finance\Integrity\{FinancePayabilityIntegrity,FinanceSnapshotIntegrity,FinanceStatementIntegrity};
 use Delnavazan\Platform\Core\Application\Finance\{FinanceSupport};
 use Delnavazan\Platform\Core\Infrastructure\Repository\{FinancePayabilityRepository,FinanceSnapshotRepository,FinanceStatementRepository};
+use Delnavazan\Platform\Portals\PortalPrincipalResolver;
 
 /**
  * Capability-protected, PII-minimised read seam for teacher compensation statements (§11.1, §14.1).
@@ -19,12 +20,14 @@ final class TeacherStatementReadService {
         private ?FinanceStatementRepository $statements=null,
         private ?FinanceSnapshotRepository $snapshots=null,
         private ?FinancePayabilityRepository $evaluations=null,
-        private ?\Delnavazan\Platform\Core\Application\Finance\GoldenHourPayService $goldenHour=null
+        private ?\Delnavazan\Platform\Core\Application\Finance\GoldenHourPayService $goldenHour=null,
+        private ?PortalPrincipalResolver $principals=null
     ){
         $this->statements??=new FinanceStatementRepository();
         $this->snapshots??=new FinanceSnapshotRepository();
         $this->evaluations??=new FinancePayabilityRepository();
         $this->goldenHour??=new \Delnavazan\Platform\Core\Application\Finance\GoldenHourPayService();
+        $this->principals??=new PortalPrincipalResolver();
     }
 
     /** One statement's recorded identity, period, totals and issuance evidence. */
@@ -50,9 +53,9 @@ final class TeacherStatementReadService {
     public function statementLines(int $statementId,bool $persian=false):array{
         $statement=$this->statements->byId($statementId);
         if(!$statement)throw new \InvalidArgumentException('finance_statement_not_found');
-        $principal=(new \Delnavazan\Platform\Portals\PortalPrincipalResolver())->resolve('teacher');
+        $principal=$this->principals->resolve('teacher');
         $teacherId=(int)$principal['id'];
-        if(!(new \Delnavazan\Platform\Core\Infrastructure\Repository\PrincipalInvitationRepository())->hasActiveTeacherAuthority((int)get_current_user_id(),$teacherId)||(int)$statement->teacher_id!==$teacherId)throw new \InvalidArgumentException('finance_statement_not_found');
+        if(!(new \Delnavazan\Platform\Core\Infrastructure\Repository\PrincipalInvitationRepository())->hasActiveTeacherAuthority($this->principals->wordpressUserId(),$teacherId)||(int)$statement->teacher_id!==$teacherId)throw new \InvalidArgumentException('finance_statement_not_found');
         global $wpdb;$p=$wpdb->prefix.'dzn_';
         $teacher=$wpdb->get_row($wpdb->prepare("SELECT id,archived_at FROM {$p}teachers WHERE id=%d",$teacherId));
         if(!$teacher||$teacher->archived_at!==null)throw new \InvalidArgumentException('finance_statement_not_found');
@@ -153,9 +156,9 @@ final class TeacherStatementReadService {
     }
     /** The authenticated Teacher principal that holds active teacher authority on this request. */
     private function ownTeacherId():int{
-        $principal=(new \Delnavazan\Platform\Portals\PortalPrincipalResolver())->resolve('teacher');
+        $principal=$this->principals->resolve('teacher');
         $teacherId=(int)$principal['id'];
-        if(!(new \Delnavazan\Platform\Core\Infrastructure\Repository\PrincipalInvitationRepository())->hasActiveTeacherAuthority((int)get_current_user_id(),$teacherId))throw new \InvalidArgumentException('teacher_onboarding_required');
+        if(!(new \Delnavazan\Platform\Core\Infrastructure\Repository\PrincipalInvitationRepository())->hasActiveTeacherAuthority($this->principals->wordpressUserId(),$teacherId))throw new \InvalidArgumentException('teacher_onboarding_required');
         return $teacherId;
     }
     /** Whether that WordPress user holds active Teacher authority for that Teacher; no statement is read. */

@@ -22,12 +22,15 @@ $notification_classes_url = home_url( '/student-portal/' ) . '#dzn-portal-notifi
 $screen_title = 'account' === $screen ? 'حساب کاربری' : ( 'payments' === $screen ? 'پرداخت' : 'کلاس‌ها' );
 $heading = 'account' === $screen ? 'حساب کاربری' : ( 'payments' === $screen ? 'پرداخت و اشتراک' : ( 'درود بر شما' . ( '' !== $first_name ? '، ' . $first_name : '' ) ) );
 $provisioning = isset( $model['provisioning'] ) && is_array( $model['provisioning'] ) ? $model['provisioning'] : array();
+$support = function_exists( 'dzn_theme_support_view_context' ) ? dzn_theme_support_view_context() : null;
+$support_active = null !== $support && 'student' === (string) ( $support['kind'] ?? '' );
 // The instalment-due notice is actionable only on the payments destination. Repeating it on
 // the classes and account tabs asks the student to act somewhere they cannot.
 $show_provisioning = 'ok' === $state && $provisioning
 	&& ( 'payments' === $screen || 'next_instalment_due' !== (string) ( $provisioning['message_code'] ?? '' ) );
 ?>
-<main id="main-content" class="site-main dzn-portal dzn-portal--<?php echo esc_attr( $screen ); ?>" tabindex="-1">
+<main id="main-content" class="site-main dzn-portal dzn-portal--<?php echo esc_attr( $screen ); ?>" tabindex="-1"<?php echo $support_active ? ' data-dzn-support-view="1"' : ''; ?>>
+	<?php if ( $support_active ) { dzn_theme_support_view_banner( $support, 'student' ); } ?>
 	<header class="dzn-appbar">
 		<div class="dzn-appbar__inner">
 			<p class="dzn-appbar__title"><?php echo esc_html( $screen_title ); ?></p>

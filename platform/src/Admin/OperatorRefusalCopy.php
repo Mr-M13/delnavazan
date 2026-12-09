@@ -17,6 +17,12 @@ final class OperatorRefusalCopy {
     /** @var array<string,string> code => one sentence naming the control and the next step */
     public const COPY = array(
         'portal_capability_binding_mismatch'          => 'This portal link is bound to a different person or class. Do not share it; issue a new link from Portal capabilities.',
+        'portal_support_view_active'                  => 'A Support view is open, so this write was refused to protect the person. Exit the Support view from the banner and repeat the action.',
+        'support_view_not_permitted'                  => 'Only a WordPress administrator can open a Support view. Ask an administrator to open it from the record.',
+        'support_view_target_invalid'                 => 'That Student or Teacher record is archived or incomplete, so its portal cannot be shown. Restore the record or choose another person.',
+        'support_view_target_not_linked'              => 'This person has no linked portal account, so there is no portal to show. Send the account invitation from their record first.',
+        'support_view_target_ambiguous'               => 'This person has more than one active portal account, so the portal is ambiguous. Resolve the duplicate link before opening a Support view.',
+        'support_view_self'                           => 'You are signed in as this person already, so a Support view would show the same portal. Open the portal directly.',
         'commercial_obligation_required'              => 'There is no payable obligation on this offer yet. Create or review the offer before recording money.',
         'commercial_pattern_conflict'                 => 'An active recurring pattern already exists for this Student and Course. Review the existing pattern before creating another.',
         'commercial_pattern_not_before_invalid'       => 'The requested schedule start is not a valid UTC instant, so no recurring pattern was scheduled. Reload and retry.',

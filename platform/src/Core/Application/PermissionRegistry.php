@@ -215,6 +215,9 @@ final class PermissionRegistry {
                     'view' => self::action('View recording operations', 'Read historical recording evidence.', array('dzn_view_recording_operations')),
                     'legal_hold' => self::action('Manage recording legal hold', 'Apply or release a recording legal hold.', array('dzn_manage_recording_legal_hold'), true),
                 )),
+                'support' => self::area('Portal support view', 'A read-only, inert copy of one person’s portal for operator guidance.', array(
+                    'view' => self::action('View a portal as a person', 'Open an inert read-only copy of a Student or Teacher portal. Reserved to WordPress administrators and never grants a write.', array('manage_options'), true),
+                )),
             )),
         );
     }

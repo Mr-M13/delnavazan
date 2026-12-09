@@ -13,8 +13,11 @@ $show_tabs = ! empty( $model['available'] ) && 'onboarding' !== $screen && $navi
 $notification_unread = isset( $model['notification_unread_count'] ) ? max( 0, (int) $model['notification_unread_count'] ) : 0;
 $notifications_available = ! empty( $model['notifications_available'] );
 $notification_url = home_url( '/teacher-portal/' ) . '#dzn-tp-notifications';
+$support = function_exists( 'dzn_theme_support_view_context' ) ? dzn_theme_support_view_context() : null;
+$support_active = null !== $support && 'teacher' === (string) ( $support['kind'] ?? '' );
 ?>
-<main id="main-content" class="site-main dzn-teacher-portal dzn-teacher-portal--<?php echo esc_attr( $screen ); ?>" tabindex="-1" dir="rtl">
+<main id="main-content" class="site-main dzn-teacher-portal dzn-teacher-portal--<?php echo esc_attr( $screen ); ?>" tabindex="-1" dir="rtl"<?php echo $support_active ? ' data-dzn-support-view="1"' : ''; ?>>
+ <?php if ( $support_active ) { dzn_theme_support_view_banner( $support, 'teacher' ); } ?>
  <header class="dzn-tp-appbar">
   <div class="dzn-tp-appbar__inner">
    <p class="dzn-tp-appbar__title"><?php echo esc_html( $title ); ?></p>

@@ -20,6 +20,7 @@ require_once get_template_directory() . '/inc/pricing.php';
 require_once get_template_directory() . '/inc/assets.php';
 require_once get_template_directory() . '/inc/template-tags.php';
 require_once get_template_directory() . '/inc/nonce.php';
+require_once get_template_directory() . '/inc/support-view.php';
 require_once get_template_directory() . '/inc/patterns.php';
 require_once get_template_directory() . '/inc/portal.php';
 require_once get_template_directory() . '/inc/teacher-portal.php';

@@ -13,10 +13,16 @@ use Delnavazan\Platform\Portals\PortalPrincipalResolver;
  * attendance or schedule authority.
  */
 final class TeacherAbsenceAttentionReadService {
+    private PortalPrincipalResolver $principals;
+
+    public function __construct(?PortalPrincipalResolver $principals=null){
+        $this->principals=$principals??new PortalPrincipalResolver();
+    }
+
     public function own():array{
-        $principal=(new PortalPrincipalResolver())->resolve('teacher');
+        $principal=$this->principals->resolve('teacher');
         $teacherId=(int)$principal['id'];
-        if(!(new PrincipalInvitationRepository())->hasActiveTeacherAuthority((int)get_current_user_id(),$teacherId))throw new \InvalidArgumentException('teacher_onboarding_required');
+        if(!(new PrincipalInvitationRepository())->hasActiveTeacherAuthority($this->principals->wordpressUserId(),$teacherId))throw new \InvalidArgumentException('teacher_onboarding_required');
         global $wpdb;$p=$wpdb->prefix.'dzn_';
         $rows=$wpdb->get_results($wpdb->prepare(
             "SELECT c.id case_id,c.lesson_id,c.term_id,c.schedule_version_id origin_schedule_version_id,c.occurrence_start_utc,c.occurrence_end_utc,c.state case_state,

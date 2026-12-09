@@ -11,6 +11,12 @@ use Delnavazan\Platform\Core\Application\IntroLessonOutcomeProjection;
  * object through PortalAccessPolicy. It exposes no mutation authority.
  */
 final class PortalAuthenticatedReadService {
+    private PortalPrincipalResolver $principals;
+
+    public function __construct(?PortalPrincipalResolver $principals = null) {
+        $this->principals = $principals ?? new PortalPrincipalResolver();
+    }
+
     private const LIMIT = 80;
 
     /** Public metadata never includes exception messages, SQL or user identifiers. */
@@ -36,11 +42,11 @@ final class PortalAuthenticatedReadService {
     }
 
     public function student(): array {
-        $principal = (new PortalPrincipalResolver())->resolve('student');
+        $principal = $this->principals->resolve('student');
         $lessons = $this->lessonsFor('student', (int) $principal['id'], $principal);
         $enrolments = $this->studentEnrolments((int) $principal['id'], $principal);
         $bookingRequests = $this->studentBookingRequests((int) $principal['id']);
-        $bookingClasses = (new StudentUpcomingBookingReadService())->forStudent((int) $principal['id']);
+        $bookingClasses = (new StudentUpcomingBookingReadService(null, null, $this->principals))->forStudent((int) $principal['id']);
         $readHealth = array('post_intro' => array('state' => 'ok'), 'reschedule_proposals' => array('state' => 'ok'));
         try {
             $postIntro = (new PostIntroStudentReadService())->forStudent((int) $principal['id']);
@@ -242,20 +248,20 @@ final class PortalAuthenticatedReadService {
     }
 
     public function teacher(?string $fromUtc = null, ?string $toUtc = null): array {
-        $principal = (new PortalPrincipalResolver())->resolve('teacher');
-        if ( ! ( new \Delnavazan\Platform\Core\Infrastructure\Repository\PrincipalInvitationRepository() )->hasActiveTeacherAuthority( (int) get_current_user_id(), (int) $principal['id'] ) ) throw new \InvalidArgumentException( 'teacher_onboarding_required' );
+        $principal = $this->principals->resolve('teacher');
+        if ( ! ( new \Delnavazan\Platform\Core\Infrastructure\Repository\PrincipalInvitationRepository() )->hasActiveTeacherAuthority( (int) $this->principals->wordpressUserId(), (int) $principal['id'] ) ) throw new \InvalidArgumentException( 'teacher_onboarding_required' );
         $lessons = $this->lessonsFor('teacher', (int) $principal['id'], $principal, $fromUtc, $toUtc);
         $lessons = $this->attachTeacherTermProgress($lessons);
         $assignments = $this->teacherAssignments((int) $principal['id'], $principal);
-        $bookingClasses = (new TeacherUpcomingBookingReadService())->forTeacher((int) $principal['id'], $fromUtc, $toUtc);
-        $bookingProvisioning = (new TeacherBookingProvisioningReadService())->forTeacher((int) $principal['id']);
+        $bookingClasses = (new TeacherUpcomingBookingReadService(null, null, $this->principals))->forTeacher((int) $principal['id'], $fromUtc, $toUtc);
+        $bookingProvisioning = (new TeacherBookingProvisioningReadService(null, $this->principals))->forTeacher((int) $principal['id']);
         return array(
             'principal' => (new PortalInternalReadSurface())->principal($principal),
             'lessons' => $lessons,
             'assignments' => $assignments,
             'booking_classes' => $bookingClasses,
             'booking_provisioning' => $bookingProvisioning,
-            'god_mode_test_classes' => (new \Delnavazan\Platform\Core\Application\GodMode\GodModeTeacherReadService())->forTeacher((int) $principal['id'], (int) get_current_user_id()),
+            'god_mode_test_classes' => (new \Delnavazan\Platform\Core\Application\GodMode\GodModeTeacherReadService())->forTeacher((int) $principal['id'], (int) $this->principals->wordpressUserId()),
         );
     }
 

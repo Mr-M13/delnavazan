@@ -7,15 +7,17 @@ use Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherDeliveryRep
 final class StudentUpcomingBookingReadService {
     public function __construct(
         private ?BookingTeacherDeliveryRepository $repository = null,
-        private ?BookingUpcomingReadProjector $projector = null
+        private ?BookingUpcomingReadProjector $projector = null,
+        private ?PortalPrincipalResolver $principals = null
     ) {
         $this->repository ??= new BookingTeacherDeliveryRepository();
         $this->projector ??= new BookingUpcomingReadProjector();
+        $this->principals ??= new PortalPrincipalResolver();
     }
 
     public function forStudent(int $studentId): array {
         if ($studentId < 1) throw new \InvalidArgumentException('portal_principal_unresolved');
-        $principal = (new PortalPrincipalResolver())->resolve('student');
+        $principal = $this->principals->resolve('student');
         if ((int) $principal['id'] !== $studentId) throw new \InvalidArgumentException('portal_object_not_owned');
         $classes = array();
         foreach ($this->repository->confirmedUpcomingForStudent($studentId) as $row) {

@@ -51,6 +51,7 @@ for needle in \
   'no_terms' \
   'no_lessons' \
   'audit_recorded' \
+  'dzn_platform_audit_events' \
   'repair_performed'; do
   must_contain "$payload" "$needle" "the payload is missing: $needle"
 done

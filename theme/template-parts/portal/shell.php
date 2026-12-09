@@ -129,6 +129,9 @@ $show_provisioning = 'ok' === $state && $provisioning
 				)
 			);
 			?>
+			<?php if ( $support_active && ! empty( $model['reason'] ) ) : ?>
+				<p class="dzn-support-view-reason">کد خطا: <code><?php echo esc_html( (string) $model['reason'] ); ?></code></p>
+			<?php endif; ?>
 			<p class="dzn-portal__state-actions">
 				<a class="dzn-button dzn-button--secondary" href="<?php echo esc_url( home_url( '/student-portal/' ) ); ?>"><?php esc_html_e( 'تلاش دوباره', 'delnavazan-theme' ); ?></a>
 			</p>

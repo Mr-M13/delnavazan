@@ -23,6 +23,7 @@ $directory = $read( 'src/Admin/View/PeopleDirectoryView.php' );
 $refusals = $read( 'src/Admin/OperatorRefusalCopy.php' );
 $themeSession = $read( '../theme/inc/support-view.php' );
 $bridge = $read( '../theme/inc/platform-bridge.php' );
+$portalModel = $read( '../theme/inc/portal.php' );
 $routes = $read( '../theme/inc/routes.php' );
 $studentShell = $read( '../theme/template-parts/portal/shell.php' );
 $teacherShell = $read( '../theme/template-parts/teacher-portal/shell.php' );
@@ -103,6 +104,11 @@ $fail( str_contains( $themeSession, 'preventDefault' ) && str_contains( $themeSe
 $fail( str_contains( $themeSession, 'location.reload' ), 'The operator copy must refresh so it shows the result of the person\'s action' );
 $fail( str_contains( $themeSession, 'SupportViewController::exitForm' ), 'The banner must offer an Exit command' );
 $fail( str_contains( $themeSession, 'data-dzn-support-allow' ) && str_contains( $themeSession, "closest('nav')" ), 'Navigation must stay usable while actions are inert' );
+$fail( preg_match_all( "/'reason'\\s*=>\\s*dzn_theme_platform_portal_read_reason\\(\\)/", $bridge ) >= 2, 'Both portal state models must carry the read refusal code' );
+$fail( str_contains( $bridge, 'dzn_theme_platform_portal_read_reason( $reason )' ) && str_contains( $bridge, 'dzn_theme_platform_portal_read_reason( \'\' )' ), 'Every portal read must publish its refusal code, and clear it on success' );
+$fail( str_contains( $portalModel, 'dzn_theme_platform_portal_read_reason()' ), 'The Student safe-state rebuild must keep the refusal code for the support copy' );
+$fail( str_contains( $studentShell, 'dzn-support-view-reason' ) && str_contains( $teacherShell, 'dzn-support-view-reason' ), 'A refused Support View read must show its code only in the support copy' );
+$fail( str_contains( $studentShell, "\$support_active && ! empty( \$model['reason'] )" ), 'The Student diagnostic must be gated by the support session' );
 
 /* The documentation that forbade impersonation now permits this scoped surface. */
 $fail( str_contains( $teacherDoc, '## Support View' ), 'The Teacher workspace must document the Support View' );

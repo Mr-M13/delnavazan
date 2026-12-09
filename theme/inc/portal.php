@@ -168,6 +168,7 @@ function dzn_theme_student_portal_state_model( $screen, $state ) {
 	return array(
 		'available'  => false,
 		'state'      => $state,
+		'reason'     => function_exists( 'dzn_theme_platform_portal_read_reason' ) ? dzn_theme_platform_portal_read_reason() : '',
 		'screen'     => $screen,
 		'student'    => array(),
 		'navigation' => function_exists( 'dzn_theme_platform_student_navigation' )

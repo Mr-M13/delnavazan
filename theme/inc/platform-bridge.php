@@ -514,10 +514,17 @@ function dzn_theme_platform_student_navigation( $screen, $include_schedule = fal
  * @param string $state  not_linked|error|no_data.
  * @return array
  */
+function dzn_theme_platform_portal_read_reason( $reason = null ): string {
+	static $current = '';
+	if ( null !== $reason ) { $current = (string) $reason; }
+	return $current;
+}
+
 function dzn_theme_platform_student_state_model( $screen, $state ) {
 	return array(
 		'available'  => false,
 		'state'      => $state,
+		'reason'     => dzn_theme_platform_portal_read_reason(),
 		'screen'     => $screen,
 		'source'     => 'platform',
 		'student'    => array(),
@@ -538,11 +545,14 @@ function dzn_theme_platform_student_state_model( $screen, $state ) {
 function dzn_theme_platform_student_read() {
 	// Anonymous access is its own state: it must never be reported as an
 	// unlinked-but-authenticated learner.
+	dzn_theme_platform_portal_read_reason( is_user_logged_in() ? '' : 'portal_principal_required' );
 	if ( ! is_user_logged_in() ) { return array( 'state' => 'signed_out', 'reason' => 'portal_principal_required' ); }
 	$service = dzn_theme_platform_portal_service();
-	if ( ! $service ) { return array( 'state' => 'error', 'reason' => 'platform_unavailable' ); }
+	if ( ! $service ) { dzn_theme_platform_portal_read_reason( 'platform_unavailable' ); return array( 'state' => 'error', 'reason' => 'platform_unavailable' ); }
 	try {
-		return array( 'state' => 'ok', 'data' => $service->student() );
+		$data = $service->student();
+		dzn_theme_platform_portal_read_reason( '' );
+		return array( 'state' => 'ok', 'data' => $data );
 	} catch ( Throwable $e ) {
 		$reason = (string) $e->getMessage();
 		$signed_out = array( 'portal_principal_required' );
@@ -550,6 +560,7 @@ function dzn_theme_platform_student_read() {
 		$state = in_array( $reason, $signed_out, true )
 			? 'signed_out'
 			: ( in_array( $reason, $unlinked, true ) ? 'not_linked' : 'error' );
+		dzn_theme_platform_portal_read_reason( $reason );
 		return array(
 			'state'  => $state,
 			'reason' => $reason,
@@ -1859,6 +1870,7 @@ function dzn_theme_platform_teacher_state_model( $screen, $state ) {
 	return array(
 		'available'  => false,
 		'state'      => $state,
+		'reason'     => dzn_theme_platform_portal_read_reason(),
 		'screen'     => $screen,
 		'source'     => 'platform',
 		'teacher'    => array(),
@@ -1867,16 +1879,18 @@ function dzn_theme_platform_teacher_state_model( $screen, $state ) {
 }
 
 function dzn_theme_platform_teacher_read_state( $from_utc = null, $to_utc = null ) {
-	if ( ! is_user_logged_in() ) { return array( 'state' => 'signed_out', 'reason' => 'portal_principal_required' ); }
+	if ( ! is_user_logged_in() ) { dzn_theme_platform_portal_read_reason( 'portal_principal_required' ); return array( 'state' => 'signed_out', 'reason' => 'portal_principal_required' ); }
 	$service = dzn_theme_platform_portal_service();
-	if ( ! $service ) { return array( 'state' => 'error', 'reason' => 'platform_unavailable' ); }
+	if ( ! $service ) { dzn_theme_platform_portal_read_reason( 'platform_unavailable' ); return array( 'state' => 'error', 'reason' => 'platform_unavailable' ); }
 	try {
 		$data = ( null !== $from_utc && null !== $to_utc ) ? $service->teacher( (string) $from_utc, (string) $to_utc ) : $service->teacher();
+		dzn_theme_platform_portal_read_reason( '' );
 		return array( 'state' => 'ok', 'data' => $data );
 	} catch ( Throwable $e ) {
 		$reason = (string) $e->getMessage();
 		$unlinked = array( 'portal_principal_unresolved', 'portal_principal_ambiguous', 'portal_principal_kind_not_permitted' );
 		$state = in_array( $reason, $unlinked, true ) ? 'not_linked' : ( 'teacher_onboarding_required' === $reason ? 'onboarding_required' : 'error' );
+		dzn_theme_platform_portal_read_reason( $reason );
 		return array( 'state' => $state, 'reason' => $reason );
 	}
 }

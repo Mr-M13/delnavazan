@@ -76,7 +76,7 @@ final class RenewalReminderWorker {
                   JOIN {$prefix}enrolments enrolment ON enrolment.id=term.enrolment_id
                   JOIN {$prefix}students student ON student.id=enrolment.student_id
                   JOIN {$prefix}courses course ON course.id=enrolment.course_id
-                 WHERE term.record_model='canonical_enrolment_term_v1' AND term.archived_at IS NULL AND enrolment.activity_type<>'test'
+                 WHERE term.record_model='canonical_enrolment_term_v1' AND term.archived_at IS NULL AND term.activity_type<>'test' AND enrolment.activity_type<>'test'
                    AND term.lifecycle_state='current' AND term.applicable_slot=1
                    AND enrolment.archived_at IS NULL AND enrolment.lifecycle_state IN ('current','authorised')
                    AND student.status='active' AND student.archived_at IS NULL

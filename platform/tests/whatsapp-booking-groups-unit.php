@@ -22,6 +22,7 @@ namespace {
     $assert(str_contains($welcome, 'Sara') && str_contains($welcome, 'Nima'), 'The welcome must name both participants.');
     $assert(str_contains(Policy::welcomeText('Sara', 'Nima', 'Piano', '2026-12-12', '18:30:00', 'Asia/Tehran', ''), 'Lesson time: 2026-12-12 18:30'), 'A missing Meet link must not remove the lesson time.');
     $assert(!str_contains(Policy::welcomeText('Sara', 'Nima', 'Piano', '', '', '', ''), 'Google Meet:'), 'An absent Meet link must not print an empty label.');
+    $assert(Policy::welcomeTemplateParameters('Sara', 'Nima', '2026-12-12', '18:30:00', 'Asia/Tehran', 'https://meet.google.com/abc-defg-hij') === array('Sara', 'Nima', '2026-12-12 18:30 (Asia/Tehran)', 'https://meet.google.com/abc-defg-hij'), 'The approved welcome template must carry the same identity, time and Meet facts in a fixed order.');
 
     foreach (array(0, 408, 409, 425, 429, 500, 503, 599) as $status) $assert(Policy::retryableHttp($status), 'HTTP '.$status.' must be retryable.');
     foreach (array(200, 400, 401, 403, 404, 422) as $status) $assert(!Policy::retryableHttp($status), 'HTTP '.$status.' must be terminal.');

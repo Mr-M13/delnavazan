@@ -67,15 +67,21 @@ final class WhatsAppGroupClient {
     }
 
     /** Approved fallback for a group welcome outside the free-form window. */
-    public function welcomeTemplate(string $groupId,string $template,string $language):array{
+    public function welcomeTemplate(string $groupId,string $template,string $language,array $parameters=array()):array{
         $template=trim($template);$language=trim($language);
         if($template===''||$language==='')return $this->failure(0,'welcome_template_not_configured',false);
+        $body=array('name'=>$template,'language'=>array('code'=>$language));
+        if($parameters!==array()){
+            $values=array();
+            foreach($parameters as $value)$values[]=array('type'=>'text','text'=>(string)$value);
+            $body['components']=array(array('type'=>'body','parameters'=>$values));
+        }
         return $this->request('POST','/messages',array(
             'messaging_product'=>'whatsapp',
             'recipient_type'=>'group',
             'to'=>$groupId,
             'type'=>'template',
-            'template'=>array('name'=>$template,'language'=>array('code'=>$language)),
+            'template'=>$body,
         ));
     }
 

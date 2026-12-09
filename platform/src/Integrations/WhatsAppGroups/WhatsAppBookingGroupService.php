@@ -38,9 +38,10 @@ final class WhatsAppBookingGroupService {
         $state=(string)$row->state;
         if(in_array($state,array(WhatsAppGroupPolicy::STATE_CREATED,WhatsAppGroupPolicy::STATE_FAILED),true))return array('state'=>$state,'id'=>$id);
         if($state===WhatsAppGroupPolicy::STATE_AWAITING){
-            // The webhook is the completion authority. A stale row is retried only after the
-            // bounded window; the unique ledger row still prevents a second logical group.
-            if(strtotime((string)$row->updated_at.' UTC')>time()-1800)return array('state'=>$state,'id'=>$id);
+            // Meta may already have accepted the create call. Re-creating would risk a duplicate
+            // group, so a missing webhook is surfaced to the administrator and never retried here.
+            if(strtotime((string)$row->updated_at.' UTC')<=time()-1800)$this->notifyAdminOnce($row,'group_webhook_not_received');
+            return array('state'=>$state,'id'=>$id);
         }
         if($state===WhatsAppGroupPolicy::STATE_CREATING&&strtotime((string)$row->updated_at.' UTC')>time()-WhatsAppGroupPolicy::CLAIM_STALE_SECONDS)return array('state'=>$state,'id'=>$id);
         return $this->create($row);
@@ -61,8 +62,9 @@ final class WhatsAppBookingGroupService {
         if(!$result['ok']){
             if($result['retryable']&&$attempt<WhatsAppGroupPolicy::MAX_ATTEMPTS){
                 $next=gmdate('Y-m-d H:i:s',time()+WhatsAppGroupPolicy::retryDelay($attempt));
-                $this->repository->update($id,array('state'=>WhatsAppGroupPolicy::STATE_RETRYABLE,'last_error_code'=>$result['error'],'next_attempt_at'=>$next,'updated_at'=>$now));
-                return array('state'=>'retryable','id'=>$id,'reason'=>$result['error']);
+                $this->repository->markRetryable($id,$result['error'],$next,$now);
+                $fresh=$this->repository->byId($id);
+                return array('state'=>$fresh?(string)$fresh->state:'retryable','id'=>$id,'reason'=>$result['error']);
             }
             $this->terminal($id,$result['error']);
             return array('state'=>'failed','id'=>$id,'reason'=>$result['error']);
@@ -71,12 +73,12 @@ final class WhatsAppBookingGroupService {
         if($groupId!==''){
             return $this->created($row,$groupId,$invite,$requestId);
         }
-        if($requestId===''){
-            $this->terminal($id,'missing_group_reference');
-            return array('state'=>'failed','id'=>$id,'reason'=>'missing_group_reference');
-        }
-        $this->repository->update($id,array('state'=>WhatsAppGroupPolicy::STATE_AWAITING,'request_id'=>$requestId,'updated_at'=>$now));
-        return array('state'=>'awaiting_webhook','id'=>$id,'request_id'=>$requestId);
+        // A successful create with an empty body is normal: Meta reports the identifiers in the
+        // asynchronous webhook. Wait for it (matching a unique subject if needed) instead of
+        // marking the create failed or sending a second create.
+        $this->repository->markAwaiting($id,$requestId!==''?$requestId:null,$now);
+        $fresh=$this->repository->byId($id);
+        return array('state'=>$fresh?(string)$fresh->state:'awaiting_webhook','id'=>$id,'request_id'=>$requestId);
     }
 
     /** Apply one canonical group_lifecycle_update entry from the verified webhook. */
@@ -89,7 +91,9 @@ final class WhatsAppBookingGroupService {
         $invite=trim((string)($group['invite_link']??''));
         $row=$requestId!==''?$this->repository->byRequestId($requestId):null;
         if(!$row&&$groupId!=='')$row=$this->repository->byGroupId($groupId);
-        if(!$row&&$subject!=='')$row=$this->repository->pendingBySubject($subject);
+        // A create response may omit identifiers, so a subject fallback is allowed only when one
+        // pending confirmation owns it. Two learners with the same name never swap groups.
+        if(!$row&&$subject!=='')$row=$this->repository->uniquePendingBySubject($subject);
         if(!$row)return array('state'=>'ignored','reason'=>'group_not_known');
         $id=(int)$row->id;
         $errors=(array)($group['errors']??array());
@@ -145,7 +149,10 @@ final class WhatsAppBookingGroupService {
             if(!$welcome['ok']){
                 $welcomeTemplate=trim($this->setting('groups_welcome_template_name'));
                 $welcomeLanguage=trim($this->setting('groups_welcome_template_language'));
-                if($welcomeTemplate!==''&&$welcomeLanguage!=='')$welcome=$this->client->welcomeTemplate($groupId,$welcomeTemplate,$welcomeLanguage);
+                if($welcomeTemplate!==''&&$welcomeLanguage!==''){
+                    $params=WhatsAppGroupPolicy::welcomeTemplateParameters((string)$context->student_name,(string)$context->teacher_name,(string)$context->local_wall_date,(string)$context->local_wall_time,(string)$context->schedule_timezone,$join);
+                    $welcome=$this->client->welcomeTemplate($groupId,$welcomeTemplate,$welcomeLanguage,$params);
+                }
             }
             $this->repository->update((int)$row->id,array('welcome_state'=>$welcome['ok']?'sent':$welcome['error'],'updated_at'=>gmdate('Y-m-d H:i:s')));
         }
@@ -161,7 +168,7 @@ final class WhatsAppBookingGroupService {
 
     private function terminal(int $id,string $code):void{
         $code=WhatsAppGroupPolicy::safeError($code);
-        $this->repository->update($id,array('state'=>WhatsAppGroupPolicy::STATE_FAILED,'last_error_code'=>$code,'next_attempt_at'=>null,'updated_at'=>gmdate('Y-m-d H:i:s')));
+        if(!$this->repository->markFailed($id,$code,gmdate('Y-m-d H:i:s')))return;
         $row=$this->repository->byId($id);if($row)$this->notifyAdminOnce($row,$code);
     }
 

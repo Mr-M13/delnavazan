@@ -77,6 +77,18 @@ final class WhatsAppGroupPolicy {
         return self::limit(implode("\n",$lines),4000);
     }
 
+    /**
+     * Positional body parameters for an approved welcome template:
+     * student, teacher, lesson date/time with timezone, Google Meet URI.
+     *
+     * @return array<int,string>
+     */
+    public static function welcomeTemplateParameters(string $student,string $teacher,string $wallDate,string $wallTime,string $timezone,string $joinUri):array{
+        $when=trim(trim($wallDate).' '.substr(trim($wallTime),0,5));
+        if($timezone!=='')$when=trim($when.' ('.$timezone.')');
+        return array(trim($student),trim($teacher),$when,trim($joinUri));
+    }
+
     public static function retryableHttp(int $status):bool{
         return $status===0||$status===408||$status===409||$status===425||$status===429||$status>=500;
     }

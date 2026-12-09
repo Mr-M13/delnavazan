@@ -30,6 +30,14 @@ final class MetaGroupsWebhookController {
         $challenge=(string)$request->get_param('hub_challenge');
         $expected=self::setting('verify_token');
         if($mode!=='subscribe'||$expected===''||!hash_equals($expected,$token))return new \WP_REST_Response(array('status'=>'forbidden'),403);
+        // Meta expects the challenge as raw text, not as a JSON string. Returning it through the
+        // REST serializer would emit `"<challenge>"` with JSON quotes and fail verification.
+        if(!headers_sent()){
+            status_header(200);
+            header('Content-Type: text/plain; charset=utf-8');
+            echo $challenge;
+            exit;
+        }
         return new \WP_REST_Response($challenge,200);
     }
 

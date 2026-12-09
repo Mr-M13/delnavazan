@@ -171,7 +171,12 @@ is optional strict parity. Docker is required only for the runtime suites.
   CI installs when a test needs them (`pdo_sqlite`, `sqlite3`, `curl`, `mbstring`). The contract
   list in `.github/workflows/pr-runtime-gate.yml` is the authoritative set. The notification
   remediation gate includes `php platform/tests/notification-template-readiness-contract.php`
-  beside the notification management contracts. The booking reliability gate also includes the
+  beside the notification management contracts. The Meta WhatsApp booking-group surface is covered
+  by `php platform/tests/whatsapp-booking-groups-contract.php` and
+  `php platform/tests/whatsapp-booking-groups-unit.php`: the confirmed-intro action is emitted only
+  after the booking transaction commits, the per-confirmation ledger is unique, retries are bounded,
+  the group lifecycle webhook is signature-verified, and the invite/welcome delivery records its own
+  state without claiming that Meta can add participants directly. The booking reliability gate also includes the
   host-only `php platform/tests/booking-allocation-workload-unit.php`,
   `php platform/tests/booking-engine-capacity-unit.php`,
   `php platform/tests/booking-engine-scenario-date-unit.php` and

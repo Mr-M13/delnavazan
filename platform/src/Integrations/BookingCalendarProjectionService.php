@@ -332,7 +332,9 @@ final class BookingCalendarProjectionService {
             $this->repository->updateConfirmation((int)$row->id,(int)$row->version,array('state'=>'confirmed','provider_event_digest'=>ProviderIntegrationIdempotency::subject($reference,'calendar_event'),'failure_reason_code'=>null,'attempt_count'=>(int)$row->attempt_count+1,'next_attempt_at'=>null,'confirmed_at'=>$now,'updated_at'=>$now,'updated_by'=>$actor));
             $this->repository->transitionDelivery((int)$delivery->id,'accepting','confirmed',$now);$this->repository->closeRequest((int)$delivery->booking_request_id,'teacher_confirmed',$now,$actor);
             if(!$this->repository->notificationForDeliveryKind((int)$delivery->id,'confirmed'))$this->repository->insertNotification(array('uid'=>Identifier::uid(),'delivery_id'=>(int)$delivery->id,'confirmation_id'=>(int)$row->id,'notification_kind'=>'confirmed','state'=>'queued','attempt_count'=>0,'next_attempt_at'=>$now,'lease_token_digest'=>null,'lease_expires_at'=>null,'last_error_code'=>null,'handed_off_at'=>null,'created_at'=>$now,'updated_at'=>$now));
-            $this->repository->commit();return array('confirmation_id'=>(int)$row->id,'state'=>'confirmed','idempotent'=>false);
+            $this->repository->commit();
+            try{do_action('dzn_booking_confirmed',(int)$delivery->id,(int)$row->id);}catch(\Throwable){}
+            return array('confirmation_id'=>(int)$row->id,'state'=>'confirmed','idempotent'=>false);
         }catch(\Throwable $error){$this->repository->rollback();throw $error;}
     }
 

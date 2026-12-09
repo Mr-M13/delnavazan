@@ -145,6 +145,7 @@ add_action( 'plugins_loaded', static function () {
 	Delnavazan\Platform\Portals\IntroLessonLifecycleController::register();
 	Delnavazan\Platform\Integrations\LessonRescheduleWorker::register();
 	Delnavazan\Platform\Integrations\BookingCalendarProjectionWorker::register();
+	Delnavazan\Platform\Integrations\WhatsAppGroups\WhatsAppBookingGroupWorker::register();
 	Delnavazan\Platform\Integrations\ChatGptAdsConversionWorker::register();
 	Delnavazan\Platform\Integrations\MetaPixel::register();
 	Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::register();
@@ -199,6 +200,7 @@ add_action( 'rest_api_init', array( 'Delnavazan\\Platform\\Public\\BookingAvaila
 add_action( 'rest_api_init', array( 'Delnavazan\\Platform\\Public\\BookingDayAvailabilityRestController', 'register' ) );
 add_action( 'rest_api_init', array( 'Delnavazan\\Platform\\Integrations\\Payment\\Stripe\\StripeWebhookController', 'register' ) );
 add_action( 'rest_api_init', array( 'Delnavazan\\Platform\\Integrations\\Notifications\\TelnyxWebhookController', 'register' ) );
+add_action( 'rest_api_init', array( 'Delnavazan\\Platform\\Integrations\\WhatsAppGroups\\MetaGroupsWebhookController', 'register' ) );
 add_action( 'rest_api_init', array( 'Delnavazan\\Platform\\Portals\\PortalPublicActionController', 'register' ) );
 // Retired LiveKit REST endpoints (token + webhook) are intentionally not registered.
 add_action( 'rest_api_init', array( 'Delnavazan\\Platform\\Core\\Application\\Recording\\RecordingServiceRestController', 'register' ) );

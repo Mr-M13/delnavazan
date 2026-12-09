@@ -90,6 +90,7 @@ final class StudentWorkspaceController {
             echo '<td>' . esc_html((string) $student->absence_label) . '</td>';
             echo '<td>' . ($canNotify ? self::deliveryBadge((string) $student->notification_label, (string) $student->notification_state) : '<span class="dzn-muted">Restricted</span>') . '<br><small>Last activity ' . esc_html((string) $student->last_activity_label) . '</small></td>';
             echo '<td class="dzn-students__row-actions"><div class="dzn-row-actions"><a class="button" href="' . esc_url($url) . '">Manage</a>';
+            echo SupportViewController::button('student', (int) $student->id, admin_url('admin.php?page=' . self::PAGE . '&id=' . (int) $student->id));
             if ((string) ($student->archived_at ?? '') !== '' || (string) ($student->status ?? '') === 'archived') {
                 RecordActionRenderer::renderSelected('student', $student, self::PAGE, array('student-restore'));
             } else {

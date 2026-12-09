@@ -89,6 +89,8 @@ $fail( str_contains( $permissions, "array('manage_options'), true" ), 'The suppo
 
 /* The button exists at the top of the Student and Teacher records and in the CRM row. */
 $fail( str_contains( $studentScreen, "SupportViewController::button('student'" ), 'The Student record must offer a Support view button' );
+$fail( str_contains( $studentScreen, "SupportViewController::button('student', (int) \$student->id" ), 'The Student list row must offer a Support view button beside Manage' );
+$fail( str_contains( $controller, 'formtarget="_blank"' ), 'The Support view must open in a new window' );
 $fail( str_contains( $teacherScreen, 'SupportViewController::button(' ) && str_contains( $teacherScreen, "'teacher'" ), 'The Teacher record must offer a Support view button' );
 $fail( str_contains( $directory, 'SupportViewController::button(' ), 'The CRM row must offer a Support view button' );
 $fail( str_contains( $refusals, 'portal_support_view_active' ) && str_contains( $refusals, 'support_view_target_not_linked' ), 'Every support refusal must have an operator sentence' );

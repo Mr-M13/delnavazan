@@ -42,6 +42,15 @@ $require(!str_contains($controller, "'open'"), 'The retired Open-record handoff 
 foreach (array('create_intro', 'cancel_intro', 'reschedule_intro', 'allocate_intro') as $operation) {
     $require(str_contains($controller, $operation), 'Missing Academy command: ' . $operation);
 }
+// Three continuation commands on a completed introduction, each through its existing authority.
+foreach (array('start_enrolment', 'resend_payment_link', 'decline_continuation') as $operation) {
+    $require(str_contains($controller, $operation), 'Missing completed-introduction command: ' . $operation);
+}
+$require(str_contains($commands, 'PostIntroContinuationService') && str_contains($commands, 'continueAsAdministrator'), 'Start enrolment must reuse the administrator continuation authority');
+$require(str_contains($commands, 'PostIntroNotificationAdministrationService') && str_contains($commands, 'resendPaymentLink('), 'Resend must reuse the payment-link notification authority');
+$require(str_contains($commands, 'CanonicalContinuationService') && str_contains($commands, 'stopContinuationAsAdministrator'), 'Not converted must be the canonical continuation decision, not a private flag');
+$require(str_contains($commands, "post_intro.declined"), 'A staff decline must write its own audit evidence');
+$require(str_contains($commands, "'payment_mode' => 'pending'"), 'Starting an enrolment must never claim a payment');
 $require(str_contains($commands, 'AdministratorIntroBookingService'), 'Create must reuse the administrator introduction booking authority');
 $require(str_contains($commands, 'academy-create:'), 'Create must key its own idempotent creation command');
 $require(str_contains($commands, 'administratorTotalOverrideReschedule'), 'Reschedule must use the total-override lifecycle path');
@@ -67,6 +76,7 @@ foreach (array(
     '<th scope="col">Instrument</th>',
     '<th scope="col">Teacher</th>',
     '<th scope="col">Booked time</th>',
+    '<th scope="col">Lapsed</th>',
     '<th scope="col">Next class</th>',
     '<th scope="col">Term</th>',
     '<th scope="col">Term no.</th>',
@@ -89,18 +99,26 @@ $require(str_contains($view, '<details class="dzn-academy-section dzn-academy-pa
 $require(substr_count($view, '<details') === 1, 'Past introductions must be the only collapsed introduction section');
 $require(str_contains($view, "array('Teacher'") && str_contains($view, "array('Student'") && str_contains($view, "array('Academy'"), 'Every time must render Teacher, Student and Academy clocks');
 $require(str_contains($view, '<dialog id="dzn-academy-reschedule"') && str_contains($view, '<dialog id="dzn-academy-allocate"'), 'Reschedule and Allocate must open in-page dialogs');
-$require(!str_contains($view, 'target="_blank"') && !str_contains($view, 'window.open'), 'Commands must not open a new window');
+$require(!str_contains($view, 'window.open'), 'Commands must not open a new window');
+$require(substr_count($view, 'target="_blank"') === 1 && str_contains($view, 'target="_blank" rel="noopener noreferrer"'), 'Only the WhatsApp message link may leave the page, and it must be isolated from the opener');
 $require(str_contains($view, 'name="local_date"') && str_contains($view, 'name="local_time"') && str_contains($view, 'name="timezone"'), 'Reschedule must collect a new date, time and timezone');
+$require(str_contains($view, '<dialog id="dzn-academy-enrol"') && str_contains($view, '<dialog id="dzn-academy-decline"') && str_contains($view, '<dialog id="dzn-academy-whatsapp"'), 'The completed-introduction commands must open in-page dialogs');
+$require(str_contains($view, 'name="plan_kind"') && str_contains($view, 'name="note"'), 'Starting an enrolment and closing the continuation must collect their attestation');
+$require(str_contains($view, '{{name}}') && str_contains($view, '{{teacher}}') && str_contains($view, '{{course}}') && str_contains($view, '{{portal_url}}'), 'The WhatsApp message must keep its reviewed placeholders');
+$require(str_contains($js, 'wa.me/') && str_contains($js, 'encodeURIComponent'), 'The message must open in WhatsApp with the text prefilled');
+$require(str_contains($service, 'continuation_decision') && str_contains($service, 'preparation_uid'), 'The row must carry the continuation state the commands act on');
 $require(str_contains($view, 'name="teacher_id"'), 'Allocate must collect a Teacher');
 $require(str_contains($js, 'showModal()'), 'The Academy script must open the in-page dialog');
 $require(str_contains($js, 'data-start-utc'), 'The reschedule dialog must prefill from the booked instant');
 $require(str_contains($css, '.dzn-academy-table') && str_contains($css, '.dzn-academy-past') && str_contains($css, '.dzn-academy-dialog'), 'Academy styles must be scoped to the new page');
 
 $classify = static fn(array $row): string => \Delnavazan\Platform\Core\Application\AcademyTabReadService::classify($row, '2026-12-08 12:00:00');
-$base = array('converted' => false, 'intro_outcome' => '', 'preparation_state' => '', 'confirmation_state' => 'confirmed', 'starts_at_utc' => '2026-12-09 10:00:00', 'ends_at_utc' => '2026-12-09 11:00:00');
+$base = array('converted' => false, 'intro_outcome' => '', 'preparation_state' => '', 'confirmation_state' => 'confirmed', 'starts_at_utc' => '2026-12-09 10:00:00', 'ends_at_utc' => '2026-12-09 11:00:00', 'continuation_decision' => '');
 $cases = array(
     'converted' => array(array('converted' => true), 'converted'),
     'delivered waiting payment' => array(array('intro_outcome' => 'delivered', 'preparation_state' => 'prepared'), 'completed'),
+    'delivered with open continuation' => array(array('intro_outcome' => 'delivered', 'preparation_state' => 'prepared', 'continuation_decision' => 'continue'), 'completed'),
+    'delivered with recorded decline' => array(array('intro_outcome' => 'delivered', 'preparation_state' => 'prepared', 'continuation_decision' => 'not_continuing'), 'past'),
     'delivered payment received' => array(array('intro_outcome' => 'delivered', 'preparation_state' => 'payment_received'), 'completed'),
     'delivered without continuation' => array(array('intro_outcome' => 'delivered'), 'past'),
     'delivered expired continuation' => array(array('intro_outcome' => 'delivered', 'preparation_state' => 'expired'), 'past'),

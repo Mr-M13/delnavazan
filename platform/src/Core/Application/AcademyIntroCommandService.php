@@ -3,6 +3,7 @@ namespace Delnavazan\Platform\Core\Application;
 
 use Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository;
 use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalLessonScheduleRepository;
+use Delnavazan\Platform\Core\Infrastructure\Repository\PostIntroRepository;
 use Delnavazan\Platform\Core\Support\Identifier;
 
 /**
@@ -22,6 +23,16 @@ final class AcademyIntroCommandService {
         'dzn_manage_teacher_availability_assent',
         'dzn_override_canonical_lesson_schedule_availability',
     );
+    /** The administrator continuation the Enrolment desk already uses to open the payment step. */
+    public const ENROLMENT_CAPS = array(
+        'dzn_manage_booking_request_coordination',
+        'dzn_manage_post_intro_automation',
+        'dzn_finalize_service_arrangements',
+        'dzn_convert_service_arrangements_to_enrolments',
+        'dzn_issue_commercial_offers',
+    );
+    public const RESEND_CAPS = array('dzn_manage_post_intro_automation');
+    public const DECLINE_CAPS = array('dzn_manage_canonical_continuation');
 
     private string $p;
 
@@ -40,6 +51,34 @@ final class AcademyIntroCommandService {
             if (!current_user_can($capability)) return false;
         }
         return true;
+    }
+
+    public static function canStartEnrolment(): bool {
+        foreach (self::ENROLMENT_CAPS as $capability) {
+            if (!current_user_can($capability)) return false;
+        }
+        return true;
+    }
+
+    public static function canResendPaymentLink(): bool {
+        foreach (self::RESEND_CAPS as $capability) {
+            if (!current_user_can($capability)) return false;
+        }
+        return true;
+    }
+
+    public static function canDeclineContinuation(): bool {
+        foreach (self::DECLINE_CAPS as $capability) {
+            if (!current_user_can($capability)) return false;
+        }
+        return true;
+    }
+
+    /** @param list<string> $capabilities */
+    private static function requireAll(array $capabilities): void {
+        foreach ($capabilities as $capability) {
+            if (!current_user_can($capability)) throw new \RuntimeException('Unauthorized');
+        }
     }
 
     /**
@@ -326,6 +365,91 @@ final class AcademyIntroCommandService {
         );
     }
 
+    /**
+     * Open the post-intro enrolment and queue the payment link.
+     *
+     * This is the same administrator continuation the Enrolment desk uses: it records the
+     * agreement, the arrangement and the canonical continuation, then issues the offer and the
+     * payment obligation. No class, no charge and no verified payment is created here.
+     *
+     * @return array<string,mixed>
+     */
+    public function startEnrolment(int $requestId, string $planKind, string $note): array {
+        self::requireAll(self::ENROLMENT_CAPS);
+        if ($requestId < 1) throw new \InvalidArgumentException('Choose a completed introduction first.');
+        $note = trim($note);
+        if ($note === '' || mb_strlen($note) > 1000) throw new \InvalidArgumentException('Record what was agreed and by whom before opening the payment step.');
+        $planKind = $planKind === 'two_instalments' ? 'two_instalments' : 'full';
+        $preparation = (new PostIntroRepository())->preparationByBooking($requestId);
+        if (!$preparation) throw new \InvalidArgumentException('post_intro_invitation_not_found');
+        $result = (new PostIntroContinuationService())->continueAsAdministrator(
+            (string) $preparation->uid,
+            (int) get_current_user_id(),
+            array('plan_kind' => $planKind, 'payment_mode' => 'pending', 'note' => $note)
+        );
+        $state = (string) ($result['state'] ?? 'unknown');
+        return $result + array(
+            'message' => 'The enrolment was opened (' . $state . '). The offer is issued and the payment link is queued; '
+                . 'no class exists until the payment is verified. The Student chooses full payment or instalments in their account.',
+        );
+    }
+
+    /**
+     * Re-queue the existing post-intro payment link.
+     *
+     * The notification authority owns the transport policy: it refuses a second send inside
+     * 24 hours, a Student decision and a verified payment, and it never claims delivery.
+     *
+     * @return array<string,mixed>
+     */
+    public function resendPaymentLink(int $requestId): array {
+        self::requireAll(self::RESEND_CAPS);
+        if ($requestId < 1) throw new \InvalidArgumentException('Choose a completed introduction first.');
+        $key = 'academy-resend:' . $requestId . ':' . (int) get_current_user_id() . ':'
+            . (function_exists('wp_generate_uuid4') ? wp_generate_uuid4() : uniqid('academy', true));
+        $result = (new PostIntroNotificationAdministrationService())->resendPaymentLink($requestId, $key);
+        return $result + array(
+            'message' => 'The payment link is queued again. Delivery is not confirmed until transport evidence exists.',
+        );
+    }
+
+    /**
+     * Record that the Student is not continuing, through the canonical continuation authority.
+     *
+     * This is the same decision the Student can record in the portal, written with the
+     * administrator attestation. It releases any held first regular slot, closes the case and
+     * keeps the append-only decision history; it never deletes an introduction.
+     *
+     * @return array<string,mixed>
+     */
+    public function declineContinuation(int $requestId, string $note): array {
+        self::requireAll(self::DECLINE_CAPS);
+        if ($requestId < 1) throw new \InvalidArgumentException('Choose a completed introduction first.');
+        $note = trim($note);
+        if (mb_strlen($note) < 3 || mb_strlen($note) > 500) throw new \InvalidArgumentException('Record why the introduction is not converting (3 to 500 characters).');
+        $preparation = (new PostIntroRepository())->preparationByBooking($requestId);
+        $lessonId = $preparation ? (int) ($preparation->intro_lesson_id ?? 0) : 0;
+        if ($lessonId < 1) $lessonId = $this->introLessonId($requestId);
+        if ($lessonId < 1) throw new \InvalidArgumentException('introductory_lesson_required');
+        $key = 'academy-decline:' . $requestId . ':' . $lessonId . ':' . (int) get_current_user_id();
+        $result = (new CanonicalContinuationService())->stopContinuationAsAdministrator(
+            $lessonId,
+            array(
+                'evidence_channel' => 'staff_record',
+                'evidence_at' => gmdate('Y-m-d H:i:s'),
+                'evidence_reference' => trim('academy-decline:' . $requestId . ':' . $note),
+            ),
+            $key
+        );
+        $this->auditDecline($requestId, $lessonId, $note);
+        $already = !empty($result['already_closed']);
+        return $result + array(
+            'message' => $already
+                ? 'This introduction was already recorded as not converting.'
+                : 'The introduction was recorded as not converting and it left the Completed list.',
+        );
+    }
+
     /** @return list<array{id:int,name:string,reference:string,email:string,timezone:string}> */
     public static function studentOptions(int $limit = 300): array {
         global $wpdb;
@@ -464,6 +588,45 @@ final class AcademyIntroCommandService {
             'occurred_at' => $now,
         ));
         if ($inserted === false) throw new \RuntimeException('intro_allocation_audit_write_failed');
+    }
+
+    /** The canonical introductory lesson for one booking request, when the preparation has no link. */
+    private function introLessonId(int $requestId): int {
+        global $wpdb;
+        return (int) $wpdb->get_var($wpdb->prepare(
+            "SELECT id FROM {$this->p}lessons
+              WHERE booking_request_id=%d AND lesson_type='introductory' AND archived_at IS NULL
+              ORDER BY id DESC LIMIT 1",
+            $requestId
+        ));
+    }
+
+    /** Append-only operator evidence for a staff-recorded decline. */
+    private function auditDecline(int $requestId, int $lessonId, string $note): void {
+        global $wpdb;
+        $key = 'academy-decline:' . $requestId . ':' . $lessonId . ':' . hash('sha256', $note);
+        $digest = hash_hmac('sha256', $key, function_exists('wp_salt') ? wp_salt('dzn_platform_audit') : 'dzn-platform-audit');
+        $existing = $wpdb->get_var($wpdb->prepare(
+            "SELECT id FROM {$this->p}platform_audit_events WHERE idempotency_key=%s",
+            $digest
+        ));
+        if ($existing !== null) return;
+        $inserted = $wpdb->insert($this->p . 'platform_audit_events', array(
+            'aggregate_type' => 'booking_request',
+            'aggregate_id' => $requestId,
+            'event_type' => 'post_intro.declined',
+            'actor_type' => 'administrator',
+            'actor_id' => (int) get_current_user_id(),
+            'reason_code' => 'staff_record',
+            'safe_detail' => function_exists('wp_json_encode') ? wp_json_encode(array(
+                'intro_lesson_id' => $lessonId,
+                'note' => $note,
+                'recorded_by' => (int) get_current_user_id(),
+            )) : json_encode(array('intro_lesson_id' => $lessonId)),
+            'idempotency_key' => $digest,
+            'occurred_at' => gmdate('Y-m-d H:i:s'),
+        ));
+        if ($inserted === false) throw new \RuntimeException('intro_decline_audit_write_failed');
     }
 
     private static function teacherName(object $teacher): string {

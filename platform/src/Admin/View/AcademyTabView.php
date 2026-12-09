@@ -14,12 +14,71 @@ use Delnavazan\Platform\Core\Application\AcademyClock;
  */
 final class AcademyTabView {
     /**
+     * The reviewed continuation message. It is composed in the page and handed to
+     * WhatsApp; nothing here sends a notification or claims delivery.
+     */
+    private const WHATSAPP_TEMPLATE = <<<'TXT'
+# دلنوازان | آماده‌اید یادگیری موسیقی را ادامه دهید؟
+
+درود {{name}} عزیز،
+
+خوشحالیم که جلسه آشنایی شما با استاد {{teacher}} برای کلاس «{{course}}» برگزار شد.
+
+اگر مایل به ادامه همکاری با همین مدرس هستید، می‌توانید به‌راحتی ثبت‌نام خود را تکمیل کنید.
+
+### مراحل ثبت‌نام و شروع کلاس‌ها
+
+**۱. ورود به حساب کاربری**
+
+از طریق لینک زیر وارد حساب کاربری خود شوید و به بخش پرداخت بروید:
+
+{{portal_url}}
+
+**۲. انتخاب روش پرداخت**
+
+شما می‌توانید هزینه دوره ۱۲ جلسه‌ای را به یکی از دو روش زیر پرداخت کنید:
+
+- پرداخت کامل هزینه دوره ۱۲ جلسه‌ای
+- پرداخت هزینه دوره در دو قسط
+
+**۳. فعال شدن دوره و برنامه کلاس‌ها**
+
+بلافاصله پس از تکمیل پرداخت، دوره جدید شما به‌صورت خودکار در حساب کاربری فعال می‌شود و فهرست ۱۲ جلسه در اختیارتان قرار می‌گیرد.
+
+### برنامه کلاس‌های شما
+
+کلاس‌های دوره جدید به‌صورت پیش‌فرض با همان مدرس، در همان روز و ساعت جلسه آشنایی برنامه‌ریزی می‌شوند.
+
+اگر بخواهید روز یا ساعت کلاس را تغییر دهید، می‌توانید مستقیماً با مدرس خود هماهنگ کنید.
+
+### همراه شما در طول دوره
+
+- در هر دوره ۱۲ جلسه‌ای، امکان استفاده از دو جلسه جبرانی را دارید.
+- جلسات جبرانی استفاده‌نشده به دوره بعد منتقل نمی‌شوند.
+- اگر درباره برنامه کلاس‌ها، ثبت‌نام، پرداخت یا هر موضوع دیگری سؤالی داشتید، می‌توانید مستقیماً با پشتیبانی دلنوازان در ارتباط باشید.
+
+**برای تکمیل ثبت‌نام و شروع دوره، از اینجا وارد حساب کاربری خود شوید:**
+
+{{portal_url}}
+
+اگر در هر مرحله به راهنمایی نیاز داشتید یا سؤالی دارید، از طریق واتساپ با ما در ارتباط باشید. با خوشحالی کمکتان می‌کنیم.
+
+[مشاهده شرایط و قوانین کامل دوره](https://delnavazan.com/)
+
+با مهر،
+تیم دلنوازان
+
+دلنوازان؛ پلی برای یادگیری موسیقی ایرانی برای ایرانیان دور از وطن
+TXT;
+
+    /**
      * @param array<string,mixed>|null $intros null when the actor may not read introductions
      * @param list<array<string,mixed>>|null $enrolments null when the actor may not read enrolments
      * @param array{message:string,error:bool}|null $notice
      * @param list<array{id:int,name:string,reference:string,timezone:string}> $teachers
      * @param list<array{id:int,name:string,reference:string,email:string,timezone:string}> $students
      * @param list<array{id:int,name:string,reference:string,instrument:string}> $courses
+     * @param array{start?:bool,resend?:bool,decline?:bool} $completion
      */
     public static function render(
         ?array $intros,
@@ -29,11 +88,15 @@ final class AcademyTabView {
         bool $canCancel = false,
         bool $canOverride = false,
         array $students = array(),
-        array $courses = array()
+        array $courses = array(),
+        array $completion = array()
     ): void {
         $academyZone = AcademyClock::identifier();
         $booked = $intros !== null ? (array) ($intros['booked'] ?? array()) : array();
+        $completedRows = $intros !== null ? (array) ($intros['completed'] ?? array()) : array();
         $zones = self::timezones($booked, $academyZone);
+        $hasCompletion = !empty($completion['start']) || !empty($completion['resend']) || !empty($completion['decline']);
+        $completion['message'] = $completedRows && ($canOverride || $canCancel || $hasCompletion);
 
         echo '<div class="wrap dzn-academy">';
         echo '<header class="dzn-academy__head"><div class="dzn-academy__intro">';
@@ -69,11 +132,15 @@ final class AcademyTabView {
             self::introSection(
                 'completed',
                 'Completed introductions',
-                'The introduction is delivered and the continuation still needs a payment or activation decision.',
-                (array) ($intros['completed'] ?? array()),
+                'The introduction is delivered and the continuation still needs a payment or activation decision. The lapsed count is the time since it ended.',
+                $completedRows,
                 (int) ($counts['completed'] ?? 0),
                 $academyZone,
-                false
+                true,
+                false,
+                false,
+                false,
+                $completion
             );
             self::pastSection((array) ($intros['past'] ?? array()), (int) ($counts['past'] ?? 0), $academyZone);
         }
@@ -82,15 +149,15 @@ final class AcademyTabView {
             self::enrolmentSection($enrolments, $academyZone);
         }
 
-        if ($intros !== null && ($canOverride || ($booked && $canCancel))) {
-            self::modals($academyZone, $teachers, $zones, $canCancel, $canOverride, $students, $courses);
+        if ($intros !== null && ($canOverride || ($booked && $canCancel) || !empty($completion['message']))) {
+            self::modals($academyZone, $teachers, $zones, $canCancel, $canOverride, $students, $courses, $completedRows ? $completion : array());
         }
 
         echo '</div>';
     }
 
     /** @param list<array<string,mixed>> $rows */
-    private static function introSection(string $key, string $title, string $lede, array $rows, int $count, string $academyZone, bool $withActions, bool $canCancel = false, bool $canOverride = false, bool $withCreate = false): void {
+    private static function introSection(string $key, string $title, string $lede, array $rows, int $count, string $academyZone, bool $withActions, bool $canCancel = false, bool $canOverride = false, bool $withCreate = false, array $completion = array()): void {
         echo '<section class="dzn-academy-section" aria-labelledby="dzn-academy-' . esc_attr($key) . '-title">';
         echo '<div class="dzn-academy-section__head"><div><h2 id="dzn-academy-' . esc_attr($key) . '-title">' . esc_html($title) . ' <span class="dzn-academy-count">' . esc_html((string) $count) . '</span></h2><p>' . esc_html($lede) . '</p></div>';
         if ($withCreate) {
@@ -105,7 +172,7 @@ final class AcademyTabView {
         echo '<caption class="screen-reader-text">' . esc_html($title) . ', newest first.</caption>';
         self::introHead();
         echo '<tbody>';
-        foreach ($rows as $row) self::introRow($row, $academyZone, $withActions, $canCancel, $canOverride);
+        foreach ($rows as $row) self::introRow($row, $academyZone, $withActions, $canCancel, $canOverride, $key === 'completed', $completion);
         echo '</tbody></table></div></section>';
     }
 
@@ -129,12 +196,12 @@ final class AcademyTabView {
     private static function introHead(): void {
         echo '<thead><tr>';
         echo '<th scope="col">Student</th><th scope="col">Intake date</th><th scope="col">Instrument</th><th scope="col">Teacher</th>';
-        echo '<th scope="col">Booked time</th><th scope="col"><span class="screen-reader-text">Actions</span></th>';
+        echo '<th scope="col">Booked time</th><th scope="col">Lapsed</th><th scope="col"><span class="screen-reader-text">Actions</span></th>';
         echo '</tr></thead>';
     }
 
     /** @param array<string,mixed> $row */
-    private static function introRow(array $row, string $academyZone, bool $withActions, bool $canCancel = false, bool $canOverride = false): void {
+    private static function introRow(array $row, string $academyZone, bool $withActions, bool $canCancel = false, bool $canOverride = false, bool $completed = false, array $completion = array()): void {
         $studentReference = (string) ($row['student_reference'] ?? '');
         if ($studentReference === '') $studentReference = (string) ($row['request_reference'] ?? '');
         $teacherReference = (string) ($row['teacher_reference'] ?? '');
@@ -167,8 +234,69 @@ final class AcademyTabView {
                 array('Academy', $academyZone),
             )
         ) . '</td>';
-        echo '<td data-label="Action" class="dzn-academy-action-cell">' . ($withActions ? self::introActions($row, $academyZone, $canCancel, $canOverride) : '<span class="dzn-academy-muted" aria-label="No action available">—</span>') . '</td>';
+        echo '<td data-label="Lapsed" class="dzn-academy-num">' . self::lapsed((string) ($row['ends_at_utc'] ?? '')) . '</td>';
+        echo '<td data-label="Action" class="dzn-academy-action-cell">' . ($withActions ? ($completed ? self::completedActions($row, $completion) : self::introActions($row, $academyZone, $canCancel, $canOverride)) : '<span class="dzn-academy-muted" aria-label="No action available">—</span>') . '</td>';
         echo '</tr>';
+    }
+
+    /** Whole days since the introduction ended. Empty while it is still ahead. */
+    private static function lapsed(string $endsUtc): string {
+        if ($endsUtc === '') return '<span class="dzn-academy-muted">—</span>';
+        try {
+            $ends = new \DateTimeImmutable($endsUtc, new \DateTimeZone('UTC'));
+        } catch (\Throwable) {
+            return '<span class="dzn-academy-muted">—</span>';
+        }
+        $seconds = time() - $ends->getTimestamp();
+        if ($seconds < 0) return '<span class="dzn-academy-muted">—</span>';
+        $days = (int) floor($seconds / 86400);
+        if ($days === 0) return '<span class="dzn-academy-lapsed">Today</span>';
+        return '<span class="dzn-academy-lapsed">' . esc_html((string) $days) . ' d</span>';
+    }
+
+    /**
+     * The completed-introduction commands: open the enrolment and the payment link,
+     * re-send that link, close the continuation, or compose the WhatsApp message.
+     *
+     * @param array<string,mixed> $row
+     * @param array{start?:bool,resend?:bool,decline?:bool} $completion
+     */
+    private static function completedActions(array $row, array $completion): string {
+        $requestId = (int) ($row['request_id'] ?? 0);
+        if ($requestId < 1) return '<span class="dzn-academy-muted">Unavailable</span>';
+        $student = (string) ($row['student_name'] ?? 'this Student');
+        $html = '';
+        if (!empty($completion['start'])) {
+            $html .= '<button type="button" class="button button-small button-primary" data-dzn-academy-open="enrol"'
+                . ' data-request-id="' . esc_attr((string) $requestId) . '"'
+                . ' data-student="' . esc_attr($student) . '"'
+                . ' aria-label="' . esc_attr('Start enrolment for ' . $student) . '">Start enrolment</button>';
+        }
+        if (!empty($completion['resend'])) {
+            $html .= '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-academy-action">';
+            $html .= '<input type="hidden" name="action" value="' . esc_attr(AcademyTabController::ACTION) . '">';
+            $html .= '<input type="hidden" name="operation" value="resend_payment_link">';
+            $html .= '<input type="hidden" name="request_id" value="' . esc_attr((string) $requestId) . '">';
+            $html .= wp_nonce_field(AcademyTabController::ACTION, '_wpnonce', true, false);
+            $html .= '<button type="submit" class="button button-small" aria-label="' . esc_attr('Resend the payment link to ' . $student) . '">Resend link</button>';
+            $html .= '</form>';
+        }
+        if (!empty($completion['message'])) {
+            $html .= '<button type="button" class="button button-small" data-dzn-academy-open="whatsapp"'
+            . ' data-student="' . esc_attr($student) . '"'
+            . ' data-teacher="' . esc_attr((string) ($row['teacher_name'] ?? '')) . '"'
+            . ' data-course="' . esc_attr((string) ($row['course_name'] ?? '') !== '' ? (string) $row['course_name'] : (string) ($row['instrument_name'] ?? '')) . '"'
+            . ' data-phone="' . esc_attr((string) ($row['student_mobile'] ?? '')) . '"'
+            . ' data-portal="' . esc_attr(home_url('/student-portal/')) . '"'
+            . ' aria-label="' . esc_attr('Compose the WhatsApp message for ' . $student) . '">WhatsApp message</button>';
+        }
+        if (!empty($completion['decline'])) {
+            $html .= '<button type="button" class="button button-small dzn-academy-button--danger" data-dzn-academy-open="decline"'
+                . ' data-request-id="' . esc_attr((string) $requestId) . '"'
+                . ' data-student="' . esc_attr($student) . '"'
+                . ' aria-label="' . esc_attr('Mark the introduction for ' . $student . ' as not converted') . '">Not converted</button>';
+        }
+        return '<div class="dzn-academy-actions">' . $html . '</div>';
     }
 
     /** The intake instant — when the booking request was created — on the Academy clock. */
@@ -244,8 +372,9 @@ final class AcademyTabView {
      * @param list<array{id:int,name:string,reference:string,email:string,timezone:string}> $students
      * @param list<array{id:int,name:string,reference:string,instrument:string}> $courses
      * @param list<string> $zones
+     * @param array{start?:bool,resend?:bool,decline?:bool} $completion
      */
-    private static function modals(string $academyZone, array $teachers, array $zones, bool $canCancel, bool $canOverride, array $students = array(), array $courses = array()): void {
+    private static function modals(string $academyZone, array $teachers, array $zones, bool $canCancel, bool $canOverride, array $students = array(), array $courses = array(), array $completion = array()): void {
         if ($canOverride) {
             $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
             $academyNow = $now->setTimezone(new \DateTimeZone($academyZone));
@@ -350,6 +479,55 @@ final class AcademyTabView {
             echo '<p class="dzn-academy-dialog__hint">The Student and Teacher are notified, the provider event is retracted, and the cancellation is recorded. This cannot be undone from this page.</p>';
             echo '<div class="dzn-academy-dialog__actions"><button type="button" class="button" data-dzn-academy-close>Close</button><button type="submit" class="button button-primary dzn-academy-button--danger">Cancel introduction</button></div>';
             echo '</form></dialog>';
+        }
+
+        if (!empty($completion['start'])) {
+            echo '<dialog id="dzn-academy-enrol" class="dzn-academy-dialog" aria-labelledby="dzn-academy-enrol-title">';
+            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-academy-dialog__form">';
+            echo '<h2 id="dzn-academy-enrol-title">Start the enrolment</h2>';
+            echo '<p class="dzn-academy-dialog__target" data-dzn-academy-target>Open the post-intro continuation and queue the payment link.</p>';
+            echo '<input type="hidden" name="action" value="' . esc_attr(AcademyTabController::ACTION) . '">';
+            echo '<input type="hidden" name="operation" value="start_enrolment">';
+            echo '<input type="hidden" name="request_id" value="">';
+            echo wp_nonce_field(AcademyTabController::ACTION, '_wpnonce', true, false);
+            echo '<label class="dzn-academy-field"><span>Payment plan</span><select name="plan_kind">';
+            echo '<option value="full">Full payment for the 12-class course</option>';
+            echo '<option value="two_instalments">Two instalments</option>';
+            echo '</select></label>';
+            echo '<label class="dzn-academy-field"><span>Agreement note</span><textarea name="note" rows="3" required></textarea><small class="dzn-academy-field__hint">What was agreed, with whom and how. Recorded with the administrator attestation.</small></label>';
+            echo '<p class="dzn-academy-dialog__hint">This records the accepted arrangement, converts it through the canonical continuation and issues the commercial offer with a pending payment obligation. No class, no charge and no verified payment is created; the Student completes the payment in their own account.</p>';
+            echo '<div class="dzn-academy-dialog__actions"><button type="button" class="button" data-dzn-academy-close>Close</button><button type="submit" class="button button-primary">Start enrolment</button></div>';
+            echo '</form></dialog>';
+        }
+
+        if (!empty($completion['decline'])) {
+            echo '<dialog id="dzn-academy-decline" class="dzn-academy-dialog" aria-labelledby="dzn-academy-decline-title">';
+            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-academy-dialog__form">';
+            echo '<h2 id="dzn-academy-decline-title">Mark as not converted</h2>';
+            echo '<p class="dzn-academy-dialog__target" data-dzn-academy-target>Record that this introduction is not continuing.</p>';
+            echo '<input type="hidden" name="action" value="' . esc_attr(AcademyTabController::ACTION) . '">';
+            echo '<input type="hidden" name="operation" value="decline_continuation">';
+            echo '<input type="hidden" name="request_id" value="">';
+            echo wp_nonce_field(AcademyTabController::ACTION, '_wpnonce', true, false);
+            echo '<label class="dzn-academy-field"><span>Reason</span><textarea name="note" rows="3" required minlength="3" maxlength="500"></textarea><small class="dzn-academy-field__hint">3 to 500 characters. Recorded in the audit trail with your account.</small></label>';
+            echo '<p class="dzn-academy-dialog__hint">This writes the same not-continuing decision the Student can record in the portal, with your attestation. Any held first regular slot is released, the continuation closes, and the introduction moves to Past introductions. Nothing is deleted.</p>';
+            echo '<div class="dzn-academy-dialog__actions"><button type="button" class="button" data-dzn-academy-close>Close</button><button type="submit" class="button button-primary dzn-academy-button--danger">Mark as not converted</button></div>';
+            echo '</form></dialog>';
+        }
+
+        if (!empty($completion['message'])) {
+            echo '<dialog id="dzn-academy-whatsapp" class="dzn-academy-dialog dzn-academy-dialog--wide" aria-labelledby="dzn-academy-whatsapp-title">';
+            echo '<div class="dzn-academy-dialog__form">';
+            echo '<h2 id="dzn-academy-whatsapp-title">WhatsApp message</h2>';
+            echo '<p class="dzn-academy-dialog__target" data-dzn-academy-target>Compose the standard continuation message.</p>';
+            echo '<p class="dzn-academy-dialog__hint" data-dzn-academy-whatsapp-target></p>';
+            echo '<label class="dzn-academy-field"><span>Message</span><textarea rows="12" readonly data-dzn-academy-message-text></textarea></label>';
+            echo '<p class="dzn-academy-dialog__hint">This composes text only. Nothing is sent from here: the message opens in WhatsApp so you can check it and send it from your own account.</p>';
+            echo '<div class="dzn-academy-dialog__actions"><button type="button" class="button" data-dzn-academy-close>Close</button>';
+            echo '<button type="button" class="button" data-dzn-academy-copy>Copy message</button>';
+            echo '<a class="button button-primary" data-dzn-academy-whatsapp-link href="#" target="_blank" rel="noopener noreferrer">Open WhatsApp</a></div>';
+            echo '</div></dialog>';
+            echo '<template id="dzn-academy-whatsapp-template"><pre>' . esc_html(self::WHATSAPP_TEMPLATE) . '</pre></template>';
         }
     }
 

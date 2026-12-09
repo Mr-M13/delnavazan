@@ -174,6 +174,9 @@ final class AcademyTabReadService {
      */
     public static function classify(array $row, ?string $now = null): string {
         if (!empty($row['converted'])) return 'converted';
+        // A recorded continuation decision closes the case: the introduction is history,
+        // whether the Student declined in the portal or an administrator recorded it here.
+        if ((string) ($row['continuation_decision'] ?? '') === 'not_continuing') return 'past';
         $now = $now ?? gmdate('Y-m-d H:i:s');
         $outcome = (string) ($row['intro_outcome'] ?? '');
         if (in_array($outcome, array('student_no_show', 'teacher_cancelled', 'student_cancelled'), true)) {
@@ -243,19 +246,22 @@ final class AcademyTabReadService {
                     cs.mobile contact_mobile,cs.country contact_country,
                     COALESCE(NULLIF(i.name_en,''),i.name_fa,'Instrument') instrument_name,
                     i.reference_code instrument_reference,
+                    COALESCE(NULLIF(co.name_en,''),NULLIF(co.name_fa,''),'') course_name,
                     c.id confirmation_id,c.state confirmation_state,c.version confirmation_version,c.starts_at_utc,c.ends_at_utc,
                     c.teacher_id,
                     COALESCE(NULLIF(t.display_name,''),NULLIF(t.english_name,''),t.persian_name,'Teacher') teacher_name,
                     t.reference_code teacher_reference,t.timezone teacher_timezone,
                     o.outcome intro_outcome,
-                    pi.state preparation_state,pi.enrolment_id preparation_enrolment_id,
-                    cc.enrolment_id continuation_enrolment_id,
+                    pi.uid preparation_uid,pi.state preparation_state,pi.enrolment_id preparation_enrolment_id,
+                    pi.intro_lesson_id preparation_lesson_id,
+                    cc.enrolment_id continuation_enrolment_id,cc.current_decision continuation_decision,
                     x.reason_code cancellation_reason
                FROM {$p}booking_requests r
                LEFT JOIN {$p}booking_request_contact_snapshots cs
                       ON cs.booking_request_id=r.id AND cs.snapshot_sequence=1
                LEFT JOIN {$p}students st ON st.id=r.student_id
                LEFT JOIN {$p}instruments i ON i.id=r.requested_instrument_id
+               LEFT JOIN {$p}courses co ON co.id=r.selected_intro_course_id
                LEFT JOIN {$p}booking_request_confirmations c
                       ON c.id=(SELECT MAX(c2.id) FROM {$p}booking_request_confirmations c2
                                 WHERE c2.booking_request_id=r.id)
@@ -291,6 +297,7 @@ final class AcademyTabReadService {
                 'student_country' => strtoupper(self::recorded((string) ($row->student_country ?? ''), (string) ($row->contact_country ?? ''))),
                 'instrument_name' => (string) $row->instrument_name,
                 'instrument_reference' => (string) ($row->instrument_reference ?? ''),
+                'course_name' => (string) ($row->course_name ?? ''),
                 'teacher_name' => (string) $row->teacher_name,
                 'teacher_reference' => (string) ($row->teacher_reference ?? ''),
                 'teacher_id' => (int) ($row->teacher_id ?? 0),
@@ -301,7 +308,10 @@ final class AcademyTabReadService {
                 'starts_at_utc' => (string) ($row->starts_at_utc ?? ''),
                 'ends_at_utc' => (string) ($row->ends_at_utc ?? ''),
                 'intro_outcome' => (string) ($row->intro_outcome ?? ''),
+                'preparation_uid' => (string) ($row->preparation_uid ?? ''),
                 'preparation_state' => (string) ($row->preparation_state ?? ''),
+                'intro_lesson_id' => (int) ($row->preparation_lesson_id ?? 0),
+                'continuation_decision' => (string) ($row->continuation_decision ?? ''),
                 'cancellation_reason' => (string) ($row->cancellation_reason ?? ''),
                 'converted' => (int) ($row->preparation_enrolment_id ?? 0) > 0
                     || (int) ($row->continuation_enrolment_id ?? 0) > 0,

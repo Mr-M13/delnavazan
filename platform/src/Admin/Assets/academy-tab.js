@@ -36,6 +36,44 @@
         if (field) field.value = value;
     };
 
+    const whatsappMessage = (opener) => {
+        const template = document.getElementById('dzn-academy-whatsapp-template');
+        let text = template ? (template.content ? template.content.textContent : template.textContent) : '';
+        text = String(text || '').trim();
+        const value = (name) => String(opener.getAttribute(name) || '');
+        return text
+            .split('{{name}}').join(value('data-student'))
+            .split('{{teacher}}').join(value('data-teacher'))
+            .split('{{course}}').join(value('data-course'))
+            .split('{{portal_url}}').join(value('data-portal'));
+    };
+
+    const fillWhatsApp = (dialog, opener) => {
+        const message = whatsappMessage(opener);
+        const area = dialog.querySelector('[data-dzn-academy-message-text]');
+        if (area) area.value = message;
+        const phone = String(opener.getAttribute('data-phone') || '').trim();
+        const digits = phone.replace(/[^0-9]/g, '');
+        const link = dialog.querySelector('[data-dzn-academy-whatsapp-link]');
+        if (link) {
+            if (digits) {
+                link.href = 'https://wa.me/' + digits + '?text=' + encodeURIComponent(message);
+                link.removeAttribute('aria-disabled');
+                link.classList.remove('is-disabled');
+            } else {
+                link.href = '#';
+                link.setAttribute('aria-disabled', 'true');
+                link.classList.add('is-disabled');
+            }
+        }
+        const target = dialog.querySelector('[data-dzn-academy-whatsapp-target]');
+        if (target) {
+            target.textContent = digits
+                ? `Send to ${phone} on WhatsApp. The message is prefilled; review it before sending.`
+                : 'No mobile number is recorded for this Student. Copy the message and send it from WhatsApp manually.';
+        }
+    };
+
     const fillDialog = (dialog, opener) => {
         const operation = opener.getAttribute('data-dzn-academy-open') || '';
         setHidden(dialog, 'request_id', opener.getAttribute('data-request-id') || '');
@@ -47,6 +85,12 @@
         if (target) {
             if (operation === 'create') {
                 target.textContent = 'Create an introduction for an existing Student. The Teacher agreement is recorded and the scheduling layer is a total-override attestation.';
+            } else if (operation === 'enrol') {
+                target.textContent = `Open the post-intro continuation for ${student} and queue the payment link.`;
+            } else if (operation === 'decline') {
+                target.textContent = `Record that ${student} is not continuing after the introduction.`;
+            } else if (operation === 'whatsapp') {
+                target.textContent = `Compose the standard continuation message for ${student}.`;
             } else {
                 target.textContent = operation === 'allocate'
                     ? `Choose the Teacher who will deliver the introduction for ${student}.`
@@ -54,7 +98,11 @@
             }
         }
 
-        if (operation === 'create') return;
+        if (operation === 'whatsapp') {
+            fillWhatsApp(dialog, opener);
+            return;
+        }
+        if (operation === 'create' || operation === 'enrol' || operation === 'decline') return;
 
         if (operation === 'allocate') {
             const select = dialog.querySelector('[data-dzn-academy-teacher]');
@@ -80,6 +128,31 @@
     };
 
     document.addEventListener('click', (event) => {
+        const copier = event.target.closest('[data-dzn-academy-copy]');
+        if (copier) {
+            const dialog = copier.closest('dialog');
+            const area = dialog ? dialog.querySelector('[data-dzn-academy-message-text]') : null;
+            if (area) {
+                const done = () => {
+                    const label = copier.textContent;
+                    copier.textContent = 'Copied';
+                    window.setTimeout(() => { copier.textContent = label; }, 1600);
+                };
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    navigator.clipboard.writeText(area.value).then(done).catch(() => area.select());
+                } else {
+                    area.select();
+                }
+            }
+            return;
+        }
+
+        const blocked = event.target.closest('[data-dzn-academy-whatsapp-link][aria-disabled="true"]');
+        if (blocked) {
+            event.preventDefault();
+            return;
+        }
+
         const closer = event.target.closest('[data-dzn-academy-close]');
         if (closer) {
             const dialog = closer.closest('dialog');

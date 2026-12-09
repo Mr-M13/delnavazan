@@ -25,6 +25,18 @@ final class AcademyTabController {
         'student_instrument_already_enrolled' => 'The Student already has an active enrolment for that instrument, so another introduction is not created.',
         'student_slot_conflict' => 'The Student already has a class or booking at that time.',
         'teacher_slot_conflict' => 'The Teacher already has a reserved class or continuation slot at that time.',
+        'post_intro_invitation_not_found' => 'There is no post-intro continuation for this introduction yet.',
+        'post_intro_invitation_not_ready' => 'The continuation is not in an open decision or payment period.',
+        'post_intro_invitation_expired' => 'The continuation reservation has expired, so the payment step cannot be opened from here.',
+        'plan_unavailable' => 'That payment plan is not available for this Student and Course.',
+        'plan_choice_conflict' => 'A different payment plan is already recorded for this continuation.',
+        'continuation_closed' => 'The Student already closed this continuation.',
+        'continuation_course_conflict' => 'The continuation Course does not match the recorded introduction.',
+        'continuation_arrangement_ambiguous' => 'More than one accepted arrangement matches this Student, Teacher and Course, so the decision needs manual review.',
+        'introductory_lesson_required' => 'This introduction has no canonical introductory lesson to close.',
+        'introductory_occurrence_not_ended' => 'The introduction has not ended yet, so it cannot be closed as not converting.',
+        'confirmed_intro_booking_required' => 'The linked introduction booking is not confirmed, so the decision cannot be recorded.',
+        'intro_decline_audit_write_failed' => 'The decline evidence could not be saved, so the introduction was not closed.',
     );
 
     public static function register(): void {
@@ -46,7 +58,12 @@ final class AcademyTabController {
             $canCancel,
             $canOverride,
             $canOverride ? AcademyIntroCommandService::studentOptions() : array(),
-            $canOverride ? AcademyIntroCommandService::introCourseOptions() : array()
+            $canOverride ? AcademyIntroCommandService::introCourseOptions() : array(),
+            array(
+                'start' => AcademyIntroCommandService::canStartEnrolment(),
+                'resend' => AcademyIntroCommandService::canResendPaymentLink(),
+                'decline' => AcademyIntroCommandService::canDeclineContinuation(),
+            )
         );
     }
 
@@ -78,6 +95,24 @@ final class AcademyTabController {
                     sanitize_text_field((string) ($_POST['agreement_at'] ?? '')),
                     sanitize_text_field((string) ($_POST['idempotency_key'] ?? ''))
                 );
+            } elseif (in_array($operation, array('start_enrolment', 'resend_payment_link', 'decline_continuation'), true)) {
+                if ($requestId < 1) {
+                    self::redirect('Choose a completed introduction first.');
+                }
+                if ($operation === 'start_enrolment') {
+                    $result = $commands->startEnrolment(
+                        $requestId,
+                        sanitize_key((string) ($_POST['plan_kind'] ?? '')),
+                        sanitize_textarea_field((string) ($_POST['note'] ?? ''))
+                    );
+                } elseif ($operation === 'resend_payment_link') {
+                    $result = $commands->resendPaymentLink($requestId);
+                } else {
+                    $result = $commands->declineContinuation(
+                        $requestId,
+                        sanitize_textarea_field((string) ($_POST['note'] ?? ''))
+                    );
+                }
             } else {
                 if ($requestId < 1 || $confirmationId < 1 || $confirmationVersion < 1) {
                     self::redirect('Choose a booked introduction first.');

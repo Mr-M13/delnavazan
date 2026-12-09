@@ -60,6 +60,8 @@ $fail( str_contains( $requestGuard, 'class SupportViewRequestGuard' ), 'The read
 $fail( str_contains( $requestGuard, "add_action('init', array(__CLASS__, 'enforce'), 0)" ), 'The guard must run before routing' );
 $fail( str_contains( $requestGuard, "!in_array(\$method, array('GET', 'HEAD', 'OPTIONS'), true)" ) && str_contains( $requestGuard, 'SupportViewSessionService::recordBlocked(' ), 'Every state-changing request must be refused and audited' );
 $fail( str_contains( $requestGuard, "str_starts_with(\$path, '/wp-admin')" ) && str_contains( $requestGuard, 'SupportViewSessionService::recover()' ), 'The guard must keep the operator out of wp-admin and restore them when the view is gone' );
+$fail( str_contains( $requestGuard, 'SupportViewController::START' ) && str_contains( $requestGuard, 'SupportViewController::END' ), 'The view\'s own start and end commands must always reach their handlers, so a replayed start cannot dead-end' );
+$fail( str_contains( $requestGuard, 'SupportViewController::exitForm(' ), 'A refusal page must offer a way back to the portal and an Exit command' );
 
 /* The support resolver reads the target, never the operator. */
 $fail( str_contains( $resolver, 'extends PortalPrincipalResolver' ), 'The support resolver must reuse the principal contract' );
@@ -87,6 +89,8 @@ $fail( str_contains( $controller, 'admin_post_' ), 'Both commands must be regist
 $fail( str_contains( $controller, 'check_admin_referer(' ), 'Both commands must verify a nonce' );
 $fail( str_contains( $controller, 'wp_nonce_field(' ) || str_contains( $controller, 'wp_nonce_url(' ), 'The entry button must carry a nonce' );
 $fail( str_contains( $controller, 'SupportViewSessionService::canStart()' ), 'The controller must gate on the owner and administrator check' );
+$fail( str_contains( $controller, '$active = SupportViewSessionService::context();' ), 'A start that arrives while a view is open must return to that portal instead of being refused' );
+$fail( str_contains( $controller, 'SupportViewSessionService::end(null)' ), 'Ending without a context must still clear a stale switch cookie' );
 $fail( str_contains( $controller, 'wp_validate_redirect(' ), 'The exit destination must be validated' );
 $fail( ! str_contains( $controller, 'wp_set_current_user' ), 'The controller must never swap the WordPress identity' );
 

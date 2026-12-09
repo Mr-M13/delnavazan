@@ -22,6 +22,16 @@ final class SupportViewRequestGuard {
         if (defined('WP_CLI') && WP_CLI) return;
         if (function_exists('wp_doing_cron') && wp_doing_cron()) return;
 
+        $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+        $action = isset($_REQUEST['action']) ? sanitize_key(wp_unslash((string) $_REQUEST['action'])) : '';
+
+        // The view's own start and end commands always run. A start that arrives
+        // while a view is already open must return to that portal rather than dead-
+        // end on a refusal page, and an end must be able to run even when the
+        // server-side record is already gone.
+        if ($action === \Delnavazan\Platform\Admin\Controller\SupportViewController::END
+            || $action === \Delnavazan\Platform\Admin\Controller\SupportViewController::START) return;
+
         $context = SupportViewSessionService::context();
         if ($context === null) {
             // A browser left switched after the record expired or was cleared:
@@ -32,15 +42,9 @@ final class SupportViewRequestGuard {
             return;
         }
 
-        $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
-        $action = isset($_REQUEST['action']) ? sanitize_key(wp_unslash((string) $_REQUEST['action'])) : '';
-
-        // The banner's Exit command is the one state change the view allows.
-        if ($action === \Delnavazan\Platform\Admin\Controller\SupportViewController::END) return;
-
         if (!in_array($method, array('GET', 'HEAD', 'OPTIONS'), true)) {
             SupportViewSessionService::recordBlocked($action !== '' ? 'action:' . $action : 'method:' . strtolower($method));
-            self::deny('این نما فقط خواندنی است. برای انجام این کار، از خودِ ' . self::personLabel($context) . ' بخواهید آن را انجام دهد.');
+            self::deny('این نما فقط خواندنی است. برای انجام این کار، از خودِ ' . self::personLabel($context) . ' بخواهید آن را انجام دهد.', $context);
         }
 
         $path = self::path();
@@ -49,7 +53,7 @@ final class SupportViewRequestGuard {
         }
         if (self::allows($path, $context)) return;
 
-        self::deny('این صفحه بخشی از نمای پشتیبانی نیست و باز نمی‌شود. برای ادامه، به پرتال برگردید.');
+        self::deny('این صفحه بخشی از نمای پشتیبانی نیست و باز نمی‌شود. برای ادامه، به پرتال برگردید.', $context);
     }
 
     /** @param array<string,mixed> $context */
@@ -104,13 +108,19 @@ final class SupportViewRequestGuard {
         exit;
     }
 
-    private static function deny(string $message): void {
+    /** @param array<string,mixed> $context */
+    private static function deny(string $message, array $context): void {
         if (function_exists('status_header')) status_header(403);
         if (function_exists('nocache_headers')) nocache_headers();
+        $portal = home_url('/' . ((string) ($context['kind'] ?? '') === SupportViewSessionService::KIND_TEACHER ? 'teacher' : 'student') . '-portal/');
+        // A refusal must never be a dead end: the operator can go straight back to
+        // the portal, and the Exit command is reachable from here as well.
         $html = '<div dir="rtl" style="font-family:Tahoma,sans-serif;line-height:1.9">'
             . '<p><strong>نمای پشتیبانی — فقط خواندنی</strong></p>'
             . '<p>' . esc_html($message) . '</p>'
-            . '<p>برای پایان دادن به این نما، از دکمهٔ «خروج از نمای پشتیبانی» در بالای پرتال استفاده کنید.</p>'
+            . '<p><a href="' . esc_url($portal) . '">بازگشت به پرتال</a></p>'
+            . '<p>برای پایان دادن به این نما، از دکمهٔ «خروج از نمای پشتیبانی» در بالای پرتال یا دکمهٔ زیر استفاده کنید.</p>'
+            . \Delnavazan\Platform\Admin\Controller\SupportViewController::exitForm((string) ($context['return_url'] ?? ''))
             . '</div>';
         if (function_exists('wp_die')) wp_die($html, 'نمای پشتیبانی', array('response' => 403));
         exit;

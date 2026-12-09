@@ -47,6 +47,21 @@ final class SupportViewController {
     }
 
     public static function handleStart(): void {
+        // A start that arrives while a view is already open (a refreshed or
+        // replayed form, or a click from a page rendered before the switch) is not
+        // an error: this browser is already that person, so open their portal.
+        $active = SupportViewSessionService::context();
+        if (is_array($active)) {
+            wp_safe_redirect(home_url('/' . (string) ($active['kind'] ?? 'student') . '-portal/'));
+            exit;
+        }
+        // A stale switch cookie (expired view, cleared record) leaves this browser
+        // signed in as the person; restore the operator before refusing anything.
+        if (SupportViewSessionService::hasSwitchCookie()) {
+            SupportViewSessionService::recover();
+            wp_safe_redirect(admin_url('admin.php?page=dzn-student'));
+            exit;
+        }
         if (!SupportViewSessionService::canStart()) wp_die('Forbidden', '', array('response' => 403));
         check_admin_referer(self::START);
         $kind = sanitize_key(wp_unslash((string) ($_POST['kind'] ?? '')));
@@ -68,6 +83,9 @@ final class SupportViewController {
         check_admin_referer(self::END);
         $context = SupportViewSessionService::context();
         if (!is_array($context)) {
+            // Nothing to end, but a stale switch cookie must not survive and leave
+            // this browser unable to start a new view.
+            SupportViewSessionService::end(null);
             wp_safe_redirect(admin_url('admin.php?page=dzn-student'));
             exit;
         }

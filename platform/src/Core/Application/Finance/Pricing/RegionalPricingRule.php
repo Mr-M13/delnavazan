@@ -51,6 +51,11 @@ final class RegionalPricingRule {
         return self::COUNTRY_TO_REGION[$country] ?? self::DEFAULT_REGION;
     }
 
+    /** Whether a stored country code names a supported price region. */
+    public static function supportsCountry(string $country): bool {
+        return isset(self::COUNTRY_TO_REGION[strtoupper(trim($country))]);
+    }
+
     public static function region(string $regionCode): string {
         $region = strtoupper(trim($regionCode));
         if (!isset(self::REGIONS[$region])) throw new \InvalidArgumentException('unsupported_region');

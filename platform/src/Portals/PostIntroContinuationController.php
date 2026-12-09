@@ -52,7 +52,9 @@ final class PostIntroContinuationController {
     }
 
     private static function redirect(string $status): void {
-        $url = add_query_arg('post_intro_status', $status, home_url('/student-portal/'));
+        // Land the Student on the payments screen, where the plan card and its status notice are
+        // the first thing on the page. The portal home would show the notice below the class list.
+        $url = add_query_arg('post_intro_status', $status, home_url('/student-portal/?portal-view=payments'));
         wp_safe_redirect($url, 303);
         exit;
     }

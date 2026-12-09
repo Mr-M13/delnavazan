@@ -40,6 +40,10 @@ $bookingJs = $read('theme/assets/js/booking.js');
 $portalBridge = $read('theme/inc/platform-bridge.php');
 $studentShell = $read('theme/template-parts/portal/shell.php');
 $studentCard = $read('theme/template-parts/portal/post-intro.php');
+// The continuation status copy has one owner in the theme so the shell notice and the card can
+// never disagree; both files are the presentation surface for these codes.
+$portalFunctions = $read('theme/inc/portal.php');
+$studentStatusCopy = $studentCard . $portalFunctions;
 $teacherCard = $read('theme/template-parts/teacher-portal/post-intro-outcomes.php');
 $teacherHome = $read('theme/template-parts/teacher-portal/home.php');
 $notificationWorker = $read('platform/src/Integrations/BookingStudentNotificationWorker.php');
@@ -294,11 +298,14 @@ $assert(str_contains($studentRead, "'promotion_eligible'") && str_contains($stud
 $assert(str_contains($studentCard, 'name="promotion_code"') && str_contains($studentCard, 'promotion_eligible') && str_contains($studentCard, 'promotion_applied'), 'the term payment step must render the discount field it applies');
 $assert(!str_contains($studentCard, 'name="amount_minor"') && !str_contains($studentCard, 'name="discount_minor"'), 'the Student card must never submit an amount or a discount');
 foreach (array('post_intro_promotion_invalid', 'post_intro_promotion_already_applied', 'post_intro_promotion_offer_closed', 'post_intro_promotion_rate_limited', 'post_intro_promotion_unavailable') as $promotionStatus) {
-    $assert(str_contains($studentCard, $promotionStatus), 'the Student card must explain a refused code: ' . $promotionStatus);
+    $assert(str_contains($studentStatusCopy, $promotionStatus), 'the Student card must explain a refused code: ' . $promotionStatus);
 }
 $contains($studentShell, array("dzn_theme_portal_component( 'post-intro'"), 'the Student shell must include the continuation card');
 $contains($studentController, array('check_admin_referer', 'wp_redirect', 'safeStatus'), 'the Student action must verify the nonce and redirect safely');
 $assert(str_contains($studentController, "checkout_temporarily_unavailable") && str_contains($studentController, "\$result['message']"), 'explicit checkout unavailability must reach the portal message');
+$assert(str_contains($studentController, "home_url('/student-portal/?portal-view=payments')"), 'a refused continuation must return the Student to the payments screen, not the class list');
+$assert(str_contains($studentShell, 'dzn_theme_post_intro_status_message()') && str_contains($studentShell, 'role="alert"'), 'the shared shell must render the continuation status above the class list');
+$assert(str_contains($portalFunctions, 'function dzn_theme_post_intro_status_messages') && str_contains($portalFunctions, "'checkout_temporarily_unavailable'"), 'the continuation status copy must keep a single owner');
 $contains($teacherCard, array('dzn_post_intro_outcome', 'delivered', 'student_no_show', 'teacher_cancelled'), 'the Teacher card must record the real outcome');
 $contains($teacherHome, array("dzn_theme_teacher_portal_component( 'post-intro-outcomes'"), 'the Teacher portal must include the outcome control');
 $contains($teacherController, array('resolve(\'teacher\')', 'recordTeacherOutcome'), 'the Teacher outcome must be Teacher-owned');
@@ -439,7 +446,7 @@ $contains($checkoutPort, array('public function expire('), 'the Checkout port mu
 $contains($checkoutAdapter, array('/expire', "'Idempotency-Key'=>'expire-'"), 'the Stripe adapter must expire the exact Session through its own idempotent endpoint');
 $contains($continuation, array('assertPlanChangeable(', 'changePlan(', 'plan_change_unavailable'), 'the Student continuation must route an unpaid plan change through the commercial authority');
 $contains($studentRead, array("'plan_changeable'", 'offerPlanOptions('), 'the Student read model must expose a changeable plan and both previews');
-$contains($studentCard, array('plan_changeable', 'plan_change_unavailable'), 'the card must offer the switch and explain a refused one');
+$contains($studentStatusCopy, array('plan_changeable', 'plan_change_unavailable'), 'the card must offer the switch and explain a refused one');
 $contains($studentController, array('plan_change_unavailable'), 'the controller must not collapse a plan-change refusal into an unknown error');
 $contains($studentShell, array('$payable_intro', "dzn_theme_portal_component( 'post-intro'"), 'the billing screen must render the pending registration plan chooser where the Student looks for it');
 $contains($portalBridge, array('A pending post-intro payment is a bill too'), 'the billing model must carry the pending post-intro card');

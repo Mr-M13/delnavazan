@@ -114,7 +114,7 @@ final class CanonicalContinuationService {
             if($winner=$this->repository->command($digest)){$result=$this->replay($winner,$payload,'administrator_decline');$this->repository->commit();return $result;}
             $now=gmdate('Y-m-d H:i:s');
             if($case){
-                $this->assertAggregate((int)$case->id,true);
+                $this->guardAggregate((int)$case->id,true);
                 if((int)$case->course_id!==$ongoingCourseId)throw new \InvalidArgumentException('continuation_course_conflict');
                 if((string)$case->current_decision===CanonicalContinuationRule::DECISION_NOT_CONTINUING){
                     $this->repository->commit();
@@ -125,7 +125,7 @@ final class CanonicalContinuationService {
             }
             $decisionId=$this->recordDecision($case,CanonicalContinuationRule::DECISION_NOT_CONTINUING,'administrator',$evidence,'administrator',null,null,$now,$actor);
             $this->releaseReservation($case,$now,$actor);
-            $this->assertAggregate((int)$case->id,true);
+            $this->guardAggregate((int)$case->id,true);
             $this->writeCommand($this->commandRow($digest,$payload,'administrator_decline',$facts,$case,null,$decisionId,null,'recorded',$now,$actor));
             $this->repository->commit();
             return array('case_id'=>(int)$case->id,'decision'=>CanonicalContinuationRule::DECISION_NOT_CONTINUING,'decision_id'=>$decisionId,'reservation'=>null,'intervention_id'=>null,'already_closed'=>false);
@@ -588,6 +588,32 @@ final class CanonicalContinuationService {
 
     private function assertAggregate(int $caseId,bool $lock):void{
         if(!CanonicalContinuationValidator::validForCase($caseId,$this->repository,$lock))throw new \InvalidArgumentException('canonical_continuation_integrity_conflict');
+    }
+
+    /**
+     * Name the specific fact that makes an aggregate invalid, so an operator can act on it.
+     * The validator is a single boolean by design; this reads the same records without writing.
+     */
+    private function guardAggregate(int $caseId,bool $lock):void{
+        if(CanonicalContinuationValidator::validForCase($caseId,$this->repository,$lock))return;
+        $case=$this->repository->caseById($caseId,false);
+        if(!$case)throw new \InvalidArgumentException('continuation_case_missing');
+        $lesson=$this->repository->introductoryLesson((int)$case->intro_lesson_id,false);
+        if(!$lesson)throw new \InvalidArgumentException('continuation_case_lesson_missing');
+        if((int)$lesson->student_id!==(int)$case->student_id||(int)$lesson->teacher_id!==(int)$case->teacher_id)throw new \InvalidArgumentException('continuation_case_source_changed');
+        if((int)$lesson->current_schedule_version_id!==(int)$case->intro_schedule_version_id)throw new \InvalidArgumentException('continuation_case_occurrence_changed');
+        $decisions=$this->repository->decisionsForCase($caseId,false);
+        if(!$decisions)throw new \InvalidArgumentException('continuation_case_decision_missing');
+        $last=$decisions[count($decisions)-1];
+        if((int)$case->latest_decision_id!==(int)$last->id||(string)$case->current_decision!==(string)$last->decision)throw new \InvalidArgumentException('continuation_case_decision_missing');
+        if((string)$case->decision_at!==(string)$last->occurred_at)throw new \InvalidArgumentException('continuation_case_decision_missing');
+        if($case->enrolment_id!==null||$case->teacher_assignment_id!==null){
+            $enrolment=$case->enrolment_id===null?null:$this->repository->caseEnrolmentForValidation((int)$case->enrolment_id);
+            $assignment=$case->teacher_assignment_id===null?null:$this->repository->assignmentByIdForValidation((int)$case->teacher_assignment_id);
+            if(($case->enrolment_id!==null&&!$enrolment)||($case->teacher_assignment_id!==null&&!$assignment))throw new \InvalidArgumentException('continuation_case_lineage_changed');
+            if($assignment&&$enrolment&&(int)$assignment->enrolment_id!==(int)$enrolment->id)throw new \InvalidArgumentException('continuation_case_lineage_changed');
+        }
+        throw new \InvalidArgumentException('canonical_continuation_integrity_conflict');
     }
 
     private function commandRow(string $digest,string $payload,string $operation,array $facts,object $case,?int $reservationId,?int $decisionId,?int $interventionId,string $state,string $now,int $actor):array{

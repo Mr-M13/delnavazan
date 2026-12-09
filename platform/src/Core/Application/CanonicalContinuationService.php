@@ -92,6 +92,50 @@ final class CanonicalContinuationService {
         }
     }
 
+    /** Administrator-attested decision that the Student is not continuing. */
+    public function stopContinuationAsAdministrator(int $introLessonId,array $input,string $key):array{
+        $this->requireCapability(self::CAPABILITY_ADMIN);
+        $actor=$this->actor();
+        $evidence=$this->evidence($input);
+        $digest=CanonicalContinuationIdempotency::key($key);
+        $this->repository->begin();
+        try{
+            $context=$this->hydrateIntro($introLessonId,true);
+            $case=$this->existingCase((int)$context->lesson->id,true);
+            // The ongoing Course must match an existing case, otherwise the case keeps its own.
+            $ongoingCourseId=isset($input['ongoing_course_id'])?Normalizer::id($input['ongoing_course_id'],false):($case?(int)$case->course_id:(int)$context->lesson->course_id);
+            $this->assertOngoingCourse($context,$ongoingCourseId);
+            $facts=array('domain'=>'canonical_continuation_v1','operation'=>'administrator_decline',
+                'intro_lesson_id'=>(int)$context->lesson->id,'intro_schedule_version_id'=>(int)$context->occurrence->id,
+                'student_id'=>(int)$context->lesson->student_id,'teacher_id'=>(int)$context->lesson->teacher_id,
+                'course_id'=>$ongoingCourseId,'decision'=>CanonicalContinuationRule::DECISION_NOT_CONTINUING,
+                'actor_user_id'=>$actor,'evidence_reference_digest'=>$evidence['digest']);
+            $payload=CanonicalContinuationIdempotency::payload($facts);
+            if($winner=$this->repository->command($digest)){$result=$this->replay($winner,$payload,'administrator_decline');$this->repository->commit();return $result;}
+            $now=gmdate('Y-m-d H:i:s');
+            if($case){
+                $this->assertAggregate((int)$case->id,true);
+                if((int)$case->course_id!==$ongoingCourseId)throw new \InvalidArgumentException('continuation_course_conflict');
+                if((string)$case->current_decision===CanonicalContinuationRule::DECISION_NOT_CONTINUING){
+                    $this->repository->commit();
+                    return array('case_id'=>(int)$case->id,'decision'=>CanonicalContinuationRule::DECISION_NOT_CONTINUING,'decision_id'=>(int)$case->latest_decision_id,'reservation'=>null,'intervention_id'=>null,'already_closed'=>true);
+                }
+            }else{
+                $case=$this->openCase($context,CanonicalContinuationRule::DECISION_NOT_CONTINUING,$now,$actor,$ongoingCourseId);
+            }
+            $decisionId=$this->recordDecision($case,CanonicalContinuationRule::DECISION_NOT_CONTINUING,'administrator',$evidence,'administrator',null,null,$now,$actor);
+            $this->releaseReservation($case,$now,$actor);
+            $this->assertAggregate((int)$case->id,true);
+            $this->writeCommand($this->commandRow($digest,$payload,'administrator_decline',$facts,$case,null,$decisionId,null,'recorded',$now,$actor));
+            $this->repository->commit();
+            return array('case_id'=>(int)$case->id,'decision'=>CanonicalContinuationRule::DECISION_NOT_CONTINUING,'decision_id'=>$decisionId,'reservation'=>null,'intervention_id'=>null,'already_closed'=>false);
+        }catch(\Throwable $e){
+            $this->repository->rollback();
+            if($this->repository->duplicate($e)==='command_key_digest'&&($winner=$this->repository->command($digest)))return $this->replay($winner,$payload,'administrator_decline');
+            throw $e;
+        }
+    }
+
     /** Teacher reports that this match requires administrator handling (Q-D8). */
     public function markMatchNeedsAdmin(int $introLessonId,array $input,string $key):array{
         $this->requireCapability(self::CAPABILITY_TEACHER);

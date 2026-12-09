@@ -11,7 +11,9 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
 
 function dzn_theme_platform_portal_service() {
 	$class = '\\Delnavazan\\Platform\\Portals\\PortalAuthenticatedReadService';
-	return class_exists( $class ) ? new $class() : null;
+	if ( ! class_exists( $class ) ) { return null; }
+	$resolver = function_exists( 'dzn_theme_support_view_resolver' ) ? dzn_theme_support_view_resolver() : null;
+	return null !== $resolver ? new $class( $resolver ) : new $class();
 }
 
 function dzn_theme_platform_user_identity() {
@@ -959,7 +961,8 @@ function dzn_theme_platform_student_payment_history_read() {
 	$class = '\\Delnavazan\\Platform\\Core\\Application\\Checkout\\StudentPaymentHistoryReadService';
 	if ( ! class_exists( $class ) ) { return array( 'state' => 'unavailable', 'items' => array(), 'settled_minor' => 0, 'outstanding_minor' => 0, 'refunded_minor' => 0 ); }
 	try {
-		$read = ( new $class() )->read();
+		$resolver = function_exists( 'dzn_theme_support_view_resolver' ) ? dzn_theme_support_view_resolver() : null;
+		$read = ( null !== $resolver ? new $class( $resolver ) : new $class() )->read();
 		if ( ! is_array( $read ) || 'ok' !== ( $read['state'] ?? '' ) || ! is_array( $read['items'] ?? null ) ) { throw new RuntimeException( 'payment_history_unavailable' ); }
 		return $read;
 	} catch ( Throwable $error ) {
@@ -971,7 +974,10 @@ function dzn_theme_platform_student_commercial_read() {
 	$class = '\\Delnavazan\\Platform\\Core\\Application\\Checkout\\StudentCommercialCheckoutReadService';
 	if ( ! class_exists( $class ) ) { return array( 'state' => 'unavailable', 'obligations' => array() ); }
 	try {
-		$read = ( new $class() )->read();
+		$resolver = function_exists( 'dzn_theme_support_view_resolver' ) ? dzn_theme_support_view_resolver() : null;
+		$read = null !== $resolver
+			? ( new $class( null, null, null, $resolver ) )->read()
+			: ( new $class() )->read();
 		if ( ! is_array( $read ) || 'ok' !== ( $read['state'] ?? '' ) || ! is_array( $read['obligations'] ?? null ) ) {
 			return array( 'state' => 'unavailable', 'obligations' => array() );
 		}
@@ -1421,7 +1427,8 @@ function dzn_theme_platform_tuition_allocations( $role ) {
 	$class = '\\Delnavazan\\Platform\\Core\\Application\\Finance\\Read\\TermTuitionAllocationReadService';
 	if ( ! class_exists( $class ) ) { return array( 'state' => 'unavailable', 'items' => array(), 'illustrative' => true ); }
 	try {
-		$service = new $class();
+		$resolver = function_exists( 'dzn_theme_support_view_resolver' ) ? dzn_theme_support_view_resolver() : null;
+		$service = null !== $resolver ? new $class( $resolver ) : new $class();
 		return 'teacher' === $role ? $service->ownTeacher() : $service->ownStudent();
 	} catch ( Throwable ) {
 		return array( 'state' => 'unavailable', 'items' => array(), 'illustrative' => true );
@@ -1440,8 +1447,11 @@ function dzn_theme_platform_notification_model( $timezone, $calendar, $locale, $
 	$empty = array( 'items' => array(), 'available' => false, 'unread' => 0, 'archive_url' => '', 'actions' => array() );
 	if ( ! class_exists( '\Delnavazan\Platform\Portals\PortalNotificationInbox' ) ) { return $empty; }
 	try {
-		$inbox = new \Delnavazan\Platform\Portals\PortalNotificationInbox();
-		$own   = $inbox->forCurrentUser( 20 );
+		$inbox   = new \Delnavazan\Platform\Portals\PortalNotificationInbox();
+		$support = function_exists( 'dzn_theme_support_view_context' ) ? dzn_theme_support_view_context() : null;
+		$own     = null !== $support
+			? $inbox->forUser( (int) ( $support['target_user_id'] ?? 0 ), 20 )
+			: $inbox->forCurrentUser( 20 );
 		if ( empty( $own['user_id'] ) ) { return $empty; }
 		$rows  = $own['items'];
 		$items = array();
@@ -1466,7 +1476,9 @@ function dzn_theme_platform_notification_model( $timezone, $calendar, $locale, $
 			'available'   => true,
 			'unread'      => (int) $own['unread'],
 			'archive_url' => '',
-			'actions'     => array(
+			// The notification write endpoints act on the signed-in WordPress user.
+			// They must never be offered in a Support View.
+			'actions'     => null !== $support ? array() : array(
 				'read_url'      => admin_url( 'admin-post.php?action=dzn_portal_notification_read' ),
 				'read_nonce'    => wp_create_nonce( 'dzn_portal_notification_read' ),
 				'read_all_url'  => admin_url( 'admin-post.php?action=dzn_portal_notification_read_all' ),
@@ -1483,11 +1495,18 @@ function dzn_theme_platform_student_model( $screen ) {
 	$read = dzn_theme_platform_student_read();
 	if ( 'ok' !== $read['state'] ) { return dzn_theme_platform_student_state_model( $screen, (string) $read['state'] ); }
 	$data = is_array( $read['data'] ?? null ) ? $read['data'] : array();
-	$identity = dzn_theme_platform_user_identity();
 	$lessons = is_array( $data['lessons'] ?? null ) ? $data['lessons'] : array();
 	$enrolments = is_array( $data['enrolments'] ?? null ) ? $data['enrolments'] : array();
 	$booking_requests = is_array( $data['booking_requests'] ?? null ) ? $data['booking_requests'] : array();
 	$student_profile = is_array( $data['profile'] ?? null ) ? $data['profile'] : array();
+	$support = function_exists( 'dzn_theme_support_view_context' ) ? dzn_theme_support_view_context() : null;
+	if ( null !== $support && 'student' === (string) ( $support['kind'] ?? '' ) ) {
+		$full_name = trim( (string) ( $student_profile['full_name'] ?? $support['display_name'] ?? '' ) );
+		$parts = preg_split( '/\\s+/u', $full_name );
+		$identity = array( 'full_name' => $full_name, 'first_name' => (string) ( $parts[0] ?? '' ), 'email' => (string) ( $student_profile['email'] ?? '' ) );
+	} else {
+		$identity = dzn_theme_platform_user_identity();
+	}
 	$student_timezone = (string) ( $student_profile['timezone'] ?? '' );
 	if ( ! in_array( $student_timezone, timezone_identifiers_list(), true ) ) { $student_timezone = wp_timezone_string() ?: 'UTC'; }
 	$student_locale = (string) ( $student_profile['locale'] ?? '' );
@@ -1874,6 +1893,7 @@ function dzn_theme_platform_google_notice() {
 }
 
 function dzn_theme_platform_teacher_day_offs() {
+	if ( function_exists( 'dzn_theme_support_view_context' ) && null !== dzn_theme_support_view_context() ) { return array(); }
 	$class = '\\Delnavazan\\Platform\\Core\\Application\\TeacherAvailabilityService';
 	if ( ! class_exists( $class ) ) { return array(); }
 	try { return ( new $class() )->upcomingOwnExceptions(); } catch ( Throwable ) { return array(); }
@@ -2396,7 +2416,14 @@ function dzn_theme_platform_owner_followups_data() {
 }
 
 function dzn_theme_platform_teacher_model( $screen ) {
-	$identity = dzn_theme_platform_user_identity();
+	$support = function_exists( 'dzn_theme_support_view_context' ) ? dzn_theme_support_view_context() : null;
+	if ( null !== $support && 'teacher' === (string) ( $support['kind'] ?? '' ) ) {
+		$full_name = trim( (string) ( $support['display_name'] ?? '' ) );
+		$parts = preg_split( '/\\s+/u', $full_name );
+		$identity = array( 'full_name' => $full_name, 'first_name' => (string) ( $parts[0] ?? '' ), 'email' => '' );
+	} else {
+		$identity = dzn_theme_platform_user_identity();
+	}
 	$google_notice = dzn_theme_platform_google_notice();
 	$base_url = home_url( '/teacher-portal/' );
 	$nav = array(
@@ -2412,7 +2439,10 @@ function dzn_theme_platform_teacher_model( $screen ) {
 	$onboarding_class = '\\Delnavazan\\Platform\\Core\\Application\\TeacherOnboardingService';
 	$onboarding = null;
 	if ( class_exists( $onboarding_class ) ) {
-		try { $onboarding = ( new $onboarding_class() )->currentForUser(); } catch ( Throwable $e ) { $onboarding = null; }
+		try {
+			$target_user = null !== $support && 'teacher' === (string) ( $support['kind'] ?? '' ) ? (int) ( $support['target_user_id'] ?? 0 ) : null;
+			$onboarding = ( new $onboarding_class() )->currentForUser( $target_user );
+		} catch ( Throwable $e ) { $onboarding = null; }
 	}
 	if ( 'onboarding' === $screen ) {
 		if ( ! $onboarding ) { return dzn_theme_platform_teacher_state_model( $screen, 'not_linked' ); }
@@ -2563,13 +2593,17 @@ function dzn_theme_platform_teacher_model( $screen ) {
 		$statements = array();
 		$state = 'unavailable';
 		if ( class_exists( $finance ) ) {
-			try { $statements = ( new $finance() )->ownStatements(); $state = $statements ? 'available' : 'empty'; } catch ( Throwable ) { $state = 'unavailable'; }
+			try {
+				$finance_resolver = function_exists( 'dzn_theme_support_view_resolver' ) ? dzn_theme_support_view_resolver() : null;
+				$statements = ( null !== $finance_resolver ? new $finance( null, null, null, null, $finance_resolver ) : new $finance() )->ownStatements(); $state = $statements ? 'available' : 'empty'; } catch ( Throwable ) { $state = 'unavailable'; }
 		}
 		$summary = array();
 		$summary_state = 'unavailable';
 		$summary_class = '\\Delnavazan\\Platform\\Core\\Application\\Finance\\Read\\TeacherFinanceSummaryReadService';
 		if ( class_exists( $summary_class ) ) {
-			try { $summary = ( new $summary_class() )->own( $teacher_timezone ); $summary_state = 'available'; } catch ( Throwable ) { $summary = array(); $summary_state = 'unavailable'; }
+			try {
+				$summary_resolver = function_exists( 'dzn_theme_support_view_resolver' ) ? dzn_theme_support_view_resolver() : null;
+				$summary = ( null !== $summary_resolver ? new $summary_class( $summary_resolver ) : new $summary_class() )->own( $teacher_timezone ); $summary_state = 'available'; } catch ( Throwable ) { $summary = array(); $summary_state = 'unavailable'; }
 		}
 		$induction_hub = dzn_theme_platform_teacher_induction_hub();
 		return array(
@@ -3249,7 +3283,8 @@ function dzn_theme_platform_teacher_model( $screen ) {
 	}
 	if ( class_exists( $absence_read_class ) ) {
 		try {
-			foreach ( ( new $absence_read_class() )->own() as $absence_row ) {
+			$absence_resolver = function_exists( 'dzn_theme_support_view_resolver' ) ? dzn_theme_support_view_resolver() : null;
+			foreach ( ( null !== $absence_resolver ? new $absence_read_class( $absence_resolver ) : new $absence_read_class() )->own() as $absence_row ) {
 				if ( ! is_array( $absence_row ) ) { continue; }
 				$occurrence = (string) ( $absence_row['occurrence_start_utc'] ?? '' );
 				$is_future = (bool) ( dzn_theme_platform_utc_timestamp( (string) ( $absence_row['current_start_utc'] ?? $occurrence ) ) > time() );
@@ -3301,7 +3336,8 @@ function dzn_theme_platform_teacher_model( $screen ) {
 	}
 	if ( class_exists( $reschedule_read_class ) ) {
 		try {
-			foreach ( ( new $reschedule_read_class() )->ownPending() as $pending ) {
+			$reschedule_resolver = function_exists( 'dzn_theme_support_view_resolver' ) ? dzn_theme_support_view_resolver() : null;
+			foreach ( ( null !== $reschedule_resolver ? new $reschedule_read_class( $reschedule_resolver ) : new $reschedule_read_class() )->ownPending() as $pending ) {
 				if ( ! is_array( $pending ) ) { continue; }
 				$proposed_when = dzn_theme_platform_calendar_time( (string) ( $pending['proposed_starts_at_utc'] ?? '' ), $teacher_timezone, $teacher_calendar, $teacher_locale, 'datetime' );
 				$kind = (string) ( $pending['request_kind'] ?? 'reschedule' );

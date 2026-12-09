@@ -362,6 +362,9 @@ function dzn_theme_handle_branded_password_reset() {
 add_action( 'template_redirect', 'dzn_theme_handle_branded_password_reset', 0 );
 
 function dzn_theme_portal_principal_available( $kind ) {
+	if ( function_exists( 'dzn_theme_support_view_context' ) && null !== dzn_theme_support_view_context() ) {
+		return dzn_theme_support_view_active( (string) $kind );
+	}
 	$class = '\\Delnavazan\\Platform\\Portals\\PortalPrincipalResolver';
 	if ( ! class_exists( $class ) ) { return false; }
 	try { ( new $class() )->resolve( $kind ); return true; } catch ( Throwable $e ) { return false; }
@@ -480,6 +483,11 @@ function dzn_theme_render_portal_route( $kind ) {
 	// Authentication is gated before get_header() in dzn_theme_render_virtual_route().
 	// Keep this guard fail-closed if the renderer is ever called from another entrypoint.
 	if ( ! is_user_logged_in() ) { return; }
+	$support = function_exists( 'dzn_theme_support_view_context' ) ? dzn_theme_support_view_context() : null;
+	if ( null !== $support && (string) ( $support['kind'] ?? '' ) !== (string) $kind ) {
+		wp_safe_redirect( home_url( '/' . (string) ( $support['kind'] ?? 'student' ) . '-portal/' ) );
+		exit;
+	}
 	if ( 'student' === $kind && isset( $_GET['account_claim'] ) && sanitize_key( wp_unslash( $_GET['account_claim'] ) ) === 'success' ) {
 		echo '<p class="dzn-route__notice is-success" role="status">حساب هنرجویی با موفقیت متصل شد. اطلاعات آموزشی شما از این پرتال در دسترس است.</p>';
 	}
@@ -489,12 +497,21 @@ function dzn_theme_render_portal_route( $kind ) {
 		$followups_authority = '\\Delnavazan\\Platform\\Core\\Application\\OwnerFollowupAuthority';
 		if ( class_exists( $followups_authority ) && $followups_authority::isOperator() ) { $screens[] = 'followups'; }
 		$screen = in_array( $screen, $screens, true ) ? $screen : 'classes';
-		if ( dzn_theme_teacher_requires_onboarding() ) { $screen = 'onboarding'; }
+		// A Support View shows the Teacher's real state, including onboarding; the
+		// operator's own onboarding must never redirect the target's portal.
+		if ( null === $support ) {
+			if ( dzn_theme_teacher_requires_onboarding() ) { $screen = 'onboarding'; }
+		} else {
+			$target_read = dzn_theme_platform_teacher_read_state();
+			if ( 'onboarding_required' === (string) ( $target_read['state'] ?? '' ) ) { $screen = 'onboarding'; }
+		}
+		dzn_theme_support_view_record_screen( 'teacher:' . $screen );
 		dzn_theme_render_teacher_portal( $screen, dzn_theme_teacher_portal_view_model( $screen ) );
 		return;
 	}
 	$screen = isset( $_GET['portal-view'] ) ? sanitize_key( wp_unslash( $_GET['portal-view'] ) ) : 'home';
 	$screen = in_array( $screen, array( 'home', 'account', 'schedule', 'payments' ), true ) ? $screen : 'home';
+	dzn_theme_support_view_record_screen( 'student:' . $screen );
 	dzn_theme_render_student_portal( $screen, dzn_theme_student_portal_view_model( $screen ) );
 }
 

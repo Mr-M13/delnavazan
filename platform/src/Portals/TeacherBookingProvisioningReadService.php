@@ -11,16 +11,21 @@ use Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherDeliveryRep
  */
 final class TeacherBookingProvisioningReadService {
     public function __construct(
-        private ?BookingTeacherDeliveryRepository $repository = null
+        private ?BookingTeacherDeliveryRepository $repository = null,
+        private ?PortalPrincipalResolver $principals = null
     ) {
         $this->repository ??= new BookingTeacherDeliveryRepository();
+        $this->principals ??= new PortalPrincipalResolver();
     }
 
     public function forTeacher(int $teacherId, int $limit = 20): array {
         if ($teacherId < 1) throw new \InvalidArgumentException('portal_principal_unresolved');
-        $principal = (new PortalPrincipalResolver())->resolve('teacher');
+        $principal = $this->principals->resolve('teacher');
         if ((int) $principal['id'] !== $teacherId) throw new \InvalidArgumentException('portal_object_not_owned');
-        if (!current_user_can('dzn_view_own_portal_schedule')) throw new \InvalidArgumentException('portal_object_not_owned');
+        $scheduleAllowed = $this->principals instanceof SupportViewPrincipalResolver
+            ? user_can($this->principals->wordpressUserId(), 'dzn_view_own_portal_schedule')
+            : current_user_can('dzn_view_own_portal_schedule');
+        if (!$scheduleAllowed) throw new \InvalidArgumentException('portal_object_not_owned');
         $rows = array();
         foreach ($this->repository->acceptedProvisioningForTeacher($teacherId, $limit) as $row) {
             $projection = $this->project($row, $teacherId);

@@ -7,17 +7,24 @@ use Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherDeliveryRep
 final class TeacherUpcomingBookingReadService {
     public function __construct(
         private ?BookingTeacherDeliveryRepository $repository = null,
-        private ?BookingUpcomingReadProjector $projector = null
+        private ?BookingUpcomingReadProjector $projector = null,
+        private ?PortalPrincipalResolver $principals = null
     ) {
         $this->repository ??= new BookingTeacherDeliveryRepository();
         $this->projector ??= new BookingUpcomingReadProjector();
+        $this->principals ??= new PortalPrincipalResolver();
     }
 
     public function forTeacher(int $teacherId, ?string $fromUtc = null, ?string $toUtc = null): array {
         if ($teacherId < 1) throw new \InvalidArgumentException('portal_principal_unresolved');
-        $principal = (new PortalPrincipalResolver())->resolve('teacher');
+        $principal = $this->principals->resolve('teacher');
         if ((int) $principal['id'] !== $teacherId) throw new \InvalidArgumentException('portal_object_not_owned');
-        if (!current_user_can('dzn_view_own_portal_schedule')) throw new \InvalidArgumentException('portal_object_not_owned');
+        // In a Support View the operator is not the Teacher, so the schedule
+        // capability must be proved for the target the resolver represents.
+        $scheduleAllowed = $this->principals instanceof SupportViewPrincipalResolver
+            ? user_can($this->principals->wordpressUserId(), 'dzn_view_own_portal_schedule')
+            : current_user_can('dzn_view_own_portal_schedule');
+        if (!$scheduleAllowed) throw new \InvalidArgumentException('portal_object_not_owned');
         $classes = array();
         foreach ($this->repository->confirmedUpcomingForTeacher($teacherId, 0, $fromUtc, $toUtc) as $row) {
             if (!$this->isConfirmedOwnerRow($row, $teacherId)) continue;

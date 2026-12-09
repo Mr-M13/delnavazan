@@ -1,10 +1,16 @@
 <?php
 namespace Delnavazan\Platform\Portals;
 
-final class PortalPrincipalResolver {
+class PortalPrincipalResolver {
+    public function wordpressUserId():int { return (int)get_current_user_id(); }
+
     public function resolve(string $requiredKind):array {
         if($requiredKind!=='any'&&!in_array($requiredKind,PortalRule::PRINCIPAL_KINDS,true))throw new \InvalidArgumentException('portal_principal_kind_not_permitted');
-        $userId=(int)get_current_user_id();
+        // While an administrator is in a Support View the ordinary resolver must
+        // refuse: every write path uses this resolver, so the operator's session
+        // can read the target's portal but can never act as them.
+        if(SupportViewSessionService::isActiveForCurrentUser())throw new \InvalidArgumentException('portal_support_view_active');
+        $userId=$this->wordpressUserId();
         if($userId<1) throw new \InvalidArgumentException('portal_principal_required');
         global $wpdb; $p=$wpdb->prefix.'dzn_'; $now=current_time('mysql',true); $candidates=array();
         if($requiredKind==='teacher'||$requiredKind==='any'){$r=$wpdb->get_results($wpdb->prepare("SELECT teacher_id id FROM {$p}teacher_principal_links WHERE wordpress_user_id=%d AND status='active' AND revoked_at IS NULL",$userId));foreach($r as$row)$candidates[]=array('kind'=>'teacher','id'=>(int)$row->id);}

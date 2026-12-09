@@ -135,7 +135,7 @@ final class StudentWorkspaceController {
         if ($headerCourse !== '') echo ' <span class="dzn-chip">' . esc_html($headerCourse) . '</span>';
         if ($headerTeacher !== '') echo ' <span class="dzn-chip">' . esc_html($headerTeacher) . '</span>';
         if (($summary['next_lesson_at'] ?? null) !== null) echo ' <span class="dzn-chip dzn-chip--soft">Next ' . esc_html(self::human((string) $summary['next_lesson_at'])) . '</span>';
-        echo '</p></div></header>';
+        echo '</p></div>' . SupportViewController::button('student', $id, admin_url('admin.php?page=' . self::PAGE . '&id=' . $id)) . '</header>';
 
         self::toolbar($student);
         self::attentionBanner($profile);

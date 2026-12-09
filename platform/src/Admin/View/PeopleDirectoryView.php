@@ -149,6 +149,9 @@ final class PeopleDirectoryView {
 			} elseif ( $type === 'teacher' && $id > 0 ) {
 				$workspace = '<a href="' . esc_url( add_query_arg( array( 'page' => 'dzn-teachers-menu', 'id' => $id ), admin_url( 'admin.php' ) ) ) . '">Teacher workspace</a>';
 			}
+			if ( ( $type === 'student' || $type === 'teacher' ) && $id > 0 ) {
+				$workspace .= ' ' . \Delnavazan\Platform\Admin\Controller\SupportViewController::button( $type, $id, add_query_arg( array( 'page' => 'dzn-people' ), admin_url( 'admin.php' ) ) );
+			}
 			$term = $type === 'student' || $status === 'lead' || $type === 'lead'
 				? PeopleDirectoryReadService::termCountLabel( (int) ( $row['term_count'] ?? 0 ) )
 				: '—';

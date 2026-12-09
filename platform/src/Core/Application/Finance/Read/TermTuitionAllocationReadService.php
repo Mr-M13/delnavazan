@@ -7,15 +7,21 @@ use Delnavazan\Platform\Portals\PortalPrincipalResolver;
 
 /** Owner-scoped, read-only paid-term projection for the illustrative allocation UI. */
 final class TermTuitionAllocationReadService {
+    private PortalPrincipalResolver $principals;
+
+    public function __construct(?PortalPrincipalResolver $principals=null){
+        $this->principals=$principals??new PortalPrincipalResolver();
+    }
+
     public function ownStudent(): array {
-        $principal=(new PortalPrincipalResolver())->resolve('student');
+        $principal=$this->principals->resolve('student');
         return $this->read('student',(int)($principal['id']??0));
     }
 
     public function ownTeacher(): array {
-        $principal=(new PortalPrincipalResolver())->resolve('teacher');
+        $principal=$this->principals->resolve('teacher');
         $teacherId=(int)($principal['id']??0);
-        if(!(new PrincipalInvitationRepository())->hasActiveTeacherAuthority((int)get_current_user_id(),$teacherId))throw new \InvalidArgumentException('teacher_onboarding_required');
+        if(!(new PrincipalInvitationRepository())->hasActiveTeacherAuthority($this->principals->wordpressUserId(),$teacherId))throw new \InvalidArgumentException('teacher_onboarding_required');
         return $this->read('teacher',$teacherId);
     }
 

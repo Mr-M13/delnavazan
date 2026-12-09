@@ -11,10 +11,16 @@ use Delnavazan\Platform\Portals\PortalPrincipalResolver;
  * Teacher acted; after three rejections the case is escalated to the administrator queue.
  */
 final class TeacherRescheduleAttentionReadService {
+    private PortalPrincipalResolver $principals;
+
+    public function __construct(?PortalPrincipalResolver $principals=null){
+        $this->principals=$principals??new PortalPrincipalResolver();
+    }
+
     public function own():array{
-        $principal=(new PortalPrincipalResolver())->resolve('teacher');
+        $principal=$this->principals->resolve('teacher');
         $teacherId=(int)$principal['id'];
-        if(!(new PrincipalInvitationRepository())->hasActiveTeacherAuthority((int)get_current_user_id(),$teacherId))throw new \InvalidArgumentException('teacher_onboarding_required');
+        if(!(new PrincipalInvitationRepository())->hasActiveTeacherAuthority($this->principals->wordpressUserId(),$teacherId))throw new \InvalidArgumentException('teacher_onboarding_required');
         global $wpdb;$p=$wpdb->prefix.'dzn_';
         $rows=$wpdb->get_results($wpdb->prepare(
             "SELECT r.id proposal_id,r.uid proposal_uid,r.lesson_id,r.student_id,r.proposed_starts_at_utc,r.proposed_ends_at_utc,r.schedule_timezone,r.decided_at,r.state proposal_state,r.failure_code,
@@ -74,9 +80,9 @@ final class TeacherRescheduleAttentionReadService {
      * the Teacher cannot silently replace a proposal while the Student is deciding.
      */
     public function ownPending():array{
-        $principal=(new PortalPrincipalResolver())->resolve('teacher');
+        $principal=$this->principals->resolve('teacher');
         $teacherId=(int)$principal['id'];
-        if(!(new PrincipalInvitationRepository())->hasActiveTeacherAuthority((int)get_current_user_id(),$teacherId))throw new \InvalidArgumentException('teacher_onboarding_required');
+        if(!(new PrincipalInvitationRepository())->hasActiveTeacherAuthority($this->principals->wordpressUserId(),$teacherId))throw new \InvalidArgumentException('teacher_onboarding_required');
         global $wpdb;$p=$wpdb->prefix.'dzn_';
         $rows=$wpdb->get_results($wpdb->prepare(
             "SELECT r.id proposal_id,r.uid proposal_uid,r.lesson_id,r.proposed_starts_at_utc,r.proposed_ends_at_utc,r.schedule_timezone,r.expires_at,r.created_at,

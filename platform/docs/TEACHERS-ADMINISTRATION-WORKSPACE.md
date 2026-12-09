@@ -89,7 +89,10 @@ The following remain with their owning authority for a precise reason:
 - **Statement email/PDF export and cross-teacher central-ledger reconciliation**
   remain in Finance because they are transport and multi-teacher operations.
 - **Google reconnection** remains Teacher-owned in the Teacher portal and is never
-  impersonated by an administrator.
+  impersonated by an administrator. A WordPress administrator may open a read-only
+  Support View of the Teacher portal to guide the Teacher through the steps, but it
+  renders from canonical data with the operator's own session, its action controls
+  are inert, and it cannot reconnect Google or change any Teacher state.
 
 The profile has these sections:
 
@@ -107,6 +110,26 @@ The profile has these sections:
 Record actions continue to use `RecordActionRenderer` and the existing action
 registry. Eligibility, availability, intake, onboarding review, offboarding and
 archive therefore continue to use their canonical services.
+
+## Support View
+
+Every Teacher record carries a **Support view** button in its header, and the CRM
+row for a Teacher carries the same button. It opens an inert, read-only copy of
+that Teacher's real portal so an administrator can see exactly what the Teacher
+sees while guiding them by phone or chat.
+
+It is not a login, not impersonation and not screen sharing. The administrator
+keeps their own WordPress session and the Teacher keeps theirs; the view renders
+from the Teacher's canonical data through `SupportViewPrincipalResolver`, and
+every ordinary principal resolution is refused while it is open, so a Support
+View can never write, book, pay, message, mark notifications read or change the
+Teacher. The administrator's copy shows the real action controls but they are
+visibly disabled and inert; the Teacher's own portal is unaffected. A slug banner
+names the Teacher, marks the copy «فقط خواندنی» and offers Exit. The session lives
+30 minutes in a server-side transient keyed to the administrator, expires by
+itself, and records start, each screen and end in `dzn_platform_audit_events`.
+The permission is `administration.support.view`; it maps to the WordPress
+`manage_options` capability and can never be granted to a delegated role.
 
 ## Temporary unavailability
 

@@ -18,12 +18,17 @@ use Delnavazan\Platform\Portals\PortalPrincipalResolver;
 final class TeacherFinanceSummaryReadService {
     private const ACTIVE_ENROLMENT_STATES=array('current','authorised');
     private const CANONICAL_MODEL='canonical_term_lesson_v1';
+    private PortalPrincipalResolver $principals;
+
+    public function __construct(?PortalPrincipalResolver $principals=null){
+        $this->principals=$principals??new PortalPrincipalResolver();
+    }
 
     /** Current Teacher's own snapshot, with month boundaries in the Teacher's profile timezone. */
     public function own(?string $timezone=null):array{
-        $principal=(new PortalPrincipalResolver())->resolve('teacher');
+        $principal=$this->principals->resolve('teacher');
         $teacherId=(int)$principal['id'];
-        if(!(new PrincipalInvitationRepository())->hasActiveTeacherAuthority((int)get_current_user_id(),$teacherId))throw new \InvalidArgumentException('teacher_onboarding_required');
+        if(!(new PrincipalInvitationRepository())->hasActiveTeacherAuthority($this->principals->wordpressUserId(),$teacherId))throw new \InvalidArgumentException('teacher_onboarding_required');
         $timezone=self::resolveTimezone($timezone);
         global $wpdb;$p=$wpdb->prefix.'dzn_';
         $zone=new \DateTimeZone($timezone);

@@ -36,8 +36,11 @@ final class CanonicalStudentEnrolmentPortalReadPort implements StudentEnrolmentP
         }
 
         $assignmentRows = $this->assignments->assignmentsForEnrolment($enrolmentId);
-        if (!TeacherAssignmentAssessment::validHistory($this->assignments, $enrolmentId, $assignmentRows)) {
-            throw new \InvalidArgumentException('portal_upstream_aggregate_invalid');
+        $assignmentFailure = null;
+        if (!TeacherAssignmentAssessment::validHistory($this->assignments, $enrolmentId, $assignmentRows, $assignmentFailure)) {
+            // The rule name lets an administrator diagnose the broken history without a
+            // database shell; the refusal itself is unchanged and still fails closed.
+            throw new \InvalidArgumentException('portal_upstream_aggregate_invalid' . ($assignmentFailure !== null ? '@' . $assignmentFailure : ''));
         }
         $assignment = $this->assignments->currentForEnrolment($enrolmentId);
 

@@ -72,38 +72,43 @@ final class TeacherAssignmentAssessment {
             && (string) $v->arrangement_fingerprint === (string) $s->arrangement_fingerprint;
     }
 
-    public static function validHistory(TeacherAssignmentRepository $repository, int $enrolmentId, array $assignments): bool {
+    /**
+     * @param string|null $failure Set to the first failing rule when the history is invalid.
+     */
+    public static function validHistory(TeacherAssignmentRepository $repository, int $enrolmentId, array $assignments, ?string &$failure = null): bool {
+        $failure = null;
         $expectedSequence = 1; $current = 0; $previousAssignment = null;
         foreach ($assignments as $assignment) {
-            if ((int) $assignment->enrolment_id !== $enrolmentId || (int) $assignment->assignment_sequence !== $expectedSequence++) return false;
-            if (preg_match('/^[0-9ABCDEFGHJKMNPQRSTVWXYZ]{26}$/D', (string) $assignment->uid) !== 1 || !self::utc($assignment->assigned_at) || (int) $assignment->assigned_by < 1 || !self::utc($assignment->created_at) || (int) $assignment->created_by < 1) return false;
-            if (!in_array((string) $assignment->state, array('assigned', 'replaced', 'ended', 'cancelled'), true)) return false;
+            if ((int) $assignment->enrolment_id !== $enrolmentId || (int) $assignment->assignment_sequence !== $expectedSequence++) { $failure = 'assignment_sequence'; return false; }
+            if (preg_match('/^[0-9ABCDEFGHJKMNPQRSTVWXYZ]{26}$/D', (string) $assignment->uid) !== 1 || !self::utc($assignment->assigned_at) || (int) $assignment->assigned_by < 1 || !self::utc($assignment->created_at) || (int) $assignment->created_by < 1) { $failure = 'assignment_identity'; return false; }
+            if (!in_array((string) $assignment->state, array('assigned', 'replaced', 'ended', 'cancelled'), true)) { $failure = 'assignment_state'; return false; }
             $slot = $assignment->state === 'assigned' ? 1 : null;
-            if (($assignment->applicable_slot === null ? null : (int) $assignment->applicable_slot) !== $slot) return false;
-            if ($assignment->state === 'assigned' && ($assignment->terminated_at !== null || $assignment->terminated_by !== null)) return false;
-            if ($assignment->state !== 'assigned' && (!self::utc($assignment->terminated_at) || (string) $assignment->terminated_at < (string) $assignment->assigned_at || (int) $assignment->terminated_by < 1)) return false;
+            if (($assignment->applicable_slot === null ? null : (int) $assignment->applicable_slot) !== $slot) { $failure = 'assignment_slot'; return false; }
+            if ($assignment->state === 'assigned' && ($assignment->terminated_at !== null || $assignment->terminated_by !== null)) { $failure = 'assignment_open_terminated'; return false; }
+            if ($assignment->state !== 'assigned' && (!self::utc($assignment->terminated_at) || (string) $assignment->terminated_at < (string) $assignment->assigned_at || (int) $assignment->terminated_by < 1)) { $failure = 'assignment_termination'; return false; }
             if ($assignment->state === 'assigned') $current++;
             if ($previousAssignment === null) {
-                if ($assignment->assignment_origin !== 'initial_final_arrangement' || $assignment->predecessor_assignment_id !== null || (int) ($assignment->source_accepted_service_arrangement_id ?? 0) < 1) return false;
+                if ($assignment->assignment_origin !== 'initial_final_arrangement' || $assignment->predecessor_assignment_id !== null || (int) ($assignment->source_accepted_service_arrangement_id ?? 0) < 1) { $failure = 'initial_origin'; return false; }
                 $source = $repository->initialSource($enrolmentId, false);
                 $events = $repository->events((int) $assignment->id);
-                if (!$source || !self::validInitialSource($source) || !$events || (int) $events[0]->source_accepted_service_arrangement_id !== (int) $source['arrangement']->id || (int) $events[0]->source_assent_snapshot_id !== (int) $source['version']->source_assent_snapshot_id || (int) $events[0]->source_assent_id !== (int) $source['version']->source_assent_id) return false;
+                if (!$source || !self::validInitialSource($source) || !$events || (int) $events[0]->source_accepted_service_arrangement_id !== (int) $source['arrangement']->id || (int) $events[0]->source_assent_snapshot_id !== (int) $source['version']->source_assent_snapshot_id || (int) $events[0]->source_assent_id !== (int) $source['version']->source_assent_id) { $failure = 'initial_source'; return false; }
                 $reference = (string) $source['arrangement']->uid . ':' . (string) $source['version']->source_assent_uid . ':' . (string) $source['version']->source_assent_version;
-                if (!hash_equals(TeacherAssignmentIdempotency::evidenceDigest($reference), (string) $events[0]->evidence_reference_digest)) return false;
+                if (!hash_equals(TeacherAssignmentIdempotency::evidenceDigest($reference), (string) $events[0]->evidence_reference_digest)) { $failure = 'initial_evidence'; return false; }
             } else {
-                if ($assignment->assignment_origin !== 'replacement_agreement' || (int) $assignment->predecessor_assignment_id !== (int) $previousAssignment->id || $assignment->source_accepted_service_arrangement_id !== null || $previousAssignment->state !== 'replaced') return false;
+                if ($assignment->assignment_origin !== 'replacement_agreement' || (int) $assignment->predecessor_assignment_id !== (int) $previousAssignment->id || $assignment->source_accepted_service_arrangement_id !== null || $previousAssignment->state !== 'replaced') { $failure = 'replacement_origin'; return false; }
                 $predecessorEvents = $repository->events((int) $previousAssignment->id); $successorEvents = $repository->events((int) $assignment->id);
                 $terminal = $predecessorEvents ? end($predecessorEvents) : null; $origin = $successorEvents[0] ?? null;
-                if (!$terminal || !$origin || $terminal->event_kind !== 'replaced' || (int) $origin->predecessor_assignment_id !== (int) $previousAssignment->id) return false;
-                foreach (array('evidence_route', 'evidence_basis', 'evidence_channel', 'evidence_reference_digest', 'evidence_at', 'occurred_at', 'recorded_at', 'recorded_by') as $field) if ((string) $terminal->{$field} !== (string) $origin->{$field}) return false;
+                if (!$terminal || !$origin || $terminal->event_kind !== 'replaced' || (int) $origin->predecessor_assignment_id !== (int) $previousAssignment->id) { $failure = 'replacement_chain'; return false; }
+                foreach (array('evidence_route', 'evidence_basis', 'evidence_channel', 'evidence_reference_digest', 'evidence_at', 'occurred_at', 'recorded_at', 'recorded_by') as $field) if ((string) $terminal->{$field} !== (string) $origin->{$field}) { $failure = 'replacement_evidence'; return false; }
             }
             $assignmentEvents = $repository->events((int) $assignment->id);
-            if (!self::validEvents($assignmentEvents, $assignment) || (string) $assignmentEvents[0]->occurred_at !== (string) $assignment->assigned_at) return false;
-            if ($assignment->state !== 'assigned' && (string) end($assignmentEvents)->occurred_at !== (string) $assignment->terminated_at) return false;
+            if (!self::validEvents($assignmentEvents, $assignment) || (string) $assignmentEvents[0]->occurred_at !== (string) $assignment->assigned_at) { $failure = 'event_history'; return false; }
+            if ($assignment->state !== 'assigned' && (string) end($assignmentEvents)->occurred_at !== (string) $assignment->terminated_at) { $failure = 'event_termination'; return false; }
             $previousAssignment = $assignment;
         }
         $latest = $assignments ? end($assignments) : null;
-        return $current <= 1 && (!$latest || $latest->state !== 'replaced');
+        if (!($current <= 1 && (!$latest || $latest->state !== 'replaced'))) { $failure = 'assignment_current'; return false; }
+        return true;
     }
 
     private static function validEvents(array $events, object $assignment): bool {

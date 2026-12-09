@@ -111,6 +111,10 @@ $fail( str_contains( $studentShell, 'dzn-support-view-reason' ) && str_contains(
 $fail( str_contains( $studentShell, "\$support_active && ! empty( \$model['reason'] )" ), 'The Student diagnostic must be gated by the support session' );
 $fail( substr_count( $bridge, "basename( (string) \$e->getFile() )" ) >= 2, 'A refused Support View read must name its throw site for the administrator' );
 $fail( str_contains( $bridge, "null !== dzn_theme_support_view_context() ) {\n\t\t\t\$reason .= ' @ '" ), 'The throw-site detail must exist only inside the support session' );
+$assignmentPort = $read( 'src/Core/Application/CanonicalStudentEnrolmentPortalReadPort.php' );
+$assignmentRules = $read( 'src/Core/Application/TeacherAssignmentAssessment.php' );
+$fail( str_contains( $assignmentPort, '$assignmentFailure' ) && str_contains( $assignmentPort, "'@' . \$assignmentFailure" ), 'A broken Teacher-assignment history must name its failing rule for the administrator' );
+$fail( str_contains( $assignmentRules, '?string &$failure = null' ), 'The assignment history assessment must expose its failing rule without changing its verdict' );
 
 /* The documentation that forbade impersonation now permits this scoped surface. */
 $fail( str_contains( $teacherDoc, '## Support View' ), 'The Teacher workspace must document the Support View' );

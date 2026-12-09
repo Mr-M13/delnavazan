@@ -17,8 +17,8 @@ final class OperatorRefusalCopy {
     /** @var array<string,string> code => one sentence naming the control and the next step */
     public const COPY = array(
         'portal_capability_binding_mismatch'          => 'This portal link is bound to a different person or class. Do not share it; issue a new link from Portal capabilities.',
-        'portal_support_view_active'                  => 'A Support view is open, so this write was refused to protect the person. Exit the Support view from the banner and repeat the action.',
         'support_view_not_permitted'                  => 'Only a WordPress administrator can open a Support view. Ask an administrator to open it from the record.',
+        'support_view_not_owner'                      => 'Only the account that owns Support view can open it. Sign in as that account, or ask its owner to open the view.',
         'support_view_target_invalid'                 => 'That Student or Teacher record is archived or incomplete, so its portal cannot be shown. Restore the record or choose another person.',
         'support_view_target_not_linked'              => 'This person has no linked portal account, so there is no portal to show. Send the account invitation from their record first.',
         'support_view_target_ambiguous'               => 'This person has more than one active portal account, so the portal is ambiguous. Resolve the duplicate link before opening a Support view.',

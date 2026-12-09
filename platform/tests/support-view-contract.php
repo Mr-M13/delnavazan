@@ -2,10 +2,11 @@
 /**
  * Support View source contract.
  *
- * A Support View is an administrator's inert, read-only copy of one Student's or
- * Teacher's real portal. It must never become a login: the operator keeps their
- * own WordPress session, the target keeps theirs, no write path may resolve the
- * target, and the operator's controls are visibly present but inert. This
+ * A Support View is a real, short-lived WordPress session for one Student or
+ * Teacher, entered only by the claimed owner account. Because the session is
+ * real, the read-only guarantee is a server-side request guard: every
+ * state-changing request, wp-admin page and non-portal path is refused, Exit
+ * restores the operator, and the person's own session is never touched. This
  * contract proves that shape from the source that ships.
  */
 $root = dirname( __DIR__ );
@@ -41,17 +42,24 @@ $fail( str_contains( $session, 'CAPABILITY = \'manage_options\'' ), 'A Support V
 $fail( str_contains( $session, 'set_transient(' ) && str_contains( $session, 'delete_transient(' ), 'The session must live in a server-side transient and be deletable' );
 $fail( ! str_contains( $session, 'CREATE TABLE' ) && ! str_contains( $session, 'dbDelta' ), 'A Support View must not add a table' );
 $fail( str_contains( $session, 'dzn_platform_audit_events' ), 'The session must record durable audit evidence' );
-$fail( ! str_contains( $session, 'wp_set_current_user' ) && ! str_contains( $session, 'wp_set_auth_cookie' ), 'A Support View must never swap the WordPress identity' );
+$fail( str_contains( $session, 'wp_set_auth_cookie' ) && str_contains( $session, 'wp_destroy_current_session' ), 'A Support View must sign in as the person and Exit must destroy only that session' );
+$fail( str_contains( $session, "OWNER_OPTION = 'dzn_support_view_owner_user_id'" ) && str_contains( $session, 'public static function canStart()' ), 'Only the claimed owner account may open the view' );
+$fail( str_contains( $session, 'support_view_not_owner' ), 'A non-owner administrator must be refused' );
 foreach ( array( '$wpdb->update', '$wpdb->delete', '$wpdb->replace' ) as $write ) {
 	$fail( ! str_contains( $session, $write ), 'The Support View session must never mutate canonical rows: ' . $write );
 }
-$fail( str_contains( $session, 'support_view.expired' ) && str_contains( $session, 'support_view.revoked' ), 'An expired or revoked session must be audited' );
+$fail( str_contains( $session, 'support_view.expired' ) && str_contains( $session, 'support_view.blocked' ), 'An expired view and every refused write must be audited' );
 $fail( str_contains( $session, 'support_view.screen' ), 'Each portal screen opened must be audited' );
-$fail( str_contains( $session, '(int) ($context[\'actor_id\'] ?? 0) !== $actorId' ), 'A transient planted for another user must be rejected' );
+$fail( str_contains( $session, "hash_equals((string) (\$context['token'] ?? ''), \$cookie['token'])" ), 'A cookie that does not match the server-side token must be rejected' );
+$fail( str_contains( $session, "hash_hmac('sha256', 'support-view|'" ), 'The switch cookie must be signed' );
 
-/* The ordinary resolver is the write chokepoint and must refuse while a view is open. */
-$fail( str_contains( $guard, 'SupportViewSessionService::isActiveForCurrentUser()' ), 'The ordinary principal resolver must consult the support session' );
-$fail( str_contains( $guard, 'portal_support_view_active' ), 'An ordinary resolve during a Support View must be refused with a machine code' );
+/* The read-only boundary is a real session plus a request guard, not a resolver hack. */
+$fail( ! str_contains( $guard, 'portal_support_view_active' ) && ! str_contains( $guard, 'SupportViewSessionService' ), 'The ordinary resolver must no longer carry a support-view refusal: the session is real' );
+$requestGuard = $read( 'src/Portals/SupportViewRequestGuard.php' );
+$fail( str_contains( $requestGuard, 'class SupportViewRequestGuard' ), 'The read-only boundary must be its own request guard' );
+$fail( str_contains( $requestGuard, "add_action('init', array(__CLASS__, 'enforce'), 0)" ), 'The guard must run before routing' );
+$fail( str_contains( $requestGuard, "!in_array(\$method, array('GET', 'HEAD', 'OPTIONS'), true)" ) && str_contains( $requestGuard, 'SupportViewSessionService::recordBlocked(' ), 'Every state-changing request must be refused and audited' );
+$fail( str_contains( $requestGuard, "str_starts_with(\$path, '/wp-admin')" ) && str_contains( $requestGuard, 'SupportViewSessionService::recover()' ), 'The guard must keep the operator out of wp-admin and restore them when the view is gone' );
 
 /* The support resolver reads the target, never the operator. */
 $fail( str_contains( $resolver, 'extends PortalPrincipalResolver' ), 'The support resolver must reuse the principal contract' );
@@ -78,7 +86,7 @@ $fail( str_contains( $controller, "START = 'dzn_support_view_start'" ) && str_co
 $fail( str_contains( $controller, 'admin_post_' ), 'Both commands must be registered as admin-post actions' );
 $fail( str_contains( $controller, 'check_admin_referer(' ), 'Both commands must verify a nonce' );
 $fail( str_contains( $controller, 'wp_nonce_field(' ) || str_contains( $controller, 'wp_nonce_url(' ), 'The entry button must carry a nonce' );
-$fail( str_contains( $controller, 'SupportViewSessionService::CAPABILITY' ), 'The controller must gate on the administrator capability' );
+$fail( str_contains( $controller, 'SupportViewSessionService::canStart()' ), 'The controller must gate on the owner and administrator check' );
 $fail( str_contains( $controller, 'wp_validate_redirect(' ), 'The exit destination must be validated' );
 $fail( ! str_contains( $controller, 'wp_set_current_user' ), 'The controller must never swap the WordPress identity' );
 
@@ -93,7 +101,7 @@ $fail( str_contains( $studentScreen, "SupportViewController::button('student', (
 $fail( str_contains( $controller, 'formtarget="_blank"' ), 'The Support view must open in a new window' );
 $fail( str_contains( $teacherScreen, 'SupportViewController::button(' ) && str_contains( $teacherScreen, "'teacher'" ), 'The Teacher record must offer a Support view button' );
 $fail( str_contains( $directory, 'SupportViewController::button(' ), 'The CRM row must offer a Support view button' );
-$fail( str_contains( $refusals, 'portal_support_view_active' ) && str_contains( $refusals, 'support_view_target_not_linked' ), 'Every support refusal must have an operator sentence' );
+$fail( str_contains( $refusals, 'support_view_not_owner' ) && str_contains( $refusals, 'support_view_target_not_linked' ), 'Every support refusal must have an operator sentence' );
 
 /* The real portals render the real target, with a banner and inert controls. */
 $fail( str_contains( $bridge, 'dzn_theme_support_view_resolver' ), 'The theme must read through the support resolver' );
@@ -120,7 +128,7 @@ $fail( str_contains( $assignmentRules, '?string &$failure = null' ), 'The assign
 
 /* The documentation that forbade impersonation now permits this scoped surface. */
 $fail( str_contains( $teacherDoc, '## Support View' ), 'The Teacher workspace must document the Support View' );
-$fail( str_contains( $principalDoc, 'Support View' ) && str_contains( $principalDoc, 'operator keeps their own WordPress session' ), 'The principal contract must scope the Support View' );
-$fail( str_contains( $registryDoc, 'Support View is not impersonation' ), 'The authorization registry must distinguish the Support View from impersonation' );
+$fail( str_contains( $principalDoc, 'Support View' ) && str_contains( $principalDoc, 'SupportViewRequestGuard' ), 'The principal contract must scope the Support View to a refused-write sign-in' );
+$fail( str_contains( $registryDoc, 'bounded, owner-only, read-only sign-in' ), 'The authorization registry must distinguish the Support View from impersonation' );
 
 echo "Support view contract passed\n";

@@ -13,10 +13,12 @@ use Delnavazan\Platform\Portals\SupportViewSessionService;
 final class SupportViewController {
     public const START = 'dzn_support_view_start';
     public const END = 'dzn_support_view_end';
+    public const MODE = 'dzn_support_view_mode';
 
     public static function register(): void {
         add_action('admin_post_' . self::START, array(__CLASS__, 'handleStart'));
         add_action('admin_post_' . self::END, array(__CLASS__, 'handleEnd'));
+        add_action('admin_post_' . self::MODE, array(__CLASS__, 'handleMode'));
         add_action('admin_notices', array(__CLASS__, 'notice'));
     }
 
@@ -43,6 +45,26 @@ final class SupportViewController {
         $html .= '<input type="hidden" name="return" value="' . esc_attr($returnUrl) . '">';
         $html .= wp_nonce_field(self::END, '_wpnonce', true, false);
         $html .= '<button type="submit" class="dzn-support-view-banner__exit">' . esc_html('خروج از نمای پشتیبانی') . '</button>';
+        return $html . '</form>';
+    }
+
+    /**
+     * The banner control that lifts or restores the read-only boundary.
+     *
+     * @param array<string,mixed> $context
+     */
+    public static function modeForm(array $context): string {
+        $full = SupportViewSessionService::isFull($context);
+        $target = $full ? SupportViewSessionService::MODE_READ_ONLY : SupportViewSessionService::MODE_FULL;
+        $label = $full ? 'بازگشت به فقط خواندنی' : 'فعال‌سازی دسترسی کامل';
+        $title = $full
+            ? 'Restore the read-only boundary.'
+            : 'Allow real actions in this view. They are recorded as the person’s own and cannot be undone.';
+        $html = '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-support-view-mode">';
+        $html .= '<input type="hidden" name="action" value="' . esc_attr(self::MODE) . '">';
+        $html .= '<input type="hidden" name="mode" value="' . esc_attr($target) . '">';
+        $html .= wp_nonce_field(self::MODE, '_wpnonce', true, false);
+        $html .= '<button type="submit" class="dzn-support-view-banner__mode' . ($full ? ' is-full' : '') . '" title="' . esc_attr($title) . '">' . esc_html($label) . '</button>';
         return $html . '</form>';
     }
 
@@ -92,6 +114,26 @@ final class SupportViewController {
         $returnUrl = self::safeReturnUrl((string) ($context['return_url'] ?? ''));
         SupportViewSessionService::end($context);
         wp_safe_redirect($returnUrl !== '' ? $returnUrl : admin_url('admin.php?page=dzn-student'));
+        exit;
+    }
+
+    /**
+     * Lift or restore the read-only boundary of the live view.
+     *
+     * Only the account that already holds the view can change its mode, and the
+     * change is audited by the service.
+     */
+    public static function handleMode(): void {
+        check_admin_referer(self::MODE);
+        $context = SupportViewSessionService::context();
+        if (!is_array($context)) {
+            wp_safe_redirect(admin_url('admin.php?page=dzn-student'));
+            exit;
+        }
+        if (!current_user_can(SupportViewSessionService::CAPABILITY)) wp_die('Forbidden', '', array('response' => 403));
+        $mode = sanitize_key(wp_unslash((string) ($_POST['mode'] ?? '')));
+        $context = SupportViewSessionService::setMode($mode, $context) ?? $context;
+        wp_safe_redirect(home_url('/' . (string) ($context['kind'] ?? 'student') . '-portal/'));
         exit;
     }
 

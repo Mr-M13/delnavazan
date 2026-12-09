@@ -25,12 +25,14 @@ final class SupportViewRequestGuard {
         $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
         $action = isset($_REQUEST['action']) ? sanitize_key(wp_unslash((string) $_REQUEST['action'])) : '';
 
-        // The view's own start and end commands always run. A start that arrives
-        // while a view is already open must return to that portal rather than dead-
-        // end on a refusal page, and an end must be able to run even when the
-        // server-side record is already gone.
+        // The view's own start, end and mode commands always run. A start that
+        // arrives while a view is already open must return to that portal rather
+        // than dead-end on a refusal page, an end must be able to run even when the
+        // server-side record is already gone, and the owner must be able to lift
+        // the read-only boundary from inside the view.
         if ($action === \Delnavazan\Platform\Admin\Controller\SupportViewController::END
-            || $action === \Delnavazan\Platform\Admin\Controller\SupportViewController::START) return;
+            || $action === \Delnavazan\Platform\Admin\Controller\SupportViewController::START
+            || $action === \Delnavazan\Platform\Admin\Controller\SupportViewController::MODE) return;
 
         $context = SupportViewSessionService::context();
         if ($context === null) {
@@ -42,16 +44,22 @@ final class SupportViewRequestGuard {
             return;
         }
 
+        $full = SupportViewSessionService::isFull($context);
         if (!in_array($method, array('GET', 'HEAD', 'OPTIONS'), true)) {
-            SupportViewSessionService::recordBlocked($action !== '' ? 'action:' . $action : 'method:' . strtolower($method));
-            self::deny('این نما فقط خواندنی است. برای انجام این کار، از خودِ ' . self::personLabel($context) . ' بخواهید آن را انجام دهد.', $context);
+            if (!$full) {
+                SupportViewSessionService::recordBlocked($action !== '' ? 'action:' . $action : 'method:' . strtolower($method));
+                self::deny('این نما فقط خواندنی است. برای انجام این کار، از خودِ ' . self::personLabel($context) . ' بخواهید آن را انجام دهد.', $context);
+            }
+            // Full access is deliberate and bounded: every state-changing request
+            // is recorded first, then allowed through as the person's own action.
+            SupportViewSessionService::recordWrite($action !== '' ? 'action:' . $action : 'method:' . strtolower($method));
         }
 
         $path = self::path();
-        if (self::isAdminPath($path) && !self::isAjaxPath($path)) {
+        if (self::isAdminPath($path) && !self::isAjaxPath($path) && !($full && self::isAdminPostPath($path))) {
             self::toPortal($context);
         }
-        if (self::allows($path, $context)) return;
+        if (self::allows($path, $context) || ($full && self::isAdminPostPath($path))) return;
 
         self::deny('این صفحه بخشی از نمای پشتیبانی نیست و باز نمی‌شود. برای ادامه، به پرتال برگردید.', $context);
     }
@@ -93,6 +101,11 @@ final class SupportViewRequestGuard {
 
     private static function isAjaxPath(string $path): bool {
         return str_ends_with($path, '/wp-admin/admin-ajax.php');
+    }
+
+    /** The admin-post endpoint is how a portal form submits; it must stay reachable in full access. */
+    private static function isAdminPostPath(string $path): bool {
+        return str_ends_with($path, '/wp-admin/admin-post.php');
     }
 
     /** @param array<string,mixed> $context */

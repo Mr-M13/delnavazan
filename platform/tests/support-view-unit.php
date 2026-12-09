@@ -147,6 +147,21 @@ namespace Delnavazan\Platform\Portals {
         $assert(true, 'Any other refusal comes from the stub data, not the support view');
     }
 
+    /* A view starts read-only and only an explicit owner action lifts it. */
+    $assert(SupportViewSessionService::mode($context) === SupportViewSessionService::MODE_READ_ONLY, 'A view must start read-only');
+    $assert(SupportViewSessionService::isFull($context) === false, 'A fresh view must not allow writes');
+    $full = SupportViewSessionService::setMode(SupportViewSessionService::MODE_FULL);
+    $assert(is_array($full) && $full['mode'] === SupportViewSessionService::MODE_FULL, 'The owner must be able to lift read-only');
+    $assert(SupportViewSessionService::context()['mode'] === SupportViewSessionService::MODE_FULL, 'The lifted mode must survive in the server-side record');
+    $assert(SupportViewSessionService::isFull(SupportViewSessionService::context()), 'The live context must report full access');
+    $assert(SupportViewSessionService::setMode('nonsense')['mode'] === SupportViewSessionService::MODE_READ_ONLY, 'An unknown mode must fall back to read-only');
+    $lifted = array_values(array_filter($GLOBALS['wpdb']->inserts, static fn(array $row): bool => $row['data']['event_type'] === 'support_view.full_access'));
+    $assert(count($lifted) === 1, 'Lifting read-only must be audited');
+    SupportViewSessionService::recordWrite('action:checkout');
+    SupportViewSessionService::recordWrite('action:checkout');
+    $writes = array_values(array_filter($GLOBALS['wpdb']->inserts, static fn(array $row): bool => $row['data']['event_type'] === 'support_view.write'));
+    $assert(count($writes) === 2, 'Every allowed write must be audited, even a repeated one');
+
     /* Ending restores the operator, destroys the view's session token and audits it. */
     SupportViewSessionService::end();
     $assert(SupportViewSessionService::context() === null, 'An ended session must not survive');

@@ -16,12 +16,19 @@ if(strpos($adapter,"'state'=>'failed'")===false||strpos($adapter,'DZN_STRIPE_CHE
 if(strpos($service,"'checkout_state' => 'pending'")===false)
     throw new RuntimeException('Ambiguous provider outcomes must remain pending');
 $intro=file_get_contents(dirname(__DIR__).'/src/Core/Application/Finance/Intro/IntroCheckoutInitiationService.php');
-if(strpos($service,"=== 'checkout_provider_unconfigured'")===false
-    ||strpos($service,"closeFailedCreation(\$sessionId, \$studentId, \$actor, 'checkout_provider_unconfigured')")===false)
-    throw new RuntimeException('A provider-configuration refusal must be reported as unavailable, never as an ambiguous pending payment');
-if(strpos($intro,"=== 'checkout_provider_unconfigured'")===false
-    ||strpos($intro,"'failed', 'checkout_provider_unconfigured'")===false)
-    throw new RuntimeException('A provider-configuration refusal must be reported as unavailable for the introductory Checkout too');
+$port=file_get_contents(dirname(__DIR__).'/src/Core/Application/Checkout/CheckoutSessionPort.php');
+$readiness=file_get_contents(dirname(__DIR__).'/src/Core/Application/PaymentExecution/StripeLiveReadinessService.php');
+if(strpos($port,"'checkout_provider_unconfigured','checkout_live_readiness_stale','provider_request_rejected'")===false)
+    throw new RuntimeException('The checkout port must declare which refusals prove no session exists');
+foreach(array($service,$intro) as $initiation)
+    if(strpos($initiation,'CheckoutSessionPort::DEFINITIVE_REFUSALS')===false
+        ||strpos($initiation,"'checkout_state' => 'unavailable'")===false)
+        throw new RuntimeException('A definitive provider refusal must be reported as unavailable, never as an ambiguous pending payment');
+if(strpos($readiness,'function liveChargingReady')===false||strpos($readiness,'function evaluate')===false)
+    throw new RuntimeException('Live Checkout must re-check readiness instead of trusting a stale activation');
+if(strpos($adapter,"StripeProviderMode::LIVE&&!StripeLiveReadinessService::liveChargingReady()")===false
+    ||strpos($adapter,"unavailable('checkout_live_readiness_stale')")===false)
+    throw new RuntimeException('A live Checkout session must fail closed when live readiness no longer holds');
 foreach(array('creationLapsed','provider_creation_lapsed') as $needle)
     if(strpos($service,$needle)===false)throw new RuntimeException('A stale creating attempt must be closed and replaced instead of blocking payment: '.$needle);
 echo "Checkout session lifecycle source contract passed\n";

@@ -192,13 +192,13 @@ final class StudentCheckoutInitiationService {
             $this->closeFailedCreation($sessionId, $studentId, $actor, $reason);
             return array('checkout_state' => 'unavailable', 'redirect_url' => null);
         }
-        // A provider that is not configured refused the request before any network call, so no
-        // hosted session can exist and the Student must never be told an ambiguous payment is under
-        // review. Closing the attempt releases the active slot and leaves the configuration refusal
-        // visible as the attempt's close reason.
+        // A definitive refusal (provider not configured, live readiness no longer holds, or the
+        // provider rejected the request outright) proves no hosted session exists, so the Student must
+        // never be told an ambiguous payment is under review. Closing the attempt releases the active
+        // slot and leaves the refusal visible as the attempt's close reason.
         if (($result['state'] ?? '') === 'unavailable'
-            && (string) ($result['reason_code'] ?? '') === 'checkout_provider_unconfigured') {
-            $this->closeFailedCreation($sessionId, $studentId, $actor, 'checkout_provider_unconfigured');
+            && in_array((string) ($result['reason_code'] ?? ''), CheckoutSessionPort::DEFINITIVE_REFUSALS, true)) {
+            $this->closeFailedCreation($sessionId, $studentId, $actor, (string) $result['reason_code']);
             return array('checkout_state' => 'unavailable', 'redirect_url' => null);
         }
         // Malformed success responses, provider unavailability and transport ambiguity do not prove

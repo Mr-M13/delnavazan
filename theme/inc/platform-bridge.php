@@ -560,6 +560,11 @@ function dzn_theme_platform_student_read() {
 		$state = in_array( $reason, $signed_out, true )
 			? 'signed_out'
 			: ( in_array( $reason, $unlinked, true ) ? 'not_linked' : 'error' );
+		// Inside a Support View the administrator needs the throw site, not only the
+		// vocabulary code, to tell an ownership refusal from a data-integrity refusal.
+		if ( function_exists( 'dzn_theme_support_view_context' ) && null !== dzn_theme_support_view_context() ) {
+			$reason .= ' @ ' . basename( (string) $e->getFile() ) . ':' . (int) $e->getLine();
+		}
 		dzn_theme_platform_portal_read_reason( $reason );
 		return array(
 			'state'  => $state,
@@ -1890,6 +1895,9 @@ function dzn_theme_platform_teacher_read_state( $from_utc = null, $to_utc = null
 		$reason = (string) $e->getMessage();
 		$unlinked = array( 'portal_principal_unresolved', 'portal_principal_ambiguous', 'portal_principal_kind_not_permitted' );
 		$state = in_array( $reason, $unlinked, true ) ? 'not_linked' : ( 'teacher_onboarding_required' === $reason ? 'onboarding_required' : 'error' );
+		if ( function_exists( 'dzn_theme_support_view_context' ) && null !== dzn_theme_support_view_context() ) {
+			$reason .= ' @ ' . basename( (string) $e->getFile() ) . ':' . (int) $e->getLine();
+		}
 		dzn_theme_platform_portal_read_reason( $reason );
 		return array( 'state' => $state, 'reason' => $reason );
 	}

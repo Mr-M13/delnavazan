@@ -109,6 +109,8 @@ $fail( str_contains( $bridge, 'dzn_theme_platform_portal_read_reason( $reason )'
 $fail( str_contains( $portalModel, 'dzn_theme_platform_portal_read_reason()' ), 'The Student safe-state rebuild must keep the refusal code for the support copy' );
 $fail( str_contains( $studentShell, 'dzn-support-view-reason' ) && str_contains( $teacherShell, 'dzn-support-view-reason' ), 'A refused Support View read must show its code only in the support copy' );
 $fail( str_contains( $studentShell, "\$support_active && ! empty( \$model['reason'] )" ), 'The Student diagnostic must be gated by the support session' );
+$fail( substr_count( $bridge, "basename( (string) \$e->getFile() )" ) >= 2, 'A refused Support View read must name its throw site for the administrator' );
+$fail( str_contains( $bridge, "null !== dzn_theme_support_view_context() ) {\n\t\t\t\$reason .= ' @ '" ), 'The throw-site detail must exist only inside the support session' );
 
 /* The documentation that forbade impersonation now permits this scoped surface. */
 $fail( str_contains( $teacherDoc, '## Support View' ), 'The Teacher workspace must document the Support View' );

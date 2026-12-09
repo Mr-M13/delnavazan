@@ -200,6 +200,59 @@ function dzn_theme_legal_redirect_legacy() {
 add_action( 'template_redirect', 'dzn_theme_legal_redirect_legacy', 0 );
 
 /**
+ * Correct a stale processor disclosure on the already-published privacy page.
+ *
+ * The canonical policy source in `platform/content/legal/privacy-policy.html`
+ * names Meta for WhatsApp and SMS.ir for SMS. A published WordPress page can
+ * still carry the retired provider's sentence until the owner republishes it;
+ * this filter makes the public page and its REST/feed renderings truthful in the
+ * meantime. It changes only the privacy page and only the exact retired-provider
+ * phrases, never legal terms or any other page.
+ *
+ * @param string $content Rendered post content.
+ * @return string
+ */
+/**
+ * Replace the exact retired-provider disclosure phrases in public text.
+ *
+ * @param string $text Public content or excerpt.
+ * @return string
+ */
+function dzn_theme_legal_public_provider_replace( $text ) {
+	$replacements = array(
+		'Telnyx (واتساپ و پیامک)'    => 'Meta (واتساپ) و SMS.ir (پیامک)',
+		'Telnyx (WhatsApp and SMS)' => 'Meta (WhatsApp) and SMS.ir (SMS)',
+	);
+
+	return str_replace( array_keys( $replacements ), array_values( $replacements ), (string) $text );
+}
+
+function dzn_theme_legal_public_provider_disclosure( $content ) {
+	$content = (string) $content;
+	if ( ! is_page( 'privacy-policy' ) ) {
+		return $content;
+	}
+
+	return dzn_theme_legal_public_provider_replace( $content );
+}
+add_filter( 'the_content', 'dzn_theme_legal_public_provider_disclosure', 20 );
+
+/**
+ * Apply the same factual correction to archive and search snippets.
+ *
+ * A snippet can quote the stale sentence even when the policy page itself is
+ * corrected, so excerpts are mapped by exact phrase without a page gate.
+ *
+ * @param string $excerpt Excerpt text.
+ * @return string
+ */
+function dzn_theme_legal_public_provider_excerpt( $excerpt ) {
+	return dzn_theme_legal_public_provider_replace( $excerpt );
+}
+add_filter( 'the_excerpt', 'dzn_theme_legal_public_provider_excerpt', 20 );
+add_filter( 'get_the_excerpt', 'dzn_theme_legal_public_provider_excerpt', 20 );
+
+/**
  * Mark an unpublished policy response as non-indexable.
  *
  * The pending response explains why the document is unavailable; it is not the

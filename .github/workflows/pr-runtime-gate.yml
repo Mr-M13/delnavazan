@@ -75,6 +75,7 @@ jobs:
           contracts=(
             platform/tests/integration-control-plane-contract.php
             platform/tests/legal-pages-contract.php
+            platform/tests/legal-provider-disclosure-unit.php
             platform/tests/recording-research-architecture-contract.php
             platform/tests/recording-decision-authority-contract.php
             platform/tests/recording-archive-contract.php

@@ -226,7 +226,12 @@ is optional strict parity. Docker is required only for the runtime suites.
   `DZN_CLOCK_BASELINE_UPDATE=1` only after the list genuinely shrinks),
   `php platform/tests/permission-registry-unit.php` (a "View" permission may not grant a write
   capability) and `php platform/tests/delegated-access-unit.php` (role templates, least privilege,
-  inheritance and denial overrides). The Overview is exactly two sections — the Needs Attention
+  inheritance and denial overrides). The administrator Support View is covered by
+  `php platform/tests/support-view-contract.php` and `php platform/tests/support-view-unit.php`:
+  the entry point is `manage_options` only, the session is a bounded transient rather than a
+  login, every ordinary principal resolution refuses with `portal_support_view_active` while it is
+  active, the support read uses the target's own data and notification inbox, the operator's copy
+  is inert, and the Student's or Teacher's own session is unaffected. The Overview is exactly two sections — the Needs Attention
   inbox and the Coverage Clock — and that shape is covered by
   `php platform/tests/admin-overview-completion-contract.php`,
   `php platform/tests/admin-dashboard-ux-contract.php`,

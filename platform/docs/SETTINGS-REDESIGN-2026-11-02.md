@@ -1,5 +1,8 @@
 # Settings redesign — 2026-11-02
 
+> **Historical record.** This document predates the Meta WhatsApp cutover and is retained for audit only; it is not an operating instruction.
+
+
 ## Outcome
 
 Delnavazan Settings now shows five work sections:

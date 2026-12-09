@@ -129,12 +129,13 @@ $assert(str_contains($publicAction, 'dir="rtl"') && str_contains($publicAction, 
  * occurrence, recorded as the same evidence the portal files, and never guessed or settled. */
 $replyService = $read('src/Integrations/Notifications/WhatsAppAbsenceReplyService.php');
 $replyHandler = $read('src/Integrations/Notifications/InboundWhatsAppReplyHandler.php');
-$webhook = $read('src/Integrations/Notifications/TelnyxWebhookService.php');
+$webhook = $read('src/Integrations/Notifications/MetaWhatsAppWebhookService.php');
+$webhookEvent = $read('src/Integrations/Notifications/MetaWhatsAppWebhookEvent.php');
 $replyActor = $read('src/Core/Application/AttendanceReplySystemActor.php');
 $intake = $read('src/Core/Application/CanonicalAttendanceIntakeService.php');
 $assert(str_contains($replyHandler, 'public function handle(string $phone,string $text,string $occurredAt,string $eventDigest):array'), 'Inbound replies must arrive through the narrow handler contract');
 $assert(str_contains($webhook, 'private ?InboundWhatsAppReplyHandler $absence=null') && str_contains($webhook, '$this->inboundReply($event,$eventDigest)'), 'Only a verified non-STOP inbound message may reach the reply handler');
-$assert(str_contains($webhook, "(string)(\$event['channel']??'')!=='whatsapp'"), 'An SMS reply must never be read as a WhatsApp absence report');
+$assert(str_contains($webhookEvent, "'channel'=>'whatsapp'") && str_contains($webhook, 'MetaWhatsAppWebhookEvent::normalise'), 'The Meta webhook normalises every inbound message as WhatsApp and never reads another channel as an absence report');
 $assert(str_contains($replyService, 'public static function isAbsenceReply(') && str_contains($replyService, "'نمیام'") && str_contains($replyService, "'cannot attend'"), 'The reviewed Persian and English absence phrases must stay recognised');
 $assert(str_contains($replyService, 'AND l.student_id IN (') && str_contains($replyService, 'HORIZON_BEFORE_SECONDS') && str_contains($replyService, 'HORIZON_AFTER_SECONDS'), 'A reply must only bind to the sender own occurrence inside the reviewed horizon');
 $assert(str_contains($replyService, '}portal_notifications') && str_contains($replyService, 'self::REMINDER_EVENT'), 'An unclear occurrence set must be narrowed by the reminder actually sent');

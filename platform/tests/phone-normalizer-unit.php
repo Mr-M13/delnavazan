@@ -21,4 +21,4 @@ $pairs=array(
 foreach($pairs as [$input,$expected,$label]){
     if(PhoneNumberNormalizer::pair($input[0],$input[1])!==$expected)throw new RuntimeException('phone pair rule failed: '.$label);
 }
-echo "Telnyx phone normalizer unit passed\n";
+echo "phone normalizer unit passed\n";

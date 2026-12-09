@@ -276,9 +276,9 @@ namespace {
     require_once dirname(__DIR__) . '/src/Core/Application/NotificationTemplateService.php';
     require_once dirname(__DIR__) . '/src/Core/Support/BrandIdentity.php';
     require_once dirname(__DIR__) . '/src/Core/Support/CommunicationDesignTokens.php';
+    require_once dirname(__DIR__) . '/src/Integrations/Notifications/MetaWhatsAppTemplateRegistry.php';
+    require_once dirname(__DIR__) . '/src/Integrations/Notifications/MetaWhatsAppTemplateAuthority.php';
     require_once dirname(__DIR__) . '/src/Integrations/Notifications/NotificationCatalogue.php';
-    require_once dirname(__DIR__) . '/src/Integrations/Notifications/TelnyxTemplateRegistry.php';
-    require_once dirname(__DIR__) . '/src/Integrations/Notifications/TelnyxTemplateAuthority.php';
     require_once dirname(__DIR__) . '/src/Integrations/Notifications/NotificationTemplateSanitizer.php';
     require_once dirname(__DIR__) . '/src/Integrations/Notifications/NotificationTemplateValidationException.php';
     require_once dirname(__DIR__) . '/src/Integrations/Notifications/NotificationTemplateLibrary.php';
@@ -297,7 +297,6 @@ namespace {
     use Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary;
     use Delnavazan\Platform\Integrations\Notifications\NotificationTemplateSanitizer;
     use Delnavazan\Platform\Integrations\Notifications\NotificationTemplateValidationException;
-    use Delnavazan\Platform\Integrations\Notifications\TelnyxTemplateAuthority;
     use Delnavazan\Platform\Core\Infrastructure\Repository\NotificationProviderRepository;
     use Delnavazan\Platform\Portals\PortalNotificationInbox;
 
@@ -456,44 +455,27 @@ namespace {
     $fail('invalid publish is refused', $invalid);
     $fail('refused publish created no version', count($library->history($event, 'email', 'fa-IR')) === 4);
 
-    $library->saveProviderMapping($event, 'whatsapp', 'fa-IR', 'booking_confirmed_fa', 'fa');
+    $metaName = \Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateRegistry::nameForEvent($event, 'fa-IR');
+    $GLOBALS['dzn_test_options'][\Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateAuthority::OPTION] = array(
+        $metaName . '|fa' => array('status' => 'APPROVED', 'parameter_count' => 4, 'category' => 'UTILITY', 'verified_at' => '2026-11-01 00:00:00'),
+    );
+    $library->saveProviderMapping($event, 'whatsapp', 'fa-IR', $metaName, 'fa');
     $mapped = $library->status($event, 'whatsapp', 'fa-IR');
-    $fail('provider mapping is recorded', $library->providerMapping('booking.confirmed.student.whatsapp.fa-IR')['name'] === 'booking_confirmed_fa');
-    $fail('the workspace exposes the linked provider name', ($mapped['provider_name'] ?? '') === 'booking_confirmed_fa');
-    $fail('the workspace exposes the registered provider name before discovery', ($mapped['provider_expected_name'] ?? '') === 'delnavazan_intro_confirmed_v4_fa');
+    $fail('reviewed Meta template mapping is recorded', $library->providerMapping('booking.confirmed.student.whatsapp.fa-IR')['name'] === $metaName);
+    $fail('the workspace exposes the linked Meta template name', ($mapped['provider_name'] ?? '') === $metaName);
+    $fail('the workspace exposes the registered Meta template name', ($mapped['provider_expected_name'] ?? '') === $metaName);
     $invalidMap = false;
     try { $library->saveProviderMapping($event, 'whatsapp', 'fa-IR', 'Bad Name!', 'fa'); } catch (InvalidArgumentException $error) { $invalidMap = true; }
     $fail('invalid provider name is refused', $invalidMap);
-
-    $provider = new NotificationProviderRepository();
-    $provider->upsertTemplate(array(
-        'uid'=>'01TESTPROVIDERTEMPLATE0001','provider'=>'telnyx','template_name'=>'delnavazan_teacher_new_booking_v2_fa','language'=>'fa',
-        'provider_template_id'=>'meta-1','category'=>'UTILITY','status'=>'APPROVED','event_key'=>'booking.new.teacher','audience'=>'teacher',
-        'variable_order'=>'teacher,course,student,when,response_window,teacher_portal_url','template_text'=>'درود {{1}}، «{{2}}» با {{3}} در {{4}} — {{5}} {{6}}',
-        'last_verified_at'=>'2026-11-01 00:00:00','created_at'=>'2026-11-01 00:00:00','updated_at'=>'2026-11-01 00:00:00',
-    ));
-    $discoveredLibrary = new NotificationTemplateLibrary(null,null,new TelnyxTemplateAuthority($provider));
-    $discoveredStatus = $discoveredLibrary->status('booking.new.teacher','whatsapp','fa-IR');
-    $discoveredMapping = $discoveredLibrary->providerMapping('booking.new.teacher.whatsapp.fa-IR');
-    $discoveredEvidence = $discoveredLibrary->providerEvidence('booking.new.teacher','fa-IR');
-    $fail('approved discovery is the administration mapping authority', $discoveredStatus['provider_state']==='mapped'&&$discoveredMapping['source']==='discovery'&&$discoveredMapping['name']==='delnavazan_teacher_new_booking_v2_fa');
-    $fail('the workspace exposes the discovered provider name', ($discoveredStatus['provider_name'] ?? '') === 'delnavazan_teacher_new_booking_v2_fa');
-    $fail('the workspace exposes the approved provider body', is_array($discoveredEvidence['primary'] ?? null) && str_contains((string) $discoveredEvidence['primary']['template_text'], '{{1}}') && str_contains((string) $discoveredEvidence['primary']['template_text'], '{{6}}'));
-    $fail('approved discovery does not require a duplicate manual option', !isset(($GLOBALS['dzn_test_options'][NotificationTemplateLibrary::OPTION_WHATSAPP]??array())['booking.new.teacher.whatsapp.fa-IR']));
-    $conflictingMap=false;
-    try{$discoveredLibrary->saveProviderMapping('booking.new.teacher','whatsapp','fa-IR','legacy_teacher_booking_fa','fa');}catch(InvalidArgumentException){$conflictingMap=true;}
-    $fail('manual mapping cannot contradict approved discovery', $conflictingMap);
-
-    $provider->upsertTemplate(array(
-        'uid'=>'01TESTMARKETINGTEMPLATE001','provider'=>'telnyx','template_name'=>'delnavazan_teacher_new_booking_v2_fa','language'=>'fa',
-        'provider_template_id'=>'meta-marketing','category'=>'MARKETING','status'=>'APPROVED','event_key'=>'booking.new.teacher','audience'=>'teacher',
-        'variable_order'=>'teacher,course,student,when,response_window,teacher_portal_url','last_verified_at'=>'2026-11-01 00:00:00','created_at'=>'2026-11-01 00:00:00','updated_at'=>'2026-11-01 00:00:00',
-    ));
-    $marketingLibrary = new NotificationTemplateLibrary(null,null,new TelnyxTemplateAuthority($provider));
-    $fail('approved Marketing provider templates cannot map transactional notifications', $marketingLibrary->status('booking.new.teacher','whatsapp','fa-IR')['provider_state'] === 'contract_mismatch');
+    $wrongLanguage = false;
+    try { $library->saveProviderMapping($event, 'whatsapp', 'fa-IR', $metaName, 'en'); } catch (InvalidArgumentException $error) { $wrongLanguage = true; }
+    $fail('a Meta language outside the reviewed contract is refused', $wrongLanguage);
+    $unreviewed = false;
+    try { $library->saveProviderMapping('booking.new.teacher', 'whatsapp', 'fa-IR', 'dzn_teacher_booking_fa', 'fa'); } catch (InvalidArgumentException $error) { $unreviewed = true; }
+    $fail('an event outside the reviewed WhatsApp allowlist cannot be mapped', $unreviewed);
 
     $library->publish($event, 'whatsapp', 'fa-IR', 'عنوان واتس‌اپ', "سلام {{name}} {{when}} {{portal_url}}\nمتن تازهٔ واتس‌اپ");
-    $fail('whatsapp copy requires provider approval after publication', $library->status($event, 'whatsapp', 'fa-IR')['provider_state'] === 'approval_required');
+    $fail('whatsapp copy keeps the approved Meta provider state after publication', $library->status($event, 'whatsapp', 'fa-IR')['provider_state'] === 'mapped');
 
     /* 5. Every notification and every offered channel is administrator-controlled, including the
      *    sensitive security, account and payment notices that used to be locked. */
@@ -512,7 +494,7 @@ namespace {
     $fail('re-enabling a notification restores its saved channel preferences', NotificationChannelPolicy::allows('teacher.invitation_issued.teacher', 'email') === true);
     $auditActions = array_column($library->auditLog(40), 'action');
     $fail('administrator changes are audited', in_array('disable_event', $auditActions, true) && in_array('disable_channel', $auditActions, true) && in_array('enable_event', $auditActions, true));
-    $fail('claim event does not offer a mobile method without a producer', !$library->channelOffered('teacher.invitation_issued.teacher', 'whatsapp') && !$library->channelOffered('teacher.invitation_issued.teacher', 'sms'));
+    $fail('claim event offers SMS but never WhatsApp', !$library->channelOffered('teacher.invitation_issued.teacher', 'whatsapp') && $library->channelOffered('teacher.invitation_issued.teacher', 'sms'));
     $disabledWhatsApp = $library->status('lesson.reminder.student', 'whatsapp', 'fa-IR');
     $fail('a disabled offered channel is not advertised as active', !in_array('whatsapp', $library->permittedChannels('lesson.reminder.student'), true));
     $fail('a disabled offered channel keeps its factual provider state', $disabledWhatsApp['permitted'] === false && $disabledWhatsApp['provider_state'] === 'not_mapped');
@@ -562,8 +544,9 @@ namespace {
     $fail('displayed table rows apply all preserved filters', $matches->invoke(null,$visibleRow,$allFilters)===true && $matches->invoke(null,$hiddenRow,$allFilters)===false);
     $stateMethod = new \ReflectionMethod($controllerClass, 'effectiveChannelState');
     $stateMethod->setAccessible(true);
-    $library->saveEventChannel($event, 'whatsapp', false);
-    $offWhatsApp = $stateMethod->invoke(null, $library, $event, 'whatsapp');
+    $blockedWhatsAppEvent = 'lesson.reminder.student';
+    $library->saveEventChannel($blockedWhatsAppEvent, 'whatsapp', false);
+    $offWhatsApp = $stateMethod->invoke(null, $library, $blockedWhatsAppEvent, 'whatsapp');
     $fail('off WhatsApp still shows approval blocker', $offWhatsApp['state']==='disabled' && !empty($offWhatsApp['enable_blocked']) && stripos($offWhatsApp['reason'], 'approv') !== false);
     $smsEvent = 'booking.cancelled.teacher';
     $library->saveEventChannel($smsEvent, 'sms', false);
@@ -643,10 +626,10 @@ namespace {
     /* 11b. The provider gate is a whitelist: only a positively mapped template may be published. */
     $providerLibrary = $library;
     foreach (array(
-        TelnyxTemplateAuthority::NOT_MAPPED => 'No approved',
-        TelnyxTemplateAuthority::NOT_APPROVED => 'rejected or not approved',
-        TelnyxTemplateAuthority::AMBIGUOUS => 'More than one approved',
-        TelnyxTemplateAuthority::CONTRACT_MISMATCH => 'variable contract',
+        \Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateAuthority::NOT_MAPPED => 'No approved',
+        \Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateAuthority::NOT_APPROVED => 'rejected or not approved',
+        \Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateAuthority::AMBIGUOUS => 'More than one approved',
+        \Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateAuthority::CONTRACT_MISMATCH => 'variable contract',
         'approval_required' => 'Meta must approve',
         'unrecognised_future_state' => 'unknown',
     ) as $providerState => $expected) {
@@ -655,45 +638,31 @@ namespace {
         $reason = (string) $reasonMethod->invoke(null, $providerState);
         $fail('provider state ' . $providerState . ' is refused with a reason', $reason !== '' && str_contains($reason, $expected));
     }
-    $fail('only the mapped provider state has no blocker reason', (new \ReflectionMethod($providerLibrary, 'providerBlockReason'))->invoke(null, TelnyxTemplateAuthority::MAPPED) === '');
+    $fail('only the mapped provider state has no blocker reason', (new \ReflectionMethod($providerLibrary, 'providerBlockReason'))->invoke(null, \Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateAuthority::MAPPED) === '');
 
-    /* 11c. The positive path: a manually mapped route becomes bulk-publishable only when the draft
-     *      body is the exact copy the mapping was recorded against and an editor approved it. */
+    /* 11c. The positive path: an approved Meta template plus editorial approval makes the exact
+     *      draft bulk-publishable. Local copy edits cannot revoke external Meta approval. */
     $waBody = (string) $library->activeCopy('booking.confirmed.student', 'whatsapp', 'fa-IR')['body'];
-    $library->saveProviderMapping('booking.confirmed.student', 'whatsapp', 'fa-IR', 'delnavazan_intro_confirmed_v4_fa', 'fa');
+    $library->saveProviderMapping('booking.confirmed.student', 'whatsapp', 'fa-IR', $metaName, 'fa');
     $library->saveDraft('booking.confirmed.student', 'whatsapp', 'fa-IR', 'عنوان واتس‌اپ', $waBody);
     $fail('a mapped WhatsApp draft without editorial approval is still refused', $library->draftReviewPolicy('booking.confirmed.student', 'whatsapp', 'fa-IR')['allowed'] === false);
     $library->approveDraft('booking.confirmed.student', 'whatsapp', 'fa-IR');
     $mappedPolicy = $library->draftReviewPolicy('booking.confirmed.student', 'whatsapp', 'fa-IR');
-    // A locally typed mapping is not Meta approval: the draft stays unpublished until the provider
-    // authority reports the template. See OPS-18.
-    $fail('a locally mapped WhatsApp draft stays unpublishable until Meta verifies it', $mappedPolicy['allowed'] === false && str_contains((string) $mappedPolicy['reason'], 'Meta'));
-    $fail('the local mapping is reported as unverified', $library->status('booking.confirmed.student', 'whatsapp', 'fa-IR')['provider_state'] === 'mapped_unverified');
-    $library->saveDraft('booking.confirmed.student', 'whatsapp', 'fa-IR', 'عنوان واتس‌اپ', $waBody . "\n" . 'سطر تازه');
-    $library->approveDraft('booking.confirmed.student', 'whatsapp', 'fa-IR');
-    $driftedPolicy = $library->draftReviewPolicy('booking.confirmed.student', 'whatsapp', 'fa-IR');
-    $fail('editing the body after the provider mapping is refused', $driftedPolicy['allowed'] === false);
-    // A manual mapping can never publish, so drift on top of it also stays refused. The drift-specific
-    // state is covered by the discovered-mapping fixture below.
-    $fail('an edited body after a manual mapping stays refused', $library->status('booking.confirmed.student', 'whatsapp', 'fa-IR')['provider_state'] === 'mapped_unverified');
+    $fail('an approved Meta template and approved draft become publishable', $mappedPolicy['allowed'] === true);
+    $fail('the mapped Meta template is reported as approved', $library->status('booking.confirmed.student', 'whatsapp', 'fa-IR')['provider_state'] === 'mapped');
     $library->discardDraft('booking.confirmed.student', 'whatsapp', 'fa-IR');
 
-    /* 11d. A discovered but contract-invalid template is evidence, not a usable mapping: the
-     *      workspace must still name it and show the approved body while sending stays blocked. */
-    $provider->upsertTemplate(array(
-        'uid'=>'01TESTINTROCONFIRMEDTEXT0001','provider'=>'telnyx','template_name'=>'delnavazan_intro_confirmed_v4_fa','language'=>'fa',
-        'provider_template_id'=>'meta-intro-confirmed','category'=>'UTILITY','status'=>'APPROVED','event_key'=>null,'audience'=>'student',
-        'variable_order'=>'name,course,teacher,when','template_text'=>'درود {{1}}، کلاس «{{2}}» با {{3}} در {{4}} تأیید شد.',
-        'last_verified_at'=>'2026-11-01 00:00:00','created_at'=>'2026-11-01 00:00:00','updated_at'=>'2026-11-01 00:00:00',
-    ));
-    $mismatchLibrary = new NotificationTemplateLibrary(null,null,new TelnyxTemplateAuthority($provider));
-    $mismatchStatus = $mismatchLibrary->status('booking.confirmed.student','whatsapp','fa-IR');
+    /* 11d. A refreshed but contract-invalid Meta template is evidence, not a usable mapping:
+     *      the workspace names it while sending stays blocked. */
+    $GLOBALS['dzn_test_options'][\Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateAuthority::OPTION][$metaName . '|fa']['parameter_count'] = 3;
+    $mismatchLibrary = new NotificationTemplateLibrary(null, null, new \Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateAuthority());
+    $mismatchStatus = $mismatchLibrary->status('booking.confirmed.student', 'whatsapp', 'fa-IR');
     $mismatchMapping = $mismatchLibrary->providerMapping('booking.confirmed.student.whatsapp.fa-IR');
-    $mismatchEvidence = $mismatchLibrary->providerEvidence('booking.confirmed.student','fa-IR');
-    $fail('a contract mismatch is not presented as a usable mapping', $mismatchStatus['provider_state']==='contract_mismatch'&&$mismatchMapping['name']==='');
-    $fail('a contract mismatch still exposes the discovered provider name', is_array($mismatchEvidence['primary']??null)&&$mismatchEvidence['primary']['name']==='delnavazan_intro_confirmed_v4_fa'&&$mismatchEvidence['primary']['status']==='APPROVED');
-    $fail('a contract mismatch still exposes the approved provider body', str_contains((string)($mismatchEvidence['primary']['template_text']??''),'{{4}}'));
-    $fail('the English route does not claim the Persian registered template name', $mismatchLibrary->providerEvidence('booking.confirmed.student','en')['expected_name']===null);
+    $mismatchEvidence = $mismatchLibrary->providerEvidence('booking.confirmed.student', 'fa-IR');
+    $fail('a contract mismatch is not presented as a usable mapping', $mismatchStatus['provider_state'] === 'contract_mismatch' && $mismatchMapping['name'] === '');
+    $fail('a contract mismatch still exposes the refreshed Meta template name', is_array($mismatchEvidence['primary'] ?? null) && $mismatchEvidence['primary']['name'] === $metaName && $mismatchEvidence['primary']['status'] === 'APPROVED');
+    $fail('a contract mismatch reports the approved parameter count', (int) ($mismatchEvidence['primary']['parameter_count'] ?? 0) === 3);
+    $GLOBALS['dzn_test_options'][\Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateAuthority::OPTION][$metaName . '|fa']['parameter_count'] = 4;
 
     $fail('operational drafts still require approval', $library->draftReviewPolicy('booking.cancelled.student', 'email', 'fa-IR')['allowed'] === false);
     $library->approveDraft('booking.cancelled.student', 'email', 'fa-IR');
@@ -714,8 +683,8 @@ namespace {
     $fail('the coverage report tracks prepared and approved drafts separately', isset($coverage['drafts'], $coverage['drafts_approved']) && $coverage['drafts'] > $coverage['drafts_approved']);
     $fail('the coverage report keeps canonical gaps visible', $coverage['unpublished_canonical'] === array());
     $fail('the coverage report no longer marks wired renewal producers declared-only', $coverage['declared_only'] === array());
-    $fail('the coverage report has no unsupported route once every event offers every method', $coverage['unsupported'] === array());
-    $fail('the coverage report keeps unmapped WhatsApp routes visible', in_array('lesson.reminder.student', $coverage['unmapped_whatsapp'], true));
+    $fail('the coverage report marks non-allowlisted WhatsApp routes unsupported', in_array('payment.failed.student.whatsapp', $coverage['unsupported'], true) && in_array('booking.new.teacher.whatsapp', $coverage['unsupported'], true) && !in_array('booking.confirmed.student.whatsapp', $coverage['unsupported'], true));
+    $fail('the coverage report keeps unmapped allowlisted WhatsApp routes visible without naming teacher events', in_array('lesson.reminder.student', $coverage['unmapped_whatsapp'], true) && !in_array('booking.new.teacher', $coverage['unmapped_whatsapp'], true));
 
     /* 12. Exhaustive administration matrix: every catalogue event and every offered channel can be
      *     switched off, and suppression is consulted during hand-off rather than only at enqueue. */
@@ -756,13 +725,11 @@ namespace {
     $controllerSource = (string) file_get_contents(dirname(__DIR__) . '/src/Admin/Controller/NotificationManagementController.php');
     $fail('SMS is presented as an independent method, never a fallback', !str_contains($controllerSource, 'SMS fallback') && !str_contains($controllerSource, 'WhatsApp → SMS') && !str_contains($controllerSource, 'notification_event_mandatory'));
     $fail('the workspace never claims a locked mandatory channel', !str_contains($controllerSource, 'cannot disable all channels') && !str_contains($controllerSource, 'Mandatory and locked'));
-    $fail('the account-claim mobile route is not offered', !$library->channelOffered('teacher.invitation_issued.teacher', 'whatsapp') && !$library->channelOffered('teacher.invitation_issued.teacher', 'sms'));
+    $fail('the account-claim route offers SMS but never WhatsApp', !$library->channelOffered('teacher.invitation_issued.teacher', 'whatsapp') && $library->channelOffered('teacher.invitation_issued.teacher', 'sms'));
     $fail('an unproduced mobile switch cannot be enabled', (static function () use ($library): bool {
-        $was = $library->eventChannelEnabled('teacher.invitation_issued.teacher', 'whatsapp');
-        $library->saveEventChannel('teacher.invitation_issued.teacher', 'whatsapp', true);
-        $on = $library->eventChannelEnabled('teacher.invitation_issued.teacher', 'whatsapp');
-        $library->saveEventChannel('teacher.invitation_issued.teacher', 'whatsapp', $was);
-        return $on === false;
+        try { $library->saveEventChannel('teacher.invitation_issued.teacher', 'whatsapp', true); }
+        catch (InvalidArgumentException $error) { return true; }
+        return $library->eventChannelEnabled('teacher.invitation_issued.teacher', 'whatsapp') === false;
     })());
 
     /* 13. The administrator switch is consulted at provider hand-off, not only when the work was
@@ -920,7 +887,7 @@ namespace {
     $cardMethod->invoke(null, $cardRow, $library);
     $cardHtml = (string) ob_get_clean();
     $fail('the card renders the clear notification title', str_contains($cardHtml, (string) $cardDefinition['label']));
-    $fail('the card renders all four delivery switches', substr_count($cardHtml, 'dzn-nc-channel ') === 4 && str_contains($cardHtml, '>Portal<') && str_contains($cardHtml, '>Email<') && str_contains($cardHtml, '>WhatsApp<') && str_contains($cardHtml, '>SMS<'));
+    $fail('the card renders exactly the offered delivery switches', substr_count($cardHtml, 'dzn-nc-channel ') === 3 && str_contains($cardHtml, '>Portal<') && str_contains($cardHtml, '>Email<') && str_contains($cardHtml, '>WhatsApp<') && !str_contains($cardHtml, '>SMS<'));
     $fail('the card switch posts a card-source toggle and never opens the editor', str_contains($cardHtml, 'name="source" value="card"') && !str_contains($cardHtml, 'name="source" value="editor"'));
     $fail('the card has an Open action', str_contains($cardHtml, 'dzn-nc-open') && str_contains($cardHtml, '>Open<'));
     $fail('the card no longer repeats the purpose paragraph', !str_contains($cardHtml, (string) ($cardDefinition['purpose'] ?? '')));
@@ -940,9 +907,9 @@ namespace {
     ob_start();
     $editorMethod->invoke(null, $library, $cardEvent, 'whatsapp', 'fa-IR');
     $whatsappEditorHtml = (string) ob_get_clean();
-    $fail('the WhatsApp editor names the discovered provider template', str_contains($whatsappEditorHtml, 'delnavazan_intro_confirmed_v4_fa'));
-    $fail('the WhatsApp editor shows the approved provider body read-only', str_contains($whatsappEditorHtml, 'Approved provider body') && str_contains($whatsappEditorHtml, 'درود {{1}}'));
-    $fail('the WhatsApp editor flags a provider body that differs from the local copy', str_contains($whatsappEditorHtml, 'Provider body differs from the reviewed local copy'));
+    $fail('the WhatsApp editor names the reviewed Meta template', str_contains($whatsappEditorHtml, $metaName));
+    $fail('the WhatsApp editor reports that Meta does not expose the approved body', str_contains($whatsappEditorHtml, 'Approved provider body') && str_contains($whatsappEditorHtml, 'has not been captured'));
+    $fail('the WhatsApp editor does not invent a provider body comparison', !str_contains($whatsappEditorHtml, 'Provider body differs from the reviewed local copy'));
     $fail('the WhatsApp editor offers the in-place provider refresh', str_contains($whatsappEditorHtml, 'dzn_notification_provider_refresh'));
 
     /* 12. Notification evidence must not overclaim. See OPS-16, OPS-17 and OPS-19. */

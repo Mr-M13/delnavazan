@@ -250,16 +250,16 @@ jobs:
           php platform/tests/notification-worker-bootstrap-contract.php
           php platform/tests/teacher-invitation-worker-scheduling-unit.php
           php platform/tests/teacher-invitation-issuance-failure-unit.php
-          php platform/tests/telnyx-integration-contract.php
-          php platform/tests/telnyx-webhook-signature-unit.php
-          php platform/tests/telnyx-webhook-event-unit.php
-          php platform/tests/telnyx-webhook-intake-unit.php
-          php platform/tests/telnyx-provider-binding-unit.php
-          php platform/tests/telnyx-template-discovery-unit.php
-          php platform/tests/telnyx-template-authority-unit.php
-          php platform/tests/telnyx-configuration-unit.php
-          php platform/tests/telnyx-phone-normalizer-unit.php
-          php platform/tests/telnyx-whatsapp-test-template-unit.php
+          php platform/tests/meta-whatsapp-integration-contract.php
+          php platform/tests/meta-whatsapp-webhook-signature-unit.php
+          php platform/tests/meta-whatsapp-webhook-event-unit.php
+          php platform/tests/meta-whatsapp-webhook-intake-unit.php
+          php platform/tests/meta-whatsapp-provider-binding-unit.php
+          php platform/tests/meta-whatsapp-template-discovery-unit.php
+          php platform/tests/meta-whatsapp-template-authority-unit.php
+          php platform/tests/renewal-reminder-timing-unit.php
+          php platform/tests/meta-whatsapp-configuration-unit.php
+          php platform/tests/phone-normalizer-unit.php
           php platform/tests/whatsapp-booking-groups-contract.php
           php platform/tests/whatsapp-booking-groups-unit.php
           php platform/tests/notification-delivery-evidence-contract.php
@@ -489,10 +489,8 @@ jobs:
           bash deployment/qa/backup-rollback-contract.sh
           bash -n deployment/qa/install-host-tooling-contract.sh
           bash deployment/qa/install-host-tooling-contract.sh
-          bash -n deployment/notifications/whatsapp-template-create-contract.sh
-          bash deployment/notifications/whatsapp-template-create-contract.sh
-          bash -n deployment/notifications/whatsapp-template-prune-contract.sh
-          bash deployment/notifications/whatsapp-template-prune-contract.sh
+          bash -n deployment/notifications/meta-whatsapp-template-create-contract.sh
+          bash deployment/notifications/meta-whatsapp-template-create-contract.sh
           bash -n deployment/qa/publish-articles-contract.sh
           bash deployment/qa/publish-articles-contract.sh
 

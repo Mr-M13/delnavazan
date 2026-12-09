@@ -62,6 +62,7 @@ namespace {
 
     require_once dirname(__DIR__).'/src/Core/Application/BookingNotificationRecipient.php';
     require_once dirname(__DIR__).'/src/Core/Application/BookingNotificationRelevance.php';
+    require_once dirname(__DIR__).'/src/Integrations/Notifications/MetaWhatsAppTemplateRegistry.php';
     require_once dirname(__DIR__).'/src/Integrations/Notifications/NotificationCatalogue.php';
     require_once dirname(__DIR__).'/src/Integrations/BookingStudentNotificationWorker.php';
     $assert=static function(bool $ok,string $message):void{if(!$ok)throw new \RuntimeException($message);};

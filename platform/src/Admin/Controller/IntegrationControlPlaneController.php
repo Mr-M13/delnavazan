@@ -9,40 +9,25 @@ use Delnavazan\Platform\Integrations\Payment\Stripe\StripeEventTranslator;
 use Delnavazan\Platform\Integrations\IntegrationTestRunner;
 use Delnavazan\Platform\Integrations\Notifications\NotificationCatalogue;
 use Delnavazan\Platform\Integrations\Notifications\SmsIrTemplateRegistry;
-use Delnavazan\Platform\Integrations\Notifications\TelnyxConfiguration;
-use Delnavazan\Platform\Integrations\Notifications\TelnyxConfigurationService;
-use Delnavazan\Platform\Integrations\Notifications\TelnyxTemplateDiscoveryService;
-use Delnavazan\Platform\Integrations\Notifications\TelnyxTemplateRegistry;
-use Delnavazan\Platform\Integrations\Notifications\TelnyxWebhookController;
+use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppConfiguration;
+use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateAuthority;
+use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateDiscoveryService;
+use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateRegistry;
+use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppWebhookController;
 
 /** Workflow-first integration settings. Secret inputs are write-only and safe checks make no provider calls. */
 final class IntegrationControlPlaneController {
-    public static function register():void{add_action('admin_post_dzn_integration_settings_save',array(__CLASS__,'save'));add_action('admin_post_dzn_chatgpt_ads_save',array(__CLASS__,'saveChatGptAds'));add_action('admin_post_dzn_chatgpt_ads_test',array(__CLASS__,'testChatGptAds'));add_action('admin_post_dzn_integration_settings_test',array(__CLASS__,'test'));add_action('admin_post_dzn_telnyx_template_sync',array(__CLASS__,'syncTelnyxTemplates'));add_action('admin_post_dzn_telnyx_public_key_sync',array(__CLASS__,'syncTelnyxPublicKey'));add_action('admin_post_dzn_telnyx_webhook_sync',array(__CLASS__,'syncTelnyxWebhook'));add_action('admin_post_dzn_stripe_test_settings_save',array(__CLASS__,'saveStripeTestSettings'));add_action('admin_post_dzn_stripe_test_connection',array(__CLASS__,'testStripeConnection'));add_action('admin_post_dzn_stripe_test_activation',array(__CLASS__,'setStripeTestActivation'));add_action('admin_post_dzn_stripe_live_settings_save',array(__CLASS__,'saveStripeLiveSettings'));add_action('admin_post_dzn_stripe_live_connection',array(__CLASS__,'testStripeLiveConnection'));add_action('admin_post_dzn_stripe_live_webhook_verify',array(__CLASS__,'verifyStripeLiveWebhook'));add_action('admin_post_dzn_stripe_live_webhook_events',array(__CLASS__,'applyStripeLiveWebhookEvents'));add_action('admin_post_dzn_stripe_live_activation',array(__CLASS__,'setStripeLiveActivation'));add_action('admin_post_dzn_meta_pixel_save',array(__CLASS__,'saveMetaPixel'));add_action('admin_post_dzn_meta_pixel_test',array(__CLASS__,'testMetaPixel'));}
-    /** Explicit provider-template discovery. It reads templates and writes local mappings; it never sends. */
-    public static function syncTelnyxTemplates():void{
-        self::authorizeSettings();check_admin_referer('dzn_telnyx_template_sync');
-        $result=(new TelnyxTemplateDiscoveryService(new IntegrationSettingsService()))->sync();
-        update_option('dzn_telnyx_template_sync_result',array(
-            'ok'=>(bool)($result['ok']??false),'code'=>(string)($result['error']??'synced'),
-            'discovered'=>(int)($result['discovered']??0),'approved'=>(int)($result['approved']??0),
-            'mapped'=>(int)($result['mapped']??0),'at'=>current_time('mysql',true),
+    public static function register():void{add_action('admin_post_dzn_integration_settings_save',array(__CLASS__,'save'));add_action('admin_post_dzn_chatgpt_ads_save',array(__CLASS__,'saveChatGptAds'));add_action('admin_post_dzn_chatgpt_ads_test',array(__CLASS__,'testChatGptAds'));add_action('admin_post_dzn_integration_settings_test',array(__CLASS__,'test'));add_action('admin_post_dzn_meta_whatsapp_template_refresh',array(__CLASS__,'refreshMetaTemplates'));add_action('admin_post_dzn_stripe_test_settings_save',array(__CLASS__,'saveStripeTestSettings'));add_action('admin_post_dzn_stripe_test_connection',array(__CLASS__,'testStripeConnection'));add_action('admin_post_dzn_stripe_test_activation',array(__CLASS__,'setStripeTestActivation'));add_action('admin_post_dzn_stripe_live_settings_save',array(__CLASS__,'saveStripeLiveSettings'));add_action('admin_post_dzn_stripe_live_connection',array(__CLASS__,'testStripeLiveConnection'));add_action('admin_post_dzn_stripe_live_webhook_verify',array(__CLASS__,'verifyStripeLiveWebhook'));add_action('admin_post_dzn_stripe_live_webhook_events',array(__CLASS__,'applyStripeLiveWebhookEvents'));add_action('admin_post_dzn_stripe_live_activation',array(__CLASS__,'setStripeLiveActivation'));add_action('admin_post_dzn_meta_pixel_save',array(__CLASS__,'saveMetaPixel'));add_action('admin_post_dzn_meta_pixel_test',array(__CLASS__,'testMetaPixel'));}
+    /** Explicit Meta template evidence refresh. It reads the WABA and records approval state; it never sends. */
+    public static function refreshMetaTemplates():void{
+        self::authorizeSettings();check_admin_referer('dzn_meta_whatsapp_template_refresh');
+        $result=(new MetaWhatsAppTemplateDiscoveryService(new IntegrationSettingsService()))->refresh();
+        update_option('dzn_meta_whatsapp_template_refresh_result',array(
+            'ok'=>($result['state']??'')==='refreshed','code'=>(string)($result['code']??'failed'),
+            'listed'=>(int)($result['listed']??0),'approved'=>(int)($result['approved']??0),
+            'not_created'=>(int)($result['not_created']??0),'at'=>current_time('mysql',true),
         ),false);
-        wp_safe_redirect(add_query_arg(array('page'=>'dzn-integration-whatsapp','telnyx_templates'=>($result['ok']??false)?'synced':'failed'),admin_url('admin.php')));exit;
-    }
-    /** Fetch the account public signing key. Public configuration; never an API key. */
-    public static function syncTelnyxPublicKey():void{
-        self::authorizeSettings();check_admin_referer('dzn_telnyx_public_key_sync');
-        $settings=new IntegrationSettingsService();$result=(new TelnyxConfigurationService($settings))->publicKey();
-        if($result['ok']??false){$settings->save('sms',array('webhook_public_key'=>(string)$result['public_key']));$settings->save('whatsapp',array('webhook_public_key'=>(string)$result['public_key']));}
-        update_option('dzn_telnyx_public_key_sync_result',array('ok'=>(bool)($result['ok']??false),'code'=>(string)($result['error']??'synced'),'at'=>current_time('mysql',true)),false);
-        wp_safe_redirect(add_query_arg(array('page'=>'dzn-integration-whatsapp','telnyx_public_key'=>($result['ok']??false)?'synced':'failed'),admin_url('admin.php')));exit;
-    }
-    /** Point the Messaging Profile at the local signed webhook and confirm the read-after-write value. */
-    public static function syncTelnyxWebhook():void{
-        self::authorizeSettings();check_admin_referer('dzn_telnyx_webhook_sync');
-        $result=(new TelnyxConfigurationService(new IntegrationSettingsService()))->setWebhook(TelnyxWebhookController::url());
-        update_option('dzn_telnyx_webhook_sync_result',array('ok'=>(bool)($result['ok']??false),'code'=>(string)($result['error']??'synced'),'at'=>current_time('mysql',true)),false);
-        wp_safe_redirect(add_query_arg(array('page'=>'dzn-integration-whatsapp','telnyx_webhook'=>($result['ok']??false)?'synced':'failed'),admin_url('admin.php')));exit;
+        wp_safe_redirect(add_query_arg(array('page'=>'dzn-integration-whatsapp','meta_templates'=>($result['state']??'')==='refreshed'?'refreshed':'failed'),admin_url('admin.php')));exit;
     }
     public static function save():void{self::handle('save');}
     public static function test():void{self::handle('test');}
@@ -513,9 +498,9 @@ final class IntegrationControlPlaneController {
     private static function authorizeStripeSettings():void{if(!current_user_can(PaymentExecutionController::CAPABILITY)||!current_user_can('dzn_manage_payment_providers'))wp_die('Forbidden',403);}
     private static function settingsForm(string $provider):void{
         self::authorizeSettings();$service=new IntegrationSettingsService();$configs=$service->redacted($provider);$schema=IntegrationSettingsService::providerSchemas()[$provider]??array();
-        $labels=array('email'=>'Email','whatsapp'=>'WhatsApp (Telnyx / Meta WABA)','sms'=>'SMS (Telnyx)','sms_ir'=>'SMS.ir','google'=>'Google Workspace & Meet');
-        $safe=array('email'=>'Sends an explicitly requested TEST email to the entered destination. Mailer acceptance is not mailbox delivery.','whatsapp'=>'Uses the approved Meta WhatsApp Cloud API template through Telnyx. The test sends only after you press the button.','sms'=>'Sends a clearly marked Telnyx test SMS to the entered number only after you press the test button.','sms_ir'=>'Sends a clearly marked SMS.ir test SMS only after you press the test button.','google'=>'Tests local OAuth configuration. The organizer connection is authorized separately and only by an administrator.');
-        $telnyx=new TelnyxConfiguration($service);
+        $labels=array('email'=>'Email','whatsapp'=>'WhatsApp (Meta Cloud API)','sms'=>'SMS (SMS.ir)','sms_ir'=>'SMS.ir','google'=>'Google Workspace & Meet');
+        $safe=array('email'=>'Sends an explicitly requested TEST email to the entered destination. Mailer acceptance is not mailbox delivery.','whatsapp'=>'Sends one reviewed, Meta-approved template only after you press the button. Event WhatsApp is limited to the published allowlist.','sms'=>'Sends a clearly marked SMS.ir test SMS to the entered number only after you press the test button.','sms_ir'=>'Sends a clearly marked SMS.ir test SMS only after you press the test button.','google'=>'Tests local OAuth configuration. The organizer connection is authorized separately and only by an administrator.');
+        $meta=new MetaWhatsAppConfiguration($service);
         $last=(array)get_option('dzn_integration_test_'.$provider,array());
         echo '<div class="wrap"><h1>'.esc_html($labels[$provider]??$provider).'</h1><p>Credentials are encrypted at rest and never displayed. Leave a secret blank to keep its current value.</p>';
         if(isset($_GET['integration_result'])){$result=sanitize_text_field((string)$_GET['integration_result']);echo '<div class="notice notice-info"><p>'.esc_html($provider==='email'?self::emailResultMessage($result):$result).'</p></div>';}
@@ -524,10 +509,10 @@ final class IntegrationControlPlaneController {
         if($last){$lastCode=(string)($last['code']??'');echo ' · Last explicit test: '.esc_html((string)($last['state']??'unknown')).' ('.esc_html($provider==='email'?self::emailCodeMessage($lastCode):$lastCode).') at '.esc_html((string)($last['at']??''));}echo '</p>';
         if($provider==='sms'){
             $routing=\Delnavazan\Platform\Core\Application\SmsProviderRoutingPolicy::settings();
-            echo '<h2>SMS provider routing</h2><p>Iranian mobile numbers default to SMS.ir; other numbers default to Telnyx. Each SMS uses only its selected provider. SMS.ir remains unavailable until its account credentials and sender are configured. No automatic provider or WhatsApp fallback.</p>';
+            echo '<h2>SMS provider routing</h2><p>Every SMS uses SMS.ir, for Iranian and international destinations. SMS.ir remains unavailable until its account credentials and sender are configured and verified. No automatic provider or WhatsApp fallback.</p>';
             echo '<p><strong>Current preferences:</strong> Iran: '.esc_html($routing['iran']).' · International: '.esc_html($routing['international']).'</p>';
         }
-        if($provider==='sms_ir')echo '<h2>SMS.ir connection</h2><p>SMS.ir is an independent provider. Credentials are write-only, readiness is provider-specific, and a failed or unavailable SMS.ir connection never switches a destination to Telnyx.</p><p>Each optional template ID maps one approved event body. When an ID is set, the SMS for that event uses the SMS.ir template endpoint with named parameters; when it is blank, the exact approved body is sent through the bulk endpoint. Manual sends and tests always use the body entered in the form.</p>';
+        if($provider==='sms_ir')echo '<h2>SMS.ir connection</h2><p>SMS.ir is an independent provider. Credentials are write-only, readiness is provider-specific, and a failed or unavailable SMS.ir connection never switches a destination to another provider or channel.</p><p>Each optional template ID maps one approved event body. When an ID is set, the SMS for that event uses the SMS.ir template endpoint with named parameters; when it is blank, the exact approved body is sent through the bulk endpoint. Manual sends and tests always use the body entered in the form.</p>';
         if($provider==='sms_ir'){
             echo '<p><strong>The approved SMS.ir templates:</strong> the account-referral template (<em>please check your account</em>) covers events without a dedicated body. Teacher events each have their own reviewed body: new booking, introductory cancellation, class cancellation, absence notice, lesson-change proposed and declined, and replacement session proposed, accepted, declined and cancelled. Enter a template ID beside each body you have created in SMS.ir; the adapter uses the template endpoint when an ID is present and the exact approved body otherwise.</p>';
             if(class_exists(SmsIrTemplateRegistry::class)){
@@ -540,10 +525,10 @@ final class IntegrationControlPlaneController {
             }
         }
         if($provider==='whatsapp'){
-            echo '<h2>WhatsApp via Telnyx and Meta WABA</h2><p>These are the existing WhatsApp provider fields. Saved values are preserved and secrets remain write-only. The fields below describe provider configuration only and never enable a send by themselves.</p>';
-            echo '<div class="notice notice-warning inline"><p><strong>Twilio WhatsApp is not implemented in this platform.</strong> No Twilio WhatsApp credentials are read, stored or validated here, and this page cannot enable a Twilio WhatsApp send. The configured WhatsApp route uses Telnyx and approved Meta WABA templates.</p></div>';
-            echo '<p><strong>Operations WhatsApp number:</strong> the <code>admin_whatsapp_number</code> field below receives only the new intro request alert. It is never used for student or teacher notifications.</p>';
-            echo '<h2>Booking groups (Meta Cloud API)</h2><div class="notice notice-warning inline"><p><strong>Eligibility:</strong> Meta’s Groups API requires an Official Business Account (OBA) and Cloud API. Telnyx has no WhatsApp group-creation endpoint and is never used for this feature.</p><p>Meta does not allow the business to add participants directly. The platform sends the approved group-invite template to the Student and Teacher; they join through that invitation. The invite template must have one body parameter of type <code>group_id</code>. The optional welcome template must accept four body text parameters in this order: student name, teacher name, lesson date/time with timezone, Google Meet URI. Enter <code>1</code> in <code>groups_enabled</code> only after the templates are approved.</p></div>';
+            echo '<h2>WhatsApp via Meta Cloud API</h2><p>This is the only WhatsApp sending path. Credentials are write-only and encrypted; the page never displays them. Configuration alone never enables a send.</p>';
+            echo '<div class="notice notice-info inline"><p><strong>Closed allowlist.</strong> Only ten reviewed student/admin events may use WhatsApp: introductory confirmation and 24-hour reminder, introductory completion and follow-up, class reminder, renewal 14-day/7-day/due-today, term expiry, and the admin new-intro alert. Payment, refund and Teacher events never use WhatsApp.</p></div>';
+            echo '<p><strong>Operations WhatsApp number:</strong> the <code>admin_whatsapp_number</code> field receives only the new intro request alert. It is never used for student or Teacher notifications.</p>';
+            echo '<h2>Booking groups (Meta Cloud API)</h2><div class="notice notice-warning inline"><p><strong>Eligibility:</strong> Meta’s Groups API requires an Official Business Account (OBA) and Cloud API.</p><p>Meta does not allow the business to add participants directly. The platform sends the approved group-invite template to the Student and Teacher; they join through that invitation. The invite template must have one body parameter of type <code>group_id</code>. The optional welcome template must accept four body text parameters in this order: student name, teacher name, lesson date/time with timezone, Google Meet URI. Enter <code>1</code> in <code>groups_enabled</code> only after the templates are approved.</p></div>';
             echo '<p><strong>Group webhook URL:</strong> <code>'.esc_html(\Delnavazan\Platform\Integrations\WhatsAppGroups\MetaGroupsWebhookController::url()).'</code></p><p>Subscribe the Meta app to <code>group_lifecycle_update</code> (plus the other group fields if used). The same <code>app_secret</code> and <code>verify_token</code> above secure this endpoint.</p>';
             echo '<p><a class="button" href="'.esc_url(admin_url('admin.php?page=dzn-notifications&tab=templates&channel=whatsapp')).'">Manage WhatsApp template mapping</a></p>';
         }
@@ -573,62 +558,25 @@ final class IntegrationControlPlaneController {
             }
             if(isset($_GET['meet_result']))echo '<div class="notice notice-info inline"><p>'.esc_html(sanitize_text_field((string)$_GET['meet_result'])).'</p></div>';
         }
-        if(in_array($provider,array('sms','whatsapp'),true)){
-            $keyCheck=(array)get_option('dzn_telnyx_public_key_sync_result',array());
-            $hookCheck=(array)get_option('dzn_telnyx_webhook_sync_result',array());
-            echo '<h2>Verified webhook</h2><p>Configure this URL on the Telnyx Messaging Profile. Telnyx signs every request with Ed25519; the public key is not a secret.</p>';
-            echo '<p><strong>Webhook URL:</strong> <code>'.esc_html(TelnyxWebhookController::url()).'</code></p>';
-            echo '<p><strong>Signature verification:</strong> '.esc_html($telnyx->webhookReady()?'configured':'not configured — enter or fetch the Telnyx public key below').'</p>';
-            if($keyCheck)echo '<p>Last public-key fetch: '.esc_html(($keyCheck['ok']??false)?'succeeded':'failed').' · '.esc_html((string)($keyCheck['code']??'')).' · '.esc_html((string)($keyCheck['at']??'')).'</p>';
-            if($hookCheck)echo '<p>Last webhook check: '.esc_html(($hookCheck['ok']??false)?'configured and confirmed':'failed').' · '.esc_html((string)($hookCheck['code']??'')).' · '.esc_html((string)($hookCheck['at']??'')).'</p>';
-            echo '<form method="post" action="'.esc_url(admin_url('admin-post.php')).'" class="dzn-notif-inline-form"><input type="hidden" name="action" value="dzn_telnyx_public_key_sync">';wp_nonce_field('dzn_telnyx_public_key_sync');echo '<button class="button" name="fetch_public_key" value="1">Fetch Telnyx public key</button></form> ';
-            echo '<form method="post" action="'.esc_url(admin_url('admin-post.php')).'" class="dzn-notif-inline-form"><input type="hidden" name="action" value="dzn_telnyx_webhook_sync">';wp_nonce_field('dzn_telnyx_webhook_sync');echo '<button class="button" name="configure_webhook" value="1">Verify and configure webhook</button></form>';
+        if($provider==='whatsapp'){
+            echo '<h2>Verified webhook</h2><p>Configure this callback URL in the Meta app. Meta signs every POST with <code>X-Hub-Signature-256</code> using the app secret; the GET subscription handshake uses the verify token.</p>';
+            echo '<p><strong>Webhook URL:</strong> <code>'.esc_html(MetaWhatsAppWebhookController::url()).'</code></p>';
+            echo '<p><strong>Signature verification:</strong> '.esc_html($meta->webhookReady()?'configured':'not configured — enter the app secret and verify token below').'</p>';
+            echo '<p><strong>Subscription fields:</strong> <code>messages</code> for delivery receipts and inbound replies. The separate group lifecycle webhook is below and is never mixed with this endpoint.</p>';
         }
         if($provider==='whatsapp'){
-            try{$discovery=(new TelnyxTemplateDiscoveryService($service))->status();}
-            catch(\Throwable $error){$discovery=array('counts'=>array(),'templates'=>array());}
-            $sync=(array)get_option('dzn_telnyx_template_sync_result',array());
-            echo '<h2>Approved template discovery</h2><p>Only an explicit refresh reads the WABA. Discovery never sends a message.</p>';
-            echo '<table class="widefat striped"><tbody>';
-            foreach(array('approved'=>'Approved','pending'=>'Pending','rejected'=>'Rejected','other'=>'Other','mapped'=>'Mapped to an event','unmapped'=>'Unmapped','variable_mismatch'=>'Variable contract mismatch') as $key=>$label)echo '<tr><th>'.esc_html($label).'</th><td>'.esc_html((string)(int)($discovery['counts'][$key]??0)).'</td></tr>';
-            echo '</tbody></table>';
-            $templates=(array)($discovery['templates']??array());
-            if($templates!==array()){
-                echo '<details><summary>Discovered templates ('.esc_html((string)count($templates)).')</summary>';
-                echo '<table class="widefat striped"><thead><tr><th>Template</th><th>Language</th><th>Status</th><th>Linked event</th><th>Variables</th><th>Local copy</th><th>Last verified</th></tr></thead><tbody>';
-                foreach($templates as $template){
-                    $name=(string)($template->template_name??'');
-                    $known=TelnyxTemplateRegistry::definitionForName($name);
-                    $hasText=trim((string)($template->template_text??''))!=='';
-                    $providerCount=$hasText?(int)preg_match_all('/\{\{[0-9]+\}\}/',(string)$template->template_text):0;
-                    $expected=$known!==null?count($known['variable_order']):0;
-                    $mismatch=$known!==null&&$hasText&&$providerCount!==$expected;
-                    $eventKey=(string)($template->event_key??'');
-                    $variables=$hasText?$providerCount.' body'.($known!==null?' / '.$expected.' expected':' · unregistered'):'body not captured'.($known!==null?' · '.$expected.' expected':' · unregistered');
-                    $localMatch='—';
-                    $providerLanguage=(string)($template->language??'');
-                    $localLocale=$providerLanguage==='fa'?'fa-IR':($providerLanguage==='en'?'en':null);
-                    if($known===null)$localMatch='No registry';
-                    elseif(!$hasText)$localMatch='Not captured';
-                    elseif($localLocale!==null){
-                        $local=NotificationCatalogue::defaultCopy((string)$known['event_key'],'whatsapp',$localLocale);
-                        $localBody=is_array($local)?trim((string)($local['body']??'')):'';
-                        if($localBody!==''){
-                            $order=array_values((array)$known['variable_order']);
-                            $normalised=preg_replace_callback('/\{\{([a-z][a-z0-9_]*)\}\}/',static function(array $match)use($order):string{
-                                $position=array_search($match[1],$order,true);
-                                return $position===false?$match[0]:'{{'.($position+1).'}}';
-                            },$localBody);
-                            $localMatch=$normalised===trim((string)$template->template_text)?'Matches':'Differs';
-                        }
-                    }
-                    echo '<tr><td><code dir="ltr">'.esc_html($name).'</code></td><td>'.esc_html((string)($template->language??'')).'</td><td>'.esc_html(strtoupper((string)($template->status??''))).'</td><td>'.($eventKey!==''?'<code dir="ltr">'.esc_html($eventKey).'</code>':'Not linked').'</td><td>'.esc_html($variables).($mismatch?' <span class="dzn-badge is-warn">Mismatch</span>':'').'</td><td>'.($localMatch==='Differs'?'<strong>Differs</strong>':esc_html($localMatch)).'</td><td>'.esc_html((string)($template->last_verified_at??'')).'</td></tr>';
-                }
-                echo '</tbody></table>';
-                echo '<p class="description">The provider template name is the link to a local event through the reviewed registry. An unregistered or variable-mismatched template is never used for delivery. Local copy compares the reviewed default WhatsApp copy with the provider body; the notification editor compares the active published/draft copy.</p></details>';
+            $authority=new MetaWhatsAppTemplateAuthority($service);
+            $refresh=(array)get_option('dzn_meta_whatsapp_template_refresh_result',array());
+            echo '<h2>Reviewed Meta templates</h2><p>Only these reviewed event/locale contracts are eligible. A template is usable only when Meta reports it approved and the body parameter count matches. Refresh reads Meta; it never creates or sends.</p>';
+            echo '<table class="widefat striped"><thead><tr><th>Event</th><th>Template</th><th>Language</th><th>State</th><th>Reason</th><th>Last verified</th></tr></thead><tbody>';
+            foreach(MetaWhatsAppTemplateRegistry::definitions() as $definition){
+                $resolved=$authority->resolve($definition['event_key'],$definition['locale']);
+                $evidence=$authority->evidence($definition['name'],$definition['language']);
+                echo '<tr><td><code dir="ltr">'.esc_html($definition['event_key']).'</code></td><td><code dir="ltr">'.esc_html($definition['name']).'</code></td><td>'.esc_html($definition['language']).'</td><td><span class="dzn-badge '.($resolved['state']==='mapped'?'is-ok':'is-warn').'">'.esc_html($resolved['state']).'</span></td><td>'.esc_html($resolved['reason']).'</td><td>'.esc_html((string)($evidence['verified_at']??'never')).'</td></tr>';
             }
-            if($sync)echo '<p>Last refresh: '.esc_html(($sync['ok']??false)?'succeeded':'failed').' · code '.esc_html((string)($sync['code']??'')).' · '.esc_html((string)(int)($sync['discovered']??0)).' discovered, '.esc_html((string)(int)($sync['mapped']??0)).' mapped · '.esc_html((string)($sync['at']??'')).'</p>';
-            echo '<form method="post" action="'.esc_url(admin_url('admin-post.php')).'"><input type="hidden" name="action" value="dzn_telnyx_template_sync">';wp_nonce_field('dzn_telnyx_template_sync');echo '<p><button class="button" name="refresh_templates" value="1">Refresh approved templates</button> <span class="description">Read-only provider call; no message is sent.</span></p></form>';
+            echo '</tbody></table>';
+            if($refresh)echo '<p>Last refresh: '.esc_html(($refresh['ok']??false)?'succeeded':'failed').' · code '.esc_html((string)($refresh['code']??'')).' · '.esc_html((string)(int)($refresh['listed']??0)).' listed, '.esc_html((string)(int)($refresh['approved']??0)).' approved, '.esc_html((string)(int)($refresh['not_created']??0)).' not created · '.esc_html((string)($refresh['at']??'')).'</p>';
+            echo '<form method="post" action="'.esc_url(admin_url('admin-post.php')).'"><input type="hidden" name="action" value="dzn_meta_whatsapp_template_refresh">';wp_nonce_field('dzn_meta_whatsapp_template_refresh');echo '<p><button class="button" name="refresh_templates" value="1">Refresh Meta template status</button> <span class="description">Read-only Meta Graph call; no message is sent.</span></p></form>';
         }
         if(in_array($provider,array('whatsapp','sms','sms_ir'),true)&&!empty($last['diagnostic'])&&is_array($last['diagnostic'])){
             echo '<h2>Safe provider test detail</h2><p>Destination, phone numbers and credentials are never stored or shown.</p><table class="widefat striped"><tbody>';
@@ -641,7 +589,7 @@ final class IntegrationControlPlaneController {
         if($provider==='email'&&!empty($last['diagnostic'])&&is_array($last['diagnostic']))self::renderEmailDiagnostic($last['diagnostic']);
         echo '<form method="post" action="'.esc_url(admin_url('admin-post.php')).'"><input type="hidden" name="action" value="dzn_integration_settings_save"><input type="hidden" name="provider" value="'.esc_attr($provider).'">';wp_nonce_field('dzn_integration_save_'.$provider);
         echo '<table class="form-table"><tbody>';
-        foreach($schema as $field=>$type){$fieldLabels=array('admin_whatsapp_number'=>'Operations WhatsApp number (new intro alerts)','groups_enabled'=>'Enable booking groups (enter 1)','groups_api_version'=>'Meta Graph API version','groups_invite_template_name'=>'Approved group-invite template name','groups_invite_template_language'=>'Approved group-invite template language','groups_welcome_template_name'=>'Approved group-welcome template name','groups_welcome_template_language'=>'Approved group-welcome template language');$label=$fieldLabels[$field]??ucwords(str_replace('_',' ',$field));$secret=$type==='secret';$value=$configs[$field]??'';if($provider==='email'&&$field==='from_email'&&$value==='')$value='no-reply@delnavazan.com';if($provider==='email'&&$field==='from_name'&&$value==='')$value='Delnavazan';if($provider==='google'&&$field==='redirect_uri'&&$value==='')$value=admin_url('admin-post.php?action=dzn_google_oauth_callback');if($provider==='google'&&$field==='meet_redirect_uri'&&$value==='')$value=admin_url('admin-post.php?action=dzn_meet_oauth_callback');
+        foreach($schema as $field=>$type){$fieldLabels=array('admin_whatsapp_number'=>'Operations WhatsApp number (new intro alerts)','groups_enabled'=>'Enable booking groups (enter 1)','graph_api_version'=>'Meta Graph API version (message API)','groups_api_version'=>'Meta Graph API version (groups)','groups_invite_template_name'=>'Approved group-invite template name','groups_invite_template_language'=>'Approved group-invite template language','groups_welcome_template_name'=>'Approved group-welcome template name','groups_welcome_template_language'=>'Approved group-welcome template language');$label=$fieldLabels[$field]??ucwords(str_replace('_',' ',$field));$secret=$type==='secret';$value=$configs[$field]??'';if($provider==='email'&&$field==='from_email'&&$value==='')$value='no-reply@delnavazan.com';if($provider==='email'&&$field==='from_name'&&$value==='')$value='Delnavazan';if($provider==='google'&&$field==='redirect_uri'&&$value==='')$value=admin_url('admin-post.php?action=dzn_google_oauth_callback');if($provider==='google'&&$field==='meet_redirect_uri'&&$value==='')$value=admin_url('admin-post.php?action=dzn_meet_oauth_callback');
             echo '<tr><th><label for="dzn-'.esc_attr($field).'">'.esc_html($label).'</label></th><td>';
             if($field==='mode')echo '<select id="dzn-mode" name="settings[mode]"><option value="host_mail"'.selected((string)$value,'host_mail',false).'>Host mail</option><option value="smtp"'.selected((string)$value,'smtp',false).'>SMTP</option></select>';
             elseif($field==='encryption')echo '<select id="dzn-encryption" name="settings[encryption]"><option value="tls"'.selected((string)$value,'tls',false).'>TLS</option><option value="ssl"'.selected((string)$value,'ssl',false).'>SSL</option><option value="none"'.selected((string)$value,'none',false).'>None</option></select>';
@@ -707,8 +655,8 @@ final class IntegrationControlPlaneController {
         self::renderFrontlineContactNotice();
         echo '<div class="dzn-settings-cards">';
         self::renderProviderCard($settings,'email','Email','Account, security and operational email delivery.','dzn-integration-email',array('Sender name/address','Host mail or SMTP','Write-only password'));
-        self::renderProviderCard($settings,'whatsapp','WhatsApp','Business-initiated WhatsApp through the existing Telnyx / Meta WABA route.','dzn-integration-whatsapp',array('Telnyx sender and WABA','Meta approved templates','Provider-template mapping is in Notifications → Templates'));
-        self::renderProviderCard($settings,'sms','SMS','Independent SMS delivery for notification events where SMS is enabled.','dzn-integration-sms',array('Telnyx SMS sender/profile','Consent and suppression remain mandatory','Enable SMS per notification in Notifications'));
+        self::renderProviderCard($settings,'whatsapp','WhatsApp','Business-initiated WhatsApp through the Meta Cloud API, limited to the reviewed event allowlist.','dzn-integration-whatsapp',array('Meta app, WABA and phone number','Approved templates for the closed allowlist','Template mapping is in Notifications → Templates'));
+        self::renderProviderCard($settings,'sms','SMS','SMS.ir delivery for notification events where SMS is enabled, including every Teacher notice.','dzn-integration-sms',array('SMS.ir account and sender','Consent and suppression remain mandatory','Enable SMS per notification in Notifications'));
         self::renderGoogleCard($settings);
         self::renderStripeCard();
         $ads=\Delnavazan\Platform\Integrations\ChatGptAdsConversionWorker::class;
@@ -724,15 +672,14 @@ final class IntegrationControlPlaneController {
 
     private static function renderFrontlineContactNotice():void{
         $phone=class_exists(GeneralSettingsController::class)?GeneralSettingsController::FRONTLINE_PHONE_DISPLAY:'0413 413 004';
-        echo '<div class="notice notice-info inline"><p><strong>Frontline WhatsApp contact:</strong> '.esc_html($phone).' — this is the academy contact, not the Telnyx notification sender. The sender below is used only to deliver notifications.</p></div>';
+        echo '<div class="notice notice-info inline"><p><strong>Frontline WhatsApp contact:</strong> '.esc_html($phone).' — this is the academy contact, not the notification sender. The sender below is used only to deliver notifications.</p></div>';
     }
 
     private static function renderProviderCard(IntegrationSettingsService $settings,string $provider,string $label,string $supports,string $route,array $controls):void{
         $ready=false;$redacted=array();
         try{
-            // WhatsApp event delivery is Telnyx-only; readiness must match the sender, not a
-            // Meta-direct test configuration.
-            $ready=$provider==='whatsapp'?(new TelnyxConfiguration($settings))->whatsappReady():$settings->ready($provider);
+            // WhatsApp event delivery is Meta-only; readiness must match the event sender and webhook.
+            $ready=$provider==='whatsapp'?(new MetaWhatsAppConfiguration($settings))->ready():$settings->ready($provider);
             $redacted=$settings->redacted($provider);
         }catch(\Throwable){}
         $secretStored=false;foreach($redacted as $value)if($value===true){$secretStored=true;break;}

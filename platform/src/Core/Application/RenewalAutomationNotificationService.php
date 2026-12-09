@@ -8,8 +8,8 @@ use Delnavazan\Platform\Integrations\Notifications\NotificationChannelPolicy;
 use Delnavazan\Platform\Integrations\Notifications\NotificationCopyResolver;
 use Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary;
 use Delnavazan\Platform\Integrations\Notifications\PhoneNumberNormalizer;
-use Delnavazan\Platform\Integrations\Notifications\TelnyxConfiguration;
-use Delnavazan\Platform\Integrations\TelnyxWhatsAppAdapter;
+use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppConfiguration;
+use Delnavazan\Platform\Integrations\MetaWhatsAppAdapter;
 
 /**
  * Renewal-automation notifications for the enrolled Student.
@@ -35,9 +35,9 @@ use Delnavazan\Platform\Integrations\TelnyxWhatsAppAdapter;
  * the recipient to the beneficiary Student only, and re-verifies the committed aggregate state at
  * dispatch time so a rolled-back or re-transitioned aggregate can never leak a wrong notice.
  *
- * WhatsApp is delivered strictly through the approved registry-mapped provider template (resolved and
- * enforced by the Telnyx WhatsApp adapter). An unmapped or unconfigured route skips with a stable
- * reason; free-form WhatsApp text is never sent. The message body is never logged. No leg mutates a
+ * WhatsApp is delivered only for the reviewed allowlisted renewal events through the approved Meta
+ * template (resolved and enforced by the Meta WhatsApp adapter). An unmapped or unconfigured route
+ * skips with a stable reason; free-form WhatsApp text is never sent. The message body is never logged. No leg mutates a
  * renewal or finance decision; reads are SELECT-only.
  */
 final class RenewalAutomationNotificationService {
@@ -86,13 +86,13 @@ final class RenewalAutomationNotificationService {
         };
         $this->seen=$seen??array(__CLASS__,'alreadyRecorded');
         $this->whatsappSender=$whatsappSender??static function(string $to,int $notificationId,string $eventKey,array $parameters):array{
-            return (new TelnyxWhatsAppAdapter(new IntegrationSettingsService()))->sendBookingNotification($to,$notificationId,$eventKey,$parameters,'portal_notification');
+            return (new MetaWhatsAppAdapter(new IntegrationSettingsService()))->sendBookingNotification($to,$notificationId,$eventKey,$parameters,'portal_notification');
         };
         $this->whatsappAllowed=$whatsappAllowed??static function(string $eventKey):bool{
             return class_exists(NotificationChannelPolicy::class)&&NotificationChannelPolicy::allows($eventKey,'whatsapp');
         };
         $this->whatsappProviderReady=$whatsappProviderReady??static function():bool{
-            return (new TelnyxConfiguration(new IntegrationSettingsService()))->whatsappReady();
+            return (new MetaWhatsAppConfiguration(new IntegrationSettingsService()))->ready();
         };
     }
 
@@ -235,8 +235,8 @@ final class RenewalAutomationNotificationService {
     }
 
     /**
-     * WhatsApp is independent and fail-soft. It delivers only through the approved registry-mapped
-     * provider template (resolved and enforced by the Telnyx WhatsApp adapter); the body is never
+     * WhatsApp is independent and fail-soft. It delivers only for allowlisted events through the
+     * approved Meta template (resolved and enforced by the Meta WhatsApp adapter); the body is never
      * rendered as free-form text and is never recorded or logged. A missing number, an unmapped
      * template or an unconfigured provider skips with a stable reason.
      *

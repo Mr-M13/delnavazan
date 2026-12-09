@@ -4,12 +4,15 @@ SMS is an independently enabled notification channel. It is never a fallback for
 
 ## Administrator configuration
 
-Settings > Integrations > SMS contains two saved provider preferences:
+Settings > Integrations > SMS exposes one saved routing choice for each destination group:
 
-- Iranian mobile destinations (`+989` followed by nine digits): **SMS.ir** by default.
-- All other destinations: **Telnyx** by default.
+- Iranian mobile destinations (`+989` followed by nine digits): **SMS.ir**.
+- All other destinations: **SMS.ir**.
 
-Routing depends on the normalised destination number, regardless of whether the recipient is a teacher or student. Admins with provider-integration management access can select either provider for either destination group. The settings are stored in `dzn_sms_provider_routing`; existing settings default to the choices above. Selecting an unavailable provider does not silently use the other provider. This is an explicit configuration choice, not automatic fallback.
+SMS.ir is the only SMS provider. A legacy saved provider value is ignored and resolves to SMS.ir;
+the only other accepted state is **Off**. Routing depends on the normalised destination number,
+regardless of whether the recipient is a teacher or student. An unconfigured or unverified SMS.ir
+binding leaves the route unavailable; it never substitutes WhatsApp or email.
 
 ## SMS.ir approved templates
 
@@ -46,9 +49,9 @@ account-referral template.
    `STUDENT`, `WHEN`, `RESPONSE_WINDOW`, `TEACHER_PORTAL_URL`); when it is blank, the adapter
    sends the exact approved body through the bulk endpoint.
 4. Run the explicit provider test and confirm a received message on an Iranian number.
-5. Test overseas destinations through Telnyx, provider unavailability, consent, suppression,
+5. Test overseas destinations through SMS.ir, provider unavailability, consent, suppression,
    retries and duplicate prevention.
 
-SMS.ir never falls back to Telnyx, and Telnyx never falls back to SMS.ir. A destination mapped to
-an unconfigured SMS.ir binding stays unavailable until setup is completed; an administrator may
-deliberately change the route under Settings → Integrations → SMS.
+SMS.ir never falls back to another SMS provider or to WhatsApp. A destination mapped to an
+unconfigured SMS.ir binding stays unavailable until setup is completed; an administrator may
+deliberately set the route to Off under Settings → Integrations → SMS.

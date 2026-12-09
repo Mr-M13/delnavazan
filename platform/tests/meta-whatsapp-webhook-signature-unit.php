@@ -1,0 +1,20 @@
+<?php
+$root=dirname(__DIR__);
+require_once $root.'/src/Integrations/Notifications/MetaWhatsAppWebhookSignature.php';
+use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppWebhookSignature;
+$secret='unit-app-secret';$body='{"object":"whatsapp_business_account"}';
+$signature=new MetaWhatsAppWebhookSignature($secret);
+$valid='sha256='.hash_hmac('sha256',$body,$secret);
+$result=$signature->verify($body,array('x-hub-signature-256'=>$valid));
+if(!$result['valid']||$result['code']!=='verified')throw new RuntimeException('a valid Meta signature must verify');
+$tampered=$signature->verify($body.' ' ,array('x-hub-signature-256'=>$valid));
+if($tampered['valid']||$tampered['code']!=='webhook_signature_invalid')throw new RuntimeException('a signature must cover the exact raw body');
+$wrong=$signature->verify($body,array('x-hub-signature-256'=>'sha256='.hash_hmac('sha256',$body,'wrong-secret')));
+if($wrong['valid']||$wrong['code']!=='webhook_signature_invalid')throw new RuntimeException('a wrong app secret must be rejected');
+$missing=$signature->verify($body,array());
+if($missing['valid']||$missing['code']!=='webhook_signature_missing')throw new RuntimeException('a missing signature must be reported');
+$badPrefix=$signature->verify($body,array('x-hub-signature-256'=>'sha1='.hash_hmac('sha1',$body,$secret)));
+if($badPrefix['valid']||$badPrefix['code']!=='webhook_signature_invalid')throw new RuntimeException('only sha256 signatures are accepted');
+$unconfigured=(new MetaWhatsAppWebhookSignature(''))->verify($body,array('x-hub-signature-256'=>$valid));
+if($unconfigured['valid']||$unconfigured['code']!=='webhook_signature_unconfigured')throw new RuntimeException('an unconfigured app secret must fail closed');
+echo "Meta WhatsApp webhook signature unit passed\n";

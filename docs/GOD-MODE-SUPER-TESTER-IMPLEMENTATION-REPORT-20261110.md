@@ -1,5 +1,8 @@
 # God Mode / Super Tester — Implementation Report (2026-11-10)
 
+> **Historical record.** This document predates the Meta WhatsApp cutover and is retained for audit only; it is not an operating instruction.
+
+
 ## 1. Scope and status
 
 This implementation adds a permanent, server-authorized testing capability for the verified

@@ -1,4 +1,5 @@
 <?php
+require_once dirname(__DIR__).'/src/Integrations/Notifications/MetaWhatsAppTemplateRegistry.php';
 require_once dirname(__DIR__).'/src/Integrations/Notifications/NotificationCatalogue.php';
 
 use Delnavazan\Platform\Integrations\Notifications\NotificationCatalogue;

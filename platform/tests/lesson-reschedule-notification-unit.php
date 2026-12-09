@@ -6,6 +6,7 @@ namespace {
     function wp_mail(...$args): bool { return false; }
     require_once dirname(__DIR__, 2) . '/platform/src/Core/Support/BrandIdentity.php';
     require_once dirname(__DIR__, 2) . '/platform/src/Core/Application/LessonRescheduleStore.php';
+    require_once dirname(__DIR__, 2) . '/platform/src/Integrations/Notifications/MetaWhatsAppTemplateRegistry.php';
     require_once dirname(__DIR__, 2) . '/platform/src/Integrations/Notifications/NotificationCatalogue.php';
     require_once dirname(__DIR__, 2) . '/platform/src/Integrations/Notifications/PhoneNumberNormalizer.php';
     require_once dirname(__DIR__, 2) . '/platform/src/Integrations/Notifications/LessonRescheduleNotificationService.php';

@@ -6,8 +6,7 @@ use Delnavazan\Platform\Core\Application\IntegrationSettingsService;
 /**
  * Minimal Meta WhatsApp Cloud API client for the Groups surface.
  *
- * The existing Telnyx adapter is intentionally untouched: Telnyx exposes no WhatsApp group
- * creation API. Graph credentials are the same WABA fields, but group readiness is a separate
+ * Graph credentials are the same WABA fields, but group readiness is a separate
  * explicit switch because Groups requires an Official Business Account.
  */
 final class WhatsAppGroupClient {

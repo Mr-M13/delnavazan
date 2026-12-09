@@ -12,6 +12,7 @@ namespace {
     function wp_schedule_single_event(...$args): void { $GLOBALS['dzn_scheduled_events'][] = $args; }
     function wp_next_scheduled(...$args) { return false; }
 
+    require_once dirname(__DIR__, 2) . '/platform/src/Integrations/Notifications/MetaWhatsAppTemplateRegistry.php';
     require_once dirname(__DIR__, 2) . '/platform/src/Integrations/Notifications/NotificationCatalogue.php';
     require_once dirname(__DIR__, 2) . '/platform/src/Integrations/Notifications/PhoneNumberNormalizer.php';
     require_once dirname(__DIR__, 2) . '/platform/src/Core/Application/SmsProviderRoutingPolicy.php';

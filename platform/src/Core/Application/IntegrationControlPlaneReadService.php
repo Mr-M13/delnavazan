@@ -7,9 +7,10 @@ use Delnavazan\Platform\Integrations\GoogleOAuthController;
 use Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceOAuthService;
 use Delnavazan\Platform\Integrations\Notifications\NotificationRuntimeFactory;
 use Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary;
-use Delnavazan\Platform\Integrations\Notifications\TelnyxConfiguration;
-use Delnavazan\Platform\Integrations\Notifications\TelnyxTemplateDiscoveryService;
-use Delnavazan\Platform\Integrations\Notifications\TelnyxWebhookController;
+use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppConfiguration;
+use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateAuthority;
+use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateRegistry;
+use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppWebhookController;
 
 /** Secret-free, read-only status projection for the operator integrations control plane. */
 final class IntegrationControlPlaneReadService {
@@ -29,12 +30,13 @@ final class IntegrationControlPlaneReadService {
         $copy=apply_filters('dzn_notification_copy_definitions',array());
         $notificationRuntime=NotificationRuntimeFactory::configured();
         $settings=new IntegrationSettingsService();
-        $telnyx=new TelnyxConfiguration($settings);
+        $meta=new MetaWhatsAppConfiguration($settings);
+        $authority=new MetaWhatsAppTemplateAuthority($settings);
         $provider=new NotificationProviderRepository();
-        $providerTemplates=array('counts'=>array('approved'=>0,'pending'=>0,'rejected'=>0,'other'=>0,'mapped'=>0,'unmapped'=>0,'variable_mismatch'=>0),'templates'=>array());
-        try{$providerTemplates=(new TelnyxTemplateDiscoveryService($settings))->status();}catch(\Throwable){}
-        $providerEvents=array();$providerRecent=array();$providerMessages=array();
-        try{$providerEvents=$provider->eventOutcomeCounts('telnyx');$providerRecent=$provider->recentEvents('telnyx',10);$providerMessages=$provider->messageCounts('telnyx');}catch(\Throwable){}
+        $providerTemplates=self::templateSnapshot($authority);
+        $providerEvents=array();$providerRecent=array();$providerMessages=array();$legacyEvents=array();$legacyMessages=array();
+        try{$providerEvents=$provider->eventOutcomeCounts('meta');$providerRecent=$provider->recentEvents('meta',10);$providerMessages=$provider->messageCounts('meta');}catch(\Throwable){}
+        try{$legacyEvents=$provider->eventOutcomeCounts('telnyx');$legacyMessages=$provider->messageCounts('telnyx');}catch(\Throwable){}
         $notificationLibrary=new NotificationTemplateLibrary();
         $enabledEvents=function(string $channel)use($notificationLibrary):array{
             $out=array();
@@ -100,42 +102,66 @@ final class IntegrationControlPlaneReadService {
                 'status'=>'see Payment Execution readiness',
                 'production_activation'=>'disabled by this control plane',
             ),
-            'telnyx'=>array(
-                'sms'=>array(
-                    'binding'=>$telnyx->smsReady()?'configured':'not_configured',
-                    'api_key_present'=>$telnyx->apiKey()!=='',
-                    'sender_present'=>$telnyx->smsSender()!==''||$telnyx->smsProfile()!=='',
-                    'webhook_signature'=>$telnyx->webhookReady()?'configured':'not_configured',
-                    'message_states'=>$providerMessages,
+            'meta_whatsapp'=>array(
+                'configuration'=>array(
+                    'app_id_present'=>$meta->appId()!=='',
+                    'business_account_present'=>$meta->wabaId()!=='',
+                    'phone_number_present'=>$meta->phoneNumberId()!=='',
+                    'access_token_present'=>$meta->accessToken()!=='',
+                    'app_secret_present'=>$meta->appSecret()!=='',
+                    'verify_token_present'=>$meta->verifyToken()!=='',
+                    'graph_api_version'=>$meta->apiVersion(),
+                    'ready'=>$meta->ready()?'configured':'not_configured',
                 ),
-                'whatsapp'=>array(
-                    'binding'=>$telnyx->whatsappReady()?'configured':'not_configured',
-                    'api_key_present'=>$telnyx->apiKey()!=='',
-                    'sender_present'=>$telnyx->whatsappSender()!=='',
-                    'waba_present'=>$telnyx->wabaId()!=='',
-                    'webhook_signature'=>$telnyx->webhookReady()?'configured':'not_configured',
-                    'templates'=>$providerTemplates['counts'],
-                    'template_inventory'=>$providerTemplates['templates'],
-                ),
+                'templates'=>$providerTemplates['counts'],
+                'template_inventory'=>$providerTemplates['templates'],
                 'webhook'=>array(
-                    'url'=>TelnyxWebhookController::url(),
-                    'signature'=>$telnyx->webhookReady()?'configured':'not_configured',
+                    'url'=>MetaWhatsAppWebhookController::url(),
+                    'signature'=>$meta->webhookReady()?'configured':'not_configured',
                     'receipts'=>$providerEvents,
                     'recent_receipts'=>$providerRecent,
                 ),
-                'routing'=>array(
-                    'copy_definitions'=>is_array($copy)&&$copy!==array()?'configured':'not_configured',
-                    'dispatch_actor'=>$dispatchActorValid?'configured':'not_configured',
-                    'student_route_filter'=>has_filter('dzn_notification_student_route')?'configured':'not_configured',
-                    'student_consent_filter'=>has_filter('dzn_notification_student_opted_in')?'configured':'not_configured',
-                    'student_guardian_filter'=>has_filter('dzn_notification_student_guardian_authority')?'configured':'not_configured',
-                    'whatsapp_enabled_events'=>$enabledEvents('whatsapp'),
-                    'sms_enabled_events'=>$enabledEvents('sms'),
+                'messages'=>$providerMessages,
+                'historical_telnyx'=>array(
+                    'label'=>'Retained historical evidence only; no live sending path or credentials',
+                    'receipts'=>$legacyEvents,
+                    'messages'=>$legacyMessages,
                 ),
+            ),
+            'sms'=>array(
+                'provider'=>'sms_ir',
+                'binding'=>$settings->ready('sms_ir')?'configured':'not_configured',
+                'verified'=>$settings->verified('sms_ir')?'verified':'unverified',
+                'teacher_route'=>'sms_ir',
+            ),
+            'routing'=>array(
+                'copy_definitions'=>is_array($copy)&&$copy!==array()?'configured':'not_configured',
+                'dispatch_actor'=>$dispatchActorValid?'configured':'not_configured',
+                'student_route_filter'=>has_filter('dzn_notification_student_route')?'configured':'not_configured',
+                'student_consent_filter'=>has_filter('dzn_notification_student_opted_in')?'configured':'not_configured',
+                'student_guardian_filter'=>has_filter('dzn_notification_student_guardian_authority')?'configured':'not_configured',
+                'whatsapp_allowlist'=>MetaWhatsAppTemplateRegistry::allowlist(),
+                'whatsapp_enabled_events'=>$enabledEvents('whatsapp'),
+                'sms_enabled_events'=>$enabledEvents('sms'),
             ),
             'meta_pixel'=>\Delnavazan\Platform\Integrations\MetaPixel::status(),
             'generated_at'=>current_time('mysql',true),
         );
+    }
+    /** @return array{counts:array<string,int>,templates:array<int,array<string,mixed>>} */
+    private static function templateSnapshot(MetaWhatsAppTemplateAuthority $authority):array{
+        $counts=array('approved'=>0,'pending'=>0,'rejected'=>0,'not_created'=>0,'contract_mismatch'=>0,'mapped'=>0);
+        $templates=array();
+        foreach(MetaWhatsAppTemplateRegistry::definitions() as $definition){
+            $resolved=$authority->resolve($definition['event_key'],$definition['locale']);
+            if($resolved['state']===MetaWhatsAppTemplateAuthority::MAPPED){$counts['approved']++;$counts['mapped']++;}
+            elseif($resolved['state']===MetaWhatsAppTemplateAuthority::NOT_CREATED)$counts['not_created']++;
+            elseif($resolved['state']===MetaWhatsAppTemplateAuthority::CONTRACT_MISMATCH)$counts['contract_mismatch']++;
+            elseif($resolved['state']===MetaWhatsAppTemplateAuthority::REJECTED)$counts['rejected']++;
+            else $counts['pending']++;
+            $templates[]=array('event_key'=>$definition['event_key'],'name'=>$definition['name'],'language'=>$definition['language'],'state'=>$resolved['state'],'reason'=>$resolved['reason']);
+        }
+        return array('counts'=>$counts,'templates'=>$templates);
     }
     /** Safe aggregate only: no recipients, content, provider reference, or credential values. */
     private function countStates(string $table,string $column):array{global $wpdb;$rows=$wpdb->get_results("SELECT {$column} AS state,COUNT(*) AS total FROM {$table} GROUP BY {$column}");if(!is_array($rows))throw new \RuntimeException('integration_control_plane_read_unavailable');$out=array();foreach($rows as $row)$out[(string)$row->state]=(int)$row->total;return $out;}

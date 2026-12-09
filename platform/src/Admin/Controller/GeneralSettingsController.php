@@ -84,16 +84,16 @@ final class GeneralSettingsController {
 
     private static function renderContactAndPresence(): void {
         $senderConfigured = false;
-        try { $senderConfigured = (new IntegrationSettingsService())->ready('whatsapp'); } catch (\Throwable) {}
+        try { $senderConfigured = (new \Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppConfiguration(new IntegrationSettingsService()))->ready(); } catch (\Throwable) {}
         echo '<section class="dzn-settings-card" id="contact-presence">';
         echo '<h2>Contact and public presence</h2>';
-        echo '<p class="dzn-settings-note">This is the academy’s frontline contact. It is deliberately separate from the Telnyx WhatsApp sender used only to deliver notifications.</p>';
+        echo '<p class="dzn-settings-note">This is the academy’s frontline contact. It is deliberately separate from the Meta WhatsApp Cloud API sender used only to deliver notifications.</p>';
         echo '<table class="widefat striped dzn-settings-table"><tbody>';
         echo '<tr><th scope="row">Main email</th><td><a href="' . esc_url('mailto:' . self::CONTACT_EMAIL) . '">' . esc_html(self::CONTACT_EMAIL) . '</a></td></tr>';
         echo '<tr><th scope="row">Frontline phone / WhatsApp</th><td><a href="' . esc_url('tel:' . self::FRONTLINE_PHONE_E164) . '" dir="ltr">' . esc_html(self::FRONTLINE_PHONE_DISPLAY) . '</a> · <a href="' . esc_url('https://wa.me/61413413004') . '" target="_blank" rel="noopener noreferrer">WhatsApp</a></td></tr>';
         echo '<tr><th scope="row">Website</th><td><a href="' . esc_url(self::WEBSITE_URL) . '" target="_blank" rel="noopener noreferrer">' . esc_html(self::WEBSITE_URL) . '</a></td></tr>';
         echo '<tr><th scope="row">Instagram</th><td><a href="' . esc_url(self::INSTAGRAM_URL) . '" target="_blank" rel="noopener noreferrer">' . esc_html(self::INSTAGRAM_URL) . '</a></td></tr>';
-        echo '<tr><th scope="row">Notification sender</th><td>Telnyx WhatsApp sender — ' . esc_html($senderConfigured ? 'configured for delivery' : 'not configured') . ' · <a href="' . esc_url(admin_url('admin.php?page=dzn-integrations')) . '">Inspect in Integrations</a><br><span class="dzn-settings-meta">Never used as the frontline contact number.</span></td></tr>';
+        echo '<tr><th scope="row">Notification sender</th><td>Meta WhatsApp Cloud API sender — ' . esc_html($senderConfigured ? 'configured for delivery' : 'not configured') . ' · <a href="' . esc_url(admin_url('admin.php?page=dzn-integrations')) . '">Inspect in Integrations</a><br><span class="dzn-settings-meta">Never used as the frontline contact number.</span></td></tr>';
         echo '</tbody></table>';
         echo '<p class="dzn-settings-meta">Contact details were checked against the approved business record. The supplied admin@DelLavazon.com and 0413 4113 004 were corrected to the verified domain and digits above.</p>';
         echo '</section>';

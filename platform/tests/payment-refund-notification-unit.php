@@ -18,9 +18,9 @@ namespace {
     function wp_schedule_single_event(...$args): void {}
     function wp_next_scheduled(...$args) { return false; }
 
+    require_once dirname(__DIR__, 2) . '/platform/src/Integrations/Notifications/MetaWhatsAppTemplateRegistry.php';
     require_once dirname(__DIR__, 2) . '/platform/src/Integrations/Notifications/NotificationCatalogue.php';
     require_once dirname(__DIR__, 2) . '/platform/src/Integrations/Notifications/PhoneNumberNormalizer.php';
-    require_once dirname(__DIR__, 2) . '/platform/src/Integrations/Notifications/TelnyxTemplateRegistry.php';
     require_once dirname(__DIR__, 2) . '/platform/src/Core/Application/Finance/Pricing/PricingMoney.php';
     require_once dirname(__DIR__, 2) . '/platform/src/Core/Application/OperationalNotificationReceipt.php';
 
@@ -44,7 +44,7 @@ namespace {
         $fail($key . ' is declared', is_array($event));
         $fail($key . ' targets the student', $event['audience'] === 'student');
         $fail($key . ' is a payment event', $event['category'] === 'payment');
-        $fail($key . ' offers every delivery method', $event['channels'] === NotificationCatalogue::CHANNELS);
+        $fail($key . ' is email and portal only', $event['channels'] === array('website', 'email'));
         $fail($key . ' is financial and mandatory', $event['consent'] === 'financial' && $event['mandatory'] === true);
         $fail($key . ' has a registered producer', $event['implementation'] === 'implemented' && $event['producer_registered'] === true);
         $fail($key . ' is produced by the dedicated payment/refund service', $event['producer'] === 'PaymentRefundNotificationService');
@@ -52,7 +52,7 @@ namespace {
         $fail($key . ' carries no one-time-secret review hold', $event['review'] === array());
         $fail($key . ' declares the producer-supplyable variables', $event['variables'] === $spec['variables']);
         $fail($key . ' labels the notice', $event['label'] === $spec['label']);
-        foreach (array('email', 'website', 'whatsapp') as $channel) {
+        foreach (array('email', 'website') as $channel) {
             foreach (NotificationCatalogue::SUPPORTED_LOCALES as $locale) {
                 $copy = NotificationCatalogue::exactCopy($key, $channel, $locale);
                 $fail($key . '/' . $channel . '/' . $locale . ' has copy', is_array($copy) && trim((string) ($copy['body'] ?? '')) !== '');
@@ -66,19 +66,12 @@ namespace {
     }
     $fail('the retired greeting stays retired across financial copy', !str_contains(NotificationCatalogue::exactCopy('refund.resolved.student', 'email', 'fa-IR')['body'], 'سلام'));
 
-    /* (ii) Every WhatsApp route is registry-mapped and its variable order is a subset of the declared
-     *       variables, so the dispatch-time provider mapping can never invent a parameter. */
-    foreach (array(
-        'payment.failed.student' => 'delnavazan_payment_failed_student_v2_fa',
-        'payment.recovered.student' => 'delnavazan_payment_received_v3_fa',
-        'refund.review_required.student' => 'delnavazan_refund_review_required_student_v3_fa',
-        'refund.resolved.student' => 'delnavazan_refund_resolved_student_v3_fa',
-    ) as $key => $templateName) {
-        $definition = \Delnavazan\Platform\Integrations\Notifications\TelnyxTemplateRegistry::definitionForName($templateName);
-        $fail($key . ' is registry-mapped', $definition !== null && $definition['event_key'] === $key);
-        $order = array_values((array) $definition['variable_order']);
-        $declared = NotificationCatalogue::variables($key);
-        $fail($key . ' registry order stays within the declared variables', array_diff($order, $declared) === array());
+    /* (ii) Finance events are never WhatsApp-eligible: a payment or refund failure must never be
+     *       delivered through a channel whose copy and consent model were not reviewed for it. */
+    foreach (array_keys($GLOBALS['dzn_finance_events'] ?? array()) as $unused) {}
+    foreach (array('payment.failed.student', 'payment.recovered.student', 'refund.review_required.student', 'refund.resolved.student') as $key) {
+        $fail($key . ' is not on the WhatsApp allowlist', !NotificationCatalogue::whatsappAllowed($key));
+        $fail($key . ' does not offer WhatsApp', !in_array('whatsapp', (array) NotificationCatalogue::get($key)['channels'], true));
     }
 
     /* A scenario builder with injectable email/WhatsApp collaborators and a shared durable inbox state. */
@@ -137,33 +130,33 @@ namespace {
     /* (iii) A committed manual collection-intent failure produces exactly one notice, idempotent on re-run. */
     [$service, $state] = $make($makeRow('failed'));
     $first = $service->dispatch('payment.failed.student', 500);
-    $fail('payment failed produces once for the failed collection intent', $first['produced'] === true && count($state->recorded) === 1 && count($state->sent) === 1 && count($state->whatsapp) === 1);
+    $fail('payment failed produces once for the failed collection intent', $first['produced'] === true && count($state->recorded) === 1 && count($state->sent) === 1 && count($state->whatsapp) === 0);
     $fail('payment failed resolves the beneficiary student', $state->recorded[0]['recipient_id'] === 7 && $state->sent[0]['email'] === 'student@example.invalid' && $state->sent[0]['audience'] === 'student');
     $fail('payment failed renders the course and amount', str_contains($state->sent[0]['body'], 'تار') && str_contains($state->sent[0]['body'], 'تومان'));
     $fail('payment failed records the durable source identity', $state->recorded[0]['source_kind'] === 'payment_refund' && $state->recorded[0]['source_id'] === 500);
     $second = $service->dispatch('payment.failed.student', 500);
-    $fail('payment failed is idempotent on re-run', $second['produced'] === false && $second['email']['reason'] === 'already_recorded' && $second['whatsapp']['reason'] === 'already_recorded' && count($state->recorded) === 1 && count($state->sent) === 1 && count($state->whatsapp) === 1);
+    $fail('payment failed is idempotent on re-run', $second['produced'] === false && $second['email']['reason'] === 'already_recorded' && $second['whatsapp']['reason'] === 'already_recorded' && count($state->recorded) === 1 && count($state->sent) === 1 && count($state->whatsapp) === 0);
 
     /* (iv) A committed recovery produces exactly one notice, and the paid date is rendered. */
     [$service, $state] = $make($makeRow('recovered'));
     $first = $service->dispatch('payment.recovered.student', 501);
-    $fail('payment recovered produces once for the recovered case', $first['produced'] === true && count($state->recorded) === 1 && count($state->sent) === 1 && count($state->whatsapp) === 1);
+    $fail('payment recovered produces once for the recovered case', $first['produced'] === true && count($state->recorded) === 1 && count($state->sent) === 1 && count($state->whatsapp) === 0);
     $fail('payment recovered renders the paid date', str_contains($state->sent[0]['body'], '2026-11-12'));
     $service->dispatch('payment.recovered.student', 501);
-    $fail('payment recovered is idempotent on re-run', count($state->recorded) === 1 && count($state->sent) === 1 && count($state->whatsapp) === 1);
+    $fail('payment recovered is idempotent on re-run', count($state->recorded) === 1 && count($state->sent) === 1 && count($state->whatsapp) === 0);
 
     /* (v) The two refund notices produce once each on their committed review states. */
     [$service, $state] = $make($makeRow('review_required'));
     $first = $service->dispatch('refund.review_required.student', 502);
-    $fail('refund under review produces once for the review-required case', $first['produced'] === true && count($state->recorded) === 1 && count($state->sent) === 1 && count($state->whatsapp) === 1);
+    $fail('refund under review produces once for the review-required case', $first['produced'] === true && count($state->recorded) === 1 && count($state->sent) === 1 && count($state->whatsapp) === 0);
     $service->dispatch('refund.review_required.student', 502);
-    $fail('refund under review is idempotent on re-run', count($state->recorded) === 1 && count($state->sent) === 1 && count($state->whatsapp) === 1);
+    $fail('refund under review is idempotent on re-run', count($state->recorded) === 1 && count($state->sent) === 1 && count($state->whatsapp) === 0);
 
     [$service, $state] = $make($makeRow('resolved'));
     $first = $service->dispatch('refund.resolved.student', 503);
-    $fail('refund resolved produces once for the resolved case', $first['produced'] === true && count($state->recorded) === 1 && count($state->sent) === 1 && count($state->whatsapp) === 1);
+    $fail('refund resolved produces once for the resolved case', $first['produced'] === true && count($state->recorded) === 1 && count($state->sent) === 1 && count($state->whatsapp) === 0);
     $service->dispatch('refund.resolved.student', 503);
-    $fail('refund resolved is idempotent on re-run', count($state->recorded) === 1 && count($state->sent) === 1 && count($state->whatsapp) === 1);
+    $fail('refund resolved is idempotent on re-run', count($state->recorded) === 1 && count($state->sent) === 1 && count($state->whatsapp) === 0);
 
     /* (vi) No notification before the authoritative transition, and no notification for unrelated states. */
     $service->dispatch('payment.failed.student', 599); // no row: unrelated subject id
@@ -201,37 +194,20 @@ namespace {
     $r = $service->dispatch('payment.failed.student', 511);
     $fail('an unresolved student never queues', $r['produced'] === false && $r['email']['reason'] === 'recipient_unresolved' && count($state->recorded) === 0);
 
-    /* (viii) WhatsApp skip matrix and the accepted path. */
+    /* (viii) Finance events never call a WhatsApp sender, even when the caller injects an allowed,
+     *       ready provider. The channel is skipped before any transport work. */
     [$service, $state] = $make($makeRow('failed', 7, 'student@example.invalid', '', 'IR'));
     $r = $service->dispatch('payment.failed.student', 512);
-    $fail('missing dedicated WhatsApp number falls back to the student mobile', $r['whatsapp']['state'] === 'accepted' && count($state->whatsapp) === 1 && $r['produced'] === true && count($state->sent) === 1);
+    $fail('a finance notice is produced without any WhatsApp attempt', $r['produced'] === true && $r['whatsapp']['state'] === 'skipped' && $r['whatsapp']['reason'] === 'channel_not_allowlisted' && count($state->whatsapp) === 0 && count($state->sent) === 1);
 
-    [$service, $state] = $make($makeRow('failed', 7, 'student@example.invalid', '', 'IR', array('student_phone' => '')));
-    $r = $service->dispatch('payment.failed.student', 5121);
-    $fail('no WhatsApp or mobile number skips with a stable reason', $r['whatsapp']['state'] === 'skipped' && $r['whatsapp']['reason'] === 'no_whatsapp_phone' && count($state->whatsapp) === 0 && $r['produced'] === true && count($state->sent) === 1);
-
-    [$service, $state] = $make($makeRow('failed'), array('whatsapp_allowed' => static fn(string $e): bool => false));
+    [$service, $state] = $make($makeRow('failed'), array('whatsapp_allowed' => static fn(string $e): bool => true, 'whatsapp_ready' => static fn(): bool => true));
     $r = $service->dispatch('payment.failed.student', 513);
-    $fail('admin-disabled WhatsApp skips with a stable reason', $r['whatsapp']['state'] === 'skipped' && $r['whatsapp']['reason'] === 'channel_disabled' && count($state->whatsapp) === 0);
+    $fail('an injected WhatsApp sender is never invoked for finance', $r['whatsapp']['state'] === 'skipped' && $r['whatsapp']['reason'] === 'channel_not_allowlisted' && count($state->whatsapp) === 0);
 
-    [$service, $state] = $make($makeRow('failed'), array('whatsapp_ready' => static fn(): bool => false));
-    $r = $service->dispatch('payment.failed.student', 514);
-    $fail('unconfigured WhatsApp provider skips with a stable reason', $r['whatsapp']['state'] === 'skipped' && $r['whatsapp']['reason'] === 'provider_not_configured' && count($state->whatsapp) === 0);
-
-    [$service, $state] = $make($makeRow('failed'), array('whatsapp_behaviour' => 'template_not_mapped'));
-    $r = $service->dispatch('payment.failed.student', 515);
-    $fail('an unmapped WhatsApp template skips with a stable reason', $r['whatsapp']['state'] === 'skipped' && $r['whatsapp']['reason'] === 'provider_template_not_mapped' && count($state->whatsapp) === 1);
-
-    [$service, $state] = $make($makeRow('failed'));
-    $r = $service->dispatch('payment.failed.student', 516);
-    $fail('a mapped WhatsApp template is accepted through the provider machinery', $r['whatsapp']['state'] === 'accepted' && count($state->whatsapp) === 1 && $state->whatsapp[0]['to'] === '+989123456789');
-    $fail('WhatsApp carries only the approved template parameters, never free-form text', is_array($state->whatsapp[0]['parameters']) && $state->whatsapp[0]['parameters']['name'] === 'باران' && $state->whatsapp[0]['parameters']['course'] === 'تار' && array_key_exists('amount', $state->whatsapp[0]['parameters']) && array_key_exists('portal_url', $state->whatsapp[0]['parameters']));
-    $fail('WhatsApp is correlated to the portal inbox row', $state->whatsapp[0]['notificationId'] === 1);
-
-    /* (ix) WhatsApp failure never changes the email or inbox outcome. */
+    /* (ix) WhatsApp failure cannot affect the email or inbox outcome because it is never attempted. */
     [$service, $state] = $make($makeRow('failed'), array('whatsapp_behaviour' => 'throw'));
     $r = $service->dispatch('payment.failed.student', 517);
-    $fail('WhatsApp exception is reported without breaking email/inbox', $r['produced'] === true && $r['email']['state'] === 'sent' && $r['whatsapp']['state'] === 'failed' && $r['whatsapp']['reason'] === 'whatsapp_exception' && count($state->recorded) === 1 && count($state->sent) === 1);
+    $fail('WhatsApp cannot break email or the inbox for finance', $r['produced'] === true && $r['email']['state'] === 'sent' && $r['whatsapp']['reason'] === 'channel_not_allowlisted' && count($state->recorded) === 1 && count($state->sent) === 1 && count($state->whatsapp) === 0);
 
     /* (x) The producer never mutates finance state: the portal inbox is the only write seam, and the
      *      producer source issues no UPDATE/INSERT/DELETE against any finance table. */
@@ -241,8 +217,8 @@ namespace {
     $fail('the producer reads finance facts read-only', str_contains($source, '$wpdb->get_row(') && !str_contains($source, 'FOR UPDATE'));
     $fail('the producer re-verifies the committed aggregate state at dispatch', str_contains($source, 'fact_not_applicable'));
     $fail('the producer defers out of band', str_contains($source, 'wp_schedule_single_event') && str_contains($source, 'DISPATCH_HOOK'));
-    $fail('WhatsApp is delivered only through the existing provider-template adapter', str_contains($source, 'TelnyxWhatsAppAdapter') && str_contains($source, 'sendBookingNotification'));
-    $fail('WhatsApp skips with a stable unmapped-template reason', str_contains($source, 'provider_template_not_mapped'));
+    $fail('the finance producer imports no mobile adapter', !str_contains($source, 'WhatsAppAdapter') && !str_contains($source, 'SmsIrAdapter'));
+    $fail('finance events skip WhatsApp with the allowlist refusal', str_contains($source, "'channel_not_allowlisted'"));
     $fail('the result reports a state + reason and never the message body', str_contains($source, "'state'=>'sent'") && str_contains($source, "'state'=>'skipped'"));
 
     /* (xi) The hook wiring maps each committed R2 transition to its one event. */

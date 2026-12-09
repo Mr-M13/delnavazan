@@ -2,8 +2,8 @@
 namespace Delnavazan\Platform\Core\Application\GodMode;
 
 use Delnavazan\Platform\Core\Application\IntegrationSettingsService;
-use Delnavazan\Platform\Integrations\Notifications\{DelnavazanEmailRenderer,TelnyxTemplateRegistry};
-use Delnavazan\Platform\Integrations\{TelnyxSmsAdapter,TelnyxWhatsAppAdapter};
+use Delnavazan\Platform\Integrations\Notifications\{DelnavazanEmailRenderer,MetaWhatsAppTemplateRegistry};
+use Delnavazan\Platform\Integrations\{MetaWhatsAppAdapter,SmsIrAdapter};
 
 /**
  * Notification testing over the real transport bindings where safe.
@@ -42,22 +42,24 @@ final class GodModeNotificationService {
         }elseif($channel==='sms'){
             $to=(string)($recipient['phone']??'');
             try{
-                $adapter=new TelnyxSmsAdapter(new IntegrationSettingsService());
+                $adapter=new SmsIrAdapter(new IntegrationSettingsService());
                 $result=$adapter->sendTest($to);
-                $state=((string)($result['state']??'')==='success')?'accepted':'failed';
-                $provider='telnyx_sms';$outcome=(string)($result['code']??'unknown');
+                $state=!empty($result['acknowledged'])?'accepted':'failed';
+                $provider='sms_ir';$outcome=(string)($result['code']??($result['reason']??'unknown'));
                 if($state!=='accepted')$failure='sms_transport_failed';
-            }catch(\Throwable $error){$state='failed';$provider='telnyx_sms';$outcome='transport_exception';$failure='sms_transport_exception';}
+            }catch(\Throwable $error){$state='failed';$provider='sms_ir';$outcome='transport_exception';$failure='sms_transport_exception';}
         }elseif($channel==='whatsapp'){
             $to=(string)($recipient['phone']??'');
-            $name='delnavazan_class_access_v2_fa';
+            $eventKey='lesson.reminder.student';
+            $name=MetaWhatsAppTemplateRegistry::nameForEvent($eventKey,'fa-IR');
+            $language=MetaWhatsAppTemplateRegistry::language('fa-IR');
             try{
-                $adapter=new TelnyxWhatsAppAdapter(new IntegrationSettingsService());
-                $result=$adapter->sendTest($to,$name,TelnyxTemplateRegistry::LANGUAGE,TelnyxTemplateRegistry::sampleParameters());
+                $adapter=new MetaWhatsAppAdapter(new IntegrationSettingsService());
+                $result=$adapter->sendTest($to,(string)$name,(string)$language,MetaWhatsAppTemplateRegistry::sampleParameters());
                 $state=((string)($result['state']??'')==='success')?'accepted':'failed';
-                $provider='telnyx_whatsapp';$outcome=(string)($result['code']??'unknown');
+                $provider='meta_whatsapp_cloud';$outcome=(string)($result['code']??'unknown');
                 if($state!=='accepted')$failure='whatsapp_transport_failed';
-            }catch(\Throwable $error){$state='failed';$provider='telnyx_whatsapp';$outcome='transport_exception';$failure='whatsapp_transport_exception';}
+            }catch(\Throwable $error){$state='failed';$provider='meta_whatsapp_cloud';$outcome='transport_exception';$failure='whatsapp_transport_exception';}
         }
         $id=$this->repository->recordNotification($sessionId,$runId,$channel,$recipientKind,(string)($recipient['digest_source']??'unknown'),$template,$state,$provider,$outcome,$failure,$fallbackUsed,$fallbackVerified);
         if($sessionId>0){

@@ -16,10 +16,10 @@ use Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary;
 use Delnavazan\Platform\Integrations\Notifications\NotificationTemplateSanitizer;
 use Delnavazan\Platform\Integrations\Notifications\NotificationTemplateValidationException;
 use Delnavazan\Platform\Integrations\Notifications\SmsIrTemplateRegistry;
-use Delnavazan\Platform\Integrations\Notifications\TelnyxTemplateAuthority;
-use Delnavazan\Platform\Integrations\Notifications\TelnyxConfiguration;
-use Delnavazan\Platform\Integrations\Notifications\TelnyxTemplateDiscoveryService;
-use Delnavazan\Platform\Integrations\Notifications\TelnyxTemplateRegistry;
+use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateAuthority;
+use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppConfiguration;
+use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateDiscoveryService;
+use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateRegistry;
 use Delnavazan\Platform\Portals\PortalNotificationInbox;
 use Delnavazan\Platform\Core\Application\PortalNotificationRecorder;
 
@@ -474,13 +474,13 @@ HTML;
                 echo '<p><label>Fallback text for non-Iranian numbers<br><textarea name="ms_message" rows="2" class="large-text" maxlength="1000">'.esc_textarea($message).'</textarea></label></p>';
             }
             if(in_array('whatsapp',$channels,true)){
-                $template=TelnyxTemplateRegistry::nameForEvent($eventKey);
+                $template=MetaWhatsAppTemplateRegistry::nameForEvent($eventKey,NotificationCatalogue::PRIMARY_LOCALE);
                 if($template===null){
                     echo '<div class="notice notice-warning inline"><p>No approved WhatsApp template is mapped for this event; WhatsApp sends will fail closed. Map it in the event editor first.</p></div>';
                 }else{
                     echo '<p class="dzn-notif-meta">WhatsApp template <code dir="ltr">'.esc_html($template).'</code>. Fill the template variables below; the selected recipient\'s name is used when the name field is left blank.</p>';
                     echo '<div class="dzn-notif-actions">';
-                    foreach(TelnyxTemplateRegistry::variableOrderForName($template) as $code){
+                    foreach(MetaWhatsAppTemplateRegistry::variableOrder($eventKey) as $code){
                         echo '<label>'.esc_html($code).'<br><input name="ms_vars['.esc_attr($code).']" value="'.esc_attr((string)($variables[$code]??'')).'" class="regular-text" dir="auto"></label>';
                     }
                     echo '</div>';
@@ -670,9 +670,9 @@ HTML;
                 if($channel==='whatsapp'){
                     $linked=(string)($row['provider_name']??'');
                     $expected=(string)($row['provider_expected_name']??'');
-                    if($linked!=='')echo '<div class="dzn-notif-meta">Telnyx: <code dir="ltr">'.esc_html($linked).'</code></div>';
-                    elseif($expected!=='')echo '<div class="dzn-notif-meta">Telnyx: not linked · expected <code dir="ltr">'.esc_html($expected).'</code></div>';
-                    else echo '<div class="dzn-notif-meta">Telnyx: not linked</div>';
+                    if($linked!=='')echo '<div class="dzn-notif-meta">Meta: <code dir="ltr">'.esc_html($linked).'</code></div>';
+                    elseif($expected!=='')echo '<div class="dzn-notif-meta">Meta: not linked · expected <code dir="ltr">'.esc_html($expected).'</code></div>';
+                    else echo '<div class="dzn-notif-meta">Meta: not linked</div>';
                 }
                 echo '</div>';
                 if($channel==='whatsapp'&&$provider===false)$issues[]='The WhatsApp provider is not configured; business-initiated sending will not start.';
@@ -788,7 +788,7 @@ HTML;
         if($channel==='sms')self::renderSmsProviderMapping($eventKey);
 
         echo '<div class="dzn-nc-preview-block"><h3>Preview</h3>';
-        if($channel==='sms')echo '<p class="dzn-notif-meta"><strong>International (Telnyx) preview.</strong> Iranian destinations use the approved SMS.ir template shown above.</p>';
+        if($channel==='sms')echo '<p class="dzn-notif-meta"><strong>SMS.ir preview.</strong> Every SMS destination, inside or outside Iran, uses SMS.ir; there is no provider fallback.</p>';
         $preview=$library->preview($eventKey,$channel,$editorSubject,$editorBody,$locale);
         echo '<p class="dzn-notif-note">Preview uses synthetic data — no message is sent and no one-time secret is shown.</p>';
         if($channel==='email'){
@@ -889,13 +889,13 @@ HTML;
         $reason=(string)($evidence['reason']??'');
         $manualUnverified=(string)($mapping['source']??'')==='manual'
             &&!is_array($primary)
-            &&(string)($evidence['state']??'')!==TelnyxTemplateAuthority::MAPPED;
+            &&(string)($evidence['state']??'')!==MetaWhatsAppTemplateAuthority::MAPPED;
         $ready=self::providerReady('whatsapp');
         $localCopy=$library->activeCopy($eventKey,'whatsapp',$locale);
         $localBody=is_array($localCopy)?trim((string)($localCopy['body']??'')):'';
         $providerBody=is_array($primary)?trim((string)($primary['template_text']??'')):'';
         $providerName=is_array($primary)?(string)($primary['name']??''):'';
-        $order=$providerName!==''?TelnyxTemplateRegistry::variableOrderForName($providerName):array();
+        $order=MetaWhatsAppTemplateRegistry::variableOrder($eventKey);
         $normalisedLocal='';
         if($localBody!==''&&$order!==array()){
             $normalisedLocal=preg_replace_callback('/\{\{([a-z][a-z0-9_]*)\}\}/',static function(array $match)use($order):string{
@@ -904,14 +904,14 @@ HTML;
             },$localBody);
         }
         $providerLanguage=is_array($primary)?(string)($primary['language']??''):'';
-        $bodyMismatch=$providerBody!==''&&$normalisedLocal!==''&&$providerLanguage===TelnyxTemplateAuthority::providerLanguage($locale)&&$normalisedLocal!==$providerBody;
-        echo '<section class="dzn-nc-provider"><h3>WhatsApp provider template (Telnyx)</h3>';
-        echo '<p>Meta approves the provider template separately. The provider body below is what Telnyx delivers; the local copy above is the editable Delnavazan representation. They do not have to be identical, but a difference is flagged so you can reconcile them.</p>';
+        $bodyMismatch=$providerBody!==''&&$normalisedLocal!==''&&$providerLanguage===MetaWhatsAppTemplateAuthority::providerLanguage($locale)&&$normalisedLocal!==$providerBody;
+        echo '<section class="dzn-nc-provider"><h3>WhatsApp provider template (Meta)</h3>';
+        echo '<p>Meta approves the provider template separately. The provider body below is what Meta delivers; the local copy above is the editable Delnavazan representation. They do not have to be identical, but a difference is flagged so you can reconcile them.</p>';
         echo '<dl class="dzn-notif-lifecycle">';
         $mappingLabel=$manualUnverified?'Manual mapping (unverified)':self::providerStateLabel($state);
         $mappingOk=!$manualUnverified&&in_array($state,array('mapped'),true);
         echo '<dt>Mapping status</dt><dd><span class="dzn-badge '.($mappingOk?'is-ok':'is-warn').'">'.esc_html($mappingLabel).'</span>'.($reason!==''?' <span class="dzn-notif-meta">'.esc_html($reason).'</span>':'').'</dd>';
-        if($manualUnverified)echo '<p class="dzn-notif-note"><strong>This manual mapping has no provider evidence.</strong> Discovery has not found an approved Telnyx template for this event. Run Refresh provider templates; treat delivery as unverified until it does.</p>';
+        if($manualUnverified)echo '<p class="dzn-notif-note"><strong>This manual mapping has no provider evidence.</strong> Discovery has not found an approved Meta template for this event. Run Refresh provider templates; treat delivery as unverified until it does.</p>';
         echo '<dt>Linked template</dt><dd>'.($linked!==''?'<code dir="ltr">'.esc_html($linked).'</code> · '.esc_html((string)($mapping['language']??'')).' · '.esc_html(self::providerMappingSource((string)($mapping['source']??''))):'<em>Not linked</em>').'</dd>';
         if($expected!==''&&$expected!==$linked&&($primary===null||(string)$primary['name']!==$expected))echo '<dt>Registered name</dt><dd><code dir="ltr">'.esc_html($expected).'</code> <span class="dzn-notif-meta">expected for this event</span></dd>';
         if($primary!==null){
@@ -930,28 +930,28 @@ HTML;
             $lang=(string)($primary['language']??'');
             if($text!=='')echo '<pre class="dzn-nc-provider-body" dir="'.esc_attr($lang==='fa'?'rtl':'ltr').'" lang="'.esc_attr($lang).'">'.esc_html($text).'</pre>';
             else echo '<span class="dzn-notif-meta">The provider body has not been captured yet. Run Refresh provider templates.</span>';
-            if($providerStatus!=='APPROVED')echo '<p class="dzn-notif-meta">This text is on file at Telnyx but is not approved for delivery yet.</p>';
-            if($bodyMismatch)echo '<p class="dzn-notif-note"><strong>Provider body differs from the reviewed local copy.</strong> The provider body is authoritative for delivery; update Telnyx or the local copy so the text and placeholders agree.</p>';
+            if($providerStatus!=='APPROVED')echo '<p class="dzn-notif-meta">This text is on file at Meta but is not approved for delivery yet.</p>';
+            if($bodyMismatch)echo '<p class="dzn-notif-note"><strong>Provider body differs from the reviewed local copy.</strong> The provider body is authoritative for delivery; update the Meta template or the local copy so the text and placeholders agree.</p>';
             echo '</dd>';
         }else{
-            echo '<dt>Discovered template</dt><dd><span class="dzn-notif-meta">No Telnyx template has been discovered for this event and language yet.</span></dd>';
+            echo '<dt>Discovered template</dt><dd><span class="dzn-notif-meta">No Meta template has been discovered for this event and language yet.</span></dd>';
         }
         echo '</dl>';
         if(self::canEdit()){
             echo '<form method="post" action="'.esc_url(admin_url('admin-post.php')).'" class="dzn-notif-inline-form"><input type="hidden" name="action" value="dzn_notification_provider_refresh"><input type="hidden" name="event_key" value="'.esc_attr($eventKey).'"><input type="hidden" name="channel" value="whatsapp"><input type="hidden" name="locale" value="'.esc_attr($locale).'">';
             self::renderTableContextInputs();
             wp_nonce_field('dzn_notification_provider_refresh');
-            echo '<button class="button button-small" name="refresh_templates" value="1">Refresh provider templates</button> <span class="dzn-notif-meta">Read-only Telnyx call; no message is sent.</span></form>';
+            echo '<button class="button button-small" name="refresh_templates" value="1">Refresh provider templates</button> <span class="dzn-notif-meta">Read-only Meta call; no message is sent.</span></form>';
             echo '<p class="dzn-notif-meta"><a href="'.esc_url(admin_url('admin.php?page=dzn-integration-whatsapp')).'">Open WhatsApp integration settings</a></p>';
         }
         if(($mapping['source']??'')==='discovery'){
-            echo '<p class="dzn-notif-meta">This link comes from the verified Telnyx template discovery record. If the provider template is pending, rejected or has a different variable contract, correct it in Telnyx and refresh here; a manual mapping cannot override provider evidence.</p>';
+            echo '<p class="dzn-notif-meta">This link comes from the verified Meta template discovery record. If the provider template is pending, rejected or has a different variable contract, correct it in Meta and refresh here; a manual mapping cannot override provider evidence.</p>';
             echo '</section>';
             return;
         }
         if(!self::canEdit()){echo '</section>';return;}
         if(!$ready){
-            echo '<div class="notice notice-warning inline"><p>The WhatsApp provider is not configured. <a href="'.esc_url(admin_url('admin.php?page=dzn-integration-whatsapp')).'">Configure Telnyx WhatsApp and Meta WABA settings</a> before recording a provider mapping. No send is enabled by this page.</p></div>';
+            echo '<div class="notice notice-warning inline"><p>The WhatsApp provider is not configured. <a href="'.esc_url(admin_url('admin.php?page=dzn-integration-whatsapp')).'">Configure Meta WhatsApp Cloud API settings</a> before recording a provider mapping. No send is enabled by this page.</p></div>';
             echo '</section>';
             return;
         }
@@ -962,7 +962,7 @@ HTML;
     }
 
     private static function providerMappingSource(string $source):string{
-        return match($source){'discovery'=>'verified Telnyx discovery','manual'=>'manual mapping',default=>'mapping'};
+        return match($source){'discovery'=>'verified Meta discovery','manual'=>'manual mapping',default=>'mapping'};
     }
 
     /**
@@ -978,7 +978,7 @@ HTML;
         $templateId=0;
         try{$templateId=(int)(new IntegrationSettingsService())->value('sms_ir',$field);}catch(\Throwable){$templateId=0;}
         echo '<section class="dzn-nc-provider"><h3>SMS.ir (Iran) approved template</h3>';
-        echo '<p>Iranian (+98) destinations use SMS.ir with the approved template <strong>'.esc_html((string)$template['label']).'</strong>. International destinations use Telnyx SMS with the catalogue copy. Each route stands alone; there is no provider fallback.</p>';
+        echo '<p>Iranian (+98) destinations use SMS.ir with the approved template <strong>'.esc_html((string)$template['label']).'</strong>. Every destination uses SMS.ir with the event template; there is no provider fallback.</p>';
         echo '<pre class="dzn-nc-provider-body" dir="rtl" lang="fa">'.esc_html((string)$template['body']).'</pre>';
         echo '<p class="dzn-notif-meta">';
         if($templateId>0){
@@ -1184,7 +1184,7 @@ HTML;
     },array('nonce'=>'dzn_notification_provider_mapping','tab'=>'events'));}
 
     /**
-     * Re-run read-only Telnyx discovery from the notification editor.
+     * Re-run read-only Meta template discovery from the notification editor.
      *
      * The Integrations page already owns this call, but a notification editor may not hold the
      * integration-settings capability. This action requires the notification-edit capability, makes
@@ -1199,14 +1199,14 @@ HTML;
         $locale=isset($_POST['locale'])?NotificationCatalogue::normaliseLocale(sanitize_text_field(wp_unslash((string)$_POST['locale']))):NotificationCatalogue::PRIMARY_LOCALE;
         $filterArgs=array();foreach(self::postTableContext() as $key=>$value)$filterArgs['filter_'.$key]=$value;
         try{
-            $result=(new TelnyxTemplateDiscoveryService(new IntegrationSettingsService()))->sync();
-            if(!($result['ok']??false)){
-                self::flash('error','Provider template refresh failed: '.($result['error']??'unknown_error').'. Check the Telnyx WhatsApp settings.');
+            $result=(new MetaWhatsAppTemplateDiscoveryService(new IntegrationSettingsService()))->refresh();
+            if((string)($result['state']??'')!=='refreshed'){
+                self::flash('error','Provider template refresh failed: '.($result['code']??'unknown_error').'. Check the Meta WhatsApp settings.');
             }else{
-                self::flash('success','Provider templates refreshed: '.$result['discovered'].' discovered, '.$result['mapped'].' mapped, '.$result['approved'].' approved.'.((int)($result['cleared']??0)>0?' '.(int)$result['cleared'].' record(s) no longer exist at Telnyx and were unlinked.':''));
+                self::flash('success','Meta templates refreshed: '.$result['listed'].' reviewed template(s) listed, '.$result['approved'].' approved, '.$result['not_created'].' not created yet.');
             }
         }catch(\Throwable $error){
-            self::flash('error','Provider template refresh failed. Check the Telnyx WhatsApp settings.');
+            self::flash('error','Provider template refresh failed. Check the Meta WhatsApp settings.');
         }
         $args=$eventKey!==''?array('template'=>$eventKey,'template_channel'=>$channel!==''?$channel:'whatsapp','locale'=>$locale):array();
         self::redirectBack('events',array_merge($args,$filterArgs));
@@ -1500,10 +1500,9 @@ CSS;
         if(!in_array($channel,array('email','whatsapp','sms','sms_ir'),true))return null;
         try{
             $settings=new IntegrationSettingsService();
-            // WhatsApp event delivery is Telnyx-only. Use the exact readiness the sender uses so
-            // the admin cannot report a Meta-direct test as a working event transport.
-            if($channel==='whatsapp')return (new TelnyxConfiguration($settings))->whatsappReady();
-            return $channel==='sms_ir'?$settings->verified($channel):$settings->ready($channel);
+            if($channel==='whatsapp')return (new MetaWhatsAppConfiguration($settings))->ready();
+            if($channel==='sms'||$channel==='sms_ir')return $settings->verified('sms_ir');
+            return $settings->ready($channel);
         }catch(\Throwable){return false;}
     }
     private static function smsRouteStatus():array{
@@ -1511,7 +1510,7 @@ CSS;
         foreach(array('iran'=>'Iran','international'=>'other-number') as $region=>$label){
             $provider=(string)$routing[$region];
             if($provider==='off')$status[$region]=array('provider'=>$provider,'ready'=>false,'disabled'=>true,'label'=>$label.' route is Off');
-            else $status[$region]=array('provider'=>$provider,'ready'=>self::providerReady($provider==='sms_ir'?'sms_ir':'sms'),'disabled'=>false,'label'=>$label.' uses '.($provider==='sms_ir'?'SMS.ir':'Telnyx'));
+            else $status[$region]=array('provider'=>'sms_ir','ready'=>self::providerReady('sms_ir'),'disabled'=>false,'label'=>$label.' uses SMS.ir');
         }
         return $status;
     }
@@ -1626,7 +1625,7 @@ CSS;
         $providerPending=array();
         if(in_array('whatsapp',$channels,true)){
             $whatsappStatus=$library->status($eventKey,'whatsapp',NotificationCatalogue::PRIMARY_LOCALE);
-            if((string)($whatsappStatus['provider_state']??'')!==TelnyxTemplateAuthority::MAPPED)$providerPending[]='WhatsApp';
+            if((string)($whatsappStatus['provider_state']??'')!==MetaWhatsAppTemplateAuthority::MAPPED)$providerPending[]='WhatsApp';
         }
         if(in_array('sms',$channels,true)&&self::smsRouteReason(self::smsRouteStatus())!=='')$providerPending[]='SMS';
         if(in_array('email',$channels,true)&&self::providerReady('email')===false)$providerPending[]='Email';

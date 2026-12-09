@@ -63,7 +63,7 @@ account inside the `production` environment. A session never runs the execute mo
 
 Courses, instruments, intro-course defaults, commercial products/prices/promotions/policies,
 finance policies/policy root/regional prices/settings/cash accounts, notification
-templates/versions/workflows/rules, Telnyx templates, consent purposes, recording notice versions,
+templates/versions/workflows/rules, historical provider template records, consent purposes, recording notice versions,
 catalogue readiness evidence (`core_dataset_*`), payment-provider account and secret configuration,
 Meet workspace connections/credentials, the Stripe live-activation marker, and the retained
 administrator's God Mode authorisation.
@@ -178,7 +178,7 @@ launch, then record the evidence in the receipt ticket:
 - Google Calendar events and Meet spaces created by test bookings and God Mode sessions.
 - LiveKit rooms/recordings created by test attendance.
 - Stripe test-mode customers, payment intents and objects linked to the deleted evidence.
-- Telnyx/portal notification history is local only; no provider action is required.
+- Provider/portal notification history is local only; no provider action is required.
 
 ## 8. Rollback
 

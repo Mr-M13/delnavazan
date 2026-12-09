@@ -38,6 +38,7 @@ foreach (array('Save Draft', 'Publish New Version', 'Discard Draft', 'Restore De
 $fail('event keys are unchanged', str_contains($catalogueSource, "'booking.confirmed.student'") && str_contains($catalogueSource, "'attendance.absence_reported.teacher'"));
 require_once $root . '/src/Core/Support/BrandIdentity.php';
 require_once $root . '/src/Core/Support/CommunicationDesignTokens.php';
+require_once $root . '/src/Integrations/Notifications/MetaWhatsAppTemplateRegistry.php';
 require_once $root . '/src/Integrations/Notifications/NotificationCatalogue.php';
 require_once $root . '/src/Integrations/Notifications/DelnavazanEmailRenderer.php';
 use Delnavazan\Platform\Integrations\Notifications\DelnavazanEmailRenderer;

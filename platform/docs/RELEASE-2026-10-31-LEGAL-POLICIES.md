@@ -1,5 +1,8 @@
 # Legal and policy pages — 2026-10-31
 
+> **Historical record.** This document predates the Meta WhatsApp cutover and is retained for audit only; it is not an operating instruction.
+
+
 **Status:** implementation complete; **publication intentionally blocked** pending owner and legal confirmation.
 
 ## What was implemented

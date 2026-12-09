@@ -1,0 +1,54 @@
+<?php
+$root=dirname(__DIR__);
+require_once $root.'/src/Integrations/RenewalReminderWorker.php';
+use Delnavazan\Platform\Integrations\RenewalReminderWorker;
+
+function dzn_renewal_expect(?array $actual,?int $days,string $label):void{
+    if($days===null){
+        if($actual!==null)throw new RuntimeException('renewal timing should not remind: '.$label.' -> '.json_encode($actual));
+        return;
+    }
+    $expected=array(
+        14=>'renewal.reminder_14d.student',
+        7=>'renewal.reminder_7d.student',
+        0=>'renewal.reminder_due.student',
+    );
+    if(!isset($expected[$days])||$actual===null||(int)$actual['days']!==$days||(string)$actual['event_key']!==$expected[$days]){
+        throw new RuntimeException('renewal timing mismatch: '.$label.' -> '.json_encode($actual));
+    }
+}
+
+$intervals=RenewalReminderWorker::intervals();
+if($intervals!==array(
+    14=>'renewal.reminder_14d.student',
+    7=>'renewal.reminder_7d.student',
+    0=>'renewal.reminder_due.student',
+))throw new RuntimeException('renewal intervals are not exactly 14/7/0');
+
+$cases=array(
+    array('2026-12-24 20:00:00','Asia/Tehran','2026-12-10',14,'Tehran local date is 14 days before the end'),
+    array('2026-12-24 20:00:00','Asia/Tehran','2026-12-17',7,'Tehran local date is 7 days before the end'),
+    array('2026-12-24 20:00:00','Asia/Tehran','2026-12-24',0,'Tehran local date is the end date'),
+    array('2026-12-24 21:00:00','Asia/Tehran','2026-12-11',14,'a UTC end after 20:30 belongs to the next Tehran day'),
+    array('2026-12-24 21:00:00','Asia/Tehran','2026-12-24',null,'the previous local day is not a reminder day'),
+    array('2026-12-24 20:00:00','UTC','2026-12-09',null,'15 days is not a reminder day'),
+    array('2026-12-24 20:00:00','UTC','2026-12-11',null,'13 days is not a reminder day'),
+    array('2026-12-24 20:00:00','UTC','2026-12-25',null,'a past end date is not a reminder day'),
+    array('2026-12-24 20:00:00','Not/AZone','2026-12-10',14,'an invalid timezone falls back to UTC'),
+    array('','UTC','2026-12-10',null,'an empty end date never reminds'),
+    array('not-a-date','UTC','2026-12-10',null,'a malformed end date never reminds'),
+    array('2026-12-24 20:00:00','','2026-12-10',14,'an empty timezone falls back to UTC'),
+);
+foreach($cases as [$end,$zone,$today,$days,$label]){
+    dzn_renewal_expect(RenewalReminderWorker::intervalForTerm($end,$zone,$today),$days,$label);
+}
+
+// A U.S. daylight-saving transition must not shift the local calendar day count.
+dzn_renewal_expect(RenewalReminderWorker::intervalForTerm('2026-03-15 04:00:00','America/New_York','2026-03-01'),14,'New York spring-forward window still counts 14 local days');
+dzn_renewal_expect(RenewalReminderWorker::intervalForTerm('2026-11-01 04:00:00','America/New_York','2026-10-18'),14,'New York fall-back window still counts 14 local days');
+
+// The same instant can be 14 days away in one student timezone and not in another.
+if(RenewalReminderWorker::intervalForTerm('2026-12-24 21:00:00','UTC','2026-12-10')===null)throw new RuntimeException('UTC date should be 14 days before the end');
+if(RenewalReminderWorker::intervalForTerm('2026-12-24 21:00:00','Asia/Tehran','2026-12-10')!==null)throw new RuntimeException('Tehran date should not be 14 days before the end for this instant');
+
+echo "renewal reminder timing unit passed\n";

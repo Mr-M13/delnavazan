@@ -1,5 +1,8 @@
 # Notification preview fatal and administration consolidation
 
+> **Historical record.** This document predates the Meta WhatsApp cutover and is retained for audit only; it is not an operating instruction.
+
+
 Date: 2026-10-30
 
 Branch: `fix/notification-admin-preview-20261030`

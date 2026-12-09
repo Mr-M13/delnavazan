@@ -5,8 +5,8 @@ $shell = file_get_contents($root . '/src/Admin/Controller/AdminShellController.p
 $controller = file_get_contents($root . '/src/Admin/Controller/NotificationManagementController.php');
 $student = file_get_contents($root . '/src/Integrations/BookingStudentNotificationWorker.php');
 $mobile = file_get_contents($root . '/src/Integrations/BookingNotificationMobileDispatcher.php');
-$whatsapp = file_get_contents($root . '/src/Integrations/TelnyxWhatsAppAdapter.php');
-$config = file_get_contents($root . '/src/Integrations/Notifications/TelnyxConfiguration.php');
+$whatsapp = file_get_contents($root . '/src/Integrations/MetaWhatsAppAdapter.php');
+$config = file_get_contents($root . '/src/Integrations/Notifications/MetaWhatsAppConfiguration.php');
 $renderer = file_get_contents($root . '/src/Integrations/Notifications/DelnavazanEmailRenderer.php');
 $fail = static function (string $name, bool $ok): void {
     if (!$ok) throw new RuntimeException('Notification redesign contract failed: ' . $name);
@@ -25,10 +25,11 @@ $fail('teacher WhatsApp is independently eligible', str_contains($mobile, '$what
 $fail('email shell ignores global appearance', str_contains($renderer, 'Email presentation is code-owned') && !str_contains($renderer, 'EmailAppearance'));
 $fail('WhatsApp has no SMS profile fallback', !str_contains($whatsapp, "value('sms','messaging_profile_id')") && !str_contains($config, "value('sms','messaging_profile_id'))}"));
 $fail('ready mobile routes have one explicit bulk opt-in', str_contains($controller, 'dzn_notification_enable_ready_mobile') && str_contains($controller, 'enableReadyMobile') && str_contains($controller, 'producesMobileChannel') && str_contains($controller, 'channelBlocker'));
-$fail('held drafts expose their exact count and reasons', str_contains($controller, "\$workflow['held']") && str_contains($controller, "\$workflow['held_by_reason']") && !str_contains($controller, "\$workflow['restricted']"));
+$fail('manual send reports uncertain deliveries without automatic resend', str_contains($controller, 'Uncertain deliveries are held for reconciliation and are never resent automatically') && str_contains($controller, 'uncertain'));
 $lessonLifecycle = file_get_contents($root . '/src/Core/Application/LessonLifecycleNotificationService.php');
 $renewal = file_get_contents($root . '/src/Core/Application/RenewalAutomationNotificationService.php');
 $payment = file_get_contents($root . '/src/Core/Application/PaymentRefundNotificationService.php');
 $fail('teacher SMS falls back to the teacher WhatsApp number', str_contains($lessonLifecycle, "t.whatsapp_phone teacher_whatsapp") && str_contains($lessonLifecycle, "(\$row['teacher_whatsapp']"));
-$fail('student WhatsApp falls back to the student mobile', str_contains($lessonLifecycle, "(\$row['student_phone']") && str_contains($renewal, "(\$row['student_phone']") && str_contains($payment, "(\$row['student_phone']"));
-$fail('one stored number fills the phone/WhatsApp pair everywhere', str_contains($lessonLifecycle, 'PhoneNumberNormalizer::pair') && str_contains($renewal, 'PhoneNumberNormalizer::pair') && str_contains($payment, 'PhoneNumberNormalizer::pair') && str_contains($mobile, 'PhoneNumberNormalizer::pair'));
+$fail('student WhatsApp falls back to the student mobile', str_contains($lessonLifecycle, "(\$row['student_phone']") && str_contains($renewal, "\$row['student_phone']"));
+$fail('finance events never use a mobile fallback', !str_contains($payment, 'WhatsAppAdapter') && !str_contains($payment, 'SmsIrAdapter'));
+$fail('one stored number fills the phone/WhatsApp pair for every mobile producer', str_contains($lessonLifecycle, 'PhoneNumberNormalizer::pair') && str_contains($renewal, 'PhoneNumberNormalizer::pair') && str_contains($mobile, 'PhoneNumberNormalizer::pair'));

@@ -1082,9 +1082,43 @@ final class Migrator {
 		if(!$wpdb->get_row("SHOW COLUMNS FROM {$messages} LIKE 'correlation_scope'")){
 			if($wpdb->query("ALTER TABLE {$messages} ADD COLUMN correlation_scope varchar(32) NOT NULL DEFAULT '' AFTER correlation_kind")===false)throw new \RuntimeException('Migration operation failed: telnyx correlation scope');
 		}
-		if(!class_exists(\Delnavazan\Platform\Integrations\Notifications\TelnyxTemplateRegistry::class))return;
-		foreach(\Delnavazan\Platform\Integrations\Notifications\TelnyxTemplateRegistry::definitions() as $name=>$definition){
-			$scope=self::correlationScopeForEvent((string)($definition['event_key']??''));
+		// The retired provider registry is frozen here so this forward-only migration remains
+		// replayable on an old database after the live Telnyx classes are removed.
+		$legacy=array(
+			'delnavazan_intro_confirmed_v4_fa'=>'booking.confirmed.student',
+			'delnavazan_intro_cancelled_fa'=>'booking.cancelled.student',
+			'delnavazan_intro_rescheduled_v2_fa'=>'booking.rescheduled.student',
+			'delnavazan_class_reminder_v3_fa'=>'lesson.reminder.student',
+			'delnavazan_intro_reminder_v6_fa'=>'booking.intro_reminder.student',
+			'delnavazan_reschedule_request_v3_fa'=>'reschedule.change.proposed.student',
+			'delnavazan_enrolment_confirmation_v3_fa'=>'post_intro.activated.student',
+			'delnavazan_enrolment_ready_v4_fa'=>'post_intro.invitation.student',
+			'delnavazan_term_renewal_reminder_v3_fa'=>'renewal.reminder.student',
+			'delnavazan_payment_due_v3_fa'=>'renewal.manual_payment_required.student',
+			'delnavazan_payment_received_v3_fa'=>'payment.recovered.student',
+			'delnavazan_class_cancelled_v3_fa'=>'lesson.cancelled.student',
+			'delnavazan_teacher_new_booking_v2_fa'=>'booking.new.teacher',
+			'delnavazan_admin_new_intro_v5_fa'=>'booking.submitted.admin',
+			'delnavazan_reschedule_rejected_v3_fa'=>'reschedule.change.rejected.student',
+			'delnavazan_payment_failed_student_v2_fa'=>'payment.failed.student',
+			'delnavazan_refund_resolved_student_v3_fa'=>'refund.resolved.student',
+			'delnavazan_refund_review_required_student_v3_fa'=>'refund.review_required.student',
+			'delnavazan_renewal_guarantee_deadline_approaching_student_v3_fa'=>'renewal.guarantee_deadline_approaching.student',
+			'delnavazan_renewal_term_lapsed_student_v4_fa'=>'renewal.term_lapsed.student',
+			'delnavazan_reschedule_change_proposed_teacher_fa'=>'reschedule.change.proposed.teacher',
+			'delnavazan_reschedule_change_rejected_teacher_fa'=>'reschedule.change.rejected.teacher',
+			'delnavazan_reschedule_replacement_accepted_student_v2_fa'=>'reschedule.replacement.accepted.student',
+			'delnavazan_reschedule_replacement_accepted_teacher_fa'=>'reschedule.replacement.accepted.teacher',
+			'delnavazan_reschedule_replacement_cancelled_student_v2_fa'=>'reschedule.replacement.cancelled.student',
+			'delnavazan_reschedule_replacement_cancelled_teacher_fa'=>'reschedule.replacement.cancelled.teacher',
+			'delnavazan_reschedule_replacement_proposed_student_v2_fa'=>'reschedule.replacement.proposed.student',
+			'delnavazan_reschedule_replacement_proposed_teacher_fa'=>'reschedule.replacement.proposed.teacher',
+			'delnavazan_reschedule_replacement_rejected_student_v2_fa'=>'reschedule.replacement.rejected.student',
+			'delnavazan_reschedule_replacement_rejected_teacher_fa'=>'reschedule.replacement.rejected.teacher',
+			'delnavazan_enrolment_followup_v3_fa'=>'post_intro.survey.student',
+		);
+		foreach($legacy as $name=>$event){
+			$scope=self::correlationScopeForEvent($event);
 			if($scope==='')continue;
 			if($wpdb->query($wpdb->prepare("UPDATE {$messages} SET correlation_scope=%s WHERE provider_template_name=%s AND correlation_scope=''",$scope,$name))===false)throw new \RuntimeException('Migration operation failed: telnyx correlation scope backfill');
 		}

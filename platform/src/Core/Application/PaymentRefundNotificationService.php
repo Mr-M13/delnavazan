@@ -8,8 +8,6 @@ use Delnavazan\Platform\Integrations\Notifications\NotificationChannelPolicy;
 use Delnavazan\Platform\Integrations\Notifications\NotificationCopyResolver;
 use Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary;
 use Delnavazan\Platform\Integrations\Notifications\PhoneNumberNormalizer;
-use Delnavazan\Platform\Integrations\Notifications\TelnyxConfiguration;
-use Delnavazan\Platform\Integrations\TelnyxWhatsAppAdapter;
 
 /**
  * Payment-failure and refund notifications for the enrolled Student.
@@ -23,13 +21,10 @@ use Delnavazan\Platform\Integrations\TelnyxWhatsAppAdapter;
  * Each is produced only after the authoritative R2 aggregate fact has committed, is idempotent per
  * subject + event (the portal inbox row is the durable record, `source_kind=payment_refund`,
  * `source_id` = the collection intent / recovery case / refund review id), and resolves the recipient
- * to the beneficiary Student only. Three independent legs — the portal inbox (website), email and
- * WhatsApp — are produced from one durable record; no leg changes another's outcome and none rolls
- * back or mutates a finance decision.
- *
- * WhatsApp is delivered strictly through the approved registry-mapped provider template
- * (resolved and enforced by the Telnyx WhatsApp adapter). An unmapped or unconfigured route skips
- * with a stable reason; free-form WhatsApp text is never sent. The message body is never logged.
+ * to the beneficiary Student only. The portal inbox (website) and email legs are produced
+ * from one durable record; no leg changes another's outcome and none rolls back or mutates a finance
+ * decision. Payment and refund events are deliberately not on the WhatsApp allowlist and never use
+ * any mobile provider as a fallback. The message body is never logged.
  *
  * The R2 hooks fire inside the owning aggregate transaction, so the producer defers each notice out
  * of band (`wp_schedule_single_event`) and re-verifies the committed aggregate state at dispatch
@@ -78,15 +73,10 @@ final class PaymentRefundNotificationService {
             return PortalNotificationRecorder::student($recipientId,$eventKey,$sourceKind,$sourceId,$variables,$linkUrl);
         };
         $this->seen=$seen??array(__CLASS__,'alreadyRecorded');
-        $this->whatsappSender=$whatsappSender??static function(string $to,int $notificationId,string $eventKey,array $parameters):array{
-            return (new TelnyxWhatsAppAdapter(new IntegrationSettingsService()))->sendBookingNotification($to,$notificationId,$eventKey,$parameters,'portal_notification');
-        };
-        $this->whatsappAllowed=$whatsappAllowed??static function(string $eventKey):bool{
-            return class_exists(NotificationChannelPolicy::class)&&NotificationChannelPolicy::allows($eventKey,'whatsapp');
-        };
-        $this->whatsappProviderReady=$whatsappProviderReady??static function():bool{
-            return (new TelnyxConfiguration(new IntegrationSettingsService()))->whatsappReady();
-        };
+        // Retained as constructor seams for existing callers; finance events never invoke them.
+        $this->whatsappSender=$whatsappSender;
+        $this->whatsappAllowed=$whatsappAllowed;
+        $this->whatsappProviderReady=$whatsappProviderReady;
     }
 
     public static function register():void{
@@ -164,7 +154,7 @@ final class PaymentRefundNotificationService {
         $linkUrl=(string)($variables['portal_url']??'');
         $recorded=($this->record)($recipientId,$eventKey,self::SOURCE_KIND,$subjectId,$variables,$linkUrl);
         $email=$this->email($eventKey,$row,$variables);
-        $whatsapp=$this->whatsapp($eventKey,$row,$variables,$recorded);
+        $whatsapp=array('state'=>'skipped','reason'=>'channel_not_allowlisted');
         return array(
             'produced'=>$recorded!==null,
             'portal'=>array('recorded'=>$recorded!==null,'id'=>$recorded),
@@ -221,47 +211,6 @@ final class PaymentRefundNotificationService {
         try{$sent=(bool)($this->transport)($email,(string)($copy['subject']??''),(string)($copy['body']??''),self::AUDIENCE);}
         catch(\Throwable){$sent=false;}
         return $sent?array('state'=>'sent'):array('state'=>'failed','reason'=>'transport_refused');
-    }
-
-    /**
-     * WhatsApp is independent and fail-soft. It delivers only through the approved registry-mapped
-     * provider template (resolved and enforced by the Telnyx WhatsApp adapter); the body is never
-     * rendered as free-form text and is never recorded or logged. A missing number, an unmapped
-     * template or an unconfigured provider skips with a stable reason.
-     *
-     * @return array{state:string,reason?:string}
-     */
-    private function whatsapp(string $eventKey,array $row,array $variables,?int $notificationId):array{
-        if((new NotificationSuppressionGuard())->suppressed('student',(int)($row['student_id']??0),$eventKey))return array('state'=>'skipped','reason'=>'suppressed');
-        $contact=PhoneNumberNormalizer::pair($row['student_phone']??'',$row['student_whatsapp']??'');
-        $phone=$contact['whatsapp'];
-        if($phone==='')return array('state'=>'skipped','reason'=>'no_whatsapp_phone');
-        $country=strtoupper(trim((string)($row['student_country_code']??'')));
-        $e164=PhoneNumberNormalizer::toE164($phone,$country!==''?$country:'IR');
-        if($e164==='')return array('state'=>'skipped','reason'=>'phone_invalid');
-        if(!($this->whatsappAllowed)($eventKey))return array('state'=>'skipped','reason'=>'channel_disabled');
-        if(!($this->whatsappProviderReady)())return array('state'=>'skipped','reason'=>'provider_not_configured');
-        if($notificationId===null)return array('state'=>'skipped','reason'=>'notification_not_recorded');
-        // Only the catalogue-declared variables are handed to the adapter, which maps them onto the
-        // approved template's variable order. A missing or non-scalar variable refuses the send.
-        $parameters=array();
-        foreach(NotificationCatalogue::variables($eventKey) as $code){
-            if(!array_key_exists($code,$variables))return array('state'=>'skipped','reason'=>'variable_contract_mismatch');
-            $value=$variables[$code];
-            if(is_array($value)||is_object($value))return array('state'=>'skipped','reason'=>'variable_contract_mismatch');
-            $parameters[$code]=trim((string)$value);
-        }
-        try{$outcome=($this->whatsappSender)($e164,$notificationId,$eventKey,$parameters);}
-        catch(\Throwable){return array('state'=>'failed','reason'=>'whatsapp_exception');}
-        if(!empty($outcome['acknowledged']))return array('state'=>'accepted');
-        $reason=(string)($outcome['reason']??'');
-        if($reason==='template_not_mapped')return array('state'=>'skipped','reason'=>'provider_template_not_mapped');
-        if($reason==='sender_not_configured')return array('state'=>'skipped','reason'=>'provider_not_configured');
-        if($reason==='variable_contract_mismatch')return array('state'=>'skipped','reason'=>'variable_contract_mismatch');
-        $failure=(string)($outcome['permanent_failure']??'');
-        if($failure==='contact_unusable')return array('state'=>'skipped','reason'=>'phone_invalid');
-        if($failure==='')return array('state'=>'failed','reason'=>'transport_retryable');
-        return array('state'=>'failed','reason'=>$failure);
     }
 
     /** @return array{produced:bool,portal:array,email:array,whatsapp:array} */

@@ -23,13 +23,10 @@ dzn_settings_assert($settings->redacted('email')['password']===true,'redacted se
 $settings->save('email',array('password'=>''));
 dzn_settings_assert($settings->ready('email'),'blank secret update must preserve the active secret');
 
-$settings->save('whatsapp',array('app_id'=>'meta-app','business_account_id'=>'meta-business','phone_number_id'=>'meta-phone','test_template_name'=>'dzn_test_connection','test_template_language'=>'en_US','access_token'=>'meta-runtime-token','app_secret'=>'meta-app-secret'));
+$settings->save('whatsapp',array('app_id'=>'meta-app','business_account_id'=>'meta-business','phone_number_id'=>'meta-phone','graph_api_version'=>'v23.0','access_token'=>'meta-runtime-token','app_secret'=>'meta-app-secret','verify_token'=>'meta-verify-token'));
 dzn_settings_assert($settings->ready('whatsapp'),'complete Meta configuration must be locally ready');
 dzn_settings_assert(!str_contains(serialize(get_option($settingsClass::OPTION)),'meta-runtime-token'),'Meta token must not persist in plaintext');
 
-$settings->save('sms',array('messaging_profile_id'=>'telnyx-profile','api_key'=>'sms-runtime-key'));
-dzn_settings_assert($settings->ready('sms'),'Telnyx API key and messaging profile must be locally ready');
-dzn_settings_assert(!str_contains(serialize(get_option($settingsClass::OPTION)),'sms-runtime-key'),'Telnyx API key must not persist in plaintext');
 
 /* SMS.ir verification is tied to effective connection values, not to a save click. */
 $settings->save('sms_ir',array('api_key'=>'smsir-runtime-key','sender_id'=>'3000','endpoint'=>'https://sms.ir.example/bulk'));

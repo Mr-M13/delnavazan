@@ -41,9 +41,9 @@ final class NotificationCatalogue {
 
     /**
      * Delivery truth for the mobile methods: the event keys whose producer actually calls a mobile
-     * transport today, and which mobile channels it calls. The catalogue deliberately offers every
-     * method on every event for future use, but an administrator must never be told a method is
-     * "ready" when no code can send it. Security/account one-time-code events are intentionally absent.
+     * transport today, and which mobile channels it calls. WhatsApp is a closed student/admin
+     * reminder surface (see MetaWhatsAppTemplateRegistry); every teacher notice is SMS through SMS.ir.
+     * Security/account one-time-code events are intentionally absent.
      *
      * Keep this list in step with the producers; the notification management contract proves every
      * mapped event exists and no security event is included.
@@ -53,22 +53,17 @@ final class NotificationCatalogue {
     public const MOBILE_PRODUCER_CHANNELS=array(
         'booking.submitted.admin'=>array('whatsapp'),
         'booking.confirmed.student'=>array('whatsapp'),
-        'booking.cancelled.student'=>array('whatsapp'),
-        'booking.cancelled.teacher'=>array('sms'),
-        'booking.new.teacher'=>array('sms'),
-        'booking.rescheduled.student'=>array('whatsapp'),
-        'post_intro.activated.student'=>array('whatsapp'),
+        'booking.intro_reminder.student'=>array('whatsapp'),
         'post_intro.invitation.student'=>array('whatsapp'),
         'post_intro.survey.student'=>array('whatsapp'),
         'lesson.reminder.student'=>array('whatsapp'),
-        'booking.intro_reminder.student'=>array('whatsapp'),
-        'lesson.cancelled.student'=>array('whatsapp'),
-        'reschedule.change.proposed.student'=>array('whatsapp'),
-        'reschedule.change.rejected.student'=>array('whatsapp'),
-        'reschedule.replacement.proposed.student'=>array('whatsapp'),
-        'reschedule.replacement.accepted.student'=>array('whatsapp'),
-        'reschedule.replacement.rejected.student'=>array('whatsapp'),
-        'reschedule.replacement.cancelled.student'=>array('whatsapp'),
+        'renewal.reminder_14d.student'=>array('whatsapp'),
+        'renewal.reminder_7d.student'=>array('whatsapp'),
+        'renewal.reminder_due.student'=>array('whatsapp'),
+        'renewal.term_lapsed.student'=>array('whatsapp'),
+        'teacher.invitation_issued.teacher'=>array('sms'),
+        'booking.cancelled.teacher'=>array('sms'),
+        'booking.new.teacher'=>array('sms'),
         'reschedule.change.proposed.teacher'=>array('sms'),
         'reschedule.change.rejected.teacher'=>array('sms'),
         'reschedule.replacement.proposed.teacher'=>array('sms'),
@@ -77,14 +72,6 @@ final class NotificationCatalogue {
         'reschedule.replacement.cancelled.teacher'=>array('sms'),
         'attendance.absence_reported.teacher'=>array('sms'),
         'lesson.cancelled.teacher'=>array('sms'),
-        'renewal.guarantee_deadline_approaching.student'=>array('whatsapp'),
-        'renewal.manual_payment_required.student'=>array('whatsapp'),
-        'renewal.term_lapsed.student'=>array('whatsapp'),
-        'renewal.reminder.student'=>array('whatsapp'),
-        'payment.failed.student'=>array('whatsapp'),
-        'payment.recovered.student'=>array('whatsapp'),
-        'refund.review_required.student'=>array('whatsapp'),
-        'refund.resolved.student'=>array('whatsapp'),
     );
 
     /** @return string[] The mobile channels a real producer can send for this event. */
@@ -95,6 +82,14 @@ final class NotificationCatalogue {
     /** Whether a real producer sends this mobile method for this event today. */
     public static function producesMobileChannel(string $eventKey,string $channel):bool{
         return in_array($channel,self::mobileProducerChannels($eventKey),true);
+    }
+
+    /**
+     * The closed WhatsApp allowlist: a real producer must exist *and* the reviewed Meta template
+     * registry must own the event. This is the single gate the channel policy and readiness read.
+     */
+    public static function whatsappAllowed(string $eventKey):bool{
+        return self::producesMobileChannel($eventKey,'whatsapp')&&MetaWhatsAppTemplateRegistry::allowlisted($eventKey);
     }
 
     /** One-time secrets that a derived copy must never carry into another channel. */
@@ -893,11 +888,41 @@ final class NotificationCatalogue {
                 'en_email'=>"Hello {{name}},\n\nYour {{course}} term has ended and the renewal was not completed. Your class place is no longer reserved and has been made available to other students.\n\nTo start a new term, act in your account:\n{{portal_url}}\n\nIf you already made a payment and its status is not reflected in your account, contact us through your account.\n\nDelnavazan",
                 'en_portal'=>'Your {{course}} term has ended and the renewal was not completed. Start a new term from your account.',
                 'en_whatsapp'=>"Hello {{name}}, your {{course}} term has ended and the renewal was not completed. Start a new term from your account: {{portal_url}} — Delnavazan"),
+            'renewal.reminder_14d.student'=>array('label'=>'Renewal Reminder · Two Weeks','intent'=>'RENEWAL_REMINDER_14D',
+                'fa_subject'=>'دو هفته تا پایان ترم شما',
+                'fa_email'=>"درود {{name}}،\n\nدو هفته تا پایان ترم «{{course}}» باقی مانده است. تاریخ پایان: {{term_end_date}}.\n\nبرای ادامهٔ کلاس‌ها با همین مدرس، تمدید را از حساب کاربری تکمیل کنید:\n{{payment_url}}\n\nبا احترام، دلنوازان",
+                'fa_portal'=>'دو هفته تا پایان ترم «{{course}}» باقی مانده است. پایان: {{term_end_date}}.',
+                'fa_whatsapp'=>"درود {{name}} عزیز، دو هفته تا پایان ترم «{{course}}» باقی مانده است ({{term_end_date}}). برای ادامهٔ کلاس‌ها، تمدید را از حساب کاربری انجام دهید: {{payment_url}} — دلنوازان",
+                'en_subject'=>'Two weeks left in your term',
+                'en_email'=>"Hello {{name}},\n\nTwo weeks remain in your {{course}} term. Term end: {{term_end_date}}.\n\nTo continue with the same Teacher, complete the renewal in your account:\n{{payment_url}}\n\nDelnavazan",
+                'en_portal'=>'Two weeks remain in your {{course}} term. Term end: {{term_end_date}}.',
+                'en_whatsapp'=>"Hello {{name}}, two weeks remain in your {{course}} term ({{term_end_date}}). To continue your classes, renew in your account: {{payment_url}} — Delnavazan"),
+            'renewal.reminder_7d.student'=>array('label'=>'Renewal Reminder · One Week','intent'=>'RENEWAL_REMINDER_7D',
+                'fa_subject'=>'یک هفته تا پایان ترم شما',
+                'fa_email'=>"درود {{name}}،\n\nیک هفته تا پایان ترم «{{course}}» باقی مانده است. تاریخ پایان: {{term_end_date}}.\n\nبرای ادامهٔ کلاس‌ها با همین مدرس، تمدید را از حساب کاربری تکمیل کنید:\n{{payment_url}}\n\nبا احترام، دلنوازان",
+                'fa_portal'=>'یک هفته تا پایان ترم «{{course}}» باقی مانده است. پایان: {{term_end_date}}.',
+                'fa_whatsapp'=>"درود {{name}} عزیز، یک هفته تا پایان ترم «{{course}}» باقی مانده است ({{term_end_date}}). برای ادامهٔ کلاس‌ها، تمدید را از حساب کاربری انجام دهید: {{payment_url}} — دلنوازان",
+                'en_subject'=>'One week left in your term',
+                'en_email'=>"Hello {{name}},\n\nOne week remains in your {{course}} term. Term end: {{term_end_date}}.\n\nTo continue with the same Teacher, complete the renewal in your account:\n{{payment_url}}\n\nDelnavazan",
+                'en_portal'=>'One week remains in your {{course}} term. Term end: {{term_end_date}}.',
+                'en_whatsapp'=>"Hello {{name}}, one week remains in your {{course}} term ({{term_end_date}}). To continue your classes, renew in your account: {{payment_url}} — Delnavazan"),
+            'renewal.reminder_due.student'=>array('label'=>'Renewal Reminder · Due Today','intent'=>'RENEWAL_REMINDER_DUE',
+                'fa_subject'=>'امروز آخرین روز ترم شماست',
+                'fa_email'=>"درود {{name}}،\n\nامروز آخرین روز ترم «{{course}}» است ({{term_end_date}}).\n\nبرای ادامهٔ کلاس‌ها با همین مدرس، تمدید را امروز از حساب کاربری تکمیل کنید:\n{{payment_url}}\n\nبا احترام، دلنوازان",
+                'fa_portal'=>'امروز آخرین روز ترم «{{course}}» است. برای ادامهٔ کلاس‌ها تمدید را تکمیل کنید.',
+                'fa_whatsapp'=>"درود {{name}} عزیز، امروز آخرین روز ترم «{{course}}» است ({{term_end_date}}). برای ادامهٔ کلاس‌ها، تمدید را از حساب کاربری تکمیل کنید: {{payment_url}} — دلنوازان",
+                'en_subject'=>'Your term ends today',
+                'en_email'=>"Hello {{name}},\n\nToday is the last day of your {{course}} term ({{term_end_date}}).\n\nTo continue with the same Teacher, complete the renewal today in your account:\n{{payment_url}}\n\nDelnavazan",
+                'en_portal'=>'Today is the last day of your {{course}} term. Complete the renewal to continue your classes.',
+                'en_whatsapp'=>"Hello {{name}}, today is the last day of your {{course}} term ({{term_end_date}}). To continue your classes, renew in your account: {{payment_url}} — Delnavazan"),
         );
         $variables=array(
             'renewal.manual_payment_required.student'=>array('name','course','amount','due_date','portal_url'),
             'renewal.guarantee_deadline_approaching.student'=>array('name','course','due_date','amount','portal_url'),
             'renewal.term_lapsed.student'=>array('name','course','portal_url'),
+            'renewal.reminder_14d.student'=>array('name','course','term_end_date','payment_url'),
+            'renewal.reminder_7d.student'=>array('name','course','term_end_date','payment_url'),
+            'renewal.reminder_due.student'=>array('name','course','term_end_date','payment_url'),
         );
         $out=array();
         foreach($definitions as $key=>$definition){
@@ -1191,11 +1216,12 @@ final class NotificationCatalogue {
         if(!isset(self::AUTHORITIES[$authority]))throw new \InvalidArgumentException('notification_authority_invalid');
         foreach($variables as $variable)if(preg_match('/^[a-z][a-z0-9_]{0,63}$/',$variable)!==1)throw new \InvalidArgumentException('notification_variable_invalid');
         foreach($review as $code)if(!isset(self::REVIEW[$code]))throw new \InvalidArgumentException('notification_review_invalid');
-        // The per-event list records which methods a producer was originally built for, but it no
-        // longer removes a method from the administrator's workspace. Every event offers every
-        // method; readiness decides whether a route can send, and the administrator decides whether
-        // it is on. `$channels` stays in the signature so the historical declaration is readable.
-        $channels=self::CHANNELS;
+        // Only methods with a real producer are offered. WhatsApp is additionally closed to the
+        // reviewed Meta registry; the administrator still decides whether an offered route is on.
+        $supported=array('website','email');
+        foreach(self::mobileProducerChannels($key) as $method)$supported[]=$method;
+        $channels=array_values(array_intersect(self::CHANNELS,array_values(array_unique($supported))));
+        $whatsappAllowed=in_array('whatsapp',$channels,true);
         return array(
             'key'=>$key,'label'=>$label,'purpose'=>self::purpose($key,$label,$audience),'category'=>$category,'audience'=>$audience,'producer'=>$producer,
             'authority'=>$authority,'channels'=>$channels,'consent'=>$consent,'mandatory'=>$mandatory,
@@ -1206,8 +1232,13 @@ final class NotificationCatalogue {
             'review'=>array_values(array_unique($review)),
             'defaults'=>$defaults,
             'provider_templates'=>array(
-                'whatsapp'=>array('provider'=>'meta_whatsapp_cloud','name'=>null,'language'=>null,'state'=>in_array('whatsapp',$channels,true)?'not_mapped':'unsupported'),
-                'sms'=>array('provider'=>'telnyx','state'=>in_array('sms',$channels,true)?'configured_only':'unsupported'),
+                'whatsapp'=>array(
+                    'provider'=>MetaWhatsAppTemplateRegistry::PROVIDER,
+                    'name'=>$whatsappAllowed?MetaWhatsAppTemplateRegistry::nameForEvent($key,self::PRIMARY_LOCALE):null,
+                    'language'=>$whatsappAllowed?MetaWhatsAppTemplateRegistry::language(self::PRIMARY_LOCALE):null,
+                    'state'=>$whatsappAllowed?'not_mapped':'unsupported',
+                ),
+                'sms'=>array('provider'=>'sms_ir','state'=>in_array('sms',$channels,true)?'configured_only':'unsupported'),
             ),
         );
     }

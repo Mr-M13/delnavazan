@@ -45,7 +45,7 @@ $fail('a successful create without an identifier waits for the webhook instead o
 $fail('an unknown create outcome is never retried as a second group', str_contains($service, 'group_create_outcome_unknown') && str_contains($repository, "state IN ('pending','retryable')"));
 $fail('the webhook only accepts group lifecycle changes', str_contains($webhook, 'whatsapp_business_account') && str_contains($webhook, 'group_lifecycle_update') && str_contains($service, "'group_create'"));
 $fail('terminal failures alert the administrator once without phone numbers', str_contains($service, 'notifyAdminOnce') && str_contains($service, 'admin_alerted_at') && str_contains($service, 'No phone numbers are included'));
-$fail('the provider limitation is disclosed in the operator surface', str_contains($admin, 'Official Business Account') && str_contains($admin, 'Cloud API') && str_contains($admin, 'Telnyx has no WhatsApp group-creation endpoint'));
+$fail('the provider limitation is disclosed in the operator surface', str_contains($admin, 'Official Business Account') && str_contains($admin, 'Cloud API') && str_contains($admin, 'does not allow the business to add participants directly'));
 $fail('configuration is explicit rather than inherited from Telnyx readiness', str_contains($client, "groups_enabled") && str_contains($client, "groups_api_version") && str_contains($client, 'v23.0'));
 
 echo "WhatsApp booking groups contract passed\n";

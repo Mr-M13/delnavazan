@@ -18,14 +18,15 @@ namespace Delnavazan\Platform\Integrations\Notifications {
 namespace {
     $GLOBALS['wpdb'] = (object) array('prefix' => 'wp_');
     $root = dirname(__DIR__);
+    require_once $root . '/src/Integrations/Notifications/MetaWhatsAppTemplateRegistry.php';
     require_once $root . '/src/Integrations/Notifications/NotificationCatalogue.php';
     require_once $root . '/src/Integrations/Notifications/PhoneNumberNormalizer.php';
-    require_once $root . '/src/Integrations/Notifications/TelnyxConfiguration.php';
+    require_once $root . '/src/Integrations/Notifications/MetaWhatsAppConfiguration.php';
     require_once $root . '/src/Core/Application/SmsProviderRoutingPolicy.php';
     require_once $root . '/src/Integrations/BookingNotificationMobileDispatcher.php';
 
     use Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher;
-    use Delnavazan\Platform\Integrations\Notifications\TelnyxConfiguration;
+    use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppConfiguration;
 
     final class DznBookingMobileSettings {
         public function __construct(private array $values) {}
@@ -34,10 +35,10 @@ namespace {
 
     $settings = new DznBookingMobileSettings(array(
         'sms' => array('api_key' => 'test-key', 'messaging_profile_id' => 'profile-1', 'sender_id' => '+15550000001', 'webhook_public_key' => 'public-key'),
-        'whatsapp' => array('sender_id' => '+15550000001', 'waba_id' => '1421107699354690', 'messaging_profile_id' => 'whatsapp-profile-1', 'webhook_public_key' => 'public-key'),
+        'whatsapp' => array('app_id' => '1234567890', 'business_account_id' => '1421107699354690', 'phone_number_id' => '1098765432', 'graph_api_version' => 'v23.0', 'access_token' => 'meta-token', 'app_secret' => 'meta-secret', 'verify_token' => 'meta-verify'),
         'sms_ir' => array('api_key' => 'sms-ir-test-key', 'sender_id' => '3000xxxx', 'endpoint' => 'https://sms-ir.example.test/send'),
     ));
-    $configuration = new TelnyxConfiguration($settings);
+    $configuration = new MetaWhatsAppConfiguration($settings);
     $assert = static function (bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); };
 
     $student = (object) array('id' => 81, 'student_id' => 7, 'student_whatsapp' => '09123456789', 'student_mobile' => '09123456789', 'teacher_id' => 9, 'teacher_whatsapp' => '', 'teacher_phone' => '+61412345678');
@@ -86,7 +87,7 @@ namespace {
     };
     $allChannels = static fn(string $eventKey, string $channel): bool => true;
     $dispatcher = new BookingNotificationMobileDispatcher($settings, $configuration, $allChannels, $notSuppressed, $waRejected, $smsAccepted);
-    $result = $dispatcher->dispatch($student, 'booking.cancelled.student', $cancelledVariables);
+    $result = $dispatcher->dispatch($student, 'booking.confirmed.student', $confirmedVariables);
     $assert(($result['state'] ?? '') === 'failed' && !isset($result['channels']['sms']), 'WhatsApp failure must not trigger a second SMS copy');
     $assert(count($sms) === 0, 'SMS sender must not be called after a failed WhatsApp attempt');
 
@@ -95,12 +96,12 @@ namespace {
     $smsOnly = static fn(string $eventKey, string $channel): bool => $channel === 'sms';
     $dispatcher = new BookingNotificationMobileDispatcher($settings, $configuration, $smsOnly, $notSuppressed, $wa, $smsAccepted);
     $result = $dispatcher->dispatch($student, 'booking.cancelled.student', $cancelledVariables);
-    $assert(($result['state'] ?? '') === 'skipped' && ($result['reason'] ?? '') === 'no_enabled_mobile_channel' && count($sms) === 0, 'a student event must not fall back to SMS');
+    $assert(($result['state'] ?? '') === 'skipped' && count($sms) === 0, 'a student event must not fall back to SMS');
 
     // 5. A transient WhatsApp failure remains retryable when SMS is disabled for the event.
     $waTransient = static fn(string $to, int $notificationId, string $eventKey, array $parameters): array => array('acknowledged' => false, 'permanent_failure' => null, 'ambiguous' => true);
     $dispatcher = new BookingNotificationMobileDispatcher($settings, $configuration, $policy, $notSuppressed, $waTransient, $noSms);
-    $result = $dispatcher->dispatch($student, 'booking.cancelled.student', $cancelledVariables);
+    $result = $dispatcher->dispatch($student, 'booking.confirmed.student', $confirmedVariables);
     $assert(($result['state'] ?? '') === 'retryable', 'transient WhatsApp failure must stay retryable');
 
     // 6. A suppression blocks mobile hand-off.

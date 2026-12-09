@@ -6,9 +6,8 @@ use Delnavazan\Platform\Core\Application\NotificationSupport;
 use Delnavazan\Platform\Core\Application\SmsProviderRoutingPolicy;
 use Delnavazan\Platform\Core\Infrastructure\Repository\NotificationManualSendRepository;
 use Delnavazan\Platform\Core\Infrastructure\Repository\NotificationSuppressionRepository;
+use Delnavazan\Platform\Integrations\MetaWhatsAppAdapter;
 use Delnavazan\Platform\Integrations\SmsIrAdapter;
-use Delnavazan\Platform\Integrations\TelnyxSmsAdapter;
-use Delnavazan\Platform\Integrations\TelnyxWhatsAppAdapter;
 
 /**
  * Administrator-invoked, operational manual send.
@@ -39,7 +38,8 @@ use Delnavazan\Platform\Integrations\TelnyxWhatsAppAdapter;
 final class NotificationManualSendService {
     public const OPTION_AUDIT='dzn_notification_manual_send_audit';
     public const CAPABILITY='dzn_operate_notification_dispatch';
-    public const WHATSAPP_TEMPLATE='delnavazan_announcement_fa';
+    public const WHATSAPP_TEMPLATE='';
+    public const WHATSAPP_LOCALE='fa-IR';
     public const WHATSAPP_LANGUAGE='fa';
     /** Meta body parameter order for the announcement template. */
     public const WHATSAPP_ORDER=array('name','message');
@@ -114,12 +114,10 @@ final class NotificationManualSendService {
         $eventKey=(string)($resolution['event']??'');
         $template=null;
         if($channel==='sms'&&$eventKey===''&&trim((string)($input['message']??''))==='')$resolution['errors'][]='A message is required for SMS.';
-        if($channel==='whatsapp'&&$eventKey===''){
-            if(trim((string)($input['parameters']['message']??''))==='')$resolution['errors'][]='A message is required for WhatsApp.';
-        }elseif($channel==='whatsapp'){
-            $template=TelnyxTemplateRegistry::nameForEvent($eventKey);
-            if($template===null)$resolution['errors'][]='No approved WhatsApp template is mapped for this event.';
-            else foreach(TelnyxTemplateRegistry::variableOrderForName($template) as $code){
+        if($channel==='whatsapp'){
+            $template=MetaWhatsAppTemplateRegistry::nameForEvent($eventKey,self::WHATSAPP_LOCALE);
+            if($eventKey===''||$template===null)$resolution['errors'][]='WhatsApp is limited to the reviewed notification events.';
+            else foreach(MetaWhatsAppTemplateRegistry::variableOrder($eventKey) as $code){
                 if(in_array($code,array('name','teacher','student'),true))continue;
                 if(trim((string)($input['variables'][$code]??''))==='')$resolution['errors'][]='Template variable '.$code.' is required.';
             }
@@ -138,7 +136,7 @@ final class NotificationManualSendService {
             'channel'=>$channel,
             'event'=>$eventKey,
             'event_label'=>$eventKey===''?'Announcement':(string)($this->events()[$eventKey]['label']??$eventKey),
-            'whatsapp_template'=>$eventKey===''?self::WHATSAPP_TEMPLATE:(string)($template??''),
+            'whatsapp_template'=>(string)($template??''),
         );
     }
 
@@ -327,32 +325,17 @@ final class NotificationManualSendService {
         foreach(array('name','teacher','student') as $code)if(array_key_exists($code,$variables)||$code==='name')if($name!==''&&trim((string)($variables[$code]??''))==='')$variables[$code]=$name;
         if($channel==='sms'){
             $provider=SmsProviderRoutingPolicy::select($to);
-            if($eventKey!==''){
-                if($provider==='sms_ir'){
-                    $adapter=new SmsIrAdapter($this->settings,$this->http);
-                    $result=$adapter->sendBookingNotification($to,(int)$recipientRow->id,'',$eventKey,$variables);
-                }else{
-                    $adapter=new TelnyxSmsAdapter($this->settings,$this->http);
-                    $body=trim((string)($input['message']??''));
-                    if($body==='')$body='Delnavazan: '.($this->events()[$eventKey]['label']??$eventKey);
-                    $result=$adapter->send(array('to'=>$to,'body'=>$body,'idempotency_key'=>$idempotencyKey));
-                }
-            }else{
-                $body=trim(self::messageText($input,'sms'));
-                $adapter=$provider==='sms_ir'?new SmsIrAdapter($this->settings,$this->http):new TelnyxSmsAdapter($this->settings,$this->http);
-                $result=$adapter->send(array('to'=>$to,'body'=>$body,'idempotency_key'=>$idempotencyKey));
-            }
+            $adapter=new SmsIrAdapter($this->settings,$this->http);
+            if($eventKey!=='')$result=$adapter->sendBookingNotification($to,(int)$recipientRow->id,'',$eventKey,$variables);
+            else $result=$adapter->send(array('to'=>$to,'body'=>trim(self::messageText($input,'sms')),'idempotency_key'=>$idempotencyKey));
             return array('acknowledged'=>(bool)($result['acknowledged']??false),'permanent_failure'=>isset($result['permanent_failure'])?$result['permanent_failure']:null,'reason'=>(string)($result['reason']??'sms_failed'));
         }
-        $adapter=new TelnyxWhatsAppAdapter($this->settings,$this->http);
-        if($eventKey!==''){
-            $template=TelnyxTemplateRegistry::nameForEvent($eventKey);
-            if($template===null)return array('acknowledged'=>false,'permanent_failure'=>'send_refused','reason'=>'template_not_mapped');
-            $order=TelnyxTemplateRegistry::variableOrderForName($template);
-            $result=$adapter->sendManual($to,$template,self::WHATSAPP_LANGUAGE,$order,$variables,(int)$recipientRow->id,$idempotencyKey);
-        }else{
-            $result=$adapter->sendManual($to,self::WHATSAPP_TEMPLATE,self::WHATSAPP_LANGUAGE,self::WHATSAPP_ORDER,(array)($input['parameters']??array()),0,$idempotencyKey);
-        }
+        $adapter=new MetaWhatsAppAdapter($this->settings,$this->http);
+        $language=MetaWhatsAppTemplateRegistry::language(self::WHATSAPP_LOCALE);
+        $template=MetaWhatsAppTemplateRegistry::nameForEvent($eventKey,$locale=self::WHATSAPP_LOCALE);
+        if($eventKey===''||$template===null||$language===null)return array('acknowledged'=>false,'permanent_failure'=>'send_refused','reason'=>'template_not_allowlisted');
+        $order=MetaWhatsAppTemplateRegistry::variableOrder($eventKey);
+        $result=$adapter->sendManual($to,$template,$language,$order,$variables,(int)$recipientRow->id,$idempotencyKey);
         return array('acknowledged'=>(bool)($result['acknowledged']??false),'permanent_failure'=>isset($result['permanent_failure'])?$result['permanent_failure']:null,'reason'=>(string)($result['reason']??'whatsapp_failed'));
     }
 

@@ -7,10 +7,9 @@ use Delnavazan\Platform\Integrations\Notifications\NotificationChannelPolicy;
 use Delnavazan\Platform\Integrations\Notifications\NotificationCopyResolver;
 use Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary;
 use Delnavazan\Platform\Integrations\Notifications\PhoneNumberNormalizer;
-use Delnavazan\Platform\Integrations\Notifications\TelnyxConfiguration;
+use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppConfiguration;
+use Delnavazan\Platform\Integrations\MetaWhatsAppAdapter;
 use Delnavazan\Platform\Integrations\SmsIrAdapter;
-use Delnavazan\Platform\Integrations\TelnyxSmsAdapter;
-use Delnavazan\Platform\Integrations\TelnyxWhatsAppAdapter;
 use Delnavazan\Platform\Portals\PortalCapabilityService;
 
 /**
@@ -25,8 +24,7 @@ use Delnavazan\Platform\Portals\PortalCapabilityService;
  *
  * The portal inbox row is the durable idempotency record (`source_kind=lesson_lifecycle`,
  * `source_id=lesson_id`, `audience=teacher|student`), so a re-run converges on the existing row and never
- * duplicates any leg. SMS is routed through the existing provider policy (SMS.ir for `+98`, Telnyx
- * otherwise) and never logs the message body; its outcome is reported as a state + stable reason, never
+ * duplicates any leg. SMS is routed only through SMS.ir and never logs the message body; its outcome is reported as a state + stable reason, never
  * the copy. WhatsApp is the student-only leg and is delivered strictly through the approved
  * registry-mapped provider template; when no approved template is mapped or the provider is not
  * configured it skips with a stable reason, and free-form WhatsApp text is never sent.
@@ -91,25 +89,23 @@ final class LessonLifecycleNotificationService {
         $this->seen=$seen??array(__CLASS__,'alreadyRecorded');
         $this->smsSender=$smsSender??static function(string $provider,string $to,int $notificationId,string $body,string $eventKey='',array $variables=array()):array{
             $settings=new IntegrationSettingsService();
-            if($provider==='sms_ir')return (new SmsIrAdapter($settings))->sendBookingNotification($to,$notificationId,$body,$eventKey,$variables);
-            return (new TelnyxSmsAdapter($settings))->sendBookingNotification($to,$notificationId,$body,'portal_notification');
+            return (new SmsIrAdapter($settings))->sendBookingNotification($to,$notificationId,$body,$eventKey,$variables);
         };
         $this->smsAllowed=$smsAllowed??static function(string $eventKey):bool{
             return class_exists(NotificationChannelPolicy::class)&&NotificationChannelPolicy::allows($eventKey,'sms');
         };
         $this->smsProviderReady=$smsProviderReady??static function(string $provider):bool{
             $settings=new IntegrationSettingsService();
-            if($provider==='sms_ir')return $settings->verified('sms_ir');
-            return (new TelnyxConfiguration($settings))->smsReady();
+            return $provider==='sms_ir'&&$settings->verified('sms_ir');
         };
         $this->whatsappSender=$whatsappSender??static function(string $to,int $notificationId,string $eventKey,array $parameters):array{
-            return (new TelnyxWhatsAppAdapter(new IntegrationSettingsService()))->sendBookingNotification($to,$notificationId,$eventKey,$parameters,'portal_notification');
+            return (new MetaWhatsAppAdapter(new IntegrationSettingsService()))->sendBookingNotification($to,$notificationId,$eventKey,$parameters,'portal_notification');
         };
         $this->whatsappAllowed=$whatsappAllowed??static function(string $eventKey):bool{
             return class_exists(NotificationChannelPolicy::class)&&NotificationChannelPolicy::allows($eventKey,'whatsapp');
         };
         $this->whatsappProviderReady=$whatsappProviderReady??static function():bool{
-            return (new TelnyxConfiguration(new IntegrationSettingsService()))->whatsappReady();
+            return (new MetaWhatsAppConfiguration(new IntegrationSettingsService()))->ready();
         };
     }
 
@@ -303,9 +299,8 @@ final class LessonLifecycleNotificationService {
     }
 
     /**
-     * SMS is independent and fail-soft. Destination policy is SMS.ir for Iranian `+98` numbers and
-     * Telnyx otherwise; a missing, invalid or unconfigured route skips with a stable reason and never
-     * reaches a provider. The message body is passed only to the provider, never recorded or logged.
+     * SMS is independent and fail-soft. Every destination routes through SMS.ir; a missing, invalid or
+     * unverified route skips with a stable reason and never reaches a provider. The message body is passed only to the provider, never recorded or logged.
      *
      * @return array{state:string,provider?:string,reason?:string}
      */
@@ -337,7 +332,7 @@ final class LessonLifecycleNotificationService {
 
     /**
      * WhatsApp is the student-only leg, independent and fail-soft. It delivers only through the approved
-     * registry-mapped provider template (resolved and enforced by the Telnyx WhatsApp adapter); the body
+     * registry-mapped Meta template (resolved and enforced by the Meta WhatsApp adapter); the body
      * is never rendered as free-form text and is never recorded or logged. A missing WhatsApp number, an
      * unmapped template or an unconfigured provider skips with a stable reason.
      *

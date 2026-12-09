@@ -84,7 +84,8 @@ add_action( 'plugins_loaded', static function () {
 		}
 		return array_merge( $definitions, $stored );
 	} );
-	// Telnyx SMS, SMS.ir and WhatsApp are offered to the existing router only when their sender,
+	// Meta WhatsApp Cloud API and SMS.ir are offered to the existing router only when their sender,
+	// credential and verified-evidence configuration are all present.
 	// credentials and required verification/configuration are present. The binding performs no network request.
 	add_filter( 'dzn_notification_transport_bindings', array( 'Delnavazan\\Platform\\Integrations\\Notifications\\NotificationProviderBindings', 'filter' ) );
 	Delnavazan\Platform\Admin\Controller\OperationalCashbookController::register();
@@ -199,7 +200,7 @@ add_action( 'rest_api_init', array( 'Delnavazan\\Platform\\Public\\BookingOption
 add_action( 'rest_api_init', array( 'Delnavazan\\Platform\\Public\\BookingAvailabilityPreviewRestController', 'register' ) );
 add_action( 'rest_api_init', array( 'Delnavazan\\Platform\\Public\\BookingDayAvailabilityRestController', 'register' ) );
 add_action( 'rest_api_init', array( 'Delnavazan\\Platform\\Integrations\\Payment\\Stripe\\StripeWebhookController', 'register' ) );
-add_action( 'rest_api_init', array( 'Delnavazan\\Platform\\Integrations\\Notifications\\TelnyxWebhookController', 'register' ) );
+add_action( 'rest_api_init', array( 'Delnavazan\\Platform\\Integrations\\Notifications\\MetaWhatsAppWebhookController', 'register' ) );
 add_action( 'rest_api_init', array( 'Delnavazan\\Platform\\Integrations\\WhatsAppGroups\\MetaGroupsWebhookController', 'register' ) );
 add_action( 'rest_api_init', array( 'Delnavazan\\Platform\\Portals\\PortalPublicActionController', 'register' ) );
 // Retired LiveKit REST endpoints (token + webhook) are intentionally not registered.

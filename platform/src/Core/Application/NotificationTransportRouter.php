@@ -36,7 +36,7 @@ final class NotificationTransportRouter {
  private function binding(string $channel,?string $provider=null):?array{
   foreach($this->bindings as $b){
    if(($b['channel']??'')!==$channel||!($b['port']??null) instanceof NotificationTransportPort)continue;
-   $bindingProvider=(string)($b['provider']??($channel==='sms'?'telnyx':''));
+   $bindingProvider=(string)($b['provider']??($channel==='sms'?'sms_ir':''));
    if($provider!==null&&$bindingProvider!==$provider)continue;
    if(empty($b['configured']))continue;
    return array('channel'=>$channel,'configured'=>true,'port'=>$b['port'],'provider'=>$bindingProvider);

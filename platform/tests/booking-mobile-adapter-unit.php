@@ -1,11 +1,13 @@
 <?php
 $root = dirname(__DIR__);
 $GLOBALS['wpdb'] = (object) array('prefix' => 'wp_');
+$GLOBALS['dzn_options'] = array();
 if (!function_exists('wp_salt')) { function wp_salt(string $scheme = ''): string { return 'test-salt'; } }
 if (!function_exists('wp_json_encode')) { function wp_json_encode($value): string|false { return json_encode($value); } }
 if (!function_exists('is_wp_error')) { function is_wp_error($value): bool { return false; } }
 if (!function_exists('wp_remote_retrieve_response_code')) { function wp_remote_retrieve_response_code($response): int { return (int) ($response->response['code'] ?? 0); } }
 if (!function_exists('wp_remote_retrieve_body')) { function wp_remote_retrieve_body($response): string { return (string) ($response->body ?? ''); } }
+if (!function_exists('get_option')) { function get_option(string $key, $default = false) { return $GLOBALS['dzn_options'][$key] ?? $default; } }
 
 require_once $root . '/src/Core/Support/Identifier.php';
 require_once $root . '/src/Core/Application/NotificationSupport.php';
@@ -13,34 +15,29 @@ require_once $root . '/src/Core/Infrastructure/Repository/NotificationProviderRe
 require_once $root . '/src/Core/Infrastructure/Repository/NotificationRepository.php';
 require_once $root . '/src/Core/Infrastructure/Repository/NotificationAttemptRepository.php';
 require_once $root . '/src/Core/Infrastructure/Repository/NotificationTemplateRepository.php';
+require_once $root . '/src/Integrations/Notifications/MetaWhatsAppTemplateRegistry.php';
 require_once $root . '/src/Integrations/Notifications/NotificationCatalogue.php';
-require_once $root . '/src/Integrations/Notifications/TelnyxTemplateRegistry.php';
-require_once $root . '/src/Integrations/Notifications/TelnyxTemplateAuthority.php';
+require_once $root . '/src/Integrations/Notifications/MetaWhatsAppConfiguration.php';
+require_once $root . '/src/Integrations/Notifications/MetaWhatsAppTemplateAuthority.php';
 require_once $root . '/src/Integrations/Notifications/PhoneNumberNormalizer.php';
-require_once $root . '/src/Integrations/TelnyxWhatsAppAdapter.php';
-require_once $root . '/src/Integrations/TelnyxSmsAdapter.php';
+require_once $root . '/src/Integrations/MetaWhatsAppAdapter.php';
+require_once $root . '/src/Integrations/SmsIrAdapter.php';
 
 use Delnavazan\Platform\Core\Infrastructure\Repository\NotificationProviderRepository;
-use Delnavazan\Platform\Integrations\Notifications\TelnyxTemplateAuthority;
-use Delnavazan\Platform\Integrations\Notifications\TelnyxTemplateRegistry;
-use Delnavazan\Platform\Integrations\TelnyxSmsAdapter;
-use Delnavazan\Platform\Integrations\TelnyxWhatsAppAdapter;
+use Delnavazan\Platform\Integrations\MetaWhatsAppAdapter;
+use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateAuthority;
+use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateRegistry;
+use Delnavazan\Platform\Integrations\SmsIrAdapter;
 
 final class DznBookingAdapterSettings {
     public function __construct(private array $values) {}
     public function value(string $provider, string $field): string { return (string) ($this->values[$provider][$field] ?? ''); }
+    public function ready(string $provider): bool { return $provider === 'sms_ir' && $this->value('sms_ir', 'api_key') !== '' && $this->value('sms_ir', 'sender_id') !== ''; }
 }
 
 final class DznBookingProviderRepository extends NotificationProviderRepository {
     public array $messages = array();
-    public function __construct(private array $templates = array()) {}
-    public function templatesForEvent(string $provider, string $eventKey, string $language): array {
-        return array_values(array_filter($this->templates, static fn(object $row): bool => (string) $row->provider === $provider && (string) $row->event_key === $eventKey && (string) $row->language === $language));
-    }
-    public function templateByName(string $provider, string $name, string $language): ?object {
-        foreach ($this->templates as $row) if ((string) $row->provider === $provider && (string) $row->template_name === $name && (string) $row->language === $language) return $row;
-        return null;
-    }
+    public function __construct() {}
     public function messageForAttempt(int $notificationId, int $attemptId, ?string $channel = null, ?string $scope = null): ?object {
         $prefix = $notificationId . ':' . $attemptId;
         if ($channel !== null) {
@@ -65,96 +62,57 @@ final class DznBookingProviderRepository extends NotificationProviderRepository 
 
 $assert = static function (bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); };
 $settings = new DznBookingAdapterSettings(array(
-    'sms' => array('api_key' => 'test-key', 'messaging_profile_id' => 'profile-1', 'sender_id' => '+15550000001'),
-    'whatsapp' => array('sender_id' => '+15550000001', 'messaging_profile_id' => 'profile-1'),
+    'sms_ir' => array('api_key' => 'test-key', 'sender_id' => '3000', 'endpoint' => ''),
+    'whatsapp' => array(
+        'app_id' => '123456789', 'business_account_id' => '987654321', 'phone_number_id' => '1421107699354690',
+        'graph_api_version' => 'v23.0', 'access_token' => 'token', 'app_secret' => 'secret', 'verify_token' => 'verify',
+    ),
 ));
-$definition = TelnyxTemplateRegistry::definitions()['delnavazan_intro_cancelled_fa'];
-$template = (object) array(
-    'provider' => 'telnyx', 'template_name' => 'delnavazan_intro_cancelled_fa', 'language' => 'fa',
-    'status' => 'APPROVED', 'category' => 'UTILITY', 'event_key' => 'booking.cancelled.student', 'audience' => 'student',
-    'variable_order' => implode(',', $definition['variable_order']),
+$definition = MetaWhatsAppTemplateRegistry::definition('booking.confirmed.student');
+$GLOBALS['dzn_options'][MetaWhatsAppTemplateAuthority::OPTION] = array(
+    MetaWhatsAppTemplateRegistry::nameForEvent('booking.confirmed.student', 'fa-IR') . '|fa' => array(
+        'status' => 'APPROVED', 'parameter_count' => count($definition['variable_order']), 'category' => $definition['category'], 'verified_at' => '2026-12-10 00:00:00',
+    ),
 );
-$provider = new DznBookingProviderRepository(array($template));
-$authority = new TelnyxTemplateAuthority($provider);
+$provider = new DznBookingProviderRepository();
 $requests = array();
 $http = static function (string $url, array $args) use (&$requests): object {
     $requests[] = array('url' => $url, 'args' => $args);
-    return (object) array('response' => array('code' => 200), 'body' => json_encode(array('data' => array('id' => 'msg-' . count($requests)))));
+    return (object) array('response' => array('code' => 200), 'body' => json_encode(array('messages' => array(array('id' => 'wamid.' . count($requests))))));
 };
+$params = array('name' => 'باران', 'teacher' => 'استاد ندا', 'course' => 'تار', 'when' => 'شنبه ۱۰ آبان');
 
-$whatsApp = new TelnyxWhatsAppAdapter($settings, $http, $provider, null, null, null, $authority);
-$result = $whatsApp->sendBookingNotification('09123456789', 81, 'booking.cancelled.student', array('name' => 'باران', 'course' => 'تار', 'teacher' => 'استاد ندا', 'when' => 'شنبه ۱۰ آبان', 'portal_url' => 'https://example.invalid/student-portal/'));
+$whatsApp = new MetaWhatsAppAdapter($settings, $http, $provider);
+$result = $whatsApp->sendBookingNotification('09123456789', 81, 'booking.confirmed.student', $params);
 $assert(($result['acknowledged'] ?? false) === true, 'booking WhatsApp hand-off must be acknowledged');
-$assert(count($requests) === 1 && $requests[0]['url'] === 'https://api.telnyx.com/v2/messages/whatsapp', 'WhatsApp must use the Telnyx WhatsApp endpoint');
+$assert(count($requests) === 1 && $requests[0]['url'] === 'https://graph.facebook.com/v23.0/1421107699354690/messages', 'WhatsApp must use the Meta Graph message endpoint');
 $payload = json_decode($requests[0]['args']['body'], true);
-$params = $payload['whatsapp_message']['template']['components'][0]['parameters'] ?? array();
-$assert(array_column($params, 'text') === array('باران', 'تار', 'استاد ندا', 'شنبه ۱۰ آبان', 'https://example.invalid/student-portal/'), 'booking WhatsApp must follow the approved registry variable order');
-$assert(($payload['to'] ?? '') === '+989123456789', 'booking WhatsApp must normalise the destination');
-$assert(isset($provider->messages['81:0:whatsapp:booking_notification']) && $provider->messages['81:0:whatsapp:booking_notification']->channel === 'whatsapp', 'booking WhatsApp must correlate the provider reference with attempt_id 0 and its queue scope');
+$assert(($payload['messaging_product'] ?? '') === 'whatsapp' && ($payload['to'] ?? '') === '+989123456789', 'Meta payload must carry the normalised destination');
+$assert(($payload['template']['name'] ?? '') === 'dzn_intro_confirmed_student_fa' && ($payload['template']['language']['code'] ?? '') === 'fa', 'Meta payload must use the reviewed template and language');
+$assert(array_column($payload['template']['components'][0]['parameters'] ?? array(), 'text') === array('باران', 'استاد ندا', 'تار', 'شنبه ۱۰ آبان'), 'Meta body parameters must follow the approved variable order');
+$assert(isset($provider->messages['81:0:whatsapp:booking_notification']) && $provider->messages['81:0:whatsapp:booking_notification']->provider === 'meta', 'booking WhatsApp must record Meta evidence with attempt_id 0 and its queue scope');
 
-$again = $whatsApp->sendBookingNotification('09123456789', 81, 'booking.cancelled.student', array('name' => 'باران', 'course' => 'تار', 'teacher' => 'استاد ندا', 'when' => 'شنبه ۱۰ آبان', 'portal_url' => 'https://example.invalid/student-portal/'));
+$again = $whatsApp->sendBookingNotification('09123456789', 81, 'booking.confirmed.student', $params);
 $assert(($again['idempotent'] ?? false) === true && count($requests) === 1, 'a repeated booking hand-off must not call the provider twice');
 
 // An independent queue may legitimately reuse the same numeric id; it must still send.
-$otherQueue = $whatsApp->sendBookingNotification('09123456789', 81, 'booking.cancelled.student', array('name' => 'باران', 'course' => 'تار', 'teacher' => 'استاد ندا', 'when' => 'شنبه ۱۰ آبان', 'portal_url' => 'https://example.invalid/student-portal/'), 'reschedule_notification');
+$otherQueue = $whatsApp->sendBookingNotification('09123456789', 81, 'booking.confirmed.student', $params, 'reschedule_notification');
 $assert(($otherQueue['acknowledged'] ?? false) === true && count($requests) === 2 && isset($provider->messages['81:0:whatsapp:reschedule_notification']), 'a reused numeric id in another queue must not be treated as already delivered');
 
-$smsProvider = new DznBookingProviderRepository();
+// A non-allowlisted event must never reach Meta.
+$cancelled = $whatsApp->sendBookingNotification('09123456789', 84, 'booking.cancelled.student', $params);
+$assert(($cancelled['acknowledged'] ?? false) === false && count($requests) === 2, 'a non-allowlisted event must be refused before any Meta call');
+
 $smsRequests = array();
 $smsHttp = static function (string $url, array $args) use (&$smsRequests): object {
     $smsRequests[] = array('url' => $url, 'args' => $args);
-    return (object) array('response' => array('code' => 200), 'body' => json_encode(array('data' => array('id' => 'sms-123'))));
+    return (object) array('response' => array('code' => 200), 'body' => json_encode(array('status' => 1, 'data' => array('messageId' => 'sms-123'))));
 };
-$sms = new TelnyxSmsAdapter($settings, $smsHttp, $smsProvider);
+$sms = new SmsIrAdapter($settings, $smsHttp);
 $smsResult = $sms->sendBookingNotification('09123456789', 82, 'دلنوازان: پیام آزمایشی');
 $assert(($smsResult['acknowledged'] ?? false) === true, 'booking SMS hand-off must be acknowledged');
+$assert(count($smsRequests) === 1 && $smsRequests[0]['url'] === 'https://api.sms.ir/v1/send/bulk', 'booking SMS must use SMS.ir');
 $smsPayload = json_decode($smsRequests[0]['args']['body'], true);
-$assert(($smsPayload['to'] ?? '') === '+989123456789' && ($smsPayload['text'] ?? '') === 'دلنوازان: پیام آزمایشی', 'booking SMS payload must carry the normalised destination and rendered copy');
-$assert(isset($smsProvider->messages['82:0:sms:booking_notification']) && $smsProvider->messages['82:0:sms:booking_notification']->channel === 'sms', 'booking SMS must correlate the provider reference with attempt_id 0');
-$smsAgain = $sms->sendBookingNotification('09123456789', 82, 'دلنوازان: پیام آزمایشی');
-$assert(($smsAgain['idempotent'] ?? false) === true && count($smsRequests) === 1, 'a repeated booking SMS hand-off must not call the provider twice');
-
-/*
- * SMS and WhatsApp can share one notification row. A provider reference recorded by one channel
- * must never make the other channel look already delivered: both are independent methods.
- */
-$sharedParams = array('name' => 'باران', 'course' => 'تار', 'teacher' => 'استاد ندا', 'when' => 'شنبه ۱۰ آبان', 'portal_url' => 'https://example.invalid/student-portal/');
-$shared = new DznBookingProviderRepository(array($template));
-$sharedAuthority = new TelnyxTemplateAuthority($shared);
-$sharedSmsRequests = array(); $sharedWaRequests = array();
-$sharedSmsHttp = static function (string $url, array $args) use (&$sharedSmsRequests): object {
-    $sharedSmsRequests[] = array('url' => $url, 'args' => $args);
-    return (object) array('response' => array('code' => 200), 'body' => json_encode(array('data' => array('id' => 'sms-shared-90'))));
-};
-$sharedWaHttp = static function (string $url, array $args) use (&$sharedWaRequests): object {
-    $sharedWaRequests[] = array('url' => $url, 'args' => $args);
-    return (object) array('response' => array('code' => 200), 'body' => json_encode(array('data' => array('id' => 'wa-shared-90'))));
-};
-$sharedSms = new TelnyxSmsAdapter($settings, $sharedSmsHttp, $shared);
-$sharedWa = new TelnyxWhatsAppAdapter($settings, $sharedWaHttp, $shared, null, null, null, $sharedAuthority);
-$sharedSms->sendBookingNotification('+61412345678', 90, 'SMS first');
-$waAfterSms = $sharedWa->sendBookingNotification('+61412345678', 90, 'booking.cancelled.student', $sharedParams);
-$assert(($waAfterSms['acknowledged'] ?? false) === true && ($waAfterSms['idempotent'] ?? false) === false, 'WhatsApp must still send when SMS already used the same notification row');
-$assert(count($sharedWaRequests) === 1, 'WhatsApp must reach the provider once even after an SMS hand-off');
-$assert(isset($shared->messages['90:0:sms:booking_notification'], $shared->messages['90:0:whatsapp:booking_notification']), 'both channel references must be correlated separately');
-
-$sharedReverse = new DznBookingProviderRepository(array($template));
-$sharedReverseAuthority = new TelnyxTemplateAuthority($sharedReverse);
-$sharedReverseSmsRequests = array(); $sharedReverseWaRequests = array();
-$sharedReverseWaHttp = static function (string $url, array $args) use (&$sharedReverseWaRequests): object {
-    $sharedReverseWaRequests[] = array('url' => $url, 'args' => $args);
-    return (object) array('response' => array('code' => 200), 'body' => json_encode(array('data' => array('id' => 'wa-shared-91'))));
-};
-$sharedReverseSmsHttp = static function (string $url, array $args) use (&$sharedReverseSmsRequests): object {
-    $sharedReverseSmsRequests[] = array('url' => $url, 'args' => $args);
-    return (object) array('response' => array('code' => 200), 'body' => json_encode(array('data' => array('id' => 'sms-shared-91'))));
-};
-$sharedReverseWa = new TelnyxWhatsAppAdapter($settings, $sharedReverseWaHttp, $sharedReverse, null, null, null, $sharedReverseAuthority);
-$sharedReverseSms = new TelnyxSmsAdapter($settings, $sharedReverseSmsHttp, $sharedReverse);
-$sharedReverseWa->sendBookingNotification('+61412345678', 91, 'booking.cancelled.student', $sharedParams);
-$smsAfterWa = $sharedReverseSms->sendBookingNotification('+61412345678', 91, 'SMS after WhatsApp');
-$assert(($smsAfterWa['acknowledged'] ?? false) === true && ($smsAfterWa['idempotent'] ?? false) === false, 'SMS must still send when WhatsApp already used the same notification row');
-$assert(count($sharedReverseSmsRequests) === 1, 'SMS must reach the provider once even after a WhatsApp hand-off');
-$assert(isset($sharedReverse->messages['91:0:whatsapp:booking_notification'], $sharedReverse->messages['91:0:sms:booking_notification']), 'both channel references must be correlated separately in either order');
+$assert(($smsPayload['Mobiles'] ?? array()) === array('+989123456789') && ($smsPayload['MessageText'] ?? '') === 'دلنوازان: پیام آزمایشی', 'SMS.ir payload must carry the normalised destination and rendered copy');
 
 echo "Booking mobile adapter unit passed\n";

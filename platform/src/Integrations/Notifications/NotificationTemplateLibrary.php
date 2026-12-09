@@ -34,12 +34,12 @@ final class NotificationTemplateLibrary {
     public function __construct(
         private ?NotificationTemplateService $service=null,
         private ?NotificationTemplateRepository $repository=null,
-        private ?TelnyxTemplateAuthority $providerAuthority=null
+        private ?MetaWhatsAppTemplateAuthority $providerAuthority=null
     ){
         $this->service??=new NotificationTemplateService();
         $this->repository??=new NotificationTemplateRepository();
         if($this->providerAuthority===null&&class_exists(NotificationProviderRepository::class)){
-            $this->providerAuthority=new TelnyxTemplateAuthority(new NotificationProviderRepository());
+            $this->providerAuthority=new MetaWhatsAppTemplateAuthority(new NotificationProviderRepository());
         }
     }
 
@@ -191,7 +191,7 @@ final class NotificationTemplateLibrary {
         $providerState='not_applicable';
         if($channel==='whatsapp'){
             if($mapping['name']===''){
-                $providerState=in_array((string)$mapping['authority_state'],array(TelnyxTemplateAuthority::NOT_APPROVED,TelnyxTemplateAuthority::AMBIGUOUS,TelnyxTemplateAuthority::CONTRACT_MISMATCH),true)?(string)$mapping['authority_state']:'not_mapped';
+                $providerState=in_array((string)$mapping['authority_state'],array(MetaWhatsAppTemplateAuthority::NOT_APPROVED,MetaWhatsAppTemplateAuthority::AMBIGUOUS,MetaWhatsAppTemplateAuthority::CONTRACT_MISMATCH),true)?(string)$mapping['authority_state']:'not_mapped';
                 $issues[]=(string)($mapping['reason']!==''?$mapping['reason']:'No Meta-approved template is mapped.').' Business-initiated sending will not start.';
             }elseif($mapping['source']==='manual'&&$activeBody!==null&&!hash_equals((string)$mapping['body_digest'],$this->copyDigest((string)$activeBody['body']))){
                 $providerState='approval_required';
@@ -226,7 +226,7 @@ final class NotificationTemplateLibrary {
             // registered name is available for the provider's Persian route so the workspace can
             // say what it expects even before discovery has seen the template.
             'provider_name'=>$channel==='whatsapp'?(string)($mapping['name']??''):'',
-            'provider_expected_name'=>$channel==='whatsapp'&&TelnyxTemplateAuthority::providerLanguage($locale)===TelnyxTemplateRegistry::LANGUAGE?TelnyxTemplateRegistry::nameForEvent($eventKey):null,
+            'provider_expected_name'=>$channel==='whatsapp'?MetaWhatsAppTemplateRegistry::nameForEvent($eventKey,$locale):null,
             'updated_at'=>$activeBody['saved_at']??null,
         );
     }
@@ -332,7 +332,7 @@ final class NotificationTemplateLibrary {
         if($channel==='whatsapp'){
             $status=$this->status($eventKey,$channel,$locale);
             $state=(string)($status['provider_state']??'');
-            if($state!==TelnyxTemplateAuthority::MAPPED)return array('ok'=>false,'reason'=>self::providerBlockReason($state));
+            if($state!==MetaWhatsAppTemplateAuthority::MAPPED)return array('ok'=>false,'reason'=>self::providerBlockReason($state));
             $mapping=$this->providerMapping(NotificationCatalogue::templateKey($eventKey,$channel,$locale));
             $draft=$this->draft($eventKey,$channel,$locale);
             if((string)($mapping['source']??'')==='manual'&&(string)($mapping['body_digest']??'')!==''){
@@ -354,11 +354,11 @@ final class NotificationTemplateLibrary {
      */
     private static function providerBlockReason(string $state):string{
         return match($state){
-            TelnyxTemplateAuthority::MAPPED=>'',
-            TelnyxTemplateAuthority::NOT_MAPPED=>'No approved Meta/Telnyx template is mapped for this route yet.',
-            TelnyxTemplateAuthority::NOT_APPROVED=>'The provider template for this route is rejected or not approved.',
-            TelnyxTemplateAuthority::AMBIGUOUS=>'More than one approved provider template claims this route; resolve the ambiguity first.',
-            TelnyxTemplateAuthority::CONTRACT_MISMATCH=>'The provider template does not match this event’s variable contract.',
+            MetaWhatsAppTemplateAuthority::MAPPED=>'',
+            MetaWhatsAppTemplateAuthority::NOT_MAPPED=>'No approved Meta template is mapped for this route yet.',
+            MetaWhatsAppTemplateAuthority::NOT_APPROVED=>'The provider template for this route is rejected or not approved.',
+            MetaWhatsAppTemplateAuthority::AMBIGUOUS=>'More than one approved provider template claims this route; resolve the ambiguity first.',
+            MetaWhatsAppTemplateAuthority::CONTRACT_MISMATCH=>'The provider template does not match this event’s variable contract.',
             'approval_required'=>'The local copy changed after the last provider mapping; Meta must approve the new copy.',
             'mapped_unverified'=>'This mapping was recorded locally; Meta has not verified the template, so publication is refused.',
             'restricted_fallback'=>'The provider template is only a restricted fallback and cannot be published against.',
@@ -620,7 +620,7 @@ final class NotificationTemplateLibrary {
             $isApproved=$this->draftApproval($eventKey,$channel,$locale)!==null;
             if($channel==='whatsapp'&&(string)($this->providerMapping(NotificationCatalogue::templateKey($eventKey,$channel,$locale))['name']??'')===''){
                 $held++;
-                @$byReason['No approved Meta/Telnyx template is mapped for this route']++;
+                @$byReason['No approved Meta template is mapped for this route']++;
                 continue;
             }
             if($isApproved){$approved++;$publishable++;}
@@ -805,7 +805,7 @@ final class NotificationTemplateLibrary {
         $identity=$this->providerIdentity($templateKey);
         if($identity!==null&&$this->providerAuthority!==null){
             $resolved=$this->providerAuthority->resolve($identity['event_key'],$identity['locale']);
-            if($resolved['state']===TelnyxTemplateAuthority::MAPPED){
+            if($resolved['state']===MetaWhatsAppTemplateAuthority::MAPPED){
                 $row=$resolved['row'];
                 return array(
                     'name'=>$resolved['name'],'language'=>$resolved['language'],'body_digest'=>'',
@@ -813,7 +813,7 @@ final class NotificationTemplateLibrary {
                     'authority_state'=>$resolved['state'],'reason'=>'',
                 );
             }
-            if($resolved['state']!==TelnyxTemplateAuthority::NOT_MAPPED){
+            if($resolved['state']!==MetaWhatsAppTemplateAuthority::NOT_MAPPED){
                 return array('name'=>'','language'=>'','body_digest'=>'','mapped_at'=>null,'mapped_by'=>null,'source'=>'discovery','authority_state'=>$resolved['state'],'reason'=>$resolved['reason']);
             }
         }
@@ -840,8 +840,8 @@ final class NotificationTemplateLibrary {
     public function providerEvidence(string $eventKey,string $locale):array{
         $templateKey=NotificationCatalogue::templateKey($eventKey,'whatsapp',$locale);
         $mapping=$this->providerMapping($templateKey);
-        $language=TelnyxTemplateAuthority::providerLanguage($locale);
-        $expected=$language===TelnyxTemplateRegistry::LANGUAGE?TelnyxTemplateRegistry::nameForEvent($eventKey):null;
+        $language=MetaWhatsAppTemplateAuthority::providerLanguage($locale);
+        $expected=MetaWhatsAppTemplateRegistry::nameForEvent($eventKey,$locale);
         $state=(string)($mapping['authority_state']??'not_mapped');
         $reason=(string)($mapping['reason']??'');
         $rows=array();
@@ -866,31 +866,14 @@ final class NotificationTemplateLibrary {
         $name=trim($name);$language=trim($language);
         if($name==='')throw new \InvalidArgumentException('A provider template ID is required.');
         if(preg_match('/^[a-z0-9_]{1,191}$/',$name)!==1)throw new \InvalidArgumentException('The template ID may contain lowercase Latin letters, digits and underscores only.');
-        if(preg_match('/^[a-z]{2,3}(?:_[A-Z]{2})?$/',$language)!==1)throw new \InvalidArgumentException('The template language code is invalid; examples: fa or en_US.');
-        $definition=TelnyxTemplateRegistry::definitionForName($name);
-        // Preserve a legacy manual identifier when discovery has no evidence for it. Registered
-        // names, however, may never be rebound to a different event.
-        if($definition!==null&&(string)$definition['event_key']!==$eventKey)throw new \InvalidArgumentException('The provider template is not registered for this notification event.');
-        if($language!==TelnyxTemplateAuthority::providerLanguage($locale))throw new \InvalidArgumentException('The provider template language does not match this notification locale.');
-        if($this->providerAuthority!==null){
-            $resolved=$this->providerAuthority->resolve($eventKey,$locale);
-            if($resolved['state']===TelnyxTemplateAuthority::MAPPED){
-                if($resolved['name']!==$name||$resolved['language']!==$language)throw new \InvalidArgumentException('Approved provider discovery is authoritative for this notification event.');
-                return array('ok'=>true,'mapping'=>$this->providerMapping(NotificationCatalogue::templateKey($eventKey,$channel,$locale)));
-            }
-            if($resolved['state']!==TelnyxTemplateAuthority::NOT_MAPPED)throw new \InvalidArgumentException((string)$resolved['reason']);
-        }
-        $templateKey=NotificationCatalogue::templateKey($eventKey,$channel,$locale);
-        $active=$this->activeCopy($eventKey,$channel,$locale);
-        $map=$this->option(self::OPTION_WHATSAPP);
-        $map[$templateKey]=array(
-            'name'=>$name,'language'=>$language,
-            'body_digest'=>is_array($active)?$this->copyDigest((string)$active['body']):'',
-            'mapped_at'=>$this->now(),'mapped_by'=>$this->actor(),
-        );
-        $this->putOption(self::OPTION_WHATSAPP,$map);
-        $this->audit('map_provider_template',$eventKey,$channel,NotificationCatalogue::normaliseLocale($locale),null,'WhatsApp template mapping saved; Meta approval is still required separately');
-        return array('ok'=>true,'mapping'=>$map[$templateKey]);
+        if(preg_match('/^[a-z]{2,3}(?:_[A-Z]{2})?$/',$language)!==1)throw new \InvalidArgumentException('The template language code is invalid; examples: fa or en.');
+        $reviewed=MetaWhatsAppTemplateRegistry::nameForEvent($eventKey,$locale);
+        if($reviewed===null)throw new \InvalidArgumentException('This notification event has no reviewed Meta template.');
+        if($name!==$reviewed||$language!==MetaWhatsAppTemplateAuthority::providerLanguage($locale))throw new \InvalidArgumentException('The provider template name or language does not match the reviewed contract for this event.');
+        $resolved=(new MetaWhatsAppTemplateAuthority())->resolve($eventKey,$locale);
+        // Meta approval is the only source of a usable mapping. A local entry can never enable sending.
+        if($resolved['state']!==MetaWhatsAppTemplateAuthority::MAPPED)throw new \InvalidArgumentException((string)($resolved['reason']!==''?$resolved['reason']:'Meta has not approved this template yet.'));
+        return array('ok'=>true,'mapping'=>$this->providerMapping(NotificationCatalogue::templateKey($eventKey,$channel,$locale)));
     }
 
     /** @return array{event_key:string,channel:string,locale:string}|null */

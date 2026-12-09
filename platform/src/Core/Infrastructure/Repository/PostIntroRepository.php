@@ -18,9 +18,19 @@ final class PostIntroRepository {
         $this->p = $wpdb->prefix . 'dzn_';
     }
 
-    public function begin(): void { global $wpdb; $wpdb->query('START TRANSACTION'); }
-    public function commit(): void { global $wpdb; $wpdb->query('COMMIT'); }
+    public function begin(): void { global $wpdb; $wpdb->query('START TRANSACTION'); }    public function commit(): void { global $wpdb; $wpdb->query('COMMIT'); }
     public function rollback(): void { global $wpdb; $wpdb->query('ROLLBACK'); }
+
+    /**
+     * The Student's canonical profile country, used when a booking contact snapshot
+     * carries no supported country and the regional price would otherwise default.
+     */
+    public function studentCountry(int $studentId): ?string {
+        global $wpdb;
+        if ($studentId < 1) return null;
+        $value = $wpdb->get_var($wpdb->prepare("SELECT country_code FROM {$this->p}students WHERE id=%d", $studentId));
+        return is_string($value) ? $value : null;
+    }
 
     public function confirmationByUid(string $uid, bool $lock = false): ?object {
         global $wpdb;

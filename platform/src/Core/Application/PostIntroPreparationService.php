@@ -645,7 +645,15 @@ final class PostIntroPreparationService {
         // Every country without a supported regional price settles in the USD default. This is
         // the same authority the public ledger and the introductory price use, so a Student can
         // always book and continue even when their country has no local currency.
+        //
+        // The booking's first contact snapshot can be empty (imported or manually created
+        // introductions), which must not silently price a supported country in USD. The
+        // Student's canonical profile country is the next authority before that default.
         $country = strtoupper(trim((string) ($confirmation->country ?? '')));
+        if (!RegionalPricingRule::supportsCountry($country)) {
+            $profileCountry = strtoupper(trim((string) ($repository->studentCountry((int) ($confirmation->student_id ?? 0)) ?? '')));
+            if (RegionalPricingRule::supportsCountry($profileCountry)) $country = $profileCountry;
+        }
         $region = RegionalPricingRule::regionForCountry($country);
         $price = $repository->priceForProductRegion((int) $product->id, $region);
         if (!$price) throw new \RuntimeException('commercial_price_unresolved');

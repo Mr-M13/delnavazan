@@ -443,5 +443,6 @@ $contains($studentCard, array('plan_changeable', 'plan_change_unavailable'), 'th
 $contains($studentController, array('plan_change_unavailable'), 'the controller must not collapse a plan-change refusal into an unknown error');
 $contains($studentShell, array('$payable_intro', "dzn_theme_portal_component( 'post-intro'"), 'the billing screen must render the pending registration plan chooser where the Student looks for it');
 $contains($portalBridge, array('A pending post-intro payment is a bill too'), 'the billing model must carry the pending post-intro card');
+$contains($preparation, array('RegionalPricingRule::supportsCountry(', '$repository->studentCountry('), 'an empty contact-snapshot country must fall back to the Student profile country before the USD default');
 
 echo "Post-intro enrolment automation contract passed.\n";

@@ -80,6 +80,10 @@ namespace {
     $assert(RegionalPricingRule::regionForCountry('IR') === 'US', 'A country without a linked price must fall back to US.');
     $assert(RegionalPricingRule::regionForCountry('HR') === 'US', 'A country outside the linked map must fall back to US rather than invent a region.');
     $assert(RegionalPricingRule::regionForCountry('') === 'US', 'An empty country must fall back to US.');
+    $assert(RegionalPricingRule::supportsCountry('AU') === true, 'A supported country must be recognised before a fallback.');
+    $assert(RegionalPricingRule::supportsCountry('de') === true, 'A mapped euro country must be recognised case-insensitively.');
+    $assert(RegionalPricingRule::supportsCountry('') === false, 'An empty country is not a supported region.');
+    $assert(RegionalPricingRule::supportsCountry('IR') === false, 'A country without a linked price is not a supported region.');
 
     $free = RegionalPricingRule::standardPrice(array('region_code' => 'AU', 'currency' => 'AUD', 'standard_price' => '40.00', 'introductory_mode' => 'free'));
     $assert($free['standard_amount_minor'] === 4000 && $free['introductory_amount_minor'] === null, 'Free introduction carries no amount');

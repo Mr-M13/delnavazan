@@ -83,4 +83,10 @@ $controllerSources = $read('src/Portals/StudentCheckoutController.php');
 $contains($controllerSources, array("'/student/commercial-checkout'", "'/student/checkout'"), 'the existing owner-bound Checkout routes must remain the only path');
 $assert(substr_count($controllerSources, "'/student/checkout'") === 1, 'there must be one student Checkout command route');
 
+// The Student plan card shows the live plan only: expired, withdrawn and superseded
+// snapshots are history and must never appear as a second obligation set.
+$commercialRead = $read('src/Core/Application/Checkout/StudentCommercialCheckoutReadService.php');
+$contains($commercialRead, array("in_array((string)\$offer->state,array('issued','accepted'),true)"), 'the portal must list only live offers');
+$assert(strpos($commercialRead, "'superseded')continue") === false, 'the portal must not rely on skipping only superseded snapshots');
+
 echo "Payment plan choice contract passed\n";

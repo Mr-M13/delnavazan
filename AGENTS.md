@@ -213,7 +213,11 @@ is optional strict parity. Docker is required only for the runtime suites.
   `deployment/seo/production-seo-baseline.csv` must stay mapped to a live target, and a retired path
   must never be redirected while WordPress still serves it. The virtual-route canonical is covered by
   `php platform/tests/seo-virtual-route-canonical-contract.php` and
-  `php platform/tests/seo-virtual-route-canonical-unit.php`.
+  `php platform/tests/seo-virtual-route-canonical-unit.php`. The public legal-policy surface is
+  covered by `php platform/tests/legal-pages-contract.php` and
+  `php platform/tests/legal-provider-disclosure-unit.php`: the reviewed policy sources and the
+  Theme registry agree, a published privacy page never renders the retired notification provider's
+  name, and the correction is limited to the exact reviewed phrases on that page and its excerpts.
   The read-only People directory (Students/Teachers/Leads + owner contact import) is covered by
   `php platform/tests/people-directory-status-rules-unit.php`,
   `php platform/tests/people-directory-import-unit.php` and

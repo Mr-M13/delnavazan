@@ -68,7 +68,7 @@ final class EnrolmentConversionAssessment {
             && (int)$a->version_number===(int)$v->version_number && (string)$a->version_fingerprint===(string)$v->version_fingerprint && (string)$a->arrangement_fingerprint===(string)$v->arrangement_fingerprint
             && (int)$a->teacher_id===(int)$o->teacher_id && (int)$a->teacher_id===(int)$v->teacher_id && (int)$a->student_id>0
             && ($r->student_id===null || (int)$r->student_id===(int)$a->student_id)
-            && self::same($a->prospective_subject_ref,$v->prospective_subject_ref) && self::same($a->course_id,$v->course_id) && self::same($a->unresolved_course_spec,$v->unresolved_course_spec)
+            && self::same($a->prospective_subject_ref,$v->prospective_subject_ref) && self::courseAgrees($a,$v) && self::same($a->unresolved_course_spec,$v->unresolved_course_spec)
             && self::same($a->delivery_mode,$v->delivery_mode) && self::same($a->location_scope,$v->location_scope) && (int)$a->frequency_per_week===(int)$v->frequency_per_week
             && (int)$a->expected_duration_minutes===(int)$v->expected_duration_minutes && self::same($a->schedule_constraints,$v->schedule_constraints)
             && self::same($a->commencement_window_start,$v->commencement_window_start) && self::same($a->commencement_window_end,$v->commencement_window_end)
@@ -110,6 +110,33 @@ final class EnrolmentConversionAssessment {
     }
 
     private static function same(mixed $left,mixed $right):bool{return $left===null||$right===null?$left===$right:(string)$left===(string)$right;}
+
+    /**
+     * A repaired Course is the one documented divergence between an arrangement
+     * and the proposal version it was accepted from. The repair authority moves
+     * the operative arrangement (and the enrolment) while keeping the version as
+     * historical issuance evidence, so the graph comparison accepts the mismatch
+     * only when that exact repair is recorded in the audit trail.
+     */
+    private static function courseAgrees(object $a,object $v):bool{
+        if(self::same($a->course_id,$v->course_id))return true;
+        $from=(int)$v->course_id;$to=(int)$a->course_id;
+        if($from<1||$to<1||$from===$to)return false;
+        global $wpdb;
+        if(!is_object($wpdb)||!isset($wpdb->prefix))return false;
+        $table=$wpdb->prefix.'dzn_platform_audit_events';
+        $rows=$wpdb->get_col($wpdb->prepare(
+            "SELECT safe_detail FROM {$table} WHERE aggregate_type='booking_request' AND event_type='post_intro.course_repaired' AND safe_detail LIKE %s ORDER BY id DESC LIMIT 20",
+            '%"arrangement_id":'.(int)$a->id.'%'
+        ));
+        foreach((array)$rows as $detail){
+            $data=json_decode((string)$detail,true);
+            if(is_array($data)&&(int)($data['arrangement_id']??0)===(int)$a->id
+                &&(int)($data['from_course_id']??0)===$from&&(int)($data['to_course_id']??0)===$to)return true;
+        }
+        return false;
+    }
+
 
     public static function validExistingResult(EnrolmentConversionRepository$repository,array$graph,object$enrolment,array$events,?object$command,string$payload):bool{
         if(!self::validSourceGraph($graph))return false;$a=$graph['arrangement'];

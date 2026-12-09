@@ -86,4 +86,15 @@ if (strpos($continuation, 'PostIntroCourseContinuity::assertAligned') === false)
     $fail('continuation path no longer calls the Course continuity guard');
 }
 
+$assessmentPath = $root . '/platform/src/Core/Application/EnrolmentConversionAssessment.php';
+$assessment = is_file($assessmentPath) ? (string) file_get_contents($assessmentPath) : '';
+if (strpos($assessment, 'self::courseAgrees($a,$v)') === false) {
+    $fail('conversion assessment does not tolerate the audited Course repair');
+}
+if (strpos($assessment, "event_type='post_intro.course_repaired'") === false
+    || strpos($assessment, "(int)(\$data['from_course_id']??0)===\$from") === false
+    || strpos($assessment, "(int)(\$data['to_course_id']??0)===\$to") === false) {
+    $fail('Course repair tolerance is not gated on the recorded repair evidence');
+}
+
 fwrite(STDOUT, "PASS: administrator Course repair is narrow, audited and keeps the continuity guard\n");

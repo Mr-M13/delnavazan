@@ -31,7 +31,7 @@ final class SupportViewController {
         $html .= '<input type="hidden" name="id" value="' . esc_attr((string) $id) . '">';
         $html .= '<input type="hidden" name="return" value="' . esc_attr($returnUrl) . '">';
         $html .= wp_nonce_field(self::START, '_wpnonce', true, false);
-        $html .= '<button type="submit" class="button dzn-support-view-start__button" title="Read-only view of this person’s portal. Your copy is inert; their account is not changed.">Support view</button>';
+        $html .= '<button type="submit" formtarget="_blank" class="button dzn-support-view-start__button" title="Opens a read-only view of this person’s portal in a new window. Your copy is inert; their account is not changed.">Support view</button>';
         return $html . '</form>';
     }
 

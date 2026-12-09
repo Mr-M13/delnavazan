@@ -48,9 +48,9 @@ final class WhatsAppBookingGroupService {
             // The worker died after claiming, possibly after Meta accepted the create. A second
             // create could produce a duplicate group, so this outcome stays unknown until the
             // authoritative webhook arrives and is surfaced to the administrator.
-            $this->repository->markAwaiting($id,null,gmdate('Y-m-d H:i:s'));
+            $moved=$this->repository->markAwaiting($id,null,gmdate('Y-m-d H:i:s'));
             $fresh=$this->repository->byId($id);
-            if($fresh)$this->notifyAdminOnce($fresh,'group_create_outcome_unknown');
+            if($moved&&$fresh)$this->notifyAdminOnce($fresh,'group_create_outcome_unknown');
             return array('state'=>$fresh?(string)$fresh->state:'awaiting_webhook','id'=>$id,'reason'=>'group_create_outcome_unknown');
         }
         return $this->create($row);

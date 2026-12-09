@@ -27,9 +27,10 @@ final class StudentCommercialCheckoutReadService {
         $rows=array();$now=gmdate('Y-m-d H:i:s');
         foreach($this->authority->offersForBeneficiary($studentId) as $offer){
             if((int)$offer->beneficiary_student_id!==$studentId)throw new \RuntimeException('checkout_authority_unavailable');
-            // A superseded snapshot is immutable history, never a second payable obligation set.
-            // Its successor is the newest offer for the same continuation and is shown instead.
-            if((string)$offer->state==='superseded')continue;
+            // Only the live plan is the Student's obligation set. Superseded, withdrawn and
+            // expired snapshots are immutable history: showing their rows presents a second,
+            // unbillable amount beside the current plan (for example an old regional currency).
+            if(!in_array((string)$offer->state,array('issued','accepted'),true))continue;
             CommercialLineageValidator::assertForOffer($offer,false,$this->authority);
             // An accepted commitment keeps later instalments payable after the initial checkout
             // hold; only an unaccepted issued offer is bounded by its expiry instant.

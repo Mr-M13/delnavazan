@@ -1,7 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Core\Application\Finance\Intro;
 
-use Delnavazan\Platform\Core\Application\Checkout\CheckoutRequest;
+use Delnavazan\Platform\Core\Application\Checkout\{CheckoutRequest,CheckoutSessionPort};
 use Delnavazan\Platform\Core\Application\PaymentExecution\{PaymentExecutionIdempotency,StripeProviderMode};
 use Delnavazan\Platform\Core\Application\ProviderReferenceVault;
 use Delnavazan\Platform\Core\Infrastructure\Repository\{IntroPaymentRepository,ProviderIntegrationRepository};
@@ -139,13 +139,14 @@ final class IntroCheckoutInitiationService {
             try { $this->repository->begin(); $this->repository->closeSession($sessionId, 'failed', $reason, gmdate('Y-m-d H:i:s')); $this->repository->commit(); } catch (\Throwable) { $this->repository->rollback(); }
             return array('checkout_state' => 'unavailable', 'redirect_url' => null);
         }
-        // A provider that is not configured refused the request before any network call, so no
-        // hosted session can exist and the Student must never be told an ambiguous payment is under
-        // review. Closing the attempt releases the active slot and leaves the configuration refusal
-        // visible as the attempt's close reason.
+        // A definitive refusal (provider not configured, live readiness no longer holds, or the
+        // provider rejected the request outright) proves no hosted session exists. Closing the attempt
+        // releases the active slot and keeps the refusal visible as its close reason instead of
+        // promising an ambiguous pending payment.
         if (($result['state'] ?? '') === 'unavailable'
-            && (string) ($result['reason_code'] ?? '') === 'checkout_provider_unconfigured') {
-            try { $this->repository->begin(); $this->repository->closeSession($sessionId, 'failed', 'checkout_provider_unconfigured', gmdate('Y-m-d H:i:s')); $this->repository->commit(); } catch (\Throwable) { $this->repository->rollback(); }
+            && in_array((string) ($result['reason_code'] ?? ''), CheckoutSessionPort::DEFINITIVE_REFUSALS, true)) {
+            $reason = (string) $result['reason_code'];
+            try { $this->repository->begin(); $this->repository->closeSession($sessionId, 'failed', $reason, gmdate('Y-m-d H:i:s')); $this->repository->commit(); } catch (\Throwable) { $this->repository->rollback(); }
             return array('checkout_state' => 'unavailable', 'redirect_url' => null);
         }
         return array('checkout_state' => 'pending', 'redirect_url' => null);

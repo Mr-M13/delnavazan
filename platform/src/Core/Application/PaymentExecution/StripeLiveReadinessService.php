@@ -39,6 +39,16 @@ final class StripeLiveReadinessService {
     /** @return array{ready:bool,verified:bool,active:bool,stage:string,checks:array<string,array{state:string,detail:string}>,settlement_verified:bool,settlement_detail:string} */
     public function read():array{
         PaymentExecutionSupport::requireCapability(self::VIEW_CAPABILITY);
+        return $this->evaluate();
+    }
+
+    /**
+     * The same checklist without the screen capability, so the Checkout boundary can refuse a live
+     * session when readiness degrades after activation. Read-only and provider-call free.
+     *
+     * @return array{ready:bool,verified:bool,active:bool,stage:string,checks:array<string,array{state:string,detail:string}>,settlement_verified:bool,settlement_detail:string}
+     */
+    public function evaluate():array{
         $checks=array();
         $add=static function(string $key,bool $ok,string $detail)use(&$checks):void{
             $checks[$key]=array('state'=>$ok?'ready':'blocked','detail'=>$detail);
@@ -186,6 +196,22 @@ final class StripeLiveReadinessService {
             'checks'=>$checks,'settlement_verified'=>$settlementVerified,'settlement_detail'=>$settlementDetail,
             'settlement_count'=>$settlementCount,'account_id'=>$accountId,'activation'=>$activation,
         );
+    }
+
+    /**
+     * Live hosted Checkout requires the recorded live activation *and* readiness that is still Ready
+     * and Verified. Activation is a point-in-time decision: a later credential rotation, an account
+     * execution state change or a Stripe event destination that lost a required event must stop new
+     * live charges instead of leaving a stale activation to keep collecting money.
+     */
+    public static function liveChargingReady():bool{
+        $activation=StripeProviderMode::activation();
+        if($activation['status']!==StripeProviderMode::ACTIVATION_ACTIVE
+            ||$activation['account_id']<1
+            ||$activation['account_reference']!==StripeProviderMode::LIVE_ACCOUNT_REFERENCE)return false;
+        try{$readiness=(new self())->evaluate();}catch(\Throwable){return false;}
+        return !empty($readiness['ready'])&&!empty($readiness['verified'])
+            &&(int)($readiness['account_id']??0)===$activation['account_id'];
     }
 
     private function publishableKey():string{

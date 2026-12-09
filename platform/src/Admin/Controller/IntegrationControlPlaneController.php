@@ -304,6 +304,8 @@ final class IntegrationControlPlaneController {
 
         echo '<h2>Stripe Live Mode</h2>';
         echo '<p><strong>Environment:</strong> '.esc_html($production?'Production':'Not production').' · <strong>Live state:</strong> <span class="dzn-status-badge '.($stage===StripeLiveReadinessService::STAGE_ACTIVE?'is-ok':'is-warn').'">'.esc_html($stage).'</span></p>';
+        if($stage===StripeLiveReadinessService::STAGE_ACTIVE&&empty($readiness['ready']))
+            echo '<div class="notice notice-error inline"><p><strong>Live Checkout is paused.</strong> Live payments are activated, but this checklist stopped being Ready, so new live Checkout Sessions are refused before any provider call. Students see that the payment method is unavailable rather than being sent to Stripe. Restore every blocked item above, then press Verify live webhook where relevant; activation does not need to be repeated.</p></div>';
         echo '<table class="widefat striped"><tbody>';
         foreach(array(
             'Current payment environment'=>$stage===StripeLiveReadinessService::STAGE_ACTIVE?'Live (test remains configured)':(!empty($testSaved['execution_enabled'])?'Test':'Test / live inactive'),

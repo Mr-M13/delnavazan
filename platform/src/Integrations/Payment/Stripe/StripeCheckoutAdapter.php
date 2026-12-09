@@ -2,7 +2,7 @@
 namespace Delnavazan\Platform\Integrations\Payment\Stripe;
 
 use Delnavazan\Platform\Core\Application\Checkout\{CheckoutRequest,CheckoutSessionPort};
-use Delnavazan\Platform\Core\Application\PaymentExecution\{PaymentSecretVault,StripeProviderMode};
+use Delnavazan\Platform\Core\Application\PaymentExecution\{PaymentSecretVault,StripeLiveReadinessService,StripeProviderMode};
 use Closure;
 
 /**
@@ -38,6 +38,9 @@ final class StripeCheckoutAdapter implements CheckoutSessionPort {
     public function create(CheckoutRequest $request):array{
         $mode=$this->activeMode();
         if($mode===null||!self::activationAllowed($mode))return $this->unavailable('checkout_provider_unconfigured');
+        // A live activation is only an authorisation to charge while readiness still holds. If the
+        // checklist stopped being Ready/Verified, refuse before any provider call.
+        if($mode===StripeProviderMode::LIVE&&!StripeLiveReadinessService::liveChargingReady())return $this->unavailable('checkout_live_readiness_stale');
         $credentials=$this->credentialsForMode($mode);
         if(!is_array($credentials)||!is_string($credentials['api_key']??null)||!is_string($credentials['account_reference']??null))return $this->unavailable('checkout_provider_unconfigured');
         if(preg_match(StripeProviderMode::apiKeyPattern($mode),$credentials['api_key'])!==1||preg_match('/^[A-Za-z0-9_-]{1,32}$/D',$credentials['account_reference'])!==1)return $this->unavailable('checkout_provider_unconfigured');

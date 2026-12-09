@@ -6,6 +6,12 @@ namespace Delnavazan\Platform\Core\Application\Checkout;
  * Settlement remains owned by verified provider evidence and CommercialPaymentService.
  */
 interface CheckoutSessionPort {
+    /**
+     * Refusal reasons that prove no hosted session exists. A transport that cannot even attempt a
+     * provider call refuses here, so these must be reported as unavailable — never as an ambiguous
+     * pending payment that leaves a Student waiting for a session that will never appear.
+     */
+    public const DEFINITIVE_REFUSALS=array('checkout_provider_unconfigured','checkout_live_readiness_stale','provider_request_rejected');
     public function key():string;
     /** @return array{state:string,redirect_url:?string,provider_reference:?string,expires_at:?string,reason_code:?string} */
     public function create(CheckoutRequest $request):array;

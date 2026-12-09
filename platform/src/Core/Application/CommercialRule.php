@@ -87,8 +87,24 @@ final class CommercialRule {
     public const CALCULATION_VERSION='commercial_pricing_v1';
 
     /** Controlled region → currency mapping. Amounts are data; the mapping is structural. */
-    public const REGIONS=array('AU'=>'AUD','NZ'=>'NZD','US'=>'USD','CA'=>'CAD','EU'=>'EUR','GB'=>'GBP');
-    public const CURRENCIES=array('AUD','NZD','USD','CAD','EUR','GBP');
+    /**
+     * Commercial region → currency. Kept identical to `RegionalPricingRule::REGIONS` so the
+     * catalogue and the regional price authority can never disagree.
+     */
+    public const REGIONS=array(
+        'AU'=>'AUD','NZ'=>'NZD','US'=>'USD','CA'=>'CAD','EU'=>'EUR','GB'=>'GBP',
+        'SE'=>'SEK','NO'=>'NOK','DK'=>'DKK','CH'=>'CHF',
+        'PL'=>'PLN','CZ'=>'CZK','HU'=>'HUF','RO'=>'RON',
+        'JP'=>'JPY','KR'=>'KRW','CN'=>'CNY','HK'=>'HKD','SG'=>'SGD','IN'=>'INR',
+        'AE'=>'AED','SA'=>'SAR','IL'=>'ILS','TR'=>'TRY',
+        'ZA'=>'ZAR','BR'=>'BRL','MX'=>'MXN',
+    );
+    public const CURRENCIES=array(
+        'AUD','NZD','USD','CAD','EUR','GBP',
+        'SEK','NOK','DKK','CHF','PLN','CZK','HUF','RON',
+        'JPY','KRW','CNY','HKD','SGD','INR',
+        'AED','SAR','ILS','TRY','ZAR','BRL','MXN',
+    );
 
     /**
      * Class-B runtime commercial policies. Structural invariants (the 12-session Term allocation,

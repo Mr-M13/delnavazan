@@ -2200,10 +2200,14 @@ final class FinanceAdminController {
             $active = $regions[$code] ?? null;
             $label = RegionalPricingRule::REGION_LABELS[$code] ?? array('fa' => $code, 'en' => $code);
             $mode = $active['introductory_mode'] ?? $sharedMode;
+            // A region with no saved price starts from the suggested AUD-equivalent amount so the
+            // operator reviews a real value instead of an empty box. Nothing is charged until the
+            // form is submitted.
+            $suggested = $active ? null : RegionalPricingRule::suggestedStandardAmountMinor($currency);
             echo '<tr><td><strong>' . esc_html($label['en']) . '</strong><br><small>' . esc_html($code) . '</small></td><td>' . esc_html($currency) . '</td>';
-            echo '<td><input class="dzn-finance-price-input" name="regions[' . esc_attr($code) . '][standard_price]" inputmode="decimal" value="' . esc_attr($active ? PricingMoney::fromMinor((int)$active['standard_amount_minor'], $currency) : '') . '" placeholder="40.00"></td>';
+            echo '<td><input class="dzn-finance-price-input" name="regions[' . esc_attr($code) . '][standard_price]" inputmode="decimal" value="' . esc_attr($active ? PricingMoney::fromMinor((int)$active['standard_amount_minor'], $currency) : PricingMoney::fromMinor((int)$suggested, $currency)) . '" placeholder="40.00"></td>';
             echo '<td class="dzn-finance-intro-price"><input class="dzn-finance-price-input" name="regions[' . esc_attr($code) . '][introductory_price]" inputmode="decimal" value="' . esc_attr($mode === RegionalPricingRule::INTRO_PAID && $active && $active['introductory_amount_minor'] !== null ? PricingMoney::fromMinor((int)$active['introductory_amount_minor'], $currency) : '') . '" placeholder="0.00"></td>';
-            echo '<td><small>' . ($active ? esc_html(PricingMoney::format((int)$active['standard_amount_minor'], $currency)) . ' · ' . esc_html(RegionalPricingRule::introLabel((string)$active['introductory_mode'], $active['introductory_amount_minor'] === null ? null : (int)$active['introductory_amount_minor'], $currency)) . '<br>since ' . esc_html((string)$active['effective_from']) : 'Not configured') . '</small></td></tr>';
+            echo '<td><small>' . ($active ? esc_html(PricingMoney::format((int)$active['standard_amount_minor'], $currency)) . ' · ' . esc_html(RegionalPricingRule::introLabel((string)$active['introductory_mode'], $active['introductory_amount_minor'] === null ? null : (int)$active['introductory_amount_minor'], $currency)) . '<br>since ' . esc_html((string)$active['effective_from']) : 'Not configured · suggested ' . esc_html(PricingMoney::format((int)$suggested, $currency))) . '</small></td></tr>';
         }
         echo '</tbody></table>';
         echo '<div class="dzn-finance-preview-card" id="dzn-finance-pricing-preview"><strong>Preview</strong><p>Edit a row to preview what will take effect. No value is saved until the form is submitted.</p></div>';

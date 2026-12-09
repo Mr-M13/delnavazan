@@ -1031,4 +1031,12 @@ $contains($diagnostics, array(
 ), 'Finance diagnostics must count a blocking exception as high severity and only stale drafts as stalled statements');
 $assert(!str_contains($diagnostics, "state IN ('draft','pending')"), 'Finance diagnostics must not query a statement state that does not exist');
 
+// A newly supported currency must appear in the regional price table with a suggested amount the
+// operator reviews, so a region can never go live silently unpriced.
+$financeAdmin = $read('src/Admin/Controller/FinanceAdminController.php');
+$contains($financeAdmin, array(
+    'RegionalPricingRule::suggestedStandardAmountMinor($currency)',
+    'Not configured · suggested ',
+), 'Every unpriced region must be prefilled with its suggested amount in the regional price settings');
+
 echo "finance-administration-contract: OK\n";

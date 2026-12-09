@@ -49,13 +49,23 @@ final class IntroPricingService {
         // price ledger, which presents the same default currency.
         $region = RegionalPricingRule::regionForCountry($country);
         $authority = $this->regional->activeForRegion($region, $instant);
-        if (!$authority) return $this->free($region, $snapshotId, $instant);
+        // A region can exist before its administrator price does (a newly supported currency).
+        // Falling back to the USD default keeps that booking priced instead of silently free.
+        $pricedRegion = $region;
+        if (!$authority && $region !== RegionalPricingRule::DEFAULT_REGION) {
+            $fallback = $this->regional->activeForRegion(RegionalPricingRule::DEFAULT_REGION, $instant);
+            if ($fallback !== null) {
+                $pricedRegion = RegionalPricingRule::DEFAULT_REGION;
+                $authority = $fallback;
+            }
+        }
+        if (!$authority) return $this->free($pricedRegion, $snapshotId, $instant);
         $mode = (string) $authority['introductory_mode'];
         $amount = RegionalPricingRule::introductoryAmountMinor($mode, $authority['introductory_amount_minor'] === null ? null : (int) $authority['introductory_amount_minor']);
         if ($mode === RegionalPricingRule::INTRO_PAID && $amount < 1) throw new \RuntimeException('intro_price_not_configured');
         return array(
             'configured' => true, 'mode' => $mode, 'amount_minor' => $amount,
-            'currency' => (string) $authority['currency'], 'region_code' => $region,
+            'currency' => (string) $authority['currency'], 'region_code' => $pricedRegion,
             'price_id' => (int) ($authority['price_id'] ?? 0),
             'price_effective_from' => ($authority['effective_from'] ?? null) === null ? null : (string) $authority['effective_from'],
             'contact_snapshot_id' => $snapshotId,

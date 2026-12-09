@@ -656,6 +656,12 @@ final class PostIntroPreparationService {
         }
         $region = RegionalPricingRule::regionForCountry($country);
         $price = $repository->priceForProductRegion((int) $product->id, $region);
+        // A newly supported currency has no course price until the operator saves its regional
+        // amount. The USD default answers in the meantime so a continuation never fails to price.
+        if (!$price && $region !== RegionalPricingRule::DEFAULT_REGION) {
+            $region = RegionalPricingRule::DEFAULT_REGION;
+            $price = $repository->priceForProductRegion((int) $product->id, $region);
+        }
         if (!$price) throw new \RuntimeException('commercial_price_unresolved');
 
         return array($course, $product, $region);

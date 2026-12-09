@@ -80,7 +80,7 @@ $http = static function (string $url, array $args) use (&$requests): object {
     $requests[] = array('url' => $url, 'args' => $args);
     return (object) array('response' => array('code' => 200), 'body' => json_encode(array('messages' => array(array('id' => 'wamid.' . count($requests))))));
 };
-$params = array('name' => 'باران', 'teacher' => 'استاد ندا', 'course' => 'تار', 'when' => 'شنبه ۱۰ آبان');
+$params = array('name' => 'باران', 'course' => 'تار', 'teacher' => 'استاد ندا', 'when' => 'شنبه ۱۰ آبان', 'portal_url' => 'https://example.invalid/student-portal/');
 
 $whatsApp = new MetaWhatsAppAdapter($settings, $http, $provider);
 $result = $whatsApp->sendBookingNotification('09123456789', 81, 'booking.confirmed.student', $params);
@@ -88,8 +88,8 @@ $assert(($result['acknowledged'] ?? false) === true, 'booking WhatsApp hand-off 
 $assert(count($requests) === 1 && $requests[0]['url'] === 'https://graph.facebook.com/v23.0/1421107699354690/messages', 'WhatsApp must use the Meta Graph message endpoint');
 $payload = json_decode($requests[0]['args']['body'], true);
 $assert(($payload['messaging_product'] ?? '') === 'whatsapp' && ($payload['to'] ?? '') === '+989123456789', 'Meta payload must carry the normalised destination');
-$assert(($payload['template']['name'] ?? '') === 'dzn_intro_confirmed_student_fa' && ($payload['template']['language']['code'] ?? '') === 'fa', 'Meta payload must use the reviewed template and language');
-$assert(array_column($payload['template']['components'][0]['parameters'] ?? array(), 'text') === array('باران', 'استاد ندا', 'تار', 'شنبه ۱۰ آبان'), 'Meta body parameters must follow the approved variable order');
+$assert(($payload['template']['name'] ?? '') === 'dzn_intro_confirmed_v1' && ($payload['template']['language']['code'] ?? '') === 'fa', 'Meta payload must use the reviewed template and language');
+$assert(array_column($payload['template']['components'][0]['parameters'] ?? array(), 'text') === array('باران', 'تار', 'استاد ندا', 'شنبه ۱۰ آبان', 'https://example.invalid/student-portal/'), 'Meta body parameters must follow the approved variable order');
 $assert(isset($provider->messages['81:0:whatsapp:booking_notification']) && $provider->messages['81:0:whatsapp:booking_notification']->provider === 'meta', 'booking WhatsApp must record Meta evidence with attempt_id 0 and its queue scope');
 
 $again = $whatsApp->sendBookingNotification('09123456789', 81, 'booking.confirmed.student', $params);

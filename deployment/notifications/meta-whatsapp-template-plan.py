@@ -96,12 +96,13 @@ def validate_manifest(manifest):
         if re.fullmatch(r"[a-z0-9_]+", name) is None:
             errors.append("%s name %r must be lowercase letters, digits and underscores" % (label, name))
             continue
-        if name in seen_names:
-            errors.append("%s duplicate name %r" % (label, name))
-            continue
-        seen_names.add(name)
-
         language = template.get("language")
+        identity = "%s|%s" % (name, language)
+        if identity in seen_names:
+            errors.append("%s duplicate name/language %r" % (label, identity))
+            continue
+        seen_names.add(identity)
+
         if language not in ALLOWED_LANGUAGES:
             errors.append("%s language %r must be one of %s" % (label, language, list(ALLOWED_LANGUAGES)))
             continue

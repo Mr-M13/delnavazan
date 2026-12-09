@@ -19,11 +19,11 @@ foreach(MetaWhatsAppTemplateRegistry::allowlist() as $eventKey){
     if($resolved['state']!==MetaWhatsAppTemplateAuthority::MAPPED)throw new RuntimeException('approved allowlisted event did not map: '.$eventKey.': '.$resolved['reason']);
     if($resolved['variable_order']!==MetaWhatsAppTemplateRegistry::variableOrder($eventKey))throw new RuntimeException('resolved variable order drifted: '.$eventKey);
 }
-$pending=$evidence;$pending['dzn_class_reminder_student_fa|fa']['status']='PENDING';$authority->store($pending);
+$pending=$evidence;$pending['dzn_class_reminder_v1|fa']['status']='PENDING';$authority->store($pending);
 if($authority->resolve('lesson.reminder.student','fa-IR')['state']!==MetaWhatsAppTemplateAuthority::NOT_APPROVED)throw new RuntimeException('pending Meta template must fail closed');
-$rejected=$evidence;$rejected['dzn_class_reminder_student_fa|fa']['status']='REJECTED';$authority->store($rejected);
+$rejected=$evidence;$rejected['dzn_class_reminder_v1|fa']['status']='REJECTED';$authority->store($rejected);
 if($authority->resolve('lesson.reminder.student','fa-IR')['state']!==MetaWhatsAppTemplateAuthority::NOT_APPROVED)throw new RuntimeException('rejected Meta template must fail closed');
-$mismatch=$evidence;$mismatch['dzn_class_reminder_student_fa|fa']['parameter_count']=3;$authority->store($mismatch);
+$mismatch=$evidence;$mismatch['dzn_class_reminder_v1|fa']['parameter_count']=3;$authority->store($mismatch);
 if($authority->resolve('lesson.reminder.student','fa-IR')['state']!==MetaWhatsAppTemplateAuthority::CONTRACT_MISMATCH)throw new RuntimeException('parameter count mismatch must fail closed');
 $authority->store(array());
 if($authority->resolve('lesson.reminder.student','fa-IR')['state']!==MetaWhatsAppTemplateAuthority::NOT_MAPPED)throw new RuntimeException('missing refresh evidence must stay unmapped');

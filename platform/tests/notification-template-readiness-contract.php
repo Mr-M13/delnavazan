@@ -224,12 +224,12 @@ $manifestPath = dirname($root) . '/deployment/notifications/meta-whatsapp-templa
 $manifest = json_decode((string) file_get_contents($manifestPath), true);
 $manifestTemplates = is_array($manifest) ? (array) ($manifest['templates'] ?? $manifest) : array();
 $manifestByName = array();
-foreach ($manifestTemplates as $manifestTemplate) if (isset($manifestTemplate['name'])) $manifestByName[(string) $manifestTemplate['name']] = $manifestTemplate;
+foreach ($manifestTemplates as $manifestTemplate) if (isset($manifestTemplate['name'], $manifestTemplate['language'])) $manifestByName[(string) $manifestTemplate['name'] . '|' . (string) $manifestTemplate['language']] = $manifestTemplate;
 $fail('the Meta WhatsApp provider manifest is readable', $manifestByName !== array());
 $fail('the registry and the provider manifest cover the same templates', count($manifestByName) === count(MetaWhatsAppTemplateRegistry::definitions()));
 foreach (MetaWhatsAppTemplateRegistry::definitions() as $definition) {
     $providerName = (string) $definition['name'];
-    $manifestTemplate = $manifestByName[$providerName] ?? null;
+    $manifestTemplate = $manifestByName[$providerName . '|' . (string) $definition['language']] ?? null;
     $fail('the provider manifest carries the registry template: ' . $providerName, is_array($manifestTemplate));
     $fail('the registry event matches the manifest: ' . $providerName, (string) ($manifestTemplate['event_key'] ?? '') === (string) $definition['event_key']);
     $fail('the registry audience matches the manifest: ' . $providerName, (string) ($manifestTemplate['audience'] ?? '') === (string) $definition['audience']);
@@ -245,26 +245,24 @@ foreach (MetaWhatsAppTemplateRegistry::definitions() as $definition) {
 $cancelUrl = BrandIdentity::introCancellationLink();
 $cancelTemplateUrl = BrandIdentity::introCancellationTemplateLink();
 $fail('the cancellation template route is the clean public URL', $cancelTemplateUrl === 'https://delnavazan.com/intro-cancel/');
-$confirmationButtons = (array) ($manifestByName['dzn_intro_confirmed_student_fa']['buttons'] ?? array());
-$confirmationButton = (array) ($confirmationButtons[0] ?? array());
-$fail('the intro confirmation carries exactly the reviewed cancellation button', count($confirmationButtons) === 1);
-$fail('the intro cancellation button is a URL button', (string) ($confirmationButton['type'] ?? '') === 'URL');
-$fail('the intro cancellation button is labelled in Persian', (string) ($confirmationButton['text'] ?? '') === 'لغو کلاس آشنایی');
-$fail('the intro cancellation button opens the reviewed WhatsApp route', (string) ($confirmationButton['url'] ?? '') === $cancelTemplateUrl);
+$confirmationButtons = (array) ($manifestByName['dzn_intro_confirmed_v1|fa']['buttons'] ?? array());
+$fail('the intro confirmation carries no variable-controlled button', $confirmationButtons === array());
+$confirmationTemplate = (array) ($manifestByName['dzn_intro_confirmed_v1|fa'] ?? array());
+$fail('the intro confirmation links the account instead of a cancellation button', !isset($confirmationTemplate['buttons']) && str_contains((string) ($confirmationTemplate['body'] ?? ''), '{{5}}'));
 foreach (array('booking.confirmed.student', 'booking.intro_reminder.student') as $eventKey) {
     foreach (array('email', 'website') as $channel) {
         $copy = NotificationCatalogue::exactCopy($eventKey, $channel, NotificationCatalogue::PRIMARY_LOCALE);
         $fail('the intro cancellation route is in the ' . $channel . ' copy: ' . $eventKey, is_array($copy) && str_contains((string) ($copy['body'] ?? ''), $cancelUrl));
     }
 }
-$reminderButtons = (array) ($manifestByName['dzn_intro_reminder_student_fa']['buttons'] ?? array());
+$reminderButtons = (array) ($manifestByName['dzn_intro_reminder_24h_v1|fa']['buttons'] ?? array());
 $cancellationButton = (array) ($reminderButtons[0] ?? array());
 $fail('the intro reminder carries exactly one cancellation quick reply', count($reminderButtons) === 1);
 $fail('the reminder cancellation button is a quick reply', (string) ($cancellationButton['type'] ?? '') === 'QUICK_REPLY');
 $fail('the reminder cancellation button sends the reviewed Persian phrase', (string) ($cancellationButton['text'] ?? '') === 'لغو کلاس آشنایی');
 $fail('the reminder cancellation quick reply carries no platform variable', !isset($cancellationButton['url']));
 $reminderWhatsApp = NotificationCatalogue::exactCopy('booking.intro_reminder.student', 'whatsapp', NotificationCatalogue::PRIMARY_LOCALE);
-$fail('the reminder copy names the cancellation button it asks the Student to press', is_array($reminderWhatsApp) && str_contains((string) ($reminderWhatsApp['body'] ?? ''), 'با دکمه «لغو کلاس آشنایی» انصراف خود را اعلام کنید'));
+$fail('the reminder copy names the cancellation button it asks the Student to press', is_array($reminderWhatsApp) && str_contains((string) ($reminderWhatsApp['body'] ?? ''), 'دکمهٔ «لغو کلاس آشنایی» را بزنید'));
 $workerSource = (string) file_get_contents($root . '/src/Integrations/BookingStudentNotificationWorker.php');
 $fail('the intro confirmation and reminder fallback copy exposes the cancellation route', str_contains($workerSource, 'BrandIdentity::introCancellationLink()') && str_contains($workerSource, 'برای لغو کلاس آشنایی'));
 $redirectSource = (string) file_get_contents($root . '/src/Core/Application/IntroCancellationRedirect.php');
@@ -342,23 +340,23 @@ $readinessLibrary = new DznNotificationReadinessFakeLibrary(
     array(
         'post_intro.invitation.student' => array(
             'state' => MetaWhatsAppTemplateAuthority::MAPPED,
-            'mapping' => array('name' => 'dzn_intro_completed_student_fa', 'language' => 'fa', 'source' => 'discovery'),
-            'primary' => array('name' => 'dzn_intro_completed_student_fa', 'status' => 'APPROVED', 'variable_order' => array('name', 'teacher', 'course', 'portal_url')),
+            'mapping' => array('name' => 'dzn_intro_completed_next_step_v1', 'language' => 'fa', 'source' => 'discovery'),
+            'primary' => array('name' => 'dzn_intro_completed_next_step_v1', 'status' => 'APPROVED', 'variable_order' => array('name', 'teacher', 'course', 'portal_url')),
         ),
         'booking.confirmed.student' => array(
             'state' => MetaWhatsAppTemplateAuthority::CONTRACT_MISMATCH,
             'mapping' => array('name' => '', 'language' => '', 'source' => 'discovery'),
-            'primary' => array('name' => 'dzn_intro_confirmed_student_fa', 'status' => 'APPROVED', 'variable_order' => array('name', 'teacher', 'course', 'when')),
+            'primary' => array('name' => 'dzn_intro_confirmed_v1', 'status' => 'APPROVED', 'variable_order' => array('name', 'teacher', 'course', 'when')),
         ),
         'booking.intro_reminder.student' => array(
             'state' => MetaWhatsAppTemplateAuthority::NOT_MAPPED,
-            'mapping' => array('name' => 'dzn_intro_reminder_student_fa', 'language' => 'fa', 'source' => 'manual'),
+            'mapping' => array('name' => 'dzn_intro_reminder_24h_v1', 'language' => 'fa', 'source' => 'manual'),
             'primary' => null,
         ),
         'lesson.reminder.student' => array(
             'state' => MetaWhatsAppTemplateAuthority::NOT_APPROVED,
             'mapping' => array('name' => '', 'language' => '', 'source' => 'discovery'),
-            'primary' => array('name' => 'dzn_class_reminder_student_fa', 'status' => 'PENDING', 'variable_order' => array()),
+            'primary' => array('name' => 'dzn_class_reminder_v1', 'status' => 'PENDING', 'variable_order' => array()),
         ),
     )
 );

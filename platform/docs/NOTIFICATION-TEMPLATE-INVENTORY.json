@@ -1,5 +1,5 @@
 {
-    "generated_at": "2026-12-09T14:53:54+00:00",
+    "generated_at": "2026-12-09T15:33:40+00:00",
     "catalogue_version": "2026-12-04.2",
     "source": "platform/src/Integrations/Notifications/NotificationCatalogue.php + MetaWhatsAppTemplateRegistry.php",
     "scope": "Repository source of truth. Published versions, prepared drafts and Meta approval rows are live WordPress data and are listed under live_checks_outstanding.",
@@ -51,117 +51,123 @@
     "whatsapp_routes_without_registry_mapping": [],
     "whatsapp_registry": [
         {
-            "provider_template": "dzn_intro_confirmed_student_fa",
+            "provider_template": "dzn_intro_confirmed_v1",
             "event_key": "booking.confirmed.student",
             "audience": "student",
             "variable_order": [
                 "name",
-                "teacher",
                 "course",
-                "when"
+                "teacher",
+                "when",
+                "portal_url"
             ]
         },
         {
-            "provider_template": "dzn_intro_confirmed_student_en",
+            "provider_template": "dzn_intro_confirmed_v1",
             "event_key": "booking.confirmed.student",
             "audience": "student",
             "variable_order": [
                 "name",
-                "teacher",
                 "course",
-                "when"
-            ]
-        },
-        {
-            "provider_template": "dzn_intro_reminder_student_fa",
-            "event_key": "booking.intro_reminder.student",
-            "audience": "student",
-            "variable_order": [
-                "name",
                 "teacher",
-                "instrument",
-                "when"
-            ]
-        },
-        {
-            "provider_template": "dzn_intro_reminder_student_en",
-            "event_key": "booking.intro_reminder.student",
-            "audience": "student",
-            "variable_order": [
-                "name",
-                "teacher",
-                "instrument",
-                "when"
-            ]
-        },
-        {
-            "provider_template": "dzn_intro_completed_student_fa",
-            "event_key": "post_intro.invitation.student",
-            "audience": "student",
-            "variable_order": [
-                "name",
-                "teacher",
-                "course",
+                "when",
                 "portal_url"
             ]
         },
         {
-            "provider_template": "dzn_intro_completed_student_en",
-            "event_key": "post_intro.invitation.student",
+            "provider_template": "dzn_intro_reminder_24h_v1",
+            "event_key": "booking.intro_reminder.student",
             "audience": "student",
             "variable_order": [
                 "name",
-                "teacher",
                 "course",
+                "teacher",
+                "when",
                 "portal_url"
             ]
         },
         {
-            "provider_template": "dzn_intro_followup_student_fa",
+            "provider_template": "dzn_intro_reminder_24h_v1",
+            "event_key": "booking.intro_reminder.student",
+            "audience": "student",
+            "variable_order": [
+                "name",
+                "course",
+                "teacher",
+                "when",
+                "portal_url"
+            ]
+        },
+        {
+            "provider_template": "dzn_intro_completed_next_step_v1",
+            "event_key": "post_intro.invitation.student",
+            "audience": "student",
+            "variable_order": [
+                "name",
+                "course",
+                "teacher",
+                "portal_url"
+            ]
+        },
+        {
+            "provider_template": "dzn_intro_completed_next_step_v1",
+            "event_key": "post_intro.invitation.student",
+            "audience": "student",
+            "variable_order": [
+                "name",
+                "course",
+                "teacher",
+                "portal_url"
+            ]
+        },
+        {
+            "provider_template": "dzn_intro_waiting_conversion_v1",
             "event_key": "post_intro.survey.student",
             "audience": "student",
             "variable_order": [
                 "name",
-                "teacher",
                 "course",
-                "survey_url"
+                "teacher",
+                "portal_url"
             ]
         },
         {
-            "provider_template": "dzn_intro_followup_student_en",
+            "provider_template": "dzn_intro_waiting_conversion_v1",
             "event_key": "post_intro.survey.student",
             "audience": "student",
             "variable_order": [
                 "name",
-                "teacher",
                 "course",
-                "survey_url"
+                "teacher",
+                "portal_url"
             ]
         },
         {
-            "provider_template": "dzn_class_reminder_student_fa",
+            "provider_template": "dzn_class_reminder_v1",
             "event_key": "lesson.reminder.student",
             "audience": "student",
             "variable_order": [
                 "name",
                 "course",
                 "teacher",
-                "when"
+                "when",
+                "portal_url"
             ]
         },
         {
-            "provider_template": "dzn_class_reminder_student_en",
+            "provider_template": "dzn_class_reminder_v1",
             "event_key": "lesson.reminder.student",
             "audience": "student",
             "variable_order": [
                 "name",
                 "course",
                 "teacher",
-                "when"
+                "when",
+                "portal_url"
             ]
         },
         {
-            "provider_template": "dzn_renewal_14d_student_fa",
+            "provider_template": "dzn_term_renewal_14_days_v1",
             "event_key": "renewal.reminder_14d.student",
             "audience": "student",
             "variable_order": [
@@ -172,7 +178,7 @@
             ]
         },
         {
-            "provider_template": "dzn_renewal_14d_student_en",
+            "provider_template": "dzn_term_renewal_14_days_v1",
             "event_key": "renewal.reminder_14d.student",
             "audience": "student",
             "variable_order": [
@@ -183,7 +189,7 @@
             ]
         },
         {
-            "provider_template": "dzn_renewal_7d_student_fa",
+            "provider_template": "dzn_term_renewal_7_days_v1",
             "event_key": "renewal.reminder_7d.student",
             "audience": "student",
             "variable_order": [
@@ -194,7 +200,7 @@
             ]
         },
         {
-            "provider_template": "dzn_renewal_7d_student_en",
+            "provider_template": "dzn_term_renewal_7_days_v1",
             "event_key": "renewal.reminder_7d.student",
             "audience": "student",
             "variable_order": [
@@ -205,29 +211,27 @@
             ]
         },
         {
-            "provider_template": "dzn_renewal_due_student_fa",
+            "provider_template": "dzn_term_renewal_today_v1",
             "event_key": "renewal.reminder_due.student",
             "audience": "student",
             "variable_order": [
                 "name",
                 "course",
-                "term_end_date",
                 "payment_url"
             ]
         },
         {
-            "provider_template": "dzn_renewal_due_student_en",
+            "provider_template": "dzn_term_renewal_today_v1",
             "event_key": "renewal.reminder_due.student",
             "audience": "student",
             "variable_order": [
                 "name",
                 "course",
-                "term_end_date",
                 "payment_url"
             ]
         },
         {
-            "provider_template": "dzn_term_expired_student_fa",
+            "provider_template": "dzn_term_expired_v1",
             "event_key": "renewal.term_lapsed.student",
             "audience": "student",
             "variable_order": [
@@ -237,7 +241,7 @@
             ]
         },
         {
-            "provider_template": "dzn_term_expired_student_en",
+            "provider_template": "dzn_term_expired_v1",
             "event_key": "renewal.term_lapsed.student",
             "audience": "student",
             "variable_order": [
@@ -247,24 +251,26 @@
             ]
         },
         {
-            "provider_template": "dzn_admin_intro_request_fa",
+            "provider_template": "dzn_admin_new_intro_v1",
             "event_key": "booking.submitted.admin",
             "audience": "admin",
             "variable_order": [
                 "learner_name",
-                "instrument",
+                "course",
                 "requested_time",
+                "booking_reference",
                 "queue_url"
             ]
         },
         {
-            "provider_template": "dzn_admin_intro_request_en",
+            "provider_template": "dzn_admin_new_intro_v1",
             "event_key": "booking.submitted.admin",
             "audience": "admin",
             "variable_order": [
                 "learner_name",
-                "instrument",
+                "course",
                 "requested_time",
+                "booking_reference",
                 "queue_url"
             ]
         }
@@ -758,7 +764,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "dzn_intro_confirmed_student_fa",
+                "whatsapp_registry_name": "dzn_intro_confirmed_v1",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": null,
                 "sms_state": "unsupported"
@@ -814,7 +820,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "dzn_intro_reminder_student_fa",
+                "whatsapp_registry_name": "dzn_intro_reminder_24h_v1",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": null,
                 "sms_state": "unsupported"
@@ -1061,7 +1067,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "dzn_admin_intro_request_fa",
+                "whatsapp_registry_name": "dzn_admin_new_intro_v1",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": null,
                 "sms_state": "unsupported"
@@ -1668,7 +1674,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "dzn_class_reminder_student_fa",
+                "whatsapp_registry_name": "dzn_class_reminder_v1",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": null,
                 "sms_state": "unsupported"
@@ -1859,7 +1865,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "dzn_intro_completed_student_fa",
+                "whatsapp_registry_name": "dzn_intro_completed_next_step_v1",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": null,
                 "sms_state": "unsupported"
@@ -1915,7 +1921,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "dzn_intro_followup_student_fa",
+                "whatsapp_registry_name": "dzn_intro_waiting_conversion_v1",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": null,
                 "sms_state": "unsupported"
@@ -2196,7 +2202,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "dzn_renewal_14d_student_fa",
+                "whatsapp_registry_name": "dzn_term_renewal_14_days_v1",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": null,
                 "sms_state": "unsupported"
@@ -2252,7 +2258,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "dzn_renewal_7d_student_fa",
+                "whatsapp_registry_name": "dzn_term_renewal_7_days_v1",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": null,
                 "sms_state": "unsupported"
@@ -2308,7 +2314,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "dzn_renewal_due_student_fa",
+                "whatsapp_registry_name": "dzn_term_renewal_today_v1",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": null,
                 "sms_state": "unsupported"
@@ -2364,7 +2370,7 @@
                 }
             },
             "provider": {
-                "whatsapp_registry_name": "dzn_term_expired_student_fa",
+                "whatsapp_registry_name": "dzn_term_expired_v1",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": null,
                 "sms_state": "unsupported"

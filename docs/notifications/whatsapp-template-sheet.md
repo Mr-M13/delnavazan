@@ -16,19 +16,21 @@ Teacher event are not eligible for WhatsApp. Teacher notices are SMS-only throug
 
 | Event key | Template (fa / en) | Audience |
 |---|---|---|
-| `booking.confirmed.student` | `dzn_intro_confirmed_student` | Student |
-| `booking.intro_reminder.student` | `dzn_intro_reminder_student` | Student |
-| `post_intro.invitation.student` | `dzn_intro_completed_student` | Student |
-| `post_intro.survey.student` | `dzn_intro_followup_student` | Student |
-| `lesson.reminder.student` | `dzn_class_reminder_student` | Student |
-| `renewal.reminder_14d.student` | `dzn_renewal_14d_student` | Student |
-| `renewal.reminder_7d.student` | `dzn_renewal_7d_student` | Student |
-| `renewal.reminder_due.student` | `dzn_renewal_due_student` | Student |
-| `renewal.term_lapsed.student` | `dzn_term_expired_student` | Student |
-| `booking.submitted.admin` | `dzn_admin_intro_request` | Administrator |
+| `booking.confirmed.student` | `dzn_intro_confirmed_v1` | Student |
+| `booking.intro_reminder.student` | `dzn_intro_reminder_24h_v1` | Student |
+| `post_intro.invitation.student` | `dzn_intro_completed_next_step_v1` | Student |
+| `post_intro.survey.student` | `dzn_intro_waiting_conversion_v1` | Student |
+| `lesson.reminder.student` | `dzn_class_reminder_v1` | Student |
+| `renewal.reminder_14d.student` | `dzn_term_renewal_14_days_v1` | Student |
+| `renewal.reminder_7d.student` | `dzn_term_renewal_7_days_v1` | Student |
+| `renewal.reminder_due.student` | `dzn_term_renewal_today_v1` | Student |
+| `renewal.term_lapsed.student` | `dzn_term_expired_v1` | Student |
+| `booking.submitted.admin` | `dzn_admin_new_intro_v1` | Administrator |
 
-Locales use Meta language codes `fa` and `en`. The survey template is the only Marketing template;
-all others are Utility. Meta approval is external evidence and is never assumed.
+Locales use Meta language codes `fa` and `en`; the same reviewed name is submitted once per language.
+All ten templates are Utility. The confirmation carries no button; only the 24-hour reminder carries the
+single static Quick Reply `لغو کلاس آشنایی` / `Cancel intro lesson`. Meta approval is external
+evidence and is never assumed.
 
 ## Creation path (audited workflow)
 

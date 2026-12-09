@@ -117,26 +117,26 @@ exactly one APPROVED Utility row whose variable order matches the local contract
 
 | Provider template | Event | Audience | Variable order |
 |---|---|---|---|
-| `dzn_intro_confirmed_student_fa` | `booking.confirmed.student` | student | name, teacher, course, when |
-| `dzn_intro_confirmed_student_en` | `booking.confirmed.student` | student | name, teacher, course, when |
-| `dzn_intro_reminder_student_fa` | `booking.intro_reminder.student` | student | name, teacher, instrument, when |
-| `dzn_intro_reminder_student_en` | `booking.intro_reminder.student` | student | name, teacher, instrument, when |
-| `dzn_intro_completed_student_fa` | `post_intro.invitation.student` | student | name, teacher, course, portal_url |
-| `dzn_intro_completed_student_en` | `post_intro.invitation.student` | student | name, teacher, course, portal_url |
-| `dzn_intro_followup_student_fa` | `post_intro.survey.student` | student | name, teacher, course, survey_url |
-| `dzn_intro_followup_student_en` | `post_intro.survey.student` | student | name, teacher, course, survey_url |
-| `dzn_class_reminder_student_fa` | `lesson.reminder.student` | student | name, course, teacher, when |
-| `dzn_class_reminder_student_en` | `lesson.reminder.student` | student | name, course, teacher, when |
-| `dzn_renewal_14d_student_fa` | `renewal.reminder_14d.student` | student | name, course, term_end_date, payment_url |
-| `dzn_renewal_14d_student_en` | `renewal.reminder_14d.student` | student | name, course, term_end_date, payment_url |
-| `dzn_renewal_7d_student_fa` | `renewal.reminder_7d.student` | student | name, course, term_end_date, payment_url |
-| `dzn_renewal_7d_student_en` | `renewal.reminder_7d.student` | student | name, course, term_end_date, payment_url |
-| `dzn_renewal_due_student_fa` | `renewal.reminder_due.student` | student | name, course, term_end_date, payment_url |
-| `dzn_renewal_due_student_en` | `renewal.reminder_due.student` | student | name, course, term_end_date, payment_url |
-| `dzn_term_expired_student_fa` | `renewal.term_lapsed.student` | student | name, course, portal_url |
-| `dzn_term_expired_student_en` | `renewal.term_lapsed.student` | student | name, course, portal_url |
-| `dzn_admin_intro_request_fa` | `booking.submitted.admin` | admin | learner_name, instrument, requested_time, queue_url |
-| `dzn_admin_intro_request_en` | `booking.submitted.admin` | admin | learner_name, instrument, requested_time, queue_url |
+| `dzn_intro_confirmed_v1` | `booking.confirmed.student` | student | name, course, teacher, when, portal_url |
+| `dzn_intro_confirmed_v1` | `booking.confirmed.student` | student | name, course, teacher, when, portal_url |
+| `dzn_intro_reminder_24h_v1` | `booking.intro_reminder.student` | student | name, course, teacher, when, portal_url |
+| `dzn_intro_reminder_24h_v1` | `booking.intro_reminder.student` | student | name, course, teacher, when, portal_url |
+| `dzn_intro_completed_next_step_v1` | `post_intro.invitation.student` | student | name, course, teacher, portal_url |
+| `dzn_intro_completed_next_step_v1` | `post_intro.invitation.student` | student | name, course, teacher, portal_url |
+| `dzn_intro_waiting_conversion_v1` | `post_intro.survey.student` | student | name, course, teacher, portal_url |
+| `dzn_intro_waiting_conversion_v1` | `post_intro.survey.student` | student | name, course, teacher, portal_url |
+| `dzn_class_reminder_v1` | `lesson.reminder.student` | student | name, course, teacher, when, portal_url |
+| `dzn_class_reminder_v1` | `lesson.reminder.student` | student | name, course, teacher, when, portal_url |
+| `dzn_term_renewal_14_days_v1` | `renewal.reminder_14d.student` | student | name, course, term_end_date, payment_url |
+| `dzn_term_renewal_14_days_v1` | `renewal.reminder_14d.student` | student | name, course, term_end_date, payment_url |
+| `dzn_term_renewal_7_days_v1` | `renewal.reminder_7d.student` | student | name, course, term_end_date, payment_url |
+| `dzn_term_renewal_7_days_v1` | `renewal.reminder_7d.student` | student | name, course, term_end_date, payment_url |
+| `dzn_term_renewal_today_v1` | `renewal.reminder_due.student` | student | name, course, payment_url |
+| `dzn_term_renewal_today_v1` | `renewal.reminder_due.student` | student | name, course, payment_url |
+| `dzn_term_expired_v1` | `renewal.term_lapsed.student` | student | name, course, portal_url |
+| `dzn_term_expired_v1` | `renewal.term_lapsed.student` | student | name, course, portal_url |
+| `dzn_admin_new_intro_v1` | `booking.submitted.admin` | admin | learner_name, course, requested_time, booking_reference, queue_url |
+| `dzn_admin_new_intro_v1` | `booking.submitted.admin` | admin | learner_name, course, requested_time, booking_reference, queue_url |
 
 Events offering WhatsApp with no registry entry (0): none.
 

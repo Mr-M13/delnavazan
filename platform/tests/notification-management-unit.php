@@ -457,7 +457,7 @@ namespace {
 
     $metaName = \Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateRegistry::nameForEvent($event, 'fa-IR');
     $GLOBALS['dzn_test_options'][\Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateAuthority::OPTION] = array(
-        $metaName . '|fa' => array('status' => 'APPROVED', 'parameter_count' => 4, 'category' => 'UTILITY', 'verified_at' => '2026-11-01 00:00:00'),
+        $metaName . '|fa' => array('status' => 'APPROVED', 'parameter_count' => count(\Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateRegistry::variableOrder($event)), 'category' => 'UTILITY', 'verified_at' => '2026-11-01 00:00:00'),
     );
     $library->saveProviderMapping($event, 'whatsapp', 'fa-IR', $metaName, 'fa');
     $mapped = $library->status($event, 'whatsapp', 'fa-IR');

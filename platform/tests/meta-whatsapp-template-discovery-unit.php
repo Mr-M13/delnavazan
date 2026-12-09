@@ -34,7 +34,7 @@ if($authority->resolve('post_intro.survey.student','fa-IR')['state']!==\Delnavaz
 if($authority->resolve('booking.submitted.admin','en')['state']!==\Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateAuthority::MAPPED)throw new RuntimeException('English reviewed row did not map');
 if(MetaWhatsAppTemplateDiscoveryService::parameterCount(array(array('type'=>'BODY','text'=>'سلام {{1}} {{2}} پایان')))!==2)throw new RuntimeException('body parameter count failed');
 if(MetaWhatsAppTemplateDiscoveryService::parameterCount(array(array('type'=>'BODY','text'=>'بدون پارامتر')))!==0)throw new RuntimeException('static body must count zero parameters');
-$missing=array_values(array_filter($templates,static fn(array $t):bool=>!str_starts_with((string)$t['name'],'dzn_class_reminder_student')));
+$missing=array_values(array_filter($templates,static fn(array $t):bool=>!str_starts_with((string)$t['name'],'dzn_class_reminder_v1')));
 $missingHttp=function(string $url,array $args)use($missing):array{return array('code'=>200,'body'=>json_encode(array('data'=>$missing)));};
 $second=(new MetaWhatsAppTemplateDiscoveryService(new DznMetaDiscoverySettings(),$missingHttp))->refresh();
 if($second['not_created']!==2)throw new RuntimeException('a reviewed template missing at Meta must be reported as not created');

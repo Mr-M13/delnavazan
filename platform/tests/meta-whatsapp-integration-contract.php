@@ -95,8 +95,8 @@ $seen=array();
 foreach((array)$manifest['templates'] as $template){
     $name=(string)($template['name']??'');$eventKey=(string)($template['event_key']??'');$locale=(string)($template['locale']??'');$language=(string)($template['language']??'');
     $fail('manifest template name/event/locale are complete: '.$name,$name!==''&&$eventKey!==''&&$locale!==''&&$language!=='');
-    if(isset($seen[$name]))throw new RuntimeException('Meta WhatsApp integration contract failed: duplicate manifest name '.$name);
-    $seen[$name]=$eventKey;
+    if(isset($seen[$name.'|'.$language]))throw new RuntimeException('Meta WhatsApp integration contract failed: duplicate manifest name/language '.$name.' '.$language);
+    $seen[$name.'|'.$language]=$eventKey;
     if($name!==MetaWhatsAppTemplateRegistry::nameForEvent($eventKey,$locale))throw new RuntimeException('Meta WhatsApp integration contract failed: manifest/registry name mismatch for '.$name);
     if($language!==MetaWhatsAppTemplateRegistry::language($locale))throw new RuntimeException('Meta WhatsApp integration contract failed: manifest/registry language mismatch for '.$name);
     if(!in_array($eventKey,$allow,true))throw new RuntimeException('Meta WhatsApp integration contract failed: manifest event is not allowlisted: '.$eventKey);
@@ -117,6 +117,6 @@ foreach((array)$manifest['templates'] as $template){
     if(!in_array($category,array('UTILITY','MARKETING'),true))throw new RuntimeException('Meta WhatsApp integration contract failed: invalid category for '.$name);
 }
 foreach(MetaWhatsAppTemplateRegistry::definitions() as $definition){
-    if(!isset($seen[$definition['name']]))throw new RuntimeException('Meta WhatsApp integration contract failed: registry contract missing from manifest: '.$definition['name']);
+    if(!isset($seen[$definition['name'].'|'.$definition['language']]))throw new RuntimeException('Meta WhatsApp integration contract failed: registry contract missing from manifest: '.$definition['name'].' '.$definition['language']);
 }
 echo "Meta WhatsApp Cloud API integration contract passed\n";

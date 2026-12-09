@@ -305,7 +305,9 @@ final class PortalAuthenticatedReadService {
                 $kind === 'teacher' ? 'teacher_portal' : 'student_portal',
                 'lesson',
                 (int) $id,
-                $principal
+                $principal,
+                null,
+                $this->principals
             );
         }
         // Older staff-entered classes are a separate, read-only compatibility projection. They
@@ -390,7 +392,7 @@ final class PortalAuthenticatedReadService {
                 $rows[] = $this->legacyEnrolmentFor($studentId, (int) $id);
                 continue;
             }
-            $rows[] = PortalAccessPolicy::assertObject('student_portal', 'enrolment', (int) $id, $principal);
+            $rows[] = PortalAccessPolicy::assertObject('student_portal', 'enrolment', (int) $id, $principal, null, $this->principals);
         }
         return $rows;
     }
@@ -467,7 +469,7 @@ final class PortalAuthenticatedReadService {
         self::assertDbRead();
         $rows = array();
         foreach ((array) $ids as $enrolmentId) {
-            $rows[] = PortalAccessPolicy::assertObject('teacher_portal', 'assignment', (int) $enrolmentId, $principal);
+            $rows[] = PortalAccessPolicy::assertObject('teacher_portal', 'assignment', (int) $enrolmentId, $principal, null, $this->principals);
         }
         return $rows;
     }

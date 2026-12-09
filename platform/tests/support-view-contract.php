@@ -63,6 +63,15 @@ $fail( str_contains( $readService, '__construct(?PortalPrincipalResolver $princi
 $fail( substr_count( $readService, '$this->principals->resolve(' ) === 2, 'Both portal reads must use the injected resolver' );
 $fail( str_contains( $readService, '$this->principals->wordpressUserId()' ), 'The read service must derive the user id from the resolver' );
 
+/* The owner ports re-prove ownership against the acting WP user, so a support
+   read must present the target's WP user id — otherwise the administrator\'s
+   unlinked user id fails the very ownership proof the student passes. */
+$policy = $read( 'src/Portals/PortalOwnerPorts.php' );
+$fail( str_contains( $policy, '?PortalPrincipalResolver $principals=null' ), 'PortalAccessPolicy::assertObject must accept the read resolver' );
+$fail( str_contains( $policy, '$subjectUserId=$principals!==null?$principals->wordpressUserId():' ), 'The access-policy subject must use the resolver user id' );
+$fail( str_contains( $policy, "user_can(\$subjectUserId,'dzn_view_own_portal_schedule')" ), 'The Teacher schedule check must use the subject user id' );
+$fail( preg_match_all( '/assertObject\\([^;]*?\\$this->principals/s', $readService ) === 3, 'Every access-policy proof in the read service must carry the support resolver' );
+
 /* Start and exit are administrator-only, nonce-protected POST commands. */
 $fail( str_contains( $controller, "START = 'dzn_support_view_start'" ) && str_contains( $controller, "END = 'dzn_support_view_end'" ), 'Both support commands must be named' );
 $fail( str_contains( $controller, 'admin_post_' ), 'Both commands must be registered as admin-post actions' );

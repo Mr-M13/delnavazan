@@ -12,12 +12,30 @@ final class RegionalPricingRule {
     public const INTRO_PAID = 'paid';
     public const INTRO_MODES = array(self::INTRO_FREE, self::INTRO_PAID);
 
-    /** Preserved Delnavazan region → currency mapping. */
+    /**
+     * Region → currency mapping.
+     *
+     * The original six regions are unchanged. The additional regions are the major currencies
+     * a Student can actually hold an account in; every other country keeps the documented USD
+     * default. A region added here still needs its administrator-entered price, and until that
+     * price exists the price lookups fall back to the USD default instead of failing.
+     */
     public const REGIONS = array(
         'AU' => 'AUD', 'NZ' => 'NZD', 'US' => 'USD', 'CA' => 'CAD', 'EU' => 'EUR', 'GB' => 'GBP',
+        'SE' => 'SEK', 'NO' => 'NOK', 'DK' => 'DKK', 'CH' => 'CHF',
+        'PL' => 'PLN', 'CZ' => 'CZK', 'HU' => 'HUF', 'RO' => 'RON',
+        'JP' => 'JPY', 'KR' => 'KRW', 'CN' => 'CNY', 'HK' => 'HKD', 'SG' => 'SGD', 'IN' => 'INR',
+        'AE' => 'AED', 'SA' => 'SAR', 'IL' => 'ILS', 'TR' => 'TRY',
+        'ZA' => 'ZAR', 'BR' => 'BRL', 'MX' => 'MXN',
     );
 
-    public const CURRENCIES = array('AUD', 'NZD', 'USD', 'CAD', 'EUR', 'GBP', 'TOM');
+    public const CURRENCIES = array(
+        'AUD', 'NZD', 'USD', 'CAD', 'EUR', 'GBP',
+        'SEK', 'NOK', 'DKK', 'CHF', 'PLN', 'CZK', 'HUF', 'RON',
+        'JPY', 'KRW', 'CNY', 'HKD', 'SGD', 'INR',
+        'AED', 'SAR', 'ILS', 'TRY', 'ZAR', 'BRL', 'MXN',
+        'TOM',
+    );
 
     public const REGION_LABELS = array(
         'AU' => array('fa' => 'استرالیا', 'en' => 'Australia'),
@@ -26,16 +44,62 @@ final class RegionalPricingRule {
         'CA' => array('fa' => 'کانادا', 'en' => 'Canada'),
         'EU' => array('fa' => 'منطقهٔ یورو', 'en' => 'Euro area'),
         'GB' => array('fa' => 'بریتانیا', 'en' => 'United Kingdom'),
+        'SE' => array('fa' => 'سوئد', 'en' => 'Sweden'),
+        'NO' => array('fa' => 'نروژ', 'en' => 'Norway'),
+        'DK' => array('fa' => 'دانمارک', 'en' => 'Denmark'),
+        'CH' => array('fa' => 'سوئیس', 'en' => 'Switzerland'),
+        'PL' => array('fa' => 'لهستان', 'en' => 'Poland'),
+        'CZ' => array('fa' => 'جمهوری چک', 'en' => 'Czechia'),
+        'HU' => array('fa' => 'مجارستان', 'en' => 'Hungary'),
+        'RO' => array('fa' => 'رومانی', 'en' => 'Romania'),
+        'JP' => array('fa' => 'ژاپن', 'en' => 'Japan'),
+        'KR' => array('fa' => 'کرهٔ جنوبی', 'en' => 'South Korea'),
+        'CN' => array('fa' => 'چین', 'en' => 'China'),
+        'HK' => array('fa' => 'هنگ‌کنگ', 'en' => 'Hong Kong'),
+        'SG' => array('fa' => 'سنگاپور', 'en' => 'Singapore'),
+        'IN' => array('fa' => 'هند', 'en' => 'India'),
+        'AE' => array('fa' => 'امارات', 'en' => 'United Arab Emirates'),
+        'SA' => array('fa' => 'عربستان سعودی', 'en' => 'Saudi Arabia'),
+        'IL' => array('fa' => 'اسرائیل', 'en' => 'Israel'),
+        'TR' => array('fa' => 'ترکیه', 'en' => 'Türkiye'),
+        'ZA' => array('fa' => 'آفریقای جنوبی', 'en' => 'South Africa'),
+        'BR' => array('fa' => 'برزیل', 'en' => 'Brazil'),
+        'MX' => array('fa' => 'مکزیک', 'en' => 'Mexico'),
     );
 
-    /** Preserved country-to-region mapping; country is only an input to region selection. */
+    /** Country-to-region mapping; country is only an input to region selection. */
     public const COUNTRY_TO_REGION = array(
         'AU' => 'AU', 'NZ' => 'NZ', 'US' => 'US', 'CA' => 'CA', 'GB' => 'GB',
         'DE' => 'EU', 'FR' => 'EU', 'NL' => 'EU', 'ES' => 'EU', 'IT' => 'EU',
         'AT' => 'EU', 'BE' => 'EU', 'IE' => 'EU', 'PT' => 'EU', 'FI' => 'EU',
         'GR' => 'EU', 'LU' => 'EU', 'CY' => 'EU', 'SK' => 'EU', 'SI' => 'EU',
-        'EE' => 'EU', 'LV' => 'EU', 'LT' => 'EU',
+        'EE' => 'EU', 'LV' => 'EU', 'LT' => 'EU', 'BG' => 'EU', 'HR' => 'EU', 'MT' => 'EU',
+        'SE' => 'SE', 'NO' => 'NO', 'SJ' => 'NO', 'DK' => 'DK', 'GL' => 'DK', 'FO' => 'DK',
+        'CH' => 'CH', 'LI' => 'CH',
+        'PL' => 'PL', 'CZ' => 'CZ', 'HU' => 'HU', 'RO' => 'RO',
+        'JP' => 'JP', 'KR' => 'KR', 'CN' => 'CN', 'HK' => 'HK', 'SG' => 'SG', 'IN' => 'IN',
+        'AE' => 'AE', 'SA' => 'SA', 'IL' => 'IL', 'TR' => 'TR',
+        'ZA' => 'ZA', 'BR' => 'BR', 'MX' => 'MX',
     );
+
+    /**
+     * Indicative currency units per one Australian dollar.
+     *
+     * This table exists only to prefill a suggested standard price for a region the operator has
+     * not priced yet. It never converts or prices an offer: the saved administrator amount is the
+     * only value the platform charges, and the operator reviews every prefill before saving.
+     */
+    public const AUD_TO_CURRENCY = array(
+        'AUD' => 1.0, 'NZD' => 1.09, 'USD' => 0.66, 'CAD' => 0.90, 'EUR' => 0.60, 'GBP' => 0.51,
+        'SEK' => 6.85, 'NOK' => 7.15, 'DKK' => 4.45, 'CHF' => 0.565,
+        'PLN' => 2.62, 'CZK' => 15.2, 'HUF' => 238.0, 'RON' => 3.02,
+        'JPY' => 99.0, 'KRW' => 905.0, 'CNY' => 4.76, 'HKD' => 5.14, 'SGD' => 0.88, 'INR' => 55.5,
+        'AED' => 2.42, 'SAR' => 2.47, 'ILS' => 2.47, 'TRY' => 23.5,
+        'ZAR' => 12.2, 'BRL' => 3.45, 'MXN' => 12.1,
+    );
+
+    /** The Australian-dollar amount every suggested regional price is anchored to. */
+    public const SUGGESTED_AUD_ANCHOR = 275.0;
 
     /**
      * The currency a country falls back to when it has no supported regional price.
@@ -54,6 +118,34 @@ final class RegionalPricingRule {
     /** Whether a stored country code names a supported price region. */
     public static function supportsCountry(string $country): bool {
         return isset(self::COUNTRY_TO_REGION[strtoupper(trim($country))]);
+    }
+
+    /**
+     * A suggested standard price for a region that has no administrator price yet.
+     *
+     * The amount is one AUD anchor converted at the indicative table above and rounded *up* to a
+     * round number, so the operator starts from a sane value instead of an empty box. The value is
+     * a suggestion only: nothing charges it until the operator saves it, and every saved region
+     * keeps the administrator's amount.
+     */
+    public static function suggestedStandardAmountMinor(string $currency): int {
+        $currency = self::currency($currency);
+        $rate = (float) (self::AUD_TO_CURRENCY[$currency] ?? 1.0);
+        $major = self::SUGGESTED_AUD_ANCHOR * $rate;
+        if ($major <= 0) return 0;
+        $step = self::suggestionStep($major);
+        $rounded = ceil($major / $step) * $step;
+        $digits = PricingMoney::minorDigits($currency);
+        $factor = 10 ** $digits;
+        return max(1, (int) round($rounded * $factor));
+    }
+
+    /** The rounding step for one suggested magnitude: 10, 100, 1,000 or 10,000 units. */
+    private static function suggestionStep(float $major): float {
+        if ($major < 1000.0) return 10.0;
+        if ($major < 10000.0) return 100.0;
+        if ($major < 100000.0) return 1000.0;
+        return 10000.0;
     }
 
     public static function region(string $regionCode): string {

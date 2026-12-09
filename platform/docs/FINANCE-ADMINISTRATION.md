@@ -35,6 +35,14 @@ Administrators type normal currency units. `PricingMoney::toMinor()` accepts Per
 grouping and decimal separators and refuses values that would require rounding. There is no automatic
 exchange-rate conversion; each region is configured manually.
 
+The region set covers the six original regions plus the major currencies (SEK, NOK, DKK, CHF, PLN,
+CZK, HUF, RON, JPY, KRW, CNY, HKD, SGD, INR, AED, SAR, ILS, TRY, ZAR, BRL, MXN). Every other country
+settles in the USD default. A region with no saved price is listed with a **suggested** amount built
+from the AUD reference price and rounded up to a round number; the suggestion is presentation data
+only and nothing charges it until the administrator saves the row. Until a supported region's price
+exists, an introductory or continuation quote for that country is priced from the USD default instead
+of failing or becoming free.
+
 `RegionalPricingService` is the only writer. It:
 
 1. validates region/currency/amount and the introductory mode;

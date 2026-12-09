@@ -37,11 +37,13 @@ namespace {
     use Delnavazan\Platform\Core\Application\Finance\Pricing\PricingMoney;
     use Delnavazan\Platform\Core\Application\Finance\Pricing\RegionalPricingRule;
     use Delnavazan\Platform\Core\Application\Finance\Pricing\RegionalPricingService;
+    use Delnavazan\Platform\Core\Application\CommercialRule;
 
     $root = dirname(__DIR__);
     require_once $root . '/src/Core/Application/Finance/Pricing/PricingMoney.php';
     require_once $root . '/src/Core/Application/Finance/Pricing/RegionalPricingRule.php';
     require_once $root . '/src/Core/Application/Finance/Pricing/IntroPricingService.php';
+    require_once $root . '/src/Core/Application/CommercialRule.php';
 
     $assert = static function (bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); };
     $throws = static function (callable $fn, string $message) use ($assert): void {
@@ -67,6 +69,10 @@ namespace {
     $assert(PricingMoney::fromMinor(4500000, 'TOM') === '4500000', 'Toman must present whole units');
     $assert(PricingMoney::format(9007199254740993, 'AUD') === 'A$90,071,992,547,409.93', 'Formatting must not lose precision above 2^53');
     $assert(PricingMoney::format(9007199254740993, 'TOM') === '9,007,199,254,740,993 Toman', 'Whole-unit formatting must group the exact integer');
+    $assert(PricingMoney::format(190000, 'SEK') === '1,900.00 kr', 'A suffix currency must present its unit after the amount');
+    $assert(PricingMoney::format(21000, 'SEK', true) === '۲۱۰.۰۰ kr', 'A suffix currency must keep the suffix in Persian presentation');
+    $assert(PricingMoney::format(28000, 'JPY') === '¥28,000', 'A zero-decimal currency must present whole units');
+    $assert(PricingMoney::format(67000, 'AED') === 'AED670.00', 'A currency without a short symbol must use its code as the prefix');
     $throws(static fn() => PricingMoney::toMinor('40.001', 'AUD'), 'Sub-minor precision must be refused, never rounded');
     $throws(static fn() => PricingMoney::toMinor('40.5', 'TOM'), 'Toman must refuse fractional units');
     $throws(static fn() => PricingMoney::toMinor('', 'AUD'), 'Empty price must be refused');
@@ -78,12 +84,33 @@ namespace {
     $assert(RegionalPricingRule::regionForCountry('AU') === 'AU', 'A directly supported country must keep its own region.');
     $assert(RegionalPricingRule::regionForCountry('de') === 'EU', 'A mapped euro country must resolve EU case-insensitively.');
     $assert(RegionalPricingRule::regionForCountry('IR') === 'US', 'A country without a linked price must fall back to US.');
-    $assert(RegionalPricingRule::regionForCountry('HR') === 'US', 'A country outside the linked map must fall back to US rather than invent a region.');
+    $assert(RegionalPricingRule::regionForCountry('HR') === 'EU', 'A country that adopted the euro must map to the euro region.');
+    $assert(RegionalPricingRule::regionForCountry('NG') === 'US', 'A country outside the linked map must fall back to US rather than invent a region.');
     $assert(RegionalPricingRule::regionForCountry('') === 'US', 'An empty country must fall back to US.');
     $assert(RegionalPricingRule::supportsCountry('AU') === true, 'A supported country must be recognised before a fallback.');
     $assert(RegionalPricingRule::supportsCountry('de') === true, 'A mapped euro country must be recognised case-insensitively.');
     $assert(RegionalPricingRule::supportsCountry('') === false, 'An empty country is not a supported region.');
     $assert(RegionalPricingRule::supportsCountry('IR') === false, 'A country without a linked price is not a supported region.');
+
+    // The catalogue and the regional price authority must never disagree about a region.
+    $assert(CommercialRule::REGIONS === RegionalPricingRule::REGIONS, 'The commercial region map must stay identical to the regional price authority.');
+    $assert(array_values(array_diff(RegionalPricingRule::CURRENCIES, CommercialRule::CURRENCIES)) === array('TOM'), 'The commercial currency list must expose every regional currency and no Toman.');
+
+    $assert(RegionalPricingRule::currencyForRegion('SE') === 'SEK', 'A major-currency region must resolve its own currency.');
+    $assert(RegionalPricingRule::regionForCountry('SE') === 'SE', 'A region with its own currency must keep its own region.');
+    $assert(RegionalPricingRule::regionForCountry('CH') === 'CH', 'Switzerland must price in CHF rather than the euro area.');
+    $assert(RegionalPricingRule::suggestedStandardAmountMinor('AUD') === 28000, 'The AUD suggestion must be the anchor rounded up to a round ten.');
+    $assert(RegionalPricingRule::suggestedStandardAmountMinor('JPY') === 28000, 'A zero-decimal suggestion must round in whole units.');
+    // Every suggestion is a round number and stays inside the Australian-dollar band the operator
+    // asked for, so a prefilled region can never land far outside the intended price.
+    foreach (RegionalPricingRule::REGIONS as $code => $currency) {
+        $minor = RegionalPricingRule::suggestedStandardAmountMinor($currency);
+        $major = (float) PricingMoney::fromMinor($minor, $currency);
+        $assert($minor > 0 && fmod(round($major), 10.0) === 0.0, 'A suggested price must end with a zero: ' . $code);
+        $rate = (float) (RegionalPricingRule::AUD_TO_CURRENCY[$currency] ?? 1.0);
+        $aud = $major / $rate;
+        $assert($aud >= 250.0 && $aud <= 300.0, 'A suggested price must stay inside the AUD 250-300 band: ' . $code);
+    }
 
     $free = RegionalPricingRule::standardPrice(array('region_code' => 'AU', 'currency' => 'AUD', 'standard_price' => '40.00', 'introductory_mode' => 'free'));
     $assert($free['standard_amount_minor'] === 4000 && $free['introductory_amount_minor'] === null, 'Free introduction carries no amount');
@@ -161,6 +188,12 @@ namespace {
     );
     $unmapped = ( new IntroPricingService() )->forBooking( 101 );
     $assert($unmapped['configured'] === true && $unmapped['mode'] === RegionalPricingRule::INTRO_PAID && $unmapped['amount_minor'] === 5000 && $unmapped['currency'] === 'USD' && $unmapped['region_code'] === 'US', 'An unmapped country must resolve the US/USD price region.');
+
+    // A newly supported currency has no administrator price yet. It must borrow the documented
+    // US default instead of turning a paid introduction into a free one.
+    $wpdb->snapshots[106] = array( array( 'id' => 906, 'country' => 'SE' ) );
+    $pricedByDefault = ( new IntroPricingService() )->forBooking( 106 );
+    $assert($pricedByDefault['configured'] === true && $pricedByDefault['currency'] === 'USD' && $pricedByDefault['region_code'] === 'US', 'A supported region without a saved price must fall back to the US default, never to a free introduction.');
 
     // A mapped country still resolves its exact regional authority, including a paid gate.
     $mapped = ( new IntroPricingService() )->forBooking( 102 );

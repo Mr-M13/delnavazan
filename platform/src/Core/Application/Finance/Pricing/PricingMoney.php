@@ -126,13 +126,24 @@ final class PricingMoney {
         // Group the exact decimal string; casting to float loses precision above 2^53.
         $grouped = (string) preg_replace('/\B(?=(\d{3})+(?!\d))/', ',', $whole);
         if ($fraction !== '') $grouped .= '.' . $fraction;
-        $symbols = array('AUD' => 'A$', 'NZD' => 'NZ$', 'USD' => 'US$', 'CAD' => 'C$', 'EUR' => '€', 'GBP' => '£', 'TOM' => 'تومان');
-        $symbol = $symbols[strtoupper($currency)] ?? strtoupper($currency);
+        $symbols = array(
+            'AUD' => 'A$', 'NZD' => 'NZ$', 'USD' => 'US$', 'CAD' => 'C$', 'EUR' => '€', 'GBP' => '£',
+            'SEK' => 'kr', 'NOK' => 'kr', 'DKK' => 'kr', 'CHF' => 'CHF', 'PLN' => 'zł', 'CZK' => 'Kč',
+            'HUF' => 'Ft', 'RON' => 'lei', 'JPY' => '¥', 'KRW' => '₩', 'CNY' => 'CN¥', 'HKD' => 'HK$',
+            'SGD' => 'S$', 'INR' => '₹', 'AED' => 'AED', 'SAR' => 'SAR', 'ILS' => '₪', 'TRY' => '₺',
+            'ZAR' => 'R', 'BRL' => 'R$', 'MXN' => 'MX$', 'TOM' => 'تومان',
+        );
+        // Nordic and Central-European currencies are written after the amount, not before it.
+        $suffix = array('SEK', 'NOK', 'DKK', 'PLN', 'CZK', 'HUF', 'RON');
+        $code = strtoupper($currency);
+        $symbol = $symbols[$code] ?? $code;
+        $unit = in_array($code, $suffix, true) ? $grouped . ' ' . $symbol : $symbol . $grouped;
         if ($persian) {
             $persianDigits = array('0' => '۰', '1' => '۱', '2' => '۲', '3' => '۳', '4' => '۴', '5' => '۵', '6' => '۶', '7' => '۷', '8' => '۸', '9' => '۹');
             $grouped = strtr($grouped, $persianDigits);
-            return strtoupper($currency) === 'TOM' ? $grouped . ' تومان' : $symbol . $grouped;
+            if ($code === 'TOM') return $grouped . ' تومان';
+            return in_array($code, $suffix, true) ? $grouped . ' ' . $symbol : $symbol . $grouped;
         }
-        return strtoupper($currency) === 'TOM' ? $grouped . ' Toman' : $symbol . $grouped;
+        return $code === 'TOM' ? $grouped . ' Toman' : $unit;
     }
 }

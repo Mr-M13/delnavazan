@@ -517,8 +517,26 @@ final class StudentWorkspaceReadService {
             ? (int) $row->current_term_completed . ' completed · ' . max(0, (int) $row->current_term_allocation - (int) $row->current_term_completed - (int) ($row->current_term_cancelled ?? 0)) . ' remaining'
             : 'No entitled term';
         $row->renewal_label = $this->renewalLabel($row->renewal_state, $row->renewal_at);
-        $row->payment_status = $this->paymentState((string) ($row->payment_offer_state ?? ''), (int) ($row->payment_outstanding_minor ?? 0), (int) ($row->payment_paid_minor ?? 0), $row->payment_due_at, (string) ($row->payment_plan_kind ?? ''));
-        $row->payment_label = $this->paymentLabel($row->payment_status, (int) $row->payment_outstanding_minor, (string) ($row->payment_currency ?? ''), $row->payment_due_at, (string) ($row->payment_plan_kind ?? ''));
+        // A live commercial plan owns the column whenever it owes money. If it does not, the
+        // introductory fee is the debt the Student actually has to settle, and the previous
+        // version of this row reported "No payment due" while the portal asked them to pay.
+        $paymentOutstanding = (int) ($row->payment_outstanding_minor ?? 0);
+        $paymentOfferState = (string) ($row->payment_offer_state ?? '');
+        $paymentPaid = (int) ($row->payment_paid_minor ?? 0);
+        $paymentDue = $row->payment_due_at ?? null;
+        $paymentCurrency = (string) ($row->payment_currency ?? '');
+        $paymentPlan = (string) ($row->payment_plan_kind ?? '');
+        $introOutstanding = (int) ($row->intro_payment_outstanding_minor ?? 0);
+        if ($paymentOutstanding <= 0 && $introOutstanding > 0) {
+            $paymentOfferState = 'introductory';
+            $paymentOutstanding = $introOutstanding;
+            $paymentPaid = 0;
+            $paymentDue = $row->intro_payment_due_at ?? null;
+            $paymentCurrency = (string) ($row->intro_payment_currency ?? '');
+            $paymentPlan = 'introductory';
+        }
+        $row->payment_status = $this->paymentState($paymentOfferState, $paymentOutstanding, $paymentPaid, $paymentDue === null ? null : (string) $paymentDue, $paymentPlan);
+        $row->payment_label = $this->paymentLabel($row->payment_status, $paymentOutstanding, $paymentCurrency, $paymentDue === null ? null : (string) $paymentDue, $paymentPlan);
         $row->absence_label = (int) $row->absence_count . ' reported · ' . (int) ($row->no_show_count ?? 0) . ' no-show · ' . $this->replacementSummary((int) ($row->current_term_id ?? 0), (int) ($row->current_term_replacement_allowance ?? 0), (int) ($row->current_term_replacement_count ?? 0));
         $failed = (int) $row->notification_failed;
         $delivered = (int) $row->notification_delivered;
@@ -1407,7 +1425,9 @@ final class StudentWorkspaceReadService {
         if ($offerState === '') return 'No payment due';
         if ($paid > 0 && $outstanding <= 0) return 'Paid';
         if ($outstanding <= 0) return 'No payment due';
-        if ($nextDue !== null && $nextDue !== '' && $nextDue < gmdate('Y-m-d H:i:s')) return 'Overdue';
+        $overdue = $nextDue !== null && $nextDue !== '' && $nextDue < gmdate('Y-m-d H:i:s');
+        if ($plan === 'introductory') return $overdue ? 'Intro overdue' : 'Intro due';
+        if ($overdue) return 'Overdue';
         if ($plan === 'two_instalments') return $paid > 0 ? 'Instalment due' : 'Instalment plan';
         return 'Due';
     }
@@ -1416,6 +1436,8 @@ final class StudentWorkspaceReadService {
         if ($status === 'Paid' || $status === 'No payment due') return $status;
         $amount = $currency !== '' ? $currency . ' ' . number_format_i18n($outstanding / 100, 2) : number_format_i18n($outstanding / 100, 2) . ' minor units';
         $suffix = $dueAt ? ' · due ' . $this->humanDate($dueAt, 'j M Y') : '';
+        if ($status === 'Intro overdue') return 'Intro overdue · ' . $amount . $suffix;
+        if ($status === 'Intro due') return 'Intro due · ' . $amount . $suffix;
         if ($status === 'Overdue') return 'Overdue · ' . $amount . $suffix;
         if ($status === 'Instalment due') return 'Instalment · ' . $amount . $suffix;
         if ($status === 'Instalment plan') return 'Instalment plan · ' . $amount . $suffix;

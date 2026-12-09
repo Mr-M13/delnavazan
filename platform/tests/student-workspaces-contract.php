@@ -49,6 +49,26 @@ $has($readService, array(
     'intro_teacher_name',
     "'intro' => \$intro ? array(",
 ), 'The directory and the profile must fall back to the live introductory relationship, not only to Enrolments.');
+// The Payment column used to read commercial plans only, so a Student who owed just the
+// introductory fee reported "No payment due" while the portal asked them to pay.
+$has($repository, array(
+    'intro_payment_obligations',
+    'intro_payment_outstanding_minor',
+    'intro_payment_currency',
+    'intro_payment_due_at',
+    "io.state='pending'",
+    "ic.state='awaiting_payment'",
+), 'The directory Payment column must include a pending introductory fee, not commercial plans only.');
+$has($repository, array(
+    'planOutstandingExists',
+    'introOutstandingExists',
+    '({$planOutstandingExists} OR {$introOutstandingExists})',
+), 'The "payment due" filter must agree with the Payment column and count an owed introduction fee.');
+$has($readService, array(
+    "\$paymentPlan = 'introductory';",
+    "'Intro due'",
+    "'Intro overdue'",
+), 'A pending introduction fee must render as its own due/overdue payment state.');
 // A class row printed a UTC instant next to the schedule's local wall time ("14:00 · 17:30
 // Asia/Tehran"). The label must come from the schedule's own wall clock.
 $has($readService, array(

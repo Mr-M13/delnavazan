@@ -102,7 +102,13 @@ final class StudentRepository extends BaseRepository {
         $introInstrument = "(SELECT COALESCE(NULLIF(i.name_en,''),i.name_fa) FROM {$p}booking_requests br LEFT JOIN {$p}instruments i ON i.id=br.requested_instrument_id WHERE br.student_id=s.id AND br.privacy_erased_at IS NULL ORDER BY ({$introLive}) DESC,br.id DESC LIMIT 1)";
         $introCourse = "(SELECT COALESCE(NULLIF(c.name_en,''),c.name_fa) FROM {$p}booking_requests br LEFT JOIN {$p}courses c ON c.id=br.selected_intro_course_id WHERE br.student_id=s.id AND br.privacy_erased_at IS NULL ORDER BY ({$introLive}) DESC,br.id DESC LIMIT 1)";
         $introTeacher = "(SELECT COALESCE(NULLIF(t.display_name,''),NULLIF(t.english_name,''),t.persian_name) FROM {$p}booking_requests br INNER JOIN {$p}booking_request_confirmations bc ON bc.booking_request_id=br.id INNER JOIN {$p}teachers t ON t.id=bc.teacher_id WHERE br.student_id=s.id AND br.privacy_erased_at IS NULL ORDER BY ({$introLive}) DESC,br.id DESC,bc.id DESC LIMIT 1)";
-        $outstandingExists = "EXISTS(SELECT 1 FROM {$p}commercial_offer_obligations ob LEFT JOIN {$p}commercial_obligation_settlements st ON st.obligation_id=ob.id WHERE ob.offer_id={$actionableOffer} AND st.id IS NULL AND ob.amount_minor>0)";
+        // An introductory fee is a real debt in its own table. The Payment column and the
+        // "payment due" filter used to read commercial plans only, so a Student who owed just
+        // the introduction fee reported "No payment due" while the portal asked them to pay.
+        $pendingIntro = "(SELECT io.id FROM {$p}intro_payment_obligations io INNER JOIN {$p}booking_request_confirmations ic ON ic.id=io.confirmation_id WHERE io.student_id=s.id AND io.state='pending' AND ic.state='awaiting_payment' ORDER BY io.payment_due_at IS NULL,io.payment_due_at ASC,io.id ASC LIMIT 1)";
+        $planOutstandingExists = "EXISTS(SELECT 1 FROM {$p}commercial_offer_obligations ob LEFT JOIN {$p}commercial_obligation_settlements st ON st.obligation_id=ob.id WHERE ob.offer_id={$actionableOffer} AND st.id IS NULL AND ob.amount_minor>0)";
+        $introOutstandingExists = "EXISTS(SELECT 1 FROM {$p}intro_payment_obligations io INNER JOIN {$p}booking_request_confirmations ic ON ic.id=io.confirmation_id WHERE io.student_id=s.id AND io.state='pending' AND ic.state='awaiting_payment')";
+        $outstandingExists = "({$planOutstandingExists} OR {$introOutstandingExists})";
         // Renewal is part of the same current-enrolment story as Term and Lessons.
         $renewalExists = "EXISTS(SELECT 1 FROM {$p}renewal_cycles rc INNER JOIN {$p}recurring_enrolments re ON re.id=rc.recurring_enrolment_id WHERE re.student_id=s.id AND re.enrolment_id={$latestEnrolment} AND rc.state IN ('pending','guarantee_protected','payment_required','collected'))";
 
@@ -171,6 +177,10 @@ final class StudentRepository extends BaseRepository {
                        (SELECT ob.currency FROM {$p}commercial_offer_obligations ob WHERE ob.offer_id={$actionableOffer} LIMIT 1) payment_currency,
                        (SELECT o.plan_kind FROM {$p}commercial_offers o WHERE o.id={$actionableOffer}) payment_plan_kind,
                        (SELECT o.state FROM {$p}commercial_offers o WHERE o.id={$actionableOffer}) payment_offer_state,
+                       {$pendingIntro} intro_payment_id,
+                       COALESCE((SELECT io.amount_minor FROM {$p}intro_payment_obligations io WHERE io.id={$pendingIntro}),0) intro_payment_outstanding_minor,
+                       (SELECT io.currency FROM {$p}intro_payment_obligations io WHERE io.id={$pendingIntro}) intro_payment_currency,
+                       (SELECT io.payment_due_at FROM {$p}intro_payment_obligations io WHERE io.id={$pendingIntro}) intro_payment_due_at,
                        (SELECT rc.state FROM {$p}renewal_cycles rc INNER JOIN {$p}recurring_enrolments re ON re.id=rc.recurring_enrolment_id WHERE re.student_id=s.id AND re.enrolment_id={$latestEnrolment} ORDER BY rc.sequence DESC,rc.id DESC LIMIT 1) renewal_state,
                        (SELECT COALESCE(rc.guarantee_deadline_at,rc.automatic_charge_at,rc.boundary_derived_at) FROM {$p}renewal_cycles rc INNER JOIN {$p}recurring_enrolments re ON re.id=rc.recurring_enrolment_id WHERE re.student_id=s.id AND re.enrolment_id={$latestEnrolment} ORDER BY rc.sequence DESC,rc.id DESC LIMIT 1) renewal_at,
                        (SELECT COUNT(DISTINCT c.id) FROM {$p}canonical_attendance_cases c INNER JOIN {$p}canonical_attendance_evidence ev ON ev.case_id=c.id AND ev.source_kind='student' AND ev.reason_code IN ('student_advance_absence','student_reports_missed_class','student_disputes_class') WHERE c.student_id=s.id) absence_count,
@@ -217,7 +227,11 @@ final class StudentRepository extends BaseRepository {
         // The latest non-erased request decides the closed-request label. A declined
         // request is not an active intro, but it is not "awaiting enrolment" either.
         $latestRequestResolution = "(SELECT br.resolution_state FROM {$p}booking_requests br WHERE br.student_id=s.id AND br.privacy_erased_at IS NULL ORDER BY br.updated_at DESC,br.id DESC LIMIT 1)";
-        $outstandingExists = "EXISTS(SELECT 1 FROM {$p}commercial_offer_obligations ob LEFT JOIN {$p}commercial_obligation_settlements st ON st.obligation_id=ob.id WHERE ob.offer_id={$actionableOffer} AND st.id IS NULL AND ob.amount_minor>0)";
+        $planOutstandingExists = "EXISTS(SELECT 1 FROM {$p}commercial_offer_obligations ob LEFT JOIN {$p}commercial_obligation_settlements st ON st.obligation_id=ob.id WHERE ob.offer_id={$actionableOffer} AND st.id IS NULL AND ob.amount_minor>0)";
+        // The "payment due" filter must agree with the Payment column: an introductory fee is
+        // an outstanding debt even when no commercial plan exists yet.
+        $introOutstandingExists = "EXISTS(SELECT 1 FROM {$p}intro_payment_obligations io INNER JOIN {$p}booking_request_confirmations ic ON ic.id=io.confirmation_id WHERE io.student_id=s.id AND io.state='pending' AND ic.state='awaiting_payment')";
+        $outstandingExists = "({$planOutstandingExists} OR {$introOutstandingExists})";
         $renewalExists = "EXISTS(SELECT 1 FROM {$p}renewal_cycles rc INNER JOIN {$p}recurring_enrolments re ON re.id=rc.recurring_enrolment_id WHERE re.student_id=s.id AND re.enrolment_id={$latestEnrolment} AND rc.state IN ('pending','guarantee_protected','payment_required','collected'))";
         [$where, $args] = $this->workspaceDirectoryWhere($query, $status, $latestEnrolment, $introActive, $latestRequestResolution, $outstandingExists, $renewalExists);
         $sql = "SELECT s.id,COALESCE(NULLIF(s.display_name,''),NULLIF(TRIM(CONCAT_WS(' ',s.first_name,s.last_name)),''),'Student') student_name

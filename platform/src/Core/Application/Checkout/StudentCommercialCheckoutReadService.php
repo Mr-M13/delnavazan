@@ -35,8 +35,10 @@ final class StudentCommercialCheckoutReadService {
             // An accepted commitment keeps later instalments payable after the initial checkout
             // hold; only an unaccepted issued offer is bounded by its expiry instant.
             $offerState=(string)$offer->state;
+            // An issued offer whose window has closed is no longer a plan the Student can settle.
+            $offerExpired=$offerState==='issued'&&$offer->expires_at!==null&&(string)$offer->expires_at<=$now;
             $canPay=in_array($offerState,array('issued','accepted'),true)
-                &&($offerState==='accepted'||$offer->expires_at===null||(string)$offer->expires_at>$now);
+                &&($offerState==='accepted'||!$offerExpired);
             $funding=(new \Delnavazan\Platform\Core\Application\CommercialTermFundingService())->obligationStatus((int)$offer->id);
             $settledBySequence=array();
             foreach((array)($funding['obligations']??array()) as $fundingRow)$settledBySequence[(int)$fundingRow['obligation_sequence']]=$fundingRow;
@@ -46,6 +48,10 @@ final class StudentCommercialCheckoutReadService {
             $promotionAmount=(int)($offer->promotion_amount_minor??0);
             $paidMinor=0;$totalMinor=0;$paidObligations=0;$obligations=$this->authority->obligationsForOffer((int)$offer->id);
             foreach($obligations as $obligation){$totalMinor+=(int)$obligation->amount_minor;if(!empty($settledBySequence[(int)$obligation->obligation_sequence]['settled'])){$paidMinor+=(int)$obligation->amount_minor;$paidObligations++;}}
+            // Nothing can be paid against an offer past its window, so an unpaid one is a lapsed
+            // plan rather than a debt. Showing its instalments presents an amount the Student
+            // cannot settle; a plan that already took money keeps its rows so history survives.
+            if($offerExpired&&$paidObligations===0)continue;
             // A code may only replace an offer before the first settlement. Once a plan has started,
             // later instalments remain payable but the accepted pricing snapshot cannot be re-derived.
             $promotionEligible=$offerState==='issued'&&$offer->promotion_id===null&&$paidObligations===0;

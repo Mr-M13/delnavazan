@@ -182,7 +182,6 @@ enrolment_not_activatable
 enrolment_not_current
 enrolment_not_lesson_terminalisable
 enrolment_not_live
-enrolment_not_schedulable
 enrolment_required
 envelope_decrypt_failure
 exact_occurrence_required
@@ -353,7 +352,6 @@ lead_time_insufficient
 lease_cancellation_invalid
 legacy_schedule_integrity_conflict
 lesson_cancelled
-lesson_not_schedulable
 live_execution_not_authorised
 livekit_admin_not_authorized
 livekit_attendance_binding_invalid
@@ -496,9 +494,7 @@ obligation_source_conflict
 occurrence_already_started_use_delivery_outcome
 occurrence_anchor_missing
 occurrence_before_cutover
-occurrence_not_ended
 occurrence_not_scheduled
-occurrence_not_started
 ongoing_course_instrument_conflict
 ongoing_course_required
 payability_conflicts_with_delivery_fact
@@ -789,7 +785,6 @@ schedule_expiry_missing
 schedule_required_for_completion_presumption
 schedule_timezone_basis_conflict
 schedule_timezone_unresolved
-schedule_unchanged
 secret_scope_mismatch
 service_area_key_invalid
 sms_routing_invalid
@@ -848,7 +843,6 @@ teacher_reschedule_attention_unavailable
 template_variable_mismatch
 term_funding_conflict
 term_not_activatable
-term_not_current
 terminal_reason_invalid
 tier_f_instant_unavailable
 tuition_allocation_read_unavailable

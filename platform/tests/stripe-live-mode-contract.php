@@ -101,4 +101,23 @@ if(strpos($liveConfig,'function webhookUrl')===false||strpos($liveConfig,'webhoo
 if(strpos($controller,'$live->webhookUrl()')===false)
     throw new RuntimeException('The dashboard must display the registered live webhook URL');
 
+// Subscribing the required events is the only write to a Stripe event destination: it must locate the
+// existing endpoint, update only its events, and re-verify. It may never create or delete an endpoint.
+foreach(array(
+    'function applyRequiredWebhookEvents',
+    "/v1/webhook_endpoints/'.rawurlencode",
+    'enabled_events[]=',
+    "recordWebhookVerification('failed','stripe_live_webhook_endpoint_not_found')",
+    'return $this->verifyWebhookDestination();',
+) as $needle)if(strpos($liveConfig,$needle)===false)
+    throw new RuntimeException('The live event subscription must update the existing destination and re-verify: '.$needle);
+if(strpos($liveConfig,"/v1/webhook_endpoints?limit=100")===false)
+    throw new RuntimeException('The live event subscription must locate the destination Stripe already stores');
+if(strpos($controller,'admin_post_dzn_stripe_live_webhook_events')===false
+    ||strpos($controller,'check_admin_referer(\'dzn_stripe_live_webhook_events\')')===false
+    ||strpos($controller,'Subscribe required events')===false)
+    throw new RuntimeException('The live event subscription must be an explicit, nonce-checked operator action');
+if(strpos($liveConfig,'DELETE /v1/webhook_endpoints')!==false||strpos($liveConfig,"'DELETE'")!==false)
+    throw new RuntimeException('Live event subscription must never delete a destination');
+
 echo "Stripe live mode contract passed\n";

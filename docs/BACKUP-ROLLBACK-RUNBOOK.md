@@ -463,7 +463,7 @@ with an edited `wp-config.php` targeting a scratch database and a different `$ta
 
 - Not a replacement for the hosting provider's own backups or a disaster-recovery plan: a host
   loss takes the local points with it, which is why the encrypted off-site copy exists.
-- No provider-side restore (Google, LiveKit, Stripe, Telnyx).
+- No provider-side restore (Google, LiveKit, Stripe, Meta or SMS.ir).
 - No deployment, migration, purge or data edit: the restore only puts back a known point.
 - No automatic restore on a failed deploy. A failed deploy keeps its own guarded path in
   `deployment/README.md`; a human decides when a rollback point is the right answer.

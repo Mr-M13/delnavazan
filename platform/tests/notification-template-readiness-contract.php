@@ -13,20 +13,20 @@ declare(strict_types=1);
 
 $root = dirname(__DIR__);
 require_once $root . '/src/Integrations/Notifications/NotificationTemplateValidationException.php';
+require_once $root . '/src/Integrations/Notifications/MetaWhatsAppTemplateRegistry.php';
+require_once $root . '/src/Integrations/Notifications/MetaWhatsAppTemplateAuthority.php';
 require_once $root . '/src/Integrations/Notifications/NotificationCatalogue.php';
 require_once $root . '/src/Integrations/Notifications/NotificationTemplateSanitizer.php';
 require_once $root . '/src/Core/Infrastructure/Repository/NotificationProviderRepository.php';
-require_once $root . '/src/Integrations/Notifications/TelnyxTemplateRegistry.php';
-require_once $root . '/src/Integrations/Notifications/TelnyxTemplateAuthority.php';
 require_once $root . '/src/Integrations/Notifications/SmsIrTemplateRegistry.php';
 require_once $root . '/src/Integrations/Notifications/WhatsAppProviderReadinessReadService.php';
 require_once $root . '/src/Core/Support/BrandIdentity.php';
 
+use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateAuthority;
+use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateRegistry;
 use Delnavazan\Platform\Integrations\Notifications\NotificationCatalogue;
 use Delnavazan\Platform\Integrations\Notifications\NotificationTemplateSanitizer;
 use Delnavazan\Platform\Integrations\Notifications\SmsIrTemplateRegistry;
-use Delnavazan\Platform\Integrations\Notifications\TelnyxTemplateAuthority;
-use Delnavazan\Platform\Integrations\Notifications\TelnyxTemplateRegistry;
 use Delnavazan\Platform\Core\Support\BrandIdentity;
 use Delnavazan\Platform\Integrations\Notifications\WhatsAppProviderReadinessReadService;
 
@@ -174,11 +174,11 @@ $fail('a producer gap is visible as its own state', str_contains($controller, "r
 $fail('an approval is required before bulk publication', str_contains($librarySource, 'The draft has not been approved for publication.'));
 $fail('editing the copy revokes the approval', str_contains($librarySource, 'private function forgetApproval') && substr_count($librarySource, 'forgetApproval(') >= 4);
 $fail('the approval is bound to a content digest', str_contains($librarySource, 'public function contentDigest') && str_contains($librarySource, "'digest'=>"));
-$fail('the provider gate is a positive whitelist', str_contains($librarySource, '$state!==TelnyxTemplateAuthority::MAPPED') && str_contains($librarySource, "default=>'The provider approval state is unknown, so publication is refused.'"));
+$fail('the provider gate is a positive whitelist', str_contains($librarySource, '$state!==MetaWhatsAppTemplateAuthority::MAPPED') && str_contains($librarySource, "default=>'The provider approval state is unknown, so publication is refused.'"));
 $fail('the publish action is capability and nonce gated', substr_count($controller, 'check_admin_referer(') >= 2 && str_contains($controller, 'dzn_notification_approve_draft'));
 $fail('the dashboard does not expose a bulk draft-publication ceremony', !str_contains($controller, 'Copy and publication workflow') && !str_contains($controller, 'Prepare drafts') && !str_contains($controller, 'One-time catalogue approval'));
 $fail('the dashboard keeps the producer-driven mobile actions', str_contains($controller, 'Enable ready WhatsApp') && str_contains($controller, 'Disable blocked mobile routes'));
-$fail('the approvals badge uses the mapped WhatsApp provider state', str_contains($controller, '$whatsappStatus=') && str_contains($controller, "'provider_state'") && str_contains($controller, 'TelnyxTemplateAuthority::MAPPED'));
+$fail('the approvals badge uses the mapped WhatsApp provider state', str_contains($controller, '$whatsappStatus=') && str_contains($controller, "'provider_state'") && str_contains($controller, 'MetaWhatsAppTemplateAuthority::MAPPED'));
 $fail('a canonical event awaiting sign-off is not labelled as missing copy', str_contains($controller, "'awaiting_approval'") && str_contains($controller, 'Awaiting approval'));
 $fail('a channel the event does not use is never shown as a fault', str_contains($controller, "'Not offered'") && str_contains($controller, 'if(!in_array($channel,(array)$row[') && str_contains($controller, 'continue;'));
 $fail('a rejected edit is preserved instead of discarded', str_contains($controller, 'private static function rememberRejectedSubmission') && str_contains($controller, 'Your last change was not saved'));
@@ -187,12 +187,13 @@ $fail('the action link is a choice, not one fixed placeholder', str_contains((st
 /* 7. Producer gaps and unmapped provider routes are reported as outstanding implementation work. */
 $inventory = json_decode((string) file_get_contents($root . '/docs/NOTIFICATION-TEMPLATE-INVENTORY.json'), true);
 $fail('the inventory lists no producer gaps once every finance event is wired', count((array) $inventory['events_without_registered_producer']) === 0);
-$fail('the inventory lists the unmapped WhatsApp routes', count((array) $inventory['whatsapp_routes_without_registry_mapping']) > 0);
+$fail('every WhatsApp route is on the reviewed Meta allowlist', count((array) $inventory['whatsapp_routes_without_registry_mapping']) === 0);
 $fail('the inventory separates outstanding work from delivered functionality', str_contains((string) file_get_contents($root . '/docs/NOTIFICATION-TEMPLATE-INVENTORY.md'), 'Outstanding implementation work (not delivered functionality)'));
 $fail('the catalogue declares producer registration per event', str_contains((string) file_get_contents($root . '/src/Integrations/Notifications/NotificationCatalogue.php'), "'producer_registered'=>"));
 
-/* 8. The three booking intro events carry a WhatsApp channel whose copy exists in both locales and
- *    whose registry variable order is the exact first-appearance order of the body placeholders. */
+/* 8. Every WhatsApp-eligible event has reviewed copy in both locales and a Meta template whose
+ *    positional body contract matches the registry. The registry order is the parameter array
+ *    order, not necessarily the order placeholders appear in prose. */
 $firstAppearance = static function (string $text): array {
     $order = array();
     if (preg_match_all('/\{\{([a-z][a-z0-9_]{0,63})\}\}/', $text, $m)) {
@@ -200,70 +201,68 @@ $firstAppearance = static function (string $text): array {
     }
     return $order;
 };
-foreach (array(
-    'booking.cancelled.student' => 'delnavazan_intro_cancelled_fa',
-    'booking.rescheduled.student' => 'delnavazan_intro_rescheduled_v2_fa',
-) as $eventKey => $templateName) {
+foreach (MetaWhatsAppTemplateRegistry::allowlist() as $eventKey) {
     $event = NotificationCatalogue::get($eventKey);
-    $fail('the booking event declares the WhatsApp channel: ' . $eventKey, $event !== null && in_array('whatsapp', (array) $event['channels'], true));
+    $fail('the allowlisted event declares the WhatsApp channel: ' . $eventKey, $event !== null && in_array('whatsapp', (array) $event['channels'], true));
     $fa = NotificationCatalogue::exactCopy($eventKey, 'whatsapp', 'fa-IR');
     $en = NotificationCatalogue::exactCopy($eventKey, 'whatsapp', 'en');
-    $fail('the booking event has Persian and English WhatsApp copy: ' . $eventKey, is_array($fa) && is_array($en) && trim((string) $fa['body']) !== '' && trim((string) $en['body']) !== '');
+    $fail('the allowlisted event has Persian and English WhatsApp copy: ' . $eventKey, is_array($fa) && is_array($en) && trim((string) $fa['body']) !== '' && trim((string) $en['body']) !== '');
     $declared = NotificationCatalogue::variables($eventKey);
     foreach (array($fa, $en) as $copy) {
         $order = $firstAppearance((string) $copy['body']);
-        $fail('the booking WhatsApp copy only uses declared placeholders: ' . $eventKey, array_diff($order, $declared) === array());
+        $fail('the allowlisted WhatsApp copy only uses declared placeholders: ' . $eventKey, array_diff($order, $declared) === array());
     }
-    $fail('the booking WhatsApp translation keeps the same placeholders: ' . $eventKey, $placeholders((string) $fa['body']) === $placeholders((string) $en['body']));
-    $definition = TelnyxTemplateRegistry::definitionForName($templateName);
-    $fail('the booking WhatsApp template is registered: ' . $templateName, $definition !== null && $definition['event_key'] === $eventKey);
-    $fail('the booking WhatsApp registry order equals the Persian body first-appearance order: ' . $eventKey, array_values((array) $definition['variable_order']) === $firstAppearance((string) $fa['body']));
+    $fail('the allowlisted WhatsApp translation keeps the same placeholders: ' . $eventKey, $placeholders((string) $fa['body']) === $placeholders((string) $en['body']));
+    $fail('the reviewed Meta variable order uses only declared variables: ' . $eventKey, array_diff(MetaWhatsAppTemplateRegistry::variableOrder($eventKey), $declared) === array());
 }
 
-$manifestPath = dirname($root) . '/deployment/notifications/whatsapp-templates.json';
+foreach (array('payment.failed.student', 'payment.recovered.student', 'refund.review_required.student', 'refund.resolved.student', 'booking.new.teacher', 'lesson.cancelled.teacher') as $eventKey) {
+    $fail('finance and Teacher events are never WhatsApp-eligible: ' . $eventKey, !NotificationCatalogue::whatsappAllowed($eventKey) && !in_array('whatsapp', (array) NotificationCatalogue::get($eventKey)['channels'], true));
+}
+
+$manifestPath = dirname($root) . '/deployment/notifications/meta-whatsapp-templates.json';
 $manifest = json_decode((string) file_get_contents($manifestPath), true);
 $manifestTemplates = is_array($manifest) ? (array) ($manifest['templates'] ?? $manifest) : array();
 $manifestByName = array();
-foreach ($manifestTemplates as $manifestTemplate) if (isset($manifestTemplate['name'])) $manifestByName[(string) $manifestTemplate['name']] = $manifestTemplate;
-$fail('the WhatsApp provider manifest is readable', $manifestByName !== array());
-$fail('the registry and the provider manifest cover the same templates', count($manifestByName) === count(TelnyxTemplateRegistry::definitions()));
-foreach (TelnyxTemplateRegistry::definitions() as $providerName => $definition) {
-    $manifestTemplate = $manifestByName[$providerName] ?? null;
+foreach ($manifestTemplates as $manifestTemplate) if (isset($manifestTemplate['name'], $manifestTemplate['language'])) $manifestByName[(string) $manifestTemplate['name'] . '|' . (string) $manifestTemplate['language']] = $manifestTemplate;
+$fail('the Meta WhatsApp provider manifest is readable', $manifestByName !== array());
+$fail('the registry and the provider manifest cover the same templates', count($manifestByName) === count(MetaWhatsAppTemplateRegistry::definitions()));
+foreach (MetaWhatsAppTemplateRegistry::definitions() as $definition) {
+    $providerName = (string) $definition['name'];
+    $manifestTemplate = $manifestByName[$providerName . '|' . (string) $definition['language']] ?? null;
     $fail('the provider manifest carries the registry template: ' . $providerName, is_array($manifestTemplate));
     $fail('the registry event matches the manifest: ' . $providerName, (string) ($manifestTemplate['event_key'] ?? '') === (string) $definition['event_key']);
     $fail('the registry audience matches the manifest: ' . $providerName, (string) ($manifestTemplate['audience'] ?? '') === (string) $definition['audience']);
-    $fail('the registry variable order matches the approved provider manifest: ' . $providerName, array_values((array) ($manifestTemplate['variables'] ?? array())) === array_values((array) $definition['variable_order']));
+    $fail('the registry variable order matches the approved provider manifest: ' . $providerName, array_values((array) ($manifestTemplate['variable_order'] ?? array())) === array_values((array) $definition['variable_order']));
+    preg_match_all('/\{\{([0-9]+)\}\}/', (string) ($manifestTemplate['body'] ?? ''), $matches);
+    $positions = array_map('intval', $matches[1]);
+    sort($positions);
+    $fail('the manifest body uses exactly its declared positional parameters: ' . $providerName, $positions === range(1, count((array) $definition['variable_order'])));
 }
 
-/* 8b. The intro confirmation and reminder carry the reviewed WhatsApp cancellation route. The
- *     provider button is static, so no platform variable can change the destination number or
- *     message, and the email/portal copy exposes the same pre-filled route. */
+/* 8b. The introductory reminder keeps a static cancellation quick reply so the inbound absence
+ *     handler can receive it without a variable-controlled destination. */
 $cancelUrl = BrandIdentity::introCancellationLink();
 $cancelTemplateUrl = BrandIdentity::introCancellationTemplateLink();
 $fail('the cancellation template route is the clean public URL', $cancelTemplateUrl === 'https://delnavazan.com/intro-cancel/');
-$confirmationButtons = (array) ($manifestByName['delnavazan_intro_confirmed_v4_fa']['buttons'] ?? array());
-$confirmationButton = (array) ($confirmationButtons[0] ?? array());
-$fail('the intro confirmation carries exactly the reviewed cancellation button', count($confirmationButtons) === 1);
-$fail('the intro cancellation button is a URL button', (string) ($confirmationButton['type'] ?? '') === 'URL');
-$fail('the intro cancellation button is labelled in Persian', (string) ($confirmationButton['text'] ?? '') === 'لغو کلاس آشنایی');
-$fail('the intro cancellation button opens the reviewed WhatsApp route', (string) ($confirmationButton['url'] ?? '') === $cancelTemplateUrl);
-foreach (array(
-    'delnavazan_intro_confirmed_v4_fa' => 'booking.confirmed.student',
-    'delnavazan_intro_reminder_v6_fa' => 'booking.intro_reminder.student',
-) as $templateName => $eventKey) {
+$confirmationButtons = (array) ($manifestByName['dzn_intro_confirmed_v1|fa']['buttons'] ?? array());
+$fail('the intro confirmation carries no variable-controlled button', $confirmationButtons === array());
+$confirmationTemplate = (array) ($manifestByName['dzn_intro_confirmed_v1|fa'] ?? array());
+$fail('the intro confirmation links the account instead of a cancellation button', !isset($confirmationTemplate['buttons']) && str_contains((string) ($confirmationTemplate['body'] ?? ''), '{{5}}'));
+foreach (array('booking.confirmed.student', 'booking.intro_reminder.student') as $eventKey) {
     foreach (array('email', 'website') as $channel) {
         $copy = NotificationCatalogue::exactCopy($eventKey, $channel, NotificationCatalogue::PRIMARY_LOCALE);
         $fail('the intro cancellation route is in the ' . $channel . ' copy: ' . $eventKey, is_array($copy) && str_contains((string) ($copy['body'] ?? ''), $cancelUrl));
     }
 }
-$reminderButtons = (array) ($manifestByName['delnavazan_intro_reminder_v6_fa']['buttons'] ?? array());
+$reminderButtons = (array) ($manifestByName['dzn_intro_reminder_24h_v1|fa']['buttons'] ?? array());
 $cancellationButton = (array) ($reminderButtons[0] ?? array());
 $fail('the intro reminder carries exactly one cancellation quick reply', count($reminderButtons) === 1);
 $fail('the reminder cancellation button is a quick reply', (string) ($cancellationButton['type'] ?? '') === 'QUICK_REPLY');
 $fail('the reminder cancellation button sends the reviewed Persian phrase', (string) ($cancellationButton['text'] ?? '') === 'لغو کلاس آشنایی');
 $fail('the reminder cancellation quick reply carries no platform variable', !isset($cancellationButton['url']));
 $reminderWhatsApp = NotificationCatalogue::exactCopy('booking.intro_reminder.student', 'whatsapp', NotificationCatalogue::PRIMARY_LOCALE);
-$fail('the reminder copy names the cancellation button it asks the Student to press', is_array($reminderWhatsApp) && str_contains((string) ($reminderWhatsApp['body'] ?? ''), 'با دکمه «لغو کلاس آشنایی» انصراف خود را اعلام کنید'));
+$fail('the reminder copy names the cancellation button it asks the Student to press', is_array($reminderWhatsApp) && str_contains((string) ($reminderWhatsApp['body'] ?? ''), 'دکمهٔ «لغو کلاس آشنایی» را بزنید'));
 $workerSource = (string) file_get_contents($root . '/src/Integrations/BookingStudentNotificationWorker.php');
 $fail('the intro confirmation and reminder fallback copy exposes the cancellation route', str_contains($workerSource, 'BrandIdentity::introCancellationLink()') && str_contains($workerSource, 'برای لغو کلاس آشنایی'));
 $redirectSource = (string) file_get_contents($root . '/src/Core/Application/IntroCancellationRedirect.php');
@@ -305,7 +304,7 @@ $fail('the generated inventory records every SMS.ir template', is_array($invento
 $smsByEvent = array();
 foreach ((array) ($inventory['events'] ?? array()) as $inventoryEvent) if (isset($inventoryEvent['event_key'])) $smsByEvent[(string) $inventoryEvent['event_key']] = (array) ($inventoryEvent['provider'] ?? array());
 $fail('the inventory maps the new booking to its own template', (string) ($smsByEvent['booking.new.teacher']['sms_registry_key'] ?? '') === 'teacher_new_booking');
-$fail('the inventory maps the reminder to the account-referral template', (string) ($smsByEvent['lesson.reminder.student']['sms_registry_key'] ?? '') === SmsIrTemplateRegistry::GENERIC);
+$fail('student reminder events are WhatsApp-only and never route to SMS', !in_array('sms', (array) NotificationCatalogue::get('lesson.reminder.student')['channels'], true) && ($smsByEvent['lesson.reminder.student']['sms_registry_key'] ?? null) === null);
 $fail('the inventory keeps the dedicated invitation SMS outside the general mapping', (string) ($smsByEvent['teacher.invitation_issued.teacher']['sms_state'] ?? '') === 'dedicated_secure_route');
 
 /* 10. WhatsApp provider readiness projection. It must distinguish an approved discovery mapping,
@@ -317,7 +316,7 @@ final class DznNotificationReadinessFakeLibrary {
     public function eventChannelEnabled(string $eventKey, string $channel): bool { return !empty($this->channels[$eventKey][$channel]); }
     public function providerEvidence(string $eventKey, string $locale): array {
         return $this->evidence[$eventKey] ?? array(
-            'state' => TelnyxTemplateAuthority::NOT_MAPPED,
+            'state' => MetaWhatsAppTemplateAuthority::NOT_MAPPED,
             'mapping' => array('name' => '', 'language' => '', 'source' => 'discovery'),
             'primary' => null,
         );
@@ -325,39 +324,39 @@ final class DznNotificationReadinessFakeLibrary {
 }
 $readinessLibrary = new DznNotificationReadinessFakeLibrary(
     array(
-        'booking.rescheduled.student' => true,
+        'post_intro.invitation.student' => true,
         'booking.confirmed.student' => true,
-        'booking.cancelled.student' => true,
+        'booking.intro_reminder.student' => true,
         'lesson.reminder.student' => true,
-        'renewal.manual_payment_required.student' => true,
+        'renewal.reminder_14d.student' => true,
     ),
     array(
-        'booking.rescheduled.student' => array('whatsapp' => true),
+        'post_intro.invitation.student' => array('whatsapp' => true),
         'booking.confirmed.student' => array('whatsapp' => true),
-        'booking.cancelled.student' => array('whatsapp' => true),
+        'booking.intro_reminder.student' => array('whatsapp' => true),
         'lesson.reminder.student' => array('whatsapp' => true),
-        'renewal.manual_payment_required.student' => array('whatsapp' => false),
+        'renewal.reminder_14d.student' => array('whatsapp' => false),
     ),
     array(
-        'booking.rescheduled.student' => array(
-            'state' => TelnyxTemplateAuthority::MAPPED,
-            'mapping' => array('name' => 'delnavazan_intro_rescheduled_v2_fa', 'language' => 'fa', 'source' => 'discovery'),
-            'primary' => array('name' => 'delnavazan_intro_rescheduled_v2_fa', 'status' => 'APPROVED', 'variable_order' => array('name', 'course', 'teacher', 'when', 'portal_url')),
+        'post_intro.invitation.student' => array(
+            'state' => MetaWhatsAppTemplateAuthority::MAPPED,
+            'mapping' => array('name' => 'dzn_intro_completed_next_step_v1', 'language' => 'fa', 'source' => 'discovery'),
+            'primary' => array('name' => 'dzn_intro_completed_next_step_v1', 'status' => 'APPROVED', 'variable_order' => array('name', 'teacher', 'course', 'portal_url')),
         ),
         'booking.confirmed.student' => array(
-            'state' => TelnyxTemplateAuthority::CONTRACT_MISMATCH,
+            'state' => MetaWhatsAppTemplateAuthority::CONTRACT_MISMATCH,
             'mapping' => array('name' => '', 'language' => '', 'source' => 'discovery'),
-            'primary' => array('name' => 'delnavazan_intro_confirmed_v4_fa', 'status' => 'APPROVED', 'variable_order' => array('name', 'course', 'teacher', 'when')),
+            'primary' => array('name' => 'dzn_intro_confirmed_v1', 'status' => 'APPROVED', 'variable_order' => array('name', 'teacher', 'course', 'when')),
         ),
-        'booking.cancelled.student' => array(
-            'state' => TelnyxTemplateAuthority::NOT_MAPPED,
-            'mapping' => array('name' => 'delnavazan_intro_cancelled_fa', 'language' => 'fa', 'source' => 'manual'),
+        'booking.intro_reminder.student' => array(
+            'state' => MetaWhatsAppTemplateAuthority::NOT_MAPPED,
+            'mapping' => array('name' => 'dzn_intro_reminder_24h_v1', 'language' => 'fa', 'source' => 'manual'),
             'primary' => null,
         ),
         'lesson.reminder.student' => array(
-            'state' => TelnyxTemplateAuthority::NOT_APPROVED,
+            'state' => MetaWhatsAppTemplateAuthority::NOT_APPROVED,
             'mapping' => array('name' => '', 'language' => '', 'source' => 'discovery'),
-            'primary' => array('name' => 'delnavazan_class_reminder_v3_fa', 'status' => 'PENDING', 'variable_order' => array()),
+            'primary' => array('name' => 'dzn_class_reminder_v1', 'status' => 'PENDING', 'variable_order' => array()),
         ),
     )
 );
@@ -366,7 +365,7 @@ $fail('the readiness projection counts four enabled WhatsApp events', $readiness
 $fail('the readiness projection counts one ready event', $readiness['ready'] === 1);
 $fail('the readiness projection blocks a stale provider contract', ($readiness['blocked']['booking.confirmed.student'] ?? '') === 'contract_mismatch');
 $fail('the readiness projection blocks an unapproved provider template', ($readiness['blocked']['lesson.reminder.student'] ?? '') === 'not_approved');
-$fail('the readiness projection flags a manual mapping without provider evidence', isset($readiness['unverified']['booking.cancelled.student']));
-$fail('the readiness projection reports a disabled blocked event separately', isset($readiness['disabled_blocked']['renewal.manual_payment_required.student']));
+$fail('the readiness projection flags a manual mapping without provider evidence', isset($readiness['unverified']['booking.intro_reminder.student']));
+$fail('the readiness projection reports a disabled blocked event separately', isset($readiness['disabled_blocked']['renewal.reminder_14d.student']));
 
 echo "Notification template readiness contract passed\n";

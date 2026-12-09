@@ -1,0 +1,507 @@
+{
+  "provider": "meta_whatsapp_cloud",
+  "version": 2,
+  "graph_api_version": "v23.0",
+  "templates": [
+    {
+      "name": "dzn_intro_confirmed_v1",
+      "event_key": "booking.confirmed.student",
+      "locale": "fa-IR",
+      "language": "fa",
+      "category": "UTILITY",
+      "variable_order": [
+        "name",
+        "course",
+        "teacher",
+        "when",
+        "portal_url"
+      ],
+      "body": "درود {{1}}، کلاس آشنایی {{2}} با استاد {{3}} برای {{4}} تأیید شد.\nبرای دیدن جزئیات کلاس، حساب کاربری خود را باز کنید: {{5}}\nتیم دلنوازان",
+      "samples": {
+        "name": "باران",
+        "course": "تار",
+        "teacher": "ندا",
+        "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰ به وقت تهران",
+        "portal_url": "https://delnavazan.com/student-portal/"
+      },
+      "copy_owner": "Delnavazan Academy",
+      "review_state": "reviewed",
+      "reviewed_at": "2026-12-10",
+      "audience": "student"
+    },
+    {
+      "name": "dzn_intro_confirmed_v1",
+      "event_key": "booking.confirmed.student",
+      "locale": "en",
+      "language": "en",
+      "category": "UTILITY",
+      "variable_order": [
+        "name",
+        "course",
+        "teacher",
+        "when",
+        "portal_url"
+      ],
+      "body": "Hello {{1}}, your introductory lesson {{2}} with {{3}} is confirmed for {{4}}.\nTo view the class details, open your account: {{5}}\nDelnavazan Team",
+      "samples": {
+        "name": "Baran",
+        "course": "Setar",
+        "teacher": "Neda",
+        "when": "Saturday 1 November 2026 at 17:00 Tehran time",
+        "portal_url": "https://delnavazan.com/student-portal/"
+      },
+      "copy_owner": "Delnavazan Academy",
+      "review_state": "reviewed",
+      "reviewed_at": "2026-12-10",
+      "audience": "student"
+    },
+    {
+      "name": "dzn_intro_reminder_24h_v1",
+      "event_key": "booking.intro_reminder.student",
+      "locale": "fa-IR",
+      "language": "fa",
+      "category": "UTILITY",
+      "variable_order": [
+        "name",
+        "course",
+        "teacher",
+        "when",
+        "portal_url"
+      ],
+      "body": "درود {{1}}، این یادآوری کلاس آشنایی {{2}} شما با استاد {{3}} است که برای {{4}} برنامه‌ریزی شده است.\nبرای دیدن جزئیات کلاس، حساب کاربری خود را باز کنید: {{5}}\nاگر نمی‌توانید در کلاس شرکت کنید، دکمهٔ «لغو کلاس آشنایی» را بزنید.\nتیم دلنوازان",
+      "samples": {
+        "name": "باران",
+        "course": "تار",
+        "teacher": "ندا",
+        "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰ به وقت تهران",
+        "portal_url": "https://delnavazan.com/student-portal/"
+      },
+      "copy_owner": "Delnavazan Academy",
+      "review_state": "reviewed",
+      "reviewed_at": "2026-12-10",
+      "audience": "student",
+      "buttons": [
+        {
+          "type": "QUICK_REPLY",
+          "text": "لغو کلاس آشنایی"
+        }
+      ]
+    },
+    {
+      "name": "dzn_intro_reminder_24h_v1",
+      "event_key": "booking.intro_reminder.student",
+      "locale": "en",
+      "language": "en",
+      "category": "UTILITY",
+      "variable_order": [
+        "name",
+        "course",
+        "teacher",
+        "when",
+        "portal_url"
+      ],
+      "body": "Hello {{1}}, this is a reminder about your introductory lesson {{2}} with {{3}}, scheduled for {{4}}.\nTo view the class details, open your account: {{5}}\nIf you cannot attend, press the “Cancel intro lesson” button.\nDelnavazan Team",
+      "samples": {
+        "name": "Baran",
+        "course": "Setar",
+        "teacher": "Neda",
+        "when": "Saturday 1 November 2026 at 17:00 Tehran time",
+        "portal_url": "https://delnavazan.com/student-portal/"
+      },
+      "copy_owner": "Delnavazan Academy",
+      "review_state": "reviewed",
+      "reviewed_at": "2026-12-10",
+      "audience": "student",
+      "buttons": [
+        {
+          "type": "QUICK_REPLY",
+          "text": "Cancel intro lesson"
+        }
+      ]
+    },
+    {
+      "name": "dzn_intro_completed_next_step_v1",
+      "event_key": "post_intro.invitation.student",
+      "locale": "fa-IR",
+      "language": "fa",
+      "category": "UTILITY",
+      "variable_order": [
+        "name",
+        "course",
+        "teacher",
+        "portal_url"
+      ],
+      "body": "درود {{1}}، جلسهٔ آشنایی {{2}} شما با استاد {{3}} برگزار شد. برای دیدن مرحلهٔ بعد و تکمیل ثبت‌نام، حساب کاربری خود را باز کنید: {{4}}\nتیم دلنوازان",
+      "samples": {
+        "name": "باران",
+        "course": "تار",
+        "teacher": "ندا",
+        "portal_url": "https://delnavazan.com/student-portal/"
+      },
+      "copy_owner": "Delnavazan Academy",
+      "review_state": "reviewed",
+      "reviewed_at": "2026-12-10",
+      "audience": "student"
+    },
+    {
+      "name": "dzn_intro_completed_next_step_v1",
+      "event_key": "post_intro.invitation.student",
+      "locale": "en",
+      "language": "en",
+      "category": "UTILITY",
+      "variable_order": [
+        "name",
+        "course",
+        "teacher",
+        "portal_url"
+      ],
+      "body": "Hello {{1}}, your introductory lesson {{2}} with {{3}} has taken place. To view the next step and complete your enrolment, open your account: {{4}}\nDelnavazan Team",
+      "samples": {
+        "name": "Baran",
+        "course": "Setar",
+        "teacher": "Neda",
+        "portal_url": "https://delnavazan.com/student-portal/"
+      },
+      "copy_owner": "Delnavazan Academy",
+      "review_state": "reviewed",
+      "reviewed_at": "2026-12-10",
+      "audience": "student"
+    },
+    {
+      "name": "dzn_intro_waiting_conversion_v1",
+      "event_key": "post_intro.survey.student",
+      "locale": "fa-IR",
+      "language": "fa",
+      "category": "UTILITY",
+      "variable_order": [
+        "name",
+        "course",
+        "teacher",
+        "portal_url"
+      ],
+      "body": "درود {{1}}، ثبت‌نام شما برای ادامهٔ کلاس {{2}} با استاد {{3}} هنوز تکمیل نشده است. برای دیدن وضعیت و مرحلهٔ بعد، حساب کاربری خود را باز کنید: {{4}}\nتیم دلنوازان",
+      "samples": {
+        "name": "باران",
+        "course": "تار",
+        "teacher": "ندا",
+        "portal_url": "https://delnavazan.com/student-portal/"
+      },
+      "copy_owner": "Delnavazan Academy",
+      "review_state": "reviewed",
+      "reviewed_at": "2026-12-10",
+      "audience": "student"
+    },
+    {
+      "name": "dzn_intro_waiting_conversion_v1",
+      "event_key": "post_intro.survey.student",
+      "locale": "en",
+      "language": "en",
+      "category": "UTILITY",
+      "variable_order": [
+        "name",
+        "course",
+        "teacher",
+        "portal_url"
+      ],
+      "body": "Hello {{1}}, your enrolment to continue {{2}} with {{3}} is not complete yet. To view the status and next step, open your account: {{4}}\nDelnavazan Team",
+      "samples": {
+        "name": "Baran",
+        "course": "Setar",
+        "teacher": "Neda",
+        "portal_url": "https://delnavazan.com/student-portal/"
+      },
+      "copy_owner": "Delnavazan Academy",
+      "review_state": "reviewed",
+      "reviewed_at": "2026-12-10",
+      "audience": "student"
+    },
+    {
+      "name": "dzn_class_reminder_v1",
+      "event_key": "lesson.reminder.student",
+      "locale": "fa-IR",
+      "language": "fa",
+      "category": "UTILITY",
+      "variable_order": [
+        "name",
+        "course",
+        "teacher",
+        "when",
+        "portal_url"
+      ],
+      "body": "درود {{1}}، کلاس {{2}} شما با استاد {{3}} در {{4}} برگزار می‌شود. برای دیدن جزئیات و ورود به کلاس، این پیوند را باز کنید: {{5}}\nتیم دلنوازان",
+      "samples": {
+        "name": "باران",
+        "course": "تار",
+        "teacher": "ندا",
+        "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰ به وقت تهران",
+        "portal_url": "https://delnavazan.com/student-portal/"
+      },
+      "copy_owner": "Delnavazan Academy",
+      "review_state": "reviewed",
+      "reviewed_at": "2026-12-10",
+      "audience": "student"
+    },
+    {
+      "name": "dzn_class_reminder_v1",
+      "event_key": "lesson.reminder.student",
+      "locale": "en",
+      "language": "en",
+      "category": "UTILITY",
+      "variable_order": [
+        "name",
+        "course",
+        "teacher",
+        "when",
+        "portal_url"
+      ],
+      "body": "Hello {{1}}, your {{2}} class with {{3}} will take place on {{4}}. To view the details and join the class, open this link: {{5}}\nDelnavazan Team",
+      "samples": {
+        "name": "Baran",
+        "course": "Setar",
+        "teacher": "Neda",
+        "when": "Saturday 1 November 2026 at 17:00 Tehran time",
+        "portal_url": "https://delnavazan.com/student-portal/"
+      },
+      "copy_owner": "Delnavazan Academy",
+      "review_state": "reviewed",
+      "reviewed_at": "2026-12-10",
+      "audience": "student"
+    },
+    {
+      "name": "dzn_term_renewal_14_days_v1",
+      "event_key": "renewal.reminder_14d.student",
+      "locale": "fa-IR",
+      "language": "fa",
+      "category": "UTILITY",
+      "variable_order": [
+        "name",
+        "course",
+        "term_end_date",
+        "payment_url"
+      ],
+      "body": "درود {{1}}، ترم {{2}} شما در {{3}} به پایان می‌رسد. برای دیدن وضعیت ترم و گزینه‌های تمدید، حساب کاربری خود را باز کنید: {{4}}\nتیم دلنوازان",
+      "samples": {
+        "name": "باران",
+        "course": "تار",
+        "term_end_date": "۱۵ آذر ۱۴۰۵",
+        "payment_url": "https://delnavazan.com/student-portal/?portal-view=payments"
+      },
+      "copy_owner": "Delnavazan Academy",
+      "review_state": "reviewed",
+      "reviewed_at": "2026-12-10",
+      "audience": "student"
+    },
+    {
+      "name": "dzn_term_renewal_14_days_v1",
+      "event_key": "renewal.reminder_14d.student",
+      "locale": "en",
+      "language": "en",
+      "category": "UTILITY",
+      "variable_order": [
+        "name",
+        "course",
+        "term_end_date",
+        "payment_url"
+      ],
+      "body": "Hello {{1}}, your {{2}} term ends on {{3}}. To view the term status and renewal options, open your account: {{4}}\nDelnavazan Team",
+      "samples": {
+        "name": "Baran",
+        "course": "Setar",
+        "term_end_date": "6 December 2026",
+        "payment_url": "https://delnavazan.com/student-portal/?portal-view=payments"
+      },
+      "copy_owner": "Delnavazan Academy",
+      "review_state": "reviewed",
+      "reviewed_at": "2026-12-10",
+      "audience": "student"
+    },
+    {
+      "name": "dzn_term_renewal_7_days_v1",
+      "event_key": "renewal.reminder_7d.student",
+      "locale": "fa-IR",
+      "language": "fa",
+      "category": "UTILITY",
+      "variable_order": [
+        "name",
+        "course",
+        "term_end_date",
+        "payment_url"
+      ],
+      "body": "درود {{1}}، یک هفته تا پایان ترم {{2}} شما در {{3}} باقی مانده است. برای دیدن وضعیت ترم و گزینه‌های تمدید، حساب کاربری خود را باز کنید: {{4}}\nتیم دلنوازان",
+      "samples": {
+        "name": "باران",
+        "course": "تار",
+        "term_end_date": "۱۵ آذر ۱۴۰۵",
+        "payment_url": "https://delnavazan.com/student-portal/?portal-view=payments"
+      },
+      "copy_owner": "Delnavazan Academy",
+      "review_state": "reviewed",
+      "reviewed_at": "2026-12-10",
+      "audience": "student"
+    },
+    {
+      "name": "dzn_term_renewal_7_days_v1",
+      "event_key": "renewal.reminder_7d.student",
+      "locale": "en",
+      "language": "en",
+      "category": "UTILITY",
+      "variable_order": [
+        "name",
+        "course",
+        "term_end_date",
+        "payment_url"
+      ],
+      "body": "Hello {{1}}, one week remains until your {{2}} term ends on {{3}}. To view the term status and renewal options, open your account: {{4}}\nDelnavazan Team",
+      "samples": {
+        "name": "Baran",
+        "course": "Setar",
+        "term_end_date": "6 December 2026",
+        "payment_url": "https://delnavazan.com/student-portal/?portal-view=payments"
+      },
+      "copy_owner": "Delnavazan Academy",
+      "review_state": "reviewed",
+      "reviewed_at": "2026-12-10",
+      "audience": "student"
+    },
+    {
+      "name": "dzn_term_renewal_today_v1",
+      "event_key": "renewal.reminder_due.student",
+      "locale": "fa-IR",
+      "language": "fa",
+      "category": "UTILITY",
+      "variable_order": [
+        "name",
+        "course",
+        "payment_url"
+      ],
+      "body": "درود {{1}}، ترم {{2}} شما امروز به پایان می‌رسد. برای دیدن وضعیت ترم و مرحلهٔ بعد، حساب کاربری خود را باز کنید: {{3}}\nتیم دلنوازان",
+      "samples": {
+        "name": "باران",
+        "course": "تار",
+        "payment_url": "https://delnavazan.com/student-portal/?portal-view=payments"
+      },
+      "copy_owner": "Delnavazan Academy",
+      "review_state": "reviewed",
+      "reviewed_at": "2026-12-10",
+      "audience": "student"
+    },
+    {
+      "name": "dzn_term_renewal_today_v1",
+      "event_key": "renewal.reminder_due.student",
+      "locale": "en",
+      "language": "en",
+      "category": "UTILITY",
+      "variable_order": [
+        "name",
+        "course",
+        "payment_url"
+      ],
+      "body": "Hello {{1}}, your {{2}} term ends today. To view the term status and next step, open your account: {{3}}\nDelnavazan Team",
+      "samples": {
+        "name": "Baran",
+        "course": "Setar",
+        "payment_url": "https://delnavazan.com/student-portal/?portal-view=payments"
+      },
+      "copy_owner": "Delnavazan Academy",
+      "review_state": "reviewed",
+      "reviewed_at": "2026-12-10",
+      "audience": "student"
+    },
+    {
+      "name": "dzn_term_expired_v1",
+      "event_key": "renewal.term_lapsed.student",
+      "locale": "fa-IR",
+      "language": "fa",
+      "category": "UTILITY",
+      "variable_order": [
+        "name",
+        "course",
+        "portal_url"
+      ],
+      "body": "درود {{1}}، ترم {{2}} شما به پایان رسیده است. برای دیدن وضعیت ثبت‌نام و اطلاعات ترم بعد، حساب کاربری خود را باز کنید: {{3}}\nتیم دلنوازان",
+      "samples": {
+        "name": "باران",
+        "course": "تار",
+        "portal_url": "https://delnavazan.com/student-portal/"
+      },
+      "copy_owner": "Delnavazan Academy",
+      "review_state": "reviewed",
+      "reviewed_at": "2026-12-10",
+      "audience": "student"
+    },
+    {
+      "name": "dzn_term_expired_v1",
+      "event_key": "renewal.term_lapsed.student",
+      "locale": "en",
+      "language": "en",
+      "category": "UTILITY",
+      "variable_order": [
+        "name",
+        "course",
+        "portal_url"
+      ],
+      "body": "Hello {{1}}, your {{2}} term has ended. To view your enrolment status and next-term information, open your account: {{3}}\nDelnavazan Team",
+      "samples": {
+        "name": "Baran",
+        "course": "Setar",
+        "portal_url": "https://delnavazan.com/student-portal/"
+      },
+      "copy_owner": "Delnavazan Academy",
+      "review_state": "reviewed",
+      "reviewed_at": "2026-12-10",
+      "audience": "student"
+    },
+    {
+      "name": "dzn_admin_new_intro_v1",
+      "event_key": "booking.submitted.admin",
+      "locale": "fa-IR",
+      "language": "fa",
+      "category": "UTILITY",
+      "variable_order": [
+        "learner_name",
+        "course",
+        "requested_time",
+        "booking_reference",
+        "queue_url"
+      ],
+      "body": "درخواست کلاس آشنایی جدید ثبت شد.\nهنرجو: {{1}}\nدرس: {{2}}\nزمان پیشنهادی: {{3}}\nکد درخواست: {{4}}\nبرای بررسی درخواست: {{5}}\nدلنوازان",
+      "samples": {
+        "learner_name": "باران",
+        "course": "تار",
+        "requested_time": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰ به وقت تهران",
+        "booking_reference": "DZN-REQ-1001",
+        "queue_url": "https://delnavazan.com/wp-admin/admin.php?page=dzn-academy"
+      },
+      "copy_owner": "Delnavazan Academy",
+      "review_state": "reviewed",
+      "reviewed_at": "2026-12-10",
+      "audience": "admin"
+    },
+    {
+      "name": "dzn_admin_new_intro_v1",
+      "event_key": "booking.submitted.admin",
+      "locale": "en",
+      "language": "en",
+      "category": "UTILITY",
+      "variable_order": [
+        "learner_name",
+        "course",
+        "requested_time",
+        "booking_reference",
+        "queue_url"
+      ],
+      "body": "A new introductory lesson request was received.\nStudent: {{1}}\nCourse: {{2}}\nPreferred time: {{3}}\nRequest code: {{4}}\nTo review the request: {{5}}\nDelnavazan",
+      "samples": {
+        "learner_name": "Baran",
+        "course": "Setar",
+        "requested_time": "Saturday 1 November 2026 at 17:00 Tehran time",
+        "booking_reference": "DZN-REQ-1001",
+        "queue_url": "https://delnavazan.com/wp-admin/admin.php?page=dzn-academy"
+      },
+      "copy_owner": "Delnavazan Academy",
+      "review_state": "reviewed",
+      "reviewed_at": "2026-12-10",
+      "audience": "admin"
+    }
+  ]
+}

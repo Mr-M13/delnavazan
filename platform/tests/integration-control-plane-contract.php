@@ -5,7 +5,7 @@ $controller=file_get_contents($root.'/src/Admin/Controller/IntegrationControlPla
 $settings=file_get_contents($root.'/src/Core/Application/IntegrationSettingsService.php');
 $mail=file_get_contents($root.'/src/Integrations/WordPressMailSettings.php');
 $runner=file_get_contents($root.'/src/Integrations/IntegrationTestRunner.php');
-$telnyx=file_get_contents($root.'/src/Integrations/TelnyxSmsAdapter.php');
+$meta=file_get_contents($root.'/src/Integrations/MetaWhatsAppAdapter.php');
 $google=file_get_contents($root.'/src/Integrations/GoogleOAuthController.php');
 $projection=file_get_contents($root.'/src/Integrations/GoogleCalendarProjectionService.php');
 $menu=file_get_contents($root.'/src/Admin/Controller/Menu.php');
@@ -23,9 +23,10 @@ foreach(array('current_user_can','IntegrationControlPlaneReadService::READ_CAPAB
     if(strpos($controller,$needle)===false)throw new RuntimeException('Control plane screen contract missing '.$needle);
 }
 foreach(array('Safe SMTP runtime evidence','Effective Host','SMTPAutoTLS','TLS verify_peer_name','TLS peer_name','phpmailer_init callbacks','Redacted SMTP protocol trace','payload redacted') as $needle)if(strpos($controller.$runner,$needle)===false)throw new RuntimeException('Safe SMTP runtime evidence contract missing '.$needle);
-foreach(array('openssl_encrypt','aes-256-gcm','wp_salt','Meta WhatsApp Cloud API','no-reply@delnavazan.com') as $needle)if(strpos($settings.$controller.$mail,$needle)===false)throw new RuntimeException('Integration secret/provider contract missing '.$needle);
-foreach(array('wp_mail','Delnavazan TEST','telnyx_whatsapp_configuration_incomplete','whatsappReady()','accounts.google.com/.well-known/openid-configuration','google_provider_refused_http_','google_transport_dns_failed','google_transport_tls_failed','google_transport_timeout','destination_invalid') as $needle)if(strpos($runner,$needle)===false)throw new RuntimeException('Explicit provider test contract missing '.$needle);
-foreach(array('api.telnyx.com/v2/messages','Authorization','Delnavazan TEST','messaging_profile_id','sender_id') as $needle)if(strpos($telnyx,$needle)===false)throw new RuntimeException('Telnyx adapter contract missing '.$needle);
+foreach(array('openssl_encrypt','aes-256-gcm','wp_salt','WhatsApp (Meta Cloud API)','no-reply@delnavazan.com') as $needle)if(strpos($settings.$controller.$mail,$needle)===false)throw new RuntimeException('Integration secret/provider contract missing '.$needle);
+foreach(array('wp_mail','Delnavazan TEST','meta_whatsapp_configuration_incomplete','test_template_not_approved','accounts.google.com/.well-known/openid-configuration','google_provider_refused_http_','google_transport_dns_failed','google_transport_tls_failed','google_transport_timeout','destination_invalid') as $needle)if(strpos($runner,$needle)===false)throw new RuntimeException('Explicit provider test contract missing '.$needle);
+foreach(array('graph.facebook.com','Authorization','Bearer','messaging_product','recipient_type') as $needle)if(strpos($meta,$needle)===false)throw new RuntimeException('Meta adapter contract missing '.$needle);
+if(strpos($meta,'api.telnyx.com')!==false)throw new RuntimeException('Meta adapter must not reference Telnyx');
 foreach(array('dzn-integration-email','dzn-integration-whatsapp','dzn-integration-sms','dzn-integration-google','dzn-integration-chatgpt-ads','dzn-integration-meta-pixel','dzn-integrations') as $needle)if(strpos($menu,$needle)===false)throw new RuntimeException('Settings integration workflow missing '.$needle);
 foreach(array("'meta_pixel'=>array('pixel_id'=>'text','enabled'=>'text')","if(\$provider==='meta_pixel')") as $needle)if(strpos($settings,$needle)===false)throw new RuntimeException('Meta Pixel provider contract missing '.$needle);
 foreach(array('dzn_meta_pixel_save','dzn_meta_pixel_test','metaPixelSettings','Validate configuration (local only)','dzn_marketing_consent=denied') as $needle)if(strpos($controller,$needle)===false)throw new RuntimeException('Meta Pixel settings contract missing '.$needle);

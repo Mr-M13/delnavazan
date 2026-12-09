@@ -4,10 +4,9 @@ namespace Delnavazan\Platform\Integrations;
 use Delnavazan\Platform\Core\Application\IntegrationSettingsService;
 use Delnavazan\Platform\Integrations\Notifications\NotificationCatalogue;
 use Delnavazan\Platform\Integrations\Notifications\PhoneNumberNormalizer;
-use Delnavazan\Platform\Integrations\Notifications\TelnyxConfiguration;
-use Delnavazan\Platform\Integrations\Notifications\TelnyxTemplateDiscoveryService;
-use Delnavazan\Platform\Integrations\Notifications\TelnyxTemplateRegistry;
-use Delnavazan\Platform\Integrations\Notifications\TelnyxWhatsAppTestTemplate;
+use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppConfiguration;
+use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateAuthority;
+use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateRegistry;
 use Delnavazan\Platform\Integrations\SmsIrAdapter;
 
 /** Explicit, operator initiated provider checks. Results are deliberately reduced to safe codes. */
@@ -17,9 +16,7 @@ final class IntegrationTestRunner {
         try {
             if($provider==='google')return $this->google($settings->ready('google'));
             if($provider==='whatsapp'){
-                // Event WhatsApp is Telnyx-only. Never let a Meta-direct test stand in for the
-                // transport the event sender actually uses.
-                if(!(new TelnyxConfiguration($settings))->whatsappReady())return array('state'=>'failed','code'=>'telnyx_whatsapp_configuration_incomplete');
+                if(!(new MetaWhatsAppConfiguration($settings))->ready())return array('state'=>'failed','code'=>'meta_whatsapp_configuration_incomplete');
             } elseif(!$settings->ready($provider))return array('state'=>'failed','code'=>'local_configuration_incomplete');
             return match($provider){
                 'email'=>$this->email($input),
@@ -209,20 +206,20 @@ final class IntegrationTestRunner {
     private function whatsapp(IntegrationSettingsService $s,array $input):array {
         $raw=preg_replace('/[^0-9+]/','',(string)($input['destination']??''));
         $e164=PhoneNumberNormalizer::toE164($raw);
-        $telnyx=new TelnyxConfiguration($s);
-        if(!$telnyx->whatsappReady())return array('state'=>'failed','code'=>'telnyx_whatsapp_configuration_incomplete');
         if($e164==='')return array('state'=>'failed','code'=>'destination_invalid');
-        $status=(new TelnyxTemplateDiscoveryService($s))->status();
-        $selection=TelnyxWhatsAppTestTemplate::resolve((string)$s->value('whatsapp','test_template_name'),(array)($status['templates']??array()));
-        if($selection===null)return array('state'=>'failed','code'=>'test_template_not_configured','reason'=>'Configure an approved provider template name or event key.');
-        $template=$selection['name'];$language=$selection['language'];$eventKey=$selection['event_key'];
-        $parameters=array_merge(TelnyxTemplateRegistry::sampleParameters(),NotificationCatalogue::previewVariables($eventKey));
-        return (new TelnyxWhatsAppAdapter($s))->sendTest($e164,$template,$language,$parameters);
+        $eventKey=trim((string)($input['event_key']??''));
+        if($eventKey==='')$eventKey='lesson.reminder.student';
+        if(!MetaWhatsAppTemplateRegistry::allowlisted($eventKey))return array('state'=>'failed','code'=>'test_template_not_allowlisted');
+        $mapped=(new MetaWhatsAppTemplateAuthority($s))->resolve($eventKey,'fa-IR');
+        if($mapped['state']!==MetaWhatsAppTemplateAuthority::MAPPED)return array('state'=>'failed','code'=>'test_template_not_approved','reason'=>$mapped['reason']);
+        $parameters=array_merge(MetaWhatsAppTemplateRegistry::sampleParameters(),NotificationCatalogue::previewVariables($eventKey));
+        return (new MetaWhatsAppAdapter($s))->sendTest($e164,(string)$mapped['name'],(string)$mapped['language'],$parameters);
     }
     private function sms(IntegrationSettingsService $s,array $input):array {
         $to=preg_replace('/[^0-9+]/','',(string)($input['destination']??''));
         if(!preg_match('/^\+[1-9][0-9]{7,14}$/',$to))return array('state'=>'failed','code'=>'destination_invalid');
-        return (new TelnyxSmsAdapter($s))->sendTest($to);
+        $result=(new SmsIrAdapter($s))->sendTest($to);
+        return array_merge(array('state'=>!empty($result['acknowledged'])?'success':'failed','code'=>!empty($result['acknowledged'])?'sms_ir_accepted':(string)($result['reason']??$result['permanent_failure']??'sms_ir_refused')),$result);
     }
     private function google(bool $configured):array {
         $response=wp_remote_get('https://accounts.google.com/.well-known/openid-configuration',array('timeout'=>15,'redirection'=>0));

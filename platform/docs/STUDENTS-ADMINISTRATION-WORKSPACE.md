@@ -1,5 +1,8 @@
 # Students Administration Workspace
 
+> **Historical record.** This document predates the Meta WhatsApp cutover and is retained for audit only; it is not an operating instruction.
+
+
 **Branch:** `feat/students-administration-workspace-20261102`
 **Base:** `origin/main` at `fb1625b5`
 **Status:** implemented, runtime-tested, screenshot-reviewed. Not merged and not deployed.

@@ -1,5 +1,8 @@
 # Unified notification management — architecture audit
 
+> **Historical record.** This document predates the Meta WhatsApp cutover and is retained for audit only; it is not an operating instruction.
+
+
 Date: 2026-10-29
 Branch: `feature/unified-notification-management`
 Base: `origin/main` (`b67f510`)

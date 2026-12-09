@@ -422,28 +422,22 @@ is optional strict parity. Docker is required only for the runtime suites.
   cannot restore, delete, deploy, migrate, purge or read a credential. The nightly cron then runs on
   the host, and the encrypted rclone remote stays an owner action. **Restore remains operator-only
   and never runs from CI.** The procedure is `docs/BACKUP-ROLLBACK-RUNBOOK.md`.
-- **WhatsApp template creation:** `.github/workflows/create-whatsapp-templates.yml` creates the
-  reviewed Utility templates from `deployment/notifications/whatsapp-templates.json` in the owner's
-  Telnyx WABA, so the platform can later map them via Integrations → WhatsApp → "Refresh approved
-  templates". It is workflow_dispatch-only, runs in the protected `production` environment from
-  `main`, and is bound to the exact current origin/main SHA plus the `CREATE_WA_TEMPLATES` confirm
-  token; the default mode is `dry_run` (list + report only), and `apply` creates only the missing
-  templates with ~2s pacing. It uses only the `TELNYX_API_KEY` and `TELNYX_WABA_ID` secrets, never
-  prints them, and fails closed if either is missing. It can list templates (GET) and create missing
-  ones (POST); it cannot update, delete, send a message, deploy, migrate or purge. Its source
-  contract, `bash deployment/notifications/whatsapp-template-create-contract.sh`, runs in the PR
-  gate's production-tooling step and is offline.
-- **WhatsApp template pruning:** `.github/workflows/prune-whatsapp-templates.yml` deletes only the
-  reviewed obsolete Delnavazan templates named in
-  `deployment/notifications/whatsapp-retired-templates.json`, after their replacement exists. It is
+- **Meta WhatsApp template creation:** `.github/workflows/create-meta-whatsapp-templates.yml`
+  creates the reviewed templates from `deployment/notifications/meta-whatsapp-templates.json` in
+  the owner's Meta WhatsApp Business Account, so the platform can later map them via
+  Integrations → WhatsApp → "Refresh approved Meta templates". The manifest is the closed contract
+  for exactly the ten allowlisted events in `fa` and `en`, with the reviewed variable order,
+  Utility/Marketing category, copy owner and review date; approval is never assumed. It is
   workflow_dispatch-only, runs in the protected `production` environment from `main`, and is bound
-  to the exact current origin/main SHA plus the `PRUNE_WA_TEMPLATES` confirm token; the default
-  mode is `dry_run`, and `apply` deletes only exact matches with ~1s pacing. It refuses any name
-  still in the current manifest, reports every unlisted Delnavazan template without deleting it,
-  uses only `TELNYX_API_KEY` and `TELNYX_WABA_ID`, and can list (GET) and delete reviewed templates
-  only; it cannot create, update, send, deploy, migrate or purge. Its source contract,
-  `bash deployment/notifications/whatsapp-template-prune-contract.sh`, runs in the PR gate's
-  production-tooling step and is offline.
+  to the exact current origin/main SHA plus the `CREATE_WA_TEMPLATES` confirm token; the default
+  mode is `dry_run` (list + report only), and `apply` creates only the missing templates with ~2s
+  pacing. It uses only the `META_ACCESS_TOKEN` and `META_WABA_ID` secrets, never prints them, and
+  fails closed if either is missing. It can list templates (GET) and create missing ones (POST); it
+  cannot update, delete, send a message, deploy, migrate or purge. Its source contract,
+  `bash deployment/notifications/meta-whatsapp-template-create-contract.sh`, runs in the PR gate's
+  production-tooling step and is offline. Template deletion is deliberately not automated: a
+  retired name is removed only through the reviewed operator process after its replacement is
+  approved.
 - **Article publishing:** `.github/workflows/publish-articles.yml` applies the reviewed article
   bodies and Rank Math SEO meta from `docs/articles/improved/*.md` (58 files, merged at #658) to
   the live WordPress posts they describe, from a runner over SSH + WP-CLI. It is

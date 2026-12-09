@@ -31,12 +31,12 @@ final class WhatsAppProviderReadinessReadService {
             $evidence=$this->library->providerEvidence($eventKey,NotificationCatalogue::PRIMARY_LOCALE);
             $mapping=(array)($evidence['mapping']??array());
             $primary=$evidence['primary']??null;
-            $state=(string)($evidence['state']??TelnyxTemplateAuthority::NOT_MAPPED);
+            $state=(string)($evidence['state']??MetaWhatsAppTemplateAuthority::NOT_MAPPED);
             $problem=null;
-            if($state!==TelnyxTemplateAuthority::MAPPED){
+            if($state!==MetaWhatsAppTemplateAuthority::MAPPED){
                 $problem=(string)($mapping['source']??'')==='manual'&&!is_array($primary)
                     ?'manual_unverified'
-                    :($state!==''?$state:TelnyxTemplateAuthority::NOT_MAPPED);
+                    :($state!==''?$state:MetaWhatsAppTemplateAuthority::NOT_MAPPED);
             }
             if((bool)$this->library->eventChannelEnabled($eventKey,'whatsapp')){
                 $enabled++;

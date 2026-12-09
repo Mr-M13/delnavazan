@@ -104,6 +104,7 @@ $need(str_contains($teacher, 'required'), 'Teacher mandatory consent must requir
 $need(str_contains($teacher, 'Privacy Policy'), 'Teacher policy hyperlinks are required');
 
 /* Notification catalogue events. */
+require_once $root . '/src/Integrations/Notifications/MetaWhatsAppTemplateRegistry.php';
 require_once $root . '/src/Integrations/Notifications/NotificationCatalogue.php';
 $catalogue = \Delnavazan\Platform\Integrations\Notifications\NotificationCatalogue::events();
 foreach (array(

@@ -1,5 +1,8 @@
 # Delnavazan event-to-channel matrix and delivery verification
 
+> **Historical record.** This document predates the Meta WhatsApp cutover and is retained for audit only; it is not an operating instruction.
+
+
 Date: 2026-11-01 · This records what the repository actually wires, separately from what a provider is
 configured to accept. It is not a claim that every declared channel is live.
 

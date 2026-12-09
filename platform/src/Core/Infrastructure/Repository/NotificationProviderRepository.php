@@ -2,7 +2,9 @@
 namespace Delnavazan\Platform\Core\Infrastructure\Repository;
 
 /**
- * Persistence boundary for the Telnyx provider integration (Schema 057; template text in migration 079).
+ * Provider-neutral persistence for WhatsApp/SMS delivery evidence (Schema 057; template text in
+ * migration 079). The physical tables retain their historical `telnyx_` names so existing delivery
+ * evidence is never destroyed; rows are keyed by `provider` and new Meta evidence is `provider=meta`.
  *
  * Provider message ids are stored only as keyed digests. No contact value, rendered message body or
  * raw provider payload is ever written here; the only template copy is the provider's static
@@ -30,11 +32,11 @@ class NotificationProviderRepository {
         return $this->one("SELECT * FROM {$this->p}telnyx_templates WHERE provider=%s AND template_name=%s AND language=%s LIMIT 1",$provider,$name,$language);
     }
     /** @return object[] */
-    public function templates(string $provider='telnyx'):array{return $this->rows("SELECT * FROM {$this->p}telnyx_templates WHERE provider=%s ORDER BY template_name,language",$provider);}
+    public function templates(string $provider='meta'):array{return $this->rows("SELECT * FROM {$this->p}telnyx_templates WHERE provider=%s ORDER BY template_name,language",$provider);}
     /**
      * Drop the event claim of a provider record that no longer exists at the provider.
      *
-     * A retired template that was pruned at Telnyx is never returned by discovery again, so the
+     * A retired provider template is never returned by discovery again, so the
      * event_key it was discovered with would otherwise outlive it and keep claiming the event.
      * The row itself is kept as evidence; only the claim is cleared.
      */
@@ -74,7 +76,7 @@ class NotificationProviderRepository {
     public function updateMessageState(string $digest,string $state,string $now):void{
         $this->update('telnyx_messages',array('state'=>$state,'updated_at'=>$now),array('message_reference_digest'=>$digest));
     }
-    public function messageCounts(string $provider='telnyx'):array{
+    public function messageCounts(string $provider='meta'):array{
         $rows=$this->rows("SELECT state,COUNT(*) AS total FROM {$this->p}telnyx_messages WHERE provider=%s GROUP BY state",$provider);
         $out=array();foreach($rows as $row)$out[(string)$row->state]=(int)$row->total;return $out;
     }
@@ -92,11 +94,11 @@ class NotificationProviderRepository {
         if($changed===false)throw new \RuntimeException('Notification provider event replay persistence failed');
     }
     /** @return object[] */
-    public function recentEvents(string $provider='telnyx',int $limit=20):array{
+    public function recentEvents(string $provider='meta',int $limit=20):array{
         $limit=max(1,min($limit,100));
         return $this->rows("SELECT id,event_type,delivery_state,outcome_code,failure_code,occurred_at,received_at,replay_count FROM {$this->p}telnyx_events WHERE provider=%s ORDER BY id DESC LIMIT {$limit}",$provider);
     }
-    public function eventOutcomeCounts(string $provider='telnyx'):array{
+    public function eventOutcomeCounts(string $provider='meta'):array{
         $rows=$this->rows("SELECT outcome_code,COUNT(*) AS total FROM {$this->p}telnyx_events WHERE provider=%s GROUP BY outcome_code",$provider);
         $out=array();foreach($rows as $row)$out[(string)$row->outcome_code]=(int)$row->total;return $out;
     }

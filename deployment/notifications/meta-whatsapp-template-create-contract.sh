@@ -1,25 +1,26 @@
 #!/usr/bin/env bash
-# Source contract for the audited WhatsApp template-creation workflow.
+# Source contract for the audited Meta WhatsApp template-creation workflow.
 #
-# Static, hermetic and offline: it reads the workflow YAML, the worker script and
-# the documents it must stay in sync with, and never contacts GitHub, Telnyx or
-# production. It asserts the authority boundaries that make the dispatch safe:
+# Static, hermetic and offline: it reads the workflow YAML, the worker script,
+# the reviewed manifest and the documents that must stay in sync, and never
+# contacts GitHub, Meta or production. It asserts the authority boundaries that
+# make the dispatch safe:
 #
 #   - workflow_dispatch only, from main, in the protected production environment;
 #   - bound to the exact current origin/main SHA and an exact confirm token;
 #   - a checkout pinned to that SHA, with no rolling branch ref;
 #   - default mode is dry_run (never apply by default);
-#   - only the two documented provider secrets, never printed and fail closed;
+#   - only the two documented Meta secrets, never printed and fail closed;
 #   - the manifest is validated offline (provider/category/language/placeholder
-#     shape, unique names, sequential placeholders, no leading/trailing
-#     parameter, missing samples) before any network call;
+#     shape, unique names, exact 1..n positions, no leading/trailing parameter,
+#     missing samples) before any network call;
 #   - the worker can list (GET) and create (POST) only; no update or delete verb
 #     exists anywhere, and no credential is hardcoded.
 set -Eeuo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-workflow="$ROOT/.github/workflows/create-whatsapp-templates.yml"
-script="$ROOT/deployment/notifications/whatsapp-template-plan.py"
-manifest="$ROOT/deployment/notifications/whatsapp-templates.json"
+workflow="$ROOT/.github/workflows/create-meta-whatsapp-templates.yml"
+script="$ROOT/deployment/notifications/meta-whatsapp-template-plan.py"
+manifest="$ROOT/deployment/notifications/meta-whatsapp-templates.json"
 pr_gate="$ROOT/.github/workflows/pr-runtime-gate.yml"
 agents="$ROOT/AGENTS.md"
 
@@ -31,12 +32,12 @@ forbid_w(){ if grep -Fqw -- "$2" "$1"; then fail "$(basename "$1") must not cont
 forbid_re(){ if grep -Eqi -- "$2" "$1"; then fail "$(basename "$1") must not contain the pattern: $2"; fi; }
 
 # --------------------------------------------------------------- presence ---
-[[ -f "$workflow" ]] || fail 'the WhatsApp template-create workflow is missing'
-[[ -f "$script" ]] || fail 'deployment/notifications/whatsapp-template-plan.py is missing'
-[[ -f "$manifest" ]] || fail 'deployment/notifications/whatsapp-templates.json is missing'
+[[ -f "$workflow" ]] || fail 'the Meta WhatsApp template-create workflow is missing'
+[[ -f "$script" ]] || fail 'deployment/notifications/meta-whatsapp-template-plan.py is missing'
+[[ -f "$manifest" ]] || fail 'deployment/notifications/meta-whatsapp-templates.json is missing'
 [[ -f "$pr_gate" ]] || fail '.github/workflows/pr-runtime-gate.yml is missing'
 [[ -f "$agents" ]] || fail 'AGENTS.md is missing'
-python3 -m py_compile "$script" || fail 'whatsapp-template-plan.py is not valid Python'
+python3 -m py_compile "$script" || fail 'meta-whatsapp-template-plan.py is not valid Python'
 pass 'the workflow, the worker script, the manifest and the documents are present and parse'
 
 # ------------------------------------------------------- dispatch surface ---
@@ -50,7 +51,6 @@ need "$workflow" 'required: true'
 need "$workflow" 'environment: production'
 need "$workflow" 'permissions:'
 need "$workflow" 'contents: read'
-need "$workflow" 'group: delnavazan-whatsapp-templates'
 need "$workflow" 'cancel-in-progress: false'
 need "$workflow" 'retention-days: 90'
 forbid "$workflow" 'default: apply'
@@ -86,53 +86,74 @@ need "$workflow" "[[ \"\$CONFIRM\" == 'CREATE_WA_TEMPLATES' ]]"
   || fail 'the confirm token must be validated in the gate job and again before creating'
 pass 'the exact CREATE_WA_TEMPLATES confirm token is required and re-checked'
 
-# ------------------------------------------- exactly the two provider secrets --
-need "$workflow" 'TELNYX_API_KEY: ${{ secrets.TELNYX_API_KEY }}'
-need "$workflow" 'TELNYX_WABA_ID: ${{ secrets.TELNYX_WABA_ID }}'
+# ------------------------------------------- exactly the two Meta secrets ----
+need "$workflow" 'META_ACCESS_TOKEN: ${{ secrets.META_ACCESS_TOKEN }}'
+need "$workflow" 'META_WABA_ID: ${{ secrets.META_WABA_ID }}'
 need "$workflow" '::add-mask::'
 need "$workflow" 'must be configured in the production environment'
 secrets_used="$(grep -o 'secrets\.[A-Za-z0-9_]*' "$workflow" | sed 's/^secrets\.//' | LC_ALL=C sort -u || true)"
-expected_secrets="$(printf '%s\n' TELNYX_API_KEY TELNYX_WABA_ID | LC_ALL=C sort -u)"
+expected_secrets="$(printf '%s\n' META_ACCESS_TOKEN META_WABA_ID | LC_ALL=C sort -u)"
 [[ "$secrets_used" == "$expected_secrets" ]] \
-  || fail "the workflow must reference exactly the two documented Telnyx secrets; found: $(printf '%s ' $secrets_used)"
+  || fail "the workflow must reference exactly the two documented Meta secrets; found: $(printf '%s ' $secrets_used)"
 need "$script" 'os.environ'
-pass 'only TELNYX_API_KEY and TELNYX_WABA_ID are reachable, read from the environment and never printed'
+forbid_re "$workflow" 'TELNYX'
+forbid_re "$script" 'TELNYX'
+pass 'only META_ACCESS_TOKEN and META_WABA_ID are reachable, read from the environment and never printed'
 
-# -------------------------------------------------- manifest validation body --
-need "$script" 'REQUIRED_PROVIDER = "telnyx"'
+# -------------------------------------------------------- Graph API shape ---
+need "$script" 'REQUIRED_PROVIDER = "meta_whatsapp_cloud"'
+need "$script" 'GRAPH_BASE = "https://graph.facebook.com"'
 need "$script" 'REQUIRED_CATEGORY = "UTILITY"'
+need "$script" 'ALLOWED_CATEGORIES = (REQUIRED_CATEGORY, "MARKETING")'
 need "$script" 'ALLOWED_LANGUAGES = ("fa", "en")'
+need "$script" 'VERSION_PATTERN = re.compile(r"^v[0-9]{1,3}\.[0-9]{1,2}$")'
 need "$script" 'duplicate name'
 need "$script" 'named placeholders'
-need "$script" 'len(positional) != len(variables)'
+need "$script" 'placeholders must use exactly'
 need "$script" 'variables must be unique'
-need "$script" 'placeholders must be sequential'
 need "$script" 'body must not begin or end with a parameter'
 need "$script" 'missing_samples'
-need "$script" 'filter[waba_id]'
-need "$script" 'page[size]'
-need "$script" 'total_pages'
+need "$script" 'message_templates'
+need "$script" 'fields'
+need "$script" 'paging'
+need "$script" 'cursors'
 need "$script" 'CREATE_PACING_SECONDS = 2'
 need "$script" 'time.sleep(CREATE_PACING_SECONDS)'
 need "$script" '"type": "BODY"'
 need "$script" '"example"'
 need "$script" '"body_text"'
-need "$script" '"waba_id"'
 need "$script" '"language"'
 need "$script" '"category"'
-need "$script" 'message_templates'
 need "$script" '"POST"'
 need "$script" 'BUTTON_LABEL_MAX = 25'
 need "$script" 'MAX_BUTTONS = 3'
 need "$script" '"BUTTONS"'
 need "$script" 'url must be an absolute https URL'
 need "$script" 'url must not contain a placeholder'
-pass 'the manifest is validated offline and the create shape is the official Telnyx one'
+forbid_re "$script" 'api\.telnyx\.com'
+pass 'the manifest is validated offline and the create shape is the official Meta Graph API one'
 
 # ------------------------------------------------- offline manifest truth ----
 python3 "$script" --manifest "$manifest" --mode validate-only >/dev/null \
-  || fail 'the reviewed manifest does not pass the offline Meta/Telnyx validation'
-pass 'the reviewed manifest passes the offline Meta/Telnyx validation'
+  || fail 'the reviewed Meta manifest does not pass offline validation'
+python3 - "$manifest" <<'PY'
+import json
+import sys
+
+manifest = json.load(open(sys.argv[1], encoding="utf-8"))
+templates = manifest.get("templates")
+if manifest.get("provider") != "meta_whatsapp_cloud":
+    raise SystemExit("manifest provider must be meta_whatsapp_cloud")
+if len(templates) != 20:
+    raise SystemExit("manifest must contain exactly 20 reviewed templates")
+if len({(item["event_key"], item["locale"]) for item in templates}) != 20:
+    raise SystemExit("manifest must cover 10 events in both locales")
+if any(item.get("review_state") != "reviewed" for item in templates):
+    raise SystemExit("every template must be reviewed")
+if any(item.get("category") not in ("UTILITY", "MARKETING") for item in templates):
+    raise SystemExit("every template must be UTILITY or MARKETING")
+PY
+pass 'the reviewed manifest covers exactly 10 allowlisted events in fa and en'
 
 tmpdir="$(mktemp -d)"
 trap 'rm -rf "$tmpdir"' EXIT
@@ -143,7 +164,7 @@ import sys
 source, target = sys.argv[1], sys.argv[2]
 manifest = json.load(open(source, encoding="utf-8"))
 bad = dict(manifest["templates"][0])
-bad["body"] = "درود " + " ".join("{{%d}}" % index for index in range(1, len(bad["variables"]) + 1))
+bad["body"] = "درود " + " ".join("{{%d}}" % index for index in range(1, len(bad["variable_order"]) + 1))
 manifest["templates"] = [bad]
 with open(target, "w", encoding="utf-8") as handle:
     json.dump(manifest, handle, ensure_ascii=False)
@@ -176,11 +197,11 @@ done
 pass 'no hardcoded credential, private key or literal bearer token is reachable'
 
 # ------------------------------------------------ documentation agreement ---
-need "$pr_gate" 'bash -n deployment/notifications/whatsapp-template-create-contract.sh'
-need "$pr_gate" 'bash deployment/notifications/whatsapp-template-create-contract.sh'
-need "$agents" 'create-whatsapp-templates.yml'
-need "$agents" 'whatsapp-template-create-contract.sh'
+need "$pr_gate" 'bash -n deployment/notifications/meta-whatsapp-template-create-contract.sh'
+need "$pr_gate" 'bash deployment/notifications/meta-whatsapp-template-create-contract.sh'
+need "$agents" 'create-meta-whatsapp-templates.yml'
+need "$agents" 'meta-whatsapp-template-create-contract.sh'
 need "$agents" 'CREATE_WA_TEMPLATES'
 pass 'the PR gate and AGENTS.md describe this workflow and its limits'
 
-printf 'PASS WhatsApp template-create workflow contract\n'
+printf 'PASS Meta WhatsApp template-create workflow contract\n'

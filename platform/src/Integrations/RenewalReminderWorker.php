@@ -5,58 +5,55 @@ use Delnavazan\Platform\Core\Application\IntegrationSettingsService;
 use Delnavazan\Platform\Core\Application\NotificationSuppressionGuard;
 use Delnavazan\Platform\Core\Application\OperationalNotificationReceipt;
 use Delnavazan\Platform\Core\Application\PortalNotificationRecorder;
-use Delnavazan\Platform\Integrations\Notifications\NotificationChannelPolicy;
-use Delnavazan\Platform\Integrations\Notifications\PhoneNumberNormalizer;
-use Delnavazan\Platform\Integrations\Notifications\TelnyxConfiguration;
 use Delnavazan\Platform\Integrations\Notifications\DelnavazanEmailRenderer;
+use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppConfiguration;
 use Delnavazan\Platform\Integrations\Notifications\NotificationCatalogue;
+use Delnavazan\Platform\Integrations\Notifications\NotificationChannelPolicy;
 use Delnavazan\Platform\Integrations\Notifications\NotificationCopyResolver;
+use Delnavazan\Platform\Integrations\Notifications\PhoneNumberNormalizer;
 
 /**
- * Term-renewal reminder.
+ * Date-authoritative Term renewal reminders at 14, 7 and 0 days before the Term end.
  *
- * A canonical Term has twelve sessions. When eight standard sessions are completed the Student is
- * four sessions from the end of the Term and is reminded to renew from the payments destination of
- * the Student Portal. The reminder is idempotent per Term and never changes a Term, Lesson,
- * obligation or renewal decision.
+ * The Term end is the canonical Term end, or the last canonical lesson end when the Term itself has
+ * no explicit end. The day count is evaluated in the Student's own timezone, so a reminder lands on
+ * the intended local calendar day rather than on a UTC boundary. Each interval is a distinct event
+ * and is claimed once per Term; the portal inbox row is the durable visible record.
  *
- * Delivery is best-effort and fail-soft: the portal inbox row is recorded first, then the email is
- * handed to the existing transport. A transport failure never blocks the worker or any business fact.
+ * Email and the portal inbox are attempted for every interval. WhatsApp is a separate, allowlisted
+ * leg: when its channel is not enabled or Meta is not ready, the reminder still exists in the portal
+ * and by email. A provider failure is fail-soft and never triggers another provider or a business
+ * change. `renewal.term_lapsed.student` stays with the renewal automation and is not emitted here.
  */
 final class RenewalReminderWorker {
-    public const HOOK = 'dzn_renewal_reminder_dispatch';
-    public const EVENT_KEY = 'renewal.reminder.student';
-    public const SOURCE_KIND = 'renewal_reminder';
-    private const BATCH = 50;
+    public const HOOK='dzn_renewal_reminder_dispatch';
+    public const SOURCE_KIND='renewal_reminder';
+    private const BATCH=200;
+    private const INTERVALS=array(14=>'renewal.reminder_14d.student',7=>'renewal.reminder_7d.student',0=>'renewal.reminder_due.student');
 
-    public static function register(): void {
-        add_action(self::HOOK, array(__CLASS__, 'run'));
-        add_action('init', array(__CLASS__, 'ensureScheduled'));
+    public static function register():void{
+        add_action(self::HOOK,array(__CLASS__,'run'));
+        add_action('init',array(__CLASS__,'ensureScheduled'));
+    }
+    public static function ensureScheduled():void{
+        if(!self::schedulingEnabled())return;
+        if(!wp_next_scheduled(self::HOOK))wp_schedule_event(time()+300,'daily',self::HOOK);
     }
 
-    public static function ensureScheduled(): void {
-        if (!self::schedulingEnabled()) return;
-        if (!wp_next_scheduled(self::HOOK)) wp_schedule_event(time() + 300, 'daily', self::HOOK);
-    }
-
-    /**
-     * @return array{examined:int,sent:int,skipped:int,errors:int}
-     */
-    public static function run(): array {
+    /** @return array{examined:int,sent:int,skipped:int,errors:int} */
+    public static function run():array{
         global $wpdb;
-        $result = array('examined' => 0, 'sent' => 0, 'skipped' => 0, 'errors' => 0);
-        if (!is_object($wpdb)) return $result;
-        $prefix = $wpdb->prefix . 'dzn_';
-        $now = gmdate('Y-m-d H:i:s');
-        $rows = $wpdb->get_results($wpdb->prepare(
+        $result=array('examined'=>0,'sent'=>0,'skipped'=>0,'errors'=>0);
+        if(!is_object($wpdb))return $result;
+        $prefix=$wpdb->prefix.'dzn_';
+        $from=gmdate('Y-m-d H:i:s',time()-2*86400);
+        $to=gmdate('Y-m-d H:i:s',time()+17*86400);
+        $rows=$wpdb->get_results($wpdb->prepare(
             "SELECT * FROM (
-                SELECT term.id term_id,term.lesson_allocation,enrolment.id enrolment_id,enrolment.student_id,
-                       student.display_name,student.email,student.locale,student.calendar_preference,student.timezone,student.phone student_phone,student.whatsapp_phone student_whatsapp,student.country_code student_country_code,
+                SELECT term.id term_id,enrolment.student_id,
+                       student.display_name,student.email,student.locale,student.calendar_preference,student.timezone,
+                       student.phone student_phone,student.whatsapp_phone student_whatsapp,student.country_code student_country_code,
                        course.name_fa course_name_fa,course.name_en course_name_en,
-                       teacher.display_name teacher_display_name,teacher.english_name teacher_english_name,teacher.persian_name teacher_persian_name,
-                       (SELECT COUNT(*) FROM {$prefix}lessons lesson
-                          WHERE lesson.term_id=term.id AND lesson.lesson_type='standard'
-                            AND lesson.activity_type<>'test' AND lesson.status='completed' AND lesson.archived_at IS NULL) completed,
                        (SELECT offer.plan_kind FROM {$prefix}commercial_term_funding_plans plan
                           JOIN {$prefix}commercial_offers offer ON offer.id=plan.offer_id
                          WHERE plan.term_id=term.id ORDER BY plan.id DESC LIMIT 1) plan_kind,
@@ -79,10 +76,7 @@ final class RenewalReminderWorker {
                   JOIN {$prefix}enrolments enrolment ON enrolment.id=term.enrolment_id
                   JOIN {$prefix}students student ON student.id=enrolment.student_id
                   JOIN {$prefix}courses course ON course.id=enrolment.course_id
-                  LEFT JOIN {$prefix}teacher_assignments assignment
-                    ON assignment.enrolment_id=enrolment.id AND assignment.applicable_slot=1
-                  LEFT JOIN {$prefix}teachers teacher ON teacher.id=assignment.teacher_id
-                 WHERE term.record_model='canonical_enrolment_term_v1' AND term.archived_at IS NULL AND enrolment.activity_type<>'test'
+                 WHERE term.record_model='canonical_enrolment_term_v1' AND term.archived_at IS NULL AND term.activity_type<>'test' AND enrolment.activity_type<>'test'
                    AND term.lifecycle_state='current' AND term.applicable_slot=1
                    AND enrolment.archived_at IS NULL AND enrolment.lifecycle_state IN ('current','authorised')
                    AND student.status='active' AND student.archived_at IS NULL
@@ -99,193 +93,168 @@ final class RenewalReminderWorker {
                           AND cycle.state IN ('collected','term_bound','closed')
                    )
             ) candidate
-             WHERE completed >= lesson_allocation - 4 AND completed < lesson_allocation
-             ORDER BY term_id ASC
+             WHERE term_end_utc IS NOT NULL AND term_end_utc BETWEEN %s AND %s
+             ORDER BY term_end_utc ASC,term_id ASC
              LIMIT %d",
-            self::BATCH
+            $from,$to,self::BATCH
         ));
-        if (!is_array($rows)) return $result;
-        foreach ($rows as $row) {
+        if(!is_array($rows))return $result;
+        foreach($rows as $row){
             $result['examined']++;
-            try {
-                if (self::alreadyRecorded((int) $row->term_id)) {
-                    $result['skipped']++;
-                    continue;
-                }
-                if (!OperationalNotificationReceipt::claim(self::EVENT_KEY, (int) $row->term_id, 'student', 'all')) {
-                    $result['skipped']++;
-                    continue;
-                }
-                $variables = self::variables($row);
-                $recorded = PortalNotificationRecorder::student(
-                    (int) $row->student_id,
-                    self::EVENT_KEY,
-                    self::SOURCE_KIND,
-                    (int) $row->term_id,
-                    $variables,
-                    (string) $variables['payment_url']
+            try{
+                $interval=self::intervalForTerm((string)($row->term_end_utc??''),(string)($row->timezone??''));
+                if($interval===null){$result['skipped']++;continue;}
+                $eventKey=$interval['event_key'];
+                if(self::alreadyRecorded($eventKey,(int)$row->term_id)){$result['skipped']++;continue;}
+                if(!OperationalNotificationReceipt::claim($eventKey,(int)$row->term_id,'student','all')){$result['skipped']++;continue;}
+                $variables=self::variables($row,$interval['event_key']);
+                $portalId=PortalNotificationRecorder::student(
+                    (int)$row->student_id,$eventKey,self::SOURCE_KIND,(int)$row->term_id,
+                    $variables,(string)$variables['payment_url']
                 );
-                if (!$recorded) {
-                    $result['skipped']++;
-                    continue;
-                }
-                self::sendEmail($row, $variables);
-                self::sendWhatsApp($row, $variables);
+                if(!$portalId){$result['skipped']++;continue;}
+                self::sendEmail($row,$variables,$eventKey);
+                self::sendWhatsApp($row,$variables,$eventKey,(int)$portalId);
                 $result['sent']++;
-            } catch (\Throwable $error) {
+            }catch(\Throwable $error){
                 $result['errors']++;
-                do_action('dzn_renewal_reminder_failed', (int) $row->term_id, get_class($error), (string) $error->getMessage());
+                do_action('dzn_renewal_reminder_failed',(int)$row->term_id,get_class($error),(string)$error->getMessage());
             }
         }
         return $result;
     }
 
-    /** One reminder per Term; the portal inbox is the durable idempotency record. */
-    private static function alreadyRecorded(int $termId): bool {
+    /**
+     * The exact local calendar interval for one Term, or null when today is not a reminder day.
+     *
+     * @return array{days:int,event_key:string}|null
+     */
+    public static function intervalForTerm(string $termEndUtc,string $timezone,?string $today=null):?array{
+        $termEndUtc=trim($termEndUtc);
+        if($termEndUtc==='')return null;
+        try{$utc=new \DateTimeZone('UTC');$end=new \DateTimeImmutable($termEndUtc,$utc);}catch(\Throwable){return null;}
+        try{$zone=new \DateTimeZone($timezone!==''?$timezone:'UTC');}catch(\Throwable){$zone=$utc;}
+        $endLocal=$end->setTimezone($zone);
+        $now=$today!==null&&preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/',$today)===1
+            ?new \DateTimeImmutable($today.' 00:00:00',$zone)
+            :new \DateTimeImmutable('now',$zone);
+        $endDay=new \DateTimeImmutable($endLocal->format('Y-m-d').' 00:00:00',$utc);
+        $nowDay=new \DateTimeImmutable($now->format('Y-m-d').' 00:00:00',$utc);
+        $days=(int)$nowDay->diff($endDay)->format('%r%a');
+        if(!isset(self::INTERVALS[$days]))return null;
+        return array('days'=>$days,'event_key'=>self::INTERVALS[$days]);
+    }
+    /** @return array<int,string> */
+    public static function intervals():array{return self::INTERVALS;}
+
+    private static function alreadyRecorded(string $eventKey,int $termId):bool{
         global $wpdb;
-        $value = $wpdb->get_var($wpdb->prepare(
+        $value=$wpdb->get_var($wpdb->prepare(
             "SELECT id FROM {$wpdb->prefix}dzn_portal_notifications
               WHERE event_key=%s AND audience='student' AND source_kind=%s AND source_id=%d LIMIT 1",
-            self::EVENT_KEY,
-            self::SOURCE_KIND,
-            $termId
+            $eventKey,self::SOURCE_KIND,$termId
         ));
-        return $value !== null && $value !== false;
+        return $value!==null&&$value!==false;
     }
 
-    private static function variables(object $row): array {
-        $locale = NotificationCatalogue::normaliseLocale((string) ($row->locale ?? ''));
-        $studentName = trim((string) ($row->display_name ?? ''));
-        $course = trim((string) ($row->course_name_fa ?? ''));
-        if ($course === '') $course = trim((string) ($row->course_name_en ?? ''));
-        $teacher = trim((string) ($row->teacher_display_name ?? ''));
-        if ($teacher === '') $teacher = trim((string) ($row->teacher_english_name ?? $row->teacher_persian_name ?? ''));
-        $remaining = max(0, (int) $row->lesson_allocation - (int) $row->completed);
-        $termEnd = self::formatDate((string) ($row->term_end_utc ?? ''), (string) ($row->timezone ?? ''), (string) ($row->calendar_preference ?? ''), $locale);
-        $portalUrl = home_url('/student-portal/');
-        $paymentUrl = add_query_arg('portal-view', 'payments', $portalUrl);
+    private static function variables(object $row,string $eventKey):array{
+        $locale=NotificationCatalogue::normaliseLocale((string)($row->locale??''));
+        $name=trim((string)($row->display_name??''));
+        $course=trim((string)($row->course_name_fa??''));
+        if($course==='')$course=trim((string)($row->course_name_en??''));
+        $termEnd=self::formatDate((string)($row->term_end_utc??''),(string)($row->timezone??''),(string)($row->calendar_preference??''),$locale);
+        $portalUrl=home_url('/student-portal/');
+        $paymentUrl=add_query_arg('portal-view','payments',$portalUrl);
         return array(
-            'name' => $studentName,
-            'course' => $course,
-            'teacher' => $teacher,
-            'remaining_sessions' => $locale === 'fa-IR' ? self::digits($remaining) : (string) $remaining,
-            'term_end_date' => $termEnd !== '' ? $termEnd : ($locale === 'fa-IR' ? 'پایان ترم' : 'end of term'),
-            'instalment_note' => self::instalmentNote($row, $locale),
-            'payment_url' => $paymentUrl,
-            'portal_url' => $portalUrl,
+            'name'=>$name,
+            'course'=>$course,
+            'term_end_date'=>$termEnd!==''?$termEnd:($locale==='fa-IR'?'پایان ترم':'end of term'),
+            'payment_url'=>$paymentUrl,
         );
-    }
-
-    /**
-     * The renewal copy must not assume the current Term was paid in full.
-     *
-     * A two-instalment Term names how many instalments were settled and requires the remaining one
-     * to be cleared before renewal; the next Term can still be paid in full or in two instalments.
-     */
-    private static function instalmentNote(object $row, string $locale): string {
-        $planKind = (string) ($row->plan_kind ?? '');
-        $total = max(0, (int) ($row->total_instalments ?? 0));
-        $paid = max(0, (int) ($row->paid_instalments ?? 0));
-        if ($planKind === 'two_instalments') {
-            if ($total > 0 && $paid >= $total) {
-                return $locale === 'fa-IR'
-                    ? 'هر دو قسط ترم جاری پرداخت شده است. ترم بعد را می‌توانید یکجا یا در دو قسط پرداخت کنید.'
-                    : 'Both instalments of the current term are paid. You can pay for the next term in full or in two instalments.';
-            }
-            return $locale === 'fa-IR'
-                ? sprintf(
-                    'ترم جاری شما دو قسطی است و %s از %s قسط پرداخت شده است. برای تمدید، ابتدا قسط باقی‌مانده را از بخش پرداخت تکمیل کنید و سپس ترم بعد را یکجا یا در دو قسط پرداخت کنید.',
-                    self::digits($paid),
-                    self::digits(max(1, $total))
-                )
-                : sprintf(
-                    'The current term is paid in two instalments: %d of %d instalments are paid. Complete the remaining instalment before renewing; the next term can be paid in full or in two instalments.',
-                    $paid,
-                    max(1, $total)
-                );
-        }
-        if ($planKind === 'full' && $total > 0 && $paid >= $total) {
-            return $locale === 'fa-IR'
-                ? 'پرداخت کامل ترم جاری انجام شده است. ترم بعد را می‌توانید یکجا یا در دو قسط پرداخت کنید.'
-                : 'The current term is paid in full. You can pay for the next term in full or in two instalments.';
-        }
-        return $locale === 'fa-IR'
-            ? 'ترم بعد را می‌توانید یکجا یا در دو قسط پرداخت کنید.'
-            : 'You can pay for the next term in full or in two instalments.';
     }
 
     /** Independent student WhatsApp leg; the email/portal result never changes it. */
-    private static function sendWhatsApp(object $row, array $variables): void {
-        if (!class_exists(NotificationChannelPolicy::class) || !NotificationChannelPolicy::allows(self::EVENT_KEY, 'whatsapp')) return;
-        $settings = new IntegrationSettingsService();
-        if (!(new TelnyxConfiguration($settings))->whatsappReady()) return;
-        $contact = PhoneNumberNormalizer::pair((string) ($row->student_phone ?? ''), (string) ($row->student_whatsapp ?? ''));
-        $to = PhoneNumberNormalizer::toE164($contact['whatsapp'], (string) ($row->student_country_code ?: 'IR'));
-        if ($to === '') return;
-        if ((new NotificationSuppressionGuard())->suppressed('student', (int) $row->student_id, self::EVENT_KEY)) return;
-        $parameters = array();
-        foreach (NotificationCatalogue::variables(self::EVENT_KEY) as $code) {
-            if (!array_key_exists($code, $variables)) return;
-            $parameters[$code] = (string) $variables[$code];
+    private static function sendWhatsApp(object $row,array $variables,string $eventKey,int $notificationId):void{
+        if(!class_exists(NotificationChannelPolicy::class)||!NotificationChannelPolicy::allows($eventKey,'whatsapp'))return;
+        $settings=new IntegrationSettingsService();
+        if(!(new MetaWhatsAppConfiguration($settings))->ready())return;
+        $contact=PhoneNumberNormalizer::pair((string)($row->student_phone??''),(string)($row->student_whatsapp??''));
+        $to=PhoneNumberNormalizer::toE164($contact['whatsapp'],(string)($row->student_country_code?:'IR'));
+        if($to==='')return;
+        if((new NotificationSuppressionGuard())->suppressed('student',(int)$row->student_id,$eventKey))return;
+        $parameters=array();
+        foreach(NotificationCatalogue::variables($eventKey) as $code){
+            if(!array_key_exists($code,$variables))return;
+            $parameters[$code]=(string)$variables[$code];
         }
-        try {
-            (new TelnyxWhatsAppAdapter($settings))->sendBookingNotification($to, (int) $row->term_id, self::EVENT_KEY, $parameters, 'renewal_term');
-        } catch (\Throwable $error) {
-            do_action('dzn_renewal_reminder_whatsapp_failed', (int) $row->term_id, get_class($error));
+        try{
+            (new MetaWhatsAppAdapter($settings))->sendBookingNotification($to,$notificationId,$eventKey,$parameters,'renewal_term');
+        }catch(\Throwable $error){
+            do_action('dzn_renewal_reminder_whatsapp_failed',(int)$row->term_id,get_class($error));
         }
     }
 
-    private static function sendEmail(object $row, array $variables): void {
-        $email = trim((string) ($row->email ?? ''));
-        if ($email === '' || (function_exists('is_email') && !is_email($email))) return;
-        $fallbackSubject = 'دلنوازان · یادآوری تمدید ترم';
-        $fallbackBody = "درود {{name}}،\n\nفقط {{remaining_sessions}} جلسه از ترم «{{course}}» با {{teacher}} باقی مانده است.\n\nبرای حفظ جایگاه کلاس، تمدید ترم را از بخش پرداخت حساب کاربری تکمیل کنید.\n\n{{instalment_note}}\n\nمهلت: {{term_end_date}}\n\nپرداخت و تمدید:\n{{payment_url}}\n\nحساب کاربری:\n{{portal_url}}\n\nاگر تا پایان ترم پرداخت را تکمیل نکنید یا با مدرس یا آکادمی هماهنگ نکنید، این جایگاه آزاد می‌شود و در دسترس هنرجویان دیگر قرار می‌گیرد.\n\nبا احترام، دلنوازان";
-        $copy = array('subject' => $fallbackSubject, 'body' => $fallbackBody);
-        if (class_exists(NotificationCopyResolver::class)) {
-            $copy = NotificationCopyResolver::email(self::EVENT_KEY, NotificationCatalogue::PRIMARY_LOCALE, $variables, $copy);
+    private static function sendEmail(object $row,array $variables,string $eventKey):void{
+        $email=trim((string)($row->email??''));
+        if($email===''||(function_exists('is_email')&&!is_email($email)))return;
+        $copy=self::emailCopy($eventKey);
+        if(class_exists(NotificationCopyResolver::class)){
+            $copy=NotificationCopyResolver::email($eventKey,NotificationCatalogue::PRIMARY_LOCALE,$variables,$copy);
         }
-        $arguments = array(
-            'locale' => NotificationCatalogue::normaliseLocale((string) ($row->locale ?? '')),
-            'cta' => array('url' => (string) $variables['payment_url'], 'label' => 'پرداخت و تمدید'),
+        $arguments=array(
+            'locale'=>NotificationCatalogue::normaliseLocale((string)($row->locale??'')),
+            'cta'=>array('url'=>(string)$variables['payment_url'],'label'=>'پرداخت و تمدید'),
         );
-        try {
-            if (class_exists(DelnavazanEmailRenderer::class)) {
-                DelnavazanEmailRenderer::send($email, (string) $copy['subject'], (string) $copy['body'], $arguments);
-            } else {
-                wp_mail($email, (string) $copy['subject'], (string) $copy['body']);
+        try{
+            if(class_exists(DelnavazanEmailRenderer::class)){
+                DelnavazanEmailRenderer::send($email,(string)$copy['subject'],(string)$copy['body'],$arguments);
+            }else{
+                wp_mail($email,(string)$copy['subject'],(string)$copy['body']);
             }
-        } catch (\Throwable $error) {
-            do_action('dzn_renewal_reminder_email_failed', (int) ($row->term_id ?? 0), get_class($error));
+        }catch(\Throwable $error){
+            do_action('dzn_renewal_reminder_email_failed',(int)($row->term_id??0),get_class($error));
         }
     }
 
-    private static function formatDate(string $utc, string $timezone, string $calendar, string $locale): string {
-        $timestamp = strtotime(trim($utc) . ' UTC');
-        if (!$timestamp) return '';
-        try { $zone = new \DateTimeZone($timezone !== '' ? $timezone : 'UTC'); } catch (\Throwable) { $zone = new \DateTimeZone('UTC'); }
-        $calendar = in_array($calendar, array('persian', 'gregorian'), true) ? $calendar : ($locale === 'fa-IR' ? 'persian' : 'gregorian');
-        if ($calendar === 'persian' && class_exists('IntlCalendar')) {
-            try {
-                $persian = \IntlCalendar::createInstance($zone, '@calendar=persian');
-                $persian->setTime($timestamp * 1000);
-                $months = array(1 => 'فروردین', 2 => 'اردیبهشت', 3 => 'خرداد', 4 => 'تیر', 5 => 'مرداد', 6 => 'شهریور', 7 => 'مهر', 8 => 'آبان', 9 => 'آذر', 10 => 'دی', 11 => 'بهمن', 12 => 'اسفند');
-                $month = (int) $persian->get(\IntlCalendar::FIELD_MONTH) + 1;
-                return self::digits((int) $persian->get(\IntlCalendar::FIELD_DAY_OF_MONTH)) . ' ' . ($months[$month] ?? '') . ' ' . self::digits((int) $persian->get(\IntlCalendar::FIELD_YEAR));
-            } catch (\Throwable) {
-                // Fall through to the Gregorian presentation below.
-            }
+    /** @return array{subject:string,body:string} */
+    private static function emailCopy(string $eventKey):array{
+        $when=match($eventKey){
+            'renewal.reminder_14d.student'=>'دو هفته',
+            'renewal.reminder_7d.student'=>'یک هفته',
+            default=>'امروز',
+        };
+        $body="درود {{name}}،\n\n";
+        if($eventKey==='renewal.reminder_due.student')$body.="امروز آخرین روز ترم «{{course}}» است.\n\n";
+        else $body.="فقط {$when} تا پایان ترم «{{course}}» باقی مانده است.\n\n";
+        $body.="برای حفظ جایگاه کلاس، تمدید ترم را از بخش پرداخت حساب کاربری تکمیل کنید.\n\n";
+        $body.="پایان ترم: {{term_end_date}}\n\nپرداخت و تمدید:\n{{payment_url}}\n\n";
+        $body.="اگر تا پایان ترم پرداخت را تکمیل نکنید یا با مدرس یا آکادمی هماهنگ نکنید، این جایگاه آزاد می‌شود و در دسترس هنرجویان دیگر قرار می‌گیرد.\n\nبا احترام، دلنوازان";
+        return array('subject'=>'دلنوازان · یادآوری تمدید ترم','body'=>$body);
+    }
+
+    private static function formatDate(string $utc,string $timezone,string $calendar,string $locale):string{
+        $timestamp=strtotime(trim($utc).' UTC');
+        if(!$timestamp)return '';
+        try{$zone=new \DateTimeZone($timezone!==''?$timezone:'UTC');}catch(\Throwable){$zone=new \DateTimeZone('UTC');}
+        $calendar=in_array($calendar,array('persian','gregorian'),true)?$calendar:($locale==='fa-IR'?'persian':'gregorian');
+        if($calendar==='persian'&&class_exists('IntlCalendar')){
+            try{
+                $persian=\IntlCalendar::createInstance($zone,'@calendar=persian');
+                $persian->setTime($timestamp*1000);
+                $months=array(1=>'فروردین',2=>'اردیبهشت',3=>'خرداد',4=>'تیر',5=>'مرداد',6=>'شهریور',7=>'مهر',8=>'آبان',9=>'آذر',10=>'دی',11=>'بهمن',12=>'اسفند');
+                $month=(int)$persian->get(\IntlCalendar::FIELD_MONTH)+1;
+                return self::digits((int)$persian->get(\IntlCalendar::FIELD_DAY_OF_MONTH)).' '.($months[$month]??'').' '.self::digits((int)$persian->get(\IntlCalendar::FIELD_YEAR));
+            }catch(\Throwable){}
         }
-        if (function_exists('wp_date')) return (string) wp_date('j F Y', $timestamp, $zone);
-        return gmdate('j F Y', $timestamp);
+        if(function_exists('wp_date'))return (string)wp_date('j F Y',$timestamp,$zone);
+        return gmdate('j F Y',$timestamp);
     }
-
-    private static function digits(int $value): string {
-        return strtr((string) $value, array('0' => '۰', '1' => '۱', '2' => '۲', '3' => '۳', '4' => '۴', '5' => '۵', '6' => '۶', '7' => '۷', '8' => '۸', '9' => '۹'));
+    private static function digits(int $value):string{
+        return strtr((string)$value,array('0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹'));
     }
-
-    private static function schedulingEnabled(): bool {
-        if (!function_exists('wp_get_environment_type') || !function_exists('apply_filters')) return false;
-        $default = in_array(wp_get_environment_type(), array('staging', 'production'), true);
-        return (bool) apply_filters('dzn_renewal_reminder_scheduling_enabled', $default);
+    private static function schedulingEnabled():bool{
+        if(!function_exists('wp_get_environment_type')||!function_exists('apply_filters'))return false;
+        $default=in_array(wp_get_environment_type(),array('staging','production'),true);
+        return (bool)apply_filters('dzn_renewal_reminder_scheduling_enabled',$default);
     }
 }

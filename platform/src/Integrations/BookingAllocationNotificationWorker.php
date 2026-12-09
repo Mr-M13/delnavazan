@@ -88,12 +88,8 @@ final class BookingAllocationNotificationWorker {
         if($provider==='off')return;
         $settings=new IntegrationSettingsService();
         try{
-            if($provider==='sms_ir'){
-                if(!$settings->verified('sms_ir'))return;
-                (new SmsIrAdapter($settings))->sendBookingNotification($e164,(int)$row->id,'','booking.new.teacher',$variables);
-                return;
-            }
-            (new TelnyxSmsAdapter($settings))->sendBookingNotification($e164,(int)$row->id,'Delnavazan: you have a new intro request. Open your Teacher Portal.','allocation_notification');
+            if(!$settings->verified('sms_ir'))return;
+            (new SmsIrAdapter($settings))->sendBookingNotification($e164,(int)$row->id,'','booking.new.teacher',$variables);
         }catch(\Throwable $error){
             do_action('dzn_booking_allocation_sms_failed',(int)$row->id,get_class($error));
         }

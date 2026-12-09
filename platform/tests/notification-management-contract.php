@@ -10,8 +10,8 @@ $root = dirname(__DIR__);
 $controller = (string) file_get_contents($root . '/src/Admin/Controller/NotificationManagementController.php');
 $library = (string) file_get_contents($root . '/src/Integrations/Notifications/NotificationTemplateLibrary.php');
 $catalogue = (string) file_get_contents($root . '/src/Integrations/Notifications/NotificationCatalogue.php');
-$authority = (string) file_get_contents($root . '/src/Integrations/Notifications/TelnyxTemplateAuthority.php');
-$adapter = (string) file_get_contents($root . '/src/Integrations/TelnyxWhatsAppAdapter.php');
+$authority = (string) file_get_contents($root . '/src/Integrations/Notifications/MetaWhatsAppTemplateAuthority.php');
+$adapter = (string) file_get_contents($root . '/src/Integrations/MetaWhatsAppAdapter.php');
 $inbox = (string) file_get_contents($root . '/src/Portals/PortalNotificationInbox.php');
 $migration = (string) file_get_contents($root . '/src/Core/Infrastructure/Migration/Migrator.php');
 $studentShell = (string) file_get_contents($root . '/../theme/template-parts/portal/shell.php');
@@ -80,10 +80,10 @@ $fail('global channel policy editor is removed', !str_contains($controller, 'dzn
 $fail('the retired category override is deleted during admin upgrade', str_contains($library, 'retireLegacyCategoryPolicy') && str_contains($library, "delete_option(\$key)"));
 $fail('generic notification resend surface is removed', !str_contains($controller, 'dzn_notification_manual_retry') && !str_contains($controller, 'Review a specific notification for resend'));
 $fail('provider mapping lives with the WhatsApp template editor', str_contains($controller, 'private static function renderProviderMapping') && str_contains($controller, "if(\$channel!=='whatsapp')return;"));
-$fail('admin and transport share one provider mapping authority', str_contains($library, 'TelnyxTemplateAuthority') && str_contains($adapter, 'TelnyxTemplateAuthority') && str_contains($authority, "count(\$claiming)>1") && str_contains($authority, 'CONTRACT_MISMATCH'));
-$fail('only a registry-owned provider record may claim an event', str_contains($authority, 'TelnyxTemplateRegistry::definitionForName') && str_contains($authority, "===\$eventKey"));
-$fail('discovered mappings do not expose a duplicate manual editor', str_contains($controller, "(\$mapping['source']??'')==='discovery'") && str_contains($controller, 'verified Telnyx template discovery record'));
-$fail('Twilio is not presented as implemented', !str_contains($controller, 'Twilio') && str_contains((string) file_get_contents($root . '/src/Admin/Controller/IntegrationControlPlaneController.php'), 'Twilio WhatsApp is not implemented'));
+$fail('admin and transport share one Meta provider mapping authority', str_contains($library, 'MetaWhatsAppTemplateAuthority') && str_contains($adapter, 'MetaWhatsAppTemplateAuthority') && str_contains($authority, 'parameter_count') && str_contains($authority, 'CONTRACT_MISMATCH'));
+$fail('only a registry-owned provider record may claim an event', str_contains($authority, 'MetaWhatsAppTemplateRegistry::definition') && str_contains($authority, 'MetaWhatsAppTemplateRegistry::nameForEvent'));
+$fail('discovered mappings do not expose a duplicate manual editor', str_contains($controller, "(\$mapping['source']??'')==='discovery'") && str_contains($controller, 'verified Meta template discovery record'));
+$fail('retired providers are not presented as implemented', !str_contains($controller, 'Twilio') && !str_contains($controller, 'Telnyx') && !str_contains((string) file_get_contents($root . '/src/Admin/Controller/IntegrationControlPlaneController.php'), 'Telnyx'));
 
 /* 1d. Booking and class records show the shared delivery status vocabulary. */
 $fail('booking records show notification status', str_contains((string) file_get_contents($root . '/src/Admin/Controller/BookingRequestController.php'), "renderRecordStatus('booking_request'"));
@@ -102,7 +102,7 @@ foreach (array('CATEGORIES', 'TASKS', 'taskKey', 'AUTHORITIES', 'IMPLEMENTATION'
 }
 $fail('one-time secret events stay security-only', !str_contains($catalogue, "'account.claim_issued.student'") && str_contains($catalogue, "'teacher.invitation_issued.teacher'"));
 $fail('account-claim mobile routes are administrator-controlled and audited', !str_contains($library, 'notification_channel_secure_route') && str_contains($library, "audit(\$enabled?'enable_channel':'disable_channel'"));
-$fail('only Utility provider templates can map transactional messages, except the named service reminder', str_contains($authority, "\$utility=\$category==='UTILITY'") && str_contains($authority, "\$marketingAllowed=\$category==='MARKETING'&&in_array(\$eventKey,self::MARKETING_EVENTS,true)") && str_contains($authority, "private const MARKETING_EVENTS=array('post_intro.survey.student')") && str_contains($authority, "not a Utility template"));
+$fail('the Meta template category must match the reviewed event contract', str_contains($authority, "Meta reports the template category") && str_contains($authority, "\$definition['category']") && str_contains((string) file_get_contents($root . '/src/Integrations/Notifications/MetaWhatsAppTemplateRegistry.php'), "'post_intro.survey.student'=>array('category'=>'UTILITY'") && str_contains((string) file_get_contents($root . '/src/Integrations/Notifications/MetaWhatsAppTemplateRegistry.php'), "'lesson.reminder.student'=>array('category'=>'UTILITY'"));
 $fail('new intro bookings record an admin inbox alert', str_contains($catalogue, "'booking.submitted.admin'") && str_contains($submission, "PortalNotificationRecorder::admin('booking.submitted.admin'"));
 
 /* 3b. Mobile activation is limited to methods a real producer sends. */
@@ -110,6 +110,7 @@ $fail('catalogue declares the mobile producer map', str_contains($catalogue, 'MO
 $fail('bulk mobile activation uses the producer map', str_contains($controller, 'producesMobileChannel') && !str_contains($controller, "(string)(\$event['category']??'')!=='operational'"));
 $fail('a method without a producer is not switchable', str_contains($controller, "'no_producer'") && str_contains($controller, 'has no sender for that mobile method'));
 $fail('WhatsApp readiness ignores events with no producer', str_contains((string) file_get_contents($root . '/src/Integrations/Notifications/WhatsAppProviderReadinessReadService.php'), "producesMobileChannel(\$eventKey,'whatsapp')"));
+require_once $root . '/src/Integrations/Notifications/MetaWhatsAppTemplateRegistry.php';
 require_once $root . '/src/Integrations/Notifications/NotificationCatalogue.php';
 $catalogueClass = 'Delnavazan\\Platform\\Integrations\\Notifications\\NotificationCatalogue';
 $mobileMap = $catalogueClass::MOBILE_PRODUCER_CHANNELS;
@@ -122,9 +123,9 @@ foreach ($mobileMap as $mobileEvent => $mobileChannels) {
 }
 $fail('the confirmed booking has a WhatsApp producer', $catalogueClass::producesMobileChannel('booking.confirmed.student', 'whatsapp'));
 $fail('student booking is WhatsApp-only', $catalogueClass::producesMobileChannel('booking.confirmed.student', 'whatsapp') && !$catalogueClass::producesMobileChannel('booking.confirmed.student', 'sms'));
-$fail('student reschedule has a WhatsApp producer', $catalogueClass::producesMobileChannel('reschedule.change.proposed.student', 'whatsapp') && !$catalogueClass::producesMobileChannel('reschedule.change.proposed.student', 'sms'));
-$fail('the merged intro cancellation is the student WhatsApp notice', $catalogueClass::producesMobileChannel('booking.cancelled.student', 'whatsapp') && !$catalogueClass::producesMobileChannel('booking.cancelled.student', 'sms'));
-$fail('the student renewal reminder has a WhatsApp producer', $catalogueClass::producesMobileChannel('renewal.reminder.student', 'whatsapp'));
+$fail('student reschedule has no WhatsApp producer', !$catalogueClass::producesMobileChannel('reschedule.change.proposed.student', 'whatsapp'));
+$fail('the intro cancellation has no WhatsApp producer', !$catalogueClass::producesMobileChannel('booking.cancelled.student', 'whatsapp'));
+$fail('the retired session-count renewal reminder has no WhatsApp producer', !$catalogueClass::producesMobileChannel('renewal.reminder.student', 'whatsapp'));
 $fail('the feedback survey has a WhatsApp producer', $catalogueClass::producesMobileChannel('post_intro.survey.student', 'whatsapp'));
 $fail('teacher new intro uses SMS', $catalogueClass::producesMobileChannel('booking.new.teacher', 'sms'));
 $fail('the remaining teacher lifecycle notices use SMS', $catalogueClass::producesMobileChannel('reschedule.replacement.proposed.teacher', 'sms') && $catalogueClass::producesMobileChannel('attendance.absence_reported.teacher', 'sms'));
@@ -133,7 +134,8 @@ $fail('the intro class reminder is a student WhatsApp event', $catalogueClass::p
 $fail('the intro reminder appears in the Intro Lessons filter', $catalogueClass::taskKey('booking.intro_reminder.student') === 'enrolment_booking' && (string)($catalogueClass::get('booking.intro_reminder.student')['category']??'') === 'booking');
 $fail('the intro reminder is one-shot and bounded to the next 24 hours', str_contains((string) file_get_contents($root . '/src/Integrations/IntroReminderWorker.php'), 'DATE_ADD(UTC_TIMESTAMP(),INTERVAL %d SECOND)') && str_contains((string) file_get_contents($root . '/src/Integrations/IntroReminderWorker.php'), 'NOT EXISTS (SELECT 1 FROM') && str_contains((string) file_get_contents($root . '/src/Core/Application/BookingNotificationRelevance.php'), "kind === 'intro_reminder'"));
 $fail('the intro reminder scheduler is registered and runs one day before the class', str_contains((string) file_get_contents($root . '/delnavazan-platform.php'), 'IntroReminderWorker::register') && str_contains((string) file_get_contents($root . '/src/Integrations/IntroReminderWorker.php'), 'LEAD_SECONDS=86400') && str_contains((string) file_get_contents($root . '/src/Integrations/IntroReminderWorker.php'), "KIND='intro_reminder'"));
-$fail('the renewal notice has a WhatsApp producer', $catalogueClass::producesMobileChannel('renewal.manual_payment_required.student', 'whatsapp'));
+$fail('the renewal date notices have WhatsApp producers', $catalogueClass::producesMobileChannel('renewal.reminder_14d.student', 'whatsapp') && $catalogueClass::producesMobileChannel('renewal.reminder_7d.student', 'whatsapp') && $catalogueClass::producesMobileChannel('renewal.reminder_due.student', 'whatsapp'));
+$fail('the manual-payment and guarantee renewal notices are not WhatsApp', !$catalogueClass::producesMobileChannel('renewal.manual_payment_required.student', 'whatsapp') && !$catalogueClass::producesMobileChannel('renewal.guarantee_deadline_approaching.student', 'whatsapp'));
 $fail('the teacher cancellation is SMS-only', $catalogueClass::producesMobileChannel('booking.cancelled.teacher', 'sms') && !$catalogueClass::producesMobileChannel('booking.cancelled.teacher', 'whatsapp'));
 $fail('the intro cancellation is labelled without the lesson/decline split', (string)($catalogueClass::get('booking.cancelled.student')['label']??'') === 'Intro Cancelled' && (string)($catalogueClass::get('booking.cancelled.teacher')['label']??'') === 'Intro Cancelled');
 $fail('the retired intro notifications are gone', $catalogueClass::get('booking.declined.student') === null && $catalogueClass::get('booking.payment_lapsed.student') === null && $catalogueClass::get('booking.payment_lapsed.teacher') === null && $catalogueClass::get('booking.payment_conflict.student') === null && $catalogueClass::get('booking.payment_conflict.admin') === null && $catalogueClass::get('booking.terminal.student') === null && $catalogueClass::get('booking.requested.student') === null && $catalogueClass::get('booking.expired.teacher') === null && $catalogueClass::get('booking.hold.teacher') === null && $catalogueClass::get('booking.rescheduled.teacher') === null);
@@ -147,9 +149,9 @@ $fail('only the new intro admin event has a mobile producer', (static function (
 $notifier = (string) file_get_contents($root . '/src/Core/Application/AdminIntroWhatsAppNotifier.php');
 $fail('admin WhatsApp is limited to the new intro event', str_contains($notifier, "EVENT_KEY='booking.submitted.admin'") && !str_contains($notifier, 'booking.escalation') && !str_contains($notifier, 'booking.referral'));
 $fail('admin WhatsApp uses the operations number and a collision-free event send', str_contains($notifier, "'admin_whatsapp_number'") && str_contains($notifier, 'sendEventOnce') && str_contains($notifier, "'dzn-admin-intro:'") && str_contains($notifier, 'NotificationChannelPolicy::allows'));
-$adapterSource=(string)file_get_contents($root.'/src/Integrations/TelnyxWhatsAppAdapter.php');
+$adapterSource=(string)file_get_contents($root.'/src/Integrations/MetaWhatsAppAdapter.php');
 $eventSend=substr($adapterSource,(int)strpos($adapterSource,'function sendEventOnce'),(int)strpos($adapterSource,'public function sendManual')-(int)strpos($adapterSource,'function sendEventOnce'));
-$fail('the admin event send never reuses a numeric booking-notification id', $eventSend!=='' && !str_contains($eventSend,'messageForAttempt') && str_contains($eventSend,'sendManual') && str_contains($eventSend,'idempotencyKey') && str_contains($eventSend,'eventMapping'));
+$fail('the admin event send never reuses a numeric booking-notification id', $eventSend!=='' && str_contains($eventSend,'event_once_') && str_contains($eventSend,'sendManual') && str_contains($eventSend,'idempotencyKey') && str_contains($eventSend,'eventMapping'));
 $fail('admin WhatsApp is scheduled after the intake commit', str_contains((string) file_get_contents($root . '/src/Core/Application/BookingRequestSubmissionService.php'), 'AdminIntroWhatsAppNotifier::schedule') && str_contains((string) file_get_contents($root . '/src/Core/Application/BookingStudentAccountService.php'), 'AdminIntroWhatsAppNotifier::schedule'));
 $receipt = (string) file_get_contents($root . '/src/Core/Application/OperationalNotificationReceipt.php');
 $fail('operational receipts use the unique audit key', str_contains($receipt, 'platform_audit_events') && str_contains($receipt, 'idempotency_key') && str_contains($receipt, 'return $ok!==false;'));
@@ -159,10 +161,10 @@ $fail('the card renders only offered methods', str_contains($controller, "foreac
 $fail('the editor hides an unoffered method', str_contains($controller, 'if(!$library->channelOffered($eventKey,$channel))continue;'));
 $fail('blocked-mobile cleanup is registered and gated', str_contains($controller, 'disableBlockedMobile') && str_contains($controller, 'dzn_notification_disable_blocked_mobile') && str_contains($controller, 'check_admin_referer(\'dzn_notification_disable_blocked_mobile\')'));
 $fail('blocked-mobile cleanup only disables what cannot send', str_contains($controller, 'producesMobileChannel($eventKey,$channel)&&self::channelBlocker($library,$eventKey,$channel)===null') && str_contains($controller, 'saveEventChannel($eventKey,$channel,false)'));
-$fail('WhatsApp readiness uses the Telnyx event transport', str_contains($controller, 'new TelnyxConfiguration($settings)') && str_contains($controller, 'whatsappReady()'));
+$fail('WhatsApp readiness uses the Meta event transport', str_contains($controller, 'new MetaWhatsAppConfiguration($settings)') && str_contains($controller, '->ready()'));
 $testRunner = (string) file_get_contents($root . '/src/Integrations/IntegrationTestRunner.php');
-$fail('the WhatsApp test requires Telnyx event readiness', str_contains($testRunner, 'telnyx_whatsapp_configuration_incomplete') && str_contains($testRunner, 'whatsappReady()'));
-$fail('the WhatsApp test cannot fall back to Meta direct', !str_contains($testRunner, 'graph.facebook.com'));
+$fail('the WhatsApp test requires Meta event readiness', str_contains($testRunner, 'meta_whatsapp_configuration_incomplete') && str_contains($testRunner, 'test_template_not_approved'));
+$fail('the WhatsApp test uses the approved Meta transport only', str_contains($testRunner, 'MetaWhatsAppTemplateAuthority') && !str_contains($testRunner, 'Telnyx'));
 
 /* 4. Inbox storage is contact-free and read state is scoped to the linked WordPress user. */
 $fail('migration creates the inbox table', str_contains($migration, 'portal_notifications') && str_contains($migration, 'UNIQUE KEY dedupe_key'));

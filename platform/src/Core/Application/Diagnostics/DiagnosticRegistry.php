@@ -158,7 +158,7 @@ final class DiagnosticRegistry {
                 'checks' => array(
                     $this->check('integrations.email', 'Email / SMTP', 'Email delivery configuration is readable.', 'dzn_view_provider_integrations', array($this, 'checkEmailProvider'), 'dzn-integrations'),
                     $this->check('integrations.whatsapp', 'WhatsApp', 'WhatsApp provider configuration and template mapping are readable.', 'dzn_view_provider_integrations', array($this, 'checkWhatsAppProvider'), 'dzn-integrations'),
-                    $this->check('integrations.sms', 'SMS / Telnyx', 'SMS delivery configuration is readable.', 'dzn_view_provider_integrations', array($this, 'checkSmsProvider'), 'dzn-integrations'),
+                    $this->check('integrations.sms', 'SMS.ir', 'SMS delivery configuration is readable.', 'dzn_view_provider_integrations', array($this, 'checkSmsProvider'), 'dzn-integrations'),
                     $this->check('integrations.payment', 'Payment provider', 'Payment provider readiness is recorded without exposing secrets.', 'dzn_view_provider_integrations', array($this, 'checkFinanceProvider'), 'dzn-integrations'),
                 ),
             ),
@@ -493,7 +493,7 @@ final class DiagnosticRegistry {
     private function checkNotificationProviders(): array {
         $settings = new IntegrationSettingsService();
         $states = array();
-        foreach (array('email' => 'Email', 'whatsapp' => 'WhatsApp', 'sms' => 'SMS') as $key => $label) {
+        foreach (array('email' => 'Email', 'whatsapp' => 'WhatsApp', 'sms_ir' => 'SMS.ir') as $key => $label) {
             try { $states[] = $label . ': ' . ($settings->ready($key) ? 'configured' : 'not ready'); }
             catch (\Throwable) { $states[] = $label . ': unknown'; }
         }
@@ -525,7 +525,7 @@ final class DiagnosticRegistry {
             $detail = $enabled . ' WhatsApp event(s) enabled; ' . count($problems) . ' cannot send: '
                 . implode(', ', array_slice($problems, 0, 8))
                 . (count($problems) > 8 ? ' …' : '')
-                . '. Correct the provider contract in Telnyx, then refresh approved templates.';
+                . '. Correct the Meta template contract, then refresh approved templates.';
             if ($disabledBlocked !== array()) $detail .= ' ' . count($disabledBlocked) . ' disabled event(s) would also be blocked if enabled.';
             return array('state' => 'degraded', 'detail' => $detail, 'technical_code' => 'whatsapp_provider_mapping_incomplete', 'related' => array('page=dzn-notifications'));
         }
@@ -546,13 +546,13 @@ final class DiagnosticRegistry {
         $exhausted = (int) ($report['retry_exhausted'] ?? 0);
         $settings = new IntegrationSettingsService();
         $smsReady = false;
-        try { $smsReady = $settings->ready('sms'); } catch (\Throwable) {}
+        try { $smsReady = $settings->verified('sms_ir'); } catch (\Throwable) {}
         if (!$smsReady) {
-            return array('state' => 'not_configured', 'detail' => 'The SMS provider is not ready. SMS-enabled notifications cannot be delivered.', 'technical_code' => 'sms_not_configured', 'related' => array('page=dzn-integrations'));
+            return array('state' => 'not_configured', 'detail' => 'SMS.ir is not verified. Teacher and student SMS notifications cannot be delivered.', 'technical_code' => 'sms_not_configured', 'related' => array('page=dzn-integrations'));
         }
         return $exhausted > 0
             ? array('state' => 'degraded', 'detail' => $exhausted . ' notification(s) exhausted retries. Review their enabled delivery methods.', 'technical_code' => 'sms_delivery_review', 'related' => array('page=dzn-notifications'))
-            : array('state' => 'healthy', 'detail' => 'The SMS provider is configured and no notification exhausted retries.', 'technical_code' => 'sms_ready');
+            : array('state' => 'healthy', 'detail' => 'SMS.ir is verified and no notification exhausted retries.', 'technical_code' => 'sms_ready');
     }
 
     private function checkPortalIdentity(): array {
@@ -740,7 +740,7 @@ final class DiagnosticRegistry {
     }
 
     private function checkSmsProvider(): array {
-        return $this->providerCheck('sms', 'SMS');
+        return $this->providerCheck('sms_ir', 'SMS.ir');
     }
 
     private function providerCheck(string $key, string $label): array {

@@ -10,9 +10,8 @@ use Delnavazan\Platform\Integrations\Notifications\NotificationChannelPolicy;
 use Delnavazan\Platform\Integrations\Notifications\NotificationCopyResolver;
 use Delnavazan\Platform\Integrations\Notifications\PhoneNumberNormalizer;
 use Delnavazan\Platform\Integrations\Notifications\StudentNotificationContactLookup;
-use Delnavazan\Platform\Integrations\Notifications\TelnyxConfiguration;
+use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppConfiguration;
 use Delnavazan\Platform\Integrations\SmsIrAdapter;
-use Delnavazan\Platform\Integrations\TelnyxSmsAdapter;
 
 /**
  * WhatsApp-first mobile delivery for the event-owned booking notification queue.
@@ -28,14 +27,14 @@ use Delnavazan\Platform\Integrations\TelnyxSmsAdapter;
 final class BookingNotificationMobileDispatcher {
     public function __construct(
         private $settings = null,
-        private ?TelnyxConfiguration $configuration = null,
+        private ?MetaWhatsAppConfiguration $configuration = null,
         private $channelPolicy = null,
         private $suppressionCheck = null,
         private $whatsappSender = null,
         private $smsSender = null
     ) {
         $this->settings ??= new IntegrationSettingsService();
-        $this->configuration ??= new TelnyxConfiguration($this->settings);
+        $this->configuration ??= new MetaWhatsAppConfiguration($this->settings);
     }
 
     /** @return array<string,mixed> */
@@ -55,7 +54,7 @@ final class BookingNotificationMobileDispatcher {
         $results = array();
         $whatsappEligible = NotificationCatalogue::producesMobileChannel($eventKey, 'whatsapp')
             && $this->allowed($eventKey, 'whatsapp')
-            && $this->configuration->whatsappReady()
+            && $this->configuration->ready()
             && (string) $contact['whatsapp'] !== '';
         $studentWhatsAppPreferred = $audience === 'student' && $whatsappEligible;
         $whatsappAttempted = false;
@@ -69,7 +68,7 @@ final class BookingNotificationMobileDispatcher {
         // Student SMS is a pre-send choice only when WhatsApp is absent or ineligible. A failed
         // WhatsApp attempt is never a reason to send a second copy by SMS.
         $smsProvider = SmsProviderRoutingPolicy::select((string) $contact['sms']);
-        $smsReady = $smsProvider === 'sms_ir' ? $this->providerReady('sms_ir') : $this->configuration->smsReady();
+        $smsReady = $smsProvider === 'sms_ir' && $this->providerReady('sms_ir');
         if (!$whatsappAttempted && !$studentWhatsAppPreferred && NotificationCatalogue::producesMobileChannel($eventKey, 'sms') && $this->allowed($eventKey, 'sms') && $smsProvider !== 'off' && $smsReady && (string) $contact['sms'] !== '') {
             $body = $this->smsBody($eventKey, $variables);
             if ($body === null) $results['sms'] = array('acknowledged' => false, 'permanent_failure' => 'sms_copy_unavailable');
@@ -138,13 +137,12 @@ final class BookingNotificationMobileDispatcher {
 
     private function sendWhatsApp(string $to, int $notificationId, string $eventKey, array $parameters): array {
         if (is_callable($this->whatsappSender)) return (array) ($this->whatsappSender)($to, $notificationId, $eventKey, $parameters);
-        return (new TelnyxWhatsAppAdapter($this->settings))->sendBookingNotification($to, $notificationId, $eventKey, $parameters);
+        return (new MetaWhatsAppAdapter($this->settings))->sendBookingNotification($to, $notificationId, $eventKey, $parameters);
     }
 
     private function sendSms(string $to, int $notificationId, string $body, string $provider, string $eventKey = '', array $variables = array()): array {
         if (is_callable($this->smsSender)) return (array) ($this->smsSender)($to, $notificationId, $body, $eventKey, $variables);
-        if ($provider === 'sms_ir') return (new SmsIrAdapter($this->settings))->sendBookingNotification($to, $notificationId, $body, $eventKey, $variables);
-        return (new TelnyxSmsAdapter($this->settings))->sendBookingNotification($to, $notificationId, $body);
+        return (new SmsIrAdapter($this->settings))->sendBookingNotification($to, $notificationId, $body, $eventKey, $variables);
     }
 
     private function providerReady(string $provider): bool {

@@ -127,19 +127,19 @@ namespace {
     require_once dirname(__DIR__) . '/src/Core/Application/NotificationSupport.php';
     require_once dirname(__DIR__) . '/src/Core/Application/SmsProviderRoutingPolicy.php';
     require_once dirname(__DIR__) . '/src/Integrations/Notifications/PhoneNumberNormalizer.php';
+    require_once dirname(__DIR__) . '/src/Integrations/Notifications/MetaWhatsAppTemplateRegistry.php';
     require_once dirname(__DIR__) . '/src/Integrations/Notifications/NotificationCatalogue.php';
     require_once dirname(__DIR__) . '/src/Integrations/Notifications/StudentNotificationContactLookup.php';
     require_once dirname(__DIR__) . '/src/Integrations/Notifications/NotificationManualSendService.php';
     require_once dirname(__DIR__) . '/src/Core/Infrastructure/Repository/NotificationManualSendRepository.php';
-    require_once dirname(__DIR__) . '/src/Integrations/TelnyxSmsAdapter.php';
     require_once dirname(__DIR__) . '/src/Integrations/SmsIrAdapter.php';
-    require_once dirname(__DIR__) . '/src/Integrations/TelnyxWhatsAppAdapter.php';
+    require_once dirname(__DIR__) . '/src/Integrations/MetaWhatsAppAdapter.php';
+    require_once dirname(__DIR__) . '/src/Integrations/Notifications/MetaWhatsAppConfiguration.php';
     require_once dirname(__DIR__) . '/src/Core/Infrastructure/Repository/NotificationProviderRepository.php';
     require_once dirname(__DIR__) . '/src/Core/Infrastructure/Repository/NotificationRepository.php';
     require_once dirname(__DIR__) . '/src/Core/Infrastructure/Repository/NotificationAttemptRepository.php';
     require_once dirname(__DIR__) . '/src/Core/Infrastructure/Repository/NotificationTemplateRepository.php';
-    require_once dirname(__DIR__) . '/src/Integrations/Notifications/TelnyxTemplateRegistry.php';
-    require_once dirname(__DIR__) . '/src/Integrations/Notifications/TelnyxTemplateAuthority.php';
+    require_once dirname(__DIR__) . '/src/Integrations/Notifications/MetaWhatsAppTemplateAuthority.php';
 
     use Delnavazan\Platform\Integrations\Notifications\NotificationManualSendService as S;
     use Delnavazan\Platform\Core\Infrastructure\Repository\NotificationManualSendRepository as Repo;
@@ -172,13 +172,24 @@ namespace {
         public function teacherRecipientDigest(int $id): string { return hash_hmac('sha256', 'recipient:teacher:' . $id, 'test-salt:notification'); }
     };
     $settings = new class {
-        public function value(string $p, string $f): string { return $f === 'api_key' ? 'test-key' : 'configured'; }
+        public function value(string $p, string $f): string {
+            return match ($f) {
+                'api_key' => 'test-key',
+                'endpoint', 'template_endpoint' => '',
+                'sender_id' => '3000',
+                'app_id', 'business_account_id', 'waba_id', 'phone_number_id' => '1234567890',
+                'access_token' => 'meta-token', 'app_secret' => 'meta-secret', 'verify_token' => 'meta-verify',
+                'graph_api_version' => 'v23.0',
+                default => '0',
+            };
+        }
         public function ready(string $p): bool { return true; }
     };
     $http = static function (string $url, array $args) {
         $GLOBALS['dzn_http_calls'][] = array('url' => $url, 'args' => $args);
         $reference = 'msg-' . count($GLOBALS['dzn_http_calls']);
-        return array('code' => 200, 'body' => json_encode(array('data' => array('id' => $reference))));
+        if (str_contains($url, 'graph.facebook.com')) return array('code' => 200, 'body' => json_encode(array('messages' => array(array('id' => 'wamid.' . $reference)))));
+        return array('code' => 200, 'body' => json_encode(array('status' => 1, 'data' => array('messageId' => $reference))));
     };
     $service = new S($suppressions, $lookup, $settings, $http, new Repo());
 
@@ -193,13 +204,13 @@ namespace {
     $studentsPreview = $service->preview(array('segments' => array('students_active'), 'channel' => '', 'message' => 'x', 'parameters' => array('name' => 'x', 'message' => 'y')));
     $fail('students default to WhatsApp and the STOPped student is skipped', $studentsPreview['channel'] === 'whatsapp' && $studentsPreview['reached'] === 1 && ($studentsPreview['skipped']['stopped'] ?? 0) === 1);
 
-    /* 3. An SMS send routes to Telnyx, persists recipients, and is idempotent by content. */
+    /* 3. An SMS send routes to SMS.ir, persists recipients, and is idempotent by content. */
     $GLOBALS['dzn_http_calls'] = array();
     $contentKey = 'manual-send:' . get_current_user_id() . ':' . hash('sha256', wp_json_encode(array('segments' => array('teachers'), 'channel' => 'sms', 'message' => 'کلاسها این هفته برگزار میشود', 'parameters' => array())));
     $first = $service->send(array('segments' => array('teachers'), 'channel' => 'sms', 'message' => 'کلاسها این هفته برگزار میشود', 'parameters' => array()), $contentKey);
     $fail('the teacher send reaches both teachers by SMS', $first['sent'] === 2 && $first['failed'] === 0);
-    $fail('exactly two provider calls for two recipients', count($GLOBALS['dzn_http_calls']) === 2 && str_contains($GLOBALS['dzn_http_calls'][0]['url'], 'api.telnyx.com/v2/messages'));
-    $fail('the Telnyx SMS carries a per-recipient idempotency key', !empty($GLOBALS['dzn_http_calls'][0]['args']['headers']['Idempotency-Key']));
+    $fail('exactly two provider calls for two recipients', count($GLOBALS['dzn_http_calls']) === 2 && str_contains($GLOBALS['dzn_http_calls'][0]['url'], 'api.sms.ir/v1/send/bulk'));
+    $fail('each SMS.ir call carries exactly one recipient and the configured line: '.(string)($GLOBALS['dzn_http_calls'][0]['args']['body']??''), str_contains((string) ($GLOBALS['dzn_http_calls'][0]['args']['body'] ?? ''), '"Mobiles":["+61412111111"]') && str_contains((string) ($GLOBALS['dzn_http_calls'][0]['args']['body'] ?? ''), '"lineNumber":"3000"'));
 
     // 4. Repeated submission after completion returns the same batch and never re-dispatches.
     $again = $service->send(array('segments' => array('teachers'), 'channel' => 'sms', 'message' => 'کلاسها این هفته برگزار میشود', 'parameters' => array()), $contentKey);
@@ -234,7 +245,7 @@ namespace {
     ));
     $GLOBALS['dzn_http_calls'] = array();
     $resume = $service->send(array('segments' => array('teachers'), 'channel' => 'sms', 'message' => 'resume', 'parameters' => array()), $interruptedKey);
-    $fail('resuming never re-sends the already-sent or interrupted recipient', count($GLOBALS['dzn_http_calls']) === 1 && str_contains($GLOBALS['dzn_http_calls'][0]['url'], 'api.telnyx.com/v2/messages'));
+    $fail('resuming never re-sends the already-sent or interrupted recipient', count($GLOBALS['dzn_http_calls']) === 1 && str_contains($GLOBALS['dzn_http_calls'][0]['url'], 'api.sms.ir/v1/send/bulk'));
     $fail('the interrupted recipient is marked uncertain', $resume['uncertain'] === 1 && $resume['sent'] === 2);
     $finalRows = $GLOBALS['wpdb']->rows('wp_dzn_notification_manual_send_recipients');
     $states = array();
@@ -266,8 +277,8 @@ namespace {
     $eventKeyCommand = 'manual-send:' . get_current_user_id() . ':event-wa';
     $eventSend = $service->send(array('event' => 'lesson.reminder.student', 'students' => array(12), 'channel' => 'whatsapp', 'message' => '', 'variables' => array('name' => 'باران', 'course' => 'تار', 'teacher' => 'ندا', 'when' => 'شنبه', 'portal_url' => 'https://example.invalid/student-portal/'), 'parameters' => array()), $eventKeyCommand);
     $payload = json_decode((string) ($GLOBALS['dzn_http_calls'][0]['args']['body'] ?? ''), true);
-    $fail('an event send uses the event\'s mapped WhatsApp template', $eventSend['sent'] === 1 && ($payload['whatsapp_message']['template']['name'] ?? '') === 'delnavazan_class_reminder_v3_fa');
-    $fail('an event send carries the ordered template variables', count((array) ($payload['whatsapp_message']['template']['components'][0]['parameters'] ?? array())) === 5);
+    $fail('an event send uses the event\'s mapped WhatsApp template', $eventSend['sent'] === 1 && ($payload['template']['name'] ?? '') === 'dzn_class_reminder_v1');
+    $fail('an event send carries the ordered template variables', count((array) ($payload['template']['components'][0]['parameters'] ?? array())) === 5);
 
     $mismatch = $service->preview(array('event' => 'lesson.reminder.student', 'segments' => array('teachers'), 'channel' => '', 'message' => '', 'variables' => array('name' => 'x', 'course' => 'x', 'teacher' => 'x', 'when' => 'x', 'portal_url' => 'x'), 'parameters' => array()));
     $fail('an event cannot be sent to the other audience', in_array('The selected event is for students; remove recipients from the other audience.', $mismatch['errors'], true));

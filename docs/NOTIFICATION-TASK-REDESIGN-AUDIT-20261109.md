@@ -1,5 +1,8 @@
 # Notification task redesign — grounded audit and implementation plan
 
+> **Historical record.** This document predates the Meta WhatsApp cutover and is retained for audit only; it is not an operating instruction.
+
+
 Date: 2026-11-09
 Scope: Delnavazan platform and its in-repository WordPress theme. No production or provider mutation was performed.
 

@@ -855,9 +855,7 @@ unsupported_payment_provider
 unsupported_region
 upstream_aggregate_invalid
 webhook_account_unresolved
-webhook_event_id_missing
 webhook_event_unsupported
-webhook_occurred_at_invalid
 webhook_payload_invalid
 workflow_not_found
 workflow_rule_set_mutated

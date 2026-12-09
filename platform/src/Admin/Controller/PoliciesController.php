@@ -173,19 +173,19 @@ final class PoliciesController {
 
     private static function smsRoutingCard():void{
         $routing=SmsProviderRoutingPolicy::settings();
-        echo '<article class="dzn-policy-card dzn-policy-card--operational" id="sms-routing"><header><h3>Booking SMS provider routing</h3><span class="dzn-status-badge is-warn">Provider policy</span></header>';
+        echo '<article class="dzn-policy-card dzn-policy-card--operational" id="sms-routing"><header><h3>Booking SMS routing (SMS.ir)</h3><span class="dzn-status-badge is-warn">Provider policy</span></header>';
         echo '<p>Choose the one provider used for each destination group. This policy never falls through to another provider after an unavailable or failed send. Provider credentials remain under Settings → Integrations.</p>';
         if(current_user_can(self::CAPABILITY)){
             echo '<form method="post" action="'.esc_url(admin_url('admin-post.php')).'" class="dzn-settings-inline-form"><input type="hidden" name="action" value="'.esc_attr(self::ACTION_SMS_ROUTING).'">';
             wp_nonce_field(self::ACTION_SMS_ROUTING);
             foreach(array('iran'=>'Iranian mobile numbers (+98)','international'=>'Other numbers') as $region=>$label){
                 echo '<p><label>'.esc_html($label).' <select name="sms_routing['.esc_attr($region).']">';
-                foreach(array('sms_ir'=>'SMS.ir','telnyx'=>'Telnyx','off'=>'Off') as $value=>$name)echo '<option value="'.esc_attr($value).'"'.selected((string)$routing[$region],$value,false).'>'.esc_html($name).'</option>';
+                foreach(array('sms_ir'=>'SMS.ir','off'=>'Off') as $value=>$name)echo '<option value="'.esc_attr($value).'"'.selected((string)$routing[$region],$value,false).'>'.esc_html($name).'</option>';
                 echo '</select></label></p>';
             }
             echo '<button class="button button-primary" type="submit">Save SMS routing</button></form>';
         }else echo '<p class="dzn-settings-meta">Changing SMS routing requires the policy management capability.</p>';
-        echo '<p class="dzn-settings-meta">Current: Iran — '.esc_html((string)$routing['iran']).'; Other numbers — '.esc_html((string)$routing['international']).'. An unconfigured selected provider is unavailable; it is never replaced automatically.</p></article>';
+        echo '<p class="dzn-settings-meta">Current: Iran — '.esc_html((string)$routing['iran']).'; Other numbers — '.esc_html((string)$routing['international']).'. Every enabled route uses SMS.ir; a route that is Off or not verified stays unavailable and is never replaced automatically.</p></article>';
     }
 
     public static function saveSmsRouting():never{

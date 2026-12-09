@@ -7,9 +7,8 @@ use Delnavazan\Platform\Core\Application\NotificationSupport;
 use Delnavazan\Platform\Core\Application\PortalNotificationRecorder;
 use Delnavazan\Platform\Core\Infrastructure\Repository\LessonRescheduleRepository;
 use Delnavazan\Platform\Core\Infrastructure\Repository\NotificationSuppressionRepository;
+use Delnavazan\Platform\Integrations\MetaWhatsAppAdapter;
 use Delnavazan\Platform\Integrations\SmsIrAdapter;
-use Delnavazan\Platform\Integrations\TelnyxSmsAdapter;
-use Delnavazan\Platform\Integrations\TelnyxWhatsAppAdapter;
 
 /**
  * Recoverable, idempotent reschedule notifications.
@@ -59,10 +58,10 @@ final class LessonRescheduleNotificationService {
         $this->recipient=$recipient??array(__CLASS__,'defaultRecipient');
         $this->clock=$clock??static fn():int=>time();
         $this->whatsappSender=$whatsappSender??static function(string $to,int $notificationId,string $eventKey,array $parameters):array{
-            return (new TelnyxWhatsAppAdapter(new IntegrationSettingsService()))->sendBookingNotification($to,$notificationId,$eventKey,$parameters,'reschedule_notification');
+            return (new MetaWhatsAppAdapter(new IntegrationSettingsService()))->sendBookingNotification($to,$notificationId,$eventKey,$parameters,'reschedule_notification');
         };
         $this->whatsappAllowed=$whatsappAllowed??static fn(string $eventKey):bool=>NotificationChannelPolicy::allows($eventKey,'whatsapp');
-        $this->whatsappReady=$whatsappReady??static function():bool{return (new TelnyxConfiguration(new IntegrationSettingsService()))->whatsappReady();};
+        $this->whatsappReady=$whatsappReady??static function():bool{return (new MetaWhatsAppConfiguration(new IntegrationSettingsService()))->ready();};
         $this->suppressed=$suppressed??static function(int $studentId,string $eventKey):bool{
             $lookup=new StudentNotificationContactLookup();
             return (new NotificationSuppressionRepository())->active($lookup->recipientDigest($studentId),$eventKey,NotificationSupport::now(),true)!==null;
@@ -71,8 +70,7 @@ final class LessonRescheduleNotificationService {
             $settings=new IntegrationSettingsService();
             $provider=SmsProviderRoutingPolicy::select($to);
             if($provider==='off')return array('acknowledged'=>false,'permanent_failure'=>'send_refused');
-            if($provider==='sms_ir')return (new SmsIrAdapter($settings))->sendBookingNotification($to,$notificationId,'',$eventKey,$parameters);
-            return (new TelnyxSmsAdapter($settings))->sendBookingNotification($to,$notificationId,'Delnavazan: a class time change is waiting in your Teacher Portal.','reschedule_notification');
+            return (new SmsIrAdapter($settings))->sendBookingNotification($to,$notificationId,'',$eventKey,$parameters);
         };
         $this->smsAllowed=$smsAllowed??static fn(string $eventKey):bool=>NotificationChannelPolicy::allows($eventKey,'sms');
     }

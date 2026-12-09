@@ -2,7 +2,7 @@
 namespace Delnavazan\Platform\Integrations\Notifications;
 
 /**
- * Normalises a stored contact number to the E.164 form the Telnyx Messaging API requires.
+ * Normalises a stored contact number to the E.164 form the SMS and WhatsApp APIs require.
  *
  * Delnavazan contact data may contain Iranian local forms (`09…`), international dialling prefixes
  * (`0098…`) or a bare country code. Only unambiguous Iranian forms are rewritten; an unknown number

@@ -1,5 +1,8 @@
 # Notification management redesign
 
+> **Historical record.** This document predates the Meta WhatsApp cutover and is retained for audit only; it is not an operating instruction.
+
+
 ## Before / after inventory
 
 | Area | Before | After |

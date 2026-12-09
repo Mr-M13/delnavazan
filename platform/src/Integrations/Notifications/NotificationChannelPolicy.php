@@ -12,6 +12,7 @@ final class NotificationChannelPolicy {
     public static function allows(string $eventKey,string $channel):bool{
         $event=NotificationCatalogue::get($eventKey);
         if($event===null)return false;
+        if($channel==='whatsapp'&&!NotificationCatalogue::whatsappAllowed($eventKey))return false;
         if(!(new NotificationTemplateLibrary())->eventEnabled($eventKey))return false;
         if(!in_array($channel,(array)$event['channels'],true))return false;
         return (new NotificationTemplateLibrary())->channelPermitted($eventKey,$channel);

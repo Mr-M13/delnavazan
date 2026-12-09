@@ -7,7 +7,6 @@ use Delnavazan\Platform\Integrations\Notifications\NotificationChannelPolicy;
 use Delnavazan\Platform\Integrations\Notifications\NotificationCopyResolver;
 use Delnavazan\Platform\Integrations\Notifications\PhoneNumberNormalizer;
 use Delnavazan\Platform\Integrations\SmsIrAdapter;
-use Delnavazan\Platform\Integrations\TelnyxSmsAdapter;
 
 /**
  * Immediate Teacher and administrator notices for a Student-owned absence claim.
@@ -147,12 +146,8 @@ final class CanonicalAttendanceNotificationService {
         $provider=SmsProviderRoutingPolicy::select($to);if($provider==='off')return;
         $settings=new IntegrationSettingsService();
         try{
-            if($provider==='sms_ir'){
-                if(!$settings->verified('sms_ir'))return;
-                (new SmsIrAdapter($settings))->sendBookingNotification($to,(int)($variables['lesson_id']??0),'',$eventKey,$variables);
-                return;
-            }
-            (new TelnyxSmsAdapter($settings))->sendBookingNotification($to,(int)($variables['lesson_id']??0),'Delnavazan: a new attendance notice is in your Teacher Portal.','lesson_attendance');
+            if(!$settings->verified('sms_ir'))return;
+            (new SmsIrAdapter($settings))->sendBookingNotification($to,(int)($variables['lesson_id']??0),'',$eventKey,$variables);
         }catch(\Throwable $error){do_action('dzn_attendance_notification_sms_failed',(int)$row->teacher_id,get_class($error));}
     }
 }

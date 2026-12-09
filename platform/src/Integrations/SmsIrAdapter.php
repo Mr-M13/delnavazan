@@ -5,7 +5,7 @@ use Delnavazan\Platform\Core\Application\IntegrationSettingsService;
 use Delnavazan\Platform\Integrations\Notifications\PhoneNumberNormalizer;
 use Delnavazan\Platform\Integrations\Notifications\SmsIrTemplateRegistry;
 
-/** SMS.ir adapter. It is deliberately separate from Telnyx and never acts as a provider fallback. */
+/** SMS.ir adapter. It is the only SMS provider and never acts as a channel fallback. */
 final class SmsIrAdapter {
     public function __construct(private $settings = null, private $http = null) {
         $this->settings ??= new IntegrationSettingsService();

@@ -57,14 +57,11 @@ final class IntegrationSettingsService {
             $v=fn($key)=>$this->value($provider,$key);
             if($provider==='email')return is_email($v('from_email'))&&($v('mode')!=='smtp'||($v('host')!==''&&$v('username')!==''&&$v('password')!==''&&(int)$v('port')>0&&(int)$v('port')<=65535));
             if($provider==='whatsapp'){
-                $meta=$v('app_id')!==''&&$v('business_account_id')!==''&&$v('phone_number_id')!==''&&$v('access_token')!==''&&stripos($v('test_template_name'),'test')!==false;
-                $key=$v('webhook_public_key');
-                if($key===''&&defined('DZN_TELNYX_WEBHOOK_PUBLIC_KEY'))$key=(string)constant('DZN_TELNYX_WEBHOOK_PUBLIC_KEY');
-                if($key===''){$env=getenv('TELNYX_WEBHOOK_PUBLIC_KEY');if(is_string($env))$key=$env;}
-                $telnyx=$this->value('sms','api_key')!==''&&$v('sender_id')!==''&&($v('waba_id')!==''||$v('business_account_id')!=='')&&$v('messaging_profile_id')!==''&&trim((string)$key)!=='';
-                return $meta||$telnyx;
+                // Meta Cloud API only. Retired provider credentials and environment keys are never consulted.
+                return $v('app_id')!==''&&$v('business_account_id')!==''&&$v('phone_number_id')!==''
+                    &&$v('access_token')!==''&&$v('app_secret')!==''&&$v('verify_token')!=='';
             }
-            if($provider==='sms')return $v('api_key')!==''&&($v('messaging_profile_id')!==''||$v('sender_id')!=='');
+            if($provider==='sms')return false;
             if($provider==='sms_ir')return $v('api_key')!==''&&$v('sender_id')!=='';
             // The Meta pixel id is public configuration; enabling the browser pixel is the switch.
             if($provider==='meta_pixel')return $v('enabled')==='1'&&preg_match('/^[0-9]{5,20}$/D',$v('pixel_id'))===1;
@@ -91,8 +88,8 @@ final class IntegrationSettingsService {
     public static function providerSchemas():array{return (new self())->schema();}
     private function schema():array{return array(
         'email'=>array('mode'=>'text','host'=>'text','port'=>'text','encryption'=>'text','username'=>'text','password'=>'secret','from_name'=>'text','from_email'=>'email'),
-        'whatsapp'=>array('app_id'=>'text','business_account_id'=>'text','phone_number_id'=>'text','sender_id'=>'text','waba_id'=>'text','messaging_profile_id'=>'text','webhook_public_key'=>'text','admin_whatsapp_number'=>'text','test_template_name'=>'text','test_template_language'=>'text','groups_enabled'=>'text','groups_api_version'=>'text','groups_invite_template_name'=>'text','groups_invite_template_language'=>'text','groups_welcome_template_name'=>'text','groups_welcome_template_language'=>'text','access_token'=>'secret','app_secret'=>'secret','verify_token'=>'secret'),
-        'sms'=>array('messaging_profile_id'=>'text','sender_id'=>'text','webhook_public_key'=>'text','api_key'=>'secret'),
+        'whatsapp'=>array('app_id'=>'text','business_account_id'=>'text','phone_number_id'=>'text','graph_api_version'=>'text','admin_whatsapp_number'=>'text','groups_enabled'=>'text','groups_api_version'=>'text','groups_invite_template_name'=>'text','groups_invite_template_language'=>'text','groups_welcome_template_name'=>'text','groups_welcome_template_language'=>'text','access_token'=>'secret','app_secret'=>'secret','verify_token'=>'secret'),
+        'sms'=>array(),
         'sms_ir'=>array('endpoint'=>'url','sender_id'=>'text','template_endpoint'=>'url','api_key'=>'secret','template_account_referral_id'=>'text','template_teacher_new_booking_id'=>'text','template_teacher_intro_cancelled_id'=>'text','template_teacher_class_cancelled_id'=>'text','template_teacher_absence_notice_id'=>'text','template_teacher_change_proposed_id'=>'text','template_teacher_change_rejected_id'=>'text','template_teacher_replacement_proposed_id'=>'text','template_teacher_replacement_accepted_id'=>'text','template_teacher_replacement_rejected_id'=>'text','template_teacher_replacement_cancelled_id'=>'text'),
         'google'=>array('client_id'=>'text','client_secret'=>'secret','redirect_uri'=>'url','meet_redirect_uri'=>'url'),
         'chatgpt_ads'=>array('api_key'=>'secret','enabled'=>'text'),

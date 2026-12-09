@@ -9,6 +9,7 @@
 declare(strict_types=1);
 
 $root = dirname(__DIR__);
+require_once $root . '/src/Integrations/Notifications/MetaWhatsAppTemplateRegistry.php';
 require_once $root . '/src/Integrations/Notifications/NotificationCatalogue.php';
 require_once $root . '/src/Integrations/Notifications/PhoneNumberNormalizer.php';
 require_once $root . '/src/Integrations/Notifications/TeacherInvitationPresentation.php';

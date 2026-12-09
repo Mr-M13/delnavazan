@@ -1,5 +1,8 @@
 # Operator-surface audit — 2026-11-24
 
+> **Historical record.** This document predates the Meta WhatsApp cutover and is retained for audit only; it is not an operating instruction.
+
+
 Status: **read-only investigation.** No production change, no schema change, no menu change, no code
 change accompanies this document except the read-only checker in `docs/audits/tools/`.
 

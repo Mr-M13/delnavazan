@@ -45,10 +45,16 @@
         const student = opener.getAttribute('data-student') || 'this introduction';
         const target = dialog.querySelector('[data-dzn-academy-target]');
         if (target) {
-            target.textContent = operation === 'allocate'
-                ? `Choose the Teacher who will deliver the introduction for ${student}.`
-                : `Choose the new local date, time and timezone for ${student}.`;
+            if (operation === 'create') {
+                target.textContent = 'Create an introduction for an existing Student. The Teacher agreement is recorded and the scheduling layer is a total-override attestation.';
+            } else {
+                target.textContent = operation === 'allocate'
+                    ? `Choose the Teacher who will deliver the introduction for ${student}.`
+                    : `Choose the new local date, time and timezone for ${student}.`;
+            }
         }
+
+        if (operation === 'create') return;
 
         if (operation === 'allocate') {
             const select = dialog.querySelector('[data-dzn-academy-teacher]');

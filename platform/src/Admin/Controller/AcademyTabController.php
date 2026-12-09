@@ -8,10 +8,10 @@ use Delnavazan\Platform\Core\Application\AcademyTabReadService;
 /**
  * The Academy tab: the joined introduction and enrolment ledger.
  *
- * The three booked-introduction commands are total-override operator decisions:
- * Cancel, Reschedule and Allocate. Each command re-reads and locks its records,
- * writes the normal workflow records in the background, and returns to this tab.
- * It never hands the operator to another screen.
+ * The Academy's introduction commands are total-override operator decisions:
+ * Create, Cancel, Reschedule and Allocate. Each command re-reads and locks its
+ * records, writes the normal workflow records in the background, and returns to
+ * this tab. It never hands the operator to another screen.
  */
 final class AcademyTabController {
     public const PAGE = 'dzn-academy';
@@ -22,6 +22,9 @@ final class AcademyTabController {
     private const REFUSAL_SENTENCES = array(
         'intro_lesson_not_allocatable' => 'Only a confirmed or active introduction can be allocated to another Teacher.',
         'intro_allocation_audit_write_failed' => 'The allocation evidence could not be saved, so the Teacher allocation was not completed.',
+        'student_instrument_already_enrolled' => 'The Student already has an active enrolment for that instrument, so another introduction is not created.',
+        'student_slot_conflict' => 'The Student already has a class or booking at that time.',
+        'teacher_slot_conflict' => 'The Teacher already has a reserved class or continuation slot at that time.',
     );
 
     public static function register(): void {
@@ -41,7 +44,9 @@ final class AcademyTabController {
             self::notice(),
             $canOverride ? AcademyIntroCommandService::activeTeachers() : array(),
             $canCancel,
-            $canOverride
+            $canOverride,
+            $canOverride ? AcademyIntroCommandService::studentOptions() : array(),
+            $canOverride ? AcademyIntroCommandService::introCourseOptions() : array()
         );
     }
 
@@ -56,27 +61,43 @@ final class AcademyTabController {
         $requestId = absint($_POST['request_id'] ?? 0);
         $confirmationId = absint($_POST['confirmation_id'] ?? 0);
         $confirmationVersion = absint($_POST['confirmation_version'] ?? 0);
-        if ($requestId < 1 || $confirmationId < 1 || $confirmationVersion < 1) {
-            self::redirect('Choose a booked introduction first.');
-        }
 
         $commands = new AcademyIntroCommandService();
         try {
-            if ($operation === 'cancel_intro') {
-                $result = $commands->cancel($requestId, $confirmationId, $confirmationVersion);
-            } elseif ($operation === 'reschedule_intro') {
-                $result = $commands->reschedule(
-                    $requestId,
-                    $confirmationId,
-                    $confirmationVersion,
+            if ($operation === 'create_intro') {
+                $result = $commands->create(
+                    absint($_POST['student_id'] ?? 0),
+                    absint($_POST['course_id'] ?? 0),
+                    absint($_POST['teacher_id'] ?? 0),
                     sanitize_text_field((string) ($_POST['local_date'] ?? '')),
-                    sanitize_text_field((string) ($_POST['local_time'] ?? '')),
-                    sanitize_text_field((string) ($_POST['timezone'] ?? ''))
+                    sanitize_text_field((string) ($_POST['local_start_time'] ?? '')),
+                    sanitize_text_field((string) ($_POST['schedule_timezone'] ?? '')),
+                    sanitize_textarea_field((string) ($_POST['staff_reason'] ?? '')),
+                    sanitize_key((string) ($_POST['agreement_channel'] ?? '')),
+                    sanitize_text_field((string) ($_POST['agreement_reference'] ?? '')),
+                    sanitize_text_field((string) ($_POST['agreement_at'] ?? '')),
+                    sanitize_text_field((string) ($_POST['idempotency_key'] ?? ''))
                 );
-            } elseif ($operation === 'allocate_intro') {
-                $result = $commands->allocate($requestId, absint($_POST['teacher_id'] ?? 0), $confirmationId, $confirmationVersion);
             } else {
-                self::redirect('That introduction action is not available.');
+                if ($requestId < 1 || $confirmationId < 1 || $confirmationVersion < 1) {
+                    self::redirect('Choose a booked introduction first.');
+                }
+                if ($operation === 'cancel_intro') {
+                    $result = $commands->cancel($requestId, $confirmationId, $confirmationVersion);
+                } elseif ($operation === 'reschedule_intro') {
+                    $result = $commands->reschedule(
+                        $requestId,
+                        $confirmationId,
+                        $confirmationVersion,
+                        sanitize_text_field((string) ($_POST['local_date'] ?? '')),
+                        sanitize_text_field((string) ($_POST['local_time'] ?? '')),
+                        sanitize_text_field((string) ($_POST['timezone'] ?? ''))
+                    );
+                } elseif ($operation === 'allocate_intro') {
+                    $result = $commands->allocate($requestId, absint($_POST['teacher_id'] ?? 0), $confirmationId, $confirmationVersion);
+                } else {
+                    self::redirect('That introduction action is not available.');
+                }
             }
         } catch (\InvalidArgumentException | \RuntimeException $error) {
             self::redirect(self::sentence($error->getMessage()), true);

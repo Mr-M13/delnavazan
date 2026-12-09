@@ -22,7 +22,7 @@ final class AdministratorIntroBookingService {
     }
 
     /** @return array<string,mixed> */
-    public function create(int $studentId, int $courseId, int $teacherId, array $slot, array $agreement, string $idempotencyKey): array {
+    public function create(int $studentId, int $courseId, int $teacherId, array $slot, array $agreement, string $idempotencyKey, bool $totalOverride = false): array {
         if (!current_user_can('dzn_manage_booking_request_coordination') || !current_user_can('dzn_manage_teacher_availability_assent')) throw new \RuntimeException('Unauthorized');
         if ($studentId < 1 || $courseId < 1 || $teacherId < 1) throw new \InvalidArgumentException('Student, Course and Teacher are required');
         global $wpdb;
@@ -48,7 +48,7 @@ final class AdministratorIntroBookingService {
         $date = (string) ($slot['local_date'] ?? '');
         $time = (string) ($slot['local_start_time'] ?? '');
         $timezone = (string) ($slot['timezone'] ?? $student->timezone);
-        $this->assertAvailableForPreview($studentId, $teacherId, $course, $date, $time, $timezone);
+        $this->assertAvailableForPreview($studentId, $teacherId, $course, $date, $time, $timezone, $totalOverride);
         $submissions = new BookingRequestSubmissionService();
         $submission = $submissions->submitPublic(array(
             'requested_instrument_id' => (int) $course->instrument_id,
@@ -116,7 +116,7 @@ final class AdministratorIntroBookingService {
             $requestId
         ));
         if ($requestedTimeId < 1) throw new \RuntimeException('Introductory booking time could not be resolved');
-        $match = $this->match->confirm($requestId, $requestedTimeId, $teacherId, $agreement, 'admin-intro-match-' . $idempotencyKey);
+        $match = $this->match->confirm($requestId, $requestedTimeId, $teacherId, $agreement, 'admin-intro-match-' . $idempotencyKey, $totalOverride);
         return array(
             'request_id' => $requestId,
             'request_reference' => (string) ($request->reference_code ?? ''),
@@ -189,9 +189,13 @@ final class AdministratorIntroBookingService {
         );
     }
 
-    private function assertAvailableForPreview(int $studentId, int $teacherId, object $course, string $date, string $time, string $timezone): void {
+    private function assertAvailableForPreview(int $studentId, int $teacherId, object $course, string $date, string $time, string $timezone, bool $totalOverride = false): void {
         $interval = $this->interval($course, $date, $time, $timezone);
         if ($interval['starts_at_utc'] <= gmdate('Y-m-d H:i:s')) throw new \InvalidArgumentException('Choose a future introductory time');
+        // A total override is the operator's attestation that the Teacher and
+        // Student are already organised. The instant must still be real and in
+        // the future; availability, occupancy and holds are the bypassed layer.
+        if ($totalOverride) return;
         if ($this->occupancy->overlapping($teacherId, $interval['starts_at_utc'], $interval['occupied_ends_at_utc'])) throw new \InvalidArgumentException('The Teacher already has a class at that time. Choose another slot.');
         try {
             CanonicalContinuationCapacityAuthority::assertNoActiveHold($teacherId, $interval['starts_at_utc'], $interval['occupied_ends_at_utc']);

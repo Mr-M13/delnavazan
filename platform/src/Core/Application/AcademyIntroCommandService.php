@@ -270,6 +270,117 @@ final class AcademyIntroCommandService {
         return $teachers;
     }
 
+    /**
+     * Create one introduction for an existing Student with a total scheduling override.
+     *
+     * The booking authority still owns the request, the identity evidence, the
+     * confirmation and the provider projection; this command only supplies the
+     * operator's attestation that the Teacher and Student are already organised.
+     * The Teacher's published availability, existing classes, continuation holds
+     * and capacity claims are bypassed; the active Student, the active introductory
+     * Course, an eligible active Teacher, a future instant, the Student's own class
+     * conflict and the recorded Teacher agreement are not.
+     *
+     * @return array<string,mixed>
+     */
+    public function create(
+        int $studentId,
+        int $courseId,
+        int $teacherId,
+        string $localDate,
+        string $localTime,
+        string $timezone,
+        string $staffReason,
+        string $agreementChannel,
+        string $agreementReference,
+        string $agreementAt,
+        string $idempotencyKey
+    ): array {
+        foreach (self::OVERRIDE_CAPS as $capability) {
+            if (!current_user_can($capability)) throw new \RuntimeException('Unauthorized');
+        }
+        $staffReason = trim($staffReason);
+        if (mb_strlen($staffReason) < 3) throw new \InvalidArgumentException('Record the staff reason for this total override');
+        $key = trim($idempotencyKey);
+        if ($key === '') $key = 'academy-create:' . $studentId . ':' . $courseId . ':' . $teacherId . ':' . hash('sha256', $localDate . '|' . $localTime . '|' . $timezone);
+        $result = (new AdministratorIntroBookingService())->create(
+            $studentId,
+            $courseId,
+            $teacherId,
+            array('local_date' => $localDate, 'local_start_time' => $localTime, 'timezone' => $timezone),
+            array(
+                'agreement_channel' => $agreementChannel,
+                'agreement_reference' => $agreementReference,
+                'agreement_at' => $agreementAt,
+                'staff_reason' => $staffReason,
+                'override_reason_code' => 'operational_exception',
+            ),
+            $key,
+            true
+        );
+        $reference = (string) ($result['request_reference'] ?? '');
+        return $result + array(
+            'message' => 'Introduction created for the Student'
+                . ($reference !== '' ? ' (' . $reference . ')' : '')
+                . '. The Student notice and the provider projection follow the normal booking path.',
+        );
+    }
+
+    /** @return list<array{id:int,name:string,reference:string,email:string,timezone:string}> */
+    public static function studentOptions(int $limit = 300): array {
+        global $wpdb;
+        $limit = max(1, min(1000, $limit));
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT id,reference_code,display_name,first_name,last_name,email,timezone
+             FROM {$wpdb->prefix}dzn_students
+             WHERE status<>'archived' AND archived_at IS NULL
+             ORDER BY COALESCE(NULLIF(display_name,''),NULLIF(CONCAT_WS(' ',first_name,last_name),''),reference_code),id
+             LIMIT %d",
+            $limit
+        ));
+        $students = array();
+        foreach ((array) $rows as $row) {
+            $name = trim((string) ($row->display_name ?? ''));
+            if ($name === '') $name = trim((string) ($row->first_name ?? '') . ' ' . (string) ($row->last_name ?? ''));
+            if ($name === '') $name = (string) ($row->reference_code ?? 'Student');
+            $students[] = array(
+                'id' => (int) $row->id,
+                'name' => $name,
+                'reference' => (string) ($row->reference_code ?? ''),
+                'email' => (string) ($row->email ?? ''),
+                'timezone' => (string) ($row->timezone ?? ''),
+            );
+        }
+        return $students;
+    }
+
+    /** @return list<array{id:int,name:string,reference:string,instrument:string}> */
+    public static function introCourseOptions(int $limit = 300): array {
+        global $wpdb;
+        $p = $wpdb->prefix . 'dzn_';
+        $limit = max(1, min(1000, $limit));
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT c.id,c.reference_code,COALESCE(NULLIF(c.name_en,''),NULLIF(c.name_fa,''),'Introductory Course') course_name,
+                    COALESCE(NULLIF(i.name_en,''),NULLIF(i.name_fa,''),'') instrument_name
+               FROM {$p}courses c
+               LEFT JOIN {$p}instruments i ON i.id=c.instrument_id
+              WHERE c.course_type='introductory' AND c.status='active' AND c.archived_at IS NULL
+              ORDER BY course_name,c.id
+              LIMIT %d",
+            $limit
+        ));
+        $courses = array();
+        foreach ((array) $rows as $row) {
+            $courses[] = array(
+                'id' => (int) $row->id,
+                'name' => (string) $row->course_name,
+                'reference' => (string) ($row->reference_code ?? ''),
+                'instrument' => (string) $row->instrument_name,
+            );
+        }
+        return $courses;
+    }
+
     private function markClassroomForCoHostRepair(int $confirmationId, int $teacherId, string $timezone, string $now, int $actor): void {
         if (!class_exists('Delnavazan\\Platform\\Integrations\\GoogleWorkspace\\GoogleWorkspaceRepository')) return;
         $repository = new \Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceRepository();

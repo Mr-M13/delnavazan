@@ -348,3 +348,62 @@ function dzn_theme_portal_component( $component, array $args = array() ) {
 	$component = sanitize_key( $component );
 	get_template_part( 'template-parts/portal/' . $component, null, $args );
 }
+
+/**
+ * Status messages a continuation attempt can leave on the Student Portal.
+ *
+ * One map, one place: the shell renders the current status at the top of the page and the
+ * post-introductory card reads the same list, so the two can never disagree.
+ *
+ * @return array<string, string>
+ */
+function dzn_theme_post_intro_status_messages() {
+	return array(
+		'adult_attestation_required' => 'برای ادامهٔ ثبت‌نام، تأیید سن هنرجو لازم است.',
+		'guardian_required' => 'برای هنرجوی زیر ۱۸ سال، تأیید ولی یا سرپرست لازم است. لطفاً با پشتیبانی تماس بگیرید.',
+		'post_intro_invitation_expired' => 'مهلت نگه‌داشتن زمان کلاس گذشته است. لطفاً با پشتیبانی تماس بگیرید.',
+		'post_intro_invitation_not_found' => 'این دعوت ثبت‌نام در دسترس نیست.',
+		'post_intro_invitation_not_ready' => 'این دعوت ثبت‌نام هنوز آمادهٔ پرداخت نیست.',
+		'checkout_temporarily_unavailable' => 'پرداخت موقتاً در دسترس نیست. لطفاً چند دقیقهٔ دیگر دوباره تلاش کنید.',
+		'checkout_pending' => 'پرداخت شما در انتظار تکمیل است. برای ادامه دوباره تلاش کنید.',
+		'post_intro_retryable' => 'ثبت پرداخت کامل نشد. اطلاعات شما محفوظ است؛ لطفاً دوباره تلاش کنید.',
+		'plan_choice_conflict' => 'طرح پرداخت این ثبت‌نام قبلاً نهایی شده است و قابل تغییر نیست.',
+		'plan_change_unavailable' => 'تغییر طرح پرداخت اکنون ممکن نیست، چون پرداخت قبلی هنوز در حال بررسی است یا لینک آن بسته نشده است. چند دقیقهٔ دیگر دوباره تلاش کنید یا با پشتیبانی تماس بگیرید.',
+		'plan_quote_stale' => 'مبلغ طرح پرداخت تغییر کرده است. لطفاً صفحه را تازه‌سازی کنید و دوباره انتخاب کنید.',
+		'plan_quote_required' => 'برای ادامه، لطفاً یکی از طرح‌های پرداخت را انتخاب کنید.',
+		'plan_unavailable' => 'این طرح پرداخت اکنون برای شما در دسترس نیست. لطفاً طرح دیگر را انتخاب کنید یا با پشتیبانی تماس بگیرید.',
+		'plan_selection_in_progress' => 'انتخاب طرح پرداخت شما در حال ثبت است. لطفاً چند لحظهٔ دیگر دوباره تلاش کنید.',
+		'instalment_due_date_policy_invalid' => 'تنظیم سررسید قسط دوم در حال حاضر معتبر نیست. لطفاً با پشتیبانی تماس بگیرید.',
+		'instalment_due_date_schedule_unavailable' => 'محاسبهٔ سررسید قسط دوم برای برنامهٔ زمانی شما ممکن نشد. لطفاً با پشتیبانی تماس بگیرید.',
+		'payment_received' => 'پرداخت شما تأیید شد و ثبت‌نام در حال فعال‌سازی است.',
+		'activated' => 'ثبت‌نام شما فعال شد.',
+		'post_intro_unavailable' => 'انجام این اقدام در حال حاضر ممکن نیست. لطفاً با پشتیبانی تماس بگیرید.',
+		'post_intro_survey_unavailable' => 'ثبت این پاسخ در حال حاضر ممکن نیست. اگر مایل به ادامه هستید، از گزینه‌های پرداخت استفاده کنید یا با پشتیبانی تماس بگیرید.',
+		'post_intro_survey_reason_required' => 'لطفاً یکی از دلیل‌های پیشنهادی را انتخاب کنید.',
+		'post_intro_survey_choice_required' => 'لطفاً مشخص کنید مایل به تماس هستید، فعلاً ادامه نمی‌دهید یا فقط نظرتان را ثبت می‌کنید.',
+		'survey_recorded' => 'پاسخ شما ثبت شد. همکاران ما برای بررسی و پیگیری با شما تماس می‌گیرند.',
+		'continuation_closed' => 'این پروندهٔ ثبت‌نام قبلاً بسته شده است. برای پیگیری با پشتیبانی تماس بگیرید.',
+		'teacher_match_suppressed' => 'این مسیر ثبت‌نام توسط مدرس برای بررسی به مدیر ارجاع شده است. برای پیگیری با پشتیبانی تماس بگیرید.',
+		'post_intro_promotion_invalid' => 'کد تخفیف واردشده معتبر نیست یا برای این ثبت‌نام قابل استفاده نیست. کد را بررسی کنید و دوباره تلاش کنید.',
+		'post_intro_promotion_already_applied' => 'برای این طرح از قبل یک کد تخفیف اعمال شده است. برای تکمیل ثبت‌نام، پرداخت را ادامه دهید.',
+		'post_intro_promotion_offer_closed' => 'این طرح دیگر قابل تغییر با کد تخفیف نیست. اگر پرداخت را تکمیل نکرده‌اید، با پشتیبانی تماس بگیرید.',
+		'post_intro_promotion_rate_limited' => 'تعداد تلاش‌های کد تخفیف زیاد است. لطفاً چند دقیقهٔ دیگر دوباره تلاش کنید.',
+		'post_intro_promotion_unavailable' => 'اعمال کد تخفیف اکنون ممکن نیست. لطفاً دوباره تلاش کنید یا با پشتیبانی تماس بگیرید.',
+	);
+}
+
+/**
+ * The continuation status message carried by the current URL, or '' when there is none.
+ *
+ * The status is a display key chosen by the server after a redirect; it never drives authority.
+ *
+ * @return string
+ */
+function dzn_theme_post_intro_status_message() {
+	$status = isset( $_GET['post_intro_status'] ) && is_string( $_GET['post_intro_status'] )
+		? sanitize_key( wp_unslash( $_GET['post_intro_status'] ) )
+		: '';
+	$messages = dzn_theme_post_intro_status_messages();
+
+	return (string) ( $messages[ $status ] ?? '' );
+}

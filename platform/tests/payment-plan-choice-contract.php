@@ -88,5 +88,12 @@ $assert(substr_count($controllerSources, "'/student/checkout'") === 1, 'there mu
 $commercialRead = $read('src/Core/Application/Checkout/StudentCommercialCheckoutReadService.php');
 $contains($commercialRead, array("in_array((string)\$offer->state,array('issued','accepted'),true)"), 'the portal must list only live offers');
 $assert(strpos($commercialRead, "'superseded')continue") === false, 'the portal must not rely on skipping only superseded snapshots');
+// An issued offer past its window is a lapsed plan, not a debt: an unpaid one must not show
+// instalments the Student cannot settle, which is what made the portal disagree with the
+// Students directory's Payment column.
+$contains($commercialRead, array(
+    "\$offerExpired=\$offerState==='issued'",
+    'if($offerExpired&&$paidObligations===0)continue;',
+), 'an issued offer past its expiry must not present unpaid instalments as owed');
 
 echo "Payment plan choice contract passed\n";

@@ -238,7 +238,9 @@ final class AcademyTabReadService {
                     st.display_name student_display_name,st.first_name student_first_name,
                     st.last_name student_last_name,st.reference_code student_reference,
                     st.timezone student_timezone,
-                    cs.full_name contact_name,
+                    st.email student_email,st.phone student_phone,st.country_code student_country,
+                    cs.full_name contact_name,cs.email contact_email,
+                    cs.mobile contact_mobile,cs.country contact_country,
                     COALESCE(NULLIF(i.name_en,''),i.name_fa,'Instrument') instrument_name,
                     i.reference_code instrument_reference,
                     c.id confirmation_id,c.state confirmation_state,c.version confirmation_version,c.starts_at_utc,c.ends_at_utc,
@@ -284,6 +286,9 @@ final class AcademyTabReadService {
                 ),
                 'student_reference' => (string) ($row->student_reference ?? ''),
                 'student_timezone' => (string) ($row->student_timezone ?? ''),
+                'student_email' => self::recorded((string) ($row->student_email ?? ''), (string) ($row->contact_email ?? '')),
+                'student_mobile' => self::recorded((string) ($row->student_phone ?? ''), (string) ($row->contact_mobile ?? '')),
+                'student_country' => strtoupper(self::recorded((string) ($row->student_country ?? ''), (string) ($row->contact_country ?? ''))),
                 'instrument_name' => (string) $row->instrument_name,
                 'instrument_reference' => (string) ($row->instrument_reference ?? ''),
                 'teacher_name' => (string) $row->teacher_name,
@@ -460,6 +465,12 @@ final class AcademyTabReadService {
         if ($combined !== '') return $combined;
         $fallback = trim($fallback);
         return $fallback !== '' ? $fallback : 'Not recorded';
+    }
+
+    /** The Student record wins; the intake snapshot is the fallback. */
+    private static function recorded(string $primary, string $fallback): string {
+        $primary = trim($primary);
+        return $primary !== '' ? $primary : trim($fallback);
     }
 
     /** @param list<array<string,mixed>> $rows */

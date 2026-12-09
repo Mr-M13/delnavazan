@@ -18,6 +18,8 @@ final class AcademyTabView {
      * @param list<array<string,mixed>>|null $enrolments null when the actor may not read enrolments
      * @param array{message:string,error:bool}|null $notice
      * @param list<array{id:int,name:string,reference:string,timezone:string}> $teachers
+     * @param list<array{id:int,name:string,reference:string,email:string,timezone:string}> $students
+     * @param list<array{id:int,name:string,reference:string,instrument:string}> $courses
      */
     public static function render(
         ?array $intros,
@@ -25,7 +27,9 @@ final class AcademyTabView {
         ?array $notice = null,
         array $teachers = array(),
         bool $canCancel = false,
-        bool $canOverride = false
+        bool $canOverride = false,
+        array $students = array(),
+        array $courses = array()
     ): void {
         $academyZone = AcademyClock::identifier();
         $booked = $intros !== null ? (array) ($intros['booked'] ?? array()) : array();
@@ -53,12 +57,13 @@ final class AcademyTabView {
             self::introSection(
                 'booked',
                 'Booked introductions',
-                'Scheduled introductions, newest first. Each row shows the Teacher, the Student and the Academy clock.',
+                'Scheduled introductions, newest first. Each row shows the Student contact on record, the intake time and the Academy clock.',
                 $booked,
                 (int) ($counts['booked'] ?? 0),
                 $academyZone,
                 true,
                 $canCancel,
+                $canOverride,
                 $canOverride
             );
             self::introSection(
@@ -77,17 +82,21 @@ final class AcademyTabView {
             self::enrolmentSection($enrolments, $academyZone);
         }
 
-        if ($intros !== null && $booked && ($canCancel || $canOverride)) {
-            self::modals($academyZone, $teachers, $zones, $canCancel, $canOverride);
+        if ($intros !== null && ($canOverride || ($booked && $canCancel))) {
+            self::modals($academyZone, $teachers, $zones, $canCancel, $canOverride, $students, $courses);
         }
 
         echo '</div>';
     }
 
     /** @param list<array<string,mixed>> $rows */
-    private static function introSection(string $key, string $title, string $lede, array $rows, int $count, string $academyZone, bool $withActions, bool $canCancel = false, bool $canOverride = false): void {
+    private static function introSection(string $key, string $title, string $lede, array $rows, int $count, string $academyZone, bool $withActions, bool $canCancel = false, bool $canOverride = false, bool $withCreate = false): void {
         echo '<section class="dzn-academy-section" aria-labelledby="dzn-academy-' . esc_attr($key) . '-title">';
-        echo '<div class="dzn-academy-section__head"><div><h2 id="dzn-academy-' . esc_attr($key) . '-title">' . esc_html($title) . ' <span class="dzn-academy-count">' . esc_html((string) $count) . '</span></h2><p>' . esc_html($lede) . '</p></div></div>';
+        echo '<div class="dzn-academy-section__head"><div><h2 id="dzn-academy-' . esc_attr($key) . '-title">' . esc_html($title) . ' <span class="dzn-academy-count">' . esc_html((string) $count) . '</span></h2><p>' . esc_html($lede) . '</p></div>';
+        if ($withCreate) {
+            echo '<div class="dzn-academy-section__actions"><button type="button" class="button button-primary" aria-haspopup="dialog" data-dzn-academy-open="create">Create intro</button></div>';
+        }
+        echo '</div>';
         if (!$rows) {
             echo '<p class="dzn-academy-empty">' . esc_html($count === 0 ? 'No introductions in this section.' : 'This section could not be displayed.') . '</p></section>';
             return;
@@ -119,8 +128,8 @@ final class AcademyTabView {
 
     private static function introHead(): void {
         echo '<thead><tr>';
-        echo '<th scope="col">Student</th><th scope="col">Instrument</th><th scope="col">Teacher</th>';
-        echo '<th scope="col">Booked time</th><th scope="col">Stage</th><th scope="col"><span class="screen-reader-text">Actions</span></th>';
+        echo '<th scope="col">Student</th><th scope="col">Intake date</th><th scope="col">Instrument</th><th scope="col">Teacher</th>';
+        echo '<th scope="col">Booked time</th><th scope="col"><span class="screen-reader-text">Actions</span></th>';
         echo '</tr></thead>';
     }
 
@@ -130,12 +139,20 @@ final class AcademyTabView {
         if ($studentReference === '') $studentReference = (string) ($row['request_reference'] ?? '');
         $teacherReference = (string) ($row['teacher_reference'] ?? '');
         if ($teacherReference === '' && (int) ($row['teacher_id'] ?? 0) > 0) $teacherReference = '#' . (int) $row['teacher_id'];
-        $stage = (array) ($row['stage'] ?? array('key' => 'closed', 'label' => 'Closed'));
+        $country = (string) ($row['student_country'] ?? '');
+        $mobile = (string) ($row['student_mobile'] ?? '');
+        $email = (string) ($row['student_email'] ?? '');
+        $contact = array();
+        if ($country !== '') $contact[] = $country;
+        if ($mobile !== '') $contact[] = $mobile;
 
         echo '<tr>';
-        echo '<td data-label="Student"><strong>' . esc_html((string) ($row['student_name'] ?? 'Student')) . '</strong>';
+        echo '<td data-label="Student" class="dzn-academy-cell--student"><strong>' . esc_html((string) ($row['student_name'] ?? 'Student')) . '</strong>';
         if ($studentReference !== '') echo '<span class="dzn-academy-sub">' . esc_html($studentReference) . '</span>';
+        if ($contact) echo '<span class="dzn-academy-sub">' . esc_html(implode(' · ', $contact)) . '</span>';
+        if ($email !== '') echo '<span class="dzn-academy-sub"><a href="mailto:' . esc_attr($email) . '">' . esc_html($email) . '</a></span>';
         echo '</td>';
+        echo '<td data-label="Intake date">' . self::intake((string) ($row['request_created_at'] ?? ''), $academyZone) . '</td>';
         echo '<td data-label="Instrument"><strong>' . esc_html((string) ($row['instrument_name'] ?? 'Instrument')) . '</strong>';
         if ((string) ($row['instrument_reference'] ?? '') !== '') echo '<span class="dzn-academy-sub">' . esc_html((string) $row['instrument_reference']) . '</span>';
         echo '</td>';
@@ -150,9 +167,28 @@ final class AcademyTabView {
                 array('Academy', $academyZone),
             )
         ) . '</td>';
-        echo '<td data-label="Stage"><span class="dzn-academy-badge dzn-academy-badge--' . esc_attr((string) ($stage['key'] ?? 'closed')) . '">' . esc_html((string) ($stage['label'] ?? 'Closed')) . '</span></td>';
         echo '<td data-label="Action" class="dzn-academy-action-cell">' . ($withActions ? self::introActions($row, $academyZone, $canCancel, $canOverride) : '<span class="dzn-academy-muted" aria-label="No action available">—</span>') . '</td>';
         echo '</tr>';
+    }
+
+    /** The intake instant — when the booking request was created — on the Academy clock. */
+    private static function intake(string $utc, string $academyZone): string {
+        if ($utc === '') return '<span class="dzn-academy-muted">Not recorded</span>';
+        try {
+            $instant = new \DateTimeImmutable($utc, new \DateTimeZone('UTC'));
+        } catch (\Throwable) {
+            return '<span class="dzn-academy-muted">Not recorded</span>';
+        }
+        $zone = trim($academyZone) !== '' ? trim($academyZone) : 'UTC';
+        try {
+            $local = $instant->setTimezone(new \DateTimeZone($zone));
+        } catch (\Throwable) {
+            $zone = 'UTC';
+            $local = $instant->setTimezone(new \DateTimeZone('UTC'));
+        }
+        return '<span class="dzn-academy-time__value"><time datetime="' . esc_attr($local->format(\DATE_ATOM)) . '">'
+            . esc_html($local->format('D, M j Y · H:i')) . '</time> '
+            . '<span class="dzn-academy-time__zone">' . esc_html($zone) . '</span></span>';
     }
 
     /** @param array<string,mixed> $row */
@@ -205,12 +241,71 @@ final class AcademyTabView {
 
     /**
      * @param list<array{id:int,name:string,reference:string,timezone:string}> $teachers
+     * @param list<array{id:int,name:string,reference:string,email:string,timezone:string}> $students
+     * @param list<array{id:int,name:string,reference:string,instrument:string}> $courses
      * @param list<string> $zones
      */
-    private static function modals(string $academyZone, array $teachers, array $zones, bool $canCancel, bool $canOverride): void {
+    private static function modals(string $academyZone, array $teachers, array $zones, bool $canCancel, bool $canOverride, array $students = array(), array $courses = array()): void {
         if ($canOverride) {
             $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
             $academyNow = $now->setTimezone(new \DateTimeZone($academyZone));
+
+            echo '<dialog id="dzn-academy-create" class="dzn-academy-dialog dzn-academy-dialog--wide" aria-labelledby="dzn-academy-create-title">';
+            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-academy-dialog__form">';
+            echo '<h2 id="dzn-academy-create-title">Create introduction</h2>';
+            echo '<p class="dzn-academy-dialog__target" data-dzn-academy-target>Create an introduction for an existing Student. The Teacher agreement is recorded and the scheduling conflict is a total-override attestation.</p>';
+            echo '<input type="hidden" name="action" value="' . esc_attr(AcademyTabController::ACTION) . '">';
+            echo '<input type="hidden" name="operation" value="create_intro">';
+            echo '<input type="hidden" name="idempotency_key" value="' . esc_attr(wp_generate_uuid4()) . '">';
+            echo wp_nonce_field(AcademyTabController::ACTION, '_wpnonce', true, false);
+            echo '<label class="dzn-academy-field"><span>Student</span><select name="student_id" required>';
+            echo '<option value="">Choose an existing Student</option>';
+            foreach ($students as $student) {
+                $label = (string) ($student['name'] ?? 'Student');
+                if ((string) ($student['reference'] ?? '') !== '') $label .= ' · ' . (string) $student['reference'];
+                if ((string) ($student['email'] ?? '') !== '') $label .= ' · ' . (string) $student['email'];
+                echo '<option value="' . esc_attr((string) (int) ($student['id'] ?? 0)) . '">' . esc_html($label) . '</option>';
+            }
+            echo '</select></label>';
+            echo '<label class="dzn-academy-field"><span>Introductory Course</span><select name="course_id" required>';
+            echo '<option value="">Choose an introductory Course</option>';
+            foreach ($courses as $course) {
+                $label = (string) ($course['name'] ?? 'Introductory Course');
+                if ((string) ($course['instrument'] ?? '') !== '') $label .= ' · ' . (string) $course['instrument'];
+                if ((string) ($course['reference'] ?? '') !== '') $label .= ' · ' . (string) $course['reference'];
+                echo '<option value="' . esc_attr((string) (int) ($course['id'] ?? 0)) . '">' . esc_html($label) . '</option>';
+            }
+            echo '</select></label>';
+            echo '<label class="dzn-academy-field"><span>Teacher</span><select name="teacher_id" required>';
+            echo '<option value="">Choose a Teacher</option>';
+            foreach ($teachers as $teacher) {
+                $label = (string) ($teacher['name'] ?? 'Teacher');
+                if ((string) ($teacher['reference'] ?? '') !== '') $label .= ' · ' . (string) $teacher['reference'];
+                if ((string) ($teacher['timezone'] ?? '') !== '') $label .= ' · ' . (string) $teacher['timezone'];
+                echo '<option value="' . esc_attr((string) (int) ($teacher['id'] ?? 0)) . '">' . esc_html($label) . '</option>';
+            }
+            echo '</select></label>';
+            echo '<div class="dzn-academy-dialog__grid">';
+            echo '<label class="dzn-academy-field"><span>Local date</span><input type="date" name="local_date" required value="' . esc_attr($academyNow->format('Y-m-d')) . '"></label>';
+            echo '<label class="dzn-academy-field"><span>Local start time</span><input type="time" name="local_start_time" step="60" required value="' . esc_attr($academyNow->format('H:i')) . '"></label>';
+            echo '</div>';
+            echo '<label class="dzn-academy-field"><span>Timezone</span><input type="text" name="schedule_timezone" list="dzn-academy-timezones" required autocomplete="off" value="' . esc_attr($academyZone) . '"></label>';
+            echo self::timezoneList($zones);
+            echo '<label class="dzn-academy-field"><span>Teacher agreement channel</span><select name="agreement_channel">';
+            foreach (array('phone' => 'Phone', 'whatsapp' => 'WhatsApp', 'email' => 'Email', 'in_person' => 'In person', 'video_call' => 'Video call', 'other_verified' => 'Other verified') as $value => $label) {
+                echo '<option value="' . esc_attr($value) . '">' . esc_html($label) . '</option>';
+            }
+            echo '</select></label>';
+            echo '<label class="dzn-academy-field"><span>Agreement reference</span><input type="text" name="agreement_reference" required autocomplete="off"></label>';
+            echo '<label class="dzn-academy-field"><span>Agreement time (UTC)</span><input type="text" name="agreement_at" required autocomplete="off" value="' . esc_attr(gmdate('Y-m-d H:i:s')) . '"><small class="dzn-academy-field__hint">YYYY-MM-DD HH:MM:SS UTC</small></label>';
+            echo '<label class="dzn-academy-field"><span>Staff reason</span><textarea name="staff_reason" rows="2" required></textarea></label>';
+            if (!$students || !$courses || !$teachers) {
+                echo '<p class="dzn-academy-dialog__hint">Creating an introduction needs at least one active Student, one active introductory Course and one active Teacher.</p>';
+            }
+            echo '<p class="dzn-academy-dialog__hint">Submitting is the operator\'s total-override attestation: the Teacher\'s published availability, existing classes, continuation holds and capacity claims are bypassed. The active Student with verified contact details, the active introductory Course, an eligible active Teacher, a future time, the Student\'s own class conflict and the recorded Teacher agreement are still enforced, and the creation is audited. No payment, attendance or Teacher-agreement row is created.</p>';
+            echo '<div class="dzn-academy-dialog__actions"><button type="button" class="button" data-dzn-academy-close>Close</button><button type="submit" class="button button-primary">Create introduction</button></div>';
+            echo '</form></dialog>';
+
             echo '<dialog id="dzn-academy-reschedule" class="dzn-academy-dialog" aria-labelledby="dzn-academy-reschedule-title">';
             echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-academy-dialog__form">';
             echo '<h2 id="dzn-academy-reschedule-title">Reschedule introduction</h2>';

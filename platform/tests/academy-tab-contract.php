@@ -4,8 +4,9 @@
  *
  * The tab is its own primary area and a new, isolated ledger. This contract proves it
  * is registered in the shared shell after Overview, partitions every introduction into
- * exactly one section, presents the requested columns without borrowing an older
- * screen, and exposes only the three total-override booked-introduction commands.
+ * exactly one section, presents the requested columns — the Student contact on record,
+ * the intake date and the scheduled time, without the retired Stage column — and exposes
+ * the four total-override introduction commands, including Create on the section top row.
  */
 $root = dirname(__DIR__);
 $read = static fn(string $path): string => (string) file_get_contents($root . '/' . $path);
@@ -37,10 +38,12 @@ $require(str_contains($controller, 'wp_safe_redirect'), 'Commands must redirect 
 $require(!str_contains($controller, 'dzn-enrolment-workspace') && !str_contains($controller, 'dzn-enrolment&'), 'The Academy tab must never hand off to another screen');
 $require(!str_contains($controller, "'open'"), 'The retired Open-record handoff must be gone');
 
-// Three booked-row commands, all total override, all through the new command surface.
-foreach (array('cancel_intro', 'reschedule_intro', 'allocate_intro') as $operation) {
+// Four introduction commands, all total override, all through the new command surface.
+foreach (array('create_intro', 'cancel_intro', 'reschedule_intro', 'allocate_intro') as $operation) {
     $require(str_contains($controller, $operation), 'Missing Academy command: ' . $operation);
 }
+$require(str_contains($commands, 'AdministratorIntroBookingService'), 'Create must reuse the administrator introduction booking authority');
+$require(str_contains($commands, 'academy-create:'), 'Create must key its own idempotent creation command');
 $require(str_contains($commands, 'administratorTotalOverrideReschedule'), 'Reschedule must use the total-override lifecycle path');
 $require(str_contains($commands, "booking_request.intro_teacher_allocated"), 'Teacher allocation must write its own audit evidence');
 $require(str_contains($commands, 'activeTeachers()'), 'Allocation must list active Teachers');
@@ -60,10 +63,10 @@ $require(\Delnavazan\Platform\Core\Application\AcademyTabReadService::classify(a
 // Presentation: requested columns, in-page commands and the collapsed history.
 foreach (array(
     '<th scope="col">Student</th>',
+    '<th scope="col">Intake date</th>',
     '<th scope="col">Instrument</th>',
     '<th scope="col">Teacher</th>',
     '<th scope="col">Booked time</th>',
-    '<th scope="col">Stage</th>',
     '<th scope="col">Next class</th>',
     '<th scope="col">Term</th>',
     '<th scope="col">Term no.</th>',
@@ -72,6 +75,13 @@ foreach (array(
 ) as $column) {
     $require(str_contains($view, $column), 'Missing Academy column: ' . $column);
 }
+$require(!str_contains($view, '<th scope="col">Stage</th>'), 'The retired Stage column must not render');
+$require(str_contains($view, 'data-dzn-academy-open="create"'), 'The booked section must offer the Create intro command on its top row');
+$require(str_contains($view, "<dialog id=\"dzn-academy-create\""), 'Create intro must open an in-page dialog');
+$require(str_contains($view, 'name="student_id"') && str_contains($view, 'name="course_id"') && str_contains($view, 'name="staff_reason"'), 'Create must collect the Student, the introductory Course and the staff reason');
+$require(str_contains($service, "'student_email'") && str_contains($service, "'student_mobile'") && str_contains($service, "'student_country'"), 'Each row must carry the Student contact on record');
+$require(str_contains($service, 'contact_email') && str_contains($service, 'contact_mobile'), 'The intake snapshot must back the Student contact when the record is empty');
+$require(str_contains($view, 'request_created_at'), 'The intake date must come from the booking request creation instant');
 $require(str_contains($view, 'wp_nonce_field(AcademyTabController::ACTION'), 'Every command form must carry the controller nonce');
 $require(str_contains($view, 'AcademyClock::identifier()'), 'The Academy clock must be the single Academy timezone resolver');
 $require(!str_contains($view, 'EnrolmentDeskView') && !str_contains($view, 'AcademyDashboardScreen'), 'The Academy tab must not reuse an older screen design');

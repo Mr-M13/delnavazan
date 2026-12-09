@@ -11,6 +11,11 @@ use Delnavazan\Platform\Core\Support\Identifier;
  * a staff reason and attributable evidence. Hard constraints are never overridden: invalid local
  * time, ineligible/inactive Teacher, a real canonical occupancy collision, an active continuation
  * hold or an unresolved Identity blocker refuse the command.
+ *
+ * One caller — the Academy create command — passes a total override. It still requires the same
+ * Teacher agreement evidence and the same identity, Course and Teacher validity, while the
+ * scheduling layer (availability, occupancy, holds and claims) is explicitly attested away and
+ * recorded in the audit detail.
  */
 final class AdministratorBookingMatchService {
     private const CAPABILITY = 'dzn_manage_booking_request_coordination';
@@ -30,7 +35,7 @@ final class AdministratorBookingMatchService {
     }
 
     /** @return array<string,mixed> */
-    public function confirm(int $requestId, int $requestedTimeId, int $teacherId, array $input, string $idempotencyKey): array {
+    public function confirm(int $requestId, int $requestedTimeId, int $teacherId, array $input, string $idempotencyKey, bool $totalOverride = false): array {
         if (!current_user_can(self::CAPABILITY) || !current_user_can(self::ASSENT_CAPABILITY)) throw new \RuntimeException('Unauthorized');
         if ($requestId < 1 || $requestedTimeId < 1 || $teacherId < 1) throw new \InvalidArgumentException('Request, requested time and Teacher are required');
         $key = trim($idempotencyKey);
@@ -52,7 +57,7 @@ final class AdministratorBookingMatchService {
                     'delivery_id' => (int) $idempotentDelivery->id,
                     'confirmation_id' => (int) $idempotentConfirmation->id,
                     'state' => (string) $idempotentConfirmation->state,
-                    'availability_overridden' => false,
+                    'availability_overridden' => $totalOverride,
                     'override_reason_code' => '',
                     'teacher_agreement_channel' => sanitize_key((string) ($input['agreement_channel'] ?? '')),
                     'idempotent' => true,
@@ -98,16 +103,23 @@ final class AdministratorBookingMatchService {
         $end = (string) $time->instructional_ends_at_utc;
         $occupiedEnd = (string) $time->occupied_ends_at_utc;
         if ($end <= $start || $occupiedEnd < $end) throw new \InvalidArgumentException('The requested time is invalid');
-        $conflict = $this->occupancy->overlapping($teacherId, $start, $occupiedEnd, 0, $requestId);
-        if ($conflict) throw new \InvalidArgumentException('The Teacher already has a class at that time. Choose another slot.');
-        try {
-            CanonicalContinuationCapacityAuthority::assertNoActiveHold($teacherId, $start, $occupiedEnd);
-            CommercialCapacityAuthority::assertNoConflictingClaim($teacherId, $start, $occupiedEnd);
-        } catch (\InvalidArgumentException $exception) {
-            if ($exception->getMessage() === 'teacher_slot_conflict') throw new \InvalidArgumentException('The Teacher already has a reserved class or continuation slot at that time. Choose another slot.');
-            throw $exception;
+        if ($totalOverride) {
+            // The Academy's create command is the operator's attestation that the
+            // Teacher and the Student are already organised. The agreement evidence
+            // below is still required; only the scheduling layer is bypassed.
+            $covered = true;
+        } else {
+            $conflict = $this->occupancy->overlapping($teacherId, $start, $occupiedEnd, 0, $requestId);
+            if ($conflict) throw new \InvalidArgumentException('The Teacher already has a class at that time. Choose another slot.');
+            try {
+                CanonicalContinuationCapacityAuthority::assertNoActiveHold($teacherId, $start, $occupiedEnd);
+                CommercialCapacityAuthority::assertNoConflictingClaim($teacherId, $start, $occupiedEnd);
+            } catch (\InvalidArgumentException $exception) {
+                if ($exception->getMessage() === 'teacher_slot_conflict') throw new \InvalidArgumentException('The Teacher already has a reserved class or continuation slot at that time. Choose another slot.');
+                throw $exception;
+            }
+            $covered = $this->availabilityCovered($teacherId, $start, $end, $courseId);
         }
-        $covered = $this->availabilityCovered($teacherId, $start, $end, $courseId);
         $overrideReason = sanitize_key((string) ($input['override_reason_code'] ?? ''));
         $staffReason = trim((string) ($input['staff_reason'] ?? ''));
         $channel = sanitize_key((string) ($input['agreement_channel'] ?? ''));
@@ -119,6 +131,7 @@ final class AdministratorBookingMatchService {
         if ($staffReason === '') throw new \InvalidArgumentException('Record the staff reason for this manual match');
         if (!$covered && !in_array($overrideReason, self::OVERRIDE_REASONS, true)) throw new \InvalidArgumentException('Select the availability-preference override reason');
         if ($covered) $overrideReason = '';
+        if ($totalOverride) $overrideReason = 'total_override';
         $now = gmdate('Y-m-d H:i:s');
         $existing = $wpdb->get_var($wpdb->prepare(
             "SELECT id FROM {$wpdb->prefix}dzn_booking_request_teacher_deliveries WHERE booking_request_id=%d LIMIT 1",
@@ -136,7 +149,7 @@ final class AdministratorBookingMatchService {
                         'delivery_id' => (int) $existing,
                         'confirmation_id' => (int) $confirmation->id,
                         'state' => (string) $confirmation->state,
-                        'availability_overridden' => false,
+                        'availability_overridden' => $totalOverride,
                         'override_reason_code' => '',
                         'teacher_agreement_channel' => $channel,
                         'idempotent' => true,
@@ -185,6 +198,10 @@ final class AdministratorBookingMatchService {
                     'timezone' => (string) $time->timezone,
                     'starts_at_utc' => $start,
                     'availability_override' => !$covered,
+                    'total_override' => $totalOverride,
+                    'bypassed' => $totalOverride
+                        ? array('teacher_availability', 'teacher_occupancy', 'continuation_hold', 'commercial_claim')
+                        : array(),
                     'agreement_channel' => $channel,
                     'agreement_reference_digest' => hash('sha256', $reference),
                     'agreement_at' => $agreementAt,
@@ -213,7 +230,7 @@ final class AdministratorBookingMatchService {
             'delivery_id' => $deliveryId,
             'confirmation_id' => (int) ($result['confirmation_id'] ?? 0),
             'state' => (string) ($result['state'] ?? 'accepting'),
-            'availability_overridden' => !$covered,
+            'availability_overridden' => $totalOverride || !$covered,
             'override_reason_code' => $overrideReason,
             'teacher_agreement_channel' => $channel,
         );

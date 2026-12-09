@@ -308,5 +308,6 @@ return array(
         'term_commands',
         'term_lifecycle_events',
         'terms',
+        'whatsapp_booking_groups',
     ),
 );

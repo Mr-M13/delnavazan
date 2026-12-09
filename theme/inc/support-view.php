@@ -1,12 +1,11 @@
 <?php
 /**
- * Administrator Support View: a read-only, inert copy of one person's portal.
+ * Administrator Support View: the person's own portal, signed in read-only.
  *
- * This is not a login and never swaps the session. The administrator keeps
- * their own WordPress user; only the data rendered by the portal is resolved
- * for the target person. Every write control is present but inert, and the
- * platform's ordinary principal resolver refuses write paths while the view is
- * active.
+ * The administrator enters a real session as the target person so the portal
+ * renders exactly what that person sees. SupportViewRequestGuard refuses every
+ * state-changing request for the life of the view, the operator's own identity
+ * is restored by Exit, and the target's other sessions are untouched.
  *
  * @package DelnavazanTheme
  */
@@ -55,7 +54,7 @@ function dzn_theme_support_view_banner( array $context, string $kind ): void {
 	echo '<div class="dzn-support-view-banner__inner">';
 	echo '<div class="dzn-support-view-banner__text">';
 	echo '<p class="dzn-support-view-banner__title"><strong>نمای پشتیبانی</strong> — ' . esc_html( $name ) . ' <span class="dzn-support-view-banner__tag">فقط خواندنی</span></p>';
-	echo '<p class="dzn-support-view-banner__hint">این نسخه فقط نمایش است. دکمه‌ها غیرفعال‌اند و حساب ' . esc_html( 'teacher' === $kind ? 'مدرس' : 'هنرجو' ) . ' تغییری نمی‌کند. ' . esc_html( dzn_theme_support_view_remaining_label( $context ) ) . '.</p>';
+	echo '<p class="dzn-support-view-banner__hint">این نسخه با حساب ' . esc_html( 'teacher' === $kind ? 'مدرس' : 'هنرجو' ) . ' باز شده و فقط خواندنی است. هر اقدامی مسدود می‌شود و حساب ' . esc_html( 'teacher' === $kind ? 'مدرس' : 'هنرجو' ) . ' تغییری نمی‌کند. ' . esc_html( dzn_theme_support_view_remaining_label( $context ) ) . '.</p>';
 	echo '<p class="dzn-support-view-banner__toast" role="status" aria-live="polite" hidden>این نما فقط خواندنی است؛ برای تغییر، از خود هنرجو بخواهید انجام دهد.</p>';
 	echo '</div>';
 	echo '<div class="dzn-support-view-banner__actions">';

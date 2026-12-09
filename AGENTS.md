@@ -238,7 +238,11 @@ is optional strict parity. Docker is required only for the runtime suites.
   `manage_options`) may open it, it signs that browser in as the Student or Teacher for at most
   30 minutes with `wp_set_auth_cookie()`, and `SupportViewRequestGuard` then refuses every non-GET
   request, keeps the operator out of `wp-admin` and off every path outside the target portal, and
-  restores the operator on Exit, on expiry or when the server-side record is gone.
+  restores the operator on Exit, on expiry or when the server-side record is gone. The owner may
+  deliberately lift that boundary from the banner for troubleshooting: the mode lives in the
+  server-side record, every write allowed in full access is audited first as `support_view.write`,
+  the mode change is audited as `support_view.full_access` or `support_view.read_only`, and only
+  `wp-admin/admin-post.php` becomes reachable so the portal's own forms can run.
   `support_view.started`, `support_view.screen`, `support_view.blocked`, `support_view.ended` and
   `support_view.expired` are audited, and the Student's or Teacher's own sessions are unaffected.
   The Overview is exactly two sections — the Needs Attention

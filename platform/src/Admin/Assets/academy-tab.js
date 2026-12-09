@@ -79,8 +79,12 @@
         setHidden(dialog, 'request_id', opener.getAttribute('data-request-id') || '');
         setHidden(dialog, 'confirmation_id', opener.getAttribute('data-confirmation-id') || '');
         setHidden(dialog, 'confirmation_version', opener.getAttribute('data-confirmation-version') || '');
+        setHidden(dialog, 'class_id', opener.getAttribute('data-class-id') || '');
+        setHidden(dialog, 'schedule_version_id', opener.getAttribute('data-schedule-version-id') || '');
+        setHidden(dialog, 'assignment_id', opener.getAttribute('data-assignment-id') || '');
 
         const student = opener.getAttribute('data-student') || 'this introduction';
+        const classLabel = opener.getAttribute('data-class-label') || 'this class';
         const target = dialog.querySelector('[data-dzn-academy-target]');
         if (target) {
             if (operation === 'create') {
@@ -91,6 +95,10 @@
                 target.textContent = `Record that ${student} is not continuing after the introduction.`;
             } else if (operation === 'whatsapp') {
                 target.textContent = `Compose the standard continuation message for ${student}.`;
+            } else if (operation === 'class-reschedule') {
+                target.textContent = `Choose the new date, time and timezone for ${classLabel}.`;
+            } else if (operation === 'class-cancel') {
+                target.textContent = `Release and cancel ${classLabel}.`;
             } else {
                 target.textContent = operation === 'allocate'
                     ? `Choose the Teacher who will deliver the introduction for ${student}.`
@@ -102,7 +110,21 @@
             fillWhatsApp(dialog, opener);
             return;
         }
-        if (operation === 'create' || operation === 'enrol' || operation === 'decline') return;
+        if (operation === 'create' || operation === 'enrol' || operation === 'decline' || operation === 'class-cancel') return;
+
+        if (operation === 'class-reschedule') {
+            const zoneField = dialog.querySelector('input[name="schedule_timezone"]');
+            const dateField = dialog.querySelector('input[name="local_wall_date"]');
+            const timeField = dialog.querySelector('input[name="local_wall_time"]');
+            const zone = opener.getAttribute('data-default-zone') || (zoneField ? zoneField.value : 'UTC');
+            if (zoneField) zoneField.value = zone;
+            const parts = instantParts(opener.getAttribute('data-start-utc') || '', zone);
+            if (parts) {
+                if (dateField) dateField.value = parts.date;
+                if (timeField) timeField.value = parts.time;
+            }
+            return;
+        }
 
         if (operation === 'allocate') {
             const select = dialog.querySelector('[data-dzn-academy-teacher]');
@@ -128,6 +150,17 @@
     };
 
     document.addEventListener('click', (event) => {
+        const toggler = event.target.closest('[data-dzn-academy-toggle]');
+        if (toggler) {
+            const panel = document.getElementById(toggler.getAttribute('data-dzn-academy-toggle') || '');
+            if (!panel) return;
+            const opening = panel.hasAttribute('hidden');
+            if (opening) panel.removeAttribute('hidden');
+            else panel.setAttribute('hidden', '');
+            toggler.setAttribute('aria-expanded', opening ? 'true' : 'false');
+            return;
+        }
+
         const copier = event.target.closest('[data-dzn-academy-copy]');
         if (copier) {
             const dialog = copier.closest('dialog');

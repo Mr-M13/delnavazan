@@ -107,13 +107,28 @@ $require(str_contains($view, 'name="plan_kind"') && str_contains($view, 'name="n
 $require(str_contains($view, '{{name}}') && str_contains($view, '{{teacher}}') && str_contains($view, '{{course}}') && str_contains($view, '{{portal_url}}'), 'The WhatsApp message must keep its reviewed placeholders');
 $require(str_contains($js, 'wa.me/') && str_contains($js, 'encodeURIComponent'), 'The message must open in WhatsApp with the text prefilled');
 $require(str_contains($service, 'continuation_decision') && str_contains($service, 'preparation_uid'), 'The row must carry the continuation state the commands act on');
+
+// The new introductions, the expandable enrolment classes and the trailing history.
+$require(str_contains($view, 'New introductions'), 'The waiting section must be called New introductions');
+$require(!str_contains($view, 'Booked introductions'), 'The retired Booked introductions title must be gone');
+$require(str_contains($view, 'Not converted introductions') && !str_contains($view, 'Past introductions'), 'The history section must be called Not converted introductions');
+$require(strpos($view, 'self::enrolmentSection(') < strpos($view, 'self::pastSection('), 'Not converted introductions must be rendered after the Enrolments section');
+$require(str_contains($view, 'data-dzn-academy-toggle=') && str_contains($view, 'dzn-academy-classes-row'), 'An enrolment must expand to its classes');
+$require(str_contains($view, 'dzn-academy-class-table') && str_contains($view, 'dzn-academy-intake__date') && str_contains($view, 'dzn-academy-intake__time'), 'The classes must list their status and the intake time must sit under the date');
+foreach (array('class_absent', 'class_cancel_lesson', 'class_reschedule') as $operation) {
+    $require(str_contains($controller, $operation), 'Missing Academy class command: ' . $operation);
+}
+$require(str_contains($controller, 'AcademyClassCommandService'), 'Class commands must reuse the Academy class command surface');
+$require(str_contains($css, '.dzn-academy-class-table') && str_contains($css, '.dzn-academy-intake'), 'The class list and the two-line intake need their own styles');
+$require(str_contains($service, "'can_absent'") && str_contains($service, "'can_reschedule'"), 'Each class must carry the actions its state allows');
+$require(str_contains($service, 'canonical_lesson_schedule_versions') && str_contains($service, 'canonical_lesson_delivery_outcomes'), 'The class list must read the canonical schedule and delivery truth');
 $require(str_contains($view, 'name="teacher_id"'), 'Allocate must collect a Teacher');
 $require(str_contains($js, 'showModal()'), 'The Academy script must open the in-page dialog');
 $require(str_contains($js, 'data-start-utc'), 'The reschedule dialog must prefill from the booked instant');
 $require(str_contains($css, '.dzn-academy-table') && str_contains($css, '.dzn-academy-past') && str_contains($css, '.dzn-academy-dialog'), 'Academy styles must be scoped to the new page');
 
 $classify = static fn(array $row): string => \Delnavazan\Platform\Core\Application\AcademyTabReadService::classify($row, '2026-12-08 12:00:00');
-$base = array('converted' => false, 'intro_outcome' => '', 'preparation_state' => '', 'confirmation_state' => 'confirmed', 'starts_at_utc' => '2026-12-09 10:00:00', 'ends_at_utc' => '2026-12-09 11:00:00', 'continuation_decision' => '');
+$base = array('converted' => false, 'intro_outcome' => '', 'preparation_state' => '', 'confirmation_state' => 'confirmed', 'starts_at_utc' => '2026-12-09 10:00:00', 'ends_at_utc' => '2026-12-09 11:00:00', 'continuation_decision' => '', 'teacher_id' => 3);
 $cases = array(
     'converted' => array(array('converted' => true), 'converted'),
     'delivered waiting payment' => array(array('intro_outcome' => 'delivered', 'preparation_state' => 'prepared'), 'completed'),
@@ -127,6 +142,7 @@ $cases = array(
     'future confirmed' => array(array(), 'booked'),
     'future intro payment pending' => array(array('confirmation_state' => 'awaiting_payment'), 'booked'),
     'past confirmed awaiting outcome' => array(array('ends_at_utc' => '2026-12-08 10:00:00'), 'past'),
+    'past confirmed without a Teacher still waits' => array(array('ends_at_utc' => '2026-12-08 10:00:00', 'teacher_id' => 0), 'booked'),
     'cancelled confirmation' => array(array('confirmation_state' => 'cancelled'), 'past'),
 );
 foreach ($cases as $label => [$override, $expected]) {

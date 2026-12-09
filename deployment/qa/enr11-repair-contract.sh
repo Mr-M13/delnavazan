@@ -70,6 +70,19 @@ for needle in \
   must_contain "$payload" "$needle" "the payload is missing guard: $needle"
 done
 
+# The preparation may not yet carry the arrangement/enrolment links, so the payload must
+# resolve them through the accepted family and cross-check the pinned targets.
+for needle in \
+  'proposal_family_id = %d' \
+  'accepted_service_arrangement_id = %d' \
+  'arrangement_ambiguous' \
+  'enrolment_ambiguous' \
+  'target_mismatch' \
+  '$arrangementId !== ENR11_ARRANGEMENT_ID' \
+  '$enrolmentId !== ENR11_ENROLMENT_ID'; do
+  must_contain "$payload" "$needle" "the payload is missing target resolution: $needle"
+done
+
 must_not_contain_regex "$payload" 'DELETE[[:space:]]+FROM' 'the payload must not delete rows'
 must_not_contain_regex "$payload" 'TRUNCATE[[:space:]]+TABLE' 'the payload must not truncate tables'
 must_not_contain_regex "$payload" 'DROP[[:space:]]+TABLE' 'the payload must not drop tables'

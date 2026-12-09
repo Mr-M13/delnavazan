@@ -53,12 +53,43 @@ function enr11_state(string $preparationUid): array
         enr11_fail('preparation_missing', 'The reviewed preparation does not exist.');
     }
 
-    $arrangement = $prep->arrangement_id
-        ? $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}dzn_accepted_service_arrangements WHERE id = %d", (int) $prep->arrangement_id))
-        : null;
-    $enrolment = $prep->enrolment_id
-        ? $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}dzn_enrolments WHERE id = %d", (int) $prep->enrolment_id))
-        : null;
+    $arrangementId = (int) $prep->arrangement_id;
+    $arrangement = null;
+    if ($arrangementId > 0) {
+        $arrangement = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}dzn_accepted_service_arrangements WHERE id = %d", $arrangementId));
+    } elseif ((int) $prep->proposal_family_id > 0) {
+        $candidates = $wpdb->get_results($wpdb->prepare(
+            "SELECT * FROM {$p}dzn_accepted_service_arrangements WHERE proposal_family_id = %d ORDER BY id DESC LIMIT 2",
+            (int) $prep->proposal_family_id
+        ));
+        if (count($candidates) !== 1) {
+            enr11_fail('arrangement_ambiguous', 'The preparation proposal family does not resolve to exactly one accepted arrangement.');
+        }
+        $arrangement = $candidates[0];
+        $arrangementId = (int) $arrangement->id;
+    }
+    if (!$arrangement || $arrangementId !== ENR11_ARRANGEMENT_ID) {
+        enr11_fail('target_mismatch', 'The resolved accepted arrangement is not the reviewed ENR11 arrangement.');
+    }
+
+    $enrolmentId = (int) $prep->enrolment_id;
+    $enrolment = null;
+    if ($enrolmentId > 0) {
+        $enrolment = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}dzn_enrolments WHERE id = %d", $enrolmentId));
+    } else {
+        $candidates = $wpdb->get_results($wpdb->prepare(
+            "SELECT * FROM {$p}dzn_enrolments WHERE accepted_service_arrangement_id = %d ORDER BY id DESC LIMIT 2",
+            $arrangementId
+        ));
+        if (count($candidates) !== 1) {
+            enr11_fail('enrolment_ambiguous', 'The accepted arrangement does not resolve to exactly one canonical enrolment.');
+        }
+        $enrolment = $candidates[0];
+        $enrolmentId = (int) $enrolment->id;
+    }
+    if (!$enrolment || $enrolmentId !== ENR11_ENROLMENT_ID) {
+        enr11_fail('target_mismatch', 'The resolved canonical enrolment is not the reviewed ENR11 enrolment.');
+    }
     $standardCourse = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}dzn_courses WHERE id = %d", (int) $prep->standard_course_id));
     $fromCourse = $arrangement
         ? $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}dzn_courses WHERE id = %d", (int) $arrangement->course_id))
@@ -82,10 +113,10 @@ function enr11_state(string $preparationUid): array
         'student_id' => (int) $prep->student_id,
         'teacher_id' => (int) $prep->teacher_id,
         'standard_course_id' => (int) $prep->standard_course_id,
-        'arrangement_id' => (int) $prep->arrangement_id,
+        'arrangement_id' => $arrangementId,
         'arrangement_course_id' => $arrangement ? (int) $arrangement->course_id : 0,
         'arrangement_updated_at' => $arrangement ? (string) $arrangement->updated_at : '',
-        'enrolment_id' => (int) $prep->enrolment_id,
+        'enrolment_id' => $enrolmentId,
         'enrolment_course_id' => $enrolment ? (int) $enrolment->course_id : 0,
         'enrolment_updated_at' => $enrolment ? (string) $enrolment->updated_at : '',
         'offer_id' => (int) $prep->offer_id,

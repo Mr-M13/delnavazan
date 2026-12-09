@@ -1,0 +1,118 @@
+<?php
+namespace Delnavazan\Platform\Portals;
+
+/**
+ * Enforces the read-only half of a Support View.
+ *
+ * A Support View is a real WordPress session for the person being viewed, so the
+ * portal renders exactly what they see. That makes this guard the safety
+ * boundary: while the view is live it refuses every state-changing request, keeps
+ * the operator out of wp-admin, and only lets the target portal's own pages and
+ * static assets load. It also restores the operator as soon as the view expires
+ * or its server-side record is gone.
+ */
+final class SupportViewRequestGuard {
+
+    public static function register(): void {
+        if (!function_exists('add_action')) return;
+        add_action('init', array(__CLASS__, 'enforce'), 0);
+    }
+
+    public static function enforce(): void {
+        if (defined('WP_CLI') && WP_CLI) return;
+        if (function_exists('wp_doing_cron') && wp_doing_cron()) return;
+
+        $context = SupportViewSessionService::context();
+        if ($context === null) {
+            // A browser left switched after the record expired or was cleared:
+            // sign the operator back in rather than leaving them as the person.
+            if (SupportViewSessionService::hasSwitchCookie() && SupportViewSessionService::recover()) {
+                self::toAdmin();
+            }
+            return;
+        }
+
+        $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+        $action = isset($_REQUEST['action']) ? sanitize_key(wp_unslash((string) $_REQUEST['action'])) : '';
+
+        // The banner's Exit command is the one state change the view allows.
+        if ($action === \Delnavazan\Platform\Admin\Controller\SupportViewController::END) return;
+
+        if (!in_array($method, array('GET', 'HEAD', 'OPTIONS'), true)) {
+            SupportViewSessionService::recordBlocked($action !== '' ? 'action:' . $action : 'method:' . strtolower($method));
+            self::deny('این نما فقط خواندنی است. برای انجام این کار، از خودِ ' . self::personLabel($context) . ' بخواهید آن را انجام دهد.');
+        }
+
+        $path = self::path();
+        if (self::isAdminPath($path) && !self::isAjaxPath($path)) {
+            self::toPortal($context);
+        }
+        if (self::allows($path, $context)) return;
+
+        self::deny('این صفحه بخشی از نمای پشتیبانی نیست و باز نمی‌شود. برای ادامه، به پرتال برگردید.');
+    }
+
+    /** @param array<string,mixed> $context */
+    private static function personLabel(array $context): string {
+        $label = (string) ($context['kind'] ?? '') === SupportViewSessionService::KIND_TEACHER ? 'مدرس' : 'هنرجو';
+        $name = trim((string) ($context['display_name'] ?? ''));
+        return $name !== '' ? $label . ' (' . $name . ')' : $label;
+    }
+
+    /** @param array<string,mixed> $context */
+    private static function allows(string $path, array $context): bool {
+        $portal = self::portalPath((string) ($context['kind'] ?? ''));
+        if ($path === rtrim($portal, '/') || str_starts_with($path, $portal)) return true;
+        foreach (array('/wp-content/', '/wp-includes/', '/wp-json/', '/wp-admin/admin-ajax.php', '/favicon.ico', '/robots.txt') as $prefix) {
+            if ($path === $prefix || str_starts_with($path, $prefix)) return true;
+        }
+        return false;
+    }
+
+    private static function path(): string {
+        $uri = (string) ($_SERVER['REQUEST_URI'] ?? '/');
+        $path = (string) parse_url($uri, PHP_URL_PATH);
+        if ($path === '') $path = '/';
+        return '/' . ltrim($path, '/');
+    }
+
+    private static function portalPath(string $kind): string {
+        $kind = $kind === SupportViewSessionService::KIND_TEACHER ? 'teacher' : 'student';
+        $path = (string) parse_url(home_url('/' . $kind . '-portal/'), PHP_URL_PATH);
+        if ($path === '') $path = '/' . $kind . '-portal/';
+        return '/' . ltrim($path, '/');
+    }
+
+    private static function isAdminPath(string $path): bool {
+        return str_starts_with($path, '/wp-admin');
+    }
+
+    private static function isAjaxPath(string $path): bool {
+        return str_ends_with($path, '/wp-admin/admin-ajax.php');
+    }
+
+    /** @param array<string,mixed> $context */
+    private static function toPortal(array $context): void {
+        if (!function_exists('wp_safe_redirect')) return;
+        wp_safe_redirect(home_url('/' . ((string) ($context['kind'] ?? '') === SupportViewSessionService::KIND_TEACHER ? 'teacher' : 'student') . '-portal/'));
+        exit;
+    }
+
+    private static function toAdmin(): void {
+        if (!function_exists('wp_safe_redirect')) return;
+        wp_safe_redirect(admin_url('admin.php?page=dzn-student'));
+        exit;
+    }
+
+    private static function deny(string $message): void {
+        if (function_exists('status_header')) status_header(403);
+        if (function_exists('nocache_headers')) nocache_headers();
+        $html = '<div dir="rtl" style="font-family:Tahoma,sans-serif;line-height:1.9">'
+            . '<p><strong>نمای پشتیبانی — فقط خواندنی</strong></p>'
+            . '<p>' . esc_html($message) . '</p>'
+            . '<p>برای پایان دادن به این نما، از دکمهٔ «خروج از نمای پشتیبانی» در بالای پرتال استفاده کنید.</p>'
+            . '</div>';
+        if (function_exists('wp_die')) wp_die($html, 'نمای پشتیبانی', array('response' => 403));
+        exit;
+    }
+}

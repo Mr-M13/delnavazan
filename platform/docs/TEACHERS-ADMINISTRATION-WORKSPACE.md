@@ -89,10 +89,10 @@ The following remain with their owning authority for a precise reason:
 - **Statement email/PDF export and cross-teacher central-ledger reconciliation**
   remain in Finance because they are transport and multi-teacher operations.
 - **Google reconnection** remains Teacher-owned in the Teacher portal and is never
-  impersonated by an administrator. A WordPress administrator may open a read-only
-  Support View of the Teacher portal to guide the Teacher through the steps, but it
-  renders from canonical data with the operator's own session, its action controls
-  are inert, and it cannot reconnect Google or change any Teacher state.
+  performed for the Teacher by an administrator. A WordPress administrator may open
+  a read-only Support View of the Teacher portal to guide the Teacher through the
+  steps, but it renders from the Teacher's own signed-in session, refuses every
+  action, and cannot reconnect Google or change any Teacher state.
 
 The profile has these sections:
 
@@ -114,20 +114,22 @@ archive therefore continue to use their canonical services.
 ## Support View
 
 Every Teacher record carries a **Support view** button in its header, and the CRM
-row for a Teacher carries the same button. It opens an inert, read-only copy of
-that Teacher's real portal so an administrator can see exactly what the Teacher
-sees while guiding them by phone or chat.
+row for a Teacher carries the same button. It opens that Teacher's real portal in a
+new window, signed in as the Teacher, so an administrator sees exactly what the
+Teacher sees while guiding them by phone or chat.
 
-It is not a login, not impersonation and not screen sharing. The administrator
-keeps their own WordPress session and the Teacher keeps theirs; the view renders
-from the Teacher's canonical data through `SupportViewPrincipalResolver`, and
-every ordinary principal resolution is refused while it is open, so a Support
-View can never write, book, pay, message, mark notifications read or change the
-Teacher. The administrator's copy shows the real action controls but they are
-visibly disabled and inert; the Teacher's own portal is unaffected. A slug banner
-names the Teacher, marks the copy «فقط خواندنی» and offers Exit. The session lives
-30 minutes in a server-side transient keyed to the administrator, expires by
-itself, and records start, each screen and end in `dzn_platform_audit_events`.
+It is a real but strictly read-only session, and only the claimed owner account can
+open it. Starting it records the administrator's own identity in a signed,
+server-side switch record and calls `wp_set_auth_cookie()` for the Teacher, so the
+portal renders natively — same timezone, locale, calendar preference, notifications,
+payments and failure states. `SupportViewRequestGuard` runs on `init` and refuses
+every state-changing request (POST, PUT, PATCH, DELETE), every `wp-admin` page and
+every path outside the Teacher portal; each refused write is audited as
+`support_view.blocked`. The view expires after 30 minutes; Exit destroys only the
+session token created for the view, signs the administrator back in without a
+password prompt, and the Teacher's other sessions are untouched. Every attempt is
+recorded in `dzn_platform_audit_events` (start, each screen, refused writes, end,
+expiry).
 The permission is `administration.support.view`; it maps to the WordPress
 `manage_options` capability and can never be granted to a delegated role.
 

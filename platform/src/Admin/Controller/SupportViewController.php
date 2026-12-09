@@ -6,9 +6,9 @@ use Delnavazan\Platform\Portals\SupportViewSessionService;
 /**
  * Start and end an administrator Support View.
  *
- * The feature has no login, password, token or identity swap. The administrator
- * keeps their own session; the support session is a short-lived server-side
- * record that lets the theme render the target's real portal read-only.
+ * Starting signs this browser in as the target person so the portal renders
+ * exactly what they see; SupportViewRequestGuard keeps that session read-only.
+ * Ending restores the operator's own session without a password prompt.
  */
 final class SupportViewController {
     public const START = 'dzn_support_view_start';
@@ -22,7 +22,7 @@ final class SupportViewController {
 
     /** One entry-point form for a Student record, Teacher record or CRM row. */
     public static function button(string $kind, int $id, string $returnUrl = ''): string {
-        if (!current_user_can(SupportViewSessionService::CAPABILITY)) return '';
+        if (!SupportViewSessionService::canStart()) return '';
         if ($id < 1 || !in_array($kind, SupportViewSessionService::kinds(), true)) return '';
         $returnUrl = self::safeReturnUrl($returnUrl);
         $html = '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-support-view-start">';
@@ -31,7 +31,7 @@ final class SupportViewController {
         $html .= '<input type="hidden" name="id" value="' . esc_attr((string) $id) . '">';
         $html .= '<input type="hidden" name="return" value="' . esc_attr($returnUrl) . '">';
         $html .= wp_nonce_field(self::START, '_wpnonce', true, false);
-        $html .= '<button type="submit" formtarget="_blank" class="button dzn-support-view-start__button" title="Opens a read-only view of this person’s portal in a new window. Your copy is inert; their account is not changed.">Support view</button>';
+        $html .= '<button type="submit" formtarget="_blank" class="button dzn-support-view-start__button" title="Opens this person’s portal in a new window, signed in as them and read-only. Every action is refused; their account is not changed.">Support view</button>';
         return $html . '</form>';
     }
 
@@ -47,29 +47,32 @@ final class SupportViewController {
     }
 
     public static function handleStart(): void {
-        if (!current_user_can(SupportViewSessionService::CAPABILITY)) wp_die('Forbidden', 403);
+        if (!SupportViewSessionService::canStart()) wp_die('Forbidden', '', array('response' => 403));
         check_admin_referer(self::START);
         $kind = sanitize_key(wp_unslash((string) ($_POST['kind'] ?? '')));
         $id = absint($_POST['id'] ?? 0);
         $returnUrl = self::safeReturnUrl(wp_unslash((string) ($_POST['return'] ?? '')));
         try {
-            SupportViewSessionService::start($kind, $id, $returnUrl);
+            $context = SupportViewSessionService::start($kind, $id, $returnUrl);
         } catch (\Throwable $e) {
             $code = $e instanceof \InvalidArgumentException ? $e->getMessage() : 'support_view_unavailable';
             $back = $returnUrl !== '' ? $returnUrl : admin_url('admin.php?page=dzn-student');
             wp_safe_redirect(add_query_arg('dzn_support_view_error', rawurlencode($code), $back));
             exit;
         }
-        wp_safe_redirect(home_url('/' . $kind . '-portal/'));
+        wp_safe_redirect(home_url('/' . (string) ($context['kind'] ?? 'student') . '-portal/'));
         exit;
     }
 
     public static function handleEnd(): void {
-        if (!current_user_can(SupportViewSessionService::CAPABILITY)) wp_die('Forbidden', 403);
         check_admin_referer(self::END);
         $context = SupportViewSessionService::context();
+        if (!is_array($context)) {
+            wp_safe_redirect(admin_url('admin.php?page=dzn-student'));
+            exit;
+        }
+        $returnUrl = self::safeReturnUrl((string) ($context['return_url'] ?? ''));
         SupportViewSessionService::end($context);
-        $returnUrl = is_array($context) ? self::safeReturnUrl((string) ($context['return_url'] ?? '')) : '';
         wp_safe_redirect($returnUrl !== '' ? $returnUrl : admin_url('admin.php?page=dzn-student'));
         exit;
     }
@@ -79,6 +82,7 @@ final class SupportViewController {
         if ($code === '') return;
         $messages = array(
             'support_view_not_permitted' => 'Only a WordPress administrator can open a Support view.',
+            'support_view_not_owner' => 'Only the account that owns Support view can open it.',
             'support_view_target_invalid' => 'That record is archived or incomplete, so its portal cannot be viewed.',
             'support_view_target_not_linked' => 'This person has not linked a portal account yet, so there is no portal to view.',
             'support_view_target_ambiguous' => 'This person has more than one active portal account; resolve the link before opening a Support view.',

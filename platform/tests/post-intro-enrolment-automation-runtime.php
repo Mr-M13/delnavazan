@@ -1120,11 +1120,12 @@ $attemptRow = static function (string $uid) use ($wpdb, $p): ?object {
 };
 $checkoutService = new StudentCheckoutInitiationService(null, null, null, $recordingCheckout);
 
-// The offer's own continuation already owns one active attempt; make it a fresh `creating` row.
-$activeAttempt = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}checkout_sessions WHERE obligation_id=%d AND active_slot=1", (int) $twoObligations[0]->id));
-dzn_pia_assert($activeAttempt !== null, 'the issued offer must own one active checkout attempt');
-$freshAttemptUid = (string) $activeAttempt->uid;
-dzn_pia_assert($wpdb->update($p . 'checkout_sessions', array('state' => 'creating', 'expires_at' => gmdate('Y-m-d H:i:s', time() + 240), 'closed_at' => null, 'close_reason' => null), array('id' => (int) $activeAttempt->id, 'active_slot' => 1)) !== false, 'the active checkout attempt could not be staged as a fresh creating attempt');
+// The offer's own continuation ran against the disposable stack's unconfigured provider, so the
+// truthful refusal must have closed that attempt and released the active slot instead of leaving a
+// permanent `creating` row behind. Stage a fresh `creating` attempt to prove the replay window.
+$continuationAttempt = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}checkout_sessions WHERE obligation_id=%d ORDER BY id DESC LIMIT 1", (int) $twoObligations[0]->id));
+dzn_pia_assert($continuationAttempt !== null && (string) $continuationAttempt->state === 'failed' && $continuationAttempt->active_slot === null && (string) $continuationAttempt->close_reason === 'checkout_provider_unconfigured', 'an unconfigured provider must close the continuation attempt and release the active slot');
+$freshAttemptUid = $attemptFixture('creating', gmdate('Y-m-d H:i:s', time() + 240), gmdate('Y-m-d H:i:s'));
 $freshInitiation = $checkoutService->initiate(array('obligation_uid' => (string) $twoObligations[0]->uid));
 dzn_pia_assert(($freshInitiation['checkout_state'] ?? '') === 'unavailable' && $recordingCheckout->attempts === array($freshAttemptUid), 'a fresh creating attempt must replay its own durable provider key');
 $freshRow = $attemptRow($freshAttemptUid);

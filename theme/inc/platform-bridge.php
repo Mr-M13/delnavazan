@@ -934,7 +934,7 @@ function dzn_theme_platform_livekit_message( array $row, $is_booking, $within_jo
  */
 function dzn_theme_platform_provisioning_notice( array $enrolments ) {
 	$messages = array(
-		'enrolment_awaiting_payment_confirmation' => array( 'ثبت‌نام شما ثبت شد', 'پرداخت شما در حال بررسی است. پس از تأیید پرداخت، برنامهٔ کلاسی در همین صفحه آماده می‌شود.' ),
+		'enrolment_awaiting_payment_confirmation' => array( 'ثبت‌نام شما ثبت شد', 'برای فعال‌شدن کلاس‌ها، پرداخت این ترم را از بخش پرداخت‌ها تکمیل کنید. پس از تأیید پرداخت، برنامهٔ کلاسی در همین صفحه آماده می‌شود.' ),
 		'payment_received_classes_preparing' => array( 'پرداخت دریافت شد', 'پرداخت شما تأیید شد و کلاس‌های شما در حال آماده‌سازی است. برنامهٔ کلاسی پس از تکمیل در همین صفحه نمایش داده می‌شود.' ),
 		'next_instalment_due' => array( 'قسط اول ثبت شد', 'شش جلسهٔ نخست فعال شد. برای فعال‌شدن جلسات ۷ تا ۱۲، قسط دوم را همین‌جا تکمیل کنید.' ),
 		'schedule_review_required' => array( 'برنامهٔ کلاسی نیاز به بررسی دارد', 'ثبت‌نام شما محفوظ است. تیم پشتیبانی برای تکمیل برنامهٔ کلاسی با شما تماس می‌گیرد.' ),

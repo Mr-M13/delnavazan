@@ -105,6 +105,7 @@ final class PostIntroFulfilmentReadService {
             && $lessonCount >= $effectiveLessons;
         $preparationState = $preparation ? (string) $preparation->state : 'missing';
         $jobState = $job ? (string) $job->state : 'missing';
+        $checkoutOpen = $checkout !== null && in_array((string) $checkout->state, array('creating', 'open'), true);
 
         if ($preparation === null) {
             $state = 'not_applicable';
@@ -127,7 +128,10 @@ final class PostIntroFulfilmentReadService {
             } else {
                 $state = 'provisioning';
             }
-        } elseif ($checkout && in_array((string) $checkout->state, array('creating', 'open'), true)) {
+        } elseif ($checkoutOpen || $preparationState === 'checkout_pending') {
+            // An issued, unpaid invitation awaits payment whether or not a hosted session exists
+            // right now: a provider-configuration refusal must not downgrade the Student's truthful
+            // awaiting-payment state to an opaque "processing" one.
             $state = 'awaiting_payment';
         } elseif ($preparationState === 'prepared') {
             $state = 'invited';
@@ -146,7 +150,7 @@ final class PostIntroFulfilmentReadService {
 
         $blockers = array();
         if (!$paymentVerified) $blockers[] = 'payment_not_verified';
-        if (!$paymentVerified && $checkout) $blockers[] = 'checkout_reconciliation_available';
+        if (!$paymentVerified && $checkoutOpen) $blockers[] = 'checkout_reconciliation_available';
         if (!$scheduleReady) $blockers[] = 'authoritative_schedule_missing';
         if ($paymentVerified && !$term) $blockers[] = 'term_missing';
         if ($paymentVerified && !$assignment) $blockers[] = 'teacher_assignment_missing';
@@ -154,7 +158,6 @@ final class PostIntroFulfilmentReadService {
         if (in_array($jobState, array('failed', 'retryable'), true)) $blockers[] = 'activation_job_' . $jobState;
         if ($preparation && trim((string) ($preparation->exception_code ?? '')) !== '') $blockers[] = 'preparation_exception';
 
-        $checkoutOpen = $checkout !== null && in_array((string) $checkout->state, array('creating', 'open'), true);
         $planningBasis = $paymentVerified ? 'verified_payment' : ($checkoutOpen ? 'checkout_reconciliation_required' : 'none');
         $planned = array();
         if (($paymentVerified || $checkoutOpen) && $scheduleReady) {

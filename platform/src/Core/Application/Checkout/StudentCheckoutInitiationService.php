@@ -192,7 +192,17 @@ final class StudentCheckoutInitiationService {
             $this->closeFailedCreation($sessionId, $studentId, $actor, $reason);
             return array('checkout_state' => 'unavailable', 'redirect_url' => null);
         }
-        // `unavailable`, malformed success responses and transport ambiguity do not prove failure.
+        // A provider that is not configured refused the request before any network call, so no
+        // hosted session can exist and the Student must never be told an ambiguous payment is under
+        // review. Closing the attempt releases the active slot and leaves the configuration refusal
+        // visible as the attempt's close reason.
+        if (($result['state'] ?? '') === 'unavailable'
+            && (string) ($result['reason_code'] ?? '') === 'checkout_provider_unconfigured') {
+            $this->closeFailedCreation($sessionId, $studentId, $actor, 'checkout_provider_unconfigured');
+            return array('checkout_state' => 'unavailable', 'redirect_url' => null);
+        }
+        // Malformed success responses, provider unavailability and transport ambiguity do not prove
+        // failure.
         return array('checkout_state' => 'pending', 'redirect_url' => null);
     }
 

@@ -43,13 +43,22 @@ final class WhatsAppBookingGroupService {
             if(strtotime((string)$row->updated_at.' UTC')<=time()-1800)$this->notifyAdminOnce($row,'group_webhook_not_received');
             return array('state'=>$state,'id'=>$id);
         }
-        if($state===WhatsAppGroupPolicy::STATE_CREATING&&strtotime((string)$row->updated_at.' UTC')>time()-WhatsAppGroupPolicy::CLAIM_STALE_SECONDS)return array('state'=>$state,'id'=>$id);
+        if($state===WhatsAppGroupPolicy::STATE_CREATING){
+            if(strtotime((string)$row->updated_at.' UTC')>time()-WhatsAppGroupPolicy::CLAIM_STALE_SECONDS)return array('state'=>$state,'id'=>$id);
+            // The worker died after claiming, possibly after Meta accepted the create. A second
+            // create could produce a duplicate group, so this outcome stays unknown until the
+            // authoritative webhook arrives and is surfaced to the administrator.
+            $this->repository->markAwaiting($id,null,gmdate('Y-m-d H:i:s'));
+            $fresh=$this->repository->byId($id);
+            if($fresh)$this->notifyAdminOnce($fresh,'group_create_outcome_unknown');
+            return array('state'=>$fresh?(string)$fresh->state:'awaiting_webhook','id'=>$id,'reason'=>'group_create_outcome_unknown');
+        }
         return $this->create($row);
     }
 
     private function create(object $row):array{
-        $id=(int)$row->id;$claimStale=gmdate('Y-m-d H:i:s',time()-WhatsAppGroupPolicy::CLAIM_STALE_SECONDS);
-        $claimed=$this->repository->claimCreate($id,WhatsAppGroupPolicy::MAX_ATTEMPTS,$claimStale);
+        $id=(int)$row->id;
+        $claimed=$this->repository->claimCreate($id,WhatsAppGroupPolicy::MAX_ATTEMPTS);
         if(!$claimed){
             $fresh=$this->repository->byId($id);
             if($fresh&&(int)$fresh->attempt_count>=WhatsAppGroupPolicy::MAX_ATTEMPTS&&in_array((string)$fresh->state,array(WhatsAppGroupPolicy::STATE_RETRYABLE,WhatsAppGroupPolicy::STATE_CREATING),true)){

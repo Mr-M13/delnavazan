@@ -31,7 +31,7 @@ namespace {
     $assert(Policy::retryDelay(3) === 240, 'The retry delay must double.');
     $assert(Policy::retryDelay(99) === 3600, 'The retry delay must stay capped at one hour.');
     $assert(Policy::MAX_ATTEMPTS === 5, 'The bounded attempt count must remain five.');
-    $assert(Policy::CLAIM_STALE_SECONDS === 600, 'A crashed creation claim must become recoverable after ten minutes.');
+    $assert(Policy::CLAIM_STALE_SECONDS === 600, 'A crashed creation claim must be surfaced after ten minutes without a second create.');
 
     $assert(Policy::safeError('Graph Error: 123/abc') === 'graph_error_123_abc', 'Provider text must be reduced to a safe stable code.');
     $assert(strlen(Policy::safeError(str_repeat('x', 200))) <= 64, 'A safe error code must never exceed its column width.');

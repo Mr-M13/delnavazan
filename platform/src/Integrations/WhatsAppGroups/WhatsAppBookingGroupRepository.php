@@ -45,11 +45,11 @@ final class WhatsAppBookingGroupRepository {
      * requests for the same confirmation, so the state transition is the concurrency gate. An
      * awaiting webhook is never re-created: Meta may have already accepted the first request.
      */
-    public function claimCreate(int $id,int $maxAttempts,string $staleBefore):?object{
+    public function claimCreate(int $id,int $maxAttempts):?object{
         global $wpdb;$now=gmdate('Y-m-d H:i:s');
         $updated=$wpdb->query($wpdb->prepare(
-            "UPDATE {$this->table} SET state='creating',attempt_count=attempt_count+1,next_attempt_at=NULL,last_error_code=NULL,updated_at=%s WHERE id=%d AND attempt_count<%d AND (state IN ('pending','retryable') OR (state='creating' AND updated_at<=%s))",
-            $now,$id,$maxAttempts,$staleBefore
+            "UPDATE {$this->table} SET state='creating',attempt_count=attempt_count+1,next_attempt_at=NULL,last_error_code=NULL,updated_at=%s WHERE id=%d AND attempt_count<%d AND state IN ('pending','retryable')",
+            $now,$id,$maxAttempts
         ));
         return $updated===1?$this->byId($id):null;
     }
@@ -114,7 +114,7 @@ final class WhatsAppBookingGroupRepository {
                     d.state delivery_state,r.student_id,r.privacy_erased_at,r.selected_intro_course_id,
                     rt.starts_at_utc,rt.ends_at_utc,rt.timezone request_timezone,
                     s.full_name,s.whatsapp_number snapshot_whatsapp,s.mobile snapshot_mobile,
-                    COALESCE(NULLIF(i.name_en,''),NULLIF(i.name_fa,''),'') instrument,
+                    COALESCE(NULLIF(i.name_en,''),NULLIF(i.name_fa,''),NULLIF(ci.name_en,''),NULLIF(ci.name_fa,''),'') instrument,
                     COALESCE(NULLIF(co.name_en,''),NULLIF(co.name_fa,''),'') course,
                     COALESCE(NULLIF(st.first_name,''),NULLIF(st.display_name,''),'') student_first_name,
                     COALESCE(NULLIF(st.display_name,''),NULLIF(st.first_name,''),'') student_name,
@@ -132,6 +132,7 @@ final class WhatsAppBookingGroupRepository {
                LEFT JOIN {$p}teachers t ON t.id=c.teacher_id
                LEFT JOIN {$p}instruments i ON i.id=r.requested_instrument_id
                LEFT JOIN {$p}courses co ON co.id=r.selected_intro_course_id
+               LEFT JOIN {$p}instruments ci ON ci.id=co.instrument_id
               WHERE c.id=%d AND c.state='confirmed' AND r.privacy_erased_at IS NULL LIMIT 1",
             $confirmationId
         ))?:null;

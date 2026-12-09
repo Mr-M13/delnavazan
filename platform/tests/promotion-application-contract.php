@@ -58,7 +58,7 @@ foreach (array('repointPostIntroOffer', 'preparationByContinuationCase', 'update
 }
 
 // Read and settlement boundaries.
-$assert(str_contains($readService, "(string)\$offer->state==='superseded'") && str_contains($readService, 'continue;'), 'Superseded offers must not be exposed as payable obligations.');
+$assert(str_contains($readService, "in_array((string)\$offer->state,array('issued','accepted'),true)") && str_contains($readService, 'continue;'), 'Only a live issued or accepted offer may be exposed as payable obligations; superseded, withdrawn and expired offers are history.');
 $assert(str_contains($readService, 'offer_has_promotion'), 'The read seam must expose the authoritative promotion amount to the UI.');
 $assert(str_contains($checkout, '$obligation->amount_minor'), 'Checkout must read the authoritative obligation amount.');
 $assert(!str_contains($checkout, 'promotion_code'), 'Checkout must never accept a promotion code.');

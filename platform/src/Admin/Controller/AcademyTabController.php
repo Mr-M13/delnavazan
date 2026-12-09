@@ -56,6 +56,12 @@ final class AcademyTabController {
         'enrolment_not_schedulable' => 'This enrolment cannot be rescheduled in its current state.',
         'term_not_current' => 'Only a class in the current Term can be changed.',
         'transition_not_allowed' => 'The class is not in a state where that action is allowed.',
+        'continuation_case_missing' => 'The continuation record no longer exists, so the introduction cannot be closed from here.',
+        'continuation_case_lesson_missing' => 'The introductory lesson bound to this continuation no longer exists, so the introduction cannot be closed from here.',
+        'continuation_case_occurrence_changed' => 'This introduction was rescheduled after its continuation record was created, so the continuation can no longer be closed from the Academy tab. Review it on the Post-intro automation page.',
+        'continuation_case_source_changed' => 'This introduction was reallocated to a different Teacher after its continuation record was created, so the continuation can no longer be closed from the Academy tab. Review it on the Post-intro automation page.',
+        'continuation_case_decision_missing' => 'The continuation record is incomplete: its decision history does not match its current state. Review it on the Post-intro automation page.',
+        'continuation_case_lineage_changed' => 'The enrolment or Teacher assignment behind this continuation changed after the record was created, so the continuation can no longer be closed from the Academy tab. Review it on the Post-intro automation page.',
     );
 
     public static function register(): void {

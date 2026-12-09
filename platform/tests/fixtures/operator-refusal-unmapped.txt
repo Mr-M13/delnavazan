@@ -130,7 +130,6 @@ commercial_zero_value_offer_not_payable
 commercial_zero_value_offer_required
 commercial_zero_value_settlement_required
 completion_reconciliation_cannot_be_undone
-confirmed_intro_booking_required
 confirmed_intro_lesson_required
 confirmed_occurrence_conflict
 consent_processing_job_persistence_failed
@@ -138,9 +137,7 @@ consent_processing_job_type_unknown
 consent_processing_retry_failed
 consent_purpose_invalid
 consent_subject_type_invalid
-continuation_arrangement_ambiguous
 continuation_case_required
-continuation_closed
 continuation_course_duration_required
 continuation_expiry_source_required
 continuation_intro_provenance_required
@@ -185,7 +182,6 @@ enrolment_not_activatable
 enrolment_not_current
 enrolment_not_lesson_terminalisable
 enrolment_not_live
-enrolment_not_schedulable
 enrolment_required
 envelope_decrypt_failure
 exact_occurrence_required
@@ -331,7 +327,6 @@ intro_price_not_configured
 intro_recurring_slot_override_persistence_failed
 introductory_course_required
 introductory_mode_invalid
-introductory_occurrence_not_ended
 introductory_occurrence_required
 invalid_account_reference
 invalid_account_selector
@@ -357,7 +352,6 @@ lead_time_insufficient
 lease_cancellation_invalid
 legacy_schedule_integrity_conflict
 lesson_cancelled
-lesson_not_schedulable
 live_execution_not_authorised
 livekit_admin_not_authorized
 livekit_attendance_binding_invalid
@@ -500,9 +494,7 @@ obligation_source_conflict
 occurrence_already_started_use_delivery_outcome
 occurrence_anchor_missing
 occurrence_before_cutover
-occurrence_not_ended
 occurrence_not_scheduled
-occurrence_not_started
 ongoing_course_instrument_conflict
 ongoing_course_required
 payability_conflicts_with_delivery_fact
@@ -793,7 +785,6 @@ schedule_expiry_missing
 schedule_required_for_completion_presumption
 schedule_timezone_basis_conflict
 schedule_timezone_unresolved
-schedule_unchanged
 secret_scope_mismatch
 service_area_key_invalid
 sms_routing_invalid
@@ -852,7 +843,6 @@ teacher_reschedule_attention_unavailable
 template_variable_mismatch
 term_funding_conflict
 term_not_activatable
-term_not_current
 terminal_reason_invalid
 tier_f_instant_unavailable
 tuition_allocation_read_unavailable

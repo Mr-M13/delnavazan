@@ -121,6 +121,7 @@ final class AcademyTabReadService {
         $counts = $this->termProgress($termIds);
         $imports = $this->importedProgress($ids);
         $next = $this->nextClasses($ids);
+        $classes = $this->classesForEnrolments($ids);
 
         $enrolments = array();
         foreach ($rows as $row) {
@@ -160,6 +161,7 @@ final class AcademyTabReadService {
                 'next_class_utc' => $next[$id]['starts_at_utc'] ?? '',
                 'next_class_timezone' => $next[$id]['schedule_timezone'] ?? '',
                 'next_class_lesson_id' => $next[$id]['lesson_id'] ?? 0,
+                'classes' => $classes[$id] ?? array(),
             );
         }
         return $enrolments;
@@ -174,6 +176,9 @@ final class AcademyTabReadService {
      */
     public static function classify(array $row, ?string $now = null): string {
         if (!empty($row['converted'])) return 'converted';
+        // A recorded continuation decision closes the case: the introduction is history,
+        // whether the Student declined in the portal or an administrator recorded it here.
+        if ((string) ($row['continuation_decision'] ?? '') === 'not_continuing') return 'past';
         $now = $now ?? gmdate('Y-m-d H:i:s');
         $outcome = (string) ($row['intro_outcome'] ?? '');
         if (in_array($outcome, array('student_no_show', 'teacher_cancelled', 'student_cancelled'), true)) {
@@ -186,6 +191,9 @@ final class AcademyTabReadService {
         $confirmation = (string) ($row['confirmation_state'] ?? '');
         if ($confirmation === 'cancelled') return 'past';
         if (!in_array($confirmation, self::CONFIRMATION_STATES, true)) return 'past';
+        // An introduction with no allocated Teacher is still waiting to be placed, so it stays
+        // in the New section even when its requested window has already passed.
+        if ((int) ($row['teacher_id'] ?? 0) < 1) return 'booked';
         $ends = (string) ($row['ends_at_utc'] ?? '');
         if ($ends !== '' && $ends < $now) return 'past';
         return 'booked';
@@ -243,19 +251,22 @@ final class AcademyTabReadService {
                     cs.mobile contact_mobile,cs.country contact_country,
                     COALESCE(NULLIF(i.name_en,''),i.name_fa,'Instrument') instrument_name,
                     i.reference_code instrument_reference,
+                    COALESCE(NULLIF(co.name_en,''),NULLIF(co.name_fa,''),'') course_name,
                     c.id confirmation_id,c.state confirmation_state,c.version confirmation_version,c.starts_at_utc,c.ends_at_utc,
                     c.teacher_id,
                     COALESCE(NULLIF(t.display_name,''),NULLIF(t.english_name,''),t.persian_name,'Teacher') teacher_name,
                     t.reference_code teacher_reference,t.timezone teacher_timezone,
                     o.outcome intro_outcome,
-                    pi.state preparation_state,pi.enrolment_id preparation_enrolment_id,
-                    cc.enrolment_id continuation_enrolment_id,
+                    pi.uid preparation_uid,pi.state preparation_state,pi.enrolment_id preparation_enrolment_id,
+                    pi.intro_lesson_id preparation_lesson_id,
+                    cc.enrolment_id continuation_enrolment_id,cc.current_decision continuation_decision,
                     x.reason_code cancellation_reason
                FROM {$p}booking_requests r
                LEFT JOIN {$p}booking_request_contact_snapshots cs
                       ON cs.booking_request_id=r.id AND cs.snapshot_sequence=1
                LEFT JOIN {$p}students st ON st.id=r.student_id
                LEFT JOIN {$p}instruments i ON i.id=r.requested_instrument_id
+               LEFT JOIN {$p}courses co ON co.id=r.selected_intro_course_id
                LEFT JOIN {$p}booking_request_confirmations c
                       ON c.id=(SELECT MAX(c2.id) FROM {$p}booking_request_confirmations c2
                                 WHERE c2.booking_request_id=r.id)
@@ -291,6 +302,7 @@ final class AcademyTabReadService {
                 'student_country' => strtoupper(self::recorded((string) ($row->student_country ?? ''), (string) ($row->contact_country ?? ''))),
                 'instrument_name' => (string) $row->instrument_name,
                 'instrument_reference' => (string) ($row->instrument_reference ?? ''),
+                'course_name' => (string) ($row->course_name ?? ''),
                 'teacher_name' => (string) $row->teacher_name,
                 'teacher_reference' => (string) ($row->teacher_reference ?? ''),
                 'teacher_id' => (int) ($row->teacher_id ?? 0),
@@ -301,7 +313,10 @@ final class AcademyTabReadService {
                 'starts_at_utc' => (string) ($row->starts_at_utc ?? ''),
                 'ends_at_utc' => (string) ($row->ends_at_utc ?? ''),
                 'intro_outcome' => (string) ($row->intro_outcome ?? ''),
+                'preparation_uid' => (string) ($row->preparation_uid ?? ''),
                 'preparation_state' => (string) ($row->preparation_state ?? ''),
+                'intro_lesson_id' => (int) ($row->preparation_lesson_id ?? 0),
+                'continuation_decision' => (string) ($row->continuation_decision ?? ''),
                 'cancellation_reason' => (string) ($row->cancellation_reason ?? ''),
                 'converted' => (int) ($row->preparation_enrolment_id ?? 0) > 0
                     || (int) ($row->continuation_enrolment_id ?? 0) > 0,
@@ -456,6 +471,110 @@ final class AcademyTabReadService {
             );
         }
         return $next;
+    }
+
+    /**
+     * The classes of each enrolment, earliest first, with their current status.
+     *
+     * The current start instant comes from the canonical schedule version when the lesson is a
+     * canonical Term lesson, and from the legacy schedule pointer otherwise. Absence is the
+     * recorded delivery outcome, never an inference from the clock.
+     *
+     * @param list<int> $enrolmentIds
+     * @return array<int,list<array<string,mixed>>>
+     */
+    private function classesForEnrolments(array $enrolmentIds): array {
+        global $wpdb;
+        $p = $wpdb->prefix . 'dzn_';
+        $ids = array_values(array_filter(array_unique($enrolmentIds), static fn(int $id): bool => $id > 0));
+        if (!$ids) return array();
+        $placeholders = implode(',', array_fill(0, count($ids), '%d'));
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT l.id,l.enrolment_id,l.lesson_type,l.lifecycle_state,l.status,l.record_model,
+                    l.canonical_sequence,l.sequence_number,l.teacher_assignment_id,l.current_schedule_version_id,
+                    t.sequence_number term_sequence,
+                    sv.id schedule_version_id,sv.starts_at_utc,sv.local_wall_date,sv.local_wall_time,sv.schedule_timezone,
+                    lsv.id legacy_schedule_version_id,lsv.starts_at_utc legacy_starts_at_utc,
+                    lsv.local_wall_date legacy_local_wall_date,lsv.local_wall_time legacy_local_wall_time,
+                    lsv.schedule_timezone legacy_schedule_timezone,
+                    o.outcome_code,o.attendance_state,
+                    ac.state attendance_case_state,ac.case_version attendance_case_version
+               FROM {$p}lessons l
+               LEFT JOIN {$p}terms t ON t.id=l.term_id
+               LEFT JOIN {$p}canonical_lesson_schedule_versions sv
+                      ON sv.lesson_id=l.id AND sv.applicable_slot=1 AND sv.superseded_at IS NULL
+               LEFT JOIN {$p}lesson_schedule_versions lsv
+                      ON lsv.id=l.current_schedule_version_id AND lsv.superseded_at IS NULL
+               LEFT JOIN {$p}canonical_lesson_delivery_outcomes o
+                      ON o.lesson_id=l.id AND o.applicable_slot=1
+               LEFT JOIN {$p}canonical_attendance_cases ac
+                      ON ac.lesson_id=l.id AND ac.schedule_version_id=sv.id
+              WHERE l.enrolment_id IN ({$placeholders})
+                AND l.archived_at IS NULL
+              ORDER BY l.term_id,l.canonical_sequence,l.sequence_number,l.id",
+            ...$ids
+        )) ?: array();
+
+        $now = gmdate('Y-m-d H:i:s');
+        $classes = array();
+        foreach ($rows as $row) {
+            $enrolmentId = (int) $row->enrolment_id;
+            $starts = trim((string) ($row->starts_at_utc ?? ''));
+            if ($starts === '') $starts = trim((string) ($row->legacy_starts_at_utc ?? ''));
+            $zone = trim((string) ($row->schedule_timezone ?? ''));
+            if ($zone === '') $zone = trim((string) ($row->legacy_schedule_timezone ?? ''));
+            $state = (string) ($row->lifecycle_state ?? '');
+            if ($state === '') $state = (string) ($row->status ?? '');
+            $outcome = (string) ($row->outcome_code ?? '');
+            $attendance = (string) ($row->attendance_state ?? '');
+            $canonical = (string) ($row->record_model ?? '') === 'canonical_term_lesson_v1';
+            $authorised = $canonical && $state === 'authorised';
+            $ended = $starts !== '' && $starts < $now;
+            $statusKey = self::classStatus($state, $attendance, $outcome, $starts, $now);
+            $classes[$enrolmentId][] = array(
+                'lesson_id' => (int) $row->id,
+                'lesson_type' => (string) ($row->lesson_type ?? ''),
+                'sequence' => (int) ($row->canonical_sequence ?: $row->sequence_number ?: 0),
+                'term_sequence' => (int) ($row->term_sequence ?? 0),
+                'starts_at_utc' => $starts,
+                'schedule_timezone' => $zone,
+                'schedule_version_id' => (int) (($row->schedule_version_id ?? 0) ?: ($row->legacy_schedule_version_id ?? 0)),
+                'assignment_id' => (int) ($row->teacher_assignment_id ?? 0),
+                'state' => $state,
+                'canonical' => $canonical,
+                'authorised' => $authorised,
+                'attendance_state' => $attendance,
+                'outcome_code' => $outcome,
+                'attendance_case_state' => (string) ($row->attendance_case_state ?? ''),
+                'attendance_case_version' => (int) ($row->attendance_case_version ?? 0),
+                'status_key' => $statusKey,
+                'status_label' => self::classStatusLabel($statusKey),
+                'can_absent' => $authorised && $ended,
+                'can_cancel' => $authorised,
+                'can_reschedule' => $authorised && !$ended,
+            );
+        }
+        return $classes;
+    }
+
+    /** One class status key, shared by the label and the row styling. */
+    private static function classStatus(string $state, string $attendance, string $outcome, string $startsAtUtc, string $now): string {
+        if ($state === 'cancelled') return 'cancelled';
+        if ($state === 'completed') return $attendance === 'student_absent' || $outcome === 'student_no_show' ? 'absent' : 'completed';
+        if ($attendance !== '' || $outcome !== '') return $attendance === 'student_absent' ? 'absent' : 'recorded';
+        if ($startsAtUtc !== '' && $startsAtUtc < $now) return 'awaiting_outcome';
+        return 'scheduled';
+    }
+
+    private static function classStatusLabel(string $key): string {
+        return match ($key) {
+            'completed' => 'Completed',
+            'absent' => 'Absent',
+            'cancelled' => 'Cancelled',
+            'recorded' => 'Delivered outcome recorded',
+            'awaiting_outcome' => 'Awaiting outcome',
+            default => 'Scheduled',
+        };
     }
 
     private static function personName(string $display, string $first, string $last, string $fallback = ''): string {

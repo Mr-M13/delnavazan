@@ -2,6 +2,7 @@
 namespace Delnavazan\Platform\Admin\Controller;
 
 use Delnavazan\Platform\Admin\View\AcademyTabView;
+use Delnavazan\Platform\Core\Application\AcademyClassCommandService;
 use Delnavazan\Platform\Core\Application\AcademyIntroCommandService;
 use Delnavazan\Platform\Core\Application\AcademyTabReadService;
 
@@ -25,6 +26,36 @@ final class AcademyTabController {
         'student_instrument_already_enrolled' => 'The Student already has an active enrolment for that instrument, so another introduction is not created.',
         'student_slot_conflict' => 'The Student already has a class or booking at that time.',
         'teacher_slot_conflict' => 'The Teacher already has a reserved class or continuation slot at that time.',
+        'post_intro_invitation_not_found' => 'There is no post-intro continuation for this introduction yet.',
+        'post_intro_invitation_not_ready' => 'The continuation is not in an open decision or payment period.',
+        'post_intro_invitation_expired' => 'The continuation reservation has expired, so the payment step cannot be opened from here.',
+        'plan_unavailable' => 'That payment plan is not available for this Student and Course.',
+        'plan_choice_conflict' => 'A different payment plan is already recorded for this continuation.',
+        'continuation_closed' => 'The Student already closed this continuation.',
+        'continuation_course_conflict' => 'The continuation Course does not match the recorded introduction.',
+        'continuation_arrangement_ambiguous' => 'More than one accepted arrangement matches this Student, Teacher and Course, so the decision needs manual review.',
+        'introductory_lesson_required' => 'This introduction has no canonical introductory lesson to close.',
+        'introductory_occurrence_not_ended' => 'The introduction has not ended yet, so it cannot be closed as not converting.',
+        'confirmed_intro_booking_required' => 'The linked introduction booking is not confirmed, so the decision cannot be recorded.',
+        'intro_decline_audit_write_failed' => 'The decline evidence could not be saved, so the introduction was not closed.',
+        'canonical_lesson_required' => 'Only a class in a running enrolment can be changed from here.',
+        'lesson_not_delivery_recordable' => 'This class cannot take an attendance outcome in its current state.',
+        'stale_lesson_state' => 'The class changed while you were looking at it. Reload the Academy tab and try again.',
+        'delivery_outcome_exists' => 'This class already has a recorded attendance outcome.',
+        'schedule_required_for_delivery_outcome' => 'This class has no scheduled occurrence to record attendance against.',
+        'occurrence_not_started' => 'The class has not started yet, so attendance cannot be recorded.',
+        'occurrence_not_ended' => 'The class has not ended yet.',
+        'lesson_completed_reconciliation_required' => 'The class is already completed; a delivered outcome needs the reconciliation path.',
+        'stale_schedule_version' => 'The class schedule changed while you were looking at it. Reload the Academy tab and try again.',
+        'lesson_not_schedulable' => 'This class cannot be rescheduled in its current state.',
+        'schedule_start_not_future' => 'The new class time must be in the future.',
+        'schedule_unchanged' => 'The new class time is the same as the current time.',
+        'stale_teacher_assignment' => 'The Teacher assignment changed while you were looking at it. Reload the Academy tab.',
+        'teacher_not_available' => 'The Teacher is not available at that time.',
+        'teacher_unavailable' => 'The Teacher is not available at that time.',
+        'enrolment_not_schedulable' => 'This enrolment cannot be rescheduled in its current state.',
+        'term_not_current' => 'Only a class in the current Term can be changed.',
+        'transition_not_allowed' => 'The class is not in a state where that action is allowed.',
     );
 
     public static function register(): void {
@@ -46,7 +77,17 @@ final class AcademyTabController {
             $canCancel,
             $canOverride,
             $canOverride ? AcademyIntroCommandService::studentOptions() : array(),
-            $canOverride ? AcademyIntroCommandService::introCourseOptions() : array()
+            $canOverride ? AcademyIntroCommandService::introCourseOptions() : array(),
+            array(
+                'start' => AcademyIntroCommandService::canStartEnrolment(),
+                'resend' => AcademyIntroCommandService::canResendPaymentLink(),
+                'decline' => AcademyIntroCommandService::canDeclineContinuation(),
+            ),
+            array(
+                'absent' => AcademyClassCommandService::canMarkAbsent(),
+                'cancel' => AcademyClassCommandService::canCancelClass(),
+                'reschedule' => AcademyClassCommandService::canRescheduleClass(),
+            )
         );
     }
 
@@ -78,6 +119,55 @@ final class AcademyTabController {
                     sanitize_text_field((string) ($_POST['agreement_at'] ?? '')),
                     sanitize_text_field((string) ($_POST['idempotency_key'] ?? ''))
                 );
+            } elseif (in_array($operation, array('start_enrolment', 'resend_payment_link', 'decline_continuation'), true)) {
+                if ($requestId < 1) {
+                    self::redirect('Choose a completed introduction first.');
+                }
+                if ($operation === 'start_enrolment') {
+                    $result = $commands->startEnrolment(
+                        $requestId,
+                        sanitize_key((string) ($_POST['plan_kind'] ?? '')),
+                        sanitize_textarea_field((string) ($_POST['note'] ?? ''))
+                    );
+                } elseif ($operation === 'resend_payment_link') {
+                    $result = $commands->resendPaymentLink($requestId);
+                } else {
+                    $result = $commands->declineContinuation(
+                        $requestId,
+                        sanitize_textarea_field((string) ($_POST['note'] ?? ''))
+                    );
+                }
+            } elseif (in_array($operation, array('class_absent', 'class_cancel_lesson', 'class_reschedule'), true)) {
+                $classId = absint($_POST['class_id'] ?? 0);
+                if ($classId < 1) {
+                    self::redirect('Choose a class first.');
+                }
+                $classes = new AcademyClassCommandService();
+                $reference = sanitize_text_field((string) ($_POST['evidence_reference'] ?? ''));
+                if ($operation === 'class_absent') {
+                    $result = $classes->markAbsent(
+                        $classId,
+                        sanitize_key((string) ($_POST['lesson_state'] ?? '')),
+                        $reference
+                    );
+                } elseif ($operation === 'class_cancel_lesson') {
+                    $result = $classes->cancelClass(
+                        $classId,
+                        absint($_POST['schedule_version_id'] ?? 0),
+                        sanitize_key((string) ($_POST['reason_code'] ?? '')),
+                        $reference
+                    );
+                } else {
+                    $result = $classes->rescheduleClass(
+                        $classId,
+                        absint($_POST['schedule_version_id'] ?? 0),
+                        absint($_POST['assignment_id'] ?? 0),
+                        sanitize_text_field((string) ($_POST['local_wall_date'] ?? '')),
+                        sanitize_text_field((string) ($_POST['local_wall_time'] ?? '')),
+                        sanitize_text_field((string) ($_POST['schedule_timezone'] ?? '')),
+                        $reference
+                    );
+                }
             } else {
                 if ($requestId < 1 || $confirmationId < 1 || $confirmationVersion < 1) {
                     self::redirect('Choose a booked introduction first.');

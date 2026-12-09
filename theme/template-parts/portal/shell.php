@@ -56,6 +56,17 @@ $show_provisioning = 'ok' === $state && $provisioning
 	</div>
 
 	<div class="dzn-container dzn-portal__content">
+		<?php
+		// A continuation attempt always redirects back here with its outcome in the URL. The notice
+		// is rendered first, above the class list, so a refused payment can never land below the
+		// fold where the Student would see a silent return to the portal.
+		$post_intro_status = 'ok' === $state && function_exists( 'dzn_theme_post_intro_status_message' ) ? dzn_theme_post_intro_status_message() : '';
+		?>
+		<?php if ( '' !== $post_intro_status ) : ?>
+			<div class="dzn-portal-action-status dzn-portal-action-status--warning dzn-portal__status" role="alert" dir="rtl">
+				<p><?php echo esc_html( $post_intro_status ); ?></p>
+			</div>
+		<?php endif; ?>
 		<?php if ( $show_provisioning ) : ?>
 			<div class="dzn-portal__provisioning" role="status">
 				<strong><?php echo esc_html( (string) ( $provisioning['title'] ?? '' ) ); ?></strong>

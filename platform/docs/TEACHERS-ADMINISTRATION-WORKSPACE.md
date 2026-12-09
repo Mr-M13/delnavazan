@@ -130,6 +130,9 @@ session token created for the view, signs the administrator back in without a
 password prompt, and the Teacher's other sessions are untouched. Every attempt is
 recorded in `dzn_platform_audit_events` (start, each screen, refused writes, end,
 expiry).
+
+The claimed owner can lift that boundary for troubleshooting with «فعال‌سازی دسترسی کامل» in the banner. In full access every state-changing request is allowed as the person's own action and recorded as a `support_view.write` audit event; the mode change itself is recorded as `support_view.full_access` or `support_view.read_only`. Full access never opens `wp-admin` screens — only `wp-admin/admin-post.php`, which the portal's own forms submit to. Read-only is the default for every new view, the banner button restores it, and the 30-minute bound still applies.
+
 The permission is `administration.support.view`; it maps to the WordPress
 `manage_options` capability and can never be granted to a delegated role.
 

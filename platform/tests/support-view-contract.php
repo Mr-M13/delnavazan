@@ -49,6 +49,8 @@ foreach ( array( '$wpdb->update', '$wpdb->delete', '$wpdb->replace' ) as $write 
 	$fail( ! str_contains( $session, $write ), 'The Support View session must never mutate canonical rows: ' . $write );
 }
 $fail( str_contains( $session, 'support_view.expired' ) && str_contains( $session, 'support_view.blocked' ), 'An expired view and every refused write must be audited' );
+$fail( str_contains( $session, "MODE_FULL = 'full'" ) && str_contains( $session, "'mode' => self::MODE_READ_ONLY" ), 'A Support View must start read-only' );
+$fail( str_contains( $session, 'support_view.full_access' ) && str_contains( $session, 'support_view.write' ), 'Lifting read-only and every write it allows must be audited' );
 $fail( str_contains( $session, 'support_view.screen' ), 'Each portal screen opened must be audited' );
 $fail( str_contains( $session, "hash_equals((string) (\$context['token'] ?? ''), \$cookie['token'])" ), 'A cookie that does not match the server-side token must be rejected' );
 $fail( str_contains( $session, "hash_hmac('sha256', 'support-view|'" ), 'The switch cookie must be signed' );
@@ -62,6 +64,8 @@ $fail( str_contains( $requestGuard, "!in_array(\$method, array('GET', 'HEAD', 'O
 $fail( str_contains( $requestGuard, "str_starts_with(\$path, '/wp-admin')" ) && str_contains( $requestGuard, 'SupportViewSessionService::recover()' ), 'The guard must keep the operator out of wp-admin and restore them when the view is gone' );
 $fail( str_contains( $requestGuard, 'SupportViewController::START' ) && str_contains( $requestGuard, 'SupportViewController::END' ), 'The view\'s own start and end commands must always reach their handlers, so a replayed start cannot dead-end' );
 $fail( str_contains( $requestGuard, 'SupportViewController::exitForm(' ), 'A refusal page must offer a way back to the portal and an Exit command' );
+$fail( str_contains( $requestGuard, 'SupportViewController::MODE' ) && str_contains( $requestGuard, 'SupportViewSessionService::recordWrite(' ), 'Full access must be an explicit, audited mode and its own command must reach its handler' );
+$fail( str_contains( $requestGuard, 'isAdminPostPath(' ), 'Full access must keep the portal\'s admin-post forms reachable' );
 
 /* The support resolver reads the target, never the operator. */
 $fail( str_contains( $resolver, 'extends PortalPrincipalResolver' ), 'The support resolver must reuse the principal contract' );
@@ -91,6 +95,8 @@ $fail( str_contains( $controller, 'wp_nonce_field(' ) || str_contains( $controll
 $fail( str_contains( $controller, 'SupportViewSessionService::canStart()' ), 'The controller must gate on the owner and administrator check' );
 $fail( str_contains( $controller, '$active = SupportViewSessionService::context();' ), 'A start that arrives while a view is open must return to that portal instead of being refused' );
 $fail( str_contains( $controller, 'SupportViewSessionService::end(null)' ), 'Ending without a context must still clear a stale switch cookie' );
+$fail( str_contains( $controller, "MODE = 'dzn_support_view_mode'" ) && str_contains( $controller, 'public static function handleMode()' ), 'The owner must be able to lift and restore read-only from inside the view' );
+$fail( str_contains( $controller, 'public static function modeForm(' ) && str_contains( $controller, 'SupportViewSessionService::setMode(' ), 'The banner must render the mode command and apply it' );
 $fail( str_contains( $controller, 'wp_validate_redirect(' ), 'The exit destination must be validated' );
 $fail( ! str_contains( $controller, 'wp_set_current_user' ), 'The controller must never swap the WordPress identity' );
 
@@ -117,6 +123,8 @@ $fail( str_contains( $themeSession, 'data-dzn-support-view' ), 'The portal must 
 $fail( str_contains( $themeSession, 'preventDefault' ) && str_contains( $themeSession, 'pointer-events:none' ), 'The operator copy must make its action controls inert' );
 $fail( str_contains( $themeSession, 'location.reload' ), 'The operator copy must refresh so it shows the result of the person\'s action' );
 $fail( str_contains( $themeSession, 'SupportViewController::exitForm' ), 'The banner must offer an Exit command' );
+$fail( str_contains( $themeSession, 'SupportViewController::modeForm(' ), 'The banner must offer the mode command' );
+$fail( str_contains( $themeSession, 'dzn_theme_support_view_assets( $full )' ) && str_contains( $themeSession, 'if ( $full )' ), 'Full access must drop the inert layer and the automatic reload' );
 $fail( str_contains( $themeSession, 'data-dzn-support-allow' ) && str_contains( $themeSession, "closest('nav')" ), 'Navigation must stay usable while actions are inert' );
 $fail( preg_match_all( "/'reason'\\s*=>\\s*dzn_theme_platform_portal_read_reason\\(\\)/", $bridge ) >= 2, 'Both portal state models must carry the read refusal code' );
 $fail( str_contains( $bridge, 'dzn_theme_platform_portal_read_reason( $reason )' ) && str_contains( $bridge, 'dzn_theme_platform_portal_read_reason( \'\' )' ), 'Every portal read must publish its refusal code, and clear it on success' );

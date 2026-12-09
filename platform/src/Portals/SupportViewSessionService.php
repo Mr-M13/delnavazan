@@ -20,6 +20,9 @@ final class SupportViewSessionService {
     public const TTL_SECONDS = 1800;
     public const KIND_STUDENT = 'student';
     public const KIND_TEACHER = 'teacher';
+    /** A view starts read-only and stays that way unless the owner deliberately lifts it. */
+    public const MODE_READ_ONLY = 'read_only';
+    public const MODE_FULL = 'full';
 
     /** The single WordPress account allowed to open a Support View. */
     public const OWNER_OPTION = 'dzn_support_view_owner_user_id';
@@ -29,6 +32,8 @@ final class SupportViewSessionService {
     private const AUDIT_AGGREGATE = 'support_view';
     /** The cookie outlives the view slightly so Exit still restores the operator. */
     private const COOKIE_GRACE = 300;
+    /** Distinguishes two writes of the same action inside one request. */
+    private static int $writeSeq = 0;
 
     /** @return array<int,string> */
     public static function kinds(): array {
@@ -106,6 +111,7 @@ final class SupportViewSessionService {
             'return_url' => $returnUrl,
             'started_at' => $now,
             'expires_at' => $now + self::TTL_SECONDS,
+            'mode' => self::MODE_READ_ONLY,
         );
         set_transient(self::key($context['token']), $context, self::TTL_SECONDS + self::COOKIE_GRACE);
         self::writeCookie($context);
@@ -202,6 +208,44 @@ final class SupportViewSessionService {
         $attempt = substr((string) preg_replace('/[^a-z0-9:_\-\.]/i', '', $attempt), 0, 64);
         if ($attempt === '') return;
         self::audit('support_view.blocked', $context, array('screen' => $attempt));
+    }
+
+    /** Record a state-changing request that full access allowed through. */
+    public static function recordWrite(string $attempt): void {
+        $context = self::context();
+        if ($context === null) return;
+        $attempt = substr((string) preg_replace('/[^a-z0-9:_\-\.]/i', '', $attempt), 0, 64);
+        if ($attempt === '') return;
+        // A write is an event, not a state: every occurrence gets its own audit row
+        // even when the same action is retried.
+        self::$writeSeq++;
+        self::audit('support_view.write', $context, array('screen' => $attempt, 'seq' => microtime(true) . ':' . self::$writeSeq));
+    }
+
+    /** @param array<string,mixed> $context */
+    public static function mode(array $context): string {
+        return (string) ($context['mode'] ?? '') === self::MODE_FULL ? self::MODE_FULL : self::MODE_READ_ONLY;
+    }
+
+    /** @param array<string,mixed> $context */
+    public static function isFull(array $context): bool {
+        return self::mode($context) === self::MODE_FULL;
+    }
+
+    /**
+     * Lift or restore the read-only boundary for the live view.
+     *
+     * @param array<string,mixed>|null $context
+     * @return array<string,mixed>|null
+     */
+    public static function setMode(string $mode, ?array $context = null): ?array {
+        $context ??= self::context();
+        if (!is_array($context)) return null;
+        $mode = $mode === self::MODE_FULL ? self::MODE_FULL : self::MODE_READ_ONLY;
+        $context['mode'] = $mode;
+        set_transient(self::key((string) ($context['token'] ?? '')), $context, max(1, (int) ($context['expires_at'] ?? 0) - time()) + self::COOKIE_GRACE);
+        self::audit($mode === self::MODE_FULL ? 'support_view.full_access' : 'support_view.read_only', $context, array());
+        return $context;
     }
 
     /** @param array<string,mixed> $context */
@@ -335,6 +379,7 @@ final class SupportViewSessionService {
                 $event,
                 (string) ($context['reference'] ?? ''),
                 (string) ($detail['screen'] ?? ''),
+                (string) ($detail['seq'] ?? ''),
             )));
             $existing = $wpdb->get_var($wpdb->prepare("SELECT id FROM {$table} WHERE idempotency_key=%s", $key));
             if ($existing !== null) return;

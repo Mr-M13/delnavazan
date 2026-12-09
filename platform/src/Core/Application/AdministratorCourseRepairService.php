@@ -64,7 +64,7 @@ final class AdministratorCourseRepairService
 
         global $wpdb;
         $domain = $wpdb->prefix . 'dzn_';
-        $auditTable = $wpdb->prefix . 'platform_audit_events';
+        $auditTable = $domain . 'platform_audit_events';
         $now = gmdate('Y-m-d H:i:s');
         $auditKey = hash('sha256', 'administrator-course-repair:' . $idempotencyKey);
 

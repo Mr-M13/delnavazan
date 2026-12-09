@@ -68,6 +68,10 @@ if (strpos($service, "UPDATE {\$domain}enrolments SET course_id=%d") === false) 
 if (strpos($service, "post_intro.course_repaired") === false) {
     $fail('repair service does not record the repair audit event');
 }
+
+if (strpos($service, "\$auditTable = \$domain . 'platform_audit_events';") === false) {
+    $fail('repair service does not target the dzn-prefixed audit table');
+}
 if (strpos($service, "administrator-course-repair:") === false) {
     $fail('repair service does not derive an idempotent audit key');
 }

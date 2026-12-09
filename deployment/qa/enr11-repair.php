@@ -101,7 +101,7 @@ function enr11_state(string $preparationUid): array
         ? (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}dzn_lessons WHERE enrolment_id = %d", (int) $enrolment->id))
         : 0;
     $auditCount = (int) $wpdb->get_var($wpdb->prepare(
-        "SELECT COUNT(*) FROM {$p}platform_audit_events WHERE aggregate_type = 'booking_request' AND aggregate_id = %d AND event_type = 'post_intro.course_repaired'",
+        "SELECT COUNT(*) FROM {$p}dzn_platform_audit_events WHERE aggregate_type = 'booking_request' AND aggregate_id = %d AND event_type = 'post_intro.course_repaired'",
         (int) $prep->booking_request_id
     ));
 
@@ -115,7 +115,7 @@ function enr11_state(string $preparationUid): array
         'standard_course_id' => (int) $prep->standard_course_id,
         'arrangement_id' => $arrangementId,
         'arrangement_course_id' => $arrangement ? (int) $arrangement->course_id : 0,
-        'arrangement_updated_at' => $arrangement ? (string) $arrangement->updated_at : '',
+        'arrangement_updated_at' => $arrangement ? (string) $arrangement->created_at : '',
         'enrolment_id' => $enrolmentId,
         'enrolment_course_id' => $enrolment ? (int) $enrolment->course_id : 0,
         'enrolment_updated_at' => $enrolment ? (string) $enrolment->updated_at : '',

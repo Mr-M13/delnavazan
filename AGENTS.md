@@ -233,10 +233,15 @@ is optional strict parity. Docker is required only for the runtime suites.
   capability) and `php platform/tests/delegated-access-unit.php` (role templates, least privilege,
   inheritance and denial overrides). The administrator Support View is covered by
   `php platform/tests/support-view-contract.php` and `php platform/tests/support-view-unit.php`:
-  the entry point is `manage_options` only, the session is a bounded transient rather than a
-  login, every ordinary principal resolution refuses with `portal_support_view_active` while it is
-  active, the support read uses the target's own data and notification inbox, the operator's copy
-  is inert, and the Student's or Teacher's own session is unaffected. The Overview is exactly two sections — the Needs Attention
+  it is not a second rendering path or a transient, it is a bounded, owner-claimed, read-only
+  sign-in. Only the administrator who claimed it (`dzn_support_view_owner_user_id`, on top of
+  `manage_options`) may open it, it signs that browser in as the Student or Teacher for at most
+  30 minutes with `wp_set_auth_cookie()`, and `SupportViewRequestGuard` then refuses every non-GET
+  request, keeps the operator out of `wp-admin` and off every path outside the target portal, and
+  restores the operator on Exit, on expiry or when the server-side record is gone.
+  `support_view.started`, `support_view.screen`, `support_view.blocked`, `support_view.ended` and
+  `support_view.expired` are audited, and the Student's or Teacher's own sessions are unaffected.
+  The Overview is exactly two sections — the Needs Attention
   inbox and the Coverage Clock — and that shape is covered by
   `php platform/tests/admin-overview-completion-contract.php`,
   `php platform/tests/admin-dashboard-ux-contract.php`,

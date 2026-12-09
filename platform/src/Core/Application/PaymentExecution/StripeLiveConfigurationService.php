@@ -184,6 +184,68 @@ final class StripeLiveConfigurationService {
         return $this->recordWebhookVerification('success','stripe_live_webhook_verified',array(),$apiVersion,$events,(string)($found['id']??''));
     }
 
+    /**
+     * Subscribe the reviewed event list to the existing live event destination.
+     *
+     * This is the only write this service makes to a Stripe event destination: it never creates or
+     * deletes an endpoint and never changes its URL or payload/API version. The destination is located
+     * by the Delnavazan URL Stripe already stores, updated with the required events, then re-verified.
+     */
+    public function applyRequiredWebhookEvents():array{
+        PaymentExecutionSupport::requireCapability('dzn_manage_payment_providers');
+        if(!StripeProviderMode::liveSecretReadable())return $this->recordWebhookVerification('blocked','stripe_live_environment_required');
+        $accounts=$this->liveAccounts();
+        if(count($accounts)!==1)return $this->recordWebhookVerification('blocked','live_account_unavailable');
+        $accountId=(int)$accounts[0]->id;
+        $secret=$this->secrets->activeSecret('stripe','api_key',$accountId,'live');
+        $webhook=$this->secrets->activeSecret('stripe','webhook_signing_secret',$accountId,'live');
+        if(!$secret||!$webhook)return $this->recordWebhookVerification('blocked','live_secret_unconfigured');
+        try{
+            if(!$this->vault->validateStripeLiveCredentials((int)$secret->id,(int)$webhook->id))return $this->recordWebhookVerification('blocked','live_secret_unavailable');
+            $key=$this->vault->revealForStripeLiveConnection((int)$secret->id);
+        }catch(\Throwable){return $this->recordWebhookVerification('blocked','live_secret_validation_failed');}
+        if(!is_string($key)||preg_match(StripeProviderMode::apiKeyPattern('live'),$key)!==1)return $this->recordWebhookVerification('blocked','live_secret_unavailable');
+        if(!function_exists('wp_remote_get')||!function_exists('wp_remote_post')||!function_exists('is_wp_error')
+            ||!function_exists('wp_remote_retrieve_response_code')||!function_exists('wp_remote_retrieve_body'))
+            return $this->recordWebhookVerification('blocked','http_unavailable');
+        $url=$this->webhookUrl();
+        try{
+            $list=wp_remote_get('https://api.stripe.com/v1/webhook_endpoints?limit=100',array(
+                'timeout'=>15,'redirection'=>0,'sslverify'=>true,
+                'headers'=>array('Authorization'=>'Bearer '.$key,'Accept'=>'application/json'),
+            ));
+        }catch(\Throwable){unset($key);return $this->recordWebhookVerification('failed','stripe_transport_failed');}
+        if(is_wp_error($list)){unset($key);return $this->recordWebhookVerification('failed','stripe_unreachable');}
+        if((int)wp_remote_retrieve_response_code($list)!==200){unset($key);return $this->recordWebhookVerification('failed','stripe_api_request_failed');}
+        $payload=json_decode((string)wp_remote_retrieve_body($list),true);
+        if(!is_array($payload)||!is_array($payload['data']??null)){unset($key);return $this->recordWebhookVerification('failed','stripe_response_invalid');}
+        $endpointId='';
+        foreach($payload['data'] as $endpoint){
+            if(!is_array($endpoint))continue;
+            if(isset($endpoint['url'])&&is_string($endpoint['url'])&&hash_equals($url,$endpoint['url'])
+                &&($endpoint['livemode']??null)===true){$endpointId=(string)($endpoint['id']??'');break;}
+        }
+        if($endpointId===''){unset($key);return $this->recordWebhookVerification('failed','stripe_live_webhook_endpoint_not_found');}
+        $events=StripeEventTranslator::requiredWebhookEvents();
+        $body=implode('&',array_map(static fn(string $event):string=>'enabled_events[]='.rawurlencode($event),$events));
+        try{
+            $response=wp_remote_post('https://api.stripe.com/v1/webhook_endpoints/'.rawurlencode($endpointId),array(
+                'timeout'=>20,'redirection'=>0,'sslverify'=>true,
+                'headers'=>array('Authorization'=>'Bearer '.$key,'Content-Type'=>'application/x-www-form-urlencoded'),
+                'body'=>$body,
+            ));
+        }catch(\Throwable){unset($key);return $this->recordWebhookVerification('failed','stripe_transport_failed');}
+        finally{unset($key);}
+        if(is_wp_error($response))return $this->recordWebhookVerification('failed','stripe_unreachable');
+        $status=(int)wp_remote_retrieve_response_code($response);
+        if($status===401)return $this->recordWebhookVerification('failed','stripe_live_authentication_failed');
+        if($status===403)return $this->recordWebhookVerification('failed','stripe_live_permission_denied');
+        if($status>=500)return $this->recordWebhookVerification('failed','stripe_api_unavailable');
+        if($status!==200)return $this->recordWebhookVerification('failed','stripe_api_request_failed');
+        $this->recordActivationEvent('webhook_events_applied','stripe_live_webhook_events_applied',null);
+        return $this->verifyWebhookDestination();
+    }
+
     /** Separate, confirmed activation. Never called by save or by opening the dashboard. */
     public function activate():array{
         PaymentExecutionSupport::requireCapability('dzn_manage_payment_providers');

@@ -48,4 +48,11 @@ $fail('terminal failures alert the administrator once without phone numbers', st
 $fail('the provider limitation is disclosed in the operator surface', str_contains($admin, 'Official Business Account') && str_contains($admin, 'Cloud API') && str_contains($admin, 'does not allow the business to add participants directly'));
 $fail('configuration is explicit rather than inherited from Telnyx readiness', str_contains($client, "groups_enabled") && str_contains($client, "groups_api_version") && str_contains($client, 'v23.0'));
 
+$support = $read($root . '/src/Portals/StudentSupportGroupReadService.php');
+$portalRead = $read($root . '/src/Portals/PortalAuthenticatedReadService.php');
+$fail('the Student portal reads its own class group from the booking-group ledger', str_contains($support, 'FROM {$p}whatsapp_booking_groups g') && str_contains($support, "c.state='confirmed'") && str_contains($support, 'r.student_id=%d') && str_contains($support, 'r.privacy_erased_at IS NULL') && str_contains($support, 'WhatsAppGroupPolicy::STATE_CREATED') && str_contains($support, 'g.invite_link'));
+$fail('the portal revalidates the stored invite before it can become a link', str_contains($support, 'WhatsAppGroupPolicy::inviteUrl') && str_contains($support, "if (\$invite === '') return \$empty;"));
+$fail('a failed group read is explicit instead of an empty group', str_contains($support, '$wpdb->last_error') && str_contains($support, 'support_group_read_unavailable'));
+$fail('the portal read composes the group as an additive surface', str_contains($portalRead, "'support_group' => array('state' => 'ok')") && str_contains($portalRead, "failedRead('support_group'") && str_contains($portalRead, "'support_group' => \$supportGroup"));
+
 echo "WhatsApp booking groups contract passed\n";

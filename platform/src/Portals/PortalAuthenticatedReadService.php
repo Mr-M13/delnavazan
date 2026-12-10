@@ -47,7 +47,7 @@ final class PortalAuthenticatedReadService {
         $enrolments = $this->studentEnrolments((int) $principal['id'], $principal);
         $bookingRequests = $this->studentBookingRequests((int) $principal['id']);
         $bookingClasses = (new StudentUpcomingBookingReadService(null, null, $this->principals))->forStudent((int) $principal['id']);
-        $readHealth = array('post_intro' => array('state' => 'ok'), 'reschedule_proposals' => array('state' => 'ok'));
+        $readHealth = array('post_intro' => array('state' => 'ok'), 'reschedule_proposals' => array('state' => 'ok'), 'support_group' => array('state' => 'ok'));
         try {
             $postIntro = (new PostIntroStudentReadService())->forStudent((int) $principal['id']);
         } catch (\Throwable $error) {
@@ -62,6 +62,14 @@ final class PortalAuthenticatedReadService {
             $readHealth['reschedule_proposals'] = self::failedRead('reschedule_proposals', $error);
             $rescheduleProposals = array();
         }
+        try {
+            // The Academy-created class group: an additive contact surface, never a second
+            // authority. A failed read keeps the direct support chat available.
+            $supportGroup = (new StudentSupportGroupReadService())->forStudent((int) $principal['id']);
+        } catch (\Throwable $error) {
+            $readHealth['support_group'] = self::failedRead('support_group', $error);
+            $supportGroup = StudentSupportGroupReadService::unavailable();
+        }
         return array(
             'principal' => (new PortalInternalReadSurface())->principal($principal),
             // The Theme must not substitute the site timezone (or the WordPress
@@ -73,6 +81,7 @@ final class PortalAuthenticatedReadService {
             'booking_classes' => $bookingClasses,
             'post_intro' => $postIntro,
             'reschedule_proposals' => $rescheduleProposals,
+            'support_group' => $supportGroup,
             'read_health' => $readHealth,
         );
     }

@@ -1507,6 +1507,40 @@ function dzn_theme_platform_notification_model( $timezone, $calendar, $locale, $
 	}
 }
 
+/**
+ * Display-ready support model for the Student portal.
+ *
+ * The Academy creates the WhatsApp class group for a confirmed introductory lesson, so the
+ * Platform, not the Theme, decides whether one exists. The Theme still refuses to render a
+ * stored invite that is not the canonical https chat.whatsapp.com link, and always keeps the
+ * direct support chat as the fallback.
+ *
+ * @param array $group Platform support_group projection.
+ * @return array{group_available:bool,group_url:string,group_help:string,direct_help:string}
+ */
+function dzn_theme_platform_student_support_model( array $group ): array {
+	$invite  = trim( (string) ( $group['invite_url'] ?? '' ) );
+	$parts   = '' !== $invite ? parse_url( $invite ) : false;
+	$url     = '';
+	if ( is_array( $parts ) && 'https' === (string) ( $parts['scheme'] ?? '' ) && 'chat.whatsapp.com' === (string) ( $parts['host'] ?? '' ) && '' !== (string) ( $parts['path'] ?? '' ) ) {
+		$url = $invite;
+	}
+	$context = implode( ' · ', array_values( array_filter( array( trim( (string) ( $group['teacher_name'] ?? '' ) ), trim( (string) ( $group['course_name'] ?? '' ) ) ) ) ) );
+	$help    = '';
+	if ( '' !== $url ) {
+		$help = 'گروه واتس‌اپ کلاس شما ساخته شده است؛ هنرجو، مدرس و مدیر آموزشگاه به آن دعوت شده‌اند. اگر پیام دعوت را ندیده‌اید، از همین‌جا به گروه بپیوندید و برای هماهنگی زمان کلاس، جلسهٔ جبرانی یا هر پرسش دربارهٔ کلاس در همان گروه پیام بدهید.';
+		if ( '' !== $context ) {
+			$help .= ' (' . $context . ')';
+		}
+	}
+	return array(
+		'group_available' => '' !== $url,
+		'group_url'       => $url,
+		'group_help'      => $help,
+		'direct_help'     => 'برای هماهنگی زمان کلاس، جلسهٔ جبرانی یا هر پرسش دربارهٔ حساب، از واتس‌اپ با پشتیبانی در تماس باشید.',
+	);
+}
+
 function dzn_theme_platform_student_model( $screen ) {
 	$read = dzn_theme_platform_student_read();
 	if ( 'ok' !== $read['state'] ) { return dzn_theme_platform_student_state_model( $screen, (string) $read['state'] ); }
@@ -1588,6 +1622,7 @@ function dzn_theme_platform_student_model( $screen ) {
 		'student' => array( 'first_name' => $identity['first_name'], 'full_name' => (string) ( $student_profile['full_name'] ?? $identity['full_name'] ) ),
 		'navigation' => $navigation,
 		'provisioning' => $provisioning,
+		'support' => dzn_theme_platform_student_support_model( is_array( $data['support_group'] ?? null ) ? $data['support_group'] : array() ),
 	);
 	$student_inbox = dzn_theme_platform_notification_model( $student_timezone, $student_calendar, $student_locale, 'student' );
 	$model['notifications']            = $student_inbox['items'];

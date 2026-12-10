@@ -28,9 +28,9 @@ $position = static function ( string $haystack, string $needle ): int {
 	return false === $at ? PHP_INT_MAX : $at;
 };
 
-/* 1. Home is task-first: next class, term, schedule, requests/invitations, announcement, history. */
+/* 1. Home is task-first: pending continuation payment, next class, term, schedule, requests/invitations, announcement, history. */
 $home = substr( $shell, (string) strpos( $shell, "<?php else : ?>") );
-$order = array( 'reschedule', 'term-timeline', 'schedule', 'booking-requests', 'post-intro', 'announcement' );
+$order = array( 'post-intro', 'reschedule', 'term-timeline', 'schedule', 'booking-requests', 'announcement' );
 $previous = -1;
 $ordered = true;
 foreach ( $order as $component ) {
@@ -40,7 +40,7 @@ foreach ( $order as $component ) {
 	}
 	$previous = $at;
 }
-$check( 'the merged classes tab puts pending reschedule first, then timeline and schedule', $ordered );
+$check( 'the merged classes tab puts the pending continuation payment first, then timeline and schedule', $ordered );
 $termTimeline = (string) file_get_contents( $theme . '/template-parts/portal/term-timeline.php' );
 $check( 'student home renders one term timeline per active class', str_contains( $bridge, "\$model['terms'] = dzn_theme_platform_student_term_models" ) && str_contains( $shell, 'foreach ( $term_timelines as $term_index => $term_timeline )' ) );
 $check( 'term timelines receive a unique heading id per class', str_contains( $shell, "'id'   => 'dzn-term-' . ( (int) \$term_index + 1 )" ) && str_contains( $termTimeline, '$instance_id = ' ) );
@@ -48,6 +48,10 @@ $check( 'each class timeline resolves its own next class', str_contains( $bridge
 $postIntro = (string) file_get_contents( $theme . '/template-parts/portal/post-intro.php' );
 $check( 'the post-intro activation-only card is filtered while actionable continuation remains', ! empty( $postIntro ) && str_contains( $postIntro, "! empty( \$item['actionable'] )" ) );
 $check( 'student first tab ends with WhatsApp support', str_contains( $shell, "'support'" ) && str_contains( (string) file_get_contents( $theme . '/template-parts/portal/support.php' ), 'dzn_theme_whatsapp_link' ) );
+$supportPart = (string) file_get_contents( $theme . '/template-parts/portal/support.php' );
+$check( 'the support section leads with the Academy-created class group when the Platform recorded one', str_contains( $bridge, 'dzn_theme_platform_student_support_model' ) && str_contains( $bridge, "'group_url'" ) && str_contains( $shell, "'support' => \$model['support'] ?? array()" ) && str_contains( $supportPart, 'group_available' ) && str_contains( $supportPart, 'گروه واتس‌اپ کلاس' ) );
+$check( 'the Theme revalidates the invite host and keeps the direct support chat as the fallback', str_contains( $bridge, "'chat.whatsapp.com'" ) && substr_count( $supportPart, 'dzn_theme_whatsapp_link' ) === 1 );
+$check( 'the discount code and the instalment option stay collapsed beneath the full-term payment', str_contains( $postIntro, '<details class="dzn-post-intro__discount">' ) && str_contains( $postIntro, 'کد تخفیف دارید؟' ) && str_contains( $css, '.dzn-post-intro__discount > summary' ) && str_contains( $css, '.dzn-post-intro__plan--instalments[open]' ) );
 
 $check( 'student home greets the student by first name', str_contains( $shell, "'درود بر شما' . ( '' !== \$first_name" ) );
 $check( 'student email is visibly read-only', str_contains( (string) file_get_contents( $theme . '/template-parts/portal/profile.php' ), 'is-readonly' ) );

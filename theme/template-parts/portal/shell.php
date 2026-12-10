@@ -80,7 +80,7 @@ $show_provisioning = 'ok' === $state && $provisioning
 
 		<?php
 		$unavailable_sections = array();
-		foreach ( array( 'post_intro' => 'اطلاعات ادامهٔ ثبت‌نام و پرداخت', 'reschedule_proposals' => 'درخواست‌های تغییر زمان کلاس' ) as $service => $label ) {
+		foreach ( array( 'post_intro' => 'اطلاعات ادامهٔ ثبت‌نام و پرداخت', 'reschedule_proposals' => 'درخواست‌های تغییر زمان کلاس', 'support_group' => 'گروه واتس‌اپ کلاس' ) as $service => $label ) {
 			if ( 'unavailable' === ( $model['read_health'][ $service ]['state'] ?? '' ) ) { $unavailable_sections[] = $label; }
 		}
 		?>
@@ -172,6 +172,12 @@ $show_provisioning = 'ok' === $state && $provisioning
 			<?php dzn_theme_portal_component( 'recording-choices', array( 'recording' => $model['recording_choices'] ?? array() ) ); ?>
 			<?php dzn_theme_component( 'tuition-allocation', array( 'id' => 'student-tuition-allocation' ) ); ?>
 		<?php else : ?>
+			<?php
+			// A pending continuation payment is the Student's next actionable decision after the
+			// introductory lesson, so the same card that appears on the billing screen leads this
+			// tab instead of sitting below the whole class list.
+			?>
+			<?php dzn_theme_portal_component( 'post-intro', array( 'items' => $model['post_intro'] ?? array(), 'recording' => $model['recording_choices'] ?? array() ) ); ?>
 			<?php dzn_theme_portal_component( 'reschedule', array( 'items' => $model['reschedule_proposals'] ?? array() ) ); ?>
 			<?php
 			$term_timelines = isset( $model['terms'] ) && is_array( $model['terms'] ) ? $model['terms'] : array();
@@ -190,9 +196,8 @@ $show_provisioning = 'ok' === $state && $provisioning
 			?>
 			<?php dzn_theme_portal_component( 'schedule', array( 'items' => $model['schedule'] ?? array(), 'timezone_label' => $model['timezone_label'] ?? '' ) ); ?>
 			<?php dzn_theme_portal_component( 'booking-requests', array( 'requests' => $model['booking_requests'] ?? array() ) ); ?>
-			<?php dzn_theme_portal_component( 'post-intro', array( 'items' => $model['post_intro'] ?? array(), 'recording' => $model['recording_choices'] ?? array() ) ); ?>
 			<?php dzn_theme_portal_component( 'announcement', array( 'announcement' => $model['announcement'] ?? array() ) ); ?>
-			<?php dzn_theme_portal_component( 'support', array() ); ?>
+			<?php dzn_theme_portal_component( 'support', array( 'support' => $model['support'] ?? array() ) ); ?>
 			<?php dzn_theme_portal_component( 'notifications', array( 'items' => $model['notifications'] ?? array(), 'available' => $notifications_available, 'unread' => $notification_unread, 'archive_url' => $model['notification_archive_url'] ?? '', 'actions' => $model['notification_actions'] ?? array() ) ); ?>
 		<?php endif; ?>
 	</div>

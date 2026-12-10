@@ -184,6 +184,7 @@ $check( 'payments uses the existing checkout root', str_contains( $payments, 'da
 $check( 'payments keeps server-rendered rows for no-JS', str_contains( $payments, '<noscript>' ) );
 $check( 'schedule has no disabled join button', ! str_contains( $schedule, 'disabled' ) );
 $check( 'schedule does not claim a persisted absence report', ! str_contains( $schedule, 'absence_reported' ) );
+$check( 'schedule does not repeat the booking-time intro attestation', ! str_contains( $schedule, 'منبع معتبر' ) );
 $check( 'schedule renders the backend join explanation', str_contains( $schedule, "'item' => \$item" ) && str_contains( $classroomActions, "\$item['join_message']" ) );
 $check( 'payments template distinguishes a disabled release', str_contains( $payments, "'disabled' === (string)" ) );
 $check( 'schedule renders machine-readable start instants', str_contains( $schedule, '<time datetime=' ) );

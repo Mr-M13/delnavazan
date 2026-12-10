@@ -362,6 +362,7 @@ function dzn_theme_post_intro_status_messages() {
 		'adult_attestation_required' => 'برای ادامهٔ ثبت‌نام، تأیید سن هنرجو لازم است.',
 		'guardian_required' => 'برای هنرجوی زیر ۱۸ سال، تأیید ولی یا سرپرست لازم است. لطفاً با پشتیبانی تماس بگیرید.',
 		'post_intro_invitation_expired' => 'مهلت نگه‌داشتن زمان کلاس گذشته است. لطفاً با پشتیبانی تماس بگیرید.',
+		'post_intro_academy_review_required' => 'برای تکمیل ثبت‌نام، پروندهٔ آموزشی شما باید توسط آکادمی بررسی شود. لطفاً با پشتیبانی تماس بگیرید.',
 		'post_intro_invitation_not_found' => 'این دعوت ثبت‌نام در دسترس نیست.',
 		'post_intro_invitation_not_ready' => 'این دعوت ثبت‌نام هنوز آمادهٔ پرداخت نیست.',
 		'checkout_temporarily_unavailable' => 'پرداخت موقتاً در دسترس نیست. لطفاً چند دقیقهٔ دیگر دوباره تلاش کنید.',

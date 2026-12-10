@@ -106,8 +106,13 @@ final class EnrolmentWorkspaceView {
         }));
         echo '<dialog class="dzn-workspace-dialog" id="dzn-create-standard" aria-labelledby="dzn-standard-title"' . (((string)($_GET['dzn_form']??'')==='standard'||(string)($_GET['dzn_open']??'')==='standard')?' data-open-on-load="1"':'') . '><div class="dzn-dialog-head"><h2 id="dzn-standard-title">Create standard class</h2><button type="button" class="button" onclick="this.closest(\'dialog\').close()">Close</button></div><p>Allocate a class to an active enrolment. Schedule and Teacher occupancy are checked.</p><div class="dzn-create-intro__body">';
         if ((string)($_GET['dzn_form']??'')==='standard') echo '<div class="notice notice-error inline" role="alert"><p>' . esc_html(sanitize_text_field(wp_unslash((string)($_GET['dzn_workspace_notice']??'Class could not be created.')))) . '</p></div>';
+        $legacy = array_values(array_filter($enrolments, static function (object $enrolment): bool {
+            return (string) $enrolment->record_model === 'legacy_phase1';
+        }));
         if (!$enrolments) {
-            echo '<div class="dzn-empty-state dzn-empty-state--compact"><p><strong>No eligible Enrolment.</strong> A standard class needs an active Enrolment with a current Term, an assigned Teacher and remaining allocation.</p></div></div></dialog>';
+            echo '<div class="dzn-empty-state dzn-empty-state--compact"><p><strong>No eligible Enrolment.</strong> A standard class needs an active Enrolment with a current Term, an assigned Teacher and remaining allocation.</p></div>';
+            self::historicalRetirementForm($legacy);
+            echo '</div></dialog>';
             return;
         }
         echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-create-intro__form" data-dzn-standard-class>';
@@ -126,7 +131,35 @@ final class EnrolmentWorkspaceView {
         self::input('duration_minutes', 'Duration (minutes)', 'number', '30');
         self::input('evidence_reference', 'Allocation reference', 'text', 'manual-standard-class');
         echo '<button class="button button-primary">Create standard class</button></form>';
-        echo '<p class="description">The class is added only through the owning Lesson and Schedule authority. If the Teacher is already booked, the allocation is refused and nothing is double-booked. A duration override applies to canonical classes; historical classes use the Course default.</p></div></dialog>';
+        echo '<p class="description">The class is added only through the owning Lesson and Schedule authority. If the Teacher is already booked, the allocation is refused and nothing is double-booked. A duration override applies to canonical classes; historical classes use the Course default.</p>';
+        self::historicalRetirementForm($legacy);
+        echo '</div></dialog>';
+    }
+
+    /**
+     * Retire a historical (pre-canonical) enrolment so the canonical conversion can proceed.
+     *
+     * @param list<object> $legacy
+     */
+    private static function historicalRetirementForm(array $legacy): void {
+        if (!current_user_can('dzn_manage_lessons')) return;
+        echo '<div class="dzn-enrolment__retire"><h3>Retire a historical enrolment</h3>'
+            . '<p class="description">A historical (imported) enrolment for the same Student and Course blocks a canonical enrolment. Retiring archives that one row and nothing else: it is never deleted, and an enrolment with lessons, money or canonical lineage behind it is refused.</p>';
+        if (!$legacy) {
+            echo '<p class="description">No historical enrolment is available to retire.</p></div>';
+            return;
+        }
+        echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-create-intro__form">';
+        wp_nonce_field(EnrolmentWorkspaceController::ACTION);
+        echo '<input type="hidden" name="action" value="' . esc_attr(EnrolmentWorkspaceController::ACTION) . '"><input type="hidden" name="operation" value="retire_historical_enrolment"><input type="hidden" name="idempotency_key" value="' . esc_attr(wp_generate_uuid4()) . '">';
+        echo '<p><label>Historical enrolment<select name="enrolment_id" required><option value="">Choose a historical enrolment</option>';
+        foreach ($legacy as $enrolment) {
+            $label = trim(implode(' · ', array_filter(array((string) $enrolment->student_name, (string) $enrolment->course_name, (string) $enrolment->teacher_name, 'Historical', '#' . (int) $enrolment->id))));
+            echo '<option value="' . esc_attr((string) (int) $enrolment->id) . '">' . esc_html($label) . '</option>';
+        }
+        echo '</select></label></p>';
+        echo '<p><label>Why this is being retired<textarea name="note" rows="2" required minlength="3" maxlength="500"></textarea></label></p>';
+        echo '<button class="button" type="submit">Retire historical enrolment</button></form></div>';
     }
 
     private static function conversionPanel(EnrolmentWorkspaceReadService $read, array $query): void {

@@ -9,6 +9,7 @@ $contains = static function (string $source, array $needles, string $message) us
 $service = $read('src/Core/Application/Checkout/StudentPaymentHistoryReadService.php');
 $bridge = $read('../theme/inc/platform-bridge.php');
 $template = $read('../theme/template-parts/portal/payments.php');
+$checkout = $read('../theme/assets/js/checkout.js');
 $shell = $read('../theme/template-parts/portal/shell.php');
 $receipt = $read('src/Portals/StudentReceiptController.php');
 $renderer = $read('src/Core/Application/Finance/Receipts/StudentReceiptRenderer.php');
@@ -21,6 +22,10 @@ $assert(!str_contains($service, '$_GET') && !str_contains($service, '$_POST') &&
 $assert(str_contains($service, 'PortalPrincipalResolver'), 'History must resolve the principal, not trust a request id');
 $contains($bridge, array('dzn_theme_platform_student_payment_history_read', 'StudentPaymentHistoryReadService', '$payment_history', '$payments_available = ! empty( $payments_model[\'checkout_enabled\'] ) || ( \'ok\' === ( $payment_history[\'state\'] ?? \'\' )'), 'Theme must expose history independently of checkout enablement');
 $contains($template, array('$history_items', '$render_history', 'سابقهٔ پرداخت', 'receipt_url', 'پرداخت دستی', 'بازپرداخت'), 'Payment template must render history and receipts while checkout is disabled');
+$contains($service, array('offer_state', 'offer_expires_at', 'offer_issued_at', "'lapsed'", 'days_unpaid', 'daysSince'), 'History must mark an unpaid lapsed offer and its payment window');
+$contains($bridge, array("dzn_theme_platform_lapsed_history", "'lapsed'", 'payment_window_lapsed', 'پرداخت ثبت‌نام خود را انجام نداده‌اید'), 'Payments model must explain a lapsed plan instead of claiming no plan exists');
+$contains($template, array('$lapsed', 'dzn-payment-history__status', 'طرح منقضی‌شده', 'مهلت پرداخت این طرح'), 'Lapsed history must render plain status text and the deadline');
+$contains($checkout, array('deadlineLabel', 'مهلت پرداخت: '), 'Checkout must show the offer payment deadline');
 $contains($shell, array("'history' => \$model['payment_history']"), 'Portal shell must pass the history model');
 $contains($receipt, array("wp_verify_nonce(\$nonce, 'dzn_student_receipt')", "resolve('student')", 'beneficiary_student_id', 'settlementByUid', 'StudentReceiptRenderer'), 'Receipt must verify nonce, principal ownership and settlement identity');
 $contains($renderer, array('CommunicationDesignTokens', 'BrandIdentity', 'FONT_BODY', 'فاکتور رسمی مالیاتی نیست'), 'Receipt must use the shared palette and an explicit non-tax-invoice boundary');

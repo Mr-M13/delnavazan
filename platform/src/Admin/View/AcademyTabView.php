@@ -359,6 +359,13 @@ TXT;
                 . ' data-teacher-id="' . esc_attr((string) (int) ($row['teacher_id'] ?? 0)) . '"'
                 . ' data-student="' . esc_attr($student) . '"'
                 . ' aria-label="' . esc_attr('Allocate a Teacher for ' . $student) . '">Allocate</button>';
+            $html .= '<button type="button" class="button button-small" data-dzn-academy-open="rebook"'
+                . ' data-request-id="' . esc_attr((string) $requestId) . '"'
+                . ' data-confirmation-id="' . esc_attr((string) $confirmationId) . '"'
+                . ' data-confirmation-version="' . esc_attr((string) $version) . '"'
+                . ' data-teacher-id="' . esc_attr((string) (int) ($row['teacher_id'] ?? 0)) . '"'
+                . ' data-student="' . esc_attr($student) . '"'
+                . ' aria-label="' . esc_attr('Rebook introduction for ' . $student) . '">Rebook</button>';
         }
         if ($html === '') return '<span class="dzn-academy-muted" aria-label="No action available">—</span>';
         return '<div class="dzn-academy-actions">' . $html . '</div>';
@@ -473,6 +480,29 @@ TXT;
             echo '</select></label>';
             echo '<p class="dzn-academy-dialog__hint">Submitting is the operator\'s total-override attestation. The selected Teacher may have no published availability or an overlapping class. The booking is reallocated in the background, the Student is notified, and the Meet co-host is repaired automatically.</p>';
             echo '<div class="dzn-academy-dialog__actions"><button type="button" class="button" data-dzn-academy-close>Close</button><button type="submit" class="button button-primary">Allocate</button></div>';
+            echo '</form></dialog>';
+
+            echo '<dialog id="dzn-academy-rebook" class="dzn-academy-dialog" aria-labelledby="dzn-academy-rebook-title">';
+            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-academy-dialog__form">';
+            echo '<h2 id="dzn-academy-rebook-title">Rebook introduction</h2>';
+            echo '<p class="dzn-academy-dialog__target" data-dzn-academy-target>Replace this introduction with a new one at the time agreed with the Student.</p>';
+            echo self::hiddenFields('rebook_intro', 0, 0, 0);
+            echo wp_nonce_field(AcademyTabController::ACTION, '_wpnonce', true, false);
+            echo '<label class="dzn-academy-field"><span>Teacher</span><select name="teacher_id" required>';
+            echo '<option value="">Choose a Teacher</option>';
+            foreach ($teachers as $teacher) {
+                $label = (string) ($teacher['name'] ?? 'Teacher');
+                if ((string) ($teacher['reference'] ?? '') !== '') $label .= ' · ' . (string) $teacher['reference'];
+                if ((string) ($teacher['timezone'] ?? '') !== '') $label .= ' · ' . (string) $teacher['timezone'];
+                echo '<option value="' . esc_attr((string) (int) ($teacher['id'] ?? 0)) . '">' . esc_html($label) . '</option>';
+            }
+            echo '</select></label>';
+            echo '<label class="dzn-academy-field"><span>Local date</span><input type="date" name="local_date" required value="' . esc_attr($academyNow->format('Y-m-d')) . '"></label>';
+            echo '<label class="dzn-academy-field"><span>Local start time</span><input type="time" name="local_time" step="60" required value="' . esc_attr($academyNow->format('H:i')) . '"></label>';
+            echo '<label class="dzn-academy-field"><span>Timezone</span><input type="text" name="timezone" list="dzn-academy-timezones" required autocomplete="off" value="' . esc_attr($academyZone) . '"></label>';
+            echo self::timezoneList($zones);
+            echo '<p class="dzn-academy-dialog__hint">Submitting cancels this introduction, closes any unpaid payment link and archives that plan, then creates the replacement through the normal booking path with its own confirmation, Student notice and payment link. An introduction whose plan already holds money is refused rather than rebooked.</p>';
+            echo '<div class="dzn-academy-dialog__actions"><button type="button" class="button" data-dzn-academy-close>Close</button><button type="submit" class="button button-primary">Rebook</button></div>';
             echo '</form></dialog>';
         }
 

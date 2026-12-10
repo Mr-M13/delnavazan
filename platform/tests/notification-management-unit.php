@@ -930,7 +930,7 @@ namespace {
     $diagnostics = $src('src/Admin/Controller/DiagnosticsController.php');
     $fail('a transport acknowledgement is not written as delivery', str_contains($dispatch, 'markAcknowledged(') && !str_contains($dispatch, 'markDelivered('));
     $fail('an acknowledgement is dispatched, not delivered', str_contains($outbox, 'public function markAcknowledged(') && str_contains($outbox, "'status'=>'dispatched'"));
-    $fail('manual send reports a hand-off, not delivery', str_contains($management, 'handed to the provider (delivery not confirmed)') && !str_contains($management, 'Manual send complete: %d sent'));
+    $fail('the generic manual-send surface is removed from notifications', !str_contains($management, 'dzn_notification_manual_send') && !str_contains($management, 'Send a notification'));
     $fail('retry accepts every state the service accepts', str_contains($diagnostics, "array('failed', 'expired')"));
 
     echo "Notification management unit passed\n";

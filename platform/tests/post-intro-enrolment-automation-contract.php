@@ -454,5 +454,6 @@ $contains($preparation, array('RegionalPricingRule::supportsCountry(', '$reposit
 $contains($continuation, array('offerWindowLapsed(', 'releaseLapsedOffer(', "'reason_code' => 'offer_window_lapsed'"), 'a lapsed unpaid plan window must be expired and re-quoted, never re-offered as a plan that cannot be paid');
 $contains($continuation, array("!in_array((string) \$existing->state, array('issued', 'accepted'), true)"), 'a re-adopted offer must be a live revision, never a lapsed or superseded row');
 $contains($studentController, array("'continuation_reservation_expired' => 'post_intro_invitation_expired'"), 'a lapsed place hold must reach the Student as an actionable invitation-expired message, not an unknown error');
+$contains($continuation, array("if (\$message === 'continuation_reservation_expired') {", "throw new \\InvalidArgumentException('post_intro_invitation_expired');"), 'a lapsed place hold must expire the preparation instead of staying retryable');
 
 echo "Post-intro enrolment automation contract passed.\n";

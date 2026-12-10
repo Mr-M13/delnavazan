@@ -113,8 +113,18 @@ final class CanonicalContinuationService {
             $payload=CanonicalContinuationIdempotency::payload($facts);
             if($winner=$this->repository->command($digest)){$result=$this->replay($winner,$payload,'administrator_decline');$this->repository->commit();return $result;}
             $now=gmdate('Y-m-d H:i:s');
+            // An introduction whose Lesson has left the legacy model, or whose occurrence was
+            // superseded, can never satisfy the aggregate validator again. Refusing the closure
+            // would leave a dead case holding the Student's only path forward, while the
+            // administrator's not-continuing decision is itself the authority that ends the case.
+            // The inconsistency is recorded on its own audit row below instead of blocking it.
+            $aggregateConflict=false;
             if($case){
-                $this->guardAggregate((int)$case->id,true);
+                try{$this->guardAggregate((int)$case->id,true);}
+                catch(\InvalidArgumentException $guard){
+                    if(trim($guard->getMessage())!=='canonical_continuation_integrity_conflict')throw $guard;
+                    $aggregateConflict=true;
+                }
                 if((int)$case->course_id!==$ongoingCourseId)throw new \InvalidArgumentException('continuation_course_conflict');
                 if((string)$case->current_decision===CanonicalContinuationRule::DECISION_NOT_CONTINUING){
                     $this->repository->commit();
@@ -125,10 +135,16 @@ final class CanonicalContinuationService {
             }
             $decisionId=$this->recordDecision($case,CanonicalContinuationRule::DECISION_NOT_CONTINUING,'administrator',$evidence,'administrator',null,null,$now,$actor);
             $this->releaseReservation($case,$now,$actor);
-            $this->guardAggregate((int)$case->id,true);
+            if($aggregateConflict)$this->recordAggregateOverride((int)$case->id,(int)$context->lesson->id,$actor,$now,$digest);
+            try{$this->guardAggregate((int)$case->id,true);}
+            catch(\InvalidArgumentException $guard){
+                if(trim($guard->getMessage())!=='canonical_continuation_integrity_conflict')throw $guard;
+                if(!$aggregateConflict)$this->recordAggregateOverride((int)$case->id,(int)$context->lesson->id,$actor,$now,$digest);
+                $aggregateConflict=true;
+            }
             $this->writeCommand($this->commandRow($digest,$payload,'administrator_decline',$facts,$case,null,$decisionId,null,'recorded',$now,$actor));
             $this->repository->commit();
-            return array('case_id'=>(int)$case->id,'decision'=>CanonicalContinuationRule::DECISION_NOT_CONTINUING,'decision_id'=>$decisionId,'reservation'=>null,'intervention_id'=>null,'already_closed'=>false);
+            return array('case_id'=>(int)$case->id,'decision'=>CanonicalContinuationRule::DECISION_NOT_CONTINUING,'decision_id'=>$decisionId,'reservation'=>null,'intervention_id'=>null,'already_closed'=>false,'aggregate_conflict'=>$aggregateConflict);
         }catch(\Throwable $e){
             $this->repository->rollback();
             if($this->repository->duplicate($e)==='command_key_digest'&&($winner=$this->repository->command($digest)))return $this->replay($winner,$payload,'administrator_decline');
@@ -594,6 +610,27 @@ final class CanonicalContinuationService {
      * Name the specific fact that makes an aggregate invalid, so an operator can act on it.
      * The validator is a single boolean by design; this reads the same records without writing.
      */
+    /**
+     * Record that an administrator closed a continuation whose aggregate no longer validates.
+     *
+     * The validator proves structural coherence only. When the introduction has left the legacy
+     * model that proof can never succeed again, so the closure is allowed and this audit row is the
+     * evidence that an administrator ended an inconsistent case deliberately.
+     */
+    private function recordAggregateOverride(int $caseId,int $introLessonId,int $actor,string $now,string $digest):void{
+        global $wpdb;
+        $inserted=$wpdb->insert($wpdb->prefix.'dzn_platform_audit_events',array(
+            'aggregate_type'=>'canonical_continuation','aggregate_id'=>$caseId,
+            'event_type'=>'canonical_continuation.inconsistent_case_closed',
+            'actor_type'=>'administrator','actor_id'=>$actor,
+            'reason_code'=>'canonical_continuation_integrity_conflict',
+            'safe_detail'=>function_exists('wp_json_encode')?wp_json_encode(array('case_id'=>$caseId,'intro_lesson_id'=>$introLessonId,'command_key_digest'=>$digest)):json_encode(array('case_id'=>$caseId,'intro_lesson_id'=>$introLessonId)),
+            'idempotency_key'=>hash_hmac('sha256','canonical-continuation-override:'.$digest,wp_salt('dzn_platform_audit')),
+            'occurred_at'=>$now,
+        ));
+        if($inserted===false)throw new \RuntimeException('continuation_override_audit_failed');
+    }
+
     private function guardAggregate(int $caseId,bool $lock):void{
         if(CanonicalContinuationValidator::validForCase($caseId,$this->repository,$lock))return;
         $case=$this->repository->caseById($caseId,false);

@@ -18,6 +18,7 @@ require_once get_template_directory() . '/inc/site-verification.php';
 require_once get_template_directory() . '/inc/legacy-redirects.php';
 require_once get_template_directory() . '/inc/pricing.php';
 require_once get_template_directory() . '/inc/assets.php';
+require_once get_template_directory() . '/inc/pwa.php';
 require_once get_template_directory() . '/inc/template-tags.php';
 require_once get_template_directory() . '/inc/nonce.php';
 require_once get_template_directory() . '/inc/support-view.php';

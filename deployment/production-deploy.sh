@@ -37,6 +37,7 @@ readonly -a PLATFORM_PATHS=(
   platform/uninstall.php
   platform/src
   platform/content
+  platform/assets
 )
 readonly -a THEME_PATHS=(
   theme/style.css

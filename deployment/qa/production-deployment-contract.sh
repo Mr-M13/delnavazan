@@ -22,6 +22,7 @@ need "$deploy" "domains/delnavazan.com/public_html"
 need "$deploy" 'git fetch --no-tags origin main'
 need "$deploy" '[[ "$2" == "$main_sha" ]]'
 need "$deploy" 'PLATFORM_PATHS=('
+need "$deploy" 'platform/assets'
 need "$deploy" 'THEME_PATHS=('
 need "$deploy" 'FORBIDDEN_PACKAGE_PATHS=('
 need "$deploy" 'git archive "$2" "${PLATFORM_PATHS[@]}"'

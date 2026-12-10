@@ -206,8 +206,8 @@ add_action( 'template_redirect', 'dzn_theme_legal_redirect_legacy', 0 );
  * names Meta for WhatsApp and SMS.ir for SMS. A published WordPress page can
  * still carry the retired provider's sentence until the owner republishes it;
  * this filter makes the public page and its REST/feed renderings truthful in the
- * meantime. It changes only the privacy page and only the exact retired-provider
- * phrases, never legal terms or any other page.
+ * meantime. It replaces only the exact retired-provider phrases, never legal
+ * terms or the rest of any page.
  *
  * @param string $content Rendered post content.
  * @return string
@@ -228,11 +228,9 @@ function dzn_theme_legal_public_provider_replace( $text ) {
 }
 
 function dzn_theme_legal_public_provider_disclosure( $content ) {
-	$content = (string) $content;
-	if ( ! is_page( 'privacy-policy' ) ) {
-		return $content;
-	}
-
+	// The exact retired-provider phrase is corrected wherever WordPress renders
+	// stored policy content, including REST responses and feeds where `is_page()`
+	// is false. Content that never contains the phrase is returned unchanged.
 	return dzn_theme_legal_public_provider_replace( $content );
 }
 add_filter( 'the_content', 'dzn_theme_legal_public_provider_disclosure', 20 );

@@ -217,7 +217,8 @@ is optional strict parity. Docker is required only for the runtime suites.
   covered by `php platform/tests/legal-pages-contract.php` and
   `php platform/tests/legal-provider-disclosure-unit.php`: the reviewed policy sources and the
   Theme registry agree, a published privacy page never renders the retired notification provider's
-  name, and the correction is limited to the exact reviewed phrases on that page and its excerpts.
+  name, and the correction is limited to the exact reviewed phrases wherever they are rendered,
+  including REST responses, feeds and excerpts.
   The read-only People directory (Students/Teachers/Leads + owner contact import) is covered by
   `php platform/tests/people-directory-status-rules-unit.php`,
   `php platform/tests/people-directory-import-unit.php` and

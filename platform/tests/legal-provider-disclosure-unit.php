@@ -5,8 +5,9 @@
  * The reviewed policy source names Meta for WhatsApp and SMS.ir for SMS. An
  * already-published WordPress page can still carry the retired provider's
  * sentence until it is republished; the public rendering must never repeat it.
- * This harness proves the correction is scoped to the privacy page, matches the
- * exact reviewed phrases, and leaves every other page untouched.
+ * This harness proves the correction matches only the exact reviewed phrases,
+ * works without `is_page()` (REST and feed renderings), and leaves unrelated
+ * content untouched.
  */
 define( 'ABSPATH', __DIR__ . '/' );
 $GLOBALS['dzn_provider_disclosure_is_privacy'] = false;
@@ -42,7 +43,9 @@ $fail( false !== strpos( $corrected_en, 'Meta (WhatsApp) and SMS.ir (SMS)' ), 'E
 $fail( dzn_theme_legal_public_provider_disclosure( $current ) === $current, 'current copy must pass through unchanged' );
 
 $GLOBALS['dzn_provider_disclosure_is_privacy'] = false;
-$fail( dzn_theme_legal_public_provider_disclosure( $legacy_fa ) === $legacy_fa, 'correction must not touch any other page' );
+$rest_corrected = dzn_theme_legal_public_provider_disclosure( $legacy_fa );
+$fail( false === stripos( $rest_corrected, 'telnyx' ), 'REST/feed rendering still exposes the retired provider name' );
+$fail( dzn_theme_legal_public_provider_disclosure( $current ) === $current, 'unrelated page content must pass through unchanged' );
 
 $excerpt = dzn_theme_legal_public_provider_excerpt( $legacy_fa );
 $fail( false === stripos( $excerpt, 'telnyx' ), 'search/archive excerpt still renders the retired provider name' );

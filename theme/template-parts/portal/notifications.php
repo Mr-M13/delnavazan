@@ -61,5 +61,4 @@ $nonce     = (string) ( $actions['read_nonce'] ?? '' );
 			<?php endforeach; ?>
 		</ol>
 	<?php endif; ?>
-	<p class="dzn-portal-help"><?php esc_html_e( 'این اعلان‌ها فقط وضعیت را نشان می‌دهند؛ برای تأیید یا تغییر کلاس، پرداخت یا درخواست، از دکمهٔ همان صفحهٔ کاری استفاده کنید.', 'delnavazan-theme' ); ?></p>
 </section>

@@ -97,6 +97,7 @@ $fail( str_contains( $controller, '$active = SupportViewSessionService::context(
 $fail( str_contains( $controller, 'SupportViewSessionService::end(null)' ), 'Ending without a context must still clear a stale switch cookie' );
 $fail( str_contains( $controller, "MODE = 'dzn_support_view_mode'" ) && str_contains( $controller, 'public static function handleMode()' ), 'The owner must be able to lift and restore read-only from inside the view' );
 $fail( str_contains( $controller, 'public static function modeForm(' ) && str_contains( $controller, 'SupportViewSessionService::setMode(' ), 'The banner must render the mode command and apply it' );
+$fail( str_contains( $controller, 'user_can($actor, SupportViewSessionService::CAPABILITY)' ), 'The mode command must prove the capability on the operator, not on the person the browser is signed in as' );
 $fail( str_contains( $controller, 'wp_validate_redirect(' ), 'The exit destination must be validated' );
 $fail( ! str_contains( $controller, 'wp_set_current_user' ), 'The controller must never swap the WordPress identity' );
 

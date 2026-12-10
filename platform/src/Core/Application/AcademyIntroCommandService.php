@@ -520,7 +520,7 @@ final class AcademyIntroCommandService {
                     );
                     $cancelled = true;
                 } catch (\Throwable $e) {
-                    if (trim($e->getMessage()) !== 'continuation_already_stopped' && trim($e->getMessage()) !== 'continuation_case_not_found') throw $e;
+                    if (trim($e->getMessage()) !== 'continuation_already_stopped' && trim($e->getMessage()) !== 'continuation_case_not_found' && trim($e->getMessage()) !== 'canonical_continuation_integrity_conflict') throw $e;
                 }
             }
         }

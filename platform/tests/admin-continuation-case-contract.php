@@ -69,4 +69,20 @@ if (strpos($validator, "'student','teacher','administrator'") === false) {
     $fail('canonical continuation validator does not allow administrator decisions');
 }
 
+// An introduction that has left the legacy model can never validate again, so the operator's own
+// closure must still work: the refusal is recorded as an audited override instead of trapping the
+// case forever. The command payload is digested before the guard, so replay semantics are unchanged.
+if (substr_count($service, 'canonical_continuation_integrity_conflict') < 2) {
+    $fail('admin continuation closure must tolerate an inconsistent aggregate instead of trapping the case');
+}
+foreach (array(
+    'canonical_continuation.inconsistent_case_closed',
+    'continuation_override_audit_failed',
+    "'aggregate_conflict'=>\$aggregateConflict",
+) as $needle) {
+    if (strpos($service, $needle) === false) {
+        $fail('admin continuation override is missing ' . $needle);
+    }
+}
+
 fwrite(STDOUT, "PASS: administrator continuation case bootstrap is wired to the canonical records\n");

@@ -24,6 +24,7 @@ final class AcademyTabController {
         'intro_lesson_not_allocatable' => 'Only a confirmed or active introduction can be allocated to another Teacher.',
         'intro_rebook_payment_exists' => 'That introduction already holds a payment, so it cannot be rebooked. Resolve the payment first, then book a new introduction.',
         'intro_rebook_audit_write_failed' => 'The rebooking evidence could not be saved, so the introduction was not replaced.',
+        'continuation_override_audit_failed' => 'The continuation could not be closed because the override evidence could not be saved. Nothing was changed.',
         'intro_allocation_audit_write_failed' => 'The allocation evidence could not be saved, so the Teacher allocation was not completed.',
         'student_instrument_already_enrolled' => 'The Student already has an active enrolment for that instrument, so another introduction is not created.',
         'student_slot_conflict' => 'The Student already has a class or booking at that time.',

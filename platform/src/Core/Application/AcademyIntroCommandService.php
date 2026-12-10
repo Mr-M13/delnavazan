@@ -538,7 +538,9 @@ final class AcademyIntroCommandService {
             'other_verified',
             'academy-rebook:' . $requestId,
             $now,
-            'academy-rebook:' . $requestId . ':' . $teacherId . ':' . hash('sha256', $localDate . '|' . $localTime . '|' . $timezone)
+            // The booking-intake idempotency contract accepts only [A-Za-z0-9._~-], so the key uses
+            // dots: a colon here is refused as 'Invalid idempotency key' before anything is booked.
+            'academy-rebook.' . $requestId . '.' . $teacherId . '.' . hash('sha256', $localDate . '|' . $localTime . '|' . $timezone)
         );
 
         $newRequestId = (int) ($result['request_id'] ?? 0);

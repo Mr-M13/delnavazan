@@ -146,7 +146,7 @@ final class PoliciesController {
                 self::commercialCard('Manual renewal slot guarantee','How long a manual renewal slot is protected.','MANUAL_RENEWAL_SLOT_GUARANTEE_WEEKS','weeks','Finance and enrolment'),
                 self::commercialCard('Automatic renewal charge lead time','Lead time before an automatic renewal charge.','AUTOMATIC_RENEWAL_CHARGE_LEAD_TIME','duration','Finance'),
                 self::commercialCard('Payment recovery policy','Approved policy reference for payment recovery.','PAYMENT_RECOVERY_POLICY','policy_reference','Finance'),
-                self::commercialCard('Instalment due date policy','Approved policy reference for instalment due dates.','INSTALMENT_DUE_DATE_POLICY','policy_reference','Finance'),
+                self::commercialCard('Instalment due date policy','Second-instalment deadline: one week (168 hours) before Lesson 7.','INSTALMENT_DUE_DATE_POLICY','weeks','Finance'),
             )),
             'cancellation'=>array('label'=>'Cancellation','description'=>'Cancellation and retraction rules.','cards'=>array(
                 array('Cancellation authority','Cancellation must run through the canonical lesson delivery or booking cancellation service.','Fixed','Canonical service','—','Coordination and Classes','locked','Cancellation is never a free-text policy or a diagnostic retry.'),

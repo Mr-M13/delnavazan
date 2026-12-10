@@ -110,6 +110,16 @@ final class CanonicalContinuationRepository {
         return $this->one("SELECT c.* FROM {$this->p}booking_request_confirmations c INNER JOIN {$this->p}booking_requests r ON r.id=c.booking_request_id WHERE c.booking_request_id=%d AND c.teacher_id=%d AND c.state='confirmed' AND r.student_id=%d AND r.lifecycle_status='closed' AND r.resolution_state='teacher_confirmed' AND r.privacy_erased_at IS NULL LIMIT 1",$bookingRequestId,$teacherId,$studentId);
     }
     /** The single current (non-superseded) scheduled occurrence of a legacy introductory Lesson. */
+    /**
+     * The recorded introductory booking behind a legacy introductory Lesson, in any confirmation
+     * state. A post-delivery decision needs the booking that was made, not a schedule that is still
+     * live: an introduction that has ended or was cancelled keeps its record, and refusing here
+     * would trap a case an administrator can no longer retire.
+     */
+    public function recordedIntroBooking(int $bookingRequestId,int $studentId,int $teacherId):?object{
+        return $this->one("SELECT c.* FROM {$this->p}booking_request_confirmations c INNER JOIN {$this->p}booking_requests r ON r.id=c.booking_request_id WHERE c.booking_request_id=%d AND c.teacher_id=%d AND r.student_id=%d AND r.privacy_erased_at IS NULL LIMIT 1",$bookingRequestId,$teacherId,$studentId);
+    }
+
     public function introOccurrence(int $lessonId,bool $lock=false):?object{
         return $this->one("SELECT v.* FROM {$this->p}lesson_schedule_versions v INNER JOIN {$this->p}lessons l ON l.id=v.lesson_id AND l.current_schedule_version_id=v.id WHERE v.lesson_id=%d AND v.superseded_at IS NULL".($lock?' FOR UPDATE':''),$lessonId);
     }

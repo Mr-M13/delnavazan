@@ -51,6 +51,8 @@ $require(str_contains($commands, 'superseded_by_rebook'), 'Rebook must record wh
 $require(str_contains($commands, 'booking_request.intro_rebooked'), 'Rebook must write its own audit evidence');
 $require(str_contains($view, 'data-dzn-academy-open="rebook"') && str_contains($view, 'id="dzn-academy-rebook"'), 'The Academy row must offer the rebook dialog');
 $require(!str_contains($commands, 'DELETE FROM') && !str_contains($commands, 'wp_delete_post'), 'Rebook must archive by state, never delete the previous introduction');
+$require(str_contains($view, 'self::completedActions($row, $completion, $canOverride)'), 'A completed introduction must offer the same rebook command as a booked one');
+$require(str_contains($controller, "\$operation !== 'rebook_intro'"), 'Rebook must not require the live confirmation version that cancel and reschedule need');
 
 // Three continuation commands on a completed introduction, each through its existing authority.
 foreach (array('start_enrolment', 'resend_payment_link', 'decline_continuation') as $operation) {

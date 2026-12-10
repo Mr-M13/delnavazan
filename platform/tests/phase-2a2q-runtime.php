@@ -78,8 +78,8 @@ $reservationA=$reservationOf((int)$caseA->id);
 dzn_q_assert((int)$reservationA->slot_authority_id===(int)$slotA->id,'the hold must bind the exact authoritative slot record');
 dzn_q_assert((string)$reservationA->starts_at_utc===(string)$slotA->starts_at_utc&&(string)$reservationA->ends_at_utc===(string)$slotA->ends_at_utc,'the hold must bind the authorised slot interval, not the introduction time');
 dzn_q_assert((string)$reservationA->schedule_timezone===(string)$slotA->schedule_timezone&&(string)$reservationA->local_wall_time===(string)$slotA->local_wall_time,'the hold must preserve the authorised wall-clock/timezone provenance');
-dzn_q_assert((string)$reservationA->expires_at===$expectedExpiry,'the payment window must be frozen at the introductory boundary + 30 days');
-dzn_q_assert($expectedExpiry===(string)gmdate('Y-m-d H:i:s',strtotime((string)$a['occurrence']->ends_at_utc.' UTC')+30*86400),'the payment window must be exactly thirty days after the introductory occurrence boundary');
+dzn_q_assert((string)$reservationA->expires_at===$expectedExpiry,'the payment window must be frozen at the introductory boundary + 35 days');
+dzn_q_assert($expectedExpiry===(string)gmdate('Y-m-d H:i:s',strtotime((string)$a['occurrence']->ends_at_utc.' UTC')+35*86400),'the payment window must be exactly five weeks after the introductory occurrence boundary');
 $readA=$read->forIntroLesson((int)$a['lesson_id']);
 dzn_q_assert($readA['case']['current_decision']==='continue_with_teacher'&&$readA['reservation']['capacity_effective']===true,'the protected read must expose the current decision and an effective hold');
 dzn_q_assert($readA['case']['admin_action_required']===false&&$readA['reservation']['expires_at']===$expectedExpiry,'the protected read must expose the frozen expiry and no admin requirement');
@@ -355,7 +355,7 @@ dzn_q_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canoni
 // ---------------------------------------------------------------------------
 $introEnd=static function(array $o):string{return (string)$o['occurrence']->ends_at_utc;};
 // The expected slot is a scheduling preference: whether it falls inside, at the edge of, or after
-// the payment window, the window itself is always thirty days from the introductory boundary.
+// the payment window, the window itself is always five weeks from the introductory boundary.
 $slotCases=array(
     'inside_window'=>2,
     'at_window_edge'=>30,
@@ -371,9 +371,9 @@ foreach($slotCases as$caseLabel=>$offsetDays){
     wp_set_current_user($admin);
     $case=$caseOf((int)$o['lesson_id']);
     $reservation=$reservationOf((int)$case->id);
-    $windowEnd=gmdate('Y-m-d H:i:s',strtotime($introEnd($o).' UTC')+30*86400);
+    $windowEnd=gmdate('Y-m-d H:i:s',strtotime($introEnd($o).' UTC')+35*86400);
     dzn_q_assert((string)$reservation->starts_at_utc===$authorisedWall,'the hold must bind the explicitly authorised slot, not a derived one ('.$caseLabel.')');
-    dzn_q_assert((string)$reservation->expires_at===$windowEnd,'the payment window is thirty days from the intro boundary regardless of the expected slot ('.$caseLabel.')');
+    dzn_q_assert((string)$reservation->expires_at===$windowEnd,'the payment window is five weeks from the intro boundary regardless of the expected slot ('.$caseLabel.')');
 }
 // The introduction time itself never authorises a slot: continue without a slot record holds nothing.
 $noSlot=$introOf(3,'no-slot-authority',3,false);

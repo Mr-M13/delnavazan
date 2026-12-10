@@ -118,10 +118,10 @@ switch($mode){
         // The hold is capacity-effective for about two seconds and then lazily stops blocking capacity.
         $expiring=$introOf(4,7,'expiry-claim');
         $authoriseSlot($expiring,'expiry',gmdate('Y-m-d H:i:s',time()+3600));
-        // The introductory occurrence has already ended; its thirty-day bound is two seconds away, so
+        // The introductory occurrence has already ended; its five-week bound is two seconds away, so
         // the frozen hold expiry is a genuine near-future boundary.
-        $expiringEnd=gmdate('Y-m-d H:i:s',time()-30*86400+2);
-        $expiringStart=gmdate('Y-m-d H:i:s',time()-30*86400+2-1800);
+        $expiringEnd=gmdate('Y-m-d H:i:s',time()-35*86400+2);
+        $expiringStart=gmdate('Y-m-d H:i:s',time()-35*86400+2-1800);
         $wpdb->update($p.'lesson_schedule_versions',array('starts_at_utc'=>$expiringStart,'ends_at_utc'=>$expiringEnd),array('lesson_id'=>(int)$expiring['lesson_id']));
         $wpdb->update($p.'canonical_continuation_slot_authorities',array('starts_at_utc'=>gmdate('Y-m-d H:i:s',time()+3600),'ends_at_utc'=>gmdate('Y-m-d H:i:s',time()+5400),'occupied_ends_at_utc'=>gmdate('Y-m-d H:i:s',time()+6300),'local_wall_date'=>substr(gmdate('Y-m-d H:i:s',time()+3600),0,10),'local_wall_time'=>substr(gmdate('Y-m-d H:i:s',time()+3600),11,8)),array('intro_lesson_id'=>(int)$expiring['lesson_id']));
         $chain=$raceChain((int)$first['teacher_id'],'expiry-claim');

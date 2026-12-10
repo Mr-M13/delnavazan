@@ -460,7 +460,7 @@ final class CanonicalContinuationService {
         $expires=CanonicalContinuationRule::expiresAt((string)$context->occurrence->ends_at_utc);
         $existing=$this->repository->reservationForCase((int)$case->id,true);
         if($existing){
-            if((string)$existing->starts_at_utc!==$slot['starts_at_utc']||(string)$existing->expires_at!==$expires)throw new \InvalidArgumentException('continuation_reservation_conflict');
+            if((string)$existing->starts_at_utc!==$slot['starts_at_utc']||!CanonicalContinuationRule::acceptsFrozenExpiry((string)$existing->expires_at,(string)$context->occurrence->ends_at_utc,$slot['starts_at_utc']))throw new \InvalidArgumentException('continuation_reservation_conflict');
             return array('reservation_id'=>(int)$existing->id,'state'=>(string)$existing->state,'expires_at'=>(string)$existing->expires_at,'starts_at_utc'=>(string)$existing->starts_at_utc,'ends_at_utc'=>(string)$existing->ends_at_utc,'capacity_effective'=>CanonicalContinuationRule::capacityEffective((string)$existing->state,(string)$existing->expires_at,$now),'reused'=>true);
         }
         // Same per-Teacher serialization device and lock order as canonical Lesson scheduling.

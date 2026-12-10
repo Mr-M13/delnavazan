@@ -155,9 +155,9 @@ final class PostIntroStudentReadService {
     /**
      * The payment window the portal may advertise.
      *
-     * A hold recorded before the thirty-day window keeps its frozen expiry, so the portal shows the
+     * A hold recorded before the five-week window keeps its frozen expiry, so the portal shows the
      * instant checkout will actually enforce; a request without a reservation follows the current
-     * thirty-day rule.
+     * five-week rule.
      */
     private function holdExpiresAt(object $preparation, object $confirmation): ?string {
         $introLessonId = (int) ($preparation->intro_lesson_id ?? 0);

@@ -49,6 +49,7 @@ $require(str_contains($commands, 'academy-rebook-cancel:'), 'Rebook must cancel 
 $require(str_contains($commands, 'intro_rebook_payment_exists'), 'Rebook must refuse an introduction whose plan already holds money');
 $require(str_contains($commands, 'superseded_by_rebook'), 'Rebook must record why the previous introduction and plan were replaced');
 $require(str_contains($commands, 'booking_request.intro_rebooked'), 'Rebook must write its own audit evidence');
+$require(str_contains($commands, 'academy-rebook.'), 'The rebook intake key must use the intake alphabet (dots), never colons');
 $require(str_contains($view, 'data-dzn-academy-open="rebook"') && str_contains($view, 'id="dzn-academy-rebook"'), 'The Academy row must offer the rebook dialog');
 $require(!str_contains($commands, 'DELETE FROM') && !str_contains($commands, 'wp_delete_post'), 'Rebook must archive by state, never delete the previous introduction');
 $require(str_contains($view, 'self::completedActions($row, $completion, $canOverride)'), 'A completed introduction must offer the same rebook command as a booked one');

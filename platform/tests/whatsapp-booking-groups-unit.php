@@ -37,5 +37,15 @@ namespace {
     $assert(strlen(Policy::safeError(str_repeat('x', 200))) <= 64, 'A safe error code must never exceed its column width.');
     $assert(Policy::safeError('***') === 'provider_error', 'A code with no safe characters must fall back explicitly.');
 
+    // The Portal renders only the canonical group invite; a stored value is never trusted as-is.
+    $assert(Policy::inviteUrl('https://chat.whatsapp.com/AbCdEf123456') === 'https://chat.whatsapp.com/AbCdEf123456', 'A canonical WhatsApp group invite must be rendered.');
+    $assert(Policy::inviteUrl('  https://chat.whatsapp.com/AbCdEf123456  ') === 'https://chat.whatsapp.com/AbCdEf123456', 'A surrounding space must not break a valid invite.');
+    $assert(Policy::inviteUrl('http://chat.whatsapp.com/AbCdEf123456') === '', 'A plain-http invite must be refused.');
+    $assert(Policy::inviteUrl('https://chat.whatsapp.com.evil.example/AbCdEf123456') === '', 'A look-alike host must be refused.');
+    $assert(Policy::inviteUrl('https://example.invalid/AbCdEf123456') === '', 'A foreign host must be refused.');
+    $assert(Policy::inviteUrl('https://chat.whatsapp.com/short') === '', 'A malformed group code must be refused.');
+    $assert(Policy::inviteUrl('https://chat.whatsapp.com/has space') === '', 'A code with whitespace must be refused.');
+    $assert(Policy::inviteUrl('') === '', 'An absent invite must stay empty rather than becoming a link.');
+
     echo "WhatsApp booking groups unit passed\n";
 }

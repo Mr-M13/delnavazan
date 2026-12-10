@@ -19,11 +19,16 @@ $render_promotion = static function ( array $item, string $suffix ): void {
 		return;
 	}
 	$id = 'dzn-post-intro-promotion-' . ( '' !== $reference ? $reference . '-' : '' ) . $suffix;
+	// The code is optional and secondary: keep it collapsed so the term price and its single
+	// payment button remain the dominant, obvious action instead of competing with a field.
+	echo '<details class="dzn-post-intro__discount">';
+	echo '<summary>' . esc_html__( 'کد تخفیف دارید؟', 'delnavazan-theme' ) . '</summary>';
 	echo '<p class="dzn-portal-control dzn-post-intro__promotion">';
 	echo '<label for="' . esc_attr( $id ) . '">' . esc_html__( 'کد تخفیف (اختیاری)', 'delnavazan-theme' ) . '</label>';
 	echo '<input type="text" id="' . esc_attr( $id ) . '" name="promotion_code" maxlength="64" autocomplete="off" spellcheck="false" placeholder="' . esc_attr__( 'کد تخفیف را وارد کنید', 'delnavazan-theme' ) . '" />';
 	echo '<span class="dzn-portal-help">' . esc_html__( 'اگر کد تخفیف دارید، پیش از پرداخت آن را وارد کنید. مبلغ نهایی پس از بررسی کد در صفحهٔ پرداخت نمایش داده می‌شود.', 'delnavazan-theme' ) . '</span>';
 	echo '</p>';
+	echo '</details>';
 };
 $items = array_values( array_filter( $items, static function ( $item ): bool {
 	return is_array( $item ) && ( ! empty( $item['actionable'] ) || ! empty( $item['survey_available'] ) );

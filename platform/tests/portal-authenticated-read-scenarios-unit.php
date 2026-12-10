@@ -26,6 +26,21 @@ namespace Delnavazan\Platform\Portals {
             };
         }
     }
+    final class StudentSupportGroupReadService {
+        public static string $mode = 'data';
+        public function forStudent(int $id): array {
+            if ($id !== PortalPrincipalResolver::$id) throw new \RuntimeException('wrong_owner');
+            return match (self::$mode) {
+                'data' => array('available' => true, 'invite_url' => 'https://chat.whatsapp.com/OWNED' . $id, 'label' => '', 'teacher_name' => '', 'course_name' => ''),
+                'empty' => self::unavailable(),
+                'failure' => throw new \RuntimeException('SQL_GROUP_SECRET'),
+                default => throw new \RuntimeException('unexpected_mode'),
+            };
+        }
+        public static function unavailable(): array {
+            return array('available' => false, 'invite_url' => '', 'label' => '', 'teacher_name' => '', 'course_name' => '');
+        }
+    }
 }
 namespace {
     if (!defined('ARRAY_A')) define('ARRAY_A', 'ARRAY_A');
@@ -76,6 +91,7 @@ namespace {
     $ok = $read();
     $assert(count($ok['post_intro']) === 1 && $ok['post_intro'][0]['reference'] === 'OWNED-7', 'Successful owned data absent');
     $assert($ok['read_health']['post_intro']['state'] === 'ok' && $ok['read_health']['reschedule_proposals']['state'] === 'ok', 'Good reads must be ok');
+    $assert($ok['read_health']['support_group']['state'] === 'ok' && ($ok['support_group']['invite_url'] ?? '') === 'https://chat.whatsapp.com/OWNED7', 'The owned class group must reach the portal');
 
     $intro::$mode = 'empty';
     $empty = $read();
@@ -99,9 +115,18 @@ namespace {
     $recovered = $read();
     $assert(count($recovered['post_intro']) === 1 && $recovered['read_health']['post_intro']['state'] === 'ok', 'Retry did not recover');
 
+    $group = \Delnavazan\Platform\Portals\StudentSupportGroupReadService::class;
+    $group::$mode = 'failure';
+    $groupFailed = $read();
+    $assert($groupFailed['support_group']['available'] === false && $groupFailed['read_health']['support_group']['state'] === 'unavailable', 'A failed group read must stay explicit');
+    $assert($groupFailed['read_health']['post_intro']['state'] === 'ok' && $groupFailed['post_intro'] !== array(), 'A failed group read must not take down the Student portal');
+    $assert(!str_contains((string) ($groupFailed['read_health']['support_group']['correlation_id'] ?? ''), 'SECRET'), 'Group failure diagnostics must never leak provider detail');
+    $group::$mode = 'data';
+
     $principal::$id = 8;
     $other = $read();
     $assert($other['post_intro'][0]['reference'] === 'OWNED-8' && $other['post_intro'][0]['reference'] !== $ok['post_intro'][0]['reference'], 'Student cross-account information leaked');
+    $assert(($other['support_group']['invite_url'] ?? '') === 'https://chat.whatsapp.com/OWNED8' && $other['support_group']['invite_url'] !== $ok['support_group']['invite_url'], 'Student cross-account group leaked');
     $wpdb->coreFailure = true;
     try { $read(); throw new \RuntimeException('Core DB read wrongly appeared empty'); }
     catch (\RuntimeException $error) {
@@ -115,6 +140,7 @@ namespace {
         $assert(!str_contains($serialized, 'SECRET') && !str_contains($serialized, 'network_timeout_token'), 'Sensitive data in diagnostic');
         $assert(($event['data']['severity'] ?? '') === 'error' && !empty($event['data']['timestamp']), 'Missing structured diagnostics');
     }
-    $assert(count($events) === 3, 'Expected one event per failed projection, not duplicate events');
+    $assert(count(array_filter($events, static fn($event) => ($event['data']['service'] ?? '') === 'support_group')) === 1, 'The class-group read must emit exactly one diagnostic');
+    $assert(count($events) === 4, 'Expected exactly one event per failed projection, not duplicate events');
     echo "Portal authenticated read scenarios PASS\n";
 }

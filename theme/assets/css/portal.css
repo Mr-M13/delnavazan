@@ -1070,7 +1070,8 @@
   opacity: 0.8;
 }
 
-/* Post-intro payment plan: full term is primary; instalments are an explicit opt-in. */
+/* Post-intro payment plan: the full term is the primary, obvious action. The discount
+   code and the two-instalment option are optional, so both stay quiet and collapsed. */
 .dzn-post-intro__plans {
   display: grid;
   gap: 0.75rem;
@@ -1097,16 +1098,31 @@
   margin: 0;
 }
 
+/* Instalments are a fallback, not a peer: no card, no elevation, a quiet toggle. */
 .dzn-post-intro__plan--instalments {
-  background: var(--dzn-color-surface);
+  background: transparent;
+  border: 0;
+  border-block-start: 1px solid var(--dzn-color-border);
+  border-radius: 0;
+  padding: 0.25rem 0 0;
 }
 
 .dzn-post-intro__plan--instalments summary {
   cursor: pointer;
-  font-weight: 600;
+  color: var(--dzn-color-text-muted);
+  font-size: 0.9rem;
+  font-weight: 500;
   min-height: 2.75rem;
   display: flex;
   align-items: center;
+}
+
+.dzn-post-intro__plan--instalments[open] {
+  padding-block-end: 0.75rem;
+}
+
+.dzn-post-intro__plan--instalments .dzn-button {
+  margin-block-start: 0.5rem;
 }
 
 .dzn-post-intro__instalment-list {
@@ -1132,13 +1148,29 @@
   margin-block: 0.75rem;
 }
 
+/* The discount is secondary: a muted toggle, while an applied code stays visible
+   because it already changed the price the Student is being asked to pay. */
+.dzn-post-intro__discount {
+  margin-block: 0.5rem 0.75rem;
+}
+
+.dzn-post-intro__discount > summary {
+  cursor: pointer;
+  color: var(--dzn-color-text-muted);
+  font-size: 0.9rem;
+  min-height: 2.75rem;
+  display: flex;
+  align-items: center;
+}
+
 .dzn-post-intro__promotion {
-  margin-block: 0.75rem 0.5rem;
+  margin-block: 0.25rem 0.5rem;
 }
 
 .dzn-post-intro__promotion .dzn-portal-help {
   display: block;
   margin-block-start: 0.35rem;
+  font-size: 0.85rem;
 }
 
 /* =========================================================

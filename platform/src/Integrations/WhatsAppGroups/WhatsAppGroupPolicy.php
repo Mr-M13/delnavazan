@@ -103,6 +103,21 @@ final class WhatsAppGroupPolicy {
         return substr(trim($code,'_')?:'provider_error',0,64);
     }
 
+    /**
+     * The only invite a portal may render: the canonical WhatsApp group link.
+     *
+     * The provider returns whatever it issues, so a stored value is validated again before it
+     * becomes a link in the Student Portal. Anything other than an https chat.whatsapp.com
+     * invite is refused rather than repaired: a wrong host must never become an open redirect
+     * and a plain-http link must never leak the invite over an insecure connection.
+     */
+    public static function inviteUrl(string $invite):string{
+        $invite=trim($invite);
+        if($invite===''||strlen($invite)>512)return '';
+        if(preg_match('#^https://chat\.whatsapp\.com/[A-Za-z0-9_-]{8,64}$#',$invite)!==1)return '';
+        return $invite;
+    }
+
     private static function limit(string $value,int $maximum):string{
         return function_exists('mb_substr')?mb_substr($value,0,$maximum):substr($value,0,$maximum);
     }

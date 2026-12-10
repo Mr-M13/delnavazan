@@ -100,11 +100,6 @@ function dzn_theme_support_view_assets( bool $full = false ): void {
 	.dzn-support-view-banner__exit:hover{background:#fde68a}
 	.dzn-support-view-banner__mode{background:#f59e0b;color:#0f172a}
 	.dzn-support-view-banner__mode.is-full{background:#ef4444;color:#fff}
-	[data-dzn-support-view] [data-dzn-support-inert]{cursor:not-allowed!important}
-	[data-dzn-support-view] form:not(.dzn-support-view-exit):not(.dzn-support-view-mode) button,
-	[data-dzn-support-view] form:not(.dzn-support-view-exit):not(.dzn-support-view-mode) input[type=submit],
-	[data-dzn-support-view] form:not(.dzn-support-view-exit):not(.dzn-support-view-mode) input[type=button]{pointer-events:none;opacity:.55;filter:grayscale(.35)}
-	[data-dzn-support-view] form{position:relative}
 	</style>
 	<?php
 	if ( $full ) {
@@ -113,6 +108,13 @@ function dzn_theme_support_view_assets( bool $full = false ): void {
 		return;
 	}
 	?>
+	<style>
+	[data-dzn-support-view] [data-dzn-support-inert]{cursor:not-allowed!important}
+	[data-dzn-support-view] form:not(.dzn-support-view-exit):not(.dzn-support-view-mode) button,
+	[data-dzn-support-view] form:not(.dzn-support-view-exit):not(.dzn-support-view-mode) input[type=submit],
+	[data-dzn-support-view] form:not(.dzn-support-view-exit):not(.dzn-support-view-mode) input[type=button]{pointer-events:none;opacity:.55;filter:grayscale(.35)}
+	[data-dzn-support-view] form{position:relative}
+	</style>
 	<script>
 	(function(){
 		var root=document.querySelector('[data-dzn-support-view]');

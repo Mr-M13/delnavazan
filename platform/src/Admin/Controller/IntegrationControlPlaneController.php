@@ -530,7 +530,7 @@ final class IntegrationControlPlaneController {
             echo '<p><strong>Operations WhatsApp number:</strong> the <code>admin_whatsapp_number</code> field receives only the new intro request alert. It is never used for student or Teacher notifications.</p>';
             echo '<h2>Booking groups (Meta Cloud API)</h2><div class="notice notice-warning inline"><p><strong>Eligibility:</strong> Meta’s Groups API requires an Official Business Account (OBA) and Cloud API.</p><p>Meta does not allow the business to add participants directly. The platform sends the approved group-invite template to the Student and Teacher; they join through that invitation. The invite template must have one body parameter of type <code>group_id</code>. The optional welcome template must accept four body text parameters in this order: student name, teacher name, lesson date/time with timezone, Google Meet URI. Enter <code>1</code> in <code>groups_enabled</code> only after the templates are approved.</p></div>';
             echo '<p><strong>Group webhook URL:</strong> <code>'.esc_html(\Delnavazan\Platform\Integrations\WhatsAppGroups\MetaGroupsWebhookController::url()).'</code></p><p>Subscribe the Meta app to <code>group_lifecycle_update</code> (plus the other group fields if used). The same <code>app_secret</code> and <code>verify_token</code> above secure this endpoint.</p>';
-            echo '<p><a class="button" href="'.esc_url(admin_url('admin.php?page=dzn-notifications&tab=templates&channel=whatsapp')).'">Manage WhatsApp template mapping</a></p>';
+            echo '<p class="dzn-notif-meta">Mapping is automatic from the reviewed Meta evidence. Open any event above to inspect its linked template and editable copy.</p>';
         }
         if($provider==='email'){
             echo '<p>The teacher invitation email is edited in the notification catalogue; its one-time secret is added only at the delivery boundary. <a href="'.esc_url(add_query_arg(array('page'=>'dzn-notifications','tab'=>'templates','template'=>'teacher.invitation_issued.teacher','channel'=>'email','locale'=>'fa-IR'),admin_url('admin.php'))).'">Open the Teacher invitation email</a>.</p>';
@@ -567,12 +567,13 @@ final class IntegrationControlPlaneController {
         if($provider==='whatsapp'){
             $authority=new MetaWhatsAppTemplateAuthority($service);
             $refresh=(array)get_option('dzn_meta_whatsapp_template_refresh_result',array());
-            echo '<h2>Reviewed Meta templates</h2><p>Only these reviewed event/locale contracts are eligible. A template is usable only when Meta reports it approved and the body parameter count matches. Refresh reads Meta; it never creates or sends.</p>';
-            echo '<table class="widefat striped"><thead><tr><th>Event</th><th>Template</th><th>Language</th><th>State</th><th>Reason</th><th>Last verified</th></tr></thead><tbody>';
+            echo '<h2>Reviewed Meta templates</h2><p>Only these reviewed event/locale contracts are eligible. A template is usable only when Meta reports it approved and its body parameter count matches. Mapping is automatic from this verified evidence; open the event to inspect its copy and linked template. Refresh reads Meta; it never creates or sends.</p>';
+            echo '<table class="widefat striped"><thead><tr><th>Event</th><th>Template</th><th>Language</th><th>State</th><th>Reason</th><th>Last verified</th><th>Action</th></tr></thead><tbody>';
             foreach(MetaWhatsAppTemplateRegistry::definitions() as $definition){
                 $resolved=$authority->resolve($definition['event_key'],$definition['locale']);
                 $evidence=$authority->evidence($definition['name'],$definition['language']);
-                echo '<tr><td><code dir="ltr">'.esc_html($definition['event_key']).'</code></td><td><code dir="ltr">'.esc_html($definition['name']).'</code></td><td>'.esc_html($definition['language']).'</td><td><span class="dzn-badge '.($resolved['state']==='mapped'?'is-ok':'is-warn').'">'.esc_html($resolved['state']).'</span></td><td>'.esc_html($resolved['reason']).'</td><td>'.esc_html((string)($evidence['verified_at']??'never')).'</td></tr>';
+                $eventUrl=add_query_arg(array('page'=>'dzn-notifications','template'=>$definition['event_key'],'template_channel'=>'whatsapp','locale'=>$definition['locale']),admin_url('admin.php'));
+                echo '<tr><td><code dir="ltr">'.esc_html($definition['event_key']).'</code></td><td><code dir="ltr">'.esc_html($definition['name']).'</code></td><td>'.esc_html($definition['language']).'</td><td><span class="dzn-badge '.($resolved['state']==='mapped'?'is-ok':'is-warn').'">'.esc_html($resolved['state']).'</span></td><td>'.esc_html($resolved['reason']).'</td><td>'.esc_html((string)($evidence['verified_at']??'never')).'</td><td><a class="button button-small" href="'.esc_url($eventUrl).'">Open event</a></td></tr>';
             }
             echo '</tbody></table>';
             if($refresh)echo '<p>Last refresh: '.esc_html(($refresh['ok']??false)?'succeeded':'failed').' · code '.esc_html((string)($refresh['code']??'')).' · '.esc_html((string)(int)($refresh['listed']??0)).' listed, '.esc_html((string)(int)($refresh['approved']??0)).' approved, '.esc_html((string)(int)($refresh['not_created']??0)).' not created · '.esc_html((string)($refresh['at']??'')).'</p>';
@@ -655,7 +656,7 @@ final class IntegrationControlPlaneController {
         self::renderFrontlineContactNotice();
         echo '<div class="dzn-settings-cards">';
         self::renderProviderCard($settings,'email','Email','Account, security and operational email delivery.','dzn-integration-email',array('Sender name/address','Host mail or SMTP','Write-only password'));
-        self::renderProviderCard($settings,'whatsapp','WhatsApp','Business-initiated WhatsApp through the Meta Cloud API, limited to the reviewed event allowlist.','dzn-integration-whatsapp',array('Meta app, WABA and phone number','Approved templates for the closed allowlist','Template mapping is in Notifications → Templates'));
+        self::renderProviderCard($settings,'whatsapp','WhatsApp','Business-initiated WhatsApp through the Meta Cloud API, limited to the reviewed event allowlist.','dzn-integration-whatsapp',array('Meta app, WABA and phone number','Approved templates for the closed allowlist','Template mapping is verified on the WhatsApp settings page'));
         self::renderProviderCard($settings,'sms','SMS','SMS.ir delivery for notification events where SMS is enabled, including every Teacher notice.','dzn-integration-sms',array('SMS.ir account and sender','Consent and suppression remain mandatory','Enable SMS per notification in Notifications'));
         self::renderGoogleCard($settings);
         self::renderStripeCard();
@@ -667,7 +668,33 @@ final class IntegrationControlPlaneController {
         if($metaLast!==array())echo '<p class="dzn-settings-meta">Last local validation: '.esc_html((string)($metaLast['state']??'unknown')).' · <code dir="ltr">'.esc_html((string)($metaLast['code']??'')).'</code> · '.esc_html((string)($metaLast['at']??'')).'</p>';
         echo '<p><a class="button button-primary" href="'.esc_url(admin_url('admin.php?page=dzn-integration-meta-pixel')).'">Configure</a></p></section>';
         echo '</div>';
+        self::renderMobileDeliveryCard();
         echo '</div>';
+    }
+
+    /** Bulk mobile-route reconciliation belongs beside provider readiness, not in the event catalogue. */
+    private static function renderMobileDeliveryCard():void{
+        echo '<section class="dzn-settings-card dzn-integration-card"><h2>Mobile delivery</h2>';
+        echo '<p class="dzn-settings-meta">These two actions keep WhatsApp and SMS aligned with the code that actually sends them. They never edit copy, publish a draft, enable email/portal delivery or send a message.</p>';
+        if(isset($_GET['mobile_action'])){
+            $action=sanitize_key(wp_unslash((string)$_GET['mobile_action']));
+            if($action==='enable'){
+                $enabled=(int)($_GET['mobile_enabled']??0);$blocked=(int)($_GET['mobile_blocked']??0);
+                echo '<div class="notice '.($enabled>0?'notice-success':'notice-warning').' inline"><p>'.esc_html($enabled.' mobile channel(s) enabled.'.($blocked>0?' '.$blocked.' channel(s) stayed off because their copy, provider route or provider template is not ready.':'' )).'</p></div>';
+            }elseif($action==='disable'){
+                $disabled=(int)($_GET['mobile_disabled']??0);$kept=(int)($_GET['mobile_kept']??0);
+                echo '<div class="notice notice-success inline"><p>'.esc_html($disabled.' blocked mobile channel(s) disabled; '.$kept.' ready route(s) left unchanged.').'</p></div>';
+            }
+        }
+        if(!current_user_can('manage_options')&&!current_user_can(NotificationManagementController::CAP_EDIT)){
+            echo '<p class="dzn-settings-meta">Read-only access. Changing mobile routes requires the notification template capability.</p></section>';return;
+        }
+        echo '<div class="dzn-notif-actions">';
+        echo '<form method="post" action="'.esc_url(admin_url('admin-post.php')).'"><input type="hidden" name="action" value="dzn_notification_enable_ready_mobile"><input type="hidden" name="return" value="integrations">';wp_nonce_field('dzn_notification_enable_ready_mobile');
+        echo '<button class="button" type="submit" onclick="return confirm(\'Enable every WhatsApp and SMS route whose producer exists and whose provider route is ready? Security and one-time-code events are never included.\')">Enable ready WhatsApp &amp; SMS events</button></form>';
+        echo '<form method="post" action="'.esc_url(admin_url('admin-post.php')).'"><input type="hidden" name="action" value="dzn_notification_disable_blocked_mobile"><input type="hidden" name="return" value="integrations">';wp_nonce_field('dzn_notification_disable_blocked_mobile');
+        echo '<button class="button" type="submit" onclick="return confirm(\'Disable every enabled WhatsApp/SMS route that cannot send (no producer, missing provider or unapproved template)? Ready routes stay on.\')">Disable blocked mobile routes</button></form>';
+        echo '</div><p class="dzn-settings-meta">Enablement includes only events whose code sends the method and whose provider route is ready. Blocked routes are turned off so they appear as an administrator decision rather than a permanent delivery error. A method with no producer is not shown at all.</p></section>';
     }
 
     private static function renderFrontlineContactNotice():void{

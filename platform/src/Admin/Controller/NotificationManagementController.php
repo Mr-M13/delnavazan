@@ -11,7 +11,6 @@ use Delnavazan\Platform\Core\Application\NotificationDispatchService;
 use Delnavazan\Platform\Core\Application\NotificationSupport;
 use Delnavazan\Platform\Core\Application\SmsProviderRoutingPolicy;
 use Delnavazan\Platform\Integrations\Notifications\NotificationCatalogue;
-use Delnavazan\Platform\Integrations\Notifications\NotificationManualSendService;
 use Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary;
 use Delnavazan\Platform\Integrations\Notifications\NotificationTemplateSanitizer;
 use Delnavazan\Platform\Integrations\Notifications\NotificationTemplateValidationException;
@@ -51,7 +50,6 @@ final class NotificationManagementController {
         add_action('admin_post_dzn_notification_copy_discard',array(__CLASS__,'discardDraft'));
         add_action('admin_post_dzn_notification_copy_restore',array(__CLASS__,'restoreVersion'));
         add_action('admin_post_dzn_notification_copy_restore_default',array(__CLASS__,'restoreDefault'));
-        add_action('admin_post_dzn_notification_provider_mapping',array(__CLASS__,'saveProviderMapping'));
         add_action('admin_post_dzn_notification_provider_refresh',array(__CLASS__,'refreshProviderTemplates'));
         add_action('admin_post_dzn_notification_event_toggle',array(__CLASS__,'toggleEvent'));
         add_action('admin_post_dzn_notification_event_channel_toggle',array(__CLASS__,'toggleEventChannel'));
@@ -61,7 +59,6 @@ final class NotificationManagementController {
         add_action('admin_post_dzn_notification_inbox_prune',array(__CLASS__,'pruneInbox'));
         add_action('admin_post_dzn_notification_inbox_test',array(__CLASS__,'testInbox'));
         add_action('admin_post_dzn_notification_recover_leases',array(__CLASS__,'recoverLeases'));
-        add_action('admin_post_dzn_notification_manual_send',array(__CLASS__,'manualSend'));
     }
 
     public static function screen():void{
@@ -180,8 +177,6 @@ HTML;
         echo '<p id="dzn-notif-live-status" class="dzn-notif-meta" role="status" aria-live="polite"></p>';
         echo '<p>Every business notification is managed here, grouped by task. Open one to toggle its channels and edit its copy in a panel that keeps your place. A channel is never described as ready unless its copy and provider are both satisfied; switching delivery off never changes accounts, payments, lessons or consent records.</p>';
         self::renderChannelHealth();
-        self::renderMobileActions();
-        self::renderManualSend();
         self::renderToolbar($search,$categoryFilter,$recipientFilter,$channelFilter,$statusFilter);
 
         $rows=array();
@@ -387,190 +382,12 @@ HTML;
         echo '</ul></section>';
     }
 
-    // ------------------------------------------------------------------ manual send
-
-    /**
-     * The administrator-invoked operational send. It is a composer plus a read-only preview; the
-     * actual send is a separate, confirmed POST. Teacher recipients default to SMS and students to
-     * WhatsApp; either channel may be overridden. WhatsApp is template-only.
-     */
-    private static function renderManualSend():void{
-        if(!NotificationManualSendService::canSend())return;
-        $service=new NotificationManualSendService();
-        $segments=$service->segments();
-        $events=$service->events();
-        $students=$service->students();
-
-        $audience=isset($_GET['ms_audience'])?sanitize_key(wp_unslash((string)$_GET['ms_audience'])):'';
-        $channel=isset($_GET['ms_channel'])?sanitize_key(wp_unslash((string)$_GET['ms_channel'])):'';
-        $numbers=isset($_GET['ms_numbers'])&&is_scalar($_GET['ms_numbers'])?sanitize_text_field(wp_unslash((string)$_GET['ms_numbers'])):'';
-        $message=isset($_GET['ms_message'])&&is_scalar($_GET['ms_message'])?wp_unslash((string)$_GET['ms_message']):'';
-        $waName=isset($_GET['ms_name'])&&is_scalar($_GET['ms_name'])?sanitize_text_field(wp_unslash((string)$_GET['ms_name'])):'';
-        $waMessage=isset($_GET['ms_wa_message'])&&is_scalar($_GET['ms_wa_message'])?wp_unslash((string)$_GET['ms_wa_message']):'';
-        $selectedSegments=isset($_GET['ms_segments'])&&is_array($_GET['ms_segments'])?array_map('sanitize_key',wp_unslash($_GET['ms_segments'])):array();
-        $selectedStudents=isset($_GET['ms_students'])&&is_array($_GET['ms_students'])?array_values(array_unique(array_filter(array_map('intval',wp_unslash($_GET['ms_students']))))):array();
-        $eventKey=isset($_GET['ms_event'])&&is_scalar($_GET['ms_event'])?trim(sanitize_text_field(wp_unslash((string)$_GET['ms_event']))):'';
-        if($eventKey!==''&&!isset($events[$eventKey]))$eventKey='';
-        $variables=array();
-        if(isset($_GET['ms_vars'])&&is_array($_GET['ms_vars'])){
-            foreach(wp_unslash($_GET['ms_vars']) as $code=>$value){
-                if(!is_scalar($value))continue;
-                $variables[sanitize_key((string)$code)]=trim(sanitize_text_field((string)$value));
-            }
-        }
-
-        $preview=null;
-        if($eventKey!==''||$audience!==''||$numbers!==''||$selectedSegments!==array()||$selectedStudents!==array()){
-            $preview=$service->preview(array(
-                'event'=>$eventKey,'audience'=>$audience,'channel'=>$channel==='auto'?'':$channel,
-                'segments'=>$selectedSegments,'students'=>$selectedStudents,'numbers'=>$numbers,
-                'message'=>$message,'variables'=>$variables,'parameters'=>array('name'=>$waName,'message'=>$waMessage),
-            ));
-        }
-
-        echo '<details class="dzn-notif-card dzn-notif-manual" style="margin-block:14px" '.($preview!==null?'open':'').'><summary><strong>Send a notification</strong> <span class="dzn-notif-meta">— pick the students, the channel and the event template that covers the message</span></summary>';
-        echo '<form method="get" action="'.esc_url(admin_url('admin.php')).'" class="dzn-notif-filters"><input type="hidden" name="page" value="'.esc_attr(self::PAGE).'"><input type="hidden" name="tab" value="events">';
-
-        echo '<p><label><strong>Event template</strong> <select name="ms_event" onchange="this.form.submit()"><option value="">Announcement (free text, no event)</option>';
-        $grouped=array('student'=>array(),'teacher'=>array(),'other'=>array());
-        foreach($events as $key=>$event)$grouped[in_array((string)$event['audience'],array('student','teacher'),true)?(string)$event['audience']:'other'][$key]=$event;
-        foreach(array('student'=>'Students','teacher'=>'Teachers','other'=>'Other') as $group=>$label){
-            if($grouped[$group]===array())continue;
-            echo '<optgroup label="'.esc_attr($label).'">';
-            foreach($grouped[$group] as $key=>$event){
-                echo '<option value="'.esc_attr((string)$key).'"'.($eventKey===(string)$key?' selected':'').'>'.esc_html((string)$event['label']).' · '.esc_html((string)$key).'</option>';
-            }
-            echo '</optgroup>';
-        }
-        echo '</select></label> <span class="dzn-notif-meta">The event decides which approved provider template and channel can carry the message.</span></p>';
-
-        echo '<p><strong>Recipients</strong> <span class="dzn-notif-meta">(pick students, a segment, typed numbers, or a combination)</span></p>';
-        echo '<p><label>Students<br><select name="ms_students[]" multiple size="6" style="min-width:28rem">';
-        foreach($students as $student){
-            echo '<option value="'.esc_attr((string)$student['id']).'"'.(in_array((int)$student['id'],$selectedStudents,true)?' selected':'').'>'.esc_html((string)$student['label']).'</option>';
-        }
-        echo '</select></label> <span class="dzn-notif-meta">Only students with a reachable phone number are sent; up to '.esc_html((string)NotificationManualSendService::MAX_RECIPIENTS).' recipients per batch.</span></p>';
-        echo '<div class="dzn-notif-actions">';
-        foreach($segments as $segmentKey=>$segment){
-            echo '<label class="dzn-notif-chip'.(in_array($segmentKey,$selectedSegments,true)?' is-active':'').'"><input type="checkbox" name="ms_segments[]" value="'.esc_attr($segmentKey).'"'.(in_array($segmentKey,$selectedSegments,true)?' checked':'').'> '.esc_html($segment['label']).' ('.esc_html((string)$segment['count']).')</label>';
-        }
-        echo '</div>';
-        echo '<p><label>Or enter numbers (one per line or comma-separated)<br><textarea name="ms_numbers" rows="3" class="large-text" dir="ltr">'.esc_textarea($numbers).'</textarea></label></p>';
-
-        if($eventKey===''){
-            echo '<p><label>Channel <select name="ms_channel"><option value="auto"'.($channel===''||$channel==='auto'?' selected':'').'>Automatic (teacher = SMS, student = WhatsApp)</option><option value="sms"'.($channel==='sms'?' selected':'').'>SMS</option><option value="whatsapp"'.($channel==='whatsapp'?' selected':'').'>WhatsApp</option></select></label></p>';
-            echo '<p><label>SMS message<br><textarea name="ms_message" rows="3" class="large-text" maxlength="1000">'.esc_textarea($message).'</textarea></label></p>';
-            echo '<p><label>WhatsApp announcement fields ('.esc_html(NotificationManualSendService::WHATSAPP_TEMPLATE).') — name <input name="ms_name" value="'.esc_attr($waName).'" class="regular-text"> · message <input name="ms_wa_message" value="'.esc_attr($waMessage).'" class="regular-text"></label> <span class="dzn-notif-meta">WhatsApp requires a Meta-approved template; until it is approved, WhatsApp sends fail closed.</span></p>';
-        }else{
-            $event=$events[$eventKey];
-            $channels=array_values((array)$event['channels']);
-            echo '<p><label>Channel <select name="ms_channel">';
-            foreach($channels as $allowed){
-                echo '<option value="'.esc_attr($allowed).'"'.($channel===$allowed||($channel===''&&$allowed===$channels[0])?' selected':'').'>'.esc_html(strtoupper($allowed)).'</option>';
-            }
-            echo '</select></label> <span class="dzn-notif-meta">This event is produced by '.esc_html(implode(' / ',$channels)).' only.</span></p>';
-            if($channel==='sms'||in_array('sms',$channels,true)&&!in_array('whatsapp',$channels,true)){
-                echo '<p class="dzn-notif-meta">SMS.ir uses the approved account template for this event. The recipient name is filled automatically; no free text is sent to Iranian numbers.</p>';
-                echo '<p><label>Fallback text for non-Iranian numbers<br><textarea name="ms_message" rows="2" class="large-text" maxlength="1000">'.esc_textarea($message).'</textarea></label></p>';
-            }
-            if(in_array('whatsapp',$channels,true)){
-                $template=MetaWhatsAppTemplateRegistry::nameForEvent($eventKey,NotificationCatalogue::PRIMARY_LOCALE);
-                if($template===null){
-                    echo '<div class="notice notice-warning inline"><p>No approved WhatsApp template is mapped for this event; WhatsApp sends will fail closed. Map it in the event editor first.</p></div>';
-                }else{
-                    echo '<p class="dzn-notif-meta">WhatsApp template <code dir="ltr">'.esc_html($template).'</code>. Fill the template variables below; the selected recipient\'s name is used when the name field is left blank.</p>';
-                    echo '<div class="dzn-notif-actions">';
-                    foreach(MetaWhatsAppTemplateRegistry::variableOrder($eventKey) as $code){
-                        echo '<label>'.esc_html($code).'<br><input name="ms_vars['.esc_attr($code).']" value="'.esc_attr((string)($variables[$code]??'')).'" class="regular-text" dir="auto"></label>';
-                    }
-                    echo '</div>';
-                }
-            }
-        }
-        echo '<button class="button button-primary">Preview recipients</button></form>';
-
-        if($preview!==null){
-            echo '<div class="dzn-notif-manual-preview">';
-            if($preview['errors']!==array()){
-                echo '<div class="notice notice-error inline"><ul class="dzn-notif-list">';foreach($preview['errors'] as $error)echo '<li>'.esc_html((string)$error).'</li>';echo '</ul></div>';
-            }else{
-                echo '<p><strong>'.esc_html((string)$preview['reached']).'</strong> recipient(s) will be reached by <strong>'.esc_html($preview['channel']).'</strong> using <strong>'.esc_html((string)$preview['event_label']).'</strong>. ';
-                if($preview['skipped']!==array()){
-                    $skipped=array();foreach($preview['skipped'] as $reason=>$count)$skipped[]=esc_html((string)$reason).' '.esc_html((string)$count);
-                    echo 'Skipped (STOP / opt-out): '.implode(', ',$skipped).'.';
-                }
-                echo '</p>';
-                if($preview['channel']==='whatsapp')echo '<div class="notice notice-warning inline"><p>This uses the mapped template <code dir="ltr">'.esc_html((string)$preview['whatsapp_template']).'</code>. Delivery only succeeds after Meta approves that template.</p></div>';
-                echo '<form method="post" action="'.esc_url(admin_url('admin-post.php')).'"><input type="hidden" name="action" value="dzn_notification_manual_send"><input type="hidden" name="ms_event" value="'.esc_attr($eventKey).'"><input type="hidden" name="ms_segments_json" value="'.esc_attr(wp_json_encode($selectedSegments)).'"><input type="hidden" name="ms_students_json" value="'.esc_attr(wp_json_encode($selectedStudents)).'"><input type="hidden" name="ms_vars_json" value="'.esc_attr(wp_json_encode($variables)).'"><input type="hidden" name="ms_numbers" value="'.esc_attr($numbers).'"><input type="hidden" name="ms_channel" value="'.esc_attr($channel==='auto'?'':$channel).'"><input type="hidden" name="ms_message" value="'.esc_attr($message).'"><input type="hidden" name="ms_name" value="'.esc_attr($waName).'"><input type="hidden" name="ms_wa_message" value="'.esc_attr($waMessage).'">';
-                wp_nonce_field('dzn_notification_manual_send');
-                echo '<p><label><strong>Type CONFIRM to send to '.esc_html((string)$preview['reached']).' recipient(s):</strong> <input name="confirm" type="text" class="regular-text" autocomplete="off"></label> ';
-                echo '<button class="button button-primary" type="submit" onclick="return this.form.confirm.value===\'CONFIRM\'||confirm(\'Type CONFIRM to send.\')">Send now</button></form>';
-                echo '<p class="dzn-notif-meta">No message is sent to a recipient who has opted out. Every send is capped at '.esc_html((string)NotificationManualSendService::MAX_RECIPIENTS).' recipients, recorded as a batch and written to the audit log.</p></div>';
-            }
-        }
-        echo '</details>';
-    }
-
-    public static function manualSend():never{
-        if(!NotificationManualSendService::canSend())wp_die('Forbidden',403);
-        check_admin_referer('dzn_notification_manual_send');
-        if((string)(wp_unslash($_POST['confirm']??''))!=='CONFIRM'){self::flash('error','Type CONFIRM to send. Nothing was sent.');self::redirectBack('events',self::postTableContext());}
-        $segments=isset($_POST['ms_segments_json'])&&is_scalar($_POST['ms_segments_json'])?json_decode((string)wp_unslash($_POST['ms_segments_json']),true):array();
-        $students=isset($_POST['ms_students_json'])&&is_scalar($_POST['ms_students_json'])?json_decode((string)wp_unslash($_POST['ms_students_json']),true):array();
-        $variables=isset($_POST['ms_vars_json'])&&is_scalar($_POST['ms_vars_json'])?json_decode((string)wp_unslash($_POST['ms_vars_json']),true):array();
-        $input=array(
-            'event'=>isset($_POST['ms_event'])?trim(sanitize_text_field(wp_unslash((string)$_POST['ms_event']))):'',
-            'audience'=>isset($_POST['ms_audience'])?sanitize_key(wp_unslash((string)$_POST['ms_audience'])):'',
-            'channel'=>isset($_POST['ms_channel'])?sanitize_key(wp_unslash((string)$_POST['ms_channel'])):'',
-            'segments'=>is_array($segments)?array_map('sanitize_key',$segments):array(),
-            'students'=>is_array($students)?array_values(array_unique(array_filter(array_map('intval',$students)))):array(),
-            'numbers'=>isset($_POST['ms_numbers'])?sanitize_text_field(wp_unslash((string)$_POST['ms_numbers'])):'',
-            'message'=>isset($_POST['ms_message'])?wp_unslash((string)$_POST['ms_message']):'',
-            'variables'=>is_array($variables)?array_map(static fn($v):string=>is_scalar($v)?sanitize_text_field((string)$v):'',$variables):array(),
-            'parameters'=>array(
-                'name'=>isset($_POST['ms_name'])?sanitize_text_field(wp_unslash((string)$_POST['ms_name'])):'',
-                'message'=>isset($_POST['ms_wa_message'])?wp_unslash((string)$_POST['ms_wa_message']):'',
-            ),
-        );
-        try{
-            // The command key is derived from the send intent — event, recipients, channel, message and
-            // the acting administrator — not from a clock. Re-submitting an identical send converges on
-            // the same batch, so a partially completed batch is never resent to recipients who already
-            // received it; a changed message or audience is a new batch.
-            $commandKey='manual-send:'.get_current_user_id().':'.hash('sha256',wp_json_encode($input));
-            $result=(new NotificationManualSendService())->send($input,$commandKey);
-            self::flash('success',sprintf('Manual send complete: %d handed to the provider (delivery not confirmed), %d failed, %d skipped, %d uncertain. Uncertain deliveries are held for reconciliation and are never resent automatically. Batch %s.',(int)$result['sent'],(int)$result['failed'],(int)$result['skipped'],(int)$result['uncertain'],(string)$result['batch_id']));
-        }catch(\Throwable $error){
-            self::flash('error','Manual send did not run: '.$error->getMessage());
-        }
-        self::redirectBack('events',self::postTableContext());
-    }
-
     /**
      * Mobile delivery actions. The copy-draft/approval ceremony was removed from the dashboard:
      * the catalogue already carries finished Persian and English copy, and the operator only needs
      * to activate routes that have a real producer and provider readiness, or turn off routes that
      * cannot send.
      */
-    private static function renderMobileActions():void{
-        echo '<div class="dzn-notif-card dzn-notif-workflow" style="margin-block:12px"><h3>Mobile delivery</h3>';
-        echo '<p class="dzn-notif-meta">These two actions keep WhatsApp and SMS aligned with the code that actually sends them. They never edit copy, publish a draft, enable email/portal delivery or send a message.</p>';
-        if(!self::canEdit()){
-            echo '<p class="dzn-notif-note">You have read-only access. Changing mobile routes requires the <code>dzn_manage_notification_templates</code> capability.</p>';
-        }else{
-            echo '<div class="dzn-notif-actions">';
-            echo '<form method="post" action="'.esc_url(admin_url('admin-post.php')).'"><input type="hidden" name="action" value="dzn_notification_enable_ready_mobile">';
-            wp_nonce_field('dzn_notification_enable_ready_mobile');
-            echo '<button class="button" type="submit" onclick="return confirm(\'Enable every WhatsApp and SMS route whose producer exists and whose provider route is ready? Security and one-time-code events are never included.\')">Enable ready WhatsApp &amp; SMS events</button></form>';
-            echo '<form method="post" action="'.esc_url(admin_url('admin-post.php')).'"><input type="hidden" name="action" value="dzn_notification_disable_blocked_mobile">';
-            wp_nonce_field('dzn_notification_disable_blocked_mobile');
-            echo '<button class="button" type="submit" onclick="return confirm(\'Disable every enabled WhatsApp/SMS route that cannot send (no producer, missing provider or unapproved template)? Ready routes stay on.\')">Disable blocked mobile routes</button></form>';
-            echo '</div>';
-            echo '<p class="dzn-notif-meta">Enablement includes only events whose code sends the method and whose provider route is ready. Blocked routes are turned off so they appear as an administrator decision rather than a permanent delivery error. A method with no producer is not shown at all.</p>';
-        }
-        echo '</div>';
-    }
-
     private const WORKFLOW_RESULT='dzn_notification_workflow_result';
 
     /** The persisted outcome of the last bulk action, so the page never looks like it did nothing. */
@@ -890,7 +707,6 @@ HTML;
         $manualUnverified=(string)($mapping['source']??'')==='manual'
             &&!is_array($primary)
             &&(string)($evidence['state']??'')!==MetaWhatsAppTemplateAuthority::MAPPED;
-        $ready=self::providerReady('whatsapp');
         $localCopy=$library->activeCopy($eventKey,'whatsapp',$locale);
         $localBody=is_array($localCopy)?trim((string)($localCopy['body']??'')):'';
         $providerBody=is_array($primary)?trim((string)($primary['template_text']??'')):'';
@@ -949,15 +765,7 @@ HTML;
             echo '</section>';
             return;
         }
-        if(!self::canEdit()){echo '</section>';return;}
-        if(!$ready){
-            echo '<div class="notice notice-warning inline"><p>The WhatsApp provider is not configured. <a href="'.esc_url(admin_url('admin.php?page=dzn-integration-whatsapp')).'">Configure Meta WhatsApp Cloud API settings</a> before recording a provider mapping. No send is enabled by this page.</p></div>';
-            echo '</section>';
-            return;
-        }
-        echo '<form method="post" action="'.esc_url(admin_url('admin-post.php')).'" class="dzn-notif-inline-form"><input type="hidden" name="action" value="dzn_notification_provider_mapping"><input type="hidden" name="event_key" value="'.esc_attr($eventKey).'"><input type="hidden" name="channel" value="whatsapp"><input type="hidden" name="locale" value="'.esc_attr($locale).'">';
-        wp_nonce_field('dzn_notification_provider_mapping');
-        echo '<input name="provider_name" placeholder="template_name" value="'.esc_attr($linked).'" maxlength="191" dir="ltr"><input name="provider_language" placeholder="fa" value="'.esc_attr((string)($mapping['language']??'')).'" maxlength="10" dir="ltr" size="6"><button class="button button-small">Record Mapping</button></form>';
+        echo '<p class="dzn-notif-meta">Mapping is automatic: a reviewed Meta template links itself here once Meta reports it approved with the exact reviewed variable contract. Refresh above after changing anything in Meta. No manual template name can enable delivery.</p>';
         echo '</section>';
     }
 
@@ -1178,11 +986,6 @@ HTML;
         return array('type'=>'success','message'=>'Default copy published as new version '.$result['version_number'].'.');
     },array('nonce'=>'dzn_notification_copy_restore_default','nonce_field'=>'dzn_restore_default_nonce'));}
 
-    public static function saveProviderMapping():never{self::handle(function(NotificationTemplateLibrary $library,array $input):array{
-        $library->saveProviderMapping($input['event_key'],$input['channel'],$input['locale'],(string)($input['provider_name']??''),(string)($input['provider_language']??''));
-        return array('type'=>'success','message'=>'Mapping saved. Meta template approval is still required separately.');
-    },array('nonce'=>'dzn_notification_provider_mapping','tab'=>'events'));}
-
     /**
      * Re-run read-only Meta template discovery from the notification editor.
      *
@@ -1247,6 +1050,9 @@ HTML;
         }
         $message=$enabled.' mobile channel(s) enabled.';
         if($blocked>0)$message.=' '.$blocked.' channel(s) stayed off because their copy, provider route or provider template is not ready; open the event to see the exact blocker.';
+        if(isset($_POST['return'])&&sanitize_key(wp_unslash((string)$_POST['return']))==='integrations'){
+            wp_safe_redirect(add_query_arg(array('page'=>'dzn-integrations','mobile_action'=>'enable','mobile_enabled'=>$enabled,'mobile_blocked'=>$blocked),admin_url('admin.php')));exit;
+        }
         self::flash($enabled>0?'success':'error',$message);
         self::redirectBack('events');
     }
@@ -1268,7 +1074,11 @@ HTML;
                 try{$library->saveEventChannel($eventKey,$channel,false);$disabled++;}catch(\Throwable){}
             }
         }
-        self::flash('success',$disabled.' blocked mobile channel(s) disabled; '.$kept.' ready route(s) left unchanged.');
+        $message=$disabled.' blocked mobile channel(s) disabled; '.$kept.' ready route(s) left unchanged.';
+        if(isset($_POST['return'])&&sanitize_key(wp_unslash((string)$_POST['return']))==='integrations'){
+            wp_safe_redirect(add_query_arg(array('page'=>'dzn-integrations','mobile_action'=>'disable','mobile_disabled'=>$disabled,'mobile_kept'=>$kept),admin_url('admin.php')));exit;
+        }
+        self::flash('success',$message);
         self::redirectBack('events');
     }
 

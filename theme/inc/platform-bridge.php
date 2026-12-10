@@ -1266,8 +1266,31 @@ function dzn_theme_student_payments_enabled() {
 	return (bool) $filtered;
 }
 
+/**
+ * Detect a lapsed payment plan in the stored history read.
+ *
+ * The commercial checkout read deliberately omits an issued offer whose window closed before any
+ * instalment settled: a lapsed plan is not a debt. The history read still keeps the row, so the
+ * payments screen must explain the lapse instead of claiming no plan exists.
+ */
+function dzn_theme_platform_lapsed_history( $history, $timezone ) {
+	if ( ! is_array( $history ) || 'ok' !== ( $history['state'] ?? '' ) ) { return null; }
+	$days = 0;
+	$expires = '';
+	foreach ( (array) ( $history['items'] ?? array() ) as $item ) {
+		if ( ! is_array( $item ) || empty( $item['lapsed'] ) ) { continue; }
+		$days = max( $days, (int) ( $item['days_unpaid'] ?? 0 ) );
+		if ( '' === $expires && ! empty( $item['offer_expires_at'] ) ) { $expires = (string) $item['offer_expires_at']; }
+	}
+	if ( $days < 1 ) { return null; }
+	return array(
+		'days_unpaid' => $days,
+		'deadline' => '' !== $expires ? dzn_theme_platform_zoned_time( $expires, 'j F Y', $timezone ) : '',
+	);
+}
+
 /** Shape the commercial read for presentation without recalculating money. */
-function dzn_theme_platform_student_payments_model( array $read, $timezone, $enabled = null ) {
+function dzn_theme_platform_student_payments_model( array $read, $timezone, $enabled = null, $history = null ) {
 	if ( null === $enabled ) { $enabled = dzn_theme_student_payments_enabled(); }
 	if ( ! $enabled ) {
 		return array(
@@ -1301,6 +1324,28 @@ function dzn_theme_platform_student_payments_model( array $read, $timezone, $ena
 		);
 	}
 	if ( ! $obligations ) {
+		$lapsed = dzn_theme_platform_lapsed_history( $history, $timezone );
+		if ( null !== $lapsed ) {
+			return array(
+				'state' => 'lapsed',
+				'status' => 'طرح پرداخت قبلی شما منقضی شده است.',
+				'detail' => sprintf(
+					'چون %s روز است پرداخت ثبت‌نام خود را انجام نداده‌اید، مهلت پرداخت این طرح به پایان رسیده است.',
+					dzn_theme_platform_persian_digits( (string) $lapsed['days_unpaid'] )
+				),
+				'cta' => 'برای فعال‌سازی مجدد، با آموزشگاه تماس بگیرید.',
+				'deadline' => $lapsed['deadline'],
+				'items' => array(),
+				'checkout_enabled' => false,
+				'obligations' => array(),
+				'instalments_paid' => 0,
+				'instalments_total' => 0,
+				'instalment_label' => '',
+				'next_instalment' => null,
+				'future_term_available' => false,
+				'future_term_blocker' => 'payment_window_lapsed',
+			);
+		}
 		return array(
 			'state' => 'empty',
 			'status' => 'برای این حساب، طرح پرداخت قابل نمایشی ثبت نشده است.',
@@ -1574,7 +1619,7 @@ function dzn_theme_platform_student_model( $screen ) {
 	$payments_enabled = dzn_theme_student_payments_enabled();
 	$payment_history = dzn_theme_platform_student_payment_history_read();
 	$commercial = $payments_enabled ? dzn_theme_platform_student_commercial_read() : array( 'state' => 'unavailable', 'obligations' => array() );
-	$payments_model = dzn_theme_platform_student_payments_model( $commercial, $student_timezone, $payments_enabled );
+	$payments_model = dzn_theme_platform_student_payments_model( $commercial, $student_timezone, $payments_enabled, $payment_history );
 	$payments_available = ! empty( $payments_model['checkout_enabled'] ) || ( 'ok' === ( $payment_history['state'] ?? '' ) && ! empty( $payment_history['items'] ) );
 	$schedule_available = (bool) ( $lessons || $booking_classes );
 	$navigation = dzn_theme_platform_student_navigation( $screen, $schedule_available, $payments_available );
@@ -1696,6 +1741,7 @@ function dzn_theme_platform_student_model( $screen ) {
 			'disabled' => 'پرداخت آنلاین برای این حساب فعال نیست.',
 			'unavailable' => 'وضعیت پرداخت از منبع مالی در دسترس نیست.',
 			'empty' => 'طرح پرداخت قابل نمایشی ثبت نشده است.',
+			'lapsed' => 'طرح پرداخت قبلی منقضی شده است.',
 		);
 		$payment_state = (string) ( $payments_model['payment_state'] ?? (string) ( $payments_model['state'] ?? 'unavailable' ) );
 		$payment_label = $payment_states[ $payment_state ] ?? 'وضعیت پرداخت در حال بررسی است.';

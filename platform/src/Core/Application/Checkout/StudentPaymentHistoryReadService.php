@@ -25,6 +25,7 @@ final class StudentPaymentHistoryReadService {
         $rows = $wpdb->get_results($wpdb->prepare(
             "SELECT offer_row.id offer_id,offer_row.uid offer_uid,offer_row.reference_code offer_reference,
                     offer_row.currency,offer_row.plan_kind,offer_row.committed_sessions,
+                    offer_row.state offer_state,offer_row.expires_at offer_expires_at,offer_row.issued_at offer_issued_at,
                     obligation.id obligation_id,obligation.uid obligation_uid,obligation.obligation_sequence,
                     obligation.sessions_from,obligation.sessions_to,obligation.amount_minor obligation_amount_minor,obligation.due_at,
                     settlement.uid settlement_uid,settlement.settled_at,settlement.amount_minor settled_minor,
@@ -42,12 +43,20 @@ final class StudentPaymentHistoryReadService {
              ORDER BY offer_row.id DESC,obligation.obligation_sequence",
             $studentId
         )) ?: array();
+        $settledOffers = array();
+        foreach ($rows as $row) {
+            if ($row->settlement_uid !== null) $settledOffers[(int) $row->offer_id] = true;
+        }
         $items = array(); $settledMinor = 0; $outstandingMinor = 0; $refundedMinor = 0; $now = gmdate('Y-m-d H:i:s');
         foreach ($rows as $row) {
             $currency = (string) $row->currency;
             $amount = (int) ($row->settled_minor ?? $row->obligation_amount_minor);
             $refunded = (int) $row->refunded_minor;
             $refundedMinor += $refunded;
+            $offerLapsed = (string) $row->offer_state === 'issued'
+                && $row->offer_expires_at !== null
+                && (string) $row->offer_expires_at <= $now
+                && !isset($settledOffers[(int) $row->offer_id]);
             $receipt = '';
             if ($row->settlement_uid !== null) {
                 $settledMinor += (int) $row->settled_minor;
@@ -68,11 +77,17 @@ final class StudentPaymentHistoryReadService {
             } else {
                 $outstandingMinor += (int) $row->obligation_amount_minor;
                 $items[] = array(
-                    'kind' => 'outstanding', 'status' => $row->due_at !== null && (string) $row->due_at < $now ? 'overdue' : 'outstanding',
+                    'kind' => 'outstanding',
+                    'status' => $offerLapsed ? 'lapsed' : ($row->due_at !== null && (string) $row->due_at < $now ? 'overdue' : 'outstanding'),
                     'date' => $row->due_at === null ? '' : (string) $row->due_at,
                     'amount_minor' => (int) $row->obligation_amount_minor, 'currency' => $currency,
                     'course' => (string) $row->course_name, 'offer_reference' => (string) ($row->offer_reference ?: $row->offer_uid),
                     'instalment' => (int) $row->obligation_sequence, 'sessions_from' => (int) $row->sessions_from, 'sessions_to' => (int) $row->sessions_to,
+                    'lapsed' => $offerLapsed,
+                    'offer_state' => (string) $row->offer_state,
+                    'offer_expires_at' => $row->offer_expires_at === null ? '' : (string) $row->offer_expires_at,
+                    'offer_issued_at' => $row->offer_issued_at === null ? '' : (string) $row->offer_issued_at,
+                    'days_unpaid' => $offerLapsed ? self::daysSince((string) $row->offer_issued_at, $now) : 0,
                     'receipt_url' => '',
                 );
             }
@@ -92,5 +107,12 @@ final class StudentPaymentHistoryReadService {
             return $left > $right ? -1 : 1;
         });
         return array('state' => 'ok', 'items' => $items, 'settled_minor' => $settledMinor, 'outstanding_minor' => $outstandingMinor, 'refunded_minor' => $refundedMinor);
+    }
+
+    private static function daysSince(string $datetime, string $now): int {
+        $from = strtotime($datetime . ' UTC');
+        $to = strtotime($now . ' UTC');
+        if ($from === false || $to === false) return 1;
+        return max(1, (int) floor(($to - $from) / 86400));
     }
 }

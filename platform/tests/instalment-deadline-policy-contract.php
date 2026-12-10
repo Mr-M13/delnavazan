@@ -37,7 +37,16 @@ $contains($policy, array(
     'intervalsFor($pattern, self::LESSON_SEQUENCE, $now)',
     "return self::unset();",
     'instalment_due_date_policy_invalid',
+    'referenceLeadSeconds',
+    "if (\$valueType === 'policy_reference')",
 ), 'The deadline policy must be explicit, unset by default and derived from Lesson 7');
+
+// The settings card must record the typed lead time the domain interprets, not a free-text
+// reference: a reference-shaped value made every two-instalment plan refuse.
+$requirePolicyCard = $read('src/Admin/Controller/PoliciesController.php');
+if (preg_match("/commercialCard\('Instalment due date policy'.*?'INSTALMENT_DUE_DATE_POLICY','weeks'/s", $requirePolicyCard) !== 1) {
+    throw new RuntimeException('The instalment due date policy card must record a typed number of weeks');
+}
 
 $contains($continuation, array(
     "if (\$planKind === 'two_instalments')",
@@ -73,3 +82,15 @@ $contains($financeDocs, array('168 hours before Lesson 7', 'INSTALMENT_DUE_DATE_
 $contains($registry, array('INSTALMENT_DUE_DATE_POLICY', '168 hours before Lesson 7'), 'The policy registry must name the approved B2b deadline');
 
 echo "instalment-deadline-policy-contract: OK\n";
+
+// An administrator recorded this policy through the reference card, so the reference spellings
+// that name exactly one week must be read as the approved lead time — and nothing else.
+require_once $root . '/src/Core/Application/InstalmentDeadlinePolicy.php';
+$referenceSeconds = static fn (string $value): ?int => \Delnavazan\Platform\Core\Application\InstalmentDeadlinePolicy::referenceSeconds($value);
+foreach (array(array('1 week', 604800), array('1 weeks', 604800), array('one week', 604800), array('7 days', 604800), array('168 hours', 604800), array('604800', 604800), array('1 week (168 hours)', 604800)) as $case) {
+    if ($referenceSeconds($case[0]) !== $case[1]) throw new RuntimeException('A reference naming exactly one week must be read as the approved lead time: ' . $case[0]);
+}
+foreach (array(array('2 weeks', 1209600), array('14 days', 1209600), array('3 days', 259200)) as $case) {
+    if ($referenceSeconds($case[0]) !== $case[1]) throw new RuntimeException('A reference duration must be parsed exactly: ' . $case[0]);
+}
+if ($referenceSeconds('two weeks') !== null || $referenceSeconds('') !== null) throw new RuntimeException('An unparseable reference must never invent a deadline');

@@ -75,6 +75,10 @@ final class InstalmentDeadlinePolicy {
     }
 
     private function leadSeconds(string $valueType, string $value): int {
+        // The policy was historically recorded through the reference card, so an administrator's
+        // "1 week" is stored as a reference string. It still names exactly the approved lead time,
+        // so it is read as one — and anything else stays invalid rather than inventing a deadline.
+        if ($valueType === 'policy_reference') return $this->referenceLeadSeconds($value);
         if ($valueType === 'duration') {
             if (preg_match('/^\d{1,6}$/D', $value) !== 1) throw new \InvalidArgumentException('instalment_due_date_policy_invalid');
             return (int) $value;
@@ -84,5 +88,33 @@ final class InstalmentDeadlinePolicy {
             return (int) $value * 7 * 86400;
         }
         throw new \InvalidArgumentException('instalment_due_date_policy_invalid');
+    }
+
+    /**
+     * Read the approved lead time out of a recorded policy reference.
+     *
+     * Only spellings of exactly one week are accepted; a different lead time is a different
+     * policy and must fail closed rather than silently reshaping an agreed deadline.
+     */
+    private function referenceLeadSeconds(string $value): int {
+        $seconds = self::referenceSeconds($value);
+        if ($seconds === null) throw new \InvalidArgumentException('instalment_due_date_policy_invalid');
+        return $seconds;
+    }
+
+    /**
+     * Parse a recorded reference into seconds, or null when it does not name a duration.
+     *
+     * @internal Public so the source contract can prove which spellings are read as one week.
+     */
+    public static function referenceSeconds(string $value): ?int {
+        $normalised = strtolower(trim((string) preg_replace('/\s+/', ' ', (string) preg_replace('/\(.*?\)/', ' ', $value))));
+        $normalised = rtrim($normalised, ". \t");
+        if ($normalised === 'one week' || $normalised === 'a week') return self::LEAD_SECONDS;
+        if (preg_match('/^(\d{1,6})\s*(?:seconds?|secs?|s)?$/D', $normalised, $match) === 1) return (int) $match[1];
+        if (preg_match('/^(\d{1,4})\s*(?:hours?|hrs?|h)$/D', $normalised, $match) === 1) return (int) $match[1] * 3600;
+        if (preg_match('/^(\d{1,4})\s*(?:days?|d)$/D', $normalised, $match) === 1) return (int) $match[1] * 86400;
+        if (preg_match('/^(\d{1,4})\s*(?:weeks?|w)$/D', $normalised, $match) === 1) return (int) $match[1] * 7 * 86400;
+        return null;
     }
 }

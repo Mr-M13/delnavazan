@@ -62,10 +62,12 @@ namespace {
 
     require_once dirname(__DIR__).'/src/Core/Application/BookingNotificationRecipient.php';
     require_once dirname(__DIR__).'/src/Core/Application/BookingNotificationRelevance.php';
+    require_once dirname(__DIR__).'/src/Core/Support/CalendarPreference.php';
     require_once dirname(__DIR__).'/src/Integrations/Notifications/MetaWhatsAppTemplateRegistry.php';
     require_once dirname(__DIR__).'/src/Integrations/Notifications/NotificationCatalogue.php';
     require_once dirname(__DIR__).'/src/Integrations/BookingStudentNotificationWorker.php';
     $assert=static function(bool $ok,string $message):void{if(!$ok)throw new \RuntimeException($message);};
+    $assert(\Delnavazan\Platform\Core\Support\CalendarPreference::resolve('auto')==='gregorian'&&\Delnavazan\Platform\Core\Support\CalendarPreference::resolve('')==='gregorian'&&\Delnavazan\Platform\Core\Support\CalendarPreference::resolve('fa_IR')==='gregorian'&&\Delnavazan\Platform\Core\Support\CalendarPreference::resolve('persian')==='persian','Only an explicit Persian preference may select the Jalali calendar.');
 
     $repository=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository();
     $result=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$repository);
@@ -130,6 +132,14 @@ namespace {
     $assert($confirmedResult['state']==='handed_off'&&count($mailCalls)===3,'A confirmed booking must hand off without a Meet secret.');
     $assert(str_contains($mailCalls[2]['subject'],'کلاس آشنایی')&&str_contains($mailCalls[2]['body'],class_exists('IntlCalendar')?'آبان':'زمان کلاس')&&str_contains($mailCalls[2]['body'],'حساب کاربری'),'The confirmation must use the Persian calendar when Intl is available and retain account wording.');
     $assert(!str_contains($mailCalls[2]['body'],'meet.google.com')&&!str_contains($mailCalls[2]['body'],'Google Meet'),'The confirmation email must not expose the Google Meet backup link.');
+
+    $auto=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository();
+    $auto->row->student_locale='fa_IR';
+    $auto->row->student_calendar='auto';
+    $autoBefore=count($mailCalls);
+    $autoResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$auto);
+    $assert($autoResult['state']==='handed_off'&&count($mailCalls)===$autoBefore+1,'An automatic-calendar Student notification must still hand off.');
+    $assert(str_contains($mailCalls[$autoBefore]['body'],'November')&&!str_contains($mailCalls[$autoBefore]['body'],'آبان'),'An automatic calendar must follow the portal Gregorian presentation even for a Persian locale.');
 
     $teacher=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository();
     $teacher->row->notification_kind='requested_teacher';$teacher->row->delivery_state='pending_request';$teacher->row->lifecycle_status='submitted';$teacher->row->resolution_state='unresolved';$teacher->row->teacher_id=12;$teacher->row->teacher_email='teacher@example.test';$teacher->row->teacher_timezone='Australia/Brisbane';$teacher->row->starts_at_utc='2026-11-04 08:00:00';$teacher->row->ends_at_utc='2026-11-04 08:30:00';

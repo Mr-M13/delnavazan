@@ -7,6 +7,7 @@ use Delnavazan\Platform\Core\Application\NotificationSupport;
 use Delnavazan\Platform\Core\Application\PortalNotificationRecorder;
 use Delnavazan\Platform\Core\Infrastructure\Repository\LessonRescheduleRepository;
 use Delnavazan\Platform\Core\Infrastructure\Repository\NotificationSuppressionRepository;
+use Delnavazan\Platform\Core\Support\CalendarPreference;
 use Delnavazan\Platform\Integrations\MetaWhatsAppAdapter;
 use Delnavazan\Platform\Integrations\SmsIrAdapter;
 
@@ -158,7 +159,7 @@ final class LessonRescheduleNotificationService {
         // timezone is only the fallback for an administrative recipient or a malformed profile.
         $timezone=(string)($recipient['timezone']??'');
         if(!in_array($timezone,timezone_identifiers_list(),true))$timezone=(string)$proposal->schedule_timezone;
-        $calendar=in_array((string)($recipient['calendar']??''),array('gregorian','persian'),true)?(string)$recipient['calendar']:'persian';
+        $calendar=CalendarPreference::resolve($recipient['calendar']??'');
         $when=$this->format((string)$proposal->proposed_starts_at_utc,$timezone,$calendar);
         $kind='reschedule';
         try{$kind=$this->store->proposalKind((int)($proposal->id??0));}catch(\Throwable){}
@@ -221,7 +222,7 @@ final class LessonRescheduleNotificationService {
         return 'reschedule.'.($kind==='replacement'?'replacement':'change').'.'.$eventType.'.'.$audience;
     }
 
-    private function format(string $utc,string $timezone,string $calendar='persian'):string{
+    private function format(string $utc,string $timezone,string $calendar='gregorian'):string{
         $timestamp=strtotime($utc.' UTC');
         if(!$timestamp)return $utc;
         if($calendar==='gregorian')return wp_date('Y-m-d H:i',$timestamp,new \DateTimeZone($timezone));

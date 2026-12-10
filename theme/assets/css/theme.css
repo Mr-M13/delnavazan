@@ -5765,6 +5765,110 @@
       center;
   }
 
+  /* The two payment shapes read as one ledger: instalments lead, the full term follows. */
+  .dzn-story__price
+  .dzn-price-ledger__plans {
+    display:
+      flex;
+
+    flex-direction:
+      column;
+
+    gap:
+      .5rem;
+
+    align-items:
+      center;
+
+    margin:
+      0;
+
+    margin-block-end:
+      .9rem;
+
+    padding:
+      0;
+
+    list-style:
+      none;
+  }
+
+  .dzn-story__price
+  .dzn-price-ledger__plan {
+    display:
+      flex;
+
+    flex-wrap:
+      wrap;
+
+    gap:
+      .1rem .6rem;
+
+    align-items:
+      baseline;
+
+    justify-content:
+      center;
+
+    margin:
+      0;
+
+    padding:
+      0;
+  }
+
+  .dzn-story__price
+  .dzn-price-ledger__plan-label {
+    color:
+      var(--dzn-color-on-dark);
+
+    font-size:
+      var(--dzn-text-price-copy);
+
+    font-weight:
+      700;
+  }
+
+  .dzn-story__price
+  .dzn-price-ledger__plan--instalment
+  .dzn-price-ledger__plan-label {
+    font-size:
+      clamp(
+        .98rem,
+        .92rem + .3vw,
+        1.15rem
+      );
+
+    font-weight:
+      800;
+  }
+
+  /* The single full-term payment stays readable but deliberately quieter. */
+  .dzn-story__price
+  .dzn-price-ledger__plan--full
+  .dzn-price-ledger__plan-label {
+    color:
+      rgb(255 253 248 / .72);
+
+    font-weight:
+      600;
+  }
+
+  .dzn-story__price
+  .dzn-price-ledger__amount {
+    color:
+      rgb(255 253 248 / .72);
+
+    font-size:
+      var(--dzn-text-price-copy);
+
+    font-weight:
+      600;
+
+    unicode-bidi:
+      plaintext;
+  }
+
   .dzn-story__price
   .dzn-price-ledger__price {
     margin:

@@ -81,9 +81,7 @@
             <div class="dzn-story__beat">
               <h3 class="dzn-story__title">پرداخت از طریق درگاه‌های رایج بین‌المللی
 </h3>
-              <p class="dzn-story__copy">امکان پرداخت شهریه با واحد پولی کشور شما
-
- </p>
+              <p class="dzn-story__copy">امکان پرداخت شهریه با واحد پولی کشور شما؛ پرداخت کامل ترم یا در دو قسط.</p>
             </div>
           </article>
 
@@ -174,9 +172,18 @@
           <div class="dzn-price-ledger" data-dzn-pricing="">
             <div class="dzn-price-ledger__feature">
               <h2 id="dzn-story-price-title" class="dzn-story__title dzn-story__title--price">شهریهٔ یک ترم</h2>
-              <p class="dzn-price-ledger__price" data-dzn-pricing-amount="" aria-live="polite">برای نمایش شهریه، منطقهٔ خود را انتخاب کنید</p>
-              <p class="dzn-price-ledger__local" data-dzn-pricing-region="" aria-live="polite">شهریه بر پایهٔ منطقهٔ انتخابی شما نمایش داده می‌شود.</p>
-              <p class="dzn-story__copy">یک ترم شامل ۱۲ جلسهٔ خصوصی است.</p>
+              <ul class="dzn-price-ledger__plans">
+                <li class="dzn-price-ledger__plan dzn-price-ledger__plan--instalment">
+                  <span class="dzn-price-ledger__plan-label">پرداخت در دو قسط، هر قسط</span>
+                  <span class="dzn-price-ledger__price" data-dzn-pricing-instalment="" aria-live="polite">—</span>
+                </li>
+                <li class="dzn-price-ledger__plan dzn-price-ledger__plan--full">
+                  <span class="dzn-price-ledger__plan-label">یا پرداخت ترم کامل</span>
+                  <span class="dzn-price-ledger__amount" data-dzn-pricing-amount="" aria-live="polite">—</span>
+                </li>
+              </ul>
+              <p class="dzn-price-ledger__local" data-dzn-pricing-region="" aria-live="polite">شهریه برای یک ترم، برای همهٔ دوره‌ها</p>
+              <p class="dzn-story__copy">یک ترم شامل ۱۲ جلسهٔ آنلاین خصوصی است.</p>
               <p class="dzn-story__copy" data-dzn-pricing-intro=""><?php echo esc_html( dzn_theme_introductory_pricing_note() ); ?></p>
             </div>
             <div class="dzn-pricing-region">

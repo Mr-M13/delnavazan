@@ -8,6 +8,7 @@
 
   const select = ledger.querySelector('[data-dzn-pricing-select]');
   const amount = ledger.querySelector('[data-dzn-pricing-amount]');
+  const instalment = ledger.querySelector('[data-dzn-pricing-instalment]');
   const region = ledger.querySelector('[data-dzn-pricing-region]');
   const intro = ledger.querySelector('[data-dzn-pricing-intro]');
   const storageKey = String(config.storageKey || 'dzn-pricing-region');
@@ -20,7 +21,8 @@
   };
 
   const showNeutral = () => {
-    if (amount) amount.textContent = 'واحد پول را انتخاب کنید';
+    if (instalment) instalment.textContent = '—';
+    if (amount) amount.textContent = '—';
     if (region) region.textContent = 'برای نمایش شهریه، یکی از واحدهای پول فعال را انتخاب کنید.';
     if (intro) intro.textContent = '';
   };
@@ -30,13 +32,15 @@
     if (!selected) { showNeutral(); return; }
     if (select) select.value = code;
     if (!selected.configured) {
-      if (amount) amount.textContent = 'قیمت این منطقه در حال تنظیم است';
-      if (region) region.textContent = 'برای مشاهدهٔ شهریه با ما تماس بگیرید.';
+      if (instalment) instalment.textContent = '—';
+      if (amount) amount.textContent = '—';
+      if (region) region.textContent = 'قیمت این منطقه در حال تنظیم است؛ برای مشاهدهٔ شهریه با ما تماس بگیرید.';
       if (intro) intro.textContent = '';
       return;
     }
+    if (instalment) instalment.textContent = selected.instalmentDisplayPersian || selected.instalmentDisplay || '—';
     if (amount) amount.textContent = selected.displayPersian || selected.display;
-    if (region) region.textContent = 'برای یک ترم، برای همهٔ دوره‌ها';
+    if (region) region.textContent = 'شهریه برای یک ترم، برای همهٔ دوره‌ها';
     if (intro) intro.textContent = selected.introductoryLabel || '';
   };
 

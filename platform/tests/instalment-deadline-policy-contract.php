@@ -81,7 +81,6 @@ if (str_contains($migration, 'INSTALMENT_DUE_DATE_POLICY')) {
 $contains($financeDocs, array('168 hours before Lesson 7', 'INSTALMENT_DUE_DATE_POLICY'), 'Finance documentation must describe the unset-by-default policy');
 $contains($registry, array('INSTALMENT_DUE_DATE_POLICY', '168 hours before Lesson 7'), 'The policy registry must name the approved B2b deadline');
 
-echo "instalment-deadline-policy-contract: OK\n";
 
 // An administrator recorded this policy through the reference card, so the reference spellings
 // that name exactly one week must be read as the approved lead time — and nothing else.
@@ -108,3 +107,14 @@ if (substr_count($offers, '$this->instalmentPolicyApproved($policy)') !== 2) {
     throw new RuntimeException('Both the issue and the plan-change paths must prove the instalment policy through the one gate');
 }
 unset($offers);
+
+// The settings card presents this policy as a number of weeks, so the save map must record it as
+// weeks. Recording it through the reference card instead stored value_type=policy_reference, and a
+// bare "1" then reads as one second — which made every two-instalment plan refuse.
+$policyController = $read('src/Admin/Controller/PoliciesController.php');
+$contains($policyController, array("'INSTALMENT_DUE_DATE_POLICY'=>'weeks'"), 'Saving the instalment policy must record a number of weeks, never a reference string');
+if (preg_match("/'INSTALMENT_DUE_DATE_POLICY'=>'policy_reference'/", $policyController) === 1) {
+    throw new RuntimeException('The instalment policy must not be saved as a reference string');
+}
+unset($policyController);
+echo "instalment-deadline-policy-contract: OK\n";

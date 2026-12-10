@@ -125,7 +125,11 @@ $fail( str_contains( $themeSession, 'preventDefault' ) && str_contains( $themeSe
 $fail( str_contains( $themeSession, 'location.reload' ), 'The operator copy must refresh so it shows the result of the person\'s action' );
 $fail( str_contains( $themeSession, 'SupportViewController::exitForm' ), 'The banner must offer an Exit command' );
 $fail( str_contains( $themeSession, 'SupportViewController::modeForm(' ), 'The banner must offer the mode command' );
-$fail( str_contains( $themeSession, 'dzn_theme_support_view_assets( $full )' ) && str_contains( $themeSession, 'if ( $full )' ), 'Full access must drop the inert layer and the automatic reload' );
+$inertCss   = strpos( $themeSession, 'opacity:.55' );
+$autoReload = strpos( $themeSession, 'location.reload' );
+$bannerCssEnd = strpos( $themeSession, '</style>' );
+$fullGuard  = false !== $bannerCssEnd ? strpos( $themeSession, 'if ( $full ) {', $bannerCssEnd ) : false;
+$fail( str_contains( $themeSession, 'dzn_theme_support_view_assets( $full )' ) && false !== $fullGuard && false !== $inertCss && false !== $autoReload && $fullGuard < $inertCss && $fullGuard < $autoReload, 'Full access must print no inert CSS and no automatic reload: the full-mode guard after the banner styles must precede both, or the controls stay greyed out' );
 $fail( str_contains( $themeSession, 'data-dzn-support-allow' ) && str_contains( $themeSession, "closest('nav')" ), 'Navigation must stay usable while actions are inert' );
 $fail( preg_match_all( "/'reason'\\s*=>\\s*dzn_theme_platform_portal_read_reason\\(\\)/", $bridge ) >= 2, 'Both portal state models must carry the read refusal code' );
 $fail( str_contains( $bridge, 'dzn_theme_platform_portal_read_reason( $reason )' ) && str_contains( $bridge, 'dzn_theme_platform_portal_read_reason( \'\' )' ), 'Every portal read must publish its refusal code, and clear it on success' );

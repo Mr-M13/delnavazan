@@ -153,7 +153,10 @@ final class CommercialOfferService {
                 'account_adjustment_amount_minor'=>$adjustmentAmount>0?$adjustmentAmount:null,
                 'calculation_version'=>CommercialRule::CALCULATION_VERSION,'evidence_channel'=>$evidence['channel'],
                 'evidence_reference_digest'=>$evidence['digest'],'evidence_at'=>$evidence['at'],
-                'issued_at'=>$now,'expires_at'=>(string)$reservation->expires_at,'state'=>'issued','offer_version'=>1,
+                // The payment deadline is the canonical five-week window measured from the
+                // introduction boundary. The slot hold only establishes capacity; it never
+                // shortens the deadline the Student was promised.
+                'issued_at'=>$now,'expires_at'=>CanonicalContinuationRule::expiresAt((string)$case->intro_ends_at_utc),'state'=>'issued','offer_version'=>1,
                 'created_at'=>$now,'created_by'=>$actor,'updated_at'=>$now,'updated_by'=>$actor,
             ));
             // Durable write boundary: a failure here must roll back the whole offer.

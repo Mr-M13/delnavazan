@@ -440,7 +440,9 @@ is optional strict parity. Docker is required only for the runtime suites.
   workflow_dispatch-only, runs in the protected `production` environment from `main`, and is bound
   to the exact current origin/main SHA plus the `CREATE_WA_TEMPLATES` confirm token; the default
   mode is `dry_run` (list + report only), and `apply` creates only the missing templates with ~2s
-  pacing. It uses only the `META_ACCESS_TOKEN` and `META_WABA_ID` secrets, never prints them, and
+  pacing. The list reports each existing template's Meta category beside the reviewed category,
+  flags mismatches, and names Delnavazan-prefixed templates outside the manifest without changing
+  them. It uses only the `META_ACCESS_TOKEN` and `META_WABA_ID` secrets, never prints them, and
   fails closed if either is missing. It can list templates (GET) and create missing ones (POST); it
   cannot update, delete, send a message, deploy, migrate or purge. Its source contract,
   `bash deployment/notifications/meta-whatsapp-template-create-contract.sh`, runs in the PR gate's

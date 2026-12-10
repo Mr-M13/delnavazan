@@ -272,11 +272,11 @@ def templates_path(version, waba_id):
 
 
 def list_existing(token, version, waba_id):
-    """Paginate every WABA template and return {(name, language): True}."""
+    """Paginate every WABA template and return {(name, language): metadata}."""
     existing = {}
     after = None
     while True:
-        query = {"fields": "name,status,language,id", "limit": PAGE_SIZE}
+        query = {"fields": "name,status,language,category,id", "limit": PAGE_SIZE}
         if after:
             query["after"] = after
         status, body = api_request(token, "GET", templates_path(version, waba_id) + "?" + urllib.parse.urlencode(query))
@@ -289,7 +289,13 @@ def list_existing(token, version, waba_id):
             item_name = item.get("name")
             item_language = item.get("language")
             if item_name and item_language:
-                existing[(item_name, item_language)] = True
+                existing[(item_name, item_language)] = {
+                    "name": item_name,
+                    "language": item_language,
+                    "status": item.get("status"),
+                    "category": item.get("category"),
+                    "id": item.get("id"),
+                }
         paging = body.get("paging") if isinstance(body.get("paging"), dict) else {}
         cursors = paging.get("cursors") if isinstance(paging.get("cursors"), dict) else {}
         next_after = cursors.get("after")
@@ -334,15 +340,48 @@ def create_template(token, version, waba_id, template):
     return "refused", status, "status %s%s" % (status, _provider_error_detail(body))
 
 
+def reviewed_keys(templates):
+    return {(template["name"], template["language"]) for template in templates}
+
+
+def unlisted_templates(existing, reviewed):
+    """Return Delnavazan-prefixed WABA templates outside the reviewed manifest."""
+    unlisted = []
+    for key, item in existing.items():
+        name = str(item.get("name") or "")
+        if key in reviewed:
+            continue
+        if not (name.startswith("dzn_") or name.startswith("delnavazan_")):
+            continue
+        unlisted.append(item)
+    return sorted(unlisted, key=lambda item: (str(item.get("name")), str(item.get("language"))))
+
+
 def run_plan(validated, existing, mode, token, version, waba_id):
     """Return the per-template results and summary counts."""
     results = []
-    counts = {"create": 0, "skip": 0, "created": 0, "refused": 0}
+    counts = {"create": 0, "skip": 0, "created": 0, "refused": 0, "category_mismatch": 0}
     for template in validated:
         key = (template["name"], template["language"])
         if key in existing:
-            results.append({"name": template["name"], "language": template["language"], "result": "skip", "status": None, "detail": "already exists"})
+            provider = existing[key]
+            provider_category = str(provider.get("category") or "").upper()
+            reviewed_category = str(template.get("category", REQUIRED_CATEGORY)).upper()
+            category_match = provider_category == reviewed_category
+            results.append({
+                "name": template["name"],
+                "language": template["language"],
+                "result": "skip",
+                "status": None,
+                "detail": "already exists",
+                "provider_status": provider.get("status"),
+                "provider_category": provider_category,
+                "reviewed_category": reviewed_category,
+                "category_match": category_match,
+            })
             counts["skip"] += 1
+            if not category_match:
+                counts["category_mismatch"] += 1
             continue
         if mode == "apply":
             result, status, detail = create_template(token, version, waba_id, template)
@@ -357,18 +396,22 @@ def run_plan(validated, existing, mode, token, version, waba_id):
         else:
             results.append({"name": template["name"], "language": template["language"], "result": "create", "status": None, "detail": "would create"})
             counts["create"] += 1
-    return results, counts
+    return results, counts, unlisted_templates(existing, reviewed_keys(validated))
 
 
-def print_table(results, counts, mode):
+def print_table(results, counts, unlisted, mode):
     print("MODE   %s" % mode)
     print("TOTAL  %d" % len(results))
-    for key in ("create", "created", "skip", "refused"):
+    for key in ("create", "created", "skip", "refused", "category_mismatch"):
         if counts.get(key):
-            print("%-6s %d" % (key.upper(), counts[key]))
+            print("%-17s %d" % (key.upper(), counts[key]))
+    print("UNLISTED          %d" % len(unlisted))
     for row in results:
         status = row["status"] if row["status"] is not None else "-"
-        print("%-7s %-60s %s" % (row["result"].upper(), row["name"], row["language"] + " " + str(status)))
+        provider_category = row.get("provider_category") or "-"
+        print("%-7s %-60s %s %s" % (row["result"].upper(), row["name"], row["language"] + " " + str(status), provider_category))
+    for row in unlisted:
+        print("UNLISTED %-52s %s %s %s" % (row["name"], row["language"], row.get("status"), row.get("category")))
 
 
 def main():
@@ -394,8 +437,8 @@ def main():
             fail("META_WABA_ID is not configured in the production environment")
         existing = list_existing(token, version, waba)
 
-    results, counts = run_plan(validated, existing, args.mode, token, version, waba)
-    print_table(results, counts, args.mode)
+    results, counts, unlisted = run_plan(validated, existing, args.mode, token, version, waba)
+    print_table(results, counts, unlisted, args.mode)
 
     if args.result:
         record = {
@@ -404,6 +447,7 @@ def main():
             "total": len(validated),
             "counts": counts,
             "templates": results,
+            "unlisted": unlisted,
         }
         with open(args.result, "w", encoding="utf-8") as handle:
             json.dump(record, handle, ensure_ascii=False, indent=2)

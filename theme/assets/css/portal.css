@@ -1173,6 +1173,64 @@
   font-size: 0.85rem;
 }
 
+/* One payment card: the plan is a single choice, never two competing forms. */
+.dzn-post-intro__plan-choice {
+  border: 0;
+  display: grid;
+  gap: 0.6rem;
+  margin: 0.75rem 0;
+  padding: 0;
+}
+
+.dzn-post-intro__plan-choice legend {
+  font-weight: 700;
+  margin-block-end: 0.35rem;
+  padding: 0;
+}
+
+.dzn-post-intro__plan-option {
+  align-items: flex-start;
+  background: var(--dzn-color-surface);
+  border: 1px solid var(--dzn-color-border);
+  border-radius: 0.75rem;
+  cursor: pointer;
+  display: grid;
+  gap: 0.65rem;
+  grid-template-columns: auto 1fr;
+  padding: 0.9rem 1rem;
+}
+
+.dzn-post-intro__plan-option:has(input:checked) {
+  background: var(--dzn-color-surface-elevated);
+  border-color: currentColor;
+}
+
+.dzn-post-intro__plan-option input {
+  margin-block-start: 0.3rem;
+}
+
+.dzn-post-intro__plan-option strong,
+.dzn-post-intro__plan-option small {
+  display: block;
+}
+
+.dzn-post-intro__plan-option small {
+  color: var(--dzn-color-text-muted);
+  margin-block-start: 0.2rem;
+}
+
+.dzn-post-intro__home-link {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.dzn-post-intro__home-link .dzn-button {
+  margin-inline-start: auto;
+}
+
 /* =========================================================
    RESPONSIVE SHELL
    One canonical main region; the desktop masthead and the

@@ -124,6 +124,11 @@ need "$script" '"example"'
 need "$script" '"body_text"'
 need "$script" '"language"'
 need "$script" '"category"'
+need "$script" 'provider_category'
+need "$script" 'reviewed_category'
+need "$script" 'category_mismatch'
+need "$script" 'unlisted'
+need "$script" 'startswith("dzn_")'
 need "$script" '"POST"'
 need "$script" 'BUTTON_LABEL_MAX = 25'
 need "$script" 'MAX_BUTTONS = 3'
@@ -184,7 +189,10 @@ for target in "$workflow" "$script"; do
   forbid "$target" '-X PATCH'
 done
 forbid_re "$script" "method[[:space:]]*=[[:space:]]*[\"'](DELETE|PUT|PATCH)"
+need "$script" 'unlisted_templates'
+need "$script" 'Delnavazan-prefixed'
 pass 'the workflow and worker can list and create only; no update or delete verb exists'
+pass 'the dry run reports Meta category mismatches and Delnavazan-prefixed templates outside the reviewed manifest without changing them'
 
 # ------------------------------------------------- no hardcoded credential ----
 for target in "$workflow" "$script"; do

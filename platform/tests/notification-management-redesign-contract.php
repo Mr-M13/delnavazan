@@ -3,6 +3,7 @@
 $root = dirname(__DIR__);
 $shell = file_get_contents($root . '/src/Admin/Controller/AdminShellController.php');
 $controller = file_get_contents($root . '/src/Admin/Controller/NotificationManagementController.php');
+$integration = file_get_contents($root . '/src/Admin/Controller/IntegrationControlPlaneController.php');
 $student = file_get_contents($root . '/src/Integrations/BookingStudentNotificationWorker.php');
 $mobile = file_get_contents($root . '/src/Integrations/BookingNotificationMobileDispatcher.php');
 $whatsapp = file_get_contents($root . '/src/Integrations/MetaWhatsAppAdapter.php');
@@ -24,8 +25,8 @@ $fail('student WhatsApp failure never fans out SMS', str_contains($mobile, '$stu
 $fail('teacher WhatsApp is independently eligible', str_contains($mobile, '$whatsappEligible') && str_contains($mobile, "audience === 'student'"));
 $fail('email shell ignores global appearance', str_contains($renderer, 'Email presentation is code-owned') && !str_contains($renderer, 'EmailAppearance'));
 $fail('WhatsApp has no SMS profile fallback', !str_contains($whatsapp, "value('sms','messaging_profile_id')") && !str_contains($config, "value('sms','messaging_profile_id'))}"));
-$fail('ready mobile routes have one explicit bulk opt-in', str_contains($controller, 'dzn_notification_enable_ready_mobile') && str_contains($controller, 'enableReadyMobile') && str_contains($controller, 'producesMobileChannel') && str_contains($controller, 'channelBlocker'));
-$fail('manual send reports uncertain deliveries without automatic resend', str_contains($controller, 'Uncertain deliveries are held for reconciliation and are never resent automatically') && str_contains($controller, 'uncertain'));
+$fail('ready mobile routes have one explicit bulk opt-in in Integrations', str_contains($integration, 'dzn_notification_enable_ready_mobile') && str_contains($controller, 'enableReadyMobile') && str_contains($controller, 'producesMobileChannel') && str_contains($controller, 'channelBlocker'));
+$fail('the bespoke manual-send composer is removed', !str_contains($controller, 'Send a notification') && !str_contains($controller, 'ms_students') && !str_contains($controller, 'dzn_notification_manual_send'));
 $lessonLifecycle = file_get_contents($root . '/src/Core/Application/LessonLifecycleNotificationService.php');
 $renewal = file_get_contents($root . '/src/Core/Application/RenewalAutomationNotificationService.php');
 $payment = file_get_contents($root . '/src/Core/Application/PaymentRefundNotificationService.php');

@@ -819,8 +819,19 @@ final class NotificationTemplateLibrary {
         }
         $map=$this->option(self::OPTION_WHATSAPP);
         $row=is_array($map[$templateKey]??null)?$map[$templateKey]:array();
+        $name=(string)($row['name']??'');$language=(string)($row['language']??'');
+        $expected=$identity!==null?MetaWhatsAppTemplateRegistry::nameForEvent($identity['event_key'],$identity['locale']):null;
+        $reviewedLanguage=$identity!==null?MetaWhatsAppTemplateAuthority::providerLanguage($identity['locale']):'';
+        if($name===''&&$language===''){
+            return array('name'=>'','language'=>'','body_digest'=>'','mapped_at'=>null,'mapped_by'=>null,'source'=>'manual','authority_state'=>'not_mapped','reason'=>'');
+        }
+        // The pre-Meta option is retained only as history. A name outside the reviewed
+        // Meta contract is retired in place and must never appear as a linked template.
+        if($expected===null||$name!==$expected||$language!==$reviewedLanguage){
+            return array('name'=>'','language'=>'','body_digest'=>'','mapped_at'=>null,'mapped_by'=>null,'source'=>'manual','authority_state'=>'not_mapped','reason'=>'legacy_provider_mapping_retired');
+        }
         return array(
-            'name'=>(string)($row['name']??''),'language'=>(string)($row['language']??''),
+            'name'=>$name,'language'=>$language,
             'body_digest'=>(string)($row['body_digest']??''),'mapped_at'=>$row['mapped_at']??null,
             'mapped_by'=>$row['mapped_by']??null,'source'=>'manual','authority_state'=>'not_mapped','reason'=>'',
         );

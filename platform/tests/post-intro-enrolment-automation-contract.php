@@ -306,6 +306,9 @@ $assert(str_contains($studentController, "checkout_temporarily_unavailable") && 
 $assert(str_contains($studentController, "home_url('/student-portal/?portal-view=payments')"), 'a refused continuation must return the Student to the payments screen, not the class list');
 $assert(str_contains($studentShell, 'dzn_theme_post_intro_status_message()') && str_contains($studentShell, 'role="alert"'), 'the shared shell must render the continuation status above the class list');
 $assert(str_contains($portalFunctions, 'function dzn_theme_post_intro_status_messages') && str_contains($portalFunctions, "'checkout_temporarily_unavailable'"), 'the continuation status copy must keep a single owner');
+$assert(str_contains($continuation, "\$retryableStatus . ':' . \$reasonCode"), 'a retryable refusal must carry the rule that stopped it, never a bare retry');
+$assert(str_contains($studentController, 'post_intro_code') && str_contains($studentController, 'sanitize_key(substr($message, strlen('), 'the controller must forward the refusal reference instead of discarding it');
+$assert(str_contains($portalFunctions, 'function dzn_theme_post_intro_status_reference') && str_contains($studentShell, 'dzn_theme_post_intro_status_reference()'), 'the shell notice must show the refusal reference so a silent retry is diagnosable');
 $contains($teacherCard, array('dzn_post_intro_outcome', 'delivered', 'student_no_show', 'teacher_cancelled'), 'the Teacher card must record the real outcome');
 $contains($teacherHome, array("dzn_theme_teacher_portal_component( 'post-intro-outcomes'"), 'the Teacher portal must include the outcome control');
 $contains($teacherController, array('resolve(\'teacher\')', 'recordTeacherOutcome'), 'the Teacher outcome must be Teacher-owned');

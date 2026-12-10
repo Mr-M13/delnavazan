@@ -5,6 +5,7 @@ namespace {
     function wp_date(string $format, ?int $timestamp = null, ?DateTimeZone $timezone = null): string { return (new DateTimeImmutable('@' . ($timestamp ?? time())))->setTimezone($timezone ?? new DateTimeZone('UTC'))->format($format); }
     function wp_mail(...$args): bool { return false; }
     require_once dirname(__DIR__, 2) . '/platform/src/Core/Support/BrandIdentity.php';
+    require_once dirname(__DIR__, 2) . '/platform/src/Core/Support/CalendarPreference.php';
     require_once dirname(__DIR__, 2) . '/platform/src/Core/Application/LessonRescheduleStore.php';
     require_once dirname(__DIR__, 2) . '/platform/src/Integrations/Notifications/MetaWhatsAppTemplateRegistry.php';
     require_once dirname(__DIR__, 2) . '/platform/src/Integrations/Notifications/NotificationCatalogue.php';
@@ -12,6 +13,7 @@ namespace {
     require_once dirname(__DIR__, 2) . '/platform/src/Integrations/Notifications/LessonRescheduleNotificationService.php';
 
     use Delnavazan\Platform\Core\Application\LessonRescheduleStore;
+    use Delnavazan\Platform\Core\Support\CalendarPreference;
     use Delnavazan\Platform\Integrations\Notifications\LessonRescheduleNotificationService;
 
     final class NotificationStore implements LessonRescheduleStore {
@@ -53,6 +55,7 @@ namespace {
     }
 
     $fail = static function (string $name, bool $ok): void { if (!$ok) { throw new RuntimeException('Lesson reschedule notification unit failed: ' . $name); } };
+    $fail('only an explicit Persian preference selects the Jalali calendar', CalendarPreference::resolve('persian') === 'persian' && CalendarPreference::resolve('auto') === 'gregorian' && CalendarPreference::resolve('') === 'gregorian' && CalendarPreference::resolve('fa_IR') === 'gregorian' && CalendarPreference::resolve('gregorian') === 'gregorian');
     $store = new NotificationStore();
     $store->proposal = (object) array('uid' => 'PROPOSAL-1', 'student_id' => 9, 'teacher_id' => 5, 'schedule_timezone' => 'Asia/Tehran', 'proposed_starts_at_utc' => '2026-11-05 15:00:00');
     $store->notifications = array(
@@ -72,7 +75,7 @@ namespace {
     $fail('failed notification is retryable with backoff', $store->notifications[1]->state === 'retry' && $store->notifications[1]->attempt_count === 1 && $store->notifications[1]->next_attempt_at !== null);
     $second = $service->dispatchPending(10);
     $fail('the retry converges without resending the sent row', $second['sent'] === 1 && $store->notifications[1]->state === 'sent' && count($sent) === 3);
-    $fail('notification body carries the Persian presentation date', str_contains($sent[0][2], 'آبان') && !str_contains($sent[0][2], 'November'));
+    $fail('notification body follows the Gregorian default when no calendar is stored', str_contains($sent[0][2], '2026-11-05 18:30') && !str_contains($sent[0][2], 'آبان'));
     $third = $service->dispatchPending(10);
     $fail('no notification is emitted twice after convergence', $third['sent'] === 0 && count($sent) === 3);
 

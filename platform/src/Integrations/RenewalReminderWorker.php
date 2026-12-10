@@ -5,6 +5,7 @@ use Delnavazan\Platform\Core\Application\IntegrationSettingsService;
 use Delnavazan\Platform\Core\Application\NotificationSuppressionGuard;
 use Delnavazan\Platform\Core\Application\OperationalNotificationReceipt;
 use Delnavazan\Platform\Core\Application\PortalNotificationRecorder;
+use Delnavazan\Platform\Core\Support\CalendarPreference;
 use Delnavazan\Platform\Integrations\Notifications\DelnavazanEmailRenderer;
 use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppConfiguration;
 use Delnavazan\Platform\Integrations\Notifications\NotificationCatalogue;
@@ -162,7 +163,7 @@ final class RenewalReminderWorker {
         $name=trim((string)($row->display_name??''));
         $course=trim((string)($row->course_name_fa??''));
         if($course==='')$course=trim((string)($row->course_name_en??''));
-        $termEnd=self::formatDate((string)($row->term_end_utc??''),(string)($row->timezone??''),(string)($row->calendar_preference??''),$locale);
+        $termEnd=self::formatDate((string)($row->term_end_utc??''),(string)($row->timezone??''),(string)($row->calendar_preference??''));
         $portalUrl=home_url('/student-portal/');
         $paymentUrl=add_query_arg('portal-view','payments',$portalUrl);
         return array(
@@ -232,11 +233,11 @@ final class RenewalReminderWorker {
         return array('subject'=>'دلنوازان · یادآوری تمدید ترم','body'=>$body);
     }
 
-    private static function formatDate(string $utc,string $timezone,string $calendar,string $locale):string{
+    private static function formatDate(string $utc,string $timezone,string $calendar):string{
         $timestamp=strtotime(trim($utc).' UTC');
         if(!$timestamp)return '';
         try{$zone=new \DateTimeZone($timezone!==''?$timezone:'UTC');}catch(\Throwable){$zone=new \DateTimeZone('UTC');}
-        $calendar=in_array($calendar,array('persian','gregorian'),true)?$calendar:($locale==='fa-IR'?'persian':'gregorian');
+        $calendar=CalendarPreference::resolve($calendar);
         if($calendar==='persian'&&class_exists('IntlCalendar')){
             try{
                 $persian=\IntlCalendar::createInstance($zone,'@calendar=persian');

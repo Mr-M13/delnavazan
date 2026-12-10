@@ -1,6 +1,7 @@
 <?php
 $root=dirname(__DIR__);
 require_once $root.'/src/Integrations/RenewalReminderWorker.php';
+require_once $root.'/src/Core/Support/CalendarPreference.php';
 use Delnavazan\Platform\Integrations\RenewalReminderWorker;
 
 function dzn_renewal_expect(?array $actual,?int $days,string $label):void{
@@ -50,5 +51,13 @@ dzn_renewal_expect(RenewalReminderWorker::intervalForTerm('2026-11-01 04:00:00',
 // The same instant can be 14 days away in one student timezone and not in another.
 if(RenewalReminderWorker::intervalForTerm('2026-12-24 21:00:00','UTC','2026-12-10')===null)throw new RuntimeException('UTC date should be 14 days before the end');
 if(RenewalReminderWorker::intervalForTerm('2026-12-24 21:00:00','Asia/Tehran','2026-12-10')!==null)throw new RuntimeException('Tehran date should not be 14 days before the end for this instant');
+
+// An automatic or blank calendar follows the portal's Gregorian presentation instead of a locale.
+$formatDate=new ReflectionMethod(RenewalReminderWorker::class,'formatDate');
+$formatDate->setAccessible(true);
+foreach(array('auto','') as $automatic){
+    $rendered=(string)$formatDate->invoke(null,'2026-12-24 20:00:00','Asia/Tehran',$automatic);
+    if(!str_contains($rendered,'December')||str_contains($rendered,'دی'))throw new RuntimeException('renewal calendar must stay Gregorian for an automatic preference');
+}
 
 echo "renewal reminder timing unit passed\n";

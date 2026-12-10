@@ -4,6 +4,7 @@ namespace Delnavazan\Platform\Integrations;
 use Delnavazan\Platform\Core\Application\BookingNotificationRecipient;
 use Delnavazan\Platform\Core\Application\BookingNotificationRelevance;
 use Delnavazan\Platform\Core\Support\BrandIdentity;
+use Delnavazan\Platform\Core\Support\CalendarPreference;
 
 require_once __DIR__ . '/PostIntroSurveyWorker.php';
 use Delnavazan\Platform\Core\Application\CanonicalContinuationRule;
@@ -251,15 +252,12 @@ final class BookingStudentNotificationWorker {
     }
 
     /**
-     * The recipient's explicit calendar preference wins. `auto` (or an older blank value) follows
-     * the recipient's language: Persian readers see the Persian calendar and everyone else Gregorian.
+     * The Student sees the Persian calendar only when they explicitly selected it. `auto`, a blank
+     * value or a missing Student row follows the portal's Gregorian presentation; the recipient's
+     * locale never changes the calendar.
      */
     private static function calendarPreference(object $row):string{
-        $preference=strtolower(trim((string)($row->student_calendar??'')));
-        if(in_array($preference,array('persian','gregorian'),true))return $preference;
-        $locale=trim((string)($row->student_locale??''));
-        if($locale==='')$locale=trim((string)($row->student_language??''));
-        return str_starts_with(strtolower($locale),'fa')?'persian':'gregorian';
+        return CalendarPreference::resolve($row->student_calendar??'');
     }
 
     private static function formatWhen(string $startsAtUtc,string $endsAtUtc,string $timezone,string $calendar):string{

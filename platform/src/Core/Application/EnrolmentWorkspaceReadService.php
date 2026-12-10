@@ -674,6 +674,36 @@ final class EnrolmentWorkspaceReadService {
         return array_slice($options, 0, $limit);
     }
 
+    /**
+     * The historical enrolments that can be retired.
+     *
+     * `enrolmentOptions()` only lists legacy rows that can still take a class (a live Term, an
+     * assigned Teacher and remaining allocation), which is exactly what a blocked conversion is
+     * not. Retirement needs the row itself, whatever its Term or allocation state, so it is read
+     * straight from the enrolment with nothing but the record model and the archive flag deciding.
+     *
+     * @return array<int,object>
+     */
+    public function historicalEnrolmentOptions(int $limit = 300): array {
+        $this->requireAny(array('dzn_manage_lessons', 'dzn_manage_enrolments'));
+        global $wpdb;
+        $limit = max(1, min(400, $limit));
+        return $wpdb->get_results($wpdb->prepare(
+            "SELECT e.id,e.reference_code,e.schedule_timezone,e.student_id,e.course_id,
+                    'legacy_phase1' record_model,e.status enrolment_status,
+                    COALESCE(NULLIF(s.display_name,''),'Student') student_name,
+                    COALESCE(NULLIF(c.name_en,''),c.name_fa,'') course_name,
+                    COALESCE(NULLIF(teacher.display_name,''),NULLIF(teacher.english_name,''),teacher.persian_name,'') teacher_name
+             FROM {$this->p}enrolments e
+             INNER JOIN {$this->p}students s ON s.id=e.student_id
+             LEFT JOIN {$this->p}courses c ON c.id=e.course_id
+             LEFT JOIN {$this->p}teachers teacher ON teacher.id=e.teacher_id
+             WHERE e.record_model='legacy_phase1' AND e.archived_at IS NULL
+             ORDER BY s.display_name ASC, e.id DESC LIMIT %d",
+            $limit
+        )) ?: array();
+    }
+
     /** @return array<string,mixed>|null */
     public function classDetail(int $lessonId): ?array {
         $this->requireAny(array('dzn_manage_lessons', 'dzn_manage_canonical_lessons', 'dzn_manage_enrolments'));

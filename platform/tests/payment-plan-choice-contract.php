@@ -111,5 +111,16 @@ $contains($migration, array(
     "WHERE id=%d AND state='active' AND expires_at=%s",
     "o.state='issued' AND o.expires_at>%s",
 ), 'the legacy-window upgrade must extend only live holds and their live offers');
+$contains($migration, array(
+    "'continuation_reservation'",
+    'canonical_continuation.reservation_window_verified',
+    'canonical_continuation_five_week_window_verified',
+), 'a partial extension must recover its audit evidence without repeating it');
+$auditTypes = array();
+preg_match_all("/'aggregate_type'\\s*=>\\s*'([^']+)'/", $migration, $auditTypes);
+$assert($auditTypes[1] !== array(), 'the migration must keep its audited aggregate types discoverable');
+foreach (array_unique($auditTypes[1]) as $auditType) {
+    $assert(strlen($auditType) <= 32, 'platform_audit_events.aggregate_type is varchar(32), got ' . $auditType);
+}
 
 echo "Payment plan choice contract passed\n";

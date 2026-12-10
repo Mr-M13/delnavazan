@@ -450,6 +450,193 @@ final class AcademyIntroCommandService {
         );
     }
 
+    /**
+     * Replace one introduction with a new one at a time the administrator agreed with the Student.
+     *
+     * The operator names only the Teacher, the local date, the time and the timezone; submitting
+     * the form is the attestation, so no separate evidence upload exists. The command cancels the
+     * live confirmation through the booking lifecycle authority, closes an unpaid post-intro plan
+     * so no stale payment link survives, then books the replacement through the ordinary creation
+     * authority. Nothing is deleted: the previous introduction keeps its cancellation history and
+     * one audit event names the replacement. An introduction whose plan already holds money or an
+     * accepted settlement is refused, because rebooking it could charge the Student twice.
+     *
+     * @return array<string,mixed>
+     */
+    public function rebook(int $requestId, int $confirmationId, int $confirmationVersion, int $teacherId, string $localDate, string $localTime, string $timezone): array {
+        self::requireAll(self::OVERRIDE_CAPS);
+        if ($requestId < 1 || $teacherId < 1) throw new \InvalidArgumentException('Choose an introduction and a Teacher');
+        if ($confirmationVersion < 1) throw new \InvalidArgumentException('A current booking confirmation version is required');
+        global $wpdb;
+        $actor = (int) get_current_user_id();
+        if ($actor < 1) throw new \RuntimeException('Unauthorized');
+        $request = $wpdb->get_row($wpdb->prepare(
+            "SELECT * FROM {$this->p}booking_requests WHERE id=%d AND privacy_erased_at IS NULL",
+            $requestId
+        ));
+        if (!$request) throw new \InvalidArgumentException('Introductory booking not found');
+        $studentId = (int) ($request->student_id ?? 0);
+        $courseId = (int) ($request->selected_intro_course_id ?? 0);
+        if ($studentId < 1) throw new \InvalidArgumentException('Resolved Student required');
+        if ($courseId < 1) throw new \InvalidArgumentException('The introduction has no selected instrument course to rebook');
+        $reference = trim((string) ($request->reference_code ?? ''));
+        $now = gmdate('Y-m-d H:i:s');
+
+        // Refuse before anything moves: a plan that already recorded money is an escalated case,
+        // not a rebooking.
+        $this->assertRebookable($requestId);
+
+        $confirmation = (new BookingTeacherResponseRepository())->confirmation($confirmationId);
+        $startsAtUtc = $confirmation ? (string) $confirmation->starts_at_utc : '';
+        $cancelled = false;
+        if ($confirmation
+            && (int) $confirmation->booking_request_id === $requestId
+            && $startsAtUtc > $now
+            && in_array((string) $confirmation->state, array('confirmed', 'awaiting_payment', 'pending_projection', 'retryable', 'awaiting_conference'), true)
+        ) {
+            $this->lifecycle->cancel(
+                $requestId,
+                'admin',
+                'superseded_by_rebook',
+                'academy-rebook-cancel:' . $requestId . ':' . $confirmationId . ':' . $confirmationVersion . ':' . $actor,
+                $confirmationId,
+                $confirmationVersion
+            );
+            $cancelled = true;
+        } else {
+            // The introduction already happened: close the continuation instead of cancelling a
+            // class that cannot be cancelled.
+            $lessonId = $this->introLessonId($requestId);
+            if ($lessonId > 0) {
+                try {
+                    (new CanonicalContinuationService())->stopContinuationAsAdministrator(
+                        $lessonId,
+                        array(
+                            'evidence_channel' => 'staff_record',
+                            'evidence_at' => $now,
+                            'evidence_reference' => 'academy-rebook:' . ($reference !== '' ? $reference : (string) $requestId),
+                        ),
+                        'academy-rebook-continuation:' . $requestId . ':' . $actor
+                    );
+                    $cancelled = true;
+                } catch (\Throwable $e) {
+                    if (trim($e->getMessage()) !== 'continuation_already_stopped' && trim($e->getMessage()) !== 'continuation_case_not_found') throw $e;
+                }
+            }
+        }
+
+        $planClosed = $this->closeUnpaidPlan($requestId);
+
+        $result = $this->create(
+            $studentId,
+            $courseId,
+            $teacherId,
+            $localDate,
+            $localTime,
+            $timezone,
+            trim('Rebooked introduction ' . ($reference !== '' ? $reference : '#' . $requestId) . ' with the Student.'),
+            'other_verified',
+            'academy-rebook:' . $requestId,
+            $now,
+            'academy-rebook:' . $requestId . ':' . $teacherId . ':' . hash('sha256', $localDate . '|' . $localTime . '|' . $timezone)
+        );
+
+        $newRequestId = (int) ($result['request_id'] ?? 0);
+        $newReference = (string) ($result['request_reference'] ?? '');
+        $this->auditRebook($requestId, $newRequestId, $teacherId, $localDate, $localTime, $timezone, $cancelled, $planClosed, $actor, $now);
+
+        return $result + array(
+            'message' => 'The introduction was rebooked'
+                . ($newReference !== '' ? ' as ' . $newReference : '')
+                . ($reference !== '' ? ', replacing ' . $reference : '')
+                . '. The previous introduction, its notices and any unpaid payment link were closed; '
+                . 'the new introduction follows the normal confirmation and notice path.',
+        );
+    }
+
+    /** Refuse a rebooking whose introduction already recorded commercial money. */
+    private function assertRebookable(int $requestId): void {
+        $repository = new PostIntroRepository();
+        $preparation = $repository->preparationByBooking($requestId);
+        if (!$preparation) return;
+        $offerId = (int) ($preparation->offer_id ?? 0);
+        if ($offerId < 1) return;
+        $offer = $repository->offer($offerId);
+        if ($offer && ((string) $offer->state === 'accepted' || (string) $offer->state === 'settled')) {
+            throw new \InvalidArgumentException('intro_rebook_payment_exists');
+        }
+        if ($repository->purchaseForOffer($offerId) !== null) {
+            throw new \InvalidArgumentException('intro_rebook_payment_exists');
+        }
+    }
+
+    /**
+     * Close one unpaid post-intro plan so the replacement introduction starts without a live link.
+     *
+     * @return bool whether a commercial plan existed and was closed
+     */
+    private function closeUnpaidPlan(int $requestId): bool {
+        global $wpdb;
+        $repository = new PostIntroRepository();
+        $preparation = $repository->preparationByBooking($requestId);
+        if (!$preparation) return false;
+        $offerId = (int) ($preparation->offer_id ?? 0);
+        if ($offerId > 0) {
+            try {
+                PostIntroSystemActor::run(fn() => (new CommercialOfferService())->expire(
+                    $offerId,
+                    array(
+                        'reason_code' => 'superseded_by_rebook',
+                        'evidence_channel' => 'staff_record',
+                        'evidence_reference' => 'academy-rebook:' . $requestId,
+                        'evidence_at' => gmdate('Y-m-d H:i:s'),
+                    ),
+                    'academy-rebook-offer-' . $requestId
+                ));
+            } catch (\Throwable $e) {
+                // A historical snapshot that is already closed is not a failure.
+                if (trim($e->getMessage()) !== 'commercial_offer_superseded') throw $e;
+            }
+        }
+        $wpdb->update($this->p . 'post_intro_preparations', array(
+            'state' => 'expired',
+            'exception_code' => 'superseded_by_rebook',
+            'exception_detail' => 'Replaced by a rebooked introduction.',
+            'offer_id' => null,
+            'offer_uid' => null,
+            'updated_at' => gmdate('Y-m-d H:i:s'),
+        ), array('id' => (int) $preparation->id));
+        return true;
+    }
+
+    /** Append-only operator evidence for one replacement introduction. */
+    private function auditRebook(int $requestId, int $newRequestId, int $teacherId, string $localDate, string $localTime, string $timezone, bool $cancelled, bool $planClosed, int $actor, string $now): void {
+        global $wpdb;
+        $key = 'academy-rebook:' . $requestId . ':' . $newRequestId . ':' . $teacherId . ':' . $localDate . '|' . $localTime . '|' . $timezone;
+        $digest = hash_hmac('sha256', $key, function_exists('wp_salt') ? wp_salt('dzn_platform_audit') : 'dzn-platform-audit');
+        $inserted = $wpdb->insert($this->p . 'platform_audit_events', array(
+            'aggregate_type' => 'booking_request',
+            'aggregate_id' => $requestId,
+            'event_type' => 'booking_request.intro_rebooked',
+            'actor_type' => 'administrator',
+            'actor_id' => $actor,
+            'reason_code' => 'superseded_by_rebook',
+            'safe_detail' => function_exists('wp_json_encode') ? wp_json_encode(array(
+                'previous_request_id' => $requestId,
+                'replacement_request_id' => $newRequestId,
+                'teacher_id' => $teacherId,
+                'local_date' => $localDate,
+                'local_start_time' => $localTime,
+                'timezone' => $timezone,
+                'confirmation_cancelled' => $cancelled,
+                'unpaid_plan_closed' => $planClosed,
+            )) : json_encode(array('previous_request_id' => $requestId, 'replacement_request_id' => $newRequestId)),
+            'idempotency_key' => $digest,
+            'occurred_at' => $now,
+        ));
+        if ($inserted === false) throw new \RuntimeException('intro_rebook_audit_write_failed');
+    }
+
     /** @return list<array{id:int,name:string,reference:string,email:string,timezone:string}> */
     public static function studentOptions(int $limit = 300): array {
         global $wpdb;

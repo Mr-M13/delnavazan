@@ -42,6 +42,16 @@ $require(!str_contains($controller, "'open'"), 'The retired Open-record handoff 
 foreach (array('create_intro', 'cancel_intro', 'reschedule_intro', 'allocate_intro') as $operation) {
     $require(str_contains($controller, $operation), 'Missing Academy command: ' . $operation);
 }
+// Rebooking replaces one introduction with a new one without inventing any authority.
+$require(str_contains($controller, "'rebook_intro'"), 'Rebook must be a first-class Academy command');
+$require(str_contains($commands, 'function rebook('), 'Rebook must own its command');
+$require(str_contains($commands, 'academy-rebook-cancel:'), 'Rebook must cancel the live confirmation through the lifecycle authority under its own key');
+$require(str_contains($commands, 'intro_rebook_payment_exists'), 'Rebook must refuse an introduction whose plan already holds money');
+$require(str_contains($commands, 'superseded_by_rebook'), 'Rebook must record why the previous introduction and plan were replaced');
+$require(str_contains($commands, 'booking_request.intro_rebooked'), 'Rebook must write its own audit evidence');
+$require(str_contains($view, 'data-dzn-academy-open="rebook"') && str_contains($view, 'id="dzn-academy-rebook"'), 'The Academy row must offer the rebook dialog');
+$require(!str_contains($commands, 'DELETE FROM') && !str_contains($commands, 'wp_delete_post'), 'Rebook must archive by state, never delete the previous introduction');
+
 // Three continuation commands on a completed introduction, each through its existing authority.
 foreach (array('start_enrolment', 'resend_payment_link', 'decline_continuation') as $operation) {
     $require(str_contains($controller, $operation), 'Missing completed-introduction command: ' . $operation);

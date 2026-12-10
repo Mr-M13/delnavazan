@@ -22,6 +22,8 @@ final class AcademyTabController {
     /** Operator sentences for Academy command refusals that can reach this controller. */
     private const REFUSAL_SENTENCES = array(
         'intro_lesson_not_allocatable' => 'Only a confirmed or active introduction can be allocated to another Teacher.',
+        'intro_rebook_payment_exists' => 'That introduction already holds a payment, so it cannot be rebooked. Resolve the payment first, then book a new introduction.',
+        'intro_rebook_audit_write_failed' => 'The rebooking evidence could not be saved, so the introduction was not replaced.',
         'intro_allocation_audit_write_failed' => 'The allocation evidence could not be saved, so the Teacher allocation was not completed.',
         'student_instrument_already_enrolled' => 'The Student already has an active enrolment for that instrument, so another introduction is not created.',
         'student_slot_conflict' => 'The Student already has a class or booking at that time.',
@@ -191,6 +193,16 @@ final class AcademyTabController {
                     );
                 } elseif ($operation === 'allocate_intro') {
                     $result = $commands->allocate($requestId, absint($_POST['teacher_id'] ?? 0), $confirmationId, $confirmationVersion);
+                } elseif ($operation === 'rebook_intro') {
+                    $result = $commands->rebook(
+                        $requestId,
+                        $confirmationId,
+                        $confirmationVersion,
+                        absint($_POST['teacher_id'] ?? 0),
+                        sanitize_text_field((string) ($_POST['local_date'] ?? '')),
+                        sanitize_text_field((string) ($_POST['local_time'] ?? '')),
+                        sanitize_text_field((string) ($_POST['timezone'] ?? ''))
+                    );
                 } else {
                     self::redirect('That introduction action is not available.');
                 }

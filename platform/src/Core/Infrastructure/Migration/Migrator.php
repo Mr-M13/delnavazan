@@ -1476,19 +1476,28 @@ final class Migrator {
 				$updatedOffers=$wpdb->query($wpdb->prepare("UPDATE {$p}commercial_offers SET expires_at=%s,offer_version=offer_version+1,updated_at=%s,updated_by=0 WHERE id IN ({$placeholders}) AND state='issued' AND expires_at IN (%s,%s)",array_merge(array($canonical,$now),$offerIds,array($previous,$legacy))));
 				if($updatedOffers===false)throw new \RuntimeException('Migration operation failed: continuation offer window upgrade');
 			}
-			if($reservationChanged||$offerIds!==array())self::audit_canonical_continuation_window((int)$row->id,$caseId,$current,$canonical,$offerIds,$now);
+			$extended=$reservationChanged||$offerIds!==array();
+			if($extended||$current===$canonical)self::audit_canonical_continuation_window((int)$row->id,$caseId,$current,$canonical,$offerIds,$now,$extended);
 		}
 	}
-	/** One digest-keyed record per extended hold; a repeat never duplicates the evidence. */
-	private static function audit_canonical_continuation_window(int $reservationId,int $caseId,string $from,string $to,array $offerIds,string $occurredAt):void{
+	/**
+	 * One digest-keyed record per extended hold, and one verification record for an already-canonical
+	 * hold that has no extension evidence. The second form recovers a hold whose earlier audit insert
+	 * failed after its reservation deadline had already been committed; a repeat duplicates neither.
+	 */
+	private static function audit_canonical_continuation_window(int $reservationId,int $caseId,string $from,string $to,array $offerIds,string $occurredAt,bool $extended):void{
 		global $wpdb; $p=$wpdb->prefix.'dzn_';
 		$key=hash('sha256','canonical_continuation_five_week_window:'.$reservationId);
-		if($wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}platform_audit_events WHERE idempotency_key=%s",$key))!==null)return;
+		$verifiedKey=hash('sha256','canonical_continuation_five_week_window_verified:'.$reservationId);
+		if($wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}platform_audit_events WHERE idempotency_key IN (%s,%s)",$key,$verifiedKey))!==null)return;
 		$detail='reservation='.$reservationId.';case='.$caseId.';from='.$from.';to='.$to.';offers='.($offerIds===array()?'none':implode(',',$offerIds));
+		if(!$extended)$detail.=';evidence=canonical_window_verified';
+		// aggregate_type is varchar(32): a table name such as canonical_continuation_reservations is too long.
 		$wpdb->insert($p.'platform_audit_events',array(
-			'aggregate_type'=>'canonical_continuation_reservations','aggregate_id'=>$reservationId,'event_type'=>'canonical_continuation.reservation_extended',
+			'aggregate_type'=>'continuation_reservation','aggregate_id'=>$reservationId,
+			'event_type'=>$extended?'canonical_continuation.reservation_extended':'canonical_continuation.reservation_window_verified',
 			'actor_type'=>'system','actor_id'=>null,'reason_code'=>'five_week_payment_window','safe_detail'=>substr($detail,0,190),
-			'idempotency_key'=>$key,'occurred_at'=>$occurredAt,
+			'idempotency_key'=>$extended?$key:$verifiedKey,'occurred_at'=>$occurredAt,
 		));
 		if($wpdb->last_error!=='')throw new \RuntimeException('Migration operation failed: continuation window audit');
 	}

@@ -65,8 +65,8 @@ $need(str_contains($onboarding,'recording-terms'),'teacher onboarding must rende
 $need(str_contains($account,'recording-terms'),'teacher settings must show the accepted terms state');
 
 $need(str_contains($shell,"'recording-choices'"),'Account Settings must render the student choices');
-$need(str_contains($shell,"'recording' => \$model['recording_choices']"),'online enrolment must pass the choices to the post-intro section');
-$need(str_contains($postIntro,"dzn_theme_portal_component( 'recording-choices'"),'the enrolment point must render the notice');
+$need(!preg_match("/dzn_theme_portal_component\( 'post-intro'[^;]*recording/s",$shell),'the post-intro continuation must not repeat the consent already captured at booking');
+$need(!str_contains($postIntro,"dzn_theme_portal_component( 'recording-choices'"),'the continuation card must leave withdrawal to Account Settings instead of re-rendering the notice');
 $need(str_contains($bridge,'RecordingDecisionUiReadService'),'the theme must use the platform read projection');
 $need(str_contains($bridge,"\$model['recording_choices'] = dzn_theme_platform_recording_choices( 'account' )"),'the Account Settings model must actually supply the choices');
 $need(str_contains($bridge,"'recording_terms' => dzn_theme_platform_teacher_recording_terms( 'onboarding' )"),'the Teacher onboarding model must actually supply the terms');

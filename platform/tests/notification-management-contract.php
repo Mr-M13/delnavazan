@@ -177,6 +177,7 @@ $fail('dedupe is a keyed digest', str_contains($inbox, 'hash_hmac(') && str_cont
 $fail('student shell has a bell', str_contains($studentShell, 'dzn-appbar__bell') && str_contains($studentShell, 'dzn-appbar__badge'));
 $fail('teacher shell has a bell', str_contains($teacherShell, 'dzn-tp-appbar__bell') && str_contains($teacherShell, 'dzn-tp-appbar__badge'));
 $fail('student inbox has read state and nonce', str_contains($studentInbox, 'dzn_portal_notification_read') && str_contains($studentInbox, 'dzn_theme_nonce_field'));
-$fail('student inbox never approves a business action', str_contains($studentInbox, 'هیچ اقدام کاری') || str_contains($studentInbox, 'تأیید یا تغییر کلاس'));
+preg_match_all('/name="action" value="([^"]*)"/', $studentInbox, $studentInboxActions);
+$fail('student inbox never approves a business action', array() !== $studentInboxActions[1] && array_diff($studentInboxActions[1], array('dzn_portal_notification_read', 'dzn_portal_notification_read_all')) === array());
 
 echo "Notification management contract passed\n";

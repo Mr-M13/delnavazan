@@ -166,6 +166,19 @@ final class CanonicalContinuationRepository {
      *
      * @return array<int,object>
      */
+    /**
+     * The accepted arrangement that belongs to one introduction's own booking.
+     *
+     * A Student who is rebooked (or introduced twice with the same Teacher and course) owns more
+     * than one accepted arrangement for the same Student/Teacher/Course pair, so the pair alone is
+     * ambiguous. The booking that produced this introduction is the exact identity.
+     */
+    public function acceptedArrangementsForBooking(int $bookingRequestId,int $courseId):array{
+        global $wpdb;
+        if($bookingRequestId<1)return array();
+        return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}accepted_service_arrangements WHERE booking_request_id=%d AND course_id=%d ORDER BY accepted_at,id",$bookingRequestId,$courseId))?:array();
+    }
+
     public function acceptedArrangements(int $studentId,int $teacherId,int $courseId):array{
         global $wpdb;
         return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}accepted_service_arrangements WHERE student_id=%d AND teacher_id=%d AND course_id=%d ORDER BY accepted_at,id",$studentId,$teacherId,$courseId))?:array();

@@ -1479,18 +1479,24 @@ final class Migrator {
 			if($reservationChanged||$offerIds!==array())self::audit_canonical_continuation_window((int)$row->id,$caseId,$current,$canonical,$offerIds,$now);
 		}
 	}
-	/** One digest-keyed record per extended hold; a repeat never duplicates the evidence. */
+	/**
+	 * One digest-keyed record per extended hold; a repeat never duplicates the evidence.
+	 * The aggregate type must fit platform_audit_events.aggregate_type (varchar(32)): an over-long
+	 * value aborts the insert, and because the hold and its offers are already extended at that
+	 * point the deploy fails with a half-applied migration. The shorter label keeps the same
+	 * subject (the reservation, named in aggregate_id and in the detail) inside the ledger width.
+	 */
 	private static function audit_canonical_continuation_window(int $reservationId,int $caseId,string $from,string $to,array $offerIds,string $occurredAt):void{
 		global $wpdb; $p=$wpdb->prefix.'dzn_';
 		$key=hash('sha256','canonical_continuation_five_week_window:'.$reservationId);
 		if($wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}platform_audit_events WHERE idempotency_key=%s",$key))!==null)return;
 		$detail='reservation='.$reservationId.';case='.$caseId.';from='.$from.';to='.$to.';offers='.($offerIds===array()?'none':implode(',',$offerIds));
 		$wpdb->insert($p.'platform_audit_events',array(
-			'aggregate_type'=>'canonical_continuation_reservations','aggregate_id'=>$reservationId,'event_type'=>'canonical_continuation.reservation_extended',
+			'aggregate_type'=>'canonical_continuation_hold','aggregate_id'=>$reservationId,'event_type'=>'canonical_continuation.reservation_extended',
 			'actor_type'=>'system','actor_id'=>null,'reason_code'=>'five_week_payment_window','safe_detail'=>substr($detail,0,190),
 			'idempotency_key'=>$key,'occurred_at'=>$occurredAt,
 		));
-		if($wpdb->last_error!=='')throw new \RuntimeException('Migration operation failed: continuation window audit');
+		if($wpdb->last_error!=='')throw new \RuntimeException('Migration operation failed: continuation window audit: '.$wpdb->last_error);
 	}
 	/** No live hold or issued offer may still carry a window the rule has retired. */
 	private static function verify_canonical_continuation_five_week_window():void{

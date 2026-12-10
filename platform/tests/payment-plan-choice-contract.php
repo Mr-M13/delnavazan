@@ -112,4 +112,13 @@ $contains($migration, array(
     "o.state='issued' AND o.expires_at>%s",
 ), 'the legacy-window upgrade must extend only live holds and their live offers');
 
+// The audit ledger types the aggregate as varchar(32). An over-long value fails the insert after
+// the hold and its offers were already extended, so the deploy aborts with a half-applied
+// migration; the width is therefore a contract, not a review detail.
+$aggregateTypes = array();
+preg_match_all( "/'aggregate_type'\\s*=>\\s*'([^']+)'/", $migration, $aggregateTypes );
+$assert( array() !== $aggregateTypes[1], 'migration audit writes must stay visible to this contract' );
+foreach ( $aggregateTypes[1] as $aggregateType ) $assert( strlen( $aggregateType ) <= 32, 'a migration audit aggregate type must fit platform_audit_events.aggregate_type: ' . $aggregateType );
+$assert( substr_count( $migration, "'aggregate_type'=>'canonical_continuation_hold'" ) === 1, 'the five-week extension audit must use an aggregate type the ledger can store' );
+
 echo "Payment plan choice contract passed\n";

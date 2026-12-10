@@ -177,10 +177,7 @@ final class CommercialOfferService {
             do_action('dzn_phase_2a2r1_after_obligation_insert',$offerId);
             if($instalmentDueAt!==null&&$instalmentDuePolicyVersion!==null){
                 $policy=$this->repository->policyVersion('INSTALMENT_DUE_DATE_POLICY',$instalmentDuePolicyVersion);
-                $approved=$policy&&CommercialValidator::policyValid($policy)&&$policy->policy_value!==null
-                    &&(($policy->value_type==='weeks'&&(string)$policy->policy_value==='1')
-                        ||($policy->value_type==='duration'&&(string)$policy->policy_value==='604800'));
-                if(!$approved)throw new \InvalidArgumentException('instalment_due_date_policy_invalid');
+                if(!$this->instalmentPolicyApproved($policy))throw new \InvalidArgumentException('instalment_due_date_policy_invalid');
                 $this->repository->insertOfferPolicy(array(
                     'uid'=>Identifier::uid(),'offer_id'=>$offerId,'policy_key'=>(string)$policy->policy_key,
                     'policy_version'=>(int)$policy->policy_version,
@@ -534,10 +531,7 @@ final class CommercialOfferService {
             }
             if($instalmentDueAt!==null&&$instalmentPolicyVersion!==null){
                 $policy=$this->repository->policyVersion('INSTALMENT_DUE_DATE_POLICY',$instalmentPolicyVersion);
-                $approved=$policy&&CommercialValidator::policyValid($policy)&&$policy->policy_value!==null
-                    &&(($policy->value_type==='weeks'&&(string)$policy->policy_value==='1')
-                        ||($policy->value_type==='duration'&&(string)$policy->policy_value==='604800'));
-                if(!$approved)throw new \InvalidArgumentException('instalment_due_date_policy_invalid');
+                if(!$this->instalmentPolicyApproved($policy))throw new \InvalidArgumentException('instalment_due_date_policy_invalid');
                 $this->repository->insertOfferPolicy(array(
                     'uid'=>Identifier::uid(),'offer_id'=>$newOfferId,'policy_key'=>(string)$policy->policy_key,
                     'policy_version'=>(int)$policy->policy_version,
@@ -858,6 +852,23 @@ final class CommercialOfferService {
         $offer=$this->repository->offer((int)$command->result_id);
         if(!$offer)throw new \RuntimeException('Contaminated commercial promotion result');
         return $this->promotionResult($offer,true);
+    }
+
+    /**
+     * Prove the stored second-instalment policy row is the approved one-week lead.
+     *
+     * The settings card has recorded this policy both as a typed number of weeks and, historically,
+     * as the reference text "1 week". Both mean the same approved deadline; every other shape and
+     * every other lead fails closed rather than silently moving an instalment deadline.
+     */
+    private function instalmentPolicyApproved(?object $policy): bool {
+        if(!$policy||!CommercialValidator::policyValid($policy)||$policy->policy_value===null)return false;
+        $type=(string)$policy->value_type;
+        $value=(string)$policy->policy_value;
+        if($type==='weeks')return $value==='1';
+        if($type==='duration')return $value==='604800';
+        if($type==='policy_reference')return InstalmentDeadlinePolicy::referenceSeconds($value)===InstalmentDeadlinePolicy::LEAD_SECONDS;
+        return false;
     }
 
     private function replayChangePlan(object $command,string $payload):array{

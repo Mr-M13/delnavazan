@@ -483,7 +483,7 @@ final class PostIntroContinuationService {
                 $this->expire($preparation);
                 throw new \InvalidArgumentException('post_intro_invitation_expired');
             }
-            if (in_array($message, array('plan_choice_conflict', 'plan_change_unavailable', 'plan_quote_stale', 'plan_quote_required', 'plan_unavailable', 'plan_selection_in_progress', 'instalment_due_date_policy_invalid', 'instalment_due_date_schedule_unavailable', 'post_intro_promotion_invalid', 'post_intro_promotion_already_applied', 'post_intro_promotion_offer_closed', 'post_intro_promotion_rate_limited', 'post_intro_promotion_unavailable'), true)) {
+            if (in_array($message, array('plan_choice_conflict', 'plan_change_unavailable', 'plan_quote_stale', 'plan_quote_required', 'plan_unavailable', 'plan_selection_in_progress', 'instalment_due_date_policy_invalid', 'instalment_due_date_schedule_unavailable', 'post_intro_promotion_invalid', 'post_intro_promotion_already_applied', 'post_intro_promotion_offer_closed', 'post_intro_promotion_rate_limited', 'post_intro_promotion_unavailable', 'legacy_review_required', 'source_integrity_conflict', 'source_not_final'), true)) {
                 throw $error;
             }
             // A committed idempotent command or a concurrent winner is not a review exception.

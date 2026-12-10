@@ -94,3 +94,17 @@ foreach (array(array('2 weeks', 1209600), array('14 days', 1209600), array('3 da
     if ($referenceSeconds($case[0]) !== $case[1]) throw new RuntimeException('A reference duration must be parsed exactly: ' . $case[0]);
 }
 if ($referenceSeconds('two weeks') !== null || $referenceSeconds('') !== null) throw new RuntimeException('An unparseable reference must never invent a deadline');
+
+// The offer authority proves the stored policy row itself before it writes the deadline onto an
+// offer; that gate must read the same reference spelling, or a two-instalment plan refuses even
+// though the resolver understands it.
+$offers = $read('src/Core/Application/CommercialOfferService.php');
+$contains($offers, array(
+    'private function instalmentPolicyApproved(',
+    "\$type==='policy_reference'",
+    'InstalmentDeadlinePolicy::referenceSeconds($value)===InstalmentDeadlinePolicy::LEAD_SECONDS',
+), 'The offer authority must read the recorded reference policy as the approved lead time');
+if (substr_count($offers, '$this->instalmentPolicyApproved($policy)') !== 2) {
+    throw new RuntimeException('Both the issue and the plan-change paths must prove the instalment policy through the one gate');
+}
+unset($offers);

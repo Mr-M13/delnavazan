@@ -309,6 +309,8 @@ $assert(str_contains($portalFunctions, 'function dzn_theme_post_intro_status_mes
 $assert(str_contains($continuation, "\$retryableStatus . ':' . \$reasonCode"), 'a retryable refusal must carry the rule that stopped it, never a bare retry');
 $assert(str_contains($studentController, 'post_intro_code') && str_contains($studentController, 'sanitize_key(substr($message, strlen('), 'the controller must forward the refusal reference instead of discarding it');
 $assert(str_contains($portalFunctions, 'function dzn_theme_post_intro_status_reference') && str_contains($studentShell, 'dzn_theme_post_intro_status_reference()'), 'the shell notice must show the refusal reference so a silent retry is diagnosable');
+$assert(str_contains($continuation, "'legacy_review_required', 'source_integrity_conflict', 'source_not_final'"), 'a conversion that needs academy review must never be answered with a retry');
+$assert(str_contains($studentController, "'post_intro_academy_review_required'") && str_contains($portalFunctions, "'post_intro_academy_review_required'"), 'the academy-review refusal must reach the Student with its own copy');
 $contains($teacherCard, array('dzn_post_intro_outcome', 'delivered', 'student_no_show', 'teacher_cancelled'), 'the Teacher card must record the real outcome');
 $contains($teacherHome, array("dzn_theme_teacher_portal_component( 'post-intro-outcomes'"), 'the Teacher portal must include the outcome control');
 $contains($teacherController, array('resolve(\'teacher\')', 'recordTeacherOutcome'), 'the Teacher outcome must be Teacher-owned');

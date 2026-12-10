@@ -58,6 +58,10 @@ final class PostIntroContinuationController {
             // The place hold lapsed with the offer window: the plan can no longer be paid and the
             // Student needs the academy, not a generic failure message.
             'continuation_reservation_expired' => 'post_intro_invitation_expired',
+            // The canonical conversion refuses while a pre-canonical (historical) enrolment still
+            // exists for the same Student, Course and Teacher. Only the academy can resolve that,
+            // so "please try again" would loop the Student forever.
+            'legacy_review_required', 'source_integrity_conflict', 'source_not_final' => 'post_intro_academy_review_required',
             default => 'post_intro_unavailable',
         };
     }

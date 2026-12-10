@@ -133,6 +133,8 @@ expiry).
 
 The claimed owner can lift that boundary for troubleshooting with «فعال‌سازی دسترسی کامل» in the banner. In full access every state-changing request is allowed as the person's own action and recorded as a `support_view.write` audit event; the mode change itself is recorded as `support_view.full_access` or `support_view.read_only`. Full access never opens `wp-admin` screens — only `wp-admin/admin-post.php`, which the portal's own forms submit to. Read-only is the default for every new view, the banner button restores it, and the 30-minute bound still applies.
 
+On a phone the banner is tall enough to cover a third of the screen, so the chevron folds it to one small arrow at the top of the portal for the rest of that tab's view. The arrow reopens the bar, where the mode switch and Exit live; it stays dark in read-only and turns red in full access, a refused action reopens the full warning, and Exit or a mode change shows the bar expanded again on the next screen. The bar is never removed from the page, and the read-only boundary is unaffected — it is enforced server-side by `SupportViewRequestGuard`, not by the banner.
+
 The permission is `administration.support.view`; it maps to the WordPress
 `manage_options` capability and can never be granted to a delegated role.
 

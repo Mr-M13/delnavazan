@@ -131,6 +131,15 @@ $bannerCssEnd = strpos( $themeSession, '</style>' );
 $fullGuard  = false !== $bannerCssEnd ? strpos( $themeSession, 'if ( $full ) {', $bannerCssEnd ) : false;
 $fail( str_contains( $themeSession, 'dzn_theme_support_view_assets( $full )' ) && false !== $fullGuard && false !== $inertCss && false !== $autoReload && $fullGuard < $inertCss && $fullGuard < $autoReload, 'Full access must print no inert CSS and no automatic reload: the full-mode guard after the banner styles must precede both, or the controls stay greyed out' );
 $fail( str_contains( $themeSession, 'data-dzn-support-allow' ) && str_contains( $themeSession, "closest('nav')" ), 'Navigation must stay usable while actions are inert' );
+/* The banner is sticky and, on a phone, its warning lines cover a third of the
+   screen. It must fold to one small arrow — never disappear — so the operator
+   can reopen the mode switch and Exit without losing the bar entirely. */
+$fail( str_contains( $themeSession, 'data-dzn-support-toggle' ) && str_contains( $themeSession, 'aria-expanded' ), 'The banner must offer a fold control that carries its expanded state' );
+$fail( str_contains( $themeSession, 'dzn-support-view-banner__open' ) && str_contains( $themeSession, 'data-dzn-support-toggle' ), 'A folded banner must leave one small arrow that reopens it' );
+$fail( str_contains( $themeSession, 'dznSupportViewCollapsed' ) && str_contains( $themeSession, 'sessionStorage' ), 'A folded banner must stay folded across the portal screens in this tab' );
+$fail( preg_match( '/\.dzn-support-view-banner\.is-collapsed[^{}]*\{[^}]*display:none[^}]*\}/', $themeSession, $collapsedRule ) === 1 && ! str_contains( $collapsedRule[0], '__exit' ), 'A folded banner must hide the bar body and keep Exit reachable' );
+$fail( str_contains( $themeSession, 'window.dznSupportViewExpand' ), 'A refused action must reopen the folded banner so its warning is seen' );
+$fail( str_contains( $themeSession, '@media (max-width:640px)' ), 'The banner must shrink its padding and type on a phone' );
 $fail( preg_match_all( "/'reason'\\s*=>\\s*dzn_theme_platform_portal_read_reason\\(\\)/", $bridge ) >= 2, 'Both portal state models must carry the read refusal code' );
 $fail( str_contains( $bridge, 'dzn_theme_platform_portal_read_reason( $reason )' ) && str_contains( $bridge, 'dzn_theme_platform_portal_read_reason( \'\' )' ), 'Every portal read must publish its refusal code, and clear it on success' );
 $fail( str_contains( $portalModel, 'dzn_theme_platform_portal_read_reason()' ), 'The Student safe-state rebuild must keep the refusal code for the support copy' );

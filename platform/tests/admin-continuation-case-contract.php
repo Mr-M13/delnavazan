@@ -93,4 +93,11 @@ if (strpos($service, 'recordedIntroBooking') === false || strpos($repository, 'f
     $fail('an ended or cancelled introduction must still be closable through its recorded booking');
 }
 
+// A rebooked introduction legitimately owns a second accepted arrangement for the same
+// Student/Teacher/Course pair. The booking that produced the introduction is the exact identity,
+// so it is resolved first instead of failing closed on the pair-wide count.
+if (strpos($service, 'acceptedArrangementsForBooking') === false || strpos($repository, 'function acceptedArrangementsForBooking') === false) {
+    $fail('a rebooked introduction must resolve its own booking arrangement before the pair-wide ambiguity is raised');
+}
+
 fwrite(STDOUT, "PASS: administrator continuation case bootstrap is wired to the canonical records\n");

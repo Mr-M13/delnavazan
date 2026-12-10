@@ -424,8 +424,11 @@ final class CanonicalContinuationService {
         }
         // Accepted-arrangement lineage is optional and must never be chosen by insertion id: exactly
         // one candidate for this Student/Teacher/Course is authoritative; several are ambiguous and
-        // therefore fail closed.
-        $arrangements=$this->repository->acceptedArrangements((int)$lesson->student_id,(int)$lesson->teacher_id,$ongoingCourseId);
+        // therefore fail closed. This introduction's own booking is the exact identity, and a
+        // rebooked introduction legitimately owns a second arrangement for the same pair, so the
+        // booking-scoped candidate is preferred before the pair-wide ambiguity is raised.
+        $arrangements=$this->repository->acceptedArrangementsForBooking((int)($lesson->booking_request_id??0),$ongoingCourseId);
+        if(!$arrangements)$arrangements=$this->repository->acceptedArrangements((int)$lesson->student_id,(int)$lesson->teacher_id,$ongoingCourseId);
         if(count($arrangements)>1)throw new \InvalidArgumentException('continuation_arrangement_ambiguous');
         if(count($arrangements)===1)$arrangementId=(int)$arrangements[0]->id;
         $id=$this->repository->insertCase(array(

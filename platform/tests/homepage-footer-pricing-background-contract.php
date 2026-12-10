@@ -91,6 +91,19 @@ $check( 'footer text meets AA on turquoise', $contrast( '#ffffff', '#104a4d' ) >
 $check( 'on-dark text meets AA on turquoise', $contrast( '#fffdf8', '#104a4d' ) >= 4.5 );
 $check( 'saffron price meets AA on turquoise', $contrast( '#d4ab4f', '#104a4d' ) >= 4.5 );
 
+/* 5. Homepage tuition ledger: two payment shapes, one price authority. */
+$instalment_label_rule = $rule( '.dzn-story__price .dzn-price-ledger__plan--instalment .dzn-price-ledger__plan-label', $css );
+$full_label_rule       = $rule( '.dzn-story__price .dzn-price-ledger__plan--full .dzn-price-ledger__plan-label', $css );
+$full_amount_rule      = $rule( '.dzn-story__price .dzn-price-ledger__amount', $css );
+$check( 'homepage ledger leads with the two-instalment plan', str_contains( $pattern, 'dzn-price-ledger__plan--instalment' ) && str_contains( $pattern, 'data-dzn-pricing-instalment' ) );
+$check( 'homepage ledger keeps the full-term plan as the second row', str_contains( $pattern, 'dzn-price-ledger__plan--full' ) && str_contains( $pattern, 'data-dzn-pricing-amount' ) );
+$check( 'homepage ledger states the regional term scope and the 12-session online term', str_contains( $pattern, 'شهریه برای یک ترم، برای همهٔ دوره‌ها' ) && str_contains( $pattern, '۱۲ جلسهٔ آنلاین خصوصی' ) );
+$check( 'the instalment amount is read from the pricing authority', str_contains( $pricing_script, 'instalmentDisplayPersian' ) );
+$check( 'the visitor browser never halves a price', ! preg_match( '~/[[:space:]]*2\b|0\.5[[:space:]]*\*~', $pricing_script ) );
+$check( 'the instalment label is the louder row', str_contains( $instalment_label_rule, 'font-weight' ) && str_contains( $instalment_label_rule, 'clamp(' ) );
+$check( 'the full-term label and amount are the quieter row', str_contains( $full_label_rule, 'rgb(255 253 248 / .72)' ) && str_contains( $full_amount_rule, 'rgb(255 253 248 / .72)' ) );
+$check( 'the payment trust card names both payment shapes', str_contains( $pattern, 'پرداخت کامل ترم یا در دو قسط' ) );
+
 if ( $failures ) {
 	throw new RuntimeException( 'Homepage footer/pricing background contract failed: ' . implode( '; ', $failures ) );
 }

@@ -1,6 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Core\Application\Finance\Pricing;
 
+use Delnavazan\Platform\Core\Application\CommercialMoney;
 use Delnavazan\Platform\Core\Application\CommercialRule;
 use Delnavazan\Platform\Core\Application\Finance\FinanceIdempotency;
 use Delnavazan\Platform\Core\Application\Finance\FinanceSupport;
@@ -78,6 +79,10 @@ final class RegionalPricingService {
         foreach (RegionalPricingRule::REGIONS as $code => $currency) {
             $row = $active[$code] ?? null;
             $label = RegionalPricingRule::REGION_LABELS[$code] ?? array('fa' => $code, 'en' => $code);
+            // The two-instalment plan splits the standard term price exactly, using the same
+            // deterministic decomposition as the commercial authority. Presentation never divides
+            // a price in the browser.
+            $instalmentMinor = $row === null ? null : CommercialMoney::splitTwo((int) $row['standard_amount_minor'])[0];
             $regions[$code] = array(
                 'label' => $label['fa'],
                 'labelEn' => $label['en'],
@@ -86,6 +91,9 @@ final class RegionalPricingService {
                 'amount' => $row['standard_amount_minor'] ?? null,
                 'display' => $row ? PricingMoney::format((int) $row['standard_amount_minor'], $currency, false) : '',
                 'displayPersian' => $row ? PricingMoney::format((int) $row['standard_amount_minor'], $currency, true) : '',
+                'instalmentAmount' => $instalmentMinor,
+                'instalmentDisplay' => $instalmentMinor === null ? '' : PricingMoney::format($instalmentMinor, $currency, false),
+                'instalmentDisplayPersian' => $instalmentMinor === null ? '' : PricingMoney::format($instalmentMinor, $currency, true),
                 'introductoryMode' => $row['introductory_mode'] ?? RegionalPricingRule::INTRO_FREE,
                 'introductoryAmountMinor' => $row['introductory_amount_minor'] ?? null,
                 'introductoryLabel' => $row

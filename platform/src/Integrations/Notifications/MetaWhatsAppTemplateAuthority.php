@@ -33,8 +33,10 @@ final class MetaWhatsAppTemplateAuthority {
         $status=strtoupper((string)$evidence['status']);
         if($status==='REJECTED'||$status==='DISABLED'||$status==='PAUSED')return $this->result(self::NOT_APPROVED,$name,$language,'','Meta reports the template as '.$status.'.',null);
         if($status!=='APPROVED')return $this->result(self::NOT_APPROVED,$name,$language,'','Meta has not approved the template yet ('.$status.').',null);
-        if(strtoupper((string)$evidence['category'])!==$definition['category']){
-            return $this->result(self::CONTRACT_MISMATCH,$name,$language,'','Meta reports the template category as '.(string)$evidence['category'].'; the reviewed contract requires '.$definition['category'].'.',null);
+        $reportedCategory=strtoupper((string)$evidence['category']);
+        $acceptedCategories=array_map('strtoupper',(array)($definition['accepted_categories']??array($definition['category'])));
+        if(!in_array($reportedCategory,$acceptedCategories,true)){
+            return $this->result(self::CONTRACT_MISMATCH,$name,$language,'','Meta reports the template category as '.(string)$evidence['category'].'; the reviewed contract requires '.implode(' or ',$acceptedCategories).'.',null);
         }
         if($evidence['parameter_count']!==count($definition['variable_order'])){
             return $this->result(self::CONTRACT_MISMATCH,$name,$language,'','The approved Meta body has '.$evidence['parameter_count'].' parameters; the local event requires '.count($definition['variable_order']).'.',null);

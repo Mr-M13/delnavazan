@@ -32,4 +32,14 @@ if($authority->resolve('payment.failed.student','fa-IR')['state']!==MetaWhatsApp
 if($authority->resolve('booking.new.teacher','fa-IR')['state']!==MetaWhatsAppTemplateAuthority::NOT_ALLOWLISTED)throw new RuntimeException('teacher events must never resolve on WhatsApp');
 $authority->store($evidence);
 if($authority->resolve('lesson.reminder.student','en')['state']!==MetaWhatsAppTemplateAuthority::MAPPED)throw new RuntimeException('English reviewed template must map');
+$transition=$evidence;
+$transition['dzn_term_renewal_today_v1|fa']['category']='MARKETING';
+$transition['dzn_term_renewal_today_v1|en']['category']='MARKETING';
+$authority->store($transition);
+if($authority->resolve('renewal.reminder_due.student','fa-IR')['state']!==MetaWhatsAppTemplateAuthority::MAPPED)throw new RuntimeException('the reviewed renewal-due transition must stay usable while category review is pending');
+if($authority->resolve('renewal.reminder_due.student','en')['state']!==MetaWhatsAppTemplateAuthority::MAPPED)throw new RuntimeException('the reviewed English renewal-due transition must stay usable while category review is pending');
+$strict=$evidence;$strict['dzn_class_reminder_v1|fa']['category']='MARKETING';$authority->store($strict);
+if($authority->resolve('lesson.reminder.student','fa-IR')['state']!==MetaWhatsAppTemplateAuthority::CONTRACT_MISMATCH)throw new RuntimeException('Marketing must not be accepted for a non-transition event');
+$foreign=$evidence;$foreign['dzn_term_renewal_today_v1|fa']['category']='AUTHENTICATION';$authority->store($foreign);
+if($authority->resolve('renewal.reminder_due.student','fa-IR')['state']!==MetaWhatsAppTemplateAuthority::CONTRACT_MISMATCH)throw new RuntimeException('an unreviewed category must fail closed');
 echo "Meta WhatsApp template authority unit passed\n";

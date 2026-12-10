@@ -595,7 +595,7 @@ final class PoliciesController {
         if('POST'!==strtoupper((string)($_SERVER['REQUEST_METHOD']??'')))wp_die('Method not allowed','Delnavazan',array('response'=>405));
         if(!current_user_can('dzn_manage_commercial_policies'))wp_die('Forbidden','Delnavazan',array('response'=>403));
         check_admin_referer(self::ACTION_COMMERCIAL_POLICY);
-        $types=array('INTRO_BOOKING_HORIZON'=>'weeks','MANUAL_RENEWAL_SLOT_GUARANTEE_WEEKS'=>'weeks','AUTOMATIC_RENEWAL_CHARGE_LEAD_TIME'=>'duration','PAYMENT_RECOVERY_POLICY'=>'policy_reference','INSTALMENT_DUE_DATE_POLICY'=>'policy_reference');
+        $types=array('INTRO_BOOKING_HORIZON'=>'weeks','MANUAL_RENEWAL_SLOT_GUARANTEE_WEEKS'=>'weeks','AUTOMATIC_RENEWAL_CHARGE_LEAD_TIME'=>'duration','PAYMENT_RECOVERY_POLICY'=>'policy_reference','INSTALMENT_DUE_DATE_POLICY'=>'weeks');
         $key=sanitize_text_field(wp_unslash((string)($_POST['policy_key']??'')));
         if(!isset($types[$key]))wp_die('Unknown policy','Delnavazan',array('response'=>400));
         $value=sanitize_text_field(wp_unslash((string)($_POST['policy_value']??'')));

@@ -328,5 +328,19 @@ $contains($lifecycleService, array('bool $administratorOverride = false', 'Intro
 $contains($lifecycleService, array('public function closeAsStudentNoShow(', "NO_SHOW_REASON = 'student_no_show'", "'booking_request.intro_student_no_show'", 'reclassifyClosure', 'reclassifyCoordinationCase'), 'The workspace must close a Student no-show through the same authority and reclassify an existing closure in place.');
 $contains($read('src/Admin/View/CoordinationWorkspaceView.php'), array('studentNoShowForm(', "'intro_no_show'", 'Close as Student no-show'), 'The coordination dashboard must expose the close-as-no-show control.');
 $contains($preparationService, array('public function correctOutcome(', 'assertCorrectionScope', 'withdrawIntroLesson', 'booking_request.intro_outcome_corrected'), 'A recorded intro outcome must be correctable inside an audited, pre-continuation boundary.');
+$retirement = $read('src/Core/Application/HistoricalEnrolmentRetirementService.php');
+$assessment = $read('src/Core/Application/EnrolmentConversionAssessment.php');
+$contains($assessment, array('if ($row->archived_at !== null) continue;'), 'A retired historical enrolment must stop blocking the canonical conversion.');
+$contains($retirement, array(
+    'function retire(',
+    "record_model !== 'legacy_phase1'",
+    'historical_enrolment_has_lineage',
+    'historical_enrolment_has_lessons',
+    "'enrolment.historical_retired'",
+    "'archived_at'",
+), 'Retiring a historical enrolment must be an audited archive of a legacy row, never a delete.');
+$notContains($retirement, array('DELETE FROM', 'wp_delete_post'), 'Retiring a historical enrolment must never delete a row.');
+$contains($controller, array("case 'retire_historical_enrolment':", 'HistoricalEnrolmentRetirementService', "'dzn_manage_lessons'"), 'The workspace must dispatch the historical retirement command behind the lessons capability.');
+$contains($view, array('historicalRetirementForm(', 'name="enrolment_id"', 'retire_historical_enrolment', 'Retire historical enrolment'), 'The workspace must offer the historical retirement control in the enrolment dialog.');
 
 echo "Enrolment administration workspace contract passed\n";

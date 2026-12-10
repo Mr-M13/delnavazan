@@ -52,8 +52,11 @@ function dzn_theme_support_view_banner( array $context, string $kind ): void {
 	$return_url = (string) ( $context['return_url'] ?? '' );
 	$full = 'full' === (string) ( $context['mode'] ?? '' );
 	$person = esc_html( 'teacher' === $kind ? 'مدرس' : 'هنرجو' );
-	echo '<div class="dzn-support-view-banner' . ( $full ? ' is-full' : '' ) . '" dir="rtl" data-dzn-support-allow>';
-	echo '<div class="dzn-support-view-banner__inner">';
+	// Close folds the banner to one small arrow instead of hiding it: the arrow
+	// stays at the top of the portal (and turns red in full access), one tap
+	// restores the mode switch and Exit, and a refused action reopens the bar.
+	echo '<div id="dzn-support-view-banner" class="dzn-support-view-banner' . ( $full ? ' is-full' : '' ) . '" dir="rtl" data-dzn-support-allow>';
+	echo '<div class="dzn-support-view-banner__inner" id="dzn-support-view-banner-inner">';
 	echo '<div class="dzn-support-view-banner__text">';
 	echo '<p class="dzn-support-view-banner__title"><strong>نمای پشتیبانی</strong> — ' . esc_html( $name ) . ' <span class="dzn-support-view-banner__tag">' . esc_html( $full ? 'دسترسی کامل' : 'فقط خواندنی' ) . '</span></p>';
 	if ( $full ) {
@@ -68,9 +71,14 @@ function dzn_theme_support_view_banner( array $context, string $kind ): void {
 	echo '<a class="dzn-support-view-banner__refresh" data-dzn-support-allow href="' . esc_url( add_query_arg( array() ) ) . '">به‌روزرسانی</a>';
 	echo \Delnavazan\Platform\Admin\Controller\SupportViewController::modeForm( $context );
 	echo \Delnavazan\Platform\Admin\Controller\SupportViewController::exitForm( $return_url );
+	echo '<button type="button" class="dzn-support-view-banner__toggle" data-dzn-support-toggle aria-expanded="true" aria-controls="dzn-support-view-banner-inner" aria-label="بستن نوار نمای پشتیبانی" title="بستن نوار نمای پشتیبانی"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7.4 14.4 12 9.8l4.6 4.6 1.4-1.4-6-6-6 6z"/></svg></button>';
 	echo '</div>';
 	echo '</div>';
+	echo '<button type="button" class="dzn-support-view-banner__open" data-dzn-support-toggle aria-expanded="false" aria-controls="dzn-support-view-banner-inner" aria-label="باز کردن نوار نمای پشتیبانی" title="باز کردن نوار نمای پشتیبانی"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7.4 9.6 12 14.2l4.6-4.6 1.4 1.4-6 6-6-6z"/></svg></button>';
 	echo '</div>';
+	// Restore the folded state before the rest of the portal paints, so a screen
+	// that is already closed does not flash the full bar on every navigation.
+	echo '<script>(function(){try{if(window.sessionStorage.getItem("dznSupportViewCollapsed")!=="1"){return;}var b=document.getElementById("dzn-support-view-banner");if(b){b.classList.add("is-collapsed");}}catch(e){}})();</script>';
 	dzn_theme_support_view_assets( $full );
 }
 
@@ -100,7 +108,57 @@ function dzn_theme_support_view_assets( bool $full = false ): void {
 	.dzn-support-view-banner__exit:hover{background:#fde68a}
 	.dzn-support-view-banner__mode{background:#f59e0b;color:#0f172a}
 	.dzn-support-view-banner__mode.is-full{background:#ef4444;color:#fff}
+	.dzn-support-view-banner__toggle,.dzn-support-view-banner__open{display:flex;align-items:center;justify-content:center;border:0;border-radius:.35rem;background:#334155;color:#f8fafc;width:2.25rem;height:2.25rem;padding:0;font-family:inherit;cursor:pointer}
+	.dzn-support-view-banner__toggle:hover,.dzn-support-view-banner__open:hover{background:#475569}
+	.dzn-support-view-banner__open{display:none;margin:.5rem;border-radius:999px;background:#0f172a;box-shadow:0 .15rem .5rem rgba(15,23,42,.35)}
+	.dzn-support-view-banner.is-full .dzn-support-view-banner__open{background:#b91c1c}
+	.dzn-support-view-banner.is-collapsed{position:static;background:transparent;border:0}
+	.dzn-support-view-banner.is-collapsed .dzn-support-view-banner__inner{display:none}
+	.dzn-support-view-banner.is-collapsed .dzn-support-view-banner__open{display:flex}
+	@media (max-width:640px){
+		.dzn-support-view-banner__inner{padding:.55rem .75rem;gap:.5rem}
+		.dzn-support-view-banner__title{font-size:.92rem}
+		.dzn-support-view-banner__hint{font-size:.78rem;line-height:1.5}
+		.dzn-support-view-banner__actions{gap:.45rem}
+		.dzn-support-view-banner__exit,.dzn-support-view-banner__mode{padding:.4rem .6rem;font-size:.82rem}
+	}
 	</style>
+	<script>
+	(function(){
+		var banner=document.getElementById('dzn-support-view-banner');
+		if(!banner){return;}
+		var key='dznSupportViewCollapsed';
+		var buttons=banner.querySelectorAll('[data-dzn-support-toggle]');
+		function persist(state){
+			try{
+				if(state){window.sessionStorage.setItem(key,'1');}
+				else{window.sessionStorage.removeItem(key);}
+			}catch(e){}
+		}
+		function paint(state){
+			banner.classList.toggle('is-collapsed',state);
+			Array.prototype.forEach.call(buttons,function(button){
+				button.setAttribute('aria-expanded',state?'false':'true');
+			});
+		}
+		// A refused action calls this: the operator must see the banner that
+		// explains why nothing happened, so a closed bar reopens and stays open.
+		window.dznSupportViewExpand=function(){paint(false);persist(false);};
+		Array.prototype.forEach.call(buttons,function(button){
+			button.addEventListener('click',function(){
+				var state=!banner.classList.contains('is-collapsed');
+				paint(state);
+				persist(state);
+			});
+		});
+		paint(banner.classList.contains('is-collapsed'));
+		// Exit and the mode switch are real state changes: show the full warning
+		// for whatever this browser lands on next.
+		Array.prototype.forEach.call(banner.querySelectorAll('.dzn-support-view-mode,.dzn-support-view-exit'),function(form){
+			form.addEventListener('submit',function(){persist(false);});
+		});
+	})();
+	</script>
 	<?php
 	if ( $full ) {
 		// Full access is a real session: no blockers and no automatic reload, which
@@ -122,6 +180,7 @@ function dzn_theme_support_view_assets( bool $full = false ): void {
 		var toast=root.querySelector('.dzn-support-view-banner__toast');
 		var timer=null;
 		function tell(){
+			if(window.dznSupportViewExpand){window.dznSupportViewExpand();}
 			if(!toast){return;}
 			toast.hidden=false;
 			if(timer){clearTimeout(timer);}

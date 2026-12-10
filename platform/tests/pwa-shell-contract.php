@@ -51,6 +51,7 @@ $expect( false !== strpos( $shell, "'application/manifest+json; charset=utf-8'" 
 $expect( false !== strpos( $shell, "'text/javascript; charset=utf-8'" ), 'The worker must use a JavaScript media type.' );
 $expect( false !== strpos( $shell, "'no-cache, max-age=0, must-revalidate'" ), 'Both shell resources must revalidate on every release.' );
 $expect( false !== strpos( $shell, "'X-Content-Type-Options: nosniff'" ), 'The shell responses must not be sniffed.' );
+$expect( false !== strpos( $shell, 'status_header( 200 );' ), 'The shell must replace the unresolved WordPress 404 with an explicit 200.' );
 $expect( false !== strpos( $shell, "'display' => 'standalone'" ), 'The manifest must declare a standalone display.' );
 $expect( false !== strpos( $shell, "'lang' => 'fa-IR'" ), 'The manifest must declare the public language.' );
 $expect( false !== strpos( $shell, "'dir' => 'rtl'" ), 'The manifest must declare the public direction.' );
@@ -88,5 +89,12 @@ $expect( array( 192, 192 ) === $dimensions( $root . '/assets/pwa/icon-192.png' )
 $expect( array( 512, 512 ) === $dimensions( $root . '/assets/pwa/icon-512.png' ), 'icon-512.png must be 512x512.' );
 $expect( array( 512, 512 ) === $dimensions( $root . '/assets/pwa/icon-maskable-512.png' ), 'icon-maskable-512.png must be 512x512.' );
 $expect( array( 180, 180 ) === $dimensions( $root . '/assets/pwa/apple-touch-icon.png' ), 'apple-touch-icon.png must be 180x180.' );
+
+/* The production package must ship the shell assets, not only their PHP route. */
+$deploy = $read( $repo . '/deployment/production-deploy.sh' );
+$expect( 1 === preg_match( '/readonly -a PLATFORM_PATHS=\((.*?)\)\s*readonly -a THEME_PATHS/s', $deploy, $platform_paths ), 'The production package path list must stay discoverable.' );
+foreach ( array( 'platform/delnavazan-platform.php', 'platform/src', 'platform/content', 'platform/assets' ) as $path ) {
+	$expect( false !== strpos( $platform_paths[1], $path ), 'The production package must include ' . $path . '.' );
+}
 
 echo "PWA shell contract passed\n";

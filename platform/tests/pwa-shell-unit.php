@@ -1,0 +1,120 @@
+<?php
+/**
+ * The installable app shell: manifest shape, cache versioning and worker text.
+ *
+ * Runs without WordPress. WP entry points are stubbed so the Platform class can
+ * be exercised as the pure surface it is.
+ */
+
+define( 'DZN_PLATFORM_VERSION', '0.1.0' );
+define( 'DZN_PLATFORM_BUILD_ID', 'test-build' );
+define( 'DZN_PLATFORM_FILE', dirname( __DIR__ ) . '/delnavazan-platform.php' );
+define( 'DZN_PLATFORM_DIR', dirname( __DIR__ ) . '/' );
+
+$GLOBALS['dzn_test_home_url'] = 'https://delnavazan.com';
+$GLOBALS['dzn_test_actions']  = array();
+$GLOBALS['dzn_test_filter']   = null;
+
+function add_action( $hook, $callback, $priority = 10, $accepted_args = 1 ) {
+	$GLOBALS['dzn_test_actions'][] = array( $hook, $callback, $priority );
+}
+
+function home_url( $path = '' ) {
+	return rtrim( $GLOBALS['dzn_test_home_url'], '/' ) . $path;
+}
+
+function plugins_url( $path = '', $file = '' ) {
+	return 'https://delnavazan.com/wp-content/plugins/delnavazan-platform/' . $path;
+}
+
+function wp_parse_url( $url, $component = -1 ) {
+	return parse_url( $url, $component );
+}
+
+function wp_json_encode( $data, $options = 0, $depth = 512 ) {
+	return json_encode( $data, $options, $depth );
+}
+
+function apply_filters( $hook, $value ) {
+	return null === $GLOBALS['dzn_test_filter'] ? $value : $GLOBALS['dzn_test_filter'];
+}
+
+function get_theme_file_path( $path = '' ) {
+	return '';
+}
+
+require dirname( __DIR__ ) . '/src/Pwa/PwaShell.php';
+
+use Delnavazan\Platform\Pwa\PwaShell;
+
+$fail = static function ( $condition, $message ) {
+	if ( ! $condition ) {
+		throw new RuntimeException( $message );
+	}
+};
+
+/* Manifest: a root-scoped, standalone, RTL install. */
+$manifest = PwaShell::manifest();
+$fail( '/' === $manifest['start_url'], 'The manifest must start at the site root' );
+$fail( '/' === $manifest['scope'], 'The manifest scope must cover the site root' );
+$fail( 'standalone' === $manifest['display'], 'The installed app must open standalone' );
+$fail( 'fa-IR' === $manifest['lang'] && 'rtl' === $manifest['dir'], 'The manifest must keep Persian RTL semantics' );
+$fail( PwaShell::THEME_COLOR === $manifest['theme_color'], 'The manifest must publish the brand theme colour' );
+$fail( PwaShell::BACKGROUND_COLOR === $manifest['background_color'], 'The manifest must publish the brand background' );
+$fail( false === $manifest['prefer_related_applications'], 'The install must prefer the web app, not a store listing' );
+
+$fail( 3 === count( $manifest['icons'] ), 'The manifest must carry the 192, 512 and maskable icons' );
+$sizes = array();
+foreach ( $manifest['icons'] as $icon ) {
+	$fail( 0 === strpos( $icon['src'], 'https://delnavazan.com/wp-content/plugins/delnavazan-platform/assets/pwa/' ), 'Icon URLs must stay on the site origin' );
+	$fail( 'image/png' === $icon['type'], 'Icons must be PNG' );
+	$sizes[ $icon['sizes'] . ':' . $icon['purpose'] ] = true;
+}
+$fail( isset( $sizes['192x192:any'], $sizes['512x512:any'], $sizes['512x512:maskable'] ), 'Icon sizes and purposes must match the install contract' );
+
+/* The same shell must work from a subdirectory install. */
+$GLOBALS['dzn_test_home_url'] = 'https://example.test/academy';
+$fail( '/academy/' === PwaShell::homePath(), 'A subdirectory install must scope to its own home path' );
+$fail( 'https://example.test/academy/manifest.webmanifest' === PwaShell::manifestUrl(), 'The manifest URL must follow the home path' );
+$fail( 'https://example.test/academy/sw.js' === PwaShell::serviceWorkerUrl(), 'The worker URL must follow the home path' );
+$GLOBALS['dzn_test_home_url'] = 'https://delnavazan.com';
+
+/* Worker source: version substitution and the network-only boundary. */
+$source = PwaShell::serviceWorkerSource();
+$fail( false === strpos( $source, '__DZN_PWA_CACHE_VERSION__' ), 'The worker must never serve its placeholder' );
+$fail( false !== strpos( $source, "const CACHE_VERSION = '" . PwaShell::cacheVersion() . "';" ), 'The worker must carry the computed cache version' );
+$fail( 1 === preg_match( "/const CACHE_VERSION = '([a-f0-9]{12})';/", $source ), 'The cache version must be a 12-character digest' );
+$fail( $source === PwaShell::serviceWorkerSource(), 'The worker source must be stable across requests' );
+
+foreach ( array( '/wp-admin/', '/wp-login.php', '/wp-json/', '/admin-post.php', '/admin-ajax.php', '/login/', '/dashboard/', '/student-portal/', '/teacher-portal/', '/teacher-invitation/', '/student-account-claim/', '/admin-operations/', '/music-classroom/' ) as $private ) {
+	$fail( false !== strpos( $source, "'" . $private . "'" ), 'The worker must keep this route network-only: ' . $private );
+}
+$fail( false !== strpos( $source, 'function isPublicAsset' ), 'The worker must classify cacheable public assets explicitly' );
+$fail( false !== strpos( $source, "'/wp-content/themes/'" ) && false !== strpos( $source, "'/wp-content/plugins/'" ) && false !== strpos( $source, "'/wp-includes/'" ), 'The worker must cache shipped theme, plugin and core assets' );
+$fail( false === strpos( $source, "'/wp-content/uploads/'" ), 'The worker must never cache learner uploads' );
+$fail( false !== strpos( $source, "cacheControl.indexOf('no-store')" ), 'The worker must honour the site no-store contract' );
+$fail( false !== strpos( $source, 'SKIP_WAITING' ), 'The worker must accept the reviewed update hand-off' );
+$fail( false !== strpos( $source, 'self.clients.claim()' ), 'The first worker must take control without a second navigation' );
+$fail( false !== strpos( $source, 'caches.delete' ), 'The worker must delete superseded shell caches' );
+
+/* Cache invalidation is filterable for tests and emergency resets. */
+$GLOBALS['dzn_test_filter'] = 'forced-version';
+$fail( 'forced-version' === PwaShell::cacheVersion(), 'The cache version must be filterable' );
+$GLOBALS['dzn_test_filter'] = null;
+
+/* Registration stays on the request boundary WordPress already uses. */
+PwaShell::register();
+$registered = false;
+foreach ( $GLOBALS['dzn_test_actions'] as $action ) {
+	if ( 'template_redirect' === $action[0]
+		&& is_array( $action[1] )
+		&& PwaShell::class === $action[1][0]
+		&& 'serve' === $action[1][1]
+		&& 0 === $action[2] ) {
+		$registered = true;
+	}
+}
+$fail( $registered, 'The app shell must be served before any theme rendering' );
+$fail( method_exists( PwaShell::class, 'serve' ), 'The app shell must expose its request handler' );
+
+echo "PWA shell unit passed\n";

@@ -95,6 +95,7 @@ $activeEnrolment->preparation_enrolment_lifecycle = 'current';
 $require($convertedEnrolment->invoke(null, $activeEnrolment, 'preparation') === true, 'A current, paid enrolment is a conversion');
 
 // Presentation: requested columns, in-page commands and the collapsed history.
+$require(str_contains($view, "if (\$withLapsed) echo self::sortHead('lapsed', 'Lapsed', \$sort);"), 'The Lapsed column must show only where it is asked for, never on New introductions');
 foreach (array(
     'student' => 'Student',
     'intake' => 'Intake date',

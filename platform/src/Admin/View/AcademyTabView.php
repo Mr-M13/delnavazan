@@ -270,9 +270,9 @@ TXT;
         }
         echo '<div class="dzn-academy-tablewrap" role="region" aria-label="' . esc_attr($title) . '" tabindex="0"><table class="dzn-academy-table">';
         echo '<caption class="screen-reader-text">' . esc_html($title) . '. Use the column headers to sort.</caption>';
-        self::introHead($sort);
+        self::introHead($sort, $key === 'completed');
         echo '<tbody>';
-        foreach ($rows as $row) self::introRow($row, $academyZone, $withActions, $canCancel, $canOverride, $key === 'completed', $completion);
+        foreach ($rows as $row) self::introRow($row, $academyZone, $withActions, $canCancel, $canOverride, $key === 'completed', $completion, $key === 'completed');
         echo '</tbody></table></div></section>';
     }
 
@@ -287,26 +287,26 @@ TXT;
         }
         echo '<div class="dzn-academy-tablewrap" role="region" aria-label="Not converted introductions" tabindex="0"><table class="dzn-academy-table">';
         echo '<caption class="screen-reader-text">Not converted introductions. Use the column headers to sort.</caption>';
-        self::introHead($sort);
+        self::introHead($sort, true);
         echo '<tbody>';
-        foreach ($rows as $row) self::introRow($row, $academyZone, false, false, false);
+        foreach ($rows as $row) self::introRow($row, $academyZone, false, false, false, false, array(), true);
         echo '</tbody></table></div></div></details>';
     }
 
-    private static function introHead(array $sort = array()): void {
+    private static function introHead(array $sort = array(), bool $withLapsed = false): void {
         echo '<thead><tr>';
         echo self::sortHead('student', 'Student', $sort);
         echo self::sortHead('intake', 'Intake date', $sort);
         echo self::sortHead('instrument', 'Instrument', $sort);
         echo self::sortHead('teacher', 'Teacher', $sort);
         echo self::sortHead('time', 'Booked time', $sort);
-        echo self::sortHead('lapsed', 'Lapsed', $sort);
+        if ($withLapsed) echo self::sortHead('lapsed', 'Lapsed', $sort);
         echo '<th scope="col"><span class="screen-reader-text">Actions</span></th>';
         echo '</tr></thead>';
     }
 
     /** @param array<string,mixed> $row */
-    private static function introRow(array $row, string $academyZone, bool $withActions, bool $canCancel = false, bool $canOverride = false, bool $completed = false, array $completion = array()): void {
+    private static function introRow(array $row, string $academyZone, bool $withActions, bool $canCancel = false, bool $canOverride = false, bool $completed = false, array $completion = array(), bool $withLapsed = false): void {
         $studentReference = (string) ($row['student_reference'] ?? '');
         if ($studentReference === '') $studentReference = (string) ($row['request_reference'] ?? '');
         $teacherReference = (string) ($row['teacher_reference'] ?? '');
@@ -339,7 +339,7 @@ TXT;
                 array('Academy', $academyZone),
             )
         ) . '</td>';
-        echo '<td data-label="Lapsed" class="dzn-academy-num">' . self::lapsed((string) ($row['ends_at_utc'] ?? '')) . '</td>';
+        if ($withLapsed) echo '<td data-label="Lapsed" class="dzn-academy-num">' . self::lapsed((string) ($row['ends_at_utc'] ?? '')) . '</td>';
         echo '<td data-label="Action" class="dzn-academy-action-cell">' . ($withActions ? ($completed ? self::completedActions($row, $completion, $canOverride) : self::introActions($row, $academyZone, $canCancel, $canOverride)) : '<span class="dzn-academy-muted" aria-label="No action available">—</span>') . '</td>';
         echo '</tr>';
     }

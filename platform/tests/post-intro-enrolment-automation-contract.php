@@ -451,5 +451,8 @@ $contains($studentController, array('plan_change_unavailable'), 'the controller 
 $contains($studentShell, array('$payable_intro', "dzn_theme_portal_component( 'post-intro'"), 'the billing screen must render the pending registration plan chooser where the Student looks for it');
 $contains($portalBridge, array('A pending post-intro payment is a bill too'), 'the billing model must carry the pending post-intro card');
 $contains($preparation, array('RegionalPricingRule::supportsCountry(', '$repository->studentCountry('), 'an empty contact-snapshot country must fall back to the Student profile country before the USD default');
+$contains($continuation, array('offerWindowLapsed(', 'releaseLapsedOffer(', "'reason_code' => 'offer_window_lapsed'"), 'a lapsed unpaid plan window must be expired and re-quoted, never re-offered as a plan that cannot be paid');
+$contains($continuation, array("!in_array((string) \$existing->state, array('issued', 'accepted'), true)"), 'a re-adopted offer must be a live revision, never a lapsed or superseded row');
+$contains($studentController, array("'continuation_reservation_expired' => 'post_intro_invitation_expired'"), 'a lapsed place hold must reach the Student as an actionable invitation-expired message, not an unknown error');
 
 echo "Post-intro enrolment automation contract passed.\n";

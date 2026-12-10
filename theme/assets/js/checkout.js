@@ -131,6 +131,17 @@
 		if (plan === 'two_instalments' && Number(row.obligation_sequence) === 2) return 'سررسید: پیش از شروع جلسهٔ ۷';
 		return '';
 	}
+	function deadlineLabel(offer) {
+		const expires = String(offer.offer_expires_at || '');
+		if (!expires) return '';
+		const at = new Date(expires.replace(' ', 'T') + 'Z');
+		if (isNaN(at.getTime())) return '';
+		try {
+			return new Intl.DateTimeFormat('fa-IR', { year: 'numeric', month: 'long', day: 'numeric' }).format(at);
+		} catch (error) {
+			return expires;
+		}
+	}
 	function stateBadge(row, lapsed) {
 		if (row.payment_state === 'paid') {
 			return row.term_paid ? ['تسویه شد', 'success'] : ['پرداخت شد', 'success'];
@@ -170,6 +181,8 @@
 		section.appendChild(heading);
 		const meta = [];
 		if (Number(first.committed_sessions) > 0) meta.push('تعداد جلسات: ' + faDigits(first.committed_sessions));
+		const deadline = deadlineLabel(first);
+		if (deadline) meta.push('مهلت پرداخت: ' + deadline);
 		if (Number(first.outstanding_minor) > 0) meta.push('مانده: ' + formatAmount(first.outstanding_minor, first.offer_currency));
 		if (meta.length) addText(section, 'p', 'dzn-checkout__plan-meta', meta.join(' · '));
 		group.rows.forEach(function (row) {

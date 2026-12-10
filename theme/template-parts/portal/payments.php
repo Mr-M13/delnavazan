@@ -16,6 +16,10 @@ $show_summary = ! isset( $args['show_summary'] ) || ! empty( $args['show_summary
 $checkout_enabled = ! empty( $payments['checkout_enabled'] );
 $disabled = 'disabled' === (string) ( $payments['state'] ?? '' );
 $unavailable = 'unavailable' === (string) ( $payments['state'] ?? ( $checkout_enabled ? 'ok' : 'unavailable' ) );
+$lapsed = 'lapsed' === (string) ( $payments['state'] ?? '' );
+$detail = trim( (string) ( $payments['detail'] ?? '' ) );
+$cta = trim( (string) ( $payments['cta'] ?? '' ) );
+$deadline = trim( (string) ( $payments['deadline'] ?? '' ) );
 $status = trim( (string) ( $payments['status'] ?? '' ) );
 $payable = false;
 foreach ( $items as $item ) {
@@ -39,6 +43,7 @@ $history_labels = array(
 	'refunded' => 'بازپرداخت شده',
 	'outstanding' => 'در انتظار پرداخت',
 	'overdue' => 'سررسید گذشته',
+	'lapsed' => 'منقضی شده',
 	'open' => 'بازپرداخت — در بررسی',
 	'review_required' => 'بازپرداخت — نیازمند تصمیم',
 	'resolved' => 'بازپرداخت — تکمیل شده',
@@ -55,7 +60,7 @@ $render_history = static function ( array $rows ) use ( $format_history_money, $
 		$kind = (string) ( $row['kind'] ?? '' );
 		$status = (string) ( $row['status'] ?? '' );
 		$amount = $format_history_money( (int) ( $row['amount_minor'] ?? 0 ), (string) ( $row['currency'] ?? '' ) );
-		$title = 'refund' === $kind ? 'بازپرداخت' : ( 'outstanding' === $kind ? 'قسط در انتظار پرداخت' : 'پرداخت' );
+		$title = 'refund' === $kind ? 'بازپرداخت' : ( 'outstanding' === $kind ? ( ! empty( $row['lapsed'] ) ? 'قسط پرداخت‌نشدهٔ طرح منقضی‌شده' : 'قسط در انتظار پرداخت' ) : 'پرداخت' );
 		$meta = array();
 		if ( '' !== (string) ( $row['course'] ?? '' ) ) { $meta[] = (string) $row['course']; }
 		if ( (int) ( $row['instalment'] ?? 0 ) > 0 ) { $meta[] = 'قسط ' . (int) $row['instalment']; }
@@ -66,7 +71,7 @@ $render_history = static function ( array $rows ) use ( $format_history_money, $
 		echo '</div>';
 		echo '<span>' . esc_html( $amount ) . '</span>';
 		if ( ! empty( $row['receipt_url'] ) ) { echo '<a href="' . esc_url( (string) $row['receipt_url'] ) . '">' . esc_html__( 'دریافت رسید', 'delnavazan-theme' ) . '</a>'; }
-		echo '<span class="dzn-status dzn-status--muted">' . esc_html( $history_labels[ $status ] ?? $status ) . '</span>';
+		echo '<span class="dzn-payment-history__status">' . esc_html( $history_labels[ $status ] ?? $status ) . '</span>';
 		echo '</div>';
 	}
 	echo '</div>';
@@ -112,6 +117,15 @@ $render_items = static function ( array $rows ): void {
 		<div>
 			<p class="dzn-status-row__label"><?php esc_html_e( 'وضعیت پرداخت ترم', 'delnavazan-theme' ); ?></p>
 			<p><?php echo esc_html( '' !== $status ? $status : 'از منبع معتبر دریافت نشده' ); ?></p>
+			<?php if ( $lapsed && '' !== $detail ) : ?>
+				<p class="dzn-payments__detail"><?php echo esc_html( $detail ); ?></p>
+			<?php endif; ?>
+			<?php if ( $lapsed && '' !== $deadline ) : ?>
+				<p class="dzn-payments__detail"><?php echo esc_html( sprintf( 'مهلت پرداخت این طرح: %s', $deadline ) ); ?></p>
+			<?php endif; ?>
+			<?php if ( $lapsed && '' !== $cta ) : ?>
+				<p class="dzn-payments__detail dzn-payments__cta"><?php echo esc_html( $cta ); ?></p>
+			<?php endif; ?>
 		</div>
 	</div>
 	<?php endif; ?>
@@ -188,7 +202,7 @@ $render_items = static function ( array $rows ): void {
 			<?php endif; ?>
 		</div>
 	<?php else : ?>
-		<?php $render_items( $items ); ?>
+		<?php if ( $items || ! $lapsed ) { $render_items( $items ); } ?>
 	<?php endif; ?>
 	<section class="dzn-payments__history" aria-labelledby="dzn-payment-history-title">
 		<h3 id="dzn-payment-history-title"><?php esc_html_e( 'سابقهٔ پرداخت', 'delnavazan-theme' ); ?></h3>

@@ -106,6 +106,22 @@ $disabled = dzn_theme_platform_student_payments_model( $read, 'Asia/Tehran', fal
 $check( 'valid obligations are not exposed while the flag is off', 'disabled' === $disabled['state'] && empty( $disabled['checkout_enabled'] ) && empty( $disabled['obligations'] ) );
 $check( 'the direct payments model hides obligations until enablement', empty( $disabled['items'] ) );
 $check( 'no obligations is an empty state, not a fake obligation', 'empty' === $empty['state'] && empty( $empty['checkout_enabled'] ) );
+$lapsed_history = array(
+	'state' => 'ok',
+	'items' => array(
+		array(
+			'kind' => 'outstanding', 'status' => 'lapsed', 'lapsed' => true, 'days_unpaid' => 12,
+			'offer_expires_at' => '2026-11-01 00:00:00', 'amount_minor' => 15000, 'currency' => 'EUR',
+			'course' => 'Standard', 'instalment' => 1, 'date' => '', 'receipt_url' => '',
+		),
+	),
+);
+$lapsed = dzn_theme_platform_student_payments_model( array( 'state' => 'ok', 'obligations' => array() ), 'Asia/Tehran', true, $lapsed_history );
+$check( 'a lapsed plan is explained instead of claiming no plan exists', 'lapsed' === $lapsed['state'] && str_contains( $lapsed['status'], 'منقضی' ) && empty( $lapsed['checkout_enabled'] ) );
+$check( 'a lapsed plan states how many days the enrolment stayed unpaid', str_contains( $lapsed['detail'], '۱۲' ) );
+$check( 'a lapsed plan shows the payment deadline', '' !== $lapsed['deadline'] );
+$check( 'a lapsed plan tells the student what to do next', str_contains( $lapsed['cta'], 'آموزشگاه' ) );
+$check( 'history without a lapsed row keeps the plain empty state', 'empty' === $empty['state'] );
 
 /* 3. Schedule ranking keeps the active class first and never invents a join. */
 $now = time();

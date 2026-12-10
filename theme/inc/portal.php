@@ -407,3 +407,17 @@ function dzn_theme_post_intro_status_message() {
 
 	return (string) ( $messages[ $status ] ?? '' );
 }
+
+/**
+ * The rule that refused a retryable continuation, carried beside the calm notice.
+ *
+ * The refusal is internal vocabulary (a snake_case rule name), never a free-text message, so it is
+ * safe to show and it is the only thing that makes a silent retry diagnosable from the screen.
+ */
+function dzn_theme_post_intro_status_reference() {
+	$code = isset( $_GET['post_intro_code'] ) && is_string( $_GET['post_intro_code'] )
+		? sanitize_key( wp_unslash( $_GET['post_intro_code'] ) )
+		: '';
+
+	return (string) preg_match( '/^[a-z0-9_]{1,64}$/', $code ) === 1 ? $code : '';
+}

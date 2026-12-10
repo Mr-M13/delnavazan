@@ -61,10 +61,14 @@ $show_provisioning = 'ok' === $state && $provisioning
 		// is rendered first, above the class list, so a refused payment can never land below the
 		// fold where the Student would see a silent return to the portal.
 		$post_intro_status = 'ok' === $state && function_exists( 'dzn_theme_post_intro_status_message' ) ? dzn_theme_post_intro_status_message() : '';
+		$post_intro_reference = 'ok' === $state && function_exists( 'dzn_theme_post_intro_status_reference' ) ? dzn_theme_post_intro_status_reference() : '';
 		?>
 		<?php if ( '' !== $post_intro_status ) : ?>
 			<div class="dzn-portal-action-status dzn-portal-action-status--warning dzn-portal__status" role="alert" dir="rtl">
 				<p><?php echo esc_html( $post_intro_status ); ?></p>
+				<?php if ( '' !== $post_intro_reference ) : ?>
+					<p class="dzn-portal__status-reference">کد پیگیری: <code><?php echo esc_html( $post_intro_reference ); ?></code></p>
+				<?php endif; ?>
 			</div>
 		<?php endif; ?>
 		<?php if ( $show_provisioning ) : ?>

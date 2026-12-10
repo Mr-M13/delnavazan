@@ -509,6 +509,11 @@ final class PostIntroContinuationService {
             ), true);
             if ($retryable) {
                 $retryState = (int) ($preparation->offer_id ?? 0) > 0 ? 'checkout_pending' : 'prepared';
+                // The Student keeps the calm retry copy, but the refusal itself is not thrown away:
+                // the reason travels with the answer as a short reference so the operator (and the
+                // next investigation) learns which rule stopped it. A generic failure with no code
+                // is what made this defect invisible from the screen for so long.
+                $reasonCode = preg_match('/^[a-z0-9_]{1,64}$/D', trim($message)) === 1 ? trim($message) : 'post_intro_unclassified';
                 $this->repository->updatePreparation((int) $preparation->id, array(
                     'state' => $retryState,
                     'exception_code' => null,
@@ -516,7 +521,8 @@ final class PostIntroContinuationService {
                     'last_attempt_at' => gmdate('Y-m-d H:i:s'),
                     'updated_at' => gmdate('Y-m-d H:i:s'),
                 ));
-                throw new \InvalidArgumentException('post_intro_retryable');
+                $retryableStatus = 'post_intro_retryable';
+                throw new \InvalidArgumentException($retryableStatus . ':' . $reasonCode);
             }
             $code = preg_match('/^[a-z0-9_]{3,64}$/D', $message) === 1 ? $message : 'post_intro_continuation_failed';
             $this->repository->updatePreparation((int) $preparation->id, array(

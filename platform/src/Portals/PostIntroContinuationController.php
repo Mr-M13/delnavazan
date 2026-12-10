@@ -32,12 +32,20 @@ final class PostIntroContinuationController {
             if ($status === 'checkout_pending' && !empty($result['message'])) $status = (string) $result['message'];
             self::redirect($status);
         } catch (\Throwable $error) {
-            self::redirect(self::safeStatus($error));
+            $message = trim($error->getMessage());
+            // A retryable refusal now carries the rule that stopped it. Keep that rule as a short
+            // reference beside the notice: the generic copy stays calm, and the cause is visible.
+            $reference = '';
+            if (str_starts_with($message, 'post_intro_retryable:')) {
+                $reference = sanitize_key(substr($message, strlen('post_intro_retryable:')));
+            }
+            self::redirect(self::safeStatus($error), $reference);
         }
     }
 
     private static function safeStatus(\Throwable $error): string {
         $message = trim($error->getMessage());
+        if (str_starts_with($message, 'post_intro_retryable')) return 'post_intro_retryable';
         return match ($message) {
             'adult_attestation_required', 'guardian_required', 'post_intro_invitation_expired',
             'post_intro_invitation_not_found', 'post_intro_invitation_not_ready', 'checkout_temporarily_unavailable',
@@ -54,10 +62,12 @@ final class PostIntroContinuationController {
         };
     }
 
-    private static function redirect(string $status): void {
+    private static function redirect(string $status, string $reference = ''): void {
         // Land the Student on the payments screen, where the plan card and its status notice are
         // the first thing on the page. The portal home would show the notice below the class list.
-        $url = add_query_arg('post_intro_status', $status, home_url('/student-portal/?portal-view=payments'));
+        $args = array('post_intro_status' => $status);
+        if ($reference !== '') $args['post_intro_code'] = $reference;
+        $url = add_query_arg($args, home_url('/student-portal/?portal-view=payments'));
         wp_safe_redirect($url, 303);
         exit;
     }

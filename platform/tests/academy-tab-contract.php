@@ -79,8 +79,20 @@ $require(!str_contains($service, '->query('), 'The Academy read service must not
 $require(str_contains($service, '$wpdb->prepare('), 'Identifiers and limits must be prepared');
 $require(str_contains($service, 'privacy_erased_at IS NULL'), 'Privacy-erased introductions must never render');
 $require(str_contains($service, 'canonical_continuation_cases'), 'Converted introductions must be detected from the continuation case');
+$require(str_contains($service, "e.lifecycle_state IN ('current','paused')"), 'Academy Enrolments must list paid, running enrolments only');
+$require(!str_contains($service, "e.lifecycle_state IN ('authorised'"), 'A pre-payment authorised enrolment must never appear in Academy Enrolments');
+$require(str_contains($service, 'preparation_enrolment_lifecycle') && str_contains($service, 'continuation_enrolment_lifecycle'), 'Converted detection must read the linked enrolment lifecycle');
+require_once $root . '/src/Core/Application/CanonicalContinuationValidator.php';
+require_once $root . '/src/Core/Application/CanonicalContinuationRule.php';
 require_once $root . '/src/Core/Application/AcademyTabReadService.php';
 $require(\Delnavazan\Platform\Core\Application\AcademyTabReadService::classify(array('converted' => true), '2026-12-08 12:00:00') === 'converted', 'A converted introduction must leave the introduction ledger');
+$convertedEnrolment = new ReflectionMethod(\Delnavazan\Platform\Core\Application\AcademyTabReadService::class, 'convertedEnrolment');
+$convertedEnrolment->setAccessible(true);
+$authorisedEnrolment = (object) array('preparation_enrolment_id' => 7, 'preparation_enrolment_model' => 'canonical_student_course_v1', 'preparation_enrolment_lifecycle' => 'authorised', 'preparation_enrolment_status' => 'canonical');
+$require($convertedEnrolment->invoke(null, $authorisedEnrolment, 'preparation') === false, 'An authorised pre-payment enrolment is not a conversion');
+$activeEnrolment = clone $authorisedEnrolment;
+$activeEnrolment->preparation_enrolment_lifecycle = 'current';
+$require($convertedEnrolment->invoke(null, $activeEnrolment, 'preparation') === true, 'A current, paid enrolment is a conversion');
 
 // Presentation: requested columns, in-page commands and the collapsed history.
 foreach (array(
@@ -144,10 +156,14 @@ $classify = static fn(array $row): string => \Delnavazan\Platform\Core\Applicati
 $base = array('converted' => false, 'intro_outcome' => '', 'preparation_state' => '', 'confirmation_state' => 'confirmed', 'starts_at_utc' => '2026-12-09 10:00:00', 'ends_at_utc' => '2026-12-09 11:00:00', 'continuation_decision' => '', 'teacher_id' => 3);
 $cases = array(
     'converted' => array(array('converted' => true), 'converted'),
-    'delivered waiting payment' => array(array('intro_outcome' => 'delivered', 'preparation_state' => 'prepared'), 'completed'),
+    'delivered waiting payment inside window' => array(array('intro_outcome' => 'delivered', 'preparation_state' => 'prepared', 'ends_at_utc' => '2026-11-15 11:00:00'), 'completed'),
+    'delivered waiting payment after window' => array(array('intro_outcome' => 'delivered', 'preparation_state' => 'prepared', 'ends_at_utc' => '2026-10-01 11:00:00'), 'past'),
+    'delivered waiting payment inside frozen window' => array(array('intro_outcome' => 'delivered', 'preparation_state' => 'prepared', 'ends_at_utc' => '2026-10-01 11:00:00', 'continuation_expires_at' => '2026-12-09 11:00:00'), 'completed'),
+    'delivered waiting payment after frozen window' => array(array('intro_outcome' => 'delivered', 'preparation_state' => 'prepared', 'ends_at_utc' => '2026-11-15 11:00:00', 'continuation_expires_at' => '2026-10-01 11:00:00'), 'past'),
+    'delivered checkout pending after window' => array(array('intro_outcome' => 'delivered', 'preparation_state' => 'checkout_pending', 'ends_at_utc' => '2026-10-01 11:00:00'), 'past'),
+    'delivered payment received after window' => array(array('intro_outcome' => 'delivered', 'preparation_state' => 'payment_received', 'ends_at_utc' => '2026-10-01 11:00:00'), 'completed'),
     'delivered with open continuation' => array(array('intro_outcome' => 'delivered', 'preparation_state' => 'prepared', 'continuation_decision' => 'continue'), 'completed'),
     'delivered with recorded decline' => array(array('intro_outcome' => 'delivered', 'preparation_state' => 'prepared', 'continuation_decision' => 'not_continuing'), 'past'),
-    'delivered payment received' => array(array('intro_outcome' => 'delivered', 'preparation_state' => 'payment_received'), 'completed'),
     'delivered without continuation' => array(array('intro_outcome' => 'delivered'), 'past'),
     'delivered expired continuation' => array(array('intro_outcome' => 'delivered', 'preparation_state' => 'expired'), 'past'),
     'student no show' => array(array('intro_outcome' => 'student_no_show'), 'past'),
@@ -162,5 +178,11 @@ foreach ($cases as $label => [$override, $expected]) {
     $actual = $classify(array_merge($base, $override));
     $require($actual === $expected, 'Bucket for ' . $label . ' must be ' . $expected . ', got ' . $actual);
 }
+
+$expiredStage = \Delnavazan\Platform\Core\Application\AcademyTabReadService::stage(
+    array_merge($base, array('intro_outcome' => 'delivered', 'preparation_state' => 'prepared', 'ends_at_utc' => '2026-10-01 11:00:00')),
+    '2026-12-08 12:00:00'
+);
+$require($expiredStage['key'] === 'not_converted', 'An unpaid introduction past its five-week window must be labelled not converted');
 
 echo "Academy tab contract passed\n";

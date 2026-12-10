@@ -1137,7 +1137,7 @@ final class EnrolmentWorkspaceReadService {
             return array(
                 'utc' => (string) $held['expires_at'],
                 'label' => $this->localLabel((string) $held['expires_at'], $zone),
-                'note' => 'Payment stays open for thirty days after the introductory lesson ends; the first regular lesson is the next weekly class after payment. Reservation ' . (string) $held['state'] . '.',
+                'note' => 'Payment stays open for five weeks after the introductory lesson ends; the first regular lesson is the next weekly class after payment. Reservation ' . (string) $held['state'] . '.',
             );
         }
         if ($postIntro && in_array((string) ($postIntro['state'] ?? ''), array('prepared', 'checkout_pending', 'payment_received'), true)) {

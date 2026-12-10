@@ -2,11 +2,11 @@
 namespace Delnavazan\Platform\Core\Application;
 
 /**
- * Phase 2A.2-Q post-intro continuation rule (owner decisions Q-D1…Q-D12, revised 2026-12-08).
+ * Phase 2A.2-Q post-intro continuation rule (owner decisions Q-D1…Q-D12, revised 2026-12-10).
  *
  * The rule derives the ONE expected first regular class slot from the authoritative introductory
  * occurrence's own wall-clock/timezone provenance — the intro day/time is expected to become the
- * ongoing regular day/time — and gives the Student a thirty-day payment window measured from the
+ * ongoing regular day/time — and gives the Student a five-week payment window measured from the
  * introductory occurrence boundary. The expected slot is a scheduling preference, not a capacity
  * deadline: a later payment keeps the same weekly wall clock and schedules the first regular lesson
  * at the next occurrence after payment. Nothing here creates a Lesson, schedule, Term, payment or
@@ -14,8 +14,10 @@ namespace Delnavazan\Platform\Core\Application;
  */
 final class CanonicalContinuationRule {
     public const RULE_VERSION='canonical_continuation_v1';
-    /** Thirty-day payment window, measured from the authoritative introductory occurrence boundary. */
-    public const HOLD_DAYS=30;
+    /** Five-week payment window, measured from the authoritative introductory occurrence boundary. */
+    public const HOLD_DAYS=35;
+    /** The thirty-day window used before the five-week rule, retained for already-frozen reservations. */
+    public const PREVIOUS_HOLD_DAYS=30;
     public const DECISION_CONTINUE='continue_with_teacher';
     public const DECISION_DIFFERENT_TEACHER='different_teacher';
     public const DECISION_CONTACT_ME='contact_me';
@@ -78,13 +80,22 @@ final class CanonicalContinuationRule {
     }
 
     /**
-     * Frozen payment-window expiry: thirty days after the authoritative introductory occurrence
+     * Frozen payment-window expiry: five weeks after the authoritative introductory occurrence
      * boundary. The expected first regular slot is a scheduling preference and no longer shortens
      * the window; paying later schedules the first lesson at the next occurrence after payment.
      */
     public static function expiresAt(string $introOccurrenceEndUtc):string{
         if(!CanonicalContinuationValidator::utc($introOccurrenceEndUtc))throw new \InvalidArgumentException('continuation_expiry_source_required');
         return gmdate('Y-m-d H:i:s',strtotime($introOccurrenceEndUtc.' UTC')+self::HOLD_DAYS*86400);
+    }
+
+    /**
+     * The previous thirty-day expiry, retained only so reservations frozen before the five-week
+     * window keep validating and reusing their original boundary. New holds must use expiresAt().
+     */
+    public static function previousExpiresAt(string $introOccurrenceEndUtc):string{
+        if(!CanonicalContinuationValidator::utc($introOccurrenceEndUtc))throw new \InvalidArgumentException('continuation_expiry_source_required');
+        return gmdate('Y-m-d H:i:s',strtotime($introOccurrenceEndUtc.' UTC')+self::PREVIOUS_HOLD_DAYS*86400);
     }
 
     /**
@@ -95,6 +106,13 @@ final class CanonicalContinuationRule {
         if(!CanonicalContinuationValidator::utc($introOccurrenceEndUtc)||!CanonicalContinuationValidator::utc($slotStartUtc))throw new \InvalidArgumentException('continuation_expiry_source_required');
         $boundary=gmdate('Y-m-d H:i:s',strtotime($introOccurrenceEndUtc.' UTC')+6*86400);
         return $slotStartUtc<$boundary?$slotStartUtc:$boundary;
+    }
+
+    /** Whether a frozen reservation expiry is valid under the current or an earlier frozen rule. */
+    public static function acceptsFrozenExpiry(string $expiry,string $introOccurrenceEndUtc,string $slotStartUtc):bool{
+        return $expiry===self::expiresAt($introOccurrenceEndUtc)
+            ||$expiry===self::previousExpiresAt($introOccurrenceEndUtc)
+            ||$expiry===self::legacyExpiresAt($introOccurrenceEndUtc,$slotStartUtc);
     }
 
     /** Controlled authority basis for an explicit post-intro first regular slot record. */

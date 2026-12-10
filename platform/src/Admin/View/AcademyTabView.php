@@ -652,7 +652,7 @@ TXT;
     /** @param list<array<string,mixed>> $rows */
     private static function enrolmentSection(array $rows, string $academyZone, array $classActions = array()): void {
         echo '<section class="dzn-academy-section" aria-labelledby="dzn-academy-enrolments-title">';
-        echo '<div class="dzn-academy-section__head"><div><h2 id="dzn-academy-enrolments-title">Enrolments <span class="dzn-academy-count">' . esc_html((string) count($rows)) . '</span></h2><p>Running enrolments and their current Term. Open an enrolment to see every class, its status and the actions for it. A converted introduction appears here and nowhere else.</p></div></div>';
+        echo '<div class="dzn-academy-section__head"><div><h2 id="dzn-academy-enrolments-title">Enrolments <span class="dzn-academy-count">' . esc_html((string) count($rows)) . '</span></h2><p>Paid and running enrolments with their current Term. Open an enrolment to see every class, its status and the actions for it. A payment pending introduction stays in Completed introductions; once payment activates the Term, it appears here and nowhere else.</p></div></div>';
         if (!$rows) {
             echo '<p class="dzn-academy-empty">No running enrolments.</p></section>';
             return;

@@ -11,7 +11,9 @@ namespace Delnavazan\Platform\Core\Application;
  *
  * The introduction sections are mutually exclusive. A request appears in exactly one
  * of Booked, Completed or Past, and a converted request leaves the introduction
- * ledger entirely so the Enrolments section owns it.
+ * ledger entirely so the Enrolments section owns it. A started but unpaid enrolment is
+ * not yet converted: the introduction stays in Completed with its payment state until
+ * verified payment activates the Term or the five-week window closes.
  */
 final class AcademyTabReadService {
     /** Introduction prep states that still belong to the post-intro continuation. */
@@ -61,7 +63,7 @@ final class AcademyTabReadService {
         foreach ($rows as $row) {
             $bucket = self::classify($row, $now);
             if ($bucket === 'converted' || !isset($sections[$bucket])) continue;
-            $row['stage'] = self::stage($row);
+            $row['stage'] = self::stage($row, $now);
             $sections[$bucket][] = $row;
         }
         foreach ($sections as &$section) self::sortNewestFirst($section);
@@ -83,6 +85,9 @@ final class AcademyTabReadService {
         global $wpdb;
         $p = $wpdb->prefix . 'dzn_';
         $limit = max(1, min(1000, $limit));
+        // `authorised` is the pre-payment canonical state created when a Student continues an
+        // introduction. It stays in Completed introductions until verified payment activates the
+        // Term; only a current or paused enrolment is a running Academy enrolment.
         $rows = $wpdb->get_results($wpdb->prepare(
             "SELECT e.id,e.reference_code,e.student_id,e.teacher_id,e.course_id,e.record_model,
                     e.lifecycle_state,e.status,e.created_at,
@@ -104,7 +109,7 @@ final class AcademyTabReadService {
                 AND (
                     (e.record_model='canonical_student_course_v1'
                         AND e.status='canonical'
-                        AND e.lifecycle_state IN ('authorised','current','paused'))
+                        AND e.lifecycle_state IN ('current','paused'))
                     OR
                     (COALESCE(e.record_model,'legacy_phase1')<>'canonical_student_course_v1'
                         AND e.status='active')
@@ -186,7 +191,13 @@ final class AcademyTabReadService {
         }
         $preparation = (string) ($row['preparation_state'] ?? '');
         if ($outcome === 'delivered') {
-            return in_array($preparation, self::ACTIVE_PREPARATION_STATES, true) ? 'completed' : 'past';
+            if (!in_array($preparation, self::ACTIVE_PREPARATION_STATES, true)) return 'past';
+            // An unpaid continuation closes automatically at the same five-week boundary that
+            // expires its reservation. Payment already received or being prepared is never
+            // reclassified as not converted by elapsed time alone.
+            if (in_array($preparation, array('prepared', 'checkout_pending'), true)
+                && self::conversionWindowClosed($row, $now)) return 'past';
+            return 'completed';
         }
         $confirmation = (string) ($row['confirmation_state'] ?? '');
         if ($confirmation === 'cancelled') return 'past';
@@ -200,17 +211,44 @@ final class AcademyTabReadService {
     }
 
     /**
+     * Whether the five-week post-intro continuity window for one row has closed.
+     *
+     * The same frozen rule that expires the continuation reservation decides this, so the
+     * Academy view and the capacity authority cannot disagree about the boundary. A row
+     * without a usable introductory end instant fails open and stays in Completed.
+     *
+     * @param array<string,mixed> $row
+     */
+    private static function conversionWindowClosed(array $row, string $now): bool {
+        // A reservation frozen under the earlier thirty-day rule closes on its own expiry; new
+        // reservations and cases without one follow the current five-week rule.
+        $frozen = trim((string) ($row['continuation_expires_at'] ?? ''));
+        if ($frozen !== '') return $frozen <= $now;
+        $ends = trim((string) ($row['ends_at_utc'] ?? ''));
+        if ($ends === '') return false;
+        try {
+            return CanonicalContinuationRule::expiresAt($ends) <= $now;
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /**
      * @param array<string,mixed> $row
      * @return array{key:string,label:string}
      */
-    public static function stage(array $row): array {
+    public static function stage(array $row, ?string $now = null): array {
+        $now = $now ?? gmdate('Y-m-d H:i:s');
         $outcome = (string) ($row['intro_outcome'] ?? '');
         $preparation = (string) ($row['preparation_state'] ?? '');
         if ($outcome === 'student_no_show') return array('key' => 'no_show', 'label' => 'No show');
         if ($outcome === 'teacher_cancelled') return array('key' => 'teacher_cancelled', 'label' => 'Teacher cancelled');
         if ($outcome === 'student_cancelled') return array('key' => 'student_cancelled', 'label' => 'Student cancelled');
         if ($outcome === 'delivered') {
-            if (in_array($preparation, array('prepared', 'checkout_pending'), true)) return array('key' => 'payment_pending', 'label' => 'Attended · payment pending');
+            if (in_array($preparation, array('prepared', 'checkout_pending'), true)) {
+                if (self::conversionWindowClosed($row, $now)) return array('key' => 'not_converted', 'label' => 'Attended · not converted');
+                return array('key' => 'payment_pending', 'label' => 'Attended · payment pending');
+            }
             if ($preparation === 'payment_received') return array('key' => 'payment_received', 'label' => 'Attended · payment received');
             if (in_array($preparation, array('pending', 'preparing'), true)) return array('key' => 'preparing', 'label' => 'Attended · preparing enrolment');
             if ($preparation === 'exception') return array('key' => 'exception', 'label' => 'Attended · needs review');
@@ -227,7 +265,7 @@ final class AcademyTabReadService {
             return array('key' => 'scheduling', 'label' => 'Scheduling');
         }
         $ends = (string) ($row['ends_at_utc'] ?? '');
-        if ($confirmation === 'confirmed' && $ends !== '' && $ends < gmdate('Y-m-d H:i:s')) {
+        if ($confirmation === 'confirmed' && $ends !== '' && $ends < $now) {
             return array('key' => 'awaiting_outcome', 'label' => 'Awaiting outcome');
         }
         if ($confirmation === 'confirmed') return array('key' => 'scheduled', 'label' => 'Scheduled');
@@ -259,7 +297,14 @@ final class AcademyTabReadService {
                     o.outcome intro_outcome,
                     pi.uid preparation_uid,pi.state preparation_state,pi.enrolment_id preparation_enrolment_id,
                     pi.intro_lesson_id preparation_lesson_id,
+                    pe.record_model preparation_enrolment_model,
+                    pe.lifecycle_state preparation_enrolment_lifecycle,
+                    pe.status preparation_enrolment_status,
                     cc.enrolment_id continuation_enrolment_id,cc.current_decision continuation_decision,
+                    ce.record_model continuation_enrolment_model,
+                    ce.lifecycle_state continuation_enrolment_lifecycle,
+                    ce.status continuation_enrolment_status,
+                    cr.expires_at continuation_expires_at,
                     x.reason_code cancellation_reason
                FROM {$p}booking_requests r
                LEFT JOIN {$p}booking_request_contact_snapshots cs
@@ -273,7 +318,10 @@ final class AcademyTabReadService {
                LEFT JOIN {$p}teachers t ON t.id=c.teacher_id
                LEFT JOIN {$p}booking_request_intro_outcomes o ON o.booking_request_id=r.id
                LEFT JOIN {$p}post_intro_preparations pi ON pi.booking_request_id=r.id
+               LEFT JOIN {$p}enrolments pe ON pe.id=pi.enrolment_id AND pe.archived_at IS NULL
                LEFT JOIN {$p}canonical_continuation_cases cc ON cc.id=pi.continuation_case_id
+               LEFT JOIN {$p}canonical_continuation_reservations cr ON cr.continuation_case_id=cc.id
+               LEFT JOIN {$p}enrolments ce ON ce.id=cc.enrolment_id AND ce.archived_at IS NULL
                LEFT JOIN {$p}booking_request_cancellations x
                       ON x.id=(SELECT MAX(x2.id) FROM {$p}booking_request_cancellations x2
                                 WHERE x2.booking_request_id=r.id)
@@ -317,13 +365,32 @@ final class AcademyTabReadService {
                 'preparation_state' => (string) ($row->preparation_state ?? ''),
                 'intro_lesson_id' => (int) ($row->preparation_lesson_id ?? 0),
                 'continuation_decision' => (string) ($row->continuation_decision ?? ''),
+                'continuation_expires_at' => (string) ($row->continuation_expires_at ?? ''),
                 'cancellation_reason' => (string) ($row->cancellation_reason ?? ''),
-                'converted' => (int) ($row->preparation_enrolment_id ?? 0) > 0
-                    || (int) ($row->continuation_enrolment_id ?? 0) > 0,
+                'converted' => self::convertedEnrolment($row, 'preparation')
+                    || self::convertedEnrolment($row, 'continuation'),
                 'request_created_at' => (string) ($row->request_created_at ?? ''),
             );
         }
         return $normalised;
+    }
+
+    /**
+     * Whether one linked enrolment represents a real conversion rather than an unpaid reservation.
+     *
+     * The continuation authority creates the canonical enrolment in `authorised` state before
+     * payment; only activation moves it to `current`. Counting that provisional row as converted
+     * would remove the introduction from Completed while its payment is still pending.
+     */
+    private static function convertedEnrolment(object $row, string $prefix): bool {
+        if ((int) ($row->{$prefix . '_enrolment_id'} ?? 0) < 1) return false;
+        $model = (string) ($row->{$prefix . '_enrolment_model'} ?? '');
+        $state = (string) ($row->{$prefix . '_enrolment_lifecycle'} ?? '');
+        $status = (string) ($row->{$prefix . '_enrolment_status'} ?? '');
+        if ($model === 'canonical_student_course_v1') {
+            return in_array($state, array('current', 'paused', 'closed'), true);
+        }
+        return $status === 'active';
     }
 
     /**

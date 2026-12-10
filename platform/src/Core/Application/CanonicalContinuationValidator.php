@@ -157,10 +157,9 @@ final class CanonicalContinuationValidator {
             }
             if((int)$reservation->duration_minutes!==(int)$derived['duration_minutes']||(int)$reservation->buffer_minutes!==(int)$derived['buffer_minutes'])return false;
             $expiry=(string)$reservation->expires_at;
-            // Reservations recorded before the thirty-day window keep their legacy six-day expiry;
-            // every new reservation must recompute exactly under the current rule.
-            if($expiry!==CanonicalContinuationRule::expiresAt($end)
-                &&$expiry!==CanonicalContinuationRule::legacyExpiresAt($end,$derived['starts_at_utc']))return false;
+            // Already-frozen reservations keep their earlier six-day or thirty-day expiry; every new
+            // reservation must recompute exactly under the current five-week rule.
+            if(!CanonicalContinuationRule::acceptsFrozenExpiry($expiry,$end,$derived['starts_at_utc']))return false;
             if(!self::utc($reservation->reserved_at??null)||(int)($reservation->created_by??0)<1)return false;
             if((int)($reservation->reservation_version??0)<1)return false;
         }

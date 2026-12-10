@@ -475,6 +475,14 @@ final class PostIntroContinuationService {
                 $this->expire($preparation);
                 throw $error;
             }
+            // A lapsed place hold is terminal by rule, not retryable: the hold's expiry is derived
+            // from the introduction, so no second attempt can recreate capacity. Recording the
+            // refusal and telling the Student to contact the academy is the only truthful answer;
+            // "please try again" would loop her forever.
+            if ($message === 'continuation_reservation_expired') {
+                $this->expire($preparation);
+                throw new \InvalidArgumentException('post_intro_invitation_expired');
+            }
             if (in_array($message, array('plan_choice_conflict', 'plan_change_unavailable', 'plan_quote_stale', 'plan_quote_required', 'plan_unavailable', 'plan_selection_in_progress', 'instalment_due_date_policy_invalid', 'instalment_due_date_schedule_unavailable', 'post_intro_promotion_invalid', 'post_intro_promotion_already_applied', 'post_intro_promotion_offer_closed', 'post_intro_promotion_rate_limited', 'post_intro_promotion_unavailable'), true)) {
                 throw $error;
             }

@@ -96,4 +96,20 @@ $contains($commercialRead, array(
     'if($offerExpired&&$paidObligations===0)continue;',
 ), 'an issued offer past its expiry must not present unpaid instalments as owed');
 
+// The payment deadline is the canonical five-week window measured from the introduction boundary.
+// A new offer must carry that deadline instead of the shorter slot hold, and live legacy holds are
+// upgraded once, conditionally and with one audit record each; a released hold is never revived.
+$rule = $read('src/Core/Application/CanonicalContinuationRule.php');
+$contains($rule, array('public const HOLD_DAYS=35', 'public const PREVIOUS_HOLD_DAYS=30', 'function expiresAt', 'function acceptsFrozenExpiry'), 'the canonical window must stay five weeks with the old windows retained for frozen holds');
+$contains($offer, array('CanonicalContinuationRule::expiresAt((string)$case->intro_ends_at_utc)'), 'a new offer must derive its deadline from the introduction boundary');
+$assert(strpos($offer, "'expires_at'=>(string)\$reservation->expires_at") === false, 'a new offer must not copy the slot hold as its payment deadline');
+$contains($migration, array(
+    "'092_canonical_continuation_five_week_window'",
+    'install_canonical_continuation_five_week_window',
+    'verify_canonical_continuation_five_week_window',
+    'canonical_continuation.reservation_extended',
+    "WHERE id=%d AND state='active' AND expires_at=%s",
+    "o.state='issued' AND o.expires_at>%s",
+), 'the legacy-window upgrade must extend only live holds and their live offers');
+
 echo "Payment plan choice contract passed\n";

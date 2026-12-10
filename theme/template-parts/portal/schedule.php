@@ -43,7 +43,6 @@ $render_rows = static function ( array $rows, bool $archive = false ) use ( $lab
 	foreach ( $rows as $item ) :
 		$state = (string) ( $item['state'] ?? 'unknown' );
 		$presentation = $labels[ $state ] ?? array( 'وضعیت نامشخص', 'warning' );
-		$is_intro = 'intro' === ( $item['kind'] ?? '' );
 		$delivery = (string) ( $item['delivery_state'] ?? '' );
 		$has_outcome = '' !== (string) ( $item['outcome_label'] ?? '' )
 			&& ( $archive
@@ -60,7 +59,6 @@ $render_rows = static function ( array $rows, bool $archive = false ) use ( $lab
 				<p class="dzn-status dzn-status--<?php echo esc_attr( $status_tone ); ?>"><?php echo esc_html( $status_label ); ?></p>
 				<?php if ( ! empty( $item['absence_label'] ) ) : ?><p class="dzn-status dzn-status--warning"><?php echo esc_html( (string) $item['absence_label'] ); ?></p><?php endif; ?>
 				<?php if ( ! empty( $item['replacement_time'] ) ) : ?><p class="dzn-portal-help"><?php echo esc_html( sprintf( 'جلسهٔ جبرانی: %s', (string) $item['replacement_time'] ) ); ?></p><?php endif; ?>
-				<?php if ( $is_intro ) : ?><p class="dzn-portal-help"><?php esc_html_e( 'کلاس آشنایی؛ شرایط آن از منبع معتبر خوانده شده است.', 'delnavazan-theme' ); ?></p><?php endif; ?>
 			</div>
 			<div class="dzn-schedule-row__actions">
 				<?php

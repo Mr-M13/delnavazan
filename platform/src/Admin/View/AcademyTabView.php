@@ -71,6 +71,89 @@ final class AcademyTabView {
 دلنوازان؛ پلی برای یادگیری موسیقی ایرانی برای ایرانیان دور از وطن
 TXT;
 
+    /** Sortable introduction columns, in header order. One shared key set for the three sections. */
+    private const INTRO_COLUMNS = array(
+        'student' => 'Student',
+        'intake' => 'Intake date',
+        'instrument' => 'Instrument',
+        'teacher' => 'Teacher',
+        'time' => 'Booked time',
+        'lapsed' => 'Lapsed',
+    );
+
+    /** Sortable enrolment columns, in header order. */
+    private const ENROLMENT_COLUMNS = array(
+        'student' => 'Student',
+        'instrument' => 'Instrument',
+        'teacher' => 'Teacher',
+        'next' => 'Next class',
+        'term' => 'Term',
+        'term_no' => 'Term number',
+        'class' => 'Class',
+    );
+
+    /**
+     * The operator's sort, already allowlisted by the controller.
+     *
+     * @return array{key:string,dir:string}
+     */
+    private static function sortState(array $sort): array {
+        $key = (string) ($sort['key'] ?? '');
+        if (!isset(self::INTRO_COLUMNS[$key]) && !isset(self::ENROLMENT_COLUMNS[$key])) $key = '';
+        return array('key' => $key, 'dir' => (string) ($sort['dir'] ?? '') === 'desc' ? 'desc' : 'asc');
+    }
+
+    /** One sortable column header. The link is a plain page reload with the new direction. */
+    private static function sortHead(string $key, string $label, array $sort): string {
+        $active = $sort['key'] === $key;
+        $dir = $active ? $sort['dir'] : 'asc';
+        $next = $active && $dir === 'asc' ? 'desc' : 'asc';
+        $url = admin_url(
+            'admin.php?page=' . AcademyTabController::PAGE
+            . '&dzn_sort=' . rawurlencode($key)
+            . '&dzn_dir=' . $next
+        );
+        $aria = $active ? ($dir === 'asc' ? 'ascending' : 'descending') : 'none';
+        $mark = $active ? '<span aria-hidden="true" class="dzn-academy-sort__mark">' . ($dir === 'asc' ? '▲' : '▼') . '</span>' : '';
+        return '<th scope="col" aria-sort="' . esc_attr($aria) . '" class="dzn-academy-sortable">'
+            . '<a class="dzn-academy-sort" href="' . esc_url($url) . '">' . esc_html($label) . $mark . '</a></th>';
+    }
+
+    /**
+     * Sort one list in place, only when the active key belongs to that table.
+     *
+     * @param list<array<string,mixed>> $rows
+     * @param array<string,mixed> $columns
+     * @return list<array<string,mixed>>
+     */
+    private static function sortRows(array $rows, array $sort, array $columns): array {
+        $key = $sort['key'];
+        if ($key === '' || !isset($columns[$key]) || count($rows) < 2) return $rows;
+        $dir = $sort['dir'] === 'desc' ? -1 : 1;
+        $value = static function (array $row) use ($key) {
+            switch ($key) {
+                case 'student': return mb_strtolower(trim((string) ($row['student_name'] ?? '')));
+                case 'instrument': return mb_strtolower(trim((string) ($row['instrument_name'] ?? '')));
+                case 'teacher': return mb_strtolower(trim((string) ($row['teacher_name'] ?? '')));
+                case 'intake': return (string) ($row['request_created_at'] ?? '');
+                case 'time': return (string) ($row['starts_at_utc'] ?? '');
+                case 'next': return (string) ($row['next_class_utc'] ?? '');
+                case 'lapsed': return self::lapsedDays((string) ($row['ends_at_utc'] ?? ''));
+                case 'term': return mb_strtolower(trim((string) ($row['term_reference'] ?? '')));
+                case 'term_no': return (int) ($row['term_sequence'] ?? 0);
+                case 'class': return (int) ($row['class_completed'] ?? 0);
+            }
+            return '';
+        };
+        usort($rows, static function (array $a, array $b) use ($value, $dir): int {
+            $left = $value($a);
+            $right = $value($b);
+            $compare = is_int($left) || is_int($right) ? ((int) $left <=> (int) $right) : strnatcasecmp((string) $left, (string) $right);
+            return $compare * $dir;
+        });
+        return $rows;
+    }
+
     /**
      * @param array<string,mixed>|null $intros null when the actor may not read introductions
      * @param list<array<string,mixed>>|null $enrolments null when the actor may not read enrolments
@@ -79,6 +162,8 @@ TXT;
      * @param list<array{id:int,name:string,reference:string,email:string,timezone:string}> $students
      * @param list<array{id:int,name:string,reference:string,instrument:string}> $courses
      * @param array{start?:bool,resend?:bool,decline?:bool} $completion
+     * @param array{absent?:bool,cancel?:bool,reschedule?:bool} $classActions
+     * @param array{key?:string,dir?:string} $sort
      */
     public static function render(
         ?array $intros,
@@ -90,11 +175,16 @@ TXT;
         array $students = array(),
         array $courses = array(),
         array $completion = array(),
-        array $classActions = array()
+        array $classActions = array(),
+        array $sort = array()
     ): void {
         $academyZone = AcademyClock::identifier();
-        $booked = $intros !== null ? (array) ($intros['booked'] ?? array()) : array();
-        $completedRows = $intros !== null ? (array) ($intros['completed'] ?? array()) : array();
+        $sort = self::sortState($sort);
+        $booked = $intros !== null ? self::sortRows((array) ($intros['booked'] ?? array()), $sort, self::INTRO_COLUMNS) : array();
+        $completedRows = $intros !== null ? self::sortRows((array) ($intros['completed'] ?? array()), $sort, self::INTRO_COLUMNS) : array();
+        $pastRows = $intros !== null ? self::sortRows((array) ($intros['past'] ?? array()), $sort, self::INTRO_COLUMNS) : array();
+        if ($enrolments !== null) $enrolments = self::sortRows($enrolments, $sort, self::ENROLMENT_COLUMNS);
+        $completion['rebook'] = $canOverride;
         $zones = self::timezones($booked, $academyZone);
         $hasCompletion = !empty($completion['start']) || !empty($completion['resend']) || !empty($completion['decline']);
         $completion['message'] = $completedRows && ($canOverride || $canCancel || $hasCompletion);
@@ -128,7 +218,9 @@ TXT;
                 true,
                 $canCancel,
                 $canOverride,
-                $canOverride
+                $canOverride,
+                array(),
+                $sort
             );
             self::introSection(
                 'completed',
@@ -141,16 +233,17 @@ TXT;
                 false,
                 $canOverride,
                 false,
-                $completion
+                $completion,
+                $sort
             );
         }
 
         if ($enrolments !== null) {
-            self::enrolmentSection($enrolments, $academyZone, $classActions);
+            self::enrolmentSection($enrolments, $academyZone, $classActions, $sort);
         }
 
         if ($intros !== null) {
-            self::pastSection((array) ($intros['past'] ?? array()), (int) ($counts['past'] ?? 0), $academyZone);
+            self::pastSection($pastRows, (int) ($counts['past'] ?? 0), $academyZone, $sort);
         }
 
         if ($intros !== null && ($canOverride || ($booked && $canCancel) || !empty($completion['message']) || ($canOverride && $completedRows))) {
@@ -164,7 +257,7 @@ TXT;
     }
 
     /** @param list<array<string,mixed>> $rows */
-    private static function introSection(string $key, string $title, string $lede, array $rows, int $count, string $academyZone, bool $withActions, bool $canCancel = false, bool $canOverride = false, bool $withCreate = false, array $completion = array()): void {
+    private static function introSection(string $key, string $title, string $lede, array $rows, int $count, string $academyZone, bool $withActions, bool $canCancel = false, bool $canOverride = false, bool $withCreate = false, array $completion = array(), array $sort = array()): void {
         echo '<section class="dzn-academy-section" aria-labelledby="dzn-academy-' . esc_attr($key) . '-title">';
         echo '<div class="dzn-academy-section__head"><div><h2 id="dzn-academy-' . esc_attr($key) . '-title">' . esc_html($title) . ' <span class="dzn-academy-count">' . esc_html((string) $count) . '</span></h2><p>' . esc_html($lede) . '</p></div>';
         if ($withCreate) {
@@ -176,15 +269,15 @@ TXT;
             return;
         }
         echo '<div class="dzn-academy-tablewrap" role="region" aria-label="' . esc_attr($title) . '" tabindex="0"><table class="dzn-academy-table">';
-        echo '<caption class="screen-reader-text">' . esc_html($title) . ', newest first.</caption>';
-        self::introHead();
+        echo '<caption class="screen-reader-text">' . esc_html($title) . '. Use the column headers to sort.</caption>';
+        self::introHead($sort, $key === 'completed');
         echo '<tbody>';
-        foreach ($rows as $row) self::introRow($row, $academyZone, $withActions, $canCancel, $canOverride, $key === 'completed', $completion);
+        foreach ($rows as $row) self::introRow($row, $academyZone, $withActions, $canCancel, $canOverride, $key === 'completed', $completion, $key === 'completed');
         echo '</tbody></table></div></section>';
     }
 
     /** @param list<array<string,mixed>> $rows */
-    private static function pastSection(array $rows, int $count, string $academyZone): void {
+    private static function pastSection(array $rows, int $count, string $academyZone, array $sort = array()): void {
         echo '<details class="dzn-academy-section dzn-academy-past">';
         echo '<summary><span><strong>Not converted introductions</strong> <span class="dzn-academy-count">' . esc_html((string) $count) . '</span></span><span class="dzn-academy-past__hint">Collapsed · introductions that did not become an enrolment</span></summary>';
         echo '<div class="dzn-academy-past__body"><p class="dzn-academy-section__lede">No-shows, cancellations, outcomes still to record, delivered introductions whose continuation has closed, and introductions recorded as not converting.</p>';
@@ -193,22 +286,27 @@ TXT;
             return;
         }
         echo '<div class="dzn-academy-tablewrap" role="region" aria-label="Not converted introductions" tabindex="0"><table class="dzn-academy-table">';
-        echo '<caption class="screen-reader-text">Not converted introductions, newest first.</caption>';
-        self::introHead();
+        echo '<caption class="screen-reader-text">Not converted introductions. Use the column headers to sort.</caption>';
+        self::introHead($sort, true);
         echo '<tbody>';
-        foreach ($rows as $row) self::introRow($row, $academyZone, false, false, false);
+        foreach ($rows as $row) self::introRow($row, $academyZone, false, false, false, false, array(), true);
         echo '</tbody></table></div></div></details>';
     }
 
-    private static function introHead(): void {
+    private static function introHead(array $sort = array(), bool $withLapsed = false): void {
         echo '<thead><tr>';
-        echo '<th scope="col">Student</th><th scope="col">Intake date</th><th scope="col">Instrument</th><th scope="col">Teacher</th>';
-        echo '<th scope="col">Booked time</th><th scope="col">Lapsed</th><th scope="col"><span class="screen-reader-text">Actions</span></th>';
+        echo self::sortHead('student', 'Student', $sort);
+        echo self::sortHead('intake', 'Intake date', $sort);
+        echo self::sortHead('instrument', 'Instrument', $sort);
+        echo self::sortHead('teacher', 'Teacher', $sort);
+        echo self::sortHead('time', 'Booked time', $sort);
+        if ($withLapsed) echo self::sortHead('lapsed', 'Lapsed', $sort);
+        echo '<th scope="col"><span class="screen-reader-text">Actions</span></th>';
         echo '</tr></thead>';
     }
 
     /** @param array<string,mixed> $row */
-    private static function introRow(array $row, string $academyZone, bool $withActions, bool $canCancel = false, bool $canOverride = false, bool $completed = false, array $completion = array()): void {
+    private static function introRow(array $row, string $academyZone, bool $withActions, bool $canCancel = false, bool $canOverride = false, bool $completed = false, array $completion = array(), bool $withLapsed = false): void {
         $studentReference = (string) ($row['student_reference'] ?? '');
         if ($studentReference === '') $studentReference = (string) ($row['request_reference'] ?? '');
         $teacherReference = (string) ($row['teacher_reference'] ?? '');
@@ -221,7 +319,7 @@ TXT;
         if ($mobile !== '') $contact[] = $mobile;
 
         echo '<tr>';
-        echo '<td data-label="Student" class="dzn-academy-cell--student"><strong>' . esc_html((string) ($row['student_name'] ?? 'Student')) . '</strong>';
+        echo '<td data-label="Student" class="dzn-academy-cell--student">' . self::recordName('dzn-student', (int) ($row['student_id'] ?? 0), (string) ($row['student_name'] ?? ''), 'Student');
         if ($studentReference !== '') echo '<span class="dzn-academy-sub">' . esc_html($studentReference) . '</span>';
         if ($contact) echo '<span class="dzn-academy-sub">' . esc_html(implode(' · ', $contact)) . '</span>';
         if ($email !== '') echo '<span class="dzn-academy-sub"><a href="mailto:' . esc_attr($email) . '">' . esc_html($email) . '</a></span>';
@@ -230,7 +328,7 @@ TXT;
         echo '<td data-label="Instrument"><strong>' . esc_html((string) ($row['instrument_name'] ?? 'Instrument')) . '</strong>';
         if ((string) ($row['instrument_reference'] ?? '') !== '') echo '<span class="dzn-academy-sub">' . esc_html((string) $row['instrument_reference']) . '</span>';
         echo '</td>';
-        echo '<td data-label="Teacher"><strong>' . esc_html((string) ($row['teacher_name'] ?? 'Teacher')) . '</strong>';
+        echo '<td data-label="Teacher">' . self::recordName('dzn-teachers-menu', (int) ($row['teacher_id'] ?? 0), (string) ($row['teacher_name'] ?? ''), 'Teacher');
         if ($teacherReference !== '') echo '<span class="dzn-academy-sub">' . esc_html($teacherReference) . '</span>';
         echo '</td>';
         echo '<td data-label="Booked time">' . self::clocks(
@@ -241,24 +339,42 @@ TXT;
                 array('Academy', $academyZone),
             )
         ) . '</td>';
-        echo '<td data-label="Lapsed" class="dzn-academy-num">' . self::lapsed((string) ($row['ends_at_utc'] ?? '')) . '</td>';
+        if ($withLapsed) echo '<td data-label="Lapsed" class="dzn-academy-num">' . self::lapsed((string) ($row['ends_at_utc'] ?? '')) . '</td>';
         echo '<td data-label="Action" class="dzn-academy-action-cell">' . ($withActions ? ($completed ? self::completedActions($row, $completion, $canOverride) : self::introActions($row, $academyZone, $canCancel, $canOverride)) : '<span class="dzn-academy-muted" aria-label="No action available">—</span>') . '</td>';
         echo '</tr>';
     }
 
-    /** Whole days since the introduction ended. Empty while it is still ahead. */
-    private static function lapsed(string $endsUtc): string {
-        if ($endsUtc === '') return '<span class="dzn-academy-muted">—</span>';
+    /** Whole days since the introduction ended; -1 while it is still ahead. */
+    private static function lapsedDays(string $endsUtc): int {
+        if ($endsUtc === '') return -1;
         try {
             $ends = new \DateTimeImmutable($endsUtc, new \DateTimeZone('UTC'));
         } catch (\Throwable) {
-            return '<span class="dzn-academy-muted">—</span>';
+            return -1;
         }
         $seconds = time() - $ends->getTimestamp();
-        if ($seconds < 0) return '<span class="dzn-academy-muted">—</span>';
-        $days = (int) floor($seconds / 86400);
+        return $seconds < 0 ? -1 : (int) floor($seconds / 86400);
+    }
+
+    /** Whole days since the introduction ended. Empty while it is still ahead. */
+    private static function lapsed(string $endsUtc): string {
+        $days = self::lapsedDays($endsUtc);
+        if ($days < 0) return '<span class="dzn-academy-muted">—</span>';
         if ($days === 0) return '<span class="dzn-academy-lapsed">Today</span>';
         return '<span class="dzn-academy-lapsed">' . esc_html((string) $days) . ' d</span>';
+    }
+
+    /**
+     * A Student or Teacher name as a link into its own workspace.
+     *
+     * The destination is the reviewed workspace page each record already owns; an
+     * unknown id keeps the name as plain text rather than linking to a list.
+     */
+    private static function recordName(string $page, int $id, string $name, string $fallback): string {
+        $label = esc_html($name !== '' ? $name : $fallback);
+        if ($id < 1) return '<strong>' . $label . '</strong>';
+        $url = admin_url('admin.php?page=' . $page . '&id=' . $id);
+        return '<strong><a class="dzn-academy-link" href="' . esc_url($url) . '">' . $label . '</a></strong>';
     }
 
     /**
@@ -650,7 +766,7 @@ TXT;
     }
 
     /** @param list<array<string,mixed>> $rows */
-    private static function enrolmentSection(array $rows, string $academyZone, array $classActions = array()): void {
+    private static function enrolmentSection(array $rows, string $academyZone, array $classActions = array(), array $sort = array()): void {
         echo '<section class="dzn-academy-section" aria-labelledby="dzn-academy-enrolments-title">';
         echo '<div class="dzn-academy-section__head"><div><h2 id="dzn-academy-enrolments-title">Enrolments <span class="dzn-academy-count">' . esc_html((string) count($rows)) . '</span></h2><p>Paid and running enrolments with their current Term. Open an enrolment to see every class, its status and the actions for it. A payment pending introduction stays in Completed introductions; once payment activates the Term, it appears here and nowhere else.</p></div></div>';
         if (!$rows) {
@@ -658,8 +774,17 @@ TXT;
             return;
         }
         echo '<div class="dzn-academy-tablewrap" role="region" aria-label="Enrolments" tabindex="0"><table class="dzn-academy-table dzn-academy-table--enrolments">';
-        echo '<caption class="screen-reader-text">Running enrolments with their current Term, progress and next class.</caption>';
-        echo '<thead><tr><th scope="col">Student</th><th scope="col">Instrument</th><th scope="col">Teacher</th><th scope="col">Next class</th><th scope="col">Term</th><th scope="col">Term no.</th><th scope="col">Class</th><th scope="col">Replacement</th><th scope="col"><span class="screen-reader-text">Actions</span></th></tr></thead><tbody>';
+        echo '<caption class="screen-reader-text">Running enrolments with their current Term, progress and next class. Use the column headers to sort.</caption>';
+        echo '<thead><tr>';
+        echo self::sortHead('student', 'Student', $sort);
+        echo self::sortHead('instrument', 'Instrument', $sort);
+        echo self::sortHead('teacher', 'Teacher', $sort);
+        echo self::sortHead('next', 'Next class', $sort);
+        echo self::sortHead('term', 'Term', $sort);
+        echo self::sortHead('term_no', 'Term no.', $sort);
+        echo self::sortHead('class', 'Class', $sort);
+        echo '<th scope="col">Replacement</th><th scope="col"><span class="screen-reader-text">Actions</span></th>';
+        echo '</tr></thead><tbody>';
         foreach ($rows as $row) self::enrolmentRow($row, $academyZone, $classActions);
         echo '</tbody></table></div></section>';
     }
@@ -671,13 +796,13 @@ TXT;
         $termId = (int) ($row['term_id'] ?? 0);
 
         echo '<tr>';
-        echo '<td data-label="Student"><strong>' . esc_html((string) ($row['student_name'] ?? 'Student')) . '</strong>';
+        echo '<td data-label="Student">' . self::recordName('dzn-student', (int) ($row['student_id'] ?? 0), (string) ($row['student_name'] ?? ''), 'Student');
         if ((string) ($row['student_reference'] ?? '') !== '') echo '<span class="dzn-academy-sub">' . esc_html((string) $row['student_reference']) . '</span>';
         echo '</td>';
         echo '<td data-label="Instrument"><strong>' . esc_html((string) ($row['instrument_name'] ?? 'Instrument')) . '</strong>';
         if ((string) ($row['instrument_reference'] ?? '') !== '') echo '<span class="dzn-academy-sub">' . esc_html((string) $row['instrument_reference']) . '</span>';
         echo '</td>';
-        echo '<td data-label="Teacher"><strong>' . esc_html((string) ($row['teacher_name'] ?? 'Teacher')) . '</strong>';
+        echo '<td data-label="Teacher">' . self::recordName('dzn-teachers-menu', (int) ($row['teacher_id'] ?? 0), (string) ($row['teacher_name'] ?? ''), 'Teacher');
         if ($teacherReference !== '') echo '<span class="dzn-academy-sub">' . esc_html($teacherReference) . '</span>';
         echo '</td>';
         echo '<td data-label="Next class">' . self::clocks(

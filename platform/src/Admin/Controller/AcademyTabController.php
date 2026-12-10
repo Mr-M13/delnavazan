@@ -99,7 +99,22 @@ final class AcademyTabController {
                 'absent' => AcademyClassCommandService::canMarkAbsent(),
                 'cancel' => AcademyClassCommandService::canCancelClass(),
                 'reschedule' => AcademyClassCommandService::canRescheduleClass(),
-            )
+            ),
+            self::sort()
+        );
+    }
+
+    /**
+     * The allowlisted column sort carried by the header links.
+     *
+     * A plain read-only query argument: it changes no record and needs no nonce.
+     *
+     * @return array{key:string,dir:string}
+     */
+    private static function sort(): array {
+        return array(
+            'key' => sanitize_key((string) ($_GET['dzn_sort'] ?? '')),
+            'dir' => (string) ($_GET['dzn_dir'] ?? '') === 'desc' ? 'desc' : 'asc',
         );
     }
 

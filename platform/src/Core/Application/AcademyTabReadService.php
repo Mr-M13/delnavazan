@@ -137,6 +137,7 @@ final class AcademyTabReadService {
             $enrolments[] = array(
                 'enrolment_id' => $id,
                 'reference' => (string) ($row->reference_code ?? ''),
+                'student_id' => (int) ($row->student_id ?? 0),
                 'student_name' => self::personName(
                     (string) ($row->student_display_name ?? ''),
                     (string) ($row->student_first_name ?? ''),
@@ -344,6 +345,7 @@ final class AcademyTabReadService {
                     (string) ($row->contact_name ?? '')
                 ),
                 'student_reference' => (string) ($row->student_reference ?? ''),
+                'student_id' => (int) ($row->student_id ?? 0),
                 'student_timezone' => (string) ($row->student_timezone ?? ''),
                 'student_email' => self::recorded((string) ($row->student_email ?? ''), (string) ($row->contact_email ?? '')),
                 'student_mobile' => self::recorded((string) ($row->student_phone ?? ''), (string) ($row->contact_mobile ?? '')),

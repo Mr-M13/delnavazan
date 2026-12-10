@@ -96,20 +96,27 @@ $require($convertedEnrolment->invoke(null, $activeEnrolment, 'preparation') === 
 
 // Presentation: requested columns, in-page commands and the collapsed history.
 foreach (array(
-    '<th scope="col">Student</th>',
-    '<th scope="col">Intake date</th>',
-    '<th scope="col">Instrument</th>',
-    '<th scope="col">Teacher</th>',
-    '<th scope="col">Booked time</th>',
-    '<th scope="col">Lapsed</th>',
-    '<th scope="col">Next class</th>',
-    '<th scope="col">Term</th>',
-    '<th scope="col">Term no.</th>',
-    '<th scope="col">Class</th>',
-    '<th scope="col">Replacement</th>',
-) as $column) {
-    $require(str_contains($view, $column), 'Missing Academy column: ' . $column);
+    'student' => 'Student',
+    'intake' => 'Intake date',
+    'instrument' => 'Instrument',
+    'teacher' => 'Teacher',
+    'time' => 'Booked time',
+    'lapsed' => 'Lapsed',
+    'next' => 'Next class',
+    'term' => 'Term',
+    'term_no' => 'Term no.',
+    'class' => 'Class',
+) as $key => $label) {
+    $require(str_contains($view, "self::sortHead('" . $key . "', '" . $label . "'"), 'Missing sortable Academy column: ' . $label);
 }
+$require(str_contains($view, '<th scope="col">Replacement</th>'), 'Missing Academy column: Replacement');
+$require(str_contains($view, 'aria-sort="'), 'Sortable headers must expose aria-sort');
+$require(str_contains($view, '&dzn_sort=') && str_contains($view, '&dzn_dir='), 'A header link must carry the sort key and direction');
+$require(str_contains($controller, 'dzn_sort') && str_contains($controller, 'dzn_dir') && str_contains($controller, 'sanitize_key'), 'The controller must allowlist the requested sort');
+$require(str_contains($view, "dzn-student") && str_contains($view, "dzn-teachers-menu"), 'A Student and Teacher name must link to its own workspace');
+$require(str_contains($view, 'recordName(\'dzn-student\'') && str_contains($view, 'recordName(\'dzn-teachers-menu\''), 'The name link must use the reviewed workspace pages');
+$require(str_contains($service, "'student_id'"), 'Each introduction row must carry the Student id the name links to');
+$require(substr_count($view, 'data-dzn-academy-open="rebook"') === 2, 'Rebook must be offered on both the New and the Completed rows');
 $require(!str_contains($view, '<th scope="col">Stage</th>'), 'The retired Stage column must not render');
 $require(str_contains($view, 'data-dzn-academy-open="create"'), 'The booked section must offer the Create intro command on its top row');
 $require(str_contains($view, "<dialog id=\"dzn-academy-create\""), 'Create intro must open an in-page dialog');

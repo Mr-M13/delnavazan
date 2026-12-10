@@ -17,6 +17,7 @@ $menu = $read('src/Admin/Controller/Menu.php');
 $bootstrap = $read('delnavazan-platform.php');
 $controller = $read('src/Admin/Controller/AcademyTabController.php');
 $commands = $read('src/Core/Application/AcademyIntroCommandService.php');
+$offers = $read('src/Core/Application/CommercialOfferService.php');
 $service = $read('src/Core/Application/AcademyTabReadService.php');
 $view = $read('src/Admin/View/AcademyTabView.php');
 $css = $read('src/Admin/Assets/admin.css');
@@ -184,5 +185,39 @@ $expiredStage = \Delnavazan\Platform\Core\Application\AcademyTabReadService::sta
     '2026-12-08 12:00:00'
 );
 $require($expiredStage['key'] === 'not_converted', 'An unpaid introduction past its five-week window must be labelled not converted');
+
+// A lapsed, never-paid continuation can be reopened by an operator. The plan, price and the single
+// canonical reservation stay immutable; only the offer's payment deadline moves, by 3–14 days, and
+// the Teacher's next weekly occurrence is checked before the window opens.
+$require(str_contains($controller, 'reopen_continuation'), 'Reopen must be a first-class Academy command');
+$require(str_contains($commands, 'function reopenContinuation('), 'Reopen must own its command');
+$require(str_contains($commands, 'canReopenContinuation') && str_contains($commands, 'auditReopen'), 'Reopen must expose its authority and write append-only evidence');
+$require(str_contains($commands, 'preparationByBooking') && str_contains($commands, 'offerByContinuationCase'), 'Reopen must re-read the preparation and the lapsed offer server-side');
+$require(str_contains($commands, 'continuation_reopen_not_lapsed') && str_contains($commands, 'continuation_reopen_payment_exists'), 'Reopen must refuse a live window and a plan that already took money');
+$require(str_contains($commands, 'reopenCapacity') && str_contains($commands, 'next_occurrence_utc'), 'Reopen must check the next weekly occurrence before moving the deadline');
+$require(str_contains($commands, 'post_intro.reopened'), 'Reopen must write its own audit evidence');
+$require(str_contains($commands, "'checkout_pending'"), 'Reopen must leave the preparation payable again');
+$require(str_contains($offers, 'function reopenLapsed('), 'The commercial authority must own the bounded deadline extension');
+$require(str_contains($offers, 'settledObligationsForOffer') && str_contains($offers, 'continuation_reopen_payment_exists'), 'The extension must refuse a plan that already settled any instalment');
+$require(str_contains($service, "'reopen_eligible'") && str_contains($service, 'commercial_offers ofr'), 'The read model must expose the latest offer and its reopen eligibility');
+$require(str_contains($view, 'data-dzn-academy-open="reopen"') && str_contains($view, '<dialog id="dzn-academy-reopen"'), 'The Not converted ledger must offer the reopen dialog');
+$require(str_contains($view, 'name="days"'), 'The reopen dialog must bound the payment window');
+
+$reopenBase = array_merge($base, array(
+    'intro_outcome' => 'delivered',
+    'preparation_state' => 'expired',
+    'continuation_decision' => 'continue_with_teacher',
+    'offer_id' => 9,
+    'offer_state' => 'issued',
+    'offer_expires_at' => '2026-10-01 00:00:00',
+    'settlement_count' => 0,
+    'continuation_expires_at' => '2026-10-01 00:00:00',
+));
+$require(\Delnavazan\Platform\Core\Application\AcademyTabReadService::reopenEligible($reopenBase, '2026-12-08 12:00:00'), 'A lapsed, never-paid continuation must be reopenable');
+$require(!\Delnavazan\Platform\Core\Application\AcademyTabReadService::reopenEligible(array_merge($reopenBase, array('offer_state' => 'accepted')), '2026-12-08 12:00:00'), 'An accepted plan must never be reopened');
+$require(!\Delnavazan\Platform\Core\Application\AcademyTabReadService::reopenEligible(array_merge($reopenBase, array('settlement_count' => 1)), '2026-12-08 12:00:00'), 'A plan that took money must never be reopened');
+$require(!\Delnavazan\Platform\Core\Application\AcademyTabReadService::reopenEligible(array_merge($reopenBase, array('offer_expires_at' => '2026-12-09 00:00:00')), '2026-12-08 12:00:00'), 'A live issued window needs no reopen');
+$require(!\Delnavazan\Platform\Core\Application\AcademyTabReadService::reopenEligible(array_merge($reopenBase, array('preparation_state' => 'payment_received')), '2026-12-08 12:00:00'), 'A paid preparation is never reopened');
+$require(!\Delnavazan\Platform\Core\Application\AcademyTabReadService::reopenEligible(array_merge($reopenBase, array('offer_state' => 'expired')), '2026-12-08 12:00:00'), 'A plan already closed as expired must not be revived');
 
 echo "Academy tab contract passed\n";

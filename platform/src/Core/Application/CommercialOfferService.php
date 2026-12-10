@@ -206,6 +206,48 @@ final class CommercialOfferService {
     }
 
     /**
+     * Re-open the payment window of one lapsed, never-paid issued offer for an operator
+     * continuation. This is not a second plan and not a new slot: the case, plan, pricing and
+     * obligations stay immutable; only the frozen deadline moves, by at most fourteen days.
+     * A plan that already settled any instalment is refused, because reopening it could take
+     * money twice.
+     */
+    public function reopenLapsed(string $offerUid,int $days,string $evidenceReference,string $key):array{
+        CommercialSupport::requireCapability(self::CAPABILITY);
+        $actor=CommercialSupport::actor();
+        $offerUid=trim($offerUid);
+        if($offerUid==='')throw new \InvalidArgumentException('commercial_offer_required');
+        if($days<3||$days>14)throw new \InvalidArgumentException('continuation_reopen_days_invalid');
+        $now=CommercialSupport::now();
+        $this->repository->begin();
+        try{
+            $hint=$this->repository->offerByUid($offerUid);
+            if(!$hint)throw new \InvalidArgumentException('commercial_offer_required');
+            $this->repository->lockAccountRoot((int)$hint->beneficiary_student_id,$actor);
+            $offer=$this->repository->offerByUid($offerUid,true);
+            if(!$offer)throw new \InvalidArgumentException('commercial_offer_required');
+            if((string)$offer->state!=='issued')throw new \InvalidArgumentException('continuation_reopen_not_lapsed');
+            if($offer->expires_at===null||(string)$offer->expires_at>$now)throw new \InvalidArgumentException('continuation_reopen_not_lapsed');
+            if($this->repository->settledObligationsForOffer((int)$offer->id)>0)throw new \InvalidArgumentException('continuation_reopen_payment_exists');
+            $case=$this->continuations->caseById((int)$offer->continuation_case_id,true);
+            if(!$case||(int)$case->student_id!==(int)$offer->beneficiary_student_id||(string)$case->current_decision!==CanonicalContinuationRule::DECISION_CONTINUE)throw new \InvalidArgumentException('continuation_closed');
+            $expires=gmdate('Y-m-d H:i:s',strtotime($now.' UTC')+$days*86400);
+            $this->repository->updateOfferState((int)$offer->id,(int)$offer->offer_version,array(
+                'expires_at'=>$expires,'updated_at'=>$now,'updated_by'=>$actor,
+            ));
+            $this->repository->commit();
+        }catch(\Throwable $error){
+            $this->repository->rollback();
+            throw $error;
+        }
+        return array(
+            'offer_id'=>(int)$offer->id,'offer_uid'=>(string)$offer->uid,
+            'previous_expires_at'=>(string)$offer->expires_at,'expires_at'=>$expires,'days'=>$days,
+            'evidence_reference'=>$evidenceReference,'command_key'=>$key,
+        );
+    }
+
+    /**
      * Owner-bound promotion preview.
      *
      * The obligation identifies the immutable offer; product, currency, base amount and student

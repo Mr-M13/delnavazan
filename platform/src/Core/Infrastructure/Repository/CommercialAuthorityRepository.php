@@ -151,6 +151,11 @@ final class CommercialAuthorityRepository {
     public function offer(int $offerId,bool $lock=false):?object{return $this->one("SELECT * FROM {$this->p}commercial_offers WHERE id=%d".($lock?' FOR UPDATE':''),$offerId);}
     /** Administrative surfaces identify an immutable offer by its opaque UID. */
     public function offerByUid(string $uid,bool $lock=false):?object{return $this->one("SELECT * FROM {$this->p}commercial_offers WHERE uid=%s".($lock?' FOR UPDATE':''),$uid);}
+    /** Settled money on one offer: a re-opened window must never touch a plan that already took payment. */
+    public function settledObligationsForOffer(int $offerId):int{
+        global $wpdb;
+        return (int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$this->p}commercial_obligation_settlements settlement INNER JOIN {$this->p}commercial_offer_obligations obligation ON obligation.id=settlement.obligation_id WHERE obligation.offer_id=%d",$offerId));
+    }
     public function offersForContinuation(int $caseId):array{
         global $wpdb;
         return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}commercial_offers WHERE continuation_case_id=%d ORDER BY id",$caseId))?:array();

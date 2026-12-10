@@ -78,7 +78,7 @@ TXT;
      * @param list<array{id:int,name:string,reference:string,timezone:string}> $teachers
      * @param list<array{id:int,name:string,reference:string,email:string,timezone:string}> $students
      * @param list<array{id:int,name:string,reference:string,instrument:string}> $courses
-     * @param array{start?:bool,resend?:bool,decline?:bool} $completion
+     * @param array{start?:bool,resend?:bool,decline?:bool,reopen?:bool} $completion
      */
     public static function render(
         ?array $intros,
@@ -96,7 +96,7 @@ TXT;
         $booked = $intros !== null ? (array) ($intros['booked'] ?? array()) : array();
         $completedRows = $intros !== null ? (array) ($intros['completed'] ?? array()) : array();
         $zones = self::timezones($booked, $academyZone);
-        $hasCompletion = !empty($completion['start']) || !empty($completion['resend']) || !empty($completion['decline']);
+        $hasCompletion = !empty($completion['start']) || !empty($completion['resend']) || !empty($completion['decline']) || !empty($completion['reopen']);
         $completion['message'] = $completedRows && ($canOverride || $canCancel || $hasCompletion);
 
         echo '<div class="wrap dzn-academy">';
@@ -150,11 +150,11 @@ TXT;
         }
 
         if ($intros !== null) {
-            self::pastSection((array) ($intros['past'] ?? array()), (int) ($counts['past'] ?? 0), $academyZone);
+            self::pastSection((array) ($intros['past'] ?? array()), (int) ($counts['past'] ?? 0), $academyZone, !empty($completion['reopen']));
         }
 
-        if ($intros !== null && ($canOverride || ($booked && $canCancel) || !empty($completion['message']) || ($canOverride && $completedRows))) {
-            self::modals($academyZone, $teachers, $zones, $canCancel, $canOverride, $students, $courses, $completedRows ? $completion : array());
+        if ($intros !== null && ($canOverride || ($booked && $canCancel) || !empty($completion['message']) || !empty($completion['reopen']) || ($canOverride && $completedRows))) {
+            self::modals($academyZone, $teachers, $zones, $canCancel, $canOverride, $students, $courses, ($completedRows || !empty($completion['reopen'])) ? $completion : array());
         }
         if ($enrolments !== null && $classActions) {
             self::classModals($academyZone, $zones, $classActions);
@@ -184,7 +184,7 @@ TXT;
     }
 
     /** @param list<array<string,mixed>> $rows */
-    private static function pastSection(array $rows, int $count, string $academyZone): void {
+    private static function pastSection(array $rows, int $count, string $academyZone, bool $canReopen = false): void {
         echo '<details class="dzn-academy-section dzn-academy-past">';
         echo '<summary><span><strong>Not converted introductions</strong> <span class="dzn-academy-count">' . esc_html((string) $count) . '</span></span><span class="dzn-academy-past__hint">Collapsed · introductions that did not become an enrolment</span></summary>';
         echo '<div class="dzn-academy-past__body"><p class="dzn-academy-section__lede">No-shows, cancellations, outcomes still to record, delivered introductions whose continuation has closed, and introductions recorded as not converting.</p>';
@@ -196,7 +196,7 @@ TXT;
         echo '<caption class="screen-reader-text">Not converted introductions, newest first.</caption>';
         self::introHead();
         echo '<tbody>';
-        foreach ($rows as $row) self::introRow($row, $academyZone, false, false, false);
+        foreach ($rows as $row) self::introRow($row, $academyZone, false, false, false, false, array(), $canReopen);
         echo '</tbody></table></div></div></details>';
     }
 
@@ -208,7 +208,7 @@ TXT;
     }
 
     /** @param array<string,mixed> $row */
-    private static function introRow(array $row, string $academyZone, bool $withActions, bool $canCancel = false, bool $canOverride = false, bool $completed = false, array $completion = array()): void {
+    private static function introRow(array $row, string $academyZone, bool $withActions, bool $canCancel = false, bool $canOverride = false, bool $completed = false, array $completion = array(), bool $canReopen = false): void {
         $studentReference = (string) ($row['student_reference'] ?? '');
         if ($studentReference === '') $studentReference = (string) ($row['request_reference'] ?? '');
         $teacherReference = (string) ($row['teacher_reference'] ?? '');
@@ -242,7 +242,10 @@ TXT;
             )
         ) . '</td>';
         echo '<td data-label="Lapsed" class="dzn-academy-num">' . self::lapsed((string) ($row['ends_at_utc'] ?? '')) . '</td>';
-        echo '<td data-label="Action" class="dzn-academy-action-cell">' . ($withActions ? ($completed ? self::completedActions($row, $completion, $canOverride) : self::introActions($row, $academyZone, $canCancel, $canOverride)) : '<span class="dzn-academy-muted" aria-label="No action available">—</span>') . '</td>';
+        $action = $withActions
+            ? ($completed ? self::completedActions($row, $completion, $canOverride) : self::introActions($row, $academyZone, $canCancel, $canOverride))
+            : ($canReopen && !empty($row['reopen_eligible']) ? self::reopenAction($row) : '<span class="dzn-academy-muted" aria-label="No action available">—</span>');
+        echo '<td data-label="Action" class="dzn-academy-action-cell">' . $action . '</td>';
         echo '</tr>';
     }
 
@@ -313,6 +316,17 @@ TXT;
                 . ' aria-label="' . esc_attr('Mark the introduction for ' . $student . ' as not converted') . '">Not converted</button>';
         }
         return '<div class="dzn-academy-actions">' . $html . '</div>';
+    }
+
+    /** The one action on a lapsed, never-paid continuation: reopen its payment window. */
+    private static function reopenAction(array $row): string {
+        $requestId = (int) ($row['request_id'] ?? 0);
+        if ($requestId < 1) return '<span class="dzn-academy-muted">Unavailable</span>';
+        $student = (string) ($row['student_name'] ?? 'this Student');
+        return '<div class="dzn-academy-actions"><button type="button" class="button button-small" data-dzn-academy-open="reopen"'
+            . ' data-request-id="' . esc_attr((string) $requestId) . '"'
+            . ' data-student="' . esc_attr($student) . '"'
+            . ' aria-label="' . esc_attr('Reopen the payment window for ' . $student) . '">Reopen payment</button></div>';
     }
 
     /** The intake instant — when the booking request was created — on the Academy clock. */
@@ -558,6 +572,26 @@ TXT;
             echo '<label class="dzn-academy-field"><span>Reason</span><textarea name="note" rows="3" required minlength="3" maxlength="500"></textarea><small class="dzn-academy-field__hint">3 to 500 characters. Recorded in the audit trail with your account.</small></label>';
             echo '<p class="dzn-academy-dialog__hint">This writes the same not-continuing decision the Student can record in the portal, with your attestation. Any held first regular slot is released, the continuation closes, and the introduction moves to Not converted introductions. Nothing is deleted.</p>';
             echo '<div class="dzn-academy-dialog__actions"><button type="button" class="button" data-dzn-academy-close>Close</button><button type="submit" class="button button-primary dzn-academy-button--danger">Mark as not converted</button></div>';
+            echo '</form></dialog>';
+        }
+
+        if (!empty($completion['reopen'])) {
+            echo '<dialog id="dzn-academy-reopen" class="dzn-academy-dialog" aria-labelledby="dzn-academy-reopen-title">';
+            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-academy-dialog__form">';
+            echo '<h2 id="dzn-academy-reopen-title">Reopen the payment window</h2>';
+            echo '<p class="dzn-academy-dialog__target" data-dzn-academy-target>Open the existing lapsed plan for payment again.</p>';
+            echo '<input type="hidden" name="action" value="' . esc_attr(AcademyTabController::ACTION) . '">';
+            echo '<input type="hidden" name="operation" value="reopen_continuation">';
+            echo '<input type="hidden" name="request_id" value="">';
+            echo wp_nonce_field(AcademyTabController::ACTION, '_wpnonce', true, false);
+            echo '<label class="dzn-academy-field"><span>Window</span><select name="days">';
+            foreach (array(3, 5, 7, 10, 14) as $days) {
+                echo '<option value="' . esc_attr((string) $days) . '"' . ($days === 7 ? ' selected' : '') . '>' . esc_html($days . ' days') . '</option>';
+            }
+            echo '</select></label>';
+            echo '<label class="dzn-academy-field"><span>Reason</span><textarea name="note" rows="3" required minlength="3" maxlength="500"></textarea><small class="dzn-academy-field__hint">3 to 500 characters. Recorded in the audit trail with your account.</small></label>';
+            echo '<p class="dzn-academy-dialog__hint">The existing plan, price and instalments are kept. The Teacher\'s next weekly slot is checked first; if it is taken, the window is refused. No class, charge or payment is created here: the Student pays in their own account, and classes start only after verified payment.</p>';
+            echo '<div class="dzn-academy-dialog__actions"><button type="button" class="button" data-dzn-academy-close>Close</button><button type="submit" class="button button-primary">Reopen payment</button></div>';
             echo '</form></dialog>';
         }
 

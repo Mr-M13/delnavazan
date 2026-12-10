@@ -6,7 +6,6 @@
  */
 
 $items = isset( $args['items'] ) && is_array( $args['items'] ) ? $args['items'] : array();
-$recording = isset( $args['recording'] ) && is_array( $args['recording'] ) ? $args['recording'] : array();
 // The code is optional and belongs to the payment step: it is applied before any hosted
 // Checkout session exists and the server never accepts an amount from this form.
 $render_promotion = static function ( array $item, string $suffix ): void {
@@ -44,9 +43,6 @@ if ( ! $items ) {
 			<h2 id="dzn-post-intro-title">ادامهٔ کلاس با همین مدرس</h2>
 		</div>
 	</div>
-	<?php if ( $recording ) : ?>
-		<?php dzn_theme_portal_component( 'recording-choices', array( 'recording' => $recording ) ); ?>
-	<?php endif; ?>
 	<p class="dzn-portal-help dzn-post-intro__policies">پیش از پرداخت یا پذیرش ثبت‌نام، <a href="<?php echo esc_url( home_url( '/terms-and-conditions/' ) ); ?>">شرایط و ضوابط استفاده</a>، <a href="<?php echo esc_url( home_url( '/cancellation-and-refunds/' ) ); ?>">سیاست لغو و بازپرداخت</a> و <a href="<?php echo esc_url( home_url( '/privacy-policy/' ) ); ?>">سیاست حفظ حریم خصوصی</a> را بخوانید.</p>
 	<?php foreach ( $items as $item ) : ?>
 		<article class="dzn-post-intro__card">

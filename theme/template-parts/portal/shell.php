@@ -162,7 +162,7 @@ $show_provisioning = 'ok' === $state && $provisioning
 				}
 			) );
 			if ( $payable_intro ) {
-				dzn_theme_portal_component( 'post-intro', array( 'items' => $payable_intro, 'recording' => array() ) );
+				dzn_theme_portal_component( 'post-intro', array( 'items' => $payable_intro ) );
 			}
 			?>
 			<?php dzn_theme_portal_component( 'payments', array( 'payments' => $model['payments'] ?? array(), 'history' => $model['payment_history'] ?? array(), 'show_summary' => 'next_instalment_due' !== (string) ( $provisioning['message_code'] ?? '' ) ) ); ?>
@@ -177,7 +177,7 @@ $show_provisioning = 'ok' === $state && $provisioning
 			// introductory lesson, so the same card that appears on the billing screen leads this
 			// tab instead of sitting below the whole class list.
 			?>
-			<?php dzn_theme_portal_component( 'post-intro', array( 'items' => $model['post_intro'] ?? array(), 'recording' => $model['recording_choices'] ?? array() ) ); ?>
+			<?php dzn_theme_portal_component( 'post-intro', array( 'items' => $model['post_intro'] ?? array() ) ); ?>
 			<?php dzn_theme_portal_component( 'reschedule', array( 'items' => $model['reschedule_proposals'] ?? array() ) ); ?>
 			<?php
 			$term_timelines = isset( $model['terms'] ) && is_array( $model['terms'] ) ? $model['terms'] : array();

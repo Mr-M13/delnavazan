@@ -106,9 +106,10 @@ final class EnrolmentWorkspaceView {
         }));
         echo '<dialog class="dzn-workspace-dialog" id="dzn-create-standard" aria-labelledby="dzn-standard-title"' . (((string)($_GET['dzn_form']??'')==='standard'||(string)($_GET['dzn_open']??'')==='standard')?' data-open-on-load="1"':'') . '><div class="dzn-dialog-head"><h2 id="dzn-standard-title">Create standard class</h2><button type="button" class="button" onclick="this.closest(\'dialog\').close()">Close</button></div><p>Allocate a class to an active enrolment. Schedule and Teacher occupancy are checked.</p><div class="dzn-create-intro__body">';
         if ((string)($_GET['dzn_form']??'')==='standard') echo '<div class="notice notice-error inline" role="alert"><p>' . esc_html(sanitize_text_field(wp_unslash((string)($_GET['dzn_workspace_notice']??'Class could not be created.')))) . '</p></div>';
-        $legacy = array_values(array_filter($enrolments, static function (object $enrolment): bool {
-            return (string) $enrolment->record_model === 'legacy_phase1';
-        }));
+        // Retirement must not inherit the class-allocation filters of `enrolmentOptions()`: the
+        // historical row that blocks a conversion is exactly the one with no usable Term or
+        // allocation left, so it is read straight from the enrolment table by record model.
+        $legacy = $canLegacy ? $read->historicalEnrolmentOptions() : array();
         if (!$enrolments) {
             echo '<div class="dzn-empty-state dzn-empty-state--compact"><p><strong>No eligible Enrolment.</strong> A standard class needs an active Enrolment with a current Term, an assigned Teacher and remaining allocation.</p></div>';
             self::historicalRetirementForm($legacy);

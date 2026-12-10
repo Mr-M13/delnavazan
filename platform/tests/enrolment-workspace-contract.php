@@ -342,5 +342,8 @@ $contains($retirement, array(
 $notContains($retirement, array('DELETE FROM', 'wp_delete_post'), 'Retiring a historical enrolment must never delete a row.');
 $contains($controller, array("case 'retire_historical_enrolment':", 'HistoricalEnrolmentRetirementService', "'dzn_manage_lessons'"), 'The workspace must dispatch the historical retirement command behind the lessons capability.');
 $contains($view, array('historicalRetirementForm(', 'name="enrolment_id"', 'retire_historical_enrolment', 'Retire historical enrolment'), 'The workspace must offer the historical retirement control in the enrolment dialog.');
+$workspaceRead = $read('src/Core/Application/EnrolmentWorkspaceReadService.php');
+$contains($workspaceRead, array('public function historicalEnrolmentOptions(', "e.record_model='legacy_phase1' AND e.archived_at IS NULL"), 'The retirement list must read historical rows directly, not through the class-allocation filters.');
+$contains($view, array('$read->historicalEnrolmentOptions()'), 'The retirement control must list the historical enrolments the allocation list hides.');
 
 echo "Enrolment administration workspace contract passed\n";

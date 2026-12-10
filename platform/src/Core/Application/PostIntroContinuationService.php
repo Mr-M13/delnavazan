@@ -71,6 +71,21 @@ final class PostIntroContinuationService {
         if (!$existingOffer && (int) ($preparation->continuation_case_id ?? 0) > 0) {
             $existingOffer = $repository->offerByContinuationCase((int) $preparation->continuation_case_id);
         }
+        // A window that closed before any payment can never be completed: the plan card keeps
+        // advertising the snapshot, Checkout must refuse it, and the canonical read hides its
+        // unpaid obligations, so the plan looks payable but cannot be paid. Expire that revision
+        // and let the normal issuance path quote a fresh one instead of trapping the Student in a
+        // plan that no longer exists.
+        if ($existingOffer !== null && $this->offerWindowLapsed($existingOffer, $repository)) {
+            $lapsedPlan = (string) $existingOffer->plan_kind;
+            $preparation = $this->releaseLapsedOffer($existingOffer, $preparation);
+            $existingOffer = null;
+            if (trim((string) $planKind) === '') $planKind = $lapsedPlan;
+            // The plan was already chosen when the lapsed revision was issued, so a two-instalment
+            // plan is an existing fact rather than a new opt-in.
+            if ($planKind === 'two_instalments') $instalmentsOptIn = true;
+            $quoteToken = (string) (new PostIntroPlanQuoteService())->forPreparation($preparation, $studentId)['quote_token'];
+        }
         if ($existingOffer) {
             $existingPlan = (string) $existingOffer->plan_kind;
             $requestedPlan = trim((string) $planKind);
@@ -340,6 +355,8 @@ final class PostIntroContinuationService {
 
             if (!$preparation->offer_id) {
                 $existing = $repository->offerByContinuationCase((int) $preparation->continuation_case_id);
+                // Only a live revision may be re-adopted; an expired or superseded latest row is history.
+                if ($existing && !in_array((string) $existing->state, array('issued', 'accepted'), true)) $existing = null;
                 if ($existing) {
                     if ((string) $existing->plan_kind !== $planKind) throw new \InvalidArgumentException('plan_choice_conflict');
                     $preparation = $this->save((int) $preparation->id, array('offer_id' => (int) $existing->id, 'offer_uid' => (string) $existing->uid));
@@ -372,6 +389,7 @@ final class PostIntroContinuationService {
                     } catch (\Throwable $offerError) {
                         if (trim($offerError->getMessage()) !== 'commercial_offer_exists') throw $offerError;
                         $existing = $repository->offerByContinuationCase((int) $preparation->continuation_case_id);
+                        if ($existing && !in_array((string) $existing->state, array('issued', 'accepted'), true)) $existing = null;
                         if (!$existing || (string) $existing->plan_kind !== $planKind) throw new \InvalidArgumentException('plan_choice_conflict');
                         $offer = array('offer_id' => (int) $existing->id, 'offer_uid' => (string) $existing->uid);
                     }
@@ -551,6 +569,11 @@ final class PostIntroContinuationService {
         }
         if (!$existingOffer && (int) ($preparation->continuation_case_id ?? 0) > 0) {
             $existingOffer = $repository->offerByContinuationCase((int) $preparation->continuation_case_id);
+        }
+        // See continue(): a lapsed unpaid snapshot is history, never a payable plan.
+        if ($existingOffer !== null && $this->offerWindowLapsed($existingOffer, $repository)) {
+            $preparation = $this->releaseLapsedOffer($existingOffer, $preparation);
+            $existingOffer = null;
         }
         if ($existingOffer) {
             if ((string) $existingOffer->plan_kind !== $planKind) throw new \InvalidArgumentException('plan_choice_conflict');
@@ -738,6 +761,8 @@ final class PostIntroContinuationService {
 
         if (!$preparation->offer_id) {
             $existing = $repository->offerByContinuationCase((int) $preparation->continuation_case_id);
+            // Only a live revision may be re-adopted; an expired or superseded latest row is history.
+            if ($existing && !in_array((string) $existing->state, array('issued', 'accepted'), true)) $existing = null;
             if ($existing) {
                 if ((string) $existing->plan_kind !== $planKind) throw new \InvalidArgumentException('plan_choice_conflict');
                 $preparation = $this->save((int) $preparation->id, array('offer_id' => (int) $existing->id, 'offer_uid' => (string) $existing->uid));
@@ -911,6 +936,36 @@ final class PostIntroContinuationService {
             'exception_code' => 'continuation_reservation_expired',
             'exception_detail' => 'The first regular slot hold expired before payment was completed.',
             'updated_at' => gmdate('Y-m-d H:i:s'),
+        ));
+    }
+
+    /**
+     * A lapsed unpaid snapshot is history, not a debt: its window closed before any payment, so
+     * Checkout can never complete against it while the plan card keeps advertising it.
+     */
+    private function offerWindowLapsed(object $offer, PostIntroRepository $repository): bool {
+        return (string) $offer->state === 'issued'
+            && $offer->expires_at !== null
+            && (string) $offer->expires_at <= gmdate('Y-m-d H:i:s')
+            && $repository->purchaseForOffer((int) $offer->id) === null;
+    }
+
+    /** Expire a lapsed unpaid revision through the commercial authority and detach it. */
+    private function releaseLapsedOffer(object $offer, object $preparation): object {
+        PostIntroSystemActor::run(fn() => (new CommercialOfferService())->expire(
+            (int) $offer->id,
+            array(
+                'reason_code' => 'offer_window_lapsed',
+                'evidence_channel' => 'authenticated_platform',
+                'evidence_reference' => 'post-intro:' . (string) $preparation->uid,
+                'evidence_at' => gmdate('Y-m-d H:i:s'),
+            ),
+            'post-intro-offer-lapsed-' . (string) $preparation->uid
+        ));
+        return $this->save((int) $preparation->id, array(
+            'offer_id' => null,
+            'offer_uid' => null,
+            'state' => 'prepared',
         ));
     }
 

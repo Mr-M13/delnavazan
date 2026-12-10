@@ -47,6 +47,9 @@ final class PostIntroContinuationController {
             'post_intro_promotion_invalid', 'post_intro_promotion_already_applied',
             'post_intro_promotion_offer_closed', 'post_intro_promotion_rate_limited',
             'post_intro_promotion_unavailable' => $message,
+            // The place hold lapsed with the offer window: the plan can no longer be paid and the
+            // Student needs the academy, not a generic failure message.
+            'continuation_reservation_expired' => 'post_intro_invitation_expired',
             default => 'post_intro_unavailable',
         };
     }

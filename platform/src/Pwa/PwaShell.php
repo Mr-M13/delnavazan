@@ -47,7 +47,7 @@ final class PwaShell {
     }
 
     public static function serviceWorkerUrl(): string {
-        return home_url(self::SERVICE_WORKER_PATH);
+        return home_url(self::SERVICE_WORKER_PATH) . '?ver=' . rawurlencode(self::cacheVersion());
     }
 
     /**

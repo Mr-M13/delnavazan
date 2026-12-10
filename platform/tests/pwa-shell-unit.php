@@ -76,7 +76,7 @@ $fail( isset( $sizes['192x192:any'], $sizes['512x512:any'], $sizes['512x512:mask
 $GLOBALS['dzn_test_home_url'] = 'https://example.test/academy';
 $fail( '/academy/' === PwaShell::homePath(), 'A subdirectory install must scope to its own home path' );
 $fail( 'https://example.test/academy/manifest.webmanifest' === PwaShell::manifestUrl(), 'The manifest URL must follow the home path' );
-$fail( 'https://example.test/academy/sw.js' === PwaShell::serviceWorkerUrl(), 'The worker URL must follow the home path' );
+$fail( 0 === strpos( PwaShell::serviceWorkerUrl(), 'https://example.test/academy/sw.js?ver=' ), 'The worker URL must follow the home path and carry a release version' );
 $GLOBALS['dzn_test_home_url'] = 'https://delnavazan.com';
 
 /* Worker source: version substitution and the network-only boundary. */
@@ -100,6 +100,7 @@ $fail( false !== strpos( $source, 'caches.delete' ), 'The worker must delete sup
 /* Cache invalidation is filterable for tests and emergency resets. */
 $GLOBALS['dzn_test_filter'] = 'forced-version';
 $fail( 'forced-version' === PwaShell::cacheVersion(), 'The cache version must be filterable' );
+$fail( 'https://delnavazan.com/sw.js?ver=forced-version' === PwaShell::serviceWorkerUrl(), 'The worker URL must change with the cache version' );
 $GLOBALS['dzn_test_filter'] = null;
 
 /* Registration stays on the request boundary WordPress already uses. */

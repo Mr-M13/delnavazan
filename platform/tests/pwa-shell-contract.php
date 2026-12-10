@@ -47,6 +47,7 @@ $expect( false !== strpos( $script, 'controllerchange' ), 'The page must reload 
 $shell = $read( $root . '/src/Pwa/PwaShell.php' );
 $expect( false !== strpos( $shell, "MANIFEST_PATH = '/manifest.webmanifest'" ), 'The manifest must be served at the install root.' );
 $expect( false !== strpos( $shell, "SERVICE_WORKER_PATH = '/sw.js'" ), 'The worker must be served at the install root.' );
+$expect( false !== strpos( $shell, "'?ver=' . rawurlencode(self::cacheVersion())" ), 'The worker URL must carry a release version so a CDN cannot pin an old worker.' );
 $expect( false !== strpos( $shell, "'application/manifest+json; charset=utf-8'" ), 'The manifest must use its registered media type.' );
 $expect( false !== strpos( $shell, "'text/javascript; charset=utf-8'" ), 'The worker must use a JavaScript media type.' );
 $expect( false !== strpos( $shell, "'no-cache, max-age=0, must-revalidate'" ), 'Both shell resources must revalidate on every release.' );

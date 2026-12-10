@@ -477,6 +477,16 @@ namespace {
     $library->publish($event, 'whatsapp', 'fa-IR', 'عنوان واتس‌اپ', "سلام {{name}} {{when}} {{portal_url}}\nمتن تازهٔ واتس‌اپ");
     $fail('whatsapp copy keeps the approved Meta provider state after publication', $library->status($event, 'whatsapp', 'fa-IR')['provider_state'] === 'mapped');
 
+    $approvedEvidence = $GLOBALS['dzn_test_options'][\Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateAuthority::OPTION];
+    unset($GLOBALS['dzn_test_options'][\Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateAuthority::OPTION]);
+    $GLOBALS['dzn_test_options'][NotificationTemplateLibrary::OPTION_WHATSAPP] = array(
+        'booking.confirmed.student.whatsapp.fa-IR' => array('name' => 'delnavazan_intro_confirmed_v4_fa', 'language' => 'fa'),
+    );
+    $retiredMapping = $library->providerMapping('booking.confirmed.student.whatsapp.fa-IR');
+    $fail('a legacy provider mapping outside the reviewed Meta contract is hidden', $retiredMapping['name'] === '' && $retiredMapping['reason'] === 'legacy_provider_mapping_retired');
+    $GLOBALS['dzn_test_options'][\Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateAuthority::OPTION] = $approvedEvidence;
+    unset($GLOBALS['dzn_test_options'][NotificationTemplateLibrary::OPTION_WHATSAPP]);
+
     /* 5. Every notification and every offered channel is administrator-controlled, including the
      *    sensitive security, account and payment notices that used to be locked. */
     $claimEmail = false;

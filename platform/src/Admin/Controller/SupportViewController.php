@@ -130,7 +130,10 @@ final class SupportViewController {
             wp_safe_redirect(admin_url('admin.php?page=dzn-student'));
             exit;
         }
-        if (!current_user_can(SupportViewSessionService::CAPABILITY)) wp_die('Forbidden', '', array('response' => 403));
+        // The browser is signed in as the person here, so the capability must be
+        // proven on the operator who opened the view, not on the current session.
+        $actor = (int) ($context['actor_id'] ?? 0);
+        if ($actor < 1 || !user_can($actor, SupportViewSessionService::CAPABILITY)) wp_die('Forbidden', '', array('response' => 403));
         $mode = sanitize_key(wp_unslash((string) ($_POST['mode'] ?? '')));
         $context = SupportViewSessionService::setMode($mode, $context) ?? $context;
         wp_safe_redirect(home_url('/' . (string) ($context['kind'] ?? 'student') . '-portal/'));

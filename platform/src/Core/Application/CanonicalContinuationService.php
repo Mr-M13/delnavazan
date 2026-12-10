@@ -449,6 +449,38 @@ final class CanonicalContinuationService {
     }
 
     /**
+     * The next weekly occurrence of one case's agreed slot and the capacity proof that the Teacher
+     * is still free at it. Read-only: the operator re-open extends the payment window and does not
+     * create a second reservation — one continuation case owns exactly one reservation by contract,
+     * and its frozen expiry is what the integrity validator recomputes.
+     *
+     * @return array{starts_at_utc:string,ends_at_utc:string,occupied_ends_at_utc:string}
+     */
+    public function reopenCapacity(int $caseId,string $now):array{
+        $case=$this->repository->caseById($caseId,false);
+        if(!$case||(string)$case->current_decision!==CanonicalContinuationRule::DECISION_CONTINUE)throw new \InvalidArgumentException('continuation_closed');
+        $slot=$this->repository->slotAuthorityForIntro((int)$case->intro_lesson_id,false);
+        if(!$slot)throw new \InvalidArgumentException('first_regular_slot_authority_required');
+        if((int)$slot->course_id!==(int)$case->course_id||(int)$slot->intro_lesson_id!==(int)$case->intro_lesson_id)throw new \InvalidArgumentException('canonical_continuation_integrity_conflict');
+        $pattern=(object)array(
+            'schedule_timezone'=>(string)$slot->schedule_timezone,
+            'anchor_local_wall_date'=>(string)$slot->local_wall_date,
+            'local_wall_time'=>(string)$slot->local_wall_time,
+            'duration_minutes'=>(int)$slot->duration_minutes,
+            'buffer_minutes'=>(int)$slot->buffer_minutes,
+        );
+        $next=(new CommercialPatternService())->intervalsFor($pattern,1,$now);
+        if(!$next)throw new \RuntimeException('commercial_pattern_conflict');
+        $row=$next[0];
+        if($this->occupancy->overlapping((int)$case->teacher_id,(string)$row['starts_at_utc'],(string)$row['occupied_ends_at_utc']))throw new \InvalidArgumentException('teacher_slot_conflict');
+        foreach($this->repository->overlappingEffectiveReservations((int)$case->teacher_id,(string)$row['starts_at_utc'],(string)$row['occupied_ends_at_utc'],$now)as$hold){
+            if((int)$hold->continuation_case_id!==$caseId)throw new \InvalidArgumentException('teacher_slot_conflict');
+        }
+        CommercialCapacityAuthority::assertNoConflictingClaim((int)$case->teacher_id,(string)$row['starts_at_utc'],(string)$row['occupied_ends_at_utc']);
+        return $row;
+    }
+
+    /**
      * Freeze the explicitly authorised first regular slot and hold it as real Teacher capacity.
      *
      * The interval comes only from the authoritative slot record — never from the introduction time.

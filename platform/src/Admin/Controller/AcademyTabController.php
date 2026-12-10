@@ -35,6 +35,12 @@ final class AcademyTabController {
         'post_intro_invitation_not_found' => 'There is no post-intro continuation for this introduction yet.',
         'post_intro_invitation_not_ready' => 'The continuation is not in an open decision or payment period.',
         'post_intro_invitation_expired' => 'The continuation reservation has expired, so the payment step cannot be opened from here.',
+        'continuation_reopen_not_eligible' => 'This introduction cannot be reopened: it is not a delivered, lapsed continuation without payment.',
+        'continuation_reopen_not_lapsed' => 'This payment window is still open, or the plan is no longer an issued plan.',
+        'continuation_reopen_payment_exists' => 'This plan already holds a payment, so its window cannot be reopened.',
+        'continuation_reopen_offer_required' => 'There is no issued plan to reopen for this continuation.',
+        'continuation_reopen_days_invalid' => 'Choose a payment window between 3 and 14 days.',
+        'post_intro_reopen_audit_failed' => 'The reopen evidence could not be saved, so the payment window was not changed.',
         'plan_unavailable' => 'That payment plan is not available for this Student and Course.',
         'plan_choice_conflict' => 'A different payment plan is already recorded for this continuation.',
         'continuation_closed' => 'The Student already closed this continuation.',
@@ -94,6 +100,7 @@ final class AcademyTabController {
                 'start' => AcademyIntroCommandService::canStartEnrolment(),
                 'resend' => AcademyIntroCommandService::canResendPaymentLink(),
                 'decline' => AcademyIntroCommandService::canDeclineContinuation(),
+                'reopen' => AcademyIntroCommandService::canReopenContinuation(),
             ),
             array(
                 'absent' => AcademyClassCommandService::canMarkAbsent(),
@@ -131,11 +138,17 @@ final class AcademyTabController {
                     sanitize_text_field((string) ($_POST['agreement_at'] ?? '')),
                     sanitize_text_field((string) ($_POST['idempotency_key'] ?? ''))
                 );
-            } elseif (in_array($operation, array('start_enrolment', 'resend_payment_link', 'decline_continuation'), true)) {
+            } elseif (in_array($operation, array('start_enrolment', 'resend_payment_link', 'decline_continuation', 'reopen_continuation'), true)) {
                 if ($requestId < 1) {
                     self::redirect('Choose a completed introduction first.');
                 }
-                if ($operation === 'start_enrolment') {
+                if ($operation === 'reopen_continuation') {
+                    $result = $commands->reopenContinuation(
+                        $requestId,
+                        sanitize_textarea_field((string) ($_POST['note'] ?? '')),
+                        absint($_POST['days'] ?? 7)
+                    );
+                } elseif ($operation === 'start_enrolment') {
                     $result = $commands->startEnrolment(
                         $requestId,
                         sanitize_key((string) ($_POST['plan_kind'] ?? '')),

@@ -234,6 +234,29 @@ final class AcademyTabReadService {
     }
 
     /**
+     * Whether this row is a delivered, lapsed, never-paid continuation whose payment window an
+     * operator may reopen. A live issued link or an accepted plan needs no reopen; settled money
+     * is never reopened.
+     *
+     * @param array<string,mixed> $row
+     */
+    public static function reopenEligible(array $row, ?string $now = null): bool {
+        if (!empty($row['converted'])) return false;
+        if ((string) ($row['intro_outcome'] ?? '') !== 'delivered') return false;
+        if ((string) ($row['continuation_decision'] ?? '') !== 'continue_with_teacher') return false;
+        $state = (string) ($row['preparation_state'] ?? '');
+        if (!in_array($state, array('prepared', 'checkout_pending', 'expired', 'exception'), true)) return false;
+        if ((int) ($row['offer_id'] ?? 0) < 1 || (int) ($row['settlement_count'] ?? 0) > 0) return false;
+        $now = $now ?? gmdate('Y-m-d H:i:s');
+        if (!self::conversionWindowClosed($row, $now)) return false;
+        // Exactly the command's precondition: one issued plan whose window has lapsed. A live
+        // link needs no reopen, and an accepted, expired or superseded plan is never revived.
+        return (string) ($row['offer_state'] ?? '') === 'issued'
+            && (string) ($row['offer_expires_at'] ?? '') !== ''
+            && (string) $row['offer_expires_at'] <= $now;
+    }
+
+    /**
      * @param array<string,mixed> $row
      * @return array{key:string,label:string}
      */
@@ -305,6 +328,10 @@ final class AcademyTabReadService {
                     ce.lifecycle_state continuation_enrolment_lifecycle,
                     ce.status continuation_enrolment_status,
                     cr.expires_at continuation_expires_at,
+                    ofr.id offer_id,ofr.state offer_state,ofr.expires_at offer_expires_at,ofr.plan_kind offer_plan_kind,
+                    (SELECT COUNT(*) FROM {$p}commercial_obligation_settlements settlement
+                       INNER JOIN {$p}commercial_offer_obligations obligation ON obligation.id=settlement.obligation_id
+                      WHERE obligation.offer_id=ofr.id) settlement_count,
                     x.reason_code cancellation_reason
                FROM {$p}booking_requests r
                LEFT JOIN {$p}booking_request_contact_snapshots cs
@@ -321,6 +348,7 @@ final class AcademyTabReadService {
                LEFT JOIN {$p}enrolments pe ON pe.id=pi.enrolment_id AND pe.archived_at IS NULL
                LEFT JOIN {$p}canonical_continuation_cases cc ON cc.id=pi.continuation_case_id
                LEFT JOIN {$p}canonical_continuation_reservations cr ON cr.continuation_case_id=cc.id
+               LEFT JOIN {$p}commercial_offers ofr ON ofr.id=(SELECT MAX(o2.id) FROM {$p}commercial_offers o2 WHERE o2.continuation_case_id=cc.id)
                LEFT JOIN {$p}enrolments ce ON ce.id=cc.enrolment_id AND ce.archived_at IS NULL
                LEFT JOIN {$p}booking_request_cancellations x
                       ON x.id=(SELECT MAX(x2.id) FROM {$p}booking_request_cancellations x2
@@ -333,8 +361,9 @@ final class AcademyTabReadService {
         )) ?: array();
 
         $normalised = array();
+        $now = gmdate('Y-m-d H:i:s');
         foreach ($rows as $row) {
-            $normalised[] = array(
+            $item = array(
                 'request_id' => (int) $row->request_id,
                 'request_reference' => (string) ($row->request_reference ?? ''),
                 'student_name' => self::personName(
@@ -366,11 +395,18 @@ final class AcademyTabReadService {
                 'intro_lesson_id' => (int) ($row->preparation_lesson_id ?? 0),
                 'continuation_decision' => (string) ($row->continuation_decision ?? ''),
                 'continuation_expires_at' => (string) ($row->continuation_expires_at ?? ''),
+                'offer_id' => (int) ($row->offer_id ?? 0),
+                'offer_state' => (string) ($row->offer_state ?? ''),
+                'offer_expires_at' => (string) ($row->offer_expires_at ?? ''),
+                'offer_plan_kind' => (string) ($row->offer_plan_kind ?? ''),
+                'settlement_count' => (int) ($row->settlement_count ?? 0),
                 'cancellation_reason' => (string) ($row->cancellation_reason ?? ''),
                 'converted' => self::convertedEnrolment($row, 'preparation')
                     || self::convertedEnrolment($row, 'continuation'),
                 'request_created_at' => (string) ($row->request_created_at ?? ''),
             );
+            $item['reopen_eligible'] = self::reopenEligible($item, $now);
+            $normalised[] = $item;
         }
         return $normalised;
     }

@@ -21,6 +21,9 @@ final class EnrolmentConversionAssessment {
         $legacy = false; $canonical = false; $applicable = array(); $closed = array(); $linked = array();
         foreach ($enrolments as $row) {
             if ($row->record_model === 'legacy_phase1') {
+                // A retired historical row is closed history, not a live conflict: the academy has
+                // already reviewed it and the canonical conversion must not be blocked by it again.
+                if ($row->archived_at !== null) continue;
                 if (!self::validLegacy($row)) return new self('data_integrity_conflict', $arrangement);
                 $legacy = true; continue;
             }

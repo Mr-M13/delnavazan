@@ -23,6 +23,7 @@ use Delnavazan\Platform\Core\Application\CoordinationWorkspaceReadService;
 use Delnavazan\Platform\Core\Application\DeclineBookingRequestService;
 use Delnavazan\Platform\Core\Application\EnrolmentWorkspaceReadService;
 use Delnavazan\Platform\Core\Application\HistoricalEnrolmentImportService;
+use Delnavazan\Platform\Core\Application\HistoricalEnrolmentRetirementService;
 use Delnavazan\Platform\Core\Application\IntroLessonLifecycleService;
 use Delnavazan\Platform\Core\Application\LessonScheduleService;
 use Delnavazan\Platform\Core\Application\LessonService;
@@ -135,6 +136,7 @@ final class EnrolmentWorkspaceController {
                 self::redirect($return,$message,true,array('dzn_form'=>'instrument'),'dzn-create-instrument');
             }
             if ($operation === 'create_standard_class') self::redirect($return,$message,true,array('dzn_form'=>'standard'),'dzn-create-standard');
+            if ($operation === 'retire_historical_enrolment') self::redirect($return,$message,true,array('dzn_form'=>'standard'),'dzn-create-standard');
             self::redirect($return, $message, true);
         }
     }
@@ -580,6 +582,17 @@ final class EnrolmentWorkspaceController {
                 $result = (new HistoricalEnrolmentImportService())->import($post, $idempotency);
                 return ($result['idempotent'] ? 'Import already completed; no duplicate records were created.' : 'Imported historical course with ' . count($result['lesson_ids']) . ' future classes.')
                     . ' Completed classes: ' . (int) $result['completed_classes'] . '.';
+            case 'retire_historical_enrolment':
+                self::requireCap('dzn_manage_lessons');
+                $retired = (new HistoricalEnrolmentRetirementService())->retire(
+                    absint($post['enrolment_id'] ?? 0),
+                    sanitize_textarea_field((string) ($post['note'] ?? '')),
+                    $idempotency
+                );
+                return ($retired['already_retired']
+                        ? 'That historical enrolment was already retired; nothing changed.'
+                        : 'Historical enrolment ' . $retired['reference'] . ' was retired. A canonical enrolment can be opened for that Student now.')
+                    . ' Nothing was deleted.';
             case 'create_standard_class':
                 $termId = absint($post['term_id'] ?? 0);
                 $assignmentId = absint($post['assignment_id'] ?? 0);
@@ -764,6 +777,12 @@ final class EnrolmentWorkspaceController {
             'teacher_slot_conflict' => 'The Teacher already has a class at that time. Choose another slot; nothing was double-booked.',
             'student_slot_conflict' => 'The Student already has an overlapping booking or class. Choose another time; nothing was duplicated.',
             'student_instrument_already_enrolled' => 'This Student already has an active enrolment for this instrument. An introductory lesson was not created.',
+            'historical_enrolment_required' => 'Choose a historical (pre-canonical) enrolment to retire. Canonical enrolments are never retired from this form.',
+            'historical_enrolment_note_required' => 'Record a short note explaining why this historical enrolment is being retired (3 to 500 characters).',
+            'historical_enrolment_has_lineage' => 'That historical enrolment already carries canonical lineage, so it is live history rather than a leftover import. Review it in the Enrolments workspace instead of retiring it.',
+            'historical_enrolment_has_lessons' => 'That historical enrolment still owns classes that have not been archived. Archive or move those classes first; nothing was retired.',
+            'historical_enrolment_audit_failed' => 'The retirement evidence could not be saved, so the enrolment was not archived. Nothing changed; retry in a moment.',
+            'historical_enrolment_archive_failed' => 'The enrolment could not be archived. Nothing changed; retry in a moment.',
             'Choose an active introductory Course' => 'Choose the introductory Course for this instrument. A standard Course cannot carry an introductory booking.',
             'Choose an active Student', 'Student, Course and Teacher are required' => 'Choose an active Student, the introductory Course and the Teacher who agreed.',
             'The Teacher already has a class at that time. Choose another slot.' => 'The Teacher already has a class at that time. Choose another slot; nothing was double-booked.',

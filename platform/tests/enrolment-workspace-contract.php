@@ -225,7 +225,7 @@ $contains($readService, array(
     'public function enrolmentOptions(',
     "r.lifecycle_status<>'submitted'",
     'canonical_continuation_reservations',
-    'Payment stays open for thirty days after the introductory lesson ends',
+    'Payment stays open for five weeks after the introductory lesson ends',
     'next weekly class after payment',
     'notificationCategory',
     'conversionClassification',

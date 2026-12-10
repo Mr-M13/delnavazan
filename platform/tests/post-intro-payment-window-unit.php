@@ -1,5 +1,5 @@
 <?php
-/** Pure unit coverage for the thirty-day post-introductory payment window and late-payment scheduling. */
+/** Pure unit coverage for the five-week post-introductory payment window and late-payment scheduling. */
 namespace {
     require_once dirname(__DIR__) . '/src/Core/Application/CanonicalContinuationValidator.php';
     require_once dirname(__DIR__) . '/src/Core/Application/CanonicalContinuationRule.php';
@@ -18,14 +18,18 @@ namespace {
         }
     };
 
-    // The payment link is open for thirty days after the introductory occurrence boundary,
+    // The payment link is open for five weeks after the introductory occurrence boundary,
     // independent of the expected first regular slot.
-    $assert(CanonicalContinuationRule::HOLD_DAYS === 30, 'the payment window is thirty days');
-    $assert(CanonicalContinuationRule::expiresAt('2026-11-24 18:15:00') === '2026-12-24 18:15:00', 'expiry is exactly thirty days after the intro ends');
+    $assert(CanonicalContinuationRule::HOLD_DAYS === 35, 'the payment window is five weeks');
+    $assert(CanonicalContinuationRule::expiresAt('2026-11-24 18:15:00') === '2026-12-29 18:15:00', 'expiry is exactly five weeks after the intro ends');
 
-    // Reservations recorded before the change keep their six-day/first-slot expiry and stay valid.
+    // Reservations recorded before this change keep their thirty-day or earlier six-day expiry.
+    $assert(CanonicalContinuationRule::previousExpiresAt('2026-11-24 18:15:00') === '2026-12-24 18:15:00', 'the previous window keeps its thirty-day expiry');
     $assert(CanonicalContinuationRule::legacyExpiresAt('2026-11-24 18:15:00', '2026-11-30 18:15:00') === '2026-11-30 18:15:00', 'legacy expiry keeps the six-day boundary');
     $assert(CanonicalContinuationRule::legacyExpiresAt('2026-11-24 18:15:00', '2026-12-01 17:45:00') === '2026-11-30 18:15:00', 'legacy expiry still prefers the earlier regular slot');
+    $assert(CanonicalContinuationRule::acceptsFrozenExpiry('2026-12-29 18:15:00', '2026-11-24 18:15:00', '2026-11-30 18:15:00'), 'the current five-week expiry is accepted');
+    $assert(CanonicalContinuationRule::acceptsFrozenExpiry('2026-12-24 18:15:00', '2026-11-24 18:15:00', '2026-11-30 18:15:00'), 'the previous thirty-day expiry stays valid');
+    $assert(CanonicalContinuationRule::acceptsFrozenExpiry('2026-11-30 18:15:00', '2026-11-24 18:15:00', '2026-11-30 18:15:00'), 'the legacy six-day expiry stays valid');
 
     // A reusable pattern anchored on the authorised wall clock.
     $service = (new ReflectionClass(CommercialPatternService::class))->newInstanceWithoutConstructor();

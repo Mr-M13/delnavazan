@@ -416,7 +416,7 @@ final class EnrolmentWorkspaceController {
                     return 'No-show reversed' . $reversalSuffix . ': the outcome is corrected back to delivered on the confirmed booking, and the payment invitation is queued. No attendance evidence was invented and nothing was deleted.';
                 }
                 if ((string) ($reversal['exception_code'] ?? '') === 'continuation_window_expired') {
-                    return 'No-show reversed' . $reversalSuffix . ': the outcome is corrected and the confirmed booking is preserved, but the thirty-day continuation window has closed, so the automatic payment invitation cannot be issued on this request; create a new introductory booking for the Student.';
+                    return 'No-show reversed' . $reversalSuffix . ': the outcome is corrected and the confirmed booking is preserved, but the five-week continuation window has closed, so the automatic payment invitation cannot be issued on this request; create a new introductory booking for the Student.';
                 }
                 $reversalState = (string) ($reversal['preparation_state'] ?? '');
                 return 'No-show reversed' . $reversalSuffix . ': the outcome is corrected on the confirmed booking. The continuation is now '

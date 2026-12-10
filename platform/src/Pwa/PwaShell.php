@@ -174,6 +174,7 @@ final class PwaShell {
         if (headers_sent()) {
             return;
         }
+        status_header( 200 );
         header('Content-Type: ' . $contentType);
         header('Cache-Control: ' . $cacheControl);
         header('X-Content-Type-Options: nosniff');

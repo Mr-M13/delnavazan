@@ -178,7 +178,13 @@ final class AcademyTabController {
                     );
                 }
             } else {
-                if ($requestId < 1 || $confirmationId < 1 || $confirmationVersion < 1) {
+                if ($requestId < 1) {
+                    self::redirect('Choose a booked introduction first.');
+                }
+                // A rebook replaces an introduction that may already have ended or been cancelled,
+                // so it must not depend on a live confirmation version the way cancel and
+                // reschedule do; the command itself decides whether there is anything to cancel.
+                if ($operation !== 'rebook_intro' && ($confirmationId < 1 || $confirmationVersion < 1)) {
                     self::redirect('Choose a booked introduction first.');
                 }
                 if ($operation === 'cancel_intro') {

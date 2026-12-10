@@ -85,4 +85,12 @@ foreach (array(
     }
 }
 
+// A post-delivery decision must survive the booking's terminal confirmation state: an introduction
+// that ended or was cancelled still has its booking record, and the case must remain closable.
+$repositoryPath = dirname(__DIR__) . '/src/Core/Infrastructure/Repository/CanonicalContinuationRepository.php';
+$repository = is_file($repositoryPath) ? (string) file_get_contents($repositoryPath) : '';
+if (strpos($service, 'recordedIntroBooking') === false || strpos($repository, 'function recordedIntroBooking') === false) {
+    $fail('an ended or cancelled introduction must still be closable through its recorded booking');
+}
+
 fwrite(STDOUT, "PASS: administrator continuation case bootstrap is wired to the canonical records\n");

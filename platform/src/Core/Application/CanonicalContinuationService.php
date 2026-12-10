@@ -394,7 +394,11 @@ final class CanonicalContinuationService {
         if((string)($lesson->student_status??'')!=='active'||$lesson->student_archived_at!==null)throw new \InvalidArgumentException('student_not_active');
         if((string)($lesson->teacher_status??'')!=='active'||$lesson->teacher_archived_at!==null)throw new \InvalidArgumentException('teacher_not_available');
         $bookingRequestId=(int)($lesson->booking_request_id??0);
-        if($bookingRequestId>0&&!$this->repository->confirmedIntroBooking($bookingRequestId,(int)$lesson->student_id,(int)$lesson->teacher_id))throw new \InvalidArgumentException('confirmed_intro_booking_required');
+        // A booking that is no longer `confirmed` is still the booking this Lesson was delivered
+        // under: the scheduled window has already ended (proved below), so the operator decision and
+        // the rebook path must not be refused because the confirmation moved to a terminal state.
+        if($bookingRequestId>0&&!$this->repository->confirmedIntroBooking($bookingRequestId,(int)$lesson->student_id,(int)$lesson->teacher_id)
+            &&!$this->repository->recordedIntroBooking($bookingRequestId,(int)$lesson->student_id,(int)$lesson->teacher_id))throw new \InvalidArgumentException('confirmed_intro_booking_required');
         if((string)($lesson->course_type??'')!=='introductory')throw new \InvalidArgumentException('introductory_course_required');
         if((string)($lesson->course_status??'')!=='active'||$lesson->course_archived_at!==null)throw new \InvalidArgumentException('introductory_course_required');
         $occurrence=$this->repository->introOccurrence((int)$lesson->id,$lock);

@@ -139,7 +139,7 @@ TXT;
                 $academyZone,
                 true,
                 false,
-                false,
+                $canOverride,
                 false,
                 $completion
             );
@@ -153,7 +153,7 @@ TXT;
             self::pastSection((array) ($intros['past'] ?? array()), (int) ($counts['past'] ?? 0), $academyZone);
         }
 
-        if ($intros !== null && ($canOverride || ($booked && $canCancel) || !empty($completion['message']))) {
+        if ($intros !== null && ($canOverride || ($booked && $canCancel) || !empty($completion['message']) || ($canOverride && $completedRows))) {
             self::modals($academyZone, $teachers, $zones, $canCancel, $canOverride, $students, $courses, $completedRows ? $completion : array());
         }
         if ($enrolments !== null && $classActions) {
@@ -242,7 +242,7 @@ TXT;
             )
         ) . '</td>';
         echo '<td data-label="Lapsed" class="dzn-academy-num">' . self::lapsed((string) ($row['ends_at_utc'] ?? '')) . '</td>';
-        echo '<td data-label="Action" class="dzn-academy-action-cell">' . ($withActions ? ($completed ? self::completedActions($row, $completion) : self::introActions($row, $academyZone, $canCancel, $canOverride)) : '<span class="dzn-academy-muted" aria-label="No action available">—</span>') . '</td>';
+        echo '<td data-label="Action" class="dzn-academy-action-cell">' . ($withActions ? ($completed ? self::completedActions($row, $completion, $canOverride) : self::introActions($row, $academyZone, $canCancel, $canOverride)) : '<span class="dzn-academy-muted" aria-label="No action available">—</span>') . '</td>';
         echo '</tr>';
     }
 
@@ -268,7 +268,7 @@ TXT;
      * @param array<string,mixed> $row
      * @param array{start?:bool,resend?:bool,decline?:bool} $completion
      */
-    private static function completedActions(array $row, array $completion): string {
+    private static function completedActions(array $row, array $completion, bool $canRebook = false): string {
         $requestId = (int) ($row['request_id'] ?? 0);
         if ($requestId < 1) return '<span class="dzn-academy-muted">Unavailable</span>';
         $student = (string) ($row['student_name'] ?? 'this Student');
@@ -296,6 +296,15 @@ TXT;
             . ' data-phone="' . esc_attr((string) ($row['student_mobile'] ?? '')) . '"'
             . ' data-portal="' . esc_attr(home_url('/student-portal/')) . '"'
             . ' aria-label="' . esc_attr('Compose the WhatsApp message for ' . $student) . '">WhatsApp message</button>';
+        }
+        if ($canRebook) {
+            $html .= '<button type="button" class="button button-small" data-dzn-academy-open="rebook"'
+                . ' data-request-id="' . esc_attr((string) $requestId) . '"'
+                . ' data-confirmation-id="' . esc_attr((string) (int) ($row['confirmation_id'] ?? 0)) . '"'
+                . ' data-confirmation-version="' . esc_attr((string) (int) ($row['confirmation_version'] ?? 0)) . '"'
+                . ' data-teacher-id="' . esc_attr((string) (int) ($row['teacher_id'] ?? 0)) . '"'
+                . ' data-student="' . esc_attr($student) . '"'
+                . ' aria-label="' . esc_attr('Rebook the introduction for ' . $student) . '">Rebook</button>';
         }
         if (!empty($completion['decline'])) {
             $html .= '<button type="button" class="button button-small dzn-academy-button--danger" data-dzn-academy-open="decline"'

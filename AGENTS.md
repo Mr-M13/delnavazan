@@ -349,6 +349,26 @@ is optional strict parity. Docker is required only for the runtime suites.
   `bash deployment/qa/retire-imported-enrolment-contract.sh`, and the pure decision unit harness,
   `php deployment/qa/retire-imported-enrolment-unit.php`, run in the PR gate's production-tooling
   step. A session never runs the execute mode directly.
+- **Stray canonical-lesson removal:** when a paid post-intro term's activation failed after an
+  operator manually issued standard lessons (the out-of-band lessons whose count-derived
+  `canonical_sequence` made the activation loop diverge from the claim's `expected_session` — the
+  root cause of the `protected_interval_mismatch`), those stray unscheduled lessons block the
+  recovery re-run under the unique `term_canonical_sequence(term_id, canonical_sequence)` index. The
+  one guarded reversal is `deployment/qa/remove-stray-canonical-lessons.sh` (report, then execute
+  with a pre-state fingerprint and a verified full database export). It targets one Term by its
+  `DZN-TRM-…` reference and removes only canonical `standard` lessons that are `authorised`, not
+  archived, and have no schedule version; it refuses a non-canonical or ambiguous Term, a Term with
+  no retained lesson, and any stray lesson with a downstream reference (a schedule version, delivery
+  outcome, attendance case or reschedule proposal). It deletes the stray lessons together with their
+  `dzn_canonical_lesson_lifecycle_events` and `dzn_canonical_lesson_commands` rows, and records one
+  `post_intro.stray_lessons_removed` audit event. Execute mode is dispatched only through the
+  protected, workflow-dispatch-only `remove-stray-canonical-lessons.yml` from `main`, with the
+  pinned tool source SHA, the deployed build SHA, the report fingerprint and the
+  `REMOVE_STRAY_LESSONS` confirm token. It reuses the production-only `PURGE_ATTESTATION_TOKEN`
+  secret, is serialized with production deploys, and verifies afterwards that zero stray lessons
+  remain, the retained lessons and Term are intact, and one audit event exists. Its offline source
+  contract, `bash deployment/qa/remove-stray-canonical-lessons-contract.sh`, runs in the PR gate's
+  production-tooling step. A session never runs the execute mode directly.
 - **ENR11 wrong-Course repair:** the one-off correction for preparation
   `01M91W32C8G59SVZPXDH8813MT` (ENR11) is `deployment/qa/enr11-repair.sh` (report, then execute with
   a pre-state fingerprint and a verified full database export). It is pinned to that preparation,

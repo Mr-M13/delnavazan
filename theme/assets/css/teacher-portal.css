@@ -1127,10 +1127,6 @@
   border-radius: .7rem;
 }
 
-.dzn-tp-calendar-empty {
-  margin-block-start: .55rem;
-}
-
 .dzn-tp-class--test {
   grid-template-columns: minmax(0, 1fr) auto;
 }

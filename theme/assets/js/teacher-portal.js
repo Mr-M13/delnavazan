@@ -163,14 +163,11 @@
   document.querySelectorAll('.dzn-tp-calendar-section').forEach((calendar) => {
     const links = Array.from(calendar.querySelectorAll('[data-dzn-tp-day-link]'));
     const groups = Array.from(calendar.querySelectorAll('[data-dzn-tp-day]'));
-    const hint = calendar.querySelector('[data-dzn-tp-calendar-hint]');
     if (!links.length || !groups.length) return;
     const show = (day, href, updateUrl) => {
-      let found = false;
       groups.forEach((group) => {
         const on = day !== '' && group.dataset.dznTpDay === day;
         group.hidden = !on;
-        if (on) found = true;
       });
       links.forEach((link) => {
         const on = day !== '' && link.dataset.dznTpDayLink === day;
@@ -178,7 +175,6 @@
         if (on) link.setAttribute('aria-current', 'date');
         else link.removeAttribute('aria-current');
       });
-      if (hint) hint.hidden = day !== '' && found;
       if (updateUrl && href) {
         try { window.history.pushState({ dznCalendarDay: day }, '', href); } catch (error) {}
       }

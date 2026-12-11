@@ -492,4 +492,13 @@ $assert(!str_contains($diagRegion, '->update(') && !str_contains($diagRegion, '-
 $contains($admin, array('Protected interval diff', "'schedule_diagnostic'"), 'the admin Inspect must render the protected-interval diff');
 $assert(str_contains($activation, 'stableEvidenceAt') && str_contains($recovery, 'diagnosticEvidenceAt'), 'the diagnostic must reproduce the activation worker evidence anchor');
 
+// 17. A paid term's canonical lesson sequence is deterministic: the activation loop passes its
+// pattern sequence (the claim's expected_session) explicitly, so a lesson's canonical_sequence
+// never diverges from the protected interval it must satisfy across partial retries or an
+// out-of-band lesson.
+$lessonAuthority = $read('platform/src/Core/Application/CanonicalLessonAuthorityService.php');
+$assert(str_contains($lessonAuthority, 'createStandard(int $termId,int $expectedAssignment,array $evidence,string $key,?int $canonicalSequence=null'), 'the lesson authority must accept an explicit canonical sequence');
+$assert(str_contains($lessonAuthority, '($canonicalSequence!==null&&$canonicalSequence>=1)?$canonicalSequence:count($lessons)+1'), 'an explicit canonical sequence must override the count-derived fallback');
+$assert(str_contains($activation, ",\n                    \$sequence\n                );"), 'the activation loop must pass its sequence as the explicit canonical sequence');
+
 echo "Post-intro enrolment automation contract passed.\n";

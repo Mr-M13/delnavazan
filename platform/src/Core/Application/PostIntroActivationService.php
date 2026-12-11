@@ -171,7 +171,8 @@ final class PostIntroActivationService {
                     $termId,
                     $assignmentId,
                     $evidence,
-                    'post-intro-lesson-' . $uid . '-' . $sequence
+                    'post-intro-lesson-' . $uid . '-' . $sequence,
+                    $sequence
                 );
                 $lessonId = (int) $lesson['lesson_id'];
                 if (!empty($lesson['created'])) $newLessons++;

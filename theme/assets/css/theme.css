@@ -8151,9 +8151,37 @@ button.dzn-button:disabled:hover {
 }
 
 @media (max-width: 47.99rem) {
+  /* Match the portal content column, whose cards are inset by the same 1rem. */
+  .dzn-install-banner__wrap {
+    padding-inline: 1rem;
+  }
+
+  /* A grid keeps the icon beside the copy and lets the CTA span the card
+     instead of overflowing the flex row and being clipped. */
+  .dzn-install-banner__action {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: 0.35rem 0.75rem;
+    padding: 0.9rem 0.9rem 1rem;
+  }
+
+  .dzn-install-banner__icon {
+    grid-column: 1;
+    grid-row: 1;
+    margin-block-start: 0.1rem;
+  }
+
+  .dzn-install-banner__copy {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
   .dzn-install-banner__cta {
-    flex-basis: 100%;
-    margin-inline-start: 2.1rem;
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-self: stretch;
+    margin-block-start: 0.15rem;
     text-align: center;
   }
 }

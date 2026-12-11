@@ -55,7 +55,8 @@ add_action( 'wp_enqueue_scripts', 'dzn_theme_pwa_assets' );
 
 /**
  * The fallback instructions for browsers that do not expose an install prompt,
- * and for iPhone/iPad where installation is always a Safari menu action.
+ * and for iPhone/iPad where installation is always a browser menu action. Chrome,
+ * Safari and other iOS browsers each expose a different Add to Home Screen path.
  */
 function dzn_theme_pwa_install_help() {
 	if ( is_admin() || ! class_exists( '\\Delnavazan\\Platform\\Pwa\\PwaShell' ) ) { return; }
@@ -66,7 +67,9 @@ function dzn_theme_pwa_install_help() {
 			<h2 id="dzn-pwa-install-title"><?php esc_html_e( 'نصب دلنوازان روی دستگاه', 'delnavazan-theme' ); ?></h2>
 			<p><?php esc_html_e( 'دلنوازان را مثل یک برنامه روی صفحهٔ اصلی نگه دارید و بدون نوار مرورگر باز کنید.', 'delnavazan-theme' ); ?></p>
 			<ol class="dzn-pwa-install-help__steps">
-				<li data-dzn-install-device="ios"><strong><?php esc_html_e( 'iPhone و iPad:', 'delnavazan-theme' ); ?></strong> <?php esc_html_e( 'در Safari دکمهٔ اشتراک‌گذاری را بزنید و «افزودن به صفحهٔ خانه» را انتخاب کنید.', 'delnavazan-theme' ); ?></li>
+				<li data-dzn-install-device="ios-safari"><strong><?php esc_html_e( 'Safari در iPhone و iPad:', 'delnavazan-theme' ); ?></strong> <?php esc_html_e( 'دکمهٔ اشتراک‌گذاری را بزنید و «افزودن به صفحهٔ خانه» را انتخاب کنید.', 'delnavazan-theme' ); ?></li>
+				<li data-dzn-install-device="ios-chrome"><strong><?php esc_html_e( 'Chrome در iPhone و iPad:', 'delnavazan-theme' ); ?></strong> <?php esc_html_e( 'کنار نوار نشانی روی آیکن اشتراک‌گذاری بزنید و «Add to Home Screen» را انتخاب کنید.', 'delnavazan-theme' ); ?></li>
+				<li data-dzn-install-device="ios-other"><strong><?php esc_html_e( 'مرورگر دیگر در iPhone و iPad:', 'delnavazan-theme' ); ?></strong> <?php esc_html_e( 'اگر گزینهٔ «Add to Home Screen» را در منوی اشتراک می‌بینید انتخاب کنید؛ در غیر این صورت این صفحه را در Safari باز کنید.', 'delnavazan-theme' ); ?></li>
 				<li data-dzn-install-device="android"><strong><?php esc_html_e( 'Android:', 'delnavazan-theme' ); ?></strong> <?php esc_html_e( 'در Chrome منوی سه‌نقطه را باز کنید و «نصب برنامه» یا «افزودن به صفحهٔ اصلی» را انتخاب کنید.', 'delnavazan-theme' ); ?></li>
 				<li data-dzn-install-device="desktop"><strong><?php esc_html_e( 'رایانه:', 'delnavazan-theme' ); ?></strong> <?php esc_html_e( 'در Chrome یا Edge روی آیکن نصب در نوار آدرس بزنید.', 'delnavazan-theme' ); ?></li>
 			</ol>

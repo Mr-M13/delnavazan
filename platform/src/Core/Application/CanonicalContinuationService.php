@@ -481,6 +481,50 @@ final class CanonicalContinuationService {
     }
 
     /**
+     * Operator-attested re-open of a lapsed hold under a fresh bounded rule window.
+     *
+     * The case owns exactly one reservation (UNIQUE continuation_case_id), so this updates that row
+     * in place and never inserts a second one. The authorised weekly slot interval, its wall-clock
+     * provenance and its owning decision are preserved; only the payment window, its rule and the
+     * row version move. The Teacher's next weekly occurrence is checked first, so a slot that is
+     * now occupied is refused rather than sold twice. A released hold is never revived.
+     *
+     * @return array{reservation_id:int,previous_expires_at:string,expires_at:string,next_occurrence_utc:string,days:int}
+     */
+    public function reopenReservation(int $caseId,int $days,int $actor):array{
+        if($days<3||$days>14)throw new \InvalidArgumentException('continuation_reopen_days_invalid');
+        if($actor<1)throw new \RuntimeException('Continuation actor unavailable');
+        $this->repository->begin();
+        try{
+            $case=$this->repository->caseById($caseId,true);
+            if(!$case)throw new \InvalidArgumentException('continuation_reopen_not_eligible');
+            if((string)$case->current_decision!==CanonicalContinuationRule::DECISION_CONTINUE)throw new \InvalidArgumentException('continuation_closed');
+            $now=gmdate('Y-m-d H:i:s');
+            // Serialize the capacity proof and the window update under the same per-Teacher root
+            // lock as canonical scheduling, so two lapsed cases for the same weekly slot cannot
+            // both pass the read-only check before either commits.
+            $this->schedules->ensureAndLockTeacherRoot((int)$case->teacher_id,$now,$actor);
+            $capacity=$this->reopenCapacity($caseId,$now);
+            $reservation=$this->repository->reservationForCase($caseId,true);
+            if(!$reservation||(string)$reservation->state!=='active')throw new \InvalidArgumentException('continuation_reopen_not_eligible');
+            $previous=(string)$reservation->expires_at;
+            $expires=CanonicalContinuationRule::reopenExpiresAt($now,$days);
+            $this->repository->reopenReservation(
+                (int)$reservation->id,(int)$reservation->reservation_version,$expires,
+                CanonicalContinuationRule::REOPEN_RULE_VERSION,$now,$actor
+            );
+            $this->repository->commit();
+            return array(
+                'reservation_id'=>(int)$reservation->id,'previous_expires_at'=>$previous,'expires_at'=>$expires,
+                'next_occurrence_utc'=>(string)$capacity['starts_at_utc'],'days'=>$days,
+            );
+        }catch(\Throwable$e){
+            $this->repository->rollback();
+            throw $e;
+        }
+    }
+
+    /**
      * Freeze the explicitly authorised first regular slot and hold it as real Teacher capacity.
      *
      * The interval comes only from the authoritative slot record — never from the introduction time.

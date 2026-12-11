@@ -51,6 +51,10 @@ final class PostIntroStudentReadService {
                 && $feedbackRepository->byPreparation((int) $preparation->id) === null;
             $attestation = $classification !== 'adult' && $classification !== 'minor';
             $offer = (int) ($preparation->offer_id ?? 0) > 0 ? $this->repository->offer((int) $preparation->offer_id) : null;
+            // Only a live snapshot is the Student's plan. A pointer left on an expired, withdrawn or
+            // superseded row is history: treating it as the plan would suppress the plan chooser
+            // that a re-opened post-intro window has just restored.
+            if ($offer !== null && !in_array((string) $offer->state, array('issued', 'accepted'), true)) $offer = null;
             $selectedPlan = $offer ? (string) $offer->plan_kind : '';
             if ($selectedPlan === '') {
                 $choice = $this->repository->activePlanChoice((int) $preparation->id);

@@ -9,6 +9,8 @@ $assert = static function (bool $ok, string $message): void { if (!$ok) throw ne
 $contains = static function (string $source, array $needles, string $message) use ($assert): void {
     foreach ($needles as $needle) $assert(str_contains($source, $needle), $message . ': ' . $needle);
 };
+require_once $root . '/src/Core/Application/CanonicalContinuationValidator.php';
+require_once $root . '/src/Core/Application/CanonicalContinuationRule.php';
 
 $plugin = $read('delnavazan-platform.php');
 $migration = $read('src/Core/Infrastructure/Migration/Migrator.php');
@@ -48,8 +50,16 @@ $contains($continuation, array(
     "plan_choice_conflict", 'activePlanChoice', 'insertPlanChoice', 'supersedeActivePlanChoice',
     "'plan_kind' => \$planKind", 'expected_quote_digest',
 ), 'continuation must default to full, require opt-in for two, and lock the offer plan');
+$contains($continuation, array(
+    'function liveOffer(',
+    "in_array((string) \$offer->state, array('issued', 'accepted'), true)",
+), 'only an issued or accepted snapshot may be re-adopted as the payable plan');
+$assert(substr_count($continuation, '$this->liveOffer(') >= 2, 'both the Student and administrator continuation paths must ignore expired, withdrawn and superseded snapshots');
 $contains($controller, array("'plan_kind'", "'quote_token'", "'instalments_opt_in'", "'plan_choice_conflict'", "'plan_quote_stale'"), 'controller must carry and safely report the plan choice');
 $contains($readService, array('plan_options', 'quote_token', 'plan_locked', 'selected_plan_kind', 'term_label'), 'portal read must expose quoted options and the locked plan');
+$contains($readService, array('if ($actionable && !$offer)', 'PostIntroPlanQuoteService'), 'the student read must quote the plan chooser before any offer exists');
+$contains($readService, array("if (\$offer !== null && !in_array((string) \$offer->state, array('issued', 'accepted'), true)) \$offer = null;"), 'the student card must treat an expired, withdrawn or superseded pointer as history');
+$contains($readService, array('$reservation = $this->repository->reservationForCase($caseId)', 'return (string) $reservation->expires_at;'), 'the advertised payment window must be the stored reservation expiry, so a re-opened hold is live');
 
 // Full term is primary; instalments are a secondary explicit opt-in.
 $contains($theme, array('پرداخت کامل ترم', 'پرداخت در دو قسط (اختیاری)', 'instalments_opt_in', 'name="plan_kind" value="full"', 'name="plan_kind" value="two_instalments"', 'quote_token'), 'theme must render full payment first and instalments as an opt-in');
@@ -101,7 +111,13 @@ $contains($commercialRead, array(
 // upgraded once, conditionally and with one audit record each; a released hold is never revived.
 $rule = $read('src/Core/Application/CanonicalContinuationRule.php');
 $contains($rule, array('public const HOLD_DAYS=35', 'public const PREVIOUS_HOLD_DAYS=30', 'function expiresAt', 'function acceptsFrozenExpiry'), 'the canonical window must stay five weeks with the old windows retained for frozen holds');
+$contains($rule, array(
+    "public const REOPEN_RULE_VERSION='canonical_continuation_reopen_v1'",
+    'function reopenExpiresAt(string $now,int $days):string',
+), 'an operator re-open must carry its own rule version and a fresh bounded window helper');
+$assert(\Delnavazan\Platform\Core\Application\CanonicalContinuationRule::reopenExpiresAt('2026-12-11 10:00:00', 7) === '2026-12-18 10:00:00', 'the re-open expiry must be exactly the requested number of days from the re-open instant');
 $contains($offer, array('CanonicalContinuationRule::expiresAt((string)$case->intro_ends_at_utc)'), 'a new offer must derive its deadline from the introduction boundary');
+$contains($offer, array('max(CanonicalContinuationRule::expiresAt((string)$case->intro_ends_at_utc),(string)$reservation->expires_at)'), 'a re-opened live hold must carry its later window into the offer deadline');
 $assert(strpos($offer, "'expires_at'=>(string)\$reservation->expires_at") === false, 'a new offer must not copy the slot hold as its payment deadline');
 $contains($migration, array(
     "'092_canonical_continuation_five_week_window'",

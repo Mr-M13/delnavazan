@@ -114,11 +114,6 @@ $render_items = static function ( array $rows ): void {
 		<div class="dzn-payments__intro-card">
 			<?php dzn_theme_portal_component( 'post-intro', array( 'items' => $intro ) ); ?>
 		</div>
-		<section class="dzn-payments__history" aria-labelledby="dzn-payment-history-title">
-			<h3 id="dzn-payment-history-title"><?php esc_html_e( 'سابقهٔ پرداخت', 'delnavazan-theme' ); ?></h3>
-			<?php $render_history( $history_available ? $history_items : array() ); ?>
-		</section>
-		<p class="dzn-payments__boundary"><?php esc_html_e( 'لغو ترم، لغو اشتراک و لغو یک کلاس سه اقدام جدا هستند و هیچ‌کدام در این صفحه اجرا نمی‌شود؛ برای هر لغو با پشتیبانی دلنوازان تماس بگیرید.', 'delnavazan-theme' ); ?></p>
 	<?php elseif ( $disabled || $unavailable ) : ?>
 		<p class="dzn-portal-empty"><?php echo esc_html( $disabled ? 'پرداخت آنلاین برای این حساب فعال نیست و مدیریت مالی از طریق دلنوازان انجام می‌شود. برای هر پرداخت یا صورتحساب با پشتیبانی تماس بگیرید.' : ( $status ?: 'وضعیت پرداخت هنوز از منبع مالی معتبر خوانده نشده است.' ) ); ?></p>
 		<section class="dzn-payments__history" aria-labelledby="dzn-payment-history-title">
@@ -222,6 +217,5 @@ $render_items = static function ( array $rows ): void {
 		<h3 id="dzn-payment-history-title"><?php esc_html_e( 'سابقهٔ پرداخت', 'delnavazan-theme' ); ?></h3>
 		<?php $render_history( $history_available ? $history_items : array() ); ?>
 	</section>
-	<p class="dzn-payments__boundary"><?php esc_html_e( 'لغو ترم، لغو اشتراک و لغو یک کلاس سه اقدام جدا هستند و هیچ‌کدام در این صفحه اجرا نمی‌شود؛ برای هر لغو با پشتیبانی دلنوازان تماس بگیرید.', 'delnavazan-theme' ); ?></p>
 	<?php endif; ?>
 </section>

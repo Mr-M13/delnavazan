@@ -15,7 +15,11 @@ $items = isset( $args['items'] ) && is_array( $args['items'] ) ? $args['items'] 
 $render_promotion = static function ( array $item ): void {
 	$reference = (string) ( $item['reference'] ?? '' );
 	if ( ! empty( $item['promotion_applied'] ) ) {
-		echo '<p class="dzn-portal-help">' . esc_html__( 'کد تخفیف روی این طرح اعمال شده است.', 'delnavazan-theme' ) . '</p>';
+		// A committed code has already changed the price the Student is being asked to pay: it is
+		// confirmed prominently rather than as a muted helper, with a remove control that clears the
+		// code and re-requests the plan. The code itself is never echoed back on this surface.
+		echo '<p class="dzn-post-intro__promotion-applied" role="status">' . esc_html__( 'کد تخفیف روی این طرح اعمال شده است.', 'delnavazan-theme' ) . '</p>';
+		echo '<button type="submit" name="remove_promotion" value="1" class="dzn-button dzn-button--secondary dzn-post-intro__promotion-remove">' . esc_html__( 'حذف کد تخفیف', 'delnavazan-theme' ) . '</button>';
 		return;
 	}
 	if ( empty( $item['promotion_eligible'] ) ) {
@@ -29,7 +33,7 @@ $render_promotion = static function ( array $item ): void {
 	echo '<p class="dzn-portal-control dzn-post-intro__promotion">';
 	echo '<label for="' . esc_attr( $id ) . '">' . esc_html__( 'کد تخفیف (اختیاری)', 'delnavazan-theme' ) . '</label>';
 	echo '<input type="text" id="' . esc_attr( $id ) . '" name="promotion_code" maxlength="64" autocomplete="off" spellcheck="false" placeholder="' . esc_attr__( 'کد تخفیف را وارد کنید', 'delnavazan-theme' ) . '" />';
-	echo '<span class="dzn-portal-help">' . esc_html__( 'اگر کد تخفیف دارید، پیش از پرداخت آن را وارد کنید. مبلغ نهایی پس از بررسی کد در صفحهٔ پرداخت نمایش داده می‌شود.', 'delnavazan-theme' ) . '</span>';
+	echo '<span class="dzn-portal-help">' . esc_html__( 'اگر کد تخفیف دارید، پیش از پرداخت آن را وارد کنید.', 'delnavazan-theme' ) . '</span>';
 	echo '</p>';
 	echo '</details>';
 };
@@ -47,16 +51,24 @@ if ( ! $items ) {
 			<h2 id="dzn-post-intro-title">ادامهٔ کلاس با همین مدرس</h2>
 		</div>
 	</div>
-	<p class="dzn-portal-help dzn-post-intro__policies">پیش از پرداخت یا پذیرش ثبت‌نام، <a href="<?php echo esc_url( home_url( '/terms-and-conditions/' ) ); ?>">شرایط و ضوابط استفاده</a>، <a href="<?php echo esc_url( home_url( '/cancellation-and-refunds/' ) ); ?>">سیاست لغو و بازپرداخت</a> و <a href="<?php echo esc_url( home_url( '/privacy-policy/' ) ); ?>">سیاست حفظ حریم خصوصی</a> را بخوانید.</p>
 	<?php foreach ( $items as $item ) : ?>
 		<article class="dzn-post-intro__card">
 			<h3><?php echo esc_html( (string) ( $item['title'] ?? '' ) ); ?></h3>
-			<p class="dzn-portal-help">
-				<?php echo esc_html( trim( (string) ( $item['teacher_name'] ?? '' ) . ' · ' . (string) ( $item['course_name'] ?? '' ) ) ); ?>
-				<?php if ( ! empty( $item['intro_date'] ) ) : ?>
-					· <?php echo esc_html( (string) $item['intro_date'] . ' ' . (string) $item['intro_time'] . ' ' . (string) ( $item['timezone'] ?? '' ) ); ?>
-				<?php endif; ?>
-			</p>
+			<?php
+			// The class detail is the Student's own chosen slot: the Teacher and Course from the
+			// confirmed booking, plus the wall-clock date/time in the confirmation's own timezone
+			// (never a default or UTC zone). Each part is rendered only when the read supplied it.
+			$detail_parts = array();
+			if ( ! empty( $item['teacher_name'] ) ) { $detail_parts[] = (string) $item['teacher_name']; }
+			if ( ! empty( $item['course_name'] ) ) { $detail_parts[] = (string) $item['course_name']; }
+			if ( ! empty( $item['intro_date'] ) ) {
+				$detail_slot = trim( (string) $item['intro_date'] . ' ' . (string) ( $item['intro_time'] ?? '' ) . ' ' . (string) ( $item['timezone'] ?? '' ) );
+				if ( '' !== $detail_slot ) { $detail_parts[] = $detail_slot; }
+			}
+			?>
+			<?php if ( $detail_parts ) : ?>
+				<p class="dzn-post-intro__detail"><?php echo esc_html( implode( ' · ', $detail_parts ) ); ?></p>
+			<?php endif; ?>
 			<p><?php echo esc_html( (string) ( $item['message'] ?? '' ) ); ?></p>
 			<?php if ( ! empty( $item['actionable'] ) && ! empty( $item['action_url'] ) ) : ?>
 				<?php if ( ! empty( $item['guardian_required'] ) ) : ?>
@@ -93,9 +105,6 @@ if ( ! $items ) {
 							<button class="dzn-button" type="submit"><?php echo esc_html( (string) ( $item['action_label'] ?? 'ادامهٔ پرداخت' ) ); ?></button>
 						</form>
 					<?php elseif ( $full && ( ! empty( $item['quote_token'] ) || $changeable ) ) : ?>
-						<?php if ( $changeable ) : ?>
-							<p class="dzn-portal-help" role="status">طرح پرداخت قبلی شما هنوز پرداخت نشده است. با انتخاب طرح جدید، لینک پرداخت قبلی لغو می‌شود و طرح جدید برای همین ثبت‌نام ثبت خواهد شد.</p>
-						<?php endif; ?>
 						<form method="post" action="<?php echo esc_url( (string) $item['action_url'] ); ?>" class="dzn-post-intro__checkout-card">
 							<input type="hidden" name="action" value="dzn_post_intro_continue">
 							<input type="hidden" name="preparation_uid" value="<?php echo esc_attr( (string) ( $item['reference'] ?? '' ) ); ?>">
@@ -122,11 +131,14 @@ if ( ! $items ) {
 											<span class="dzn-post-intro__amount"><?php echo esc_html( $format_money( (int) $two['amount_minor'], $currency ) ); ?></span>
 											<small>
 												<?php
+												// Each tranche is listed with its own amount, followed by the total, so the
+												// Student sees the real money the two-instalment plan splits into.
 												$instalment_bits = array();
 												foreach ( (array) ( $two['instalments'] ?? array() ) as $instalment ) {
-													$instalment_bits[] = 'قسط ' . (int) ( $instalment['sequence'] ?? 0 ) . ': ' . $format_money( (int) ( $instalment['amount_minor'] ?? 0 ), $currency );
+													$instalment_bits[] = 'قسط ' . dzn_theme_platform_persian_digits( (string) (int) ( $instalment['sequence'] ?? 0 ) ) . ' = ' . $format_money( (int) ( $instalment['amount_minor'] ?? 0 ), $currency );
 												}
-												echo esc_html( implode( ' · ', $instalment_bits ) );
+												$instalment_bits[] = 'جمع = ' . $format_money( (int) $two['amount_minor'], $currency );
+												echo esc_html( implode( '، ', $instalment_bits ) );
 												?>
 											</small>
 										</span>
@@ -137,7 +149,7 @@ if ( ! $items ) {
 							<?php if ( $attestation ) : ?>
 								<label class="dzn-booking__privacy"><input type="checkbox" name="adult_attested" value="1" required> تأیید می‌کنم هنرجو ۱۸ سال یا بیشتر دارد و می‌تواند این ثبت‌نام را بپذیرد.</label>
 							<?php endif; ?>
-							<p class="dzn-portal-help">مبلغ نهایی پس از بررسی کد تخفیف در صفحهٔ پرداخت نمایش داده می‌شود. با زدن دکمهٔ زیر به صفحهٔ پرداخت امن منتقل می‌شوید.</p>
+							<p class="dzn-portal-help">با زدن دکمهٔ زیر به صفحهٔ پرداخت امن منتقل می‌شوید.</p>
 							<button class="dzn-button" type="submit">ادامه به پرداخت</button>
 						</form>
 					<?php else : ?>

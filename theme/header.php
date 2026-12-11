@@ -45,6 +45,12 @@
 			</div>
 		</div>
 		<div class="site-header__actions">
+			<button class="site-header__install" type="button" data-dzn-install-app aria-label="<?php esc_attr_e( 'نصب برنامه', 'delnavazan-theme' ); ?>" hidden>
+				<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" width="18" height="18">
+					<path d="M12 3v11m0 0 4-4m-4 4-4-4M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
+				</svg>
+				<span><?php esc_html_e( 'نصب برنامه', 'delnavazan-theme' ); ?></span>
+			</button>
 			<?php $dzn_login_cta = dzn_theme_login_cta(); ?>
 			<a class="site-header__login" href="<?php echo esc_url( $dzn_login_cta['url'] ); ?>"><?php echo esc_html( $dzn_login_cta['label'] ); ?></a>
 			<button class="menu-toggle" type="button" aria-expanded="false" aria-controls="primary-navigation" hidden>

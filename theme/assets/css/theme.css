@@ -741,6 +741,88 @@
       none;
   }
 
+  /*
+   * The install action is revealed by pwa.js only when the browser can
+   * actually install the site (or when iOS needs the Share-menu fallback).
+   */
+  .site-header__install {
+    display: inline-flex;
+
+    min-block-size:
+      var(--dzn-tap);
+
+    align-items: center;
+
+    justify-content: center;
+
+    gap:
+      var(--dzn-space-1);
+
+    border:
+      1px solid var(--dzn-color-action-primary);
+
+    border-radius:
+      .35rem;
+
+    background:
+      var(--dzn-color-action-primary);
+
+    color:
+      var(--dzn-color-on-action);
+
+    cursor:
+      pointer;
+
+    font:
+      inherit;
+
+    font-size:
+      var(--dzn-text-nav);
+
+    font-weight:
+      700;
+
+    padding-inline:
+      var(--dzn-space-3);
+
+    white-space:
+      nowrap;
+  }
+
+  .site-header__install[hidden] {
+    display:
+      none;
+  }
+
+  .site-header__install:hover,
+  .site-header__install:focus-visible {
+    border-color:
+      var(--dzn-color-action-primary-hover);
+
+    background:
+      var(--dzn-color-action-primary-hover);
+  }
+
+  .site-header__install svg {
+    flex:
+      0 0 auto;
+  }
+
+  @media (max-width: 63.99rem) {
+    .site-header__install span {
+      display:
+        none;
+    }
+
+    .site-header__install {
+      min-inline-size:
+        var(--dzn-tap);
+
+      padding-inline:
+        .5rem;
+    }
+  }
+
   .site-branding {
     display: flex;
 
@@ -7942,3 +8024,133 @@ button.dzn-button:disabled:hover {
    trustseal.enamad.ir never shifts the footer layout. */
 .site-footer__trust{display:flex;justify-content:center;margin-block-start:.75rem}
 .site-footer__trust-image{display:block;inline-size:auto;block-size:5rem;object-fit:contain}
+
+/* Update hand-off: shown when a new worker is waiting for the reviewed reload. */
+.dzn-pwa-update {
+  position: fixed;
+  bottom: 1rem;
+  left: 50%;
+  z-index: 9999;
+  transform: translateX(-50%);
+  padding: 0.625rem 1.125rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--dzn-color-action-primary);
+  color: var(--dzn-color-on-action);
+  box-shadow: 0 0.5rem 1.5rem rgb(0 0 0 / 28%);
+  cursor: pointer;
+  font: inherit;
+}
+
+.dzn-pwa-update:hover,
+.dzn-pwa-update:focus-visible {
+  background: var(--dzn-color-action-primary-hover);
+}
+
+.dzn-pwa-update:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+
+/* Install help: the Safari/Android/desktop fallback when no native prompt exists. */
+.dzn-pwa-install-help {
+  position: fixed;
+  inset: 50% auto auto 50%;
+  z-index: var(--dzn-z-dialog);
+  inline-size: min(92vw, 34rem);
+  max-block-size: 86vh;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  transform: translate(-50%, -50%);
+  border: 1px solid var(--dzn-color-border-strong);
+  border-radius: 1rem;
+  background: var(--dzn-color-surface-elevated);
+  color: var(--dzn-color-text-primary);
+  box-shadow: 0 1.5rem 4rem rgb(var(--dzn-rgb-brand) / 28%);
+}
+
+.dzn-pwa-install-help:not([open]) {
+  display: none;
+}
+
+.dzn-pwa-install-help::backdrop {
+  background: rgb(var(--dzn-rgb-brand) / 55%);
+  backdrop-filter: blur(2px);
+}
+
+.dzn-pwa-install-help__inner {
+  position: relative;
+  padding: clamp(1.4rem, 4vw, 2rem);
+}
+
+.dzn-pwa-install-help h2 {
+  margin: 0 2.25rem 0.65rem 0;
+  color: var(--dzn-color-text-secondary);
+  font-size: var(--dzn-heading-section);
+  line-height: var(--dzn-leading-tight);
+}
+
+.dzn-pwa-install-help p,
+.dzn-pwa-install-help li {
+  line-height: var(--dzn-leading-body);
+}
+
+.dzn-pwa-install-help__steps {
+  margin-block: 1rem;
+  padding-inline-start: 1.35rem;
+}
+
+.dzn-pwa-install-help__steps li + li {
+  margin-block-start: 0.55rem;
+}
+
+.dzn-pwa-install-help__note {
+  color: var(--dzn-color-text-muted);
+  font-size: var(--dzn-text-small);
+}
+
+.dzn-pwa-install-help__close-x {
+  position: absolute;
+  inset-block-start: 0.65rem;
+  inset-inline-end: 0.65rem;
+  display: grid;
+  inline-size: 2.35rem;
+  block-size: 2.35rem;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dzn-color-text-secondary);
+  cursor: pointer;
+  font-size: 1.6rem;
+  line-height: 1;
+}
+
+.dzn-pwa-install-help__close-x:hover,
+.dzn-pwa-install-help__close-x:focus-visible {
+  background: var(--dzn-color-surface);
+}
+
+.dzn-pwa-install-help__close {
+  min-block-size: var(--dzn-tap);
+  padding-inline: 1.25rem;
+  border: 1px solid var(--dzn-color-action-primary);
+  border-radius: 0.4rem;
+  background: var(--dzn-color-action-primary);
+  color: var(--dzn-color-on-action);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 700;
+}
+
+.dzn-pwa-install-help__close:hover,
+.dzn-pwa-install-help__close:focus-visible {
+  border-color: var(--dzn-color-action-primary-hover);
+  background: var(--dzn-color-action-primary-hover);
+}
+
+.dzn-pwa-install-help button:focus-visible {
+  outline: 3px solid var(--dzn-color-focus);
+  outline-offset: 3px;
+}

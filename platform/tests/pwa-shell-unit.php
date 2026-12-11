@@ -14,6 +14,9 @@ define( 'DZN_PLATFORM_DIR', dirname( __DIR__ ) . '/' );
 $GLOBALS['dzn_test_home_url'] = 'https://delnavazan.com';
 $GLOBALS['dzn_test_actions']  = array();
 $GLOBALS['dzn_test_filter']   = null;
+$GLOBALS['dzn_test_options']  = array();
+$GLOBALS['dzn_test_uploads']  = sys_get_temp_dir() . '/dzn-pwa-unit-' . getmypid();
+$GLOBALS['dzn_test_upload_url'] = 'https://delnavazan.com/wp-content/uploads';
 
 function add_action( $hook, $callback, $priority = 10, $accepted_args = 1 ) {
 	$GLOBALS['dzn_test_actions'][] = array( $hook, $callback, $priority );
@@ -43,8 +46,36 @@ function get_theme_file_path( $path = '' ) {
 	return '';
 }
 
+function get_option( $name, $default = false ) {
+	return array_key_exists( $name, $GLOBALS['dzn_test_options'] ) ? $GLOBALS['dzn_test_options'][ $name ] : $default;
+}
+
+function update_option( $name, $value, $autoload = null ) {
+	$GLOBALS['dzn_test_options'][ $name ] = $value;
+	return true;
+}
+
+function delete_option( $name ) {
+	unset( $GLOBALS['dzn_test_options'][ $name ] );
+	return true;
+}
+
+function wp_upload_dir( $time = null, $create = true ) {
+	return array(
+		'basedir' => $GLOBALS['dzn_test_uploads'],
+		'baseurl' => $GLOBALS['dzn_test_upload_url'],
+		'error'   => false,
+	);
+}
+
+function sanitize_text_field( $value ) {
+	return trim( strip_tags( (string) $value ) );
+}
+
+require dirname( __DIR__ ) . '/src/Pwa/PwaSettings.php';
 require dirname( __DIR__ ) . '/src/Pwa/PwaShell.php';
 
+use Delnavazan\Platform\Pwa\PwaSettings;
 use Delnavazan\Platform\Pwa\PwaShell;
 
 $fail = static function ( $condition, $message ) {
@@ -78,6 +109,51 @@ $fail( '/academy/' === PwaShell::homePath(), 'A subdirectory install must scope 
 $fail( 'https://example.test/academy/manifest.webmanifest' === PwaShell::manifestUrl(), 'The manifest URL must follow the home path' );
 $fail( 0 === strpos( PwaShell::serviceWorkerUrl(), 'https://example.test/academy/sw.js?ver=' ), 'The worker URL must follow the home path and carry a release version' );
 $GLOBALS['dzn_test_home_url'] = 'https://delnavazan.com';
+
+/* Administrator settings drive the manifest, icons and cache version. */
+$defaultCache = PwaShell::cacheVersion();
+$fail( 'دلنوازان' === PwaSettings::name(), 'The bundled Persian identity must be the default app name' );
+$fail( 'https://delnavazan.com/wp-content/plugins/delnavazan-platform/assets/pwa/icon-192.png' === PwaShell::assetUrl( 'icon-192.png' ), 'The bundled icon must be the fallback until a custom set exists' );
+
+$iconDirectory = $GLOBALS['dzn_test_uploads'] . '/dzn-pwa';
+mkdir( $iconDirectory, 0777, true );
+foreach ( PwaSettings::ICON_FILES as $iconFile ) {
+	file_put_contents( $iconDirectory . '/' . $iconFile, 'test-icon' );
+}
+update_option( PwaSettings::OPTION, array(
+	'name'               => 'آکادمی نمونه',
+	'short_name'         => 'نمونه',
+	'description'        => 'توضیح نمونه برای نصب',
+	'theme_color'        => '#112233',
+	'background_color'   => '#445566',
+	'logo_attachment_id' => 7,
+	'updated_at'         => 10,
+	'icons_updated_at'   => 20,
+) );
+
+$custom = PwaShell::manifest();
+$fail( 'آکادمی نمونه' === $custom['name'] && 'نمونه' === $custom['short_name'], 'The manifest must use the administrator name and short name' );
+$fail( 'توضیح نمونه برای نصب' === $custom['description'], 'The manifest must use the administrator description' );
+$fail( '#112233' === $custom['theme_color'] && '#445566' === $custom['background_color'], 'The manifest must use the administrator colours' );
+$fail( PwaSettings::hasCustomIcons(), 'A complete generated icon set must be recognized' );
+$fail( 'https://delnavazan.com/wp-content/uploads/dzn-pwa/icon-512.png?ver=10-20' === PwaShell::assetUrl( 'icon-512.png' ), 'Custom icons must be served from uploads with a version stamp' );
+$fail( $defaultCache !== PwaShell::cacheVersion(), 'A settings change must rotate the shell cache version' );
+
+$saved = PwaSettings::save( array(
+	'name'             => '<b>آکادمی تازه</b>',
+	'short_name'       => '',
+	'theme_color'      => 'not-a-colour',
+	'background_color' => '#AABBCC',
+) );
+$fail( 'آکادمی تازه' === $saved['name'], 'Saved names must be sanitized' );
+$fail( 'آکادمی تازه' === $saved['short_name'], 'An empty short name must fall back to the app name' );
+$fail( PwaSettings::DEFAULT_THEME_COLOR === $saved['theme_color'], 'An invalid colour must fall back to the brand value' );
+$fail( '#AABBCC' === $saved['background_color'], 'A valid colour must be normalized' );
+$fail( $saved['updated_at'] > 10, 'A save must advance the settings version' );
+
+PwaSettings::reset();
+$fail( false === get_option( PwaSettings::OPTION, false ), 'Reset must remove the stored app settings' );
+$fail( 'دلنوازان' === PwaShell::manifest()['name'], 'Reset must restore the bundled identity' );
 
 /* Worker source: version substitution and the network-only boundary. */
 $source = PwaShell::serviceWorkerSource();
@@ -117,5 +193,10 @@ foreach ( $GLOBALS['dzn_test_actions'] as $action ) {
 }
 $fail( $registered, 'The app shell must be served before any theme rendering' );
 $fail( method_exists( PwaShell::class, 'serve' ), 'The app shell must expose its request handler' );
+
+foreach ( PwaSettings::ICON_FILES as $iconFile ) {
+	@unlink( $iconDirectory . '/' . $iconFile );
+}
+@rmdir( $iconDirectory );
 
 echo "PWA shell unit passed\n";

@@ -11,7 +11,6 @@
 $model    = is_array( $args['model'] ?? null ) ? $args['model'] : array();
 $context  = dzn_theme_teacher_portal_context();
 $demo     = ! empty( $context['demo'] );
-$settings = (string) ( $context['settings_url'] ?? '' );
 $timezone = (string) ( $args['timezone'] ?? ( $model['teacher_timezone'] ?? $model['profile']['timezone'] ?? '' ) );
 $intro_items    = isset( $args['intro_items'] ) && is_array( $args['intro_items'] ) ? $args['intro_items'] : ( isset( $model['intro_classes'] ) && is_array( $model['intro_classes'] ) ? $model['intro_classes'] : array() );
 $today_items    = isset( $args['today_items'] ) && is_array( $args['today_items'] ) ? $args['today_items'] : ( isset( $model['today_classes'] ) && is_array( $model['today_classes'] ) ? $model['today_classes'] : array() );
@@ -52,7 +51,7 @@ $show_more = ! array_key_exists( 'show_upcoming', $args ) || ! empty( $args['sho
 		</div>
 		<p class="dzn-tp-help dzn-tp-class-section__help">برای جزئیات، کلاس را باز کنید.</p>
 	<?php if ( ! $today_items ) : ?>
-		<div class="dzn-tp-empty-state dzn-tp-empty-state--compact" role="status"><h3>کلاسی برای امروز ثبت نشده است</h3><?php if ( '' !== $settings ) : ?><div class="dzn-tp-empty-state__actions"><a class="dzn-button dzn-button--secondary" href="<?php echo esc_url( $settings ); ?>">بررسی زمان‌های در دسترس</a></div><?php endif; ?></div>
+		<div class="dzn-tp-empty-state dzn-tp-empty-state--compact" role="status"><h3>کلاسی برای امروز ثبت نشده است</h3><p class="dzn-tp-help">با افزایش زمان‌های در دسترس در تنظیمات، شانس دریافت کلاس‌های بیشتر را بالا می‌برید.</p></div>
 	<?php else : ?>
 		<ol class="dzn-tp-class-list">
 			<?php foreach ( $today_items as $item ) : ?>

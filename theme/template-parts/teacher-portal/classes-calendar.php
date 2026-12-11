@@ -65,9 +65,9 @@ $selected_day = $requested_day !== '' && isset( $day_groups[ $requested_day ] ) 
 	</div>
 	<div class="dzn-tp-month">
 		<div class="dzn-tp-month__bar">
-			<?php if ( '' !== $grid['prev'] ) : ?><a class="dzn-tp-month__nav" href="<?php echo esc_url( add_query_arg( 'tp-month', $grid['prev'], $base_url ) ); ?>" aria-label="ماه پیش"><span aria-hidden="true">›</span></a><?php else : ?><span class="dzn-tp-month__nav is-disabled" aria-hidden="true">›</span><?php endif; ?>
+			<?php if ( '' !== $grid['prev'] ) : ?><a class="dzn-tp-month__nav" href="<?php echo esc_url( add_query_arg( 'tp-month', $grid['prev'], $base_url ) ); ?>" aria-label="ماه پیش"><span aria-hidden="true" dir="ltr">›</span></a><?php else : ?><span class="dzn-tp-month__nav is-disabled" aria-hidden="true" dir="ltr">›</span><?php endif; ?>
 			<strong class="dzn-tp-month__label" aria-live="polite"><?php echo esc_html( (string) $grid['label'] ); ?></strong>
-			<a class="dzn-tp-month__nav" href="<?php echo esc_url( add_query_arg( 'tp-month', $grid['next'], $base_url ) ); ?>" aria-label="ماه بعد"><span aria-hidden="true">‹</span></a>
+			<a class="dzn-tp-month__nav" href="<?php echo esc_url( add_query_arg( 'tp-month', $grid['next'], $base_url ) ); ?>" aria-label="ماه بعد"><span aria-hidden="true" dir="ltr">‹</span></a>
 		</div>
 		<div class="dzn-tp-month__weekdays" aria-hidden="true">
 			<?php foreach ( $grid['weekdays'] as $weekday ) : ?><span><?php echo esc_html( $weekday ); ?></span><?php endforeach; ?>
@@ -94,9 +94,8 @@ $selected_day = $requested_day !== '' && isset( $day_groups[ $requested_day ] ) 
 			<?php if ( $has_intro_days ) : ?><span class="dzn-tp-month__legend-dot has-intro" aria-hidden="true"></span> روز دارای کلاس آشنایی<?php endif; ?>
 		</p>
 	</div>
-	<p id="tp-calendar-day" class="dzn-tp-help dzn-tp-calendar-empty" data-dzn-tp-calendar-hint<?php echo '' !== $selected_day ? ' hidden' : ''; ?>>برای دیدن کلاس‌های یک روز، آن روز را در تقویم انتخاب کنید.</p>
 <?php if ( $day_groups ) : ?>
-	<div class="dzn-tp-calendar-days">
+	<div id="tp-calendar-day" class="dzn-tp-calendar-days">
 		<?php $row_index = $start_index; ?>
 		<?php foreach ( $day_groups as $day_date => $day_items ) : ?>
 			<?php

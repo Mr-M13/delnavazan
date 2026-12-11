@@ -153,4 +153,16 @@ $assert(strpos($shell, 'dzn-post-intro__home-link') !== false && strpos($shell, 
 $assert(strpos($payments, 'dzn-payments__intro-card') !== false, 'the payments screen must host the single intro card');
 $assert(substr_count($payments, 'data-dzn-student-checkout') === 1, 'the intro card and the commercial checkout list must be mutually exclusive');
 
+// 2026-12-11 payments-cosmetics: the card keeps only essential guidance. The removed captions
+// stay gone, the class detail is the Student's own slot, the two-instalment option shows each
+// tranche plus the total, an applied code is confirmed prominently with a remove control, and the
+// payment-history section never renders beside an actionable intro card.
+$assert(strpos($theme, 'پیش از پرداخت یا پذیرش') === false, 'the booking-time terms line must not repeat on the payment card');
+$assert(strpos($theme, 'طرح پرداخت قبلی شما هنوز') === false, 'the unpaid-plan-change warning must be gone');
+$assert(strpos($theme, 'dzn-post-intro__detail') !== false, 'the class detail must render the chosen slot as detail, not a helper caption');
+$assert(strpos($theme, 'جمع = ') !== false, 'the two-instalment option must show the split total');
+$assert(strpos($theme, 'کد تخفیف روی این طرح اعمال شده است.') !== false && strpos($theme, 'name="remove_promotion"') !== false, 'an applied code must be confirmed prominently with a remove control');
+$assert(substr_count($payments, 'dzn-payments__history') === 2, 'payment history must not render while the intro card is active');
+$assert(strpos($payments, 'لغو ترم، لغو اشتراک') === false, 'the cancellation disclaimer must be gone');
+
 echo "Payment plan choice contract passed\n";

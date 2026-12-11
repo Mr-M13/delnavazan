@@ -235,8 +235,9 @@ final class AcademyTabReadService {
 
     /**
      * Whether this row is a delivered, lapsed, never-paid continuation whose payment window an
-     * operator may reopen. A live issued link or an accepted plan needs no reopen; settled money
-     * is never reopened.
+     * operator may reopen. A live hold needs no repair; an accepted plan or settled money is never
+     * reopened. An issued plan is eligible even while its own deadline is still open: that is the
+     * state an earlier offer-only reopen left behind, and repairing it is the command's purpose.
      *
      * @param array<string,mixed> $row
      */
@@ -249,11 +250,9 @@ final class AcademyTabReadService {
         if ((int) ($row['offer_id'] ?? 0) < 1 || (int) ($row['settlement_count'] ?? 0) > 0) return false;
         $now = $now ?? gmdate('Y-m-d H:i:s');
         if (!self::conversionWindowClosed($row, $now)) return false;
-        // Exactly the command's precondition: one issued plan whose window has lapsed. A live
-        // link needs no reopen, and an accepted, expired or superseded plan is never revived.
-        return (string) ($row['offer_state'] ?? '') === 'issued'
-            && (string) ($row['offer_expires_at'] ?? '') !== ''
-            && (string) $row['offer_expires_at'] <= $now;
+        // One issued plan in a closed continuation. An accepted, expired or superseded plan is
+        // never revived; the offer deadline itself is not the eligibility test.
+        return (string) ($row['offer_state'] ?? '') === 'issued';
     }
 
     /**

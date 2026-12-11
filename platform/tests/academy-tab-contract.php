@@ -226,7 +226,8 @@ $reopenBase = array_merge($base, array(
 $require(\Delnavazan\Platform\Core\Application\AcademyTabReadService::reopenEligible($reopenBase, '2026-12-08 12:00:00'), 'A lapsed, never-paid continuation must be reopenable');
 $require(!\Delnavazan\Platform\Core\Application\AcademyTabReadService::reopenEligible(array_merge($reopenBase, array('offer_state' => 'accepted')), '2026-12-08 12:00:00'), 'An accepted plan must never be reopened');
 $require(!\Delnavazan\Platform\Core\Application\AcademyTabReadService::reopenEligible(array_merge($reopenBase, array('settlement_count' => 1)), '2026-12-08 12:00:00'), 'A plan that took money must never be reopened');
-$require(!\Delnavazan\Platform\Core\Application\AcademyTabReadService::reopenEligible(array_merge($reopenBase, array('offer_expires_at' => '2026-12-09 00:00:00')), '2026-12-08 12:00:00'), 'A live issued window needs no reopen');
+$require(\Delnavazan\Platform\Core\Application\AcademyTabReadService::reopenEligible(array_merge($reopenBase, array('offer_expires_at' => '2026-12-09 00:00:00')), '2026-12-08 12:00:00'), 'A live offer under a closed hold is exactly the repair state and must be reopenable');
+$require(!\Delnavazan\Platform\Core\Application\AcademyTabReadService::reopenEligible(array_merge($reopenBase, array('continuation_expires_at' => '2026-12-09 00:00:00')), '2026-12-08 12:00:00'), 'A live continuation window needs no repair');
 $require(!\Delnavazan\Platform\Core\Application\AcademyTabReadService::reopenEligible(array_merge($reopenBase, array('preparation_state' => 'payment_received')), '2026-12-08 12:00:00'), 'A paid preparation is never reopened');
 $require(!\Delnavazan\Platform\Core\Application\AcademyTabReadService::reopenEligible(array_merge($reopenBase, array('offer_state' => 'expired')), '2026-12-08 12:00:00'), 'A plan already closed as expired must not be revived');
 

@@ -741,88 +741,6 @@
       none;
   }
 
-  /*
-   * The install action is revealed by pwa.js only when the browser can
-   * actually install the site (or when iOS needs the Share-menu fallback).
-   */
-  .site-header__install {
-    display: inline-flex;
-
-    min-block-size:
-      var(--dzn-tap);
-
-    align-items: center;
-
-    justify-content: center;
-
-    gap:
-      var(--dzn-space-1);
-
-    border:
-      1px solid var(--dzn-color-action-primary);
-
-    border-radius:
-      .35rem;
-
-    background:
-      var(--dzn-color-action-primary);
-
-    color:
-      var(--dzn-color-on-action);
-
-    cursor:
-      pointer;
-
-    font:
-      inherit;
-
-    font-size:
-      var(--dzn-text-nav);
-
-    font-weight:
-      700;
-
-    padding-inline:
-      var(--dzn-space-3);
-
-    white-space:
-      nowrap;
-  }
-
-  .site-header__install[hidden] {
-    display:
-      none;
-  }
-
-  .site-header__install:hover,
-  .site-header__install:focus-visible {
-    border-color:
-      var(--dzn-color-action-primary-hover);
-
-    background:
-      var(--dzn-color-action-primary-hover);
-  }
-
-  .site-header__install svg {
-    flex:
-      0 0 auto;
-  }
-
-  @media (max-width: 63.99rem) {
-    .site-header__install span {
-      display:
-        none;
-    }
-
-    .site-header__install {
-      min-inline-size:
-        var(--dzn-tap);
-
-      padding-inline:
-        .5rem;
-    }
-  }
-
   .site-branding {
     display: flex;
 
@@ -8130,4 +8048,112 @@ button.dzn-button:disabled:hover {
 .dzn-pwa-install-help button:focus-visible {
   outline: 3px solid var(--dzn-color-focus);
   outline-offset: 3px;
+}
+
+/* Account install banner: the only install affordance, rendered in the Student
+   and Teacher portals and revealed by pwa.js only when the device can install
+   (or when iOS needs its Share-menu fallback). */
+.dzn-install-banner__wrap {
+  margin-block: 1rem 0;
+}
+
+.dzn-install-banner {
+  display: flex;
+  align-items: stretch;
+  gap: 0.25rem;
+  overflow: hidden;
+  border: 1px solid var(--dzn-color-border-strong);
+  border-inline-start: 0.35rem solid var(--dzn-color-action-primary);
+  border-radius: var(--dzn-radius-md);
+  background: var(--dzn-color-surface-elevated);
+  box-shadow: 0 0.5rem 1.5rem rgb(var(--dzn-rgb-brand) / 12%);
+}
+
+.dzn-install-banner[hidden] {
+  display: none;
+}
+
+.dzn-install-banner__action {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.75rem;
+  min-block-size: var(--dzn-tap);
+  padding: 0.85rem 1rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  text-align: start;
+}
+
+.dzn-install-banner__icon {
+  flex: 0 0 auto;
+  color: var(--dzn-color-action-primary);
+}
+
+.dzn-install-banner__copy {
+  display: flex;
+  flex: 1 1 12rem;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-inline-size: 0;
+}
+
+.dzn-install-banner__title {
+  color: var(--dzn-color-text-secondary);
+  font-size: 1rem;
+  line-height: var(--dzn-leading-tight);
+}
+
+.dzn-install-banner__text {
+  color: var(--dzn-color-text-muted);
+  font-size: var(--dzn-text-small);
+  line-height: var(--dzn-leading-body);
+}
+
+.dzn-install-banner__cta {
+  flex: 0 0 auto;
+  padding: 0.5rem 0.9rem;
+  border-radius: var(--dzn-radius-pill);
+  background: var(--dzn-color-action-primary);
+  color: var(--dzn-color-on-action);
+  font-size: var(--dzn-text-small);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.dzn-install-banner__dismiss {
+  flex: 0 0 auto;
+  inline-size: var(--dzn-tap);
+  min-block-size: var(--dzn-tap);
+  border: 0;
+  border-inline-start: 1px solid var(--dzn-color-border-strong);
+  background: transparent;
+  color: var(--dzn-color-text-muted);
+  cursor: pointer;
+  font-size: 1.5rem;
+  line-height: 1;
+}
+
+.dzn-install-banner__dismiss:hover,
+.dzn-install-banner__dismiss:focus-visible {
+  background: var(--dzn-color-surface);
+  color: var(--dzn-color-text-primary);
+}
+
+.dzn-install-banner__action:focus-visible,
+.dzn-install-banner__dismiss:focus-visible {
+  outline: 3px solid var(--dzn-color-focus);
+  outline-offset: -3px;
+}
+
+@media (max-width: 47.99rem) {
+  .dzn-install-banner__cta {
+    flex-basis: 100%;
+    margin-inline-start: 2.1rem;
+    text-align: center;
+  }
 }

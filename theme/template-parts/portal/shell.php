@@ -55,6 +55,8 @@ $show_provisioning = 'ok' === $state && $provisioning
 		</div>
 	</div>
 
+	<?php dzn_theme_pwa_install_banner(); ?>
+
 	<div class="dzn-container dzn-portal__content">
 		<?php
 		// A continuation attempt always redirects back here with its outcome in the URL. The notice

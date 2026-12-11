@@ -80,3 +80,31 @@ function dzn_theme_pwa_install_help() {
 	<?php
 }
 add_action( 'wp_footer', 'dzn_theme_pwa_install_help' );
+
+/**
+ * The account install banner.
+ *
+ * The public header no longer offers installation. This banner is the only
+ * install affordance and it renders inside the signed-in Student and Teacher
+ * portals. It starts hidden so a browser that cannot install, or an installed
+ * app window, never sees a dead action; pwa.js reveals it when the native
+ * prompt is available or when iOS needs its Share-menu fallback.
+ */
+function dzn_theme_pwa_install_banner() {
+	if ( is_admin() || ! is_user_logged_in() || ! class_exists( '\\Delnavazan\\Platform\\Pwa\\PwaShell' ) ) { return; }
+	?>
+	<div class="dzn-container dzn-install-banner__wrap">
+		<aside class="dzn-install-banner" data-dzn-install-surface hidden aria-labelledby="dzn-install-banner-title">
+			<button type="button" class="dzn-install-banner__action" data-dzn-install-app aria-label="<?php esc_attr_e( 'نصب برنامه', 'delnavazan-theme' ); ?>">
+				<svg class="dzn-install-banner__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" width="22" height="22"><path d="M12 3v11m0 0 4-4m-4 4-4-4M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+				<span class="dzn-install-banner__copy">
+					<strong id="dzn-install-banner-title" class="dzn-install-banner__title"><?php esc_html_e( 'اپلیکیشن دلنوازان را نصب کنید', 'delnavazan-theme' ); ?></strong>
+					<span class="dzn-install-banner__text"><?php esc_html_e( 'برای ورود سریع به حساب و کلاس‌ها، همین‌جا بزنید تا دلنوازان روی دستگاه شما نصب شود.', 'delnavazan-theme' ); ?></span>
+				</span>
+				<span class="dzn-install-banner__cta" data-dzn-install-label><?php esc_html_e( 'نصب برنامه', 'delnavazan-theme' ); ?></span>
+			</button>
+			<button type="button" class="dzn-install-banner__dismiss" data-dzn-install-dismiss aria-label="<?php esc_attr_e( 'بستن پیشنهاد نصب', 'delnavazan-theme' ); ?>">&times;</button>
+		</aside>
+	</div>
+	<?php
+}

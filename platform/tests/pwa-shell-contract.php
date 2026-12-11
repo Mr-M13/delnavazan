@@ -38,9 +38,12 @@ $expect( false !== strpos( $pwa, "'dznPwa'" ), 'The worker configuration must be
 $expect( false !== strpos( $pwa, 'serviceWorkerUrl' ), 'The theme must register the Platform-served worker URL.' );
 $expect( false !== strpos( $pwa, 'PwaSettings' ) && false !== strpos( $pwa, 'themeColor()' ), 'The document head must use the administrator theme colour.' );
 $expect( false !== strpos( $pwa, 'data-dzn-install-help' ) && false !== strpos( $pwa, "add_action( 'wp_footer', 'dzn_theme_pwa_install_help' );" ), 'The theme must render the install-help dialog in the footer.' );
+$expect( false !== strpos( $pwa, 'data-dzn-install-device="ios"' ) && false !== strpos( $pwa, 'data-dzn-install-device="android"' ) && false !== strpos( $pwa, 'data-dzn-install-device="desktop"' ), 'The install help must expose device-specific instructions.' );
+$expect( false === strpos( $pwa, 'updateLabel' ), 'The theme must not localize the removed refresh banner.' );
 
 $header = $read( $repo . '/theme/header.php' );
 $expect( false !== strpos( $header, 'data-dzn-install-app' ) && false !== strpos( $header, 'site-header__install' ), 'The public header must carry a hidden install button.' );
+$expect( false !== strpos( $header, 'data-dzn-install-label' ), 'The install button label must be device-aware.' );
 
 $script = $read( $repo . '/theme/assets/js/pwa.js' );
 $expect( false !== strpos( $script, 'navigator.serviceWorker' ), 'The front end must register the worker.' );
@@ -49,9 +52,10 @@ $expect( false !== strpos( $script, "addEventListener('appinstalled'" ), 'The fr
 $expect( false !== strpos( $script, 'display-mode: standalone' ) && false !== strpos( $script, 'navigator.standalone' ), 'Installed app windows must not keep offering installation.' );
 $expect( false !== strpos( $script, 'showModal' ) && false !== strpos( $script, 'data-dzn-install-help' ), 'Browsers without a prompt must open the reviewed help dialog.' );
 $expect( false !== strpos( $script, '.register(config.serviceWorkerUrl' ), 'Registration must use the localized worker URL.' );
-$expect( false !== strpos( $script, 'updatefound' ), 'The front end must detect a waiting worker.' );
-$expect( false !== strpos( $script, 'SKIP_WAITING' ), 'The front end must hand off to the reviewed waiting worker.' );
-$expect( false !== strpos( $script, 'controllerchange' ), 'The page must reload once the new worker controls it.' );
+$expect( false !== strpos( $script, 'isAndroid' ) && false !== strpos( $script, 'iosInstallLabel' ), 'The install action must recognize Android and iOS and use the right label.' );
+$expect( false !== strpos( $script, 'data-dzn-install-device' ), 'The help dialog must show the instructions for the current device.' );
+$expect( false !== strpos( $script, 'promptEvent.prompt()' ) && false !== strpos( $script, 'userChoice' ), 'A supported browser must open its native install prompt on the tap.' );
+$expect( false === strpos( $script, 'dzn-pwa-update' ) && false === strpos( $script, 'controllerchange' ), 'The refresh banner and its reload hand-off must stay removed.' );
 
 $shell = $read( $root . '/src/Pwa/PwaShell.php' );
 $expect( false !== strpos( $shell, "MANIFEST_PATH = '/manifest.webmanifest'" ), 'The manifest must be served at the install root.' );
@@ -135,6 +139,7 @@ $expect( false !== strpos( $generator, 'imagecopyresampled' ) && false !== strpo
 $expect( false !== strpos( $generator, 'PwaSettings::ICON_FILES' ), 'Removal must be limited to the generated icon set.' );
 
 $themeCss = $read( $repo . '/theme/assets/css/theme.css' );
-$expect( false !== strpos( $themeCss, '.site-header__install' ) && false !== strpos( $themeCss, '.dzn-pwa-install-help' ) && false !== strpos( $themeCss, '.dzn-pwa-update' ), 'The install button, update hand-off and help dialog must have public styling.' );
+$expect( false !== strpos( $themeCss, '.site-header__install' ) && false !== strpos( $themeCss, '.dzn-pwa-install-help' ), 'The install button and help dialog must have public styling.' );
+$expect( false === strpos( $themeCss, '.dzn-pwa-update' ), 'The refresh banner must have no public styling.' );
 
 echo "PWA shell contract passed\n";

@@ -1,9 +1,11 @@
 /**
- * Register the app-shell worker, offer a reload when a new shell has installed,
- * and reveal an install affordance when the browser can install the site.
+ * Register the app-shell worker and reveal a device-aware install action.
  *
- * Every part is an enhancement: unsupported browsers and failed registrations
- * leave the ordinary page exactly as it was.
+ * Android and desktop Chromium expose `beforeinstallprompt`, so a tap opens the
+ * browser's own install dialog. iOS has no install API: the button changes to
+ * "Add to Home Screen" and opens the matching Share-menu instructions. Worker
+ * updates stay silent; there is no reload banner. Every part is an enhancement,
+ * so unsupported browsers and failed registrations leave the page unchanged.
  */
 (function () {
 	'use strict';
@@ -12,8 +14,6 @@
 	var installButtons = Array.prototype.slice.call(document.querySelectorAll('[data-dzn-install-app]'));
 	var helpDialog = document.querySelector('[data-dzn-install-help]');
 	var deferredPrompt = null;
-	var updateOffered = false;
-	var reloading = false;
 
 	function isStandalone() {
 		if (window.navigator.standalone === true) {
@@ -28,13 +28,56 @@
 			|| (window.navigator.platform === 'MacIntel' && window.navigator.maxTouchPoints > 1);
 	}
 
+	function isAndroid() {
+		return /Android/i.test(window.navigator.userAgent || '');
+	}
+
+	function deviceKind() {
+		if (isIos()) {
+			return 'ios';
+		}
+		if (isAndroid()) {
+			return 'android';
+		}
+		return 'desktop';
+	}
+
+	function installLabel() {
+		if (deviceKind() === 'ios') {
+			return config.iosInstallLabel || 'افزودن به صفحه اصلی';
+		}
+		return config.installLabel || 'نصب برنامه';
+	}
+
 	function setInstallVisible(visible) {
 		installButtons.forEach(function (button) {
 			button.hidden = !visible;
 		});
 	}
 
+	function updateInstallLabels() {
+		var label = installLabel();
+		installButtons.forEach(function (button) {
+			button.setAttribute('aria-label', label);
+			var text = button.querySelector('[data-dzn-install-label]');
+			if (text) {
+				text.textContent = label;
+			}
+		});
+	}
+
+	function showDeviceHelp() {
+		if (!helpDialog) {
+			return;
+		}
+		var kind = deviceKind();
+		Array.prototype.slice.call(helpDialog.querySelectorAll('[data-dzn-install-device]')).forEach(function (section) {
+			section.hidden = section.getAttribute('data-dzn-install-device') !== kind;
+		});
+	}
+
 	function openHelp() {
+		showDeviceHelp();
 		if (!helpDialog) {
 			return;
 		}
@@ -66,24 +109,31 @@
 		var promptEvent = deferredPrompt;
 		deferredPrompt = null;
 		try {
-			promptEvent.prompt();
+			var promptResult = promptEvent.prompt();
+			if (promptResult && typeof promptResult.catch === 'function') {
+				promptResult.catch(function () {
+					openHelp();
+				});
+			}
 		} catch (error) {
 			openHelp();
 			return;
 		}
 		if (promptEvent.userChoice && typeof promptEvent.userChoice.then === 'function') {
-			promptEvent.userChoice.then(function (choice) {
-				if (choice && choice.outcome === 'accepted') {
-					setInstallVisible(false);
-					closeHelp();
-				}
+			promptEvent.userChoice.then(function () {
+				setInstallVisible(false);
+				closeHelp();
 			}, function () {
-				/* A failed choice leaves the install button available. */
+				setInstallVisible(false);
 			});
+			return;
 		}
+		setInstallVisible(false);
 	}
 
 	if (!isStandalone() && installButtons.length > 0) {
+		updateInstallLabels();
+
 		window.addEventListener('beforeinstallprompt', function (event) {
 			event.preventDefault();
 			deferredPrompt = event;
@@ -117,57 +167,10 @@
 		});
 	}
 
-	function offerUpdate(registration) {
-		if (updateOffered || !navigator.serviceWorker.controller) {
-			return;
-		}
-		updateOffered = true;
-
-		var button = document.createElement('button');
-		button.type = 'button';
-		button.className = 'dzn-pwa-update';
-		button.textContent = config.updateLabel || 'نسخهٔ تازه در دسترس است — بازخوانی';
-
-		navigator.serviceWorker.addEventListener('controllerchange', function () {
-			if (reloading) {
-				return;
-			}
-			reloading = true;
-			window.location.reload();
-		});
-
-		button.addEventListener('click', function () {
-			button.disabled = true;
-			if (registration.waiting) {
-				registration.waiting.postMessage({ type: 'SKIP_WAITING' });
-				return;
-			}
-			window.location.reload();
-		});
-
-		document.body.appendChild(button);
-	}
-
 	if ('serviceWorker' in navigator && config.serviceWorkerUrl) {
 		window.addEventListener('load', function () {
 			navigator.serviceWorker
 				.register(config.serviceWorkerUrl, { scope: config.scope || '/' })
-				.then(function (registration) {
-					if (registration.waiting) {
-						offerUpdate(registration);
-					}
-					registration.addEventListener('updatefound', function () {
-						var installing = registration.installing;
-						if (!installing) {
-							return;
-						}
-						installing.addEventListener('statechange', function () {
-							if (installing.state === 'installed') {
-								offerUpdate(registration);
-							}
-						});
-					});
-				})
 				.catch(function () {
 					/* The site must work exactly as before when registration fails. */
 				});

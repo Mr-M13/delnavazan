@@ -2,13 +2,17 @@
 /**
  * Post-introductory continuation card.
  *
+ * One card per pending registration: one plan selector, one optional discount field,
+ * one summary and one primary action. The Theme never calculates a plan, a fee or an
+ * instalment; the authoritative quote and the commercial authority remain server-side.
+ *
  * @package DelnavazanTheme
  */
 
 $items = isset( $args['items'] ) && is_array( $args['items'] ) ? $args['items'] : array();
 // The code is optional and belongs to the payment step: it is applied before any hosted
 // Checkout session exists and the server never accepts an amount from this form.
-$render_promotion = static function ( array $item, string $suffix ): void {
+$render_promotion = static function ( array $item ): void {
 	$reference = (string) ( $item['reference'] ?? '' );
 	if ( ! empty( $item['promotion_applied'] ) ) {
 		echo '<p class="dzn-portal-help">' . esc_html__( 'کد تخفیف روی این طرح اعمال شده است.', 'delnavazan-theme' ) . '</p>';
@@ -17,8 +21,8 @@ $render_promotion = static function ( array $item, string $suffix ): void {
 	if ( empty( $item['promotion_eligible'] ) ) {
 		return;
 	}
-	$id = 'dzn-post-intro-promotion-' . ( '' !== $reference ? $reference . '-' : '' ) . $suffix;
-	// The code is optional and secondary: keep it collapsed so the term price and its single
+	$id = 'dzn-post-intro-promotion' . ( '' !== $reference ? '-' . $reference : '' );
+	// The code is optional and secondary: keep it collapsed so the plan and its single
 	// payment button remain the dominant, obvious action instead of competing with a field.
 	echo '<details class="dzn-post-intro__discount">';
 	echo '<summary>' . esc_html__( 'کد تخفیف دارید؟', 'delnavazan-theme' ) . '</summary>';
@@ -74,6 +78,7 @@ if ( ! $items ) {
 					$selected = (string) ( $item['selected_plan_kind'] ?? '' );
 					$currency = (string) ( $item['currency'] ?? '' );
 					$attestation = ! empty( $item['adult_attestation_required'] );
+					$committed = (int) ( $item['committed_sessions'] ?? 0 );
 					?>
 					<?php if ( $locked ) : ?>
 						<p class="dzn-post-intro__selected"><strong>طرح انتخابی:</strong> <?php echo esc_html( 'two_instalments' === $selected ? 'پرداخت در دو قسط' : 'پرداخت کامل ترم' ); ?></p>
@@ -81,61 +86,60 @@ if ( ! $items ) {
 							<input type="hidden" name="action" value="dzn_post_intro_continue">
 							<input type="hidden" name="preparation_uid" value="<?php echo esc_attr( (string) ( $item['reference'] ?? '' ) ); ?>">
 							<input type="hidden" name="_wpnonce" value="<?php echo esc_attr( (string) ( $item['nonce'] ?? '' ) ); ?>">
-							<?php $render_promotion( $item, 'locked' ); ?>
+							<?php $render_promotion( $item ); ?>
 							<?php if ( $attestation ) : ?>
 								<label class="dzn-booking__privacy"><input type="checkbox" name="adult_attested" value="1" required> تأیید می‌کنم هنرجو ۱۸ سال یا بیشتر دارد و می‌تواند این ثبت‌نام را بپذیرد.</label>
 							<?php endif; ?>
 							<button class="dzn-button" type="submit"><?php echo esc_html( (string) ( $item['action_label'] ?? 'ادامهٔ پرداخت' ) ); ?></button>
 						</form>
-					<?php elseif ( $full && $two && ( ! empty( $item['quote_token'] ) || $changeable ) ) : ?>
+					<?php elseif ( $full && ( ! empty( $item['quote_token'] ) || $changeable ) ) : ?>
 						<?php if ( $changeable ) : ?>
 							<p class="dzn-portal-help" role="status">طرح پرداخت قبلی شما هنوز پرداخت نشده است. با انتخاب طرح جدید، لینک پرداخت قبلی لغو می‌شود و طرح جدید برای همین ثبت‌نام ثبت خواهد شد.</p>
 						<?php endif; ?>
-						<div class="dzn-post-intro__plans">
-							<div class="dzn-post-intro__plan dzn-post-intro__plan--full">
-								<h4>پرداخت کامل ترم</h4>
-								<p class="dzn-post-intro__amount"><?php echo esc_html( $format_money( (int) $full['amount_minor'], $currency ) ); ?></p>
-								<p class="dzn-portal-help">۱۲ جلسه · کل ترم</p>
-								<form method="post" action="<?php echo esc_url( (string) $item['action_url'] ); ?>">
-									<input type="hidden" name="action" value="dzn_post_intro_continue">
-									<input type="hidden" name="preparation_uid" value="<?php echo esc_attr( (string) ( $item['reference'] ?? '' ) ); ?>">
-									<input type="hidden" name="_wpnonce" value="<?php echo esc_attr( (string) ( $item['nonce'] ?? '' ) ); ?>">
-									<input type="hidden" name="plan_kind" value="full">
-									<input type="hidden" name="quote_token" value="<?php echo esc_attr( (string) $item['quote_token'] ); ?>">
-									<?php $render_promotion( $item, 'full' ); ?>
-									<?php if ( $attestation ) : ?>
-										<label class="dzn-booking__privacy"><input type="checkbox" name="adult_attested" value="1" required> تأیید می‌کنم هنرجو ۱۸ سال یا بیشتر دارد و می‌تواند این ثبت‌نام را بپذیرد.</label>
-									<?php endif; ?>
-									<button class="dzn-button" type="submit">پرداخت کامل ترم و ادامهٔ ثبت‌نام</button>
-								</form>
-							</div>
-							<details class="dzn-post-intro__plan dzn-post-intro__plan--instalments">
-								<summary>پرداخت در دو قسط (اختیاری)</summary>
-								<p class="dzn-portal-help">مبلغ کل: <?php echo esc_html( $format_money( (int) $two['amount_minor'], $currency ) ); ?></p>
-								<ul class="dzn-post-intro__instalment-list">
-									<?php foreach ( (array) $two['instalments'] as $instalment ) : ?>
-										<li>
-											<strong>قسط <?php echo esc_html( (string) ( $instalment['sequence'] ?? '' ) ); ?> از ۲</strong>
-											<span><?php echo esc_html( $format_money( (int) ( $instalment['amount_minor'] ?? 0 ), $currency ) ); ?></span>
-											<small>جلسات <?php echo esc_html( (string) ( $instalment['sessions_from'] ?? '' ) . ' تا ' . (string) ( $instalment['sessions_to'] ?? '' ) ); ?> · سررسید: پیش از شروع جلسهٔ ۷</small>
-										</li>
-									<?php endforeach; ?>
-								</ul>
-								<form method="post" action="<?php echo esc_url( (string) $item['action_url'] ); ?>">
-									<input type="hidden" name="action" value="dzn_post_intro_continue">
-									<input type="hidden" name="preparation_uid" value="<?php echo esc_attr( (string) ( $item['reference'] ?? '' ) ); ?>">
-									<input type="hidden" name="_wpnonce" value="<?php echo esc_attr( (string) ( $item['nonce'] ?? '' ) ); ?>">
-									<input type="hidden" name="plan_kind" value="two_instalments">
-									<input type="hidden" name="quote_token" value="<?php echo esc_attr( (string) $item['quote_token'] ); ?>">
-									<?php $render_promotion( $item, 'two' ); ?>
-									<label class="dzn-booking__privacy"><input type="checkbox" name="instalments_opt_in" value="1" required> پرداخت در دو قسط را انتخاب می‌کنم و مبلغ و زمان‌بندی آن را پذیرفته‌ام.</label>
-									<?php if ( $attestation ) : ?>
-										<label class="dzn-booking__privacy"><input type="checkbox" name="adult_attested" value="1" required> تأیید می‌کنم هنرجو ۱۸ سال یا بیشتر دارد و می‌تواند این ثبت‌نام را بپذیرد.</label>
-									<?php endif; ?>
-									<button class="dzn-button dzn-button--secondary" type="submit">ادامه با دو قسط</button>
-								</form>
-							</details>
-						</div>
+						<form method="post" action="<?php echo esc_url( (string) $item['action_url'] ); ?>" class="dzn-post-intro__checkout-card">
+							<input type="hidden" name="action" value="dzn_post_intro_continue">
+							<input type="hidden" name="preparation_uid" value="<?php echo esc_attr( (string) ( $item['reference'] ?? '' ) ); ?>">
+							<input type="hidden" name="_wpnonce" value="<?php echo esc_attr( (string) ( $item['nonce'] ?? '' ) ); ?>">
+							<input type="hidden" name="quote_token" value="<?php echo esc_attr( (string) ( $item['quote_token'] ?? '' ) ); ?>">
+							<?php if ( $two ) : ?>
+								<input type="hidden" name="instalments_opt_in" value="1">
+							<?php endif; ?>
+							<fieldset class="dzn-post-intro__plan-choice">
+								<legend>طرح پرداخت را انتخاب کنید</legend>
+								<label class="dzn-post-intro__plan-option">
+									<input type="radio" name="plan_kind" value="full" checked required>
+									<span>
+										<strong>پرداخت کامل ترم</strong>
+										<span class="dzn-post-intro__amount"><?php echo esc_html( $format_money( (int) $full['amount_minor'], $currency ) ); ?></span>
+										<small><?php echo esc_html( ( $committed > 0 ? $committed : 12 ) . ' جلسه · کل ترم' ); ?></small>
+									</span>
+								</label>
+								<?php if ( $two ) : ?>
+									<label class="dzn-post-intro__plan-option">
+										<input type="radio" name="plan_kind" value="two_instalments" required>
+										<span>
+											<strong>پرداخت در دو قسط (اختیاری)</strong>
+											<span class="dzn-post-intro__amount"><?php echo esc_html( $format_money( (int) $two['amount_minor'], $currency ) ); ?></span>
+											<small>
+												<?php
+												$instalment_bits = array();
+												foreach ( (array) ( $two['instalments'] ?? array() ) as $instalment ) {
+													$instalment_bits[] = 'قسط ' . (int) ( $instalment['sequence'] ?? 0 ) . ': ' . $format_money( (int) ( $instalment['amount_minor'] ?? 0 ), $currency );
+												}
+												echo esc_html( implode( ' · ', $instalment_bits ) );
+												?>
+											</small>
+										</span>
+									</label>
+								<?php endif; ?>
+							</fieldset>
+							<?php $render_promotion( $item ); ?>
+							<?php if ( $attestation ) : ?>
+								<label class="dzn-booking__privacy"><input type="checkbox" name="adult_attested" value="1" required> تأیید می‌کنم هنرجو ۱۸ سال یا بیشتر دارد و می‌تواند این ثبت‌نام را بپذیرد.</label>
+							<?php endif; ?>
+							<p class="dzn-portal-help">مبلغ نهایی پس از بررسی کد تخفیف در صفحهٔ پرداخت نمایش داده می‌شود. با زدن دکمهٔ زیر به صفحهٔ پرداخت امن منتقل می‌شوید.</p>
+							<button class="dzn-button" type="submit">ادامه به پرداخت</button>
+						</form>
 					<?php else : ?>
 						<p class="dzn-portal-help" role="status">امکان نمایش طرح پرداخت اکنون در دسترس نیست. لطفاً کمی بعد دوباره تلاش کنید یا با پشتیبانی تماس بگیرید.</p>
 					<?php endif; ?>

@@ -157,19 +157,17 @@ $show_provisioning = 'ok' === $state && $provisioning
 			<?php dzn_theme_portal_component( 'schedule', array( 'items' => $model['schedule'] ?? array(), 'timezone_label' => $model['timezone_label'] ?? '' ) ); ?>
 		<?php elseif ( 'payments' === $screen ) : ?>
 			<?php
-			// The plan chooser belongs to the pending registration, so it appears on the billing
-			// screen the Student actually visits — the same card, nonce and controller as Home.
+			// One card owns the pending registration. The plan chooser is rendered inside the
+			// billing card, and the commercial checkout list is suppressed while it is present,
+			// so the Student never sees two plan selectors, two discount fields or two buttons.
 			$payable_intro = array_values( array_filter(
 				(array) ( $model['post_intro'] ?? array() ),
 				static function ( $row ): bool {
 					return is_array( $row ) && ! empty( $row['actionable'] );
 				}
 			) );
-			if ( $payable_intro ) {
-				dzn_theme_portal_component( 'post-intro', array( 'items' => $payable_intro ) );
-			}
 			?>
-			<?php dzn_theme_portal_component( 'payments', array( 'payments' => $model['payments'] ?? array(), 'history' => $model['payment_history'] ?? array(), 'show_summary' => 'next_instalment_due' !== (string) ( $provisioning['message_code'] ?? '' ) ) ); ?>
+			<?php dzn_theme_portal_component( 'payments', array( 'payments' => $model['payments'] ?? array(), 'history' => $model['payment_history'] ?? array(), 'intro' => $payable_intro, 'show_summary' => ! $payable_intro && 'next_instalment_due' !== (string) ( $provisioning['message_code'] ?? '' ) ) ); ?>
 		<?php elseif ( 'account' === $screen ) : ?>
 			<?php dzn_theme_portal_component( 'profile', array( 'profile' => $model['profile'] ?? array() ) ); ?>
 			<?php dzn_theme_portal_component( 'account-status', array( 'status' => $model['account_status'] ?? array() ) ); ?>
@@ -181,7 +179,37 @@ $show_provisioning = 'ok' === $state && $provisioning
 			// introductory lesson, so the same card that appears on the billing screen leads this
 			// tab instead of sitting below the whole class list.
 			?>
-			<?php dzn_theme_portal_component( 'post-intro', array( 'items' => $model['post_intro'] ?? array() ) ); ?>
+			<?php
+			// Home shows one link to the billing card instead of a second payment form. The
+			// survey stays here because it is not a payment action.
+			$home_payable_intro = array_values( array_filter(
+				(array) ( $model['post_intro'] ?? array() ),
+				static function ( $row ): bool {
+					return is_array( $row ) && ! empty( $row['actionable'] );
+				}
+			) );
+			$home_survey_intro = array_values( array_filter(
+				(array) ( $model['post_intro'] ?? array() ),
+				static function ( $row ): bool {
+					return is_array( $row ) && empty( $row['actionable'] ) && ! empty( $row['survey_available'] );
+				}
+			) );
+			if ( $home_payable_intro ) :
+				?>
+				<section class="dzn-portal-section dzn-post-intro__home-link" aria-labelledby="dzn-post-intro-home-title">
+					<div class="dzn-upcoming__heading">
+						<div>
+							<p class="dzn-portal-kicker">پس از کلاس آشنایی</p>
+							<h2 id="dzn-post-intro-home-title">ادامهٔ کلاس با همین مدرس</h2>
+						</div>
+					</div>
+					<p class="dzn-portal-help">طرح و مبلغ پرداخت، کد تخفیف و پرداخت امن در صفحهٔ «پرداخت و اشتراک» آماده است.</p>
+					<p><a class="dzn-button" href="<?php echo esc_url( add_query_arg( 'portal-view', 'payments', home_url( '/student-portal/' ) ) ); ?>">رفتن به پرداخت</a></p>
+				</section>
+			<?php endif; ?>
+			<?php if ( $home_survey_intro ) : ?>
+				<?php dzn_theme_portal_component( 'post-intro', array( 'items' => $home_survey_intro ) ); ?>
+			<?php endif; ?>
 			<?php dzn_theme_portal_component( 'reschedule', array( 'items' => $model['reschedule_proposals'] ?? array() ) ); ?>
 			<?php
 			$term_timelines = isset( $model['terms'] ) && is_array( $model['terms'] ) ? $model['terms'] : array();

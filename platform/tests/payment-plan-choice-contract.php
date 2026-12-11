@@ -123,4 +123,18 @@ foreach (array_unique($auditTypes[1]) as $auditType) {
     $assert(strlen($auditType) <= 32, 'platform_audit_events.aggregate_type is varchar(32), got ' . $auditType);
 }
 
+// One payment card per pending registration: one plan selector, one optional discount field,
+// one summary and one primary action. The pending plan chooser and the commercial checkout list
+// never render on the same screen, and home links to the payments screen instead of a second form.
+$assert(substr_count($theme, 'name="plan_kind"') === 2, 'the plan selector must be the only plan choice');
+$assert(substr_count($theme, 'name="promotion_code"') === 1, 'the card must render one discount field');
+$assert(substr_count($theme, 'name="instalments_opt_in"') === 1, 'the card must carry the instalment opt-in once');
+$assert(substr_count($theme, 'ادامه به پرداخت') === 1, 'the card must expose one primary payment action');
+$assert(strpos($theme, 'class="dzn-post-intro__checkout-card"') !== false, 'plan, discount and action must live in one card');
+$shell = $read('../theme/template-parts/portal/shell.php');
+$assert(strpos($shell, "'intro' => \$payable_intro") !== false, 'the payments screen must pass the pending intro card into the payments component');
+$assert(strpos($shell, 'dzn-post-intro__home-link') !== false && strpos($shell, 'رفتن به پرداخت') !== false, 'home must link to payments instead of rendering a second payment form');
+$assert(strpos($payments, 'dzn-payments__intro-card') !== false, 'the payments screen must host the single intro card');
+$assert(substr_count($payments, 'data-dzn-student-checkout') === 1, 'the intro card and the commercial checkout list must be mutually exclusive');
+
 echo "Payment plan choice contract passed\n";

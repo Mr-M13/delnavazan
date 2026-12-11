@@ -39,7 +39,8 @@ $expect( false !== strpos( $pwa, 'serviceWorkerUrl' ), 'The theme must register 
 $expect( false !== strpos( $pwa, "'startUrl'" ) && false !== strpos( $pwa, '$shell::startUrl()' ), 'The theme must expose the dashboard entry URL to the app script.' );
 $expect( false !== strpos( $pwa, 'PwaSettings' ) && false !== strpos( $pwa, 'themeColor()' ), 'The document head must use the administrator theme colour.' );
 $expect( false !== strpos( $pwa, 'data-dzn-install-help' ) && false !== strpos( $pwa, "add_action( 'wp_footer', 'dzn_theme_pwa_install_help' );" ), 'The theme must render the install-help dialog in the footer.' );
-$expect( false !== strpos( $pwa, 'data-dzn-install-device="ios"' ) && false !== strpos( $pwa, 'data-dzn-install-device="android"' ) && false !== strpos( $pwa, 'data-dzn-install-device="desktop"' ), 'The install help must expose device-specific instructions.' );
+$expect( false !== strpos( $pwa, 'data-dzn-install-device="ios-safari"' ) && false !== strpos( $pwa, 'data-dzn-install-device="ios-chrome"' ) && false !== strpos( $pwa, 'data-dzn-install-device="ios-other"' ) && false !== strpos( $pwa, 'data-dzn-install-device="android"' ) && false !== strpos( $pwa, 'data-dzn-install-device="desktop"' ), 'The install help must expose browser-specific iOS instructions.' );
+$expect( false !== strpos( $pwa, 'Add to Home Screen' ), 'Chrome on iOS must be told to use its own Add to Home Screen action.' );
 $expect( false === strpos( $pwa, 'updateLabel' ), 'The theme must not localize the removed refresh banner.' );
 
 $header = $read( $repo . '/theme/header.php' );
@@ -54,6 +55,7 @@ $expect( false !== strpos( $script, 'display-mode: standalone' ) && false !== st
 $expect( false !== strpos( $script, 'showModal' ) && false !== strpos( $script, 'data-dzn-install-help' ), 'Browsers without a prompt must open the reviewed help dialog.' );
 $expect( false !== strpos( $script, '.register(config.serviceWorkerUrl' ), 'Registration must use the localized worker URL.' );
 $expect( false !== strpos( $script, 'isAndroid' ) && false !== strpos( $script, 'iosInstallLabel' ), 'The install action must recognize Android and iOS and use the right label.' );
+$expect( false !== strpos( $script, 'CriOS' ) && false !== strpos( $script, "'ios-chrome'" ) && false !== strpos( $script, "'ios-safari'" ), 'The install action must distinguish Chrome from Safari on iOS.' );
 $expect( false !== strpos( $script, 'data-dzn-install-device' ), 'The help dialog must show the instructions for the current device.' );
 $expect( false !== strpos( $script, 'promptEvent.prompt()' ) && false !== strpos( $script, 'userChoice' ), 'A supported browser must open its native install prompt on the tap.' );
 $expect( false !== strpos( $script, 'config.startUrl' ) && false !== strpos( $script, 'window.location.replace' ) && false !== strpos( $script, 'isHomeLocation' ), 'An existing install that starts at the home page must move to the app entry.' );

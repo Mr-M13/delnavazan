@@ -2,10 +2,11 @@
  * Register the app-shell worker and reveal a device-aware install action.
  *
  * Android and desktop Chromium expose `beforeinstallprompt`, so a tap opens the
- * browser's own install dialog. iOS has no install API: the button changes to
- * "Add to Home Screen" and opens the matching Share-menu instructions. Worker
- * updates stay silent; there is no reload banner. Every part is an enhancement,
- * so unsupported browsers and failed registrations leave the page unchanged.
+ * browser's own install dialog. iOS has no install API and each iOS browser has
+ * its own Add to Home Screen menu, so the button changes to that label and opens
+ * the instructions for Safari, Chrome or another iOS browser. Worker updates
+ * stay silent; there is no reload banner. Every part is an enhancement, so
+ * unsupported browsers and failed registrations leave the page unchanged.
  */
 (function () {
 	'use strict';
@@ -61,7 +62,14 @@
 
 	function deviceKind() {
 		if (isIos()) {
-			return 'ios';
+			var userAgent = window.navigator.userAgent || '';
+			if (/CriOS/i.test(userAgent)) {
+				return 'ios-chrome';
+			}
+			if (/FxiOS|EdgiOS|OPiOS/i.test(userAgent)) {
+				return 'ios-other';
+			}
+			return 'ios-safari';
 		}
 		if (isAndroid()) {
 			return 'android';
@@ -70,7 +78,7 @@
 	}
 
 	function installLabel() {
-		if (deviceKind() === 'ios') {
+		if (deviceKind().indexOf('ios') === 0) {
 			return config.iosInstallLabel || 'افزودن به صفحه اصلی';
 		}
 		return config.installLabel || 'نصب برنامه';

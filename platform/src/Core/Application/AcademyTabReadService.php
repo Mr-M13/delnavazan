@@ -9,11 +9,13 @@ namespace Delnavazan\Platform\Core\Application;
  * reads the current tables directly and shares no projection code with the Enrolment
  * desk or the Overview, so an Academy row can never disagree with a retired screen.
  *
- * The introduction sections are mutually exclusive. A request appears in exactly one
- * of Booked, Completed or Past, and a converted request leaves the introduction
- * ledger entirely so the Enrolments section owns it. A started but unpaid enrolment is
- * not yet converted: the introduction stays in Completed with its payment state until
- * verified payment activates the Term or the five-week window closes.
+ * A confirmed request appears in exactly one of Booked, Completed or Past, and a
+ * converted request leaves the introduction ledger entirely so the Enrolments section
+ * owns it. A started but unpaid enrolment is not yet converted: the introduction stays
+ * in Completed with its payment state until verified payment activates the Term or the
+ * five-week window closes. A submitted request that is not booked yet still belongs in
+ * New introductions while it waits for an accepted Service Arrangement or for the
+ * Teacher to answer a live offer, so pre-booking work never disappears from the ledger.
  */
 final class AcademyTabReadService {
     /** Introduction prep states that still belong to the post-intro continuation. */
@@ -51,16 +53,24 @@ final class AcademyTabReadService {
     }
 
     /**
-     * The three introduction sections, each sorted newest first.
+     * The three introduction sections, each sorted newest first. Submitted requests
+     * still waiting for acceptance or a Teacher answer join New introductions, because
+     * they are unbooked work rather than history.
      *
      * @return array{booked:list<array<string,mixed>>,completed:list<array<string,mixed>>,past:list<array<string,mixed>>,counts:array{booked:int,completed:int,past:int}}
      */
     public function intros(int $limit = 300): array {
         if (!$this->canReadIntros()) throw new \RuntimeException('Unauthorized');
-        $rows = $this->introRows($limit);
+        $rows = array_merge($this->introRows($limit), $this->awaitingRows($limit));
         $now = gmdate('Y-m-d H:i:s');
         $sections = array('booked' => array(), 'completed' => array(), 'past' => array());
         foreach ($rows as $row) {
+            $awaiting = (string) ($row['awaiting_state'] ?? '');
+            if ($awaiting !== '') {
+                $row['stage'] = self::awaitingStage($awaiting);
+                $sections['booked'][] = $row;
+                continue;
+            }
             $bucket = self::classify($row, $now);
             if ($bucket === 'converted' || !isset($sections[$bucket])) continue;
             $row['stage'] = self::stage($row, $now);
@@ -170,6 +180,25 @@ final class AcademyTabReadService {
             );
         }
         return $enrolments;
+    }
+
+    /**
+     * Which pre-booking wait one unconfirmed request is in. A live pending offer has
+     * already named its Teacher, so the next move belongs to that Teacher; without one
+     * the request still needs a Teacher and an accepted Service Arrangement.
+     *
+     * @param object $row A row carrying `awaiting_offer_id`.
+     * @return 'awaiting_teacher'|'needs_teacher'
+     */
+    public static function awaitingState(object $row): string {
+        return (int) ($row->awaiting_offer_id ?? 0) > 0 ? 'awaiting_teacher' : 'needs_teacher';
+    }
+
+    /** @return array{key:string,label:string} */
+    public static function awaitingStage(string $state): array {
+        return $state === 'awaiting_teacher'
+            ? array('key' => 'awaiting_teacher', 'label' => 'Awaiting Teacher acceptance')
+            : array('key' => 'needs_teacher', 'label' => 'Needs Teacher');
     }
 
     /**
@@ -408,6 +437,112 @@ final class AcademyTabReadService {
             $normalised[] = $item;
         }
         return $normalised;
+    }
+
+    /**
+     * Submitted requests that are not booked yet but are still Academy work: the ones
+     * waiting for a Teacher to answer a live offer, and the ones waiting for an accepted
+     * Service Arrangement before any offer can be made. They join New introductions so
+     * the ledger never hides pre-booking work.
+     *
+     * @return list<array<string,mixed>>
+     */
+    private function awaitingRows(int $limit): array {
+        global $wpdb;
+        $p = $wpdb->prefix . 'dzn_';
+        $limit = max(1, min(1000, $limit));
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT r.id request_id,r.reference_code request_reference,r.student_id,r.created_at request_created_at,
+                    st.display_name student_display_name,st.first_name student_first_name,
+                    st.last_name student_last_name,st.reference_code student_reference,
+                    st.timezone student_timezone,
+                    st.email student_email,st.phone student_phone,st.country_code student_country,
+                    cs.full_name contact_name,cs.email contact_email,
+                    cs.mobile contact_mobile,cs.country contact_country,
+                    COALESCE(NULLIF(i.name_en,''),i.name_fa,'Instrument') instrument_name,
+                    i.reference_code instrument_reference,
+                    COALESCE(NULLIF(co.name_en,''),NULLIF(co.name_fa,''),'') course_name,
+                    po.id awaiting_offer_id,po.teacher_id awaiting_teacher_id,
+                    COALESCE(NULLIF(t.display_name,''),NULLIF(t.english_name,''),t.persian_name,'') teacher_name,
+                    t.reference_code teacher_reference,t.timezone teacher_timezone,
+                    COALESCE(ot.starts_at_utc,rt.starts_at_utc,'') starts_at_utc,
+                    COALESCE(ot.instructional_ends_at_utc,rt.instructional_ends_at_utc,'') ends_at_utc
+               FROM {$p}booking_requests r
+               LEFT JOIN {$p}booking_request_contact_snapshots cs
+                      ON cs.booking_request_id=r.id AND cs.snapshot_sequence=1
+               LEFT JOIN {$p}students st ON st.id=r.student_id
+               LEFT JOIN {$p}instruments i ON i.id=r.requested_instrument_id
+               LEFT JOIN {$p}courses co ON co.id=r.selected_intro_course_id
+               LEFT JOIN {$p}coordination_cases cc ON cc.booking_request_id=r.id
+               LEFT JOIN {$p}accepted_service_arrangements asa ON asa.booking_request_id=r.id
+               LEFT JOIN {$p}booking_allocation_offers po
+                      ON po.booking_request_id=r.id AND po.state='pending' AND po.active_slot=1
+               LEFT JOIN {$p}teachers t ON t.id=po.teacher_id
+               LEFT JOIN {$p}booking_request_requested_times ot ON ot.id=po.requested_time_id
+               LEFT JOIN {$p}booking_request_requested_times rt
+                      ON rt.id=(SELECT rt2.id FROM {$p}booking_request_requested_times rt2
+                                 WHERE rt2.booking_request_id=r.id
+                                 ORDER BY rt2.sequence_number,rt2.id LIMIT 1)
+              WHERE r.privacy_erased_at IS NULL
+                AND r.lifecycle_status='submitted' AND r.resolution_state='unresolved'
+                AND NOT EXISTS (SELECT 1 FROM {$p}booking_request_confirmations ac
+                                 WHERE ac.booking_request_id=r.id)
+                AND (
+                    po.id IS NOT NULL
+                    OR (cc.id IS NOT NULL AND r.student_id IS NOT NULL AND asa.id IS NULL)
+                )
+              ORDER BY COALESCE(ot.starts_at_utc,rt.starts_at_utc,r.created_at) DESC,r.id DESC
+              LIMIT %d",
+            $limit
+        )) ?: array();
+
+        $items = array();
+        foreach ($rows as $row) {
+            $items[] = array(
+                'request_id' => (int) $row->request_id,
+                'request_reference' => (string) ($row->request_reference ?? ''),
+                'student_name' => self::personName(
+                    (string) ($row->student_display_name ?? ''),
+                    (string) ($row->student_first_name ?? ''),
+                    (string) ($row->student_last_name ?? ''),
+                    (string) ($row->contact_name ?? '')
+                ),
+                'student_reference' => (string) ($row->student_reference ?? ''),
+                'student_timezone' => (string) ($row->student_timezone ?? ''),
+                'student_email' => self::recorded((string) ($row->student_email ?? ''), (string) ($row->contact_email ?? '')),
+                'student_mobile' => self::recorded((string) ($row->student_phone ?? ''), (string) ($row->contact_mobile ?? '')),
+                'student_country' => strtoupper(self::recorded((string) ($row->student_country ?? ''), (string) ($row->contact_country ?? ''))),
+                'instrument_name' => (string) $row->instrument_name,
+                'instrument_reference' => (string) ($row->instrument_reference ?? ''),
+                'course_name' => (string) ($row->course_name ?? ''),
+                'teacher_name' => (string) ($row->teacher_name ?? ''),
+                'teacher_reference' => (string) ($row->teacher_reference ?? ''),
+                'teacher_id' => (int) ($row->awaiting_teacher_id ?? 0),
+                'teacher_timezone' => (string) ($row->teacher_timezone ?? ''),
+                'confirmation_id' => 0,
+                'confirmation_state' => '',
+                'confirmation_version' => 0,
+                'starts_at_utc' => (string) ($row->starts_at_utc ?? ''),
+                'ends_at_utc' => (string) ($row->ends_at_utc ?? ''),
+                'intro_outcome' => '',
+                'preparation_uid' => '',
+                'preparation_state' => '',
+                'intro_lesson_id' => 0,
+                'continuation_decision' => '',
+                'continuation_expires_at' => '',
+                'offer_id' => 0,
+                'offer_state' => '',
+                'offer_expires_at' => '',
+                'offer_plan_kind' => '',
+                'settlement_count' => 0,
+                'cancellation_reason' => '',
+                'converted' => false,
+                'request_created_at' => (string) ($row->request_created_at ?? ''),
+                'reopen_eligible' => false,
+                'awaiting_state' => self::awaitingState($row),
+            );
+        }
+        return $items;
     }
 
     /**

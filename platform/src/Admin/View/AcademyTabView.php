@@ -121,7 +121,7 @@ TXT;
             self::introSection(
                 'booked',
                 'New introductions',
-                'Scheduled introductions, newest first. An introduction with no Teacher yet stays here even after its requested time, because it is still waiting to be placed.',
+                'Scheduled introductions, newest first. An introduction with no Teacher yet stays here even after its requested time, because it is still waiting to be placed. A request that still needs an accepted Service Arrangement is highlighted red; one waiting for the offered Teacher to answer is highlighted yellow.',
                 $booked,
                 (int) ($counts['booked'] ?? 0),
                 $academyZone,
@@ -220,7 +220,12 @@ TXT;
         if ($country !== '') $contact[] = $country;
         if ($mobile !== '') $contact[] = $mobile;
 
-        echo '<tr>';
+        $awaiting = (string) ($row['awaiting_state'] ?? '');
+        $rowClass = '';
+        if ($awaiting === 'needs_teacher') $rowClass = 'dzn-academy-row--needs-teacher';
+        elseif ($awaiting === 'awaiting_teacher') $rowClass = 'dzn-academy-row--awaiting-teacher';
+
+        echo $rowClass !== '' ? '<tr class="' . esc_attr($rowClass) . '">' : '<tr>';
         echo '<td data-label="Student" class="dzn-academy-cell--student"><strong>' . esc_html((string) ($row['student_name'] ?? 'Student')) . '</strong>';
         if ($studentReference !== '') echo '<span class="dzn-academy-sub">' . esc_html($studentReference) . '</span>';
         if ($contact) echo '<span class="dzn-academy-sub">' . esc_html(implode(' · ', $contact)) . '</span>';
@@ -230,21 +235,32 @@ TXT;
         echo '<td data-label="Instrument"><strong>' . esc_html((string) ($row['instrument_name'] ?? 'Instrument')) . '</strong>';
         if ((string) ($row['instrument_reference'] ?? '') !== '') echo '<span class="dzn-academy-sub">' . esc_html((string) $row['instrument_reference']) . '</span>';
         echo '</td>';
-        echo '<td data-label="Teacher"><strong>' . esc_html((string) ($row['teacher_name'] ?? 'Teacher')) . '</strong>';
-        if ($teacherReference !== '') echo '<span class="dzn-academy-sub">' . esc_html($teacherReference) . '</span>';
+        echo '<td data-label="Teacher" class="dzn-academy-cell--teacher">';
+        if ($awaiting === 'needs_teacher') {
+            echo '<strong>Not assigned yet</strong>';
+            echo '<span class="dzn-academy-sub">Needs an accepted Service Arrangement</span>';
+            echo '<span class="dzn-academy-badge dzn-academy-badge--needs_teacher">Needs Teacher</span>';
+        } else {
+            echo '<strong>' . esc_html((string) ($row['teacher_name'] ?? 'Teacher')) . '</strong>';
+            if ($teacherReference !== '') echo '<span class="dzn-academy-sub">' . esc_html($teacherReference) . '</span>';
+            if ($awaiting === 'awaiting_teacher') echo '<span class="dzn-academy-badge dzn-academy-badge--awaiting_teacher">Awaiting Teacher acceptance</span>';
+        }
         echo '</td>';
-        echo '<td data-label="Booked time">' . self::clocks(
-            (string) ($row['starts_at_utc'] ?? ''),
-            array(
-                array('Teacher', (string) ($row['teacher_timezone'] ?? '')),
-                array('Student', (string) ($row['student_timezone'] ?? '')),
-                array('Academy', $academyZone),
-            )
-        ) . '</td>';
+        echo '<td data-label="Booked time">';
+        if ($awaiting !== '') echo '<span class="dzn-academy-sub">Requested time</span>';
+        $zones = array();
+        if ($awaiting !== 'needs_teacher') $zones[] = array('Teacher', (string) ($row['teacher_timezone'] ?? ''));
+        $zones[] = array('Student', (string) ($row['student_timezone'] ?? ''));
+        $zones[] = array('Academy', $academyZone);
+        echo self::clocks((string) ($row['starts_at_utc'] ?? ''), $zones) . '</td>';
         echo '<td data-label="Lapsed" class="dzn-academy-num">' . self::lapsed((string) ($row['ends_at_utc'] ?? '')) . '</td>';
-        $action = $withActions
-            ? ($completed ? self::completedActions($row, $completion, $canOverride) : self::introActions($row, $academyZone, $canCancel, $canOverride))
-            : ($canReopen && !empty($row['reopen_eligible']) ? self::reopenAction($row) : '<span class="dzn-academy-muted" aria-label="No action available">—</span>');
+        if ($awaiting !== '') {
+            $action = '<span class="dzn-academy-muted" aria-label="No action available">—</span>';
+        } else {
+            $action = $withActions
+                ? ($completed ? self::completedActions($row, $completion, $canOverride) : self::introActions($row, $academyZone, $canCancel, $canOverride))
+                : ($canReopen && !empty($row['reopen_eligible']) ? self::reopenAction($row) : '<span class="dzn-academy-muted" aria-label="No action available">—</span>');
+        }
         echo '<td data-label="Action" class="dzn-academy-action-cell">' . $action . '</td>';
         echo '</tr>';
     }

@@ -107,9 +107,9 @@ $classesBranchAt = strpos( $shell, "<?php else : ?>" );
 $classesBranch = false === $classesBranchAt ? '' : substr( $shell, $classesBranchAt );
 $accountAt = strpos( $shell, "elseif ( 'account' === \$screen ) : ?>" );
 $accountBranch = false === $accountAt ? '' : substr( $shell, $accountAt, (int) strpos( substr( $shell, $accountAt ), '<?php else : ?>' ) );
-$check( 'notifications render in the Classes tab beneath the timeline', str_contains( $classesBranch, "'notifications'" ) && strpos( $classesBranch, "'notifications'" ) > strpos( $classesBranch, "'schedule'" ) );
-$check( 'notifications no longer render in Settings', '' !== $accountBranch && ! str_contains( $accountBranch, "'notifications'" ) );
-$check( 'the appbar bell points to the Classes tab', str_contains( $shell, "\$notification_classes_url = home_url( '/student-portal/' ) . '#dzn-portal-notifications'" ) && ! str_contains( $shell, 'notification_account_url' ) );
+$check( 'notifications no longer render in the Classes tab', '' !== $classesBranch && ! str_contains( $classesBranch, "dzn_theme_portal_component( 'notifications'" ) );
+$check( 'notifications no longer render in Settings', '' !== $accountBranch && ! str_contains( $accountBranch, "dzn_theme_portal_component( 'notifications'" ) );
+$check( 'the appbar no longer carries a bell to a removed inbox', ! str_contains( $shell, 'dzn-appbar__bell' ) && ! str_contains( $shell, '#dzn-portal-notifications' ) );
 
 $check( 'the exhausted absence status says the Teacher will be informed', str_contains( $scheduleTemplate, 'به مدرس اطلاع داده می‌شود' ) && str_contains( $scheduleTemplate, 'جلسهٔ جبرانی دیگری صادر نمی‌شود' ) );
 $check( 'the backend still owns the exhausted absence outcome', str_contains( $bridge, 'replacement_shortfall' ) && str_contains( $bridge, 'absence_excess' ) );

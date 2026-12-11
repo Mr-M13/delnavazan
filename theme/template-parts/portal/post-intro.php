@@ -62,7 +62,7 @@ if ( ! $items ) {
 			if ( ! empty( $item['teacher_name'] ) ) { $detail_parts[] = (string) $item['teacher_name']; }
 			if ( ! empty( $item['course_name'] ) ) { $detail_parts[] = (string) $item['course_name']; }
 			if ( ! empty( $item['intro_date'] ) ) {
-				$detail_slot = trim( (string) $item['intro_date'] . ' ' . (string) ( $item['intro_time'] ?? '' ) . ' ' . (string) ( $item['timezone'] ?? '' ) );
+				$detail_slot = trim( (string) $item['intro_date'] . ' ' . (string) ( $item['intro_time'] ?? '' ) . ' ' . (string) ( $item['timezone_label'] ?? $item['timezone'] ?? '' ) );
 				if ( '' !== $detail_slot ) { $detail_parts[] = $detail_slot; }
 			}
 			?>

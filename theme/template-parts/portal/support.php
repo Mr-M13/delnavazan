@@ -9,7 +9,7 @@ $brand   = dzn_theme_brand_identity();
 $message = 'درود، از پرتال هنرجو دلنوازان پیام می‌دهم و به راهنمایی نیاز دارم.';
 $support = isset( $args['support'] ) && is_array( $args['support'] ) ? $args['support'] : array();
 $group   = ! empty( $support['group_available'] ) ? (string) ( $support['group_url'] ?? '' ) : '';
-$default = 'برای هماهنگی زمان کلاس، جلسهٔ جبرانی یا هر پرسش دربارهٔ حساب، از واتس‌اپ با پشتیبانی در تماس باشید.';
+$default = 'برای هماهنگی زمان کلاس و جلسهٔ جبرانی ابتدا با استاد خود صحبت کنید.';
 $help    = '' !== $group && ! empty( $support['group_help'] ) ? (string) $support['group_help'] : (string) ( $support['direct_help'] ?? $default );
 ?>
 <section class="dzn-portal-section dzn-support" aria-labelledby="dzn-support-title">

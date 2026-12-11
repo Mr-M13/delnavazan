@@ -76,7 +76,7 @@ foreach ( array( 'profile', 'account-status', 'recording-choices' ) as $componen
 	$account_previous = $at;
 }
 $check( 'account puts status directly beneath profile and consent at the very bottom', $account_ordered );
-$check( 'the app bar bell links to the rendered notification inbox', ! str_contains( $account, "dzn_theme_portal_component( 'notifications'" ) && str_contains( $home, "dzn_theme_portal_component( 'notifications'" ) && str_contains( $shell, '#dzn-portal-notifications' ) );
+$check( 'the Student portal surfaces notices only through the dismissible banner', ! str_contains( $shell, "dzn_theme_portal_component( 'notifications'" ) && ! str_contains( $shell, 'dzn-appbar__bell' ) && ! str_contains( $shell, '#dzn-portal-notifications' ) && str_contains( $shell, "dzn_theme_portal_component( 'notification-banner'" ) );
 $check( 'the inbox does not repeat a status-only caption above its actionable items', ! str_contains( (string) file_get_contents( $theme . '/template-parts/portal/notifications.php' ), 'این اعلان‌ها فقط وضعیت را نشان می‌دهند' ) );
 $check( 'the always-rendered future-orders placeholder is gone', ! str_contains( $shell, "'future-orders'" ) );
 

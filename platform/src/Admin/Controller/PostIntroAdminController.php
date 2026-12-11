@@ -182,6 +182,37 @@ final class PostIntroAdminController {
                         <tr><th>Planned records</th><td><?php echo esc_html(implode(', ', (array) ($inspected['planned'] ?? array()))); ?></td></tr>
                         <tr><th>Recovery actions</th><td><?php echo esc_html(implode(', ', (array) ($inspected['recovery_actions'] ?? array()))); ?></td></tr>
                     </tbody></table>
+                    <?php if (!empty($inspected['schedule_diagnostic'])) : ?>
+                        <?php $diag = $inspected['schedule_diagnostic']; ?>
+                        <h4>Protected interval diff</h4>
+                        <?php if (!empty($diag['reason'])) : ?>
+                            <p>Diagnostic unavailable: <code><?php echo esc_html((string) ($diag['reason'] ?? '')); ?></code><?php if (!empty($diag['detail'])) : ?> · <code><?php echo esc_html((string) $diag['detail']); ?></code><?php endif; ?></p>
+                        <?php else : ?>
+                            <p>Pattern #<?php echo esc_html((string) ($diag['pattern_id'] ?? 0)); ?> · teacher #<?php echo esc_html((string) ($diag['pattern_teacher_id'] ?? 0)); ?> · <?php echo esc_html((string) ($diag['pattern_local_wall_time'] ?? '')); ?> <?php echo esc_html((string) ($diag['pattern_schedule_timezone'] ?? '')); ?> · anchor <?php echo esc_html((string) ($diag['pattern_anchor_local_wall_date'] ?? '')); ?> · duration <?php echo esc_html((string) ($diag['pattern_duration_minutes'] ?? 0)); ?>m + buffer <?php echo esc_html((string) ($diag['pattern_buffer_minutes'] ?? 0)); ?>m · activation anchor <?php echo esc_html((string) ($diag['evidence_at'] ?? '—')); ?></p>
+                            <?php foreach ((array) ($diag['claims'] ?? array()) as $claim) : ?>
+                                <p>Claim #<?php echo esc_html((string) ($claim['claim_id'] ?? 0)); ?> · <?php echo esc_html((string) ($claim['state'] ?? '')); ?> · <?php echo esc_html((string) ($claim['source_kind'] ?? '')); ?> · established <?php echo esc_html((string) ($claim['established_at'] ?? '')); ?></p>
+                                <table class="widefat striped"><thead><tr><th>#</th><th>Committed</th><th>Intended</th><th>Mismatched fields</th></tr></thead><tbody>
+                                <?php foreach ((array) ($claim['sessions'] ?? array()) as $sess) : ?>
+                                    <?php
+                                    $committed = $sess['committed'] ?? null;
+                                    $intended = $sess['intended'] ?? array();
+                                    $mismatchFields = array();
+                                    foreach ((array) ($sess['mismatches'] ?? array()) as $field => $diff) {
+                                        if ($field === 'committed_interval') { $mismatchFields[] = 'committed interval missing'; continue; }
+                                        $mismatchFields[] = $field . ' [' . (string) ($diff['committed'] ?? '') . '→' . (string) ($diff['intended'] ?? '') . ']';
+                                    }
+                                    ?>
+                                    <tr>
+                                        <td><?php echo esc_html((string) ($sess['sequence'] ?? '')); ?></td>
+                                        <td><?php echo $committed ? esc_html((string) $committed['local_wall_date'] . ' ' . (string) $committed['local_wall_time'] . ' ' . (string) $committed['schedule_timezone']) : '—'; ?></td>
+                                        <td><?php echo esc_html((string) $intended['local_wall_date'] . ' ' . (string) $intended['local_wall_time'] . ' ' . (string) $intended['schedule_timezone']); ?></td>
+                                        <td><?php echo esc_html($mismatchFields ? implode('; ', $mismatchFields) : '—'); ?></td>
+                                    </tr>
+                                <?php endforeach; ?>
+                                </tbody></table>
+                            <?php endforeach; ?>
+                        <?php endif; ?>
+                    <?php endif; ?>
                     <?php if (!empty($inspected['recent_webhook_refusals'])) : ?>
                         <h4>Recent refused webhook receipts</h4>
                         <table class="widefat striped"><thead><tr><th>Provider</th><th>State</th><th>Reason</th><th>Bytes</th><th>Received</th></tr></thead><tbody>

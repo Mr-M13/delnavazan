@@ -45,10 +45,20 @@ namespace Delnavazan\Platform\Portals {
 			);
 			return array(
 				'lessons' => array(
-					$lesson( $now + 3600, $now + 7200, 'FUTURE' ),
+					array_merge( $lesson( $now + 3600, $now + 7200, 'FUTURE' ), array( 'term_sequence' => 1, 'term_lesson_total' => 12, 'term_lesson_completed' => 2, 'term_lesson_remaining' => 10 ) ),
 					$lesson( $now - 7200, $now - 3600, 'RECENT' ),
 					$lesson( $now - 600, $now + 600, 'ACTIVE' ),
 					$lesson( $now - 36 * 3600, $now - 35 * 3600, 'YESTERDAY' ),
+					array_merge( $lesson( $now - 10 * 86400, $now - 10 * 86400 + 3600, 'COMPLETED' ), array(
+						'lifecycle_state' => 'completed',
+						'delivery_state_summary' => 'delivered',
+						'canonical_sequence' => 2,
+						'term_sequence' => 1,
+						'term_lesson_total' => 12,
+						'term_lesson_completed' => 2,
+						'term_lesson_remaining' => 10,
+						'student_name' => 'Student Completed',
+					) ),
 					$lesson( $now + 24 * 3600, $now + 25 * 3600, 'TOMORROW' ),
 					$lesson( $now + 2 * 86400, $now + 2 * 86400 + 3600, 'DAY2' ),
 					$lesson( $now + 4 * 86400, $now + 4 * 86400 + 3600, 'DAY4' ),
@@ -196,6 +206,15 @@ namespace {
 	$claimed_starts_today = ( $fixture_now - 5400 ) >= dzn_theme_platform_utc_timestamp( $day_window['today_start'] );
 	$past_refs = array_column( (array) ( $model['past_classes'] ?? array() ), 'ref' );
 	$check( 'a confirmed class awaiting review leaves today for history', ! $claimed_starts_today || ( in_array( 'REF-CLAIMED', $past_refs, true ) && ! in_array( 'REF-CLAIMED', $today_refs, true ) && ! in_array( 'REF-CLAIMED', $next_refs, true ) && ! in_array( 'REF-CLAIMED', $intro_refs, true ) ) );
+	$past_by_ref = array();
+	foreach ( (array) ( $model['past_classes'] ?? array() ) as $past_row ) {
+		if ( is_array( $past_row ) ) { $past_by_ref[ (string) ( $past_row['ref'] ?? '' ) ] = $past_row; }
+	}
+	$check( 'a past class reports its own Term position, never the live Term counters', 'جلسهٔ ۲ از ۱۲' === ( $past_by_ref['REF-COMPLETED']['term_progress_label'] ?? '' ) );
+	$check( 'history never repeats the remaining-class counter', ! str_contains( (string) ( $past_by_ref['REF-COMPLETED']['term_progress_label'] ?? '' ), 'باقی‌مانده' ) );
+	$check( 'the live Term counters stay on the current card', '۲ از ۱۲ جلسه · ۱۰ جلسه باقی‌مانده' === ( $classes_by_ref['REF-FUTURE']['term_progress_label'] ?? '' ) );
+	$check( 'a row without a canonical sequence carries no Term position', '' === dzn_theme_platform_term_position_label( 0, 12 ) && '' === dzn_theme_platform_term_position_label( 13, 12 ) && '' === dzn_theme_platform_term_position_label( 2, 0 ) );
+	$check( 'a completed history row keeps its Student name', 'Student Completed' === ( $past_by_ref['REF-COMPLETED']['student'] ?? '' ) );
 	$check( 'today statuses remain accurate', 'in_progress' === ( $classes_by_ref['REF-ACTIVE']['state'] ?? '' ) && in_array( 'REF-ACTIVE', $today_refs, true ) && ( ! $recent_is_today || ( 'ended' === ( $classes_by_ref['REF-RECENT']['state'] ?? '' ) && in_array( 'REF-RECENT', $today_refs, true ) ) ) );
 	// The fixture is relative to wall-clock time. Near Tehran midnight its start
 	// belongs to yesterday, which the Classes view intentionally excludes.

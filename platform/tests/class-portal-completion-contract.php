@@ -20,5 +20,6 @@ $assert(str_contains($authority, 'CanonicalLessonDeliveryGuard())->assertComplet
 $assert(str_contains($portal, "l.record_model='legacy_phase1' AND l.status IN ('scheduled','completed')") && str_contains($portal, 'INNER JOIN {$legacySchedules} v ON v.id=l.current_schedule_version_id'), 'Only scheduled or completed legacy classes with their exact current schedule may enter a portal read.');
 $assert(str_contains($portal, 'private function legacyLessonFor(string $kind, int $lessonId, int $principalId): array') && str_contains($portal, 'l.{$column}=%d') && str_contains($portal, "'legacy_class_read_only'"), 'Legacy visibility must remain principal-scoped and read-only.');
 $assert(str_contains($portal, "'lifecycle_state' => (string) \$row->status === 'completed' ? 'completed' : 'scheduled'") && str_contains($portal, "'absence_available' => false") && str_contains($portal, "'join_available' => false"), 'Legacy projections must not gain canonical public actions.');
+$assert(str_contains($portal, 's.reference_code student_reference,s.display_name student_name') && str_contains($portal, "'student_name' => \$kind === 'teacher'"), 'A legacy introduction must name its Student, not only their internal reference code.');
 
 echo "PASS class portal visibility and canonical completion contract\n";

@@ -125,6 +125,21 @@ function dzn_theme_platform_persian_digits( $value ) {
 }
 
 /**
+ * Where one past occurrence sat inside its Term.
+ *
+ * The Portal read attaches live Term counters (completed / remaining for the whole Term). Those
+ * belong to the current class card only: replaying them on a history row printed the same moving
+ * "۲ از ۱۲ جلسه" under every past class of that Term. A history row reports its own sequence
+ * instead, and legacy introductions (no Term, no sequence) report nothing.
+ */
+function dzn_theme_platform_term_position_label( $sequence, $total ) {
+	$sequence = (int) $sequence;
+	$total = (int) $total;
+	if ( $sequence < 1 || $total < 1 || $sequence > $total ) { return ''; }
+	return 'جلسهٔ ' . dzn_theme_platform_persian_digits( $sequence ) . ' از ' . dzn_theme_platform_persian_digits( $total );
+}
+
+/**
  * Persian-calendar presentation from IntlCalendar fields.
  *
  * The calendar conversion is ICU's; the Persian month/weekday vocabulary and digits are fixed
@@ -3039,6 +3054,9 @@ function dzn_theme_platform_teacher_model( $screen ) {
 			'term_progress_label' => (int) ( $lesson['term_lesson_total'] ?? 0 ) > 0
 				? dzn_theme_platform_persian_digits( (int) ( $lesson['term_lesson_completed'] ?? 0 ) ) . ' از ' . dzn_theme_platform_persian_digits( (int) ( $lesson['term_lesson_total'] ?? 0 ) ) . ' جلسه · ' . dzn_theme_platform_persian_digits( (int) ( $lesson['term_lesson_remaining'] ?? 0 ) ) . ' جلسه باقی‌مانده'
 				: '',
+			// The live Term counters above belong to the current card only. A row that has already
+			// moved to history reports its own place in the Term instead.
+			'term_position_label' => dzn_theme_platform_term_position_label( (int) ( $lesson['canonical_sequence'] ?? ( $lesson['lesson_number'] ?? 0 ) ), (int) ( $lesson['term_lesson_total'] ?? 0 ) ),
 			'lesson_number' => (int) ( $lesson['canonical_sequence'] ?? ( $lesson['lesson_number'] ?? 0 ) ),
 			'completion_available' => $completion_available,
 			'completion_window_expired' => $completion_window_expired,
@@ -3146,7 +3164,7 @@ function dzn_theme_platform_teacher_model( $screen ) {
 			$past_classes[] = array(
 				'ref' => $class['ref'], 'date' => $class['date'], 'time' => $class['time'],
 				'student' => $class['student'], 'course' => $class['course'],
-				'term_label' => $class['term_label'], 'term_progress_label' => $class['term_progress_label'],
+				'term_label' => $class['term_label'], 'term_progress_label' => $class['term_position_label'],
 				'outcome' => 'لغو شده', 'tone' => 'muted', 'starts_at_utc' => $class['starts_at_utc'],
 			);
 			continue;
@@ -3159,7 +3177,7 @@ function dzn_theme_platform_teacher_model( $screen ) {
 			'student' => $class['student'],
 			'course' => $class['course'],
 			'term_label' => $class['term_label'],
-			'term_progress_label' => $class['term_progress_label'],
+			'term_progress_label' => $class['term_position_label'],
 			'outcome' => '' !== $class['completion_outcome'] ? $class['completion_outcome'] : $class['status'],
 			'tone' => $class['completion_tone'],
 			'starts_at_utc' => $class['starts_at_utc'],
@@ -3241,10 +3259,11 @@ function dzn_theme_platform_teacher_model( $screen ) {
 				if ( '' === $history_student ) { $history_student = 'هنرجو'; }
 				$history_course = trim( (string) ( $history_lesson['instrument_name'] ?? '' ) );
 				if ( '' === $history_course ) { $history_course = trim( (string) ( $history_lesson['course_name'] ?? $history_lesson['course_reference'] ?? '' ) ); }
-				$history_completed = (int) ( $history_lesson['term_lesson_total'] ?? 0 );
-				$history_progress = $history_completed > 0
-					? dzn_theme_platform_persian_digits( (int) ( $history_lesson['term_lesson_completed'] ?? 0 ) ) . ' از ' . dzn_theme_platform_persian_digits( $history_completed ) . ' جلسه · ' . dzn_theme_platform_persian_digits( (int) ( $history_lesson['term_lesson_remaining'] ?? 0 ) ) . ' جلسه باقی‌مانده'
-					: '';
+				// History is a snapshot of one occurrence, not the Term's live counters.
+				$history_progress = dzn_theme_platform_term_position_label(
+					(int) ( $history_lesson['canonical_sequence'] ?? 0 ),
+					(int) ( $history_lesson['term_lesson_total'] ?? 0 )
+				);
 				$history_recording = function_exists( 'dzn_theme_recording_playback_fields' ) ? dzn_theme_recording_playback_fields( (string) ( $history_lesson['lesson_uid'] ?? '' ) ) : array();
 				$past_classes[] = array(
 					'ref' => $history_ref,

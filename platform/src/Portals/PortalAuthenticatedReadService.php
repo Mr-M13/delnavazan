@@ -369,7 +369,7 @@ final class PortalAuthenticatedReadService {
         $p = $wpdb->prefix . 'dzn_';
         $column = $kind === 'teacher' ? 'teacher_id' : 'student_id';
         $row = $wpdb->get_row($wpdb->prepare(
-            "SELECT l.id,l.uid,l.reference_code,l.lesson_type,l.status,l.student_id,l.teacher_id,l.booking_request_id,v.id schedule_id,v.starts_at_utc,v.ends_at_utc,v.schedule_timezone,c.reference_code course_reference,c.name_fa course_name_fa,c.name_en course_name_en,s.reference_code student_reference,intro.outcome intro_outcome FROM {$p}lessons l INNER JOIN {$p}lesson_schedule_versions v ON v.id=l.current_schedule_version_id AND v.lesson_id=l.id AND v.superseded_at IS NULL LEFT JOIN {$p}courses c ON c.id=l.course_id LEFT JOIN {$p}students s ON s.id=l.student_id LEFT JOIN {$p}booking_request_intro_outcomes intro ON intro.booking_request_id=l.booking_request_id WHERE l.id=%d AND l.{$column}=%d AND l.record_model='legacy_phase1' AND l.status IN ('scheduled','completed') AND l.archived_at IS NULL",
+            "SELECT l.id,l.uid,l.reference_code,l.lesson_type,l.status,l.student_id,l.teacher_id,l.booking_request_id,v.id schedule_id,v.starts_at_utc,v.ends_at_utc,v.schedule_timezone,c.reference_code course_reference,c.name_fa course_name_fa,c.name_en course_name_en,s.reference_code student_reference,s.display_name student_name,intro.outcome intro_outcome FROM {$p}lessons l INNER JOIN {$p}lesson_schedule_versions v ON v.id=l.current_schedule_version_id AND v.lesson_id=l.id AND v.superseded_at IS NULL LEFT JOIN {$p}courses c ON c.id=l.course_id LEFT JOIN {$p}students s ON s.id=l.student_id LEFT JOIN {$p}booking_request_intro_outcomes intro ON intro.booking_request_id=l.booking_request_id WHERE l.id=%d AND l.{$column}=%d AND l.record_model='legacy_phase1' AND l.status IN ('scheduled','completed') AND l.archived_at IS NULL",
             $lessonId,
             $principalId
         ));
@@ -405,6 +405,10 @@ final class PortalAuthenticatedReadService {
             'absence_refusal_reason' => 'legacy_class_read_only',
             'assignment_state' => $kind === 'teacher' ? 'legacy_read_only' : null,
             'student_display_reference' => $kind === 'teacher' ? (trim((string) $row->student_reference) ?: 'Student') : null,
+            // A legacy introduction belongs to a Student, not to a reference code: name that
+            // Student exactly as the canonical read does so the Teacher never sees `DZN-STU-…`
+            // where every other class shows a person.
+            'student_name' => $kind === 'teacher' ? trim((string) ($row->student_name ?? '')) : '',
         );
     }
 

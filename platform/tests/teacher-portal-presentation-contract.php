@@ -152,6 +152,15 @@ namespace {
     $check('status is exposed as text for assistive technology', str_contains($classes_html, 'وضعیت: </span>کلاس آشنایی تأیید شده'));
     $check('details are collapsed by default and the toggle is wired with aria-controls', str_contains($classes_html, 'id="tp-details-0" class="dzn-tp-class-details" hidden') && str_contains($classes_html, 'aria-expanded="false" aria-controls="tp-details-0"'));
     $check('completed classes are available only in the collapsed history section', str_contains($classes_html, '<details class="dzn-tp-class-history">') && str_contains($classes_html, 'کلاس‌های گذشته') && str_contains($classes_html, 'Student Past'));
+    // History is a snapshot of one occurrence. The model attaches live Term counters for the
+    // current card only; a past row prints its own place in the Term instead of the same moving
+    // "۲ از ۱۲ جلسه · ۱۰ جلسه باقی‌مانده" under every completed class of that Term.
+    $bridge_source = (string) file_get_contents($theme . '/inc/platform-bridge.php');
+    $check('a history row reports its own Term position, never the live Term counters',
+        str_contains($bridge_source, 'function dzn_theme_platform_term_position_label(')
+        && str_contains($bridge_source, "'term_progress_label' => \$class['term_position_label']")
+        && !str_contains($bridge_source, "\$history_lesson['term_lesson_completed']"));
+    $check('the live Term counters remain on the current class card', str_contains($bridge_source, 'جلسه باقی‌مانده') && str_contains($bridge_source, "'term_position_label' =>"));
 
     // 1d. The operator's follow-up to-do list lives in the Teacher portal, never in wp-admin.
     $followupNav = array(

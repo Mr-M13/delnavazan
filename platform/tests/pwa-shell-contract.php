@@ -36,6 +36,7 @@ $expect( false !== strpos( $pwa, 'theme-color' ), 'The document head must publis
 $expect( false !== strpos( $pwa, "add_action( 'wp_head', 'dzn_theme_pwa_head', 2 );" ), 'The install tags must be emitted from wp_head.' );
 $expect( false !== strpos( $pwa, "'dznPwa'" ), 'The worker configuration must be localized to the theme script.' );
 $expect( false !== strpos( $pwa, 'serviceWorkerUrl' ), 'The theme must register the Platform-served worker URL.' );
+$expect( false !== strpos( $pwa, "'startUrl'" ) && false !== strpos( $pwa, '$shell::startUrl()' ), 'The theme must expose the dashboard entry URL to the app script.' );
 $expect( false !== strpos( $pwa, 'PwaSettings' ) && false !== strpos( $pwa, 'themeColor()' ), 'The document head must use the administrator theme colour.' );
 $expect( false !== strpos( $pwa, 'data-dzn-install-help' ) && false !== strpos( $pwa, "add_action( 'wp_footer', 'dzn_theme_pwa_install_help' );" ), 'The theme must render the install-help dialog in the footer.' );
 $expect( false !== strpos( $pwa, 'data-dzn-install-device="ios"' ) && false !== strpos( $pwa, 'data-dzn-install-device="android"' ) && false !== strpos( $pwa, 'data-dzn-install-device="desktop"' ), 'The install help must expose device-specific instructions.' );
@@ -55,6 +56,8 @@ $expect( false !== strpos( $script, '.register(config.serviceWorkerUrl' ), 'Regi
 $expect( false !== strpos( $script, 'isAndroid' ) && false !== strpos( $script, 'iosInstallLabel' ), 'The install action must recognize Android and iOS and use the right label.' );
 $expect( false !== strpos( $script, 'data-dzn-install-device' ), 'The help dialog must show the instructions for the current device.' );
 $expect( false !== strpos( $script, 'promptEvent.prompt()' ) && false !== strpos( $script, 'userChoice' ), 'A supported browser must open its native install prompt on the tap.' );
+$expect( false !== strpos( $script, 'config.startUrl' ) && false !== strpos( $script, 'window.location.replace' ) && false !== strpos( $script, 'isHomeLocation' ), 'An existing install that starts at the home page must move to the app entry.' );
+$expect( false !== strpos( $script, 'defaultStandaloneSession' ) && false !== strpos( $script, 'input[name="rememberme"]' ) && false !== strpos( $script, '.checked = true' ), 'The installed app must default the sign-in to a persistent session.' );
 $expect( false === strpos( $script, 'dzn-pwa-update' ) && false === strpos( $script, 'controllerchange' ), 'The refresh banner and its reload hand-off must stay removed.' );
 
 $shell = $read( $root . '/src/Pwa/PwaShell.php' );
@@ -66,6 +69,8 @@ $expect( false !== strpos( $shell, "'text/javascript; charset=utf-8'" ), 'The wo
 $expect( false !== strpos( $shell, "'no-cache, max-age=0, must-revalidate'" ), 'Both shell resources must revalidate on every release.' );
 $expect( false !== strpos( $shell, "'X-Content-Type-Options: nosniff'" ), 'The shell responses must not be sniffed.' );
 $expect( false !== strpos( $shell, 'status_header( 200 );' ), 'The shell must replace the unresolved WordPress 404 with an explicit 200.' );
+$expect( false !== strpos( $shell, "public static function startPath(): string" ) && false !== strpos( $shell, "'start_url' => self::startPath()" ), 'The installed app must open the dashboard entry, not the marketing home.' );
+$expect( false !== strpos( $shell, "'id' => self::homePath()" ), 'Changing the start URL must not change the installed app identity.' );
 $expect( false !== strpos( $shell, "'display' => 'standalone'" ), 'The manifest must declare a standalone display.' );
 $expect( false !== strpos( $shell, "'lang' => 'fa-IR'" ), 'The manifest must declare the public language.' );
 $expect( false !== strpos( $shell, "'dir' => 'rtl'" ), 'The manifest must declare the public direction.' );

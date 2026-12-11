@@ -31,8 +31,8 @@ $assert(str_contains($notifications, 'dzn-tp-section dzn-notifications'), 'Notif
 $assert(!str_contains($notifications, 'dzn-tp-note'), 'The notification explanatory caption must be removed.');
 
 // Today classes: future cards stay actionable; completed work is collapsed history.
-$assert(str_contains($shell, "'next_items'") && str_contains($shell, "\$model['next_classes']") && str_contains($shell, "'intro_items'"), 'The classes screen must render the intro and next-three-days sections with their actions.');
-$assert(str_contains($classes, 'classes-calendar') && str_contains($classes, 'dzn-tp-class-section--next'), 'The calendar and the next-three-days section must stay on the Classes screen.');
+$assert(str_contains($shell, "'next_items'") && str_contains($shell, "\$model['next_classes']") && str_contains($shell, "'intro_items'"), 'The classes screen must render the intro and next-seven-days sections with their actions.');
+$assert(str_contains($classes, 'classes-calendar') && str_contains($classes, 'dzn-tp-class-section--next'), 'The calendar and the next-seven-days section must stay on the Classes screen.');
 $assert(str_contains($classes, 'dzn-tp-class-history') && str_contains($classes, '<summary>کلاس‌های گذشته'), 'Completed classes must be available in a collapsed history section.');
 $assert(str_contains($classes, "isset( \$args['past_items'] )") && str_contains($shell, "'past_items'"), 'History must come from the model, never from a date guess.');
 $assert(str_contains($bridge, "array( 'not_recorded', 'presumed_completed', 'review_required'"), 'History must exclude presumed completion and unresolved review that have no recorded delivery outcome.');

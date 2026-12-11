@@ -1,6 +1,6 @@
 <?php
 /**
- * The Teacher Classes screen: intro classes, today, the next three days, the month calendar and
+ * The Teacher Classes screen: intro classes, today, the next seven days, the month calendar and
  * completed history.
  *
  * Presentation only: every action below uses a backend-issued URL, nonce and identifier from the
@@ -63,9 +63,9 @@ $show_more = ! array_key_exists( 'show_upcoming', $args ) || ! empty( $args['sho
 	</section>
 	<?php if ( $show_more ) : ?>
 	<section class="dzn-tp-class-section dzn-tp-class-section--next" aria-labelledby="tp-classes-next">
-		<h3 id="tp-classes-next" class="dzn-tp-class-section__title">۳ روز آینده</h3>
+		<h3 id="tp-classes-next" class="dzn-tp-class-section__title">۷ روز آینده</h3>
 	<?php if ( ! $next_items ) : ?>
-		<p class="dzn-tp-help dzn-tp-class-section__help">در سه روز آینده کلاسی ثبت نشده است.</p>
+		<p class="dzn-tp-help dzn-tp-class-section__help">در هفت روز آینده کلاسی ثبت نشده است.</p>
 	<?php else : ?>
 		<ol class="dzn-tp-class-list dzn-tp-class-list--rows">
 			<?php foreach ( $next_items as $item ) : ?>

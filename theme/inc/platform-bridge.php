@@ -2813,15 +2813,15 @@ function dzn_theme_platform_teacher_model( $screen ) {
 	$intro_classes = array();
 	$next_classes = array();
 	$past_classes = array();
-	// Tomorrow, the day after and the day after that. The boundary is built in the Teacher's
-	// timezone so a DST change cannot move it off local midnight.
+	// The seven days after today (tomorrow through the following week). The boundary is built in
+	// the Teacher's timezone so a DST change cannot move it off local midnight.
 	$next_days_end = null;
 	if ( null !== $day_window ) {
 		try { $next_days_zone = new DateTimeZone( $teacher_timezone ); } catch ( Throwable $e ) { $next_days_zone = wp_timezone(); }
 		$next_days_local = ( new DateTimeImmutable( (string) $day_window['tomorrow_start'], new DateTimeZone( 'UTC' ) ) )
 			->setTimezone( $next_days_zone )->format( 'Y-m-d' );
 		$next_days_end = ( new DateTimeImmutable( $next_days_local . ' 00:00:00', $next_days_zone ) )
-			->modify( '+3 days' )->setTimezone( new DateTimeZone( 'UTC' ) )->format( 'Y-m-d H:i:s' );
+			->modify( '+7 days' )->setTimezone( new DateTimeZone( 'UTC' ) )->format( 'Y-m-d H:i:s' );
 	}
 	$class_rows = array_merge( $today_rows, $upcoming_rows );
 	$golden_hour = array();

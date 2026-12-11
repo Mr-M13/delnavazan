@@ -55,7 +55,7 @@ $show_provisioning = 'ok' === $state && $provisioning
 		</div>
 	</div>
 
-	<?php dzn_theme_pwa_install_banner(); ?>
+	<?php if ( function_exists( 'dzn_theme_pwa_install_banner' ) ) { dzn_theme_pwa_install_banner(); } ?>
 
 	<div class="dzn-container dzn-portal__content">
 		<?php

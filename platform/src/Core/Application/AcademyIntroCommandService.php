@@ -492,7 +492,17 @@ final class AcademyIntroCommandService {
         $offer = $repository->offerByContinuationCase($caseId);
         if (!$offer) throw new \InvalidArgumentException('continuation_reopen_offer_required');
         $now = gmdate('Y-m-d H:i:s');
-        if ((string) $offer->state !== 'issued' || $offer->expires_at === null || (string) $offer->expires_at > $now) {
+        if ((string) $offer->state !== 'issued') {
+            throw new \InvalidArgumentException('continuation_reopen_not_lapsed');
+        }
+        // A healthy continuation needs no repair: refuse while the hold itself is still live. The
+        // repair case is a closed hold whose offer is still open (an earlier operator reopened only
+        // the offer deadline), so the offer's own expiry is not the eligibility test.
+        $hold = $wpdb->get_row($wpdb->prepare(
+            "SELECT state,expires_at FROM {$this->p}canonical_continuation_reservations WHERE continuation_case_id=%d",
+            $caseId
+        ));
+        if ($hold !== null && (string) $hold->state === 'active' && (string) $hold->expires_at > $now) {
             throw new \InvalidArgumentException('continuation_reopen_not_lapsed');
         }
         // Refuse before anything moves: a plan that already took money is never reopened.

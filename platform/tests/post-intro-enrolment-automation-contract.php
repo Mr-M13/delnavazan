@@ -461,4 +461,35 @@ $contains($continuation, array("!in_array((string) \$existing->state, array('iss
 $contains($studentController, array("'continuation_reservation_expired' => 'post_intro_invitation_expired'"), 'a lapsed place hold must reach the Student as an actionable invitation-expired message, not an unknown error');
 $contains($continuation, array("if (\$message === 'continuation_reservation_expired') {", "throw new \\InvalidArgumentException('post_intro_invitation_expired');"), 'a lapsed place hold must expire the preparation instead of staying retryable');
 
+// 16. The paid-term activation diagnostic is read-only and exposes the exact protected-interval diff.
+$recovery = $read('platform/src/Core/Application/PostIntroRecoveryService.php');
+$contains($recovery, array(
+    'CommercialCapacityRepository',
+    "'schedule_diagnostic'",
+    'private function scheduleDiagnostic',
+    'private function buildScheduleDiagnostic',
+    'private function diagnosticEvidenceAt',
+    'claimsForTerm',
+    'intervals(',
+    'patternForSlotAuthority',
+    'pattern(',
+    'intervalsFor',
+    'protected_interval_mismatch',
+    'protected_interval_missing',
+    'protected_interval_teacher_mismatch',
+    'diagnostic_unavailable',
+    'accepted_at',
+    'created_at',
+), 'the Inspect read must expose a protected-interval diff for a schedule refusal');
+$diagStart = strpos($recovery, 'private function scheduleDiagnostic');
+$diagEnd = strpos($recovery, 'private function actions');
+$assert(is_int($diagStart) && is_int($diagEnd) && $diagEnd > $diagStart, 'the diagnostic must be a bounded region of the recovery read');
+$diagRegion = substr($recovery, $diagStart, $diagEnd - $diagStart);
+foreach (array('teacher_id', 'starts_at_utc', 'ends_at_utc', 'occupied_ends_at_utc', 'schedule_timezone', 'local_wall_date', 'local_wall_time') as $intervalField) {
+    $assert(str_contains($diagRegion, "'" . $intervalField . "'"), 'the diagnostic must compare the exact protected-interval field: ' . $intervalField);
+}
+$assert(!str_contains($diagRegion, '->update(') && !str_contains($diagRegion, '->insert(') && !str_contains($diagRegion, '->delete(') && !str_contains($diagRegion, 'satisfyInterval') && !str_contains($diagRegion, 'requeue') && !str_contains($diagRegion, 'runJob'), 'the protected-interval diagnostic must be strictly read-only');
+$contains($admin, array('Protected interval diff', "'schedule_diagnostic'"), 'the admin Inspect must render the protected-interval diff');
+$assert(str_contains($activation, 'stableEvidenceAt') && str_contains($recovery, 'diagnosticEvidenceAt'), 'the diagnostic must reproduce the activation worker evidence anchor');
+
 echo "Post-intro enrolment automation contract passed.\n";

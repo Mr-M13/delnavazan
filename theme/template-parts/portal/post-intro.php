@@ -157,6 +157,15 @@ if ( ! $items ) {
 					<?php endif; ?>
 				<?php endif; ?>
 			<?php endif; ?>
+			<?php if ( ! empty( $item['actionable'] ) ) : ?>
+				<p class="dzn-portal-help dzn-post-intro__policy-links">
+					<a href="<?php echo esc_url( home_url( '/privacy-policy/' ) ); ?>">حریم خصوصی</a>
+					<span> · </span>
+					<a href="<?php echo esc_url( home_url( '/terms-and-conditions/' ) ); ?>">شرایط و ضوابط</a>
+					<span> · </span>
+					<a href="<?php echo esc_url( home_url( '/cancellation-and-refunds/' ) ); ?>">لغو و بازپرداخت</a>
+				</p>
+			<?php endif; ?>
 			<?php if ( ! empty( $item['survey_available'] ) ) : ?>
 				<div class="dzn-post-intro__survey">
 					<h4>چه چیزی باعث شد پس از جلسه معارفه ثبت‌نام خود را ادامه ندهید؟</h4>

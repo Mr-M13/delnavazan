@@ -506,7 +506,7 @@ final class CanonicalContinuationService {
             $this->schedules->ensureAndLockTeacherRoot((int)$case->teacher_id,$now,$actor);
             $capacity=$this->reopenCapacity($caseId,$now);
             $reservation=$this->repository->reservationForCase($caseId,true);
-            if(!$reservation||(string)$reservation->state!=='active')throw new \InvalidArgumentException('continuation_reopen_not_eligible');
+            if(!$reservation||!in_array((string)$reservation->state,array('active','expired'),true))throw new \InvalidArgumentException('continuation_reopen_not_eligible');
             $previous=(string)$reservation->expires_at;
             $expires=CanonicalContinuationRule::reopenExpiresAt($now,$days);
             $this->repository->reopenReservation(

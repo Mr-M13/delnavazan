@@ -1,20 +1,26 @@
 /**
  * Register the app-shell worker and reveal a device-aware install action.
  *
+ * The install banner lives only in the signed-in Student and Teacher portals.
  * Android and desktop Chromium expose `beforeinstallprompt`, so a tap opens the
  * browser's own install dialog. iOS has no install API and each iOS browser has
- * its own Add to Home Screen menu, so the button changes to that label and opens
- * the instructions for Safari, Chrome or another iOS browser. Worker updates
- * stay silent; there is no reload banner. Every part is an enhancement, so
- * unsupported browsers and failed registrations leave the page unchanged.
+ * its own Add to Home Screen menu, so the banner changes to that label and
+ * opens the instructions for Safari, Chrome or another iOS browser. A dismissal
+ * is remembered on the device for a while so the banner cannot nag. Worker
+ * updates stay silent; there is no reload banner. Every part is an enhancement,
+ * so unsupported browsers and failed registrations leave the page unchanged.
  */
 (function () {
 	'use strict';
 
 	var config = window.dznPwa || {};
 	var installButtons = Array.prototype.slice.call(document.querySelectorAll('[data-dzn-install-app]'));
+	var installSurfaces = Array.prototype.slice.call(document.querySelectorAll('[data-dzn-install-surface]'));
+	var dismissButtons = Array.prototype.slice.call(document.querySelectorAll('[data-dzn-install-dismiss]'));
 	var helpDialog = document.querySelector('[data-dzn-install-help]');
 	var deferredPrompt = null;
+	var DISMISS_KEY = 'dzn-pwa-install-dismissed';
+	var DISMISS_DAYS = 30;
 
 	/* An existing home-screen install may still start at the marketing home. */
 	if (isStandalone() && config.startUrl && isHomeLocation()) {
@@ -85,9 +91,34 @@
 	}
 
 	function setInstallVisible(visible) {
+		installSurfaces.forEach(function (surface) {
+			surface.hidden = !visible;
+		});
 		installButtons.forEach(function (button) {
 			button.hidden = !visible;
 		});
+	}
+
+	function installDismissed() {
+		try {
+			var stored = parseInt(window.localStorage.getItem(DISMISS_KEY) || '0', 10);
+			if (!stored) {
+				return false;
+			}
+			return Date.now() - stored < DISMISS_DAYS * 24 * 60 * 60 * 1000;
+		} catch (error) {
+			/* Storage may be unavailable; treat the banner as not dismissed. */
+			return false;
+		}
+	}
+
+	function dismissInstall() {
+		try {
+			window.localStorage.setItem(DISMISS_KEY, String(Date.now()));
+		} catch (error) {
+			/* The banner still closes for this page view without storage. */
+		}
+		setInstallVisible(false);
 	}
 
 	function updateInstallLabels() {
@@ -172,7 +203,9 @@
 		window.addEventListener('beforeinstallprompt', function (event) {
 			event.preventDefault();
 			deferredPrompt = event;
-			setInstallVisible(true);
+			if (!installDismissed()) {
+				setInstallVisible(true);
+			}
 		});
 
 		window.addEventListener('appinstalled', function () {
@@ -186,10 +219,14 @@
 		});
 
 		/* iOS never emits beforeinstallprompt; its install path is the Share menu. */
-		if (isIos()) {
+		if (isIos() && !installDismissed()) {
 			setInstallVisible(true);
 		}
 	}
+
+	dismissButtons.forEach(function (button) {
+		button.addEventListener('click', dismissInstall);
+	});
 
 	if (helpDialog) {
 		Array.prototype.slice.call(helpDialog.querySelectorAll('[data-dzn-install-close]')).forEach(function (button) {

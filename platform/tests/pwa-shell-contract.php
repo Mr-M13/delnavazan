@@ -39,13 +39,18 @@ $expect( false !== strpos( $pwa, 'serviceWorkerUrl' ), 'The theme must register 
 $expect( false !== strpos( $pwa, "'startUrl'" ) && false !== strpos( $pwa, '$shell::startUrl()' ), 'The theme must expose the dashboard entry URL to the app script.' );
 $expect( false !== strpos( $pwa, 'PwaSettings' ) && false !== strpos( $pwa, 'themeColor()' ), 'The document head must use the administrator theme colour.' );
 $expect( false !== strpos( $pwa, 'data-dzn-install-help' ) && false !== strpos( $pwa, "add_action( 'wp_footer', 'dzn_theme_pwa_install_help' );" ), 'The theme must render the install-help dialog in the footer.' );
+$expect( false !== strpos( $pwa, 'function dzn_theme_pwa_install_banner' ) && false !== strpos( $pwa, 'data-dzn-install-surface' ) && false !== strpos( $pwa, 'data-dzn-install-dismiss' ), 'The theme must render a dismissible account install banner.' );
 $expect( false !== strpos( $pwa, 'data-dzn-install-device="ios-safari"' ) && false !== strpos( $pwa, 'data-dzn-install-device="ios-chrome"' ) && false !== strpos( $pwa, 'data-dzn-install-device="ios-other"' ) && false !== strpos( $pwa, 'data-dzn-install-device="android"' ) && false !== strpos( $pwa, 'data-dzn-install-device="desktop"' ), 'The install help must expose browser-specific iOS instructions.' );
 $expect( false !== strpos( $pwa, 'Add to Home Screen' ), 'Chrome on iOS must be told to use its own Add to Home Screen action.' );
 $expect( false === strpos( $pwa, 'updateLabel' ), 'The theme must not localize the removed refresh banner.' );
 
 $header = $read( $repo . '/theme/header.php' );
-$expect( false !== strpos( $header, 'data-dzn-install-app' ) && false !== strpos( $header, 'site-header__install' ), 'The public header must carry a hidden install button.' );
-$expect( false !== strpos( $header, 'data-dzn-install-label' ), 'The install button label must be device-aware.' );
+$expect( false === strpos( $header, 'data-dzn-install-app' ) && false === strpos( $header, 'site-header__install' ), 'The public header must not offer installation.' );
+
+$studentShell = $read( $repo . '/theme/template-parts/portal/shell.php' );
+$expect( false !== strpos( $studentShell, 'dzn_theme_pwa_install_banner()' ), 'The Student account must render the install banner.' );
+$teacherShell = $read( $repo . '/theme/template-parts/teacher-portal/shell.php' );
+$expect( false !== strpos( $teacherShell, 'dzn_theme_pwa_install_banner()' ), 'The Teacher account must render the install banner.' );
 
 $script = $read( $repo . '/theme/assets/js/pwa.js' );
 $expect( false !== strpos( $script, 'navigator.serviceWorker' ), 'The front end must register the worker.' );
@@ -56,6 +61,7 @@ $expect( false !== strpos( $script, 'showModal' ) && false !== strpos( $script, 
 $expect( false !== strpos( $script, '.register(config.serviceWorkerUrl' ), 'Registration must use the localized worker URL.' );
 $expect( false !== strpos( $script, 'isAndroid' ) && false !== strpos( $script, 'iosInstallLabel' ), 'The install action must recognize Android and iOS and use the right label.' );
 $expect( false !== strpos( $script, 'CriOS' ) && false !== strpos( $script, "'ios-chrome'" ) && false !== strpos( $script, "'ios-safari'" ), 'The install action must distinguish Chrome from Safari on iOS.' );
+$expect( false !== strpos( $script, 'data-dzn-install-surface' ) && false !== strpos( $script, 'installDismissed' ) && false !== strpos( $script, 'dzn-pwa-install-dismissed' ), 'The account banner must be revealed once per device and honor a dismissal.' );
 $expect( false !== strpos( $script, 'data-dzn-install-device' ), 'The help dialog must show the instructions for the current device.' );
 $expect( false !== strpos( $script, 'promptEvent.prompt()' ) && false !== strpos( $script, 'userChoice' ), 'A supported browser must open its native install prompt on the tap.' );
 $expect( false !== strpos( $script, 'config.startUrl' ) && false !== strpos( $script, 'window.location.replace' ) && false !== strpos( $script, 'isHomeLocation' ), 'An existing install that starts at the home page must move to the app entry.' );
@@ -146,7 +152,8 @@ $expect( false !== strpos( $generator, 'imagecopyresampled' ) && false !== strpo
 $expect( false !== strpos( $generator, 'PwaSettings::ICON_FILES' ), 'Removal must be limited to the generated icon set.' );
 
 $themeCss = $read( $repo . '/theme/assets/css/theme.css' );
-$expect( false !== strpos( $themeCss, '.site-header__install' ) && false !== strpos( $themeCss, '.dzn-pwa-install-help' ), 'The install button and help dialog must have public styling.' );
+$expect( false !== strpos( $themeCss, '.dzn-install-banner' ) && false !== strpos( $themeCss, '.dzn-pwa-install-help' ), 'The install banner and help dialog must have public styling.' );
+$expect( false === strpos( $themeCss, '.site-header__install' ), 'The retired header install button must have no public styling.' );
 $expect( false === strpos( $themeCss, '.dzn-pwa-update' ), 'The refresh banner must have no public styling.' );
 
 echo "PWA shell contract passed\n";

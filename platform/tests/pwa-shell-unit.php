@@ -86,7 +86,9 @@ $fail = static function ( $condition, $message ) {
 
 /* Manifest: a root-scoped, standalone, RTL install. */
 $manifest = PwaShell::manifest();
-$fail( '/' === $manifest['start_url'], 'The manifest must start at the site root' );
+$fail( '/' === $manifest['id'], 'The install identity must stay stable at the site root' );
+$fail( '/dashboard/' === $manifest['start_url'], 'The installed app must open the account dashboard' );
+$fail( 'https://delnavazan.com/dashboard/' === PwaShell::startUrl(), 'The app entry URL must be the dashboard URL' );
 $fail( '/' === $manifest['scope'], 'The manifest scope must cover the site root' );
 $fail( 'standalone' === $manifest['display'], 'The installed app must open standalone' );
 $fail( 'fa-IR' === $manifest['lang'] && 'rtl' === $manifest['dir'], 'The manifest must keep Persian RTL semantics' );
@@ -106,6 +108,8 @@ $fail( isset( $sizes['192x192:any'], $sizes['512x512:any'], $sizes['512x512:mask
 /* The same shell must work from a subdirectory install. */
 $GLOBALS['dzn_test_home_url'] = 'https://example.test/academy';
 $fail( '/academy/' === PwaShell::homePath(), 'A subdirectory install must scope to its own home path' );
+$fail( '/academy/dashboard/' === PwaShell::startPath(), 'A subdirectory install must open its own dashboard path' );
+$fail( 'https://example.test/academy/dashboard/' === PwaShell::startUrl(), 'A subdirectory install must use its own dashboard URL' );
 $fail( 'https://example.test/academy/manifest.webmanifest' === PwaShell::manifestUrl(), 'The manifest URL must follow the home path' );
 $fail( 0 === strpos( PwaShell::serviceWorkerUrl(), 'https://example.test/academy/sw.js?ver=' ), 'The worker URL must follow the home path and carry a release version' );
 $GLOBALS['dzn_test_home_url'] = 'https://delnavazan.com';

@@ -57,6 +57,20 @@ final class PwaShell {
         return '' === $path ? '/' : '/' . $path . '/';
     }
 
+    /**
+     * The installed app opens the account dashboard. A signed-out visitor is
+     * redirected to the login route by the dashboard authority, while a
+     * signed-in visitor lands on their portal, so the app never parks on the
+     * public marketing home.
+     */
+    public static function startPath(): string {
+        return self::homePath() . 'dashboard/';
+    }
+
+    public static function startUrl(): string {
+        return home_url('/dashboard/');
+    }
+
     public static function assetUrl(string $file): string {
         return PwaSettings::iconUrl($file);
     }
@@ -83,7 +97,7 @@ final class PwaShell {
             'description' => PwaSettings::description(),
             'lang' => 'fa-IR',
             'dir' => 'rtl',
-            'start_url' => self::homePath(),
+            'start_url' => self::startPath(),
             'scope' => self::homePath(),
             'display' => 'standalone',
             'background_color' => PwaSettings::backgroundColor(),

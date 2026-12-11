@@ -45,6 +45,7 @@ function dzn_theme_pwa_assets() {
 		array(
 			'serviceWorkerUrl' => $shell::serviceWorkerUrl(),
 			'scope'            => $shell::homePath(),
+			'startUrl'         => $shell::startUrl(),
 			'installLabel'     => 'نصب برنامه',
 			'iosInstallLabel'  => 'افزودن به صفحه اصلی',
 		)

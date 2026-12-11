@@ -15,6 +15,33 @@
 	var helpDialog = document.querySelector('[data-dzn-install-help]');
 	var deferredPrompt = null;
 
+	/* An existing home-screen install may still start at the marketing home. */
+	if (isStandalone() && config.startUrl && isHomeLocation()) {
+		window.location.replace(config.startUrl);
+		return;
+	}
+
+	/* Keep the installed app signed in; the web form stays opt-in. */
+	defaultStandaloneSession();
+
+	function defaultStandaloneSession() {
+		if (!isStandalone()) {
+			return;
+		}
+		var remember = document.querySelector('input[name="rememberme"]');
+		if (remember) {
+			remember.checked = true;
+		}
+	}
+
+	function isHomeLocation() {
+		var scope = config.scope || '/';
+		if (scope.charAt(scope.length - 1) !== '/') {
+			scope += '/';
+		}
+		return window.location.pathname === scope || window.location.pathname === scope + 'index.php';
+	}
+
 	function isStandalone() {
 		if (window.navigator.standalone === true) {
 			return true;

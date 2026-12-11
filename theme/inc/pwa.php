@@ -45,7 +45,8 @@ function dzn_theme_pwa_assets() {
 		array(
 			'serviceWorkerUrl' => $shell::serviceWorkerUrl(),
 			'scope'            => $shell::homePath(),
-			'updateLabel'      => 'نسخهٔ تازه در دسترس است — بازخوانی',
+			'installLabel'     => 'نصب برنامه',
+			'iosInstallLabel'  => 'افزودن به صفحه اصلی',
 		)
 	);
 }
@@ -64,9 +65,9 @@ function dzn_theme_pwa_install_help() {
 			<h2 id="dzn-pwa-install-title"><?php esc_html_e( 'نصب دلنوازان روی دستگاه', 'delnavazan-theme' ); ?></h2>
 			<p><?php esc_html_e( 'دلنوازان را مثل یک برنامه روی صفحهٔ اصلی نگه دارید و بدون نوار مرورگر باز کنید.', 'delnavazan-theme' ); ?></p>
 			<ol class="dzn-pwa-install-help__steps">
-				<li><strong><?php esc_html_e( 'iPhone و iPad:', 'delnavazan-theme' ); ?></strong> <?php esc_html_e( 'در Safari دکمهٔ اشتراک‌گذاری را بزنید و «افزودن به صفحهٔ خانه» را انتخاب کنید.', 'delnavazan-theme' ); ?></li>
-				<li><strong><?php esc_html_e( 'Android:', 'delnavazan-theme' ); ?></strong> <?php esc_html_e( 'از منوی Chrome گزینهٔ «نصب برنامه» یا «افزودن به صفحهٔ اصلی» را انتخاب کنید.', 'delnavazan-theme' ); ?></li>
-				<li><strong><?php esc_html_e( 'رایانه:', 'delnavazan-theme' ); ?></strong> <?php esc_html_e( 'در Chrome یا Edge روی آیکن نصب در نوار آدرس بزنید.', 'delnavazan-theme' ); ?></li>
+				<li data-dzn-install-device="ios"><strong><?php esc_html_e( 'iPhone و iPad:', 'delnavazan-theme' ); ?></strong> <?php esc_html_e( 'در Safari دکمهٔ اشتراک‌گذاری را بزنید و «افزودن به صفحهٔ خانه» را انتخاب کنید.', 'delnavazan-theme' ); ?></li>
+				<li data-dzn-install-device="android"><strong><?php esc_html_e( 'Android:', 'delnavazan-theme' ); ?></strong> <?php esc_html_e( 'در Chrome منوی سه‌نقطه را باز کنید و «نصب برنامه» یا «افزودن به صفحهٔ اصلی» را انتخاب کنید.', 'delnavazan-theme' ); ?></li>
+				<li data-dzn-install-device="desktop"><strong><?php esc_html_e( 'رایانه:', 'delnavazan-theme' ); ?></strong> <?php esc_html_e( 'در Chrome یا Edge روی آیکن نصب در نوار آدرس بزنید.', 'delnavazan-theme' ); ?></li>
 			</ol>
 			<p class="dzn-pwa-install-help__note"><?php esc_html_e( 'پس از نصب، برنامه با همان نشانی سایت و همیشه در نسخهٔ تازه باز می‌شود.', 'delnavazan-theme' ); ?></p>
 			<button type="button" class="dzn-pwa-install-help__close" data-dzn-install-close><?php esc_html_e( 'بستن', 'delnavazan-theme' ); ?></button>

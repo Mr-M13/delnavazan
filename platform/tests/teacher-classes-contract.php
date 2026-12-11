@@ -52,6 +52,8 @@ namespace Delnavazan\Platform\Portals {
 					$lesson( $now + 24 * 3600, $now + 25 * 3600, 'TOMORROW' ),
 					$lesson( $now + 2 * 86400, $now + 2 * 86400 + 3600, 'DAY2' ),
 					$lesson( $now + 4 * 86400, $now + 4 * 86400 + 3600, 'DAY4' ),
+					$lesson( $now + 6 * 86400, $now + 6 * 86400 + 3600, 'DAY6' ),
+					$lesson( $now + 8 * 86400, $now + 8 * 86400 + 3600, 'DAY8' ),
 					array_merge( $lesson( $now - 5400, $now - 3600, 'CLAIMED' ), array( 'completion_claimed' => true ) ),
 					$lesson( $now + 30 * 86400, $now + 30 * 86400 + 3600, 'DAY30' ),
 					$lesson( $now + 32 * 86400, $now + 32 * 86400 + 3600, 'DAY32' ),
@@ -178,8 +180,8 @@ namespace {
 	$next_refs = array_column( (array) ( $model['next_classes'] ?? array() ), 'ref' );
 	$intro_refs = array_column( (array) ( $model['intro_classes'] ?? array() ), 'ref' );
 	$check( 'previous-day classes are excluded from every section', ! in_array( 'REF-YESTERDAY', $today_refs, true ) && ! in_array( 'REF-YESTERDAY', $next_refs, true ) && ! in_array( 'REF-YESTERDAY', $intro_refs, true ) );
-	$check( 'the next section is the three days after today', in_array( 'REF-TOMORROW', $next_refs, true ) && in_array( 'REF-DAY2', $next_refs, true ) && ! in_array( 'REF-DAY4', $next_refs, true ) && ! in_array( 'REF-DAY30', $next_refs, true ) && ! in_array( 'REF-DAY30', $today_refs, true ) );
-	$check( 'farther classes stay in the calendar and out of the lists', in_array( 'REF-DAY30', array_column( (array) ( $model['classes'] ?? array() ), 'ref' ), true ) && in_array( 'REF-DAY32', array_column( (array) ( $model['classes'] ?? array() ), 'ref' ), true ) && ! in_array( 'REF-DAY32', $today_refs, true ) && ! in_array( 'REF-DAY32', $next_refs, true ) );
+	$check( 'the next section spans the seven days after today', in_array( 'REF-TOMORROW', $next_refs, true ) && in_array( 'REF-DAY2', $next_refs, true ) && in_array( 'REF-DAY4', $next_refs, true ) && in_array( 'REF-DAY6', $next_refs, true ) && ! in_array( 'REF-DAY8', $next_refs, true ) && ! in_array( 'REF-DAY30', $next_refs, true ) && ! in_array( 'REF-DAY30', $today_refs, true ) );
+	$check( 'farther classes stay in the calendar and out of the lists', in_array( 'REF-DAY8', array_column( (array) ( $model['classes'] ?? array() ), 'ref' ), true ) && in_array( 'REF-DAY30', array_column( (array) ( $model['classes'] ?? array() ), 'ref' ), true ) && in_array( 'REF-DAY32', array_column( (array) ( $model['classes'] ?? array() ), 'ref' ), true ) && ! in_array( 'REF-DAY32', $today_refs, true ) && ! in_array( 'REF-DAY32', $next_refs, true ) );
 	$check( 'intro classes have their own section and never repeat in today', in_array( 'CONF-ACTIVE', $intro_refs, true ) && ! in_array( 'CONF-ACTIVE', $today_refs, true ) && ! in_array( 'CONF-ACTIVE', $next_refs, true ) );
 	$intro_class = $classes_by_ref['CONF-ACTIVE'] ?? array();
 	$check( 'intro rows carry the Student country, local time and WhatsApp', 'استرالیا' === ( $intro_class['student_country_label'] ?? '' ) && '' !== ( $intro_class['student_local_time'] ?? '' ) && 'Australia/Sydney' === ( $intro_class['student_timezone'] ?? '' ) && '' !== ( $intro_class['student_whatsapp'] ?? '' ) );
@@ -233,7 +235,7 @@ namespace {
 	$check( 'the classes screen renders its list', str_contains( $html, 'dzn-tp-class-list' ) );
 	$check( 'the classes screen offers the post-intro outcome form', str_contains( $html, 'id="dzn-tp-post-intro"' ) && str_contains( $html, 'name="confirmation_uid" value="CONF-OUTCOME"' ) && str_contains( $html, 'name="outcome"' ) );
 	$check( 'actionable today cards expose the reschedule form', str_contains( $html, 'dzn-tp-reschedule' ) && str_contains( $html, 'action="https://example.invalid/wp-admin/admin-post.php?action=dzn_teacher_propose_reschedule"' ) );
-	$check( 'next-days classes are restored with their reschedule action', str_contains( $html, 'tp-classes-next' ) && str_contains( $html, '۳ روز آینده' ) && str_contains( $html, 'dzn-tp-class__reschedule' ) && str_contains( $html, 'action="https://example.invalid/wp-admin/admin-post.php?action=dzn_teacher_propose_reschedule"' ) );
+	$check( 'next-days classes are restored with their reschedule action', str_contains( $html, 'tp-classes-next' ) && str_contains( $html, '۷ روز آینده' ) && str_contains( $html, 'dzn-tp-class__reschedule' ) && str_contains( $html, 'action="https://example.invalid/wp-admin/admin-post.php?action=dzn_teacher_propose_reschedule"' ) );
 	$check( 'reschedule form exposes the outside-availability confirmation', str_contains( $html, 'name="confirm_outside_availability"' ) );
 	$intro_section = substr( $html, (int) strpos( $html, 'tp-classes-intro' ), 6000 );
 	$check( 'the intro row shows the country, the Student time and a WhatsApp action', str_contains( $intro_section, 'استرالیا' ) && str_contains( $intro_section, 'به وقت هنرجو' ) && str_contains( $intro_section, 'https://wa.me/61400000000' ) );
@@ -266,7 +268,7 @@ namespace {
 	dzn_theme_render_teacher_portal( 'home', $homeModel );
 	$homeHtml = (string) ob_get_clean();
 	$check( 'today renders only the current local day', str_contains( $homeHtml, 'کلاس‌های امروز' ) && ! str_contains( $homeHtml, 'کلاس‌های آینده' ) );
-	$check( 'today does not render the calendar or the future sections', ! str_contains( $homeHtml, 'tp-classes-calendar' ) && ! str_contains( $homeHtml, 'tp-classes-next' ) && ! str_contains( $homeHtml, 'tp-classes-intro' ) && ! str_contains( $homeHtml, '۳ روز آینده' ) );
+	$check( 'today does not render the calendar or the future sections', ! str_contains( $homeHtml, 'tp-classes-calendar' ) && ! str_contains( $homeHtml, 'tp-classes-next' ) && ! str_contains( $homeHtml, 'tp-classes-intro' ) && ! str_contains( $homeHtml, '۷ روز آینده' ) );
 
 	$financeModel = dzn_theme_platform_teacher_model( 'finance' );
 	ob_start();

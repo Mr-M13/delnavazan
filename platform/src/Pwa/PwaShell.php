@@ -1,8 +1,6 @@
 <?php
 namespace Delnavazan\Platform\Pwa;
 
-use Delnavazan\Platform\Core\Support\BrandIdentity;
-
 /**
  * Installable app-shell endpoints for the public site.
  *
@@ -60,21 +58,15 @@ final class PwaShell {
     }
 
     public static function assetUrl(string $file): string {
-        return plugins_url('assets/pwa/' . $file, defined('DZN_PLATFORM_FILE') ? DZN_PLATFORM_FILE : self::pluginMainFile());
+        return PwaSettings::iconUrl($file);
     }
 
     public static function appName(): string {
-        if (class_exists(BrandIdentity::class)) {
-            return (string) BrandIdentity::PERSIAN_NAME;
-        }
-        return 'دلنوازان';
+        return PwaSettings::name();
     }
 
     public static function appDescription(): string {
-        if (class_exists(BrandIdentity::class)) {
-            return (string) BrandIdentity::TAGLINE;
-        }
-        return 'موسیقی ایرانی؛ برای ایرانیان دور از وطن';
+        return PwaSettings::description();
     }
 
     /**
@@ -86,33 +78,33 @@ final class PwaShell {
     public static function manifest(): array {
         return array(
             'id' => self::homePath(),
-            'name' => self::appName(),
-            'short_name' => self::appName(),
-            'description' => self::appDescription(),
+            'name' => PwaSettings::name(),
+            'short_name' => PwaSettings::shortName(),
+            'description' => PwaSettings::description(),
             'lang' => 'fa-IR',
             'dir' => 'rtl',
             'start_url' => self::homePath(),
             'scope' => self::homePath(),
             'display' => 'standalone',
-            'background_color' => self::BACKGROUND_COLOR,
-            'theme_color' => self::THEME_COLOR,
+            'background_color' => PwaSettings::backgroundColor(),
+            'theme_color' => PwaSettings::themeColor(),
             'categories' => array('education', 'music'),
             'prefer_related_applications' => false,
             'icons' => array(
                 array(
-                    'src' => self::assetUrl('icon-192.png'),
+                    'src' => PwaSettings::iconUrl('icon-192.png'),
                     'sizes' => '192x192',
                     'type' => 'image/png',
                     'purpose' => 'any',
                 ),
                 array(
-                    'src' => self::assetUrl('icon-512.png'),
+                    'src' => PwaSettings::iconUrl('icon-512.png'),
                     'sizes' => '512x512',
                     'type' => 'image/png',
                     'purpose' => 'any',
                 ),
                 array(
-                    'src' => self::assetUrl('icon-maskable-512.png'),
+                    'src' => PwaSettings::iconUrl('icon-maskable-512.png'),
                     'sizes' => '512x512',
                     'type' => 'image/png',
                     'purpose' => 'maskable',
@@ -130,6 +122,7 @@ final class PwaShell {
         $stamps = array(
             defined('DZN_PLATFORM_VERSION') ? (string) DZN_PLATFORM_VERSION : '0',
             defined('DZN_PLATFORM_BUILD_ID') ? (string) DZN_PLATFORM_BUILD_ID : '0',
+            PwaSettings::version(),
         );
         foreach (array(self::pluginMainFile(), self::serviceWorkerTemplatePath()) as $file) {
             if (is_readable($file)) {

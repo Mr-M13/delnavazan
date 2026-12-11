@@ -2,7 +2,7 @@
 /**
  * Settings consolidation contract.
  *
- * Locks the six-section navigation, removal of duplicated General/Recording/Account surfaces,
+ * Locks the seven-section navigation, removal of duplicated General/Recording/Account surfaces,
  * the canonical Policy + Consent Management interface, granular delegated access and the
  * centralised diagnostic registry.
  */
@@ -22,9 +22,10 @@ $diagnosticRegistry = $read('src/Core/Application/Diagnostics/DiagnosticRegistry
 $integrations = $read('src/Admin/Controller/IntegrationControlPlaneController.php');
 $plugin = $read('../platform/delnavazan-platform.php');
 
-/* Settings has exactly six visible sections. */
+/* Settings has exactly seven visible sections. */
 foreach (array(
     "'general' => ['General'",
+    "'app' => ['App'",
     "'access' => ['Roles'",
     "'policy' => ['Policy'",
     "'notifications' => ['Notifications'",
@@ -115,7 +116,7 @@ $fail(!str_contains($integrations, 'Routing and provider boundaries'), 'Integrat
 $fail(str_contains($menu, "'Google Workspace & Meet'"), 'Google Workspace & Meet route label missing');
 
 /* Registration. */
-foreach (array('DelegatedAccessController::register()', 'GeneralSettingsController::register()', 'DiagnosticsController::register()', 'PoliciesController::register()') as $registered) {
+foreach (array('DelegatedAccessController::register()', 'GeneralSettingsController::register()', 'PwaSettingsController::register()', 'DiagnosticsController::register()', 'PoliciesController::register()') as $registered) {
     $fail(str_contains($plugin, $registered), 'Required controller is not registered: ' . $registered);
 }
 $fail(str_contains($plugin, 'AccountRemovalController') === false, 'Removed account controller still referenced');

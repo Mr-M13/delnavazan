@@ -5877,3 +5877,41 @@ body.dzn-admin-page .dzn-coordination a.button-primary:focus-visible {
   .dzn-academy-section__head { flex-wrap: wrap; }
   .dzn-academy-dialog__grid { grid-template-columns: 1fr; }
 }
+
+/* Settings → App: generated icon previews. */
+.dzn-pwa-settings__icons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-block: 14px;
+}
+
+.dzn-pwa-settings__icon {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 10px;
+  border: 1px solid var(--dzn-border, #dcdcde);
+  border-radius: 8px;
+  background: var(--dzn-surface, #f6f7f7);
+}
+
+.dzn-pwa-settings__icon img {
+  display: block;
+  inline-size: 96px;
+  block-size: 96px;
+  border-radius: 8px;
+  object-fit: contain;
+  background: #fbf8f2;
+}
+
+.dzn-pwa-settings__icon figcaption {
+  color: var(--dzn-muted, #646970);
+  font-size: 11px;
+  text-align: center;
+}
+
+#app-icon input[type="file"] {
+  max-inline-size: 100%;
+}

@@ -36,9 +36,18 @@ $expect( false !== strpos( $pwa, 'theme-color' ), 'The document head must publis
 $expect( false !== strpos( $pwa, "add_action( 'wp_head', 'dzn_theme_pwa_head', 2 );" ), 'The install tags must be emitted from wp_head.' );
 $expect( false !== strpos( $pwa, "'dznPwa'" ), 'The worker configuration must be localized to the theme script.' );
 $expect( false !== strpos( $pwa, 'serviceWorkerUrl' ), 'The theme must register the Platform-served worker URL.' );
+$expect( false !== strpos( $pwa, 'PwaSettings' ) && false !== strpos( $pwa, 'themeColor()' ), 'The document head must use the administrator theme colour.' );
+$expect( false !== strpos( $pwa, 'data-dzn-install-help' ) && false !== strpos( $pwa, "add_action( 'wp_footer', 'dzn_theme_pwa_install_help' );" ), 'The theme must render the install-help dialog in the footer.' );
+
+$header = $read( $repo . '/theme/header.php' );
+$expect( false !== strpos( $header, 'data-dzn-install-app' ) && false !== strpos( $header, 'site-header__install' ), 'The public header must carry a hidden install button.' );
 
 $script = $read( $repo . '/theme/assets/js/pwa.js' );
 $expect( false !== strpos( $script, 'navigator.serviceWorker' ), 'The front end must register the worker.' );
+$expect( false !== strpos( $script, 'beforeinstallprompt' ), 'The front end must capture the browser install prompt.' );
+$expect( false !== strpos( $script, "addEventListener('appinstalled'" ), 'The front end must hide the install button after installation.' );
+$expect( false !== strpos( $script, 'display-mode: standalone' ) && false !== strpos( $script, 'navigator.standalone' ), 'Installed app windows must not keep offering installation.' );
+$expect( false !== strpos( $script, 'showModal' ) && false !== strpos( $script, 'data-dzn-install-help' ), 'Browsers without a prompt must open the reviewed help dialog.' );
 $expect( false !== strpos( $script, '.register(config.serviceWorkerUrl' ), 'Registration must use the localized worker URL.' );
 $expect( false !== strpos( $script, 'updatefound' ), 'The front end must detect a waiting worker.' );
 $expect( false !== strpos( $script, 'SKIP_WAITING' ), 'The front end must hand off to the reviewed waiting worker.' );
@@ -97,5 +106,35 @@ $expect( 1 === preg_match( '/readonly -a PLATFORM_PATHS=\((.*?)\)\s*readonly -a 
 foreach ( array( 'platform/delnavazan-platform.php', 'platform/src', 'platform/content', 'platform/assets' ) as $path ) {
 	$expect( false !== strpos( $platform_paths[1], $path ), 'The production package must include ' . $path . '.' );
 }
+
+/* Settings → App: one capability-gated, nonce-verified write path. */
+$expect( 1 === substr_count( $plugin, 'PwaSettingsController::register();' ), 'The App settings controller must have one registration point.' );
+$menu = $read( $root . '/src/Admin/Controller/Menu.php' );
+$expect( false !== strpos( $menu, "['App', PwaSettingsController::CAPABILITY, PwaSettingsController::MENU_SLUG" ), 'The App page must be a Delnavazan settings destination.' );
+$adminShell = $read( $root . '/src/Admin/Controller/AdminShellController.php' );
+$expect( false !== strpos( $adminShell, "['App', 'dzn-app', 'manage_options']" ), 'The App page must appear in the Settings tab.' );
+$expect( false !== strpos( $adminShell, "'app' => ['App', ['dzn-app']]" ), 'The App page must appear in the Settings navigation.' );
+$expect( false !== strpos( $adminShell, "'dzn-app' => 'manage_options'" ), 'The App route must require the administrator capability.' );
+$expect( false !== strpos( $adminShell, "'dzn-app' => 'settings'" ), 'The App route must stay inside Settings.' );
+
+$controller = $read( $root . '/src/Admin/Controller/PwaSettingsController.php' );
+$expect( false !== strpos( $controller, "MENU_SLUG = 'dzn-app'" ) && false !== strpos( $controller, "CAPABILITY = 'manage_options'" ), 'The App page must be administrator-only.' );
+$expect( false !== strpos( $controller, 'check_admin_referer' ) && false !== strpos( $controller, 'wp_nonce_field' ), 'Every App write must be nonce-verified.' );
+$expect( false !== strpos( $controller, 'media_handle_upload' ) && false !== strpos( $controller, 'PwaIconGenerator::generate' ), 'The App page must validate a logo through the Media Library and generate the icon set.' );
+$expect( false !== strpos( $controller, 'wp_delete_attachment' ), 'A rejected logo upload must not leave an orphan attachment.' );
+$expect( false !== strpos( $controller, "'dzn_pwa_logo'" ), 'The App form must expose the reviewed logo field.' );
+
+$settingsClass = $read( $root . '/src/Pwa/PwaSettings.php' );
+$expect( false !== strpos( $settingsClass, "OPTION = 'dzn_pwa_settings'" ), 'The App identity must have one storage option.' );
+$expect( false !== strpos( $settingsClass, "ICON_DIRECTORY = 'dzn-pwa'" ) && false !== strpos( $settingsClass, 'wp_upload_dir' ), 'Generated icons must live in the managed uploads directory.' );
+$expect( false !== strpos( $settingsClass, 'sanitizeColor' ) && false !== strpos( $settingsClass, '/^#[0-9a-fA-F]{6}$/' ), 'Colours must be constrained to six-digit hex.' );
+
+$generator = $read( $root . '/src/Pwa/PwaIconGenerator.php' );
+$expect( false !== strpos( $generator, "'icon-maskable-512.png' => array(512, 0.70)" ), 'The maskable icon must keep its safe padding.' );
+$expect( false !== strpos( $generator, 'imagecopyresampled' ) && false !== strpos( $generator, 'imagepng' ), 'The generator must resize and write real PNGs.' );
+$expect( false !== strpos( $generator, 'PwaSettings::ICON_FILES' ), 'Removal must be limited to the generated icon set.' );
+
+$themeCss = $read( $repo . '/theme/assets/css/theme.css' );
+$expect( false !== strpos( $themeCss, '.site-header__install' ) && false !== strpos( $themeCss, '.dzn-pwa-install-help' ) && false !== strpos( $themeCss, '.dzn-pwa-update' ), 'The install button, update hand-off and help dialog must have public styling.' );
 
 echo "PWA shell contract passed\n";

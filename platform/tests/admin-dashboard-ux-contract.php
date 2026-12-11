@@ -92,6 +92,7 @@ $contains($shell, array(
 $contains($shell, array(
     'SETTINGS_SECTIONS',
     "'general' => ['General'",
+    "'app' => ['App'",
     "'notifications' => ['Notifications'",
     "'integrations' => ['Integrations'",
     "'diagnostics' => ['Diagnostics'",

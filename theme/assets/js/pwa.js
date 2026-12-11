@@ -1,34 +1,132 @@
 /**
- * Register the app-shell service worker and offer a reload when a new shell
- * has installed. Registration is an enhancement: any failure is ignored so the
- * ordinary page never depends on it.
+ * Register the app-shell worker, offer a reload when a new shell has installed,
+ * and reveal an install affordance when the browser can install the site.
+ *
+ * Every part is an enhancement: unsupported browsers and failed registrations
+ * leave the ordinary page exactly as it was.
  */
 (function () {
 	'use strict';
 
-	if (!('serviceWorker' in navigator)) {
-		return;
-	}
-
 	var config = window.dznPwa || {};
-	if (!config.serviceWorkerUrl) {
-		return;
-	}
-
-	var prompted = false;
+	var installButtons = Array.prototype.slice.call(document.querySelectorAll('[data-dzn-install-app]'));
+	var helpDialog = document.querySelector('[data-dzn-install-help]');
+	var deferredPrompt = null;
+	var updateOffered = false;
 	var reloading = false;
 
-	function offerUpdate(registration) {
-		if (prompted || !navigator.serviceWorker.controller) {
+	function isStandalone() {
+		if (window.navigator.standalone === true) {
+			return true;
+		}
+		return !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+	}
+
+	function isIos() {
+		var userAgent = window.navigator.userAgent || '';
+		return /iPad|iPhone|iPod/.test(userAgent)
+			|| (window.navigator.platform === 'MacIntel' && window.navigator.maxTouchPoints > 1);
+	}
+
+	function setInstallVisible(visible) {
+		installButtons.forEach(function (button) {
+			button.hidden = !visible;
+		});
+	}
+
+	function openHelp() {
+		if (!helpDialog) {
 			return;
 		}
-		prompted = true;
+		if (typeof helpDialog.showModal === 'function') {
+			if (!helpDialog.open) {
+				helpDialog.showModal();
+			}
+			return;
+		}
+		helpDialog.setAttribute('open', '');
+	}
+
+	function closeHelp() {
+		if (!helpDialog) {
+			return;
+		}
+		if (typeof helpDialog.close === 'function' && helpDialog.open) {
+			helpDialog.close();
+			return;
+		}
+		helpDialog.removeAttribute('open');
+	}
+
+	function requestInstall() {
+		if (!deferredPrompt) {
+			openHelp();
+			return;
+		}
+		var promptEvent = deferredPrompt;
+		deferredPrompt = null;
+		try {
+			promptEvent.prompt();
+		} catch (error) {
+			openHelp();
+			return;
+		}
+		if (promptEvent.userChoice && typeof promptEvent.userChoice.then === 'function') {
+			promptEvent.userChoice.then(function (choice) {
+				if (choice && choice.outcome === 'accepted') {
+					setInstallVisible(false);
+					closeHelp();
+				}
+			}, function () {
+				/* A failed choice leaves the install button available. */
+			});
+		}
+	}
+
+	if (!isStandalone() && installButtons.length > 0) {
+		window.addEventListener('beforeinstallprompt', function (event) {
+			event.preventDefault();
+			deferredPrompt = event;
+			setInstallVisible(true);
+		});
+
+		window.addEventListener('appinstalled', function () {
+			deferredPrompt = null;
+			setInstallVisible(false);
+			closeHelp();
+		});
+
+		installButtons.forEach(function (button) {
+			button.addEventListener('click', requestInstall);
+		});
+
+		/* iOS never emits beforeinstallprompt; its install path is the Share menu. */
+		if (isIos()) {
+			setInstallVisible(true);
+		}
+	}
+
+	if (helpDialog) {
+		Array.prototype.slice.call(helpDialog.querySelectorAll('[data-dzn-install-close]')).forEach(function (button) {
+			button.addEventListener('click', closeHelp);
+		});
+		helpDialog.addEventListener('click', function (event) {
+			if (event.target === helpDialog) {
+				closeHelp();
+			}
+		});
+	}
+
+	function offerUpdate(registration) {
+		if (updateOffered || !navigator.serviceWorker.controller) {
+			return;
+		}
+		updateOffered = true;
 
 		var button = document.createElement('button');
 		button.type = 'button';
 		button.className = 'dzn-pwa-update';
 		button.textContent = config.updateLabel || 'نسخهٔ تازه در دسترس است — بازخوانی';
-		button.style.cssText = 'position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:9999;padding:10px 18px;border:0;border-radius:999px;background:#104A4D;color:#FBF8F2;font:inherit;box-shadow:0 8px 24px rgba(0,0,0,.28);cursor:pointer;';
 
 		navigator.serviceWorker.addEventListener('controllerchange', function () {
 			if (reloading) {
@@ -50,27 +148,29 @@
 		document.body.appendChild(button);
 	}
 
-	window.addEventListener('load', function () {
-		navigator.serviceWorker
-			.register(config.serviceWorkerUrl, { scope: config.scope || '/' })
-			.then(function (registration) {
-				if (registration.waiting) {
-					offerUpdate(registration);
-				}
-				registration.addEventListener('updatefound', function () {
-					var installing = registration.installing;
-					if (!installing) {
-						return;
+	if ('serviceWorker' in navigator && config.serviceWorkerUrl) {
+		window.addEventListener('load', function () {
+			navigator.serviceWorker
+				.register(config.serviceWorkerUrl, { scope: config.scope || '/' })
+				.then(function (registration) {
+					if (registration.waiting) {
+						offerUpdate(registration);
 					}
-					installing.addEventListener('statechange', function () {
-						if (installing.state === 'installed') {
-							offerUpdate(registration);
+					registration.addEventListener('updatefound', function () {
+						var installing = registration.installing;
+						if (!installing) {
+							return;
 						}
+						installing.addEventListener('statechange', function () {
+							if (installing.state === 'installed') {
+								offerUpdate(registration);
+							}
+						});
 					});
+				})
+				.catch(function () {
+					/* The site must work exactly as before when registration fails. */
 				});
-			})
-			.catch(function () {
-				/* The site must work exactly as before when registration fails. */
-			});
-	});
+		});
+	}
 })();

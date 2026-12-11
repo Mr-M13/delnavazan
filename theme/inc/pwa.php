@@ -2,9 +2,10 @@
 /**
  * Installable app-shell presentation.
  *
- * The Platform owns the manifest and the service worker; this file only adds
- * the document head tags and registers the worker from the public front end.
- * Every value is read from PwaShell so the install surface cannot drift.
+ * The Platform owns the manifest, the settings and the service worker; this
+ * file only adds the document head tags, the install affordance and the worker
+ * registration. Every value is read from the Platform so the install surface
+ * cannot drift from the administrator's saved identity.
  *
  * @package DelnavazanTheme
  */
@@ -12,10 +13,12 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
 
 function dzn_theme_pwa_head() {
 	if ( is_admin() || ! class_exists( '\\Delnavazan\\Platform\\Pwa\\PwaShell' ) ) { return; }
-	$shell = '\\Delnavazan\\Platform\\Pwa\\PwaShell';
+	$shell    = '\\Delnavazan\\Platform\\Pwa\\PwaShell';
+	$settings = '\\Delnavazan\\Platform\\Pwa\\PwaSettings';
+	$color    = class_exists( $settings ) ? $settings::themeColor() : $shell::THEME_COLOR;
 	?>
 	<link rel="manifest" href="<?php echo esc_url( $shell::manifestUrl() ); ?>">
-	<meta name="theme-color" content="<?php echo esc_attr( $shell::THEME_COLOR ); ?>">
+	<meta name="theme-color" content="<?php echo esc_attr( $color ); ?>">
 	<meta name="application-name" content="<?php echo esc_attr( $shell::appName() ); ?>">
 	<meta name="mobile-web-app-capable" content="yes">
 	<meta name="apple-mobile-web-app-capable" content="yes">
@@ -47,3 +50,28 @@ function dzn_theme_pwa_assets() {
 	);
 }
 add_action( 'wp_enqueue_scripts', 'dzn_theme_pwa_assets' );
+
+/**
+ * The fallback instructions for browsers that do not expose an install prompt,
+ * and for iPhone/iPad where installation is always a Safari menu action.
+ */
+function dzn_theme_pwa_install_help() {
+	if ( is_admin() || ! class_exists( '\\Delnavazan\\Platform\\Pwa\\PwaShell' ) ) { return; }
+	?>
+	<dialog class="dzn-pwa-install-help" data-dzn-install-help aria-labelledby="dzn-pwa-install-title">
+		<div class="dzn-pwa-install-help__inner">
+			<button type="button" class="dzn-pwa-install-help__close-x" data-dzn-install-close aria-label="<?php esc_attr_e( 'بستن', 'delnavazan-theme' ); ?>">&times;</button>
+			<h2 id="dzn-pwa-install-title"><?php esc_html_e( 'نصب دلنوازان روی دستگاه', 'delnavazan-theme' ); ?></h2>
+			<p><?php esc_html_e( 'دلنوازان را مثل یک برنامه روی صفحهٔ اصلی نگه دارید و بدون نوار مرورگر باز کنید.', 'delnavazan-theme' ); ?></p>
+			<ol class="dzn-pwa-install-help__steps">
+				<li><strong><?php esc_html_e( 'iPhone و iPad:', 'delnavazan-theme' ); ?></strong> <?php esc_html_e( 'در Safari دکمهٔ اشتراک‌گذاری را بزنید و «افزودن به صفحهٔ خانه» را انتخاب کنید.', 'delnavazan-theme' ); ?></li>
+				<li><strong><?php esc_html_e( 'Android:', 'delnavazan-theme' ); ?></strong> <?php esc_html_e( 'از منوی Chrome گزینهٔ «نصب برنامه» یا «افزودن به صفحهٔ اصلی» را انتخاب کنید.', 'delnavazan-theme' ); ?></li>
+				<li><strong><?php esc_html_e( 'رایانه:', 'delnavazan-theme' ); ?></strong> <?php esc_html_e( 'در Chrome یا Edge روی آیکن نصب در نوار آدرس بزنید.', 'delnavazan-theme' ); ?></li>
+			</ol>
+			<p class="dzn-pwa-install-help__note"><?php esc_html_e( 'پس از نصب، برنامه با همان نشانی سایت و همیشه در نسخهٔ تازه باز می‌شود.', 'delnavazan-theme' ); ?></p>
+			<button type="button" class="dzn-pwa-install-help__close" data-dzn-install-close><?php esc_html_e( 'بستن', 'delnavazan-theme' ); ?></button>
+		</div>
+	</dialog>
+	<?php
+}
+add_action( 'wp_footer', 'dzn_theme_pwa_install_help' );

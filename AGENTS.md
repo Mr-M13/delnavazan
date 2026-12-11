@@ -213,8 +213,12 @@ is optional strict parity. Docker is required only for the runtime suites.
   `deployment/seo/production-seo-baseline.csv` must stay mapped to a live target, and a retired path
   must never be redirected while WordPress still serves it. The virtual-route canonical is covered by
   `php platform/tests/seo-virtual-route-canonical-contract.php` and
-  `php platform/tests/seo-virtual-route-canonical-unit.php`. The public legal-policy surface is
-  covered by `php platform/tests/legal-pages-contract.php` and
+  `php platform/tests/seo-virtual-route-canonical-unit.php`. The installable public app shell is
+  covered by `php platform/tests/pwa-shell-contract.php` and
+  `php platform/tests/pwa-shell-unit.php`: the manifest and root-scoped service worker stay
+  same-origin, navigations and every authenticated route are network-only, uploaded learner
+  material is never cached, and a new worker waits for the explicit reload hand-off. The public
+  legal-policy surface is covered by `php platform/tests/legal-pages-contract.php` and
   `php platform/tests/legal-provider-disclosure-unit.php`: the reviewed policy sources and the
   Theme registry agree, a published privacy page never renders the retired notification provider's
   name, and the correction is limited to the exact reviewed phrases wherever they are rendered,

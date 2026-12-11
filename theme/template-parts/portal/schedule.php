@@ -93,7 +93,6 @@ $render_rows = static function ( array $rows, bool $archive = false ) use ( $lab
 					<?php if ( ! empty( $item['intro_cancel_available'] ) ) : ?>
 						<details class="dzn-schedule-row__intro-cancel">
 							<summary><?php esc_html_e( 'لغو کلاس آشنایی', 'delnavazan-theme' ); ?></summary>
-							<p class="dzn-portal-help"><?php esc_html_e( 'لغو کلاس آشنایی به معنی ثبت حضور یا پرداخت نیست. مدرس و مدیر آموزشگاه مطلع می‌شوند.', 'delnavazan-theme' ); ?></p>
 							<form method="post" action="<?php echo esc_url( (string) ( $item['intro_cancel_action_url'] ?? '' ) ); ?>">
 								<input type="hidden" name="_wpnonce" value="<?php echo esc_attr( (string) ( $item['intro_cancel_nonce'] ?? '' ) ); ?>">
 								<input type="hidden" name="confirmation_uid" value="<?php echo esc_attr( (string) ( $item['confirmation_uid'] ?? '' ) ); ?>">

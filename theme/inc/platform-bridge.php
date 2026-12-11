@@ -1597,7 +1597,7 @@ function dzn_theme_platform_student_support_model( array $group ): array {
 		'group_available' => '' !== $url,
 		'group_url'       => $url,
 		'group_help'      => $help,
-		'direct_help'     => 'برای هماهنگی زمان کلاس، جلسهٔ جبرانی یا هر پرسش دربارهٔ حساب، از واتس‌اپ با پشتیبانی در تماس باشید.',
+		'direct_help'     => 'برای هماهنگی زمان کلاس و جلسهٔ جبرانی ابتدا با استاد خود صحبت کنید.',
 	);
 }
 
@@ -1623,6 +1623,20 @@ function dzn_theme_platform_student_model( $screen ) {
 	$student_calendar = dzn_theme_platform_calendar_preference( $student_profile['calendar_preference'] ?? '', $student_locale );
 	$booking_classes = array_values( array_filter( (array) ( $data['booking_classes'] ?? array() ), static fn( $row ) => is_array( $row ) && 'student_booking_class_v1' === ( $row['version'] ?? '' ) && 'confirmed' === ( $row['confirmation_state'] ?? '' ) ) );
 	$post_intro = array_values( array_filter( (array) ( $data['post_intro'] ?? array() ), 'is_array' ) );
+	// The platform projects the confirmation's wall time in the schedule timezone.
+	// The continuation card belongs to the Student, so re-project it into the
+	// Student's own zone and calendar before either screen branch reads it.
+	foreach ( $post_intro as $intro_index => $intro_item ) {
+		$intro_utc = trim( (string) ( $intro_item['intro_starts_at_utc'] ?? '' ) );
+		if ( '' === $intro_utc ) { continue; }
+		$intro_date = dzn_theme_platform_calendar_time( $intro_utc, $student_timezone, $student_calendar, $student_locale, 'date' );
+		$intro_time = dzn_theme_platform_calendar_time( $intro_utc, $student_timezone, $student_calendar, $student_locale, 'time' );
+		if ( '' === $intro_date || '' === $intro_time ) { continue; }
+		$post_intro[ $intro_index ]['intro_date']     = $intro_date;
+		$post_intro[ $intro_index ]['intro_time']     = $intro_time;
+		$post_intro[ $intro_index ]['timezone']       = $student_timezone;
+		$post_intro[ $intro_index ]['timezone_label'] = dzn_theme_platform_timezone_label( $student_timezone ) ?: $student_timezone;
+	}
 	$reschedule_proposals = array_values( array_filter( (array) ( $data['reschedule_proposals'] ?? array() ), 'is_array' ) );
 	$read_health = is_array( $data['read_health'] ?? null ) ? $data['read_health'] : array();
 	$read_unavailable = in_array( 'unavailable', array_map( static fn( $item ) => (string) ( $item['state'] ?? '' ), array_filter( $read_health, 'is_array' ) ), true );

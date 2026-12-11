@@ -171,8 +171,9 @@ $fail('mark read is owner-scoped in SQL', str_contains($inbox, 'WHERE id=%d AND 
 $fail('inbox query is user-scoped', str_contains($inbox, 'WHERE wp_user_id=%d'));
 $fail('dedupe is a keyed digest', str_contains($inbox, 'hash_hmac(') && str_contains($inbox, 'dedupe_key'));
 
-/* 5. Both portals show a bell and an owned list, and a read action is never a business approval. */
-$fail('student shell has a bell', str_contains($studentShell, 'dzn-appbar__bell') && str_contains($studentShell, 'dzn-appbar__badge'));
+/* 5. Both portals notify, but only the Teacher keeps an owned list behind a bell;
+   the Student reads the single dismissible banner, and a read action is never a business approval. */
+$fail('student shell surfaces notices through the banner, not a bell', ! str_contains($studentShell, 'dzn-appbar__bell') && str_contains($studentShell, "dzn_theme_portal_component( 'notification-banner'"));
 $fail('teacher shell has a bell', str_contains($teacherShell, 'dzn-tp-appbar__bell') && str_contains($teacherShell, 'dzn-tp-appbar__badge'));
 $fail('student inbox has read state and nonce', str_contains($studentInbox, 'dzn_portal_notification_read') && str_contains($studentInbox, 'dzn_theme_nonce_field'));
 preg_match_all('/name="action" value="([^"]*)"/', $studentInbox, $studentInboxActions);

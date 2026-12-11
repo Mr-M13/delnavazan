@@ -1729,10 +1729,7 @@
   }
 }
 
-/* Website notifications: bell, unread badge and the persistent inbox. */
-.dzn-appbar__bell{position:relative;display:inline-flex;align-items:center;justify-content:center;min-inline-size:44px;min-block-size:44px;color:currentColor;text-decoration:none;border-radius:999px}
-.dzn-appbar__bell:hover,.dzn-appbar__bell:focus-visible{background:color-mix(in srgb, var(--dzn-color-action-primary) 10%, transparent)}
-.dzn-appbar__badge{position:absolute;inset-block-start:2px;inset-inline-end:0;min-inline-size:18px;padding:0 4px;border-radius:999px;background:var(--dzn-color-accent);color:var(--dzn-color-on-action);font-size:.68rem;font-weight:800;line-height:18px;text-align:center}
+/* Website notifications: the persistent inbox and the single dismissible banner. */
 .dzn-notifications__count{display:inline-block;margin-inline-start:.4rem;padding:.1rem .5rem;border-radius:999px;background:color-mix(in srgb, var(--dzn-color-accent) 12%, transparent);color:var(--dzn-color-accent);font-size:.72rem;font-weight:800;vertical-align:middle}
 .dzn-notifications__all{display:flex;justify-content:flex-end;margin-block-end:.5rem}
 .dzn-notifications__all form{margin:0}

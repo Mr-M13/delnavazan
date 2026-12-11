@@ -98,6 +98,7 @@ final class PostIntroStudentReadService {
                 'course_name' => (string) ($confirmation->course_name ?? ''),
                 'intro_date' => (string) ($confirmation->local_wall_date ?? ''),
                 'intro_time' => substr((string) ($confirmation->local_wall_time ?? ''), 0, 5),
+                'intro_starts_at_utc' => (string) ($confirmation->starts_at_utc ?? ''),
                 'timezone' => (string) ($confirmation->schedule_timezone ?? ''),
                 'title' => $this->title($state),
                 'message' => $this->message($state, $classification),

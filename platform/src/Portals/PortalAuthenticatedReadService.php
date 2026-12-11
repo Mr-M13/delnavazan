@@ -41,6 +41,23 @@ final class PortalAuthenticatedReadService {
         if ($wpdb->last_error !== '') throw new \RuntimeException('portal_upstream_aggregate_invalid');
     }
 
+    /**
+     * A single canonical lesson that fails its per-row re-proof is skipped, not fatal. The denial
+     * itself is already recorded by PortalAccessPolicy::deny with its reason code and target id, so
+     * this event only carries correlation fields and never an exception message or SQL.
+     */
+    private static function skippedLesson(string $kind, int $lessonId, \Throwable $error): void {
+        $timestamp = gmdate('c');
+        error_log('[dzn_portal_lesson_skipped] ' . json_encode(array('kind' => $kind, 'lesson_id' => $lessonId, 'severity' => 'warning', 'timestamp' => $timestamp, 'exception_class' => get_class($error))));
+        do_action('dzn_portal_lesson_skipped', array(
+            'kind' => $kind,
+            'lesson_id' => $lessonId,
+            'severity' => 'warning',
+            'timestamp' => $timestamp,
+            'exception_class' => get_class($error),
+        ));
+    }
+
     public function student(): array {
         $principal = $this->principals->resolve('student');
         $lessons = $this->lessonsFor('student', (int) $principal['id'], $principal);
@@ -310,14 +327,23 @@ final class PortalAuthenticatedReadService {
         self::assertDbRead();
         $rows = array();
         foreach ((array) $ids as $id) {
-            $rows[] = PortalAccessPolicy::assertObject(
-                $kind === 'teacher' ? 'teacher_portal' : 'student_portal',
-                'lesson',
-                (int) $id,
-                $principal,
-                null,
-                $this->principals
-            );
+            try {
+                $rows[] = PortalAccessPolicy::assertObject(
+                    $kind === 'teacher' ? 'teacher_portal' : 'student_portal',
+                    'lesson',
+                    (int) $id,
+                    $principal,
+                    null,
+                    $this->principals
+                );
+            } catch (\InvalidArgumentException $error) {
+                // A single canonical lesson that fails its per-row ownership/integrity re-proof
+                // is a data anomaly, not a portal outage: skip it and record it so the remaining
+                // classes still render. A genuine SELECT failure is still surfaced by
+                // assertDbRead() and must never be normalised into an apparently empty list.
+                self::assertDbRead();
+                self::skippedLesson($kind, (int) $id, $error);
+            }
         }
         // Older staff-entered classes are a separate, read-only compatibility projection. They
         // must have the exact current legacy schedule pointer and never acquire canonical portal

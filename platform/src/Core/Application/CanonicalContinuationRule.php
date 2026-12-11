@@ -14,6 +14,11 @@ namespace Delnavazan\Platform\Core\Application;
  */
 final class CanonicalContinuationRule {
     public const RULE_VERSION='canonical_continuation_v1';
+    /**
+     * The operator-attested re-open rule. The case keeps its one reservation row and its frozen
+     * authorised interval; a re-open replaces only the bounded payment window it describes.
+     */
+    public const REOPEN_RULE_VERSION='canonical_continuation_reopen_v1';
     /** Five-week payment window, measured from the authoritative introductory occurrence boundary. */
     public const HOLD_DAYS=35;
     /** The thirty-day window used before the five-week rule, retained for already-frozen reservations. */
@@ -87,6 +92,15 @@ final class CanonicalContinuationRule {
     public static function expiresAt(string $introOccurrenceEndUtc):string{
         if(!CanonicalContinuationValidator::utc($introOccurrenceEndUtc))throw new \InvalidArgumentException('continuation_expiry_source_required');
         return gmdate('Y-m-d H:i:s',strtotime($introOccurrenceEndUtc.' UTC')+self::HOLD_DAYS*86400);
+    }
+
+    /**
+     * The operator re-open window: a fresh bounded period measured from the re-open instant. The
+     * caller validates the 3–14 day bound; this helper only converts the exact UTC boundary.
+     */
+    public static function reopenExpiresAt(string $now,int $days):string{
+        if(!CanonicalContinuationValidator::utc($now))throw new \InvalidArgumentException('continuation_expiry_source_required');
+        return gmdate('Y-m-d H:i:s',strtotime($now.' UTC')+$days*86400);
     }
 
     /**

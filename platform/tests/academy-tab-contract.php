@@ -18,6 +18,9 @@ $bootstrap = $read('delnavazan-platform.php');
 $controller = $read('src/Admin/Controller/AcademyTabController.php');
 $commands = $read('src/Core/Application/AcademyIntroCommandService.php');
 $offers = $read('src/Core/Application/CommercialOfferService.php');
+$rule = $read('src/Core/Application/CanonicalContinuationRule.php');
+$continuationService = $read('src/Core/Application/CanonicalContinuationService.php');
+$reservationRepository = $read('src/Core/Infrastructure/Repository/CanonicalContinuationRepository.php');
 $service = $read('src/Core/Application/AcademyTabReadService.php');
 $view = $read('src/Admin/View/AcademyTabView.php');
 $css = $read('src/Admin/Assets/admin.css');
@@ -186,19 +189,26 @@ $expiredStage = \Delnavazan\Platform\Core\Application\AcademyTabReadService::sta
 );
 $require($expiredStage['key'] === 'not_converted', 'An unpaid introduction past its five-week window must be labelled not converted');
 
-// A lapsed, never-paid continuation can be reopened by an operator. The plan, price and the single
-// canonical reservation stay immutable; only the offer's payment deadline moves, by 3–14 days, and
-// the Teacher's next weekly occurrence is checked before the window opens.
+// A lapsed, never-paid continuation can be reopened by an operator. The case keeps its one
+// reservation and its authorised interval; a fresh bounded window replaces the lapsed hold under
+// its own rule, the stale plan is retired with its Checkout attempts, and the Student chooses the
+// plan again. The Teacher's next weekly occurrence is checked before anything moves.
 $require(str_contains($controller, 'reopen_continuation'), 'Reopen must be a first-class Academy command');
 $require(str_contains($commands, 'function reopenContinuation('), 'Reopen must own its command');
 $require(str_contains($commands, 'canReopenContinuation') && str_contains($commands, 'auditReopen'), 'Reopen must expose its authority and write append-only evidence');
 $require(str_contains($commands, 'preparationByBooking') && str_contains($commands, 'offerByContinuationCase'), 'Reopen must re-read the preparation and the lapsed offer server-side');
 $require(str_contains($commands, 'continuation_reopen_not_lapsed') && str_contains($commands, 'continuation_reopen_payment_exists'), 'Reopen must refuse a live window and a plan that already took money');
-$require(str_contains($commands, 'reopenCapacity') && str_contains($commands, 'next_occurrence_utc'), 'Reopen must check the next weekly occurrence before moving the deadline');
+$require(str_contains($commands, 'reopenReservation(') && str_contains($commands, 'next_occurrence_utc'), 'Reopen must move the canonical hold and name the checked next occurrence');
+$require(str_contains($commands, "'state' => 'prepared'") && str_contains($commands, "'offer_id' => 0") && str_contains($commands, "'offer_uid' => ''"), 'Reopen must return the preparation to the plan chooser with no stale offer');
 $require(str_contains($commands, 'post_intro.reopened'), 'Reopen must write its own audit evidence');
-$require(str_contains($commands, "'checkout_pending'"), 'Reopen must leave the preparation payable again');
-$require(str_contains($offers, 'function reopenLapsed('), 'The commercial authority must own the bounded deadline extension');
-$require(str_contains($offers, 'settledObligationsForOffer') && str_contains($offers, 'continuation_reopen_payment_exists'), 'The extension must refuse a plan that already settled any instalment');
+$require(str_contains($rule, "public const REOPEN_RULE_VERSION='canonical_continuation_reopen_v1'") && str_contains($rule, 'function reopenExpiresAt('), 'The re-open rule must be a named bounded window');
+$require(str_contains($continuationService, 'function reopenReservation(') && str_contains($continuationService, 'reopenCapacity($caseId,$now)'), 'The continuation authority must own the in-place re-open after the capacity check');
+$require(str_contains($reservationRepository, 'function reopenReservation(') && str_contains($reservationRepository, "'rule_version'=>\$ruleVersion") && str_contains($reservationRepository, "'reservation_version'=>\$expectedVersion+1") && str_contains($reservationRepository, "'state'=>'active'"), 'The single reservation must be updated in place under a version guard');
+$require(substr_count($reservationRepository, 'insertReservation(') === 1, 'Reopen must never insert a second reservation');
+$require(str_contains($offers, 'function closeActiveCheckoutSessions(') && str_contains($offers, 'function closeCheckoutSessions('), 'The commercial authority must close stale hosted Checkout attempts');
+$require(str_contains($commands, 'closeActiveCheckoutSessions') && str_contains($commands, '->expire('), 'Reopen must retire the old plan and its sessions through the commercial authority');
+$require(str_contains($commands, 'reservation_previous_expires_at') && str_contains($commands, 'reservation_expires_at') && str_contains($commands, 'reservation_rule_version'), 'The audit event must record the reservation old/new expiry and its rule');
+$require(str_contains($commands, 'offer_id') && str_contains($commands, 'next_occurrence_utc') && str_contains($commands, 'recorded_by'), 'The audit event must record the old offer, the checked occurrence and the actor');
 $require(str_contains($service, "'reopen_eligible'") && str_contains($service, 'commercial_offers ofr'), 'The read model must expose the latest offer and its reopen eligibility');
 $require(str_contains($view, 'data-dzn-academy-open="reopen"') && str_contains($view, '<dialog id="dzn-academy-reopen"'), 'The Not converted ledger must offer the reopen dialog');
 $require(str_contains($view, 'name="days"'), 'The reopen dialog must bound the payment window');
@@ -219,5 +229,80 @@ $require(!\Delnavazan\Platform\Core\Application\AcademyTabReadService::reopenEli
 $require(!\Delnavazan\Platform\Core\Application\AcademyTabReadService::reopenEligible(array_merge($reopenBase, array('offer_expires_at' => '2026-12-09 00:00:00')), '2026-12-08 12:00:00'), 'A live issued window needs no reopen');
 $require(!\Delnavazan\Platform\Core\Application\AcademyTabReadService::reopenEligible(array_merge($reopenBase, array('preparation_state' => 'payment_received')), '2026-12-08 12:00:00'), 'A paid preparation is never reopened');
 $require(!\Delnavazan\Platform\Core\Application\AcademyTabReadService::reopenEligible(array_merge($reopenBase, array('offer_state' => 'expired')), '2026-12-08 12:00:00'), 'A plan already closed as expired must not be revived');
+
+// The validator accepts a live operator re-open hold under its own rule and rejects a released,
+// lapsed or unknown one, without weakening the frozen canonical five-week check. This pure fixture
+// mirrors one coherent Phase-Q aggregate.
+$slot = \Delnavazan\Platform\Core\Application\CanonicalContinuationRule::resolveWallClock('UTC', '2026-05-08', '10:00:00', 45, 15);
+$caseRow = (object) array(
+    'id' => 7, 'uid' => 'CASE-7', 'intro_lesson_id' => 3, 'intro_schedule_version_id' => 5,
+    'student_id' => 31, 'teacher_id' => 41, 'course_id' => 51,
+    'rule_version' => \Delnavazan\Platform\Core\Application\CanonicalContinuationRule::RULE_VERSION,
+    'case_version' => 1, 'current_decision' => 'continue_with_teacher',
+    'created_at' => '2026-05-01 11:00:00', 'created_by' => 1,
+    'intro_starts_at_utc' => '2026-05-01 10:00:00', 'intro_ends_at_utc' => '2026-05-01 10:45:00',
+    'intro_timezone' => 'UTC', 'intro_local_wall_date' => '2026-05-01', 'intro_local_wall_time' => '10:00:00',
+    'decision_at' => '2026-05-01 11:05:00', 'latest_decision_id' => 11,
+    'enrolment_id' => null, 'teacher_assignment_id' => null, 'accepted_service_arrangement_id' => null,
+);
+$decisionRow = (object) array(
+    'id' => 11, 'continuation_case_id' => 7, 'decision_sequence' => 1,
+    'decision' => 'continue_with_teacher', 'actor_basis' => 'administrator', 'source' => 'administrator',
+    'occurred_at' => '2026-05-01 11:05:00', 'recorded_at' => '2026-05-01 11:05:00', 'created_by' => 1,
+    'evidence_reference_digest' => str_repeat('a', 64),
+);
+$lessonRow = (object) array(
+    'lesson_type' => 'introductory', 'record_model' => 'legacy_phase1',
+    'enrolment_id' => null, 'term_id' => null, 'student_id' => 31, 'teacher_id' => 41,
+    'student_status' => 'active', 'teacher_status' => 'active',
+    'student_archived_at' => null, 'teacher_archived_at' => null,
+    'course_type' => 'introductory', 'course_status' => 'active', 'course_archived_at' => null,
+    'course_id' => 51, 'course_instrument_id' => 61, 'current_schedule_version_id' => 5,
+);
+$occurrenceRow = (object) array(
+    'id' => 5, 'lesson_id' => 3, 'superseded_at' => null,
+    'starts_at_utc' => '2026-05-01 10:00:00', 'ends_at_utc' => '2026-05-01 10:45:00',
+    'schedule_timezone' => 'UTC', 'local_wall_date' => '2026-05-01', 'local_wall_time' => '10:00:00',
+);
+$courseRow = (object) array('status' => 'active', 'archived_at' => null, 'course_type' => 'introductory', 'instrument_id' => 61);
+$slotAuthorityRow = (object) array(
+    'id' => 21, 'intro_lesson_id' => 3, 'intro_schedule_version_id' => 5,
+    'student_id' => 31, 'teacher_id' => 41, 'course_id' => 51,
+    'rule_version' => \Delnavazan\Platform\Core\Application\CanonicalContinuationRule::RULE_VERSION,
+    'authority_basis' => 'administrator_attestation', 'reason_code' => 'agreed_regular_slot',
+    'evidence_reference_digest' => str_repeat('b', 64),
+    'evidence_at' => '2026-05-01 11:00:00', 'recorded_at' => '2026-05-01 11:00:00', 'recorded_by' => 1,
+    'schedule_timezone' => 'UTC', 'local_wall_date' => '2026-05-08', 'local_wall_time' => '10:00:00',
+    'duration_minutes' => 45, 'buffer_minutes' => 15,
+    'starts_at_utc' => $slot['starts_at_utc'], 'ends_at_utc' => $slot['ends_at_utc'], 'occupied_ends_at_utc' => $slot['occupied_ends_at_utc'],
+);
+$reservationRow = static function (string $ruleVersion, string $state, string $expiresAt) use ($slot): object {
+    return (object) array(
+        'id' => 71, 'continuation_case_id' => 7, 'decision_id' => 11, 'slot_authority_id' => 21,
+        'teacher_id' => 41, 'student_id' => 31, 'course_id' => 51,
+        'source_intro_lesson_id' => 3, 'source_intro_schedule_version_id' => 5,
+        'starts_at_utc' => $slot['starts_at_utc'], 'ends_at_utc' => $slot['ends_at_utc'], 'occupied_ends_at_utc' => $slot['occupied_ends_at_utc'],
+        'duration_minutes' => 45, 'buffer_minutes' => 15, 'schedule_timezone' => 'UTC',
+        'local_wall_date' => '2026-05-08', 'local_wall_time' => '10:00:00',
+        'reserved_at' => '2026-05-01 11:00:00', 'expires_at' => $expiresAt, 'state' => $state,
+        'rule_version' => $ruleVersion, 'reservation_version' => 1, 'created_by' => 1,
+    );
+};
+$validAggregate = static function (object $reservation) use ($caseRow, $decisionRow, $lessonRow, $occurrenceRow, $courseRow, $slotAuthorityRow): bool {
+    return \Delnavazan\Platform\Core\Application\CanonicalContinuationValidator::valid(
+        $caseRow, array($decisionRow), $reservation, array(), $lessonRow, $occurrenceRow, $courseRow,
+        null, null, null, $slotAuthorityRow
+    );
+};
+$future = gmdate('Y-m-d H:i:s', time() + 86400);
+$past = gmdate('Y-m-d H:i:s', time() - 60);
+$require($validAggregate($reservationRow(\Delnavazan\Platform\Core\Application\CanonicalContinuationRule::RULE_VERSION, 'active', '2026-06-05 10:45:00')), 'A frozen canonical hold must keep validating');
+$require($validAggregate($reservationRow(\Delnavazan\Platform\Core\Application\CanonicalContinuationRule::REOPEN_RULE_VERSION, 'active', $future)), 'A live operator re-open hold must validate');
+$require(!$validAggregate($reservationRow(\Delnavazan\Platform\Core\Application\CanonicalContinuationRule::REOPEN_RULE_VERSION, 'released', $future)), 'A released re-open hold must never validate');
+$require(!$validAggregate($reservationRow(\Delnavazan\Platform\Core\Application\CanonicalContinuationRule::REOPEN_RULE_VERSION, 'active', $past)), 'A lapsed re-open hold must never validate');
+$require(!$validAggregate($reservationRow('canonical_continuation_other_v1', 'active', $future)), 'An unknown reservation rule must never validate');
+$mismatchedReservation = $reservationRow(\Delnavazan\Platform\Core\Application\CanonicalContinuationRule::REOPEN_RULE_VERSION, 'active', $future);
+$mismatchedReservation->starts_at_utc = '2026-05-08 11:00:00';
+$require(!$validAggregate($mismatchedReservation), 'A re-open must keep the case\'s authorised slot interval');
 
 echo "Academy tab contract passed\n";

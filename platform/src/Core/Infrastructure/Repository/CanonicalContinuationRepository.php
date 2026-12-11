@@ -62,6 +62,21 @@ final class CanonicalContinuationRepository {
         ),array('id'=>$id,'reservation_version'=>$expectedVersion));
         if($changed!==1)throw new \RuntimeException('Stale continuation reservation');
     }
+    /**
+     * Re-open the case's single reservation in place under a fresh operator-attested window.
+     *
+     * The authorised interval, its provenance and the owning decision never move; only the bounded
+     * expiry, its rule and the row version change. A released hold fails the conditional update, so
+     * a concurrent decline or protected-capacity handoff can never be revived by a stale re-open.
+     */
+    public function reopenReservation(int $id,int $expectedVersion,string $expiresAt,string $ruleVersion,string $now,int $actor):void{
+        global $wpdb;
+        $changed=$wpdb->update($this->p.'canonical_continuation_reservations',array(
+            'expires_at'=>$expiresAt,'state'=>'active','rule_version'=>$ruleVersion,
+            'reservation_version'=>$expectedVersion+1,'updated_at'=>$now,'updated_by'=>$actor,
+        ),array('id'=>$id,'reservation_version'=>$expectedVersion,'state'=>'active'));
+        if($changed!==1)throw new \RuntimeException('Stale continuation reservation');
+    }
     /** Capacity arbitration: active Phase-Q holds overlapping the exact Teacher interval. */
     public function overlappingEffectiveReservations(int $teacherId,string $startsAt,string $occupiedEnd,string $now):array{
         return $this->effectiveReservationsInRange($teacherId,$startsAt,$occupiedEnd,$now);

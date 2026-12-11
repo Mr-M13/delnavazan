@@ -458,11 +458,12 @@ final class AcademyIntroCommandService {
     /**
      * Re-open one lapsed, never-paid continuation payment window for a bounded number of days.
      *
-     * The plan, price, obligations and the single canonical reservation are immutable: this
-     * command moves only the offer's payment deadline and records the operator attestation. The
-     * Teacher's next weekly occurrence is checked before the window opens, so a slot that is now
+     * The case owns exactly one reservation; this command re-opens that same hold under a fresh
+     * operator-attested window (never a second row), expires the stale plan that was bound to the
+     * lapsed hold, closes its hosted Checkout attempts, and returns the preparation to the plan
+     * chooser. The Teacher's next weekly occurrence is checked first, so a slot that is now
      * occupied is refused rather than sold twice. No class, charge or verified payment is created;
-     * the Student pays the existing plan in their own account.
+     * the Student chooses the plan and pays in their own account.
      *
      * @return array<string,mixed>
      */
@@ -472,6 +473,8 @@ final class AcademyIntroCommandService {
         $note = trim($note);
         if (mb_strlen($note) < 3 || mb_strlen($note) > 500) throw new \InvalidArgumentException('Record why the payment window is being reopened (3 to 500 characters).');
         if ($days < 3 || $days > 14) throw new \InvalidArgumentException('continuation_reopen_days_invalid');
+        $actor = (int) get_current_user_id();
+        if ($actor < 1) throw new \RuntimeException('Unauthorized');
         $repository = new PostIntroRepository();
         $preparation = $repository->preparationByBooking($requestId);
         if (!$preparation) throw new \InvalidArgumentException('post_intro_invitation_not_found');
@@ -498,27 +501,38 @@ final class AcademyIntroCommandService {
             (int) $offer->id
         ));
         if ($settled > 0) throw new \InvalidArgumentException('continuation_reopen_payment_exists');
-        $capacity = (new CanonicalContinuationService())->reopenCapacity($caseId, $now);
-        $extension = (new CommercialOfferService())->reopenLapsed(
-            (string) $offer->uid,
-            $days,
-            'academy-reopen:' . $requestId,
-            'academy-reopen:' . $requestId . ':' . (int) get_current_user_id() . ':' . (function_exists('wp_generate_uuid4') ? wp_generate_uuid4() : uniqid('academy-reopen', true))
+        // The re-open is the canonical hold moving under its own rule; the expired plan is retired
+        // so the Student sees the plan chooser again instead of a stale "continue" action. Closing
+        // the old Checkout attempts first keeps every write retryable until the commercial authority
+        // has authoritatively closed the offer; that close is also the guard against a concurrent
+        // accepted payment, so the preparation is detached only after it succeeds.
+        $reopened = (new CanonicalContinuationService())->reopenReservation($caseId, $days, $actor);
+        $commercial = new CommercialOfferService();
+        $commercial->closeActiveCheckoutSessions((int) $offer->id, $now);
+        $commercial->expire(
+            (int) $offer->id,
+            array(
+                'reason_code' => 'academy_reopen',
+                'evidence_channel' => 'staff_record',
+                'evidence_reference' => 'academy-reopen:' . $requestId . ':' . (string) $offer->uid,
+                'evidence_at' => $now,
+            ),
+            'academy-reopen-expire:' . $requestId . ':' . (string) $offer->uid
         );
         $repository->updatePreparation((int) $preparation->id, array(
-            'state' => 'checkout_pending',
-            'offer_id' => (int) $offer->id,
-            'offer_uid' => (string) $offer->uid,
+            'state' => 'prepared',
+            'offer_id' => 0,
+            'offer_uid' => '',
             'exception_code' => null,
             'exception_detail' => null,
             'updated_at' => $now,
         ));
-        $this->auditReopen($requestId, $caseId, (int) $offer->id, (string) $offer->expires_at, (string) $extension['expires_at'], $days, $note, $capacity);
+        $this->auditReopen($requestId, $caseId, (int) $offer->id, (string) $offer->expires_at, $reopened, $days, $note, $actor);
         return array(
-            'message' => 'The payment window was reopened until ' . (string) $extension['expires_at'] . ' UTC ('
-                . $days . ' days). The existing plan and price are unchanged; no class exists until the payment is verified.',
-            'offer_uid' => (string) $offer->uid,
-            'expires_at' => (string) $extension['expires_at'],
+            'message' => 'The payment window was reopened until ' . (string) $reopened['expires_at'] . ' UTC ('
+                . $days . ' days). The Student now chooses the full or two-instalment plan and completes payment in their own account; no class exists until the payment is verified.',
+            'reservation_id' => (int) $reopened['reservation_id'],
+            'expires_at' => (string) $reopened['expires_at'],
         );
     }
 
@@ -891,9 +905,11 @@ final class AcademyIntroCommandService {
     }
 
     /** Append-only operator evidence for one reopened payment window. */
-    private function auditReopen(int $requestId, int $caseId, int $offerId, string $previousExpiry, string $expiresAt, int $days, string $note, array $capacity): void {
+    private function auditReopen(int $requestId, int $caseId, int $offerId, string $previousOfferExpiry, array $reopened, int $days, string $note, int $actor): void {
         global $wpdb;
-        $key = 'academy-reopen:' . $requestId . ':' . $offerId . ':' . $expiresAt;
+        $reservationId = (int) ($reopened['reservation_id'] ?? 0);
+        $reservationExpiresAt = (string) ($reopened['expires_at'] ?? '');
+        $key = 'academy-reopen:' . $requestId . ':' . $caseId . ':' . $reservationId . ':' . $reservationExpiresAt;
         $digest = hash_hmac('sha256', $key, function_exists('wp_salt') ? wp_salt('dzn_platform_audit') : 'dzn-platform-audit');
         $existing = $wpdb->get_var($wpdb->prepare(
             "SELECT id FROM {$this->p}platform_audit_events WHERE idempotency_key=%s",
@@ -902,20 +918,23 @@ final class AcademyIntroCommandService {
         if ($existing !== null) return;
         $detail = function_exists('wp_json_encode') ? wp_json_encode(array(
             'continuation_case_id' => $caseId,
+            'reservation_id' => $reservationId,
+            'reservation_previous_expires_at' => (string) ($reopened['previous_expires_at'] ?? ''),
+            'reservation_expires_at' => $reservationExpiresAt,
+            'reservation_rule_version' => CanonicalContinuationRule::REOPEN_RULE_VERSION,
             'offer_id' => $offerId,
-            'previous_expires_at' => $previousExpiry,
-            'expires_at' => $expiresAt,
+            'previous_offer_expires_at' => $previousOfferExpiry,
             'days' => $days,
-            'next_occurrence_utc' => (string) ($capacity['starts_at_utc'] ?? ''),
+            'next_occurrence_utc' => (string) ($reopened['next_occurrence_utc'] ?? ''),
             'note' => $note,
-            'recorded_by' => (int) get_current_user_id(),
+            'recorded_by' => $actor,
         )) : json_encode(array('offer_id' => $offerId));
         $inserted = $wpdb->insert($this->p . 'platform_audit_events', array(
             'aggregate_type' => 'booking_request',
             'aggregate_id' => $requestId,
             'event_type' => 'post_intro.reopened',
             'actor_type' => 'administrator',
-            'actor_id' => (int) get_current_user_id(),
+            'actor_id' => $actor,
             'reason_code' => 'staff_record',
             'safe_detail' => $detail,
             'idempotency_key' => $digest,

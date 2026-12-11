@@ -59,17 +59,9 @@ final class PostIntroContinuationService {
         // payment has started, but an unpaid issued offer may still be re-planned by its own
         // Student: the old snapshot is superseded and its Checkout link expired, never edited.
         $changePlan = false;
-        $existingOffer = null;
-        if ((int) ($preparation->offer_id ?? 0) > 0) {
-            $existingOffer = $repository->offer((int) $preparation->offer_id);
-            // A superseded snapshot is history. Follow the live successor rather than making the
-            // Student's later portal visit repeat a stale plan choice.
-            if ($existingOffer && (string) $existingOffer->state === 'superseded') {
-                $existingOffer = null;
-            }
-        }
+        $existingOffer = $this->liveOffer((int) ($preparation->offer_id ?? 0) > 0 ? $repository->offer((int) $preparation->offer_id) : null);
         if (!$existingOffer && (int) ($preparation->continuation_case_id ?? 0) > 0) {
-            $existingOffer = $repository->offerByContinuationCase((int) $preparation->continuation_case_id);
+            $existingOffer = $this->liveOffer($repository->offerByContinuationCase((int) $preparation->continuation_case_id));
         }
         // A window that closed before any payment can never be completed: the plan card keeps
         // advertising the snapshot, Checkout must refuse it, and the canonical read hides its
@@ -576,13 +568,9 @@ final class PostIntroContinuationService {
         $anyPattern = $repository->activePatternForAnyTeacher($studentId, (int) $preparation->standard_course_id);
         if ($anyPattern && (int) $anyPattern->teacher_id !== (int) $preparation->teacher_id) throw new \RuntimeException('commercial_pattern_teacher_conflict');
 
-        $existingOffer = null;
-        if ((int) ($preparation->offer_id ?? 0) > 0) {
-            $existingOffer = $repository->offer((int) $preparation->offer_id);
-            if ($existingOffer && (string) $existingOffer->state === 'superseded') $existingOffer = null;
-        }
+        $existingOffer = $this->liveOffer((int) ($preparation->offer_id ?? 0) > 0 ? $repository->offer((int) $preparation->offer_id) : null);
         if (!$existingOffer && (int) ($preparation->continuation_case_id ?? 0) > 0) {
-            $existingOffer = $repository->offerByContinuationCase((int) $preparation->continuation_case_id);
+            $existingOffer = $this->liveOffer($repository->offerByContinuationCase((int) $preparation->continuation_case_id));
         }
         // See continue(): a lapsed unpaid snapshot is history, never a payable plan.
         if ($existingOffer !== null && $this->offerWindowLapsed($existingOffer, $repository)) {
@@ -962,6 +950,15 @@ final class PostIntroContinuationService {
             && $offer->expires_at !== null
             && (string) $offer->expires_at <= gmdate('Y-m-d H:i:s')
             && $repository->purchaseForOffer((int) $offer->id) === null;
+    }
+
+    /**
+     * Only an issued or accepted snapshot is the payable plan. An expired, withdrawn or superseded
+     * row is history: re-adopting it would pin the Student's fresh re-opened window to a plan that
+     * can no longer be paid or re-planned. The live successor (if any) is read by the caller.
+     */
+    private function liveOffer(?object $offer): ?object {
+        return $offer !== null && in_array((string) $offer->state, array('issued', 'accepted'), true) ? $offer : null;
     }
 
     /** Expire a lapsed unpaid revision through the commercial authority and detach it. */

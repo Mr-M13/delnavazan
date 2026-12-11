@@ -142,7 +142,8 @@ final class CanonicalContinuationValidator {
         // Reservation coherence: only a holding decision may own one, and it must recompute exactly.
         if($reservation!==null){
             if((int)$reservation->continuation_case_id!==$caseId)return false;
-            if((string)$reservation->rule_version!==CanonicalContinuationRule::RULE_VERSION)return false;
+            $reservationRule=(string)($reservation->rule_version??'');
+            if(!in_array($reservationRule,array(CanonicalContinuationRule::RULE_VERSION,CanonicalContinuationRule::REOPEN_RULE_VERSION),true))return false;
             if(!in_array((string)$reservation->state,CanonicalContinuationRule::RESERVATION_STATES,true))return false;
             if((int)$reservation->teacher_id!==(int)$case->teacher_id||(int)$reservation->student_id!==(int)$case->student_id||(int)$reservation->course_id!==(int)$case->course_id)return false;
             if((int)$reservation->source_intro_lesson_id!==(int)$case->intro_lesson_id||(int)$reservation->source_intro_schedule_version_id!==(int)$case->intro_schedule_version_id)return false;
@@ -157,9 +158,17 @@ final class CanonicalContinuationValidator {
             }
             if((int)$reservation->duration_minutes!==(int)$derived['duration_minutes']||(int)$reservation->buffer_minutes!==(int)$derived['buffer_minutes'])return false;
             $expiry=(string)$reservation->expires_at;
-            // Already-frozen reservations keep their earlier six-day or thirty-day expiry; every new
-            // reservation must recompute exactly under the current five-week rule.
-            if(!CanonicalContinuationRule::acceptsFrozenExpiry($expiry,$end,$derived['starts_at_utc']))return false;
+            if($reservationRule===CanonicalContinuationRule::REOPEN_RULE_VERSION){
+                // An operator re-open is not a recomputed five-week freeze: it is valid only while
+                // its own fresh window is genuinely live and active. A released or lapsed re-open
+                // hold stops holding capacity and stops validating the aggregate.
+                if((string)$reservation->state!=='active')return false;
+                if(!self::utc($expiry)||$expiry<=gmdate('Y-m-d H:i:s'))return false;
+            }else{
+                // Already-frozen reservations keep their earlier six-day or thirty-day expiry; every
+                // new reservation must recompute exactly under the current five-week rule.
+                if(!CanonicalContinuationRule::acceptsFrozenExpiry($expiry,$end,$derived['starts_at_utc']))return false;
+            }
             if(!self::utc($reservation->reserved_at??null)||(int)($reservation->created_by??0)<1)return false;
             if((int)($reservation->reservation_version??0)<1)return false;
         }

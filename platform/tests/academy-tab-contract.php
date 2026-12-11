@@ -86,9 +86,28 @@ $require(str_contains($service, 'canonical_continuation_cases'), 'Converted intr
 $require(str_contains($service, "e.lifecycle_state IN ('current','paused')"), 'Academy Enrolments must list paid, running enrolments only');
 $require(!str_contains($service, "e.lifecycle_state IN ('authorised'"), 'A pre-payment authorised enrolment must never appear in Academy Enrolments');
 $require(str_contains($service, 'preparation_enrolment_lifecycle') && str_contains($service, 'continuation_enrolment_lifecycle'), 'Converted detection must read the linked enrolment lifecycle');
+
+// Pre-booking work stays in the ledger. A submitted request without a confirmation is
+// still New introductions work while it waits for an accepted Service Arrangement
+// (light red: it needs a Teacher) or for the offered Teacher to answer (light yellow).
+$require(str_contains($service, 'function awaitingRows('), 'The Academy ledger must read pre-booking requests');
+$require(str_contains($service, 'booking_allocation_offers') && str_contains($service, 'accepted_service_arrangements'), 'Pre-booking rows must come from the live offer and accepted-arrangement truth');
+$require(str_contains($service, "po.state='pending'") && str_contains($service, 'po.active_slot=1'), 'Only a live Teacher offer may count as waiting for the Teacher');
+$require(str_contains($service, "cc.id IS NOT NULL AND r.student_id IS NOT NULL AND asa.id IS NULL"), 'A missing acceptance must require the resolved identity and the absent arrangement');
+$require(str_contains($service, 'booking_request_confirmations ac') && str_contains($service, 'NOT EXISTS'), 'A booked introduction must never duplicate as a pre-booking row');
+$require(str_contains($service, "'awaiting_state'") && str_contains($service, "'awaiting_teacher'") && str_contains($service, "'needs_teacher'"), 'The row must distinguish waiting for the Teacher from needing one');
+$require(str_contains($view, "'dzn-academy-row--needs-teacher'") && str_contains($view, "'dzn-academy-row--awaiting-teacher'"), 'Both pre-booking waits must highlight their rows');
+$require(str_contains($view, 'dzn-academy-badge--needs_teacher') && str_contains($view, 'Needs Teacher'), 'A row that needs a Teacher must say so');
+$require(str_contains($view, 'dzn-academy-badge--awaiting_teacher') && str_contains($view, 'Awaiting Teacher acceptance'), 'A row waiting for the Teacher must say so');
+$require(str_contains($css, '.dzn-academy-row--needs-teacher') && str_contains($css, '.dzn-academy-row--awaiting-teacher'), 'The two pre-booking waits need their own row styles');
+$require(str_contains($css, '#fdf1f1') && str_contains($css, '#fdf8e8'), 'The waits must use a light red and a light yellow row background');
 require_once $root . '/src/Core/Application/CanonicalContinuationValidator.php';
 require_once $root . '/src/Core/Application/CanonicalContinuationRule.php';
 require_once $root . '/src/Core/Application/AcademyTabReadService.php';
+$require(\Delnavazan\Platform\Core\Application\AcademyTabReadService::awaitingState((object) array('awaiting_offer_id' => 5, 'awaiting_teacher_id' => 9)) === 'awaiting_teacher', 'A live offer must read as waiting for the Teacher');
+$require(\Delnavazan\Platform\Core\Application\AcademyTabReadService::awaitingState((object) array('awaiting_offer_id' => 0, 'awaiting_teacher_id' => 0)) === 'needs_teacher', 'No live offer must read as needing a Teacher');
+$require(\Delnavazan\Platform\Core\Application\AcademyTabReadService::awaitingStage('awaiting_teacher')['key'] === 'awaiting_teacher', 'The waiting state must carry its own stage');
+$require(\Delnavazan\Platform\Core\Application\AcademyTabReadService::awaitingStage('needs_teacher')['label'] === 'Needs Teacher', 'The missing-Teacher stage must say Needs Teacher');
 $require(\Delnavazan\Platform\Core\Application\AcademyTabReadService::classify(array('converted' => true), '2026-12-08 12:00:00') === 'converted', 'A converted introduction must leave the introduction ledger');
 $convertedEnrolment = new ReflectionMethod(\Delnavazan\Platform\Core\Application\AcademyTabReadService::class, 'convertedEnrolment');
 $convertedEnrolment->setAccessible(true);

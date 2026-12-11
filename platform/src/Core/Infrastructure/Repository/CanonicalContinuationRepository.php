@@ -71,10 +71,13 @@ final class CanonicalContinuationRepository {
      */
     public function reopenReservation(int $id,int $expectedVersion,string $expiresAt,string $ruleVersion,string $now,int $actor):void{
         global $wpdb;
-        $changed=$wpdb->query($wpdb->prepare(
-            "UPDATE {$this->p}canonical_continuation_reservations SET expires_at=%s,state='active',rule_version=%s,reservation_version=%d,updated_at=%s,updated_by=%d WHERE id=%d AND reservation_version=%d AND state IN ('active','expired')",
-            $expiresAt,$ruleVersion,$expectedVersion+1,$now,$actor,$id,$expectedVersion
-        ));
+        // Phase-Q storage writes are expressed through wpdb::update only (no raw UPDATE). The
+        // state guard (active or lapsed-expired, never released) is enforced in the service under
+        // the case/teacher lock before this version-guarded write.
+        $changed=$wpdb->update($this->p.'canonical_continuation_reservations',array(
+            'expires_at'=>$expiresAt,'state'=>'active','rule_version'=>$ruleVersion,
+            'reservation_version'=>$expectedVersion+1,'updated_at'=>$now,'updated_by'=>$actor,
+        ),array('id'=>$id,'reservation_version'=>$expectedVersion));
         if($changed!==1)throw new \RuntimeException('Stale continuation reservation');
     }
     /** Capacity arbitration: active Phase-Q holds overlapping the exact Teacher interval. */

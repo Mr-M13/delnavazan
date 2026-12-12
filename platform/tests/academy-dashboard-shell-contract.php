@@ -5,8 +5,9 @@
  * Proves the shell is presentation-only: the clocks use the saved Academy policy and
  * a fixed IANA Teacher reference, the snapshot is composed from aggregate reads (not
  * the capped intro ledger), the renewal bands stop at 28/7/0, the conversion rate
- * excludes automatic completion, administrative completion without independent
- * attendance, rebooked/closed occurrences and legacy-only links, the four quick actions are
+ * excludes automatic completion, administrative completion without occurrence-bound
+ * canonical attendance evidence, rebooked/closed occurrences and legacy-only links,
+ * the four quick actions are
  * in-page dialogs over the existing authorities, and the sort surface is allowlisted
  * with aria-sort. No schema and no view-level write.
  */
@@ -18,6 +19,7 @@ $view = $read('src/Admin/View/AcademyTabView.php');
 $controller = $read('src/Admin/Controller/AcademyTabController.php');
 $service = $read('src/Core/Application/AcademyTabReadService.php');
 $snapshot = $read('src/Core/Application/AcademySnapshotReadService.php');
+$evidence = $read('src/Integrations/GoogleWorkspace/IntroAttendanceEvidenceService.php');
 $sort = $read('src/Core/Application/AcademyTableSort.php');
 $quick = $read('src/Core/Application/AcademyQuickActionService.php');
 $standard = $read('src/Core/Application/CanonicalStandardClassCreationService.php');
@@ -62,16 +64,20 @@ $require($denominatorSql !== '' && !str_contains($denominatorSql, 'post_intro_pr
 $require($denominatorSql !== '' && str_contains($denominatorSql, "legacyEnrolmentLinkExists('o')") && str_contains($denominatorSql, "canonicalPaidEnrolmentExists('o')"), 'The denominator must keep unpaid canonical intros but exclude ineligible legacy rows');
 $require($denominatorSql !== '' && str_contains($denominatorSql, 'NOT (" . $this->legacyEnrolmentLinkExists'), 'The denominator must negate the whole legacy predicate, not only its first link');
 $require($denominatorSql !== '' && str_contains($denominatorSql, "o.outcome='delivered'") && str_contains($denominatorSql, "o.source<>'automatic_completion'"), 'The denominator must keep delivered non-automatic evidence');
-$require($denominatorSql !== '' && str_contains($denominatorSql, "o.source<>'administrator_completion'") && str_contains($denominatorSql, "independentIntroAttendanceExists('o')"), 'Administrator completion must require independent attendance evidence in the denominator');
+$require($denominatorSql !== '' && str_contains($denominatorSql, 'administrativeAttendance'), 'Administrator completion must require canonical attendance evidence in the denominator');
 $require($denominatorSql !== '' && str_contains($denominatorSql, "closedIntroOccurrenceExists('o')"), 'A delivered outcome followed by cancellation or no-show must leave the denominator');
 $numeratorStart = $denominatorEnd;
 $numeratorEnd = strpos($snapshot, '// Enrolled is the commercial count', $numeratorStart);
 $numeratorSql = $numeratorStart !== false && $numeratorEnd !== false ? substr($snapshot, $numeratorStart, $numeratorEnd - $numeratorStart) : '';
 $require($numeratorSql !== '' && str_contains($numeratorSql, "canonicalPaidEnrolmentExists('o')"), 'The numerator must require the same-intro paid canonical lineage');
 $require($numeratorSql !== '' && !str_contains($numeratorSql, 'post_intro_preparations'), 'The numerator must use the lineage helper rather than an arbitrary prep join');
-$require($numeratorSql !== '' && str_contains($numeratorSql, "o.source<>'administrator_completion'") && str_contains($numeratorSql, "independentIntroAttendanceExists('o')"), 'Administrator completion must require independent attendance evidence in the numerator');
+$require($numeratorSql !== '' && str_contains($numeratorSql, 'administrativeAttendance'), 'Administrator completion must require canonical attendance evidence in the numerator');
 $require($numeratorSql !== '' && str_contains($numeratorSql, "closedIntroOccurrenceExists('o')"), 'A delivered outcome followed by cancellation or no-show must leave the numerator');
-$require(str_contains($snapshot, 'function independentIntroAttendanceExists(') && str_contains($snapshot, '{$p}meet_participant_sessions') && str_contains($snapshot, 'TIMESTAMPDIFF') && str_contains($snapshot, 'canonical_attendance_participant_mappings'), 'Administrator completion must be proven from durable Meet sessions with the liaison excluded');
+$require(str_contains($snapshot, 'function administrativeAttendanceGuard(') && str_contains($snapshot, 'function administrativeAttendanceConfirmationIds(') && str_contains($snapshot, 'new IntroAttendanceEvidenceService()'), 'Administrator completion must be resolved through the canonical attendance evidence service');
+$require(!str_contains($snapshot, 'meet_participant_sessions') && !str_contains($snapshot, 'TIMESTAMPDIFF'), 'The snapshot must not reinterpret Meet presence in SQL');
+$require(str_contains($evidence, 'function recordsForOccurrence(') && str_contains($evidence, "booking_request.intro_rescheduled") && str_contains($evidence, 'conferenceRecordsForClassroom'), 'The evidence service must bind conference records to the rescheduled occurrence, not the classroom alone');
+$require(str_contains($evidence, 'function recordBelongs(') && str_contains($evidence, 'previous_starts_at_utc') && str_contains($evidence, 'previous_start'), 'A conference record must be closer to the current occurrence start than the previous one');
+$require(str_contains($evidence, 'function presenceForSessions(') && str_contains($evidence, 'CanonicalAttendanceRule::presence(') && str_contains($evidence, 'participant_account_digest'), 'Presence must use the canonical reconnect-aware rule');
 $require(str_contains($snapshot, 'function closedIntroOccurrenceExists(') && str_contains($snapshot, "cc.state='cancelled'") && str_contains($snapshot, "'student_no_show'"), 'Cancellation and no-show closure must be read from the current confirmation and request state');
 $require(str_contains($snapshot, 'function canonicalPaidEnrolmentExists(') && str_contains($snapshot, 'pcc.enrolment_id=pe.id') && str_contains($snapshot, 'pcl.booking_request_id={$outcomeAlias}.booking_request_id'), 'The paid lineage must verify the case-owned canonical Enrolment and the same intro Lesson');
 $require(str_contains($snapshot, "pp.state IN ('payment_received','activated')") && str_contains($snapshot, "pe.record_model='canonical_student_course_v1'"), 'The paid lineage must require received payment and a canonical Enrolment');
@@ -79,7 +85,7 @@ $require(str_contains($snapshot, 'function legacyEnrolmentLinkExists(') && str_c
 $require($denominatorSql !== '' && $numeratorSql !== ''
     && str_contains($denominatorSql, "o.outcome='delivered'") && str_contains($numeratorSql, "o.outcome='delivered'")
     && str_contains($denominatorSql, "o.source<>'automatic_completion'") && str_contains($numeratorSql, "o.source<>'automatic_completion'")
-    && str_contains($denominatorSql, "o.source<>'administrator_completion'") && str_contains($numeratorSql, "o.source<>'administrator_completion'")
+    && str_contains($denominatorSql, 'administrativeAttendance') && str_contains($numeratorSql, 'administrativeAttendance')
     && str_contains($denominatorSql, "closedIntroOccurrenceExists('o')") && str_contains($numeratorSql, "closedIntroOccurrenceExists('o')")
     && str_contains($denominatorSql, "supersededOccurrenceExists('o')") && str_contains($numeratorSql, "supersededOccurrenceExists('o')"),
     'The numerator and denominator must share the same all-time distinct-intro population');
@@ -87,7 +93,7 @@ $require(str_contains($snapshot, "o.outcome='delivered'"), 'Only delivered intro
 $require(str_contains($snapshot, "o.source<>'automatic_completion'"), 'Automatic completion alone must be excluded');
 $require(str_contains($snapshot, 'booking_request.intro_rebooked'), 'A superseded rebooked introduction must be excluded');
 $require(str_contains($snapshot, 'scc.intro_ends_at_utc<>sc.ends_at_utc') && str_contains($snapshot, 'po.occurred_at<>pc.ends_at_utc'), 'Superseded occurrences must be compared by occurrence identity and evidence end');
-$require(!str_contains($snapshot, 'booking_request.intro_rescheduled'), 'Reschedule eligibility must not use the audit timestamp as an occurrence proxy');
+$require(!str_contains($snapshot, 'booking_request.intro_rescheduled') && str_contains($evidence, 'booking_request.intro_rescheduled'), 'Only the occurrence evidence service may use the audited reschedule boundary');
 $require(str_contains($snapshot, "pe.record_model='canonical_student_course_v1'"), 'Only a canonical enrolment is conversion evidence');
 $require(str_contains($snapshot, 'booking_allocation_offers') && str_contains($snapshot, 'accepted_service_arrangements'), 'Coordination must use the authoritative awaiting predicate');
 $require(str_contains($snapshot, "po.state='pending' AND po.active_slot=1"), 'Only a live pending offer counts as awaiting the Teacher');
@@ -225,6 +231,8 @@ $require(str_contains($runtimeTest, 'scheduled_today') && str_contains($runtimeT
 $require(str_contains($runtimeTest, 'the first Term creation must commit through the authority') && str_contains($runtimeTest, 'a changed Term evidence reference must be refused') && str_contains($runtimeTest, 'a changed Term evidence instant must be refused'), 'The runtime regression must prove real-authority Term replay and changed-payload refusal');
 $require(str_contains($runtimeTest, 'enrolment_identity_roots') && str_contains($runtimeTest, 'accepted_service_arrangements'), 'The runtime fixture must supply the identity root and canonical arrangement required by the authorities');
 $require(str_contains($runtimeTest, 'dzn_snapshot_meet_attendance') && str_contains($runtimeTest, 'meet_participant_sessions') && str_contains($runtimeTest, 'administrator_completion'), 'The runtime must prove administrator completion needs independent Meet attendance evidence');
+$require(str_contains($runtimeTest, 'reconnectSegments') && str_contains($runtimeTest, 'ten-minute reconnect segments'), 'The runtime must prove reconnect segments total the canonical threshold');
+$require(str_contains($runtimeTest, 'oldConferenceStart') && str_contains($runtimeTest, 'previous_starts_at_utc') && str_contains($runtimeTest, 'booking_request.intro_rescheduled'), 'The runtime must prove an earlier conference cannot qualify the replacement occurrence');
 $require(str_contains($runtimeTest, 'dzn_snapshot_cancellation') && str_contains($runtimeTest, 'booking_request_cancellations') && str_contains($runtimeTest, 'followed by cancellation'), 'The runtime must prove a delivered outcome followed by cancellation leaves both counts');
 $require(str_contains($runtimeTest, 'legacy link through the continuation case alone'), 'The runtime must prove a case-only legacy link is excluded');
 $require(str_contains($agents, 'academy-dashboard-shell-contract.php') && str_contains($agents, 'academy-dashboard-shell-unit.php'), 'AGENTS §6 must record the new gate entries');

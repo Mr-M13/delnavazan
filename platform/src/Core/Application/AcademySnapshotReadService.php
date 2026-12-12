@@ -140,11 +140,15 @@ final class AcademySnapshotReadService {
     public static function renewalState(string $endsAtUtc, \DateTimeImmutable $now, ?\DateTimeZone $zone = null): array {
         try {
             $zone ??= AcademyClock::timezone();
-            $end = (new \DateTimeImmutable($endsAtUtc, new \DateTimeZone('UTC')))
-                ->setTimezone($zone)
-                ->setTime(0, 0, 0);
+            $end = new \DateTimeImmutable($endsAtUtc, new \DateTimeZone('UTC'));
             $today = $now->setTimezone($zone)->setTime(0, 0, 0);
-            $days = (int) $today->diff($end)->format('%r%a');
+            $endDay = $end->setTimezone($zone)->setTime(0, 0, 0);
+            $days = (int) $today->diff($endDay)->format('%r%a');
+            // The instant decides closure. A Term ending later today is still open;
+            // at or after its exact end it is closed even before local midnight.
+            if ($now >= $end) {
+                return array('key' => 'closed', 'label' => 'Closed / overdue', 'visible' => false, 'days' => $days);
+            }
         } catch (\Throwable) {
             return array('key' => 'none', 'label' => '', 'visible' => false, 'days' => null);
         }
@@ -314,29 +318,29 @@ final class AcademySnapshotReadService {
             array($nowUtc)
         );
         // The denominator is every delivered, attended intro with authoritative
-        // non-automatic evidence. It deliberately does not join post_intro_preparations:
+        // non-automatic evidence. It deliberately does not require a preparation row:
         // an attended intro whose continuation row was never created is still attended.
+        // An intro linked only to a legacy Enrolment is excluded unless it also carries
+        // the canonical payment + same-intro enrolment lineage.
         $denominator = $this->scalar(
             "SELECT COUNT(DISTINCT r.id) FROM {$p}booking_request_intro_outcomes o
              INNER JOIN {$p}booking_requests r ON r.id=o.booking_request_id
               WHERE r.privacy_erased_at IS NULL
                 AND o.outcome='delivered'
                 AND o.source<>'' AND o.source<>'automatic_completion'
+                AND (
+                    NOT " . $this->legacyEnrolmentLinkExists('o') . "
+                    OR " . $this->canonicalPaidEnrolmentExists('o') . "
+                )
                 AND " . $this->supersededOccurrenceExists('o')
         );
         $numerator = $this->scalar(
             "SELECT COUNT(DISTINCT r.id) FROM {$p}booking_request_intro_outcomes o
              INNER JOIN {$p}booking_requests r ON r.id=o.booking_request_id
-             INNER JOIN {$p}post_intro_preparations p ON p.booking_request_id=o.booking_request_id
               WHERE r.privacy_erased_at IS NULL
                 AND o.outcome='delivered'
                 AND o.source<>'' AND o.source<>'automatic_completion'
-                AND p.state IN ('payment_received','activated')
-                AND EXISTS (SELECT 1 FROM {$p}enrolments e
-                             WHERE e.id=p.enrolment_id
-                               AND e.archived_at IS NULL
-                               AND e.record_model='canonical_student_course_v1'
-                               AND e.status='canonical')
+                AND " . $this->canonicalPaidEnrolmentExists('o') . "
                 AND " . $this->supersededOccurrenceExists('o')
         );
         // Enrolled is the commercial count, not the conversion numerator: a paid
@@ -345,15 +349,9 @@ final class AcademySnapshotReadService {
         $enrolled = $this->scalar(
             "SELECT COUNT(DISTINCT r.id) FROM {$p}booking_request_intro_outcomes o
              INNER JOIN {$p}booking_requests r ON r.id=o.booking_request_id
-             INNER JOIN {$p}post_intro_preparations p ON p.booking_request_id=o.booking_request_id
               WHERE r.privacy_erased_at IS NULL
                 AND o.outcome='delivered'
-                AND p.state IN ('payment_received','activated')
-                AND EXISTS (SELECT 1 FROM {$p}enrolments e
-                             WHERE e.id=p.enrolment_id
-                               AND e.archived_at IS NULL
-                               AND e.record_model='canonical_student_course_v1'
-                               AND e.status='canonical')"
+                AND " . $this->canonicalPaidEnrolmentExists('o')
         );
 
         $rate = self::conversionPercentage($numerator, $denominator);
@@ -532,11 +530,53 @@ final class AcademySnapshotReadService {
                 )";
     }
 
+    /** Whether the intro's preparation or continuation case points at a legacy Enrolment. */
+    private function legacyEnrolmentLinkExists(string $outcomeAlias): string {
+        global $wpdb;
+        $p = $wpdb->prefix . 'dzn_';
+        return "EXISTS (
+                    SELECT 1 FROM {$p}post_intro_preparations lp
+                    INNER JOIN {$p}enrolments le ON le.id=lp.enrolment_id
+                     WHERE lp.booking_request_id={$outcomeAlias}.booking_request_id
+                       AND COALESCE(le.record_model,'legacy_phase1')='legacy_phase1'
+                )
+                OR EXISTS (
+                    SELECT 1 FROM {$p}canonical_continuation_cases lcc
+                    INNER JOIN {$p}lessons lcl ON lcl.id=lcc.intro_lesson_id AND lcl.booking_request_id={$outcomeAlias}.booking_request_id
+                    INNER JOIN {$p}enrolments lce ON lce.id=lcc.enrolment_id
+                     WHERE COALESCE(lce.record_model,'legacy_phase1')='legacy_phase1'
+                )";
+    }
+
     /**
-     * A rebooked introduction, or an occurrence that was rescheduled after it ended,
-     * is superseded. A reschedule before the occurrence end moves the same confirmation
-     * and the later outcome belongs to the replacement occurrence, so it stays eligible.
-     * The replacement occurrence of a rebook is a new request with its own evidence.
+     * The authoritative same-intro payment lineage: the preparation is received/activated,
+     * its continuation case owns the canonical Enrolment, and that case's introductory
+     * Lesson is the outcome's booking request. A paid preparation pointing at an unrelated
+     * Enrolment does not satisfy this.
+     */
+    private function canonicalPaidEnrolmentExists(string $outcomeAlias): string {
+        global $wpdb;
+        $p = $wpdb->prefix . 'dzn_';
+        return "EXISTS (
+                    SELECT 1 FROM {$p}post_intro_preparations pp
+                    INNER JOIN {$p}enrolments pe ON pe.id=pp.enrolment_id AND pe.archived_at IS NULL
+                    INNER JOIN {$p}canonical_continuation_cases pcc ON pcc.id=pp.continuation_case_id
+                    INNER JOIN {$p}lessons pcl ON pcl.id=pcc.intro_lesson_id AND pcl.booking_request_id={$outcomeAlias}.booking_request_id
+                     WHERE pp.booking_request_id={$outcomeAlias}.booking_request_id
+                       AND pp.state IN ('payment_received','activated')
+                       AND pe.record_model='canonical_student_course_v1'
+                       AND pe.status='canonical'
+                       AND pcc.enrolment_id=pe.id
+                )";
+    }
+
+    /**
+     * A rebooked introduction, or an occurrence whose continuation case no longer matches
+     * the current confirmation, is superseded. Provider, Teacher and administrative
+     * outcomes also carry the scheduled occurrence end, so compare that end with the
+     * current confirmation. Administrator completion records the action instant, so it is
+     * judged by the continuation case identity instead. The replacement occurrence of a
+     * rebook is a new request with its own evidence.
      */
     private function supersededOccurrenceExists(string $alias): string {
         global $wpdb;
@@ -548,11 +588,19 @@ final class AcademySnapshotReadService {
                        AND ae.event_type='booking_request.intro_rebooked'
                 )
                 AND NOT EXISTS (
-                    SELECT 1 FROM {$p}platform_audit_events rs
-                     WHERE rs.aggregate_type='booking_request'
-                       AND rs.aggregate_id={$alias}.booking_request_id
-                       AND rs.event_type='booking_request.intro_rescheduled'
-                       AND rs.occurred_at>{$alias}.occurred_at
+                    SELECT 1 FROM {$p}booking_request_intro_outcomes so
+                    INNER JOIN {$p}post_intro_preparations sp ON sp.booking_request_id=so.booking_request_id
+                    INNER JOIN {$p}canonical_continuation_cases scc ON scc.id=sp.continuation_case_id
+                    INNER JOIN {$p}booking_request_confirmations sc ON sc.id=so.confirmation_id
+                     WHERE so.id={$alias}.id
+                       AND (scc.intro_starts_at_utc<>sc.starts_at_utc OR scc.intro_ends_at_utc<>sc.ends_at_utc)
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM {$p}booking_request_intro_outcomes po
+                    INNER JOIN {$p}booking_request_confirmations pc ON pc.id=po.confirmation_id
+                     WHERE po.id={$alias}.id
+                       AND po.source IN ('provider_evidence','teacher_portal','admin')
+                       AND po.occurred_at<>pc.ends_at_utc
                 )";
     }
 

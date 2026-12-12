@@ -23,6 +23,7 @@ use Delnavazan\Platform\Core\Application\AcademyQuickActionService;
 use Delnavazan\Platform\Core\Application\AcademySnapshotReadService;
 use Delnavazan\Platform\Core\Application\AcademyTableSort;
 use Delnavazan\Platform\Core\Application\CanonicalStandardClassCreationService;
+use Delnavazan\Platform\Core\Application\CanonicalTermIdempotency;
 
 $expect = static function (bool $ok, string $message): void {
     if (!$ok) throw new RuntimeException($message);
@@ -98,10 +99,15 @@ $expect($label(8)['key'] !== $label(7)['key'], 'The bands must be mutually exclu
 $now = new DateTimeImmutable('2026-12-12 09:00:00', new DateTimeZone('UTC'));
 $expect(AcademySnapshotReadService::renewalState('2026-12-19 13:00:00', $now)['days'] === 7, 'The end date must be measured in Brisbane local days');
 $expect(AcademySnapshotReadService::renewalState('2026-12-20 13:00:00', $now)['key'] === 'almost_ending', 'A Term ending 8 local days out is almost ending');
-$expect(AcademySnapshotReadService::renewalState('2026-12-12 13:00:00', $now)['key'] === 'ending', 'A Term ending today is ending');
+$expect(AcademySnapshotReadService::renewalState('2026-12-12 13:00:00', $now)['key'] === 'ending', 'A Term ending later today is ending');
 $expect(AcademySnapshotReadService::renewalState('2026-12-11 13:00:00', $now)['key'] === 'closed', 'A Term ended yesterday is closed');
-$afterSameDayEnd = new DateTimeImmutable('2026-12-12 14:00:00', new DateTimeZone('UTC'));
-$expect(AcademySnapshotReadService::renewalState('2026-12-12 13:00:00', $afterSameDayEnd)['key'] === 'closed', 'The same-day end instant must flip to closed after local midnight');
+$sameDayEnd = '2026-12-12 05:00:00';
+$beforeSameDayEnd = new DateTimeImmutable('2026-12-12 04:00:00', new DateTimeZone('UTC'));
+$atSameDayEnd = new DateTimeImmutable('2026-12-12 05:00:00', new DateTimeZone('UTC'));
+$afterSameDayEnd = new DateTimeImmutable('2026-12-12 05:30:00', new DateTimeZone('UTC'));
+$expect(AcademySnapshotReadService::renewalState($sameDayEnd, $beforeSameDayEnd)['key'] === 'ending', 'A Term is ending before its same-day end instant');
+$expect(AcademySnapshotReadService::renewalState($sameDayEnd, $atSameDayEnd)['key'] === 'closed', 'A Term is closed exactly at its end instant');
+$expect(AcademySnapshotReadService::renewalState($sameDayEnd, $afterSameDayEnd)['key'] === 'closed', 'A Term is closed after its same-day end instant');
 
 // 5. The conversion denominator excludes automatic completion and non-delivery.
 $expect(AcademySnapshotReadService::conversionEligibleOutcome('delivered', 'provider_evidence'), 'Provider delivery evidence must qualify');
@@ -185,8 +191,23 @@ final class DznAcademySnapshotFakeWpdb {
             'command_domain' => 'canonical_term_v1',
             'operation' => 'create',
             'enrolment_id' => 42,
+            'expected_term_id' => null,
+            'expected_from_state' => null,
             'result_term_id' => 999,
             'result_state' => 'authorised',
+            'command_payload_digest' => CanonicalTermIdempotency::payloadDigest(array(
+                'domain' => 'canonical_term_v1',
+                'operation' => 'create',
+                'enrolment_id' => 42,
+                'facts' => array(
+                    'expected_latest_term_id' => null,
+                    'expected_latest_state' => null,
+                    'reason_code' => 'canonical_term_created',
+                    'evidence_channel' => 'staff_record',
+                    'evidence_reference_digest' => CanonicalTermIdempotency::evidenceDigest('academy-create-term:42:runtime-term-replay'),
+                    'evidence_at' => '2020-01-01 00:00:00',
+                ),
+            )),
         );
         $this->termRow = (object) array('id' => 999, 'enrolment_id' => 42, 'lifecycle_state' => 'authorised');
     }
@@ -200,8 +221,9 @@ final class DznAcademySnapshotFakeWpdb {
         if (str_contains($sql, 'c.ends_at_utc>=')) return 3;
         if (str_contains($sql, 'c.starts_at_utc>=')) return 1;
         if (str_contains($sql, 'COALESCE(cr.expires_at')) return 4;
-        if (str_contains($sql, 'post_intro_preparations') && str_contains($sql, "p.state IN ('payment_received','activated')")) return 1;
-        if (str_contains($sql, "o.source<>'automatic_completion'")) return 2;
+        if (str_contains($sql, 'post_intro_preparations lp')) return 2;
+        if (str_contains($sql, "o.source<>'automatic_completion'")) return 1;
+        if (str_contains($sql, 'post_intro_preparations pp')) return 1;
         return 0;
     }
 
@@ -239,13 +261,17 @@ $findQuery = static function (callable $match) use ($queries): string {
     foreach ($queries as $query) if ($match($query)) return $query;
     return '';
 };
-$denominatorSql = $findQuery(static fn(string $sql): bool => str_contains($sql, "o.source<>'automatic_completion'") && !str_contains($sql, 'post_intro_preparations'));
-$expect($denominatorSql !== '' && str_contains($denominatorSql, 'COUNT(DISTINCT r.id)'), 'The denominator must count distinct attended intros without a preparation join');
-$expect($denominatorSql !== '' && str_contains($denominatorSql, "o.outcome='delivered'"), 'The denominator must keep delivered evidence');
-$numeratorSql = $findQuery(static fn(string $sql): bool => str_contains($sql, 'post_intro_preparations') && str_contains($sql, "p.state IN ('payment_received','activated')") && str_contains($sql, "o.source<>'automatic_completion'"));
+$denominatorSql = $findQuery(static fn(string $sql): bool => str_contains($sql, "o.source<>'automatic_completion'") && str_contains($sql, 'post_intro_preparations lp'));
+$expect($denominatorSql !== '' && str_contains($denominatorSql, 'COUNT(DISTINCT r.id)'), 'The denominator must count distinct attended intros');
+$expect($denominatorSql !== '' && str_contains($denominatorSql, "le.record_model") && str_contains($denominatorSql, 'legacy_phase1'), 'The denominator must identify the legacy Enrolment link');
+$expect($denominatorSql !== '' && str_contains($denominatorSql, 'post_intro_preparations pp'), 'A legacy-linked intro may qualify only through canonical payment lineage');
+$numeratorSql = $findQuery(static fn(string $sql): bool => str_contains($sql, "o.source<>'automatic_completion'") && str_contains($sql, 'post_intro_preparations pp') && !str_contains($sql, 'post_intro_preparations lp'));
 $expect($numeratorSql !== '' && str_contains($numeratorSql, 'COUNT(DISTINCT r.id)'), 'The numerator must count distinct paid intros');
-$expect($numeratorSql !== '' && str_contains($numeratorSql, 'e.id=p.enrolment_id') && !str_contains($numeratorSql, 'accepted_service_arrangements'), 'The numerator must link the same intro to a canonical enrolment');
-$expect($numeratorSql !== '' && str_contains($numeratorSql, 'booking_request.intro_rescheduled'), 'The numerator must exclude an ordinary rescheduled occurrence');
+$expect($numeratorSql !== '' && str_contains($numeratorSql, 'pcc.enrolment_id=pe.id'), 'The numerator must require the case-owned canonical Enrolment');
+$expect($numeratorSql !== '' && str_contains($numeratorSql, 'pcl.booking_request_id=o.booking_request_id'), 'The numerator must link the case lesson to the same intro');
+$expect($numeratorSql !== '' && str_contains($numeratorSql, "pp.state IN ('payment_received','activated')"), 'The numerator must require received or activated payment');
+$expect($numeratorSql !== '' && str_contains($numeratorSql, 'canonical_continuation_cases scc') && str_contains($numeratorSql, 'scc.intro_ends_at_utc<>sc.ends_at_utc'), 'The numerator must compare the staged occurrence with the current confirmation');
+$expect($numeratorSql !== '' && str_contains($numeratorSql, 'po.occurred_at<>pc.ends_at_utc'), 'Provider-style outcome occurrence ends must be compared with the current confirmation');
 $coordinationSql = $findQuery(static fn(string $sql): bool => str_contains($sql, 'booking_allocation_offers') && str_contains($sql, 'COUNT(*)'));
 $expect($coordinationSql !== '' && str_contains($coordinationSql, 'booking_request_confirmations ac') && str_contains($coordinationSql, 'NOT EXISTS'), 'Coordination must exclude any request that already has a confirmation');
 $confirmedSql = $findQuery(static fn(string $sql): bool => str_contains($sql, 'c.ends_at_utc>='));
@@ -264,5 +290,29 @@ $termReplay = (new AcademyQuickActionService())->createTerm(array(
 $expect((int) $termReplay['term_id'] === 999, 'A Term replay must return the original Term');
 $expect(!empty($termReplay['idempotent']), 'A Term replay must identify itself as idempotent');
 $expect(str_contains($termReplay['message'], 'already created'), 'A Term replay must keep the original result message honest');
+
+$changedReference = null;
+try {
+    (new AcademyQuickActionService())->createTerm(array(
+        'enrolment_id' => 42,
+        'evidence_reference' => 'changed-term-reference',
+        'evidence_at' => '2020-01-01 00:00:00',
+    ), '00000000-0000-4000-8000-000000000000');
+} catch (\Throwable $error) {
+    $changedReference = $error;
+}
+$expect($changedReference !== null && $changedReference->getMessage() === 'Idempotency conflict', 'A changed evidence reference under the same key must be refused');
+
+$changedTime = null;
+try {
+    (new AcademyQuickActionService())->createTerm(array(
+        'enrolment_id' => 42,
+        'evidence_reference' => 'runtime-term-replay',
+        'evidence_at' => '2020-01-02 00:00:00',
+    ), '00000000-0000-4000-8000-000000000000');
+} catch (\Throwable $error) {
+    $changedTime = $error;
+}
+$expect($changedTime !== null && $changedTime->getMessage() === 'Idempotency conflict', 'A changed evidence instant under the same key must be refused');
 
 echo "Academy dashboard shell unit passed\n";

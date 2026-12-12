@@ -102,7 +102,7 @@ final class AcademyQuickActionService {
         // A retry after a lost response must return the original Term. The first attempt
         // moved the latest Term to authorised, so deriving the expected position again
         // would otherwise refuse before the authority can replay its command.
-        $replay = $this->existingTermCreation($enrolmentId, $idempotencyKey);
+        $replay = $this->existingTermCreation($enrolmentId, $idempotencyKey, $reference, $evidenceAt);
         if ($replay !== null) {
             $replay['message'] = 'Term ' . Identifier::reference('DZN-TRM-', (int) $replay['term_id'])
                 . ' was already created; the original result is unchanged. Activation is a separate step.';
@@ -149,7 +149,7 @@ final class AcademyQuickActionService {
      *
      * @return array<string,mixed>|null
      */
-    private function existingTermCreation(int $enrolmentId, string $idempotencyKey): ?array {
+    private function existingTermCreation(int $enrolmentId, string $idempotencyKey, string $reference, string $evidenceAt): ?array {
         $repository = new CanonicalTermAuthorityRepository();
         $command = $repository->commandForDigest(CanonicalTermIdempotency::keyDigest($idempotencyKey));
         if (!$command) return null;
@@ -157,6 +157,25 @@ final class AcademyQuickActionService {
             || (string) $command->operation !== 'create'
             || (int) $command->enrolment_id !== $enrolmentId
             || (string) $command->result_state !== 'authorised') {
+            throw new \RuntimeException('Idempotency conflict');
+        }
+        // Rebuild the exact payload digest the authority recorded, using the durable
+        // expected position and the submitted evidence. A changed reference or evidence
+        // instant under the same key is a conflict, not a replay.
+        $expectedPayload = CanonicalTermIdempotency::payloadDigest(array(
+            'domain' => 'canonical_term_v1',
+            'operation' => 'create',
+            'enrolment_id' => $enrolmentId,
+            'facts' => array(
+                'expected_latest_term_id' => $command->expected_term_id === null ? null : (int) $command->expected_term_id,
+                'expected_latest_state' => $command->expected_from_state === null ? null : (string) $command->expected_from_state,
+                'reason_code' => 'canonical_term_created',
+                'evidence_channel' => 'staff_record',
+                'evidence_reference_digest' => CanonicalTermIdempotency::evidenceDigest('academy-create-term:' . $enrolmentId . ':' . $reference),
+                'evidence_at' => $evidenceAt,
+            ),
+        ));
+        if (!hash_equals((string) $command->command_payload_digest, $expectedPayload)) {
             throw new \RuntimeException('Idempotency conflict');
         }
         $termId = (int) $command->result_term_id;

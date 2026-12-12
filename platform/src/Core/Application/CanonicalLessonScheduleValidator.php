@@ -2,6 +2,7 @@
 namespace Delnavazan\Platform\Core\Application;
 
 use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalLessonAuthorityRepository,CanonicalLessonScheduleRepository};
+use Delnavazan\Platform\Portals\PortalReadQuery;
 
 /**
  * Single canonical hydration and integrity gate for a canonical Lesson's schedule aggregate.
@@ -28,12 +29,12 @@ final class CanonicalLessonScheduleValidator {
     public static function validForLesson(int $lessonId,?CanonicalLessonScheduleRepository $repository=null,?CanonicalLessonAuthorityRepository $lessons=null,bool $lock=false):bool{
         $repository??=new CanonicalLessonScheduleRepository();
         $lessons??=new CanonicalLessonAuthorityRepository();
-        $lesson=$lessons->lesson($lessonId,$lock);
+        $lesson=PortalReadQuery::guard(fn()=>$lessons->lesson($lessonId,$lock));
         if(!$lesson)return false;
-        $versions=$repository->versionsForLesson($lessonId,$lock);
-        $events=$repository->eventsForLesson($lessonId,$lock);
+        $versions=PortalReadQuery::guard(fn()=>$repository->versionsForLesson($lessonId,$lock));
+        $events=PortalReadQuery::guard(fn()=>$repository->eventsForLesson($lessonId,$lock));
         $latest=$versions?$versions[count($versions)-1]:null;
-        $assignment=$latest?$lessons->assignmentById((int)$latest->teacher_assignment_id,$lock):null;
+        $assignment=$latest?PortalReadQuery::guard(fn()=>$lessons->assignmentById((int)$latest->teacher_assignment_id,$lock)):null;
         return self::valid($lesson,$versions,$events,$assignment);
     }
 

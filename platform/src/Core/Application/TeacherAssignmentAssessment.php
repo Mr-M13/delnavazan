@@ -3,6 +3,7 @@ namespace Delnavazan\Platform\Core\Application;
 
 use Delnavazan\Platform\Core\Infrastructure\Repository\TeacherAssignmentRepository;
 use Delnavazan\Platform\Core\Infrastructure\Repository\EnrolmentConversionRepository;
+use Delnavazan\Platform\Portals\PortalReadQuery;
 
 /** Pure structural checks for Assignment readiness and replay integrity. */
 final class TeacherAssignmentAssessment {
@@ -89,19 +90,19 @@ final class TeacherAssignmentAssessment {
             if ($assignment->state === 'assigned') $current++;
             if ($previousAssignment === null) {
                 if ($assignment->assignment_origin !== 'initial_final_arrangement' || $assignment->predecessor_assignment_id !== null || (int) ($assignment->source_accepted_service_arrangement_id ?? 0) < 1) { $failure = 'initial_origin'; return false; }
-                $source = $repository->initialSource($enrolmentId, false);
-                $events = $repository->events((int) $assignment->id);
+                $source = PortalReadQuery::guard(fn() => $repository->initialSource($enrolmentId, false));
+                $events = PortalReadQuery::guard(fn() => $repository->events((int) $assignment->id));
                 if (!$source || !self::validInitialSource($source) || !$events || (int) $events[0]->source_accepted_service_arrangement_id !== (int) $source['arrangement']->id || (int) $events[0]->source_assent_snapshot_id !== (int) $source['version']->source_assent_snapshot_id || (int) $events[0]->source_assent_id !== (int) $source['version']->source_assent_id) { $failure = 'initial_source'; return false; }
                 $reference = (string) $source['arrangement']->uid . ':' . (string) $source['version']->source_assent_uid . ':' . (string) $source['version']->source_assent_version;
                 if (!hash_equals(TeacherAssignmentIdempotency::evidenceDigest($reference), (string) $events[0]->evidence_reference_digest)) { $failure = 'initial_evidence'; return false; }
             } else {
                 if ($assignment->assignment_origin !== 'replacement_agreement' || (int) $assignment->predecessor_assignment_id !== (int) $previousAssignment->id || $assignment->source_accepted_service_arrangement_id !== null || $previousAssignment->state !== 'replaced') { $failure = 'replacement_origin'; return false; }
-                $predecessorEvents = $repository->events((int) $previousAssignment->id); $successorEvents = $repository->events((int) $assignment->id);
+                $predecessorEvents = PortalReadQuery::guard(fn() => $repository->events((int) $previousAssignment->id)); $successorEvents = PortalReadQuery::guard(fn() => $repository->events((int) $assignment->id));
                 $terminal = $predecessorEvents ? end($predecessorEvents) : null; $origin = $successorEvents[0] ?? null;
                 if (!$terminal || !$origin || $terminal->event_kind !== 'replaced' || (int) $origin->predecessor_assignment_id !== (int) $previousAssignment->id) { $failure = 'replacement_chain'; return false; }
                 foreach (array('evidence_route', 'evidence_basis', 'evidence_channel', 'evidence_reference_digest', 'evidence_at', 'occurred_at', 'recorded_at', 'recorded_by') as $field) if ((string) $terminal->{$field} !== (string) $origin->{$field}) { $failure = 'replacement_evidence'; return false; }
             }
-            $assignmentEvents = $repository->events((int) $assignment->id);
+            $assignmentEvents = PortalReadQuery::guard(fn() => $repository->events((int) $assignment->id));
             if (!self::validEvents($assignmentEvents, $assignment) || (string) $assignmentEvents[0]->occurred_at !== (string) $assignment->assigned_at) { $failure = 'event_history'; return false; }
             if ($assignment->state !== 'assigned' && (string) end($assignmentEvents)->occurred_at !== (string) $assignment->terminated_at) { $failure = 'event_termination'; return false; }
             $previousAssignment = $assignment;

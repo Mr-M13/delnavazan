@@ -75,6 +75,24 @@ final class PortalAuthenticatedReadService {
         ));
     }
 
+    /**
+     * One Student enrolment whose canonical projection cannot be assembled is skipped, not fatal.
+     * As with a lesson or assignment skip the event carries correlation fields only: the denial and
+     * its reason are already persisted by PortalAccessPolicy, and no message or SQL may leak.
+     */
+    private static function skippedEnrolment(int $studentId, int $enrolmentId, \Throwable $error): void {
+        $timestamp = gmdate('c');
+        error_log('[dzn_portal_enrolment_skipped] ' . json_encode(array('kind' => 'enrolment', 'student_id' => $studentId, 'enrolment_id' => $enrolmentId, 'severity' => 'warning', 'timestamp' => $timestamp, 'exception_class' => get_class($error))));
+        do_action('dzn_portal_enrolment_skipped', array(
+            'kind' => 'enrolment',
+            'student_id' => $studentId,
+            'enrolment_id' => $enrolmentId,
+            'severity' => 'warning',
+            'timestamp' => $timestamp,
+            'exception_class' => get_class($error),
+        ));
+    }
+
     public function student(): array {
         $principal = $this->principals->resolve('student');
         $lessons = $this->lessonsFor('student', (int) $principal['id'], $principal);
@@ -134,12 +152,12 @@ final class PortalAuthenticatedReadService {
                      FROM {$p}lessons WHERE term_id=%d AND record_model='canonical_term_lesson_v1' AND archived_at IS NULL",
                     $termId
                 ) );
-                if ( $wpdb->last_error !== '' ) throw new \InvalidArgumentException('portal_upstream_aggregate_invalid');
+                if ( $wpdb->last_error !== '' ) throw new PortalReadFailure();
                 $total = (int) ( $row->total ?? 0 );
                 $completed = (int) ( $row->completed ?? 0 );
                 $cancelled = (int) ( $row->cancelled ?? 0 );
                 $termRow = $wpdb->get_row( $wpdb->prepare( "SELECT sequence_number FROM {$p}terms WHERE id=%d", $termId ) );
-                if ( $wpdb->last_error !== '' ) throw new \InvalidArgumentException( 'portal_upstream_aggregate_invalid' );
+                if ( $wpdb->last_error !== '' ) throw new PortalReadFailure();
                 $cache[ $termId ] = array( 'total' => $total, 'completed' => $completed, 'cancelled' => $cancelled, 'remaining' => max( 0, $total - $completed - $cancelled ), 'sequence' => (int) ( $termRow->sequence_number ?? 0 ), 'replacement' => null );
                 // The Student-visible replacement allowance is owned by the Term allocation
                 // authority. The Teacher needs the same authoritative balance to avoid showing a
@@ -188,7 +206,7 @@ final class PortalAuthenticatedReadService {
              ORDER BY r.proposed_starts_at_utc,r.id LIMIT 20",
             $studentId
         ) );
-        if ( $wpdb->last_error !== '' ) throw new \InvalidArgumentException('portal_upstream_aggregate_invalid');
+        if ( $wpdb->last_error !== '' ) throw new PortalReadFailure();
         $result = array();
         foreach ( (array) $rows as $row ) {
             $result[] = array(
@@ -220,7 +238,8 @@ final class PortalAuthenticatedReadService {
              WHERE id=%d AND status='active' AND archived_at IS NULL",
             $studentId
         ), ARRAY_A);
-        if (!is_array($row) || $wpdb->last_error !== '') throw new \InvalidArgumentException('portal_upstream_aggregate_invalid');
+        if ($wpdb->last_error !== '') throw new PortalReadFailure();
+        if (!is_array($row)) throw new \InvalidArgumentException('portal_upstream_aggregate_invalid');
         return array(
             'full_name' => (string) ($row['display_name'] ?? ''),
             'email' => (string) ($row['email'] ?? ''),
@@ -375,7 +394,17 @@ final class PortalAuthenticatedReadService {
             )
         );
         self::assertDbRead();
-        foreach ((array) $legacyIds as $id) $rows[] = $this->legacyLessonFor($kind, (int) $id, $principalId);
+        foreach ((array) $legacyIds as $id) {
+            try {
+                $rows[] = $this->legacyLessonFor($kind, (int) $id, $principalId);
+            } catch (\InvalidArgumentException $error) {
+                // An imported legacy class that fails its read-only projection is a data anomaly,
+                // not a portal outage. As with a canonical lesson, skip only that row and keep the
+                // rest of the schedule visible; a genuine SELECT failure still surfaces below.
+                self::assertDbRead();
+                self::skippedLesson($kind, (int) $id, $error);
+            }
+        }
         usort($rows, static fn(array $a, array $b): int => strcmp((string) $a['starts_at_utc'], (string) $b['starts_at_utc']));
         return $rows;
     }
@@ -390,7 +419,8 @@ final class PortalAuthenticatedReadService {
             $lessonId,
             $principalId
         ));
-        if (!$row || $wpdb->last_error !== '') throw new \InvalidArgumentException('portal_object_not_portal_visible');
+        if ($wpdb->last_error !== '') throw new PortalReadFailure();
+        if (!$row) throw new \InvalidArgumentException('portal_object_not_portal_visible');
         if ((int) $row->id < 1 || (int) $row->schedule_id < 1 || trim((string) $row->starts_at_utc) === '' || trim((string) $row->ends_at_utc) === '' || trim((string) $row->schedule_timezone) === '') throw new \InvalidArgumentException('portal_upstream_aggregate_invalid');
         $introDelivered = IntroLessonOutcomeProjection::isDelivered(
             'legacy_phase1',
@@ -442,13 +472,21 @@ final class PortalAuthenticatedReadService {
         self::assertDbRead();
         $rows = array();
         foreach ((array) $ids as $id) {
-            $model = (string) $wpdb->get_var($wpdb->prepare("SELECT record_model FROM {$table} WHERE id=%d", (int) $id));
-            self::assertDbRead();
-            if ($model === 'legacy_phase1') {
-                $rows[] = $this->legacyEnrolmentFor($studentId, (int) $id);
-                continue;
+            try {
+                $model = (string) $wpdb->get_var($wpdb->prepare("SELECT record_model FROM {$table} WHERE id=%d", (int) $id));
+                self::assertDbRead();
+                if ($model === 'legacy_phase1') {
+                    $rows[] = $this->legacyEnrolmentFor($studentId, (int) $id);
+                    continue;
+                }
+                $rows[] = PortalAccessPolicy::assertObject('student_portal', 'enrolment', (int) $id, $principal, null, $this->principals);
+            } catch (\InvalidArgumentException $error) {
+                // A single unprojectable enrolment must not blank the Student portal. Skip it and
+                // name it in the skip event; a genuine SELECT failure is still re-checked below
+                // and surfaced rather than normalised into an apparently empty list.
+                self::assertDbRead();
+                self::skippedEnrolment($studentId, (int) $id, $error);
             }
-            $rows[] = PortalAccessPolicy::assertObject('student_portal', 'enrolment', (int) $id, $principal, null, $this->principals);
         }
         return $rows;
     }
@@ -475,7 +513,8 @@ final class PortalAuthenticatedReadService {
             $enrolmentId,
             $studentId
         ));
-        if (!$row || $wpdb->last_error !== '') throw new \InvalidArgumentException('portal_upstream_aggregate_invalid');
+        if ($wpdb->last_error !== '') throw new PortalReadFailure();
+        if (!$row) throw new \InvalidArgumentException('portal_upstream_aggregate_invalid');
         $instrumentName = trim((string) ($row->instrument_name_fa ?? ''));
         if ($instrumentName === '') $instrumentName = trim((string) ($row->instrument_name_en ?? ''));
         $courseName = trim((string) ($row->course_name_fa ?? ''));

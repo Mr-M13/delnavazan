@@ -97,6 +97,35 @@ $check( 'unavailable join is not a disabled primary button', ! str_contains( $up
 $check( 'unavailable absence is not a disabled button', ! str_contains( $upcoming, "disabled><?php esc_html_e( 'اطلاع غیبت'" ) );
 $check( 'one unprojectable teacher assignment is skipped instead of blanking the portal', str_contains( $readService, 'private static function skippedAssignment(' ) && str_contains( $readService, "'dzn_portal_assignment_skipped'" ) );
 $check( 'a skipped teacher assignment re-checks the SELECT before normalising to empty', str_contains( $readService, "self::assertDbRead();\n                self::skippedAssignment(" ) );
+$check( 'one unprojectable student enrolment is skipped instead of blanking the portal', str_contains( $readService, 'private static function skippedEnrolment(' ) && str_contains( $readService, "'dzn_portal_enrolment_skipped'" ) );
+$check( 'a skipped student enrolment re-checks the SELECT before normalising to empty', str_contains( $readService, "self::assertDbRead();\n                self::skippedEnrolment(" ) );
+$check( 'one unprojectable legacy class is skipped instead of blanking the schedule', str_contains( $readService, 'An imported legacy class that fails its read-only projection' ) && str_contains( $readService, "self::skippedLesson(\$kind, (int) \$id, \$error);" ) );
+$policy = (string) file_get_contents( $root . '/platform/src/Portals/PortalOwnerPorts.php' );
+$readPorts = (string) file_get_contents( $root . '/platform/src/Core/Application/PortalOwnerReadPorts.php' );
+$studentPort = (string) file_get_contents( $root . '/platform/src/Core/Application/CanonicalStudentEnrolmentPortalReadPort.php' );
+$termAssessment = (string) file_get_contents( $root . '/platform/src/Core/Application/TermApplicabilityAssessment.php' );
+$scheduleValidator = (string) file_get_contents( $root . '/platform/src/Core/Application/CanonicalLessonScheduleValidator.php' );
+$deliveryValidator = (string) file_get_contents( $root . '/platform/src/Core/Application/CanonicalLessonDeliveryValidator.php' );
+$attendanceValidator = (string) file_get_contents( $root . '/platform/src/Core/Application/CanonicalAttendanceValidator.php' );
+$assignmentAssessment = (string) file_get_contents( $root . '/platform/src/Core/Application/TeacherAssignmentAssessment.php' );
+$scheduleRepository = (string) file_get_contents( $root . '/platform/src/Core/Infrastructure/Repository/CanonicalLessonScheduleRepository.php' );
+$assignmentRepository = (string) file_get_contents( $root . '/platform/src/Core/Infrastructure/Repository/TeacherAssignmentRepository.php' );
+$rescheduleRepository = (string) file_get_contents( $root . '/platform/src/Core/Infrastructure/Repository/LessonRescheduleRepository.php' );
+$conversionRepository = (string) file_get_contents( $root . '/platform/src/Core/Infrastructure/Repository/EnrolmentConversionRepository.php' );
+$authorityValidator = (string) file_get_contents( $root . '/platform/src/Core/Application/CanonicalLessonAuthorityValidator.php' );
+$check( 'a database failure is detected before the denial audit clears the error', str_contains( $policy, 'instanceof PortalReadFailure' ) && str_contains( $policy, 'self::deny(' ) );
+$check( 'a database failure survives the denial audit unchanged', str_contains( $policy, 'if($dbFailure)throw new PortalReadFailure();' ) && ! str_contains( $policy, 'throw $e;' . "\n" . '            if' ) );
+$check( 'canonical portal reads assert a clean database immediately after the read', substr_count( $readPorts, 'PortalReadQuery::guard(' ) >= 20 && substr_count( $studentPort, 'PortalReadQuery::guard(' ) >= 10 && substr_count( $termAssessment, 'PortalReadQuery::guard(' ) >= 3 );
+$check( 'a guarded portal read is never a static closure over $this', ! preg_match( '/PortalReadQuery::guard\( static fn[^\n]*\$this/', $readPorts ) && ! preg_match( '/PortalReadQuery::guard\( static fn[^\n]*\$this/', $studentPort ) );
+$check( 'the student term projection does not downgrade a database failure', str_contains( $studentPort, 'catch (\InvalidArgumentException | PortalReadFailure $error)' ) );
+$check( 'the row-level skips catch refusals only, never database failures', substr_count( $readService, 'catch (\InvalidArgumentException $error)' ) >= 4 && ! str_contains( $readService, 'catch (\PortalReadFailure' ) );
+$check( 'every validator read asserts a clean database before the next query', substr_count( $scheduleValidator, 'PortalReadQuery::guard(' ) >= 4 && substr_count( $deliveryValidator, 'PortalReadQuery::guard(' ) >= 7 && substr_count( $attendanceValidator, 'PortalReadQuery::guard(' ) >= 10 && substr_count( $assignmentAssessment, 'PortalReadQuery::guard(' ) >= 4 );
+$check( 'the schedule repository surfaces a failed version or event read with the controlled code', substr_count( $scheduleRepository, 'PortalReadQuery::assertClean();' ) >= 2 && ! str_contains( $scheduleRepository, 'Canonical schedule version read failed' ) && ! str_contains( $scheduleRepository, 'Canonical schedule event read failed' ) );
+
+$check( 'the assignment repository checks every SELECT before the next one', substr_count( $assignmentRepository, 'PortalReadQuery::assertClean();' ) >= 7 );
+$check( 'the reschedule repository checks every SELECT before the next one', substr_count( $rescheduleRepository, 'PortalReadQuery::assertClean();' ) >= 3 && ! str_contains( $rescheduleRepository, "'Reschedule read failed'" ) );
+$check( 'the conversion repository checks every SELECT before the next one', substr_count( $conversionRepository, 'PortalReadQuery::assertClean();' ) >= 8 );
+$check( 'the lesson authority validator guards every read of its aggregate', substr_count( $authorityValidator, 'PortalReadQuery::guard(' ) >= 9 );
 
 if ( $failures ) {
 	throw new RuntimeException( 'Portal truth contract failed: ' . implode( '; ', $failures ) );

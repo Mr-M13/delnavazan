@@ -155,10 +155,15 @@ final class AcademySnapshotReadService {
         return self::renewalLabelForDays($days) + array('days' => $days);
     }
 
-    /** Delivered is attendance evidence; automatic completion alone is not. */
-    public static function conversionEligibleOutcome(string $outcome, string $source): bool {
+    /**
+     * Delivered is attendance evidence; automatic completion alone is not, and an
+     * administrative completion starts the payment workflow rather than attendance.
+     * It qualifies only when the caller has found independent attendance evidence.
+     */
+    public static function conversionEligibleOutcome(string $outcome, string $source, bool $independentAttendance = false): bool {
         $source = trim($source);
-        return $outcome === 'delivered' && $source !== '' && $source !== 'automatic_completion';
+        if ($outcome !== 'delivered' || $source === '' || $source === 'automatic_completion') return false;
+        return $source !== 'administrator_completion' || $independentAttendance;
     }
 
     /**
@@ -328,8 +333,10 @@ final class AcademySnapshotReadService {
               WHERE r.privacy_erased_at IS NULL
                 AND o.outcome='delivered'
                 AND o.source<>'' AND o.source<>'automatic_completion'
+                AND (o.source<>'administrator_completion' OR " . $this->independentIntroAttendanceExists('o') . ")
+                AND NOT " . $this->closedIntroOccurrenceExists('o') . "
                 AND (
-                    NOT " . $this->legacyEnrolmentLinkExists('o') . "
+                    NOT (" . $this->legacyEnrolmentLinkExists('o') . ")
                     OR " . $this->canonicalPaidEnrolmentExists('o') . "
                 )
                 AND " . $this->supersededOccurrenceExists('o')
@@ -340,6 +347,8 @@ final class AcademySnapshotReadService {
               WHERE r.privacy_erased_at IS NULL
                 AND o.outcome='delivered'
                 AND o.source<>'' AND o.source<>'automatic_completion'
+                AND (o.source<>'administrator_completion' OR " . $this->independentIntroAttendanceExists('o') . ")
+                AND NOT " . $this->closedIntroOccurrenceExists('o') . "
                 AND " . $this->canonicalPaidEnrolmentExists('o') . "
                 AND " . $this->supersededOccurrenceExists('o')
         );
@@ -545,6 +554,84 @@ final class AcademySnapshotReadService {
                     INNER JOIN {$p}lessons lcl ON lcl.id=lcc.intro_lesson_id AND lcl.booking_request_id={$outcomeAlias}.booking_request_id
                     INNER JOIN {$p}enrolments lce ON lce.id=lcc.enrolment_id
                      WHERE COALESCE(lce.record_model,'legacy_phase1')='legacy_phase1'
+                )";
+    }
+
+    /**
+     * Independent attendance evidence for an administratively completed introduction.
+     *
+     * `administrator_completion` starts the payment workflow when an offline agreement is
+     * executed; it is not attendance. Only durable Google Meet participant sessions inside
+     * the same classroom occurrence qualify: two distinct non-liaison accounts present
+     * together for at least the locked attendance threshold. The intro outcome row itself
+     * is never evidence.
+     */
+    private function independentIntroAttendanceExists(string $outcomeAlias): string {
+        global $wpdb;
+        $p = $wpdb->prefix . 'dzn_';
+        $threshold = CanonicalAttendanceRule::THRESHOLD_SECONDS;
+        $pre = CanonicalAttendanceRule::PRE_GRACE_SECONDS;
+        $post = CanonicalAttendanceRule::POST_GRACE_SECONDS;
+        return "EXISTS (
+                    SELECT 1
+                      FROM {$p}meet_classrooms mc
+                      INNER JOIN {$p}booking_request_confirmations mcc ON mcc.id=mc.booking_confirmation_id
+                      INNER JOIN {$p}meet_conference_records mcr ON mcr.classroom_id=mc.id
+                      INNER JOIN {$p}meet_participant_sessions s1 ON s1.conference_record_id=mcr.id
+                      INNER JOIN {$p}meet_participant_sessions s2 ON s2.conference_record_id=mcr.id AND s2.id>s1.id
+                     WHERE mc.booking_confirmation_id={$outcomeAlias}.confirmation_id
+                       AND mc.lesson_id IS NULL
+                       AND mc.classroom_kind='booking_confirmation'
+                       AND mc.active_slot=1
+                       AND mc.classroom_state IN ('ready','rescheduled')
+                       AND mc.starts_at_utc=mcc.starts_at_utc
+                       AND mc.ends_at_utc=mcc.ends_at_utc
+                       AND s1.participant_account_digest<>''
+                       AND s2.participant_account_digest<>''
+                       AND s1.participant_account_digest<>s2.participant_account_digest
+                       AND s1.classroom_id=mc.id AND s2.classroom_id=mc.id
+                       AND s1.mapping_state<>'liaison'
+                       AND s2.mapping_state<>'liaison'
+                       AND s1.join_at_utc IS NOT NULL AND s1.leave_at_utc IS NOT NULL
+                       AND s2.join_at_utc IS NOT NULL AND s2.leave_at_utc IS NOT NULL
+                       AND s1.leave_at_utc>s1.join_at_utc
+                       AND s2.leave_at_utc>s2.join_at_utc
+                       AND LEAST(s1.leave_at_utc,s2.leave_at_utc,DATE_ADD(mcc.ends_at_utc, INTERVAL {$post} SECOND))
+                           >GREATEST(s1.join_at_utc,s2.join_at_utc,DATE_SUB(mcc.starts_at_utc, INTERVAL {$pre} SECOND))
+                       AND TIMESTAMPDIFF(SECOND,
+                               GREATEST(s1.join_at_utc,s2.join_at_utc,DATE_SUB(mcc.starts_at_utc, INTERVAL {$pre} SECOND)),
+                               LEAST(s1.leave_at_utc,s2.leave_at_utc,DATE_ADD(mcc.ends_at_utc, INTERVAL {$post} SECOND))
+                           )>={$threshold}
+                       AND NOT EXISTS (
+                           SELECT 1
+                             FROM {$p}canonical_attendance_participant_mappings lm
+                            WHERE lm.provider_code='google_meet'
+                              AND lm.participant_role='liaison'
+                              AND lm.state='verified'
+                              AND lm.revoked_at IS NULL
+                              AND lm.provider_account_digest IN (s1.participant_account_digest,s2.participant_account_digest)
+                       )
+                )";
+    }
+
+    /**
+     * A delivered outcome can survive a later cancellation or no-show closure. The
+     * closure rewrites the confirmation and request, so their current state — not the
+     * stale outcome, and not the append-only closure ledger — decides eligibility. A
+     * reversed no-show restores both states while keeping its ledger row.
+     */
+    private function closedIntroOccurrenceExists(string $outcomeAlias): string {
+        global $wpdb;
+        $p = $wpdb->prefix . 'dzn_';
+        return "EXISTS (
+                    SELECT 1
+                      FROM {$p}booking_request_confirmations cc
+                      INNER JOIN {$p}booking_requests cr ON cr.id=cc.booking_request_id
+                     WHERE cc.id={$outcomeAlias}.confirmation_id
+                       AND (
+                           cc.state='cancelled'
+                           OR (cr.lifecycle_status='closed' AND cr.resolution_state IN ('cancelled','student_no_show'))
+                       )
                 )";
     }
 

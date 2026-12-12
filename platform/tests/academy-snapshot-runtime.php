@@ -119,6 +119,22 @@ function dzn_snapshot_confirmation(int $requestId, array $slot, int $deliveryId,
     ));
 }
 
+function dzn_snapshot_delivery(int $requestId, int $deliveryId, int $requestedTimeId): void {
+    $now = gmdate('Y-m-d H:i:s');
+    dzn_snapshot_insert('booking_request_teacher_deliveries', array(
+        'id' => $deliveryId,
+        'uid' => dzn_snapshot_uid('delivery'),
+        'booking_request_id' => $requestId,
+        'requested_time_id' => $requestedTimeId,
+        'teacher_id' => 1,
+        'state' => 'confirmed',
+        'match_strength' => 'exact',
+        'created_at' => $now,
+        'updated_at' => $now,
+        'responded_at' => $now,
+    ));
+}
+
 function dzn_snapshot_outcome(int $requestId, int $confirmationId, string $outcome, string $source, string $occurredAt): int {
     $now = gmdate('Y-m-d H:i:s');
     return dzn_snapshot_insert('booking_request_intro_outcomes', array(
@@ -1053,6 +1069,7 @@ dzn_snapshot_assert($snapshot['read_health']['status'] === 'ok', 'snapshot read 
 ProviderEvidenceSystemActor::provision();
 $settleOldRequest = dzn_snapshot_request();
 $settleOldSlot = dzn_snapshot_slot($todayLocal->modify('-22 days'), '10:15:00');
+dzn_snapshot_delivery($settleOldRequest, 1032, 2032);
 $settleOldConfirmation = dzn_snapshot_confirmation($settleOldRequest, $settleOldSlot, 1032);
 $settleOldStart = strtotime($settleOldSlot['start'] . ' UTC');
 dzn_snapshot_audit($settleOldRequest, 'booking_request.intro_rescheduled', gmdate('Y-m-d H:i:s', $settleOldStart - 30 * 60), array(
@@ -1074,6 +1091,7 @@ dzn_snapshot_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$
 
 $settleReplacementRequest = dzn_snapshot_request();
 $settleReplacementSlot = dzn_snapshot_slot($todayLocal->modify('-23 days'), '10:15:00');
+dzn_snapshot_delivery($settleReplacementRequest, 1033, 2033);
 $settleReplacementConfirmation = dzn_snapshot_confirmation($settleReplacementRequest, $settleReplacementSlot, 1033);
 $settleReplacementStart = strtotime($settleReplacementSlot['start'] . ' UTC');
 dzn_snapshot_audit($settleReplacementRequest, 'booking_request.intro_rescheduled', gmdate('Y-m-d H:i:s', $settleReplacementStart - 30 * 60), array(
@@ -1096,6 +1114,7 @@ dzn_snapshot_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$
 // Teacher alone in one conference and student alone in another are not co-present.
 $settleSplitRequest = dzn_snapshot_request();
 $settleSplitSlot = dzn_snapshot_slot($todayLocal->modify('-24 days'), '10:15:00');
+dzn_snapshot_delivery($settleSplitRequest, 1034, 2034);
 $settleSplitConfirmation = dzn_snapshot_confirmation($settleSplitRequest, $settleSplitSlot, 1034);
 $settleSplitStart = strtotime($settleSplitSlot['start'] . ' UTC');
 $settleSplitSegment = array(

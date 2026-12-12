@@ -1,10 +1,11 @@
 # Academy Dashboard Redesign — Phase 1 architecture map
 
-Status: revised after re-verification — awaiting review (docs only, not merged)
+Status: revised (revision 3, owner decisions recorded) — awaiting review (docs only, not merged)
 Branch: `academy/dashboard-phase1-20261212`
 Base: `origin/main` @ `74202cf9`
 Revision: 2026-12-12 — rebook safety, atomic class cancellation, duplicate-class causes,
-unconfirmed coordination, and existing snapshot reads corrected against the code.
+unconfirmed coordination and existing snapshot reads corrected against the code; owner
+decisions recorded for Brisbane time, renewal labels and the all-time conversion rate.
 Session: academy-dashboard-phase1-20261212
 Date: 2026-12-12
 
@@ -149,8 +150,11 @@ completed-intro message is `post_intro_invitation`/`dzn_intro_completed_next_ste
 | Intro reminder | 24h before start | `IntroReminderWorker.php:17` |
 
 Golden hour is a canonical-lesson finance concern (`GoldenHourPolicyService`,
-`finance_golden_hour_details`); intro pricing never reads it. A "golden hour" column on new
-intros therefore needs a defined rule or must be omitted.
+`finance_golden_hour_details`); intro pricing never reads it. The owner decision is to reuse
+the existing global Iran golden-hour policy/projection for the intro column — the same rule
+already used for standard classes and Teacher availability — rather than create an
+intro-specific rule. The column shows the existing projection for the confirmed intro time; it
+does not become a second golden-hour authority.
 
 ### 3.6 Existing snapshot and conversion reads
 
@@ -180,18 +184,44 @@ them rather than add a second interpretation:
   treats submitted requests as awaiting or did-not-convert according to the preparation
   state.
 
-**Existing "Almost ending" is not "Needs renewal".** `terms_ending` is an active Term with
-`remaining <= 2` (allocation minus completed standard lessons) **or** `ends_at` within 14
-days. There is no three-week window and no final-week-plus-one-session rule. The snapshot may
-display this existing rule as "Almost ending"; a separate "Needs renewal" metric requires the
-owner decision in §11.1 and must not be presented as if the policy already exists.
+**Existing `terms_ending` is not the snapshot's "Almost ending".** `terms_ending` is an active
+Term with `remaining <= 2` (allocation minus completed standard lessons) **or** `ends_at`
+within 14 days. It stays untouched for the enrolment workspace until Phase 4 and is **not**
+the source of the new snapshot labels. The owner-approved snapshot boundaries are recorded in
+§3.7.
 
 `AcademyTabReadService::intros(300)` must **not** feed the snapshot. It applies the 300-row
 limit before classification, merges awaiting rows and drops converted rows (`:75`), so its
-counts describe a limited ledger, not the population. For any new conversion metric the
-numerator, eligible denominator, date boundary (Academy or WordPress timezone), permission
-and exclusions must be written down before implementation; until decision 7 in §11.1 is
-made, the dashboard shows counts, not a rate.
+counts describe a limited ledger, not the population.
+
+#### 3.6.1 Approved all-time conversion rate (owner decision, 2026-12-12)
+
+The snapshot conversion rate is a new **all-time, distinct-intro** calculation. The existing
+`conversionReport()` cohort report stays separate and unchanged; it is not reused as this
+rate.
+
+- **Unit:** one distinct canonical introductory record (the booking-request/intro identity),
+  not one per lesson, confirmation, schedule version or enrolment. A reschedule keeps one
+  intro; the current non-superseded occurrence is the one evaluated.
+- **Denominator:** all-time distinct intros with authoritative attendance/delivery evidence.
+- **Numerator:** denominator intros whose post-intro preparation records
+  `payment_received` or `activated` **and** whose linked canonical enrolment belongs to that
+  same intro.
+- **Exclude from both numerator and denominator:** any intro without attendance/delivery
+  evidence; no-shows, cancellations, teacher non-delivery and unresolved/unknown outcomes.
+  A `delivered` outcome whose only source is `automatic_completion` does **not** qualify,
+  because the platform can set it without attendance evidence.
+- **Reschedule:** exclude the superseded occurrence; the replacement occurrence can qualify
+  on its own evidence.
+- **Legacy:** legacy rows without equivalent payment and enrolment evidence are excluded.
+- **Date boundary:** none — the metric is all-time. It is not the 35-day offer cohort.
+- **Permission:** either `dzn_view_booking_requests` or
+  `dzn_manage_booking_request_coordination`.
+- **Display:** numerator, denominator and percentage together; when the denominator is zero,
+  the percentage is shown as unavailable, never 0%.
+- An `authorised` enrolment row alone is not conversion: payment evidence is required.
+  Because the unit is the distinct intro and it counts at most once, the rate cannot exceed
+  100%.
 
 ### 3.7 Enrolment, Term and class lifecycle
 
@@ -223,13 +253,24 @@ manual same-slot guarantee is **4 weeks** (`RecurringRule`). Reminder workers fi
 **14, 7 and 0 days** before Term end and 3 days before the payment deadline; instalment 2 is
 due at **168 hours / Lesson 7**.
 
-**The specification's renewal policy is not implemented.** There is no three-week
-notification window and no "needs renewal = final week + one remaining session" rule. The
-only existing "almost ending" rule is **≤2 classes or ≤14 days** in the enrolment workspace;
-`enrolmentSnapshot()` exposes it as `terms_ending`. "Needs renewal" is not a stored state.
-Phase 2 may display "Almost ending" from the existing rule, but a separate "Needs renewal"
-metric needs the owner decision in §11.1: derive and document it, or approve the three-week
-policy as a product change. It must not silently invent one.
+**Renewal labels are an owner-approved snapshot derivation, not a stored state and not a
+change to renewal automation.** For an active Term, compute whole local calendar days between
+the current Brisbane date and the Term end date:
+
+- **Almost ending:** 8–28 local calendar days before the Term end date, inclusive.
+- **Ending / needs renewal:** from 7 days before through the end date while the Term has not
+  ended — the 0-day end date is included.
+- **Closed / overdue:** once the Term has ended.
+- Terms further than 28 days out carry neither label.
+
+The ranges are mutually exclusive: 8–28 is almost ending, 0–7 is ending, and after the end
+is closed. The 28-, 7- and 0-day boundaries must be tested explicitly.
+
+The existing `terms_ending` rule (**≤2 classes or ≤14 days**) stays untouched for the
+enrolment workspace until Phase 4 and must not be used as the snapshot's "Almost ending"
+value. Reminder workers remain at **14, 7 and 0 days**; the new labels do not alter
+notification scheduling. The previously suggested three-week/final-week-plus-one-session
+policy is superseded by these approved boundaries.
 
 Class identity is `lessons.id` plus the unique `(term_id, canonical_sequence)`. An occurrence
 is `(lesson_id, canonical_lesson_schedule_versions.id)`; a reschedule supersedes the version
@@ -393,11 +434,13 @@ grant a write capability (`permission-registry-unit.php`).
 - `AcademyClock` resolves the Academy zone from the saved
   `dzn_booking_availability_policy.academy_timezone`; it reports whether a policy is
   actually recorded and falls back to `wp_timezone_string()` then `UTC`.
-- The code default is `Asia/Tehran`, while the redesign asks for Brisbane as the primary
-  Academy clock and Tehran as the Teacher clock. Brisbane is only authoritative when the
-  saved policy says so; an unrecorded policy must not be presented as Brisbane.
+- The code default is `Asia/Tehran`. The owner has confirmed the saved production policy is
+  `Australia/Brisbane`, so `AcademyClock` is authoritative for the primary clock and for
+  the renewal calendar boundaries. If the policy is unrecorded or invalid, the UI must show
+  the configuration warning rather than silently present Brisbane.
 - `AcademyTabView::timezones()` seeds a fixed suggestion list that includes `Asia/Sydney`
-  but not `Australia/Brisbane`.
+  but not `Australia/Brisbane`; Phase 2 should add the Brisbane option without removing the
+  existing suggestions.
 
 ## 7. Notification and audit evidence
 
@@ -495,9 +538,8 @@ projection applied / classroom ready.
 2. **Distinct lessons numbered "Class 1" across Terms.** `canonical_sequence` restarts at 1
    for each Term, and `AcademyTabReadService::classesForEnrolments()` (`:723-795`) returns
    every Term's lessons for the enrolment with no current-Term filter. Two genuine lessons
-   can therefore both read "Class 1" without any row duplication. Whether the expansion shows
-   the current Term or all Terms is an open product decision (§11.1); legacy
-   `legacy_phase1` rows must remain readable either way.
+   can therefore both read "Class 1" without any row duplication. The owner approved
+   **current-Term-only** detail (Phase 4); legacy `legacy_phase1` rows must remain readable.
 3. **SQL fan-out claim corrected.** The canonical joins are protected by unique indexes:
    `canonical_lesson_schedule_versions(lesson_id, applicable_slot)`,
    `canonical_lesson_delivery_outcomes(lesson_id, applicable_slot)` and
@@ -581,18 +623,18 @@ no authoritative command/read exists and a product or architecture decision is n
 
 | Spec area | Today | Gap / required decision |
 |---|---|---|
-| Live Brisbane/Tehran clocks (§5) | Static zone label; `AcademyClock` resolves the saved policy | **Compose**: live JS pair is new. Brisbane is only authoritative if the saved policy says `Australia/Brisbane`; code default is `Asia/Tehran`. Owner must confirm/set the production policy before Phase 2. |
-| Intro snapshot (§6.1) | `enrolmentSnapshot()` already returns `intros_total/new/scheduled/completed/converted/awaiting`; `conversionReport()` returns a cohort denominator/converted/awaiting/excluded | **Compose, not a second read by default**: map the requested cards to `enrolmentSnapshot()` first and extend it only for counts it lacks. "Coordination needed" maps to the existing needs-teacher/awaiting-teacher stages, not "all incomplete". Do **not** derive KPIs from `intros(300)` (limit before classification, converted rows dropped). Conversion rate needs decision 7: numerator, eligible denominator, date boundary, capability and exclusions. |
-| Term snapshot (§6.2) | `enrolmentSnapshot()` returns `terms_active`, `terms_renewed` and `terms_ending`; canonical lessons exist | **Compose**: map Active Terms and "Almost ending" to `terms_active`/`terms_ending` (existing rule: remaining ≤2 or ends within 14 days); scheduled standard classes exclude intro lessons; day boundaries in the Academy zone. **"Needs renewal" is not an existing policy** — keep it separate from "Almost ending" and require the owner decision in §11.1. |
-| Quick actions (§7) | Create Intro command exists | **Partial**: Create Intro is available. Create Class, Create Term and Create Instrument have no direct modal command; they require the schedule/activation, commercial funding and catalogue authorities. Building new commands is a backend change needing approval; deferring them must be explicit. |
+| Live Brisbane/Tehran clocks (§5) | Static zone label; `AcademyClock` resolves the saved policy | **Compose**: live JS pair is new. The owner confirmed the saved production policy is `Australia/Brisbane`; `AcademyClock` is authoritative. An unrecorded/invalid policy shows a configuration warning, never a silent Brisbane substitution. |
+| Intro snapshot (§6.1) | `enrolmentSnapshot()` already returns `intros_total/new/scheduled/completed/converted/awaiting`; `conversionReport()` returns a separate cohort denominator/converted/awaiting/excluded | **Compose, not a second read by default**: map the requested cards to `enrolmentSnapshot()` first and extend it only for counts it lacks. "Coordination needed" maps to the existing needs-teacher/awaiting-teacher stages, not "all incomplete". Do **not** derive KPIs from `intros(300)`. The approved all-time distinct-intro conversion formula and exclusions are in §3.6.1; `conversionReport()` stays a separate report. |
+| Term snapshot (§6.2) | `enrolmentSnapshot()` returns `terms_active`, `terms_renewed` and `terms_ending`; canonical lessons exist | **Compose**: active Terms; scheduled standard classes excluding intros; Brisbane local-day boundaries. New snapshot labels are derived from the Term end date: **Almost ending 8–28 days**, **Ending / needs renewal 0–7 days**, **Closed/overdue after the end**. Existing `terms_ending` (≤2 or ≤14 days) stays untouched until Phase 4. |
+| Quick actions (§7) | Create Intro command exists; Create Class/Term/Instrument authorities already exist | **Available backend / thin frontend**: wire modals to `LessonService::create()`, `CanonicalTermAuthorityService::create()`/activation and `CatalogueService::setupInstrument()` (already used by `EnrolmentWorkspaceController`). Check capability, audit and idempotency; no new command or data model. |
 | Sorting (§8) | Fixed `usort` newest-first; no sort params | **Compose**: server-side allowlisted sort with `aria-sort`, stable across the full result set; pattern exists in `StudentWorkspaceController`. Requires pagination because the read caps at 300. |
 | Coordination table (§9) | Intro rows expose student, intake, instrument, teacher, booked time, lapsed | **Compose**: three requested times (`booking_request_requested_times`), account activation, recording consent, course. `allocate()` is **reallocation** and needs an existing confirmation; an unconfirmed request uses `AdministratorBookingMatchService::confirm()` instead. Offer history reuses `EnrolmentWorkspaceReadService::bookingIntake()`, not a new read. Person links need exposed ids (PR #1048 pattern). |
-| New Intros table (§10) | Rows and actions exist | **Compose**: Meet link state (Google projection), confirmed/reminder evidence, golden-hour rule. **Golden hour is not an intro concept today** — owner must define or the column is omitted. |
-| Completed Intros table (§11) | Completed rows, enrol/rebook/decline/reopen exist; 35-day window | **Compose**: Term id, expiry days, payment-link state, pending amount/currency (intro obligations). **Extend expiry has no command.** "Not converted" needs an explicit mapping to the existing lifecycle. |
+| New Intros table (§10) | Rows and actions exist | **Compose**: Meet link state (Google projection), confirmed/reminder evidence. Golden hour reuses the existing global Iran policy/projection used by standard classes and Teacher availability; no intro-specific rule. |
+| Completed Intros table (§11) | Completed rows, enrol/rebook/decline/reopen exist; 35-day window | **Compose**: Term id, expiry days, payment-link state, pending amount/currency (intro obligations). **Extend expiry is dropped**: no authorised command exists. "Not converted" maps to the existing lifecycle. |
 | Rebook safety (§10–§11) | `rebook()` cancels/stops/expires before `create()` | **Missing backend hardening**: make replacement atomic through the existing lifecycle/commercial authorities or provide a verified restore. Regression test must prove a failed invalid/occupied/concurrent replacement leaves the original confirmation, continuation and payment link intact. |
 | Class cancellation (§13) | `cancelClass()` releases and cancels in separate transactions | **Missing backend hardening**: one atomic cancellation through `CanonicalLessonScheduleService`/`CanonicalLessonAuthorityService`, required server-side schedule version, retry coverage, both capabilities checked before the request starts. |
-| Enrolment table (§12) | Rows show Term number and completed/total; no 12-session visual | **Compose**: one term-progress read; 12 canonical sessions with non-colour status indicators; renewal history. Correct the confirmed double-`<tr>` render; the current-Term scope is an open decision, not a proven duplicate cause. |
-| Expandable classes (§13) | Class list exists but duplicates and lacks evidence | **Compose**: attendance status/source, join/leave, duration, recording state, absence request, Meet/notification. Fix `classRow()`'s double `<tr>`; keep the current-Term scope open; dedupe legacy/canonical by lesson only where both schedule truths exist. The Term #7 cause stays unverified until the synthetic fixture. |
+| Enrolment table (§12) | Rows show Term number and completed/total; no 12-session visual | **Compose**: one term-progress read; 12 canonical sessions with non-colour status indicators; renewal history. Correct the confirmed double-`<tr>` render. The owner approved **current-Term-only** detail; `legacy_phase1` rows stay readable, and the old all-Term scope was not the proven duplicate cause. |
+| Expandable classes (§13) | Class list exists but duplicates and lacks evidence | **Compose**: attendance status/source, join/leave, duration, recording state, absence request, Meet/notification. Fix `classRow()`'s double `<tr>`; use current-Term-only detail with legacy readability; dedupe legacy/canonical by lesson only where both schedule truths exist. The Term #7 cause stays unverified until the synthetic fixture. |
 | Inspect / shared diagnostics (§14–§22) | Only system-scoped `dzn-system-health`; no record route, report or read-only evidence model | **Missing**: `RecordDiagnosticsReadService`, generic audit reader, Markdown report, Inspect route, redaction policy, source-failure isolation. Term diagnostics is entirely new. |
 | Term #7 acceptance (§23) | No fixture, no Term diagnostic; cause unverified | **Missing**: synthetic test fixture reproducing four lessons, one scheduled class, missing current-version pointer, session-2 activation against canonical sequence 4, wrong protected interval, 12 matching dates. The fixture must identify the cause before the report attributes one; cleanup and recovery are separate facts. |
 | Permissions (§21) | Capabilities exist per command and record page | **Compose**: enforce on Inspect initial request, each evidence section, related navigation and report copy. Tests must cover direct URLs and constructed ids. |
@@ -601,34 +643,40 @@ no authoritative command/read exists and a product or architecture decision is n
 | Notification evidence (§19) | Three-level evidence exists for canonical/Meta; SMS/email/Google stop earlier | **Available/Compose**: per-record status read; never claim delivery without evidence. |
 | Read failure handling (§17.7) | `task02` requires `read_health`; current Academy catches can look empty | **Compose**: snapshot and diagnostics must distinguish zero from unavailable. |
 
-### 11.1 Decisions required before Phase 2
+### 11.1 Owner decisions and remaining implementation prerequisites
 
-1. **Academy timezone.** Confirm and save `Australia/Brisbane` in the production booking
-   policy before the Brisbane clock ships, or accept that the dashboard shows the saved zone
-   with a configuration warning. Do not hardcode Brisbane as the operational zone.
-2. **Renewal policy.** "Almost ending" already exists as `terms_ending` (remaining ≤2 or ends
-   within 14 days). Decide whether the new "Needs renewal" card displays that existing rule or
-   introduces the three-week/final-week+one-session policy as a new product rule. The two
-   labels must not be conflated, and a new rule must be documented and tested as a product
-   change.
-3. **Golden hour on intros.** Confirm the rule (e.g. the Teacher's local golden window at the
-   confirmed time) or omit the column. Golden hour currently only affects canonical lesson
-   finance.
-4. **Quick actions.** Approve backend work for Create Class / Create Term / Create Instrument,
-   or accept that Phase 2 ships Create Intro only and the other buttons are deferred.
-5. **Extend expiry.** Approve a new authorised command (with audit and history) or drop the
-   action from Phase 3.
-6. **Term scope in the enrolment expansion.** Show the current Term only, or all Terms with a
-   Term selector. Distinct per-Term "Class 1" rows are legitimate lessons; the scope is an
-   open presentation decision, not the confirmed duplicate cause.
-7. **Conversion metric.** Before showing a rate, define the numerator (converted records),
-   eligible denominator (which completed-intro cohort, whether excluded records count), date
-   boundary (Academy local day vs WordPress `wp_timezone()` vs UTC), required capability and
-   exclusions. Reuse `conversionReport()` if its cohort is accepted; otherwise extend it, do
-   not derive a second calculation from `intros()`.
-8. **Atomic command hardening.** Approve the backend changes for atomic rebook (or verified
-   restore) and atomic scheduled cancellation, including the regression tests in Phase 3/4.
-   These are fixes inside existing authorities, not a new data model.
+Resolved before Phase 2:
+
+1. **Academy timezone — resolved.** The saved production policy is `Australia/Brisbane`.
+   Use `AcademyClock` as the authority; if the policy is unrecorded or invalid, show the
+   configuration warning. Do not hardcode Brisbane.
+2. **Renewal labels — resolved.** For active Terms, use Brisbane local calendar days before
+   the Term end date: **Almost ending 8–28 days**, **Ending / needs renewal 0–7 days while
+   the Term has not ended**, and **Closed/overdue after the end**. The 28-, 7- and 0-day
+   boundaries are tested. The existing `terms_ending` rule remains untouched for the
+   enrolment workspace until Phase 4, and reminders remain 14/7/0.
+3. **Golden hour on intros — resolved.** Reuse the existing global Iran golden-hour policy
+   and projection used by standard classes and Teacher availability; no intro-specific rule.
+4. **Quick actions — resolved.** The backend authorities already exist:
+   `LessonService::create()`, `CanonicalTermAuthorityService::create()`/activation and
+   `CatalogueService::setupInstrument()`. Phase 2 adds thin modal wiring only, with
+   capability, audit and idempotency checks.
+5. **Extend expiry — resolved.** Drop the action; there is no authorised command and Phase 3
+   must not invent one.
+6. **Term scope — resolved.** Enrolment detail is current-Term-only; `legacy_phase1` rows
+   remain readable. Distinct per-Term "Class 1" rows are legitimate lessons, not the
+   confirmed duplicate cause.
+7. **Conversion metric — resolved.** Use the all-time, distinct-intro formula and exclusions
+   in §3.6.1. The existing `conversionReport()` cohort report stays separate. Use either
+   `dzn_view_booking_requests` or `dzn_manage_booking_request_coordination`; show numerator,
+   denominator and percentage together, with the percentage unavailable at a zero
+   denominator.
+
+Remaining implementation prerequisite, not a product decision:
+
+8. **Atomic command hardening.** Implement the atomic rebook (or verified restore) and atomic
+   scheduled cancellation, including the regression tests in Phase 3/4. These are fixes
+   inside the existing authorities, not a new data model.
 
 ## 12. Proposed implementation plan (Phase 2–6)
 
@@ -645,20 +693,28 @@ Deliverables:
   existing command controller and services stay authoritative.
 - Live Brisbane/Tehran clocks from IANA zones, with the saved Academy policy as the source
   and an explicit warning when it is not Brisbane.
-- Snapshot composition starting from `EnrolmentWorkspaceReadService::enrolmentSnapshot()`
-  and `conversionReport()`, extending the existing read only for counts it does not return.
-  Document the exact formula, source, date boundary and capability for each card in the view
-  and in tests. Do not derive KPIs from `intros(300)`; no conversion rate until decision 7 is
-  made. No writes.
+- Snapshot composition starting from `EnrolmentWorkspaceReadService::enrolmentSnapshot()`,
+  extending it only for counts it does not return. The all-time conversion rate is the
+  separate distinct-intro calculation in §3.6.1, not `conversionReport()` and not
+  `intros(300)`. Document each card's formula, source, date boundary and capability in the
+  view and in tests. No writes.
+- Renewal labels derived from the Brisbane local calendar day of the Term end date:
+  8–28 days = Almost ending, 0–7 days while the Term has not ended = Ending / needs renewal,
+  after the end = Closed/overdue. Do not change `terms_ending` or the 14/7/0 reminders.
 - Server-side sorting and pagination infrastructure (allowlisted columns, `aria-sort`,
   stable order across the full set).
-- Quick-action modal framework; Create Intro wired to the existing command. Other actions
-  only if the owner approves their backend commands.
+- Quick-action modal framework wired to the existing authorities: Create Intro
+  (`AcademyIntroCommandService`), Create Class (`LessonService::create()`), Create Term
+  (`CanonicalTermAuthorityService::create()`/activation) and Create Instrument
+  (`CatalogueService::setupInstrument()`), with capability, audit and idempotency checks.
 - New asset `academy-dashboard.js` + scoped CSS; no new global dependencies.
 
 Tests: new `academy-dashboard-shell-contract.php` and `-unit.php`; update
 `academy-tab-contract.php` for the new header while keeping its command/no-handoff
-assertions; snapshot unit tests for empty, boundary and unavailable reads.
+assertions; snapshot unit tests for empty, boundary and unavailable reads, including the
+28-, 7- and 0-day renewal boundaries and the zero-denominator conversion display; conversion
+unit tests for automatic-completion exclusion, superseded-reschedule exclusion, paid
+enrolment linkage and the legacy exclusion.
 
 Risk: presentation-only, but the clock policy and snapshot formulas are operationally
 visible. Rollback is a revert; no schema change.
@@ -681,8 +737,8 @@ visible. Rollback is a revert; no schema change.
   confirmation, continuation and unpaid plan. Add a regression test that forces an invalid,
   occupied and concurrently claimed replacement slot and proves the original booking,
   continuation and payment link are intact. A preview alone does not satisfy this.
-- Completed actions: enrol, reissue/resend, rebook, not converted, send message. Extend expiry
-  only after the decision in §11.1.
+- Completed actions: enrol, reissue/resend, rebook, not converted, send message. **Extend
+  expiry is dropped** — no authorised command exists and Phase 3 must not invent one.
 - Improve the `dzn_intro_completed_next_step_v1` copy through the existing template
   authority; no new transport.
 
@@ -692,12 +748,11 @@ the failed-rebook preservation regression.
 
 ### Phase 4 — Enrolment and class management
 
-- One term-progress read (decision in §11.1), 12-session indicators with text/ARIA status,
-  renewal history caption.
+- One term-progress read, 12-session indicators with text/ARIA status, renewal history
+  caption.
 - Fix the confirmed rendering bug in `classRow()` (one `<tr>`, one action cell) separately
-  from the per-Term numbering question. Keep the current-Term scope open for the owner
-  decision; if all Terms remain, group by Term so two legitimate "Class 1" rows are not read
-  as duplicates, and preserve `legacy_phase1` readability.
+  from legitimate per-Term numbering. Use **current-Term-only** detail per the owner decision,
+  and preserve `legacy_phase1` readability.
 - Dedupe canonical/legacy rows only where both schedule truths exist; do not collapse genuine
   separate lessons. Exclude stray unscheduled lessons from the session list or surface them
   as an integrity warning.
@@ -778,16 +833,23 @@ Per the specification's reporting requirement:
    `tools/ci/check.sh lint` (OK, 1817 tracked PHP files, whitespace clean), native host, not
    container parity.
 6. **Known limitations** — no production database or live configuration was read, so the
-   saved Academy timezone and the live Term #7 incident were not inspected. The **cause of
-   Term #7 remains unverified** until the synthetic fixture in Phase 5. Rebook is
-   destructive-first and scheduled cancellation is split across transactions; both need the
-   backend hardening and regression tests in Phase 3/4 before their buttons ship. Renewal,
-   golden-hour and conversion definitions need the owner decisions in §11.1.
+   live Term #7 incident was not inspected and its **cause remains unverified** until the
+   synthetic fixture in Phase 5. Rebook is destructive-first and scheduled cancellation is
+   split across transactions; both need the backend hardening and regression tests in
+   Phase 3/4 before their buttons ship. The owner decisions for the Brisbane timezone,
+   renewal labels, golden hour, quick actions, extend expiry, Term scope and conversion
+   metric are recorded in §11.1 and §3.6.1; what remains is implementation, not definition.
 7. **Remaining work** — Phase 2 dashboard foundation, Phase 3 intro management, Phase 4
    enrolment/class management, Phase 5 shared diagnostics and Term #7 proof, Phase 6 full
    regression.
 
-This revision re-verified every corrected finding against `origin/main` @ `74202cf9` on
+Revision 3 records the owner-approved all-time distinct-intro conversion formula and its
+exclusions (§3.6.1), and the mutually exclusive Brisbane renewal boundaries (8–28 days
+almost ending, 0–7 days ending, closed after the end) in §3.7. The existing
+`conversionReport()` cohort and the existing `terms_ending` rule remain separate and
+unchanged.
+
+This revision re-verified the corrected findings against `origin/main` @ `74202cf9` on
 2026-12-12. It remains docs-only: no production code, schema, workflow or test changed.
 
 Production was **not** redeployed; `main` still serves `74202cf9`. Phase 1 needs review
@@ -823,10 +885,13 @@ harness) and must be added to the gate's contract list. Every new snake_case ref
 needs an operator sentence (`operator-refusal-coverage-contract.php`), and fixture-heavy
 tests must not derive values from the wall clock.
 
-Phase 1 verification so far, native PHP 8.3.35 on macOS (not container parity; Docker is not
+Revision 3 verification, native PHP 8.3.35 on macOS (not container parity; Docker is not
 available in this environment):
 
 - `tools/ci/check.sh doctor` — OK, extensions `curl mbstring pdo_sqlite sqlite3 json openssl`.
-- `tools/ci/check.sh lint` — OK, 1817 tracked PHP files, whitespace clean.
+- `tools/ci/check.sh lint` — OK, 1817 tracked PHP files, whitespace clean (worktree, index,
+  committed).
+- `git diff --check` — clean.
 
-No runtime suite was run; those are CI-only for sessions.
+No runtime suite was run; those are CI-only for sessions. The required PR runtime gate is
+authoritative and must be green on the exact head SHA before merge.

@@ -3,6 +3,7 @@ namespace Delnavazan\Platform\Admin\View;
 
 use Delnavazan\Platform\Admin\Controller\AcademyTabController;
 use Delnavazan\Platform\Core\Application\AcademyClock;
+use Delnavazan\Platform\Core\Application\AcademyTableSort;
 
 /**
  * Presentation for the Academy tab.
@@ -90,7 +91,10 @@ TXT;
         array $students = array(),
         array $courses = array(),
         array $completion = array(),
-        array $classActions = array()
+        array $classActions = array(),
+        array $snapshot = array(),
+        array $quickActions = array(),
+        array $sort = array()
     ): void {
         $academyZone = AcademyClock::identifier();
         $booked = $intros !== null ? (array) ($intros['booked'] ?? array()) : array();
@@ -98,13 +102,13 @@ TXT;
         $zones = self::timezones($booked, $academyZone);
         $hasCompletion = !empty($completion['start']) || !empty($completion['resend']) || !empty($completion['decline']) || !empty($completion['reopen']);
         $completion['message'] = $completedRows && ($canOverride || $canCancel || $hasCompletion);
+        $quickActions = is_array($quickActions) ? $quickActions : array();
+        $introSort = (array) ($sort['intro'] ?? array('key' => '', 'direction' => 'asc'));
+        $enrolmentSort = (array) ($sort['enrolment'] ?? array('key' => '', 'direction' => 'asc'));
+        $baseUrl = admin_url('admin.php?page=' . AcademyTabController::PAGE);
 
         echo '<div class="wrap dzn-academy">';
-        echo '<header class="dzn-academy__head"><div class="dzn-academy__intro">';
-        echo '<p class="dzn-academy__eyebrow">Academy operations</p>';
-        echo '<h1>Academy</h1>';
-        echo '<p class="dzn-academy__lede">Every introduction and running enrolment in one ledger. Introduction rows move out of this page once they become an enrolment, so the same person is never counted twice.</p>';
-        echo '</div><p class="dzn-academy__clock"><span>Academy time</span><strong>' . esc_html($academyZone) . '</strong></p></header>';
+        self::shellHeader($snapshot);
 
         if ($notice !== null && $notice['message'] !== '') {
             $class = $notice['error'] ? 'notice-error' : 'notice-info';
@@ -116,19 +120,25 @@ TXT;
             return;
         }
 
+        self::snapshotSection($snapshot);
+        self::quickActions($quickActions);
+
         $counts = $intros !== null ? (array) ($intros['counts'] ?? array()) : array();
         if ($intros !== null) {
             self::introSection(
                 'booked',
                 'New introductions',
-                'Scheduled introductions, newest first. An introduction with no Teacher yet stays here even after its requested time, because it is still waiting to be placed. A request that still needs an accepted Service Arrangement is highlighted red; one waiting for the offered Teacher to answer is highlighted yellow.',
+                'Scheduled introductions, in the current sort order. An introduction with no Teacher yet stays here even after its requested time, because it is still waiting to be placed. A request that still needs an accepted Service Arrangement is highlighted red; one waiting for the offered Teacher to answer is highlighted yellow.',
                 $booked,
                 (int) ($counts['booked'] ?? 0),
                 $academyZone,
                 true,
                 $canCancel,
                 $canOverride,
-                $canOverride
+                $canOverride,
+                array(),
+                $introSort,
+                $baseUrl
             );
             self::introSection(
                 'completed',
@@ -141,20 +151,25 @@ TXT;
                 false,
                 $canOverride,
                 false,
-                $completion
+                $completion,
+                $introSort,
+                $baseUrl
             );
         }
 
         if ($enrolments !== null) {
-            self::enrolmentSection($enrolments, $academyZone, $classActions);
+            self::enrolmentSection($enrolments, $academyZone, $classActions, $enrolmentSort, $baseUrl);
         }
 
         if ($intros !== null) {
-            self::pastSection((array) ($intros['past'] ?? array()), (int) ($counts['past'] ?? 0), $academyZone, !empty($completion['reopen']));
+            self::pastSection((array) ($intros['past'] ?? array()), (int) ($counts['past'] ?? 0), $academyZone, !empty($completion['reopen']), $introSort, $baseUrl);
         }
 
         if ($intros !== null && ($canOverride || ($booked && $canCancel) || !empty($completion['message']) || !empty($completion['reopen']) || ($canOverride && $completedRows))) {
             self::modals($academyZone, $teachers, $zones, $canCancel, $canOverride, $students, $courses, ($completedRows || !empty($completion['reopen'])) ? $completion : array());
+        }
+        if (!empty($quickActions['class']) || !empty($quickActions['term']) || !empty($quickActions['instrument'])) {
+            self::quickActionModals($academyZone, $zones, $quickActions);
         }
         if ($enrolments !== null && $classActions) {
             self::classModals($academyZone, $zones, $classActions);
@@ -163,8 +178,237 @@ TXT;
         echo '</div>';
     }
 
+    /** @param array<string,mixed> $snapshot */
+    private static function shellHeader(array $snapshot): void {
+        $clocks = (array) ($snapshot['clocks'] ?? array());
+        echo '<header class="dzn-academy__head"><div class="dzn-academy__intro">';
+        echo '<p class="dzn-academy__eyebrow">Academy operations</p>';
+        echo '<h1>Academy</h1>';
+        echo '<p class="dzn-academy__lede">Every introduction and running enrolment in one ledger, with the two clocks the Academy runs on. Introduction rows move out of this page once they become an enrolment, so the same person is never counted twice.</p>';
+        echo '</div><div class="dzn-academy-clocks" role="group" aria-label="Academy clocks">';
+        foreach (array('academy', 'teacher') as $key) {
+            $clock = (array) ($clocks[$key] ?? array());
+            if (!$clock) continue;
+            $label = $key === 'academy' ? 'Academy time' : 'Teacher time';
+            $zone = (string) ($clock['zone'] ?? 'UTC');
+            $zoneLabel = $key === 'academy'
+                ? 'Academy clock · ' . $zone
+                : 'Teacher reference · ' . $zone;
+            echo '<article class="dzn-academy-clock dzn-academy-clock--' . esc_attr($key) . '">';
+            echo '<p class="dzn-academy-clock__label">' . esc_html($label) . '</p>';
+            echo '<p class="dzn-academy-clock__zone">' . esc_html($zoneLabel) . '</p>';
+            echo '<time class="dzn-academy-clock__time" datetime="' . esc_attr((string) ($clock['datetime'] ?? '')) . '"'
+                . ' data-dzn-academy-clock="' . esc_attr($key) . '" data-zone="' . esc_attr($zone) . '"'
+                . ' aria-label="' . esc_attr($label . ' in ' . $zone) . '">'
+                . '<span data-dzn-clock-date>' . esc_html((string) ($clock['date'] ?? '')) . '</span>'
+                . '<span class="dzn-academy-clock__separator" aria-hidden="true"> · </span>'
+                . '<span data-dzn-clock-time>' . esc_html((string) ($clock['time'] ?? '')) . '</span>'
+                . '</time></article>';
+        }
+        echo '</div></header>';
+        $warning = (string) ($clocks['warning'] ?? '');
+        if ($warning !== '') {
+            echo '<p class="dzn-academy-clock-warning" role="note">' . esc_html($warning) . '</p>';
+        }
+    }
+
+    /** @param array<string,mixed> $snapshot */
+    private static function snapshotSection(array $snapshot): void {
+        $intros = (array) ($snapshot['intros'] ?? array());
+        $terms = (array) ($snapshot['terms'] ?? array());
+        $conversion = (array) ($intros['conversion'] ?? array());
+        $numerator = $conversion['numerator'] ?? null;
+        $denominator = $conversion['denominator'] ?? null;
+        $conversionSub = $numerator === null || $denominator === null
+            ? 'All-time · numerator and denominator unavailable'
+            : 'All-time · ' . (int) $numerator . ' / ' . (int) $denominator . ' attended intros';
+        $notConverted = $intros['not_converted'] ?? null;
+        $enrolledSub = $notConverted === null
+            ? 'All-time · not converted unavailable'
+            : 'All-time · Not converted: ' . (int) $notConverted
+                . ($denominator === null ? '' : ' of ' . (int) $denominator . ' attended intros');
+        $scheduledToday = $terms['scheduled_today'] ?? null;
+        $scheduledNext = $terms['scheduled_next_7'] ?? null;
+        $scheduledTotal = $scheduledToday === null || $scheduledNext === null
+            ? null
+            : (int) $scheduledToday + (int) $scheduledNext;
+        $scheduledSub = $scheduledToday === null || $scheduledNext === null
+            ? 'Today and next 7 days unavailable'
+            : 'Today: ' . (int) $scheduledToday . ' · Next 7 days: ' . (int) $scheduledNext;
+        $almost = $terms['almost_ending'] ?? null;
+
+        echo '<section class="dzn-academy-snapshot" aria-labelledby="dzn-academy-snapshot-title">';
+        echo '<h2 id="dzn-academy-snapshot-title" class="screen-reader-text">Academy snapshot</h2>';
+        echo '<div class="dzn-academy-snapshot__card dzn-academy-snapshot__card--intro">';
+        echo '<header><h3>Introductions</h3><p>Live introduction work and the all-time conversion rate.</p></header>';
+        echo '<dl class="dzn-academy-metrics">';
+        echo self::snapshotMetric('Active Intros', $intros['active'] ?? null, 'Booked and pre-booking introductions');
+        echo self::snapshotMetric('Coordination needed', $intros['coordination'] ?? null, 'Awaits a Teacher or an accepted arrangement', 'dzn-academy-metric--sub');
+        echo self::snapshotMetric("Today's Intros", $intros['today'] ?? null, 'Brisbane calendar day');
+        echo self::snapshotMetric('Completed Intros', $intros['completed'] ?? null, 'Open 35-day or frozen continuation window');
+        echo self::snapshotMetric('Enrolled', $intros['enrolled'] ?? null, $enrolledSub);
+        echo self::snapshotMetric('Conversion rate', !empty($conversion['available']) ? (string) ($conversion['label'] ?? '') : null, $conversionSub);
+        echo '</dl></div>';
+        echo '<div class="dzn-academy-snapshot__card dzn-academy-snapshot__card--terms">';
+        echo '<header><h3>Terms and classes</h3><p>Active Terms, scheduled standard classes and the renewal band.</p></header>';
+        echo '<dl class="dzn-academy-metrics">';
+        echo self::snapshotMetric('Active Terms', $terms['active'] ?? null, 'Current or authorised, not archived');
+        echo self::snapshotMetric('Scheduled Classes', $scheduledTotal, $scheduledSub);
+        echo self::snapshotMetric('Needs renewal (ending)', $terms['ending'] ?? null, $almost === null ? 'Almost ending unavailable' : 'Almost ending: ' . (int) $almost);
+        echo '</dl></div></section>';
+
+        $health = (array) ($snapshot['read_health'] ?? array());
+        $status = (string) ($health['status'] ?? 'ok');
+        if ($status !== 'ok') {
+            $message = $status === 'restricted'
+                ? 'Some snapshot figures are unavailable for your role.'
+                : 'Some snapshot figures could not be read. They are shown as Unavailable, never as zero.';
+            echo '<p class="dzn-academy-snapshot__health" role="status">' . esc_html($message) . '</p>';
+        }
+    }
+
+    private static function snapshotMetric(string $label, mixed $value, string $sub = '', string $class = ''): string {
+        $html = '<div class="dzn-academy-metric' . ($class !== '' ? ' ' . esc_attr($class) : '') . '"><dt>' . esc_html($label) . '</dt><dd>';
+        $html .= $value === null
+            ? '<span class="dzn-academy-metric__unavailable">Unavailable</span>'
+            : '<span class="dzn-academy-metric__value">' . esc_html((string) $value) . '</span>';
+        if ($sub !== '') $html .= '<span class="dzn-academy-metric__sub">' . esc_html($sub) . '</span>';
+        return $html . '</dd></div>';
+    }
+
+    /** @param array<string,mixed> $quickActions */
+    private static function quickActions(array $quickActions): void {
+        $buttons = array();
+        if (!empty($quickActions['intro'])) $buttons[] = array('create', 'Create intro');
+        if (!empty($quickActions['class'])) $buttons[] = array('create-class', 'Create class');
+        if (!empty($quickActions['term'])) $buttons[] = array('create-term', 'Create term');
+        if (!empty($quickActions['instrument'])) $buttons[] = array('create-instrument', 'Create instrument');
+        if (!$buttons) return;
+        echo '<section class="dzn-academy-quick" aria-labelledby="dzn-academy-quick-title">';
+        echo '<h2 id="dzn-academy-quick-title">Quick actions</h2>';
+        echo '<div class="dzn-academy-quick__row">';
+        foreach ($buttons as [$open, $label]) {
+            $primary = $open === 'create' ? ' button-primary' : '';
+            echo '<button type="button" class="button' . $primary . '" aria-haspopup="dialog" data-dzn-academy-open="' . esc_attr($open) . '">' . esc_html($label) . '</button>';
+        }
+        echo '</div><p class="dzn-academy-quick__hint">Each action opens an in-page dialog. Nothing leaves the Academy tab.</p></section>';
+    }
+
+    /**
+     * In-page dialogs for the class, Term and instrument quick actions.
+     *
+     * @param list<string> $zones
+     * @param array<string,mixed> $quickActions
+     */
+    private static function quickActionModals(string $academyZone, array $zones, array $quickActions): void {
+        $now = new \DateTimeImmutable('now', new \DateTimeZone($academyZone));
+        $classTime = $now->modify('+1 hour');
+
+        if (!empty($quickActions['class'])) {
+            $options = (array) ($quickActions['class_options'] ?? array());
+            $optionsFailed = !empty($quickActions['class_options_failed']);
+            echo '<dialog id="dzn-academy-create-class" class="dzn-academy-dialog" aria-labelledby="dzn-academy-create-class-title">';
+            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-academy-dialog__form">';
+            echo '<h2 id="dzn-academy-create-class-title">Create standard class</h2>';
+            echo '<p class="dzn-academy-dialog__target" data-dzn-academy-target>Create a standard class for an active canonical enrolment.</p>';
+            echo '<input type="hidden" name="action" value="' . esc_attr(AcademyTabController::ACTION) . '">';
+            echo '<input type="hidden" name="operation" value="create_class">';
+            echo '<input type="hidden" name="idempotency_key" value="' . esc_attr(wp_generate_uuid4()) . '">';
+            echo wp_nonce_field(AcademyTabController::ACTION, '_wpnonce', true, false);
+            echo '<label class="dzn-academy-field"><span>Enrolment <span class="dzn-academy-required" aria-hidden="true">*</span></span><select name="term_assignment" required data-dzn-academy-class-enrolment>';
+            echo '<option value="">Choose an active Enrolment</option>';
+            foreach ($options as $option) {
+                $label = trim(implode(' · ', array_filter(array(
+                    (string) ($option->student_name ?? ''),
+                    (string) ($option->course_name ?? ''),
+                    (string) ($option->term_reference ?? ''),
+                    (string) ($option->teacher_name ?? ''),
+                ))));
+                $value = implode(':', array(
+                    (int) ($option->term_id ?? 0),
+                    (int) ($option->assignment_id ?? 0),
+                    'canonical_student_course_v1',
+                    (int) ($option->id ?? 0),
+                    (int) ($option->teacher_id ?? 0),
+                    (int) ($option->student_id ?? 0),
+                    (int) ($option->course_id ?? 0),
+                ));
+                echo '<option value="' . esc_attr($value) . '" data-timezone="' . esc_attr((string) ($option->schedule_timezone ?? '')) . '">' . esc_html($label) . '</option>';
+            }
+            echo '</select><small class="dzn-academy-field__hint">Required. Only canonical enrolments with a current Term and an assigned Teacher are listed.</small></label>';
+            echo '<div class="dzn-academy-dialog__grid">';
+            echo '<label class="dzn-academy-field"><span>Local date <span class="dzn-academy-required" aria-hidden="true">*</span></span><input type="date" name="local_wall_date" required value="' . esc_attr($classTime->format('Y-m-d')) . '"></label>';
+            echo '<label class="dzn-academy-field"><span>Local start time <span class="dzn-academy-required" aria-hidden="true">*</span></span><input type="time" name="local_wall_time" step="60" required value="' . esc_attr($classTime->format('H:i')) . '"></label>';
+            echo '</div>';
+            echo '<label class="dzn-academy-field"><span>Timezone <span class="dzn-academy-required" aria-hidden="true">*</span></span><input type="text" name="schedule_timezone" list="dzn-academy-quick-timezones" required autocomplete="off" value="' . esc_attr($academyZone) . '"></label>';
+            echo self::timezoneList($zones, 'dzn-academy-quick-timezones');
+            echo '<label class="dzn-academy-field"><span>Duration (minutes)</span><input type="number" name="duration_minutes" min="5" max="480" step="5" value="30"><small class="dzn-academy-field__hint">Optional. The Course default applies when empty.</small></label>';
+            echo '<label class="dzn-academy-field"><span>Allocation reference <span class="dzn-academy-required" aria-hidden="true">*</span></span><input type="text" name="evidence_reference" required value="manual-standard-class"></label>';
+            if ($optionsFailed) {
+                echo '<p class="dzn-academy-dialog__hint" role="alert">The eligible enrolment list could not be read. Reload the Academy tab; nothing was changed.</p>';
+            } elseif (!$options) {
+                echo '<p class="dzn-academy-dialog__hint">No canonical enrolment currently has a current Term, an assigned Teacher and remaining allocation.</p>';
+            }
+            echo '<p class="dzn-academy-dialog__hint">The class is issued through the canonical Lesson authority and then scheduled through the canonical schedule authority. If the requested time is refused after the Lesson is created, the class remains unscheduled and the allocation is retained; nothing is double-booked.</p>';
+            echo '<div class="dzn-academy-dialog__actions"><button type="button" class="button" data-dzn-academy-close>Close</button><button type="submit" class="button button-primary">Create class</button></div>';
+            echo '</form></dialog>';
+        }
+
+        if (!empty($quickActions['term'])) {
+            $options = (array) ($quickActions['term_options'] ?? array());
+            $optionsFailed = !empty($quickActions['term_options_failed']);
+            echo '<dialog id="dzn-academy-create-term" class="dzn-academy-dialog" aria-labelledby="dzn-academy-create-term-title">';
+            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-academy-dialog__form">';
+            echo '<h2 id="dzn-academy-create-term-title">Create Term</h2>';
+            echo '<p class="dzn-academy-dialog__target" data-dzn-academy-target>Create the next canonical Term for an enrolment.</p>';
+            echo '<input type="hidden" name="action" value="' . esc_attr(AcademyTabController::ACTION) . '">';
+            echo '<input type="hidden" name="operation" value="create_term">';
+            echo '<input type="hidden" name="idempotency_key" value="' . esc_attr(wp_generate_uuid4()) . '">';
+            echo wp_nonce_field(AcademyTabController::ACTION, '_wpnonce', true, false);
+            echo '<label class="dzn-academy-field"><span>Enrolment <span class="dzn-academy-required" aria-hidden="true">*</span></span><select name="enrolment_id" required>';
+            echo '<option value="">Choose an active canonical Enrolment</option>';
+            foreach ($options as $option) {
+                $label = trim(implode(' · ', array_filter(array(
+                    (string) ($option->student_name ?? ''),
+                    (string) ($option->course_name ?? ''),
+                    (string) ($option->reference_code ?? ''),
+                ))));
+                echo '<option value="' . esc_attr((string) (int) ($option->id ?? 0)) . '">' . esc_html($label) . '</option>';
+            }
+            echo '</select><small class="dzn-academy-field__hint">Required. The expected latest Term is derived on the server; the authority refuses a stale or already-applicable Term.</small></label>';
+            if ($optionsFailed) {
+                echo '<p class="dzn-academy-dialog__hint" role="alert">The eligible enrolment list could not be read. Reload the Academy tab; nothing was changed.</p>';
+            }
+            echo '<label class="dzn-academy-field"><span>Audit reference <span class="dzn-academy-required" aria-hidden="true">*</span></span><input type="text" name="evidence_reference" required minlength="3" maxlength="191" value="academy-create-term"><small class="dzn-academy-field__hint">Required, 3–191 characters. Recorded with the Term evidence.</small></label>';
+            echo '<p class="dzn-academy-dialog__hint">This creates one canonical Term in authorised state with its immutable origin event. Activation is a separate step; no funding, class or payment is created here.</p>';
+            echo '<div class="dzn-academy-dialog__actions"><button type="button" class="button" data-dzn-academy-close>Close</button><button type="submit" class="button button-primary">Create Term</button></div>';
+            echo '</form></dialog>';
+        }
+
+        if (!empty($quickActions['instrument'])) {
+            echo '<dialog id="dzn-academy-create-instrument" class="dzn-academy-dialog" aria-labelledby="dzn-academy-create-instrument-title">';
+            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-academy-dialog__form">';
+            echo '<h2 id="dzn-academy-create-instrument-title">Create instrument</h2>';
+            echo '<p class="dzn-academy-dialog__target" data-dzn-academy-target>Create the instrument and its public booking catalogue.</p>';
+            echo '<input type="hidden" name="action" value="' . esc_attr(AcademyTabController::ACTION) . '">';
+            echo '<input type="hidden" name="operation" value="create_instrument">';
+            echo '<input type="hidden" name="idempotency_key" value="' . esc_attr(wp_generate_uuid4()) . '">';
+            echo wp_nonce_field(AcademyTabController::ACTION, '_wpnonce', true, false);
+            echo '<label class="dzn-academy-field"><span>Persian name <span class="dzn-academy-required" aria-hidden="true">*</span></span><input type="text" name="name_fa" required autocomplete="off"></label>';
+            echo '<label class="dzn-academy-field"><span>English name <span class="dzn-academy-required" aria-hidden="true">*</span></span><input type="text" name="name_en" required autocomplete="off"></label>';
+            echo '<div class="dzn-academy-dialog__grid">';
+            echo '<label class="dzn-academy-field"><span>Standard duration (minutes) <span class="dzn-academy-required" aria-hidden="true">*</span></span><input type="number" name="standard_duration_minutes" min="5" max="480" step="5" required value="30"></label>';
+            echo '<label class="dzn-academy-field"><span>Gap between lessons (minutes) <span class="dzn-academy-required" aria-hidden="true">*</span></span><input type="number" name="gap_between_lessons_minutes" min="0" max="240" step="5" required value="15"></label>';
+            echo '</div>';
+            echo '<label class="dzn-academy-field"><span>Introductory lesson billing</span><select name="introductory_lesson_billing"><option value="free">Free</option><option value="paid">Paid</option></select></label>';
+            echo '<p class="dzn-academy-dialog__hint">Creates the instrument, its introductory and standard Courses, the standard product and the public booking offer through the catalogue authority. Reusing an existing name must match its recorded name and duration exactly; nothing is duplicated or deleted.</p>';
+            echo '<div class="dzn-academy-dialog__actions"><button type="button" class="button" data-dzn-academy-close>Close</button><button type="submit" class="button button-primary">Create instrument</button></div>';
+            echo '</form></dialog>';
+        }
+    }
+
     /** @param list<array<string,mixed>> $rows */
-    private static function introSection(string $key, string $title, string $lede, array $rows, int $count, string $academyZone, bool $withActions, bool $canCancel = false, bool $canOverride = false, bool $withCreate = false, array $completion = array()): void {
+    private static function introSection(string $key, string $title, string $lede, array $rows, int $count, string $academyZone, bool $withActions, bool $canCancel = false, bool $canOverride = false, bool $withCreate = false, array $completion = array(), array $sort = array(), string $baseUrl = ''): void {
         echo '<section class="dzn-academy-section" aria-labelledby="dzn-academy-' . esc_attr($key) . '-title">';
         echo '<div class="dzn-academy-section__head"><div><h2 id="dzn-academy-' . esc_attr($key) . '-title">' . esc_html($title) . ' <span class="dzn-academy-count">' . esc_html((string) $count) . '</span></h2><p>' . esc_html($lede) . '</p></div>';
         if ($withCreate) {
@@ -176,15 +420,15 @@ TXT;
             return;
         }
         echo '<div class="dzn-academy-tablewrap" role="region" aria-label="' . esc_attr($title) . '" tabindex="0"><table class="dzn-academy-table">';
-        echo '<caption class="screen-reader-text">' . esc_html($title) . ', newest first.</caption>';
-        self::introHead();
+        echo '<caption class="screen-reader-text">' . esc_html($title) . ', current sort order.</caption>';
+        self::introHead($sort, $baseUrl);
         echo '<tbody>';
         foreach ($rows as $row) self::introRow($row, $academyZone, $withActions, $canCancel, $canOverride, $key === 'completed', $completion);
         echo '</tbody></table></div></section>';
     }
 
     /** @param list<array<string,mixed>> $rows */
-    private static function pastSection(array $rows, int $count, string $academyZone, bool $canReopen = false): void {
+    private static function pastSection(array $rows, int $count, string $academyZone, bool $canReopen = false, array $sort = array(), string $baseUrl = ''): void {
         echo '<details class="dzn-academy-section dzn-academy-past">';
         echo '<summary><span><strong>Not converted introductions</strong> <span class="dzn-academy-count">' . esc_html((string) $count) . '</span></span><span class="dzn-academy-past__hint">Collapsed · introductions that did not become an enrolment</span></summary>';
         echo '<div class="dzn-academy-past__body"><p class="dzn-academy-section__lede">No-shows, cancellations, outcomes still to record, delivered introductions whose continuation has closed, and introductions recorded as not converting.</p>';
@@ -193,18 +437,41 @@ TXT;
             return;
         }
         echo '<div class="dzn-academy-tablewrap" role="region" aria-label="Not converted introductions" tabindex="0"><table class="dzn-academy-table">';
-        echo '<caption class="screen-reader-text">Not converted introductions, newest first.</caption>';
-        self::introHead();
+        echo '<caption class="screen-reader-text">Not converted introductions, current sort order.</caption>';
+        self::introHead($sort, $baseUrl);
         echo '<tbody>';
         foreach ($rows as $row) self::introRow($row, $academyZone, false, false, false, false, array(), $canReopen);
         echo '</tbody></table></div></div></details>';
     }
 
-    private static function introHead(): void {
+    /** @param array{key?:string,direction?:string} $sort */
+    private static function introHead(array $sort = array(), string $baseUrl = ''): void {
         echo '<thead><tr>';
-        echo '<th scope="col">Student</th><th scope="col">Intake date</th><th scope="col">Instrument</th><th scope="col">Teacher</th>';
-        echo '<th scope="col">Booked time</th><th scope="col">Lapsed</th><th scope="col"><span class="screen-reader-text">Actions</span></th>';
+        echo self::sortHead('intro', 'student', 'Student', $sort, $baseUrl);
+        echo self::sortHead('intro', 'intake', 'Intake date', $sort, $baseUrl);
+        echo self::sortHead('intro', 'instrument', 'Instrument', $sort, $baseUrl);
+        echo self::sortHead('intro', 'teacher', 'Teacher', $sort, $baseUrl);
+        echo self::sortHead('intro', 'booked', 'Booked time', $sort, $baseUrl);
+        echo self::sortHead('intro', 'lapsed', 'Lapsed', $sort, $baseUrl);
+        echo '<th scope="col"><span class="screen-reader-text">Actions</span></th>';
         echo '</tr></thead>';
+    }
+
+    /** @param array{key?:string,direction?:string} $sort */
+    private static function sortHead(string $table, string $key, string $label, array $sort, string $baseUrl): string {
+        $currentKey = (string) ($sort['key'] ?? '');
+        $currentDirection = (string) ($sort['direction'] ?? 'asc') === 'desc' ? 'desc' : 'asc';
+        $active = $currentKey === $key;
+        $aria = $active ? ($currentDirection === 'desc' ? 'descending' : 'ascending') : 'none';
+        $next = AcademyTableSort::nextDirection($key, $currentDirection, $currentKey, $currentDirection);
+        $url = add_query_arg(array($table . '_sort' => $key, $table . '_dir' => $next), $baseUrl);
+        $indicator = $active
+            ? '<span class="dzn-academy-sort__indicator" aria-hidden="true">' . ($currentDirection === 'asc' ? '▲' : '▼') . '</span>'
+            : '';
+        $ariaLabel = $active
+            ? 'Sort by ' . $label . ', currently ' . ($currentDirection === 'asc' ? 'ascending' : 'descending')
+            : 'Sort by ' . $label;
+        return '<th scope="col" aria-sort="' . esc_attr($aria) . '"><a class="dzn-academy-sort" href="' . esc_url($url) . '" aria-label="' . esc_attr($ariaLabel) . '"><span>' . esc_html($label) . '</span>' . $indicator . '</a></th>';
     }
 
     /** @param array<string,mixed> $row */
@@ -678,8 +945,8 @@ TXT;
     }
 
     /** @param list<string> $zones */
-    private static function timezoneList(array $zones): string {
-        $html = '<datalist id="dzn-academy-timezones">';
+    private static function timezoneList(array $zones, string $id = 'dzn-academy-timezones'): string {
+        $html = '<datalist id="' . esc_attr($id) . '">';
         foreach ($zones as $zone) $html .= '<option value="' . esc_attr($zone) . '"></option>';
         return $html . '</datalist>';
     }
@@ -689,7 +956,7 @@ TXT;
      * @return list<string>
      */
     private static function timezones(array $booked, string $academyZone): array {
-        $zones = array($academyZone, 'UTC', 'Asia/Tehran', 'Europe/London', 'Europe/Berlin', 'America/New_York', 'America/Los_Angeles', 'Asia/Dubai', 'Asia/Istanbul', 'Australia/Sydney');
+        $zones = array($academyZone, 'UTC', 'Asia/Tehran', 'Europe/London', 'Europe/Berlin', 'America/New_York', 'America/Los_Angeles', 'Asia/Dubai', 'Asia/Istanbul', 'Australia/Brisbane', 'Australia/Sydney');
         foreach ($booked as $row) {
             foreach (array((string) ($row['teacher_timezone'] ?? ''), (string) ($row['student_timezone'] ?? '')) as $zone) {
                 $zone = trim($zone);
@@ -700,7 +967,7 @@ TXT;
     }
 
     /** @param list<array<string,mixed>> $rows */
-    private static function enrolmentSection(array $rows, string $academyZone, array $classActions = array()): void {
+    private static function enrolmentSection(array $rows, string $academyZone, array $classActions = array(), array $sort = array(), string $baseUrl = ''): void {
         echo '<section class="dzn-academy-section" aria-labelledby="dzn-academy-enrolments-title">';
         echo '<div class="dzn-academy-section__head"><div><h2 id="dzn-academy-enrolments-title">Enrolments <span class="dzn-academy-count">' . esc_html((string) count($rows)) . '</span></h2><p>Paid and running enrolments with their current Term. Open an enrolment to see every class, its status and the actions for it. A payment pending introduction stays in Completed introductions; once payment activates the Term, it appears here and nowhere else.</p></div></div>';
         if (!$rows) {
@@ -709,7 +976,17 @@ TXT;
         }
         echo '<div class="dzn-academy-tablewrap" role="region" aria-label="Enrolments" tabindex="0"><table class="dzn-academy-table dzn-academy-table--enrolments">';
         echo '<caption class="screen-reader-text">Running enrolments with their current Term, progress and next class.</caption>';
-        echo '<thead><tr><th scope="col">Student</th><th scope="col">Instrument</th><th scope="col">Teacher</th><th scope="col">Next class</th><th scope="col">Term</th><th scope="col">Term no.</th><th scope="col">Class</th><th scope="col">Replacement</th><th scope="col"><span class="screen-reader-text">Actions</span></th></tr></thead><tbody>';
+        echo '<thead><tr>';
+        echo self::sortHead('enrolment', 'student', 'Student', $sort, $baseUrl);
+        echo self::sortHead('enrolment', 'instrument', 'Instrument', $sort, $baseUrl);
+        echo self::sortHead('enrolment', 'teacher', 'Teacher', $sort, $baseUrl);
+        echo self::sortHead('enrolment', 'next_class', 'Next class', $sort, $baseUrl);
+        echo self::sortHead('enrolment', 'term', 'Term', $sort, $baseUrl);
+        echo self::sortHead('enrolment', 'term_number', 'Term no.', $sort, $baseUrl);
+        echo self::sortHead('enrolment', 'class', 'Class', $sort, $baseUrl);
+        echo self::sortHead('enrolment', 'replacement', 'Replacement', $sort, $baseUrl);
+        echo '<th scope="col"><span class="screen-reader-text">Actions</span></th>';
+        echo '</tr></thead><tbody>';
         foreach ($rows as $row) self::enrolmentRow($row, $academyZone, $classActions);
         echo '</tbody></table></div></section>';
     }

@@ -1,0 +1,156 @@
+<?php
+/**
+ * Source contract for the Academy dashboard shell (Phase 2).
+ *
+ * Proves the shell is presentation-only: the clocks use the saved Academy policy and
+ * a fixed IANA Teacher reference, the snapshot is composed from aggregate reads (not
+ * the capped intro ledger), the renewal bands stop at 28/7/0, the conversion rate
+ * excludes automatic completion and rebooked occurrences, the four quick actions are
+ * in-page dialogs over the existing authorities, and the sort surface is allowlisted
+ * with aria-sort. No schema and no view-level write.
+ */
+$root = dirname(__DIR__);
+$read = static fn(string $path): string => (string) file_get_contents($root . '/' . $path);
+$require = static function (bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); };
+
+$view = $read('src/Admin/View/AcademyTabView.php');
+$controller = $read('src/Admin/Controller/AcademyTabController.php');
+$service = $read('src/Core/Application/AcademyTabReadService.php');
+$snapshot = $read('src/Core/Application/AcademySnapshotReadService.php');
+$sort = $read('src/Core/Application/AcademyTableSort.php');
+$quick = $read('src/Core/Application/AcademyQuickActionService.php');
+$standard = $read('src/Core/Application/CanonicalStandardClassCreationService.php');
+$workspace = $read('src/Admin/Controller/EnrolmentWorkspaceController.php');
+$enrolmentRead = $read('src/Core/Application/EnrolmentWorkspaceReadService.php');
+$js = $read('src/Admin/Assets/academy-tab.js');
+$css = $read('src/Admin/Assets/admin.css');
+$existingContract = $read('tests/academy-tab-contract.php');
+$workflow = (string) file_get_contents(dirname(__DIR__, 2) . '/.github/workflows/pr-runtime-gate.yml');
+
+// The shell header: eyebrow, h1, lede and exactly two live clock cards, Brisbane first.
+$require(str_contains($view, 'dzn-academy__eyebrow') && str_contains($view, 'Academy operations'), 'The shell must keep its eyebrow');
+$require(str_contains($view, '<h1>Academy</h1>'), 'The shell must keep its Academy heading');
+$require(str_contains($view, 'dzn-academy__lede'), 'The shell must keep its lede');
+$require(str_contains($snapshot, 'public const TEACHER_ZONE = \'Asia/Tehran\''), 'The Teacher clock must be an IANA zone, not an offset');
+$require(str_contains($snapshot, 'public const EXPECTED_ACADEMY_ZONE = \'Australia/Brisbane\''), 'Brisbane must be the named expected Academy policy');
+$require(str_contains($snapshot, 'AcademyClock::identifier()'), 'The Academy clock must come from the saved AcademyClock policy');
+$require(str_contains($snapshot, 'new \DateTimeZone($zone)'), 'Clock zones must be constructed as IANA DateTimeZones');
+$require(str_contains($snapshot, 'function clockCards(') && str_contains($snapshot, 'function dayBounds('), 'The snapshot must own the clock and local-day reads');
+$require(str_contains($view, 'data-dzn-academy-clock="'), 'Each clock card must expose its key to JS');
+$require(str_contains($view, 'data-zone="'), 'Each clock card must carry its IANA zone');
+$require(str_contains($view, '<time') && str_contains($view, 'aria-label="'), 'The clocks must be server-rendered time elements with accessible labels');
+$require(str_contains($js, 'data-dzn-academy-clock') && str_contains($js, 'Intl.DateTimeFormat') && str_contains($js, 'setInterval(tickClocks, 1000)'), 'The clocks must tick every second from the browser using Intl');
+$require(str_contains($snapshot, 'The saved Academy timezone policy is missing or invalid'), 'An unrecorded policy must warn instead of silently presenting a default');
+$require(str_contains($snapshot, 'The saved Academy timezone is ') && str_contains($snapshot, 'self::EXPECTED_ACADEMY_ZONE'), 'A non-Brisbane policy must warn explicitly');
+
+// Snapshot: aggregate reads only, with the approved intro and Term formulas.
+$require(str_contains($snapshot, 'function snapshot(') && str_contains($snapshot, 'function emptySnapshot('), 'The snapshot must be a dedicated read service');
+$require(!str_contains($snapshot, 'AcademyTabReadService'), 'The snapshot must never be derived from the capped intro ledger');
+$require(!str_contains($snapshot, 'conversionReport'), 'The snapshot must not reuse the date-cohort conversion report');
+$require(str_contains($snapshot, 'booking_request_intro_outcomes'), 'The snapshot must read the authoritative intro outcome');
+$require(str_contains($snapshot, 'COUNT(DISTINCT o.booking_request_id)'), 'The conversion unit must be one distinct intro, not a joined row');
+$require(str_contains($snapshot, "o.outcome='delivered'"), 'Only delivered introductions carry attendance evidence');
+$require(str_contains($snapshot, "o.source<>'automatic_completion'"), 'Automatic completion alone must be excluded');
+$require(str_contains($snapshot, 'booking_request.intro_rebooked'), 'A superseded rebooked introduction must be excluded');
+$require(str_contains($snapshot, 'post_intro_preparations') && str_contains($snapshot, "p.state IN ('payment_received','activated')"), 'The numerator must require received or activated payment');
+$require(str_contains($snapshot, 'accepted_service_arrangements') && str_contains($snapshot, 'asa.booking_request_id=o.booking_request_id'), 'The numerator must link the canonical enrolment to the same introduction');
+$require(str_contains($snapshot, "e.record_model='canonical_student_course_v1'"), 'Only a canonical enrolment is conversion evidence');
+$require(str_contains($snapshot, 'booking_allocation_offers') && str_contains($snapshot, 'accepted_service_arrangements'), 'Coordination must use the authoritative awaiting predicate');
+$require(str_contains($snapshot, "po.state='pending' AND po.active_slot=1"), 'Only a live pending offer counts as awaiting the Teacher');
+$require(str_contains($snapshot, 'cc.booking_request_id=r.id') && str_contains($snapshot, 'r.student_id IS NOT NULL'), 'A missing acceptance must require a resolved Student');
+$require(str_contains($snapshot, "t.lifecycle_state IN ('current','authorised')") || str_contains($snapshot, "lifecycle_state IN ('current','authorised')"), 'Active Terms must be current or authorised');
+$require(str_contains($snapshot, "t.record_model='canonical_enrolment_term_v1'") && str_contains($snapshot, "t.status IN ('active','current')"), 'Active Terms must cover canonical and legacy rows');
+$require(str_contains($snapshot, "l.record_model='canonical_term_lesson_v1'") && str_contains($snapshot, "l.lesson_type='standard'"), 'Scheduled classes must be canonical standard lessons');
+$require(str_contains($snapshot, 'sv.applicable_slot=1 AND sv.superseded_at IS NULL'), 'Scheduled classes must use the non-superseded applicable version');
+$require(str_contains($snapshot, 'CanonicalContinuationRule::HOLD_DAYS') && str_contains($snapshot, 'DATE_ADD'), 'The completed window must use the canonical 35-day rule');
+$require(str_contains($snapshot, "COALESCE(cc.current_decision,'')<>'not_continuing'"), 'A declined continuation must not appear as completed');
+$require(str_contains($snapshot, 'function renewalLabelForDays(') && str_contains($snapshot, 'function renewalState('), 'Renewal labels must be a pure Brisbane-calendar derivation');
+$require(str_contains($snapshot, '$days <= 7') && str_contains($snapshot, '$days <= 28') && str_contains($snapshot, '$days < 0'), 'Renewal labels must stop at the 0/7/28 boundaries');
+$require(str_contains($snapshot, "'read_health'") && str_contains($snapshot, "'degraded'"), 'A failed read must surface read_health instead of zero');
+$require(str_contains($snapshot, 'function termEnrolmentOptions(') && str_contains($snapshot, 'function classEnrolmentOptions('), 'The quick actions must load their own option lists');
+$require(!str_contains($snapshot, '->query(') && !str_contains($snapshot, '->insert(') && !str_contains($snapshot, '->update('), 'The snapshot and its option reads must never write');
+$require(!preg_match('/\b(INSERT\s+INTO|UPDATE\s+\S+\s+SET|DELETE\s+FROM|CREATE\s+TABLE|ALTER\s+TABLE)\b/i', $snapshot), 'The snapshot service must contain no schema or mutation SQL');
+
+// View snapshot surface: two tinted cards, all requested labels and honest unavailable values.
+$require(str_contains($view, 'dzn-academy-snapshot__card--intro'), 'The intro snapshot needs its light maroon card');
+$require(str_contains($view, 'dzn-academy-snapshot__card--terms'), 'The Term snapshot needs its light teal card');
+foreach (array('Active Intros', 'Coordination needed', "Today's Intros", 'Completed Intros', 'Enrolled', 'Not converted', 'Conversion rate', 'Active Terms', 'Scheduled Classes', 'Needs renewal (ending)', 'Almost ending') as $label) {
+    $require(str_contains($view, $label), 'Missing snapshot label: ' . $label);
+}
+$require(str_contains($view, 'dzn-academy-metric__unavailable') && str_contains($view, 'Unavailable'), 'A null metric must render Unavailable, never zero');
+$require(str_contains($view, 'dzn-academy-snapshot__health'), 'A degraded snapshot must say so');
+$require(str_contains($view, 'Today: ') && str_contains($view, 'Next 7 days: '), 'Scheduled classes must show Today and Next 7 days separately');
+
+// Four quick actions, each an in-page dialog over the existing authorities.
+foreach (array('create', 'create-class', 'create-term', 'create-instrument') as $open) {
+    $require(str_contains($view, "'" . $open . "'"), 'Missing quick action: ' . $open);
+}
+$require(str_contains($view, 'data-dzn-academy-open="'), 'Quick actions must open through the shared in-page dialog attribute');
+foreach (array('dzn-academy-create', 'dzn-academy-create-class', 'dzn-academy-create-term', 'dzn-academy-create-instrument') as $dialog) {
+    $require(str_contains($view, '<dialog id="' . $dialog . '"'), 'Missing in-page dialog: ' . $dialog);
+}
+$require(str_contains($view, 'name="operation" value="create_class"') && str_contains($view, 'name="operation" value="create_term"') && str_contains($view, 'name="operation" value="create_instrument"'), 'Each quick action must post its own operation');
+$require(str_contains($view, 'name="term_assignment"') && str_contains($view, 'data-dzn-academy-class-enrolment'), 'Create class must use the composite term_assignment option');
+$require(str_contains($view, 'name="enrolment_id"') && str_contains($view, 'name="evidence_reference"'), 'Create Term must collect the enrolment and its audit reference');
+$require(str_contains($view, 'name="name_fa"') && str_contains($view, 'name="name_en"') && str_contains($view, 'name="standard_duration_minutes"'), 'Create instrument must collect the catalogue inputs');
+$require(substr_count($view, 'name="idempotency_key"') >= 4, 'Every quick action must carry an idempotency key');
+$require(str_contains($view, 'dzn-academy-required'), 'Required fields must be visibly marked');
+$require(str_contains($view, 'wp_nonce_field(AcademyTabController::ACTION'), 'Every quick-action form must carry the controller nonce');
+$require(!str_contains($view, 'window.open') && !str_contains($js, 'window.open'), 'Quick actions must never open a new window');
+$require(substr_count($view, 'target="_blank"') === 1, 'Only the WhatsApp link may leave the page');
+$require(!str_contains($quick, 'LessonService'), 'Create class must not fall back to the legacy LessonService alone');
+$require(str_contains($quick, 'CanonicalStandardClassCreationService') && str_contains($quick, 'CanonicalTermAuthorityService') && str_contains($quick, 'CatalogueService'), 'The quick actions must reuse the existing authorities');
+$require(str_contains($standard, 'CanonicalLessonAuthorityService') && str_contains($standard, 'CanonicalLessonScheduleService'), 'Create class must go through the canonical Lesson and schedule authorities');
+$require(str_contains($standard, 'schedule_error'), 'A schedule refusal after Lesson creation must be reported as a partial success');
+$require(str_contains($standard, 'function scheduleRefusalSentence('), 'A schedule refusal must carry a precise, non-leaking operator sentence');
+$require(str_contains($workspace, 'scheduleRefusalSentence'), 'The Enrolment workspace must report the same partial-success sentence');
+$require(str_contains($controller, 'create_class') && str_contains($controller, 'create_term') && str_contains($controller, 'create_instrument'), 'The controller must dispatch all three new quick actions');
+$require(str_contains($controller, 'idempotency_key') && str_contains($controller, 'wp_safe_redirect'), 'New POST operations must carry an idempotency key and a safe redirect');
+$require(str_contains($quick, 'dzn_manage_canonical_lessons') && str_contains($quick, 'dzn_manage_canonical_lesson_schedules') && str_contains($quick, 'dzn_manage_canonical_terms'), 'The quick actions must check their server-side capabilities');
+$require(str_contains($quick, 'dzn_manage_courses') && str_contains($quick, 'dzn_manage_teaching_eligibility') && str_contains($quick, 'dzn_manage_commercial_catalogue'), 'Create instrument must check its three capabilities');
+$require(str_contains($view, 'The eligible enrolment list could not be read'), 'A failed option read must not look like an empty eligible list');
+$require(str_contains($quick, 'applicable_term_exists') || str_contains($controller, "'applicable_term_exists'"), 'Create Term must refuse an already-applicable Term with an operator sentence');
+$require(str_contains($controller, "The form expired. Reload the Academy tab and try again."), 'A missing idempotency key must be refused safely');
+$require(str_contains($workspace, 'create_standard_class') && str_contains($workspace, 'CanonicalStandardClassCreationService'), 'The Enrolment workspace must reuse the shared canonical class flow');
+
+// Sorting: allowlisted keys, server-side comparators, aria-sort and stable order.
+$require(str_contains($sort, 'INTRO_COLUMNS') && str_contains($sort, 'ENROLMENT_COLUMNS'), 'The sort surface must have a closed allowlist per table');
+$require(str_contains($sort, 'function normalise(') && str_contains($sort, 'function nextDirection('), 'The sort surface must normalise key and direction');
+$require(str_contains($sort, 'usort(') && str_contains($sort, '<=>'), 'The sort must be stable and server-side');
+$require(str_contains($service, "public function intros(int \$limit = 300, string \$sort = '', string \$direction = 'asc')"), 'The intro ledger must accept an allowlisted sort');
+$require(str_contains($service, "public function enrolments(int \$limit = 300, string \$sort = '', string \$direction = 'asc')"), 'The enrolment ledger must accept an allowlisted sort');
+$require(str_contains($service, 'AcademyTableSort::sort') && !str_contains($service, '$_GET'), 'The read service must sort through the allowlist, never request input or SQL');
+$require(str_contains($controller, 'intro_sort') && str_contains($controller, 'enrolment_sort'), 'The controller must read the allowlisted sort parameters');
+$require(str_contains($view, 'aria-sort='), 'Sortable headers must expose aria-sort');
+$require(str_contains($view, 'ascending') && str_contains($view, 'descending') && str_contains($view, "'none'"), 'aria-sort must distinguish ascending, descending and unsorted');
+$require(str_contains($view, 'self::sortHead(\'intro\', \'student\'') && str_contains($view, 'self::sortHead(\'enrolment\', \'student\''), 'Both ledgers must use the shared sortable header');
+$require(str_contains($existingContract, 'Missing Academy sortable column') && str_contains($existingContract, 'Academy headers must expose their sort state'), 'The existing Academy contract must be updated, not deleted, for the shell surface');
+
+// JS: double-submit guard and dialog behaviour stay intact.
+$require(str_contains($js, 'data-dzn-academy-submitting') && str_contains($js, 'event.preventDefault()') && str_contains($js, 'button.disabled = true'), 'Quick-action forms must disable their submit button once');
+$require(str_contains($js, 'showModal()') && str_contains($js, 'data-dzn-academy-open'), 'The existing in-page dialog behaviour must stay');
+$require(str_contains($js, 'data-dzn-academy-toggle') && str_contains($js, 'navigator.clipboard'), 'The existing toggle and copy behaviour must stay');
+$require(str_contains($js, 'create-class') && str_contains($js, 'create-term') && str_contains($js, 'create-instrument'), 'The script must handle the new dialogs');
+
+// CSS: scoped tints, focus visibility and responsive blocks.
+$require(str_contains($css, '.dzn-academy-snapshot__card--intro') && str_contains($css, '#fbf1f2'), 'The intro snapshot must use a light maroon tint');
+$require(str_contains($css, '.dzn-academy-snapshot__card--terms') && str_contains($css, '#edf8f5'), 'The Term snapshot must use a light teal tint');
+$require(str_contains($css, ':focus-visible'), 'The Academy shell must keep keyboard focus visible');
+$require(str_contains($css, '.dzn-academy-clock--academy') && str_contains($css, '.dzn-academy-clock--teacher'), 'Both clock cards need their own scoped style');
+$require(str_contains($css, '.dzn-academy-quick__row') && str_contains($css, '.dzn-academy-sort'), 'Quick actions and sortable headers need their scoped styles');
+
+// No schema and no view-level writes.
+$require(!preg_match('/\b(CREATE\s+TABLE|ALTER\s+TABLE|dropDelta|dbDelta)\b/i', $quick . $standard . $snapshot), 'The shell must not change the schema');
+$require(!str_contains($view, '$wpdb'), 'The view must never query the database directly');
+$require(!preg_match('/\b(INSERT\s+INTO|UPDATE\s+\S+\s+SET|DELETE\s+FROM)\b/i', $view), 'The view must not contain mutation SQL');
+
+// Existing reads and rules stay untouched.
+$require(str_contains($enrolmentRead, 'function conversionReport('), 'The separate conversion report must stay');
+$require(str_contains($enrolmentRead, '$remaining <= 2') && str_contains($enrolmentRead, '+14 days'), 'The existing terms_ending rule must stay untouched');
+$require(str_contains($existingContract, "public const PAGE = 'dzn-academy'") || str_contains($controller, "public const PAGE = 'dzn-academy'"), 'The Academy page slug must stay');
+
+// The new tests are part of the authoritative gate.
+$require(str_contains($workflow, 'php platform/tests/academy-dashboard-shell-contract.php'), 'The shell contract must run in the PR runtime gate');
+$require(str_contains($workflow, 'php platform/tests/academy-dashboard-shell-unit.php'), 'The shell unit must run in the PR runtime gate');
+
+echo "Academy dashboard shell contract passed\n";

@@ -4,7 +4,11 @@ namespace Delnavazan\Platform\Admin\Controller;
 use Delnavazan\Platform\Admin\View\AcademyTabView;
 use Delnavazan\Platform\Core\Application\AcademyClassCommandService;
 use Delnavazan\Platform\Core\Application\AcademyIntroCommandService;
+use Delnavazan\Platform\Core\Application\AcademyQuickActionService;
+use Delnavazan\Platform\Core\Application\AcademySnapshotReadService;
 use Delnavazan\Platform\Core\Application\AcademyTabReadService;
+use Delnavazan\Platform\Core\Application\AcademyTableSort;
+use Delnavazan\Platform\Core\Application\CanonicalStandardClassCreationService;
 
 /**
  * The Academy tab: the joined introduction and enrolment ledger.
@@ -21,6 +25,7 @@ final class AcademyTabController {
 
     /** Operator sentences for Academy command refusals that can reach this controller. */
     private const REFUSAL_SENTENCES = array(
+        'Unauthorized' => 'You no longer have permission for this action.',
         'intro_lesson_not_allocatable' => 'Only a confirmed or active introduction can be allocated to another Teacher.',
         'intro_rebook_payment_exists' => 'That introduction already holds a payment, so it cannot be rebooked. Resolve the payment first, then book a new introduction.',
         'intro_rebook_audit_write_failed' => 'The rebooking evidence could not be saved, so the introduction was not replaced.',
@@ -68,6 +73,13 @@ final class AcademyTabController {
         'enrolment_not_schedulable' => 'This enrolment cannot be rescheduled in its current state.',
         'term_not_current' => 'Only a class in the current Term can be changed.',
         'transition_not_allowed' => 'The class is not in a state where that action is allowed.',
+        'applicable_term_exists' => 'A current or authorised Term already exists for that enrolment. Close it before creating the next Term.',
+        'stale_term_state' => 'The Term changed while you were looking at it. Reload the Academy tab and try again.',
+        'canonical_term_required' => 'Only a canonical Term can be created or changed from here.',
+        'canonical_enrolment_required' => 'The selected enrolment is no longer a canonical enrolment.',
+        'enrolment_not_applicable' => 'That enrolment is not in a state where a Term can be created.',
+        'standard_allocation_exhausted' => 'This Term has no remaining standard-class allocation.',
+        'standard_funding_exhausted' => 'The funded standard-class allowance for this Term is exhausted.',
         'continuation_case_missing' => 'The continuation record no longer exists, so the introduction cannot be closed from here.',
         'continuation_case_lesson_missing' => 'The introductory lesson bound to this continuation no longer exists, so the introduction cannot be closed from here.',
         'continuation_case_occurrence_changed' => 'This introduction was rescheduled after its continuation record was created, so the continuation can no longer be closed from the Academy tab. Review it on the Post-intro automation page.',
@@ -85,11 +97,40 @@ final class AcademyTabController {
             wp_die('Forbidden', 'Delnavazan', array('response' => 403));
         }
         $read = new AcademyTabReadService();
+        $snapshotRead = new AcademySnapshotReadService();
         $canCancel = AcademyIntroCommandService::canCancel();
         $canOverride = AcademyIntroCommandService::canOverride();
+        $introSort = AcademyTableSort::normalise($_GET['intro_sort'] ?? '', $_GET['intro_dir'] ?? '', AcademyTableSort::INTRO_COLUMNS);
+        $enrolmentSort = AcademyTableSort::normalise($_GET['enrolment_sort'] ?? '', $_GET['enrolment_dir'] ?? '', AcademyTableSort::ENROLMENT_COLUMNS);
+        $quickActions = array(
+            'intro' => $canOverride,
+            'class' => AcademyQuickActionService::canCreateClass(),
+            'term' => AcademyQuickActionService::canCreateTerm(),
+            'instrument' => AcademyQuickActionService::canCreateInstrument(),
+            'class_options' => array(),
+            'term_options' => array(),
+            'class_options_failed' => false,
+            'term_options_failed' => false,
+        );
+        if ($quickActions['class']) {
+            try {
+                $quickActions['class_options'] = $snapshotRead->classEnrolmentOptions();
+            } catch (\Throwable $error) {
+                $quickActions['class_options_failed'] = true;
+                error_log('[Delnavazan Academy quick actions] class options ' . get_class($error) . ': ' . $error->getMessage());
+            }
+        }
+        if ($quickActions['term']) {
+            try {
+                $quickActions['term_options'] = $snapshotRead->termEnrolmentOptions();
+            } catch (\Throwable $error) {
+                $quickActions['term_options_failed'] = true;
+                error_log('[Delnavazan Academy quick actions] term options ' . get_class($error) . ': ' . $error->getMessage());
+            }
+        }
         AcademyTabView::render(
-            $read->canReadIntros() ? $read->intros() : null,
-            $read->canReadEnrolments() ? $read->enrolments() : null,
+            $read->canReadIntros() ? $read->intros(300, $introSort['key'], $introSort['direction']) : null,
+            $read->canReadEnrolments() ? $read->enrolments(300, $enrolmentSort['key'], $enrolmentSort['direction']) : null,
             self::notice(),
             $canOverride ? AcademyIntroCommandService::activeTeachers() : array(),
             $canCancel,
@@ -106,7 +147,10 @@ final class AcademyTabController {
                 'absent' => AcademyClassCommandService::canMarkAbsent(),
                 'cancel' => AcademyClassCommandService::canCancelClass(),
                 'reschedule' => AcademyClassCommandService::canRescheduleClass(),
-            )
+            ),
+            $snapshotRead->snapshot(),
+            $quickActions,
+            array('intro' => $introSort, 'enrolment' => $enrolmentSort)
         );
     }
 
@@ -138,6 +182,38 @@ final class AcademyTabController {
                     sanitize_text_field((string) ($_POST['agreement_at'] ?? '')),
                     sanitize_text_field((string) ($_POST['idempotency_key'] ?? ''))
                 );
+            } elseif (in_array($operation, array('create_class', 'create_term', 'create_instrument'), true)) {
+                $idempotency = sanitize_text_field((string) ($_POST['idempotency_key'] ?? ''));
+                if ($idempotency === '') throw new \InvalidArgumentException('The form expired. Reload the Academy tab and try again.');
+                $actions = new AcademyQuickActionService();
+                if ($operation === 'create_class') {
+                    $result = $actions->createClass(array(
+                        'term_assignment' => sanitize_text_field((string) ($_POST['term_assignment'] ?? '')),
+                        'local_wall_date' => sanitize_text_field((string) ($_POST['local_wall_date'] ?? '')),
+                        'local_wall_time' => sanitize_text_field((string) ($_POST['local_wall_time'] ?? '')),
+                        'schedule_timezone' => sanitize_text_field((string) ($_POST['schedule_timezone'] ?? '')),
+                        'duration_minutes' => absint($_POST['duration_minutes'] ?? 0),
+                        'evidence_reference' => sanitize_text_field((string) ($_POST['evidence_reference'] ?? '')),
+                    ), $idempotency);
+                    if (array_key_exists('scheduled', $result) && $result['scheduled'] === false) {
+                        $result['message'] = 'A standard class was created (lesson #' . (int) ($result['lesson_id'] ?? 0)
+                            . '), but the requested time was refused: ' . CanonicalStandardClassCreationService::scheduleRefusalSentence((string) ($result['schedule_error'] ?? ''))
+                            . ' The class is unscheduled; open it in the Enrolment workspace to choose another time. The allocation is retained.';
+                    }
+                } elseif ($operation === 'create_term') {
+                    $result = $actions->createTerm(array(
+                        'enrolment_id' => absint($_POST['enrolment_id'] ?? 0),
+                        'evidence_reference' => sanitize_text_field((string) ($_POST['evidence_reference'] ?? '')),
+                    ), $idempotency);
+                } else {
+                    $result = $actions->createInstrument(array(
+                        'name_fa' => sanitize_text_field((string) ($_POST['name_fa'] ?? '')),
+                        'name_en' => sanitize_text_field((string) ($_POST['name_en'] ?? '')),
+                        'standard_duration_minutes' => absint($_POST['standard_duration_minutes'] ?? 0),
+                        'gap_between_lessons_minutes' => absint($_POST['gap_between_lessons_minutes'] ?? 0),
+                        'introductory_lesson_billing' => sanitize_key((string) ($_POST['introductory_lesson_billing'] ?? '')),
+                    ), $idempotency);
+                }
             } elseif (in_array($operation, array('start_enrolment', 'resend_payment_link', 'decline_continuation', 'reopen_continuation'), true)) {
                 if ($requestId < 1) {
                     self::redirect('Choose a completed introduction first.');
@@ -233,18 +309,23 @@ final class AcademyTabController {
         } catch (\InvalidArgumentException | \RuntimeException $error) {
             self::redirect(self::sentence($error->getMessage()), true);
         } catch (\Throwable) {
-            self::redirect('The introduction action could not be completed. Please retry.', true);
+            self::redirect('The Academy action could not be completed. Please retry.', true);
         }
 
-        self::redirect((string) ($result['message'] ?? 'The introduction was updated.'));
+        self::redirect((string) ($result['message'] ?? 'The Academy record was updated.'));
     }
 
     /** Turn a domain refusal code into one operator sentence without leaking internals. */
     private static function sentence(string $code): string {
         $code = trim($code);
-        if ($code === '') return 'The introduction action was refused.';
+        if ($code === '') return 'The Academy action was refused.';
         if (isset(self::REFUSAL_SENTENCES[$code])) return self::REFUSAL_SENTENCES[$code];
-        if (str_contains($code, ' ')) return $code;
+        if (str_contains($code, ' ')) {
+            // Authority persistence messages sometimes append driver detail after a colon.
+            // Keep that detail in the log, never in the operator notice.
+            if (str_contains($code, ': ')) return 'The Academy action could not be completed. Nothing was changed; retry in a moment.';
+            return $code;
+        }
         $words = str_replace(array('_', '-'), ' ', $code);
         return ucfirst($words) . '.';
     }

@@ -36,6 +36,14 @@
         if (field) field.value = value;
     };
 
+    const refreshIdempotency = (dialog) => {
+        const field = dialog.querySelector('input[name="idempotency_key"]');
+        if (!field) return;
+        if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+            field.value = window.crypto.randomUUID();
+        }
+    };
+
     const whatsappMessage = (opener) => {
         const template = document.getElementById('dzn-academy-whatsapp-template');
         let text = template ? (template.content ? template.content.textContent : template.textContent) : '';
@@ -89,6 +97,12 @@
         if (target) {
             if (operation === 'create') {
                 target.textContent = 'Create an introduction for an existing Student. The Teacher agreement is recorded and the scheduling layer is a total-override attestation.';
+            } else if (operation === 'create-class') {
+                target.textContent = 'Create a standard class for an active canonical enrolment. The Lesson and schedule authorities check capacity and Teacher occupancy.';
+            } else if (operation === 'create-term') {
+                target.textContent = 'Create the next canonical Term for an active enrolment. Activation remains a separate step.';
+            } else if (operation === 'create-instrument') {
+                target.textContent = 'Create an instrument and its introductory and standard catalogue rows through the catalogue authority.';
             } else if (operation === 'enrol') {
                 target.textContent = `Open the post-intro continuation for ${student} and queue the payment link.`;
             } else if (operation === 'decline') {
@@ -110,7 +124,10 @@
             fillWhatsApp(dialog, opener);
             return;
         }
-        if (operation === 'create' || operation === 'enrol' || operation === 'decline' || operation === 'class-cancel') return;
+        if (['create', 'enrol', 'decline', 'class-cancel', 'create-class', 'create-term', 'create-instrument'].includes(operation)) {
+            refreshIdempotency(dialog);
+            return;
+        }
 
         if (operation === 'class-reschedule') {
             const zoneField = dialog.querySelector('input[name="schedule_timezone"]');
@@ -147,6 +164,48 @@
                 if (timeField) timeField.value = parts.time;
             }
         }
+    };
+
+    const clockFormats = new Map();
+    const clockFormatter = (zone) => {
+        if (clockFormats.has(zone)) return clockFormats.get(zone);
+        let formats = null;
+        try {
+            formats = {
+                date: new Intl.DateTimeFormat('en-GB', {
+                    timeZone: zone,
+                    weekday: 'short',
+                    day: 'numeric',
+                    month: 'short',
+                    year: 'numeric',
+                }),
+                time: new Intl.DateTimeFormat('en-GB', {
+                    timeZone: zone,
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit',
+                    hourCycle: 'h23',
+                }),
+            };
+        } catch (error) {
+            formats = null;
+        }
+        clockFormats.set(zone, formats);
+        return formats;
+    };
+
+    const tickClocks = () => {
+        const now = new Date();
+        document.querySelectorAll('[data-dzn-academy-clock]').forEach((clock) => {
+            const zone = clock.getAttribute('data-zone') || 'UTC';
+            const formats = clockFormatter(zone);
+            if (!formats) return;
+            const date = clock.querySelector('[data-dzn-clock-date]');
+            const time = clock.querySelector('[data-dzn-clock-time]');
+            if (date) date.textContent = formats.date.format(now);
+            if (time) time.textContent = formats.time.format(now);
+            clock.setAttribute('datetime', now.toISOString());
+        });
     };
 
     document.addEventListener('click', (event) => {
@@ -203,9 +262,55 @@
         if (first) window.setTimeout(() => first.focus(), 0);
     });
 
+    document.addEventListener('change', (event) => {
+        const select = event.target.closest('[data-dzn-academy-class-enrolment]');
+        if (!select) return;
+        const dialog = select.closest('dialog');
+        const option = select.options[select.selectedIndex];
+        const zone = option ? String(option.getAttribute('data-timezone') || '') : '';
+        const field = dialog ? dialog.querySelector('input[name="schedule_timezone"]') : null;
+        if (field && zone) field.value = zone;
+    });
+
+    const resetSubmitState = (form) => {
+        form.removeAttribute('data-dzn-academy-submitting');
+        form.querySelectorAll('button[type="submit"]').forEach((button) => {
+            button.disabled = false;
+            if (button.dataset.dznAcademyLabel) {
+                button.textContent = button.dataset.dznAcademyLabel;
+                delete button.dataset.dznAcademyLabel;
+            }
+        });
+    };
+
+    document.addEventListener('submit', (event) => {
+        const form = event.target.closest('dialog.dzn-academy-dialog form');
+        if (!form) return;
+        if (form.getAttribute('data-dzn-academy-submitting') === '1') {
+            event.preventDefault();
+            return;
+        }
+        form.setAttribute('data-dzn-academy-submitting', '1');
+        form.querySelectorAll('button[type="submit"]').forEach((button) => {
+            button.dataset.dznAcademyLabel = button.textContent;
+            button.disabled = true;
+            button.textContent = 'Working…';
+        });
+    }, true);
+
+    window.addEventListener('pageshow', () => {
+        document.querySelectorAll('dialog.dzn-academy-dialog form[data-dzn-academy-submitting]').forEach(resetSubmitState);
+    });
+
     document.querySelectorAll('dialog.dzn-academy-dialog').forEach((dialog) => {
         dialog.addEventListener('click', (event) => {
             if (event.target === dialog) dialog.close();
         });
+    });
+
+    tickClocks();
+    window.setInterval(tickClocks, 1000);
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) tickClocks();
     });
 })();

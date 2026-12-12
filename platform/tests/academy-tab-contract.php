@@ -119,20 +119,24 @@ $require($convertedEnrolment->invoke(null, $activeEnrolment, 'preparation') === 
 
 // Presentation: requested columns, in-page commands and the collapsed history.
 foreach (array(
-    '<th scope="col">Student</th>',
-    '<th scope="col">Intake date</th>',
-    '<th scope="col">Instrument</th>',
-    '<th scope="col">Teacher</th>',
-    '<th scope="col">Booked time</th>',
-    '<th scope="col">Lapsed</th>',
-    '<th scope="col">Next class</th>',
-    '<th scope="col">Term</th>',
-    '<th scope="col">Term no.</th>',
-    '<th scope="col">Class</th>',
-    '<th scope="col">Replacement</th>',
-) as $column) {
-    $require(str_contains($view, $column), 'Missing Academy column: ' . $column);
+    array('intro', 'student', 'Student'),
+    array('intro', 'intake', 'Intake date'),
+    array('intro', 'instrument', 'Instrument'),
+    array('intro', 'teacher', 'Teacher'),
+    array('intro', 'booked', 'Booked time'),
+    array('intro', 'lapsed', 'Lapsed'),
+    array('enrolment', 'student', 'Student'),
+    array('enrolment', 'instrument', 'Instrument'),
+    array('enrolment', 'teacher', 'Teacher'),
+    array('enrolment', 'next_class', 'Next class'),
+    array('enrolment', 'term', 'Term'),
+    array('enrolment', 'term_number', 'Term no.'),
+    array('enrolment', 'class', 'Class'),
+    array('enrolment', 'replacement', 'Replacement'),
+) as [$table, $key, $label]) {
+    $require(str_contains($view, "self::sortHead('{$table}', '{$key}', '{$label}'"), 'Missing Academy sortable column: ' . $label);
 }
+$require(str_contains($view, 'aria-sort='), 'Academy headers must expose their sort state');
 $require(!str_contains($view, '<th scope="col">Stage</th>'), 'The retired Stage column must not render');
 $require(str_contains($view, 'data-dzn-academy-open="create"'), 'The booked section must offer the Create intro command on its top row');
 $require(str_contains($view, "<dialog id=\"dzn-academy-create\""), 'Create intro must open an in-page dialog');

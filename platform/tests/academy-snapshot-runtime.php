@@ -1069,7 +1069,7 @@ $settleOldClassroom = dzn_snapshot_meet_attendance($settleOldConfirmation, $sett
 $settleOldWindow = CanonicalAttendanceRule::window($settleOldSlot['start'], $settleOldSlot['end']);
 $settleOldAt = gmdate('Y-m-d H:i:s', (int) $settleOldWindow['window_end_ts'] + 60);
 $settleOldResult = (new MeetIntroAttendanceService())->settleClassroom($settleOldClassroom, $settleOldAt);
-dzn_snapshot_assert((string) ($settleOldResult['state'] ?? '') === 'conference_record_required', 'automatic settlement must refuse a rescheduled original conference');
+dzn_snapshot_assert((string) ($settleOldResult['state'] ?? '') === 'conference_record_required', 'automatic settlement must refuse a rescheduled original conference: ' . json_encode($settleOldResult));
 dzn_snapshot_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_intro_outcomes WHERE booking_request_id=%d", $settleOldRequest)) === 0, 'a rescheduled original conference must not create a delivered outcome');
 
 $settleReplacementRequest = dzn_snapshot_request();
@@ -1090,7 +1090,7 @@ $settleReplacementClassroom = dzn_snapshot_meet_attendance($settleReplacementCon
 $settleReplacementWindow = CanonicalAttendanceRule::window($settleReplacementSlot['start'], $settleReplacementSlot['end']);
 $settleReplacementAt = gmdate('Y-m-d H:i:s', (int) $settleReplacementWindow['window_end_ts'] + 60);
 $settleReplacementResult = (new MeetIntroAttendanceService())->settleClassroom($settleReplacementClassroom, $settleReplacementAt);
-dzn_snapshot_assert((string) ($settleReplacementResult['state'] ?? '') === 'conference_record_required', 'automatic settlement must refuse an unproven replacement conference');
+dzn_snapshot_assert((string) ($settleReplacementResult['state'] ?? '') === 'conference_record_required', 'automatic settlement must refuse an unproven replacement conference: ' . json_encode($settleReplacementResult));
 dzn_snapshot_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_intro_outcomes WHERE booking_request_id=%d", $settleReplacementRequest)) === 0, 'an unproven replacement conference must not create a delivered outcome');
 
 // Teacher alone in one conference and student alone in another are not co-present.

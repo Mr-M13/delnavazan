@@ -13,8 +13,13 @@ require dirname(__DIR__) . '/src/Core/Application/CanonicalContinuationRule.php'
 require dirname(__DIR__) . '/src/Core/Application/AcademySnapshotReadService.php';
 require dirname(__DIR__) . '/src/Core/Application/AcademyTableSort.php';
 require dirname(__DIR__) . '/src/Core/Application/CanonicalStandardClassCreationService.php';
+require dirname(__DIR__) . '/src/Core/Application/CanonicalTermIdempotency.php';
+require dirname(__DIR__) . '/src/Core/Support/Identifier.php';
+require dirname(__DIR__) . '/src/Core/Infrastructure/Repository/CanonicalTermAuthorityRepository.php';
+require dirname(__DIR__) . '/src/Core/Application/AcademyQuickActionService.php';
 
 use Delnavazan\Platform\Core\Application\AcademyClock;
+use Delnavazan\Platform\Core\Application\AcademyQuickActionService;
 use Delnavazan\Platform\Core\Application\AcademySnapshotReadService;
 use Delnavazan\Platform\Core\Application\AcademyTableSort;
 use Delnavazan\Platform\Core\Application\CanonicalStandardClassCreationService;
@@ -35,6 +40,12 @@ if (!function_exists('wp_timezone_string')) {
 }
 if (!function_exists('current_user_can')) {
     function current_user_can(string $capability): bool { return true; }
+}
+if (!function_exists('wp_salt')) {
+    function wp_salt(string $scheme = 'auth'): string { return 'unit-test-salt'; }
+}
+if (!function_exists('wp_json_encode')) {
+    function wp_json_encode(mixed $data, int $options = 0): string|false { return json_encode($data, $options); }
 }
 
 $instant = new DateTimeImmutable('2026-12-12 09:00:00', new DateTimeZone('UTC'));
@@ -89,13 +100,17 @@ $expect(AcademySnapshotReadService::renewalState('2026-12-19 13:00:00', $now)['d
 $expect(AcademySnapshotReadService::renewalState('2026-12-20 13:00:00', $now)['key'] === 'almost_ending', 'A Term ending 8 local days out is almost ending');
 $expect(AcademySnapshotReadService::renewalState('2026-12-12 13:00:00', $now)['key'] === 'ending', 'A Term ending today is ending');
 $expect(AcademySnapshotReadService::renewalState('2026-12-11 13:00:00', $now)['key'] === 'closed', 'A Term ended yesterday is closed');
+$afterSameDayEnd = new DateTimeImmutable('2026-12-12 14:00:00', new DateTimeZone('UTC'));
+$expect(AcademySnapshotReadService::renewalState('2026-12-12 13:00:00', $afterSameDayEnd)['key'] === 'closed', 'The same-day end instant must flip to closed after local midnight');
 
 // 5. The conversion denominator excludes automatic completion and non-delivery.
 $expect(AcademySnapshotReadService::conversionEligibleOutcome('delivered', 'provider_evidence'), 'Provider delivery evidence must qualify');
 $expect(AcademySnapshotReadService::conversionEligibleOutcome('delivered', 'administrator_completion'), 'Administrator completion is deliberate evidence');
 $expect(!AcademySnapshotReadService::conversionEligibleOutcome('delivered', 'automatic_completion'), 'Automatic completion alone must not qualify');
 $expect(!AcademySnapshotReadService::conversionEligibleOutcome('student_no_show', 'provider_evidence'), 'A no-show must not qualify');
+$expect(!AcademySnapshotReadService::conversionEligibleOutcome('student_cancelled', 'provider_evidence'), 'A cancellation must not qualify');
 $expect(!AcademySnapshotReadService::conversionEligibleOutcome('teacher_cancelled', 'provider_evidence'), 'Teacher non-delivery must not qualify');
+$expect(!AcademySnapshotReadService::conversionEligibleOutcome('', 'provider_evidence'), 'An unresolved outcome must not qualify');
 $expect(!AcademySnapshotReadService::conversionEligibleOutcome('delivered', ''), 'An unknown source must not qualify');
 
 $rate = AcademySnapshotReadService::conversionPercentage(1, 3);
@@ -162,6 +177,19 @@ final class DznAcademySnapshotFakeWpdb {
     public string $last_error = '';
     /** @var list<string> */
     public array $queries = array();
+    public object $termCommand;
+    public object $termRow;
+
+    public function __construct() {
+        $this->termCommand = (object) array(
+            'command_domain' => 'canonical_term_v1',
+            'operation' => 'create',
+            'enrolment_id' => 42,
+            'result_term_id' => 999,
+            'result_state' => 'authorised',
+        );
+        $this->termRow = (object) array('id' => 999, 'enrolment_id' => 42, 'lifecycle_state' => 'authorised');
+    }
 
     public function prepare(string $sql, ...$args): string { return $sql; }
 
@@ -187,6 +215,8 @@ final class DznAcademySnapshotFakeWpdb {
     public function get_row(string $sql): ?object {
         $this->queries[] = $sql;
         $this->last_error = '';
+        if (str_contains($sql, 'term_commands')) return $this->termCommand;
+        if (str_contains($sql, 'dzn_terms') && str_contains($sql, 'WHERE id=')) return $this->termRow;
         if (str_contains($sql, 'COUNT(DISTINCT CASE WHEN')) return (object) array('today' => 2, 'next7' => 8);
         return null;
     }
@@ -214,13 +244,25 @@ $expect($denominatorSql !== '' && str_contains($denominatorSql, 'COUNT(DISTINCT 
 $expect($denominatorSql !== '' && str_contains($denominatorSql, "o.outcome='delivered'"), 'The denominator must keep delivered evidence');
 $numeratorSql = $findQuery(static fn(string $sql): bool => str_contains($sql, 'post_intro_preparations') && str_contains($sql, "p.state IN ('payment_received','activated')") && str_contains($sql, "o.source<>'automatic_completion'"));
 $expect($numeratorSql !== '' && str_contains($numeratorSql, 'COUNT(DISTINCT r.id)'), 'The numerator must count distinct paid intros');
-$expect($numeratorSql !== '' && str_contains($numeratorSql, 'asa.booking_request_id=o.booking_request_id'), 'The numerator must link the same intro');
+$expect($numeratorSql !== '' && str_contains($numeratorSql, 'e.id=p.enrolment_id') && !str_contains($numeratorSql, 'accepted_service_arrangements'), 'The numerator must link the same intro to a canonical enrolment');
+$expect($numeratorSql !== '' && str_contains($numeratorSql, 'booking_request.intro_rescheduled'), 'The numerator must exclude an ordinary rescheduled occurrence');
 $coordinationSql = $findQuery(static fn(string $sql): bool => str_contains($sql, 'booking_allocation_offers') && str_contains($sql, 'COUNT(*)'));
 $expect($coordinationSql !== '' && str_contains($coordinationSql, 'booking_request_confirmations ac') && str_contains($coordinationSql, 'NOT EXISTS'), 'Coordination must exclude any request that already has a confirmation');
 $confirmedSql = $findQuery(static fn(string $sql): bool => str_contains($sql, 'c.ends_at_utc>='));
 $expect($confirmedSql !== '' && str_contains($confirmedSql, 'booking_request_confirmations c') && str_contains($confirmedSql, 'c.id=(SELECT MAX(c2.id)'), 'Confirmed active intros must use the latest confirmation');
+$expect($confirmedSql !== '' && str_contains($confirmedSql, "resolution_state='teacher_confirmed'"), 'Confirmed active intros must include closed/teacher_confirmed requests');
 $scheduledSql = $findQuery(static fn(string $sql): bool => str_contains($sql, 'COUNT(DISTINCT CASE WHEN'));
 $expect($scheduledSql !== '' && str_contains($scheduledSql, 'canonical_lesson_schedule_versions csv') && str_contains($scheduledSql, 'lesson_schedule_versions lsv'), 'Scheduled classes must count both schedule truths');
 $expect($scheduledSql !== '' && str_contains($scheduledSql, 'NOT EXISTS') && str_contains($scheduledSql, 'lsv.id=l.current_schedule_version_id'), 'Legacy classes must yield to the canonical occurrence');
+
+// 10. A Term retry resolves its durable command before the expected-position check.
+$termReplay = (new AcademyQuickActionService())->createTerm(array(
+    'enrolment_id' => 42,
+    'evidence_reference' => 'runtime-term-replay',
+    'evidence_at' => '2020-01-01 00:00:00',
+), '00000000-0000-4000-8000-000000000000');
+$expect((int) $termReplay['term_id'] === 999, 'A Term replay must return the original Term');
+$expect(!empty($termReplay['idempotent']), 'A Term replay must identify itself as idempotent');
+$expect(str_contains($termReplay['message'], 'already created'), 'A Term replay must keep the original result message honest');
 
 echo "Academy dashboard shell unit passed\n";

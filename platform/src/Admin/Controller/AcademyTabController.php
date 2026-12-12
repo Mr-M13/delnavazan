@@ -194,6 +194,7 @@ final class AcademyTabController {
                         'schedule_timezone' => sanitize_text_field((string) ($_POST['schedule_timezone'] ?? '')),
                         'duration_minutes' => absint($_POST['duration_minutes'] ?? 0),
                         'evidence_reference' => sanitize_text_field((string) ($_POST['evidence_reference'] ?? '')),
+                        'evidence_at' => sanitize_text_field((string) ($_POST['evidence_at'] ?? '')),
                     ), $idempotency);
                     if (array_key_exists('scheduled', $result) && $result['scheduled'] === false) {
                         $result['message'] = 'A standard class was created (lesson #' . (int) ($result['lesson_id'] ?? 0)
@@ -204,6 +205,7 @@ final class AcademyTabController {
                     $result = $actions->createTerm(array(
                         'enrolment_id' => absint($_POST['enrolment_id'] ?? 0),
                         'evidence_reference' => sanitize_text_field((string) ($_POST['evidence_reference'] ?? '')),
+                        'evidence_at' => sanitize_text_field((string) ($_POST['evidence_at'] ?? '')),
                     ), $idempotency);
                 } else {
                     $result = $actions->createInstrument(array(
@@ -211,7 +213,6 @@ final class AcademyTabController {
                         'name_en' => sanitize_text_field((string) ($_POST['name_en'] ?? '')),
                         'standard_duration_minutes' => absint($_POST['standard_duration_minutes'] ?? 0),
                         'gap_between_lessons_minutes' => absint($_POST['gap_between_lessons_minutes'] ?? 0),
-                        'introductory_lesson_billing' => sanitize_key((string) ($_POST['introductory_lesson_billing'] ?? '')),
                     ), $idempotency);
                 }
             } elseif (in_array($operation, array('start_enrolment', 'resend_payment_link', 'decline_continuation', 'reopen_continuation'), true)) {

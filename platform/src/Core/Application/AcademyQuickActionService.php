@@ -2,6 +2,7 @@
 namespace Delnavazan\Platform\Core\Application;
 
 use Delnavazan\Platform\Core\Support\Identifier;
+use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalTermAuthorityRepository;
 
 /**
  * The Academy shell's class, Term and instrument quick actions.
@@ -64,7 +65,7 @@ final class AcademyQuickActionService {
             'local_wall_date' => trim((string) ($input['local_wall_date'] ?? '')),
             'local_wall_time' => $wallTime,
             'evidence_reference' => $referral,
-            'evidence_at' => gmdate('Y-m-d H:i:s'),
+            'evidence_at' => $this->evidenceAt($input),
             'duration_minutes' => ((int) ($input['duration_minutes'] ?? 0)) ?: null,
         );
         return (new CanonicalStandardClassCreationService())->create(
@@ -72,13 +73,16 @@ final class AcademyQuickActionService {
             $assignmentId,
             $scheduleInput,
             $idempotencyKey,
-            $referral
+            $referral,
+            $scheduleInput['evidence_at']
         ) + array('message' => 'Standard class created and scheduled through the canonical lesson and schedule authorities.');
     }
 
     /**
      * Create one canonical Term in its authorised state. The expected latest Term is
      * derived here, server-side, so the caller cannot supply a stale aggregate position.
+     * A durable creation command is replayed before that check so a lost response cannot
+     * turn a retry into a second Term or an applicable-Term refusal.
      *
      * @param array<string,mixed> $input
      * @return array<string,mixed>
@@ -90,6 +94,19 @@ final class AcademyQuickActionService {
         $reference = trim((string) ($input['evidence_reference'] ?? ''));
         if (mb_strlen($reference) < 3 || mb_strlen($reference) > 191) {
             throw new \InvalidArgumentException('Record an audit reference of 3 to 191 characters for the new Term.');
+        }
+        if (trim($idempotencyKey) === '') {
+            throw new \InvalidArgumentException('The form expired. Reload the Academy tab and try again.');
+        }
+        $evidenceAt = $this->evidenceAt($input);
+        // A retry after a lost response must return the original Term. The first attempt
+        // moved the latest Term to authorised, so deriving the expected position again
+        // would otherwise refuse before the authority can replay its command.
+        $replay = $this->existingTermCreation($enrolmentId, $idempotencyKey);
+        if ($replay !== null) {
+            $replay['message'] = 'Term ' . Identifier::reference('DZN-TRM-', (int) $replay['term_id'])
+                . ' was already created; the original result is unchanged. Activation is a separate step.';
+            return $replay;
         }
         global $wpdb;
         $p = $wpdb->prefix . 'dzn_';
@@ -114,7 +131,7 @@ final class AcademyQuickActionService {
             array(
                 'evidence_channel' => 'staff_record',
                 'evidence_reference' => 'academy-create-term:' . $enrolmentId . ':' . $reference,
-                'evidence_at' => gmdate('Y-m-d H:i:s'),
+                'evidence_at' => $evidenceAt,
             ),
             $idempotencyKey
         );
@@ -124,6 +141,52 @@ final class AcademyQuickActionService {
             . Identifier::reference('DZN-TRM-', $termId)
             . ' created in authorised state. Activation is a separate step; no funding, class or payment was created.';
         return $result;
+    }
+
+    /**
+     * The authority refuses a non-terminal expected latest Term before it can replay a
+     * creation command, so a retry is resolved from the durable command record first.
+     *
+     * @return array<string,mixed>|null
+     */
+    private function existingTermCreation(int $enrolmentId, string $idempotencyKey): ?array {
+        $repository = new CanonicalTermAuthorityRepository();
+        $command = $repository->commandForDigest(CanonicalTermIdempotency::keyDigest($idempotencyKey));
+        if (!$command) return null;
+        if ((string) $command->command_domain !== 'canonical_term_v1'
+            || (string) $command->operation !== 'create'
+            || (int) $command->enrolment_id !== $enrolmentId
+            || (string) $command->result_state !== 'authorised') {
+            throw new \RuntimeException('Idempotency conflict');
+        }
+        $termId = (int) $command->result_term_id;
+        $term = $repository->term($termId);
+        if (!$term || (int) $term->enrolment_id !== $enrolmentId) {
+            throw new \RuntimeException('Contaminated canonical Term result');
+        }
+        return array(
+            'term_id' => $termId,
+            'operation' => 'create',
+            'created' => false,
+            'idempotent' => true,
+            'already_applied' => false,
+        );
+    }
+
+    /**
+     * The evidence instant is part of every command payload. Keeping it in the submitted
+     * form makes an identical retry byte-identical instead of producing a stale payload.
+     *
+     * @param array<string,mixed> $input
+     */
+    private function evidenceAt(array $input): string {
+        $value = trim((string) ($input['evidence_at'] ?? ''));
+        if (!preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D', $value)
+            || strtotime($value . ' UTC') === false
+            || $value > gmdate('Y-m-d H:i:s')) {
+            throw new \InvalidArgumentException('The form expired. Reload the Academy tab and try again.');
+        }
+        return $value;
     }
 
     /**
@@ -146,7 +209,6 @@ final class AcademyQuickActionService {
             'name_en' => $nameEn,
             'standard_duration_minutes' => (int) ($input['standard_duration_minutes'] ?? 0),
             'gap_between_lessons_minutes' => (int) ($input['gap_between_lessons_minutes'] ?? 0),
-            'introductory_lesson_billing' => (string) ($input['introductory_lesson_billing'] ?? 'free'),
         ));
         $result['message'] = 'Instrument ' . ($nameEn !== '' ? $nameEn : 'setup') . ' is ready: its introductory and standard Courses, standard product and public booking offer exist.';
         return $result;

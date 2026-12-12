@@ -12,10 +12,11 @@ namespace Delnavazan\Platform\Core\Application;
  *
  * The all-time conversion rate is the owner-approved distinct-intro formula:
  * denominator = delivered introductory outcomes with authoritative attendance
- * evidence (never automatic completion, never a rebooked superseded intro);
- * numerator = those intros whose post-intro preparation recorded a received/activated
- * payment and whose linked canonical enrolment belongs to the same introduction.
- * It is not the date-cohort conversion report, which stays separate.
+ * evidence (never automatic completion, never a rebooked or rescheduled-away
+ * superseded occurrence); numerator = those intros whose post-intro preparation
+ * recorded a received/activated payment and whose linked canonical enrolment
+ * belongs to the same introduction. It is not the date-cohort conversion report,
+ * which stays separate.
  */
 final class AcademySnapshotReadService {
     public const TEACHER_ZONE = 'Asia/Tehran';
@@ -276,7 +277,7 @@ final class AcademySnapshotReadService {
                      ON c.id=(SELECT MAX(c2.id) FROM {$p}booking_request_confirmations c2
                                WHERE c2.booking_request_id=r.id)
               WHERE r.privacy_erased_at IS NULL
-                AND r.lifecycle_status='submitted'
+                AND " . $this->liveIntroRequestSql('r') . "
                 AND c.state IN ('confirmed','awaiting_payment','pending_projection','retryable','failed','awaiting_conference')
                 AND c.ends_at_utc>=%s
                 AND NOT EXISTS (SELECT 1 FROM {$p}booking_request_intro_outcomes o
@@ -290,7 +291,7 @@ final class AcademySnapshotReadService {
                      ON c.id=(SELECT MAX(c2.id) FROM {$p}booking_request_confirmations c2
                                WHERE c2.booking_request_id=r.id)
               WHERE r.privacy_erased_at IS NULL
-                AND r.lifecycle_status='submitted'
+                AND " . $this->liveIntroRequestSql('r') . "
                 AND c.state IN ('confirmed','awaiting_payment','pending_projection','retryable','failed','awaiting_conference')
                 AND c.starts_at_utc>=%s AND c.starts_at_utc<%s",
             array($bounds['start_utc'], $bounds['end_utc'])
@@ -321,7 +322,7 @@ final class AcademySnapshotReadService {
               WHERE r.privacy_erased_at IS NULL
                 AND o.outcome='delivered'
                 AND o.source<>'' AND o.source<>'automatic_completion'
-                AND " . $this->rebookedExists('o')
+                AND " . $this->supersededOccurrenceExists('o')
         );
         $numerator = $this->scalar(
             "SELECT COUNT(DISTINCT r.id) FROM {$p}booking_request_intro_outcomes o
@@ -332,14 +333,11 @@ final class AcademySnapshotReadService {
                 AND o.source<>'' AND o.source<>'automatic_completion'
                 AND p.state IN ('payment_received','activated')
                 AND EXISTS (SELECT 1 FROM {$p}enrolments e
-                            INNER JOIN {$p}accepted_service_arrangements asa
-                                    ON asa.id=e.accepted_service_arrangement_id
                              WHERE e.id=p.enrolment_id
                                AND e.archived_at IS NULL
                                AND e.record_model='canonical_student_course_v1'
-                               AND e.status='canonical'
-                               AND asa.booking_request_id=o.booking_request_id)
-                AND " . $this->rebookedExists('o')
+                               AND e.status='canonical')
+                AND " . $this->supersededOccurrenceExists('o')
         );
         // Enrolled is the commercial count, not the conversion numerator: a paid
         // introduction whose delivered outcome came only from automatic completion is a
@@ -352,13 +350,10 @@ final class AcademySnapshotReadService {
                 AND o.outcome='delivered'
                 AND p.state IN ('payment_received','activated')
                 AND EXISTS (SELECT 1 FROM {$p}enrolments e
-                            INNER JOIN {$p}accepted_service_arrangements asa
-                                    ON asa.id=e.accepted_service_arrangement_id
                              WHERE e.id=p.enrolment_id
                                AND e.archived_at IS NULL
                                AND e.record_model='canonical_student_course_v1'
-                               AND e.status='canonical'
-                               AND asa.booking_request_id=o.booking_request_id)"
+                               AND e.status='canonical')"
         );
 
         $rate = self::conversionPercentage($numerator, $denominator);
@@ -390,7 +385,14 @@ final class AcademySnapshotReadService {
         $p = $wpdb->prefix . 'dzn_';
         $zone = AcademyClock::timezone();
         $terms = $this->rows(
-            "SELECT t.id,t.ends_at
+            "SELECT t.id,t.ends_at,
+                    COALESCE(t.ends_at,(
+                        SELECT MAX(csv.ends_at_utc)
+                          FROM {$p}lessons l
+                          INNER JOIN {$p}canonical_lesson_schedule_versions csv
+                                  ON csv.lesson_id=l.id AND csv.applicable_slot=1 AND csv.superseded_at IS NULL
+                         WHERE l.term_id=t.id AND l.archived_at IS NULL AND l.activity_type<>'test'
+                    )) effective_ends_at
                FROM {$p}terms t
               WHERE t.archived_at IS NULL
                 AND (
@@ -406,7 +408,7 @@ final class AcademySnapshotReadService {
         $almost = 0;
         $closed = 0;
         foreach ($terms as $term) {
-            $ends = trim((string) ($term->ends_at ?? ''));
+            $ends = trim((string) ($term->effective_ends_at ?? ''));
             if ($ends === '') continue;
             $state = self::renewalState($ends, $now, $zone);
             if ($state['key'] === 'ending') $ending++;
@@ -500,6 +502,12 @@ final class AcademySnapshotReadService {
         ));
     }
 
+    /** The live introductory request states: pre-booking and the normal confirmed closure. */
+    private function liveIntroRequestSql(string $alias): string {
+        return "(({$alias}.lifecycle_status='submitted' AND {$alias}.resolution_state='unresolved')"
+            . " OR ({$alias}.lifecycle_status='closed' AND {$alias}.resolution_state='teacher_confirmed'))";
+    }
+
     /** The continuation hold in force for a completed intro, or the frozen rule boundary. */
     private function convertedEnrolmentExists(string $alias): string {
         global $wpdb;
@@ -515,17 +523,22 @@ final class AcademySnapshotReadService {
                 )
                 AND NOT EXISTS (
                     SELECT 1 FROM {$p}canonical_continuation_cases ccc
+                    INNER JOIN {$p}lessons ccl ON ccl.id=ccc.intro_lesson_id AND ccl.booking_request_id={$alias}.id
                     INNER JOIN {$p}enrolments cce ON cce.id=ccc.enrolment_id AND cce.archived_at IS NULL
-                     WHERE ccc.booking_request_id={$alias}.id
-                       AND (
+                     WHERE (
                            (cce.record_model='canonical_student_course_v1' AND cce.lifecycle_state IN ('current','paused','closed'))
                            OR (COALESCE(cce.record_model,'legacy_phase1')<>'canonical_student_course_v1' AND cce.status='active')
                        )
                 )";
     }
 
-    /** A rebooked introduction is the superseded occurrence; its replacement counts on its own evidence. */
-    private function rebookedExists(string $alias): string {
+    /**
+     * A rebooked introduction, or an occurrence that was rescheduled after it ended,
+     * is superseded. A reschedule before the occurrence end moves the same confirmation
+     * and the later outcome belongs to the replacement occurrence, so it stays eligible.
+     * The replacement occurrence of a rebook is a new request with its own evidence.
+     */
+    private function supersededOccurrenceExists(string $alias): string {
         global $wpdb;
         $p = $wpdb->prefix . 'dzn_';
         return "NOT EXISTS (
@@ -533,6 +546,13 @@ final class AcademySnapshotReadService {
                      WHERE ae.aggregate_type='booking_request'
                        AND ae.aggregate_id={$alias}.booking_request_id
                        AND ae.event_type='booking_request.intro_rebooked'
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM {$p}platform_audit_events rs
+                     WHERE rs.aggregate_type='booking_request'
+                       AND rs.aggregate_id={$alias}.booking_request_id
+                       AND rs.event_type='booking_request.intro_rescheduled'
+                       AND rs.occurred_at>{$alias}.occurred_at
                 )";
     }
 

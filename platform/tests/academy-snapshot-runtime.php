@@ -1034,10 +1034,10 @@ dzn_snapshot_assert($snapshot['intros']['coordination'] === 1, 'coordination cou
 dzn_snapshot_assert($snapshot['intros']['today'] === 2, 'today count');
 dzn_snapshot_assert($snapshot['intros']['active'] === 3 + $activeTodayRow, 'active count must include closed/teacher_confirmed bookings');
 dzn_snapshot_assert($snapshot['intros']['completed'] === 1, 'completed count');
-dzn_snapshot_assert($snapshot['intros']['enrolled'] === 10, 'enrolled count');
-dzn_snapshot_assert($snapshot['intros']['conversion']['denominator'] === 8, 'conversion denominator');
-dzn_snapshot_assert($snapshot['intros']['conversion']['numerator'] === 5, 'conversion numerator');
-dzn_snapshot_assert($snapshot['intros']['conversion']['percentage'] === 63, 'conversion percentage');
+dzn_snapshot_assert($snapshot['intros']['enrolled'] === 10, 'enrolled count: ' . var_export($snapshot['intros']['enrolled'], true));
+dzn_snapshot_assert($snapshot['intros']['conversion']['denominator'] === 8, 'conversion denominator: ' . var_export($snapshot['intros']['conversion']['denominator'], true));
+dzn_snapshot_assert($snapshot['intros']['conversion']['numerator'] === 5, 'conversion numerator: ' . var_export($snapshot['intros']['conversion']['numerator'], true));
+dzn_snapshot_assert($snapshot['intros']['conversion']['percentage'] === 63, 'conversion percentage: ' . var_export($snapshot['intros']['conversion']['percentage'], true));
 dzn_snapshot_assert($snapshot['intros']['not_converted'] === 3, 'not-converted remainder');
 dzn_snapshot_assert($snapshot['terms']['active'] === 10, 'active Terms include the class-replay and authority-created Terms');
 dzn_snapshot_assert($snapshot['terms']['scheduled_today'] === 3, 'scheduled today');

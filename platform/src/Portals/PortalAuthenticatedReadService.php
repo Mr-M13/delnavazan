@@ -58,6 +58,23 @@ final class PortalAuthenticatedReadService {
         ));
     }
 
+    /**
+     * One Teacher assignment whose canonical projection cannot be assembled is skipped, not fatal.
+     * The projection failure names the Student's enrolment, not the assignment row, so the event
+     * carries the enrolment id; as with a lesson skip it never carries a message or SQL.
+     */
+    private static function skippedAssignment(int $enrolmentId, \Throwable $error): void {
+        $timestamp = gmdate('c');
+        error_log('[dzn_portal_assignment_skipped] ' . json_encode(array('kind' => 'assignment', 'enrolment_id' => $enrolmentId, 'severity' => 'warning', 'timestamp' => $timestamp, 'exception_class' => get_class($error))));
+        do_action('dzn_portal_assignment_skipped', array(
+            'kind' => 'assignment',
+            'enrolment_id' => $enrolmentId,
+            'severity' => 'warning',
+            'timestamp' => $timestamp,
+            'exception_class' => get_class($error),
+        ));
+    }
+
     public function student(): array {
         $principal = $this->principals->resolve('student');
         $lessons = $this->lessonsFor('student', (int) $principal['id'], $principal);
@@ -508,7 +525,17 @@ final class PortalAuthenticatedReadService {
         self::assertDbRead();
         $rows = array();
         foreach ((array) $ids as $enrolmentId) {
-            $rows[] = PortalAccessPolicy::assertObject('teacher_portal', 'assignment', (int) $enrolmentId, $principal, null, $this->principals);
+            try {
+                $rows[] = PortalAccessPolicy::assertObject('teacher_portal', 'assignment', (int) $enrolmentId, $principal, null, $this->principals);
+            } catch (\InvalidArgumentException $error) {
+                // A current assignment whose canonical projection is incomplete (for example an
+                // enrolment that is converted but not yet funded, so it has no applicable Term)
+                // is a data-readiness anomaly, not a Teacher portal outage: skip that row and keep
+                // the rest of the Teacher workspace reachable. A genuine SELECT failure is still
+                // surfaced by assertDbRead() and must never look like an empty assignment list.
+                self::assertDbRead();
+                self::skippedAssignment((int) $enrolmentId, $error);
+            }
         }
         return $rows;
     }

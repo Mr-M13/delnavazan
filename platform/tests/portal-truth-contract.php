@@ -78,6 +78,7 @@ $classes  = (string) file_get_contents( $theme . '/template-parts/teacher-portal
 $classRow = (string) file_get_contents( $theme . '/template-parts/teacher-portal/class-row.php' );
 $account  = (string) file_get_contents( $theme . '/page-templates/teacher-portal-account.php' );
 $portal   = (string) file_get_contents( $theme . '/inc/portal.php' );
+$readService = (string) file_get_contents( $root . '/platform/src/Portals/PortalAuthenticatedReadService.php' );
 
 $check( 'absence inference from attendance_state_summary is gone', ! str_contains( $bridge, "'attendance_state_summary' ?? '' ) === 'open'" ) );
 $check( 'the theme renders a persisted absence report only from the Platform fact', str_contains( $bridge, "\$row['absence_reported']" ) && ! str_contains( $bridge, 'absence_notified' ) );
@@ -94,6 +95,8 @@ $check( 'student account reads notifications from the owned inbox', str_contains
 $check( 'student account still distinguishes an unavailable source from no notifications', str_contains( (string) file_get_contents( $theme . '/template-parts/portal/notifications.php' ), 'منبع اعلان معتبر متصل نشده' ) );
 $check( 'unavailable join is not a disabled primary button', ! str_contains( $upcoming, 'disabled aria-describedby="dzn-join-pending"' ) );
 $check( 'unavailable absence is not a disabled button', ! str_contains( $upcoming, "disabled><?php esc_html_e( 'اطلاع غیبت'" ) );
+$check( 'one unprojectable teacher assignment is skipped instead of blanking the portal', str_contains( $readService, 'private static function skippedAssignment(' ) && str_contains( $readService, "'dzn_portal_assignment_skipped'" ) );
+$check( 'a skipped teacher assignment re-checks the SELECT before normalising to empty', str_contains( $readService, "self::assertDbRead();\n                self::skippedAssignment(" ) );
 
 if ( $failures ) {
 	throw new RuntimeException( 'Portal truth contract failed: ' . implode( '; ', $failures ) );

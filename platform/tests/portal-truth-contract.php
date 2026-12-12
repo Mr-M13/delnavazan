@@ -125,7 +125,7 @@ $check( 'the schedule repository surfaces a failed version or event read with th
 $check( 'the assignment repository checks every SELECT before the next one', substr_count( $assignmentRepository, 'PortalReadQuery::assertClean();' ) >= 7 );
 $check( 'the reschedule repository checks every SELECT before the next one', substr_count( $rescheduleRepository, 'PortalReadQuery::assertClean();' ) >= 3 && ! str_contains( $rescheduleRepository, "'Reschedule read failed'" ) );
 $check( 'the conversion repository checks every SELECT before the next one', substr_count( $conversionRepository, 'PortalReadQuery::assertClean();' ) >= 8 );
-$check( 'the lesson authority validator guards every read of its aggregate', substr_count( $authorityValidator, 'PortalReadQuery::guard(' ) >= 8 );
+$check( 'the lesson authority validator guards every read of its aggregate', substr_count( $authorityValidator, 'PortalReadQuery::guard(' ) >= 9 );
 
 if ( $failures ) {
 	throw new RuntimeException( 'Portal truth contract failed: ' . implode( '; ', $failures ) );

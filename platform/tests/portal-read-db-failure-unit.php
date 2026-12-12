@@ -38,6 +38,7 @@ namespace {
     require_once $root . '/platform/src/Core/Infrastructure/Repository/CanonicalLessonAuthorityRepository.php';
     require_once $root . '/platform/src/Core/Infrastructure/Repository/CanonicalLessonScheduleRepository.php';
     require_once $root . '/platform/src/Core/Application/CanonicalLessonScheduleValidator.php';
+    require_once $root . '/platform/src/Core/Application/CanonicalLessonAuthorityValidator.php';
     require_once $root . '/platform/src/Core/Infrastructure/Repository/TeacherAssignmentRepository.php';
     require_once $root . '/platform/src/Core/Infrastructure/Repository/EnrolmentConversionRepository.php';
     require_once $root . '/platform/src/Core/Application/TermReplacementAllocationRule.php';
@@ -310,6 +311,70 @@ namespace {
     $allocation = (new \Delnavazan\Platform\Core\Infrastructure\Repository\LessonRescheduleRepository())->termReplacementAllocation(5);
     check_portal_db_failure(is_array($allocation) && (int) $allocation['allowance'] === 0 && (int) $allocation['available'] === 0, 'a clean missing Term still returns the legitimate zero allocation');
     check_portal_db_failure($wpdb->allowanceReads === 1 && $wpdb->laterReads > 0, 'a clean missing allowance row still lets the later reads run');
+
+    /** A failed replacement-authorisation SELECT inside valid() must not become a lesson refusal. */
+    final class PortalDbFailureAuthorityFakeDB {
+        public string $prefix = 'wp_';
+        public string $last_error = '';
+        public string $mode = 'authorisation_fail';
+        public int $authorisationReads = 0;
+        public function prepare($sql, ...$args): string { return $args === array() ? $sql : vsprintf($sql, $args); }
+        public function get_row($sql) {
+            $this->last_error = '';
+            if (str_contains($sql, 'wp_dzn_lessons WHERE id=5')) return (object) array('id' => 5, 'record_model' => 'canonical_term_lesson_v1', 'lifecycle_state' => 'completed', 'enrolment_id' => 1, 'term_id' => 2, 'teacher_assignment_id' => 6, 'teacher_id' => 4, 'canonical_sequence' => 1, 'lesson_type' => 'standard', 'student_id' => 1, 'course_id' => 10);
+            if (str_contains($sql, 'wp_dzn_terms WHERE id=2')) return (object) array('id' => 2, 'record_model' => 'canonical_enrolment_term_v1', 'enrolment_id' => 1);
+            if (str_contains($sql, 'wp_dzn_enrolments WHERE id=1')) return (object) array('id' => 1, 'record_model' => 'canonical_student_course_v1', 'student_id' => 1, 'course_id' => 10);
+            if (str_contains($sql, 'wp_dzn_teacher_assignments WHERE id=3')) return (object) array('id' => 3, 'enrolment_id' => 1, 'teacher_id' => 4);
+            if (str_contains($sql, 'wp_dzn_teacher_assignments WHERE id=6')) return (object) array('id' => 6, 'enrolment_id' => 1, 'teacher_id' => 4);
+            return null;
+        }
+        public function get_results($sql, $output = null): array {
+            $this->last_error = '';
+            if (str_contains($sql, 'wp_dzn_canonical_lesson_lifecycle_events WHERE lesson_id=5')) return array(
+                (object) array('event_sequence' => 1, 'from_state' => null, 'to_state' => 'authorised'),
+                (object) array('event_sequence' => 2, 'from_state' => 'authorised', 'to_state' => 'completed'),
+            );
+            return array();
+        }
+        public function get_var($sql) {
+            if (str_contains($sql, 'wp_dzn_lesson_reschedule_proposals')) {
+                $this->authorisationReads++;
+                if ($this->mode === 'authorisation_fail') { $this->last_error = 'Synthetic authorisation failure: SELECT COUNT(*) FROM wp_dzn_lesson_reschedule_proposals'; return null; }
+                $this->last_error = '';
+                return 1;
+            }
+            $this->last_error = '';
+            return null;
+        }
+        public function get_col($sql): array { $this->last_error = ''; return array(); }
+        public function insert($table, $data) { return 1; }
+    }
+
+    // 8. A failed replacement-authorisation SELECT inside valid() is not a lesson-level refusal.
+    $replacementLesson = (object) array(
+        'id' => 7, 'record_model' => 'canonical_term_lesson_v1', 'status' => 'canonical',
+        'lifecycle_state' => 'authorised', 'enrolment_id' => 1, 'term_id' => 2,
+        'teacher_assignment_id' => 3, 'teacher_id' => 4, 'canonical_sequence' => 1,
+        'lesson_type' => 'replacement', 'canonical_replacement_origin_lesson_id' => 5,
+        'archived_at' => null, 'replacement_for_lesson_id' => null,
+        'student_id' => 1, 'course_id' => 10,
+    );
+    $replacementEvents = array((object) array('event_sequence' => 1, 'from_state' => null, 'to_state' => 'authorised'));
+
+    $wpdb = new PortalDbFailureAuthorityFakeDB(); $wpdb->mode = 'authorisation_fail';
+    $thrown = null; $valid = null;
+    try { $valid = \Delnavazan\Platform\Core\Application\CanonicalLessonAuthorityValidator::valid($replacementLesson, $replacementEvents, new \Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalLessonAuthorityRepository()); }
+    catch (\Throwable $error) { $thrown = $error; }
+    check_portal_db_failure($thrown instanceof \Delnavazan\Platform\Portals\PortalReadFailure, 'a failed replacement-authorisation SELECT inside valid() surfaces as PortalReadFailure');
+    check_portal_db_failure($wpdb->authorisationReads === 1, 'the replacement-authorisation read is reached before the failure surfaces');
+
+    // 9. The same replacement lesson with the authorisation genuinely accepted stays a clean valid result.
+    $wpdb = new PortalDbFailureAuthorityFakeDB(); $wpdb->mode = 'authorisation_clean';
+    $thrown = null; $valid = null;
+    try { $valid = \Delnavazan\Platform\Core\Application\CanonicalLessonAuthorityValidator::valid($replacementLesson, $replacementEvents, new \Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalLessonAuthorityRepository()); }
+    catch (\Throwable $error) { $thrown = $error; }
+    check_portal_db_failure($thrown === null && $valid === true, 'a clean accepted authorisation still validates the replacement lesson');
+    check_portal_db_failure($wpdb->authorisationReads === 1, 'the replacement-authorisation read runs once on the clean path');
 
     if ($failures > 0) { fwrite(STDERR, 'Portal read database failure unit FAILED (' . $failures . ')' . "\n"); exit(1); }
     echo "Portal read database failure unit PASS\n";

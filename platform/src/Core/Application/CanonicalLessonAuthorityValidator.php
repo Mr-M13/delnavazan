@@ -94,7 +94,7 @@ final class CanonicalLessonAuthorityValidator {
         if((string)($origin->lesson_type??'')!=='standard')return false;
         if((int)($origin->id??0)===(int)($lesson->id??0))return false;
         if((int)($origin->term_id??0)!==(int)($lesson->term_id??0))return false;
-        if(!self::replacementEligible($origin,$originEvents,$repository))return false;
+        if(!PortalReadQuery::guard(fn()=>self::replacementEligible($origin,$originEvents,$repository)))return false;
         if(!self::provenance($origin,$originTerm,$originEnrolment,$originAssignment))return false;
         return true;
     }

@@ -35,6 +35,9 @@ namespace {
     require_once $root . '/platform/src/Portals/PortalOwnerPorts.php';
     require_once $root . '/platform/src/Portals/PortalReadModels.php';
     require_once $root . '/platform/src/Portals/PortalAuthenticatedReadService.php';
+    require_once $root . '/platform/src/Core/Infrastructure/Repository/CanonicalLessonAuthorityRepository.php';
+    require_once $root . '/platform/src/Core/Infrastructure/Repository/CanonicalLessonScheduleRepository.php';
+    require_once $root . '/platform/src/Core/Application/CanonicalLessonScheduleValidator.php';
 
     /** A SELECT failure the audit cannot erase: get_var leaves last_error set for this marker. */
     final class PortalDbFailureFakeDB {
@@ -55,6 +58,44 @@ namespace {
         public function get_row($sql) { $this->last_error = ''; return null; }
         public function get_results($sql, $output = null): array { $this->last_error = ''; return array(); }
         public function insert($table, $data) { $GLOBALS['portal_db_failure_denials']++; $this->last_error = ''; return 1; }
+    }
+
+    /** Early failed SELECT then a later successful one: the schedule read must still surface. */
+    final class PortalDbFailureValidatorFakeDB {
+        public string $prefix = 'wp_';
+        public string $last_error = '';
+        public int $versionReads = 0;
+        public int $eventReads = 0;
+        public function prepare($sql, ...$args): string { return $args === array() ? $sql : vsprintf($sql, $args); }
+        public function get_row($sql) {
+            $this->last_error = '';
+            if (str_contains($sql, 'wp_dzn_lessons WHERE id=')) {
+                return (object) array(
+                    'id' => 7, 'record_model' => 'canonical_term_lesson_v1', 'enrolment_id' => 1,
+                    'term_id' => 2, 'teacher_assignment_id' => 3, 'teacher_id' => 4,
+                    'current_schedule_version_id' => null, 'archived_at' => null,
+                    'replacement_for_lesson_id' => null,
+                );
+            }
+            return null;
+        }
+        public function get_results($sql, $output = null): array {
+            if (str_contains($sql, 'canonical_lesson_schedule_versions')) {
+                $this->versionReads++;
+                $this->last_error = 'Synthetic versions failure: SELECT FROM wp_dzn_canonical_lesson_schedule_versions';
+                return array();
+            }
+            if (str_contains($sql, 'canonical_lesson_schedule_events')) {
+                $this->eventReads++;
+                $this->last_error = '';
+                return array();
+            }
+            $this->last_error = '';
+            return array();
+        }
+        public function get_col($sql): array { $this->last_error = ''; return array(); }
+        public function get_var($sql) { $this->last_error = ''; return null; }
+        public function insert($table, $data) { return 1; }
     }
 
     final class PortalDbFailureFakeAssignmentPort implements \Delnavazan\Platform\Portals\TeacherAssignmentPortalReadPort {
@@ -164,6 +205,22 @@ namespace {
     check_portal_db_failure((int) ($payload['enrolment_id'] ?? 0) === 2 && ($payload['kind'] ?? '') === 'assignment' && ($payload['severity'] ?? '') === 'warning', 'the skip event names the refused enrolment with correlation fields only');
     check_portal_db_failure(!str_contains(json_encode($payload), 'portal_upstream_aggregate_invalid') && !str_contains(json_encode($payload), 'Synthetic'), 'the skip event carries no refusal reason, SQL or message');
     check_portal_db_failure($GLOBALS['portal_db_failure_denials'] > 0, 'the genuine refusal is still audited as a denial');
+
+
+    // 3. A failure inside a multi-query validator is captured before the next query clears it.
+    $wpdb = new PortalDbFailureValidatorFakeDB();
+    $GLOBALS['portal_db_failure_events'] = array();
+    $thrown = null;
+    try {
+        \Delnavazan\Platform\Core\Application\CanonicalLessonScheduleValidator::validForLesson(7);
+    } catch (\Throwable $error) {
+        $thrown = $error;
+    }
+    check_portal_db_failure($thrown instanceof \Delnavazan\Platform\Portals\PortalReadFailure, 'a failed versions SELECT inside the schedule validator surfaces as PortalReadFailure');
+    check_portal_db_failure($thrown !== null && $thrown->getMessage() === 'portal_upstream_aggregate_invalid', 'the validator failure carries only the controlled code');
+    check_portal_db_failure($thrown !== null && !str_contains($thrown->getMessage(), 'Synthetic'), 'the validator failure leaks no SQL or database text');
+    check_portal_db_failure($wpdb->versionReads === 1 && $wpdb->eventReads === 0, 'the failed read is captured before the later events SELECT can clear last_error');
+    check_portal_db_failure(portal_skips() === array(), 'a validator database failure is never normalised into a skipped lesson');
 
     if ($failures > 0) { fwrite(STDERR, 'Portal read database failure unit FAILED (' . $failures . ')' . "\n"); exit(1); }
     echo "Portal read database failure unit PASS\n";

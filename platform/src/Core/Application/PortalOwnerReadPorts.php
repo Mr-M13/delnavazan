@@ -136,7 +136,7 @@ final class CanonicalLessonDeliveryPortalReadPortImpl implements CanonicalLesson
         $schedule=new CanonicalLessonSchedulePortalReadPortImpl();
         $schedule->forSubject($subject,$lessonId);
         $repo=new CanonicalLessonDeliveryRepository();
-        if(!PortalReadQuery::guard(static fn()=>CanonicalLessonDeliveryValidator::validForLesson($lessonId,$repo)))throw new \InvalidArgumentException('portal_upstream_aggregate_invalid');
+        if(!CanonicalLessonDeliveryValidator::validForLesson($lessonId,$repo))throw new \InvalidArgumentException('portal_upstream_aggregate_invalid');
         $o=PortalReadQuery::guard(static fn()=>$repo->applicableOutcome($lessonId));
         $lesson=PortalReadQuery::guard(static fn()=>(new CanonicalLessonAuthorityRepository())->lesson($lessonId));
         $events=$lesson?PortalReadQuery::guard(static fn()=>(new CanonicalLessonAuthorityRepository())->events($lessonId)):array();
@@ -153,7 +153,7 @@ final class CanonicalAttendancePortalReadPortImpl implements CanonicalAttendance
         if((int)$schedule['schedule_version_id']!==$scheduleVersionId)throw new \InvalidArgumentException('portal_capability_stale_schedule');
         $repository=new CanonicalAttendanceRepository();
         $case=PortalReadQuery::guard(static fn()=>$repository->caseFor($lessonId,$scheduleVersionId));
-        if($case&&!PortalReadQuery::guard(static fn()=>CanonicalAttendanceValidator::validForCase((int)$case->id,$repository,new CanonicalLessonAuthorityRepository(),new CanonicalLessonScheduleRepository())))throw new \InvalidArgumentException('portal_upstream_aggregate_invalid');
+        if($case&&!CanonicalAttendanceValidator::validForCase((int)$case->id,$repository,new CanonicalLessonAuthorityRepository(),new CanonicalLessonScheduleRepository()))throw new \InvalidArgumentException('portal_upstream_aggregate_invalid');
         global $wpdb;$p=$wpdb->prefix.'dzn_';
         // A Student report is durable evidence. The portal must distinguish "no report yet"
         // from "reported and waiting" so the same class is never presented as still actionable.

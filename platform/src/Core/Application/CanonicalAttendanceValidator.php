@@ -2,6 +2,7 @@
 namespace Delnavazan\Platform\Core\Application;
 
 use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalAttendanceRepository,CanonicalLessonAuthorityRepository,CanonicalLessonScheduleRepository};
+use Delnavazan\Platform\Portals\PortalReadQuery;
 
 /**
  * Single hydration and integrity gate for canonical attendance intake aggregates.
@@ -40,24 +41,24 @@ final class CanonicalAttendanceValidator {
         $repository??=new CanonicalAttendanceRepository();
         $lessons??=new CanonicalLessonAuthorityRepository();
         $schedules??=new CanonicalLessonScheduleRepository();
-        $case=$repository->caseById($caseId,$lock);
+        $case=PortalReadQuery::guard(fn()=>$repository->caseById($caseId,$lock));
         if(!$case)return false;
-        $lesson=$lessons->lesson((int)$case->lesson_id,$lock);
-        $version=$schedules->version((int)$case->schedule_version_id,$lock);
-        $assignment=$lessons->assignmentById((int)$case->teacher_assignment_id,$lock);
-        $evidence=$repository->evidenceForCase($caseId,$lock);
+        $lesson=PortalReadQuery::guard(fn()=>$lessons->lesson((int)$case->lesson_id,$lock));
+        $version=PortalReadQuery::guard(fn()=>$schedules->version((int)$case->schedule_version_id,$lock));
+        $assignment=PortalReadQuery::guard(fn()=>$lessons->assignmentById((int)$case->teacher_assignment_id,$lock));
+        $evidence=PortalReadQuery::guard(fn()=>$repository->evidenceForCase($caseId,$lock));
         $digests=array();
         foreach($evidence as$row)$digests[]=(string)($row->provider_account_digest??'');
         // The identity registry and the prospective cutover policy are immutable authority rows shared
         // by many occurrences: they are read without row locks so one occurrence can never serialise
         // unrelated intake work, and no lock-order edge is introduced into the write path.
-        $mappings=$repository->mappingsForDigests($digests,false);
-        $policy=$repository->policy((int)($case->cutover_policy_id??0),false);
+        $mappings=PortalReadQuery::guard(fn()=>$repository->mappingsForDigests($digests,false));
+        $policy=PortalReadQuery::guard(fn()=>$repository->policy((int)($case->cutover_policy_id??0),false));
         $ok=self::valid(
             $case,
             $evidence,
-            $repository->decisionsForCase($caseId,$lock),
-            $repository->anomaliesForCase($caseId),
+            PortalReadQuery::guard(fn()=>$repository->decisionsForCase($caseId,$lock)),
+            PortalReadQuery::guard(fn()=>$repository->anomaliesForCase($caseId)),
             $lesson,
             $version,
             $assignment,
@@ -68,8 +69,8 @@ final class CanonicalAttendanceValidator {
         );        if(!$ok)return false;
         // Any recorded Phase-O result link must resolve to an outcome of this exact Lesson.
         $outcomeIds=array();
-        foreach((new \Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalLessonDeliveryRepository())->outcomesForLesson((int)$case->lesson_id,$lock)as$outcome)$outcomeIds[(int)$outcome->id]=(string)$outcome->lesson_id;
-        foreach($repository->decisionsForCase($caseId,$lock)as$decision){
+        foreach(PortalReadQuery::guard(fn()=>(new \Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalLessonDeliveryRepository())->outcomesForLesson((int)$case->lesson_id,$lock))as$outcome)$outcomeIds[(int)$outcome->id]=(string)$outcome->lesson_id;
+        foreach(PortalReadQuery::guard(fn()=>$repository->decisionsForCase($caseId,$lock))as$decision){
             $linked=$decision->result_outcome_id===null?null:(int)$decision->result_outcome_id;
             if($linked!==null&&!isset($outcomeIds[$linked]))return false;
         }

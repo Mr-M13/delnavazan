@@ -1,6 +1,8 @@
 <?php
 namespace Delnavazan\Platform\Core\Infrastructure\Repository;
 
+use Delnavazan\Platform\Portals\PortalReadQuery;
+
 /**
  * Persistence boundary for canonical Lesson scheduling and Teacher occupancy.
  *
@@ -55,8 +57,8 @@ final class CanonicalLessonScheduleRepository {
     }
     public function studentRoot(int $studentId):?object{global $wpdb;return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}student_schedule_roots WHERE student_id=%d",$studentId));}
 
-    public function versionsForLesson(int $lessonId,bool $lock=false):array{global $wpdb;$suffix=$lock?' FOR UPDATE':'';$rows=$wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}canonical_lesson_schedule_versions WHERE lesson_id=%d ORDER BY version_number,id{$suffix}",$lessonId));if($wpdb->last_error!=='')throw new \RuntimeException('Canonical schedule version read failed: '.$wpdb->last_error);return is_array($rows)?$rows:array();}
-    public function eventsForLesson(int $lessonId,bool $lock=false):array{global $wpdb;$suffix=$lock?' FOR UPDATE':'';$rows=$wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}canonical_lesson_schedule_events WHERE lesson_id=%d ORDER BY event_sequence,id{$suffix}",$lessonId));if($wpdb->last_error!=='')throw new \RuntimeException('Canonical schedule event read failed: '.$wpdb->last_error);return is_array($rows)?$rows:array();}
+    public function versionsForLesson(int $lessonId,bool $lock=false):array{global $wpdb;$suffix=$lock?' FOR UPDATE':'';$rows=$wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}canonical_lesson_schedule_versions WHERE lesson_id=%d ORDER BY version_number,id{$suffix}",$lessonId));PortalReadQuery::assertClean();return is_array($rows)?$rows:array();}
+    public function eventsForLesson(int $lessonId,bool $lock=false):array{global $wpdb;$suffix=$lock?' FOR UPDATE':'';$rows=$wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}canonical_lesson_schedule_events WHERE lesson_id=%d ORDER BY event_sequence,id{$suffix}",$lessonId));PortalReadQuery::assertClean();return is_array($rows)?$rows:array();}
     public function applicableVersion(int $lessonId,bool $lock=false):?object{return $this->one("SELECT * FROM {$this->p}canonical_lesson_schedule_versions WHERE lesson_id=%d AND applicable_slot=1".($lock?' FOR UPDATE':''),$lessonId);}
     /** Applicable facts plus any unsuperseded non-applicable row that aggregate validation must reject. */
     public function applicableForTeacher(int $teacherId):array{global $wpdb;$rows=$wpdb->get_results($wpdb->prepare("SELECT schedule_version.*,lesson.booking_request_id AS booking_request_id FROM {$this->p}canonical_lesson_schedule_versions schedule_version LEFT JOIN {$this->p}lessons lesson ON lesson.id=schedule_version.lesson_id WHERE (schedule_version.teacher_id=%d OR lesson.teacher_id=%d) AND (schedule_version.applicable_slot=1 OR schedule_version.superseded_at IS NULL) ORDER BY schedule_version.starts_at_utc,schedule_version.id",$teacherId,$teacherId));if($wpdb->last_error!=='')throw new \RuntimeException('Canonical Teacher occupancy read failed: '.$wpdb->last_error);return is_array($rows)?$rows:array();}

@@ -2,6 +2,7 @@
 namespace Delnavazan\Platform\Core\Application;
 
 use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalAcademyObligationRepository,CanonicalLessonDeliveryRepository,CanonicalLessonAuthorityRepository,CanonicalLessonScheduleRepository};
+use Delnavazan\Platform\Portals\PortalReadQuery;
 
 /**
  * Single hydration and integrity gate for the canonical Lesson delivery/attendance aggregate.
@@ -51,14 +52,14 @@ final class CanonicalLessonDeliveryValidator {
         $repository??=new CanonicalLessonDeliveryRepository();
         $schedules??=new CanonicalLessonScheduleRepository();
         $lessons??=new CanonicalLessonAuthorityRepository();
-        $lesson=$lessons->lesson($lessonId,$lock);
+        $lesson=PortalReadQuery::guard(fn()=>$lessons->lesson($lessonId,$lock));
         if(!$lesson)return false;
-        $outcomes=$repository->outcomesForLesson($lessonId,$lock);
-        $commands=$repository->commandsForLesson($lessonId,$lock);
-        $obligations=(new CanonicalAcademyObligationRepository())->forLesson($lessonId,$lock);
-        $versions=$schedules->versionsForLesson($lessonId,$lock);
-        $lifecycle=$lessons->events($lessonId,$lock);
-        $assignment=$lessons->assignmentById((int)($lesson->teacher_assignment_id??0),$lock);
+        $outcomes=PortalReadQuery::guard(fn()=>$repository->outcomesForLesson($lessonId,$lock));
+        $commands=PortalReadQuery::guard(fn()=>$repository->commandsForLesson($lessonId,$lock));
+        $obligations=PortalReadQuery::guard(fn()=>(new CanonicalAcademyObligationRepository())->forLesson($lessonId,$lock));
+        $versions=PortalReadQuery::guard(fn()=>$schedules->versionsForLesson($lessonId,$lock));
+        $lifecycle=PortalReadQuery::guard(fn()=>$lessons->events($lessonId,$lock));
+        $assignment=PortalReadQuery::guard(fn()=>$lessons->assignmentById((int)($lesson->teacher_assignment_id??0),$lock));
         return self::valid($lesson,$outcomes,$commands,$obligations,$versions,$lifecycle,$assignment);
     }
 

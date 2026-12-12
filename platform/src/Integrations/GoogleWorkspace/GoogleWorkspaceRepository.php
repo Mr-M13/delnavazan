@@ -310,6 +310,10 @@ final class GoogleWorkspaceRepository {
         if($startedAfter!==null)$args[]=$startedAfter;
         return $this->row("SELECT * FROM {$this->p}meet_conference_records WHERE classroom_id=%d".$suffix." ORDER BY id DESC LIMIT 1",...$args);
     }
+    /** @return list<object> every retained conference record for one classroom, oldest first. */
+    public function conferenceRecordsForClassroom(int $classroomId):array{
+        return $this->rows("SELECT * FROM {$this->p}meet_conference_records WHERE classroom_id=%d ORDER BY start_time,id",$classroomId);
+    }
     public function insertConferenceRecord(array $data):int{return $this->insert('meet_conference_records',$data);}
     public function updateConferenceRecord(int $id,array $data,array $where):int{return $this->update('meet_conference_records',$data,array_merge(array('id'=>$id),$where));}
 
@@ -396,6 +400,11 @@ final class GoogleWorkspaceRepository {
     }
     public function bookingConfirmation(int $id,bool $lock=false):?object{
         return $this->row("SELECT c.*,t.display_name AS teacher_name,t.email AS teacher_email,COALESCE(NULLIF(s.full_name,''),'') AS student_name,s.email AS student_email FROM {$this->p}booking_request_confirmations c INNER JOIN {$this->p}teachers t ON t.id=c.teacher_id LEFT JOIN {$this->p}booking_request_contact_snapshots s ON s.booking_request_id=c.booking_request_id AND s.snapshot_sequence=1 WHERE c.id=%d".($lock?' FOR UPDATE':''),$id);
+    }
+    /** Whether this booking request has ever been rescheduled, so an occurrence binding is required. */
+    public function introRescheduleExists(int $requestId):bool{
+        global $wpdb;
+        return (int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$this->p}platform_audit_events WHERE aggregate_type='booking_request' AND aggregate_id=%d AND event_type='booking_request.intro_rescheduled' LIMIT 1",$requestId))>0;
     }
     public function studentEmail(int $studentId):string{
         global $wpdb;

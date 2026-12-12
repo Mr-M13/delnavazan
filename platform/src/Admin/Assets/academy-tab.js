@@ -3,6 +3,82 @@
 
     const pad = (value) => String(value).padStart(2, '0');
 
+    const zonedParts = (instant, zone) => {
+        try {
+            const parts = new Intl.DateTimeFormat('en-CA', {
+                timeZone: zone,
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit',
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+                hourCycle: 'h23',
+            }).formatToParts(instant);
+            const get = (type) => Number(parts.find((part) => part.type === type)?.value || NaN);
+            const value = {
+                year: get('year'),
+                month: get('month'),
+                day: get('day'),
+                hour: get('hour'),
+                minute: get('minute'),
+                second: get('second'),
+            };
+            if (Object.values(value).some((part) => !Number.isFinite(part))) return null;
+            return value;
+        } catch (error) {
+            return null;
+        }
+    };
+
+    /**
+     * Preserve the proposed instant when the operator switches the service timezone.
+     * A DST gap or an unusable zone returns null so the caller can clear the fields
+     * instead of silently reinterpreting the wall clock.
+     */
+    const convertWallClock = (date, time, fromZone, toZone) => {
+        if (!date || !time || !fromZone || !toZone) return null;
+        const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(date));
+        const timeMatch = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(String(time));
+        if (!dateMatch || !timeMatch) return null;
+        const year = Number(dateMatch[1]);
+        const month = Number(dateMatch[2]);
+        const day = Number(dateMatch[3]);
+        const hour = Number(timeMatch[1]);
+        const minute = Number(timeMatch[2]);
+        const second = Number(timeMatch[3] || 0);
+        const desired = Date.UTC(year, month - 1, day, hour, minute, second);
+        if (!Number.isFinite(desired)) return null;
+        let stamp = desired;
+        try {
+            for (let attempt = 0; attempt < 4; attempt += 1) {
+                const actual = zonedParts(new Date(stamp), fromZone);
+                if (!actual) return null;
+                const actualStamp = Date.UTC(actual.year, actual.month - 1, actual.day, actual.hour, actual.minute, actual.second);
+                const delta = desired - actualStamp;
+                if (delta === 0) break;
+                stamp += delta;
+            }
+            const verified = zonedParts(new Date(stamp), fromZone);
+            if (!verified
+                || verified.year !== year || verified.month !== month || verified.day !== day
+                || verified.hour !== hour || verified.minute !== minute || verified.second !== second) {
+                return null;
+            }
+            const target = zonedParts(new Date(stamp), toZone);
+            if (!target) return null;
+            return {
+                date: `${target.year}-${pad(target.month)}-${pad(target.day)}`,
+                time: `${pad(target.hour)}:${pad(target.minute)}`,
+            };
+        } catch (error) {
+            return null;
+        }
+    };
+
+    if (typeof module === 'object' && module.exports) module.exports = { convertWallClock };
+    if (typeof document === 'undefined') return;
+
     const instantParts = (utc, zone) => {
         if (!utc) return null;
         const iso = utc.includes('T') ? utc : utc.replace(' ', 'T') + 'Z';
@@ -34,6 +110,15 @@
     const setHidden = (dialog, name, value) => {
         const field = dialog.querySelector(`input[name="${name}"]`);
         if (field) field.value = value;
+    };
+
+    const refreshIdempotency = (dialog) => {
+        const field = dialog.querySelector('input[name="idempotency_key"]');
+        if (field && window.crypto && typeof window.crypto.randomUUID === 'function') {
+            field.value = window.crypto.randomUUID();
+        }
+        const evidence = dialog.querySelector('input[name="evidence_at"]');
+        if (evidence) evidence.value = new Date().toISOString().slice(0, 19).replace('T', ' ');
     };
 
     const whatsappMessage = (opener) => {
@@ -89,6 +174,12 @@
         if (target) {
             if (operation === 'create') {
                 target.textContent = 'Create an introduction for an existing Student. The Teacher agreement is recorded and the scheduling layer is a total-override attestation.';
+            } else if (operation === 'create-class') {
+                target.textContent = 'Create a standard class for an active canonical enrolment. The Lesson and schedule authorities check capacity and Teacher occupancy.';
+            } else if (operation === 'create-term') {
+                target.textContent = 'Create the next canonical Term for an active enrolment. Activation remains a separate step.';
+            } else if (operation === 'create-instrument') {
+                target.textContent = 'Create an instrument and its introductory and standard catalogue rows through the catalogue authority.';
             } else if (operation === 'enrol') {
                 target.textContent = `Open the post-intro continuation for ${student} and queue the payment link.`;
             } else if (operation === 'decline') {
@@ -110,7 +201,10 @@
             fillWhatsApp(dialog, opener);
             return;
         }
-        if (operation === 'create' || operation === 'enrol' || operation === 'decline' || operation === 'class-cancel') return;
+        if (['create', 'enrol', 'decline', 'class-cancel', 'create-class', 'create-term', 'create-instrument'].includes(operation)) {
+            refreshIdempotency(dialog);
+            return;
+        }
 
         if (operation === 'class-reschedule') {
             const zoneField = dialog.querySelector('input[name="schedule_timezone"]');
@@ -147,6 +241,48 @@
                 if (timeField) timeField.value = parts.time;
             }
         }
+    };
+
+    const clockFormats = new Map();
+    const clockFormatter = (zone) => {
+        if (clockFormats.has(zone)) return clockFormats.get(zone);
+        let formats = null;
+        try {
+            formats = {
+                date: new Intl.DateTimeFormat('en-GB', {
+                    timeZone: zone,
+                    weekday: 'short',
+                    day: 'numeric',
+                    month: 'short',
+                    year: 'numeric',
+                }),
+                time: new Intl.DateTimeFormat('en-GB', {
+                    timeZone: zone,
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit',
+                    hourCycle: 'h23',
+                }),
+            };
+        } catch (error) {
+            formats = null;
+        }
+        clockFormats.set(zone, formats);
+        return formats;
+    };
+
+    const tickClocks = () => {
+        const now = new Date();
+        document.querySelectorAll('[data-dzn-academy-clock]').forEach((clock) => {
+            const zone = clock.getAttribute('data-zone') || 'UTC';
+            const formats = clockFormatter(zone);
+            if (!formats) return;
+            const date = clock.querySelector('[data-dzn-clock-date]');
+            const time = clock.querySelector('[data-dzn-clock-time]');
+            if (date) date.textContent = formats.date.format(now);
+            if (time) time.textContent = formats.time.format(now);
+            clock.setAttribute('datetime', now.toISOString());
+        });
     };
 
     document.addEventListener('click', (event) => {
@@ -203,9 +339,68 @@
         if (first) window.setTimeout(() => first.focus(), 0);
     });
 
+    document.addEventListener('change', (event) => {
+        const select = event.target.closest('[data-dzn-academy-class-enrolment]');
+        if (!select) return;
+        const dialog = select.closest('dialog');
+        const option = select.options[select.selectedIndex];
+        const zone = option ? String(option.getAttribute('data-timezone') || '') : '';
+        const field = dialog ? dialog.querySelector('input[name="schedule_timezone"]') : null;
+        const dateField = dialog ? dialog.querySelector('input[name="local_wall_date"]') : null;
+        const timeField = dialog ? dialog.querySelector('input[name="local_wall_time"]') : null;
+        const previousZone = field ? String(field.value || '') : '';
+        if (field && zone && previousZone && previousZone !== zone && dateField && timeField && dateField.value && timeField.value) {
+            const converted = convertWallClock(dateField.value, timeField.value, previousZone, zone);
+            if (converted) {
+                dateField.value = converted.date;
+                timeField.value = converted.time;
+            } else {
+                dateField.value = '';
+                timeField.value = '';
+            }
+        }
+        if (field && zone) field.value = zone;
+    });
+
+    const resetSubmitState = (form) => {
+        form.removeAttribute('data-dzn-academy-submitting');
+        form.querySelectorAll('button[type="submit"]').forEach((button) => {
+            button.disabled = false;
+            if (button.dataset.dznAcademyLabel) {
+                button.textContent = button.dataset.dznAcademyLabel;
+                delete button.dataset.dznAcademyLabel;
+            }
+        });
+    };
+
+    document.addEventListener('submit', (event) => {
+        const form = event.target.closest('dialog.dzn-academy-dialog form');
+        if (!form) return;
+        if (form.getAttribute('data-dzn-academy-submitting') === '1') {
+            event.preventDefault();
+            return;
+        }
+        form.setAttribute('data-dzn-academy-submitting', '1');
+        form.querySelectorAll('button[type="submit"]').forEach((button) => {
+            button.dataset.dznAcademyLabel = button.textContent;
+            button.disabled = true;
+            button.textContent = 'Working…';
+        });
+    }, true);
+
+    window.addEventListener('pageshow', () => {
+        document.querySelectorAll('dialog.dzn-academy-dialog form[data-dzn-academy-submitting]').forEach(resetSubmitState);
+    });
+
     document.querySelectorAll('dialog.dzn-academy-dialog').forEach((dialog) => {
         dialog.addEventListener('click', (event) => {
             if (event.target === dialog) dialog.close();
         });
+    });
+
+    tickClocks();
+    window.setInterval(tickClocks, 1000);
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) tickClocks();
     });
 })();

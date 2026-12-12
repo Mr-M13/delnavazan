@@ -296,7 +296,7 @@ final class AcademySnapshotReadService {
             array($bounds['start_utc'], $bounds['end_utc'])
         );
         $completed = $this->scalar(
-            "SELECT COUNT(DISTINCT o.booking_request_id) FROM {$p}booking_request_intro_outcomes o
+            "SELECT COUNT(DISTINCT r.id) FROM {$p}booking_request_intro_outcomes o
              INNER JOIN {$p}booking_requests r ON r.id=o.booking_request_id
              INNER JOIN {$p}post_intro_preparations p ON p.booking_request_id=o.booking_request_id
              INNER JOIN {$p}booking_request_confirmations c ON c.id=o.confirmation_id
@@ -312,17 +312,19 @@ final class AcademySnapshotReadService {
                 AND " . $this->convertedEnrolmentExists('r'),
             array($nowUtc)
         );
+        // The denominator is every delivered, attended intro with authoritative
+        // non-automatic evidence. It deliberately does not join post_intro_preparations:
+        // an attended intro whose continuation row was never created is still attended.
         $denominator = $this->scalar(
-            "SELECT COUNT(DISTINCT o.booking_request_id) FROM {$p}booking_request_intro_outcomes o
+            "SELECT COUNT(DISTINCT r.id) FROM {$p}booking_request_intro_outcomes o
              INNER JOIN {$p}booking_requests r ON r.id=o.booking_request_id
-             INNER JOIN {$p}post_intro_preparations p ON p.booking_request_id=o.booking_request_id
               WHERE r.privacy_erased_at IS NULL
                 AND o.outcome='delivered'
                 AND o.source<>'' AND o.source<>'automatic_completion'
                 AND " . $this->rebookedExists('o')
         );
         $numerator = $this->scalar(
-            "SELECT COUNT(DISTINCT o.booking_request_id) FROM {$p}booking_request_intro_outcomes o
+            "SELECT COUNT(DISTINCT r.id) FROM {$p}booking_request_intro_outcomes o
              INNER JOIN {$p}booking_requests r ON r.id=o.booking_request_id
              INNER JOIN {$p}post_intro_preparations p ON p.booking_request_id=o.booking_request_id
               WHERE r.privacy_erased_at IS NULL
@@ -343,7 +345,7 @@ final class AcademySnapshotReadService {
         // introduction whose delivered outcome came only from automatic completion is a
         // real enrolment, but it never becomes attendance evidence for the rate.
         $enrolled = $this->scalar(
-            "SELECT COUNT(DISTINCT o.booking_request_id) FROM {$p}booking_request_intro_outcomes o
+            "SELECT COUNT(DISTINCT r.id) FROM {$p}booking_request_intro_outcomes o
              INNER JOIN {$p}booking_requests r ON r.id=o.booking_request_id
              INNER JOIN {$p}post_intro_preparations p ON p.booking_request_id=o.booking_request_id
               WHERE r.privacy_erased_at IS NULL
@@ -414,15 +416,29 @@ final class AcademySnapshotReadService {
         $bounds = self::dayBounds($now, $zone);
         $scheduled = $this->row(
             "SELECT
-                    SUM(CASE WHEN sv.starts_at_utc>=%s AND sv.starts_at_utc<%s THEN 1 ELSE 0 END) today,
-                    SUM(CASE WHEN sv.starts_at_utc>=%s AND sv.starts_at_utc<%s THEN 1 ELSE 0 END) next7
-               FROM {$p}lessons l
-               INNER JOIN {$p}canonical_lesson_schedule_versions sv
-                       ON sv.lesson_id=l.id AND sv.applicable_slot=1 AND sv.superseded_at IS NULL
-              WHERE l.archived_at IS NULL
-                AND l.record_model='canonical_term_lesson_v1'
-                AND l.lesson_type='standard'
-                AND COALESCE(l.lifecycle_state,l.status) NOT IN ('cancelled','archived')",
+                    COUNT(DISTINCT CASE WHEN effective.starts_at_utc>=%s AND effective.starts_at_utc<%s THEN effective.lesson_id END) today,
+                    COUNT(DISTINCT CASE WHEN effective.starts_at_utc>=%s AND effective.starts_at_utc<%s THEN effective.lesson_id END) next7
+               FROM (
+                    SELECT l.id lesson_id,csv.starts_at_utc
+                      FROM {$p}lessons l
+                      INNER JOIN {$p}canonical_lesson_schedule_versions csv
+                              ON csv.lesson_id=l.id AND csv.applicable_slot=1 AND csv.superseded_at IS NULL
+                     WHERE l.archived_at IS NULL
+                       AND l.lesson_type='standard'
+                       AND COALESCE(l.lifecycle_state,l.status) NOT IN ('cancelled','archived')
+                    UNION ALL
+                    SELECT l.id lesson_id,lsv.starts_at_utc
+                      FROM {$p}lessons l
+                      INNER JOIN {$p}lesson_schedule_versions lsv
+                              ON lsv.id=l.current_schedule_version_id AND lsv.superseded_at IS NULL
+                     WHERE l.archived_at IS NULL
+                       AND l.lesson_type='standard'
+                       AND COALESCE(l.lifecycle_state,l.status) NOT IN ('cancelled','archived')
+                       AND NOT EXISTS (
+                           SELECT 1 FROM {$p}canonical_lesson_schedule_versions csv2
+                            WHERE csv2.lesson_id=l.id AND csv2.applicable_slot=1 AND csv2.superseded_at IS NULL
+                       )
+               ) effective",
             array($bounds['start_utc'], $bounds['end_utc'], $bounds['end_utc'], $bounds['next7_end_utc'])
         );
         return array(

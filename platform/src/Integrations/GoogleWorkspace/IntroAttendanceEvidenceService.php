@@ -9,12 +9,13 @@ use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalAttendanceReposi
  *
  * The occurrence is the confirmation, not the classroom. A reschedule reuses the same
  * confirmation and classroom row, and older conference records remain attached to the
- * classroom. A conference record therefore carries an explicit occurrence binding:
- * confirmation id, confirmation version and occurrence start/end, written only when the
- * platform can prove it. A record without that binding is never guessed into an
- * occurrence; it fails closed. Presence is measured separately inside each bound
- * conference and the resulting co-presence intervals are unioned across reconnects, so
- * reconnects aggregate while separate conferences can never pair one participant each.
+ * classroom. The platform cannot prove which conference belongs to a replacement
+ * occurrence from provider data alone, so a booking with any reschedule event fails
+ * closed for provider evidence. An unrescheduled booking has exactly one occurrence, so
+ * its single confirmation identity/version/start/end is sufficient. Presence is measured
+ * separately inside each eligible conference and the co-presence intervals are unioned
+ * across reconnects, so reconnects aggregate while separate conferences can never pair
+ * one participant each.
  */
 final class IntroAttendanceEvidenceService {
     public function __construct(
@@ -26,19 +27,20 @@ final class IntroAttendanceEvidenceService {
     }
 
     /**
-     * Conference records already bound to the exact occurrence held by the confirmation.
+     * Conference records eligible for the confirmation's occurrence.
      *
-     * The conference record must carry the confirmation id, confirmation version and
-     * occurrence start/end recorded when the binding was established. A record without
-     * that linkage, or with a linkage to another version, is never guessed into the
-     * current occurrence.
+     * A rescheduled booking fails closed because provider data cannot prove which
+     * conference belongs to the replacement. An unrescheduled booking has one occurrence,
+     * so every retained record with provider start/end facts belongs to it.
      *
      * @return list<object>
      */
     public function recordsForOccurrence(object $classroom,object $confirmation):array{
+        if($this->repository->introRescheduleExists((int)($confirmation->booking_request_id??0)))return array();
         $records=array();
         foreach($this->repository->conferenceRecordsForClassroom((int)$classroom->id) as $record){
-            if($this->recordBelongs($record,$confirmation))$records[]=$record;
+            if($record->start_time===null||$record->end_time===null)continue;
+            $records[]=$record;
         }
         return $records;
     }
@@ -184,7 +186,7 @@ final class IntroAttendanceEvidenceService {
         $p=$wpdb->prefix.'dzn_';
         $in=implode(',',array_fill(0,count($ids),'%d'));
         $confirmations=$wpdb->get_results($wpdb->prepare(
-            "SELECT id,booking_request_id,version,starts_at_utc,ends_at_utc,state
+            "SELECT id,booking_request_id,starts_at_utc,ends_at_utc,state
                FROM {$p}booking_request_confirmations
               WHERE id IN ({$in})",
             ...array_values($ids)
@@ -193,7 +195,12 @@ final class IntroAttendanceEvidenceService {
         $this->assertQueryClean($wpdb);
 
         $confirmationsById=array();
-        foreach($confirmations as $confirmation)$confirmationsById[(int)$confirmation->id]=$confirmation;
+        $requestIds=array();
+        foreach($confirmations as $confirmation){
+            $confirmationsById[(int)$confirmation->id]=$confirmation;
+            $requestIds[(int)$confirmation->booking_request_id]=(int)$confirmation->booking_request_id;
+        }
+        $rescheduled=$this->rescheduledRequestIds(array_values($requestIds));
         $in=implode(',',array_fill(0,count($confirmationsById),'%d'));
         $classrooms=$wpdb->get_results($wpdb->prepare(
             "SELECT *
@@ -233,7 +240,9 @@ final class IntroAttendanceEvidenceService {
         $recordIds=array();
         foreach($records as $record){
             $confirmation=$confirmationByClassroom[(int)$record->classroom_id]??null;
-            if(!$confirmation||!$this->recordBelongs($record,$confirmation))continue;
+            if(!$confirmation)continue;
+            if(isset($rescheduled[(int)$confirmation->booking_request_id]))continue;
+            if($record->start_time===null||$record->end_time===null)continue;
             $recordsByClassroom[(int)$record->classroom_id][]=$record;
             $recordIds[(int)$record->id]=(int)$record->id;
         }
@@ -261,6 +270,7 @@ final class IntroAttendanceEvidenceService {
         foreach($confirmations as $confirmation){
             $confirmationId=(int)$confirmation->id;
             if((string)$confirmation->state!=='confirmed')continue;
+            if(isset($rescheduled[(int)$confirmation->booking_request_id]))continue;
             $classroom=$classroomsByConfirmation[$confirmationId]??null;
             if(!$classroom)continue;
             if((int)($classroom->lesson_id??0)>0)continue;
@@ -296,19 +306,34 @@ final class IntroAttendanceEvidenceService {
     }
 
     /**
-     * Whether one conference record is bound to the exact occurrence held by the confirmation.
+     * Booking requests with any reschedule event, where provider occurrence identity is unproven.
      *
-     * This is an identity comparison, never a time-distance guess. A record created
-     * without the linkage, or linked to another confirmation version/start/end, cannot
-     * contribute to this occurrence.
+     * @param list<int> $requestIds
+     * @return array<int,bool>
      */
-    private function recordBelongs(object $record,object $confirmation):bool{
-        if($record->start_time===null||$record->end_time===null)return false;
-        if((int)($record->booking_confirmation_id??0)!==(int)$confirmation->id)return false;
-        if((int)($record->booking_confirmation_version??0)!==(int)$confirmation->version)return false;
-        if((string)($record->occurrence_starts_at_utc??'')!==(string)$confirmation->starts_at_utc)return false;
-        if((string)($record->occurrence_ends_at_utc??'')!==(string)$confirmation->ends_at_utc)return false;
-        return true;
+    private function rescheduledRequestIds(array $requestIds):array{
+        global $wpdb;
+        $ids=array();
+        foreach($requestIds as $id){
+            $id=(int)$id;
+            if($id>0)$ids[$id]=$id;
+        }
+        if($ids===array()||!is_object($wpdb))return array();
+        $p=$wpdb->prefix.'dzn_';
+        $in=implode(',',array_fill(0,count($ids),'%d'));
+        $rows=$wpdb->get_col($wpdb->prepare(
+            "SELECT DISTINCT aggregate_id
+               FROM {$p}platform_audit_events
+              WHERE aggregate_type='booking_request'
+                AND event_type='booking_request.intro_rescheduled'
+                AND aggregate_id IN ({$in})",
+            ...array_values($ids)
+        ));
+        if(!is_array($rows))return array();
+        $this->assertQueryClean($wpdb);
+        $map=array();
+        foreach($rows as $id)$map[(int)$id]=true;
+        return $map;
     }
 
     /** @param list<int> $recordIds @return list<object> */

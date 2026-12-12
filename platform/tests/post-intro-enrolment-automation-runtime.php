@@ -1445,10 +1445,6 @@ $autoRecordId = (int) $wpdb->insert($p . 'meet_conference_records', array(
     'uid' => \Delnavazan\Platform\Core\Support\Identifier::uid(), 'classroom_id' => $autoClassroomId,
     'conference_record_name' => 'conferenceRecords/runtime-auto-' . $suffix,
     'start_time' => $autoStart, 'end_time' => $autoEnd, 'recording_expected' => 0,
-    'booking_confirmation_id' => (int) $autoConfirmation->id,
-    'booking_confirmation_version' => (int) $autoConfirmation->version,
-    'occurrence_starts_at_utc' => $autoStart, 'occurrence_ends_at_utc' => $autoEnd,
-    'occurrence_bound_at' => $now, 'occurrence_binding_source' => 'runtime_fixture',
     'discovered_at' => $now, 'created_at' => $now,
 ));
 dzn_pia_assert($autoRecordId > 0, 'auto-attendance conference record persistence');

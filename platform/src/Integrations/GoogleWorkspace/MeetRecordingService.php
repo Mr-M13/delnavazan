@@ -83,42 +83,14 @@ final class MeetRecordingService {
         if($existing)return $existing;
         $start=GoogleWorkspaceClassroomRule::fromRfc3339((string)($record['startTime']??''));
         $end=GoogleWorkspaceClassroomRule::fromRfc3339((string)($record['endTime']??''));
-        $id=$this->repository->insertConferenceRecord(array_merge(array(
+        $id=$this->repository->insertConferenceRecord(array(
             'uid'=>Identifier::uid(),'classroom_id'=>(int)$classroom->id,'conference_record_name'=>$name,
             'space_name'=>$record['space']??null,'start_time'=>$start,'end_time'=>$end,
             'recording_expected'=>(string)$classroom->recording_state==='configured'?1:0,
             'discovered_at'=>gmdate('Y-m-d H:i:s'),'created_at'=>gmdate('Y-m-d H:i:s'),
-        ),$this->initialOccurrenceBinding($classroom)));
+        ));
         $this->repository->updateClassroom((int)$classroom->id,array('conference_record_name'=>$name,'updated_at'=>gmdate('Y-m-d H:i:s')),array('id'=>(int)$classroom->id));
         return $this->repository->conferenceRecordByName($name)?:(object)array('id'=>$id,'conference_record_name'=>$name);
-    }
-
-    /**
-     * Bind a newly discovered conference to the only occurrence that can own it.
-     *
-     * An unrescheduled introductory booking has exactly one occurrence, so its
-     * confirmation id, version and start/end are deterministic. Once the booking has
-     * been rescheduled, the provider does not expose which occurrence a conference
-     * belongs to, so the record is left unbound and the evidence service fails closed.
-     * A later explicit binding can attach the replacement conference.
-     *
-     * @return array<string,mixed>
-     */
-    private function initialOccurrenceBinding(object $classroom):array{
-        $confirmationId=(int)($classroom->booking_confirmation_id??0);
-        if($confirmationId<1)return array();
-        $confirmation=$this->repository->bookingConfirmation($confirmationId);
-        if(!$confirmation)return array();
-        if($this->repository->introRescheduleExists((int)$confirmation->booking_request_id))return array();
-        $now=gmdate('Y-m-d H:i:s');
-        return array(
-            'booking_confirmation_id'=>(int)$confirmation->id,
-            'booking_confirmation_version'=>(int)$confirmation->version,
-            'occurrence_starts_at_utc'=>(string)$confirmation->starts_at_utc,
-            'occurrence_ends_at_utc'=>(string)$confirmation->ends_at_utc,
-            'occurrence_bound_at'=>$now,
-            'occurrence_binding_source'=>'initial_schedule',
-        );
     }
 
     private function upsertRecording(object $classroom,object $record,array $recording):array{

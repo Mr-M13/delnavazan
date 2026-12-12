@@ -157,20 +157,15 @@ function dzn_snapshot_prep(int $requestId, int $outcomeId, string $state, ?int $
  * Durable Google Meet evidence for one booking occurrence: an active classroom whose
  * schedule matches the confirmation, a conference record, and the requested participant
  * roles over one or more presence segments. The record may represent a different interval
- * than the classroom, and may be left unbound so a rescheduled-away conference can be
- * exercised. A separate call can add another conference to the same classroom.
+ * than the classroom. A separate call can add another conference to the same classroom.
  *
  * @param array{start:string,end:string} $slot current confirmation/classroom occurrence
  * @param array{start:string,end:string}|null $recordSlot conference record interval
  * @param list<array{start:string,end:string}>|null $segments participant intervals
  * @param list<string> $roles participant roles to insert
- * @param bool $bindCurrent bind the record to the current confirmation occurrence
  * @param int|null $classroomId reuse an existing booking classroom
- * @param array<string,mixed>|null $bindingOverride explicit occurrence binding instead of the current one
  */
-function dzn_snapshot_meet_attendance(int $confirmationId, array $slot, ?array $recordSlot = null, ?array $segments = null, array $roles = array('teacher', 'student'), bool $bindCurrent = true, ?int $classroomId = null, ?array $bindingOverride = null): int {
-    global $wpdb;
-    $p = $wpdb->prefix . 'dzn_';
+function dzn_snapshot_meet_attendance(int $confirmationId, array $slot, ?array $recordSlot = null, ?array $segments = null, array $roles = array('teacher', 'student'), ?int $classroomId = null): int {
     $now = gmdate('Y-m-d H:i:s');
     $recordSlot ??= $slot;
     $segments ??= array(array('start' => $recordSlot['start'], 'end' => $recordSlot['end']));
@@ -207,24 +202,7 @@ function dzn_snapshot_meet_attendance(int $confirmationId, array $slot, ?array $
     } else {
         $classroom = $classroomId;
     }
-    $binding = is_array($bindingOverride) ? $bindingOverride : array();
-    if ($binding === array() && $bindCurrent) {
-        $confirmation = $wpdb->get_row($wpdb->prepare(
-            "SELECT id,version,starts_at_utc,ends_at_utc FROM {$p}booking_request_confirmations WHERE id=%d",
-            $confirmationId
-        ));
-        if ($confirmation) {
-            $binding = array(
-                'booking_confirmation_id' => (int) $confirmation->id,
-                'booking_confirmation_version' => (int) $confirmation->version,
-                'occurrence_starts_at_utc' => (string) $confirmation->starts_at_utc,
-                'occurrence_ends_at_utc' => (string) $confirmation->ends_at_utc,
-                'occurrence_bound_at' => $now,
-                'occurrence_binding_source' => 'runtime_fixture',
-            );
-        }
-    }
-    $record = dzn_snapshot_insert('meet_conference_records', array_merge(array(
+    $record = dzn_snapshot_insert('meet_conference_records', array(
         'uid' => dzn_snapshot_uid('conference'),
         'classroom_id' => $classroom,
         'conference_record_name' => 'conferenceRecords/' . dzn_snapshot_uid('record'),
@@ -234,7 +212,7 @@ function dzn_snapshot_meet_attendance(int $confirmationId, array $slot, ?array $
         'recording_expected' => 0,
         'discovered_at' => $now,
         'created_at' => $now,
-    ), $binding));
+    ));
     foreach ($roles as $role) {
         $digest = dzn_snapshot_hash('participant-' . $role);
         foreach ($segments as $segment) {
@@ -826,7 +804,7 @@ dzn_snapshot_meet_attendance($c27, $s27, array(
 ), array(array(
     'start' => $oldConferenceStart,
     'end' => $oldConferenceEnd,
-)), array('teacher', 'student'), false);
+)), array('teacher', 'student'));
 dzn_snapshot_audit($r27, 'booking_request.intro_rescheduled', gmdate('Y-m-d H:i:s', $s27Start - 75 * 60), array(
     'confirmation_id' => $c27,
     'previous_starts_at_utc' => $oldConferenceStart,
@@ -840,13 +818,20 @@ $case27 = dzn_snapshot_continuation_case($l27, $e27, 27, 27, $s27);
 dzn_snapshot_prep($r27, $o27, 'payment_received', $e27, $case27);
 
 // An abandoned conference that opened at 10:10 after a recorded 10:00 -> 10:15
-// reschedule is bound to the previous occurrence, so it cannot enter the replacement
-// even though its sessions overlap the replacement grace window.
+// reschedule cannot be proven to belong to the replacement, so all provider evidence for
+// this booking fails closed even though the sessions overlap the replacement grace window.
 $r28 = dzn_snapshot_request();
 $s28 = dzn_snapshot_slot($todayLocal->modify('-18 days'), '10:15:00');
 $c28 = dzn_snapshot_confirmation($r28, $s28, 1028);
-$wpdb->update($p . 'booking_request_confirmations', array('version' => 3, 'updated_at' => $nowUtc), array('id' => $c28));
 $s28Start = strtotime($s28['start'] . ' UTC');
+$dznSnapshotOldStart = gmdate('Y-m-d H:i:s', $s28Start - 15 * 60);
+$dznSnapshotOldEnd = gmdate('Y-m-d H:i:s', $s28Start + 30 * 60);
+dzn_snapshot_audit($r28, 'booking_request.intro_rescheduled', gmdate('Y-m-d H:i:s', $s28Start - 30 * 60), array(
+    'confirmation_id' => $c28,
+    'previous_starts_at_utc' => $dznSnapshotOldStart,
+    'starts_at_utc' => $s28['start'],
+    'ends_at_utc' => $s28['end'],
+));
 $oldSessionsStart = gmdate('Y-m-d H:i:s', $s28Start - 5 * 60);
 $oldSessionsEnd = gmdate('Y-m-d H:i:s', $s28Start + 40 * 60);
 dzn_snapshot_meet_attendance($c28, $s28, array(
@@ -855,27 +840,25 @@ dzn_snapshot_meet_attendance($c28, $s28, array(
 ), array(array(
     'start' => $oldSessionsStart,
     'end' => $oldSessionsEnd,
-)), array('teacher', 'student'), false, null, array(
-    'booking_confirmation_id' => $c28,
-    'booking_confirmation_version' => 2,
-    'occurrence_starts_at_utc' => gmdate('Y-m-d H:i:s', $s28Start - 15 * 60),
-    'occurrence_ends_at_utc' => gmdate('Y-m-d H:i:s', $s28Start + 30 * 60),
-    'occurrence_bound_at' => $nowUtc,
-    'occurrence_binding_source' => 'runtime_old_occurrence',
-));
+)), array('teacher', 'student'));
 $o28 = dzn_snapshot_outcome($r28, $c28, 'delivered', 'administrator_completion', $s28['end']);
 $e28 = dzn_snapshot_enrolment(28, 28);
 $l28 = dzn_snapshot_lesson(0, $e28, 'introductory', 'completed', null, $r28, true);
 $case28 = dzn_snapshot_continuation_case($l28, $e28, 28, 28, $s28);
 dzn_snapshot_prep($r28, $o28, 'payment_received', $e28, $case28);
 
-// The replacement conference opened at 10:05 and is explicitly bound to the 10:15
-// occurrence, so it qualifies even though it started earlier than the scheduled time.
+// The replacement conference opened at 10:05 but is still unproven because the booking
+// was rescheduled. Genuine replacement attendance is therefore uncounted and fails closed.
 $r29 = dzn_snapshot_request();
 $s29 = dzn_snapshot_slot($todayLocal->modify('-19 days'), '10:15:00');
 $c29 = dzn_snapshot_confirmation($r29, $s29, 1029);
-$wpdb->update($p . 'booking_request_confirmations', array('version' => 3, 'updated_at' => $nowUtc), array('id' => $c29));
 $s29Start = strtotime($s29['start'] . ' UTC');
+dzn_snapshot_audit($r29, 'booking_request.intro_rescheduled', gmdate('Y-m-d H:i:s', $s29Start - 30 * 60), array(
+    'confirmation_id' => $c29,
+    'previous_starts_at_utc' => gmdate('Y-m-d H:i:s', $s29Start - 15 * 60),
+    'starts_at_utc' => $s29['start'],
+    'ends_at_utc' => $s29['end'],
+));
 $replacementStart = gmdate('Y-m-d H:i:s', $s29Start - 10 * 60);
 $replacementEnd = gmdate('Y-m-d H:i:s', $s29Start + 35 * 60);
 dzn_snapshot_meet_attendance($c29, $s29, array(
@@ -884,7 +867,7 @@ dzn_snapshot_meet_attendance($c29, $s29, array(
 ), array(array(
     'start' => $replacementStart,
     'end' => $replacementEnd,
-)), array('teacher', 'student'), true);
+)), array('teacher', 'student'));
 $o29 = dzn_snapshot_outcome($r29, $c29, 'delivered', 'administrator_completion', $s29['end']);
 $e29 = dzn_snapshot_enrolment(29, 29);
 $l29 = dzn_snapshot_lesson(0, $e29, 'introductory', 'completed', null, $r29, true);
@@ -892,7 +875,7 @@ $case29 = dzn_snapshot_continuation_case($l29, $e29, 29, 29, $s29);
 dzn_snapshot_prep($r29, $o29, 'payment_received', $e29, $case29);
 
 // Separate conferences cannot pair a teacher alone in one with a student alone in the
-// other, even though both are bound to the same occurrence.
+// other, even though both belong to the same unrescheduled occurrence.
 $r30 = dzn_snapshot_request();
 $s30 = dzn_snapshot_slot($todayLocal->modify('-20 days'), '10:15:00');
 $c30 = dzn_snapshot_confirmation($r30, $s30, 1030);
@@ -905,18 +888,18 @@ $classroom30 = dzn_snapshot_meet_attendance($c30, $s30, array(
 ), array(array(
     'start' => $soloStart,
     'end' => $soloEnd,
-)), array('teacher'), true);
+)), array('teacher'));
 dzn_snapshot_meet_attendance($c30, $s30, array(
     'start' => $soloStart,
     'end' => $soloEnd,
 ), array(array(
     'start' => $soloStart,
     'end' => $soloEnd,
-)), array('student'), true, $classroom30);
+)), array('student'), $classroom30);
 $o30 = dzn_snapshot_outcome($r30, $c30, 'delivered', 'administrator_completion', $s30['end']);
-$e30 = dzn_snapshot_enrolment(30, 30);
+$e30 = dzn_snapshot_enrolment(130, 130);
 $l30 = dzn_snapshot_lesson(0, $e30, 'introductory', 'completed', null, $r30, true);
-$case30 = dzn_snapshot_continuation_case($l30, $e30, 30, 30, $s30);
+$case30 = dzn_snapshot_continuation_case($l30, $e30, 130, 130, $s30);
 dzn_snapshot_prep($r30, $o30, 'payment_received', $e30, $case30);
 
 // Two genuine conferences with valid co-presence each contribute ten minutes; the union
@@ -933,8 +916,8 @@ $secondConference = array(
     'start' => gmdate('Y-m-d H:i:s', $s31Start + 11 * 60),
     'end' => gmdate('Y-m-d H:i:s', $s31Start + 21 * 60),
 );
-$classroom31 = dzn_snapshot_meet_attendance($c31, $s31, $firstConference, array($firstConference), array('teacher', 'student'), true);
-dzn_snapshot_meet_attendance($c31, $s31, $secondConference, array($secondConference), array('teacher', 'student'), true, $classroom31);
+$classroom31 = dzn_snapshot_meet_attendance($c31, $s31, $firstConference, array($firstConference), array('teacher', 'student'));
+dzn_snapshot_meet_attendance($c31, $s31, $secondConference, array($secondConference), array('teacher', 'student'), $classroom31);
 $o31 = dzn_snapshot_outcome($r31, $c31, 'delivered', 'administrator_completion', $s31['end']);
 $e31 = dzn_snapshot_enrolment(31, 31);
 $l31 = dzn_snapshot_lesson(0, $e31, 'introductory', 'completed', null, $r31, true);
@@ -1052,9 +1035,9 @@ dzn_snapshot_assert($snapshot['intros']['today'] === 2, 'today count');
 dzn_snapshot_assert($snapshot['intros']['active'] === 3 + $activeTodayRow, 'active count must include closed/teacher_confirmed bookings');
 dzn_snapshot_assert($snapshot['intros']['completed'] === 1, 'completed count');
 dzn_snapshot_assert($snapshot['intros']['enrolled'] === 10, 'enrolled count');
-dzn_snapshot_assert($snapshot['intros']['conversion']['denominator'] === 9, 'conversion denominator');
-dzn_snapshot_assert($snapshot['intros']['conversion']['numerator'] === 6, 'conversion numerator');
-dzn_snapshot_assert($snapshot['intros']['conversion']['percentage'] === 67, 'conversion percentage');
+dzn_snapshot_assert($snapshot['intros']['conversion']['denominator'] === 8, 'conversion denominator');
+dzn_snapshot_assert($snapshot['intros']['conversion']['numerator'] === 5, 'conversion numerator');
+dzn_snapshot_assert($snapshot['intros']['conversion']['percentage'] === 63, 'conversion percentage');
 dzn_snapshot_assert($snapshot['intros']['not_converted'] === 3, 'not-converted remainder');
 dzn_snapshot_assert($snapshot['terms']['active'] === 10, 'active Terms include the class-replay and authority-created Terms');
 dzn_snapshot_assert($snapshot['terms']['scheduled_today'] === 3, 'scheduled today');
@@ -1064,48 +1047,51 @@ dzn_snapshot_assert($snapshot['terms']['almost_ending'] === 3, 'almost-ending Te
 dzn_snapshot_assert($snapshot['terms']['closed_overdue'] === 1, 'closed Terms');
 dzn_snapshot_assert($snapshot['read_health']['status'] === 'ok', 'snapshot read health');
 
-// The same shared evidence service gates automatic settlement. A conference bound to the
-// previous occurrence cannot deliver the replacement, while a conference explicitly bound
-// to the current occurrence can.
+// The same shared evidence service gates automatic settlement. A booking with a
+// reschedule event fails closed for every provider conference, including an apparently
+// genuine replacement.
 ProviderEvidenceSystemActor::provision();
 $settleOldRequest = dzn_snapshot_request();
 $settleOldSlot = dzn_snapshot_slot($todayLocal->modify('-22 days'), '10:15:00');
 $settleOldConfirmation = dzn_snapshot_confirmation($settleOldRequest, $settleOldSlot, 1032);
-$wpdb->update($p . 'booking_request_confirmations', array('version' => 3, 'updated_at' => $nowUtc), array('id' => $settleOldConfirmation));
 $settleOldStart = strtotime($settleOldSlot['start'] . ' UTC');
+dzn_snapshot_audit($settleOldRequest, 'booking_request.intro_rescheduled', gmdate('Y-m-d H:i:s', $settleOldStart - 30 * 60), array(
+    'confirmation_id' => $settleOldConfirmation,
+    'previous_starts_at_utc' => gmdate('Y-m-d H:i:s', $settleOldStart - 15 * 60),
+    'starts_at_utc' => $settleOldSlot['start'],
+    'ends_at_utc' => $settleOldSlot['end'],
+));
 $settleOldConference = array(
     'start' => gmdate('Y-m-d H:i:s', $settleOldStart - 5 * 60),
     'end' => gmdate('Y-m-d H:i:s', $settleOldStart + 40 * 60),
 );
-$settleOldClassroom = dzn_snapshot_meet_attendance($settleOldConfirmation, $settleOldSlot, $settleOldConference, array($settleOldConference), array('teacher', 'student'), false, null, array(
-    'booking_confirmation_id' => $settleOldConfirmation,
-    'booking_confirmation_version' => 2,
-    'occurrence_starts_at_utc' => gmdate('Y-m-d H:i:s', $settleOldStart - 15 * 60),
-    'occurrence_ends_at_utc' => gmdate('Y-m-d H:i:s', $settleOldStart + 30 * 60),
-    'occurrence_bound_at' => $nowUtc,
-    'occurrence_binding_source' => 'runtime_old_occurrence',
-));
+$settleOldClassroom = dzn_snapshot_meet_attendance($settleOldConfirmation, $settleOldSlot, $settleOldConference, array($settleOldConference), array('teacher', 'student'));
 $settleOldWindow = CanonicalAttendanceRule::window($settleOldSlot['start'], $settleOldSlot['end']);
 $settleOldAt = gmdate('Y-m-d H:i:s', (int) $settleOldWindow['window_end_ts'] + 60);
 $settleOldResult = (new MeetIntroAttendanceService())->settleClassroom($settleOldClassroom, $settleOldAt);
-dzn_snapshot_assert((string) ($settleOldResult['state'] ?? '') === 'conference_record_required', 'automatic settlement must refuse a previous-occurrence conference');
-dzn_snapshot_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_intro_outcomes WHERE booking_request_id=%d", $settleOldRequest)) === 0, 'a previous-occurrence conference must not create a delivered outcome');
+dzn_snapshot_assert((string) ($settleOldResult['state'] ?? '') === 'conference_record_required', 'automatic settlement must refuse a rescheduled original conference');
+dzn_snapshot_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_intro_outcomes WHERE booking_request_id=%d", $settleOldRequest)) === 0, 'a rescheduled original conference must not create a delivered outcome');
 
 $settleReplacementRequest = dzn_snapshot_request();
 $settleReplacementSlot = dzn_snapshot_slot($todayLocal->modify('-23 days'), '10:15:00');
 $settleReplacementConfirmation = dzn_snapshot_confirmation($settleReplacementRequest, $settleReplacementSlot, 1033);
 $settleReplacementStart = strtotime($settleReplacementSlot['start'] . ' UTC');
+dzn_snapshot_audit($settleReplacementRequest, 'booking_request.intro_rescheduled', gmdate('Y-m-d H:i:s', $settleReplacementStart - 30 * 60), array(
+    'confirmation_id' => $settleReplacementConfirmation,
+    'previous_starts_at_utc' => gmdate('Y-m-d H:i:s', $settleReplacementStart - 15 * 60),
+    'starts_at_utc' => $settleReplacementSlot['start'],
+    'ends_at_utc' => $settleReplacementSlot['end'],
+));
 $settleReplacementConference = array(
     'start' => gmdate('Y-m-d H:i:s', $settleReplacementStart - 10 * 60),
     'end' => gmdate('Y-m-d H:i:s', $settleReplacementStart + 35 * 60),
 );
-$settleReplacementClassroom = dzn_snapshot_meet_attendance($settleReplacementConfirmation, $settleReplacementSlot, $settleReplacementConference, array($settleReplacementConference), array('teacher', 'student'), true);
+$settleReplacementClassroom = dzn_snapshot_meet_attendance($settleReplacementConfirmation, $settleReplacementSlot, $settleReplacementConference, array($settleReplacementConference), array('teacher', 'student'));
 $settleReplacementWindow = CanonicalAttendanceRule::window($settleReplacementSlot['start'], $settleReplacementSlot['end']);
 $settleReplacementAt = gmdate('Y-m-d H:i:s', (int) $settleReplacementWindow['window_end_ts'] + 60);
 $settleReplacementResult = (new MeetIntroAttendanceService())->settleClassroom($settleReplacementClassroom, $settleReplacementAt);
-dzn_snapshot_assert((string) ($settleReplacementResult['state'] ?? '') === 'delivered', 'automatic settlement must accept the bound replacement conference');
-$settleReplacementOutcome = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}booking_request_intro_outcomes WHERE booking_request_id=%d", $settleReplacementRequest));
-dzn_snapshot_assert($settleReplacementOutcome !== null && (string) $settleReplacementOutcome->outcome === 'delivered' && (string) $settleReplacementOutcome->source === 'provider_evidence', 'the bound replacement must record provider-delivered attendance');
+dzn_snapshot_assert((string) ($settleReplacementResult['state'] ?? '') === 'conference_record_required', 'automatic settlement must refuse an unproven replacement conference');
+dzn_snapshot_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_intro_outcomes WHERE booking_request_id=%d", $settleReplacementRequest)) === 0, 'an unproven replacement conference must not create a delivered outcome');
 
 // Teacher alone in one conference and student alone in another are not co-present.
 $settleSplitRequest = dzn_snapshot_request();
@@ -1116,8 +1102,8 @@ $settleSplitSegment = array(
     'start' => gmdate('Y-m-d H:i:s', $settleSplitStart),
     'end' => gmdate('Y-m-d H:i:s', $settleSplitStart + 20 * 60),
 );
-$settleSplitClassroom = dzn_snapshot_meet_attendance($settleSplitConfirmation, $settleSplitSlot, $settleSplitSegment, array($settleSplitSegment), array('teacher'), true);
-dzn_snapshot_meet_attendance($settleSplitConfirmation, $settleSplitSlot, $settleSplitSegment, array($settleSplitSegment), array('student'), true, $settleSplitClassroom);
+$settleSplitClassroom = dzn_snapshot_meet_attendance($settleSplitConfirmation, $settleSplitSlot, $settleSplitSegment, array($settleSplitSegment), array('teacher'));
+dzn_snapshot_meet_attendance($settleSplitConfirmation, $settleSplitSlot, $settleSplitSegment, array($settleSplitSegment), array('student'), $settleSplitClassroom);
 $settleSplitWindow = CanonicalAttendanceRule::window($settleSplitSlot['start'], $settleSplitSlot['end']);
 $settleSplitAt = gmdate('Y-m-d H:i:s', (int) $settleSplitWindow['window_end_ts'] + 60);
 $settleSplitResult = (new MeetIntroAttendanceService())->settleClassroom($settleSplitClassroom, $settleSplitAt);

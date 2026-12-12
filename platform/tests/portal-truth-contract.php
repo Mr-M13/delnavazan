@@ -100,6 +100,15 @@ $check( 'a skipped teacher assignment re-checks the SELECT before normalising to
 $check( 'one unprojectable student enrolment is skipped instead of blanking the portal', str_contains( $readService, 'private static function skippedEnrolment(' ) && str_contains( $readService, "'dzn_portal_enrolment_skipped'" ) );
 $check( 'a skipped student enrolment re-checks the SELECT before normalising to empty', str_contains( $readService, "self::assertDbRead();\n                self::skippedEnrolment(" ) );
 $check( 'one unprojectable legacy class is skipped instead of blanking the schedule', str_contains( $readService, 'An imported legacy class that fails its read-only projection' ) && str_contains( $readService, "self::skippedLesson(\$kind, (int) \$id, \$error);" ) );
+$policy = (string) file_get_contents( $root . '/platform/src/Portals/PortalOwnerPorts.php' );
+$readPorts = (string) file_get_contents( $root . '/platform/src/Core/Application/PortalOwnerReadPorts.php' );
+$studentPort = (string) file_get_contents( $root . '/platform/src/Core/Application/CanonicalStudentEnrolmentPortalReadPort.php' );
+$termAssessment = (string) file_get_contents( $root . '/platform/src/Core/Application/TermApplicabilityAssessment.php' );
+$check( 'a database failure is detected before the denial audit clears the error', str_contains( $policy, 'instanceof PortalReadFailure' ) && str_contains( $policy, 'self::deny(' ) );
+$check( 'a database failure survives the denial audit unchanged', str_contains( $policy, 'if($dbFailure)throw new PortalReadFailure();' ) && ! str_contains( $policy, 'throw $e;' . "\n" . '            if' ) );
+$check( 'canonical portal reads assert a clean database immediately after the read', substr_count( $readPorts, 'PortalReadQuery::guard(' ) >= 20 && substr_count( $studentPort, 'PortalReadQuery::guard(' ) >= 10 && substr_count( $termAssessment, 'PortalReadQuery::guard(' ) >= 3 );
+$check( 'the student term projection does not downgrade a database failure', str_contains( $studentPort, 'catch (\InvalidArgumentException | PortalReadFailure $error)' ) );
+$check( 'the row-level skips catch refusals only, never database failures', substr_count( $readService, 'catch (\InvalidArgumentException $error)' ) >= 4 && ! str_contains( $readService, 'catch (\PortalReadFailure' ) );
 
 if ( $failures ) {
 	throw new RuntimeException( 'Portal truth contract failed: ' . implode( '; ', $failures ) );

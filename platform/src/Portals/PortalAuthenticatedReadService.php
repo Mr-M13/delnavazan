@@ -152,12 +152,12 @@ final class PortalAuthenticatedReadService {
                      FROM {$p}lessons WHERE term_id=%d AND record_model='canonical_term_lesson_v1' AND archived_at IS NULL",
                     $termId
                 ) );
-                if ( $wpdb->last_error !== '' ) throw new \InvalidArgumentException('portal_upstream_aggregate_invalid');
+                if ( $wpdb->last_error !== '' ) throw new PortalReadFailure();
                 $total = (int) ( $row->total ?? 0 );
                 $completed = (int) ( $row->completed ?? 0 );
                 $cancelled = (int) ( $row->cancelled ?? 0 );
                 $termRow = $wpdb->get_row( $wpdb->prepare( "SELECT sequence_number FROM {$p}terms WHERE id=%d", $termId ) );
-                if ( $wpdb->last_error !== '' ) throw new \InvalidArgumentException( 'portal_upstream_aggregate_invalid' );
+                if ( $wpdb->last_error !== '' ) throw new PortalReadFailure();
                 $cache[ $termId ] = array( 'total' => $total, 'completed' => $completed, 'cancelled' => $cancelled, 'remaining' => max( 0, $total - $completed - $cancelled ), 'sequence' => (int) ( $termRow->sequence_number ?? 0 ), 'replacement' => null );
                 // The Student-visible replacement allowance is owned by the Term allocation
                 // authority. The Teacher needs the same authoritative balance to avoid showing a
@@ -206,7 +206,7 @@ final class PortalAuthenticatedReadService {
              ORDER BY r.proposed_starts_at_utc,r.id LIMIT 20",
             $studentId
         ) );
-        if ( $wpdb->last_error !== '' ) throw new \InvalidArgumentException('portal_upstream_aggregate_invalid');
+        if ( $wpdb->last_error !== '' ) throw new PortalReadFailure();
         $result = array();
         foreach ( (array) $rows as $row ) {
             $result[] = array(
@@ -238,7 +238,8 @@ final class PortalAuthenticatedReadService {
              WHERE id=%d AND status='active' AND archived_at IS NULL",
             $studentId
         ), ARRAY_A);
-        if (!is_array($row) || $wpdb->last_error !== '') throw new \InvalidArgumentException('portal_upstream_aggregate_invalid');
+        if ($wpdb->last_error !== '') throw new PortalReadFailure();
+        if (!is_array($row)) throw new \InvalidArgumentException('portal_upstream_aggregate_invalid');
         return array(
             'full_name' => (string) ($row['display_name'] ?? ''),
             'email' => (string) ($row['email'] ?? ''),
@@ -418,7 +419,8 @@ final class PortalAuthenticatedReadService {
             $lessonId,
             $principalId
         ));
-        if (!$row || $wpdb->last_error !== '') throw new \InvalidArgumentException('portal_object_not_portal_visible');
+        if ($wpdb->last_error !== '') throw new PortalReadFailure();
+        if (!$row) throw new \InvalidArgumentException('portal_object_not_portal_visible');
         if ((int) $row->id < 1 || (int) $row->schedule_id < 1 || trim((string) $row->starts_at_utc) === '' || trim((string) $row->ends_at_utc) === '' || trim((string) $row->schedule_timezone) === '') throw new \InvalidArgumentException('portal_upstream_aggregate_invalid');
         $introDelivered = IntroLessonOutcomeProjection::isDelivered(
             'legacy_phase1',
@@ -511,7 +513,8 @@ final class PortalAuthenticatedReadService {
             $enrolmentId,
             $studentId
         ));
-        if (!$row || $wpdb->last_error !== '') throw new \InvalidArgumentException('portal_upstream_aggregate_invalid');
+        if ($wpdb->last_error !== '') throw new PortalReadFailure();
+        if (!$row) throw new \InvalidArgumentException('portal_upstream_aggregate_invalid');
         $instrumentName = trim((string) ($row->instrument_name_fa ?? ''));
         if ($instrumentName === '') $instrumentName = trim((string) ($row->instrument_name_en ?? ''));
         $courseName = trim((string) ($row->course_name_fa ?? ''));

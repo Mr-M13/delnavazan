@@ -2,6 +2,7 @@
 namespace Delnavazan\Platform\Core\Application;
 
 use Delnavazan\Platform\Core\Infrastructure\Repository\{EnrolmentRepository,TermRepository};
+use Delnavazan\Platform\Portals\PortalReadQuery;
 
 /** Capability-protected, write-free canonical Term integrity classification. */
 final class TermApplicabilityAssessment {
@@ -31,9 +32,9 @@ final class TermApplicabilityAssessment {
     /** Internal integrity seam for capability-protected canonical authority services. */
     public function inspectForAuthority(int $enrolmentId): array {
         if ($enrolmentId < 1) throw new \InvalidArgumentException('Enrolment identity required');
-        $enrolment = $this->enrolments->find($enrolmentId);
+        $enrolment = PortalReadQuery::guard(fn() => $this->enrolments->find($enrolmentId));
         if (!$enrolment) return array('classification' => self::DATA_INTEGRITY_CONFLICT, 'terms' => array());
-        $rows = $this->terms->forEnrolment($enrolmentId);
+        $rows = PortalReadQuery::guard(fn() => $this->terms->forEnrolment($enrolmentId));
         if (!$rows) return array('classification' => self::NONE, 'terms' => array());
 
         $legacy = array(); $canonical = array();
@@ -102,7 +103,7 @@ final class TermApplicabilityAssessment {
             || $row->starts_at !== null || $row->ends_at !== null || $row->activated_at !== null || $row->completed_at !== null
             || preg_match('/^[0-9ABCDEFGHJKMNPQRSTVWXYZ]{26}$/D', (string) $row->uid) !== 1
             || preg_match('/^DZN-TRM-[0-9]+$/D', (string) $row->reference_code) !== 1) return false;
-        return $this->validHistory($row, $this->terms->lifecycleHistory((int) $row->id));
+        return $this->validHistory($row, PortalReadQuery::guard(fn() => $this->terms->lifecycleHistory((int) $row->id)));
     }
 
     private function validHistory(object $term, array $events): bool {

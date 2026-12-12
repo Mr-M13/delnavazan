@@ -50,7 +50,16 @@ final class PortalAccessPolicy {
             if($kind==='lesson')return in_array($principal['kind'],array('student','guardian'),true)?$surfaceReader->studentLesson($subject,$targetId):$surfaceReader->teacherLesson($subject,$targetId);
             if($kind==='enrolment')return $surfaceReader->studentEnrolment($subject,$targetId);
             return $surfaceReader->teacherAssignment($subject,$targetId);
-        } catch(\Throwable $e) { self::deny($surface,$kind,$targetId,$principal,(string)$e->getMessage()); throw $e; }
+        } catch(\Throwable $e) {
+            // A failed statement is a service failure, not an object refusal. The denial audit's
+            // own successful statements clear `$wpdb->last_error`, so remember the failure before
+            // the audit and surface it unchanged afterwards; a skipped row must never hide it.
+            global $wpdb;
+            $dbFailure=$e instanceof PortalReadFailure||(isset($wpdb)&&(string)($wpdb->last_error??'')!=='');
+            self::deny($surface,$kind,$targetId,$principal,(string)$e->getMessage());
+            if($dbFailure)throw new PortalReadFailure();
+            throw $e;
+        }
     }
     private static function deny(string $surface,string $kind,int $target,array $principal,string $reason):void {
         global $wpdb; $p=$wpdb->prefix.'dzn_portal_access_denials'; if(!$wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s',$p)))return;

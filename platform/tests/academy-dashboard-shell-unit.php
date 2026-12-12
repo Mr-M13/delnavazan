@@ -33,6 +33,9 @@ if (!function_exists('get_option')) {
 if (!function_exists('wp_timezone_string')) {
     function wp_timezone_string(): string { return 'Europe/London'; }
 }
+if (!function_exists('current_user_can')) {
+    function current_user_can(string $capability): bool { return true; }
+}
 
 $instant = new DateTimeImmutable('2026-12-12 09:00:00', new DateTimeZone('UTC'));
 
@@ -141,10 +144,83 @@ $expect(array_column($sorted, 'request_id') === array(2, 1, 4, 3), 'Empty values
 $sorted = AcademyTableSort::sort($rows, 'booked', 'asc', 'intro');
 $expect(array_column($sorted, 'request_id') === array(4, 2, 1, 3), 'Booked time is an allowlisted instant sort');
 $expect(AcademyTableSort::sort($rows, 'not_a_column', 'asc', 'intro') === $rows, 'An unknown column must leave the rows untouched');
+$expect(AcademyTableSort::normalise('student; DROP TABLE wp_users', 'asc', AcademyTableSort::INTRO_COLUMNS)['key'] === '', 'An SQL-shaped key must never reach the allowlist');
+$expect(AcademyTableSort::sort($rows, 'student; DROP TABLE wp_users', 'asc', 'intro') === $rows, 'An SQL-shaped key must leave the rows untouched');
 
 // 8. A schedule refusal after Lesson creation is described precisely, never with raw driver detail.
 $expect(CanonicalStandardClassCreationService::scheduleRefusalSentence('teacher_slot_conflict') === 'the Teacher already has a class at that time.', 'A Teacher conflict must be named');
 $expect(CanonicalStandardClassCreationService::scheduleRefusalSentence('schedule_start_not_future') === 'the requested time is not in the future.', 'A past time must be named');
 $expect(CanonicalStandardClassCreationService::scheduleRefusalSentence('schedule_start_not_future: SQLSTATE[HY000]') === 'the schedule authority refused the requested time.', 'Driver detail must never be echoed');
+
+/**
+ * A minimal query-shape double. It models two attended intros: one delivered
+ * non-automatic intro with no preparation row (denominator only) and one with a
+ * received payment plus the linked canonical enrolment (denominator and numerator).
+ */
+final class DznAcademySnapshotFakeWpdb {
+    public string $prefix = 'wp_';
+    public string $last_error = '';
+    /** @var list<string> */
+    public array $queries = array();
+
+    public function prepare(string $sql, ...$args): string { return $sql; }
+
+    public function get_var(string $sql): int {
+        $this->queries[] = $sql;
+        $this->last_error = '';
+        if (str_contains($sql, 'booking_allocation_offers') && str_contains($sql, 'COUNT(*)')) return 2;
+        if (str_contains($sql, 'c.ends_at_utc>=')) return 3;
+        if (str_contains($sql, 'c.starts_at_utc>=')) return 1;
+        if (str_contains($sql, 'COALESCE(cr.expires_at')) return 4;
+        if (str_contains($sql, 'post_intro_preparations') && str_contains($sql, "p.state IN ('payment_received','activated')")) return 1;
+        if (str_contains($sql, "o.source<>'automatic_completion'")) return 2;
+        return 0;
+    }
+
+    /** @return list<object> */
+    public function get_results(string $sql): array {
+        $this->queries[] = $sql;
+        $this->last_error = '';
+        return array();
+    }
+
+    public function get_row(string $sql): ?object {
+        $this->queries[] = $sql;
+        $this->last_error = '';
+        if (str_contains($sql, 'COUNT(DISTINCT CASE WHEN')) return (object) array('today' => 2, 'next7' => 8);
+        return null;
+    }
+}
+
+// 9. The snapshot query shapes: denominator attendance without preparation, numerator
+// payment + canonical linkage, disjoint active groups, and both scheduled-class truths.
+$GLOBALS['wpdb'] = new DznAcademySnapshotFakeWpdb();
+$snapshotWithDb = (new AcademySnapshotReadService())->snapshot($instant);
+$expect($snapshotWithDb['intros']['coordination'] === 2, 'Coordination must be the authoritative awaiting count');
+$expect($snapshotWithDb['intros']['active'] === 5, 'Active Intros must be coordination plus confirmed without overlap');
+$expect($snapshotWithDb['intros']['conversion']['denominator'] === 2, 'A delivered non-automatic intro without a preparation must still count as attended');
+$expect($snapshotWithDb['intros']['conversion']['numerator'] === 1, 'Only the attended intro with payment and canonical linkage counts as converted');
+$expect($snapshotWithDb['intros']['conversion']['percentage'] === 50, 'One of two attended intros must be 50%');
+$expect($snapshotWithDb['intros']['not_converted'] === 1, 'The attended non-converted remainder must stay distinct from the numerator');
+$expect($snapshotWithDb['terms']['scheduled_today'] === 2 && $snapshotWithDb['terms']['scheduled_next_7'] === 8, 'Scheduled classes must keep the Brisbane today/next-7 buckets');
+
+$queries = $GLOBALS['wpdb']->queries;
+$findQuery = static function (callable $match) use ($queries): string {
+    foreach ($queries as $query) if ($match($query)) return $query;
+    return '';
+};
+$denominatorSql = $findQuery(static fn(string $sql): bool => str_contains($sql, "o.source<>'automatic_completion'") && !str_contains($sql, 'post_intro_preparations'));
+$expect($denominatorSql !== '' && str_contains($denominatorSql, 'COUNT(DISTINCT r.id)'), 'The denominator must count distinct attended intros without a preparation join');
+$expect($denominatorSql !== '' && str_contains($denominatorSql, "o.outcome='delivered'"), 'The denominator must keep delivered evidence');
+$numeratorSql = $findQuery(static fn(string $sql): bool => str_contains($sql, 'post_intro_preparations') && str_contains($sql, "p.state IN ('payment_received','activated')") && str_contains($sql, "o.source<>'automatic_completion'"));
+$expect($numeratorSql !== '' && str_contains($numeratorSql, 'COUNT(DISTINCT r.id)'), 'The numerator must count distinct paid intros');
+$expect($numeratorSql !== '' && str_contains($numeratorSql, 'asa.booking_request_id=o.booking_request_id'), 'The numerator must link the same intro');
+$coordinationSql = $findQuery(static fn(string $sql): bool => str_contains($sql, 'booking_allocation_offers') && str_contains($sql, 'COUNT(*)'));
+$expect($coordinationSql !== '' && str_contains($coordinationSql, 'booking_request_confirmations ac') && str_contains($coordinationSql, 'NOT EXISTS'), 'Coordination must exclude any request that already has a confirmation');
+$confirmedSql = $findQuery(static fn(string $sql): bool => str_contains($sql, 'c.ends_at_utc>='));
+$expect($confirmedSql !== '' && str_contains($confirmedSql, 'booking_request_confirmations c') && str_contains($confirmedSql, 'c.id=(SELECT MAX(c2.id)'), 'Confirmed active intros must use the latest confirmation');
+$scheduledSql = $findQuery(static fn(string $sql): bool => str_contains($sql, 'COUNT(DISTINCT CASE WHEN'));
+$expect($scheduledSql !== '' && str_contains($scheduledSql, 'canonical_lesson_schedule_versions csv') && str_contains($scheduledSql, 'lesson_schedule_versions lsv'), 'Scheduled classes must count both schedule truths');
+$expect($scheduledSql !== '' && str_contains($scheduledSql, 'NOT EXISTS') && str_contains($scheduledSql, 'lsv.id=l.current_schedule_version_id'), 'Legacy classes must yield to the canonical occurrence');
 
 echo "Academy dashboard shell unit passed\n";

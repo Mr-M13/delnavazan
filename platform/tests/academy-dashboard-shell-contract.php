@@ -26,6 +26,7 @@ $js = $read('src/Admin/Assets/academy-tab.js');
 $css = $read('src/Admin/Assets/admin.css');
 $existingContract = $read('tests/academy-tab-contract.php');
 $workflow = (string) file_get_contents(dirname(__DIR__, 2) . '/.github/workflows/pr-runtime-gate.yml');
+$agents = (string) file_get_contents(dirname(__DIR__, 2) . '/AGENTS.md');
 
 // The shell header: eyebrow, h1, lede and exactly two live clock cards, Brisbane first.
 $require(str_contains($view, 'dzn-academy__eyebrow') && str_contains($view, 'Academy operations'), 'The shell must keep its eyebrow');
@@ -48,7 +49,18 @@ $require(str_contains($snapshot, 'function snapshot(') && str_contains($snapshot
 $require(!str_contains($snapshot, 'AcademyTabReadService'), 'The snapshot must never be derived from the capped intro ledger');
 $require(!str_contains($snapshot, 'conversionReport'), 'The snapshot must not reuse the date-cohort conversion report');
 $require(str_contains($snapshot, 'booking_request_intro_outcomes'), 'The snapshot must read the authoritative intro outcome');
-$require(str_contains($snapshot, 'COUNT(DISTINCT o.booking_request_id)'), 'The conversion unit must be one distinct intro, not a joined row');
+$require(str_contains($snapshot, 'COUNT(DISTINCT r.id)'), 'The conversion unit must be one distinct intro, not a joined row');
+$denominatorStart = strpos($snapshot, '$denominator = $this->scalar(');
+$denominatorEnd = strpos($snapshot, '$numerator = $this->scalar(', $denominatorStart);
+$denominatorSql = $denominatorStart !== false && $denominatorEnd !== false ? substr($snapshot, $denominatorStart, $denominatorEnd - $denominatorStart) : '';
+$require($denominatorSql !== '' && str_contains($denominatorSql, 'COUNT(DISTINCT r.id)'), 'The denominator must count distinct intro requests');
+$require($denominatorSql !== '' && !str_contains($denominatorSql, 'post_intro_preparations'), 'The denominator must not require a preparation row');
+$require($denominatorSql !== '' && str_contains($denominatorSql, "o.outcome='delivered'") && str_contains($denominatorSql, "o.source<>'automatic_completion'"), 'The denominator must keep delivered non-automatic evidence');
+$numeratorStart = $denominatorEnd;
+$numeratorEnd = strpos($snapshot, '// Enrolled is the commercial count', $numeratorStart);
+$numeratorSql = $numeratorStart !== false && $numeratorEnd !== false ? substr($snapshot, $numeratorStart, $numeratorEnd - $numeratorStart) : '';
+$require($numeratorSql !== '' && str_contains($numeratorSql, 'post_intro_preparations') && str_contains($numeratorSql, "p.state IN ('payment_received','activated')"), 'The numerator must require a received or activated preparation');
+$require($numeratorSql !== '' && str_contains($numeratorSql, 'asa.booking_request_id=o.booking_request_id'), 'The numerator must link the canonical enrolment to the same intro');
 $require(str_contains($snapshot, "o.outcome='delivered'"), 'Only delivered introductions carry attendance evidence');
 $require(str_contains($snapshot, "o.source<>'automatic_completion'"), 'Automatic completion alone must be excluded');
 $require(str_contains($snapshot, 'booking_request.intro_rebooked'), 'A superseded rebooked introduction must be excluded');
@@ -58,12 +70,22 @@ $require(str_contains($snapshot, "e.record_model='canonical_student_course_v1'")
 $require(str_contains($snapshot, 'booking_allocation_offers') && str_contains($snapshot, 'accepted_service_arrangements'), 'Coordination must use the authoritative awaiting predicate');
 $require(str_contains($snapshot, "po.state='pending' AND po.active_slot=1"), 'Only a live pending offer counts as awaiting the Teacher');
 $require(str_contains($snapshot, 'cc.booking_request_id=r.id') && str_contains($snapshot, 'r.student_id IS NOT NULL'), 'A missing acceptance must require a resolved Student');
+$require(str_contains($snapshot, 'booking_request_confirmations ac') && str_contains($snapshot, 'ac.booking_request_id=r.id'), 'Coordination must exclude any request that already has a confirmation');
+$require(str_contains($snapshot, 'c.id=(SELECT MAX(c2.id) FROM') && str_contains($snapshot, "'active' => \$coordination + \$confirmed"), 'Active Intros must sum the disjoint coordination and confirmed groups');
 $require(str_contains($snapshot, "t.lifecycle_state IN ('current','authorised')") || str_contains($snapshot, "lifecycle_state IN ('current','authorised')"), 'Active Terms must be current or authorised');
 $require(str_contains($snapshot, "t.record_model='canonical_enrolment_term_v1'") && str_contains($snapshot, "t.status IN ('active','current')"), 'Active Terms must cover canonical and legacy rows');
-$require(str_contains($snapshot, "l.record_model='canonical_term_lesson_v1'") && str_contains($snapshot, "l.lesson_type='standard'"), 'Scheduled classes must be canonical standard lessons');
-$require(str_contains($snapshot, 'sv.applicable_slot=1 AND sv.superseded_at IS NULL'), 'Scheduled classes must use the non-superseded applicable version');
+$require(str_contains($snapshot, "l.lesson_type='standard'"), 'Scheduled classes must exclude introductory lessons');
+$require(str_contains($snapshot, 'canonical_lesson_schedule_versions csv') && str_contains($snapshot, 'lesson_schedule_versions lsv'), 'Scheduled classes must count both canonical and legacy schedule truths');
+$require(str_contains($snapshot, 'csv.applicable_slot=1 AND csv.superseded_at IS NULL'), 'Canonical scheduled classes must use the non-superseded applicable version');
+$require(str_contains($snapshot, 'lsv.id=l.current_schedule_version_id AND lsv.superseded_at IS NULL'), 'Legacy scheduled classes must use the current non-superseded version pointer');
+$require(str_contains($snapshot, 'COUNT(DISTINCT CASE WHEN') && str_contains($snapshot, 'NOT EXISTS'), 'Scheduled classes must count distinct lessons with canonical preference, never double count');
 $require(str_contains($snapshot, 'CanonicalContinuationRule::HOLD_DAYS') && str_contains($snapshot, 'DATE_ADD'), 'The completed window must use the canonical 35-day rule');
 $require(str_contains($snapshot, "COALESCE(cc.current_decision,'')<>'not_continuing'"), 'A declined continuation must not appear as completed');
+$completedStart = strpos($snapshot, '$completed = $this->scalar(');
+$completedEnd = strpos($snapshot, '// The denominator is every delivered', $completedStart);
+$completedSql = $completedStart !== false && $completedEnd !== false ? substr($snapshot, $completedStart, $completedEnd - $completedStart) : '';
+$require($completedSql !== '' && str_contains($completedSql, 'post_intro_preparations') && str_contains($completedSql, "p.state IN ('prepared','checkout_pending','payment_received','pending','preparing','exception')"), 'Completed Intros must stay preparation-active');
+$require($completedSql !== '' && str_contains($completedSql, "convertedEnrolmentExists('r')"), 'Completed Intros must exclude converted introductions');
 $require(str_contains($snapshot, 'function renewalLabelForDays(') && str_contains($snapshot, 'function renewalState('), 'Renewal labels must be a pure Brisbane-calendar derivation');
 $require(str_contains($snapshot, '$days <= 7') && str_contains($snapshot, '$days <= 28') && str_contains($snapshot, '$days < 0'), 'Renewal labels must stop at the 0/7/28 boundaries');
 $require(str_contains($snapshot, "'read_health'") && str_contains($snapshot, "'degraded'"), 'A failed read must surface read_health instead of zero');
@@ -112,6 +134,10 @@ $require(str_contains($view, 'The eligible enrolment list could not be read'), '
 $require(str_contains($quick, 'applicable_term_exists') || str_contains($controller, "'applicable_term_exists'"), 'Create Term must refuse an already-applicable Term with an operator sentence');
 $require(str_contains($controller, "The form expired. Reload the Academy tab and try again."), 'A missing idempotency key must be refused safely');
 $require(str_contains($workspace, 'create_standard_class') && str_contains($workspace, 'CanonicalStandardClassCreationService'), 'The Enrolment workspace must reuse the shared canonical class flow');
+$require(str_contains($quick, 'ORDER BY sequence_number DESC,id DESC LIMIT 1'), 'Create Term must derive the latest Term server-side');
+$require(str_contains($quick, "in_array(\$expectedState, array('closed', 'cancelled'), true)"), 'Create Term must refuse an applicable latest Term');
+$require(str_contains($quick, "'academy-create-term:' . \$enrolmentId . ':' . \$reference"), 'Create Term must bind its evidence reference to the enrolment');
+$require(str_contains($quick, 'mb_strlen($reference) < 3') && str_contains($quick, "'evidence_channel' => 'staff_record'"), 'Create Term must validate and record attested evidence');
 
 // Sorting: allowlisted keys, server-side comparators, aria-sort and stable order.
 $require(str_contains($sort, 'INTRO_COLUMNS') && str_contains($sort, 'ENROLMENT_COLUMNS'), 'The sort surface must have a closed allowlist per table');
@@ -149,8 +175,9 @@ $require(str_contains($enrolmentRead, 'function conversionReport('), 'The separa
 $require(str_contains($enrolmentRead, '$remaining <= 2') && str_contains($enrolmentRead, '+14 days'), 'The existing terms_ending rule must stay untouched');
 $require(str_contains($existingContract, "public const PAGE = 'dzn-academy'") || str_contains($controller, "public const PAGE = 'dzn-academy'"), 'The Academy page slug must stay');
 
-// The new tests are part of the authoritative gate.
+// The new tests are part of the authoritative gate, and AGENTS §6 records the same gate.
 $require(str_contains($workflow, 'php platform/tests/academy-dashboard-shell-contract.php'), 'The shell contract must run in the PR runtime gate');
 $require(str_contains($workflow, 'php platform/tests/academy-dashboard-shell-unit.php'), 'The shell unit must run in the PR runtime gate');
+$require(str_contains($agents, 'academy-dashboard-shell-contract.php') && str_contains($agents, 'academy-dashboard-shell-unit.php'), 'AGENTS §6 must record the new gate entries');
 
 echo "Academy dashboard shell contract passed\n";

@@ -133,6 +133,36 @@ $reconnect = IntroAttendanceEvidenceService::presenceForSessions(array(
 ), '2026-12-12 10:00:00', '2026-12-12 10:45:00');
 $expect(!empty($reconnect['eligible']) && (int) $reconnect['seconds'] === 1200, 'Two ten-minute reconnect segments must total the canonical twenty minutes');
 
+$splitPresence = IntroAttendanceEvidenceService::assessmentForSessionsByConference(array(
+    1 => array((object) array('participant_account_digest' => 'teacher', 'join_at_utc' => '2026-12-12 10:00:00', 'leave_at_utc' => '2026-12-12 10:20:00')),
+    2 => array((object) array('participant_account_digest' => 'student', 'join_at_utc' => '2026-12-12 10:00:00', 'leave_at_utc' => '2026-12-12 10:20:00')),
+), '2026-12-12 10:00:00', '2026-12-12 10:45:00');
+$expect(empty($splitPresence['eligible']) && (int) $splitPresence['seconds'] === 0, 'A teacher alone in one conference and a student alone in another must never combine');
+
+$multiConference = IntroAttendanceEvidenceService::assessmentForSessionsByConference(array(
+    1 => array(
+        (object) array('participant_account_digest' => 'teacher', 'join_at_utc' => '2026-12-12 10:00:00', 'leave_at_utc' => '2026-12-12 10:10:00'),
+        (object) array('participant_account_digest' => 'student', 'join_at_utc' => '2026-12-12 10:00:00', 'leave_at_utc' => '2026-12-12 10:10:00'),
+    ),
+    2 => array(
+        (object) array('participant_account_digest' => 'teacher', 'join_at_utc' => '2026-12-12 10:11:00', 'leave_at_utc' => '2026-12-12 10:21:00'),
+        (object) array('participant_account_digest' => 'student', 'join_at_utc' => '2026-12-12 10:11:00', 'leave_at_utc' => '2026-12-12 10:21:00'),
+    ),
+), '2026-12-12 10:00:00', '2026-12-12 10:45:00');
+$expect(!empty($multiConference['eligible']) && (int) $multiConference['seconds'] === 1200, 'Separate genuine conferences must union their co-presence intervals');
+
+$overlappingConferences = IntroAttendanceEvidenceService::assessmentForSessionsByConference(array(
+    1 => array(
+        (object) array('participant_account_digest' => 'teacher', 'join_at_utc' => '2026-12-12 10:00:00', 'leave_at_utc' => '2026-12-12 10:10:00'),
+        (object) array('participant_account_digest' => 'student', 'join_at_utc' => '2026-12-12 10:00:00', 'leave_at_utc' => '2026-12-12 10:10:00'),
+    ),
+    2 => array(
+        (object) array('participant_account_digest' => 'teacher', 'join_at_utc' => '2026-12-12 10:05:00', 'leave_at_utc' => '2026-12-12 10:15:00'),
+        (object) array('participant_account_digest' => 'student', 'join_at_utc' => '2026-12-12 10:05:00', 'leave_at_utc' => '2026-12-12 10:15:00'),
+    ),
+), '2026-12-12 10:00:00', '2026-12-12 10:45:00');
+$expect(empty($overlappingConferences['eligible']) && (int) $overlappingConferences['seconds'] === 900, 'Overlapping conference intervals must not be double counted');
+
 $rate = AcademySnapshotReadService::conversionPercentage(1, 3);
 $expect($rate['available'] === true && $rate['value'] === 33 && $rate['label'] === '33%', 'A real rate must show numerator/denominator as a percentage');
 $rate = AcademySnapshotReadService::conversionPercentage(0, 0);

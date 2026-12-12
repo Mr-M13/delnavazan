@@ -401,6 +401,11 @@ final class GoogleWorkspaceRepository {
     public function bookingConfirmation(int $id,bool $lock=false):?object{
         return $this->row("SELECT c.*,t.display_name AS teacher_name,t.email AS teacher_email,COALESCE(NULLIF(s.full_name,''),'') AS student_name,s.email AS student_email FROM {$this->p}booking_request_confirmations c INNER JOIN {$this->p}teachers t ON t.id=c.teacher_id LEFT JOIN {$this->p}booking_request_contact_snapshots s ON s.booking_request_id=c.booking_request_id AND s.snapshot_sequence=1 WHERE c.id=%d".($lock?' FOR UPDATE':''),$id);
     }
+    /** Whether this booking request has ever been rescheduled, so an occurrence binding is required. */
+    public function introRescheduleExists(int $requestId):bool{
+        global $wpdb;
+        return (int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$this->p}platform_audit_events WHERE aggregate_type='booking_request' AND aggregate_id=%d AND event_type='booking_request.intro_rescheduled' LIMIT 1",$requestId))>0;
+    }
     public function studentEmail(int $studentId):string{
         global $wpdb;
         return (string)$wpdb->get_var($wpdb->prepare("SELECT email FROM {$this->p}students WHERE id=%d",$studentId));

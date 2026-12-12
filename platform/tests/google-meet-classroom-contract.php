@@ -139,7 +139,7 @@ $introAttendance = $read('platform/src/Integrations/GoogleWorkspace/MeetIntroAtt
 $introEvidence = $read('platform/src/Integrations/GoogleWorkspace/IntroAttendanceEvidenceService.php');
 $check('introductory settlement reuses the locked attendance rule', str_contains($introAttendance, 'IntroAttendanceEvidenceService') && str_contains($introEvidence, 'CanonicalAttendanceRule::presence') && str_contains($introAttendance, 'CanonicalAttendanceRule::THRESHOLD_SECONDS') && str_contains($introAttendance, 'CanonicalAttendanceRule::window'));
 $check('introductory settlement re-reads durable sessions and excludes the liaison', str_contains($introEvidence, 'meet_participant_sessions') && str_contains($introEvidence, 'liaisonDigests') && str_contains($introEvidence, 'CanonicalAttendanceRule::presence') && str_contains($introAttendance, 'liaisonDigests'));
-$check('introductory settlement binds conference records to the audited occurrence', str_contains($introEvidence, 'conferenceRecordsForClassroom') && str_contains($introEvidence, 'booking_request.intro_rescheduled'));
+$check('introductory settlement binds conference records to the exact occurrence', str_contains($introEvidence, 'conferenceRecordsForClassroom') && str_contains($introEvidence, 'booking_confirmation_version') && str_contains($introEvidence, 'occurrence_starts_at_utc') && str_contains($introEvidence, 'assessmentForSessionsByConference'));
 $check('introductory settlement waits for the post-class window', str_contains($introAttendance, "array('state'=>'window_open'") && str_contains($introAttendance, 'window_end_utc'));
 $check('introductory settlement requires the reconciled conference record', str_contains($introAttendance, "array('state'=>'conference_record_required'"));
 $check('introductory settlement rejects an inactive or non-reconcilable classroom', str_contains($introAttendance, "array('state'=>'classroom_not_reconcilable'"));
@@ -148,6 +148,7 @@ $check('introductory settlement records only through the provider actor and prep
 $check('introductory settlement leaves an idempotent audit event', str_contains($introAttendance, "event_type'=>'intro_attendance.auto_delivered'") && str_contains($introAttendance, "reason_code'=>'provider_evidence_delivered'"));
 $recordingService = $read('platform/src/Integrations/GoogleWorkspace/MeetRecordingService.php');
 $check('booking classrooms reconcile their official conference record', str_contains($recordingService, 'booking_confirmation_id') && str_contains($recordingService, 'classroom_without_lesson'));
+$check('conference discovery binds only a provable occurrence', str_contains($recordingService, 'initialOccurrenceBinding') && str_contains($recordingService, 'introRescheduleExists') && str_contains($recordingService, "occurrence_binding_source'=>'initial_schedule'"));
 $postIntro = $read('platform/src/Core/Application/PostIntroPreparationService.php');
 $check('post-intro exposes one provider-delivered seam', str_contains($postIntro, 'public function recordProviderDelivered') && str_contains($postIntro, "SOURCE_PROVIDER = 'provider_evidence'"));
 $check('provider-delivered validates the rule, threshold, occurrence and both participants', str_contains($postIntro, 'CanonicalAttendanceRule::RULE_VERSION') && str_contains($postIntro, 'THRESHOLD_SECONDS') && str_contains($postIntro, 'intro_attendance_occurrence_mismatch') && str_contains($postIntro, 'intro_attendance_participant_roles_required'));
@@ -163,6 +164,7 @@ $check('recording failure alerts remain administrator-only', str_contains($alert
 
 $migration = $read('platform/src/Core/Infrastructure/Migration/Migrator.php');
 $check('migration 068 is wired', str_contains($migration, '068_google_meet_classroom_authority'));
+$check('migration 094 binds conference records to an occurrence', str_contains($migration, '094_meet_conference_occurrence_binding') && str_contains($migration, 'install_meet_conference_occurrence_binding') && str_contains($migration, 'verify_meet_conference_occurrence_binding_schema'));
 $check('migration 073 creates the private Teacher lesson-note store', str_contains($migration, '073_teacher_lesson_notes') && str_contains($migration, 'teacher_lesson_notes'));
 foreach (array('meet_workspace_connections','meet_workspace_credentials','meet_workspace_authorizations','meet_classrooms','meet_classroom_references','meet_classroom_events','meet_conference_records','meet_recording_artifacts','meet_recording_access_events','meet_participant_sessions','meet_recording_alerts') as $table) {
     $check('migration creates ' . $table, str_contains($migration, $table));
@@ -170,6 +172,8 @@ foreach (array('meet_workspace_connections','meet_workspace_credentials','meet_w
 $check('Meet storage rejects plaintext provider secrets', str_contains($migration, "Meet classroom storage must not persist plaintext provider secrets"));
 $check('Meet evidence is append-only', str_contains($migration, "Meet classroom evidence must be append-only"));
 $check('recording privacy state is persisted', str_contains($migration, 'privacy_state varchar(24)') && str_contains($migration, 'privacy_checked_at'));
+$check('conference records persist an exact occurrence binding', str_contains($migration, 'booking_confirmation_version bigint unsigned NULL') && str_contains($migration, 'occurrence_starts_at_utc datetime NULL') && str_contains($migration, 'occurrence_ends_at_utc datetime NULL'));
+$check('occurrence binding backfill is limited to unrescheduled bookings', str_contains($migration, 'initial_schedule_backfill') && str_contains($migration, "event_type = 'booking_request.intro_rescheduled'"));
 $check('co-host readiness state is persisted', str_contains($migration, 'cohost_state varchar(24)') && str_contains($migration, 'cohost_exception_reason'));
 $check('recording access audit is persisted', str_contains($migration, 'meet_recording_access_events'));
 $check('playback policy has no broad administrator bypass', !str_contains($playback, 'manage_options') || str_contains($playback, 'MeetRecordingAccessService'));

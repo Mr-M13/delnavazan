@@ -268,7 +268,10 @@ is optional strict parity. Docker is required only for the runtime suites.
   total-override commands — Cancel, Reschedule and Allocate — which write the normal cancellation,
   reschedule notification and Teacher-allocation records in the background and never hand the
   operator to another screen. That surface is covered by
-  `php platform/tests/academy-tab-contract.php`. That bundle's
+  `php platform/tests/academy-tab-contract.php`. The dashboard shell above it — the live
+  Academy/Teacher clocks, the aggregate snapshot, the four quick-action dialogs and allowlisted
+  sorting — is covered by `php platform/tests/academy-dashboard-shell-contract.php` and
+  `php platform/tests/academy-dashboard-shell-unit.php`. That bundle's
   clock is covered by `php platform/tests/admin-overview-dual-timezone-unit.php`: the saved Academy
   timezone policy is the dominant clock, the learner's own slot timezone is shown beneath it, and an
   unsaved or invalid policy never becomes the policy default. One resolver, `AcademyClock`, is the

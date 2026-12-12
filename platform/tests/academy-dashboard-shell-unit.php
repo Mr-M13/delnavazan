@@ -1,0 +1,150 @@
+<?php
+/**
+ * Pure unit harness for the Academy dashboard shell.
+ *
+ * Proves the two clocks use IANA zones and the saved Academy policy, the renewal
+ * labels stop exactly at the 28/7/0-day boundaries, the conversion rate never
+ * reports 0% for a zero denominator, and the sort allowlist is closed and stable.
+ */
+require dirname(__DIR__) . '/src/Core/Application/BookingAvailabilityPolicy.php';
+require dirname(__DIR__) . '/src/Core/Application/AcademyClock.php';
+require dirname(__DIR__) . '/src/Core/Application/CanonicalContinuationValidator.php';
+require dirname(__DIR__) . '/src/Core/Application/CanonicalContinuationRule.php';
+require dirname(__DIR__) . '/src/Core/Application/AcademySnapshotReadService.php';
+require dirname(__DIR__) . '/src/Core/Application/AcademyTableSort.php';
+require dirname(__DIR__) . '/src/Core/Application/CanonicalStandardClassCreationService.php';
+
+use Delnavazan\Platform\Core\Application\AcademyClock;
+use Delnavazan\Platform\Core\Application\AcademySnapshotReadService;
+use Delnavazan\Platform\Core\Application\AcademyTableSort;
+use Delnavazan\Platform\Core\Application\CanonicalStandardClassCreationService;
+
+$expect = static function (bool $ok, string $message): void {
+    if (!$ok) throw new RuntimeException($message);
+};
+
+$GLOBALS['dzn_test_policy_option'] = array('academy_timezone' => 'Australia/Brisbane');
+if (!function_exists('get_option')) {
+    function get_option(string $name, mixed $default = false): mixed {
+        $stored = $GLOBALS['dzn_test_policy_option'] ?? null;
+        return $name === 'dzn_booking_availability_policy' && is_array($stored) ? $stored : $default;
+    }
+}
+if (!function_exists('wp_timezone_string')) {
+    function wp_timezone_string(): string { return 'Europe/London'; }
+}
+
+$instant = new DateTimeImmutable('2026-12-12 09:00:00', new DateTimeZone('UTC'));
+
+// 1. The saved Brisbane policy is the Academy clock; Tehran is the Teacher reference.
+AcademyClock::reset();
+$clocks = AcademySnapshotReadService::clockCards($instant);
+$expect($clocks['academy']['zone'] === 'Australia/Brisbane', 'The saved Academy policy must drive the first clock');
+$expect($clocks['academy']['is_brisbane'] === true, 'The Academy clock must identify its Brisbane policy');
+$expect($clocks['academy']['time'] === '19:00:00', 'Brisbane must be rendered from the IANA zone, not a fixed offset');
+$expect($clocks['teacher']['zone'] === 'Asia/Tehran', 'The Teacher reference clock must be Asia/Tehran');
+$expect($clocks['teacher']['time'] === '12:30:00', 'Tehran must be rendered from its IANA zone');
+$expect(array_keys($clocks) === array('academy', 'teacher', 'warning'), 'Academy must precede the Teacher clock');
+$expect($clocks['warning'] === '', 'A recorded Brisbane policy must not warn');
+
+// 2. An unrecorded or non-Brisbane policy is visible, never silently presented as Brisbane.
+$GLOBALS['dzn_test_policy_option'] = array();
+AcademyClock::reset();
+$unrecorded = AcademySnapshotReadService::clockCards($instant);
+$expect($unrecorded['academy']['zone'] === 'Europe/London', 'An unrecorded policy must use the site timezone fallback');
+$expect($unrecorded['academy']['recorded'] === false, 'An unrecorded policy must report itself');
+$expect($unrecorded['warning'] !== '', 'An unrecorded policy must warn');
+$GLOBALS['dzn_test_policy_option'] = array('academy_timezone' => 'Asia/Tehran');
+AcademyClock::reset();
+$other = AcademySnapshotReadService::clockCards($instant);
+$expect($other['academy']['zone'] === 'Asia/Tehran', 'A recorded non-Brisbane policy must render its own zone');
+$expect(str_contains($other['warning'], 'not Australia/Brisbane'), 'A non-Brisbane policy must warn explicitly');
+$GLOBALS['dzn_test_policy_option'] = array('academy_timezone' => 'Australia/Brisbane');
+AcademyClock::reset();
+
+// 3. Brisbane local-day boundaries for Today and the next seven calendar days.
+$bounds = AcademySnapshotReadService::dayBounds($instant, new DateTimeZone('Australia/Brisbane'));
+$expect($bounds['start_utc'] === '2026-12-11 14:00:00', 'Brisbane midnight must convert to the previous UTC day');
+$expect($bounds['end_utc'] === '2026-12-12 14:00:00', 'The Brisbane day must end at the next local midnight');
+$expect($bounds['next7_end_utc'] === '2026-12-19 14:00:00', 'Next 7 days must be the seven calendar days after today');
+$expect($bounds['local_date'] === '2026-12-12', 'The snapshot must carry the Brisbane local date');
+
+// 4. The renewal bands are mutually exclusive and stop at 28, 7 and 0.
+$label = static fn(int $days): array => AcademySnapshotReadService::renewalLabelForDays($days);
+$expect($label(29)['key'] === 'none', '29 days must carry no renewal label');
+$expect($label(28)['key'] === 'almost_ending', '28 days is the last almost-ending day');
+$expect($label(8)['key'] === 'almost_ending', '8 days is the first almost-ending day');
+$expect($label(7)['key'] === 'ending', '7 days is the first ending day');
+$expect($label(0)['key'] === 'ending', '0 days (the end date) is still ending while not ended');
+$expect($label(-1)['key'] === 'closed', 'The day after the end is closed/overdue');
+$expect($label(7)['visible'] === true && $label(28)['visible'] === true, 'Both renewal bands must be visible');
+$expect($label(29)['visible'] === false && $label(-1)['visible'] === false, 'No label and closed states must not draw a band');
+$expect($label(8)['key'] !== $label(7)['key'], 'The bands must be mutually exclusive');
+
+$now = new DateTimeImmutable('2026-12-12 09:00:00', new DateTimeZone('UTC'));
+$expect(AcademySnapshotReadService::renewalState('2026-12-19 13:00:00', $now)['days'] === 7, 'The end date must be measured in Brisbane local days');
+$expect(AcademySnapshotReadService::renewalState('2026-12-20 13:00:00', $now)['key'] === 'almost_ending', 'A Term ending 8 local days out is almost ending');
+$expect(AcademySnapshotReadService::renewalState('2026-12-12 13:00:00', $now)['key'] === 'ending', 'A Term ending today is ending');
+$expect(AcademySnapshotReadService::renewalState('2026-12-11 13:00:00', $now)['key'] === 'closed', 'A Term ended yesterday is closed');
+
+// 5. The conversion denominator excludes automatic completion and non-delivery.
+$expect(AcademySnapshotReadService::conversionEligibleOutcome('delivered', 'provider_evidence'), 'Provider delivery evidence must qualify');
+$expect(AcademySnapshotReadService::conversionEligibleOutcome('delivered', 'administrator_completion'), 'Administrator completion is deliberate evidence');
+$expect(!AcademySnapshotReadService::conversionEligibleOutcome('delivered', 'automatic_completion'), 'Automatic completion alone must not qualify');
+$expect(!AcademySnapshotReadService::conversionEligibleOutcome('student_no_show', 'provider_evidence'), 'A no-show must not qualify');
+$expect(!AcademySnapshotReadService::conversionEligibleOutcome('teacher_cancelled', 'provider_evidence'), 'Teacher non-delivery must not qualify');
+$expect(!AcademySnapshotReadService::conversionEligibleOutcome('delivered', ''), 'An unknown source must not qualify');
+
+$rate = AcademySnapshotReadService::conversionPercentage(1, 3);
+$expect($rate['available'] === true && $rate['value'] === 33 && $rate['label'] === '33%', 'A real rate must show numerator/denominator as a percentage');
+$rate = AcademySnapshotReadService::conversionPercentage(0, 0);
+$expect($rate['available'] === false && $rate['value'] === null && $rate['label'] === 'Unavailable', 'A zero denominator must show Unavailable, never 0%');
+$rate = AcademySnapshotReadService::conversionPercentage(5, 0);
+$expect($rate['available'] === false, 'A zero denominator must stay unavailable even with a stray numerator');
+$rate = AcademySnapshotReadService::conversionPercentage(0, 5);
+$expect($rate['available'] === true && $rate['value'] === 0, 'A real zero out of five is a real 0%');
+
+// 6. The empty snapshot carries every shell key and starts as unavailable, not zero.
+$empty = AcademySnapshotReadService::emptySnapshot(array('academy' => array('zone' => 'Australia/Brisbane')));
+foreach (array('generated_at_utc', 'clocks', 'intros', 'terms', 'read_health') as $key) {
+    $expect(array_key_exists($key, $empty), 'Missing snapshot key: ' . $key);
+}
+foreach (array('active', 'coordination', 'today', 'completed', 'enrolled', 'not_converted', 'conversion') as $key) {
+    $expect(array_key_exists($key, $empty['intros']), 'Missing intro snapshot key: ' . $key);
+}
+foreach (array('active', 'scheduled_today', 'scheduled_next_7', 'ending', 'almost_ending', 'closed_overdue') as $key) {
+    $expect(array_key_exists($key, $empty['terms']), 'Missing Term snapshot key: ' . $key);
+}
+$expect($empty['intros']['active'] === null, 'An unread intro metric must be null, not zero');
+$expect($empty['intros']['conversion']['label'] === 'Unavailable', 'An unread conversion rate must be unavailable');
+$expect($empty['read_health']['status'] === 'ok', 'The empty snapshot starts healthy until a read is attempted');
+
+// 7. The sort allowlist is closed, direction-safe and stable.
+$normalised = AcademyTableSort::normalise('student', 'DESC', AcademyTableSort::INTRO_COLUMNS);
+$expect($normalised === array('key' => 'student', 'direction' => 'desc'), 'An allowlisted key and direction must survive normalisation');
+$expect(AcademyTableSort::normalise('drop-table', 'asc', AcademyTableSort::INTRO_COLUMNS)['key'] === '', 'An unknown key must never reach a comparator');
+$expect(AcademyTableSort::normalise('student', 'sideways', AcademyTableSort::INTRO_COLUMNS)['direction'] === 'asc', 'An unknown direction must fall back to ascending');
+$expect(AcademyTableSort::defaultDirection('booked') === 'desc' && AcademyTableSort::defaultDirection('student') === 'asc', 'Date columns must default to newest first');
+$expect(AcademyTableSort::nextDirection('student', 'asc', 'student', 'asc') === 'desc', 'The active column must toggle direction');
+$expect(AcademyTableSort::nextDirection('teacher', 'asc', 'student', 'asc') === 'asc', 'A new column must start in its default direction');
+
+$rows = array(
+    array('request_id' => 2, 'student_name' => 'Zed', 'starts_at_utc' => '2026-12-12 10:00:00'),
+    array('request_id' => 1, 'student_name' => 'Ada', 'starts_at_utc' => '2026-12-13 10:00:00'),
+    array('request_id' => 3, 'student_name' => '', 'starts_at_utc' => ''),
+    array('request_id' => 4, 'student_name' => 'Ada', 'starts_at_utc' => '2026-12-11 10:00:00'),
+);
+$sorted = AcademyTableSort::sort($rows, 'student', 'asc', 'intro');
+$expect(array_column($sorted, 'request_id') === array(1, 4, 2, 3), 'Student order must be stable and keep empty values last');
+$sorted = AcademyTableSort::sort($rows, 'student', 'desc', 'intro');
+$expect(array_column($sorted, 'request_id') === array(2, 1, 4, 3), 'Empty values must stay last in both directions');
+$sorted = AcademyTableSort::sort($rows, 'booked', 'asc', 'intro');
+$expect(array_column($sorted, 'request_id') === array(4, 2, 1, 3), 'Booked time is an allowlisted instant sort');
+$expect(AcademyTableSort::sort($rows, 'not_a_column', 'asc', 'intro') === $rows, 'An unknown column must leave the rows untouched');
+
+// 8. A schedule refusal after Lesson creation is described precisely, never with raw driver detail.
+$expect(CanonicalStandardClassCreationService::scheduleRefusalSentence('teacher_slot_conflict') === 'the Teacher already has a class at that time.', 'A Teacher conflict must be named');
+$expect(CanonicalStandardClassCreationService::scheduleRefusalSentence('schedule_start_not_future') === 'the requested time is not in the future.', 'A past time must be named');
+$expect(CanonicalStandardClassCreationService::scheduleRefusalSentence('schedule_start_not_future: SQLSTATE[HY000]') === 'the schedule authority refused the requested time.', 'Driver detail must never be echoed');
+
+echo "Academy dashboard shell unit passed\n";

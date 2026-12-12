@@ -27,7 +27,7 @@ final class CanonicalStudentEnrolmentPortalReadPort implements StudentEnrolmentP
         if ($subject->kind === 'teacher') throw new \InvalidArgumentException('portal_object_not_portal_visible');
 
         $enrolment = PortalReadQuery::guard(static fn () => (new CanonicalLessonAuthorityRepository())->enrolment($enrolmentId));
-        $history = $enrolment ? PortalReadQuery::guard(static fn () => $this->enrolments->lifecycleHistory($enrolmentId)) : array();
+        $history = $enrolment ? PortalReadQuery::guard(fn () => $this->enrolments->lifecycleHistory($enrolmentId)) : array();
         if (!$enrolment || !CanonicalEnrolmentLifecycleValidator::valid($enrolment, $history)) {
             throw new \InvalidArgumentException('portal_upstream_aggregate_invalid');
         }
@@ -35,7 +35,7 @@ final class CanonicalStudentEnrolmentPortalReadPort implements StudentEnrolmentP
             throw new \InvalidArgumentException('portal_object_not_owned');
         }
 
-        $assignmentRows = PortalReadQuery::guard(static fn () => $this->assignments->assignmentsForEnrolment($enrolmentId));
+        $assignmentRows = PortalReadQuery::guard(fn () => $this->assignments->assignmentsForEnrolment($enrolmentId));
         $assignmentFailure = null;
         if (!TeacherAssignmentAssessment::validHistory($this->assignments, $enrolmentId, $assignmentRows, $assignmentFailure)) {
             // validHistory reads the assignment source itself; a failed read is not a refusal.
@@ -44,7 +44,7 @@ final class CanonicalStudentEnrolmentPortalReadPort implements StudentEnrolmentP
             // database shell; the refusal itself is unchanged and still fails closed.
             throw new \InvalidArgumentException('portal_upstream_aggregate_invalid' . ($assignmentFailure !== null ? '@' . $assignmentFailure : ''));
         }
-        $assignment = PortalReadQuery::guard(static fn () => $this->assignments->currentForEnrolment($enrolmentId));
+        $assignment = PortalReadQuery::guard(fn () => $this->assignments->currentForEnrolment($enrolmentId));
 
         $course = PortalReadQuery::guard(static fn () => (new CourseRepository())->find((int) $enrolment->course_id));
         $student = PortalReadQuery::guard(static fn () => (new StudentRepository())->find((int) $enrolment->student_id));
@@ -129,7 +129,7 @@ final class CanonicalStudentEnrolmentPortalReadPort implements StudentEnrolmentP
         $replacementPending = (int) ($allocation['pending'] ?? 0);
         $replacementAvailable = (int) ($allocation['available'] ?? 0);
 
-        $source = PortalReadQuery::guard(static fn () => $this->assignments->initialSource($enrolmentId));
+        $source = PortalReadQuery::guard(fn () => $this->assignments->initialSource($enrolmentId));
         $frequency = 0;
         $timezone = '';
         $acceptedAt = (string) $enrolment->created_at;

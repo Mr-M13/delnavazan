@@ -107,6 +107,7 @@ $termAssessment = (string) file_get_contents( $root . '/platform/src/Core/Applic
 $check( 'a database failure is detected before the denial audit clears the error', str_contains( $policy, 'instanceof PortalReadFailure' ) && str_contains( $policy, 'self::deny(' ) );
 $check( 'a database failure survives the denial audit unchanged', str_contains( $policy, 'if($dbFailure)throw new PortalReadFailure();' ) && ! str_contains( $policy, 'throw $e;' . "\n" . '            if' ) );
 $check( 'canonical portal reads assert a clean database immediately after the read', substr_count( $readPorts, 'PortalReadQuery::guard(' ) >= 20 && substr_count( $studentPort, 'PortalReadQuery::guard(' ) >= 10 && substr_count( $termAssessment, 'PortalReadQuery::guard(' ) >= 3 );
+$check( 'a guarded portal read is never a static closure over $this', ! preg_match( '/PortalReadQuery::guard\( static fn[^\n]*\$this/', $readPorts ) && ! preg_match( '/PortalReadQuery::guard\( static fn[^\n]*\$this/', $studentPort ) );
 $check( 'the student term projection does not downgrade a database failure', str_contains( $studentPort, 'catch (\InvalidArgumentException | PortalReadFailure $error)' ) );
 $check( 'the row-level skips catch refusals only, never database failures', substr_count( $readService, 'catch (\InvalidArgumentException $error)' ) >= 4 && ! str_contains( $readService, 'catch (\PortalReadFailure' ) );
 

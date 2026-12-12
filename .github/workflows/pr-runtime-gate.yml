@@ -307,6 +307,8 @@ jobs:
           php platform/tests/interim-attendance-completion-contract.php
           php platform/tests/teacher-delivery-confirmation-contract.php
           php platform/tests/payment-plan-choice-contract.php
+          php platform/tests/teacher-principal-role-backfill-contract.php
+          php platform/tests/teacher-principal-role-backfill-unit.php
           php platform/tests/instalment-deadline-policy-contract.php
           php platform/tests/post-intro-system-actor-unit.php
           php platform/tests/post-intro-attention-unit.php

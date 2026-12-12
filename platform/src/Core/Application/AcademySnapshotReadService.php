@@ -1,6 +1,8 @@
 <?php
 namespace Delnavazan\Platform\Core\Application;
 
+use Delnavazan\Platform\Integrations\GoogleWorkspace\IntroAttendanceEvidenceService;
+
 /**
  * Read-only aggregate snapshot for the Academy dashboard shell.
  *
@@ -13,10 +15,11 @@ namespace Delnavazan\Platform\Core\Application;
  * The all-time conversion rate is the owner-approved distinct-intro formula:
  * denominator = delivered introductory outcomes with authoritative attendance
  * evidence (never automatic completion, never a rebooked or rescheduled-away
- * superseded occurrence); numerator = those intros whose post-intro preparation
- * recorded a received/activated payment and whose linked canonical enrolment
- * belongs to the same introduction. It is not the date-cohort conversion report,
- * which stays separate.
+ * superseded occurrence, never an administrative completion without canonical
+ * occurrence-bound attendance evidence); numerator = those intros whose post-intro
+ * preparation recorded a received/activated payment and whose linked canonical
+ * enrolment belongs to the same introduction. It is not the date-cohort conversion
+ * report, which stays separate.
  */
 final class AcademySnapshotReadService {
     public const TEACHER_ZONE = 'Asia/Tehran';
@@ -327,13 +330,14 @@ final class AcademySnapshotReadService {
         // an attended intro whose continuation row was never created is still attended.
         // An intro linked only to a legacy Enrolment is excluded unless it also carries
         // the canonical payment + same-intro enrolment lineage.
+        $administrativeAttendance=$this->administrativeAttendanceGuard();
         $denominator = $this->scalar(
             "SELECT COUNT(DISTINCT r.id) FROM {$p}booking_request_intro_outcomes o
              INNER JOIN {$p}booking_requests r ON r.id=o.booking_request_id
               WHERE r.privacy_erased_at IS NULL
                 AND o.outcome='delivered'
                 AND o.source<>'' AND o.source<>'automatic_completion'
-                AND (o.source<>'administrator_completion' OR " . $this->independentIntroAttendanceExists('o') . ")
+                AND " . $administrativeAttendance . "
                 AND NOT " . $this->closedIntroOccurrenceExists('o') . "
                 AND (
                     NOT (" . $this->legacyEnrolmentLinkExists('o') . ")
@@ -347,7 +351,7 @@ final class AcademySnapshotReadService {
               WHERE r.privacy_erased_at IS NULL
                 AND o.outcome='delivered'
                 AND o.source<>'' AND o.source<>'automatic_completion'
-                AND (o.source<>'administrator_completion' OR " . $this->independentIntroAttendanceExists('o') . ")
+                AND " . $administrativeAttendance . "
                 AND NOT " . $this->closedIntroOccurrenceExists('o') . "
                 AND " . $this->canonicalPaidEnrolmentExists('o') . "
                 AND " . $this->supersededOccurrenceExists('o')
@@ -558,60 +562,44 @@ final class AcademySnapshotReadService {
     }
 
     /**
-     * Independent attendance evidence for an administratively completed introduction.
-     *
-     * `administrator_completion` starts the payment workflow when an offline agreement is
-     * executed; it is not attendance. Only durable Google Meet participant sessions inside
-     * the same classroom occurrence qualify: two distinct non-liaison accounts present
-     * together for at least the locked attendance threshold. The intro outcome row itself
-     * is never evidence.
+     * SQL guard for administrative completion: the source only counts when the canonical
+     * occurrence evidence says the introduction was actually attended.
      */
-    private function independentIntroAttendanceExists(string $outcomeAlias): string {
+    private function administrativeAttendanceGuard(): string {
+        $ids = $this->administrativeAttendanceConfirmationIds();
+        if ($ids === array()) return "o.source<>'administrator_completion'";
+        return "(o.source<>'administrator_completion' OR o.confirmation_id IN (" . implode(',', $ids) . "))";
+    }
+
+    /**
+     * Confirmations whose administrative completion has canonical attendance evidence.
+     *
+     * The occurrence binding and reconnect-aware presence rule live in one evidence
+     * service, shared with automatic settlement. This method only narrows the candidate
+     * set; it never interprets sessions itself.
+     *
+     * @return list<int>
+     */
+    private function administrativeAttendanceConfirmationIds(): array {
         global $wpdb;
         $p = $wpdb->prefix . 'dzn_';
-        $threshold = CanonicalAttendanceRule::THRESHOLD_SECONDS;
-        $pre = CanonicalAttendanceRule::PRE_GRACE_SECONDS;
-        $post = CanonicalAttendanceRule::POST_GRACE_SECONDS;
-        return "EXISTS (
-                    SELECT 1
-                      FROM {$p}meet_classrooms mc
-                      INNER JOIN {$p}booking_request_confirmations mcc ON mcc.id=mc.booking_confirmation_id
-                      INNER JOIN {$p}meet_conference_records mcr ON mcr.classroom_id=mc.id
-                      INNER JOIN {$p}meet_participant_sessions s1 ON s1.conference_record_id=mcr.id
-                      INNER JOIN {$p}meet_participant_sessions s2 ON s2.conference_record_id=mcr.id AND s2.id>s1.id
-                     WHERE mc.booking_confirmation_id={$outcomeAlias}.confirmation_id
-                       AND mc.lesson_id IS NULL
-                       AND mc.classroom_kind='booking_confirmation'
-                       AND mc.active_slot=1
-                       AND mc.classroom_state IN ('ready','rescheduled')
-                       AND mc.starts_at_utc=mcc.starts_at_utc
-                       AND mc.ends_at_utc=mcc.ends_at_utc
-                       AND s1.participant_account_digest<>''
-                       AND s2.participant_account_digest<>''
-                       AND s1.participant_account_digest<>s2.participant_account_digest
-                       AND s1.classroom_id=mc.id AND s2.classroom_id=mc.id
-                       AND s1.mapping_state<>'liaison'
-                       AND s2.mapping_state<>'liaison'
-                       AND s1.join_at_utc IS NOT NULL AND s1.leave_at_utc IS NOT NULL
-                       AND s2.join_at_utc IS NOT NULL AND s2.leave_at_utc IS NOT NULL
-                       AND s1.leave_at_utc>s1.join_at_utc
-                       AND s2.leave_at_utc>s2.join_at_utc
-                       AND LEAST(s1.leave_at_utc,s2.leave_at_utc,DATE_ADD(mcc.ends_at_utc, INTERVAL {$post} SECOND))
-                           >GREATEST(s1.join_at_utc,s2.join_at_utc,DATE_SUB(mcc.starts_at_utc, INTERVAL {$pre} SECOND))
-                       AND TIMESTAMPDIFF(SECOND,
-                               GREATEST(s1.join_at_utc,s2.join_at_utc,DATE_SUB(mcc.starts_at_utc, INTERVAL {$pre} SECOND)),
-                               LEAST(s1.leave_at_utc,s2.leave_at_utc,DATE_ADD(mcc.ends_at_utc, INTERVAL {$post} SECOND))
-                           )>={$threshold}
-                       AND NOT EXISTS (
-                           SELECT 1
-                             FROM {$p}canonical_attendance_participant_mappings lm
-                            WHERE lm.provider_code='google_meet'
-                              AND lm.participant_role='liaison'
-                              AND lm.state='verified'
-                              AND lm.revoked_at IS NULL
-                              AND lm.provider_account_digest IN (s1.participant_account_digest,s2.participant_account_digest)
-                       )
-                )";
+        $ids = $wpdb->get_col(
+            "SELECT DISTINCT o.confirmation_id FROM {$p}booking_request_intro_outcomes o
+             INNER JOIN {$p}booking_requests r ON r.id=o.booking_request_id
+              WHERE r.privacy_erased_at IS NULL
+                AND o.outcome='delivered'
+                AND o.source='administrator_completion'"
+        );
+        if ((string) ($wpdb->last_error ?? '') !== '') throw new \RuntimeException('The Academy snapshot could not be read.');
+        $ids = array_values(array_unique(array_filter(array_map('intval', is_array($ids) ? $ids : array()))));
+        if ($ids === array()) return array();
+        $eligible = (new IntroAttendanceEvidenceService())->eligibleConfirmationIds($ids);
+        $confirmations = array();
+        foreach ($eligible as $id => $ok) {
+            if ($ok) $confirmations[] = (int) $id;
+        }
+        sort($confirmations);
+        return $confirmations;
     }
 
     /**

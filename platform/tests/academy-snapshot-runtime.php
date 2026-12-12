@@ -153,10 +153,17 @@ function dzn_snapshot_prep(int $requestId, int $outcomeId, string $state, ?int $
 /**
  * Durable Google Meet evidence for one booking occurrence: an active classroom whose
  * schedule matches the confirmation, a conference record, and two distinct participants
- * present for the whole class. This is independent of any intro outcome row.
+ * over one or more presence segments. The record may represent a different interval than
+ * the classroom so a rescheduled-away conference can be exercised.
+ *
+ * @param array{start:string,end:string} $slot current confirmation/classroom occurrence
+ * @param array{start:string,end:string}|null $recordSlot conference record interval
+ * @param list<array{start:string,end:string}>|null $segments participant intervals
  */
-function dzn_snapshot_meet_attendance(int $confirmationId, array $slot): void {
+function dzn_snapshot_meet_attendance(int $confirmationId, array $slot, ?array $recordSlot = null, ?array $segments = null): int {
     $now = gmdate('Y-m-d H:i:s');
+    $recordSlot ??= $slot;
+    $segments ??= array(array('start' => $recordSlot['start'], 'end' => $recordSlot['end']));
     $classroom = dzn_snapshot_insert('meet_classrooms', array(
         'uid' => dzn_snapshot_uid('classroom'),
         'lesson_id' => null,
@@ -191,30 +198,34 @@ function dzn_snapshot_meet_attendance(int $confirmationId, array $slot): void {
         'classroom_id' => $classroom,
         'conference_record_name' => 'conferenceRecords/' . dzn_snapshot_uid('record'),
         'space_name' => null,
-        'start_time' => $slot['start'],
-        'end_time' => $slot['end'],
+        'start_time' => $recordSlot['start'],
+        'end_time' => $recordSlot['end'],
         'recording_expected' => 0,
         'discovered_at' => $now,
         'created_at' => $now,
     ));
     foreach (array('teacher', 'student') as $role) {
-        dzn_snapshot_insert('meet_participant_sessions', array(
-            'uid' => dzn_snapshot_uid('participant-session'),
-            'classroom_id' => $classroom,
-            'conference_record_id' => $record,
-            'participant_name' => ucfirst($role),
-            'participant_type' => 'signedin',
-            'participant_account_digest' => dzn_snapshot_hash('participant-' . $role),
-            'participant_session_name' => 'sessions/' . dzn_snapshot_uid('participant'),
-            'join_at_utc' => $slot['start'],
-            'leave_at_utc' => $slot['end'],
-            'observed_at' => $now,
-            'mapped_role' => $role,
-            'mapped_participant_id' => 1,
-            'mapping_state' => 'verified_booking',
-            'created_at' => $now,
-        ));
+        $digest = dzn_snapshot_hash('participant-' . $role);
+        foreach ($segments as $segment) {
+            dzn_snapshot_insert('meet_participant_sessions', array(
+                'uid' => dzn_snapshot_uid('participant-session'),
+                'classroom_id' => $classroom,
+                'conference_record_id' => $record,
+                'participant_name' => ucfirst($role),
+                'participant_type' => 'signedin',
+                'participant_account_digest' => $digest,
+                'participant_session_name' => 'sessions/' . dzn_snapshot_uid('participant'),
+                'join_at_utc' => $segment['start'],
+                'leave_at_utc' => $segment['end'],
+                'observed_at' => $now,
+                'mapped_role' => $role,
+                'mapped_participant_id' => 1,
+                'mapping_state' => 'verified_booking',
+                'created_at' => $now,
+            ));
+        }
     }
+    return $classroom;
 }
 
 /** Rewrite the booking into the exact closure shape the cancellation authority writes. */
@@ -521,7 +532,7 @@ function dzn_snapshot_teacher_assignment(int $enrolmentId): int {
     ));
 }
 
-function dzn_snapshot_audit(int $requestId, string $eventType, string $occurredAt): int {
+function dzn_snapshot_audit(int $requestId, string $eventType, string $occurredAt, ?array $safeDetail = null): int {
     return dzn_snapshot_insert('platform_audit_events', array(
         'aggregate_type' => 'booking_request',
         'aggregate_id' => $requestId,
@@ -529,7 +540,7 @@ function dzn_snapshot_audit(int $requestId, string $eventType, string $occurredA
         'actor_type' => 'administrator',
         'actor_id' => 1,
         'reason_code' => 'runtime_fixture',
-        'safe_detail' => null,
+        'safe_detail' => $safeDetail === null ? null : (function_exists('wp_json_encode') ? wp_json_encode($safeDetail) : json_encode($safeDetail)),
         'idempotency_key' => dzn_snapshot_hash('audit-' . $eventType . '-' . $requestId),
         'occurred_at' => $occurredAt,
     ));
@@ -745,6 +756,58 @@ $e25 = dzn_snapshot_enrolment(25, 25, 'legacy_phase1', 'current', null);
 $l25 = dzn_snapshot_lesson(0, $e25, 'introductory', 'completed', null, $r25, true);
 dzn_snapshot_continuation_case($l25, $e25, 25, 25, $s25);
 
+// Two ten-minute reconnect segments total the canonical twenty minutes even though no
+// single pair of sessions overlaps for the threshold.
+$r26 = dzn_snapshot_request();
+$s26 = dzn_snapshot_slot($todayLocal->modify('-16 days'), '10:00:00');
+$c26 = dzn_snapshot_confirmation($r26, $s26, 1026);
+$s26Start = strtotime($s26['start'] . ' UTC');
+$reconnectSegments = array(
+    array(
+        'start' => gmdate('Y-m-d H:i:s', $s26Start),
+        'end' => gmdate('Y-m-d H:i:s', $s26Start + 10 * 60),
+    ),
+    array(
+        'start' => gmdate('Y-m-d H:i:s', $s26Start + 11 * 60),
+        'end' => gmdate('Y-m-d H:i:s', $s26Start + 21 * 60),
+    ),
+);
+dzn_snapshot_meet_attendance($c26, $s26, null, $reconnectSegments);
+$o26 = dzn_snapshot_outcome($r26, $c26, 'delivered', 'administrator_completion', $s26['end']);
+$e26 = dzn_snapshot_enrolment(26, 26);
+$l26 = dzn_snapshot_lesson(0, $e26, 'introductory', 'completed', null, $r26, true);
+$case26 = dzn_snapshot_continuation_case($l26, $e26, 26, 26, $s26);
+dzn_snapshot_prep($r26, $o26, 'payment_received', $e26, $case26);
+
+// The original conference ran after the replacement was recorded but at the previous
+// occurrence's start. Its sessions overlap the replacement's grace window, but the record
+// starts closer to the previous start than to the current confirmation, so it cannot
+// represent this occurrence.
+$r27 = dzn_snapshot_request();
+$s27 = dzn_snapshot_slot($todayLocal->modify('-17 days'), '09:30:00');
+$c27 = dzn_snapshot_confirmation($r27, $s27, 1027);
+$s27Start = strtotime($s27['start'] . ' UTC');
+$oldConferenceStart = gmdate('Y-m-d H:i:s', $s27Start - 45 * 60);
+$oldConferenceEnd = gmdate('Y-m-d H:i:s', $s27Start);
+dzn_snapshot_meet_attendance($c27, $s27, array(
+    'start' => $oldConferenceStart,
+    'end' => $oldConferenceEnd,
+), array(array(
+    'start' => $oldConferenceStart,
+    'end' => $oldConferenceEnd,
+)));
+dzn_snapshot_audit($r27, 'booking_request.intro_rescheduled', gmdate('Y-m-d H:i:s', $s27Start - 75 * 60), array(
+    'confirmation_id' => $c27,
+    'previous_starts_at_utc' => $oldConferenceStart,
+    'starts_at_utc' => $s27['start'],
+    'ends_at_utc' => $s27['end'],
+));
+$o27 = dzn_snapshot_outcome($r27, $c27, 'delivered', 'administrator_completion', $s27['end']);
+$e27 = dzn_snapshot_enrolment(27, 27);
+$l27 = dzn_snapshot_lesson(0, $e27, 'introductory', 'completed', null, $r27, true);
+$case27 = dzn_snapshot_continuation_case($l27, $e27, 27, 27, $s27);
+dzn_snapshot_prep($r27, $o27, 'payment_received', $e27, $case27);
+
 // Active Terms and the schedule-derived fallback for a canonical Term without ends_at.
 $termEnrolments = array();
 for ($i = 1; $i <= 7; $i++) $termEnrolments[$i] = dzn_snapshot_enrolment(100 + $i, 100);
@@ -855,10 +918,10 @@ dzn_snapshot_assert($snapshot['intros']['coordination'] === 1, 'coordination cou
 dzn_snapshot_assert($snapshot['intros']['today'] === 2, 'today count');
 dzn_snapshot_assert($snapshot['intros']['active'] === 3 + $activeTodayRow, 'active count must include closed/teacher_confirmed bookings');
 dzn_snapshot_assert($snapshot['intros']['completed'] === 1, 'completed count');
-dzn_snapshot_assert($snapshot['intros']['enrolled'] === 4, 'enrolled count');
-dzn_snapshot_assert($snapshot['intros']['conversion']['denominator'] === 6, 'conversion denominator');
-dzn_snapshot_assert($snapshot['intros']['conversion']['numerator'] === 3, 'conversion numerator');
-dzn_snapshot_assert($snapshot['intros']['conversion']['percentage'] === 50, 'conversion percentage');
+dzn_snapshot_assert($snapshot['intros']['enrolled'] === 6, 'enrolled count');
+dzn_snapshot_assert($snapshot['intros']['conversion']['denominator'] === 7, 'conversion denominator');
+dzn_snapshot_assert($snapshot['intros']['conversion']['numerator'] === 4, 'conversion numerator');
+dzn_snapshot_assert($snapshot['intros']['conversion']['percentage'] === 57, 'conversion percentage');
 dzn_snapshot_assert($snapshot['intros']['not_converted'] === 3, 'not-converted remainder');
 dzn_snapshot_assert($snapshot['terms']['active'] === 10, 'active Terms include the class-replay and authority-created Terms');
 dzn_snapshot_assert($snapshot['terms']['scheduled_today'] === 3, 'scheduled today');

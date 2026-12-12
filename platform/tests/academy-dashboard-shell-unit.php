@@ -11,6 +11,8 @@ require dirname(__DIR__) . '/src/Core/Application/AcademyClock.php';
 require dirname(__DIR__) . '/src/Core/Application/CanonicalContinuationValidator.php';
 require dirname(__DIR__) . '/src/Core/Application/CanonicalContinuationRule.php';
 require dirname(__DIR__) . '/src/Core/Application/CanonicalAttendanceRule.php';
+require dirname(__DIR__) . '/src/Core/Application/CanonicalAttendanceValidator.php';
+require dirname(__DIR__) . '/src/Integrations/GoogleWorkspace/IntroAttendanceEvidenceService.php';
 require dirname(__DIR__) . '/src/Core/Application/AcademySnapshotReadService.php';
 require dirname(__DIR__) . '/src/Core/Application/AcademyTableSort.php';
 require dirname(__DIR__) . '/src/Core/Application/CanonicalStandardClassCreationService.php';
@@ -25,6 +27,7 @@ use Delnavazan\Platform\Core\Application\AcademySnapshotReadService;
 use Delnavazan\Platform\Core\Application\AcademyTableSort;
 use Delnavazan\Platform\Core\Application\CanonicalStandardClassCreationService;
 use Delnavazan\Platform\Core\Application\CanonicalTermIdempotency;
+use Delnavazan\Platform\Integrations\GoogleWorkspace\IntroAttendanceEvidenceService;
 
 $expect = static function (bool $ok, string $message): void {
     if (!$ok) throw new RuntimeException($message);
@@ -121,6 +124,14 @@ $expect(!AcademySnapshotReadService::conversionEligibleOutcome('student_cancelle
 $expect(!AcademySnapshotReadService::conversionEligibleOutcome('teacher_cancelled', 'provider_evidence'), 'Teacher non-delivery must not qualify');
 $expect(!AcademySnapshotReadService::conversionEligibleOutcome('', 'provider_evidence'), 'An unresolved outcome must not qualify');
 $expect(!AcademySnapshotReadService::conversionEligibleOutcome('delivered', ''), 'An unknown source must not qualify');
+
+$reconnect = IntroAttendanceEvidenceService::presenceForSessions(array(
+    (object) array('participant_account_digest' => 'teacher', 'join_at_utc' => '2026-12-12 10:00:00', 'leave_at_utc' => '2026-12-12 10:10:00'),
+    (object) array('participant_account_digest' => 'student', 'join_at_utc' => '2026-12-12 10:00:00', 'leave_at_utc' => '2026-12-12 10:10:00'),
+    (object) array('participant_account_digest' => 'teacher', 'join_at_utc' => '2026-12-12 10:11:00', 'leave_at_utc' => '2026-12-12 10:21:00'),
+    (object) array('participant_account_digest' => 'student', 'join_at_utc' => '2026-12-12 10:11:00', 'leave_at_utc' => '2026-12-12 10:21:00'),
+), '2026-12-12 10:00:00', '2026-12-12 10:45:00');
+$expect(!empty($reconnect['eligible']) && (int) $reconnect['seconds'] === 1200, 'Two ten-minute reconnect segments must total the canonical twenty minutes');
 
 $rate = AcademySnapshotReadService::conversionPercentage(1, 3);
 $expect($rate['available'] === true && $rate['value'] === 33 && $rate['label'] === '33%', 'A real rate must show numerator/denominator as a percentage');
@@ -230,6 +241,13 @@ final class DznAcademySnapshotFakeWpdb {
         return 0;
     }
 
+    /** @return list<string> */
+    public function get_col(string $sql): array {
+        $this->queries[] = $sql;
+        $this->last_error = '';
+        return array();
+    }
+
     /** @return list<object> */
     public function get_results(string $sql): array {
         $this->queries[] = $sql;
@@ -269,11 +287,11 @@ $expect($denominatorSql !== '' && str_contains($denominatorSql, 'COUNT(DISTINCT 
 $expect($denominatorSql !== '' && str_contains($denominatorSql, "le.record_model") && str_contains($denominatorSql, 'legacy_phase1'), 'The denominator must identify the legacy Enrolment link');
 $expect($denominatorSql !== '' && str_contains($denominatorSql, 'post_intro_preparations pp'), 'A legacy-linked intro may qualify only through canonical payment lineage');
 $expect($denominatorSql !== '' && str_contains($denominatorSql, 'NOT (EXISTS') && str_contains($denominatorSql, 'OR EXISTS'), 'The denominator must negate the whole legacy predicate, not only its first link');
-$expect($denominatorSql !== '' && str_contains($denominatorSql, "o.source<>'administrator_completion'") && str_contains($denominatorSql, 'meet_participant_sessions'), 'Administrator completion must require independent attendance evidence in the denominator');
+$expect($denominatorSql !== '' && str_contains($denominatorSql, "o.source<>'administrator_completion'") && !str_contains($denominatorSql, 'meet_participant_sessions') && !str_contains($denominatorSql, 'TIMESTAMPDIFF'), 'Administrator completion must use canonical attendance evidence, not a SQL overlap interpretation, in the denominator');
 $expect($denominatorSql !== '' && str_contains($denominatorSql, "cc.state='cancelled'") && str_contains($denominatorSql, "'student_no_show'"), 'A delivered outcome followed by cancellation or no-show must leave the denominator');
 $numeratorSql = $findQuery(static fn(string $sql): bool => str_contains($sql, "o.source<>'automatic_completion'") && str_contains($sql, 'post_intro_preparations pp') && !str_contains($sql, 'post_intro_preparations lp'));
 $expect($numeratorSql !== '' && str_contains($numeratorSql, 'COUNT(DISTINCT r.id)'), 'The numerator must count distinct paid intros');
-$expect($numeratorSql !== '' && str_contains($numeratorSql, "o.source<>'administrator_completion'") && str_contains($numeratorSql, 'meet_participant_sessions'), 'Administrator completion must require independent attendance evidence in the numerator');
+$expect($numeratorSql !== '' && str_contains($numeratorSql, "o.source<>'administrator_completion'") && !str_contains($numeratorSql, 'meet_participant_sessions') && !str_contains($numeratorSql, 'TIMESTAMPDIFF'), 'Administrator completion must use canonical attendance evidence, not a SQL overlap interpretation, in the numerator');
 $expect($numeratorSql !== '' && str_contains($numeratorSql, "cc.state='cancelled'") && str_contains($numeratorSql, "'student_no_show'"), 'A delivered outcome followed by cancellation or no-show must leave the numerator');
 $expect($numeratorSql !== '' && str_contains($numeratorSql, 'pcc.enrolment_id=pe.id'), 'The numerator must require the case-owned canonical Enrolment');
 $expect($numeratorSql !== '' && str_contains($numeratorSql, 'pcl.booking_request_id=o.booking_request_id'), 'The numerator must link the case lesson to the same intro');

@@ -150,6 +150,111 @@ function dzn_snapshot_prep(int $requestId, int $outcomeId, string $state, ?int $
     ));
 }
 
+/**
+ * Durable Google Meet evidence for one booking occurrence: an active classroom whose
+ * schedule matches the confirmation, a conference record, and two distinct participants
+ * present for the whole class. This is independent of any intro outcome row.
+ */
+function dzn_snapshot_meet_attendance(int $confirmationId, array $slot): void {
+    $now = gmdate('Y-m-d H:i:s');
+    $classroom = dzn_snapshot_insert('meet_classrooms', array(
+        'uid' => dzn_snapshot_uid('classroom'),
+        'lesson_id' => null,
+        'schedule_version_id' => null,
+        'booking_confirmation_id' => $confirmationId,
+        'classroom_kind' => 'booking_confirmation',
+        'teacher_id' => 1,
+        'student_id' => 1,
+        'teacher_email_digest' => dzn_snapshot_hash('teacher-email'),
+        'student_email_digest' => dzn_snapshot_hash('student-email'),
+        'organizer_email' => 'owner@example.test',
+        'calendar_id' => 'owner@example.test',
+        'event_id_digest' => null,
+        'space_name' => null,
+        'meet_uri_digest' => null,
+        'conference_record_name' => null,
+        'classroom_state' => 'ready',
+        'active_slot' => 1,
+        'recording_state' => 'disabled',
+        'cohost_state' => 'verified',
+        'starts_at_utc' => $slot['start'],
+        'ends_at_utc' => $slot['end'],
+        'schedule_timezone' => 'Australia/Brisbane',
+        'version' => 1,
+        'created_at' => $now,
+        'created_by' => 1,
+        'updated_at' => $now,
+        'updated_by' => 1,
+    ));
+    $record = dzn_snapshot_insert('meet_conference_records', array(
+        'uid' => dzn_snapshot_uid('conference'),
+        'classroom_id' => $classroom,
+        'conference_record_name' => 'conferenceRecords/' . dzn_snapshot_uid('record'),
+        'space_name' => null,
+        'start_time' => $slot['start'],
+        'end_time' => $slot['end'],
+        'recording_expected' => 0,
+        'discovered_at' => $now,
+        'created_at' => $now,
+    ));
+    foreach (array('teacher', 'student') as $role) {
+        dzn_snapshot_insert('meet_participant_sessions', array(
+            'uid' => dzn_snapshot_uid('participant-session'),
+            'classroom_id' => $classroom,
+            'conference_record_id' => $record,
+            'participant_name' => ucfirst($role),
+            'participant_type' => 'signedin',
+            'participant_account_digest' => dzn_snapshot_hash('participant-' . $role),
+            'participant_session_name' => 'sessions/' . dzn_snapshot_uid('participant'),
+            'join_at_utc' => $slot['start'],
+            'leave_at_utc' => $slot['end'],
+            'observed_at' => $now,
+            'mapped_role' => $role,
+            'mapped_participant_id' => 1,
+            'mapping_state' => 'verified_booking',
+            'created_at' => $now,
+        ));
+    }
+}
+
+/** Rewrite the booking into the exact closure shape the cancellation authority writes. */
+function dzn_snapshot_cancellation(int $requestId, int $confirmationId, int $deliveryId, string $resolution = 'cancelled'): void {
+    global $wpdb;
+    $p = $wpdb->prefix . 'dzn_';
+    $now = gmdate('Y-m-d H:i:s');
+    $wpdb->update($p . 'booking_request_confirmations', array(
+        'state' => 'cancelled',
+        'version' => 4,
+        'updated_at' => $now,
+        'updated_by' => 1,
+    ), array('id' => $confirmationId));
+    $wpdb->update($p . 'booking_requests', array(
+        'lifecycle_status' => 'closed',
+        'resolution_state' => $resolution,
+        'version' => 2,
+        'updated_at' => $now,
+        'updated_by' => 1,
+    ), array('id' => $requestId));
+    dzn_snapshot_insert('booking_request_cancellations', array(
+        'uid' => dzn_snapshot_uid('cancellation'),
+        'confirmation_id' => $confirmationId,
+        'booking_request_id' => $requestId,
+        'delivery_id' => $deliveryId,
+        'teacher_id' => 1,
+        'student_id' => 1,
+        'reason_code' => $resolution === 'student_no_show' ? 'student_no_show' : 'student_request',
+        'evidence_reference_digest' => dzn_snapshot_hash('cancellation-evidence'),
+        'previous_confirmation_state' => 'confirmed',
+        'previous_delivery_state' => 'confirmed',
+        'previous_request_lifecycle' => 'closed',
+        'previous_request_resolution' => 'teacher_confirmed',
+        'cancelled_at' => $now,
+        'cancelled_by' => 1,
+        'command_key_digest' => dzn_snapshot_hash('cancellation-command'),
+        'created_at' => $now,
+    ));
+}
+
 function dzn_snapshot_identity_root(int $studentId, int $courseId): int {
     global $wpdb;
     $p = $wpdb->prefix . 'dzn_';
@@ -502,8 +607,10 @@ $case6 = dzn_snapshot_continuation_case($l6, $e6, 30, 30, dzn_snapshot_slot($tod
 $r18 = dzn_snapshot_request();
 $c18 = dzn_snapshot_confirmation($r18, $slotToday, 1018);
 
-// Conversion cohort. Every delivered provider outcome contributes to the
-// denominator unless it is automatic, rescheduled after its occurrence, or rebooked.
+// Conversion cohort. Every delivered non-automatic outcome contributes to the
+// denominator unless it is rescheduled after its occurrence, rebooked, closed by a
+// later cancellation/no-show, or linked only to a legacy Enrolment. Administrator
+// completion additionally needs independent Meet attendance evidence.
 $r7 = dzn_snapshot_request();
 $s7 = dzn_snapshot_slot($todayLocal->modify('-2 days'), '10:00:00');
 $c7 = dzn_snapshot_confirmation($r7, $s7, 1007);
@@ -596,6 +703,47 @@ $e21 = dzn_snapshot_enrolment(21, 21);
 $l21 = dzn_snapshot_lesson(0, $e21, 'introductory', 'completed', null, $r21, true);
 $case21 = dzn_snapshot_continuation_case($l21, $e21, 21, 21, $s21);
 dzn_snapshot_prep($r21, $o21, 'payment_received', $e21, $case21);
+
+// Administrator completion starts the payment workflow; it is not attendance. With no
+// Meet participant evidence it must leave both conversion counts.
+$r22 = dzn_snapshot_request();
+$s22 = dzn_snapshot_slot($todayLocal->modify('-12 days'), '10:00:00');
+$c22 = dzn_snapshot_confirmation($r22, $s22, 1022);
+dzn_snapshot_outcome($r22, $c22, 'delivered', 'administrator_completion', $nowUtc);
+
+// The same administrative source qualifies when the durable Meet evidence exists for
+// this exact occurrence, and the canonical paid lineage is complete.
+$r23 = dzn_snapshot_request();
+$s23 = dzn_snapshot_slot($todayLocal->modify('-13 days'), '10:00:00');
+$c23 = dzn_snapshot_confirmation($r23, $s23, 1023);
+dzn_snapshot_meet_attendance($c23, $s23);
+$o23 = dzn_snapshot_outcome($r23, $c23, 'delivered', 'administrator_completion', $s23['end']);
+$e23 = dzn_snapshot_enrolment(23, 23);
+$l23 = dzn_snapshot_lesson(0, $e23, 'introductory', 'completed', null, $r23, true);
+$case23 = dzn_snapshot_continuation_case($l23, $e23, 23, 23, $s23);
+dzn_snapshot_prep($r23, $o23, 'payment_received', $e23, $case23);
+
+// A delivered provider outcome followed by cancellation keeps its row, but the closure
+// rewrites the confirmation, request and cancellation ledger, so it must leave both counts.
+$r24 = dzn_snapshot_request();
+$s24 = dzn_snapshot_slot($todayLocal->modify('-14 days'), '10:00:00');
+$c24 = dzn_snapshot_confirmation($r24, $s24, 1024);
+$o24 = dzn_snapshot_outcome($r24, $c24, 'delivered', 'provider_evidence', $s24['end']);
+$e24 = dzn_snapshot_enrolment(24, 24);
+$l24 = dzn_snapshot_lesson(0, $e24, 'introductory', 'completed', null, $r24, true);
+$case24 = dzn_snapshot_continuation_case($l24, $e24, 24, 24, $s24);
+dzn_snapshot_prep($r24, $o24, 'payment_received', $e24, $case24);
+dzn_snapshot_cancellation($r24, $c24, 1024);
+
+// A legacy link through the continuation case alone must exclude the intro from both
+// counts; the preparation is deliberately absent so only the case link can match.
+$r25 = dzn_snapshot_request();
+$s25 = dzn_snapshot_slot($todayLocal->modify('-15 days'), '10:00:00');
+$c25 = dzn_snapshot_confirmation($r25, $s25, 1025);
+dzn_snapshot_outcome($r25, $c25, 'delivered', 'provider_evidence', $s25['end']);
+$e25 = dzn_snapshot_enrolment(25, 25, 'legacy_phase1', 'current', null);
+$l25 = dzn_snapshot_lesson(0, $e25, 'introductory', 'completed', null, $r25, true);
+dzn_snapshot_continuation_case($l25, $e25, 25, 25, $s25);
 
 // Active Terms and the schedule-derived fallback for a canonical Term without ends_at.
 $termEnrolments = array();
@@ -707,10 +855,10 @@ dzn_snapshot_assert($snapshot['intros']['coordination'] === 1, 'coordination cou
 dzn_snapshot_assert($snapshot['intros']['today'] === 2, 'today count');
 dzn_snapshot_assert($snapshot['intros']['active'] === 3 + $activeTodayRow, 'active count must include closed/teacher_confirmed bookings');
 dzn_snapshot_assert($snapshot['intros']['completed'] === 1, 'completed count');
-dzn_snapshot_assert($snapshot['intros']['enrolled'] === 2, 'enrolled count');
-dzn_snapshot_assert($snapshot['intros']['conversion']['denominator'] === 5, 'conversion denominator');
-dzn_snapshot_assert($snapshot['intros']['conversion']['numerator'] === 2, 'conversion numerator');
-dzn_snapshot_assert($snapshot['intros']['conversion']['percentage'] === 40, 'conversion percentage');
+dzn_snapshot_assert($snapshot['intros']['enrolled'] === 4, 'enrolled count');
+dzn_snapshot_assert($snapshot['intros']['conversion']['denominator'] === 6, 'conversion denominator');
+dzn_snapshot_assert($snapshot['intros']['conversion']['numerator'] === 3, 'conversion numerator');
+dzn_snapshot_assert($snapshot['intros']['conversion']['percentage'] === 50, 'conversion percentage');
 dzn_snapshot_assert($snapshot['intros']['not_converted'] === 3, 'not-converted remainder');
 dzn_snapshot_assert($snapshot['terms']['active'] === 10, 'active Terms include the class-replay and authority-created Terms');
 dzn_snapshot_assert($snapshot['terms']['scheduled_today'] === 3, 'scheduled today');

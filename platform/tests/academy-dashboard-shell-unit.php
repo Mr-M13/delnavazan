@@ -10,6 +10,7 @@ require dirname(__DIR__) . '/src/Core/Application/BookingAvailabilityPolicy.php'
 require dirname(__DIR__) . '/src/Core/Application/AcademyClock.php';
 require dirname(__DIR__) . '/src/Core/Application/CanonicalContinuationValidator.php';
 require dirname(__DIR__) . '/src/Core/Application/CanonicalContinuationRule.php';
+require dirname(__DIR__) . '/src/Core/Application/CanonicalAttendanceRule.php';
 require dirname(__DIR__) . '/src/Core/Application/AcademySnapshotReadService.php';
 require dirname(__DIR__) . '/src/Core/Application/AcademyTableSort.php';
 require dirname(__DIR__) . '/src/Core/Application/CanonicalStandardClassCreationService.php';
@@ -111,7 +112,9 @@ $expect(AcademySnapshotReadService::renewalState($sameDayEnd, $afterSameDayEnd)[
 
 // 5. The conversion denominator excludes automatic completion and non-delivery.
 $expect(AcademySnapshotReadService::conversionEligibleOutcome('delivered', 'provider_evidence'), 'Provider delivery evidence must qualify');
-$expect(AcademySnapshotReadService::conversionEligibleOutcome('delivered', 'administrator_completion'), 'Administrator completion is deliberate evidence');
+$expect(!AcademySnapshotReadService::conversionEligibleOutcome('delivered', 'administrator_completion'), 'Administrator completion alone must not qualify as attendance');
+$expect(AcademySnapshotReadService::conversionEligibleOutcome('delivered', 'administrator_completion', true), 'Administrator completion with independent attendance evidence may qualify');
+$expect(AcademySnapshotReadService::conversionEligibleOutcome('delivered', 'admin'), 'An administrator-recorded outcome is attendance evidence');
 $expect(!AcademySnapshotReadService::conversionEligibleOutcome('delivered', 'automatic_completion'), 'Automatic completion alone must not qualify');
 $expect(!AcademySnapshotReadService::conversionEligibleOutcome('student_no_show', 'provider_evidence'), 'A no-show must not qualify');
 $expect(!AcademySnapshotReadService::conversionEligibleOutcome('student_cancelled', 'provider_evidence'), 'A cancellation must not qualify');
@@ -265,8 +268,13 @@ $denominatorSql = $findQuery(static fn(string $sql): bool => str_contains($sql, 
 $expect($denominatorSql !== '' && str_contains($denominatorSql, 'COUNT(DISTINCT r.id)'), 'The denominator must count distinct attended intros');
 $expect($denominatorSql !== '' && str_contains($denominatorSql, "le.record_model") && str_contains($denominatorSql, 'legacy_phase1'), 'The denominator must identify the legacy Enrolment link');
 $expect($denominatorSql !== '' && str_contains($denominatorSql, 'post_intro_preparations pp'), 'A legacy-linked intro may qualify only through canonical payment lineage');
+$expect($denominatorSql !== '' && str_contains($denominatorSql, 'NOT (EXISTS') && str_contains($denominatorSql, 'OR EXISTS'), 'The denominator must negate the whole legacy predicate, not only its first link');
+$expect($denominatorSql !== '' && str_contains($denominatorSql, "o.source<>'administrator_completion'") && str_contains($denominatorSql, 'meet_participant_sessions'), 'Administrator completion must require independent attendance evidence in the denominator');
+$expect($denominatorSql !== '' && str_contains($denominatorSql, "cc.state='cancelled'") && str_contains($denominatorSql, "'student_no_show'"), 'A delivered outcome followed by cancellation or no-show must leave the denominator');
 $numeratorSql = $findQuery(static fn(string $sql): bool => str_contains($sql, "o.source<>'automatic_completion'") && str_contains($sql, 'post_intro_preparations pp') && !str_contains($sql, 'post_intro_preparations lp'));
 $expect($numeratorSql !== '' && str_contains($numeratorSql, 'COUNT(DISTINCT r.id)'), 'The numerator must count distinct paid intros');
+$expect($numeratorSql !== '' && str_contains($numeratorSql, "o.source<>'administrator_completion'") && str_contains($numeratorSql, 'meet_participant_sessions'), 'Administrator completion must require independent attendance evidence in the numerator');
+$expect($numeratorSql !== '' && str_contains($numeratorSql, "cc.state='cancelled'") && str_contains($numeratorSql, "'student_no_show'"), 'A delivered outcome followed by cancellation or no-show must leave the numerator');
 $expect($numeratorSql !== '' && str_contains($numeratorSql, 'pcc.enrolment_id=pe.id'), 'The numerator must require the case-owned canonical Enrolment');
 $expect($numeratorSql !== '' && str_contains($numeratorSql, 'pcl.booking_request_id=o.booking_request_id'), 'The numerator must link the case lesson to the same intro');
 $expect($numeratorSql !== '' && str_contains($numeratorSql, "pp.state IN ('payment_received','activated')"), 'The numerator must require received or activated payment');

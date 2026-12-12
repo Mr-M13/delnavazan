@@ -362,6 +362,8 @@ jobs:
           php platform/tests/admin-dashboard-finance-classroom-contract.php
           php platform/tests/admin-overview-completion-contract.php
           php platform/tests/academy-tab-contract.php
+          php platform/tests/academy-dashboard-shell-contract.php
+          php platform/tests/academy-dashboard-shell-unit.php
           php platform/tests/finance-monthly-activity-unit.php
           php platform/tests/livekit-administrator-classroom-unit.php
           php platform/tests/academy-pipeline-stage-unit.php
@@ -444,6 +446,9 @@ jobs:
 
       - name: Check every call site resolves to a declared method
         run: php docs/audits/tools/method-call-check.php --root=platform/src
+
+      - name: Run Academy timezone conversion unit
+        run: node platform/tests/academy-timezone-unit.js
 
       - name: Run homepage footer/pricing background contract
         run: php platform/tests/homepage-footer-pricing-background-contract.php
@@ -728,6 +733,35 @@ jobs:
           DZN_RUNTIME_STATE_DIR: /tmp/dzn-catalogue-runtime
           DZN_COMPOSE_PROJECT: dzn-catalogue-runtime
           DZN_WP_PORT: 18084
+        run: platform/runtime/bin/destroy.sh YES || true
+
+  academy-snapshot-runtime:
+    name: Academy snapshot runtime
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Preload disposable runtime images
+        run: |
+          docker pull mariadb:11.4
+          docker pull wordpress:php8.3-apache
+          docker pull wordpress:cli-php8.3
+      - name: Run disposable Academy snapshot and replay regression
+        env:
+          DZN_RUNTIME_STATE_DIR: /tmp/dzn-academy-snapshot-runtime
+          DZN_COMPOSE_PROJECT: dzn-academy-snapshot-runtime
+          DZN_WP_PORT: 18100
+        run: platform/runtime/bin/run-academy-snapshot-runtime.sh
+      - name: Dispose runtime
+        if: always()
+        env:
+          DZN_RUNTIME_STATE_DIR: /tmp/dzn-academy-snapshot-runtime
+          DZN_COMPOSE_PROJECT: dzn-academy-snapshot-runtime
+          DZN_WP_PORT: 18100
         run: platform/runtime/bin/destroy.sh YES || true
 
   god-mode-runtime:

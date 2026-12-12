@@ -53,13 +53,13 @@ final class AcademyTabReadService {
     }
 
     /**
-     * The three introduction sections, each sorted newest first. Submitted requests
-     * still waiting for acceptance or a Teacher answer join New introductions, because
-     * they are unbooked work rather than history.
+     * The three introduction sections. With no allowlisted sort they remain newest
+     * first; a requested sort is applied to the complete classified section, never to
+     * a pre-classification page.
      *
      * @return array{booked:list<array<string,mixed>>,completed:list<array<string,mixed>>,past:list<array<string,mixed>>,counts:array{booked:int,completed:int,past:int}}
      */
-    public function intros(int $limit = 300): array {
+    public function intros(int $limit = 300, string $sort = '', string $direction = 'asc'): array {
         if (!$this->canReadIntros()) throw new \RuntimeException('Unauthorized');
         $rows = array_merge($this->introRows($limit), $this->awaitingRows($limit));
         $now = gmdate('Y-m-d H:i:s');
@@ -76,7 +76,10 @@ final class AcademyTabReadService {
             $row['stage'] = self::stage($row, $now);
             $sections[$bucket][] = $row;
         }
-        foreach ($sections as &$section) self::sortNewestFirst($section);
+        foreach ($sections as &$section) {
+            if ($sort !== '') $section = AcademyTableSort::sort($section, $sort, $direction, 'intro');
+            else self::sortNewestFirst($section);
+        }
         unset($section);
         return $sections + array('counts' => array(
             'booked' => count($sections['booked']),
@@ -90,7 +93,7 @@ final class AcademyTabReadService {
      *
      * @return list<array<string,mixed>>
      */
-    public function enrolments(int $limit = 300): array {
+    public function enrolments(int $limit = 300, string $sort = '', string $direction = 'asc'): array {
         if (!$this->canReadEnrolments()) throw new \RuntimeException('Unauthorized');
         global $wpdb;
         $p = $wpdb->prefix . 'dzn_';
@@ -179,6 +182,7 @@ final class AcademyTabReadService {
                 'classes' => $classes[$id] ?? array(),
             );
         }
+        if ($sort !== '') $enrolments = AcademyTableSort::sort($enrolments, $sort, $direction, 'enrolment');
         return $enrolments;
     }
 

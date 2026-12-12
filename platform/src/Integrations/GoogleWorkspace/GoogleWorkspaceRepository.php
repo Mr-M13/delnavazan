@@ -310,6 +310,10 @@ final class GoogleWorkspaceRepository {
         if($startedAfter!==null)$args[]=$startedAfter;
         return $this->row("SELECT * FROM {$this->p}meet_conference_records WHERE classroom_id=%d".$suffix." ORDER BY id DESC LIMIT 1",...$args);
     }
+    /** @return list<object> every retained conference record for one classroom, oldest first. */
+    public function conferenceRecordsForClassroom(int $classroomId):array{
+        return $this->rows("SELECT * FROM {$this->p}meet_conference_records WHERE classroom_id=%d ORDER BY start_time,id",$classroomId);
+    }
     public function insertConferenceRecord(array $data):int{return $this->insert('meet_conference_records',$data);}
     public function updateConferenceRecord(int $id,array $data,array $where):int{return $this->update('meet_conference_records',$data,array_merge(array('id'=>$id),$where));}
 

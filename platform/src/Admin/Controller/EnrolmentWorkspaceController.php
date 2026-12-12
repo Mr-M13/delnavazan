@@ -16,6 +16,7 @@ use Delnavazan\Platform\Core\Application\CanonicalLessonAuthorityService;
 use Delnavazan\Platform\Core\Application\CanonicalLessonDeliveryService;
 use Delnavazan\Platform\Core\Application\CanonicalLessonScheduleReadService;
 use Delnavazan\Platform\Core\Application\CanonicalLessonScheduleService;
+use Delnavazan\Platform\Core\Application\CanonicalStandardClassCreationService;
 use Delnavazan\Platform\Core\Application\CanonicalTermAuthorityService;
 use Delnavazan\Platform\Core\Application\CatalogueService;
 use Delnavazan\Platform\Core\Application\CoordinationCaseService;
@@ -621,7 +622,8 @@ final class EnrolmentWorkspaceController {
                     'local_wall_date' => sanitize_text_field((string) ($post['local_wall_date'] ?? '')),
                     'local_wall_time' => $wallTime,
                     'evidence_reference' => $evidenceReference,
-                    'evidence_at' => gmdate('Y-m-d H:i:s'),
+                    'evidence_at' => sanitize_text_field((string) ($post['evidence_at'] ?? '')) ?: gmdate('Y-m-d H:i:s'),
+                    'duration_minutes' => absint($post['duration_minutes'] ?? 0) ?: null,
                 );
                 if ($recordModel === 'legacy_phase1') {
                     self::requireCap('dzn_manage_lessons');
@@ -669,23 +671,23 @@ final class EnrolmentWorkspaceController {
                 self::requireCap('dzn_manage_canonical_lessons');
                 self::requireCap('dzn_manage_canonical_lesson_schedules');
                 if ($assignmentId < 1) throw new \InvalidArgumentException('Choose an active Enrolment with a current Term and assigned Teacher');
-                $created = (new CanonicalLessonAuthorityService())->createStandard($termId, $assignmentId, array(
-                    'evidence_channel' => 'staff_record',
-                    'evidence_reference' => $evidenceReference,
-                    'evidence_at' => gmdate('Y-m-d H:i:s'),
-                ), $idempotency);
-                $lessonId = (int) $created['lesson_id'];
-                try {
-                    (new CanonicalLessonScheduleService())->schedule($lessonId, $assignmentId, array_merge($scheduleInput, array(
-                        'duration_minutes' => absint($post['duration_minutes'] ?? 0) ?: null,
-                        'reason_code' => 'manual_standard_creation',
-                        'evidence_channel' => 'staff_record',
-                    )), $idempotency . '-schedule');
-                } catch (\Throwable $scheduleError) {
+                $created = (new CanonicalStandardClassCreationService())->create(
+                    $termId,
+                    $assignmentId,
+                    $scheduleInput,
+                    $idempotency,
+                    $evidenceReference,
+                    (string) ($scheduleInput['evidence_at'] ?? '')
+                );
+                if (empty($created['scheduled'])) {
                     // The canonical Lesson is already durable. Keep it visible and unscheduled so
                     // the operator can choose another time instead of creating a duplicate class.
-                    error_log('[Delnavazan enrolment workspace] create_standard_schedule ' . get_class($scheduleError) . ' ' . $scheduleError->getMessage());
-                    return 'Standard class created, but the requested time was refused. ' . self::safeMessage($scheduleError) . ' Open the class and schedule it from the class record; the allocation is retained.';
+                    $scheduleError = (string) ($created['schedule_error'] ?? '');
+                    $scheduleClass = (string) ($created['schedule_error_class'] ?? 'RuntimeException');
+                    error_log('[Delnavazan enrolment workspace] create_standard_schedule ' . $scheduleClass . ' ' . $scheduleError);
+                    return 'Standard class created, but the requested time was refused. '
+                        . ucfirst(CanonicalStandardClassCreationService::scheduleRefusalSentence($scheduleError))
+                        . ' Open the class and schedule it from the class record; the allocation is retained.';
                 }
                 return 'Standard class created and scheduled through the canonical lesson and schedule authorities.';
             default:

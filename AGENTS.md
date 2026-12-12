@@ -268,7 +268,13 @@ is optional strict parity. Docker is required only for the runtime suites.
   total-override commands — Cancel, Reschedule and Allocate — which write the normal cancellation,
   reschedule notification and Teacher-allocation records in the background and never hand the
   operator to another screen. That surface is covered by
-  `php platform/tests/academy-tab-contract.php`. That bundle's
+  `php platform/tests/academy-tab-contract.php`. The dashboard shell above it — the live
+  Academy/Teacher clocks, the aggregate snapshot, the four quick-action dialogs and allowlisted
+  sorting — is covered by `php platform/tests/academy-dashboard-shell-contract.php` and
+  `php platform/tests/academy-dashboard-shell-unit.php`. The timezone conversion is covered by
+  `node platform/tests/academy-timezone-unit.js`; the snapshot SQL and the Create Term/Class replay
+  paths run against MariaDB through `platform/runtime/bin/run-academy-snapshot-runtime.sh` in the
+  `Academy snapshot runtime` job. That bundle's
   clock is covered by `php platform/tests/admin-overview-dual-timezone-unit.php`: the saved Academy
   timezone policy is the dominant clock, the learner's own slot timezone is shown beneath it, and an
   unsaved or invalid policy never becomes the policy default. One resolver, `AcademyClock`, is the
@@ -286,6 +292,9 @@ is optional strict parity. Docker is required only for the runtime suites.
   with the CI images `mariadb:11.4`, `wordpress:php8.3-apache` and `wordpress:cli-php8.3`.
   The booking slot conflict suite also proves that two valid reschedules send Calendar revisions
   in version order and that Teacher availability covers the introductory buffer.
+  The `Academy snapshot runtime` job runs
+  `platform/runtime/bin/run-academy-snapshot-runtime.sh` against disposable MariaDB/WordPress to
+  execute the Academy snapshot SQL and verify the Create Term and Create Class replay paths.
   The `booking-stress-runtime` job provisions a disposable stack with
   `platform/runtime/bin/reset-disposable.sh`, then runs
   `platform/runtime/bin/run-booking-engine-stress.sh`: scenarios A–G plus the 2–100 worker

@@ -118,7 +118,7 @@ final class EnrolmentWorkspaceView {
         }
         echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-create-intro__form" data-dzn-standard-class>';
         wp_nonce_field(EnrolmentWorkspaceController::ACTION);
-        echo '<input type="hidden" name="action" value="' . esc_attr(EnrolmentWorkspaceController::ACTION) . '"><input type="hidden" name="operation" value="create_standard_class"><input type="hidden" name="idempotency_key" value="' . esc_attr(wp_generate_uuid4()) . '">';
+        echo '<input type="hidden" name="action" value="' . esc_attr(EnrolmentWorkspaceController::ACTION) . '"><input type="hidden" name="operation" value="create_standard_class"><input type="hidden" name="idempotency_key" value="' . esc_attr(wp_generate_uuid4()) . '"><input type="hidden" name="evidence_at" value="' . esc_attr(gmdate('Y-m-d H:i:s')) . '">';
         echo '<p><label>Enrolment<select name="term_assignment" required data-dzn-standard-enrolment><option value="">Choose an active Enrolment</option>';
         foreach ($enrolments as $enrolment) {
             $label = trim(implode(' · ', array_filter(array((string) $enrolment->student_name, (string) $enrolment->course_name, (string) ($enrolment->term_reference ?: 'Term'), (string) $enrolment->teacher_name, (string) $enrolment->record_model === 'legacy_phase1' ? 'Historical' : ''))));

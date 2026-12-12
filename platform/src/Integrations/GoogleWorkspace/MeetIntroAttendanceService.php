@@ -27,13 +27,15 @@ final class MeetIntroAttendanceService {
         private ?PostIntroRepository $postIntro=null,
         private ?CanonicalAttendanceRepository $identities=null,
         private ?PostIntroPreparationService $preparation=null,
-        private ?MeetAlertService $alerts=null
+        private ?MeetAlertService $alerts=null,
+        private ?IntroAttendanceEvidenceService $evidence=null
     ){
         $this->repository??=new GoogleWorkspaceRepository();
         $this->postIntro??=new PostIntroRepository();
         $this->identities??=new CanonicalAttendanceRepository();
         $this->preparation??=new PostIntroPreparationService();
         $this->alerts??=new MeetAlertService($this->repository);
+        $this->evidence??=new IntroAttendanceEvidenceService($this->repository,$this->identities);
     }
 
     /**
@@ -65,8 +67,8 @@ final class MeetIntroAttendanceService {
             if((string)$classroom->starts_at_utc!==(string)$confirmation->starts_at_utc||(string)$classroom->ends_at_utc!==(string)$confirmation->ends_at_utc){
                 return array('state'=>'classroom_schedule_stale','retry'=>false);
             }
-            $record=$this->repository->conferenceRecordForClassroom((int)$classroom->id);
-            if(!$record)return array('state'=>'conference_record_required','retry'=>false);
+            $records=$this->evidence->recordsForOccurrence($classroom,$confirmation);
+            if($records===array())return array('state'=>'conference_record_required','retry'=>false);
             $existing=$this->postIntro->outcomeByBooking((int)$confirmation->booking_request_id);
             if($existing){
                 $this->clearAlerts((int)$classroom->id);
@@ -90,7 +92,7 @@ final class MeetIntroAttendanceService {
                 );
                 return array('state'=>'liaison_unresolved','retry'=>true);
             }
-            $assessment=$this->assess($classroom,$confirmation,(int)$record->id);
+            $assessment=$this->assess($confirmation,$records);
             if(empty($assessment['eligible']))return array('state'=>'not_eligible','retry'=>false,'assessment'=>$assessment);
             if(!ProviderEvidenceSystemActor::isConfigured()){
                 $this->alerts->raise(
@@ -111,7 +113,7 @@ final class MeetIntroAttendanceService {
                 'occurrence_end_utc'=>(string)$confirmation->ends_at_utc,
                 'participant_roles'=>array('teacher','student'),
                 'classroom_id'=>(int)$classroom->id,
-                'conference_record_id'=>(int)($record->id??0),
+                'conference_record_id'=>(int)($assessment['primary_record_id']??0),
                 'session_count'=>(int)($assessment['session_count']??0),
                 'segments'=>(array)($assessment['segments']??array()),
             );
@@ -154,25 +156,14 @@ final class MeetIntroAttendanceService {
      * Presence-based introductory assessment: two or more participants other than the
      * organizer/liaison, simultaneously present for the locked threshold inside the class window.
      * Identity is not required; it only labels a participant when a verified mapping exists.
+     * The occurrence-bound records and reconnect-aware presence come from the shared evidence
+     * service, so automatic settlement and the Academy snapshot cannot disagree.
+     *
+     * @param list<object> $records
      */
-    private function assess(object $classroom,object $confirmation,int $conferenceRecordId):array{
-        $sessions=$this->repository->participantSessionsForClassroom((int)$classroom->id);
-        $participants=array();$counted=0;
-        $liaison=array_flip($this->identities->liaisonDigests(self::PROVIDER));
-        foreach($sessions as $row){
-            // A rescheduled classroom may retain sessions from an earlier conference record. Only
-            // the record reconciled for this exact occurrence may contribute.
-            if((int)($row->conference_record_id??0)!==$conferenceRecordId)continue;
-            $counted++;
-            $digest=(string)($row->participant_account_digest??'');
-            if($digest!==''&&isset($liaison[$digest]))continue;
-            $key=$digest!==''?$digest:'session:'.(string)($row->participant_session_name??$row->id);
-            $participants[$key][]=array(
-                'join_at_utc'=>(string)($row->join_at_utc??''),
-                'leave_at_utc'=>$row->leave_at_utc===null?null:(string)$row->leave_at_utc,
-            );
-        }
-        $assessment=CanonicalAttendanceRule::presence($participants,(string)$confirmation->starts_at_utc,(string)$confirmation->ends_at_utc);
+    private function assess(object $confirmation,array $records):array{
+        $assessed=$this->evidence->assessmentForRecords($confirmation,$records);
+        $assessment=$assessed['assessment'];
         $anomalies=array();
         if($assessment['participants']<CanonicalAttendanceRule::MIN_PARTICIPANTS)$anomalies[]='participants_below_two';
         elseif($assessment['seconds']<CanonicalAttendanceRule::THRESHOLD_SECONDS)$anomalies[]='presence_below_threshold';
@@ -180,7 +171,8 @@ final class MeetIntroAttendanceService {
             $reason=(string)($excluded['reason']??'');
             if(in_array($reason,array(CanonicalAttendanceRule::EXCLUDED_IMPOSSIBLE_INTERVAL,CanonicalAttendanceRule::EXCLUDED_OPEN_INTERVAL,CanonicalAttendanceRule::EXCLUDED_INVALID_INTERVAL),true))$anomalies[]=$reason;
         }
-        $assessment['session_count']=$counted;
+        $assessment['session_count']=$assessed['session_count'];
+        $assessment['primary_record_id']=$assessed['primary_record_id'];
         $assessment['anomalies']=array_values(array_unique($anomalies));
         return $assessment;
     }

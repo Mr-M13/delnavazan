@@ -206,7 +206,7 @@ final class IntroAttendanceEvidenceService {
             "SELECT *
                FROM {$p}meet_classrooms
               WHERE booking_confirmation_id IN ({$in}) AND active_slot=1",
-            ...array_values($confirmationsById)
+            ...array_keys($confirmationsById)
         ));
         if(!is_array($classrooms))$classrooms=array();
         $this->assertQueryClean($wpdb);
@@ -292,7 +292,6 @@ final class IntroAttendanceEvidenceService {
                 (string)$confirmation->ends_at_utc,
                 $liaison
             );
-            fwrite(STDERR, 'SVC conf=' . $confirmationId . ' req=' . (int)$confirmation->booking_request_id . ' class=' . (int)$classroom->id . ' records=' . count($sessionsByConference) . ' eligible=' . (int)($assessment['eligible'] ?? 0) . ' seconds=' . (int)($assessment['seconds'] ?? 0) . ' participants=' . (int)($assessment['participants'] ?? 0) . "\n");
             if(!empty($assessment['eligible']))$eligible[$confirmationId]=true;
         }
         return $eligible;

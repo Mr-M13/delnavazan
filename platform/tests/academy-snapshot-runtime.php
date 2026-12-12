@@ -22,7 +22,6 @@ use Delnavazan\Platform\Core\Application\AcademySnapshotReadService;
 use Delnavazan\Platform\Core\Application\CanonicalAttendanceRule;
 use Delnavazan\Platform\Core\Application\CanonicalStandardClassCreationService;
 use Delnavazan\Platform\Core\Application\ProviderEvidenceSystemActor;
-use Delnavazan\Platform\Integrations\GoogleWorkspace\IntroAttendanceEvidenceService;
 use Delnavazan\Platform\Integrations\GoogleWorkspace\MeetIntroAttendanceService;
 
 global $wpdb;
@@ -1029,11 +1028,6 @@ $termReplayCount = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p
 dzn_snapshot_assert($termReplayCount === 1, 'a Term replay must not create a second Term');
 
 // Execute the real snapshot SQL.
-$debugCandidates = $wpdb->get_col("SELECT DISTINCT o.confirmation_id FROM {$p}booking_request_intro_outcomes o INNER JOIN {$p}booking_requests r ON r.id=o.booking_request_id WHERE r.privacy_erased_at IS NULL AND o.outcome='delivered' AND o.source='administrator_completion'");
-$debugEligible = (new IntroAttendanceEvidenceService())->eligibleConfirmationIds($debugCandidates);
-$debugRescheduled = $wpdb->get_col("SELECT DISTINCT aggregate_id FROM {$p}platform_audit_events WHERE aggregate_type='booking_request' AND event_type='booking_request.intro_rescheduled'");
-$debugRows = $wpdb->get_results("SELECT c.id,c.booking_request_id,c.state,c.starts_at_utc,c.ends_at_utc,mc.id classroom_id,mc.active_slot,mc.classroom_state,mc.lesson_id,mc.starts_at_utc classroom_start,mc.ends_at_utc classroom_end,(SELECT COUNT(*) FROM {$p}meet_conference_records r WHERE r.classroom_id=mc.id) records,(SELECT COUNT(*) FROM {$p}meet_participant_sessions s INNER JOIN {$p}meet_conference_records r2 ON r2.id=s.conference_record_id WHERE r2.classroom_id=mc.id) sessions FROM {$p}booking_request_confirmations c LEFT JOIN {$p}meet_classrooms mc ON mc.booking_confirmation_id=c.id AND mc.active_slot=1 WHERE c.id IN (" . implode(',', array_map('intval', $debugCandidates)) . ")");
-fwrite(STDERR, 'DEBUG admin candidates=' . json_encode($debugCandidates) . ' eligible=' . json_encode($debugEligible) . ' rescheduled=' . json_encode($debugRescheduled) . ' rows=' . json_encode($debugRows) . "\n");
 $snapshot = (new AcademySnapshotReadService())->snapshot($now);
 $activeTodayRow = $slotToday['end'] >= $nowUtc ? 1 : 0;
 dzn_snapshot_assert($snapshot['intros']['coordination'] === 1, 'coordination count');

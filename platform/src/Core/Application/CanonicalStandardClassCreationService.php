@@ -18,9 +18,9 @@ final class CanonicalStandardClassCreationService {
 
     /**
      * @param array<string,mixed> $scheduleInput
-     * @return array{lesson_id:int,scheduled:bool,created:bool,schedule_error?:string}
+     * @return array{lesson_id:int,scheduled:bool,created:bool,schedule_error?:string,schedule_error_class?:string}
      */
-    public function create(int $termId, int $assignmentId, array $scheduleInput, string $idempotencyKey, string $evidenceReference): array {
+    public function create(int $termId, int $assignmentId, array $scheduleInput, string $idempotencyKey, string $evidenceReference, ?string $evidenceAt = null): array {
         foreach (self::CAPABILITIES as $capability) {
             if (!current_user_can($capability)) throw new \RuntimeException('Unauthorized');
         }
@@ -31,11 +31,14 @@ final class CanonicalStandardClassCreationService {
         }
         $evidenceReference = trim($evidenceReference);
         if ($evidenceReference === '') $evidenceReference = 'manual-standard-class';
+        $evidenceAt = trim((string) $evidenceAt);
+        if ($evidenceAt === '') $evidenceAt = gmdate('Y-m-d H:i:s');
+        $scheduleInput['evidence_at'] = $evidenceAt;
 
         $created = (new CanonicalLessonAuthorityService())->createStandard($termId, $assignmentId, array(
             'evidence_channel' => 'staff_record',
             'evidence_reference' => $evidenceReference,
-            'evidence_at' => gmdate('Y-m-d H:i:s'),
+            'evidence_at' => $evidenceAt,
         ), $idempotencyKey);
         $lessonId = (int) ($created['lesson_id'] ?? 0);
         if ($lessonId < 1) throw new \RuntimeException('The standard class was not created.');

@@ -622,7 +622,7 @@ final class EnrolmentWorkspaceController {
                     'local_wall_date' => sanitize_text_field((string) ($post['local_wall_date'] ?? '')),
                     'local_wall_time' => $wallTime,
                     'evidence_reference' => $evidenceReference,
-                    'evidence_at' => gmdate('Y-m-d H:i:s'),
+                    'evidence_at' => sanitize_text_field((string) ($post['evidence_at'] ?? '')) ?: gmdate('Y-m-d H:i:s'),
                     'duration_minutes' => absint($post['duration_minutes'] ?? 0) ?: null,
                 );
                 if ($recordModel === 'legacy_phase1') {
@@ -676,7 +676,8 @@ final class EnrolmentWorkspaceController {
                     $assignmentId,
                     $scheduleInput,
                     $idempotency,
-                    $evidenceReference
+                    $evidenceReference,
+                    (string) ($scheduleInput['evidence_at'] ?? '')
                 );
                 if (empty($created['scheduled'])) {
                     // The canonical Lesson is already durable. Keep it visible and unscheduled so

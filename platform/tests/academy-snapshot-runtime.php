@@ -20,7 +20,6 @@ use Delnavazan\Platform\Core\Application\AcademyClock;
 use Delnavazan\Platform\Core\Application\AcademyQuickActionService;
 use Delnavazan\Platform\Core\Application\AcademySnapshotReadService;
 use Delnavazan\Platform\Core\Application\CanonicalStandardClassCreationService;
-use Delnavazan\Platform\Core\Application\CanonicalTermIdempotency;
 
 global $wpdb;
 $p = $wpdb->prefix . 'dzn_';
@@ -135,7 +134,7 @@ function dzn_snapshot_outcome(int $requestId, int $confirmationId, string $outco
     ));
 }
 
-function dzn_snapshot_prep(int $requestId, int $outcomeId, string $state, ?int $enrolmentId = null): int {
+function dzn_snapshot_prep(int $requestId, int $outcomeId, string $state, ?int $enrolmentId = null, ?int $continuationCaseId = null): int {
     $now = gmdate('Y-m-d H:i:s');
     return dzn_snapshot_insert('post_intro_preparations', array(
         'uid' => dzn_snapshot_uid('prep'),
@@ -144,15 +143,118 @@ function dzn_snapshot_prep(int $requestId, int $outcomeId, string $state, ?int $
         'student_id' => 1,
         'teacher_id' => 1,
         'enrolment_id' => $enrolmentId,
+        'continuation_case_id' => $continuationCaseId,
         'state' => $state,
         'created_at' => $now,
         'updated_at' => $now,
     ));
 }
 
-function dzn_snapshot_enrolment(int $studentId, int $courseId, string $model = 'canonical_student_course_v1', string $lifecycle = 'current', ?int $applicable = 1): int {
+function dzn_snapshot_identity_root(int $studentId, int $courseId): int {
+    global $wpdb;
+    $p = $wpdb->prefix . 'dzn_';
+    $existing = $wpdb->get_var($wpdb->prepare(
+        "SELECT id FROM {$p}enrolment_identity_roots WHERE student_id=%d AND course_id=%d",
+        $studentId,
+        $courseId
+    ));
+    if ($existing) return (int) $existing;
+    return dzn_snapshot_insert('enrolment_identity_roots', array(
+        'student_id' => $studentId,
+        'course_id' => $courseId,
+        'created_at' => gmdate('Y-m-d H:i:s'),
+        'created_by' => 1,
+    ));
+}
+
+function dzn_snapshot_accepted_arrangement(int $bookingRequestId, int $studentId, int $courseId, int $seed): int {
+    $now = gmdate('Y-m-d H:i:s');
+    return dzn_snapshot_insert('accepted_service_arrangements', array(
+        'uid' => dzn_snapshot_uid('arrangement'),
+        'reference_code' => null,
+        'booking_request_id' => $bookingRequestId,
+        'coordination_case_id' => $seed * 100 + 7,
+        'proposal_family_id' => $seed * 100 + 1,
+        'proposal_option_id' => $seed * 100 + 2,
+        'proposal_version_id' => $seed * 100 + 3,
+        'provisional_acceptance_event_id' => $seed * 100 + 4,
+        'student_id' => $studentId,
+        'teacher_id' => 1,
+        'family_uid' => dzn_snapshot_uid('family'),
+        'option_uid' => dzn_snapshot_uid('option'),
+        'version_uid' => dzn_snapshot_uid('version'),
+        'version_number' => 1,
+        'version_fingerprint' => dzn_snapshot_hash('version-fingerprint'),
+        'prospective_subject_ref' => 'fixture:' . $seed,
+        'course_id' => $courseId,
+        'unresolved_course_spec' => null,
+        'delivery_mode' => 'online',
+        'location_scope' => 'online',
+        'frequency_per_week' => 1,
+        'expected_duration_minutes' => 45,
+        'schedule_constraints' => '',
+        'commencement_window_start' => $now,
+        'commencement_window_end' => gmdate('Y-m-d H:i:s', strtotime($now . ' UTC') + 30 * 86400),
+        'timezone' => 'Australia/Brisbane',
+        'conditions_code' => null,
+        'arrangement_fingerprint' => dzn_snapshot_hash('arrangement-fingerprint'),
+        'identity_resolution_event_id' => $seed * 100 + 5,
+        'identity_resolution_sequence' => 1,
+        'capacity_classification_id' => $seed * 100 + 6,
+        'capacity_classification' => 'standard',
+        'authority_route' => 'fixture',
+        'accepting_wordpress_user_id' => 1,
+        'principal_link_id' => null,
+        'principal_link_version' => null,
+        'guardian_grant_id' => null,
+        'guardian_grant_version' => null,
+        'confirmation_value' => 'confirmed',
+        'confirmation_channel' => 'staff_record',
+        'confirmation_evidence_reference' => dzn_snapshot_hash('arrangement-evidence'),
+        'confirmed_at' => $now,
+        'accepted_at' => $now,
+        'accepted_by' => 1,
+        'command_key_digest' => dzn_snapshot_hash('arrangement-command-key'),
+        'command_payload_digest' => dzn_snapshot_hash('arrangement-command-payload'),
+        'created_at' => $now,
+        'created_by' => 1,
+    ));
+}
+
+function dzn_snapshot_continuation_case(int $introLessonId, int $enrolmentId, int $studentId, int $courseId, array $slot): int {
+    $now = gmdate('Y-m-d H:i:s');
+    return dzn_snapshot_insert('canonical_continuation_cases', array(
+        'uid' => dzn_snapshot_uid('case'),
+        'reference_code' => null,
+        'intro_lesson_id' => $introLessonId,
+        'intro_schedule_version_id' => 0,
+        'intro_starts_at_utc' => $slot['start'],
+        'intro_ends_at_utc' => $slot['end'],
+        'intro_timezone' => 'Australia/Brisbane',
+        'intro_local_wall_date' => $slot['local_date'],
+        'intro_local_wall_time' => $slot['local_time'],
+        'student_id' => $studentId,
+        'teacher_id' => 1,
+        'course_id' => $courseId,
+        'enrolment_id' => $enrolmentId,
+        'teacher_assignment_id' => null,
+        'accepted_service_arrangement_id' => null,
+        'rule_version' => 'canonical_continuation_v1',
+        'current_decision' => 'continue_with_teacher',
+        'decision_at' => $now,
+        'case_version' => 1,
+        'latest_decision_id' => null,
+        'created_at' => $now,
+        'created_by' => 1,
+        'updated_at' => $now,
+        'updated_by' => 1,
+    ));
+}
+
+function dzn_snapshot_enrolment(int $studentId, int $courseId, string $model = 'canonical_student_course_v1', string $lifecycle = 'current', ?int $applicable = 1, ?int $acceptedServiceArrangementId = null): int {
     $now = gmdate('Y-m-d H:i:s');
     $legacy = $model === 'legacy_phase1';
+    if (!$legacy) dzn_snapshot_identity_root($studentId, $courseId);
     return dzn_snapshot_insert('enrolments', array(
         'uid' => dzn_snapshot_uid('enrolment'),
         'reference_code' => null,
@@ -174,6 +276,7 @@ function dzn_snapshot_enrolment(int $studentId, int $courseId, string $model = '
         'record_model' => $model,
         'lifecycle_state' => $legacy ? null : $lifecycle,
         'applicable_slot' => $legacy ? null : $applicable,
+        'accepted_service_arrangement_id' => $legacy ? null : $acceptedServiceArrangementId,
     ));
 }
 
@@ -388,37 +491,12 @@ dzn_snapshot_insert('booking_allocation_offers', array(
 ));
 
 // A converted normal booking: a current canonical continuation case linked through
-// its introductory lesson must remove it from Active and Today.
+// its introductory lesson must remove it from Active (Today remains a schedule count).
 $r6 = dzn_snapshot_request('closed', 'teacher_confirmed', 30);
 $c6 = dzn_snapshot_confirmation($r6, dzn_snapshot_slot($todayLocal, '11:00:00'), 1006);
 $e6 = dzn_snapshot_enrolment(30, 30);
 $l6 = dzn_snapshot_lesson(0, $e6, 'introductory', 'completed', null, $r6, true);
-dzn_snapshot_insert('canonical_continuation_cases', array(
-    'uid' => dzn_snapshot_uid('case'),
-    'reference_code' => null,
-    'intro_lesson_id' => $l6,
-    'intro_schedule_version_id' => 0,
-    'intro_starts_at_utc' => $slotToday['start'],
-    'intro_ends_at_utc' => $slotToday['end'],
-    'intro_timezone' => 'Australia/Brisbane',
-    'intro_local_wall_date' => $slotToday['local_date'],
-    'intro_local_wall_time' => $slotToday['local_time'],
-    'student_id' => 30,
-    'teacher_id' => 1,
-    'course_id' => 30,
-    'enrolment_id' => $e6,
-    'teacher_assignment_id' => null,
-    'accepted_service_arrangement_id' => null,
-    'rule_version' => 'canonical_continuation_v1',
-    'current_decision' => 'continue_with_teacher',
-    'decision_at' => $nowUtc,
-    'case_version' => 1,
-    'latest_decision_id' => null,
-    'created_at' => $nowUtc,
-    'created_by' => 1,
-    'updated_at' => $nowUtc,
-    'updated_by' => 1,
-));
+$case6 = dzn_snapshot_continuation_case($l6, $e6, 30, 30, dzn_snapshot_slot($todayLocal, '11:00:00'));
 
 // Today-only closed/teacher_confirmed booking.
 $r18 = dzn_snapshot_request();
@@ -442,7 +520,9 @@ $s12 = dzn_snapshot_slot($todayLocal->modify('-3 days'), '10:00:00');
 $c12 = dzn_snapshot_confirmation($r12, $s12, 1012);
 $o12 = dzn_snapshot_outcome($r12, $c12, 'delivered', 'provider_evidence', $s12['end']);
 $e12 = dzn_snapshot_enrolment(12, 12);
-dzn_snapshot_prep($r12, $o12, 'payment_received', $e12);
+$l12 = dzn_snapshot_lesson(0, $e12, 'introductory', 'completed', null, $r12, true);
+$case12 = dzn_snapshot_continuation_case($l12, $e12, 12, 12, $s12);
+dzn_snapshot_prep($r12, $o12, 'payment_received', $e12, $case12);
 
 $r17 = dzn_snapshot_request();
 $s17 = dzn_snapshot_slot($todayLocal->modify('-5 days'), '10:00:00');
@@ -450,6 +530,16 @@ $c17 = dzn_snapshot_confirmation($r17, $s17, 1017);
 $o17 = dzn_snapshot_outcome($r17, $c17, 'delivered', 'provider_evidence', $s17['end']);
 $e17 = dzn_snapshot_enrolment(17, 17, 'legacy_phase1', 'current', null);
 dzn_snapshot_prep($r17, $o17, 'payment_received', $e17);
+
+// A paid preparation pointing at an unrelated canonical Enrolment: the intro stays
+// in the denominator as attended, but the missing same-intro case lineage keeps it
+// out of the numerator.
+$r19 = dzn_snapshot_request();
+$s19 = dzn_snapshot_slot($todayLocal->modify('-11 days'), '10:00:00');
+$c19 = dzn_snapshot_confirmation($r19, $s19, 1019);
+$o19 = dzn_snapshot_outcome($r19, $c19, 'delivered', 'provider_evidence', $s19['end']);
+$e19 = dzn_snapshot_enrolment(19, 19);
+dzn_snapshot_prep($r19, $o19, 'payment_received', $e19);
 
 $r13 = dzn_snapshot_request();
 $s13 = dzn_snapshot_slot($todayLocal->modify('-6 days'), '10:00:00');
@@ -465,7 +555,19 @@ $r15 = dzn_snapshot_request();
 $s15 = dzn_snapshot_slot($todayLocal->modify('-8 days'), '10:00:00');
 $c15 = dzn_snapshot_confirmation($r15, $s15, 1015);
 dzn_snapshot_outcome($r15, $c15, 'delivered', 'provider_evidence', $s15['end']);
-dzn_snapshot_audit($r15, 'booking_request.intro_rescheduled', $now->modify('-7 days')->format('Y-m-d H:i:s'));
+// A real reschedule updates the same confirmation in place. The old outcome's
+// occurred_at still names the old occurrence end, so the current confirmation end
+// proves the outcome superseded without relying on audit ordering.
+$s15new = dzn_snapshot_slot($todayLocal->modify('-6 days'), '12:00:00');
+$wpdb->update($p . 'booking_request_confirmations', array(
+    'starts_at_utc' => $s15new['start'],
+    'ends_at_utc' => $s15new['end'],
+    'schedule_timezone' => 'Australia/Brisbane',
+    'local_wall_date' => $s15new['local_date'],
+    'local_wall_time' => $s15new['local_time'],
+    'version' => 3,
+    'updated_at' => $nowUtc,
+), array('id' => $c15));
 
 $r16 = dzn_snapshot_request();
 $s16 = dzn_snapshot_slot($todayLocal->modify('-9 days'), '10:00:00');
@@ -473,12 +575,34 @@ $c16 = dzn_snapshot_confirmation($r16, $s16, 1016);
 dzn_snapshot_outcome($r16, $c16, 'delivered', 'provider_evidence', $s16['end']);
 dzn_snapshot_audit($r16, 'booking_request.intro_rebooked', $now->modify('-8 days')->format('Y-m-d H:i:s'));
 
+// A qualifying replacement after a reschedule: the confirmation moved before the
+// replacement occurrence happened, the outcome names the new occurrence, and the
+// continuation case was opened from that same occurrence.
+$r21 = dzn_snapshot_request();
+$s21old = dzn_snapshot_slot($todayLocal->modify('-10 days'), '10:00:00');
+$c21 = dzn_snapshot_confirmation($r21, $s21old, 1021);
+$s21 = dzn_snapshot_slot($todayLocal->modify('-9 days'), '12:00:00');
+$wpdb->update($p . 'booking_request_confirmations', array(
+    'starts_at_utc' => $s21['start'],
+    'ends_at_utc' => $s21['end'],
+    'schedule_timezone' => 'Australia/Brisbane',
+    'local_wall_date' => $s21['local_date'],
+    'local_wall_time' => $s21['local_time'],
+    'version' => 3,
+    'updated_at' => $nowUtc,
+), array('id' => $c21));
+$o21 = dzn_snapshot_outcome($r21, $c21, 'delivered', 'provider_evidence', $s21['end']);
+$e21 = dzn_snapshot_enrolment(21, 21);
+$l21 = dzn_snapshot_lesson(0, $e21, 'introductory', 'completed', null, $r21, true);
+$case21 = dzn_snapshot_continuation_case($l21, $e21, 21, 21, $s21);
+dzn_snapshot_prep($r21, $o21, 'payment_received', $e21, $case21);
+
 // Active Terms and the schedule-derived fallback for a canonical Term without ends_at.
 $termEnrolments = array();
 for ($i = 1; $i <= 7; $i++) $termEnrolments[$i] = dzn_snapshot_enrolment(100 + $i, 100);
 $termLegacyEnrolment = dzn_snapshot_enrolment(200, 100, 'legacy_phase1', 'current', null);
 $endOfDay = static fn(int $offsetDays): string => $todayLocal->modify(($offsetDays >= 0 ? '+' : '') . $offsetDays . ' days')->setTime(23, 0)->setTimezone($utc)->format('Y-m-d H:i:s');
-$term1 = dzn_snapshot_term($termEnrolments[1], $endOfDay(0));
+$term1 = dzn_snapshot_term($termEnrolments[1], $endOfDay(1));
 $term2 = dzn_snapshot_term($termEnrolments[2], $endOfDay(7));
 $term3 = dzn_snapshot_term($termEnrolments[3], $endOfDay(8));
 $term4 = dzn_snapshot_term($termEnrolments[4], $endOfDay(28));
@@ -507,7 +631,11 @@ dzn_snapshot_canonical_schedule($lesson8, $termEnrolments[7], $term7, dzn_snapsh
 
 // Create-Class replay: the Lesson is durable even when scheduling fails; a retry
 // with the same key/evidence must not create a second Lesson or consume allocation.
-$classEnrolment = dzn_snapshot_enrolment(300, 300);
+// The fixture supplies the identity root, applicable canonical Enrolment, accepted
+// arrangement and assigned Teacher that the Lesson authority requires.
+$classRequest = dzn_snapshot_request('closed', 'teacher_confirmed', 300);
+$classArrangement = dzn_snapshot_accepted_arrangement($classRequest, 300, 300, 31);
+$classEnrolment = dzn_snapshot_enrolment(300, 300, 'canonical_student_course_v1', 'current', 1, $classArrangement);
 $classTerm = dzn_snapshot_term($classEnrolment, $endOfDay(30));
 $classAssignment = dzn_snapshot_teacher_assignment($classEnrolment);
 $classKey = 'academy-runtime-class-replay';
@@ -528,32 +656,47 @@ dzn_snapshot_assert((int) $classFirst['lesson_id'] === (int) $classSecond['lesso
 $classLessonCount = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}lessons WHERE term_id=%d AND lesson_type='standard' AND archived_at IS NULL", $classTerm));
 dzn_snapshot_assert($classLessonCount === 1, 'a class replay must not create a second Lesson');
 
-// Create-Term replay: the first attempt moved the latest Term to authorised, so the
-// durable command must return the original Term before the expected-position check.
-$termReplayEnrolment = dzn_snapshot_enrolment(400, 400);
-$termReplay = dzn_snapshot_term($termReplayEnrolment, null, false, 'closed', null);
+// Create-Term replay through the real authority: the first attempt creates the Term;
+// an identical retry returns it; changed evidence under the same key is refused.
+$termRequest = dzn_snapshot_request('closed', 'teacher_confirmed', 400);
+$termArrangement = dzn_snapshot_accepted_arrangement($termRequest, 400, 400, 32);
+$termReplayEnrolment = dzn_snapshot_enrolment(400, 400, 'canonical_student_course_v1', 'current', 1, $termArrangement);
 $termKey = 'academy-runtime-term-replay';
-dzn_snapshot_insert('term_commands', array(
-    'uid' => dzn_snapshot_uid('term-command'),
-    'command_domain' => 'canonical_term_v1',
-    'operation' => 'create',
-    'command_key_digest' => CanonicalTermIdempotency::keyDigest($termKey),
-    'command_payload_digest' => dzn_snapshot_hash('term-payload'),
+$termFirst = (new AcademyQuickActionService())->createTerm(array(
     'enrolment_id' => $termReplayEnrolment,
-    'expected_term_id' => null,
-    'expected_from_state' => null,
-    'result_term_id' => $termReplay,
-    'result_state' => 'authorised',
-    'created_at' => $nowUtc,
-    'created_by' => 1,
-));
+    'evidence_reference' => 'academy-runtime-term-replay',
+    'evidence_at' => $nowUtc,
+), $termKey);
+dzn_snapshot_assert(!empty($termFirst['created']), 'the first Term creation must commit through the authority');
 $termReplayResult = (new AcademyQuickActionService())->createTerm(array(
     'enrolment_id' => $termReplayEnrolment,
     'evidence_reference' => 'academy-runtime-term-replay',
     'evidence_at' => $nowUtc,
 ), $termKey);
-dzn_snapshot_assert((int) $termReplayResult['term_id'] === $termReplay, 'a Term replay must return the original Term');
+dzn_snapshot_assert((int) $termReplayResult['term_id'] === (int) $termFirst['term_id'], 'a Term replay must return the original Term');
 dzn_snapshot_assert(!empty($termReplayResult['idempotent']), 'a Term replay must report idempotency');
+$termChangedReference = null;
+try {
+    (new AcademyQuickActionService())->createTerm(array(
+        'enrolment_id' => $termReplayEnrolment,
+        'evidence_reference' => 'changed-term-reference',
+        'evidence_at' => $nowUtc,
+    ), $termKey);
+} catch (\Throwable $error) {
+    $termChangedReference = $error;
+}
+dzn_snapshot_assert($termChangedReference !== null && $termChangedReference->getMessage() === 'Idempotency conflict', 'a changed Term evidence reference must be refused');
+$termChangedTime = null;
+try {
+    (new AcademyQuickActionService())->createTerm(array(
+        'enrolment_id' => $termReplayEnrolment,
+        'evidence_reference' => 'academy-runtime-term-replay',
+        'evidence_at' => $now->modify('-1 hour')->format('Y-m-d H:i:s'),
+    ), $termKey);
+} catch (\Throwable $error) {
+    $termChangedTime = $error;
+}
+dzn_snapshot_assert($termChangedTime !== null && $termChangedTime->getMessage() === 'Idempotency conflict', 'a changed Term evidence instant must be refused');
 $termReplayCount = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}terms WHERE enrolment_id=%d", $termReplayEnrolment));
 dzn_snapshot_assert($termReplayCount === 1, 'a Term replay must not create a second Term');
 
@@ -564,12 +707,12 @@ dzn_snapshot_assert($snapshot['intros']['coordination'] === 1, 'coordination cou
 dzn_snapshot_assert($snapshot['intros']['today'] === 2, 'today count');
 dzn_snapshot_assert($snapshot['intros']['active'] === 3 + $activeTodayRow, 'active count must include closed/teacher_confirmed bookings');
 dzn_snapshot_assert($snapshot['intros']['completed'] === 1, 'completed count');
-dzn_snapshot_assert($snapshot['intros']['enrolled'] === 1, 'enrolled count');
-dzn_snapshot_assert($snapshot['intros']['conversion']['denominator'] === 4, 'conversion denominator');
-dzn_snapshot_assert($snapshot['intros']['conversion']['numerator'] === 1, 'conversion numerator');
-dzn_snapshot_assert($snapshot['intros']['conversion']['percentage'] === 25, 'conversion percentage');
+dzn_snapshot_assert($snapshot['intros']['enrolled'] === 2, 'enrolled count');
+dzn_snapshot_assert($snapshot['intros']['conversion']['denominator'] === 5, 'conversion denominator');
+dzn_snapshot_assert($snapshot['intros']['conversion']['numerator'] === 2, 'conversion numerator');
+dzn_snapshot_assert($snapshot['intros']['conversion']['percentage'] === 40, 'conversion percentage');
 dzn_snapshot_assert($snapshot['intros']['not_converted'] === 3, 'not-converted remainder');
-dzn_snapshot_assert($snapshot['terms']['active'] === 9, 'active Terms include the class-replay Term');
+dzn_snapshot_assert($snapshot['terms']['active'] === 10, 'active Terms include the class-replay and authority-created Terms');
 dzn_snapshot_assert($snapshot['terms']['scheduled_today'] === 3, 'scheduled today');
 dzn_snapshot_assert($snapshot['terms']['scheduled_next_7'] === 2, 'scheduled next 7 days');
 dzn_snapshot_assert($snapshot['terms']['ending'] === 3, 'ending Terms');

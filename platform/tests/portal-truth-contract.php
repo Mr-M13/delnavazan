@@ -97,6 +97,9 @@ $check( 'unavailable join is not a disabled primary button', ! str_contains( $up
 $check( 'unavailable absence is not a disabled button', ! str_contains( $upcoming, "disabled><?php esc_html_e( 'اطلاع غیبت'" ) );
 $check( 'one unprojectable teacher assignment is skipped instead of blanking the portal', str_contains( $readService, 'private static function skippedAssignment(' ) && str_contains( $readService, "'dzn_portal_assignment_skipped'" ) );
 $check( 'a skipped teacher assignment re-checks the SELECT before normalising to empty', str_contains( $readService, "self::assertDbRead();\n                self::skippedAssignment(" ) );
+$check( 'one unprojectable student enrolment is skipped instead of blanking the portal', str_contains( $readService, 'private static function skippedEnrolment(' ) && str_contains( $readService, "'dzn_portal_enrolment_skipped'" ) );
+$check( 'a skipped student enrolment re-checks the SELECT before normalising to empty', str_contains( $readService, "self::assertDbRead();\n                self::skippedEnrolment(" ) );
+$check( 'one unprojectable legacy class is skipped instead of blanking the schedule', str_contains( $readService, 'An imported legacy class that fails its read-only projection' ) && str_contains( $readService, "self::skippedLesson(\$kind, (int) \$id, \$error);" ) );
 
 if ( $failures ) {
 	throw new RuntimeException( 'Portal truth contract failed: ' . implode( '; ', $failures ) );

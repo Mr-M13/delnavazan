@@ -75,6 +75,24 @@ final class PortalAuthenticatedReadService {
         ));
     }
 
+    /**
+     * One Student enrolment whose canonical projection cannot be assembled is skipped, not fatal.
+     * As with a lesson or assignment skip the event carries correlation fields only: the denial and
+     * its reason are already persisted by PortalAccessPolicy, and no message or SQL may leak.
+     */
+    private static function skippedEnrolment(int $studentId, int $enrolmentId, \Throwable $error): void {
+        $timestamp = gmdate('c');
+        error_log('[dzn_portal_enrolment_skipped] ' . json_encode(array('kind' => 'enrolment', 'student_id' => $studentId, 'enrolment_id' => $enrolmentId, 'severity' => 'warning', 'timestamp' => $timestamp, 'exception_class' => get_class($error))));
+        do_action('dzn_portal_enrolment_skipped', array(
+            'kind' => 'enrolment',
+            'student_id' => $studentId,
+            'enrolment_id' => $enrolmentId,
+            'severity' => 'warning',
+            'timestamp' => $timestamp,
+            'exception_class' => get_class($error),
+        ));
+    }
+
     public function student(): array {
         $principal = $this->principals->resolve('student');
         $lessons = $this->lessonsFor('student', (int) $principal['id'], $principal);
@@ -375,7 +393,17 @@ final class PortalAuthenticatedReadService {
             )
         );
         self::assertDbRead();
-        foreach ((array) $legacyIds as $id) $rows[] = $this->legacyLessonFor($kind, (int) $id, $principalId);
+        foreach ((array) $legacyIds as $id) {
+            try {
+                $rows[] = $this->legacyLessonFor($kind, (int) $id, $principalId);
+            } catch (\InvalidArgumentException $error) {
+                // An imported legacy class that fails its read-only projection is a data anomaly,
+                // not a portal outage. As with a canonical lesson, skip only that row and keep the
+                // rest of the schedule visible; a genuine SELECT failure still surfaces below.
+                self::assertDbRead();
+                self::skippedLesson($kind, (int) $id, $error);
+            }
+        }
         usort($rows, static fn(array $a, array $b): int => strcmp((string) $a['starts_at_utc'], (string) $b['starts_at_utc']));
         return $rows;
     }
@@ -442,13 +470,21 @@ final class PortalAuthenticatedReadService {
         self::assertDbRead();
         $rows = array();
         foreach ((array) $ids as $id) {
-            $model = (string) $wpdb->get_var($wpdb->prepare("SELECT record_model FROM {$table} WHERE id=%d", (int) $id));
-            self::assertDbRead();
-            if ($model === 'legacy_phase1') {
-                $rows[] = $this->legacyEnrolmentFor($studentId, (int) $id);
-                continue;
+            try {
+                $model = (string) $wpdb->get_var($wpdb->prepare("SELECT record_model FROM {$table} WHERE id=%d", (int) $id));
+                self::assertDbRead();
+                if ($model === 'legacy_phase1') {
+                    $rows[] = $this->legacyEnrolmentFor($studentId, (int) $id);
+                    continue;
+                }
+                $rows[] = PortalAccessPolicy::assertObject('student_portal', 'enrolment', (int) $id, $principal, null, $this->principals);
+            } catch (\InvalidArgumentException $error) {
+                // A single unprojectable enrolment must not blank the Student portal. Skip it and
+                // name it in the skip event; a genuine SELECT failure is still re-checked below
+                // and surfaced rather than normalised into an apparently empty list.
+                self::assertDbRead();
+                self::skippedEnrolment($studentId, (int) $id, $error);
             }
-            $rows[] = PortalAccessPolicy::assertObject('student_portal', 'enrolment', (int) $id, $principal, null, $this->principals);
         }
         return $rows;
     }

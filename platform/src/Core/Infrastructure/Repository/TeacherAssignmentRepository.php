@@ -1,6 +1,8 @@
 <?php
 namespace Delnavazan\Platform\Core\Infrastructure\Repository;
 
+use Delnavazan\Platform\Portals\PortalReadQuery;
+
 /** Transaction and persistence boundary dedicated to Teacher Assignment authority. */
 final class TeacherAssignmentRepository {
     private string $prefix;
@@ -17,7 +19,9 @@ final class TeacherAssignmentRepository {
 
     public function commandForDigest(string $digest): ?object {
         global $wpdb;
-        return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->prefix}teacher_assignment_commands WHERE command_key_digest=%s", $digest));
+        $row = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->prefix}teacher_assignment_commands WHERE command_key_digest=%s", $digest));
+        PortalReadQuery::assertClean();
+        return $row;
     }
 
     public function enrolment(int $id, bool $lock = false): ?object { return $this->row('enrolments', $id, $lock); }
@@ -31,6 +35,7 @@ final class TeacherAssignmentRepository {
         foreach ($ids as $id) {
             global $wpdb;
             $row = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->prefix}teachers WHERE id=%d LOCK IN SHARE MODE", $id));
+            PortalReadQuery::assertClean();
             if ($row) $rows[$id] = $row;
         }
         return $rows;
@@ -42,6 +47,7 @@ final class TeacherAssignmentRepository {
             "SELECT id FROM {$this->prefix}teacher_assignments WHERE enrolment_id=%d ORDER BY assignment_sequence ASC,id ASC",
             $enrolmentId
         )) ?: array());
+        PortalReadQuery::assertClean();
         $rows = array();
         foreach ($ids as $id) { $row = $this->row('teacher_assignments', $id, $lock); if ($row) $rows[] = $row; }
         return $rows;
@@ -53,6 +59,7 @@ final class TeacherAssignmentRepository {
             "SELECT id FROM {$this->prefix}teacher_assignments WHERE enrolment_id=%d AND applicable_slot=1",
             $enrolmentId
         ));
+        PortalReadQuery::assertClean();
         return $id ? $this->row('teacher_assignments', (int) $id, $lock) : null;
     }
 
@@ -60,20 +67,24 @@ final class TeacherAssignmentRepository {
     public function currentForTeacher(int $teacherId, int $afterId, int $limit): array {
         global $wpdb;
         $limit = max(1, min(50, $limit));
-        return $wpdb->get_results($wpdb->prepare(
+        $rows = $wpdb->get_results($wpdb->prepare(
             "SELECT * FROM {$this->prefix}teacher_assignments WHERE teacher_id=%d AND applicable_slot=1 AND id>%d ORDER BY id ASC LIMIT %d",
             $teacherId, max(0, $afterId), $limit
-        )) ?: array();
+        ));
+        PortalReadQuery::assertClean();
+        return $rows ?: array();
     }
 
     public function assignment(int $id): ?object { return $this->row('teacher_assignments', $id, false); }
 
     public function events(int $assignmentId): array {
         global $wpdb;
-        return $wpdb->get_results($wpdb->prepare(
+        $rows = $wpdb->get_results($wpdb->prepare(
             "SELECT * FROM {$this->prefix}teacher_assignment_lifecycle_events WHERE assignment_id=%d ORDER BY event_sequence ASC,id ASC",
             $assignmentId
-        )) ?: array();
+        ));
+        PortalReadQuery::assertClean();
+        return $rows ?: array();
     }
 
     /** Retained final-arrangement lineage; no current Assent validity test is intentional. */
@@ -95,11 +106,13 @@ final class TeacherAssignmentRepository {
     public function teacherPrincipalHasAuthority(int $userId, int $teacherId, bool $lock = false): bool {
         global $wpdb;
         $suffix = $lock ? ' FOR UPDATE' : '';
-        return (bool) $wpdb->get_var($wpdb->prepare(
+        $found = $wpdb->get_var($wpdb->prepare(
             "SELECT l.id FROM {$this->prefix}teacher_principal_links l INNER JOIN {$this->prefix}teacher_onboarding_states o ON o.teacher_id=l.teacher_id WHERE l.wordpress_user_id=%d AND l.teacher_id=%d AND l.status='active' AND o.state='active' AND o.readiness_state='ready' LIMIT 1{$suffix}",
             $userId,
             $teacherId
         ));
+        PortalReadQuery::assertClean();
+        return (bool) $found;
     }
 
     public function insertAssignment(array $data): int { return $this->insert('teacher_assignments', $data, 'Teacher Assignment persistence failed'); }
@@ -140,7 +153,9 @@ final class TeacherAssignmentRepository {
     private function row(string $table, int $id, bool $lock): ?object {
         global $wpdb;
         $suffix = $lock ? ' FOR UPDATE' : '';
-        return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->prefix}{$table} WHERE id=%d{$suffix}", $id));
+        $row = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->prefix}{$table} WHERE id=%d{$suffix}", $id));
+        PortalReadQuery::assertClean();
+        return $row;
     }
 
     private function insert(string $table, array $data, string $message): int {

@@ -38,6 +38,12 @@ namespace {
     require_once $root . '/platform/src/Core/Infrastructure/Repository/CanonicalLessonAuthorityRepository.php';
     require_once $root . '/platform/src/Core/Infrastructure/Repository/CanonicalLessonScheduleRepository.php';
     require_once $root . '/platform/src/Core/Application/CanonicalLessonScheduleValidator.php';
+    require_once $root . '/platform/src/Core/Infrastructure/Repository/TeacherAssignmentRepository.php';
+    require_once $root . '/platform/src/Core/Infrastructure/Repository/EnrolmentConversionRepository.php';
+    require_once $root . '/platform/src/Core/Application/TermReplacementAllocationRule.php';
+    require_once $root . '/platform/src/Core/Application/LessonRescheduleStore.php';
+    require_once $root . '/platform/src/Core/Infrastructure/Repository/LessonRescheduleRepository.php';
+    require_once $root . '/platform/src/Core/Application/TeacherAssignmentAssessment.php';
 
     /** A SELECT failure the audit cannot erase: get_var leaves last_error set for this marker. */
     final class PortalDbFailureFakeDB {
@@ -58,6 +64,47 @@ namespace {
         public function get_row($sql) { $this->last_error = ''; return null; }
         public function get_results($sql, $output = null): array { $this->last_error = ''; return array(); }
         public function insert($table, $data) { $GLOBALS['portal_db_failure_denials']++; $this->last_error = ''; return 1; }
+    }
+
+
+    /** A repository read failure between two successful reads must not become a clean empty answer. */
+    final class PortalDbFailureRepositoryFakeDB {
+        public string $prefix = 'wp_';
+        public string $last_error = '';
+        public string $mode = 'snapshot_fail';
+        public int $snapshotReads = 0;
+        public int $assentReads = 0;
+        public int $allowanceReads = 0;
+        public int $laterReads = 0;
+        public function prepare($sql, ...$args): string { return $args === array() ? $sql : vsprintf($sql, $args); }
+        public function get_row($sql) {
+            if (str_contains($sql, 'teacher_availability_assent_snapshots')) {
+                $this->snapshotReads++;
+                if ($this->mode === 'snapshot_fail') { $this->last_error = 'Synthetic snapshot failure: SELECT FROM wp_dzn_teacher_availability_assent_snapshots'; return null; }
+                $this->last_error = '';
+                return null;
+            }
+            if (str_contains($sql, 'teacher_availability_assents')) {
+                $this->assentReads++;
+                $this->last_error = '';
+                return (object) array('id' => 8, 'teacher_id' => 3, 'snapshot_id' => 7, 'uid' => 'ASSENT', 'version' => 2);
+            }
+            if (str_contains($sql, 'dzn_terms WHERE id=')) {
+                $this->allowanceReads++;
+                if ($this->mode === 'allowance_fail') { $this->last_error = 'Synthetic allowance failure: SELECT replacement_allowance FROM wp_dzn_terms'; return null; }
+                $this->last_error = '';
+                return null;
+            }
+            $this->last_error = '';
+            if (str_contains($sql, 'dzn_enrolments WHERE id=')) return (object) array('id' => 1, 'accepted_service_arrangement_id' => 11, 'record_model' => 'canonical_student_course_v1');
+            if (str_contains($sql, 'dzn_accepted_service_arrangements WHERE id=')) return (object) array('id' => 11, 'proposal_version_id' => 21);
+            if (str_contains($sql, 'dzn_proposal_versions WHERE id=')) return (object) array('id' => 21, 'source_assent_snapshot_id' => 7, 'source_assent_id' => 8);
+            return null;
+        }
+        public function get_var($sql) { $this->laterReads++; $this->last_error = ''; return 0; }
+        public function get_results($sql, $output = null): array { $this->laterReads++; $this->last_error = ''; return array(); }
+        public function get_col($sql): array { $this->laterReads++; $this->last_error = ''; return array(); }
+        public function insert($table, $data) { return 1; }
     }
 
     /** Early failed SELECT then a later successful one: the schedule read must still surface. */
@@ -221,6 +268,48 @@ namespace {
     check_portal_db_failure($thrown !== null && !str_contains($thrown->getMessage(), 'Synthetic'), 'the validator failure leaks no SQL or database text');
     check_portal_db_failure($wpdb->versionReads === 1 && $wpdb->eventReads === 0, 'the failed read is captured before the later events SELECT can clear last_error');
     check_portal_db_failure(portal_skips() === array(), 'a validator database failure is never normalised into a skipped lesson');
+
+
+    // 4. A failed assent-snapshot SELECT inside assignment history is not a clean initial_source refusal.
+    $assignment = (object) array(
+        'id' => 1, 'enrolment_id' => 1, 'assignment_sequence' => 1, 'uid' => '01ZZZZZZZZZZZZZZZZZZZZZZZZ',
+        'assigned_at' => '2026-12-12 10:00:00', 'assigned_by' => 1, 'created_at' => '2026-12-12 10:00:00', 'created_by' => 1,
+        'state' => 'assigned', 'applicable_slot' => 1, 'terminated_at' => null, 'terminated_by' => null,
+        'assignment_origin' => 'initial_final_arrangement', 'predecessor_assignment_id' => null,
+        'source_accepted_service_arrangement_id' => 11,
+    );
+    $wpdb = new PortalDbFailureRepositoryFakeDB();
+    $GLOBALS['portal_db_failure_events'] = array();
+    $thrown = null; $valid = null; $failure = null;
+    try { $valid = \Delnavazan\Platform\Core\Application\TeacherAssignmentAssessment::validHistory(new \Delnavazan\Platform\Core\Infrastructure\Repository\TeacherAssignmentRepository(), 1, array($assignment), $failure); }
+    catch (\Throwable $error) { $thrown = $error; }
+    check_portal_db_failure($thrown instanceof \Delnavazan\Platform\Portals\PortalReadFailure, 'a failed assent-snapshot SELECT inside assignment history surfaces as PortalReadFailure');
+    check_portal_db_failure($thrown !== null && $thrown->getMessage() === 'portal_upstream_aggregate_invalid' && !str_contains($thrown->getMessage(), 'Synthetic'), 'the assignment-history failure carries only the controlled code');
+    check_portal_db_failure($wpdb->snapshotReads === 1 && $wpdb->assentReads === 0, 'the failed snapshot read is captured before the assent SELECT can clear last_error');
+    check_portal_db_failure(portal_skips() === array(), 'a failed assignment-history read is never normalised into a row skip');
+
+    // 5. The same history with a snapshot row genuinely absent is a clean refusal, not a database failure.
+    $wpdb = new PortalDbFailureRepositoryFakeDB(); $wpdb->mode = 'snapshot_missing';
+    $thrown = null; $valid = null; $failure = null;
+    try { $valid = \Delnavazan\Platform\Core\Application\TeacherAssignmentAssessment::validHistory(new \Delnavazan\Platform\Core\Infrastructure\Repository\TeacherAssignmentRepository(), 1, array($assignment), $failure); }
+    catch (\Throwable $error) { $thrown = $error; }
+    check_portal_db_failure($thrown === null && $valid === false && $failure === 'initial_source', 'a clean missing snapshot row stays a normal initial_source refusal');
+    check_portal_db_failure($wpdb->snapshotReads === 1 && $wpdb->assentReads === 1, 'a clean missing row still lets the later assent read run');
+
+    // 6. A failed replacement-allowance SELECT is not a successful zero allocation.
+    $wpdb = new PortalDbFailureRepositoryFakeDB(); $wpdb->mode = 'allowance_fail';
+    $thrown = null;
+    try { (new \Delnavazan\Platform\Core\Infrastructure\Repository\LessonRescheduleRepository())->termReplacementAllocation(5); }
+    catch (\Throwable $error) { $thrown = $error; }
+    check_portal_db_failure($thrown instanceof \Delnavazan\Platform\Portals\PortalReadFailure, 'a failed replacement-allowance SELECT surfaces as PortalReadFailure');
+    check_portal_db_failure($thrown !== null && $thrown->getMessage() === 'portal_upstream_aggregate_invalid' && !str_contains($thrown->getMessage(), 'Synthetic'), 'the allowance failure carries only the controlled code');
+    check_portal_db_failure($wpdb->allowanceReads === 1 && $wpdb->laterReads === 0, 'the failed allowance read is captured before the later reads can clear last_error');
+
+    // 7. A genuinely absent Term is still the legitimate zero allowance.
+    $wpdb = new PortalDbFailureRepositoryFakeDB(); $wpdb->mode = 'allowance_missing';
+    $allocation = (new \Delnavazan\Platform\Core\Infrastructure\Repository\LessonRescheduleRepository())->termReplacementAllocation(5);
+    check_portal_db_failure(is_array($allocation) && (int) $allocation['allowance'] === 0 && (int) $allocation['available'] === 0, 'a clean missing Term still returns the legitimate zero allocation');
+    check_portal_db_failure($wpdb->allowanceReads === 1 && $wpdb->laterReads > 0, 'a clean missing allowance row still lets the later reads run');
 
     if ($failures > 0) { fwrite(STDERR, 'Portal read database failure unit FAILED (' . $failures . ')' . "\n"); exit(1); }
     echo "Portal read database failure unit PASS\n";

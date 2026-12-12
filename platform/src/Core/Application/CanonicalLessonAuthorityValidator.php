@@ -2,6 +2,7 @@
 namespace Delnavazan\Platform\Core\Application;
 
 use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalLessonAuthorityRepository;
+use Delnavazan\Platform\Portals\PortalReadQuery;
 
 /**
  * Single canonical hydration and integrity gate for canonical Lesson aggregates.
@@ -38,20 +39,20 @@ final class CanonicalLessonAuthorityValidator {
         $origin=null;$originEvents=array();$originTerm=null;$originEnrolment=null;$originAssignment=null;
         $originId=(int)($lesson->canonical_replacement_origin_lesson_id??0);
         if((string)($lesson->lesson_type??'')==='replacement'&&$originId>0){
-            $origin=$repository->lesson($originId,$lock);
+            $origin=PortalReadQuery::guard(fn()=>$repository->lesson($originId,$lock));
             if($origin){
-                $originEvents=$repository->events((int)($origin->id??0),$lock);
-                $originTerm=$repository->term((int)($origin->term_id??0),$lock);
-                $originEnrolment=$repository->enrolment((int)($origin->enrolment_id??0),$lock);
-                $originAssignment=$repository->assignmentById((int)($origin->teacher_assignment_id??0),$lock);
+                $originEvents=PortalReadQuery::guard(fn()=>$repository->events((int)($origin->id??0),$lock));
+                $originTerm=PortalReadQuery::guard(fn()=>$repository->term((int)($origin->term_id??0),$lock));
+                $originEnrolment=PortalReadQuery::guard(fn()=>$repository->enrolment((int)($origin->enrolment_id??0),$lock));
+                $originAssignment=PortalReadQuery::guard(fn()=>$repository->assignmentById((int)($origin->teacher_assignment_id??0),$lock));
             }
         }
         return self::integrity(
             $lesson,
             $events,
-            $repository->term((int)($lesson->term_id??0),$lock),
-            $repository->enrolment((int)($lesson->enrolment_id??0),$lock),
-            $repository->assignmentById((int)($lesson->teacher_assignment_id??0),$lock),
+            PortalReadQuery::guard(fn()=>$repository->term((int)($lesson->term_id??0),$lock)),
+            PortalReadQuery::guard(fn()=>$repository->enrolment((int)($lesson->enrolment_id??0),$lock)),
+            PortalReadQuery::guard(fn()=>$repository->assignmentById((int)($lesson->teacher_assignment_id??0),$lock)),
             $origin,
             $originEvents,
             $originTerm,

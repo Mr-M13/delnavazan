@@ -1,6 +1,8 @@
 <?php
 namespace Delnavazan\Platform\Core\Infrastructure\Repository;
 
+use Delnavazan\Platform\Portals\PortalReadQuery;
+
 use Delnavazan\Platform\Core\Application\LessonRescheduleStore;
 use Delnavazan\Platform\Core\Application\TermReplacementAllocationRule;
 
@@ -269,9 +271,9 @@ final class LessonRescheduleRepository implements LessonRescheduleStore {
         return in_array($key,array('command_key_digest','decision_key_digest','idempotency_key','proposal_id','proposal_sequence','lesson_pending'),true)?$key:null;
     }
 
-    private function one(string $sql,...$args):?object{global $wpdb;return $wpdb->get_row($wpdb->prepare($sql,...$args));}
-    private function rows(string $sql,...$args):array{global $wpdb;$rows=$wpdb->get_results($wpdb->prepare($sql,...$args));if($wpdb->last_error!=='')throw new \RuntimeException('Reschedule read failed');return is_array($rows)?$rows:array();}
-    private function scalar(string $sql,...$args):mixed{global $wpdb;return $wpdb->get_var($wpdb->prepare($sql,...$args));}
+    private function one(string $sql,...$args):?object{global $wpdb;$row=$wpdb->get_row($wpdb->prepare($sql,...$args));PortalReadQuery::assertClean();return$row;}
+    private function rows(string $sql,...$args):array{global $wpdb;$rows=$wpdb->get_results($wpdb->prepare($sql,...$args));PortalReadQuery::assertClean();return is_array($rows)?$rows:array();}
+    private function scalar(string $sql,...$args):mixed{global $wpdb;$value=$wpdb->get_var($wpdb->prepare($sql,...$args));PortalReadQuery::assertClean();return$value;}
     private function insert(string $table,array $data,string $message):int{
         global $wpdb;$old=$wpdb->suppress_errors(true);$ok=$wpdb->insert($this->p.$table,$data);$error=$wpdb->last_error;$wpdb->suppress_errors($old);
         if($ok===false)throw new \RuntimeException($message.': '.$error);

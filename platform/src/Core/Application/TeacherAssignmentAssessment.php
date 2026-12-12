@@ -50,9 +50,9 @@ final class TeacherAssignmentAssessment {
         foreach (array('enrolment', 'arrangement', 'version', 'snapshot', 'assent') as $key) if (!isset($source[$key]) || !is_object($source[$key])) return false;
         $e = $source['enrolment']; $a = $source['arrangement']; $v = $source['version']; $s = $source['snapshot']; $x = $source['assent'];
         $conversion = new EnrolmentConversionRepository();
-        $graph = PortalReadQuery::guard(fn() => $conversion->sourceGraphForRead((int) $a->id));
-        $command = PortalReadQuery::guard(fn() => $conversion->commandForSource((int) $a->id));
-        $lifecycle = PortalReadQuery::guard(fn() => $conversion->lifecycleForEnrolment((int) $e->id));
+        $graph = $conversion->sourceGraphForRead((int) $a->id);
+        $command = $conversion->commandForSource((int) $a->id);
+        $lifecycle = $conversion->lifecycleForEnrolment((int) $e->id);
         if (!$graph || !EnrolmentConversionAssessment::validExistingResult($conversion, $graph, $e, $lifecycle, $command, EnrolmentConversionIdempotency::payloadDigest((int) $a->id))) return false;
         return (int) $e->accepted_service_arrangement_id === (int) $a->id
             && (int) $e->student_id === (int) $a->student_id

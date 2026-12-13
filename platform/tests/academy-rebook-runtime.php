@@ -714,7 +714,7 @@ if ($stage === 'live_independent_setup') {
     $contenders = array();
     foreach (array(1, 2) as $index) {
         $student = dzn_rebook_student('live-independent-' . $index);
-        $original = dzn_rebook_original($student, $catalogue['course'], $teacher, dzn_rebook_slot(3, '09:00'), 'live-independent-' . $index);
+        $original = dzn_rebook_original($student, $catalogue['course'], $teacher, dzn_rebook_slot(3, $index === 1 ? '09:00' : '10:00'), 'live-independent-' . $index);
         $obligationId = dzn_rebook_pending_link($original);
         dzn_rebook_active_session($obligationId);
         $before = dzn_rebook_snapshot($original['request_id'], array(

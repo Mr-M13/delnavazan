@@ -60,4 +60,11 @@ foreach(array('auto','') as $automatic){
     if(!str_contains($rendered,'December')||str_contains($rendered,'دی'))throw new RuntimeException('renewal calendar must stay Gregorian for an automatic preference');
 }
 
+// The reminder's Term-end derivation must use the same occupied end (instructional end plus buffer)
+// as the renewal boundary (RenewalCycleService), never the instructional end alone, so a term whose
+// last class carries a buffer still reminds and renews against the same instant.
+$workerSource=file_get_contents($root.'/src/Integrations/RenewalReminderWorker.php');
+if(!str_contains($workerSource,'MAX(version.occupied_ends_at_utc)'))throw new RuntimeException('The renewal reminder must derive the Term end from the occupied lesson end');
+if(str_contains($workerSource,'MAX(version.ends_at_utc)'))throw new RuntimeException('The renewal reminder must not derive the Term end from the instructional lesson end');
+
 echo "renewal reminder timing unit passed\n";

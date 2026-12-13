@@ -227,6 +227,21 @@ is optional strict parity. Docker is required only for the runtime suites.
   `php platform/tests/people-directory-status-rules-unit.php`,
   `php platform/tests/people-directory-import-unit.php` and
   `php platform/tests/people-directory-read-service-contract.php`.
+  The direct (no-intro) Term renewal surface is covered by
+  `php platform/tests/direct-term-renewal-contract.php` and
+  `php platform/tests/direct-term-renewal-unit.php`: an Administrator sends a payment link for an
+  already-created canonical Term (operator-triggered, never automatic), the direct enrolment is
+  born from a `direct_source` marker (`operator_term_renewal`) rather than an accepted service
+  arrangement, and the canonical-enrolment/term/teacher-assignment validator relaxations are scoped
+  to that marker (a non-direct enrolment still requires `accepted_service_arrangement_id >= 1`).
+  It adds migrations 095 (`enrolments.direct_source` + `enrolment_direct_commands`) and 096
+  (`direct_term_activation_jobs`), the capability `dzn_create_direct_enrolments`, a `direct_term`
+  capacity-claim path (`establishDirectClaimFromTerm` over the Term's own schedule intervals), and
+  the settlement dispatch `DirectTermSettlementHook` → `DirectTermActivationWorker` →
+  `DirectTermActivationService` (claim → `bindEntitlementToExistingTerm` → `RecurringEnrolmentService::establish`
+  with `collection_mode` `manual`). The automation actor is provisioned via
+  `wp dzn-direct-term provision_actor` (WP-CLI), and the offer is issued through
+  `DirectTermContinuationService::sendPaymentLink` from the Enrolment Desk.
   The operator-surface gate also runs
   `php platform/tests/operator-refusal-coverage-contract.php`, a ratchet that fails when a new
   snake_case domain refusal code has no operator sentence (its baseline is

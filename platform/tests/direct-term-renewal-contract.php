@@ -1,0 +1,75 @@
+<?php
+/** Direct no-intro Term renewal authority source contract (operator-triggered "Send payment link"). */
+$root=dirname(__DIR__);
+$plugin=file_get_contents($root.'/delnavazan-platform.php');
+$migration=file_get_contents($root.'/src/Core/Infrastructure/Migration/Migrator.php');
+$rule=file_get_contents($root.'/src/Core/Application/CommercialRule.php');
+$validator=file_get_contents($root.'/src/Core/Application/CanonicalEnrolmentLifecycleValidator.php');
+$offer=file_get_contents($root.'/src/Core/Application/CommercialOfferService.php');
+$capacity=file_get_contents($root.'/src/Core/Application/CommercialCapacityService.php');
+$commitment=file_get_contents($root.'/src/Core/Application/CommercialCommitmentValidator.php');
+$commandShape=file_get_contents($root.'/src/Core/Application/CommercialCommandShape.php');
+$directEnrol=file_get_contents($root.'/src/Core/Application/DirectEnrolmentService.php');
+$directActivation=file_get_contents($root.'/src/Core/Application/DirectTermActivationService.php');
+$continuation=file_get_contents($root.'/src/Core/Application/DirectTermContinuationService.php');
+$settlementHook=file_get_contents($root.'/src/Integrations/DirectTermSettlementHook.php');
+$worker=file_get_contents($root.'/src/Integrations/DirectTermActivationWorker.php');
+$systemActor=file_get_contents($root.'/src/Core/Application/DirectTermSystemActor.php');
+$teacherAssignment=file_get_contents($root.'/src/Core/Application/TeacherAssignmentService.php');
+$payment=file_get_contents($root.'/src/Core/Application/CommercialPaymentService.php');
+
+// The direct-Term surface is operator-triggered, not an automatic continuation: it issues a
+// direct_term offer against an already-created canonical Term and lets the Student settle it.
+if(!str_contains($directEnrol,'dzn_create_direct_enrolments'))throw new RuntimeException('The direct enrolment authority must be gated by its own capability');
+if(!str_contains($directEnrol,"'operator_term_renewal'")&&!str_contains($directEnrol,'operator_term_renewal'))throw new RuntimeException('The direct source marker must be the fixed operator_term_renewal value');
+
+// Migration identity: 095 (direct enrolment authority) and 096 (direct-term activation jobs) are
+// registered at all four points and stay additive-only and provider-neutral.
+foreach(array(
+    '095_direct_enrolment_authority','install_direct_enrolment_authority','verify_direct_enrolment_authority_schema',
+    'enrolment_direct_commands','direct_source',
+    '096_direct_term_activation','install_direct_term_activation','verify_direct_term_activation_schema',
+    'direct_term_activation_jobs','dzn_create_direct_enrolments',
+) as $needle) if(!str_contains($migration,$needle))throw new RuntimeException('Missing direct-Term migration contract: '.$needle);
+if(!str_contains($migration,"if(!in_array('095_direct_enrolment_authority',\$done,true)){")||!str_contains($migration,'self::install_direct_enrolment_authority();'))throw new RuntimeException('Migration 095 must be installed through its own install function');
+if(!str_contains($migration,"if(!in_array('096_direct_term_activation',\$done,true)){")||!str_contains($migration,'self::install_direct_term_activation();'))throw new RuntimeException('Migration 096 must be installed through its own install function');
+if(substr_count($migration,'self::verify_direct_enrolment_authority_schema();')<2)throw new RuntimeException('Migration 095 must invoke its schema verifier at install and on the verify chain');
+if(substr_count($migration,'self::verify_direct_term_activation_schema();')<2)throw new RuntimeException('Migration 096 must invoke its schema verifier at install and on the verify chain');
+$install095=substr($migration,strpos($migration,'private static function install_direct_enrolment_authority'),strpos($migration,'private static function verify_direct_enrolment_authority_schema')-strpos($migration,'private static function install_direct_enrolment_authority'));
+if(str_contains($install095,'UPDATE ')||str_contains($install095,'INSERT INTO'))throw new RuntimeException('Migration 095 must be additive only');
+$install096=substr($migration,strpos($migration,'private static function install_direct_term_activation'),strpos($migration,'private static function verify_direct_term_activation_schema')-strpos($migration,'private static function install_direct_term_activation'));
+if(str_contains($install096,'UPDATE ')||str_contains($install096,'INSERT INTO'))throw new RuntimeException('Migration 096 must be additive only');
+if(stripos($install095.$install096,'stripe')!==false||stripos($install095.$install096,'google')!==false||stripos($install095.$install096,'webhook')!==false)throw new RuntimeException('Direct-Term storage must stay provider-neutral');
+
+// The validator relaxation is scoped to the explicit direct_source marker, never a bare NULL
+// accepted_service_arrangement_id.
+if(!str_contains($validator,'isDirect')||!str_contains($validator,'direct_source'))throw new RuntimeException('The canonical lifecycle validator must branch on the direct_source marker');
+if(!str_contains($validator,'direct_term_enrolment_established')||!str_contains($validator,'direct_term_authority'))throw new RuntimeException('A direct enrolment must record its own first-event reason and evidence channel');
+if(!str_contains($directEnrol,'accepted_service_arrangement_id'))throw new RuntimeException('The direct enrolment authority must persist the explicit arrangement-less canonical row');
+
+// The direct offer, capacity claim and teacher assignment are all source_kind/assignment_origin distinct.
+if(!str_contains($offer,"'direct_term'"))throw new RuntimeException('The direct offer must carry source_kind direct_term');
+if(!str_contains($capacity,'establishDirectClaimFromTerm')||!str_contains($capacity,'direct_term_offer_required'))throw new RuntimeException('The direct capacity claim must reject a non-direct offer');
+if(!str_contains($commitment,"'direct_term'"))throw new RuntimeException('The commitment validator must accept a direct_term claim with a null predecessor');
+if(!str_contains($commandShape,'DIRECT_ESTABLISH')||!str_contains($commandShape,'establish_direct_protected_capacity'))throw new RuntimeException('The direct claim command must have its own command shape');
+if(!str_contains($teacherAssignment,'direct_term_assignment'))throw new RuntimeException('The direct teacher assignment must carry its own assignment origin');
+
+// The settlement hook fires only for direct_term offers, inside the payment transaction, and enqueues
+// a durable job rather than activating inline.
+if(!str_contains($payment,"dzn_direct_term_after_entitlement_issued")||!str_contains($payment,"source_kind==='direct_term'"))throw new RuntimeException('The settlement must dispatch the direct-Term hook only for direct_term offers');
+if(!str_contains($settlementHook,'dzn_direct_term_after_entitlement_issued'))throw new RuntimeException('The direct settlement hook must register its dispatch');
+if(!str_contains($settlementHook,'insertJob'))throw new RuntimeException('The direct settlement hook must enqueue a durable job, not activate inline');
+
+// The activation chain is claim → bind → recurring, with a manual collection mode (operator-triggered).
+if(!str_contains($directActivation,'establishDirectClaimFromTerm')||!str_contains($directActivation,'bindEntitlementToExistingTerm')||!str_contains($directActivation,'RecurringEnrolmentService'))throw new RuntimeException('The direct activation must chain claim → bind → recurring');
+if(!str_contains($directActivation,"'manual'"))throw new RuntimeException('The direct renewal must default to a manual collection mode');
+
+// The automation actor holds exactly the three authorities it needs and nothing operator-only.
+foreach(array('dzn_manage_commercial_capacity','dzn_bind_commercial_term_funding','dzn_manage_recurring_enrolments') as $cap) if(!str_contains($systemActor,$cap))throw new RuntimeException('The direct-Term automation actor is missing a required capability: '.$cap);
+if(!str_contains($systemActor,'FORBIDDEN_CAPABILITIES')||!str_contains($systemActor,"'dzn_manage_payment_execution'"))throw new RuntimeException('The direct-Term automation actor must forbid payment execution/providers');
+
+// Registration: the hook, worker and CLI command are wired into the plugin bootstrap.
+if(!str_contains($plugin,'DirectTermSettlementHook::register()')||!str_contains($plugin,'DirectTermActivationWorker::register()')||!str_contains($plugin,'DirectTermCommand::register()'))throw new RuntimeException('The direct-Term hook, worker and CLI command must be registered in the plugin bootstrap');
+if(!str_contains($plugin,"defined( 'WP_CLI' )")||!str_contains($plugin,'DirectTermCommand::register()'))throw new RuntimeException('The direct-Term provisioning command must be WP-CLI only');
+
+echo "Direct no-intro Term renewal contract static test passed\n";

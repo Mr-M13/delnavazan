@@ -251,6 +251,7 @@ final class CommercialPaymentService {
         }
         $entitlementId=$this->ensureEntitlement($purchaseId,$offer,$now,$actor);
         if((string)$offer->state!=='accepted')$this->repository->updateOfferState((int)$offer->id,(int)$offer->offer_version,array('state'=>'accepted','updated_at'=>$now,'updated_by'=>$actor));
+        if((string)$offer->source_kind==='direct_term')do_action('dzn_direct_term_after_entitlement_issued',$entitlementId,(int)$offer->id,(int)$offer->anchor_term_id);
         $this->repository->insertCommand(array(
             'uid'=>Identifier::uid(),'command_domain'=>CommercialRule::DOMAIN,'operation'=>'ingest_payment_evidence',
             'command_key_digest'=>$digest,'command_payload_digest'=>$payload,'student_id'=>$studentId,'teacher_id'=>(int)$offer->teacher_id,

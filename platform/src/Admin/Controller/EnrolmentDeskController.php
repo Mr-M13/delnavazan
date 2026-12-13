@@ -2,6 +2,7 @@
 namespace Delnavazan\Platform\Admin\Controller;
 
 use Delnavazan\Platform\Admin\View\EnrolmentDeskView;
+use Delnavazan\Platform\Core\Application\DirectTermContinuationService;
 use Delnavazan\Platform\Core\Application\EnrolmentDeskReadService;
 use Delnavazan\Platform\Core\Application\Finance\ManualPaymentSettlementService;
 use Delnavazan\Platform\Core\Application\PostIntroContinuationService;
@@ -114,7 +115,7 @@ final class EnrolmentDeskController {
 
     /** @param array<string,mixed> $post */
     private static function dispatch( string $operation, int $requestId, array $post ): string {
-        if ( $requestId < 1 ) {
+        if ( $operation !== 'send_direct_payment_link' && $requestId < 1 ) {
             throw new \InvalidArgumentException( 'Choose a person first.' );
         }
         switch ( $operation ) {
@@ -143,6 +144,27 @@ final class EnrolmentDeskController {
                 );
                 $state = (string) ( $result['state'] ?? 'unknown' );
                 return 'Payment step opened (' . $state . '). The offer is issued and the payment link is queued; no class exists until the payment is verified. The Student chooses full payment or instalments in their account.';
+
+            case 'send_direct_payment_link':
+                self::requireCap( 'dzn_issue_commercial_offers' );
+                $termId = absint( $post['term_id'] ?? 0 );
+                if ( $termId < 1 ) {
+                    throw new \InvalidArgumentException( 'Choose a term first.' );
+                }
+                $note = trim( sanitize_textarea_field( (string) ( $post['note'] ?? '' ) ) );
+                if ( $note === '' ) {
+                    throw new \InvalidArgumentException( 'Record what was agreed and by whom before sending the link.' );
+                }
+                $result = ( new DirectTermContinuationService() )->sendPaymentLink(
+                    $termId,
+                    (int) get_current_user_id(),
+                    array(
+                        'plan_kind' => 'full',
+                        'note'      => $note,
+                    )
+                );
+                $state = (string) ( $result['state'] ?? 'unknown' );
+                return 'Payment step opened (' . $state . '). The offer is issued and the payment link is queued; the existing term is funded once the payment is verified. The Student completes the payment in their account.';
 
             case 'record_offline_payment':
                 self::requireCap( 'dzn_manage_payment_execution' );
@@ -195,6 +217,12 @@ final class EnrolmentDeskController {
             'post_intro_invitation_not_ready'        => 'The continuation is not ready. Review the case before sending a link.',
             'post_intro_invitation_expired'          => 'The continuation window has expired. A new request is required.',
             'plan_unavailable'                       => 'No full-term plan is available for this person. Check the catalogue and region price.',
+            'direct_term_required'                    => 'This term was not created through the direct renewal authority, so it cannot take a direct payment link.',
+            'canonical_source_term_required'          => 'The term is not a live canonical term, or it has been archived.',
+            'commercial_product_unresolved'           => 'No single sellable product serves this term\'s course. Check the catalogue.',
+            'commercial_course_continuity_conflict'   => 'The product and the term\'s course do not match.',
+            'commercial_offer_exists'                 => 'A live offer already exists for this term.',
+            'commercial_pattern_exists'               => 'A recurring pattern already exists for this enrolment.',
             'manual_payment_obligation_required'     => 'There is no unpaid obligation on this offer.',
             'manual_payment_offer_required'          => 'The offer could not be found. Send the payment link first.',
             'manual_payment_ingest_authority_required' => 'Recording an offline payment needs both the payment-execution and the payment-evidence ingestion authorities.',

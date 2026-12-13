@@ -89,12 +89,19 @@ final class TeacherAssignmentAssessment {
             if ($assignment->state !== 'assigned' && (!self::utc($assignment->terminated_at) || (string) $assignment->terminated_at < (string) $assignment->assigned_at || (int) $assignment->terminated_by < 1)) { $failure = 'assignment_termination'; return false; }
             if ($assignment->state === 'assigned') $current++;
             if ($previousAssignment === null) {
-                if ($assignment->assignment_origin !== 'initial_final_arrangement' || $assignment->predecessor_assignment_id !== null || (int) ($assignment->source_accepted_service_arrangement_id ?? 0) < 1) { $failure = 'initial_origin'; return false; }
-                $source = PortalReadQuery::guard(fn() => $repository->initialSource($enrolmentId, false));
-                $events = PortalReadQuery::guard(fn() => $repository->events((int) $assignment->id));
-                if (!$source || !self::validInitialSource($source) || !$events || (int) $events[0]->source_accepted_service_arrangement_id !== (int) $source['arrangement']->id || (int) $events[0]->source_assent_snapshot_id !== (int) $source['version']->source_assent_snapshot_id || (int) $events[0]->source_assent_id !== (int) $source['version']->source_assent_id) { $failure = 'initial_source'; return false; }
-                $reference = (string) $source['arrangement']->uid . ':' . (string) $source['version']->source_assent_uid . ':' . (string) $source['version']->source_assent_version;
-                if (!hash_equals(TeacherAssignmentIdempotency::evidenceDigest($reference), (string) $events[0]->evidence_reference_digest)) { $failure = 'initial_evidence'; return false; }
+                if ($assignment->assignment_origin === 'direct_term_assignment') {
+                    if ($assignment->predecessor_assignment_id !== null || $assignment->source_accepted_service_arrangement_id !== null) { $failure = 'initial_origin'; return false; }
+                    $directEvents = PortalReadQuery::guard(fn() => $repository->events((int) $assignment->id));
+                    $enrolment = PortalReadQuery::guard(fn() => $repository->enrolment($enrolmentId, false));
+                    if (!$directEvents || (string) $directEvents[0]->event_kind !== 'direct_term_assigned' || (string) $directEvents[0]->evidence_route !== 'direct_term_authority' || !$enrolment || !CanonicalEnrolmentLifecycleValidator::isDirect($enrolment)) { $failure = 'initial_source'; return false; }
+                } else {
+                    if ($assignment->assignment_origin !== 'initial_final_arrangement' || $assignment->predecessor_assignment_id !== null || (int) ($assignment->source_accepted_service_arrangement_id ?? 0) < 1) { $failure = 'initial_origin'; return false; }
+                    $source = PortalReadQuery::guard(fn() => $repository->initialSource($enrolmentId, false));
+                    $events = PortalReadQuery::guard(fn() => $repository->events((int) $assignment->id));
+                    if (!$source || !self::validInitialSource($source) || !$events || (int) $events[0]->source_accepted_service_arrangement_id !== (int) $source['arrangement']->id || (int) $events[0]->source_assent_snapshot_id !== (int) $source['version']->source_assent_snapshot_id || (int) $events[0]->source_assent_id !== (int) $source['version']->source_assent_id) { $failure = 'initial_source'; return false; }
+                    $reference = (string) $source['arrangement']->uid . ':' . (string) $source['version']->source_assent_uid . ':' . (string) $source['version']->source_assent_version;
+                    if (!hash_equals(TeacherAssignmentIdempotency::evidenceDigest($reference), (string) $events[0]->evidence_reference_digest)) { $failure = 'initial_evidence'; return false; }
+                }
             } else {
                 if ($assignment->assignment_origin !== 'replacement_agreement' || (int) $assignment->predecessor_assignment_id !== (int) $previousAssignment->id || $assignment->source_accepted_service_arrangement_id !== null || $previousAssignment->state !== 'replaced') { $failure = 'replacement_origin'; return false; }
                 $predecessorEvents = PortalReadQuery::guard(fn() => $repository->events((int) $previousAssignment->id)); $successorEvents = PortalReadQuery::guard(fn() => $repository->events((int) $assignment->id));
@@ -118,11 +125,12 @@ final class TeacherAssignmentAssessment {
         foreach ($events as $index => $event) {
             if ((int) $event->assignment_id !== (int) $assignment->id || (int) $event->event_sequence !== $index + 1) return false;
             if ($index === 0) {
-                $expectedKind = $assignment->assignment_origin === 'initial_final_arrangement' ? 'initial_assigned' : 'replacement_assigned';
+                $expectedKind = $assignment->assignment_origin === 'initial_final_arrangement' ? 'initial_assigned' : ($assignment->assignment_origin === 'direct_term_assignment' ? 'direct_term_assigned' : 'replacement_assigned');
                 if ($event->from_state !== null || $event->event_kind !== $expectedKind || $event->to_state !== 'assigned') return false;
                 if (($event->predecessor_assignment_id === null ? null : (int) $event->predecessor_assignment_id) !== ($assignment->predecessor_assignment_id === null ? null : (int) $assignment->predecessor_assignment_id)) return false;
                 if ($expectedKind === 'initial_assigned' && ((int) $event->source_accepted_service_arrangement_id !== (int) $assignment->source_accepted_service_arrangement_id || (int) $event->source_assent_snapshot_id < 1 || (int) $event->source_assent_id < 1 || $event->evidence_route !== 'retained_final_arrangement')) return false;
                 if ($expectedKind === 'initial_assigned' && ($event->evidence_basis !== 'retained_final_arrangement_and_assent' || $event->evidence_channel !== 'retained_platform_provenance')) return false;
+                if ($expectedKind === 'direct_term_assigned' && ($event->source_accepted_service_arrangement_id !== null || $event->source_assent_snapshot_id !== null || $event->source_assent_id !== null || $event->evidence_route !== 'direct_term_authority' || $event->evidence_basis !== 'direct_term_authority' || $event->evidence_channel !== 'authenticated_platform')) return false;
                 if ($expectedKind === 'replacement_assigned' && !self::validReplacementEvidence($event)) return false;
             } elseif ((string) $event->from_state !== $previous || $event->event_kind !== $event->to_state) return false;
             if ($index > 0 && $event->to_state === 'replaced' && !self::validReplacementEvidence($event)) return false;

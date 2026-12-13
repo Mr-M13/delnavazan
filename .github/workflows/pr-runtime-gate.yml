@@ -366,6 +366,9 @@ jobs:
           php platform/tests/academy-tab-contract.php
           php platform/tests/academy-dashboard-shell-contract.php
           php platform/tests/academy-dashboard-shell-unit.php
+          php platform/tests/academy-intro-management-contract.php
+          php platform/tests/academy-intro-management-unit.php
+          php platform/tests/academy-rebook-contract.php
           php platform/tests/finance-monthly-activity-unit.php
           php platform/tests/livekit-administrator-classroom-unit.php
           php platform/tests/academy-pipeline-stage-unit.php
@@ -764,6 +767,35 @@ jobs:
           DZN_RUNTIME_STATE_DIR: /tmp/dzn-academy-snapshot-runtime
           DZN_COMPOSE_PROJECT: dzn-academy-snapshot-runtime
           DZN_WP_PORT: 18100
+        run: platform/runtime/bin/destroy.sh YES || true
+
+  academy-rebook-runtime:
+    name: Academy rebook runtime
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Preload disposable runtime images
+        run: |
+          docker pull mariadb:11.4
+          docker pull wordpress:php8.3-apache
+          docker pull wordpress:cli-php8.3
+      - name: Run disposable Academy atomic rebook regression
+        env:
+          DZN_RUNTIME_STATE_DIR: /tmp/dzn-academy-rebook-runtime
+          DZN_COMPOSE_PROJECT: dzn-academy-rebook-runtime
+          DZN_WP_PORT: 18101
+        run: platform/runtime/bin/run-academy-rebook-runtime.sh
+      - name: Dispose runtime
+        if: always()
+        env:
+          DZN_RUNTIME_STATE_DIR: /tmp/dzn-academy-rebook-runtime
+          DZN_COMPOSE_PROJECT: dzn-academy-rebook-runtime
+          DZN_WP_PORT: 18101
         run: platform/runtime/bin/destroy.sh YES || true
 
   god-mode-runtime:

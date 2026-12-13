@@ -198,6 +198,25 @@ final class BookingTeacherResponseService {
      * explicit agreement and audit the administrative override before invoking this method.
      */
     public function administratorConfirmDelivery(int $deliveryId,string $commandKey):array{
+        return $this->administratorConfirmDeliveryInternal($deliveryId,$commandKey,false);
+    }
+
+    /**
+     * The same administrator confirmation inside a transaction owned by the caller.
+     *
+     * The caller owns commit/rollback and must dispatch the provider projection after commit via
+     * {@see resumeProjection()}. No provider call happens inside the caller's transaction.
+     */
+    public function administratorConfirmDeliveryWithinTransaction(int $deliveryId,string $commandKey):array{
+        return $this->administratorConfirmDeliveryInternal($deliveryId,$commandKey,true);
+    }
+
+    /** Dispatch the deferred provider projection for a confirmation created within a transaction. */
+    public function resumeProjection(int $deliveryId,int $confirmationId):array{
+        return $this->dispatchProjection($deliveryId,$confirmationId);
+    }
+
+    private function administratorConfirmDeliveryInternal(int $deliveryId,string $commandKey,bool $withinTransaction):array{
         if(!current_user_can('dzn_manage_booking_request_coordination'))throw new \RuntimeException('Unauthorized');
         $actor=(int)get_current_user_id();if($actor<1)throw new \RuntimeException('Unauthorized');
         if($deliveryId<1)throw new \InvalidArgumentException('Booking delivery identity required');
@@ -206,8 +225,8 @@ final class BookingTeacherResponseService {
         $payloadDigest=hash_hmac('sha256','booking-admin-response-payload:'.$deliveryId.'|admin_accept',wp_salt('dzn_booking_response'));
         $now=gmdate('Y-m-d H:i:s');$confirmationId=null;$paid=false;$introUid=null;
         try{
-            $this->repository->begin();
-            if($winner=$this->repository->command($keyDigest)){$result=$this->replay($winner,$payloadDigest);$this->repository->commit();return$result;}
+            if(!$withinTransaction)$this->repository->begin();
+            if($winner=$this->repository->command($keyDigest)){$result=$this->replay($winner,$payloadDigest);if(!$withinTransaction)$this->repository->commit();return$result;}
             $delivery=$this->repository->delivery($deliveryId,false);
             if(!$delivery||(string)$delivery->state!=='pending_request'||(string)$delivery->lifecycle_status!=='submitted'||(string)$delivery->resolution_state!=='unresolved'||$delivery->privacy_erased_at!==null)throw new \InvalidArgumentException('Booking request is no longer pending');
             if((int)($delivery->student_id??0)<1)throw new \InvalidArgumentException('Resolve the student identity before confirming a match');
@@ -218,12 +237,13 @@ final class BookingTeacherResponseService {
             if(!$delivery||(string)$delivery->state!=='pending_request'||(string)$delivery->lifecycle_status!=='submitted'||(string)$delivery->resolution_state!=='unresolved'||$delivery->privacy_erased_at!==null)throw new \InvalidArgumentException('Booking request is no longer pending');
             [$confirmationId,$paid,$introUid]=$this->confirmDelivery($delivery,$teacher,$actor,$keyDigest,$payloadDigest,$now);
             $this->allocation->administratorAcceptedLocked($delivery,$now,!$paid);
-            $this->repository->commit();
+            if(!$withinTransaction)$this->repository->commit();
         }catch(\Throwable $error){
             $contention=BookingContention::capture($error,BookingContentionException::TEACHER_BUSY);
-            $this->repository->rollback();
+            if(!$withinTransaction)$this->repository->rollback();
             throw $contention??$error;
         }
+        if($withinTransaction)return array('delivery_id'=>$deliveryId,'confirmation_id'=>(int)$confirmationId,'state'=>$paid?'awaiting_payment':'pending_projection','payment_required'=>$paid,'intro_obligation_uid'=>$introUid,'idempotent'=>false,'projection_deferred'=>true);
         if($paid)return array('delivery_id'=>$deliveryId,'confirmation_id'=>(int)$confirmationId,'state'=>'awaiting_payment','payment_required'=>true,'intro_obligation_uid'=>$introUid,'idempotent'=>false);
         return $this->dispatchProjection($deliveryId,(int)$confirmationId);
     }

@@ -9,7 +9,8 @@ namespace Delnavazan\Platform\Core\Application;
  * matching `aria-sort` state. No request value ever becomes SQL.
  */
 final class AcademyTableSort {
-    public const INTRO_COLUMNS = array('student', 'intake', 'instrument', 'teacher', 'booked', 'lapsed');
+    public const INTRO_COLUMNS = array('student', 'intake', 'course', 'instrument', 'teacher', 'booked', 'lapsed', 'term', 'expiry');
+    public const COORDINATION_COLUMNS = array('student', 'intake', 'teacher', 'requested', 'urgency');
     public const ENROLMENT_COLUMNS = array('student', 'instrument', 'teacher', 'next_class', 'term', 'term_number', 'class', 'replacement');
 
     /**
@@ -47,7 +48,7 @@ final class AcademyTableSort {
         $fields = self::fields($table);
         if (!isset($fields[$key])) return $rows;
         $field = $fields[$key];
-        $numeric = in_array($key, array('term_number', 'class', 'replacement'), true);
+        $numeric = in_array($key, array('term_number', 'class', 'replacement', 'urgency'), true);
         $idField = $table === 'enrolment' ? 'enrolment_id' : 'request_id';
         usort($rows, static function (array $a, array $b) use ($field, $direction, $numeric, $idField): int {
             $comparison = self::compare($a[$field] ?? '', $b[$field] ?? '', $direction, $numeric);
@@ -59,8 +60,8 @@ final class AcademyTableSort {
 
     /** @return array<string,string> */
     private static function fields(string $table): array {
-        return $table === 'enrolment'
-            ? array(
+        if ($table === 'enrolment') {
+            return array(
                 'student' => 'student_name',
                 'instrument' => 'instrument_name',
                 'teacher' => 'teacher_name',
@@ -69,15 +70,28 @@ final class AcademyTableSort {
                 'term_number' => 'term_sequence',
                 'class' => 'class_completed',
                 'replacement' => 'replacement_used',
-            )
-            : array(
+            );
+        }
+        if ($table === 'coordination') {
+            return array(
                 'student' => 'student_name',
                 'intake' => 'request_created_at',
-                'instrument' => 'instrument_name',
                 'teacher' => 'teacher_name',
-                'booked' => 'starts_at_utc',
-                'lapsed' => 'ends_at_utc',
+                'requested' => 'first_requested_utc',
+                'urgency' => 'urgency_rank',
             );
+        }
+        return array(
+            'student' => 'student_name',
+            'intake' => 'request_created_at',
+            'course' => 'course_name',
+            'instrument' => 'instrument_name',
+            'teacher' => 'teacher_name',
+            'booked' => 'starts_at_utc',
+            'lapsed' => 'ends_at_utc',
+            'term' => 'term_reference',
+            'expiry' => 'expiry_at',
+        );
     }
 
     private static function compare(mixed $a, mixed $b, string $direction, bool $numeric): int {

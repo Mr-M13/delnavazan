@@ -36,6 +36,21 @@ final class AdministratorBookingMatchService {
 
     /** @return array<string,mixed> */
     public function confirm(int $requestId, int $requestedTimeId, int $teacherId, array $input, string $idempotencyKey, bool $totalOverride = false): array {
+        return $this->confirmInternal($requestId, $requestedTimeId, $teacherId, $input, $idempotencyKey, $totalOverride, false);
+    }
+
+    /**
+     * The same manual match inside a transaction owned by the caller (Academy atomic rebook).
+     * The caller must roll back on failure and dispatch the provider projection after commit.
+     *
+     * @return array<string,mixed>
+     */
+    public function confirmWithinTransaction(int $requestId, int $requestedTimeId, int $teacherId, array $input, string $idempotencyKey, bool $totalOverride = false): array {
+        return $this->confirmInternal($requestId, $requestedTimeId, $teacherId, $input, $idempotencyKey, $totalOverride, true);
+    }
+
+    /** @return array<string,mixed> */
+    private function confirmInternal(int $requestId, int $requestedTimeId, int $teacherId, array $input, string $idempotencyKey, bool $totalOverride, bool $withinTransaction): array {
         if (!current_user_can(self::CAPABILITY) || !current_user_can(self::ASSENT_CAPABILITY)) throw new \RuntimeException('Unauthorized');
         if ($requestId < 1 || $requestedTimeId < 1 || $teacherId < 1) throw new \InvalidArgumentException('Request, requested time and Teacher are required');
         $key = trim($idempotencyKey);
@@ -225,7 +240,10 @@ final class AdministratorBookingMatchService {
         if ($projector === null && class_exists(\Delnavazan\Platform\Integrations\BookingCalendarProjectionService::class)) {
             $projector = new \Delnavazan\Platform\Integrations\BookingCalendarProjectionService();
         }
-        $result = (new BookingTeacherResponseService(null, $projector))->administratorConfirmDelivery($deliveryId, 'admin-manual-match-' . $key);
+        $response = new BookingTeacherResponseService(null, $projector);
+        $result = $withinTransaction
+            ? $response->administratorConfirmDeliveryWithinTransaction($deliveryId, 'admin-manual-match-' . $key)
+            : $response->administratorConfirmDelivery($deliveryId, 'admin-manual-match-' . $key);
         return array(
             'delivery_id' => $deliveryId,
             'confirmation_id' => (int) ($result['confirmation_id'] ?? 0),

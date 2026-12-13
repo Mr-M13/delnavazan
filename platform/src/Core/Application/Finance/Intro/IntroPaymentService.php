@@ -418,6 +418,31 @@ final class IntroPaymentService {
     }
 
     /**
+     * Cancel the pending introductory payment link because the booking is being replaced.
+     *
+     * The caller owns the transaction (the Academy atomic rebook). A paid, refunded or already
+     * cancelled obligation is never changed; only the one live pending link is closed, together
+     * with its hosted Checkout session row. No charge, refund or provider capture is attempted.
+     */
+    public function cancelPendingForBookingWithinTransaction(int $bookingRequestId, string $reason, string $now): bool {
+        if ($bookingRequestId < 1) return false;
+        $reason = trim($reason) !== '' ? trim($reason) : 'superseded_by_rebook';
+        $obligation = $this->repository->obligationByBookingRequest($bookingRequestId, true);
+        if (!$obligation || (string) $obligation->state !== self::STATE_PENDING) return false;
+        $actor = function_exists('get_current_user_id') ? max(0, (int) get_current_user_id()) : 0;
+        $this->repository->updateObligation((int) $obligation->id, (int) $obligation->version, array(
+            'state' => self::STATE_CANCELLED,
+            'failed_at' => $now,
+            'failure_reason_code' => $reason,
+            'updated_at' => $now,
+            'updated_by' => $actor,
+        ));
+        $this->repository->closeActiveSession((int) $obligation->id, 'cancelled', $reason, $now);
+        $this->audit('intro_payment_cancelled', $reason, $bookingRequestId, (int) $obligation->confirmation_id, (string) $obligation->uid, $now);
+        return true;
+    }
+
+    /**
      * Expire one pending intro obligation whose payment deadline has passed.
      *
      * Locks the Student/Teacher scheduling roots in the documented order first,

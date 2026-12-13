@@ -37,6 +37,18 @@ final class IntroLessonLifecycleService {
     }
 
     /**
+     * Cancel inside a transaction owned by the caller (Academy atomic rebook).
+     *
+     * Every write here is a row/notification/outbox write; provider retraction is a durable job, so
+     * no external call escapes the owner's transaction. The owner must roll back on any failure.
+     *
+     * @return array{confirmation_id:int,state:string,message:string,provider_sync:string}
+     */
+    public function cancelWithinTransaction(int $requestId, string $actorRole, string $reason, string $idempotencyKey, int $expectedId = 0, int $expectedVersion = 0): array {
+        return $this->close($requestId, $actorRole, $this->reason($reason), 'cancelled', $idempotencyKey, $expectedId, $expectedVersion, '', null, true);
+    }
+
+    /**
      * Close a confirmed introductory booking because the Student did not attend.
      *
      * The Administrator attests the no-show after the agreed start time. The booking
@@ -72,7 +84,7 @@ final class IntroLessonLifecycleService {
     }
 
     /** @return array{confirmation_id:int,state:string,message:string,provider_sync:string} */
-    private function close(int $requestId, string $actorRole, string $reason, string $mode, string $idempotencyKey, int $expectedId = 0, int $expectedVersion = 0, string $note = '', ?int $verifiedStudentId = null): array {
+    private function close(int $requestId, string $actorRole, string $reason, string $mode, string $idempotencyKey, int $expectedId = 0, int $expectedVersion = 0, string $note = '', ?int $verifiedStudentId = null, bool $withinTransaction = false): array {
         if ($requestId < 1) throw new \InvalidArgumentException('Choose an introductory booking');
         $noShow = $mode === self::NO_SHOW_REASON;
         $idempotencyKey = trim($idempotencyKey);
@@ -82,11 +94,11 @@ final class IntroLessonLifecycleService {
         $keyDigest = hash_hmac('sha256', 'intro-cancel-command:' . $idempotencyKey, wp_salt('dzn_intro_cancellation'));
         $evidenceDigest = hash_hmac('sha256', 'intro-cancel-evidence:' . $idempotencyKey, wp_salt('dzn_intro_cancellation'));
         $payloadDigest = hash_hmac('sha256', 'intro-cancel-payload:' . $requestId . '|' . $reason . '|' . $expectedId . '|' . $expectedVersion, wp_salt('dzn_intro_cancellation'));
-        $repository->begin();
+        if (!$withinTransaction) $repository->begin();
         try {
             if ($winner = $repository->command($keyDigest)) {
                 $result = $this->replayCancellation($winner, $payloadDigest, $mode);
-                $repository->commit();
+                if (!$withinTransaction) $repository->commit();
                 return $result;
             }
             $request = $repository->requestForUpdate($requestId);
@@ -99,12 +111,12 @@ final class IntroLessonLifecycleService {
             if ((string) $confirmation->state === 'cancelled') {
                 $existing = $repository->cancellationForConfirmation((int) $confirmation->id, true);
                 if (!$noShow) {
-                    $repository->commit();
+                    if (!$withinTransaction) $repository->commit();
                     return array('confirmation_id' => (int) $confirmation->id, 'state' => 'cancelled', 'message' => 'This introductory lesson was already cancelled. No duplicate cancellation, notice or retraction job was created.', 'provider_sync' => 'not_required');
                 }
                 if (!$existing) throw new \RuntimeException('intro_closure_evidence_missing');
                 if ((string) $existing->reason_code === self::NO_SHOW_REASON) {
-                    $repository->commit();
+                    if (!$withinTransaction) $repository->commit();
                     return array('confirmation_id' => (int) $confirmation->id, 'state' => self::NO_SHOW_REASON, 'message' => 'This introductory booking is already recorded as a Student no-show. No duplicate record, notice or retraction job was created.', 'provider_sync' => 'not_required');
                 }
                 // The booking was already closed for another reason. The confirmed time,
@@ -135,7 +147,7 @@ final class IntroLessonLifecycleService {
                     'student_notice' => 'not_queued_no_show',
                     'note' => $note,
                 ), 'intro-no-show-reclassify:' . $idempotencyKey, $now);
-                $repository->commit();
+                if (!$withinTransaction) $repository->commit();
                 return array('confirmation_id' => (int) $confirmation->id, 'state' => self::NO_SHOW_REASON, 'message' => 'The recorded closure was reclassified as a Student no-show. No automatic notice was sent; follow up with the Student directly.', 'provider_sync' => 'not_required');
             }
             $studentId = (int) ($confirmation->student_id ?? 0);
@@ -219,7 +231,7 @@ final class IntroLessonLifecycleService {
                 'note' => $note,
                 'provider_sync' => 'queued',
             ), ($noShow ? 'intro-no-show:' : 'intro-cancel:') . $idempotencyKey, $now);
-            $repository->commit();
+            if (!$withinTransaction) $repository->commit();
             $providerSync = $needsProviderRetraction ? 'queued' : 'not_required';
             if ($noShow) {
                 return array(
@@ -241,8 +253,10 @@ final class IntroLessonLifecycleService {
             );
         } catch (\Throwable $exception) {
             $contention = BookingContention::capture($exception, BookingContentionException::TEACHER_BUSY);
-            $repository->rollback();
-            if ($winner = $repository->command($keyDigest)) return $this->replayCancellation($winner, $payloadDigest, $mode);
+            if (!$withinTransaction) {
+                $repository->rollback();
+                if ($winner = $repository->command($keyDigest)) return $this->replayCancellation($winner, $payloadDigest, $mode);
+            }
             throw $contention ?? $exception;
         }
     }

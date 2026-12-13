@@ -1,6 +1,8 @@
 <?php
 namespace Delnavazan\Platform\Core\Application;
 
+use Delnavazan\Platform\Core\Application\Finance\GoldenHourPolicyService;
+
 /**
  * Read-only projection for the Academy tab.
  *
@@ -35,6 +37,9 @@ final class AcademyTabReadService {
         'dzn_use_enrolment_desk',
     );
 
+    /** Non-fatal enrichment failures, so the view can distinguish unavailable from empty. */
+    private array $readHealth = array();
+
     /** Capabilities that may read the enrolment ledger. */
     private const ENROLMENT_CAPABILITIES = array(
         'dzn_manage_enrolments',
@@ -53,22 +58,28 @@ final class AcademyTabReadService {
     }
 
     /**
-     * The three introduction sections. With no allowlisted sort they remain newest
-     * first; a requested sort is applied to the complete classified section, never to
-     * a pre-classification page.
+     * The four introduction sections: coordination (unconfirmed requests), new
+     * introductions (confirmed, upcoming), completed introductions (delivered, still
+     * inside the continuation window) and the collapsed not-converted history.
      *
-     * @return array{booked:list<array<string,mixed>>,completed:list<array<string,mixed>>,past:list<array<string,mixed>>,counts:array{booked:int,completed:int,past:int}}
+     * With no allowlisted sort the sections keep their own default order: coordination
+     * is urgency then earliest requested time, new introductions are soonest first and
+     * completed introductions are most recently ended first. A requested sort is applied
+     * to the complete classified section, never to a pre-classification page.
+     *
+     * @return array{coordination:list<array<string,mixed>>,booked:list<array<string,mixed>>,completed:list<array<string,mixed>>,past:list<array<string,mixed>>,counts:array{coordination:int,booked:int,completed:int,past:int}}
      */
-    public function intros(int $limit = 300, string $sort = '', string $direction = 'asc'): array {
+    public function intros(int $limit = 300, string $sort = '', string $direction = 'asc', string $coordinationSort = '', string $coordinationDirection = 'asc'): array {
         if (!$this->canReadIntros()) throw new \RuntimeException('Unauthorized');
-        $rows = array_merge($this->introRows($limit), $this->awaitingRows($limit));
+        $this->readHealth = array();
+        $rows = $this->enrichRows(array_merge($this->introRows($limit), $this->awaitingRows($limit)));
         $now = gmdate('Y-m-d H:i:s');
-        $sections = array('booked' => array(), 'completed' => array(), 'past' => array());
+        $sections = array('coordination' => array(), 'booked' => array(), 'completed' => array(), 'past' => array());
         foreach ($rows as $row) {
             $awaiting = (string) ($row['awaiting_state'] ?? '');
             if ($awaiting !== '') {
                 $row['stage'] = self::awaitingStage($awaiting);
-                $sections['booked'][] = $row;
+                $sections['coordination'][] = $row;
                 continue;
             }
             $bucket = self::classify($row, $now);
@@ -76,15 +87,27 @@ final class AcademyTabReadService {
             $row['stage'] = self::stage($row, $now);
             $sections[$bucket][] = $row;
         }
-        foreach ($sections as &$section) {
-            if ($sort !== '') $section = AcademyTableSort::sort($section, $sort, $direction, 'intro');
-            else self::sortNewestFirst($section);
+        foreach ($sections as $key => &$section) {
+            if ($key === 'coordination') {
+                if ($coordinationSort !== '') $section = AcademyTableSort::sort($section, $coordinationSort, $coordinationDirection, 'coordination');
+                else self::sortCoordination($section);
+            } elseif ($sort !== '' && in_array($sort, AcademyTableSort::INTRO_COLUMNS, true)) {
+                $section = AcademyTableSort::sort($section, $sort, $direction, 'intro');
+            } elseif ($key === 'booked') {
+                self::sortSoonestFirst($section);
+            } else {
+                self::sortNewestFirst($section);
+            }
         }
         unset($section);
         return $sections + array('counts' => array(
+            'coordination' => count($sections['coordination']),
             'booked' => count($sections['booked']),
             'completed' => count($sections['completed']),
             'past' => count($sections['past']),
+        ), 'read_health' => array(
+            'status' => $this->readHealth === array() ? 'ok' : 'degraded',
+            'sources' => $this->readHealth,
         ));
     }
 
@@ -344,7 +367,8 @@ final class AcademyTabReadService {
                     cs.mobile contact_mobile,cs.country contact_country,
                     COALESCE(NULLIF(i.name_en,''),i.name_fa,'Instrument') instrument_name,
                     i.reference_code instrument_reference,
-                    COALESCE(NULLIF(co.name_en,''),NULLIF(co.name_fa,''),'') course_name,
+                    co.id course_id,COALESCE(NULLIF(co.name_en,''),NULLIF(co.name_fa,''),'') course_name,
+                    co.reference_code course_reference,
                     c.id confirmation_id,c.state confirmation_state,c.version confirmation_version,c.starts_at_utc,c.ends_at_utc,
                     c.teacher_id,
                     COALESCE(NULLIF(t.display_name,''),NULLIF(t.english_name,''),t.persian_name,'Teacher') teacher_name,
@@ -361,9 +385,19 @@ final class AcademyTabReadService {
                     ce.status continuation_enrolment_status,
                     cr.expires_at continuation_expires_at,
                     ofr.id offer_id,ofr.state offer_state,ofr.expires_at offer_expires_at,ofr.plan_kind offer_plan_kind,
+                    ofr.amount_due_minor offer_amount_due_minor,ofr.currency offer_currency,
                     (SELECT COUNT(*) FROM {$p}commercial_obligation_settlements settlement
                        INNER JOIN {$p}commercial_offer_obligations obligation ON obligation.id=settlement.obligation_id
                       WHERE obligation.offer_id=ofr.id) settlement_count,
+                    (SELECT COALESCE(SUM(settlement.amount_minor),0) FROM {$p}commercial_obligation_settlements settlement
+                       INNER JOIN {$p}commercial_offer_obligations obligation ON obligation.id=settlement.obligation_id
+                      WHERE obligation.offer_id=ofr.id) settlement_amount_minor,
+                    (SELECT mc2.classroom_state FROM {$p}meet_classrooms mc2
+                      WHERE mc2.booking_confirmation_id=c.id AND mc2.active_slot=1
+                      ORDER BY mc2.id DESC LIMIT 1) meet_classroom_state,
+                    (SELECT mc3.failure_reason_code FROM {$p}meet_classrooms mc3
+                      WHERE mc3.booking_confirmation_id=c.id AND mc3.active_slot=1
+                      ORDER BY mc3.id DESC LIMIT 1) meet_failure_code,
                     x.reason_code cancellation_reason
                FROM {$p}booking_requests r
                LEFT JOIN {$p}booking_request_contact_snapshots cs
@@ -398,6 +432,7 @@ final class AcademyTabReadService {
             $item = array(
                 'request_id' => (int) $row->request_id,
                 'request_reference' => (string) ($row->request_reference ?? ''),
+                'student_id' => (int) ($row->student_id ?? 0),
                 'student_name' => self::personName(
                     (string) ($row->student_display_name ?? ''),
                     (string) ($row->student_first_name ?? ''),
@@ -411,7 +446,9 @@ final class AcademyTabReadService {
                 'student_country' => strtoupper(self::recorded((string) ($row->student_country ?? ''), (string) ($row->contact_country ?? ''))),
                 'instrument_name' => (string) $row->instrument_name,
                 'instrument_reference' => (string) ($row->instrument_reference ?? ''),
+                'course_id' => (int) ($row->course_id ?? 0),
                 'course_name' => (string) ($row->course_name ?? ''),
+                'course_reference' => (string) ($row->course_reference ?? ''),
                 'teacher_name' => (string) $row->teacher_name,
                 'teacher_reference' => (string) ($row->teacher_reference ?? ''),
                 'teacher_id' => (int) ($row->teacher_id ?? 0),
@@ -425,13 +462,20 @@ final class AcademyTabReadService {
                 'preparation_uid' => (string) ($row->preparation_uid ?? ''),
                 'preparation_state' => (string) ($row->preparation_state ?? ''),
                 'intro_lesson_id' => (int) ($row->preparation_lesson_id ?? 0),
+                'preparation_enrolment_id' => (int) ($row->preparation_enrolment_id ?? 0),
+                'continuation_enrolment_id' => (int) ($row->continuation_enrolment_id ?? 0),
                 'continuation_decision' => (string) ($row->continuation_decision ?? ''),
                 'continuation_expires_at' => (string) ($row->continuation_expires_at ?? ''),
                 'offer_id' => (int) ($row->offer_id ?? 0),
                 'offer_state' => (string) ($row->offer_state ?? ''),
                 'offer_expires_at' => (string) ($row->offer_expires_at ?? ''),
                 'offer_plan_kind' => (string) ($row->offer_plan_kind ?? ''),
+                'offer_amount_due_minor' => (int) ($row->offer_amount_due_minor ?? 0),
+                'offer_currency' => (string) ($row->offer_currency ?? ''),
                 'settlement_count' => (int) ($row->settlement_count ?? 0),
+                'settlement_amount_minor' => (int) ($row->settlement_amount_minor ?? 0),
+                'meet_classroom_state' => (string) ($row->meet_classroom_state ?? ''),
+                'meet_failure_code' => (string) ($row->meet_failure_code ?? ''),
                 'cancellation_reason' => (string) ($row->cancellation_reason ?? ''),
                 'converted' => self::convertedEnrolment($row, 'preparation')
                     || self::convertedEnrolment($row, 'continuation'),
@@ -465,7 +509,8 @@ final class AcademyTabReadService {
                     cs.mobile contact_mobile,cs.country contact_country,
                     COALESCE(NULLIF(i.name_en,''),i.name_fa,'Instrument') instrument_name,
                     i.reference_code instrument_reference,
-                    COALESCE(NULLIF(co.name_en,''),NULLIF(co.name_fa,''),'') course_name,
+                    co.id course_id,COALESCE(NULLIF(co.name_en,''),NULLIF(co.name_fa,''),'') course_name,
+                    co.reference_code course_reference,
                     po.id awaiting_offer_id,po.teacher_id awaiting_teacher_id,
                     COALESCE(NULLIF(t.display_name,''),NULLIF(t.english_name,''),t.persian_name,'') teacher_name,
                     t.reference_code teacher_reference,t.timezone teacher_timezone,
@@ -505,6 +550,7 @@ final class AcademyTabReadService {
             $items[] = array(
                 'request_id' => (int) $row->request_id,
                 'request_reference' => (string) ($row->request_reference ?? ''),
+                'student_id' => (int) ($row->student_id ?? 0),
                 'student_name' => self::personName(
                     (string) ($row->student_display_name ?? ''),
                     (string) ($row->student_first_name ?? ''),
@@ -518,7 +564,9 @@ final class AcademyTabReadService {
                 'student_country' => strtoupper(self::recorded((string) ($row->student_country ?? ''), (string) ($row->contact_country ?? ''))),
                 'instrument_name' => (string) $row->instrument_name,
                 'instrument_reference' => (string) ($row->instrument_reference ?? ''),
+                'course_id' => (int) ($row->course_id ?? 0),
                 'course_name' => (string) ($row->course_name ?? ''),
+                'course_reference' => (string) ($row->course_reference ?? ''),
                 'teacher_name' => (string) ($row->teacher_name ?? ''),
                 'teacher_reference' => (string) ($row->teacher_reference ?? ''),
                 'teacher_id' => (int) ($row->awaiting_teacher_id ?? 0),
@@ -532,13 +580,20 @@ final class AcademyTabReadService {
                 'preparation_uid' => '',
                 'preparation_state' => '',
                 'intro_lesson_id' => 0,
+                'preparation_enrolment_id' => 0,
+                'continuation_enrolment_id' => 0,
                 'continuation_decision' => '',
                 'continuation_expires_at' => '',
                 'offer_id' => 0,
                 'offer_state' => '',
                 'offer_expires_at' => '',
                 'offer_plan_kind' => '',
+                'offer_amount_due_minor' => 0,
+                'offer_currency' => '',
                 'settlement_count' => 0,
+                'settlement_amount_minor' => 0,
+                'meet_classroom_state' => '',
+                'meet_failure_code' => '',
                 'cancellation_reason' => '',
                 'converted' => false,
                 'request_created_at' => (string) ($row->request_created_at ?? ''),
@@ -547,6 +602,389 @@ final class AcademyTabReadService {
             );
         }
         return $items;
+    }
+
+    /**
+     * Join the shared evidence the Phase 3 tables present: requested times, account state,
+     * recording choice, prior-intro count, Term, expiry, Meet projection and notification
+     * evidence. Every value comes from the table that owns it; this method writes nothing.
+     *
+     * @param list<array<string,mixed>> $rows
+     * @return list<array<string,mixed>>
+     */
+    private function enrichRows(array $rows): array {
+        if (!$rows) return array();
+        $requestIds = array_values(array_unique(array_filter(array_map(
+            static fn(array $row): int => (int) ($row['request_id'] ?? 0), $rows
+        ))));
+        $studentIds = array_values(array_unique(array_filter(array_map(
+            static fn(array $row): int => (int) ($row['student_id'] ?? 0), $rows
+        ))));
+        $enrolmentIds = array();
+        foreach ($rows as $row) {
+            foreach (array('preparation_enrolment_id', 'continuation_enrolment_id') as $field) {
+                $id = (int) ($row[$field] ?? 0);
+                if ($id > 0) $enrolmentIds[] = $id;
+            }
+        }
+        $times = $this->requestedTimes($requestIds);
+        $prior = $this->historicalIntroCounts($studentIds);
+        $accounts = $this->accountStates($studentIds);
+        $terms = $enrolmentIds ? $this->currentTerms($enrolmentIds) : array();
+        $consent = new RecordingDecisionAuthorityService();
+        $notifications = new NotificationDeliveryStatusReadService();
+        $goldenPolicy = new GoldenHourPolicyService();
+        $goldenCache = array();
+        $now = gmdate('Y-m-d H:i:s');
+
+        foreach ($rows as &$row) {
+            $requestId = (int) ($row['request_id'] ?? 0);
+            $studentId = (int) ($row['student_id'] ?? 0);
+            $row['requested_times'] = $times[$requestId] ?? array();
+            $row['first_requested_utc'] = (string) ($row['requested_times'][0]['starts_at_utc'] ?? '');
+            $row['urgency_rank'] = self::coordinationUrgency($row, $now);
+            $row['offer_history'] = array('available' => false, 'offers' => array(), 'alerts' => array());
+            if ((string) ($row['awaiting_state'] ?? '') !== ''
+                && current_user_can('dzn_view_booking_requests')
+                && current_user_can('dzn_manage_booking_request_coordination')) {
+                try {
+                    $intake = (new EnrolmentWorkspaceReadService())->bookingIntake($requestId);
+                    if (is_array($intake)) {
+                        $row['offer_history'] = array(
+                            'available' => true,
+                            'offers' => (array) ($intake['offers'] ?? array()),
+                            'alerts' => (array) ($intake['alerts'] ?? array()),
+                        );
+                    }
+                } catch (\Throwable) {
+                    // The Academy caps do not always include the booking-view cap; the row is still
+                    // usable and the history stays explicitly unavailable rather than fabricated.
+                    $this->readHealth['offer_history'] = 'unavailable';
+                }
+            }
+            $row['prior_intro_count'] = max(0, (int) ($prior[$studentId] ?? 0) - 1);
+            $row['prior_intro_label'] = $row['prior_intro_count'] === 0
+                ? 'First introduction'
+                : (string) $row['prior_intro_count'] . ' prior introduction' . ((int) $row['prior_intro_count'] === 1 ? '' : 's');
+
+            $account = $accounts[$studentId] ?? array('key' => 'none', 'label' => 'No account yet');
+            $row['account_state'] = $account['key'];
+            $row['account_state_label'] = $account['label'];
+            try {
+                $explicit = $studentId > 0 && $consent->hasExplicitStudentRecordingDecision($studentId);
+                $row['recording_consent'] = $explicit;
+                $row['recording_consent_label'] = $explicit ? 'Recording choice recorded' : 'Default recording · no explicit choice';
+            } catch (\Throwable) {
+                $row['recording_consent'] = null;
+                $row['recording_consent_label'] = 'Recording choice unavailable';
+                $this->readHealth['recording_consent'] = 'unavailable';
+            }
+
+            $enrolmentId = max((int) ($row['preparation_enrolment_id'] ?? 0), (int) ($row['continuation_enrolment_id'] ?? 0));
+            $term = $enrolmentId > 0 ? ($terms[$enrolmentId] ?? null) : null;
+            $row['term_id'] = $term === null ? 0 : (int) $term['id'];
+            $row['term_reference'] = $term === null ? '' : (string) ($term['reference_code'] ?? '');
+            $row['term_sequence'] = $term === null ? 0 : (int) ($term['sequence_number'] ?? 0);
+            $row['term_status'] = $term === null ? '' : (string) ($term['status'] ?? '');
+
+            $expiry = trim((string) ($row['continuation_expires_at'] ?? ''));
+            if ($expiry === '') $expiry = self::continuationExpiry((string) ($row['ends_at_utc'] ?? ''));
+            $row['expiry_at'] = $expiry;
+            $remaining = self::remainingDays($expiry, $now);
+            $row['expiry_remaining_days'] = $remaining;
+            $row['expiry_label'] = self::expiryLabel($expiry, $now);
+
+            $evidence = array();
+            if ($requestId > 0 && (string) ($row['awaiting_state'] ?? '') === '') {
+                try {
+                    $evidence = $notifications->forBookingRequest($requestId);
+                } catch (\Throwable) {
+                    $evidence = array();
+                    $this->readHealth['notification_evidence'] = 'unavailable';
+                }
+            }
+            $row['delivery_evidence'] = self::notificationEvidence($evidence, 'confirmed');
+            $row['reminder_evidence'] = self::reminderEvidence($evidence, (string) ($row['starts_at_utc'] ?? ''), $now);
+            $row['payment_link_evidence'] = self::notificationEvidence($evidence, 'post_intro_invitation');
+
+            $pending = max(0, (int) ($row['offer_amount_due_minor'] ?? 0) - (int) ($row['settlement_amount_minor'] ?? 0));
+            $row['pending_amount_minor'] = $pending;
+            $row['pending_amount_label'] = self::amountLabel($pending, (string) ($row['offer_currency'] ?? ''));
+
+            $meet = self::meetState((string) ($row['confirmation_state'] ?? ''), (string) ($row['meet_classroom_state'] ?? ''), (string) ($row['meet_failure_code'] ?? ''));
+            $row['meet_state'] = $meet['key'];
+            $row['meet_state_label'] = $meet['label'];
+
+            $start = (string) ($row['starts_at_utc'] ?? '');
+            $row['golden_hour'] = self::goldenHour($goldenPolicy, $start, $goldenCache);
+        }
+        unset($row);
+        return $rows;
+    }
+
+    /**
+     * @param list<int> $requestIds
+     * @return array<int,list<array<string,mixed>>>
+     */
+    private function requestedTimes(array $requestIds): array {
+        global $wpdb;
+        $p = $wpdb->prefix . 'dzn_';
+        $ids = array_values(array_filter(array_unique($requestIds), static fn(int $id): bool => $id > 0));
+        if (!$ids) return array();
+        $placeholders = implode(',', array_fill(0, count($ids), '%d'));
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT id time_id,booking_request_id,sequence_number,local_date,local_start_time,timezone,starts_at_utc
+               FROM {$p}booking_request_requested_times
+              WHERE booking_request_id IN ({$placeholders})
+              ORDER BY booking_request_id,sequence_number,id",
+            ...$ids
+        )) ?: array();
+        $times = array();
+        foreach ($rows as $row) {
+            $requestId = (int) $row->booking_request_id;
+            if (count($times[$requestId] ?? array()) >= 3) continue;
+            $times[$requestId][] = array(
+                'id' => (int) ($row->time_id ?? 0),
+                'sequence' => (int) $row->sequence_number,
+                'local_date' => (string) ($row->local_date ?? ''),
+                'local_time' => (string) ($row->local_start_time ?? ''),
+                'timezone' => (string) ($row->timezone ?? ''),
+                'starts_at_utc' => (string) ($row->starts_at_utc ?? ''),
+            );
+        }
+        return $times;
+    }
+
+    /**
+     * @param list<int> $studentIds
+     * @return array<int,int>
+     */
+    private function historicalIntroCounts(array $studentIds): array {
+        global $wpdb;
+        $p = $wpdb->prefix . 'dzn_';
+        $ids = array_values(array_filter(array_unique($studentIds), static fn(int $id): bool => $id > 0));
+        if (!$ids) return array();
+        $placeholders = implode(',', array_fill(0, count($ids), '%d'));
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT student_id,COUNT(*) total FROM {$p}booking_requests
+              WHERE privacy_erased_at IS NULL AND student_id IN ({$placeholders})
+              GROUP BY student_id",
+            ...$ids
+        )) ?: array();
+        $counts = array();
+        foreach ($rows as $row) $counts[(int) $row->student_id] = (int) $row->total;
+        return $counts;
+    }
+
+    /**
+     * Account activation is the canonical principal link; the claim invitation is the
+     * pre-activation evidence. Neither is inferred from a mailto address.
+     *
+     * @param list<int> $studentIds
+     * @return array<int,array{key:string,label:string}>
+     */
+    private function accountStates(array $studentIds): array {
+        global $wpdb;
+        $p = $wpdb->prefix . 'dzn_';
+        $ids = array_values(array_filter(array_unique($studentIds), static fn(int $id): bool => $id > 0));
+        if (!$ids) return array();
+        $placeholders = implode(',', array_fill(0, count($ids), '%d'));
+        $linked = $wpdb->get_results($wpdb->prepare(
+            "SELECT student_id FROM {$p}student_principal_links
+              WHERE status='active' AND active_slot=1 AND revoked_at IS NULL AND student_id IN ({$placeholders})
+              GROUP BY student_id",
+            ...$ids
+        )) ?: array();
+        $states = array();
+        foreach ($linked as $row) $states[(int) $row->student_id] = array('key' => 'active', 'label' => 'Account active');
+        $invitations = $wpdb->get_results($wpdb->prepare(
+            "SELECT student_id,state FROM {$p}student_account_claim_invitations
+              WHERE student_id IN ({$placeholders}) ORDER BY id DESC",
+            ...$ids
+        )) ?: array();
+        foreach ($invitations as $row) {
+            $studentId = (int) $row->student_id;
+            if (isset($states[$studentId])) continue;
+            $state = (string) $row->state;
+            $states[$studentId] = match ($state) {
+                'active' => array('key' => 'invited', 'label' => 'Invitation active'),
+                'claimed' => array('key' => 'claimed', 'label' => 'Account claimed'),
+                'revoked' => array('key' => 'revoked', 'label' => 'Invitation revoked'),
+                default => array('key' => 'none', 'label' => 'No account yet'),
+            };
+        }
+        return $states;
+    }
+
+    /** The frozen continuation expiry or the current five-week rule, never a second policy. */
+    public static function continuationExpiry(string $endsAtUtc): string {
+        $ends = trim($endsAtUtc);
+        if ($ends === '') return '';
+        try {
+            return CanonicalContinuationRule::expiresAt($ends);
+        } catch (\Throwable) {
+            return '';
+        }
+    }
+
+    /** Whole UTC days between now and an expiry instant; negative once it has passed. */
+    public static function remainingDays(string $expiryAtUtc, ?string $now = null): int {
+        $expiry = trim($expiryAtUtc);
+        if ($expiry === '') return 0;
+        $now = $now ?? gmdate('Y-m-d H:i:s');
+        $expiryTs = strtotime($expiry . ' UTC');
+        $nowTs = strtotime($now . ' UTC');
+        if ($expiryTs === false || $nowTs === false) return 0;
+        return (int) floor(($expiryTs - $nowTs) / 86400);
+    }
+
+    public static function expiryLabel(string $expiryAtUtc, ?string $now = null): string {
+        $expiry = trim($expiryAtUtc);
+        if ($expiry === '') return 'No expiry recorded';
+        $now = $now ?? gmdate('Y-m-d H:i:s');
+        $expiryTs = strtotime($expiry . ' UTC');
+        $nowTs = strtotime($now . ' UTC');
+        if ($expiryTs === false || $nowTs === false) return 'Expiry unavailable';
+        $seconds = $expiryTs - $nowTs;
+        if ($seconds < 0) {
+            $days = (int) floor(abs($seconds) / 86400);
+            return $days < 1 ? 'Expired' : 'Expired ' . $days . ' d ago';
+        }
+        if ($seconds < 86400) return 'Expires today';
+        return (int) floor($seconds / 86400) . ' d left';
+    }
+
+    /** @param array{summary?:array<string,int>,rows?:list<array<string,mixed>>} $evidence */
+    public static function notificationEvidence(array $evidence, string $eventKey): array {
+        foreach ((array) ($evidence['rows'] ?? array()) as $row) {
+            if (!is_array($row) || (string) ($row['event_key'] ?? '') !== $eventKey) continue;
+            $category = (string) ($row['category'] ?? '');
+            $labels = array(
+                NotificationDeliveryStatusReadService::DELIVERY_CONFIRMED => 'Delivered · confirmed by delivery evidence',
+                NotificationDeliveryStatusReadService::HANDED_OFF => 'Handed off · delivery not confirmed',
+                NotificationDeliveryStatusReadService::QUEUED => 'Queued',
+                NotificationDeliveryStatusReadService::FAILED => 'Failed',
+                NotificationDeliveryStatusReadService::PORTAL_RECORDED => 'Recorded in the portal',
+                NotificationDeliveryStatusReadService::CLOSED => 'Closed',
+            );
+            return array(
+                'key' => $category,
+                'label' => $labels[$category] ?? 'Evidence unavailable',
+                'confirmed' => $category === NotificationDeliveryStatusReadService::DELIVERY_CONFIRMED,
+                'at' => (string) ($row['delivery_confirmed_at'] ?? $row['handed_off_at'] ?? $row['updated_at'] ?? ''),
+            );
+        }
+        return array('key' => 'missing', 'label' => 'No evidence yet', 'confirmed' => false, 'at' => '');
+    }
+
+    /** A reminder is due inside the existing 24-hour window; no evidence means it is not sent. */
+    public static function reminderEvidence(array $evidence, string $startsAtUtc, ?string $now = null): array {
+        $found = self::notificationEvidence($evidence, 'intro_reminder');
+        if ($found['key'] !== 'missing') return $found;
+        $start = trim($startsAtUtc);
+        if ($start === '') return array('key' => 'not_scheduled', 'label' => 'Not scheduled', 'confirmed' => false, 'at' => '');
+        $now = $now ?? gmdate('Y-m-d H:i:s');
+        $startTs = strtotime($start . ' UTC');
+        $nowTs = strtotime($now . ' UTC');
+        if ($startTs === false || $nowTs === false) return array('key' => 'unavailable', 'label' => 'Reminder unavailable', 'confirmed' => false, 'at' => '');
+        if ($startTs <= $nowTs) return array('key' => 'past', 'label' => 'Reminder window passed', 'confirmed' => false, 'at' => '');
+        if ($startTs - $nowTs <= 86400) return array('key' => 'due_unsent', 'label' => 'Due · not sent', 'confirmed' => false, 'at' => '');
+        return array('key' => 'not_due', 'label' => 'Not due', 'confirmed' => false, 'at' => '');
+    }
+
+    /** @return array{key:string,label:string} */
+    public static function meetState(string $confirmationState, string $classroomState, string $failureCode): array {
+        $confirmationState = trim($confirmationState);
+        if ($confirmationState === '') return array('key' => 'none', 'label' => 'Not booked');
+        if ($confirmationState === 'cancelled') return array('key' => 'cancelled', 'label' => 'Cancelled');
+        if (in_array($classroomState, array('ready', 'rescheduled'), true)) return array('key' => 'ready', 'label' => 'Meet ready');
+        if ($classroomState === 'provisioning') return array('key' => 'queued', 'label' => 'Projection queued');
+        if (in_array($classroomState, array('failed', 'blocked'), true)) {
+            return array('key' => 'blocked', 'label' => $failureCode !== '' ? 'Projection blocked · ' . $failureCode : 'Projection blocked');
+        }
+        if ($confirmationState === 'pending_projection') return array('key' => 'queued', 'label' => 'Projection queued');
+        if (in_array($confirmationState, array('retryable', 'failed'), true)) {
+            return array('key' => 'retryable', 'label' => $failureCode !== '' ? 'Projection retryable · ' . $failureCode : 'Projection retryable');
+        }
+        if ($confirmationState === 'awaiting_conference') return array('key' => 'awaiting_conference', 'label' => 'Awaiting conference');
+        if ($confirmationState === 'awaiting_payment') return array('key' => 'awaiting_payment', 'label' => 'Awaiting intro payment');
+        if ($confirmationState === 'confirmed') return array('key' => 'confirmed', 'label' => 'Confirmed · no Meet room');
+        return array('key' => 'unknown', 'label' => 'Projection state unavailable');
+    }
+
+    /**
+     * The existing global Iran golden-hour policy evaluated at the confirmed instant.
+     * This is the same projection standard classes and Teacher availability use, not an
+     * introduction-specific rule.
+     *
+     * @param array<string,array<string,mixed>> $cache
+     * @return array{key:string,label:string}
+     */
+    public static function goldenHour(GoldenHourPolicyService $policy, string $startsAtUtc, array &$cache = array()): array {
+        $start = trim($startsAtUtc);
+        if ($start === '') return array('key' => 'not_scheduled', 'label' => 'Golden hour · not scheduled');
+        $day = substr($start, 0, 10);
+        if (!isset($cache[$day])) {
+            try {
+                $cache[$day] = $policy->effectiveBonusAt($start);
+            } catch (\Throwable) {
+                $cache[$day] = array('enabled' => false, 'rates' => array());
+            }
+        }
+        $bonus = $cache[$day];
+        if (empty($bonus['enabled'])) return array('key' => 'no', 'label' => 'Not a golden hour');
+        $rates = array_values(array_unique(array_map('intval', (array) ($bonus['rates'] ?? array()))));
+        return array('key' => 'yes', 'label' => 'Golden hour' . ($rates ? ' · ' . implode('/', $rates) . '%' : ''));
+    }
+
+    public static function amountLabel(int $minor, string $currency): string {
+        if ($minor < 1) return 'No pending amount';
+        $currency = strtoupper(trim($currency));
+        return number_format($minor / 100, 2, '.', ',') . ($currency !== '' ? ' ' . $currency : '');
+    }
+
+    /**
+     * Coordination urgency: a request that still needs a Teacher outranks one waiting for
+     * an offered Teacher, and a requested time inside the next 24 hours (or passed)
+     * outranks one further out. Pure so the ordering is testable without a database.
+     *
+     * @param array<string,mixed> $row
+     */
+    public static function coordinationUrgency(array $row, ?string $now = null): int {
+        $now = $now ?? gmdate('Y-m-d H:i:s');
+        $nowTs = strtotime($now . ' UTC');
+        $first = trim((string) ($row['first_requested_utc'] ?? ''));
+        $firstTs = $first !== '' ? strtotime($first . ' UTC') : false;
+        $soon = $firstTs !== false && $nowTs !== false && $firstTs <= $nowTs + 86400;
+        $needs = (string) ($row['awaiting_state'] ?? '') === 'needs_teacher';
+        return ($needs ? 0 : 2) + ($soon ? 0 : 1);
+    }
+
+    /** @param list<array<string,mixed>> $rows */
+    private static function sortCoordination(array &$rows): void {
+        $now = gmdate('Y-m-d H:i:s');
+        usort($rows, static function (array $a, array $b) use ($now): int {
+            $urgency = self::coordinationUrgency($a, $now) <=> self::coordinationUrgency($b, $now);
+            if ($urgency !== 0) return $urgency;
+            $left = (string) ($a['first_requested_utc'] ?? '');
+            $right = (string) ($b['first_requested_utc'] ?? '');
+            if ($left === '' && $right !== '') return 1;
+            if ($left !== '' && $right === '') return -1;
+            if ($left !== $right) return strcmp($left, $right);
+            return (int) ($a['request_id'] ?? 0) <=> (int) ($b['request_id'] ?? 0);
+        });
+    }
+
+    /** @param list<array<string,mixed>> $rows */
+    private static function sortSoonestFirst(array &$rows): void {
+        usort($rows, static function (array $a, array $b): int {
+            $left = (string) ($a['starts_at_utc'] ?? '');
+            $right = (string) ($b['starts_at_utc'] ?? '');
+            if ($left === '' && $right !== '') return 1;
+            if ($left !== '' && $right === '') return -1;
+            if ($left !== $right) return strcmp($left, $right);
+            return (int) ($a['request_id'] ?? 0) <=> (int) ($b['request_id'] ?? 0);
+        });
     }
 
     /**

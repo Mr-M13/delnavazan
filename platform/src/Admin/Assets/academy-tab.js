@@ -154,7 +154,7 @@
         const target = dialog.querySelector('[data-dzn-academy-whatsapp-target]');
         if (target) {
             target.textContent = digits
-                ? `Send to ${phone} on WhatsApp. The message is prefilled; review it before sending.`
+                ? `Send to ${phone} on WhatsApp. The reviewed message is prefilled; check it before sending.`
                 : 'No mobile number is recorded for this Student. Copy the message and send it from WhatsApp manually.';
         }
     };
@@ -185,18 +185,48 @@
             } else if (operation === 'decline') {
                 target.textContent = `Record that ${student} is not continuing after the introduction.`;
             } else if (operation === 'whatsapp') {
-                target.textContent = `Compose the standard continuation message for ${student}.`;
+                target.textContent = `Compose the reviewed continuation message for ${student}.`;
+            } else if (operation === 'match') {
+                target.textContent = `Match the unconfirmed request for ${student} to a Teacher.`;
             } else if (operation === 'class-reschedule') {
                 target.textContent = `Choose the new date, time and timezone for ${classLabel}.`;
             } else if (operation === 'class-cancel') {
                 target.textContent = `Release and cancel ${classLabel}.`;
             } else {
                 target.textContent = operation === 'allocate'
-                    ? `Choose the Teacher who will deliver the introduction for ${student}.`
+                    ? `Reallocate the confirmed introduction for ${student} to another Teacher.`
                     : `Choose the new local date, time and timezone for ${student}.`;
             }
         }
 
+        if (operation === 'match') {
+            const select = dialog.querySelector('[data-dzn-academy-requested-time]');
+            if (select) {
+                select.textContent = '';
+                const placeholder = document.createElement('option');
+                placeholder.value = '';
+                placeholder.textContent = 'Choose one of the requested times';
+                select.appendChild(placeholder);
+                let times = [];
+                try {
+                    times = JSON.parse(opener.getAttribute('data-dzn-academy-times') || '[]');
+                } catch (error) {
+                    times = [];
+                }
+                times.forEach((time, index) => {
+                    const option = document.createElement('option');
+                    option.value = String(time.id || '');
+                    const date = String(time.local_date || '');
+                    const clock = String(time.local_time || '').slice(0, 5);
+                    const zone = String(time.timezone || '');
+                    option.textContent = `${index + 1}. ${date} · ${clock}${zone ? ' · ' + zone : ''}`;
+                    select.appendChild(option);
+                });
+            }
+            const agreement = dialog.querySelector('input[name="agreement_at"]');
+            if (agreement) agreement.value = new Date().toISOString().slice(0, 19).replace('T', ' ');
+            return;
+        }
         if (operation === 'whatsapp') {
             fillWhatsApp(dialog, opener);
             return;

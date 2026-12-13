@@ -1,0 +1,76 @@
+<?php
+/**
+ * Source contract for the Academy atomic rebook seams.
+ *
+ * The MariaDB runtime proves the behaviour. This contract proves the composition cannot silently
+ * regress to the old destructive-first order or to an inner transaction that would commit the
+ * caller's work early.
+ */
+$root = dirname(__DIR__);
+$read = static fn(string $path): string => (string) file_get_contents($root . '/' . $path);
+$require = static function (bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); };
+
+$rebook = $read('src/Core/Application/AcademyIntroCommandService.php');
+$intro = $read('src/Core/Application/AdministratorIntroBookingService.php');
+$match = $read('src/Core/Application/AdministratorBookingMatchService.php');
+$response = $read('src/Core/Application/BookingTeacherResponseService.php');
+$cancel = $read('src/Core/Application/IntroLessonLifecycleService.php');
+$continuation = $read('src/Core/Application/CanonicalContinuationService.php');
+$offer = $read('src/Core/Application/CommercialOfferService.php');
+$identity = $read('src/Core/Application/StudentIdentityResolutionService.php');
+$introPayment = $read('src/Core/Application/Finance/Intro/IntroPaymentService.php');
+
+// The caller owns the whole replacement and the seams must not start/commit their own work.
+foreach (array(
+    array($intro, 'public function createWithinTransaction(', 'createWithinTransaction'),
+    array($match, 'public function confirmWithinTransaction(', 'confirmWithinTransaction'),
+    array($response, 'public function administratorConfirmDeliveryWithinTransaction(', 'administratorConfirmDeliveryWithinTransaction'),
+    array($cancel, 'public function cancelWithinTransaction(', 'cancelWithinTransaction'),
+    array($continuation, 'public function stopContinuationAsAdministratorWithinTransaction(', 'stopContinuationAsAdministratorWithinTransaction'),
+    array($offer, 'public function expireWithinTransaction(', 'expireWithinTransaction'),
+    array($identity, 'public function resolveExistingWithinTransaction(', 'resolveExistingWithinTransaction'),
+    array($introPayment, 'public function cancelPendingForBookingWithinTransaction(', 'cancelPendingForBookingWithinTransaction'),
+) as [$source, $needle, $label]) {
+    $require(str_contains($source, $needle), 'Missing transactional seam: ' . $label);
+}
+
+$responseMethod = strpos($response, 'private function administratorConfirmDeliveryInternal(');
+$require($responseMethod !== false, 'The administrator confirmation must have one shared internal body');
+$responseBody = substr($response, $responseMethod);
+$require(str_contains($responseBody, 'if(!$withinTransaction)$this->repository->begin();'), 'The confirmation seam must skip its own begin when the caller owns the transaction');
+$require(str_contains($responseBody, 'if(!$withinTransaction)$this->repository->commit();'), 'The confirmation seam must skip its own commit when the caller owns the transaction');
+$require(str_contains($responseBody, 'if(!$withinTransaction)$this->repository->rollback();'), 'The confirmation seam must skip its own rollback when the caller owns the transaction');
+$require(str_contains($responseBody, 'projection_deferred'), 'The confirmation seam must defer provider projection until after commit');
+$require(str_contains($response, 'public function resumeProjection('), 'A deferred projection must have one post-commit entry point');
+
+$introMethod = strpos($intro, 'private function createInternal(');
+$require($introMethod !== false, 'The administrator intro creation must have one shared internal body');
+$introBody = substr($intro, $introMethod);
+$require(str_contains($introBody, 'submitWithinTransaction('), 'The transactional creation must reuse the intake within-transaction seam');
+$require(str_contains($introBody, 'confirmWithinTransaction('), 'The transactional creation must reuse the matching within-transaction seam');
+$require(str_contains($introBody, 'resolveExistingWithinTransaction('), 'The transactional creation must resolve identity inside the same transaction');
+$require(!str_contains($introBody, 'discardCreatedRequest(') || str_contains($introBody, '!$withinTransaction && empty($submission'), 'A transactional creation must roll back instead of compensating');
+
+$rebookMethod = strpos($rebook, 'public function rebook(');
+$require($rebookMethod !== false, 'The rebook command must exist');
+$rebookBody = substr($rebook, $rebookMethod);
+$require(str_contains($rebookBody, 'SELECT GET_LOCK'), 'Rebook must serialize the same request');
+$require(str_contains($rebookBody, "START TRANSACTION") && str_contains($rebookBody, "COMMIT") && str_contains($rebookBody, "ROLLBACK"), 'Rebook must own one transaction');
+$require(str_contains($rebookBody, 'cancelWithinTransaction('), 'The original confirmation must close inside the transaction');
+$require(str_contains($rebookBody, 'stopContinuationAsAdministratorWithinTransaction('), 'The continuation must close inside the transaction');
+$require(str_contains($rebookBody, 'expireWithinTransaction('), 'The unpaid plan must close inside the transaction');
+$require(str_contains($rebookBody, 'cancelPendingForBookingWithinTransaction('), 'A pending intro payment link must close inside the transaction');
+$require(str_contains($rebookBody, 'createWithinTransaction('), 'The replacement must be created inside the transaction');
+$require(str_contains($rebookBody, 'replayRebook('), 'A duplicate retry must replay the committed replacement');
+$require(str_contains($rebookBody, 'assertContinuationRebookable('), 'A completed rebook must require the continuation authority');
+$require(str_contains($rebookBody, 'resumeProjection('), 'The provider projection must run after commit');
+$require(!str_contains($rebookBody, '->cancel('), 'Rebook must not use the non-transactional cancellation seam');
+$require(!str_contains($rebookBody, '->create('), 'Rebook must not use the non-transactional creation seam');
+$require(!str_contains($rebookBody, 'closeUnpaidPlan('), 'Rebook must not use the non-transactional plan close');
+$require(!str_contains($rebookBody, 'DELETE FROM'), 'Rebook must never delete the previous introduction');
+
+// The old destructive-first implementation had a non-transactional cancel before create();
+// the new body must keep both inside the transaction and roll back on every failure.
+$require(str_contains($rebookBody, 'catch (\\Throwable $error)') && str_contains($rebookBody, '$wpdb->query(\'ROLLBACK\')'), 'Every replacement failure must roll back the whole transaction');
+
+echo "Academy rebook contract passed\n";

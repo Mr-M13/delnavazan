@@ -8,7 +8,7 @@
  *
  * @package DelnavazanTheme
  */
-$logo = get_theme_file_uri( 'assets/images/delnavazan-logo.png' );
+$logo = dzn_theme_logo_uri();
 ?>
 <main id="main-content" class="dzn-classroom" tabindex="-1" aria-labelledby="dzn-classroom-title">
 	<header class="dzn-classroom__header">

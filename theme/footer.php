@@ -8,7 +8,7 @@
  */
 
 $footer_brand         = dzn_theme_brand_identity();
-$footer_logo_uri      = get_theme_file_uri( 'assets/images/delnavazan-logo.png' );
+$footer_logo_uri      = dzn_theme_logo_uri();
 $footer_instagram_uri = get_theme_file_uri( 'assets/images/Insta-gold.webp' );
 $footer_whatsapp_uri  = get_theme_file_uri( 'assets/images/WhatsApp-gold.webp' );
 $footer_email_uri     = get_theme_file_uri( 'assets/images/Mail-gold.webp' );

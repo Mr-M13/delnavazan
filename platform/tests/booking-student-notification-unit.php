@@ -1,6 +1,9 @@
 <?php
 namespace Delnavazan\Platform\Core\Application {
     final class ProviderReferenceVault { public function open(string $kind,int $mappingId,object|array $row): array { return array(); } }
+    final class IntegrationSettingsService { public function verified(string $provider): bool { return true; } }
+    final class NotificationSuppressionGuard { public function suppressed(string $audience,int $id,string $event): bool { return false; } }
+    final class SmsProviderRoutingPolicy { public static string $provider='sms_ir'; public static function select(string $e164): string { return self::$provider; } }
     final class PortalNotificationRecorder {
         public static array $calls=array();
         public static function student(int $id,string $event,string $kind,int $source,array $variables=array(),?string $link=null):?int{self::$calls[]=compact('id','event','kind','source','variables','link')+array('audience'=>'student');return 1;}
@@ -8,6 +11,15 @@ namespace Delnavazan\Platform\Core\Application {
     }
 }
 namespace Delnavazan\Platform\Integrations {
+    final class SmsIrAdapter {
+        public static array $result=array('acknowledged'=>true);
+        public static array $calls=array();
+        public function __construct(object $settings=null) {}
+        public function sendBookingNotification(string $to,int $notificationId,string $text,string $eventKey='',array $variables=array()):array{
+            self::$calls[]=compact('to','notificationId','eventKey');
+            return self::$result;
+        }
+    }
     final class BookingNotificationMobileDispatcher {
         public static array $calls=array();
         public static array $result=array('state'=>'accepted','channel'=>'whatsapp');
@@ -44,6 +56,26 @@ namespace Delnavazan\Platform\Core\Infrastructure\Repository {
         }
         public function projectionSecret(int $confirmationId): ?object { return null; }
     }
+    final class BookingAllocationRepository {
+        public object $row;
+        public function __construct(string $state='queued') {
+            $this->row=(object)array(
+                'id'=>91,'state'=>$state,'attempt_count'=>0,'offer_state'=>'pending','active_slot'=>1,
+                'deadline_at'=>gmdate('Y-m-d H:i:s',time()+3600),'lifecycle_status'=>'submitted','resolution_state'=>'unresolved','privacy_erased_at'=>null,
+                'teacher_timezone'=>'UTC','starts_at_utc'=>gmdate('Y-m-d H:i:s',time()+7200),'teacher_id'=>12,'offer_id'=>77,'wordpress_user_id'=>31,
+                'teacher_name'=>'Teacher','course_name'=>'Course','full_name'=>'Student','teacher_phone'=>'+989121234567','teacher_country_code'=>'IR',
+            );
+        }
+        public function begin(): void {}
+        public function commit(): void {}
+        public function rollback(): void {}
+        public function dueNotifications(string $now): array { return array(); }
+        public function notification(int $id,bool $lock=false): ?object { return $id===91?$this->row:null; }
+        public function updateNotification(int $id,string $from,array $data): void {
+            if($id!==91||(string)$this->row->state!==$from)throw new \RuntimeException('allocation notification state mismatch');
+            foreach($data as $key=>$value)$this->row->{$key}=$value;
+        }
+    }
 }
 namespace Delnavazan\Platform\Integrations\Notifications {
     final class NotificationTemplateLibrary {
@@ -52,13 +84,31 @@ namespace Delnavazan\Platform\Integrations\Notifications {
             return $channel !== 'email' || self::$emailEnabled;
         }
     }
+    final class NotificationChannelPolicy {
+        public static bool $smsEnabled = true;
+        public static function allows(string $eventKey, string $channel): bool { return $channel !== 'sms' || self::$smsEnabled; }
+    }
+    final class PhoneNumberNormalizer {
+        public static function toE164(string $phone, string $country = 'IR'): string { return $phone; }
+    }
+    final class NotificationCopyResolver {
+        public static function email(string $eventKey, string $locale, array $variables, array $fallback = array()): array { return $fallback; }
+    }
+    final class DelnavazanEmailRenderer {
+        public static array $sent = array();
+        public static function send(string $to, string $subject, string $body, array $options = array(), array $headers = array()): bool {
+            self::$sent[] = compact('to', 'subject', 'body', 'options', 'headers');
+            return wp_mail($to, $subject, $body, $headers);
+        }
+    }
 }
 namespace {
     $mailCalls=array();
     function is_email(string $email): bool { return filter_var($email,FILTER_VALIDATE_EMAIL)!==false; }
     function home_url(string $path=''): string { return 'https://academy.example'.$path; }
     function wp_parse_url(string $url,int $component=-1): mixed { return parse_url($url,$component); }
-    function wp_mail(string $to,string $subject,string $body,array $headers=array()): bool { global $mailCalls;$mailCalls[]=compact('to','subject','body','headers');return true; }
+    function wp_mail(string $to,string $subject,string $body,array $headers=array()): bool { global $mailCalls;$mailCalls[]=compact('to','subject','body','headers');return $GLOBALS['mailAccepts']??true; }
+    function get_userdata(int $id): object { return (object)array('ID'=>$id,'user_email'=>'teacher@example.test'); }
 
     require_once dirname(__DIR__).'/src/Core/Application/BookingNotificationRecipient.php';
     require_once dirname(__DIR__).'/src/Core/Application/BookingNotificationRelevance.php';
@@ -66,6 +116,7 @@ namespace {
     require_once dirname(__DIR__).'/src/Integrations/Notifications/MetaWhatsAppTemplateRegistry.php';
     require_once dirname(__DIR__).'/src/Integrations/Notifications/NotificationCatalogue.php';
     require_once dirname(__DIR__).'/src/Integrations/BookingStudentNotificationWorker.php';
+    require_once dirname(__DIR__).'/src/Integrations/BookingAllocationNotificationWorker.php';
     $assert=static function(bool $ok,string $message):void{if(!$ok)throw new \RuntimeException($message);};
     $assert(\Delnavazan\Platform\Core\Support\CalendarPreference::resolve('auto')==='gregorian'&&\Delnavazan\Platform\Core\Support\CalendarPreference::resolve('')==='gregorian'&&\Delnavazan\Platform\Core\Support\CalendarPreference::resolve('fa_IR')==='gregorian'&&\Delnavazan\Platform\Core\Support\CalendarPreference::resolve('persian')==='persian','Only an explicit Persian preference may select the Jalali calendar.');
 
@@ -81,12 +132,22 @@ namespace {
     $studentPortal=\Delnavazan\Platform\Core\Application\PortalNotificationRecorder::$calls;
     $assert(count($studentPortal)===1&&$studentPortal[0]['audience']==='student'&&$studentPortal[0]['event']==='booking.cancelled.student'&&$studentPortal[0]['id']===55,'A resolved student must receive a portal notification for a booking update.');
 
+    // The email switch is channel authority for email only. A mobile hand-off that the provider
+    // accepted is its own transport acceptance and must never become a cancellation.
     \Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary::$emailEnabled=false;
     $disabledEmail=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository();
     \Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls=array();
     $disabledResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$disabledEmail);
-    $assert($disabledResult['state']==='cancelled'&&$disabledEmail->row->last_error_code==='email_disabled_by_administrator','Disabling booking email must prevent email handoff.');
+    $assert($disabledResult['state']==='handed_off'&&$disabledResult['transport_accepted']===true,'A suppressed email must not cancel an accepted mobile hand-off.');
+    $assert($disabledEmail->row->last_error_code===null&&$disabledEmail->row->handed_off_at!==null,'An accepted mobile hand-off must keep explicit hand-off evidence without a mobile diagnostic.');
     $assert(count($mailCalls)===1&&count(\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls)===1,'Disabling booking email must not suppress independent mobile and portal channels.');
+
+    // Suppression with no accepted transport is the genuine no-delivery outcome.
+    \Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$result=array('state'=>'skipped','reason'=>'channel_disabled');
+    $suppressedOnly=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository();
+    $suppressedResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$suppressedOnly);
+    $assert($suppressedResult['state']==='cancelled'&&$suppressedOnly->row->last_error_code==='email_disabled_by_administrator','A suppressed email with no accepted mobile transport must remain cancelled.');
+    $assert(count($mailCalls)===1,'A suppressed notification must not reach the mailer.');
 
     // A queued notification that is retried or reclaimed after the switch was turned off must not
     // reach the mailer, and the switch must not touch the booking record.
@@ -104,6 +165,7 @@ namespace {
     $assert(count($mailCalls)===1,'A reclaimed lease must not reach the mailer while email is disabled.');
     $assert($reclaimed->row->delivery_state==='declined'&&$reclaimed->row->lifecycle_status==='closed'&&$reclaimed->row->resolution_state==='teacher_declined','Reclaiming a lease must not alter the booking record.');
 
+    \Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$result=array('state'=>'accepted','channel'=>'whatsapp');
     \Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary::$emailEnabled=true;
     try{\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$repository);throw new \RuntimeException('A completed handoff was dispatched again.');}catch(\InvalidArgumentException){}
     $assert(count($mailCalls)===1,'A completed handoff must be idempotent.');
@@ -165,5 +227,59 @@ namespace {
     $unmapped=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository();
     $unmappedResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$unmapped);
     $assert($unmappedResult['state']==='handed_off'&&$unmapped->row->last_error_code==='mobile_template_not_mapped','An unmapped mobile route must remain visible after independent email hand-off.');
+    // An email refusal must not turn an accepted mobile hand-off into a retry.
+    \Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$result=array('state'=>'accepted','channel'=>'whatsapp');
+    $GLOBALS['mailAccepts']=false;
+    $mobileWins=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository();
+    $mobileBefore=count($mailCalls);
+    $mobileWinsResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$mobileWins);
+    $assert($mobileWinsResult['state']==='handed_off'&&$mobileWinsResult['transport_accepted']===true,'An accepted mobile hand-off must survive an email transport refusal.');
+    $assert($mobileWins->row->last_error_code===null&&count($mailCalls)===$mobileBefore+1,'An accepted mobile hand-off must not be queued for a duplicate retry.');
+    $GLOBALS['mailAccepts']=true;
+
+    // Accepted email with a retryable mobile leg stays handed off and keeps the mobile diagnostic.
+    \Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$result=array('state'=>'retryable','reason'=>'provider_timeout');
+    $partialMobile=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository();
+    $partialMobileResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$partialMobile);
+    $assert($partialMobileResult['state']==='handed_off'&&$partialMobileResult['transport_accepted']===true,'One accepted transport must be enough to hand off the notification.');
+    $assert(str_starts_with((string)$partialMobile->row->last_error_code,'mobile_'),'A retryable mobile leg must stay visible beside the accepted email hand-off.');
+    \Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$result=array('state'=>'accepted','channel'=>'whatsapp');
+
+    // Allocation worker: the SMS leg carries its own outcome and must never be cancelled by an
+    // email switch or email refusal.
+    $allocation=static function(): \Delnavazan\Platform\Core\Infrastructure\Repository\BookingAllocationRepository {
+        return new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingAllocationRepository();
+    };
+    \Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary::$emailEnabled=false;
+    \Delnavazan\Platform\Integrations\SmsIrAdapter::$result=array('acknowledged'=>true);
+    $smsWins=$allocation();
+    \Delnavazan\Platform\Integrations\BookingAllocationNotificationWorker::dispatch(91,$smsWins);
+    $assert($smsWins->row->state==='handed_off'&&$smsWins->row->last_error_code===null&&$smsWins->row->handed_off_at!==null,'An accepted teacher SMS must not be cancelled because email is disabled.');
+
+    \Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary::$emailEnabled=true;
+    $GLOBALS['mailAccepts']=false;
+    $smsAfterEmailFailure=$allocation();
+    \Delnavazan\Platform\Integrations\BookingAllocationNotificationWorker::dispatch(91,$smsAfterEmailFailure);
+    $assert($smsAfterEmailFailure->row->state==='handed_off'&&$smsAfterEmailFailure->row->last_error_code==='send_refused','An accepted SMS must remain a hand-off when email is refused.');
+
+    $GLOBALS['mailAccepts']=true;
+    \Delnavazan\Platform\Integrations\SmsIrAdapter::$result=array('acknowledged'=>false,'permanent_failure'=>'send_refused');
+    $emailWins=$allocation();
+    \Delnavazan\Platform\Integrations\BookingAllocationNotificationWorker::dispatch(91,$emailWins);
+    $assert($emailWins->row->state==='handed_off'&&$emailWins->row->last_error_code==='sms_send_refused','An accepted email must keep a refused SMS visible without retrying the hand-off.');
+
+    \Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary::$emailEnabled=false;
+    $noTransport=$allocation();
+    \Delnavazan\Platform\Integrations\BookingAllocationNotificationWorker::dispatch(91,$noTransport);
+    $assert($noTransport->row->state==='cancelled'&&$noTransport->row->last_error_code==='email_disabled_by_administrator','Suppression with no accepted teacher transport must remain cancelled.');
+
+    \Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary::$emailEnabled=true;
+    \Delnavazan\Platform\Integrations\SmsIrAdapter::$result=array('acknowledged'=>false);
+    $GLOBALS['mailAccepts']=false;
+    $retrySms=$allocation();
+    \Delnavazan\Platform\Integrations\BookingAllocationNotificationWorker::dispatch(91,$retrySms);
+    $assert($retrySms->row->state==='retryable'&&$retrySms->row->last_error_code==='sms_retryable'&&$retrySms->row->next_attempt_at!==null,'Two refused transports must stay retryable with the SMS diagnostic.');
+    $GLOBALS['mailAccepts']=true;
+
     echo "Booking student notification unit passed\n";
 }

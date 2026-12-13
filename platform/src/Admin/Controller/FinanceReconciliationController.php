@@ -69,8 +69,9 @@ final class FinanceReconciliationController {
             if(!$row||(string)$row->state!=='open'||(string)$row->reason_code!=='snapshot_missing_for_lesson'||(int)$row->lesson_id<1)throw new \InvalidArgumentException('finance_snapshot_retry_not_applicable');
             $result=(new LessonFinanceOrchestrationService())->retryCapture((int)$row->lesson_id);
             if((string)($result['state']??'')!=='captured'){
-                error_log('[Delnavazan finance] snapshot retry still pending for lesson '.(int)$row->lesson_id.': '.(string)($result['reason']??'finance_pending'));
-                throw new \RuntimeException('finance_snapshot_retry_still_pending');
+                $blocker=preg_replace('/[^a-z0-9_]/','',(string)($result['reason']??'finance_pending'))?:'finance_pending';
+                error_log('[Delnavazan finance] snapshot retry still pending for lesson '.(int)$row->lesson_id.': '.$blocker);
+                throw new \RuntimeException('finance_snapshot_retry_still_pending:'.$blocker);
             }
             $notice=array('ok'=>true,'message'=>'Snapshot captured and the pending evidence cleared. The retry is idempotent and never double-counts a Lesson.');
         }catch(\Throwable $error){
@@ -83,11 +84,18 @@ final class FinanceReconciliationController {
     }
 
     private static function message(\Throwable $error):string{
-        return match((string)$error->getMessage()){
+        $code=(string)$error->getMessage();
+        // The retry carries the controlled Finance blocker so the operator can see what to correct;
+        // a bare "still pending" sentence was the reason the screen could not be acted on.
+        if(str_starts_with($code,'finance_snapshot_retry_still_pending:')){
+            $blocker=str_replace('_',' ',substr($code,strlen('finance_snapshot_retry_still_pending:')));
+            return 'The snapshot is still pending (' . $blocker . '). The exception was left open; correct that Finance blocker, then retry.';
+        }
+        return match($code){
             'finance_exception_required'=>'Choose the exception to resolve.',
             'finance_parent_not_live'=>'This exception changed while you were working. Reload and review it.',
             'finance_vocabulary_member_not_allowed'=>'Record a short note that explains the resolution.',
-            'snapshot_lesson_not_finalised'=>'Only a completed, finalised Lesson can have its snapshot captured.',
+            'snapshot_lesson_not_finalised'=>'Only a completed, finalised Lesson can have its snapshot captured. Complete or finalise the Lesson first, then retry.',
             'finance_snapshot_retry_not_applicable'=>'Only an open pending-snapshot exception that names a Lesson can be retried.',
             'finance_snapshot_retry_still_pending'=>'The snapshot is still pending; the underlying Finance blocker is unchanged.',
             'Unauthorized'=>'You do not have the statement-management authority.',
@@ -109,7 +117,8 @@ final class FinanceReconciliationController {
         echo '<div class="wrap"><h1>Finance reconciliation</h1>';
         $notice=self::notice();
         if(is_array($notice))echo '<div class="notice '.($notice['ok']?'notice-success':'notice-error').' inline is-dismissible"><p>'.esc_html((string)$notice['message']).'</p></div>';
-        echo '<p>Runs and findings are read-only and repair nothing. An open exception can be resolved with a note; the resolution is audited and changes no amount. A blocking finding keeps the Teacher\'s statement refused for the period it covers until that exception is resolved. A pending Lesson snapshot can instead be retried safely: the retry reuses the one canonical capture command and never double-counts.</p>';
+        echo '<div class="notice notice-info"><p><strong>Pending Lesson snapshots:</strong> use <em>Retry snapshot capture</em>. The retry creates the missing snapshot and clears the exception when it succeeds; it is safe to repeat and never double-counts. <strong>Resolve without repair</strong> is not a retry: it closes the exception with a note and does not create a snapshot or change an amount. If the retry says the Lesson is not finalised, complete or finalise the Lesson first.</p>'
+            .'<p>Runs and findings are read-only and repair nothing. A blocking finding keeps the Teacher\'s statement refused for the period it covers until that exception is resolved.</p></div>';
         $exceptions=(array)$wpdb->get_results("SELECT reason_code,severity,state,COUNT(*) AS total FROM {$p}finance_exceptions GROUP BY reason_code,severity,state ORDER BY reason_code");
         echo '<h2>Exceptions by reason</h2><table class="widefat"><thead><tr><th>Reason</th><th>Severity</th><th>State</th><th>Count</th></tr></thead><tbody>';
         foreach($exceptions as $row)echo '<tr><td>'.esc_html((string)$row->reason_code).'</td><td>'.esc_html((string)$row->severity).'</td><td>'.esc_html((string)$row->state).'</td><td>'.esc_html((string)$row->total).'</td></tr>';
@@ -131,14 +140,14 @@ final class FinanceReconciliationController {
                         .'<input type="hidden" name="exception_id" value="'.esc_attr((string)$row->id).'">'
                         .'<input type="hidden" name="command_key" value="'.esc_attr('finance-exception-'.$row->id.'-'.wp_generate_uuid4()).'">'
                         .wp_nonce_field(self::RESOLVE_ACTION,'_wpnonce',true,false)
-                        .'<label>Note<input type="text" name="resolution_note" maxlength="190" required></label> '
-                        .'<button class="button button-small">Resolve</button></form>';
+                        .'<label>Resolution note<input type="text" name="resolution_note" maxlength="190" required></label> '
+                        .'<button class="button button-small">Resolve without repair</button></form>';
                     if((string)$row->reason_code==='snapshot_missing_for_lesson'&&(int)($row->lesson_id??0)>0){
                         echo '<form method="post" action="'.esc_url(admin_url('admin-post.php')).'" style="margin-top:6px">'
                             .'<input type="hidden" name="action" value="'.esc_attr(self::RETRY_ACTION).'">'
                             .'<input type="hidden" name="exception_id" value="'.esc_attr((string)$row->id).'">'
                             .wp_nonce_field(self::RETRY_ACTION,'_wpnonce',true,false)
-                            .'<button class="button button-small">Retry snapshot capture</button></form>';
+                            .'<button class="button button-small">Retry snapshot capture</button><br><small>Creates the missing snapshot.</small></form>';
                     }
                     echo '</td>';
                 }

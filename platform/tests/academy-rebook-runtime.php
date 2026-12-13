@@ -675,7 +675,11 @@ if ($stage === 'checkout_provider_regression') {
 
     $missingStripe = new DznRebookFakeStripe(array('state' => 'not_found', 'payment_state' => null));
     $missing = $preflight($session('open', $future), $missingStripe)->resolve(1, $now);
-    dzn_rebook_assert($missing['eligible'] && $missing['not_payable'], 'A provider session that no longer exists is no longer payable');
+    dzn_rebook_assert(!$missing['eligible'] && $missing['reason'] === 'intro_rebook_checkout_unverified' && $missing['proof'] === 'provider_session_not_found', 'A 404 for a previously issued Checkout is not proof that it is expired and unpaid');
+
+    $expiredPaidStripe = new DznRebookFakeStripe(array('state' => 'expired', 'payment_state' => 'paid'));
+    $expiredPaid = $preflight($session('open', $future), $expiredPaidStripe)->resolve(1, $now);
+    dzn_rebook_assert(!$expiredPaid['eligible'] && $expiredPaid['reason'] === 'intro_rebook_payment_exists', 'An expired provider state with a captured payment must still refuse rebook');
 
     $paidStripe = new DznRebookFakeStripe(array('state' => 'complete', 'payment_state' => 'paid'));
     $paid = $preflight($session('open', $future), $paidStripe)->resolve(1, $now);
@@ -698,7 +702,7 @@ if ($stage === 'checkout_provider_regression') {
     $lapsedExpiredStripe = new DznRebookFakeStripe(array('state' => 'expired', 'payment_state' => 'unpaid'));
     $lapsedExpired = $preflight($session('open', '2026-12-13 11:00:00'), $lapsedExpiredStripe)->resolve(1, $now);
     dzn_rebook_assert($lapsedExpired['eligible'] && $lapsedExpired['proof'] === 'all_checkout_attempts_terminal_unpaid', 'A lapsed attempt is allowed only when every provider attempt is terminal and unpaid');
-    dzn_rebook_assert($openStripe->expireCalls + $expiredStripe->expireCalls + $missingStripe->expireCalls + $paidStripe->expireCalls + $unavailableStripe->expireCalls + $lapsedOpenStripe->expireCalls + $creatingStripe->expireCalls + $lapsedExpiredStripe->expireCalls === 0, 'The rebook preflight must never expire, cancel or otherwise mutate a Checkout at the provider');
+    dzn_rebook_assert($openStripe->expireCalls + $expiredStripe->expireCalls + $missingStripe->expireCalls + $expiredPaidStripe->expireCalls + $paidStripe->expireCalls + $unavailableStripe->expireCalls + $lapsedOpenStripe->expireCalls + $creatingStripe->expireCalls + $lapsedExpiredStripe->expireCalls === 0, 'The rebook preflight must never expire, cancel or otherwise mutate a Checkout at the provider');
     echo "REBOOK_CHECKOUT_PROVIDER_PASS\n";
     exit(0);
 }
@@ -1514,6 +1518,42 @@ $historyEvent = $GLOBALS['wpdb']->get_row($GLOBALS['wpdb']->prepare("SELECT resu
 dzn_rebook_assert($historyEvent !== null && (string) $historyEvent->result_state === 'accepted', 'The delayed historical capture must still be recorded after the rebook refusal');
 dzn_rebook_assert((string) $GLOBALS['wpdb']->get_var($GLOBALS['wpdb']->prepare("SELECT state FROM {$p}intro_payment_obligations WHERE id=%d", $historyObligation)) === 'paid', 'The delayed historical capture must still settle the obligation');
 $results['historical_checkout_capture'] = 'PASS';
+
+// ---------------------------------------------------------------- historical attempt returns 404 while the newer attempt is expired
+$notFoundCatalogue = dzn_rebook_catalogue('historical-not-found');
+$notFoundStudent = dzn_rebook_student('historical-not-found');
+$notFoundTeacher = dzn_rebook_teacher('historical-not-found', $notFoundCatalogue['course']);
+$notFoundOriginal = dzn_rebook_original($notFoundStudent, $notFoundCatalogue['course'], $notFoundTeacher, dzn_rebook_slot(3, '09:00'), 'historical-not-found');
+$notFoundObligation = dzn_rebook_pending_link($notFoundOriginal);
+$oldNotFoundReference = 'cs_test_RebookRuntimeMissing' . strtoupper(bin2hex(random_bytes(3)));
+$newExpiredReference = 'cs_test_RebookRuntimeExpired' . strtoupper(bin2hex(random_bytes(3)));
+$oldNotFoundSession = dzn_rebook_session_attempt($notFoundObligation, $oldNotFoundReference, 'expired', null, 'retry_superseded');
+$newExpiredSession = dzn_rebook_session_attempt($notFoundObligation, $newExpiredReference, 'open', 1);
+$notFoundBefore = dzn_rebook_snapshot($notFoundOriginal['request_id'], array('case_id' => 0, 'reservation_id' => 0, 'offer_id' => 0, 'prep_id' => 0, 'delivery_id' => $notFoundOriginal['delivery_id']));
+$oldNotFoundBefore = $GLOBALS['wpdb']->get_row($GLOBALS['wpdb']->prepare("SELECT state,active_slot,close_reason,closed_at FROM {$p}intro_checkout_sessions WHERE id=%d", $oldNotFoundSession));
+$notFoundPreflight = new \Delnavazan\Platform\Core\Application\Finance\Intro\IntroCheckoutRebookPreflight(
+    new \Delnavazan\Platform\Core\Infrastructure\Repository\IntroPaymentRepository(),
+    new DznRebookFakeStripe(array(), array(
+        $oldNotFoundReference => array('state' => 'not_found', 'payment_state' => null),
+        $newExpiredReference => array('state' => 'expired', 'payment_state' => 'unpaid'),
+    )),
+    new DznRebookFakeVault(array($oldNotFoundSession => $oldNotFoundReference, $newExpiredSession => $newExpiredReference)),
+    new DznRebookFakeReferences()
+);
+$notFoundError = null;
+try {
+    dzn_rebook_call($notFoundOriginal['request_id'], $notFoundOriginal['confirmation_id'], $notFoundOriginal['confirmation_version'], $notFoundTeacher, dzn_rebook_slot(4, '10:00'), $notFoundPreflight);
+} catch (Throwable $error) {
+    $notFoundError = $error;
+}
+dzn_rebook_assert($notFoundError !== null && trim($notFoundError->getMessage()) === 'intro_rebook_checkout_unverified', 'A 404 for an older locally closed attempt must refuse rebook even when the newer attempt is expired');
+$oldNotFoundAfter = $GLOBALS['wpdb']->get_row($GLOBALS['wpdb']->prepare("SELECT state,active_slot,close_reason,closed_at FROM {$p}intro_checkout_sessions WHERE id=%d", $oldNotFoundSession));
+dzn_rebook_assert((array) $oldNotFoundAfter === (array) $oldNotFoundBefore, 'The 404 historical attempt must remain untouched');
+$notFoundAfter = dzn_rebook_snapshot($notFoundOriginal['request_id'], array('case_id' => 0, 'reservation_id' => 0, 'offer_id' => 0, 'prep_id' => 0, 'delivery_id' => $notFoundOriginal['delivery_id']));
+dzn_rebook_assert($notFoundAfter === $notFoundBefore, 'A 404 historical attempt refusal must preserve the original booking and payment records');
+dzn_rebook_assert(dzn_rebook_count('booking_requests', 'student_id=%d', $notFoundStudent) === 1, 'A 404 historical attempt refusal must create no replacement');
+dzn_rebook_assert(dzn_rebook_count('platform_audit_events', "aggregate_type='booking_request' AND aggregate_id=%d AND event_type='booking_request.intro_rebooked'", $notFoundOriginal['request_id']) === 0, 'A 404 historical attempt refusal must create no rebook audit');
+$results['historical_checkout_not_found'] = 'PASS';
 
 // ---------------------------------------------------------------- obligation-locked attempt history re-verification
 $recheckCatalogue = dzn_rebook_catalogue('checkout-recheck');

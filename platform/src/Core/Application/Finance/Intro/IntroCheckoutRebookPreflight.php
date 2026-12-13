@@ -12,10 +12,10 @@ use Delnavazan\Platform\Integrations\Payment\Stripe\StripeCheckoutAdapter;
  * The rebook transaction must never expire a Checkout at the provider before the replacement has
  * committed: a later refusal would leave the original lesson alive but its payment page dead. This
  * preflight therefore performs provider reads only, before the transaction starts. A hosted attempt
- * is refused unless the payment adapter reports it `expired` or `not_found`; a local timestamp that
- * has passed is not evidence, and an unresolved `creating` attempt is never allowed to bypass the
- * guard. Every unavailable or ambiguous read refuses the rebook, and no method here writes local or
- * provider state.
+ * is refused unless the payment adapter reports that exact session `expired` with payment state
+ * `unpaid`. A local timestamp, a local close state or a `not_found` response is not evidence that
+ * the session is terminal and unpaid. Every unavailable or ambiguous read refuses the rebook, and no
+ * method here writes local or provider state.
  */
 final class IntroCheckoutRebookPreflight {
     public function __construct(
@@ -101,9 +101,15 @@ final class IntroCheckoutRebookPreflight {
         $provider = $this->stripe->retrieve($providerReference);
         $providerState = (string) ($provider['state'] ?? 'unavailable');
         $paymentState = (string) ($provider['payment_state'] ?? '');
-        if ($providerState === 'expired' || $providerState === 'not_found') return null;
-        if ($providerState === 'complete' && $paymentState === 'paid') {
+        if (in_array($providerState, array('complete', 'expired'), true) && $paymentState === 'paid') {
             return $this->refuse('intro_rebook_payment_exists', 'provider_payment_captured', $obligationId, $sessionId);
+        }
+        // Only positive evidence that this exact session is expired and unpaid is proof. A 404 for
+        // a previously issued session is ambiguous: the reference may be missing, mis-scoped or
+        // deleted while the hosted page still settled, so it must fail closed.
+        if ($providerState === 'expired' && $paymentState === 'unpaid') return null;
+        if ($providerState === 'not_found') {
+            return $this->refuse('intro_rebook_checkout_unverified', 'provider_session_not_found', $obligationId, $sessionId);
         }
         if ($providerState === 'open' || $providerState === 'complete') {
             return $this->refuse('intro_rebook_checkout_active', 'provider_session_actionable', $obligationId, $sessionId);

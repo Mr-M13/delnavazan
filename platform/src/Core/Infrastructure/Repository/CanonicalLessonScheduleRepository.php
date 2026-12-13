@@ -79,6 +79,11 @@ final class CanonicalLessonScheduleRepository {
     public function lessonIdsByTerm(int $termId):array{return $this->ids("SELECT DISTINCT lesson_id FROM {$this->p}canonical_lesson_schedule_versions WHERE term_id=%d ORDER BY lesson_id",$termId);}
     public function lessonIdsByTeacher(int $teacherId):array{return $this->ids("SELECT DISTINCT lesson_id FROM {$this->p}canonical_lesson_schedule_versions WHERE teacher_id=%d ORDER BY lesson_id",$teacherId);}
 
+    /** Earliest applicable schedule version for a Term — the direct recurring-pattern anchor. */
+    public function firstApplicableVersionForTerm(int $termId):?object{
+        return $this->one("SELECT * FROM {$this->p}canonical_lesson_schedule_versions WHERE term_id=%d AND applicable_slot=1 ORDER BY starts_at_utc ASC,id ASC LIMIT 1",$termId);
+    }
+
     /** Occupied-interval overlap authority: [starts_at, occupied_end) half-open semantics. */
     public function overlappingApplicable(int $teacherId,string $startsAt,string $occupiedEnd,int $excludeLessonId):array{
         global $wpdb;

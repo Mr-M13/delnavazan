@@ -575,6 +575,8 @@ final class CommercialOfferService {
     public function withdraw(int $offerId,array $input,string $key):array{return $this->close($offerId,'withdrawn',$input,$key);}
     /** Explicit authorised expiry of a lapsed offer window. */
     public function expire(int $offerId,array $input,string $key):array{return $this->close($offerId,'expired',$input,$key);}
+    /** Expire an offer inside a transaction owned by the caller; the caller commits or rolls back. */
+    public function expireWithinTransaction(int $offerId,array $input,string $key):array{return $this->close($offerId,'expired',$input,$key,true);}
 
     public function offer(int $offerId):array{
         CommercialSupport::requireCapability('dzn_view_commercial_authority');
@@ -898,7 +900,7 @@ final class CommercialOfferService {
         return $this->result($offer,$this->repository->obligationsForOffer((int)$offer->id),false,true);
     }
 
-    private function close(int $offerId,string $state,array $input,string $key):array{
+    private function close(int $offerId,string $state,array $input,string $key,bool $withinTransaction=false):array{
         CommercialSupport::requireCapability(self::CAPABILITY);
         $actor=CommercialSupport::actor();
         $reason=CommercialSupport::reason($input);
@@ -906,9 +908,9 @@ final class CommercialOfferService {
         $digest=CommercialSupport::keyString($key);
         $operation=$state==='withdrawn'?'withdraw_offer':'expire_offer';
         $payload=CommercialIdempotency::payload(array('operation'=>$operation,'offer_id'=>$offerId,'reason_code'=>$reason,'evidence_reference_digest'=>$evidence['digest']));
-        $this->repository->begin();
+        if(!$withinTransaction)$this->repository->begin();
         try{
-            if($winner=$this->repository->command($digest)){$result=$this->replayClose($winner,$payload);$this->repository->commit();return $result;}
+            if($winner=$this->repository->command($digest)){$result=$this->replayClose($winner,$payload);if(!$withinTransaction)$this->repository->commit();return $result;}
             $hint=$this->repository->offer($offerId);
             if(!$hint)throw new \InvalidArgumentException('commercial_offer_required');
             $this->repository->lockAccountRoot((int)$hint->beneficiary_student_id,$actor);
@@ -923,11 +925,13 @@ final class CommercialOfferService {
                 'command_key_digest'=>$digest,'command_payload_digest'=>$payload,'student_id'=>(int)$offer->beneficiary_student_id,
                 'offer_id'=>$offerId,'result_state'=>$state,'result_id'=>$offerId,'created_at'=>$now,'created_by'=>$actor,
             ));
-            $this->repository->commit();
+            if(!$withinTransaction)$this->repository->commit();
             return array('offer_id'=>$offerId,'state'=>$state,'created'=>true);
         }catch(\Throwable$e){
-            $this->repository->rollback();
-            if($this->repository->duplicate($e)==='command_key_digest'&&($winner=$this->repository->command($digest)))return $this->replayClose($winner,$payload);
+            if(!$withinTransaction){
+                $this->repository->rollback();
+                if($this->repository->duplicate($e)==='command_key_digest'&&($winner=$this->repository->command($digest)))return $this->replayClose($winner,$payload);
+            }
             throw $e;
         }
     }

@@ -268,7 +268,13 @@ is optional strict parity. Docker is required only for the runtime suites.
   total-override commands — Cancel, Reschedule and Allocate — which write the normal cancellation,
   reschedule notification and Teacher-allocation records in the background and never hand the
   operator to another screen. That surface is covered by
-  `php platform/tests/academy-tab-contract.php`. The dashboard shell above it — the live
+  `php platform/tests/academy-tab-contract.php`. The Phase 3 introduction tables
+  (Coordination, New introductions, Completed introductions) are covered by
+  `php platform/tests/academy-intro-management-contract.php` and
+  `php platform/tests/academy-intro-management-unit.php`; the atomic rebook is
+  proved against the real schema by the disposable `Academy rebook runtime` job
+  (`platform/runtime/bin/run-academy-rebook-runtime.sh`) in the PR runtime gate.
+  The dashboard shell above it — the live
   Academy/Teacher clocks, the aggregate snapshot, the four quick-action dialogs and allowlisted
   sorting — is covered by `php platform/tests/academy-dashboard-shell-contract.php` and
   `php platform/tests/academy-dashboard-shell-unit.php`. The timezone conversion is covered by

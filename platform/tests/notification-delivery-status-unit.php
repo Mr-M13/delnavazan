@@ -67,6 +67,10 @@ namespace {
     $GLOBALS['wpdb']->last_error='no such table';
     $empty=(new Status())->forLesson(99);
     $fail('unavailable table yields an empty summary',$empty['rows']===array()&&array_sum($empty['summary'])===0);
+    $fail('unavailable source is flagged',($empty['available']??true)===false&&($empty['reason']??'')==='source_unavailable');
+    $GLOBALS['wpdb']->last_error='';
+    $validEmpty=(new Status())->forLesson(99);
+    $fail('valid empty source stays available',($validEmpty['available']??false)===true&&$validEmpty['rows']===array());
 
     echo "Notification delivery status unit passed\n";
 }

@@ -13,6 +13,16 @@ class IntroPaymentRepository {
         global $wpdb;
         return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}intro_payment_obligations WHERE booking_request_id=%d" . ($lock ? ' FOR UPDATE' : ''), $bookingRequestId));
     }
+    /**
+     * Fail closed when the last read statement failed.
+     *
+     * `$wpdb->get_row()` returns null for both "no row" and "statement failed", so a caller that
+     * treats null as absent must check this immediately after the read.
+     */
+    public function lastReadFailed(): bool {
+        global $wpdb;
+        return (string) ($wpdb->last_error ?? '') !== '';
+    }
     public function obligationByReference(string $digest, bool $lock = false): ?object {
         global $wpdb;
         return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}intro_payment_obligations WHERE reference_digest=%s" . ($lock ? ' FOR UPDATE' : ''), $digest));
@@ -130,6 +140,24 @@ class IntroPaymentRepository {
         global $wpdb;
         return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}intro_checkout_sessions WHERE uid=%s", $uid));
     }
+    /**
+     * Every checkout attempt of one obligation, oldest first.
+     *
+     * The rebook guard must evaluate the whole attempt history, not only the current active row:
+     * a retry may have closed an older attempt locally after the provider had already captured a
+     * payment. `$lock` is used under the obligation lock to re-verify the history is unchanged.
+     *
+     * @return list<object>
+     */
+    public function checkoutAttemptsForObligation(int $obligationId, bool $lock = false): array {
+        global $wpdb;
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT * FROM {$this->p}intro_checkout_sessions WHERE intro_obligation_id=%d ORDER BY id" . ($lock ? ' FOR UPDATE' : ''),
+            $obligationId
+        ));
+        return is_array($rows) ? $rows : array();
+    }
+
     /**
      * The newest checkout attempts of one obligation, newest first.
      *

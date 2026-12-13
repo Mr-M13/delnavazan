@@ -56,7 +56,7 @@ $require(str_contains($commands, 'booking_request.intro_rebooked'), 'Rebook must
 $require(str_contains($commands, 'academy-rebook.'), 'The rebook intake key must use the intake alphabet (dots), never colons');
 $require(str_contains($view, 'data-dzn-academy-open="rebook"') && str_contains($view, 'id="dzn-academy-rebook"'), 'The Academy row must offer the rebook dialog');
 $require(!str_contains($commands, 'DELETE FROM') && !str_contains($commands, 'wp_delete_post'), 'Rebook must archive by state, never delete the previous introduction');
-$require(str_contains($view, 'self::completedActions($row, $completion, $canOverride)'), 'A completed introduction must offer the same rebook command as a booked one');
+$require(str_contains($view, 'self::completedActions($row, $completion, $canRebook, $baseUrl)'), 'A completed introduction must offer the same rebook command as a booked one');
 $require(str_contains($controller, "\$operation !== 'rebook_intro'"), 'Rebook must not require the live confirmation version that cancel and reschedule need');
 
 // Three continuation commands on a completed introduction, each through its existing authority.
@@ -73,7 +73,13 @@ $require(str_contains($commands, 'academy-create:'), 'Create must key its own id
 $require(str_contains($commands, 'administratorTotalOverrideReschedule'), 'Reschedule must use the total-override lifecycle path');
 $require(str_contains($commands, "booking_request.intro_teacher_allocated"), 'Teacher allocation must write its own audit evidence');
 $require(str_contains($commands, 'activeTeachers()'), 'Allocation must list active Teachers');
-$require(!str_contains($commands, 'AdministratorBookingMatchService'), 'Allocation must not reuse the refusal-only matching authority');
+// Allocation of an existing confirmation is reallocation; an unconfirmed request uses the
+// manual-match authority. The two commands must stay distinct.
+$require(str_contains($commands, 'function manualMatch(') && str_contains($commands, 'AdministratorBookingMatchService'), 'An unconfirmed request must use the manual-match authority');
+$allocateStart = strpos($commands, 'public function allocate(');
+$allocateEnd = strpos($commands, 'Coordinate one unconfirmed request by matching it to a Teacher');
+$require($allocateStart !== false && $allocateEnd !== false && $allocateEnd > $allocateStart, 'Allocation must have a bounded body');
+$require(!str_contains(substr($commands, $allocateStart, $allocateEnd - $allocateStart), 'AdministratorBookingMatchService'), 'Allocation must not reuse the manual-match authority');
 $require(str_contains($commands, "teacher_email_digest"), 'Teacher allocation must queue background Meet co-host repair');
 $require(str_contains($commands, "'rescheduled'"), 'Allocation must queue the normal reschedule notification');
 
@@ -122,9 +128,17 @@ foreach (array(
     array('intro', 'student', 'Student'),
     array('intro', 'intake', 'Intake date'),
     array('intro', 'instrument', 'Instrument'),
+    array('intro', 'course', 'Course'),
     array('intro', 'teacher', 'Teacher'),
     array('intro', 'booked', 'Booked time'),
     array('intro', 'lapsed', 'Lapsed'),
+    array('intro', 'term', 'Term'),
+    array('intro', 'expiry', 'Expiry'),
+    array('coordination', 'student', 'Student'),
+    array('coordination', 'requested', 'Requested times'),
+    array('coordination', 'intake', 'Intake date'),
+    array('coordination', 'teacher', 'Teacher'),
+    array('coordination', 'urgency', 'Priority'),
     array('enrolment', 'student', 'Student'),
     array('enrolment', 'instrument', 'Instrument'),
     array('enrolment', 'teacher', 'Teacher'),
@@ -162,6 +176,8 @@ $require(str_contains($service, 'continuation_decision') && str_contains($servic
 
 // The new introductions, the expandable enrolment classes and the trailing history.
 $require(str_contains($view, 'New introductions'), 'The waiting section must be called New introductions');
+$require(str_contains($view, 'Coordination <span'), 'Unconfirmed requests must have their own Coordination table');
+$require(str_contains($view, 'Completed introductions <span'), 'Completed introductions must have their own table');
 $require(!str_contains($view, 'Booked introductions'), 'The retired Booked introductions title must be gone');
 $require(str_contains($view, 'Not converted introductions') && !str_contains($view, 'Past introductions'), 'The history section must be called Not converted introductions');
 $require(strpos($view, 'self::enrolmentSection(') < strpos($view, 'self::pastSection('), 'Not converted introductions must be rendered after the Enrolments section');

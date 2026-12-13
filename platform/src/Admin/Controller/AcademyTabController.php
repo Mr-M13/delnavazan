@@ -28,7 +28,25 @@ final class AcademyTabController {
         'Unauthorized' => 'You no longer have permission for this action.',
         'intro_lesson_not_allocatable' => 'Only a confirmed or active introduction can be allocated to another Teacher.',
         'intro_rebook_payment_exists' => 'That introduction already holds a payment, so it cannot be rebooked. Resolve the payment first, then book a new introduction.',
+        'intro_rebook_checkout_active' => 'The original introductory payment page is still open and could still take money, so the introduction was not rebooked. Close or let that payment page expire first.',
+        'intro_rebook_checkout_unverified' => 'The original payment page could not be proved closed, so the introduction was not rebooked. Reconcile the payment first, then retry.',
+        'intro_rebook_checkout_history_changed' => 'The original payment attempt history changed while the introduction was being rebooked. Reload the Academy tab; nothing was changed.',
+        'intro_rebook_original_changed' => 'The original introduction changed while it was being rebooked. Reload the Academy tab; nothing was changed.',
+        'intro_rebook_read_failed' => 'The original introduction could not be read safely, so nothing was changed. Retry in a moment.',
         'intro_rebook_audit_write_failed' => 'The rebooking evidence could not be saved, so the introduction was not replaced.',
+        'intro_rebook_not_eligible' => 'This introduction is no longer waiting for a rebooking decision. Reload the Academy tab.',
+        'intro_rebook_in_progress' => 'Another rebooking of this introduction is already running. Wait for it to finish, then reload the Academy tab.',
+        'intro_rebook_transaction_start_failed' => 'The rebooking could not start safely, so nothing was changed. Retry in a moment.',
+        'intro_rebook_commit_failed' => 'The rebooking could not be committed, so nothing was changed. Retry in a moment.',
+        'intro_rebook_replay_unavailable' => 'This introduction was already rebooked, but its replacement can no longer be read. Review the ledger before trying again.',
+        'intro_rebook_replacement_missing' => 'The replacement introduction was not created, so nothing was changed.',
+        'intro_rebook_already_replaced' => 'This introduction was already replaced by a different rebook. Reload the Academy tab; no second replacement was created.',
+        'intro_rebook_original_closure_failed' => 'The original introduction could not be verified as closed, so the replacement was rolled back.',
+        'intro_rebook_continuation_required' => 'The completed introduction has no verifiable continuation to close, so it cannot be rebooked here.',
+        'intro_rebook_hold_still_active' => 'The original continuation hold is still active, so the replacement was rolled back.',
+        'intro_rebook_offer_still_live' => 'The original unpaid plan is still live, so the replacement was rolled back.',
+        'intro_rebook_preparation_close_failed' => 'The original continuation preparation could not be closed, so the replacement was rolled back.',
+        'intro_rebook_continuation_integrity_conflict' => 'The original continuation record could not be verified, so the replacement was rolled back. Review it on the Post-intro automation page.',
         'continuation_override_audit_failed' => 'The continuation could not be closed because the override evidence could not be saved. Nothing was changed.',
         'legacy_review_required' => 'This Student still holds a historical (pre-canonical) enrolment for this instrument, so a new canonical enrolment cannot be opened over it. Retire that historical enrolment first (the academy imported-enrolment retirement procedure), then start the enrolment again.',
         'source_integrity_conflict' => 'The accepted arrangement no longer matches its own Course or Teacher records, so no enrolment was created. Review the arrangement in the Enrolments workspace before trying again.',
@@ -100,7 +118,9 @@ final class AcademyTabController {
         $snapshotRead = new AcademySnapshotReadService();
         $canCancel = AcademyIntroCommandService::canCancel();
         $canOverride = AcademyIntroCommandService::canOverride();
+        $canManualMatch = AcademyIntroCommandService::canManualMatch();
         $introSort = AcademyTableSort::normalise($_GET['intro_sort'] ?? '', $_GET['intro_dir'] ?? '', AcademyTableSort::INTRO_COLUMNS);
+        $coordinationSort = AcademyTableSort::normalise($_GET['coordination_sort'] ?? '', $_GET['coordination_dir'] ?? '', AcademyTableSort::COORDINATION_COLUMNS);
         $enrolmentSort = AcademyTableSort::normalise($_GET['enrolment_sort'] ?? '', $_GET['enrolment_dir'] ?? '', AcademyTableSort::ENROLMENT_COLUMNS);
         $quickActions = array(
             'intro' => $canOverride,
@@ -129,10 +149,10 @@ final class AcademyTabController {
             }
         }
         AcademyTabView::render(
-            $read->canReadIntros() ? $read->intros(300, $introSort['key'], $introSort['direction']) : null,
+            $read->canReadIntros() ? $read->intros(300, $introSort['key'], $introSort['direction'], $coordinationSort['key'], $coordinationSort['direction']) : null,
             $read->canReadEnrolments() ? $read->enrolments(300, $enrolmentSort['key'], $enrolmentSort['direction']) : null,
             self::notice(),
-            $canOverride ? AcademyIntroCommandService::activeTeachers() : array(),
+            ($canOverride || $canManualMatch) ? AcademyIntroCommandService::activeTeachers() : array(),
             $canCancel,
             $canOverride,
             $canOverride ? AcademyIntroCommandService::studentOptions() : array(),
@@ -142,6 +162,7 @@ final class AcademyTabController {
                 'resend' => AcademyIntroCommandService::canResendPaymentLink(),
                 'decline' => AcademyIntroCommandService::canDeclineContinuation(),
                 'reopen' => AcademyIntroCommandService::canReopenContinuation(),
+                'rebook' => $canOverride && AcademyIntroCommandService::canDeclineContinuation(),
             ),
             array(
                 'absent' => AcademyClassCommandService::canMarkAbsent(),
@@ -150,7 +171,8 @@ final class AcademyTabController {
             ),
             $snapshotRead->snapshot(),
             $quickActions,
-            array('intro' => $introSort, 'enrolment' => $enrolmentSort)
+            array('intro' => $introSort, 'coordination' => $coordinationSort, 'enrolment' => $enrolmentSort),
+            $canManualMatch
         );
     }
 
@@ -270,6 +292,20 @@ final class AcademyTabController {
                         $reference
                     );
                 }
+            } elseif ($operation === 'match_intro') {
+                if ($requestId < 1) {
+                    self::redirect('Choose a coordination request first.');
+                }
+                $result = $commands->manualMatch(
+                    $requestId,
+                    absint($_POST['requested_time_id'] ?? 0),
+                    absint($_POST['teacher_id'] ?? 0),
+                    sanitize_key((string) ($_POST['agreement_channel'] ?? '')),
+                    sanitize_text_field((string) ($_POST['agreement_reference'] ?? '')),
+                    sanitize_text_field((string) ($_POST['agreement_at'] ?? '')),
+                    sanitize_textarea_field((string) ($_POST['staff_reason'] ?? '')),
+                    sanitize_key((string) ($_POST['override_reason'] ?? ''))
+                );
             } else {
                 if ($requestId < 1) {
                     self::redirect('Choose a booked introduction first.');
@@ -314,6 +350,17 @@ final class AcademyTabController {
         }
 
         self::redirect((string) ($result['message'] ?? 'The Academy record was updated.'));
+    }
+
+    /**
+     * Phase 3 Inspect seam. The shared Diagnostics route is Phase 5; until it exists the
+     * filter returns an empty URL and no Inspect control is rendered, so the Academy never
+     * shows a dead end. Phase 5 can register the route here without another read model.
+     */
+    public static function inspectUrl(string $aggregate, int $id): string {
+        if ($aggregate === '' || $id < 1) return '';
+        $url = apply_filters('dzn_record_inspect_url', '', $aggregate, $id);
+        return is_string($url) ? trim($url) : '';
     }
 
     /** Turn a domain refusal code into one operator sentence without leaking internals. */

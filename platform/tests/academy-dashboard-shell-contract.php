@@ -189,10 +189,11 @@ $require(str_contains($timezoneTest, 'Brisbane') && str_contains($timezoneTest, 
 $require(str_contains($sort, 'INTRO_COLUMNS') && str_contains($sort, 'ENROLMENT_COLUMNS'), 'The sort surface must have a closed allowlist per table');
 $require(str_contains($sort, 'function normalise(') && str_contains($sort, 'function nextDirection('), 'The sort surface must normalise key and direction');
 $require(str_contains($sort, 'usort(') && str_contains($sort, '<=>'), 'The sort must be stable and server-side');
-$require(str_contains($service, "public function intros(int \$limit = 300, string \$sort = '', string \$direction = 'asc')"), 'The intro ledger must accept an allowlisted sort');
+$require(str_contains($service, "public function intros(int \$limit = 300, string \$sort = '', string \$direction = 'asc', string \$coordinationSort = '', string \$coordinationDirection = 'asc')"), 'The intro ledger must accept an allowlisted sort for the confirmed and coordination tables');
+$require(str_contains($sort, 'COORDINATION_COLUMNS'), 'The coordination table must have its own closed sort allowlist');
 $require(str_contains($service, "public function enrolments(int \$limit = 300, string \$sort = '', string \$direction = 'asc')"), 'The enrolment ledger must accept an allowlisted sort');
 $require(str_contains($service, 'AcademyTableSort::sort') && !str_contains($service, '$_GET'), 'The read service must sort through the allowlist, never request input or SQL');
-$require(str_contains($controller, 'intro_sort') && str_contains($controller, 'enrolment_sort'), 'The controller must read the allowlisted sort parameters');
+$require(str_contains($controller, 'intro_sort') && str_contains($controller, 'coordination_sort') && str_contains($controller, 'enrolment_sort'), 'The controller must read the allowlisted sort parameters');
 $require(str_contains($view, 'aria-sort='), 'Sortable headers must expose aria-sort');
 $require(str_contains($view, 'ascending') && str_contains($view, 'descending') && str_contains($view, "'none'"), 'aria-sort must distinguish ascending, descending and unsorted');
 $require(str_contains($view, 'self::sortHead(\'intro\', \'student\'') && str_contains($view, 'self::sortHead(\'enrolment\', \'student\''), 'Both ledgers must use the shared sortable header');

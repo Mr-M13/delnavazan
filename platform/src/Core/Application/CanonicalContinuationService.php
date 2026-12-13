@@ -94,11 +94,23 @@ final class CanonicalContinuationService {
 
     /** Administrator-attested decision that the Student is not continuing. */
     public function stopContinuationAsAdministrator(int $introLessonId,array $input,string $key):array{
+        return $this->stopAsAdministrator($introLessonId,$input,$key,false);
+    }
+
+    /**
+     * The same administrator decline inside a transaction owned by the caller (Academy atomic
+     * rebook). The owner must roll back on failure; this method never commits or rolls back.
+     */
+    public function stopContinuationAsAdministratorWithinTransaction(int $introLessonId,array $input,string $key):array{
+        return $this->stopAsAdministrator($introLessonId,$input,$key,true);
+    }
+
+    private function stopAsAdministrator(int $introLessonId,array $input,string $key,bool $withinTransaction):array{
         $this->requireCapability(self::CAPABILITY_ADMIN);
         $actor=$this->actor();
         $evidence=$this->evidence($input);
         $digest=CanonicalContinuationIdempotency::key($key);
-        $this->repository->begin();
+        if(!$withinTransaction)$this->repository->begin();
         try{
             $context=$this->hydrateIntro($introLessonId,true);
             $case=$this->existingCase((int)$context->lesson->id,true);
@@ -111,7 +123,7 @@ final class CanonicalContinuationService {
                 'course_id'=>$ongoingCourseId,'decision'=>CanonicalContinuationRule::DECISION_NOT_CONTINUING,
                 'actor_user_id'=>$actor,'evidence_reference_digest'=>$evidence['digest']);
             $payload=CanonicalContinuationIdempotency::payload($facts);
-            if($winner=$this->repository->command($digest)){$result=$this->replay($winner,$payload,'administrator_decline');$this->repository->commit();return $result;}
+            if($winner=$this->repository->command($digest)){$result=$this->replay($winner,$payload,'administrator_decline');if(!$withinTransaction)$this->repository->commit();return $result;}
             $now=gmdate('Y-m-d H:i:s');
             // An introduction whose Lesson has left the legacy model, or whose occurrence was
             // superseded, can never satisfy the aggregate validator again. Refusing the closure
@@ -127,7 +139,7 @@ final class CanonicalContinuationService {
                 }
                 if((int)$case->course_id!==$ongoingCourseId)throw new \InvalidArgumentException('continuation_course_conflict');
                 if((string)$case->current_decision===CanonicalContinuationRule::DECISION_NOT_CONTINUING){
-                    $this->repository->commit();
+                    if(!$withinTransaction)$this->repository->commit();
                     return array('case_id'=>(int)$case->id,'decision'=>CanonicalContinuationRule::DECISION_NOT_CONTINUING,'decision_id'=>(int)$case->latest_decision_id,'reservation'=>null,'intervention_id'=>null,'already_closed'=>true);
                 }
             }else{
@@ -143,11 +155,13 @@ final class CanonicalContinuationService {
                 $aggregateConflict=true;
             }
             $this->writeCommand($this->commandRow($digest,$payload,'administrator_decline',$facts,$case,null,$decisionId,null,'recorded',$now,$actor));
-            $this->repository->commit();
+            if(!$withinTransaction)$this->repository->commit();
             return array('case_id'=>(int)$case->id,'decision'=>CanonicalContinuationRule::DECISION_NOT_CONTINUING,'decision_id'=>$decisionId,'reservation'=>null,'intervention_id'=>null,'already_closed'=>false,'aggregate_conflict'=>$aggregateConflict);
         }catch(\Throwable $e){
-            $this->repository->rollback();
-            if($this->repository->duplicate($e)==='command_key_digest'&&($winner=$this->repository->command($digest)))return $this->replay($winner,$payload,'administrator_decline');
+            if(!$withinTransaction){
+                $this->repository->rollback();
+                if($this->repository->duplicate($e)==='command_key_digest'&&($winner=$this->repository->command($digest)))return $this->replay($winner,$payload,'administrator_decline');
+            }
             throw $e;
         }
     }

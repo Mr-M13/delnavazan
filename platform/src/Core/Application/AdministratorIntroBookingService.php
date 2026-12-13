@@ -23,6 +23,24 @@ final class AdministratorIntroBookingService {
 
     /** @return array<string,mixed> */
     public function create(int $studentId, int $courseId, int $teacherId, array $slot, array $agreement, string $idempotencyKey, bool $totalOverride = false): array {
+        return $this->createInternal($studentId, $courseId, $teacherId, $slot, $agreement, $idempotencyKey, $totalOverride, false);
+    }
+
+    /**
+     * Create the introduction inside a transaction owned by the caller (Academy atomic rebook).
+     *
+     * The caller owns commit/rollback, must not call this with an open nested transaction and must
+     * dispatch the provider projection after commit. Identity resolution, the manual match and the
+     * confirmation all join the caller's transaction; nothing is compensated or committed here.
+     *
+     * @return array<string,mixed>
+     */
+    public function createWithinTransaction(int $studentId, int $courseId, int $teacherId, array $slot, array $agreement, string $idempotencyKey, bool $totalOverride = false): array {
+        return $this->createInternal($studentId, $courseId, $teacherId, $slot, $agreement, $idempotencyKey, $totalOverride, true);
+    }
+
+    /** @return array<string,mixed> */
+    private function createInternal(int $studentId, int $courseId, int $teacherId, array $slot, array $agreement, string $idempotencyKey, bool $totalOverride, bool $withinTransaction): array {
         if (!current_user_can('dzn_manage_booking_request_coordination') || !current_user_can('dzn_manage_teacher_availability_assent')) throw new \RuntimeException('Unauthorized');
         if ($studentId < 1 || $courseId < 1 || $teacherId < 1) throw new \InvalidArgumentException('Student, Course and Teacher are required');
         global $wpdb;
@@ -50,7 +68,7 @@ final class AdministratorIntroBookingService {
         $timezone = (string) ($slot['timezone'] ?? $student->timezone);
         $this->assertAvailableForPreview($studentId, $teacherId, $course, $date, $time, $timezone, $totalOverride);
         $submissions = new BookingRequestSubmissionService();
-        $submission = $submissions->submitPublic(array(
+        $payload = array(
             'requested_instrument_id' => (int) $course->instrument_id,
             'selected_intro_course_id' => $courseId,
             'full_name' => (string) ($student->display_name ?: trim((string) $student->first_name . ' ' . (string) $student->last_name)),
@@ -70,7 +88,10 @@ final class AdministratorIntroBookingService {
                 'local_start_time' => $time,
                 'timezone' => $this->safeTimezone($timezone),
             )),
-        ), $requestKey, null, $studentId);
+        );
+        $submission = $withinTransaction
+            ? $submissions->submitWithinTransaction($payload, $requestKey, null, $studentId)
+            : $submissions->submitPublic($payload, $requestKey, null, $studentId);
         $requestId = (int) ($submission['request_id'] ?? 0);
         if ($requestId < 1) {
             $requestId = (int) $wpdb->get_var($wpdb->prepare(
@@ -98,15 +119,27 @@ final class AdministratorIntroBookingService {
             );
         }
         if ((int) ($request->student_id ?? 0) < 1) {
+            $identity = new StudentIdentityResolutionService();
             try {
-                (new StudentIdentityResolutionService())->resolveExisting(
-                    $requestId,
-                    $studentId,
-                    'verified_internal_record',
-                    'verified_internal_record',
-                    gmdate('Y-m-d H:i:s'),
-                    (int) get_current_user_id()
-                );
+                if ($withinTransaction) {
+                    $identity->resolveExistingWithinTransaction(
+                        $requestId,
+                        $studentId,
+                        'verified_internal_record',
+                        'verified_internal_record',
+                        gmdate('Y-m-d H:i:s'),
+                        (int) get_current_user_id()
+                    );
+                } else {
+                    $identity->resolveExisting(
+                        $requestId,
+                        $studentId,
+                        'verified_internal_record',
+                        'verified_internal_record',
+                        gmdate('Y-m-d H:i:s'),
+                        (int) get_current_user_id()
+                    );
+                }
             } catch (\InvalidArgumentException $exception) {
                 if (strpos($exception->getMessage(), 'already resolved') === false) throw $exception;
             }
@@ -116,17 +149,20 @@ final class AdministratorIntroBookingService {
             $requestId
         ));
         if ($requestedTimeId < 1) throw new \RuntimeException('Introductory booking time could not be resolved');
-        $match = $this->match->confirm($requestId, $requestedTimeId, $teacherId, $agreement, 'admin-intro-match-' . $idempotencyKey, $totalOverride);
+        $match = $withinTransaction
+            ? $this->match->confirmWithinTransaction($requestId, $requestedTimeId, $teacherId, $agreement, 'admin-intro-match-' . $idempotencyKey, $totalOverride)
+            : $this->match->confirm($requestId, $requestedTimeId, $teacherId, $agreement, 'admin-intro-match-' . $idempotencyKey, $totalOverride);
         return array(
             'request_id' => $requestId,
             'request_reference' => (string) ($request->reference_code ?? ''),
             'requested_time_id' => $requestedTimeId,
             'teacher_id' => $teacherId,
+            'delivery_id' => (int) ($match['delivery_id'] ?? 0),
             'confirmation_id' => (int) ($match['confirmation_id'] ?? 0),
             'state' => (string) ($match['state'] ?? 'accepting'),
         );
         } catch (\Throwable $error) {
-            if (empty($submission['replayed'])) {
+            if (!$withinTransaction && empty($submission['replayed'])) {
                 try {
                     $submissions->discardCreatedRequest($requestId, 'admin_intro_failed');
                 } catch (\Throwable $cleanup) {

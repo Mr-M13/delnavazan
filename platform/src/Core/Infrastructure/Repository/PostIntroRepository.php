@@ -139,6 +139,11 @@ final class PostIntroRepository {
         global $wpdb;
         return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}post_intro_preparations WHERE booking_request_id=%d" . ($lock ? ' FOR UPDATE' : ''), $bookingRequestId));
     }
+    /** Distinguish a successful empty read from one whose statement failed. */
+    public function lastReadFailed(): bool {
+        global $wpdb;
+        return (string) ($wpdb->last_error ?? '') !== '';
+    }
 
     public function preparationByArrangement(int $arrangementId, bool $lock = false): ?object {
         global $wpdb;
@@ -168,9 +173,10 @@ final class PostIntroRepository {
         return (int) $wpdb->insert_id;
     }
 
-    public function updatePreparation(int $id, array $changes): void {
+    public function updatePreparation(int $id, array $changes): bool {
         global $wpdb;
         if ($wpdb->update($this->p . 'post_intro_preparations', $changes, array('id' => $id)) === false) throw new \RuntimeException('post_intro_preparation_update_failed');
+        return true;
     }
 
     public function activePlanChoice(int $preparationId, bool $lock = false): ?object {

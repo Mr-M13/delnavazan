@@ -422,6 +422,7 @@ final class GoldenHourRule {
             'min' => $rates !== array() ? (int) $rates[0] : null,
             'max' => $rates !== array() ? (int) $rates[count($rates) - 1] : null,
             'mixed' => count($rates) > 1,
+            'timezone' => (string) ($policy['timezone'] ?? self::GLOBAL_IRAN_TIMEZONE),
             'rules' => $rows,
         );
     }

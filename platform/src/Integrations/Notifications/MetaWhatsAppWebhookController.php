@@ -2,6 +2,7 @@
 namespace Delnavazan\Platform\Integrations\Notifications;
 
 use Delnavazan\Platform\Core\Application\IntegrationSettingsService;
+use Delnavazan\Platform\Integrations\MetaWebhookChallenge;
 
 /**
  * The public Meta WhatsApp Cloud API webhook.
@@ -24,15 +25,16 @@ final class MetaWhatsAppWebhookController {
     public static function verify(\WP_REST_Request $request){
         $mode=(string)$request->get_param('hub_mode');
         $token=(string)$request->get_param('hub_verify_token');
-        $challenge=(string)$request->get_param('hub_challenge');
+        $challenge=$request->get_param('hub_challenge');
         $settings=new IntegrationSettingsService();
         $expected=(new MetaWhatsAppConfiguration($settings))->verifyToken();
-        if($mode!=='subscribe'||$expected===''||!hash_equals($expected,$token)){
+        if($mode!=='subscribe'||$expected===''||!hash_equals($expected,$token)||!MetaWebhookChallenge::valid($challenge)){
             return new \WP_REST_Response(array('status'=>'verification_failed'),403);
         }
         status_header(200);
+        header('X-Content-Type-Options: nosniff');
         header('Content-Type: text/plain; charset=utf-8');
-        echo $challenge;
+        echo (string)$challenge;
         exit;
     }
 

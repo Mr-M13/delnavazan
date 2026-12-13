@@ -164,7 +164,12 @@ final class EnrolmentDeskController {
                     )
                 );
                 $state = (string) ( $result['state'] ?? 'unknown' );
-                return 'Payment step opened (' . $state . '). The offer is issued and the payment link is queued; the existing term is funded once the payment is verified. The Student completes the payment in their account.';
+                $delivery = is_array( $result['delivery'] ?? null ) ? $result['delivery'] : array();
+                $delivered = ! empty( $delivery['recorded'] );
+                $notice = $delivered
+                    ? 'Payment step opened (' . $state . '). The payment link was delivered to the Student portal; the existing term is funded once the payment is verified.'
+                    : 'Payment step opened (' . $state . '), but the portal notice could not be recorded — the link exists in the Student payments area, and a retry will re-attempt delivery.';
+                return $notice;
 
             case 'record_offline_payment':
                 self::requireCap( 'dzn_manage_payment_execution' );

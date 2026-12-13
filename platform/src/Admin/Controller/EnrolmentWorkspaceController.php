@@ -22,6 +22,7 @@ use Delnavazan\Platform\Core\Application\CatalogueService;
 use Delnavazan\Platform\Core\Application\CoordinationCaseService;
 use Delnavazan\Platform\Core\Application\CoordinationWorkspaceReadService;
 use Delnavazan\Platform\Core\Application\DeclineBookingRequestService;
+use Delnavazan\Platform\Core\Application\DirectTermContinuationService;
 use Delnavazan\Platform\Core\Application\EnrolmentWorkspaceReadService;
 use Delnavazan\Platform\Core\Application\HistoricalEnrolmentImportService;
 use Delnavazan\Platform\Core\Application\HistoricalEnrolmentRetirementService;
@@ -690,6 +691,17 @@ final class EnrolmentWorkspaceController {
                         . ' Open the class and schedule it from the class record; the allocation is retained.';
                 }
                 return 'Standard class created and scheduled through the canonical lesson and schedule authorities.';
+            case 'send_direct_payment_link':
+                self::requireCap('dzn_issue_commercial_offers');
+                $directTermId = absint($post['term_id'] ?? 0);
+                if ($directTermId < 1) throw new \InvalidArgumentException('Choose a term first.');
+                $directNote = sanitize_textarea_field((string) ($post['note'] ?? ''));
+                if (trim($directNote) === '') throw new \InvalidArgumentException('Record what was agreed before sending the payment link.');
+                $directResult = (new DirectTermContinuationService())->sendPaymentLink($directTermId, (int) get_current_user_id(), array('plan_kind' => 'full', 'note' => $directNote));
+                $directDelivered = ! empty($directResult['delivery']['recorded']);
+                return $directDelivered
+                    ? 'Payment step opened (' . (string) $directResult['state'] . '). The offer is issued and the payment link was delivered to the Student.'
+                    : 'Payment step opened (' . (string) $directResult['state'] . '), but the payment-link notification could not be recorded. Sending again re-attempts delivery.';
             default:
                 throw new \InvalidArgumentException('Unsupported operation');
         }

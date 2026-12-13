@@ -79,22 +79,26 @@ final class HistoricalEnrolmentImportService {
                 'idempotent' => true,
             );
         }
-        $this->assertNoDuplicate($data);
         $this->assertTeacherAndCourse($data);
         $slots = $this->futureSlots($data);
-        $this->assertNoScheduleConflicts($data['teacher_id'], $data['course_id'], $slots);
         $now = gmdate('Y-m-d H:i:s');
         $actor = (int) get_current_user_id();
 
         // A fresh direct-Term renewal (no completed history, exactly the standard 12-session
         // allocation) routes through the canonical provisioning authority, so the operator can later
-        // send a payment link for the same fundable Term. Historical imports (any completed classes,
-        // or a non-standard remaining count) keep the legacy path, preserving their audit trail and
-        // the retire-imported-enrolment corrective flow.
+        // send a payment link for the same fundable Term. This branch runs BEFORE the occupancy
+        // precheck and the legacy duplicate check: provisioning is idempotent on the Term identity,
+        // so a retry after a partial failure reuses the classes it already created instead of being
+        // rejected by assertNoScheduleConflicts for its own partial work. Historical imports (any
+        // completed classes, or a non-standard remaining count) keep the legacy path, preserving
+        // their audit trail and the retire-imported-enrolment corrective flow.
         if ((int) $data['completed_classes'] === 0
             && (int) $data['remaining_classes'] === CanonicalTermAuthorityService::SESSION_ALLOCATION) {
             return $this->importDirectRenewal($data, $slots, $digest, $now, $actor);
         }
+
+        $this->assertNoDuplicate($data);
+        $this->assertNoScheduleConflicts($data['teacher_id'], $data['course_id'], $slots);
 
         $this->enrolments->begin();
         try {

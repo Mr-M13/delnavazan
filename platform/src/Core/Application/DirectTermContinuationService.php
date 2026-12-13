@@ -1,6 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Core\Application;
 
+use Delnavazan\Platform\Core\Application\Finance\Pricing\PricingMoney;
 use Delnavazan\Platform\Core\Application\Finance\Pricing\RegionalPricingRule;
 use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalLessonScheduleRepository;
 use Delnavazan\Platform\Core\Infrastructure\Repository\CommercialAuthorityRepository;
@@ -79,7 +80,7 @@ final class DirectTermContinuationService {
         // Prove the Term is fundable before any checkout is offered: it must be the exact applicable
         // unfunded Term with all 12 canonical sessions scheduled for the correct Teacher. A partial
         // or already-funded Term refuses the payment link instead of taking money it cannot settle.
-        $this->assertFundable($termId, (int) $term->applicable_slot, $teacherId);
+        $this->assertFundable($termId, (int) $term->applicable_slot, $teacherId, $enrolmentId);
 
         $now = CommercialSupport::now();
         // The assignment idempotency key must satisfy TeacherAssignmentIdempotency's 24–255 char
@@ -143,11 +144,21 @@ final class DirectTermContinuationService {
      * applicable, unfunded Term carrying all 12 canonical sessions for the correct Teacher. Any gap
      * refuses the payment link with a controlled code.
      */
-    private function assertFundable(int $termId, int $applicableSlot, int $teacherId): void {
+    private function assertFundable(int $termId, int $applicableSlot, int $teacherId, int $enrolmentId): void {
         if ($applicableSlot !== 1) {
             throw new \InvalidArgumentException('direct_term_not_fundable');
         }
         if ((new CommercialAuthorityRepository())->fundingPlanForTerm($termId) !== null) {
+            throw new \InvalidArgumentException('direct_term_not_fundable');
+        }
+        // A historical import already recorded as paid is financial history: offering a payment link
+        // for it would double-charge the Student. Refuse when the import audit shows a claimed payment.
+        global $wpdb;
+        $paidImport = $wpdb->get_var($wpdb->prepare(
+            "SELECT id FROM {$wpdb->prefix}dzn_platform_audit_events WHERE aggregate_type = 'enrolment' AND aggregate_id = %d AND event_type = 'enrolment.historical_import' AND safe_detail LIKE '%\"payment_claimed_paid\":true%' LIMIT 1",
+            $enrolmentId
+        ));
+        if ($paidImport !== null) {
             throw new \InvalidArgumentException('direct_term_not_fundable');
         }
         $versions = (new CanonicalLessonScheduleRepository())->applicableVersionsForTerm($termId);
@@ -178,6 +189,15 @@ final class DirectTermContinuationService {
     private function recordPaymentLinkAudit(object $term, int $enrolmentId, array $offer, string $note, int $administratorUserId, string $now): void {
         global $wpdb;
         $digest = hash_hmac('sha256', 'direct-term-payment-link:' . (string) $term->uid, wp_salt('dzn_platform_audit'));
+        // A repeat send must not re-insert the same unique audit key and throw before notification
+        // delivery: if the event is already recorded, the retry is a no-op and proceeds to notify.
+        $existing = $wpdb->get_var($wpdb->prepare(
+            "SELECT id FROM {$wpdb->prefix}dzn_platform_audit_events WHERE idempotency_key = %s LIMIT 1",
+            $digest
+        ));
+        if ($existing !== null) {
+            return;
+        }
         $inserted = $wpdb->insert($wpdb->prefix . 'dzn_platform_audit_events', array(
             'aggregate_type' => 'enrolment',
             'aggregate_id' => $enrolmentId,
@@ -214,8 +234,8 @@ final class DirectTermContinuationService {
             (int) $term->id,
             array(
                 'term_reference' => (string) $term->reference_code,
-                'amount_minor' => (int) ($offer['amount_due_minor'] ?? 0),
-                'currency' => (string) ($offer['currency'] ?? ''),
+                'amount' => PricingMoney::format((int) ($offer['amount_due_minor'] ?? 0), (string) ($offer['currency'] ?? ''), true),
+                'portal_url' => $portalUrl,
             ),
             $portalUrl
         );

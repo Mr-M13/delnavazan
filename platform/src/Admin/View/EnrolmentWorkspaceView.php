@@ -1233,6 +1233,16 @@ final class EnrolmentWorkspaceView {
         }
         echo '</dl>';
         if (current_user_can('dzn_manage_canonical_terms') && $class['term_id'] > 0) echo '<p><a class="button" href="' . esc_url(admin_url('admin.php?page=dzn-term&id=' . (int) $class['term_id'])) . '">Open protected Term</a></p>';
+        if (current_user_can('dzn_issue_commercial_offers') && $class['term_id'] > 0) {
+            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-direct-term-send">';
+            wp_nonce_field(\Delnavazan\Platform\Admin\Controller\EnrolmentWorkspaceController::ACTION);
+            echo '<input type="hidden" name="action" value="' . esc_attr(\Delnavazan\Platform\Admin\Controller\EnrolmentWorkspaceController::ACTION) . '">';
+            echo '<input type="hidden" name="operation" value="send_direct_payment_link">';
+            echo '<input type="hidden" name="term_id" value="' . esc_attr((string) $class['term_id']) . '">';
+            echo '<p><label>What was agreed<textarea name="note" rows="2" maxlength="1000" required placeholder="Who confirmed the term and plan, how, and when"></textarea></label></p>';
+            echo '<p><button class="button button-primary">Send payment link</button> <span class="description">Issues the direct-Term offer and delivers the payment link to the Student. The existing Term is funded once the payment is verified; no new class is created here.</span></p>';
+            echo '</form>';
+        }
         echo '</section>';
     }
 

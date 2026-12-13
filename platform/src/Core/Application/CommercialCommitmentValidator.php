@@ -150,9 +150,10 @@ final class CommercialCommitmentValidator {
         if($requiredStates&&!in_array((string)$claim->state,$requiredStates,true))throw new \InvalidArgumentException($conflict);
         if(!CommercialValidator::claimValid($claim,$intervals))throw new \InvalidArgumentException($conflict);
         // The complete aggregate: every required protected interval present, none extra, exactly the
-        // declared count, and never more than the commitment it belongs to.
+        // declared count, and exactly the committed session count it protects (never fewer, so a
+        // schedule that shrank after issuance cannot settle fewer protected intervals than were sold).
         if((int)$claim->interval_count<1||(int)$claim->interval_count!==count($intervals))throw new \InvalidArgumentException($conflict);
-        if((int)$claim->interval_count>(int)$claim->committed_sessions)throw new \InvalidArgumentException($conflict);
+        if((int)$claim->interval_count!==(int)$claim->committed_sessions)throw new \InvalidArgumentException($conflict);
     }
 
     /**

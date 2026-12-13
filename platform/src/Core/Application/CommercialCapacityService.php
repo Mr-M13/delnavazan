@@ -232,7 +232,7 @@ final class CommercialCapacityService {
             $enrolment=$this->authority->enrolment((int)$term->enrolment_id,true);
             if(!$enrolment||(int)$enrolment->student_id!==$studentId||(int)$enrolment->course_id!==$courseId)throw new \InvalidArgumentException('canonical_source_term_required');
             $versions=$this->schedules->applicableVersionsForTerm($termId);
-            if(!$versions)throw new \InvalidArgumentException('direct_term_schedule_required');
+            if(!$versions||count($versions)!==(int)$offer->committed_sessions)throw new \InvalidArgumentException('direct_term_sessions_incomplete');
             $intervals=array();
             foreach($versions as $i=>$version){
                 $intervals[]=array(

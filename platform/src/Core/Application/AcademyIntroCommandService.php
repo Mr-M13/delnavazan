@@ -699,6 +699,7 @@ final class AcademyIntroCommandService {
                 // the target/original Teacher roots are the contested resources for rebook versus
                 // cancellation, so no command can hold a row while waiting behind the other root.
                 $roots = new CanonicalLessonScheduleRepository();
+                do_action('dzn_academy_rebook_root_waiting', $requestId, $studentId);
                 $roots->ensureAndLockStudentRoot($studentId, $now, $actor);
                 do_action('dzn_academy_rebook_teacher_lock_waiting', $requestId, implode(',', $rootTeacherIds));
                 foreach ($rootTeacherIds as $rootTeacherId) $roots->ensureAndLockTeacherRoot($rootTeacherId, $now, $actor);
@@ -765,6 +766,7 @@ final class AcademyIntroCommandService {
                     array(
                         'session_id' => (int) ($checkoutProof['session_id'] ?? 0),
                         'not_payable' => !empty($checkoutProof['not_payable']),
+                        'history_digest' => (string) ($checkoutProof['history_digest'] ?? ''),
                     )
                 );
                 if (!empty($payment['paid'])) throw new \InvalidArgumentException('intro_rebook_payment_exists');

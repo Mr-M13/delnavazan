@@ -418,6 +418,37 @@ final class IntroPaymentService {
     }
 
     /**
+     * Stable digest of every local Checkout attempt for one obligation.
+     *
+     * The whole history is bound into the proof: a retry that closes an older attempt, or a new
+     * attempt that appears, changes the digest and must invalidate a preflight performed before the
+     * obligation lock.
+     *
+     * @param list<object|array<string,mixed>> $attempts
+     */
+    public static function checkoutHistoryDigest(array $attempts): string {
+        $parts = array();
+        foreach ($attempts as $attempt) {
+            $row = (array) $attempt;
+            $parts[] = implode('|', array(
+                (int) ($row['id'] ?? 0),
+                (string) ($row['state'] ?? ''),
+                (int) ($row['active_slot'] ?? 0),
+                (string) ($row['provider_mode'] ?? ''),
+                (string) ($row['provider_reference_digest'] ?? ''),
+                (string) ($row['created_at'] ?? ''),
+                (string) ($row['expires_at'] ?? ''),
+                (string) ($row['closed_at'] ?? ''),
+                (string) ($row['close_reason'] ?? ''),
+                (int) ($row['amount_minor'] ?? 0),
+                (string) ($row['currency'] ?? ''),
+            ));
+        }
+        sort($parts, SORT_STRING);
+        return hash('sha256', implode("\n", $parts));
+    }
+
+    /**
      * Resolve the original introductory payment link before a rebook.
      *
      * The caller owns the transaction (the Academy atomic rebook). The obligation row is the
@@ -427,7 +458,7 @@ final class IntroPaymentService {
      * unverified session refuses the rebook. The provider is never expired from inside this
      * transaction, so a later refusal cannot kill the original payment page.
      *
-     * @param array{session_id?:int,not_payable?:bool} $checkoutProof read-only preflight result
+     * @param array{session_id?:int,not_payable?:bool,history_digest?:string} $checkoutProof read-only preflight result
      * @return array{obligation_id:int,state:string,previous_state:string,paid:bool,session_closed:bool}
      */
     public function closeForRebookWithinTransaction(int $bookingRequestId, string $reason, string $now, array $checkoutProof = array()): array {
@@ -449,22 +480,36 @@ final class IntroPaymentService {
             || $obligation->refunded_at !== null) {
             throw new \InvalidArgumentException('intro_rebook_payment_exists');
         }
-        $session = $this->repository->activeSession((int) $obligation->id, true);
+        $attempts = $this->repository->checkoutAttemptsForObligation((int) $obligation->id, true);
         if ($this->repository->lastReadFailed()) throw new \RuntimeException('intro_rebook_read_failed');
+        $expectedHistory = (string) ($checkoutProof['history_digest'] ?? '');
+        if ($expectedHistory === '' || !hash_equals($expectedHistory, self::checkoutHistoryDigest($attempts))) {
+            // The provider-proof manifest was built before the obligation lock. A retry may have
+            // closed an older attempt or appended a new one; the proof no longer covers history.
+            throw new \RuntimeException('intro_rebook_checkout_history_changed');
+        }
+        if (empty($checkoutProof['not_payable'])) {
+            throw new \RuntimeException('intro_rebook_checkout_active');
+        }
+        $session = null;
+        foreach ($attempts as $attempt) {
+            if ((int) ($attempt->active_slot ?? 0) !== 1) continue;
+            if ($session !== null) throw new \RuntimeException('intro_rebook_checkout_history_changed');
+            $session = $attempt;
+        }
         $sessionClosed = false;
         if ($session) {
             $provenSessionId = (int) ($checkoutProof['session_id'] ?? 0);
-            if (empty($checkoutProof['not_payable'])
-                || $provenSessionId < 1
+            if ($provenSessionId < 1
                 || $provenSessionId !== (int) $session->id
                 || !in_array((string) $session->state, array('creating', 'open'), true)) {
-                // A new or changed session appeared after the preflight, or the preflight could not
-                // prove it was dead. Refuse rather than expire a page that can still be paid.
                 throw new \RuntimeException('intro_rebook_checkout_active');
             }
             // `expired` is the supported unpaid terminal transition for an already dead attempt.
             $this->repository->closeSession((int) $session->id, 'expired', $reason, $now);
             $sessionClosed = true;
+        } elseif ((int) ($checkoutProof['session_id'] ?? 0) > 0) {
+            throw new \RuntimeException('intro_rebook_checkout_history_changed');
         }
         if ($state !== self::STATE_PENDING) {
             return array(

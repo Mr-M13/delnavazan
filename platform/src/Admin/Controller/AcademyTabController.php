@@ -30,6 +30,7 @@ final class AcademyTabController {
         'intro_rebook_payment_exists' => 'That introduction already holds a payment, so it cannot be rebooked. Resolve the payment first, then book a new introduction.',
         'intro_rebook_checkout_active' => 'The original introductory payment page is still open and could still take money, so the introduction was not rebooked. Close or let that payment page expire first.',
         'intro_rebook_checkout_unverified' => 'The original payment page could not be proved closed, so the introduction was not rebooked. Reconcile the payment first, then retry.',
+        'intro_rebook_checkout_history_changed' => 'The original payment attempt history changed while the introduction was being rebooked. Reload the Academy tab; nothing was changed.',
         'intro_rebook_original_changed' => 'The original introduction changed while it was being rebooked. Reload the Academy tab; nothing was changed.',
         'intro_rebook_read_failed' => 'The original introduction could not be read safely, so nothing was changed. Retry in a moment.',
         'intro_rebook_audit_write_failed' => 'The rebooking evidence could not be saved, so the introduction was not replaced.',

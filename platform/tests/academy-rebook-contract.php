@@ -45,6 +45,8 @@ $require(str_contains($checkoutPreflight, '->retrieve(') && !str_contains($check
 $require(str_contains($checkoutPreflight, "state === 'creating'") && str_contains($checkoutPreflight, 'checkout_creation_in_flight'), 'An unresolved creating attempt must refuse rebook');
 $require(str_contains($checkoutPreflight, 'intro_rebook_checkout_active') && str_contains($checkoutPreflight, 'intro_rebook_checkout_unverified') && str_contains($checkoutPreflight, 'intro_rebook_payment_exists'), 'An open, unprovable or already-paid Checkout must refuse rebook');
 $require(!str_contains($checkoutPreflight, '->expire('), 'Rebook must never expire the original Checkout at the provider');
+$require(str_contains($checkoutPreflight, 'checkoutAttemptsForObligation(') && str_contains($checkoutPreflight, 'checkoutHistoryDigest(') && str_contains($checkoutPreflight, 'proveAttempt('), 'Rebook must prove every historical Checkout attempt terminal and unpaid, not only the active row');
+$require(str_contains($introPayment, 'checkoutAttemptsForObligation(') && str_contains($introPayment, 'intro_rebook_checkout_history_changed'), 'The obligation lock must re-verify the whole attempt history before closing anything');
 $require(str_contains($introPayment, '$checkoutProof') && str_contains($introPayment, 'intro_rebook_checkout_active'), 'The payment close must accept only the preflight proof and refuse a changed session');
 
 $responseMethod = strpos($response, 'private function administratorConfirmDeliveryInternal(');
@@ -77,6 +79,7 @@ $require(str_contains($rebookBody, 'expireWithinTransaction('), 'The unpaid plan
 $require(str_contains($rebookBody, 'checkoutPreflight->resolve(') && str_contains($rebookBody, 'before the transaction starts'), 'The Checkout proof must be read before the rebook transaction starts');
 $require(str_contains($rebookBody, 'ensureAndLockTeacherRoot(') && str_contains($rebookBody, 'dzn_academy_rebook_transaction_started'), 'The target Teacher root must be acquired before the original rows for deterministic contention');
 $require(str_contains($rebookBody, 'rootTeacherIds') && str_contains($rebookBody, 'sort($rootTeacherIds, SORT_NUMERIC)') && str_contains($rebookBody, 'dzn_academy_rebook_teacher_lock_waiting'), 'Rebook must acquire the original and target Teacher roots in one deterministic order');
+$require(str_contains($rebookBody, 'dzn_academy_rebook_root_waiting'), 'A same-original rebook must expose the Student-root wait used by the deterministic cancellation race');
 $require(str_contains($rebookBody, 'originalRow(') && str_contains($rebookBody, 'intro_rebook_read_failed'), 'Original-side reads must distinguish SQL failure from an empty result');
 $cancelLockPos = strpos($cancel, 'ensureAndLockTeacherRoot(');
 $cancelRowPos = strpos($cancel, 'requestForUpdate(');

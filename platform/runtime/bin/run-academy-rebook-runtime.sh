@@ -114,6 +114,40 @@ if (!is_array($a) || ($a["actor"] ?? "") !== "cancellation" || ($a["state"] ?? "
 ' "$one"
 dzn_wp_env DZN_REBOOK_STAGE=rebook_cancel_verify "DZN_REBOOK_CANCEL_FILE=$cancel_container" -- eval-file "$plugin_root/tests/academy-rebook-runtime.php" --user=1
 
+same_cancel_container='/var/www/html/wp-content/uploads/dzn-rebook-same-cancel.json'
+same_cancel_host="$DZN_WP_DIR/wp-content/uploads/dzn-rebook-same-cancel.json"
+dzn_wp_env DZN_REBOOK_STAGE=same_cancel_setup "DZN_REBOOK_SAME_CANCEL_FILE=$same_cancel_container" -- eval-file "$plugin_root/tests/academy-rebook-runtime.php" --user=1
+[ -f "$same_cancel_host" ] || { echo 'Academy rebook runtime: same-original cancellation fixture missing'; exit 1; }
+dzn_wp_env DZN_REBOOK_STAGE=same_cancel_cancellation "DZN_REBOOK_SAME_CANCEL_FILE=$same_cancel_container" -- eval-file "$plugin_root/tests/academy-rebook-runtime.php" --user=1 >"$logs/same-cancel-cancellation.out" 2>&1 &
+same_cancel_pid=$!
+same_cancel_held=''
+for _ in $(seq 1 300); do
+    if [ -f "$same_cancel_host.cancel-held" ]; then same_cancel_held='1'; break; fi
+    sleep 0.05
+done
+if [ -z "$same_cancel_held" ]; then
+    echo 'Academy rebook runtime: same-original cancellation never reached its roots'
+    cat "$logs/same-cancel-cancellation.out" 2>/dev/null || true
+    wait "$same_cancel_pid" || true
+    exit 1
+fi
+dzn_wp_env DZN_REBOOK_STAGE=same_cancel_rebook "DZN_REBOOK_SAME_CANCEL_FILE=$same_cancel_container" -- eval-file "$plugin_root/tests/academy-rebook-runtime.php" --user=1 >"$logs/same-cancel-rebook.out" 2>&1 &
+same_rebook_pid=$!
+wait "$same_cancel_pid" || true
+wait "$same_rebook_pid" || true
+one="$(sed -n 's/^REBOOK_SAME_CANCEL_RESULT //p' "$logs/same-cancel-cancellation.out" | tail -1)"
+two="$(sed -n 's/^REBOOK_SAME_CANCEL_RESULT //p' "$logs/same-cancel-rebook.out" | tail -1)"
+[ -n "$one" ] && [ -n "$two" ] || { echo 'Academy rebook runtime: same-original cancellation result missing'; cat "$logs/same-cancel-cancellation.out" "$logs/same-cancel-rebook.out"; exit 1; }
+php -r '
+$a = json_decode((string) ($argv[1] ?? ""), true);
+$b = json_decode((string) ($argv[2] ?? ""), true);
+if (!is_array($a) || ($a["actor"] ?? "") !== "cancellation" || ($a["state"] ?? "") !== "cancelled") { fwrite(STDERR, "same-original cancellation did not commit
+"); exit(1); }
+if (!is_array($b) || ($b["actor"] ?? "") !== "rebook" || (int) ($b["request_id"] ?? 0) > 0 || ($b["refused"] ?? "") !== "intro_rebook_not_eligible") { fwrite(STDERR, "same-original rebook did not refuse as expected
+"); exit(1); }
+' "$one" "$two"
+dzn_wp_env DZN_REBOOK_STAGE=same_cancel_verify "DZN_REBOOK_SAME_CANCEL_FILE=$same_cancel_container" -- eval-file "$plugin_root/tests/academy-rebook-runtime.php" --user=1
+
 payment_container='/var/www/html/wp-content/uploads/dzn-rebook-payment-race.json'
 payment_host="$DZN_WP_DIR/wp-content/uploads/dzn-rebook-payment-race.json"
 dzn_wp_env DZN_REBOOK_STAGE=payment_race_setup "DZN_REBOOK_PAYMENT_RACE_FILE=$payment_container" -- eval-file "$plugin_root/tests/academy-rebook-runtime.php" --user=1

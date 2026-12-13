@@ -31,7 +31,7 @@ final class IntroCheckoutRebookPreflight {
     }
 
     /**
-     * @return array{eligible:bool,reason:?string,proof:string,obligation_id:int,session_id:int,not_payable:bool}
+     * @return array{eligible:bool,reason:?string,proof:string,obligation_id:int,session_id:int,not_payable:bool,history_digest?:string}
      */
     public function resolve(int $bookingRequestId, string $now): array {
         $none = array('eligible' => true, 'reason' => null, 'proof' => 'no_obligation', 'obligation_id' => 0, 'session_id' => 0, 'not_payable' => true);
@@ -47,25 +47,50 @@ final class IntroCheckoutRebookPreflight {
             || $obligation->refunded_at !== null) {
             return $this->refuse('intro_rebook_payment_exists', 'payment_recorded', $obligationId, 0);
         }
-        $session = $this->repository->activeSession($obligationId);
-        if ($session === null) {
-            if ($this->repository->lastReadFailed()) throw new \RuntimeException('intro_rebook_read_failed');
-            return array('eligible' => true, 'reason' => null, 'proof' => 'no_active_checkout', 'obligation_id' => $obligationId, 'session_id' => 0, 'not_payable' => true);
+        $attempts = $this->repository->checkoutAttemptsForObligation($obligationId);
+        if ($this->repository->lastReadFailed()) throw new \RuntimeException('intro_rebook_read_failed');
+        $activeSessionId = 0;
+        $activeCount = 0;
+        foreach ($attempts as $attempt) {
+            if ((int) ($attempt->active_slot ?? 0) === 1) {
+                $activeCount++;
+                $activeSessionId = (int) $attempt->id;
+            }
+            $refusal = $this->proveAttempt($obligationId, $attempt);
+            if ($refusal !== null) return $refusal;
         }
-        $sessionId = (int) $session->id;
-        if (!in_array((string) $session->state, array('creating', 'open'), true)) {
-            return $this->refuse('intro_rebook_checkout_unverified', 'checkout_state_unknown', $obligationId, $sessionId);
+        if ($activeCount > 1) {
+            return $this->refuse('intro_rebook_checkout_unverified', 'multiple_active_attempts', $obligationId, $activeSessionId);
         }
-        if ((string) $session->state === 'creating') {
-            // A locally lapsed creation is still unresolved: it may have reached Stripe, and no
-            // provider status or reconciliation evidence exists yet. Never let a timestamp decide.
+        return array(
+            'eligible' => true, 'reason' => null,
+            'proof' => $attempts === array() ? 'no_checkout_attempt' : 'all_checkout_attempts_terminal_unpaid',
+            'obligation_id' => $obligationId, 'session_id' => $activeSessionId, 'not_payable' => true,
+            'history_digest' => IntroPaymentService::checkoutHistoryDigest($attempts),
+        );
+    }
+
+    /**
+     * Prove one historical attempt terminal and unpaid. A local expiry, failure or close state is
+     * never enough: every attempt with a provider identity is read back read-only, and an attempt
+     * without a provider identity is refused because it may still have reached Stripe.
+     *
+     * @return array{eligible:bool,reason:?string,proof:string,obligation_id:int,session_id:int,not_payable:bool}|null
+     */
+    private function proveAttempt(int $obligationId, object $attempt): ?array {
+        $sessionId = (int) ($attempt->id ?? 0);
+        $state = (string) ($attempt->state ?? '');
+        if ($state === 'completed') {
+            return $this->refuse('intro_rebook_payment_exists', 'local_checkout_completed', $obligationId, $sessionId);
+        }
+        if ($state === 'creating') {
             return $this->refuse('intro_rebook_checkout_active', 'checkout_creation_in_flight', $obligationId, $sessionId);
         }
         if (!is_object($this->stripe) || !method_exists($this->stripe, 'retrieve')) {
             return $this->refuse('intro_rebook_checkout_unverified', 'checkout_provider_unconfigured', $obligationId, $sessionId);
         }
         try {
-            $references = $this->storedReferences($session);
+            $references = $this->storedReferences($attempt);
         } catch (\Throwable) {
             return $this->refuse('intro_rebook_checkout_unverified', 'checkout_reference_unavailable', $obligationId, $sessionId);
         }
@@ -74,15 +99,13 @@ final class IntroCheckoutRebookPreflight {
         }
         $providerReference = (string) ($references['provider_object_reference'] ?? '');
         $provider = $this->stripe->retrieve($providerReference);
-        $state = (string) ($provider['state'] ?? 'unavailable');
+        $providerState = (string) ($provider['state'] ?? 'unavailable');
         $paymentState = (string) ($provider['payment_state'] ?? '');
-        if ($state === 'expired' || $state === 'not_found') {
-            return array('eligible' => true, 'reason' => null, 'proof' => 'provider_not_payable', 'obligation_id' => $obligationId, 'session_id' => $sessionId, 'not_payable' => true);
-        }
-        if ($state === 'complete' && $paymentState === 'paid') {
+        if ($providerState === 'expired' || $providerState === 'not_found') return null;
+        if ($providerState === 'complete' && $paymentState === 'paid') {
             return $this->refuse('intro_rebook_payment_exists', 'provider_payment_captured', $obligationId, $sessionId);
         }
-        if ($state === 'open' || $state === 'complete') {
+        if ($providerState === 'open' || $providerState === 'complete') {
             return $this->refuse('intro_rebook_checkout_active', 'provider_session_actionable', $obligationId, $sessionId);
         }
         return $this->refuse('intro_rebook_checkout_unverified', 'provider_status_unavailable', $obligationId, $sessionId);

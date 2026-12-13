@@ -141,6 +141,24 @@ class IntroPaymentRepository {
         return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}intro_checkout_sessions WHERE uid=%s", $uid));
     }
     /**
+     * Every checkout attempt of one obligation, oldest first.
+     *
+     * The rebook guard must evaluate the whole attempt history, not only the current active row:
+     * a retry may have closed an older attempt locally after the provider had already captured a
+     * payment. `$lock` is used under the obligation lock to re-verify the history is unchanged.
+     *
+     * @return list<object>
+     */
+    public function checkoutAttemptsForObligation(int $obligationId, bool $lock = false): array {
+        global $wpdb;
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT * FROM {$this->p}intro_checkout_sessions WHERE intro_obligation_id=%d ORDER BY id" . ($lock ? ' FOR UPDATE' : ''),
+            $obligationId
+        ));
+        return is_array($rows) ? $rows : array();
+    }
+
+    /**
      * The newest checkout attempts of one obligation, newest first.
      *
      * Reconciliation is bounded: it proves at most a handful of locally owned attempts against the

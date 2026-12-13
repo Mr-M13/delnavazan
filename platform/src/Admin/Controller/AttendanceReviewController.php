@@ -100,11 +100,10 @@ final class AttendanceReviewController {
             'open_interval'=>'A participant interval is still open',
             'impossible_interval'=>'A participant interval is impossible',
             'invalid_interval'=>'A participant interval is invalid',
-            'lesson_cancelled'=>'The Lesson is cancelled',
             'canonical_outcome_exists'=>'A different canonical attendance outcome already exists',
             'late_evidence'=>'Evidence arrived after the Term closed',
         );
-        return ($labels[$code]??$code).' ('.$code.')';
+        return isset($labels[$code])?$labels[$code].' ('.$code.')':$code;
     }
 
     /** Only a controlled lowercase code is carried in the redirect; never an exception sentence. */

@@ -1,7 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Core\Application;
 
-use Delnavazan\Platform\Core\Application\Finance\GoldenHourPolicyService;
+use Delnavazan\Platform\Core\Application\Finance\{GoldenHourCalculator,GoldenHourPolicyService,GoldenHourRule};
 
 /**
  * Read-only projection for the Academy tab.
@@ -750,7 +750,7 @@ final class AcademyTabReadService {
             $row['meet_state_label'] = $meet['label'];
 
             $start = (string) ($row['starts_at_utc'] ?? '');
-            $row['golden_hour'] = self::goldenHour($goldenPolicy, $start, $goldenCache);
+            $row['golden_hour'] = self::goldenHour($goldenPolicy, $start, $goldenCache, (string) ($row['ends_at_utc'] ?? ''));
         }
         unset($row);
         return $rows;
@@ -962,7 +962,7 @@ final class AcademyTabReadService {
      * @param array<string,array<string,mixed>> $cache
      * @return array{key:string,label:string}
      */
-    public static function goldenHour(GoldenHourPolicyService $policy, string $startsAtUtc, array &$cache = array()): array {
+    public static function goldenHour(GoldenHourPolicyService $policy, string $startsAtUtc, array &$cache = array(), string $endsAtUtc = ''): array {
         $start = trim($startsAtUtc);
         if ($start === '') return array('key' => 'not_scheduled', 'label' => 'Golden hour · not scheduled');
         $day = substr($start, 0, 10);
@@ -973,11 +973,47 @@ final class AcademyTabReadService {
                 $cache[$day] = null;
             }
         }
-        $bonus = $cache[$day];
-        if (!is_array($bonus)) return array('key' => 'unavailable', 'label' => 'Golden hour unavailable');
+        return self::goldenHourLabel((array) ($cache[$day] ?? array()), $start, $endsAtUtc);
+    }
+
+    /**
+     * The badge decision for one class interval.
+     *
+     * The policy summary alone is not enough: a policy is enabled for a day while its windows cover
+     * only part of that day. This asks the existing eligibility calculator which rates actually
+     * intersect the confirmed class, so an out-of-window class is not labelled golden.
+     *
+     * @param array<string,mixed> $bonus `GoldenHourPolicyService::effectiveBonusAt()` summary
+     * @return array{key:string,label:string}
+     */
+    public static function goldenHourLabel(array $bonus, string $startsAtUtc, string $endsAtUtc = ''): array {
+        $start = trim($startsAtUtc);
+        if ($start === '') return array('key' => 'not_scheduled', 'label' => 'Golden hour · not scheduled');
+        if (!array_key_exists('enabled', $bonus)) return array('key' => 'unavailable', 'label' => 'Golden hour unavailable');
         if (empty($bonus['enabled'])) return array('key' => 'no', 'label' => 'Not a golden hour');
-        $rates = array_values(array_unique(array_map('intval', (array) ($bonus['rates'] ?? array()))));
-        return array('key' => 'yes', 'label' => 'Golden hour' . ($rates ? ' · ' . implode('/', $rates) . '%' : ''));
+        $end = trim($endsAtUtc);
+        if ($end === '' || $end <= $start) {
+            // A call site without the end still asks about the class instant, not the whole day.
+            $end = gmdate('Y-m-d H:i:s', strtotime($start . ' UTC') + 60);
+        }
+        $timezone = (string) ($bonus['timezone'] ?? GoldenHourRule::GLOBAL_IRAN_TIMEZONE);
+        try {
+            $eligibility = GoldenHourCalculator::eligibility(
+                $start,
+                $end,
+                (array) ($bonus['rules'] ?? array()),
+                $timezone,
+                'Academy golden-hour badge'
+            );
+        } catch (\Throwable) {
+            return array('key' => 'unavailable', 'label' => 'Golden hour unavailable');
+        }
+        $rates = array_keys((array) ($eligibility['seconds_by_basis_points'] ?? array()));
+        $rates = array_values(array_unique(array_map('intval', $rates)));
+        sort($rates, SORT_NUMERIC);
+        if ($rates === array()) return array('key' => 'no', 'label' => 'Not a golden hour');
+        $labels = array_map(static fn(int $points): string => GoldenHourRule::percentageLabel($points), $rates);
+        return array('key' => 'yes', 'label' => 'Golden hour · ' . implode('/', $labels) . '%');
     }
 
     public static function amountLabel(int $minor, string $currency): string {

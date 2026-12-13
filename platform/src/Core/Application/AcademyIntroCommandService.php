@@ -1,6 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Core\Application;
 
+use Delnavazan\Platform\Core\Application\Finance\Intro\IntroCheckoutRebookPreflight;
 use Delnavazan\Platform\Core\Application\Finance\Intro\IntroPaymentService;
 use Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository;
 use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalLessonScheduleRepository;
@@ -42,10 +43,14 @@ final class AcademyIntroCommandService {
 
     private string $p;
 
-    public function __construct(private ?IntroLessonLifecycleService $lifecycle = null) {
+    public function __construct(
+        private ?IntroLessonLifecycleService $lifecycle = null,
+        private ?IntroCheckoutRebookPreflight $checkoutPreflight = null
+    ) {
         global $wpdb;
         $this->p = $wpdb->prefix . 'dzn_';
         $this->lifecycle ??= new IntroLessonLifecycleService();
+        $this->checkoutPreflight ??= new IntroCheckoutRebookPreflight();
     }
 
     public static function canCancel(): bool {
@@ -652,30 +657,60 @@ final class AcademyIntroCommandService {
             ));
             if ($different !== null) throw new \RuntimeException('intro_rebook_already_replaced');
 
+            // Prove a hosted Checkout is no longer payable before the transaction starts. This is a
+            // provider read only; the original page is never expired here, so a later refusal cannot
+            // leave the original lesson alive with a dead payment link.
+            $checkoutProof = $this->checkoutPreflight->resolve($requestId, $now);
+            if (empty($checkoutProof['eligible'])) {
+                $reason = (string) ($checkoutProof['reason'] ?? 'intro_rebook_checkout_unverified');
+                if ($reason === 'intro_rebook_payment_exists') throw new \InvalidArgumentException($reason);
+                throw new \RuntimeException($reason);
+            }
+
+            $observed = $this->originalRow(
+                "SELECT id,student_id,selected_intro_course_id,reference_code FROM {$this->p}booking_requests WHERE id=%d AND privacy_erased_at IS NULL",
+                array($requestId)
+            );
+            if (!$observed) throw new \InvalidArgumentException('Introductory booking not found');
+            $studentId = (int) ($observed->student_id ?? 0);
+            $courseId = (int) ($observed->selected_intro_course_id ?? 0);
+            if ($studentId < 1) throw new \InvalidArgumentException('Resolved Student required');
+            if ($courseId < 1) throw new \InvalidArgumentException('The introduction has no selected instrument course to rebook');
+
             if ($wpdb->query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED') === false
                 || $wpdb->query('START TRANSACTION') === false) {
                 throw new \RuntimeException('intro_rebook_transaction_start_failed');
             }
             try {
-                $request = $wpdb->get_row($wpdb->prepare(
+                // Global order: Student root, then Teacher root, then the original rows. The target
+                // Teacher root is the contested resource for two independent rebooks, so acquiring
+                // it before the original rows prevents a cross-request lock cycle.
+                $roots = new CanonicalLessonScheduleRepository();
+                $roots->ensureAndLockStudentRoot($studentId, $now, $actor);
+                $roots->ensureAndLockTeacherRoot($teacherId, $now, $actor);
+                do_action('dzn_academy_rebook_transaction_started', $requestId, $teacherId);
+
+                // Re-read under the roots and prove the original did not change between the first
+                // read and the lock.
+                $request = $this->originalRow(
                     "SELECT * FROM {$this->p}booking_requests WHERE id=%d AND privacy_erased_at IS NULL FOR UPDATE",
-                    $requestId
-                ));
+                    array($requestId)
+                );
                 if (!$request) throw new \InvalidArgumentException('Introductory booking not found');
-                $studentId = (int) ($request->student_id ?? 0);
-                $courseId = (int) ($request->selected_intro_course_id ?? 0);
-                if ($studentId < 1) throw new \InvalidArgumentException('Resolved Student required');
-                if ($courseId < 1) throw new \InvalidArgumentException('The introduction has no selected instrument course to rebook');
+                if ((int) ($request->student_id ?? 0) !== $studentId
+                    || (int) ($request->selected_intro_course_id ?? 0) !== $courseId) {
+                    throw new \RuntimeException('intro_rebook_original_changed');
+                }
                 $reference = trim((string) ($request->reference_code ?? ''));
 
                 // A plan that already recorded money is an escalated case, not a rebooking.
                 $this->assertRebookable($requestId);
 
-                $confirmation = $wpdb->get_row($wpdb->prepare(
+                $confirmation = $this->originalRow(
                     "SELECT * FROM {$this->p}booking_request_confirmations
                       WHERE booking_request_id=%d ORDER BY id DESC LIMIT 1 FOR UPDATE",
-                    $requestId
-                ));
+                    array($requestId)
+                );
                 // A rebook target always has a confirmation. Treat a failed/null read as a
                 // refusal before touching the payment link or any other original record.
                 if ($confirmation === null) throw new \InvalidArgumentException('intro_rebook_not_eligible');
@@ -701,8 +736,17 @@ final class AcademyIntroCommandService {
 
                 // The original introductory payment link is resolved under its own row lock after
                 // the confirmation/continuation eligibility is known. A paid/refunded original is
-                // refused; a pending one is closed with the supported Checkout terminal transition.
-                $payment = (new IntroPaymentService())->closeForRebookWithinTransaction($requestId, 'superseded_by_rebook', $now);
+                // refused; a pending one is closed only when the preflight proved its Checkout can
+                // no longer take money.
+                $payment = (new IntroPaymentService())->closeForRebookWithinTransaction(
+                    $requestId,
+                    'superseded_by_rebook',
+                    $now,
+                    array(
+                        'session_id' => (int) ($checkoutProof['session_id'] ?? 0),
+                        'not_payable' => !empty($checkoutProof['not_payable']),
+                    )
+                );
                 if (!empty($payment['paid'])) throw new \InvalidArgumentException('intro_rebook_payment_exists');
 
                 $cancelled = false;
@@ -838,6 +882,7 @@ final class AcademyIntroCommandService {
     private function assertRebookable(int $requestId): void {
         $repository = new PostIntroRepository();
         $preparation = $repository->preparationByBooking($requestId);
+        if ($repository->lastReadFailed()) throw new \RuntimeException('intro_rebook_read_failed');
         if (!$preparation) return;
         // A paid or activated preparation is commercial money already recorded. Rebooking it
         // would sell a second introduction to the same Student.
@@ -847,26 +892,30 @@ final class AcademyIntroCommandService {
         $offerId = (int) ($preparation->offer_id ?? 0);
         if ($offerId < 1) return;
         $offer = $repository->offer($offerId);
+        if ($repository->lastReadFailed()) throw new \RuntimeException('intro_rebook_read_failed');
         if ($offer && ((string) $offer->state === 'accepted' || (string) $offer->state === 'settled')) {
             throw new \InvalidArgumentException('intro_rebook_payment_exists');
         }
         if ($repository->purchaseForOffer($offerId) !== null) {
+            if ($repository->lastReadFailed()) throw new \RuntimeException('intro_rebook_read_failed');
             throw new \InvalidArgumentException('intro_rebook_payment_exists');
         }
-        global $wpdb;
-        $settled = (int) $wpdb->get_var($wpdb->prepare(
+        if ($repository->lastReadFailed()) throw new \RuntimeException('intro_rebook_read_failed');
+        $settled = (int) $this->originalVar(
             "SELECT COUNT(*) FROM {$this->p}commercial_obligation_settlements settlement
                INNER JOIN {$this->p}commercial_offer_obligations obligation ON obligation.id=settlement.obligation_id
               WHERE obligation.offer_id=%d",
-            $offerId
-        ));
+            array($offerId)
+        );
         if ($settled > 0) throw new \InvalidArgumentException('intro_rebook_payment_exists');
     }
 
     /** The completed-introduction branch is the canonical continuation decision, not a private flag. */
     private function assertContinuationRebookable(int $requestId): void {
         if (!current_user_can(self::DECLINE_CAPS[0])) throw new \RuntimeException('Unauthorized');
-        $preparation = (new PostIntroRepository())->preparationByBooking($requestId);
+        $repository = new PostIntroRepository();
+        $preparation = $repository->preparationByBooking($requestId);
+        if ($repository->lastReadFailed()) throw new \RuntimeException('intro_rebook_read_failed');
         if (!$preparation) throw new \InvalidArgumentException('intro_rebook_not_eligible');
         if (!in_array((string) $preparation->state, array('prepared', 'checkout_pending', 'exception'), true)) {
             throw new \InvalidArgumentException('intro_rebook_not_eligible');
@@ -886,6 +935,7 @@ final class AcademyIntroCommandService {
         global $wpdb;
         $repository = new PostIntroRepository();
         $preparation = $repository->preparationByBooking($requestId, true);
+        if ($repository->lastReadFailed()) throw new \RuntimeException('intro_rebook_read_failed');
         if (!$preparation) return false;
         $offerId = (int) ($preparation->offer_id ?? 0);
         if ($offerId > 0) {
@@ -900,6 +950,7 @@ final class AcademyIntroCommandService {
                 'academy-rebook-offer-' . $requestId
             ));
             $offer = $repository->offer($offerId);
+            if ($repository->lastReadFailed()) throw new \RuntimeException('intro_rebook_read_failed');
             if ($offer && !in_array((string) $offer->state, array('expired', 'superseded', 'withdrawn'), true)) {
                 throw new \RuntimeException('intro_rebook_offer_still_live');
             }
@@ -914,6 +965,7 @@ final class AcademyIntroCommandService {
         ));
         if (!$updated) throw new \RuntimeException('intro_rebook_preparation_close_failed');
         $verified = $repository->preparationByBooking($requestId, true);
+        if ($repository->lastReadFailed()) throw new \RuntimeException('intro_rebook_read_failed');
         if (!$verified || (string) $verified->state !== 'expired' || (int) ($verified->offer_id ?? 0) !== 0) {
             throw new \RuntimeException('intro_rebook_preparation_close_failed');
         }
@@ -924,23 +976,22 @@ final class AcademyIntroCommandService {
      * Verify the live confirmation really closed through the cancellation authority.
      */
     private function assertLiveClosure(int $requestId, int $confirmationId): void {
-        global $wpdb;
-        $confirmation = $wpdb->get_row($wpdb->prepare(
+        $confirmation = $this->originalRow(
             "SELECT state FROM {$this->p}booking_request_confirmations WHERE id=%d",
-            $confirmationId
-        ));
+            array($confirmationId)
+        );
         if (!$confirmation || (string) $confirmation->state !== 'cancelled') {
             throw new \RuntimeException('intro_rebook_original_closure_failed');
         }
-        $cancellation = $wpdb->get_var($wpdb->prepare(
+        $cancellation = $this->originalVar(
             "SELECT id FROM {$this->p}booking_request_cancellations WHERE confirmation_id=%d ORDER BY id DESC LIMIT 1",
-            $confirmationId
-        ));
+            array($confirmationId)
+        );
         if ($cancellation === null) throw new \RuntimeException('intro_rebook_original_closure_failed');
-        $request = $wpdb->get_row($wpdb->prepare(
+        $request = $this->originalRow(
             "SELECT lifecycle_status,resolution_state FROM {$this->p}booking_requests WHERE id=%d",
-            $requestId
-        ));
+            array($requestId)
+        );
         if (!$request || (string) $request->lifecycle_status !== 'closed' || (string) $request->resolution_state !== 'cancelled') {
             throw new \RuntimeException('intro_rebook_original_closure_failed');
         }
@@ -952,26 +1003,27 @@ final class AcademyIntroCommandService {
      * @param array<string,mixed> $result
      */
     private function assertContinuationClosure(int $requestId, array $result): void {
-        global $wpdb;
-        $preparation = (new PostIntroRepository())->preparationByBooking($requestId, true);
+        $repository = new PostIntroRepository();
+        $preparation = $repository->preparationByBooking($requestId, true);
+        if ($repository->lastReadFailed()) throw new \RuntimeException('intro_rebook_read_failed');
         if (!$preparation) throw new \RuntimeException('intro_rebook_preparation_close_failed');
         $caseId = (int) ($preparation->continuation_case_id ?? 0);
         if ($caseId < 1) throw new \RuntimeException('intro_rebook_continuation_required');
         if ((string) ($result['decision'] ?? '') !== 'not_continuing') {
             throw new \RuntimeException('intro_rebook_original_closure_failed');
         }
-        $case = $wpdb->get_row($wpdb->prepare(
+        $case = $this->originalRow(
             "SELECT current_decision FROM {$this->p}canonical_continuation_cases WHERE id=%d",
-            $caseId
-        ));
+            array($caseId)
+        );
         if (!$case || (string) $case->current_decision !== 'not_continuing') {
             throw new \RuntimeException('intro_rebook_original_closure_failed');
         }
-        $activeHold = $wpdb->get_var($wpdb->prepare(
+        $activeHold = $this->originalVar(
             "SELECT id FROM {$this->p}canonical_continuation_reservations
               WHERE continuation_case_id=%d AND state='active' LIMIT 1",
-            $caseId
-        ));
+            array($caseId)
+        );
         if ($activeHold !== null) throw new \RuntimeException('intro_rebook_hold_still_active');
     }
 
@@ -1197,13 +1249,32 @@ final class AcademyIntroCommandService {
 
     /** The canonical introductory lesson for one booking request, when the preparation has no link. */
     private function introLessonId(int $requestId): int {
-        global $wpdb;
-        return (int) $wpdb->get_var($wpdb->prepare(
+        return (int) $this->originalVar(
             "SELECT id FROM {$this->p}lessons
               WHERE booking_request_id=%d AND lesson_type='introductory' AND archived_at IS NULL
               ORDER BY id DESC LIMIT 1",
-            $requestId
-        ));
+            array($requestId)
+        );
+    }
+
+    /**
+     * Read one original-side row and refuse on SQL failure instead of treating it as absent.
+     *
+     * @param list<int|string> $args
+     */
+    private function originalRow(string $sql, array $args): ?object {
+        global $wpdb;
+        $row = $wpdb->get_row($wpdb->prepare($sql, ...$args));
+        if ((string) ($wpdb->last_error ?? '') !== '') throw new \RuntimeException('intro_rebook_read_failed');
+        return $row;
+    }
+
+    /** @param list<int|string> $args */
+    private function originalVar(string $sql, array $args): mixed {
+        global $wpdb;
+        $value = $wpdb->get_var($wpdb->prepare($sql, ...$args));
+        if ((string) ($wpdb->last_error ?? '') !== '') throw new \RuntimeException('intro_rebook_read_failed');
+        return $value;
     }
 
     /** Append-only operator evidence for a staff-recorded decline. */

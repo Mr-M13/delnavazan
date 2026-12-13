@@ -8,6 +8,11 @@
 $root = dirname(__DIR__);
 require_once $root . '/src/Core/Application/CanonicalContinuationValidator.php';
 require_once $root . '/src/Core/Application/CanonicalContinuationRule.php';
+require_once $root . '/src/Core/Application/Finance/FinanceRefusalException.php';
+require_once $root . '/src/Core/Application/Finance/GoldenHourRule.php';
+require_once $root . '/src/Core/Application/Finance/GoldenHourWindowDefinition.php';
+require_once $root . '/src/Core/Application/Finance/GoldenHourWindowResolver.php';
+require_once $root . '/src/Core/Application/Finance/GoldenHourCalculator.php';
 require_once $root . '/src/Core/Application/NotificationDeliveryStatusReadService.php';
 require_once $root . '/src/Core/Application/AcademyTableSort.php';
 require_once $root . '/src/Core/Application/AcademyTabReadService.php';
@@ -16,6 +21,7 @@ require_once $root . '/src/Core/Application/AcademyIntroCommandService.php';
 use Delnavazan\Platform\Core\Application\AcademyIntroCommandService;
 use Delnavazan\Platform\Core\Application\AcademyTableSort;
 use Delnavazan\Platform\Core\Application\AcademyTabReadService as Read;
+use Delnavazan\Platform\Core\Application\Finance\GoldenHourRule;
 use Delnavazan\Platform\Core\Application\NotificationDeliveryStatusReadService as Status;
 
 $assert = static function (bool $ok, string $message): void {
@@ -31,6 +37,22 @@ $assert(Read::coordinationUrgency(array('awaiting_state' => 'needs_teacher', 'fi
 $assert(Read::coordinationUrgency(array('awaiting_state' => 'awaiting_teacher', 'first_requested_utc' => '2026-12-13 13:00:00'), $now) === 2, 'Awaiting Teacher within 24h must follow a missing Teacher');
 $assert(Read::coordinationUrgency(array('awaiting_state' => 'awaiting_teacher', 'first_requested_utc' => '2026-12-20 13:00:00'), $now) === 3, 'Awaiting Teacher further out must be last');
 $assert(Read::coordinationUrgency(array('awaiting_state' => 'needs_teacher', 'first_requested_utc' => '2026-12-01 13:00:00'), $now) === 0, 'A passed requested time is still urgent');
+
+// Golden-hour badge: the policy is enabled for the day, but only the class interval that
+// intersects a real window is eligible. Rates are basis points: 500 must display as 5%.
+$goldenPolicy = array(
+    'enabled' => true,
+    'timezone' => 'Asia/Tehran',
+    'rules' => array(array(
+        'weekdays' => array(7), 'start' => '16:00', 'end' => '21:00',
+        'bonus_basis_points' => 500, 'effective_from' => '2026-01-01 00:00:00',
+    )),
+);
+$goldenEligible = Read::goldenHourLabel(GoldenHourRule::effectiveBonus($goldenPolicy, '2026-12-13 13:00:00'), '2026-12-13 13:00:00', '2026-12-13 13:30:00');
+$goldenIneligible = Read::goldenHourLabel(GoldenHourRule::effectiveBonus($goldenPolicy, '2026-12-13 06:00:00'), '2026-12-13 06:00:00', '2026-12-13 06:30:00');
+$assert($goldenEligible['key'] === 'yes' && str_contains($goldenEligible['label'], '5%'), 'An eligible class must show the real percentage (500 basis points = 5%)');
+$assert(!str_contains($goldenEligible['label'], '500%'), 'The badge must never render basis points as a percentage');
+$assert($goldenIneligible['key'] === 'no', 'A class outside the golden-hour window on the same UTC date must not be labelled golden');
 
 // Expiry labels: the boundary is a whole instant, not a displayed date.
 $assert(Read::expiryLabel('2026-12-13 13:00:00', $now) === 'Expires today', 'Under 24 hours must read as expiring today');

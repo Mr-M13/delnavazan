@@ -58,6 +58,7 @@ $require(str_contains($notifications, "'available'") && str_contains($notificati
 $require(str_contains($service, "'intro_ledger'") && str_contains($service, "'coordination_ledger'"), 'A failed base query must be marked unavailable at its section source');
 $require(str_contains($view, 'dzn-academy-empty--unavailable') && str_contains($view, 'not a valid empty result'), 'A failed base query must never render as a valid empty table');
 $require(str_contains($service, "'golden_hour'") && str_contains($service, 'effectiveBonusAt('), 'Golden hour must reuse the existing global Iran policy');
+$require(str_contains($service, 'GoldenHourCalculator::eligibility(') && str_contains($service, 'percentageLabel('), 'The golden-hour badge must test the real window and print basis points as a percentage');
 $require(str_contains($view, "array('Teacher'") && str_contains($view, "array('Student'") && str_contains($view, "array('Academy'"), 'Every booked/class time must render the Teacher, Student and Academy clocks');
 $require(str_contains($view, "self::sortHead('intro', 'course', 'Course'"), 'The tables must show the Course, not only the instrument');
 $require(str_contains($view, "self::sortHead('intro', 'student', 'Student'") && str_contains($view, "self::sortHead('intro', 'booked'"), 'Student and booked/class time must remain sortable');

@@ -139,6 +139,11 @@ final class PostIntroRepository {
         global $wpdb;
         return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}post_intro_preparations WHERE booking_request_id=%d" . ($lock ? ' FOR UPDATE' : ''), $bookingRequestId));
     }
+    /** Distinguish a successful empty read from one whose statement failed. */
+    public function lastReadFailed(): bool {
+        global $wpdb;
+        return (string) ($wpdb->last_error ?? '') !== '';
+    }
 
     public function preparationByArrangement(int $arrangementId, bool $lock = false): ?object {
         global $wpdb;

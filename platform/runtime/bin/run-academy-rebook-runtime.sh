@@ -12,6 +12,7 @@ trap 'dzn_remove_disposable_path "$logs"' EXIT
 
 "$bin/run-fresh-install.sh"
 plugin_root="$(dzn_plugin_source_from_worktree "$DZN_PLUGIN_WORKTREE")"
+dzn_wp_env DZN_REBOOK_STAGE=checkout_provider_regression -- eval-file "$plugin_root/tests/academy-rebook-runtime.php" --user=1
 dzn_wp_env DZN_ACADEMY_REBOOK_RUNTIME=authority DZN_REBOOK_COMPLETED=1 -- eval-file "$plugin_root/tests/academy-rebook-runtime.php" --user=1
 
 fixture_container='/var/www/html/wp-content/uploads/dzn-rebook-concurrency.json'
@@ -69,8 +70,12 @@ live_container='/var/www/html/wp-content/uploads/dzn-rebook-live-independent.jso
 live_host="$DZN_WP_DIR/wp-content/uploads/dzn-rebook-live-independent.json"
 dzn_wp_env DZN_REBOOK_STAGE=live_independent_setup "DZN_REBOOK_LIVE_INDEPENDENT_FILE=$live_container" -- eval-file "$plugin_root/tests/academy-rebook-runtime.php" --user=1
 [ -f "$live_host" ] || { echo 'Academy rebook runtime: live independent fixture missing'; exit 1; }
-dzn_wp_env DZN_REBOOK_STAGE=live_independent_worker DZN_REBOOK_CONTENDER=1 "DZN_REBOOK_LIVE_INDEPENDENT_FILE=$live_container" -- eval-file "$plugin_root/tests/academy-rebook-runtime.php" --user=1 >"$logs/live-independent-1.out" 2>&1 || true
-dzn_wp_env DZN_REBOOK_STAGE=live_independent_worker DZN_REBOOK_CONTENDER=2 "DZN_REBOOK_LIVE_INDEPENDENT_FILE=$live_container" -- eval-file "$plugin_root/tests/academy-rebook-runtime.php" --user=1 >"$logs/live-independent-2.out" 2>&1 || true
+dzn_wp_env DZN_REBOOK_STAGE=live_independent_worker DZN_REBOOK_CONTENDER=1 "DZN_REBOOK_LIVE_INDEPENDENT_FILE=$live_container" -- eval-file "$plugin_root/tests/academy-rebook-runtime.php" --user=1 >"$logs/live-independent-1.out" 2>&1 &
+live_one=$!
+dzn_wp_env DZN_REBOOK_STAGE=live_independent_worker DZN_REBOOK_CONTENDER=2 "DZN_REBOOK_LIVE_INDEPENDENT_FILE=$live_container" -- eval-file "$plugin_root/tests/academy-rebook-runtime.php" --user=1 >"$logs/live-independent-2.out" 2>&1 &
+live_two=$!
+wait "$live_one" || true
+wait "$live_two" || true
 one="$(sed -n 's/^REBOOK_LIVE_INDEPENDENT_RESULT //p' "$logs/live-independent-1.out" | tail -1)"
 two="$(sed -n 's/^REBOOK_LIVE_INDEPENDENT_RESULT //p' "$logs/live-independent-2.out" | tail -1)"
 [ -n "$one" ] && [ -n "$two" ] || { echo 'Academy rebook runtime: live independent worker result missing'; cat "$logs/live-independent-1.out" "$logs/live-independent-2.out"; exit 1; }

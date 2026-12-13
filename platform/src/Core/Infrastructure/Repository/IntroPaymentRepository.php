@@ -13,6 +13,16 @@ class IntroPaymentRepository {
         global $wpdb;
         return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}intro_payment_obligations WHERE booking_request_id=%d" . ($lock ? ' FOR UPDATE' : ''), $bookingRequestId));
     }
+    /**
+     * Fail closed when the last read statement failed.
+     *
+     * `$wpdb->get_row()` returns null for both "no row" and "statement failed", so a caller that
+     * treats null as absent must check this immediately after the read.
+     */
+    public function lastReadFailed(): bool {
+        global $wpdb;
+        return (string) ($wpdb->last_error ?? '') !== '';
+    }
     public function obligationByReference(string $digest, bool $lock = false): ?object {
         global $wpdb;
         return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}intro_payment_obligations WHERE reference_digest=%s" . ($lock ? ' FOR UPDATE' : ''), $digest));

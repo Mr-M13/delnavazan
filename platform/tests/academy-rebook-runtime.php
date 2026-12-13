@@ -648,8 +648,10 @@ if ($stage === 'checkout_provider_regression') {
     $now = '2026-12-13 12:00:00';
     $session = static function (string $state, string $expiresAt) use ($digest): object {
         return (object) array(
-            'id' => 77, 'state' => $state, 'expires_at' => $expiresAt,
+            'id' => 77, 'state' => $state, 'active_slot' => 1, 'expires_at' => $expiresAt,
             'provider_mode' => 'test', 'provider_reference_digest' => $digest,
+            'created_at' => '2026-12-13 12:00:00', 'closed_at' => null, 'close_reason' => null,
+            'amount_minor' => 1200, 'currency' => 'AUD',
         );
     };
     $preflight = static function (object $session, DznRebookFakeStripe $stripe) use ($obligation, $providerReference): \Delnavazan\Platform\Core\Application\Finance\Intro\IntroCheckoutRebookPreflight {

@@ -78,7 +78,10 @@ wait "$live_two" || true
 one="$(sed -n 's/^REBOOK_LIVE_INDEPENDENT_RESULT //p' "$logs/live-independent-1.out" | tail -1)"
 two="$(sed -n 's/^REBOOK_LIVE_INDEPENDENT_RESULT //p' "$logs/live-independent-2.out" | tail -1)"
 [ -n "$one" ] && [ -n "$two" ] || { echo 'Academy rebook runtime: live independent worker result missing'; cat "$logs/live-independent-1.out" "$logs/live-independent-2.out"; exit 1; }
-dzn_wp_env DZN_REBOOK_STAGE=live_independent_verify "DZN_REBOOK_LIVE_INDEPENDENT_FILE=$live_container" -- eval-file "$plugin_root/tests/academy-rebook-runtime.php" --user=1
+if ! dzn_wp_env DZN_REBOOK_STAGE=live_independent_verify "DZN_REBOOK_LIVE_INDEPENDENT_FILE=$live_container" -- eval-file "$plugin_root/tests/academy-rebook-runtime.php" --user=1; then
+    cat "$logs/live-independent-1.out" "$logs/live-independent-2.out"
+    exit 1
+fi
 
 payment_container='/var/www/html/wp-content/uploads/dzn-rebook-payment-race.json'
 payment_host="$DZN_WP_DIR/wp-content/uploads/dzn-rebook-payment-race.json"

@@ -104,11 +104,16 @@ final class BookingStudentNotificationWorker {
             // an email success made an unmapped WhatsApp event indistinguishable from a fully-routed
             // notification.
             $mobileDiagnostic=self::mobileDiagnostic($mobile);
-            if($emailSuppressed){$state='cancelled';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>'email_disabled_by_administrator'),$leaseDigest);}
-            elseif($accepted){$state='handed_off';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'handed_off_at'=>$now,'last_error_code'=>$mobileDiagnostic),$leaseDigest);}
+            // The email switch is authority for the email channel only. An accepted mobile
+            // hand-off is a transport acceptance in its own right, so it must never be recorded
+            // as cancelled because email is disabled, and it must not be retried because email
+            // was refused.
+            $mobileAccepted=(string)($mobile['state']??'')==='accepted';
+            if($emailSuppressed&&!$mobileAccepted){$state='cancelled';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>'email_disabled_by_administrator'),$leaseDigest);}
+            elseif($accepted||$mobileAccepted){$state='handed_off';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'handed_off_at'=>$now,'last_error_code'=>$mobileDiagnostic),$leaseDigest);}
             elseif((int)$locked->attempt_count>=self::MAX_ATTEMPTS){$state='failed';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>'send_refused'),$leaseDigest);}
             else{$state='retryable';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>gmdate('Y-m-d H:i:s',time()+300),'last_error_code'=>'send_refused'),$leaseDigest);}
-            $repository->commit();return array('notification_id'=>$notificationId,'state'=>$state,'transport_accepted'=>$accepted,'recipient_delivery_confirmed'=>false,'mobile'=>$mobile);
+            $repository->commit();return array('notification_id'=>$notificationId,'state'=>$state,'transport_accepted'=>$accepted||$mobileAccepted,'recipient_delivery_confirmed'=>false,'mobile'=>$mobile);
         }catch(\Throwable $error){$repository->rollback();throw $error;}
     }
 

@@ -53,6 +53,7 @@ final class BookingAllocationNotificationWorker {
         $user=$row->wordpress_user_id?get_userdata((int)$row->wordpress_user_id):null;
         $accepted=false;
         $suppressed=false;
+        $emailAttempted=false;
         if($user&&is_email((string)$user->user_email)){
             $fallback=array('subject'=>'دلنوازان · درخواست تازهٔ کلاس آشنایی','body'=>"درود {$row->teacher_name}،\n\nدرخواست تازه‌ای برای کلاس «{$row->course_name}» با هنرجو {$row->full_name} در {$when} ثبت شد.\nمهلت پاسخ {$responseWindow} است (تا {$deadlineLocal}). اگر در این بازه پاسخی ثبت نشود، درخواست به مدرس در دسترس بعدی ارجاع می‌شود.\n\n{$portal}\n\nدلنوازان");
             $copy=NotificationCopyResolver::email('booking.new.teacher',NotificationCatalogue::PRIMARY_LOCALE,$variables,$fallback);
@@ -61,37 +62,61 @@ final class BookingAllocationNotificationWorker {
             if(!preg_match('/^[a-z0-9.-]+$/D',$host))$host='delnavazan.invalid';
             $headers=array('Message-ID: <booking-offer-'.(int)$row->offer_id.'@'.$host.'>','X-Delnavazan-Offer-ID: '.(int)$row->offer_id);
             if(!(new NotificationTemplateLibrary())->eventChannelEnabled('booking.new.teacher','email')){$suppressed=true;}
-            else{try{$accepted=DelnavazanEmailRenderer::send((string)$user->user_email,$copy['subject'],$copy['body'],array('locale'=>NotificationCatalogue::PRIMARY_LOCALE,'audience'=>'teacher','cta'=>array('url'=>$portal,'label'=>'پرتال مدرس')),$headers);}
+            else{$emailAttempted=true;try{$accepted=DelnavazanEmailRenderer::send((string)$user->user_email,$copy['subject'],$copy['body'],array('locale'=>NotificationCatalogue::PRIMARY_LOCALE,'audience'=>'teacher','cta'=>array('url'=>$portal,'label'=>'پرتال مدرس')),$headers);}
             catch(\Throwable){$accepted=false;}}
         }
-        self::sms($row,$variables);
+        $sms=self::sms($row,$variables);
         $repo->begin();
         try{
             $locked=$repo->notification($id,true);
             if(!$locked||$locked->state!=='sending')throw new \RuntimeException('Offer notification lease changed');
             $now=gmdate('Y-m-d H:i:s');$attempt=(int)$locked->attempt_count;
-            $data=$suppressed?array('state'=>'cancelled','last_error_code'=>'email_disabled_by_administrator','next_attempt_at'=>null):($accepted?array('state'=>'handed_off','handed_off_at'=>$now,'last_error_code'=>null,'next_attempt_at'=>null):($attempt>=3?array('state'=>'failed','last_error_code'=>'send_refused','next_attempt_at'=>null):array('state'=>'retryable','last_error_code'=>'send_refused','next_attempt_at'=>gmdate('Y-m-d H:i:s',time()+300))));
+            $smsAccepted=(string)($sms['state']??'')==='accepted';
+            if($accepted||$smsAccepted){
+                // One accepted transport is a hand-off. The email switch is channel authority for
+                // email only, so a suppressed or refused email must never cancel an accepted SMS,
+                // and the accepted leg must not be retried for the other transport's failure.
+                $state='handed_off';$error=null;
+                if($accepted){
+                    // Only a genuine SMS failure stays visible; a channel that is simply not
+                    // allowed or has no usable number is not a delivery error.
+                    $error=in_array((string)($sms['state']??''),array('failed','unknown','retryable'),true)?($sms['diagnostic']??null):null;
+                }elseif($emailAttempted){$error='send_refused';}
+                $data=array('state'=>$state,'handed_off_at'=>$now,'last_error_code'=>$error,'next_attempt_at'=>null);
+            }elseif($suppressed){$data=array('state'=>'cancelled','last_error_code'=>'email_disabled_by_administrator','next_attempt_at'=>null);}
+            elseif($attempt>=3){$data=array('state'=>'failed','last_error_code'=>($sms['diagnostic']??null)?:'send_refused','next_attempt_at'=>null);}
+            else{$data=array('state'=>'retryable','last_error_code'=>($sms['diagnostic']??null)?:'send_refused','next_attempt_at'=>gmdate('Y-m-d H:i:s',time()+300));}
             $repo->updateNotification($id,'sending',$data+array('lease_expires_at'=>null,'updated_at'=>$now));$repo->commit();
         }catch(\Throwable $error){$repo->rollback();throw $error;}
     }
 
-    /** Teacher SMS.ir leg for a new intro request; fail-soft and independent of email. */
-    private static function sms(object $row,array $variables):void{
-        if(!class_exists(NotificationChannelPolicy::class))return;
-        if(!NotificationChannelPolicy::allows('booking.new.teacher','sms'))return;
+    /** Teacher SMS.ir leg for a new intro request; fail-soft, independent of email and returns its own outcome. */
+    private static function sms(object $row,array $variables):array{
+        if(!class_exists(NotificationChannelPolicy::class))return array('state'=>'skipped','diagnostic'=>'sms_runtime_unavailable');
+        if(!NotificationChannelPolicy::allows('booking.new.teacher','sms'))return array('state'=>'skipped','diagnostic'=>'sms_channel_disabled');
         $phone=trim((string)($row->teacher_phone??''));
-        if($phone==='')return;
+        if($phone==='')return array('state'=>'skipped','diagnostic'=>'sms_contact_unusable');
         $e164=PhoneNumberNormalizer::toE164($phone,(string)($row->teacher_country_code??'IR'));
-        if($e164==='')return;
-        if((new NotificationSuppressionGuard())->suppressed('teacher',(int)$row->teacher_id,'booking.new.teacher'))return;
+        if($e164==='')return array('state'=>'skipped','diagnostic'=>'sms_contact_unusable');
+        if((new NotificationSuppressionGuard())->suppressed('teacher',(int)$row->teacher_id,'booking.new.teacher'))return array('state'=>'suppressed','diagnostic'=>'sms_suppressed');
         $provider=SmsProviderRoutingPolicy::select($e164);
-        if($provider==='off')return;
+        if($provider==='off')return array('state'=>'skipped','diagnostic'=>'sms_provider_disabled');
         $settings=new IntegrationSettingsService();
         try{
-            if(!$settings->verified('sms_ir'))return;
-            (new SmsIrAdapter($settings))->sendBookingNotification($e164,(int)$row->id,'','booking.new.teacher',$variables);
+            if(!$settings->verified('sms_ir'))return array('state'=>'skipped','diagnostic'=>'sms_provider_unverified');
+            $result=(new SmsIrAdapter($settings))->sendBookingNotification($e164,(int)$row->id,'','booking.new.teacher',$variables);
+            if(!empty($result['acknowledged']))return array('state'=>'accepted','diagnostic'=>null);
+            if(!empty($result['ambiguous']))return array('state'=>'unknown','diagnostic'=>'sms_outcome_unknown');
+            $reason=trim((string)($result['permanent_failure']??''));
+            if($reason==='')$reason=trim((string)($result['code']??''));
+            if($reason!==''){
+                $reason=preg_replace('/[^a-z0-9_]+/','_',strtolower($reason))??'failed';
+                return array('state'=>'failed','diagnostic'=>substr('sms_'.trim($reason,'_'),0,64));
+            }
+            return array('state'=>'retryable','diagnostic'=>'sms_retryable');
         }catch(\Throwable $error){
             do_action('dzn_booking_allocation_sms_failed',(int)$row->id,get_class($error));
+            return array('state'=>'unknown','diagnostic'=>'sms_outcome_unknown');
         }
     }
 }

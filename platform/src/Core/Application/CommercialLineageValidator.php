@@ -71,6 +71,16 @@ final class CommercialLineageValidator {
         // A purchase is always for the offer's own beneficiary: an offer may never sell to another Student.
         if((int)$offer->student_id!==$studentId)throw new \InvalidArgumentException($conflict);
 
+        if((string)$offer->source_kind==='direct_term'){
+            // Direct (no-intro) offers anchor on the existing canonical Term; there is no continuation case.
+            if($offer->anchor_term_id===null||$offer->continuation_case_id!==null||$offer->intro_lesson_id!==null||$offer->slot_authority_id!==null||$offer->reservation_id!==null)throw new \InvalidArgumentException($conflict);
+            $term=$authority->term((int)$offer->anchor_term_id);
+            if(!$term||(string)$term->record_model!=='canonical_enrolment_term_v1'||$term->archived_at!==null||!in_array((string)$term->lifecycle_state,array('authorised','current'),true))throw new \InvalidArgumentException($conflict);
+            $termEnrolment=$authority->enrolment((int)$term->enrolment_id);
+            if(!$termEnrolment)throw new \InvalidArgumentException($conflict);
+            if((int)$termEnrolment->student_id!==$studentId||(int)$termEnrolment->teacher_id!==$teacherId)throw new \InvalidArgumentException($conflict);
+            if((int)$termEnrolment->course_id!==$courseId)throw new \InvalidArgumentException($courseConflict);
+        }else{
         // 1. The continuation case remains the authoritative source of the offer's identity.
         $case=$continuations->caseById((int)$offer->continuation_case_id);
         if(!$case)throw new \InvalidArgumentException($conflict);
@@ -96,6 +106,7 @@ final class CommercialLineageValidator {
         if((int)$reservation->source_intro_lesson_id!==(int)$case->intro_lesson_id||(int)$reservation->source_intro_schedule_version_id!==(int)$case->intro_schedule_version_id)throw new \InvalidArgumentException($conflict);
         if((int)$reservation->student_id!==$studentId||(int)$reservation->teacher_id!==$teacherId)throw new \InvalidArgumentException($conflict);
         if((int)$reservation->course_id!==$courseId)throw new \InvalidArgumentException($courseConflict);
+        }
 
         // 4. The sellable product, its price row and the offer must describe one Course.
         $product=$authority->product((int)$offer->product_id,$lock);

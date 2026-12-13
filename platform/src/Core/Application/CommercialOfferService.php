@@ -207,6 +207,154 @@ final class CommercialOfferService {
     }
 
     /**
+     * Issue one authoritative offer for an already-created canonical Term that has no introduction.
+     *
+     * The direct path anchors the offer on the existing Term (source_kind `direct_term`) instead of a
+     * continuation case. The Student, Teacher and Course are read from the Term's Enrolment, never
+     * from the browser; the price is resolved from the Student's country region exactly as the
+     * introductory path resolves it. There is no slot hold or reservation to expire, so `expires_at`
+     * is left NULL — the operator-triggered payment link controls timing, and the recurring-renewal
+     * guarantee deadline is derived independently from the Term's schedule boundary.
+     */
+    public function issueDirect(array $input,string $key):array{
+        CommercialSupport::requireCapability(self::CAPABILITY);
+        $actor=CommercialSupport::actor();
+        $termId=CommercialSupport::positiveInt($input['anchor_term_id']??null,'Anchor term required');
+        $productId=CommercialSupport::positiveInt($input['product_id']??null,'Commercial product required');
+        $region=CommercialSupport::region((string)($input['region_code']??''));
+        $planKind=(string)($input['plan_kind']??'full');
+        if(!in_array($planKind,CommercialRule::PLAN_KINDS,true))throw new \InvalidArgumentException('Controlled payment plan required');
+        $evidence=CommercialSupport::evidence($input);
+        $promotionCode=trim((string)($input['promotion_code']??''));
+        $promotionId=($input['promotion_id']??null)===null||$input['promotion_id']===''?null:CommercialSupport::positiveInt($input['promotion_id'],'Valid promotion required');
+        $adjustmentId=($input['account_adjustment_id']??null)===null||$input['account_adjustment_id']===''?null:CommercialSupport::positiveInt($input['account_adjustment_id'],'Valid account adjustment required');
+        $instalmentDueAt=($input['instalment_due_at']??null)===null||$input['instalment_due_at']===''?null:CommercialSupport::utc($input['instalment_due_at'],'Valid UTC instalment deadline required');
+        $instalmentDuePolicyVersion=($input['instalment_due_date_policy_version']??null)===null||$input['instalment_due_date_policy_version']===''?null:CommercialSupport::positiveInt($input['instalment_due_date_policy_version'],'Valid instalment deadline policy version required');
+        if(($instalmentDueAt===null)!==($instalmentDuePolicyVersion===null))throw new \InvalidArgumentException('instalment_due_date_policy_invalid');
+
+        $termHint=$this->repository->term($termId,false);
+        if(!$termHint)throw new \InvalidArgumentException('anchor_term_required');
+        $enrolmentHint=$this->repository->enrolment((int)$termHint->enrolment_id,false);
+        if(!$enrolmentHint)throw new \InvalidArgumentException('anchor_term_enrolment_required');
+        $studentId=(int)$enrolmentHint->student_id;
+        $digest=CommercialSupport::keyString($key);
+        $payload=CommercialIdempotency::payload(array(
+            'domain'=>CommercialRule::DOMAIN,'operation'=>'issue_direct_offer','anchor_term_id'=>$termId,
+            'student_id'=>$studentId,'product_id'=>$productId,'region_code'=>$region['region_code'],'plan_kind'=>$planKind,
+            'promotion_id'=>$promotionId,'promotion_code_digest'=>$promotionCode===''?null:CommercialIdempotency::promotionCode($promotionCode),
+            'account_adjustment_id'=>$adjustmentId,'instalment_due_at'=>$instalmentDueAt,'evidence_reference_digest'=>$evidence['digest'],
+        ));
+        $this->repository->begin();
+        try{
+            if($winner=$this->repository->command($digest)){$result=$this->replayDirect($winner,$payload);$this->repository->commit();return $result;}
+            $this->repository->lockAccountRoot($studentId,$actor);
+            $term=$this->repository->term($termId,true);
+            if(!$term||(string)$term->record_model!=='canonical_enrolment_term_v1'||$term->archived_at!==null||!in_array((string)$term->lifecycle_state,array('authorised','current'),true))throw new \InvalidArgumentException('canonical_source_term_required');
+            $enrolment=$this->repository->enrolment((int)$term->enrolment_id,true);
+            if(!$enrolment||(int)$enrolment->student_id!==$studentId)throw new \RuntimeException('Commercial offer context changed');
+            $product=$this->repository->product($productId,true);
+            if(!$product||$product->archived_at!==null||(string)$product->status!=='active')throw new \InvalidArgumentException('commercial_product_required');
+            // The sellable product must serve the same Course the Term's Enrolment already owns.
+            if(!CommercialValidator::courseConsistent(array((int)$enrolment->course_id,(int)$product->course_id)))throw new \InvalidArgumentException('commercial_course_continuity_conflict');
+            // One Term owns at most one live commercial offer.
+            foreach($this->repository->offersForTerm($termId) as $liveOffer){
+                if(in_array((string)$liveOffer->state,array('issued','accepted'),true))throw new \InvalidArgumentException('commercial_offer_exists');
+            }
+            $price=$this->catalogue->resolvePrice($productId,$region['region_code'],true);
+            $currency=(string)$price->currency;
+            $base=(int)$price->amount_minor;
+            $committed=(int)CanonicalTermAuthorityService::SESSION_ALLOCATION;
+            $now=CommercialSupport::now();
+
+            $promotion=null;$promotionAmount=0;
+            if($promotionId!==null)$promotion=$this->repository->promotion($promotionId,true);
+            elseif($promotionCode!=='')$promotion=$this->promotions->promotionByCode($promotionCode);
+            if($promotion){
+                if($promotion->archived_at!==null)throw new \InvalidArgumentException('commercial_promotion_required');
+                $promotion=$this->repository->promotion((int)$promotion->id,true);
+                $prior=$this->repository->purchasesForBeneficiary($studentId)!==array();
+                $resolution=$this->promotions->resolveEligibility($promotion,$studentId,$productId,$currency,$base,$now,$prior,$this->repository,true);
+                if(!$resolution['eligible'])throw new \InvalidArgumentException('promotion_ineligible:'.$resolution['reason']);
+                $promotionAmount=(int)$resolution['amount_minor'];
+            }
+            $adjustment=null;
+            if($adjustmentId!==null){
+                $adjustment=$this->repository->adjustment($adjustmentId,true);
+                $this->assertAdjustmentUsable($adjustment,$studentId,$productId,$currency);
+            }else{
+                $adjustment=$this->adjustments->grantedFor($studentId,$productId,$currency,true);
+            }
+            $afterPromotion=CommercialMoney::subtract($base,$promotionAmount);
+            $adjustmentAmount=$adjustment===null?0:$this->adjustments->discountFor($adjustment,$afterPromotion);
+            $discountTotal=$promotionAmount+$adjustmentAmount;
+            $amountDue=$base-$discountTotal;
+            if($amountDue<1)throw new \InvalidArgumentException('commercial_offer_amount_invalid');
+            $amounts=$this->decompose($planKind,$amountDue);
+            $authorityBasis=$this->authorityBasis($studentId,$actor);
+            $offerUid=Identifier::uid();
+            $offerId=$this->repository->insertOffer(array(
+                'uid'=>$offerUid,'reference_code'=>null,'beneficiary_student_id'=>$studentId,'authority_basis'=>$authorityBasis,
+                'principal_link_id'=>null,'guardian_grant_id'=>null,'source_kind'=>'direct_term',
+                'continuation_case_id'=>null,'intro_lesson_id'=>null,'slot_authority_id'=>null,'reservation_id'=>null,
+                'anchor_term_id'=>$termId,'student_id'=>$studentId,'teacher_id'=>(int)$enrolment->teacher_id,
+                'course_id'=>(int)$enrolment->course_id,'product_id'=>$productId,'course_price_id'=>(int)$price->id,
+                'region_code'=>$region['region_code'],'currency'=>$currency,'base_amount_minor'=>$base,
+                'discount_total_minor'=>$discountTotal,'amount_due_minor'=>$amountDue,'plan_kind'=>$planKind,
+                'committed_sessions'=>$committed,'promotion_id'=>$promotionAmount>0?(int)$promotion->id:null,
+                'promotion_amount_minor'=>$promotionAmount>0?$promotionAmount:null,
+                'account_adjustment_id'=>$adjustmentAmount>0?(int)$adjustment->id:null,
+                'account_adjustment_amount_minor'=>$adjustmentAmount>0?$adjustmentAmount:null,
+                'calculation_version'=>CommercialRule::CALCULATION_VERSION,'evidence_channel'=>$evidence['channel'],
+                'evidence_reference_digest'=>$evidence['digest'],'evidence_at'=>$evidence['at'],
+                'issued_at'=>$now,'expires_at'=>null,'state'=>'issued','offer_version'=>1,
+                'created_at'=>$now,'created_by'=>$actor,'updated_at'=>$now,'updated_by'=>$actor,
+            ));
+            do_action('dzn_phase_2a2r1_after_offer_insert',$offerId);
+            $order=1;
+            if($promotionAmount>0)$this->offerAdjustment($offerId,$order++,'promotion',(int)$promotion->id,$promotion,$promotion->fixed_amount_minor===null?null:(int)$promotion->fixed_amount_minor,$promotionAmount,$currency,$now,$actor);
+            if($adjustmentAmount>0)$this->offerAdjustment($offerId,$order++,'account_adjustment',(int)$adjustment->id,$adjustment,$adjustment->amount_minor===null?null:(int)$adjustment->amount_minor,$adjustmentAmount,$currency,$now,$actor);
+            $sequence=1;
+            foreach($amounts as $amount){
+                [$from,$to]=$this->sessionRange($planKind,$sequence,$committed);
+                $this->repository->insertObligation(array(
+                    'uid'=>Identifier::uid(),'offer_id'=>$offerId,'obligation_sequence'=>$sequence,
+                    'sessions_from'=>$from,'sessions_to'=>$to,'sessions_covered'=>$to-$from+1,
+                    'amount_minor'=>$amount,'currency'=>$currency,
+                    'due_at'=>$sequence===2?$instalmentDueAt:null,
+                    'obligation_reference_digest'=>CommercialSupport::obligationReference($offerUid,$sequence),
+                    'created_at'=>$now,'created_by'=>$actor,
+                ));
+                $sequence++;
+            }
+            do_action('dzn_phase_2a2r1_after_obligation_insert',$offerId);
+            if($instalmentDueAt!==null&&$instalmentDuePolicyVersion!==null){
+                $policy=$this->repository->policyVersion('INSTALMENT_DUE_DATE_POLICY',$instalmentDuePolicyVersion);
+                if(!$this->instalmentPolicyApproved($policy))throw new \InvalidArgumentException('instalment_due_date_policy_invalid');
+                $this->repository->insertOfferPolicy(array(
+                    'uid'=>Identifier::uid(),'offer_id'=>$offerId,'policy_key'=>(string)$policy->policy_key,
+                    'policy_version'=>(int)$policy->policy_version,
+                    'effective_from'=>$policy->effective_from===null?null:(string)$policy->effective_from,
+                    'created_at'=>$now,'created_by'=>$actor,
+                ));
+            }
+            $this->repository->insertCommand(array(
+                'uid'=>Identifier::uid(),'command_domain'=>CommercialRule::DOMAIN,'operation'=>'issue_direct_offer',
+                'command_key_digest'=>$digest,'command_payload_digest'=>$payload,'student_id'=>$studentId,
+                'offer_id'=>$offerId,'result_state'=>'issued','result_id'=>$offerId,'created_at'=>$now,'created_by'=>$actor,
+            ));
+            $obligations=$this->repository->obligationsForOffer($offerId);
+            $offer=$this->repository->offer($offerId);
+            if(!CommercialValidator::offerValid($offer,$obligations,$this->repository->offerAdjustments($offerId)))throw new \RuntimeException('commercial_offer_integrity_conflict');
+            $this->repository->commit();
+            return $this->result($offer,$obligations,true,false);
+        }catch(\Throwable$e){
+            $this->repository->rollback();
+            if($this->repository->duplicate($e)==='command_key_digest'&&($winner=$this->repository->command($digest)))return $this->replayDirect($winner,$payload);
+            throw $e;
+        }
+    }
+
+    /**
      * Owner-bound promotion preview.
      *
      * The obligation identifies the immutable offer; product, currency, base amount and student
@@ -945,6 +1093,15 @@ final class CommercialOfferService {
     private function replay(object $command,string $payload):array{
         if(!hash_equals((string)$command->command_payload_digest,$payload))throw new \RuntimeException('Idempotency conflict');
         if((string)$command->command_domain!==CommercialRule::DOMAIN||(string)$command->operation!=='issue_offer')throw new \RuntimeException('Contaminated commercial offer command');
+        $offer=$this->repository->offer((int)$command->result_id);
+        if(!$offer)throw new \RuntimeException('Contaminated commercial offer result');
+        $obligations=$this->repository->obligationsForOffer((int)$offer->id);
+        if(!CommercialValidator::offerValid($offer,$obligations,$this->repository->offerAdjustments((int)$offer->id)))throw new \RuntimeException('Contaminated commercial offer result');
+        return $this->result($offer,$obligations,false,true);
+    }
+    private function replayDirect(object $command,string $payload):array{
+        if(!hash_equals((string)$command->command_payload_digest,$payload))throw new \RuntimeException('Idempotency conflict');
+        if((string)$command->command_domain!==CommercialRule::DOMAIN||(string)$command->operation!=='issue_direct_offer')throw new \RuntimeException('Contaminated commercial offer command');
         $offer=$this->repository->offer((int)$command->result_id);
         if(!$offer)throw new \RuntimeException('Contaminated commercial offer result');
         $obligations=$this->repository->obligationsForOffer((int)$offer->id);

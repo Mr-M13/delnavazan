@@ -150,10 +150,18 @@ final class CommercialCommitmentValidator {
         if($requiredStates&&!in_array((string)$claim->state,$requiredStates,true))throw new \InvalidArgumentException($conflict);
         if(!CommercialValidator::claimValid($claim,$intervals))throw new \InvalidArgumentException($conflict);
         // The complete aggregate: every required protected interval present, none extra, exactly the
-        // declared count, and exactly the committed session count it protects (never fewer, so a
-        // schedule that shrank after issuance cannot settle fewer protected intervals than were sold).
+        // declared count. A direct-Term claim is sourced from the Term's own full schedule, so it must
+        // protect exactly the committed session count it sold — never fewer, so a schedule that shrank
+        // after issuance cannot settle fewer protected intervals than were charged. A flexible
+        // q_succession claim is deliberately partial: it protects only the one interval that was
+        // explicitly authorised while the offer commits the remaining sessions, so it may cover fewer
+        // than `committed_sessions` but never more.
         if((int)$claim->interval_count<1||(int)$claim->interval_count!==count($intervals))throw new \InvalidArgumentException($conflict);
-        if((int)$claim->interval_count!==(int)$claim->committed_sessions)throw new \InvalidArgumentException($conflict);
+        if((string)$claim->source_kind==='direct_term'){
+            if((int)$claim->interval_count!==(int)$claim->committed_sessions)throw new \InvalidArgumentException($conflict);
+        }elseif((int)$claim->interval_count>(int)$claim->committed_sessions){
+            throw new \InvalidArgumentException($conflict);
+        }
     }
 
     /**

@@ -69,5 +69,105 @@ namespace {
     $provision = file_get_contents(dirname(__DIR__) . '/src/Core/Application/DirectTermProvisioningService.php');
     $assert(str_contains($provision, "'direct-term-'") && str_contains($provision, '->uid'), 'The provisioning seed must derive from the Term UID (stable, ≥24 chars) for every Term.');
 
+    // --- Commitment-validator runtime harness (third-review P1: exact-count must not break the
+    //     flexible post-intro path). Drive the REAL validator classes with synthetic aggregates. ---
+    require_once dirname(__DIR__) . '/src/Core/Application/CommercialRule.php';
+    require_once dirname(__DIR__) . '/src/Core/Application/CommercialValidator.php';
+    require_once dirname(__DIR__) . '/src/Core/Application/CommercialCommitmentValidator.php';
+
+    $commitmentValidator = 'Delnavazan\\Platform\\Core\\Application\\CommercialCommitmentValidator';
+
+    $entitlement = (object) array('id' => 40, 'state' => 'issued');
+    $purchase = (object) array('id' => 30, 'beneficiary_student_id' => 7);
+    $offer = (object) array(
+        'beneficiary_student_id' => 7,
+        'teacher_id' => 11,
+        'course_id' => 32,
+        'committed_sessions' => 12,
+        'reservation_id' => 5,
+    );
+
+    $makeIntervals = static function (int $count, int $teacherId, int $committed): array {
+        $out = array();
+        for ($i = 1; $i <= $count; $i++) {
+            $out[] = (object) array(
+                'interval_sequence' => $i,
+                'teacher_id' => $teacherId,
+                'expected_session' => min($i, $committed),
+                'starts_at_utc' => '2026-12-14 10:00:00',
+                'ends_at_utc' => '2026-12-14 10:30:00',
+                'occupied_ends_at_utc' => '2026-12-14 11:00:00',
+                'duration_minutes' => 30,
+                'buffer_minutes' => 15,
+                'local_wall_date' => '2026-12-14',
+                'state' => 'protected',
+                'satisfied_lesson_id' => null,
+                'satisfied_schedule_version_id' => null,
+                'satisfied_at' => null,
+                'released_at' => null,
+                'interval_version' => 1,
+            );
+        }
+        return $out;
+    };
+
+    $makeClaim = static function (string $sourceKind, int $intervalCount, int $committed, ?int $predecessorReservationId, ?int $patternId): object {
+        return (object) array(
+            'entitlement_id' => 40,
+            'purchase_id' => 30,
+            'student_id' => 7,
+            'teacher_id' => 11,
+            'course_id' => 32,
+            'committed_sessions' => $committed,
+            'source_kind' => $sourceKind,
+            'predecessor_reservation_id' => $predecessorReservationId,
+            'pattern_id' => $patternId,
+            'state' => 'active',
+            'interval_count' => $intervalCount,
+            'claim_version' => 1,
+            'established_at' => '2026-12-14 09:00:00',
+            'evidence_reference_digest' => str_repeat('a', 64),
+            'released_at' => null,
+            'release_reason_code' => null,
+        );
+    };
+
+    $reject = static function (string $name, callable $fn) use ($assert): void {
+        try {
+            $fn();
+            $assert(false, $name . ' must be rejected.');
+        } catch (\InvalidArgumentException $e) {
+            $assert(str_contains($e->getMessage(), 'commercial_capacity_integrity_conflict'), $name . ' must fail closed with the integrity-conflict code.');
+        }
+    };
+
+    // 1. Direct-term exact-session guard: 11 protected intervals for a 12-session commitment is refused.
+    $direct11 = $makeClaim('direct_term', 11, 12, null, 3);
+    $reject('A direct-term claim protecting fewer than its committed sessions', static function () use ($commitmentValidator, $direct11, $entitlement, $purchase, $offer, $makeIntervals) {
+        $commitmentValidator::assertClaimAggregateBelongsToCommitment($direct11, $makeIntervals(11, 11, 12), $entitlement, $purchase, $offer, array('active'));
+    });
+
+    // 2. Direct-term exact-session guard: exactly 12 is accepted.
+    $direct12 = $makeClaim('direct_term', 12, 12, null, 3);
+    $commitmentValidator::assertClaimAggregateBelongsToCommitment($direct12, $makeIntervals(12, 11, 12), $entitlement, $purchase, $offer, array('active'));
+    $assert(true, 'A direct-term claim protecting exactly its committed sessions must be accepted.');
+
+    // 3. Flexible q_succession path (the pre-existing post-intro flow): one authorised interval for a
+    //    12-session commitment (no regular pattern) is a valid partial claim.
+    $qs = $makeClaim('q_succession', 1, 12, 5, null);
+    $commitmentValidator::assertClaimAggregateBelongsToCommitment($qs, $makeIntervals(1, 11, 12), $entitlement, $purchase, $offer, array('active'));
+    $assert(true, 'A q_succession claim with one authorised interval for a 12-session commitment must be accepted (flexible path preserved).');
+
+    // 4. regular_pattern full claim still accepted.
+    $regular = $makeClaim('regular_pattern', 12, 12, 5, 4);
+    $commitmentValidator::assertClaimAggregateBelongsToCommitment($regular, $makeIntervals(12, 11, 12), $entitlement, $purchase, $offer, array('active'));
+    $assert(true, 'A regular-pattern claim protecting its full commitment must be accepted.');
+
+    // 5. A direct-term claim whose pattern reference is missing fails closed at the ownership proof.
+    $directNoPattern = $makeClaim('direct_term', 12, 12, null, null);
+    $reject('A direct-term claim without a pattern reference', static function () use ($commitmentValidator, $directNoPattern, $entitlement, $purchase, $offer) {
+        $commitmentValidator::assertClaimBelongsToCommitment($directNoPattern, $entitlement, $purchase, $offer);
+    });
+
     echo "Direct no-intro Term renewal unit passed\n";
 }

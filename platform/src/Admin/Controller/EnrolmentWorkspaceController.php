@@ -23,6 +23,7 @@ use Delnavazan\Platform\Core\Application\CoordinationCaseService;
 use Delnavazan\Platform\Core\Application\CoordinationWorkspaceReadService;
 use Delnavazan\Platform\Core\Application\DeclineBookingRequestService;
 use Delnavazan\Platform\Core\Application\DirectTermContinuationService;
+use Delnavazan\Platform\Core\Application\DirectTermProvisioningService;
 use Delnavazan\Platform\Core\Application\EnrolmentWorkspaceReadService;
 use Delnavazan\Platform\Core\Application\HistoricalEnrolmentImportService;
 use Delnavazan\Platform\Core\Application\HistoricalEnrolmentRetirementService;
@@ -138,6 +139,7 @@ final class EnrolmentWorkspaceController {
                 self::redirect($return,$message,true,array('dzn_form'=>'instrument'),'dzn-create-instrument');
             }
             if ($operation === 'create_standard_class') self::redirect($return,$message,true,array('dzn_form'=>'standard'),'dzn-create-standard');
+            if ($operation === 'create_direct_renewal') self::redirect($return,$message,true,array('dzn_form'=>'direct-renewal'),'dzn-create-direct-renewal');
             if ($operation === 'retire_historical_enrolment') self::redirect($return,$message,true,array('dzn_form'=>'standard'),'dzn-create-standard');
             self::redirect($return, $message, true);
         }
@@ -702,6 +704,32 @@ final class EnrolmentWorkspaceController {
                 return $directDelivered
                     ? 'Payment step opened (' . (string) $directResult['state'] . '). The offer is issued and the payment link was delivered to the Student.'
                     : 'Payment step opened (' . (string) $directResult['state'] . '), but the payment-link notification could not be recorded. Sending again re-attempts delivery.';
+            case 'create_direct_renewal':
+                self::requireCap('dzn_create_direct_enrolments');
+                self::requireCap('dzn_manage_canonical_terms');
+                self::requireCap('dzn_manage_teacher_assignments');
+                self::requireCap('dzn_manage_commercial_capacity');
+                $renewalStudentId = absint($post['student_id'] ?? 0);
+                $renewalCourseId = absint($post['course_id'] ?? 0);
+                $renewalTeacherId = absint($post['teacher_id'] ?? 0);
+                if ($renewalStudentId < 1 || $renewalCourseId < 1 || $renewalTeacherId < 1) throw new \InvalidArgumentException('Choose a verified Student, an active Course and an active Teacher.');
+                $renewalTimezone = sanitize_text_field((string) ($post['schedule_timezone'] ?? ''));
+                if (!in_array($renewalTimezone, timezone_identifiers_list(), true)) throw new \InvalidArgumentException('Choose a valid service-area timezone.');
+                $renewalDate = sanitize_text_field((string) ($post['local_wall_date'] ?? ''));
+                $renewalTime = sanitize_text_field((string) ($post['local_wall_time'] ?? ''));
+                if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $renewalDate) !== 1) throw new \InvalidArgumentException('Choose the first class date.');
+                if (preg_match('/^\d{2}:\d{2}(:\d{2})?$/D', $renewalTime) !== 1) throw new \InvalidArgumentException('Choose the first class time.');
+                if (strlen($renewalTime) === 5) $renewalTime .= ':00';
+                $renewalResult = (new DirectTermProvisioningService())->provision(array(
+                    'student_id' => $renewalStudentId,
+                    'course_id' => $renewalCourseId,
+                    'teacher_id' => $renewalTeacherId,
+                    'schedule_timezone' => $renewalTimezone,
+                    'first_local_wall_date' => $renewalDate,
+                    'first_local_wall_time' => $renewalTime,
+                    'duration_minutes' => absint($post['duration_minutes'] ?? 0) ?: null,
+                ), $idempotency);
+                return 'Direct renewal created: Enrolment ' . (int) $renewalResult['enrolment_id'] . ', Term ' . (int) $renewalResult['term_id'] . ' with ' . (int) $renewalResult['session_count'] . ' scheduled sessions. Send the payment link from the Term record when ready.';
             default:
                 throw new \InvalidArgumentException('Unsupported operation');
         }

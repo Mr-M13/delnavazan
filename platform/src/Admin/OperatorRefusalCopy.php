@@ -140,6 +140,7 @@ final class OperatorRefusalCopy {
         'direct_term_automation_role_unavailable'      => 'The direct-Term automation role could not be read. Re-provision the automation actor.',
         'direct_term_automation_unconfigured'          => 'The direct-Term automation account is not configured. Run wp dzn-direct-term provision_actor.',
         'direct_term_automation_user_unavailable'      => 'The direct-Term automation user record is unavailable. Re-provision the automation actor.',
+        'direct_term_checkout_open'                    => 'A payment is already being collected for this Term, so its schedule cannot be changed. Wait for checkout to complete or expire, or reconcile the session.',
         'direct_term_enrolment_not_activatable'        => 'This direct enrolment is not in the authorised state, so it cannot be activated. Review the enrolment.',
         'direct_term_identity_conflict'                => 'This direct enrolment belongs to a different Student, Course or Teacher. Review the enrolment before renewing.',
         'direct_term_integrity_conflict'               => 'The direct renewal enrolment or Term fails its integrity check. Review the records; nothing was changed.',

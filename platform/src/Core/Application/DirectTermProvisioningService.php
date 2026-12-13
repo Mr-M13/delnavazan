@@ -50,6 +50,7 @@ final class DirectTermProvisioningService {
             throw new \InvalidArgumentException('direct_term_identity_conflict');
         }
 
+        $studentId = (int) $enrolment->student_id;
         $courseId = (int) $enrolment->course_id;
         $teacherId = (int) $enrolment->teacher_id;
         // The seed embeds the stable 26-char enrolment UID, so every sub-key satisfies the 24-char
@@ -82,12 +83,15 @@ final class DirectTermProvisioningService {
             case TermApplicabilityAssessment::CANONICAL_TERMINAL_HISTORY:
                 $terms = $assessment['terms'];
                 $latest = $terms[count($terms) - 1];
+                // A successor Term carries different predecessor facts than the first Term, so it must
+                // use a distinct idempotency key: reusing `$seed.'-term'` would collide with the first
+                // Term's command under a different payload digest.
                 $created = $termService->create(
                     $enrolmentId,
                     (int) $latest->id,
                     (string) $latest->lifecycle_state,
                     $evidence,
-                    $seed . '-term'
+                    $seed . '-term-' . (int) $latest->id
                 );
                 $termId = (int) $created['term_id'];
                 break;
@@ -130,20 +134,32 @@ final class DirectTermProvisioningService {
             $seed . '-schedule-1'
         );
 
-        // 7. Establish the recurring pattern (anchored on lesson 1's first applicable schedule version).
-        $pattern = (new CommercialPatternService())->establishDirect(
-            array(
-                'anchor_term_id' => $termId,
-                'course_id' => $courseId,
-                'evidence_channel' => $evidence['evidence_channel'],
-                'evidence_reference' => $evidence['evidence_reference'],
-                'evidence_at' => $evidenceAt,
-            ),
-            $seed . '-pattern'
-        );
+        // 7. Establish or reuse the recurring pattern. A successor Term shares the same weekly
+        // cadence, so it reuses the already-active pattern for the Student/Course instead of
+        // establishing a second one (which establishDirect would reject as commercial_pattern_exists).
+        $capacityRepository = new CommercialCapacityRepository();
+        $patternRow = $capacityRepository->patternForAnchorTerm($termId);
+        if (!$patternRow) {
+            $patternRow = $capacityRepository->activePatternFor($studentId, $courseId, false);
+        }
+        if ($patternRow) {
+            $patternId = (int) $patternRow->id;
+        } else {
+            $pattern = (new CommercialPatternService())->establishDirect(
+                array(
+                    'anchor_term_id' => $termId,
+                    'course_id' => $courseId,
+                    'evidence_channel' => $evidence['evidence_channel'],
+                    'evidence_reference' => $evidence['evidence_reference'],
+                    'evidence_at' => $evidenceAt,
+                ),
+                $seed . '-pattern'
+            );
+            $patternId = (int) $pattern['pattern_id'];
+            $patternRow = $capacityRepository->pattern($patternId);
+        }
 
         // 8. Remaining lessons 2..12 from the pattern's weekly intervals (interval 0 = anchor week).
-        $patternRow = (new CommercialCapacityRepository())->patternForAnchorTerm($termId);
         $intervals = (new CommercialPatternService())->intervalsFor($patternRow, 12);
         $lessonIds = array($firstLessonId);
         foreach ($intervals as $index => $interval) {
@@ -166,7 +182,7 @@ final class DirectTermProvisioningService {
             'enrolment_id' => $enrolmentId,
             'term_id' => $termId,
             'assignment_id' => $assignmentId,
-            'pattern_id' => (int) $pattern['pattern_id'],
+            'pattern_id' => $patternId,
             'lesson_ids' => $lessonIds,
             'session_count' => count($lessonIds),
         );

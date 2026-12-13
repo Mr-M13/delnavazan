@@ -98,4 +98,24 @@ if(!str_contains($continuation,"'delivery'"))throw new RuntimeException('The pay
 // provisioning authority; historical imports keep the legacy path for audit (finding 1).
 if(!str_contains($import,'importDirectRenewal')||!str_contains($import,'DirectTermProvisioningService'))throw new RuntimeException('A direct-renewal import must route through the provisioning authority');
 
+// --- Third-review regressions (structural proofs; the runtime harness exercises the count branch) ---
+
+// Fix 1: the exact-session rule is scoped to source_kind direct_term, so the flexible q_succession
+// path keeps its "never more than committed" guard and a partial claim is not rejected.
+if(!str_contains($commitment,"source_kind==='direct_term'")||!str_contains($commitment,'interval_count!==(int)$claim->committed_sessions'))throw new RuntimeException('The commitment validator must scope exact session equality to direct_term claims');
+
+// Fix 2: schedule revision/release is refused while a direct-term checkout session is still open.
+$schedule=file_get_contents($root.'/src/Core/Application/CanonicalLessonScheduleService.php');
+if(!str_contains($schedule,'assertDirectTermCheckoutClosed'))throw new RuntimeException('The schedule authority must gate revision/release on an open direct-term checkout');
+if(!str_contains($schedule,'direct_term_checkout_open'))throw new RuntimeException('An open direct-term checkout must refuse a schedule change with a controlled code');
+
+// Fix 4: a successor Term keys distinctly from its predecessor and reuses the already-active pattern.
+if(!str_contains($provision,"'-term-'")||!str_contains($provision,'$latest->id'))throw new RuntimeException('A successor Term must use a key distinct from its predecessor');
+if(!str_contains($provision,'patternForAnchorTerm')||!str_contains($provision,'activePatternFor'))throw new RuntimeException('The provisioning authority must reuse an already-active pattern for a successor Term');
+
+// Fix 5: the active-legacy duplicate guard runs BEFORE the direct-renewal branch (a fresh legacy
+// duplicate is refused, while a canonical retry is left free to reuse its own partial work).
+if(strpos($import,'$this->assertNoDuplicate($data);')===false)throw new RuntimeException('The import must keep its active-legacy duplicate guard');
+if(strpos($import,'$this->assertNoDuplicate($data);')>strpos($import,'$this->importDirectRenewal('))throw new RuntimeException('The active-legacy duplicate guard must run before the direct-renewal branch');
+
 echo "Direct no-intro Term renewal contract static test passed\n";

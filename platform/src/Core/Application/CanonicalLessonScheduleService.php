@@ -1,7 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Core\Application;
 
-use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalLessonAuthorityRepository,CanonicalLessonScheduleRepository,CourseRepository};
+use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalLessonAuthorityRepository,CanonicalLessonScheduleRepository,CheckoutSessionRepository,CommercialAuthorityRepository,CourseRepository};
 use Delnavazan\Platform\Core\Support\Identifier;
 
 /**
@@ -73,6 +73,7 @@ final class CanonicalLessonScheduleService {
             $facts=$this->facts($operation,$lesson,$expectedAssignmentId,$intent);
             $payload=CanonicalLessonScheduleIdempotency::payload($facts);
             if($winner=$this->repository->command($digest))return $this->replay($winner,$payload,$operation,$lessonId,$facts,$intent);
+            if($term&&($operation==='schedule_revise'||$operation==='schedule_release'))$this->assertDirectTermCheckoutClosed($term);
             if($operation==='schedule_release')return $this->releaseSchedule($lesson,$enrolment,$versions,$intent,$facts,$digest,$payload,$actor);
 
             $this->requireSchedulable($lesson,$enrolment,$term);
@@ -300,6 +301,30 @@ final class CanonicalLessonScheduleService {
         if((new CanonicalLessonDeliveryGuard())->hasOutcome((int)$lesson->id))throw new \InvalidArgumentException('delivery_outcome_exists');
         if(!$enrolment||(string)($enrolment->record_model??'')!=='canonical_student_course_v1'||(string)$enrolment->lifecycle_state!=='current'||(int)$enrolment->applicable_slot!==1||$enrolment->archived_at!==null)throw new \InvalidArgumentException('enrolment_not_schedulable');
         if(!$term||(string)($term->record_model??'')!=='canonical_enrolment_term_v1'||(string)$term->lifecycle_state!=='current'||(int)$term->applicable_slot!==1||$term->archived_at!==null||(int)$term->enrolment_id!==(int)$enrolment->id)throw new \InvalidArgumentException('term_not_current');
+    }
+
+    /**
+     * A direct-Term offer funds a fixed schedule. While the Student can still collect payment (an
+     * open or creating checkout session), the schedule may not be revised or released: a shrunken
+     * schedule would settle fewer protected intervals than were charged, and only the later
+     * activation worker would discover it. This read refuses the mutation so the operator must
+     * first reconcile the payable session.
+     */
+    private function assertDirectTermCheckoutClosed(object $term):void{
+        $authority=new CommercialAuthorityRepository();
+        $offers=$authority->offersForTerm((int)$term->id);
+        if(!$offers)return;
+        $sessions=new CheckoutSessionRepository();
+        foreach($offers as $offer){
+            if((string)$offer->source_kind!=='direct_term')continue;
+            if(!in_array((string)$offer->state,array('issued','accepted'),true))continue;
+            foreach($authority->obligationsForOffer((int)$offer->id) as $obligation){
+                $active=$sessions->activeForObligation((int)$obligation->id,false);
+                if($active&&in_array((string)$active->state,array('creating','open'),true)){
+                    throw new \InvalidArgumentException('direct_term_checkout_open');
+                }
+            }
+        }
     }
 
     /** New or revised authority requires the Lesson's recorded Assignment to still be applicable. */

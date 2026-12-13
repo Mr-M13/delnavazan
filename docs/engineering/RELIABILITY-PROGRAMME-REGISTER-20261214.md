@@ -20,8 +20,8 @@ status change.
 
 | Item | Evidence | Status |
 | --- | --- | --- |
-| Source of truth | `origin/main` = `948337bba0b0` (refreshed after the Phase 2 corrections); register opened at `021c5f0940af` | verified |
-| Production build | `Deploy production` run [49133395887](https://github.com/Mr-M13/delnavazan/actions/runs/49133395887) succeeded for `948337bba0b0` on 2026-12-13T16:22Z; previous run [49129045267](https://github.com/Mr-M13/delnavazan/actions/runs/49129045267) served `3f1597d918`, and [49119566247](https://github.com/Mr-M13/delnavazan/actions/runs/49119566247) served `021c5f0940af` | verified — production serves current `main` |
+| Source of truth | `origin/main` = `55b0917604e3` (refreshed after the attendance correction); register opened at `021c5f0940af` | verified |
+| Production build | `Deploy production` run [49160146714](https://github.com/Mr-M13/delnavazan/actions/runs/49160146714) succeeded for `55b0917604e3` on 2026-12-13T20:34Z; previous run [49133395887](https://github.com/Mr-M13/delnavazan/actions/runs/49133395887) served `948337bba0b0`, and [49129045267](https://github.com/Mr-M13/delnavazan/actions/runs/49129045267) served `3f1597d918` | verified — production serves current `main` |
 | Required merge gates | Ruleset `Protect main` (id 25678884, active), strict up-to-date head, thread resolution required, five contexts: `PHP source contracts`, `Stripe runtime E2E`, `Post-intro runtime lifecycle`, `OAuth scope MariaDB regression`, `Booking stress runtime and fairness` | verified |
 | Schema | `DZN_PLATFORM_SCHEMA_VERSION` = `61`; migrations merged through `092_canonical_continuation_five_week_window`; `093_teacher_principal_role_backfill` merged | verified |
 | Open PRs | #1102 `academy/dashboard-phase3-20261213` (atomic rebook), #1100 `renewal/reminder-boundary-consistency-20261213`; #1106 register, #1107 notifications, #1108 class cancel, #1109 CSV limits, #1111 register refresh, #1112 playback bounds and #1113 Meta challenge are merged | verified |
@@ -89,7 +89,7 @@ Legend: ✅ verified complete · 🟡 implemented, unverified · 🟠 partial ·
 | --- | --- | --- | --- | --- | --- |
 | BASE-01 | Reproducible local verification | 🟡 | native PHP 8.3.35 + required extensions; `tools/ci/check.sh` present | runtime suites need Docker/MariaDB, absent on host | document native-only path; rely on CI runtime gate |
 | BASE-02 | Schema and migration ledger | ✅ | schema `61`; `092` merged; `093` merged | upgrade path from older versions not exercised locally | covered by CI contract tests |
-| BASE-03 | Release evidence | ✅ | deploy run [49133395887](https://github.com/Mr-M13/delnavazan/actions/runs/49133395887) serves `948337bba0b0` (2026-12-13T16:22Z); previous run 49129045267 served `3f1597d918` | smoke detail lives in the run record, not repeated here | record on each release |
+| BASE-03 | Release evidence | ✅ | deploy run [49160146714](https://github.com/Mr-M13/delnavazan/actions/runs/49160146714) serves `55b0917604e3` (2026-12-13T20:34Z); previous run 49133395887 served `948337bba0b0` | smoke detail lives in the run record, not repeated here | record on each release |
 | BASE-04 | Backup and restore readiness | 🟠 | install workflow success 2026-11-22; runbook exists | no CI-visible proof of the newest nightly point; restore never rehearsed | operator rehearsal in an isolated environment; report date |
 | BASE-05 | Environment inventory | ✅ | no staging; disposable runtime stacks in CI; runtime suites documented in AGENTS.md §2 | — | none |
 
@@ -119,7 +119,7 @@ Legend: ✅ verified complete · 🟡 implemented, unverified · 🟠 partial ·
 
 | ID | Requirement | Status | Evidence | Missing verification | Action |
 | --- | --- | --- | --- | --- | --- |
-| ATT-01 | Occurrence-bound attendance evidence | 🟠 | `IntroAttendanceEvidenceService` now exists and is the single read-only introduction-Meet interpretation; it deliberately returns no eligible conferences for any request with a `booking_request.intro_rescheduled` audit event because old and replacement conference records share the reused classroom | replacement-occurrence attendance cannot be verified from provider evidence; default 10-minute completion still closes the introduction | Phase 2D dedicated occurrence-binding design (exclude the previous occurrence by its recorded interval, fail closed on overlap) plus runtime cases |
+| ATT-01 | Occurrence-bound attendance evidence | ✅ | #1115 (`55b09176`): `IntroAttendanceEvidenceService::bindConferenceRecords()` binds replacement conferences only when the provider start is no more than two minutes before the current occurrence start and strictly nearer that start than every previous start in the reschedule audit (`introRescheduleStarts`); ties and early starts stay unbound. The bulk path binds before reading participant sessions. | no local MariaDB runtime; `Academy snapshot runtime` passed on the final head, and no live Google Meet handshake exists | none; ambiguous cases still fall back to delivered-by-default completion |
 | ATT-02 | Reconnect aggregation without double counting | 🟡 | `CanonicalAttendanceSettlementService`, `CanonicalAttendanceValidator` | no direct read yet | Phase 2D |
 | ATT-03 | Delivered-by-default completion | ✅ | `intro-default-completion-contract.php` in the gate; 10-minute rule documented in AGENTS.md | — | none |
 | ATT-04 | 30-day post-intro payment window | ⛔ → ✅ | #1001 merged; `payment-window-30d` worktree duplicates it | — | preserve, do not re-open |
@@ -227,7 +227,7 @@ Legend: ✅ verified complete · 🟡 implemented, unverified · 🟠 partial ·
 | 1 | This register; preservation of the dirty notification work; evidence baseline | `docs/programme-register-20261214` (this PR) |
 | 2A | NOT-01 fix + transport regression matrix (port the preserved work; do not re-add merged backfill hunks) | **#1107** merged |
 | 2B | BK-02/BK-03 atomic class cancellation (coordinate with #1102 for BK-01) | **#1108** merged; BK-01 remains with #1102 |
-| 2C–2E | Provisioning, attendance and payment verification; only confirmed gaps | as confirmed |
+| 2C–2E | Provisioning, attendance and payment verification; only confirmed gaps | **#1115** merged (ATT-01); BK-04/BK-06, NOT-02 and PAY-01/02 remain |
 | 2F | SEC-03/05/06 focused hardening; Actions pinning as a separate governance PR | #1109 (SEC-06) and #1113 (SEC-05) merged; SEC-03 page CSP and SEC-07 pinning remain; SEC-08 reviewed as deliberate fail-open |
 | 3 | Worker health inventory + diagnostics extension + recovery projection | 2 PRs (not started) |
 | 4 | STATE-01 canonical progress; OPS-05 playback bounds; DEBT inventory | **#1112** merged (OPS-05); STATE-01 and DEBT remain |
@@ -271,25 +271,25 @@ competing rebook branch.
 | #1111 | `d140b6ea` | register refresh | docs-only |
 | #1112 | `06b47057` | OPS-05 playback bounds | services suite (recorder/archiver/playback), recording-archive contract, lint |
 | #1113 | `948337bb` | SEC-05 Meta challenge bounds | 4 notification/webhook contracts, lint |
+| #1114 | `7db3872e` | Phase 2 checkpoint register | docs-only |
+| #1115 | `55b09176` | ATT-01 occurrence-bound intro evidence | academy shell unit/contract, Google Meet contract, default completion, post-intro attention, method-call check, Academy snapshot runtime |
 
-All seven merge heads satisfied the five required checks on a strict up-to-date head; the docs-only
-merges (#1106, #1111) did not trigger a production dispatch. Deploy run
-[49133395887](https://github.com/Mr-M13/delnavazan/actions/runs/49133395887) succeeded for
-`948337bba0b0` at 2026-12-13T16:22Z, so production serves the checkpoint commit.
+All nine merge heads satisfied the five required checks on a strict up-to-date head; the docs-only
+merges (#1106, #1111, #1114) did not trigger a production dispatch. Deploy run
+[49160146714](https://github.com/Mr-M13/delnavazan/actions/runs/49160146714) succeeded for
+`55b0917604e3` at 2026-12-13T20:34Z, so production serves the checkpoint commit.
 
 Remaining confirmed or partial work, in priority order:
 
 1. **BK-01** — #1102 is still the only owner; it has not been rebased and must be resolved by its
    session, not duplicated here.
-2. **ATT-01** — replacement-occurrence attendance binding (`IntroAttendanceEvidenceService` fails
-   closed after any reschedule); the safe default completion path remains in force.
-3. **NOT-02** — a durable allocation-SMS attempt row; no provider idempotency promise is possible.
-4. **STATE-01** — one canonical term-progress projection; it overlaps #1102's read-service work, so
+2. **NOT-02** — a durable allocation-SMS attempt row; no provider idempotency promise is possible.
+3. **STATE-01** — one canonical term-progress projection; it overlaps #1102's read-service work, so
    it was deliberately not started here.
-5. **SEC-03** — a page-level CSP for the classroom/recorder surface with browser verification.
-6. **SEC-04 / BASE-04 / SEC-07** — host bind/proxy inspection, an operator restore rehearsal and
+4. **SEC-03** — a page-level CSP for the classroom/recorder surface with browser verification.
+5. **SEC-04 / BASE-04 / SEC-07** — host bind/proxy inspection, an operator restore rehearsal and
    GitHub Actions SHA pinning (the last is a governance PR).
-7. **Phase 3** — worker health inventory, diagnostics extension and the unified recovery projection
+6. **Phase 3** — worker health inventory, diagnostics extension and the unified recovery projection
    are not started; OPS-01/02/03 remain 🟠.
 
 No claim is made that the platform is defect-free, fully secure, or verified beyond these runs. The

@@ -424,7 +424,11 @@ final class AcademyTabReadService {
               ORDER BY COALESCE(c.starts_at_utc,r.created_at) DESC,r.id DESC
               LIMIT %d",
             $limit
-        )) ?: array();
+        ));
+        if ($wpdb->last_error !== '' || !is_array($rows)) {
+            $this->readHealth['intro_ledger'] = 'unavailable';
+            return array();
+        }
 
         $normalised = array();
         $now = gmdate('Y-m-d H:i:s');
@@ -543,7 +547,11 @@ final class AcademyTabReadService {
               ORDER BY COALESCE(ot.starts_at_utc,rt.starts_at_utc,r.created_at) DESC,r.id DESC
               LIMIT %d",
             $limit
-        )) ?: array();
+        ));
+        if ($wpdb->last_error !== '' || !is_array($rows)) {
+            $this->readHealth['coordination_ledger'] = 'unavailable';
+            return array();
+        }
 
         $items = array();
         foreach ($rows as $row) {
@@ -631,6 +639,16 @@ final class AcademyTabReadService {
         $prior = $this->historicalIntroCounts($studentIds);
         $accounts = $this->accountStates($studentIds);
         $terms = $enrolmentIds ? $this->currentTerms($enrolmentIds) : array();
+        $timesAvailable = $times !== null;
+        $priorAvailable = $prior !== null;
+        $accountsAvailable = $accounts !== null;
+        $termsAvailable = !isset($this->readHealth['terms']);
+        if (!$timesAvailable) $this->readHealth['requested_times'] = 'unavailable';
+        if (!$priorAvailable) $this->readHealth['intro_history'] = 'unavailable';
+        if (!$accountsAvailable) $this->readHealth['account_state'] = 'unavailable';
+        $times ??= array();
+        $prior ??= array();
+        $accounts ??= array();
         $consent = new RecordingDecisionAuthorityService();
         $notifications = new NotificationDeliveryStatusReadService();
         $goldenPolicy = new GoldenHourPolicyService();
@@ -641,9 +659,10 @@ final class AcademyTabReadService {
             $requestId = (int) ($row['request_id'] ?? 0);
             $studentId = (int) ($row['student_id'] ?? 0);
             $row['requested_times'] = $times[$requestId] ?? array();
+            $row['requested_times_available'] = $timesAvailable;
             $row['first_requested_utc'] = (string) ($row['requested_times'][0]['starts_at_utc'] ?? '');
             $row['urgency_rank'] = self::coordinationUrgency($row, $now);
-            $row['offer_history'] = array('available' => false, 'offers' => array(), 'alerts' => array());
+            $row['offer_history'] = array('available' => false, 'reason' => 'restricted', 'offers' => array(), 'alerts' => array());
             if ((string) ($row['awaiting_state'] ?? '') !== ''
                 && current_user_can('dzn_view_booking_requests')
                 && current_user_can('dzn_manage_booking_request_coordination')) {
@@ -652,6 +671,7 @@ final class AcademyTabReadService {
                     if (is_array($intake)) {
                         $row['offer_history'] = array(
                             'available' => true,
+                            'reason' => null,
                             'offers' => (array) ($intake['offers'] ?? array()),
                             'alerts' => (array) ($intake['alerts'] ?? array()),
                         );
@@ -659,15 +679,23 @@ final class AcademyTabReadService {
                 } catch (\Throwable) {
                     // The Academy caps do not always include the booking-view cap; the row is still
                     // usable and the history stays explicitly unavailable rather than fabricated.
+                    $row['offer_history']['reason'] = 'unavailable';
                     $this->readHealth['offer_history'] = 'unavailable';
                 }
             }
-            $row['prior_intro_count'] = max(0, (int) ($prior[$studentId] ?? 0) - 1);
-            $row['prior_intro_label'] = $row['prior_intro_count'] === 0
-                ? 'First introduction'
-                : (string) $row['prior_intro_count'] . ' prior introduction' . ((int) $row['prior_intro_count'] === 1 ? '' : 's');
+            if (!$priorAvailable) {
+                $row['prior_intro_count'] = null;
+                $row['prior_intro_label'] = 'Introduction history unavailable';
+            } else {
+                $row['prior_intro_count'] = max(0, (int) ($prior[$studentId] ?? 0) - 1);
+                $row['prior_intro_label'] = $row['prior_intro_count'] === 0
+                    ? 'First introduction'
+                    : (string) $row['prior_intro_count'] . ' prior introduction' . ((int) $row['prior_intro_count'] === 1 ? '' : 's');
+            }
 
-            $account = $accounts[$studentId] ?? array('key' => 'none', 'label' => 'No account yet');
+            $account = $accountsAvailable
+                ? ($accounts[$studentId] ?? array('key' => 'none', 'label' => 'No account yet'))
+                : array('key' => 'unavailable', 'label' => 'Account state unavailable');
             $row['account_state'] = $account['key'];
             $row['account_state_label'] = $account['label'];
             try {
@@ -681,7 +709,8 @@ final class AcademyTabReadService {
             }
 
             $enrolmentId = max((int) ($row['preparation_enrolment_id'] ?? 0), (int) ($row['continuation_enrolment_id'] ?? 0));
-            $term = $enrolmentId > 0 ? ($terms[$enrolmentId] ?? null) : null;
+            $term = $enrolmentId > 0 && $termsAvailable ? ($terms[$enrolmentId] ?? null) : null;
+            $row['term_available'] = $termsAvailable;
             $row['term_id'] = $term === null ? 0 : (int) $term['id'];
             $row['term_reference'] = $term === null ? '' : (string) ($term['reference_code'] ?? '');
             $row['term_sequence'] = $term === null ? 0 : (int) ($term['sequence_number'] ?? 0);
@@ -694,18 +723,23 @@ final class AcademyTabReadService {
             $row['expiry_remaining_days'] = $remaining;
             $row['expiry_label'] = self::expiryLabel($expiry, $now);
 
-            $evidence = array();
+            $evidence = array('available' => false);
+            $evidenceAvailable = false;
             if ($requestId > 0 && (string) ($row['awaiting_state'] ?? '') === '') {
                 try {
                     $evidence = $notifications->forBookingRequest($requestId);
+                    $evidenceAvailable = (bool) ($evidence['available'] ?? true);
+                    if (!$evidenceAvailable) $this->readHealth['notification_evidence'] = 'unavailable';
                 } catch (\Throwable) {
-                    $evidence = array();
+                    $evidence = array('available' => false);
+                    $evidenceAvailable = false;
                     $this->readHealth['notification_evidence'] = 'unavailable';
                 }
             }
-            $row['delivery_evidence'] = self::notificationEvidence($evidence, 'confirmed');
-            $row['reminder_evidence'] = self::reminderEvidence($evidence, (string) ($row['starts_at_utc'] ?? ''), $now);
-            $row['payment_link_evidence'] = self::notificationEvidence($evidence, 'post_intro_invitation');
+            $row['notification_evidence_available'] = $evidenceAvailable;
+            $row['delivery_evidence'] = self::notificationEvidence($evidence, 'confirmed', $evidenceAvailable);
+            $row['reminder_evidence'] = self::reminderEvidence($evidence, (string) ($row['starts_at_utc'] ?? ''), $now, $evidenceAvailable);
+            $row['payment_link_evidence'] = self::notificationEvidence($evidence, 'post_intro_invitation', $evidenceAvailable);
 
             $pending = max(0, (int) ($row['offer_amount_due_minor'] ?? 0) - (int) ($row['settlement_amount_minor'] ?? 0));
             $row['pending_amount_minor'] = $pending;
@@ -724,9 +758,9 @@ final class AcademyTabReadService {
 
     /**
      * @param list<int> $requestIds
-     * @return array<int,list<array<string,mixed>>>
+     * @return array<int,list<array<string,mixed>>>|null null when the source could not be read
      */
-    private function requestedTimes(array $requestIds): array {
+    private function requestedTimes(array $requestIds): ?array {
         global $wpdb;
         $p = $wpdb->prefix . 'dzn_';
         $ids = array_values(array_filter(array_unique($requestIds), static fn(int $id): bool => $id > 0));
@@ -738,7 +772,8 @@ final class AcademyTabReadService {
               WHERE booking_request_id IN ({$placeholders})
               ORDER BY booking_request_id,sequence_number,id",
             ...$ids
-        )) ?: array();
+        ));
+        if ($wpdb->last_error !== '' || !is_array($rows)) return null;
         $times = array();
         foreach ($rows as $row) {
             $requestId = (int) $row->booking_request_id;
@@ -757,9 +792,9 @@ final class AcademyTabReadService {
 
     /**
      * @param list<int> $studentIds
-     * @return array<int,int>
+     * @return array<int,int>|null null when the source could not be read
      */
-    private function historicalIntroCounts(array $studentIds): array {
+    private function historicalIntroCounts(array $studentIds): ?array {
         global $wpdb;
         $p = $wpdb->prefix . 'dzn_';
         $ids = array_values(array_filter(array_unique($studentIds), static fn(int $id): bool => $id > 0));
@@ -770,7 +805,8 @@ final class AcademyTabReadService {
               WHERE privacy_erased_at IS NULL AND student_id IN ({$placeholders})
               GROUP BY student_id",
             ...$ids
-        )) ?: array();
+        ));
+        if ($wpdb->last_error !== '' || !is_array($rows)) return null;
         $counts = array();
         foreach ($rows as $row) $counts[(int) $row->student_id] = (int) $row->total;
         return $counts;
@@ -781,9 +817,9 @@ final class AcademyTabReadService {
      * pre-activation evidence. Neither is inferred from a mailto address.
      *
      * @param list<int> $studentIds
-     * @return array<int,array{key:string,label:string}>
+     * @return array<int,array{key:string,label:string}>|null null when the source could not be read
      */
-    private function accountStates(array $studentIds): array {
+    private function accountStates(array $studentIds): ?array {
         global $wpdb;
         $p = $wpdb->prefix . 'dzn_';
         $ids = array_values(array_filter(array_unique($studentIds), static fn(int $id): bool => $id > 0));
@@ -794,14 +830,16 @@ final class AcademyTabReadService {
               WHERE status='active' AND active_slot=1 AND revoked_at IS NULL AND student_id IN ({$placeholders})
               GROUP BY student_id",
             ...$ids
-        )) ?: array();
+        ));
+        if ($wpdb->last_error !== '' || !is_array($linked)) return null;
         $states = array();
         foreach ($linked as $row) $states[(int) $row->student_id] = array('key' => 'active', 'label' => 'Account active');
         $invitations = $wpdb->get_results($wpdb->prepare(
             "SELECT student_id,state FROM {$p}student_account_claim_invitations
               WHERE student_id IN ({$placeholders}) ORDER BY id DESC",
             ...$ids
-        )) ?: array();
+        ));
+        if ($wpdb->last_error !== '' || !is_array($invitations)) return null;
         foreach ($invitations as $row) {
             $studentId = (int) $row->student_id;
             if (isset($states[$studentId])) continue;
@@ -854,8 +892,12 @@ final class AcademyTabReadService {
         return (int) floor($seconds / 86400) . ' d left';
     }
 
-    /** @param array{summary?:array<string,int>,rows?:list<array<string,mixed>>} $evidence */
-    public static function notificationEvidence(array $evidence, string $eventKey): array {
+    /** @param array{summary?:array<string,int>,rows?:list<array<string,mixed>>,available?:bool} $evidence */
+    public static function notificationEvidence(array $evidence, string $eventKey, ?bool $sourceAvailable = null): array {
+        $available = $sourceAvailable ?? (bool) ($evidence['available'] ?? true);
+        if (!$available) {
+            return array('key' => 'unavailable', 'label' => 'Evidence unavailable', 'confirmed' => false, 'at' => '');
+        }
         foreach ((array) ($evidence['rows'] ?? array()) as $row) {
             if (!is_array($row) || (string) ($row['event_key'] ?? '') !== $eventKey) continue;
             $category = (string) ($row['category'] ?? '');
@@ -878,8 +920,8 @@ final class AcademyTabReadService {
     }
 
     /** A reminder is due inside the existing 24-hour window; no evidence means it is not sent. */
-    public static function reminderEvidence(array $evidence, string $startsAtUtc, ?string $now = null): array {
-        $found = self::notificationEvidence($evidence, 'intro_reminder');
+    public static function reminderEvidence(array $evidence, string $startsAtUtc, ?string $now = null, ?bool $sourceAvailable = null): array {
+        $found = self::notificationEvidence($evidence, 'intro_reminder', $sourceAvailable);
         if ($found['key'] !== 'missing') return $found;
         $start = trim($startsAtUtc);
         if ($start === '') return array('key' => 'not_scheduled', 'label' => 'Not scheduled', 'confirmed' => false, 'at' => '');
@@ -924,14 +966,15 @@ final class AcademyTabReadService {
         $start = trim($startsAtUtc);
         if ($start === '') return array('key' => 'not_scheduled', 'label' => 'Golden hour · not scheduled');
         $day = substr($start, 0, 10);
-        if (!isset($cache[$day])) {
+        if (!array_key_exists($day, $cache)) {
             try {
                 $cache[$day] = $policy->effectiveBonusAt($start);
             } catch (\Throwable) {
-                $cache[$day] = array('enabled' => false, 'rates' => array());
+                $cache[$day] = null;
             }
         }
         $bonus = $cache[$day];
+        if (!is_array($bonus)) return array('key' => 'unavailable', 'label' => 'Golden hour unavailable');
         if (empty($bonus['enabled'])) return array('key' => 'no', 'label' => 'Not a golden hour');
         $rates = array_values(array_unique(array_map('intval', (array) ($bonus['rates'] ?? array()))));
         return array('key' => 'yes', 'label' => 'Golden hour' . ($rates ? ' · ' . implode('/', $rates) . '%' : ''));
@@ -1030,7 +1073,11 @@ final class AcademyTabReadService {
               WHERE t.archived_at IS NULL
               ORDER BY t.enrolment_id,t.id DESC",
             ...$ids
-        )) ?: array();
+        ));
+        if ($wpdb->last_error !== '' || !is_array($rows)) {
+            $this->readHealth['terms'] = 'unavailable';
+            return array();
+        }
         $terms = array();
         foreach ($rows as $row) {
             $enrolmentId = (int) $row->enrolment_id;

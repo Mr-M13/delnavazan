@@ -17,8 +17,12 @@ final class NotificationDeliveryStatusReadService {
     public const FAILED='failed';
     public const CLOSED='closed';
 
-    /** @return array{summary:array<string,int>,rows:array<int,array<string,mixed>>} */
+    /** Whether one of this read's source queries failed. Reset at the start of each public read. */
+    private bool $lastReadFailed=false;
+
+    /** @return array{summary:array<string,int>,rows:array<int,array<string,mixed>>,available:bool} */
     public function forBookingRequest(int $bookingRequestId):array{
+        $this->lastReadFailed=false;
         if($bookingRequestId<1)return $this->empty();
         $rows=$this->query(
             "SELECT n.id notification_id,n.notification_kind AS event_key,n.state,n.attempt_count,n.handed_off_at,n.last_error_code,n.updated_at,d.booking_request_id AS subject_id,d.teacher_id,r.student_id,COALESCE(NULLIF(t.display_name,''),NULLIF(t.english_name,''),t.persian_name) teacher_name,COALESCE(NULLIF(st.display_name,''),NULLIF(st.first_name,''),st.last_name) student_name,
@@ -45,11 +49,15 @@ final class NotificationDeliveryStatusReadService {
              ORDER BY p.id DESC LIMIT 100",
             $bookingRequestId
         );
-        return $this->append($status,'portal',$portal);
+        $status=$this->append($status,'portal',$portal);
+        $status['available']=!$this->lastReadFailed;
+        $status['reason']=$this->lastReadFailed?'source_unavailable':null;
+        return $status;
     }
 
-    /** @return array{summary:array<string,int>,rows:array<int,array<string,mixed>>} */
+    /** @return array{summary:array<string,int>,rows:array<int,array<string,mixed>>,available:bool} */
     public function forLesson(int $lessonId):array{
+        $this->lastReadFailed=false;
         if($lessonId<1)return $this->empty();
         $rows=$this->query(
             "SELECT n.event_type AS event_key,n.audience,n.channel,n.state,n.attempt_count,n.sent_at,n.last_error_code,n.updated_at,p.lesson_id AS subject_id
@@ -76,11 +84,15 @@ final class NotificationDeliveryStatusReadService {
              ORDER BY p.id DESC LIMIT 100",
             $lessonId
         );
-        return $this->append($status,'portal',$reschedule);
+        $status=$this->append($status,'portal',$reschedule);
+        $status['available']=!$this->lastReadFailed;
+        $status['reason']=$this->lastReadFailed?'source_unavailable':null;
+        return $status;
     }
 
-    /** @return array{summary:array<string,int>,rows:array<int,array<string,mixed>>} */
+    /** @return array{summary:array<string,int>,rows:array<int,array<string,mixed>>,available:bool} */
     public function forSubject(string $aggregate,int $subjectId):array{
+        $this->lastReadFailed=false;
         if($aggregate===''||$subjectId<1)return $this->empty();
         $rows=$this->query(
             "SELECT intent_key AS event_key,state,delivered_at,updated_at
@@ -89,14 +101,19 @@ final class NotificationDeliveryStatusReadService {
              ORDER BY id DESC LIMIT 100",
             $aggregate,$subjectId
         );
-        return $this->shape('canonical',$rows);
+        $status=$this->shape('canonical',$rows);
+        $status['available']=!$this->lastReadFailed;
+        $status['reason']=$this->lastReadFailed?'source_unavailable':null;
+        return $status;
     }
 
-    /** @return array{summary:array<string,int>,rows:array<int,array<string,mixed>>} */
+    /** @return array{summary:array<string,int>,rows:array<int,array<string,mixed>>,available:bool,reason:?string} */
     public function empty():array{
         return array(
             'summary'=>array(self::QUEUED=>0,self::HANDED_OFF=>0,self::DELIVERY_CONFIRMED=>0,self::PORTAL_RECORDED=>0,self::FAILED=>0,self::CLOSED=>0),
             'rows'=>array(),
+            'available'=>!$this->lastReadFailed,
+            'reason'=>$this->lastReadFailed?'source_unavailable':null,
         );
     }
 
@@ -177,11 +194,12 @@ final class NotificationDeliveryStatusReadService {
         $old=method_exists($wpdb,'suppress_errors')?$wpdb->suppress_errors(true):null;
         try{
             $rows=$wpdb->get_results($wpdb->prepare($sql,...$args));
-            if(!is_array($rows))return array();
-            if(isset($wpdb->last_error)&&(string)$wpdb->last_error!=='')return array();
+            if(!is_array($rows)){$this->lastReadFailed=true;return array();}
+            if(isset($wpdb->last_error)&&(string)$wpdb->last_error!==''){$this->lastReadFailed=true;return array();}
             return $rows;
         }catch(\Throwable){
-            // A missing optional queue table is an absent status, never a fatal admin page.
+            // A missing optional queue table is an unavailable status, never a fatal admin page.
+            $this->lastReadFailed=true;
             return array();
         }finally{
             if(method_exists($wpdb,'suppress_errors'))$wpdb->suppress_errors($old);

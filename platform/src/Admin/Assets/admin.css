@@ -5846,12 +5846,14 @@ body.dzn-admin-page .dzn-coordination a.button-primary:focus-visible {
 .dzn-academy-badge--meet-awaiting_conference,
 .dzn-academy-badge--evidence-portal_recorded { background: var(--dzn-surface-alt); color: #5a4b33; border-color: var(--dzn-border); }
 .dzn-academy-badge--account-none,
+.dzn-academy-badge--account-unavailable,
 .dzn-academy-badge--account-revoked,
 .dzn-academy-badge--meet-blocked,
 .dzn-academy-badge--meet-retryable,
 .dzn-academy-badge--meet-cancelled,
 .dzn-academy-badge--evidence-failed,
-.dzn-academy-badge--evidence-missing { background: var(--dzn-accent-soft); color: #7a2a32; border-color: #eecdd0; }
+.dzn-academy-badge--evidence-missing,
+.dzn-academy-badge--evidence-unavailable { background: var(--dzn-accent-soft); color: #7a2a32; border-color: #eecdd0; }
 .dzn-academy-badge--passed,
 .dzn-academy-badge--expired { background: #f3e8e8; color: #7a2a32; border-color: #e5cccc; }
 .dzn-academy-badge--due,

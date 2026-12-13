@@ -29,10 +29,16 @@ foreach (array(
     array($continuation, 'public function stopContinuationAsAdministratorWithinTransaction(', 'stopContinuationAsAdministratorWithinTransaction'),
     array($offer, 'public function expireWithinTransaction(', 'expireWithinTransaction'),
     array($identity, 'public function resolveExistingWithinTransaction(', 'resolveExistingWithinTransaction'),
-    array($introPayment, 'public function cancelPendingForBookingWithinTransaction(', 'cancelPendingForBookingWithinTransaction'),
+    array($introPayment, 'public function closeForRebookWithinTransaction(', 'closeForRebookWithinTransaction'),
 ) as [$source, $needle, $label]) {
     $require(str_contains($source, $needle), 'Missing transactional seam: ' . $label);
 }
+
+$require(str_contains($introPayment, "closeSession((int) \$session->id, 'expired'"), 'An active Checkout session must use the supported expired terminal transition');
+$require(!str_contains($introPayment, "closeActiveSession((int) \$obligation->id, 'cancelled'"), 'Rebook must not invent an unsupported Checkout terminal state');
+$require(str_contains($introPayment, 'obligationByBookingRequest($bookingRequestId, true)'), 'Paid vs pending must be decided under the payment row lock');
+$require(str_contains($introPayment, 'STATE_PAID') && str_contains($introPayment, 'STATE_REFUNDED') && str_contains($introPayment, 'intro_rebook_payment_exists'), 'A paid or refunded original must refuse rebook');
+$require(str_contains($introPayment, "'intro_payment_state_conflict'") && str_contains($introPayment, 'notifyUnreconciledPayment('), 'A late capture against a closed original must keep the existing reconciliation path');
 
 $responseMethod = strpos($response, 'private function administratorConfirmDeliveryInternal(');
 $require($responseMethod !== false, 'The administrator confirmation must have one shared internal body');
@@ -41,6 +47,8 @@ $require(str_contains($responseBody, 'if(!$withinTransaction)$this->repository->
 $require(str_contains($responseBody, 'if(!$withinTransaction)$this->repository->commit();'), 'The confirmation seam must skip its own commit when the caller owns the transaction');
 $require(str_contains($responseBody, 'if(!$withinTransaction)$this->repository->rollback();'), 'The confirmation seam must skip its own rollback when the caller owns the transaction');
 $require(str_contains($responseBody, 'projection_deferred'), 'The confirmation seam must defer provider projection until after commit');
+$require(str_contains($responseBody, 'ensureAndLockTeacherRoot(') && str_contains($responseBody, 'CanonicalContinuationCapacityAuthority::assertNoActiveHold(') && str_contains($responseBody, 'CommercialCapacityAuthority::assertNoConflictingClaim('), 'Continuation holds and commercial claims must be rechecked under the shared Teacher root lock');
+$require(str_contains($responseBody, 'studentOccupancyConflicts('), 'Student occupancy must be rechecked under the shared Student root lock');
 $require(str_contains($response, 'public function resumeProjection('), 'A deferred projection must have one post-commit entry point');
 
 $introMethod = strpos($intro, 'private function createInternal(');
@@ -59,10 +67,22 @@ $require(str_contains($rebookBody, "START TRANSACTION") && str_contains($rebookB
 $require(str_contains($rebookBody, 'cancelWithinTransaction('), 'The original confirmation must close inside the transaction');
 $require(str_contains($rebookBody, 'stopContinuationAsAdministratorWithinTransaction('), 'The continuation must close inside the transaction');
 $require(str_contains($rebookBody, 'expireWithinTransaction('), 'The unpaid plan must close inside the transaction');
-$require(str_contains($rebookBody, 'cancelPendingForBookingWithinTransaction('), 'A pending intro payment link must close inside the transaction');
+$require(str_contains($rebookBody, 'closeForRebookWithinTransaction('), 'The original intro payment link must close inside the transaction');
 $require(str_contains($rebookBody, 'createWithinTransaction('), 'The replacement must be created inside the transaction');
 $require(str_contains($rebookBody, 'replayRebook('), 'A duplicate retry must replay the committed replacement');
+$require(str_contains($rebookBody, 'intro_rebook_already_replaced'), 'A different second replacement for the same original must be refused');
+$require(str_contains($rebookBody, 'assertLiveClosure(') && str_contains($rebookBody, 'assertContinuationClosure('), 'Original-side closure must be verified before commit');
+$require(str_contains($rebookBody, 'intro_rebook_original_closure_failed') && str_contains($rebookBody, 'intro_rebook_hold_still_active'), 'A refused or incomplete original closure must roll back the replacement');
+$require(str_contains($rebookBody, 'updatePreparation(') && str_contains($rebookBody, 'intro_rebook_preparation_close_failed'), 'Preparation writes must use the existing repository and be read back');
+$require(!str_contains($rebookBody, '$wpdb->update($this->p . \'post_intro_preparations\''), 'Rebook must not write the preparation table directly');
 $require(str_contains($rebookBody, 'assertContinuationRebookable('), 'A completed rebook must require the continuation authority');
+$createAt = strpos($rebookBody, 'createWithinTransaction(');
+$createEnd = $createAt === false ? false : strpos($rebookBody, ');', $createAt);
+$require($createAt !== false && $createEnd !== false, 'The replacement creation call must be bounded');
+$createCall = $createEnd === false ? '' : substr($rebookBody, $createAt, $createEnd - $createAt + 2);
+$require(str_contains($createCall, "'teacher_agreed_outside_preference'") && preg_match('/,\s*false\s*\\)\s*;?$/', trim($createCall)), 'Rebook must keep the availability-preference override separate from capacity, never a blanket total override');
+$require(str_contains($rebookBody, 'replacementProjectionDecision(') && str_contains($rebookBody, "'awaiting_payment'"), 'The replacement projection must follow the actual confirmation state');
+$require(str_contains($rebookBody, "'projection_state'") && str_contains($rebookBody, "'projection_failure_code'"), 'Rebook must report the actual projection state, including retryable');
 $require(str_contains($rebookBody, 'resumeProjection('), 'The provider projection must run after commit');
 $require(!str_contains($rebookBody, '->cancel('), 'Rebook must not use the non-transactional cancellation seam');
 $require(!str_contains($rebookBody, '->create('), 'Rebook must not use the non-transactional creation seam');

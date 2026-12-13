@@ -418,17 +418,50 @@ final class IntroPaymentService {
     }
 
     /**
-     * Cancel the pending introductory payment link because the booking is being replaced.
+     * Resolve the original introductory payment link before a rebook.
      *
-     * The caller owns the transaction (the Academy atomic rebook). A paid, refunded or already
-     * cancelled obligation is never changed; only the one live pending link is closed, together
-     * with its hosted Checkout session row. No charge, refund or provider capture is attempted.
+     * The caller owns the transaction (the Academy atomic rebook). The obligation row is the
+     * payment lock: a paid or refunded original is refused before any destructive step, and a
+     * pending original is closed under that same lock. An active Checkout session uses the
+     * supported terminal state `expired` (never an invented state); a late captured event still
+     * reaches the existing `intro_payment_state_conflict` reconciliation path.
+     *
+     * @return array{obligation_id:int,state:string,previous_state:string,paid:bool,session_closed:bool}
      */
-    public function cancelPendingForBookingWithinTransaction(int $bookingRequestId, string $reason, string $now): bool {
-        if ($bookingRequestId < 1) return false;
+    public function closeForRebookWithinTransaction(int $bookingRequestId, string $reason, string $now): array {
+        if ($bookingRequestId < 1) {
+            return array('obligation_id' => 0, 'state' => 'none', 'previous_state' => 'none', 'paid' => false, 'session_closed' => false);
+        }
         $reason = trim($reason) !== '' ? trim($reason) : 'superseded_by_rebook';
+        $now = trim($now) !== '' ? trim($now) : gmdate('Y-m-d H:i:s');
         $obligation = $this->repository->obligationByBookingRequest($bookingRequestId, true);
-        if (!$obligation || (string) $obligation->state !== self::STATE_PENDING) return false;
+        if (!$obligation) {
+            return array('obligation_id' => 0, 'state' => 'none', 'previous_state' => 'none', 'paid' => false, 'session_closed' => false);
+        }
+        $state = (string) $obligation->state;
+        // The payment lock decides paid vs pending, not a later read. A captured obligation is
+        // financial history and must never be rebooked over.
+        if (in_array($state, array(self::STATE_PAID, self::STATE_REFUNDED), true)
+            || $obligation->paid_at !== null
+            || $obligation->refunded_at !== null) {
+            throw new \InvalidArgumentException('intro_rebook_payment_exists');
+        }
+        $session = $this->repository->activeSession((int) $obligation->id, true);
+        $sessionClosed = false;
+        if ($session) {
+            // `expired` is the supported unpaid terminal transition for an active Checkout session.
+            $this->repository->closeSession((int) $session->id, 'expired', $reason, $now);
+            $sessionClosed = true;
+        }
+        if ($state !== self::STATE_PENDING) {
+            return array(
+                'obligation_id' => (int) $obligation->id,
+                'state' => $state,
+                'previous_state' => $state,
+                'paid' => false,
+                'session_closed' => $sessionClosed,
+            );
+        }
         $actor = function_exists('get_current_user_id') ? max(0, (int) get_current_user_id()) : 0;
         $this->repository->updateObligation((int) $obligation->id, (int) $obligation->version, array(
             'state' => self::STATE_CANCELLED,
@@ -437,9 +470,14 @@ final class IntroPaymentService {
             'updated_at' => $now,
             'updated_by' => $actor,
         ));
-        $this->repository->closeActiveSession((int) $obligation->id, 'cancelled', $reason, $now);
         $this->audit('intro_payment_cancelled', $reason, $bookingRequestId, (int) $obligation->confirmation_id, (string) $obligation->uid, $now);
-        return true;
+        return array(
+            'obligation_id' => (int) $obligation->id,
+            'state' => self::STATE_CANCELLED,
+            'previous_state' => $state,
+            'paid' => false,
+            'session_closed' => $sessionClosed,
+        );
     }
 
     /**

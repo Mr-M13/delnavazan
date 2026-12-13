@@ -11,7 +11,9 @@ require_once $root . '/src/Core/Application/CanonicalContinuationRule.php';
 require_once $root . '/src/Core/Application/NotificationDeliveryStatusReadService.php';
 require_once $root . '/src/Core/Application/AcademyTableSort.php';
 require_once $root . '/src/Core/Application/AcademyTabReadService.php';
+require_once $root . '/src/Core/Application/AcademyIntroCommandService.php';
 
+use Delnavazan\Platform\Core\Application\AcademyIntroCommandService;
 use Delnavazan\Platform\Core\Application\AcademyTableSort;
 use Delnavazan\Platform\Core\Application\AcademyTabReadService as Read;
 use Delnavazan\Platform\Core\Application\NotificationDeliveryStatusReadService as Status;
@@ -53,8 +55,17 @@ $handed = Read::notificationEvidence(array('rows' => array(
     array('event_key' => 'confirmed', 'category' => Status::HANDED_OFF, 'handed_off_at' => '2026-12-13 10:00:00'),
 )), 'confirmed');
 $assert($handed['confirmed'] === false && str_contains($handed['label'], 'not confirmed'), 'A provider hand-off must never be promoted to delivery');
-$missing = Read::notificationEvidence(array(), 'confirmed');
-$assert($missing['key'] === 'missing' && $missing['confirmed'] === false, 'No evidence must be explicit');
+$missing = Read::notificationEvidence(array('available' => true), 'confirmed');
+$assert($missing['key'] === 'missing' && $missing['confirmed'] === false, 'A valid empty source must report missing evidence, not unavailable');
+$missingEvent = Read::notificationEvidence(array('available' => true, 'rows' => array(
+    array('event_key' => 'cancelled', 'category' => Status::QUEUED),
+)), 'confirmed');
+$assert($missingEvent['key'] === 'missing', 'A different event must not become this event evidence');
+$unavailable = Read::notificationEvidence(array('available' => false, 'rows' => array(
+    array('event_key' => 'confirmed', 'category' => Status::DELIVERY_CONFIRMED, 'delivery_confirmed_at' => '2026-12-13 10:05:00'),
+)), 'confirmed');
+$assert($unavailable['key'] === 'unavailable' && $unavailable['confirmed'] === false && $unavailable['label'] === 'Evidence unavailable', 'An unavailable source must never reuse empty or delivered labels');
+$assert(Read::reminderEvidence(array('available' => false), '2026-12-14 10:00:00', $now)['key'] === 'unavailable', 'An unavailable source must not be reported as due or not due');
 
 // Reminder evidence: sent, due-unsent, not-due, past.
 $reminderSent = Read::reminderEvidence(array('rows' => array(
@@ -87,5 +98,11 @@ $sorted = AcademyTableSort::sort($rows, 'urgency', 'asc', 'coordination');
 $assert(array_column($sorted, 'request_id') === array(4, 1, 3, 5), 'Urgency sorting must be stable and put the imminent unassigned request first');
 $sorted = AcademyTableSort::sort($rows, 'requested', 'asc', 'coordination');
 $assert(array_column($sorted, 'request_id') === array(4, 5, 3, 1), 'Requested-time sorting must put the earliest time first and empty values last');
+
+// A paid-but-unpaid replacement is never projected before payment; a pending/retryable one is.
+$assert(AcademyIntroCommandService::replacementProjectionDecision('awaiting_payment') === 'await_payment', 'An awaiting-payment replacement must not be projected prematurely');
+$assert(AcademyIntroCommandService::replacementProjectionDecision('pending_projection') === 'project', 'A pending projection must be attempted');
+$assert(AcademyIntroCommandService::replacementProjectionDecision('retryable') === 'project', 'A retryable projection must be retried and reported');
+$assert(AcademyIntroCommandService::replacementProjectionDecision('confirmed') === 'not_required', 'A already-confirmed replacement needs no second projection');
 
 echo "Academy intro management unit passed\n";

@@ -399,7 +399,13 @@ final class BookingTeacherResponseService {
         if($occupiedEnd==='')throw new \RuntimeException('Booking requested time is unavailable');
         if(!$totalOverride&&$this->repository->studentOccupancyConflicts($studentId,array(array('starts_at_utc'=>(string)$delivery->starts_at_utc,'occupied_ends_at_utc'=>$occupiedEnd)),array('exclude_booking_request_id'=>(int)$delivery->booking_request_id)))throw new \InvalidArgumentException('student_slot_conflict');
         $this->repository->ensureAndLockTeacherRoot((int)$teacher->id,$now,$actor);
-        if(!$totalOverride&&$this->repository->teacherOccupancyConflicts((int)$teacher->id,(string)$delivery->starts_at_utc,$occupiedEnd,(int)$delivery->booking_request_id))throw new \InvalidArgumentException('teacher_slot_conflict');
+        if(!$totalOverride){
+            if($this->repository->teacherOccupancyConflicts((int)$teacher->id,(string)$delivery->starts_at_utc,$occupiedEnd,(int)$delivery->booking_request_id))throw new \InvalidArgumentException('teacher_slot_conflict');
+            // Recheck continuation holds and commercial claims under the same Teacher root lock
+            // the acceptance path holds. Availability preference remains the matching layer.
+            CanonicalContinuationCapacityAuthority::assertNoActiveHold((int)$teacher->id,(string)$delivery->starts_at_utc,$occupiedEnd);
+            CommercialCapacityAuthority::assertNoConflictingClaim((int)$teacher->id,(string)$delivery->starts_at_utc,$occupiedEnd);
+        }
         if(!$totalOverride&&((string)$teacher->onboarding_state!=='active'||(string)$teacher->readiness_state!=='ready'))throw new \InvalidArgumentException('Teacher is not ready to accept bookings');
         // The central Delnavazan Workspace organizer creates the classroom. A Teacher personal
         // Google grant is required only while the caller has explicitly rolled back to legacy.

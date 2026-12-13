@@ -673,7 +673,9 @@ TXT;
         echo '</td>';
         echo '<td data-label="Teacher" class="dzn-academy-cell--teacher">' . self::teacherIdentity($row) . '</td>';
         echo '<td data-label="Term">';
-        if ((int) ($row['term_id'] ?? 0) > 0) {
+        if (array_key_exists('term_available', $row) && !$row['term_available']) {
+            echo '<span class="dzn-academy-muted">Term unavailable</span>';
+        } elseif ((int) ($row['term_id'] ?? 0) > 0) {
             echo '<strong>' . esc_html((string) ($row['term_reference'] ?? 'Term')) . '</strong>';
             if ((int) ($row['term_sequence'] ?? 0) > 0) echo '<span class="dzn-academy-sub">Term ' . esc_html((string) (int) $row['term_sequence']) . '</span>';
         } else {
@@ -741,6 +743,9 @@ TXT;
 
     /** @param array<string,mixed> $row */
     private static function requestedTimes(array $row): string {
+        if (array_key_exists('requested_times_available', $row) && !$row['requested_times_available']) {
+            return '<span class="dzn-academy-muted">Requested times unavailable</span>';
+        }
         $times = (array) ($row['requested_times'] ?? array());
         if (!$times) return '<span class="dzn-academy-muted">No requested time recorded</span>';
         $now = gmdate('Y-m-d H:i:s');
@@ -769,7 +774,11 @@ TXT;
      */
     private static function offerHistory(array $row): string {
         $history = (array) ($row['offer_history'] ?? array());
-        if (empty($history['available'])) return '';
+        if (empty($history['available'])) {
+            return (string) ($history['reason'] ?? '') === 'restricted'
+                ? '<span class="dzn-academy-sub">Offer history unavailable for your role</span>'
+                : '<span class="dzn-academy-sub">Offer history unavailable</span>';
+        }
         $offers = (array) ($history['offers'] ?? array());
         $alerts = (array) ($history['alerts'] ?? array());
         if (!$offers && !$alerts) return '<span class="dzn-academy-sub">Offer history: no offer recorded yet</span>';

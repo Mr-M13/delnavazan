@@ -18,6 +18,7 @@ $commands = $read('src/Core/Application/AcademyIntroCommandService.php');
 $sort = $read('src/Core/Application/AcademyTableSort.php');
 $js = $read('src/Admin/Assets/academy-tab.js');
 $css = $read('src/Admin/Assets/admin.css');
+$notifications = $read('src/Core/Application/NotificationDeliveryStatusReadService.php');
 
 // The three requested tables, each with its own empty state.
 foreach (array('coordinationSection', 'newIntroSection', 'completedSection') as $method) {
@@ -49,6 +50,11 @@ $require(str_contains($service, "'delivery_evidence'") && str_contains($service,
 $require(str_contains($service, "'reminder_evidence'") && str_contains($service, 'function reminderEvidence('), 'The intro reminder evidence must distinguish sent, due-unsent and not-due');
 $require(str_contains($service, 'delivery_confirmed') && str_contains($service, "=== NotificationDeliveryStatusReadService::DELIVERY_CONFIRMED"), 'Confirmed delivery must require delivery evidence');
 $require(!str_contains($service, "state='handed_off'") || str_contains($service, 'not confirmed'), 'A transport hand-off must never be presented as delivery');
+$require(str_contains($service, "'label' => 'Evidence unavailable'") && str_contains($service, "'notification_evidence_available'"), 'A failed notification source must be distinguishable from valid empty or missing evidence');
+$require(str_contains($service, "'requested_times_available'") && str_contains($view, 'Requested times unavailable'), 'An unavailable requested-time source must not read as no requested time');
+$require(str_contains($service, "'term_available'") && str_contains($view, 'Term unavailable'), 'An unavailable Term source must not read as no Term yet');
+$require(str_contains($service, "'reason' => 'restricted'") && str_contains($view, 'Offer history unavailable for your role'), 'A restricted offer-history source must be distinct from a valid empty history');
+$require(str_contains($notifications, "'available'") && str_contains($notifications, 'source_unavailable'), 'The notification status read must publish whether its source was actually read');
 $require(str_contains($service, "'golden_hour'") && str_contains($service, 'effectiveBonusAt('), 'Golden hour must reuse the existing global Iran policy');
 $require(str_contains($view, "array('Teacher'") && str_contains($view, "array('Student'") && str_contains($view, "array('Academy'"), 'Every booked/class time must render the Teacher, Student and Academy clocks');
 $require(str_contains($view, "self::sortHead('intro', 'course', 'Course'"), 'The tables must show the Course, not only the instrument');

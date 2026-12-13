@@ -643,6 +643,14 @@ final class AcademyIntroCommandService {
                 $auditDigest
             ));
             if ($committed) return $this->replayRebook($committed);
+            // A second, different replacement for the same original is never allowed. The named
+            // lock serialises the two attempts, so this committed audit is authoritative.
+            $different = $wpdb->get_var($wpdb->prepare(
+                "SELECT id FROM {$this->p}platform_audit_events
+                  WHERE event_type='booking_request.intro_rebooked' AND aggregate_id=%d LIMIT 1",
+                $requestId
+            ));
+            if ($different !== null) throw new \RuntimeException('intro_rebook_already_replaced');
 
             if ($wpdb->query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED') === false
                 || $wpdb->query('START TRANSACTION') === false) {
@@ -671,6 +679,13 @@ final class AcademyIntroCommandService {
                 $live = $confirmation !== null
                     && in_array((string) $confirmation->state, array('confirmed', 'awaiting_payment', 'pending_projection', 'retryable', 'awaiting_conference'), true)
                     && (string) $confirmation->starts_at_utc > $now;
+
+                // The original introductory payment link is resolved under its own row lock before
+                // any cancellation. A paid/refunded original is refused; a pending one is closed
+                // with the supported Checkout terminal transition.
+                $payment = (new IntroPaymentService())->closeForRebookWithinTransaction($requestId, 'superseded_by_rebook', $now);
+                if (!empty($payment['paid'])) throw new \InvalidArgumentException('intro_rebook_payment_exists');
+
                 $cancelled = false;
                 if ($live) {
                     if ($confirmationVersion < 1) throw new \InvalidArgumentException('A current booking confirmation version is required');
@@ -688,6 +703,7 @@ final class AcademyIntroCommandService {
                         $confirmationId,
                         $confirmationVersion
                     );
+                    $this->assertLiveClosure($requestId, (int) $confirmation->id);
                     $cancelled = true;
                 } else {
                     // The introduction already happened: close the continuation instead of
@@ -695,28 +711,25 @@ final class AcademyIntroCommandService {
                     // continuation authority, exactly like the Not converted command.
                     $this->assertContinuationRebookable($requestId);
                     $lessonId = $this->introLessonId($requestId);
-                    if ($lessonId > 0) {
-                        try {
-                            (new CanonicalContinuationService())->stopContinuationAsAdministratorWithinTransaction(
-                                $lessonId,
-                                array(
-                                    'evidence_channel' => 'staff_record',
-                                    'evidence_at' => $now,
-                                    'evidence_reference' => 'academy-rebook:' . ($reference !== '' ? $reference : (string) $requestId),
-                                ),
-                                'academy-rebook-continuation:' . $requestId . ':' . $actor
-                            );
-                            $cancelled = true;
-                        } catch (\Throwable $e) {
-                            if (!in_array(trim($e->getMessage()), array('continuation_already_stopped', 'continuation_case_not_found', 'canonical_continuation_integrity_conflict'), true)) throw $e;
-                        }
-                    }
+                    if ($lessonId < 1) throw new \InvalidArgumentException('intro_rebook_continuation_required');
+                    $continuationResult = (new CanonicalContinuationService())->stopContinuationAsAdministratorWithinTransaction(
+                        $lessonId,
+                        array(
+                            'evidence_channel' => 'staff_record',
+                            'evidence_at' => $now,
+                            'evidence_reference' => 'academy-rebook:' . ($reference !== '' ? $reference : (string) $requestId),
+                        ),
+                        'academy-rebook-continuation:' . $requestId . ':' . $actor
+                    );
+                    $this->assertContinuationClosure($requestId, $continuationResult);
+                    $cancelled = true;
                 }
 
-                // A paid-intro payment link belongs to the original confirmation. Close only the
-                // pending link; a paid/refunded obligation is financial history and stays untouched.
-                (new IntroPaymentService())->cancelPendingForBookingWithinTransaction($requestId, 'superseded_by_rebook', $now);
                 $planClosed = $this->closeUnpaidPlanWithinTransaction($requestId);
+                // Capacity is checked by the existing occupancy, continuation-hold and commercial
+                // claim authorities under the shared Student/Teacher scheduling locks. The only
+                // bypass is the explicit availability-preference attestation; a real collision
+                // still refuses and rolls the whole replacement back.
                 $result = (new AdministratorIntroBookingService())->createWithinTransaction(
                     $studentId,
                     $courseId,
@@ -727,12 +740,12 @@ final class AcademyIntroCommandService {
                         'agreement_reference' => 'academy-rebook:' . $requestId,
                         'agreement_at' => $now,
                         'staff_reason' => trim('Rebooked introduction ' . ($reference !== '' ? $reference : '#' . $requestId) . ' with the Student.'),
-                        'override_reason_code' => 'operational_exception',
+                        'override_reason_code' => 'teacher_agreed_outside_preference',
                     ),
                     // The booking-intake idempotency contract accepts only [A-Za-z0-9._~-], so the
                     // key uses dots: a colon is refused as 'Invalid idempotency key'.
                     'academy-rebook.' . $requestId . '.' . $teacherId . '.' . hash('sha256', $localDate . '|' . $localTime . '|' . $timezone),
-                    true
+                    false
                 );
                 $newRequestId = (int) ($result['request_id'] ?? 0);
                 $newReference = (string) ($result['request_reference'] ?? '');
@@ -746,19 +759,47 @@ final class AcademyIntroCommandService {
 
             $newConfirmationId = (int) ($result['confirmation_id'] ?? 0);
             $newDeliveryId = (int) ($result['delivery_id'] ?? 0);
-            $providerSync = 'not_required';
-            if ($newConfirmationId > 0 && $newDeliveryId > 0) {
-                $providerSync = 'queued';
+            $projection = array(
+                'state' => (string) ($result['state'] ?? ''),
+                'failure_reason_code' => null,
+                'attempted' => false,
+            );
+            $projectionDecision = self::replacementProjectionDecision((string) $projection['state']);
+            if ($projectionDecision === 'project' && $newConfirmationId > 0 && $newDeliveryId > 0) {
                 try {
                     $projector = class_exists(\Delnavazan\Platform\Integrations\BookingCalendarProjectionService::class)
                         ? new \Delnavazan\Platform\Integrations\BookingCalendarProjectionService()
                         : null;
-                    (new BookingTeacherResponseService(null, $projector))->resumeProjection($newDeliveryId, $newConfirmationId);
-                    $providerSync = 'updated';
+                    $projected = (new BookingTeacherResponseService(null, $projector))->resumeProjection($newDeliveryId, $newConfirmationId);
+                    $projection = array(
+                        'state' => (string) ($projected['state'] ?? 'retryable'),
+                        'failure_reason_code' => isset($projected['failure_reason_code']) ? (string) $projected['failure_reason_code'] : null,
+                        'attempted' => true,
+                    );
                 } catch (\Throwable) {
-                    $providerSync = 'queued';
+                    $projection = array(
+                        'state' => 'retryable',
+                        'failure_reason_code' => 'projection_dispatch_failed',
+                        'attempted' => true,
+                    );
                 }
+            } elseif ($projectionDecision === 'await_payment') {
+                $projection['state'] = 'awaiting_payment';
             }
+            $providerSync = match ((string) $projection['state']) {
+                'confirmed' => 'confirmed',
+                'awaiting_payment' => 'awaiting_payment',
+                'retryable', 'pending_projection', 'awaiting_conference' => 'queued',
+                default => 'not_required',
+            };
+            $projectionNote = match ((string) $projection['state']) {
+                'awaiting_payment' => ' The replacement is awaiting the introductory payment; its Meet projection starts after payment.',
+                'retryable', 'pending_projection' => ' The Meet projection is queued for retry'
+                    . (!empty($projection['failure_reason_code']) ? ' (' . (string) $projection['failure_reason_code'] . ')' : '') . '.',
+                'awaiting_conference' => ' The Meet projection is awaiting conference evidence.',
+                'confirmed' => ' The Meet projection is confirmed.',
+                default => '',
+            };
             try {
                 AdminIntroWhatsAppNotifier::schedule($newRequestId);
             } catch (\Throwable) {
@@ -767,11 +808,14 @@ final class AcademyIntroCommandService {
 
             return $result + array(
                 'provider_sync' => $providerSync,
+                'projection_state' => (string) $projection['state'],
+                'projection_attempted' => (bool) $projection['attempted'],
+                'projection_failure_code' => $projection['failure_reason_code'],
                 'message' => 'The introduction was rebooked'
                     . ($newReference !== '' ? ' as ' . $newReference : '')
                     . ($reference !== '' ? ', replacing ' . $reference : '')
                     . '. The previous introduction, its notices and any unpaid payment link were closed; '
-                    . 'the new introduction follows the normal confirmation and notice path.',
+                    . 'the new introduction follows the normal confirmation and notice path.' . $projectionNote,
             );
         } finally {
             $wpdb->query($wpdb->prepare('SELECT RELEASE_LOCK(%s)', $lockName));
@@ -818,42 +862,118 @@ final class AcademyIntroCommandService {
     }
 
     /**
-     * Close one unpaid post-intro plan inside the caller's transaction.
+     * Close one unpaid post-intro plan inside the caller's transaction and verify the result.
+     *
+     * The preparation is written through the existing post-intro repository, then read back. A
+     * refused write or an offer that remains live refuses the whole rebook rather than committing
+     * a replacement over an intact old plan.
      *
      * @return bool whether a commercial plan existed and was closed
      */
     private function closeUnpaidPlanWithinTransaction(int $requestId): bool {
         global $wpdb;
         $repository = new PostIntroRepository();
-        $preparation = $repository->preparationByBooking($requestId);
+        $preparation = $repository->preparationByBooking($requestId, true);
         if (!$preparation) return false;
         $offerId = (int) ($preparation->offer_id ?? 0);
         if ($offerId > 0) {
-            try {
-                PostIntroSystemActor::run(fn() => (new CommercialOfferService())->expireWithinTransaction(
-                    $offerId,
-                    array(
-                        'reason_code' => 'superseded_by_rebook',
-                        'evidence_channel' => 'staff_record',
-                        'evidence_reference' => 'academy-rebook:' . $requestId,
-                        'evidence_at' => gmdate('Y-m-d H:i:s'),
-                    ),
-                    'academy-rebook-offer-' . $requestId
-                ));
-            } catch (\Throwable $e) {
-                // A historical snapshot that is already closed is not a failure.
-                if (trim($e->getMessage()) !== 'commercial_offer_superseded') throw $e;
+            PostIntroSystemActor::run(fn() => (new CommercialOfferService())->expireWithinTransaction(
+                $offerId,
+                array(
+                    'reason_code' => 'superseded_by_rebook',
+                    'evidence_channel' => 'staff_record',
+                    'evidence_reference' => 'academy-rebook:' . $requestId,
+                    'evidence_at' => gmdate('Y-m-d H:i:s'),
+                ),
+                'academy-rebook-offer-' . $requestId
+            ));
+            $offer = $repository->offer($offerId);
+            if ($offer && !in_array((string) $offer->state, array('expired', 'superseded', 'withdrawn'), true)) {
+                throw new \RuntimeException('intro_rebook_offer_still_live');
             }
         }
-        $wpdb->update($this->p . 'post_intro_preparations', array(
+        $repository->updatePreparation((int) $preparation->id, array(
             'state' => 'expired',
             'exception_code' => 'superseded_by_rebook',
             'exception_detail' => 'Replaced by a rebooked introduction.',
             'offer_id' => null,
             'offer_uid' => null,
             'updated_at' => gmdate('Y-m-d H:i:s'),
-        ), array('id' => (int) $preparation->id));
+        ));
+        $verified = $repository->preparationByBooking($requestId, true);
+        if (!$verified || (string) $verified->state !== 'expired' || (int) ($verified->offer_id ?? 0) !== 0) {
+            throw new \RuntimeException('intro_rebook_preparation_close_failed');
+        }
         return true;
+    }
+
+    /**
+     * Verify the live confirmation really closed through the cancellation authority.
+     */
+    private function assertLiveClosure(int $requestId, int $confirmationId): void {
+        global $wpdb;
+        $confirmation = $wpdb->get_row($wpdb->prepare(
+            "SELECT state FROM {$this->p}booking_request_confirmations WHERE id=%d",
+            $confirmationId
+        ));
+        if (!$confirmation || (string) $confirmation->state !== 'cancelled') {
+            throw new \RuntimeException('intro_rebook_original_closure_failed');
+        }
+        $cancellation = $wpdb->get_var($wpdb->prepare(
+            "SELECT id FROM {$this->p}booking_request_cancellations WHERE confirmation_id=%d ORDER BY id DESC LIMIT 1",
+            $confirmationId
+        ));
+        if ($cancellation === null) throw new \RuntimeException('intro_rebook_original_closure_failed');
+        $request = $wpdb->get_row($wpdb->prepare(
+            "SELECT lifecycle_status,resolution_state FROM {$this->p}booking_requests WHERE id=%d",
+            $requestId
+        ));
+        if (!$request || (string) $request->lifecycle_status !== 'closed' || (string) $request->resolution_state !== 'cancelled') {
+            throw new \RuntimeException('intro_rebook_original_closure_failed');
+        }
+    }
+
+    /**
+     * Verify the canonical continuation decision closed and its hold was released.
+     *
+     * @param array<string,mixed> $result
+     */
+    private function assertContinuationClosure(int $requestId, array $result): void {
+        global $wpdb;
+        $preparation = (new PostIntroRepository())->preparationByBooking($requestId, true);
+        if (!$preparation) throw new \RuntimeException('intro_rebook_preparation_close_failed');
+        $caseId = (int) ($preparation->continuation_case_id ?? 0);
+        if ($caseId < 1) throw new \RuntimeException('intro_rebook_continuation_required');
+        if ((string) ($result['decision'] ?? '') !== 'not_continuing') {
+            throw new \RuntimeException('intro_rebook_original_closure_failed');
+        }
+        $case = $wpdb->get_row($wpdb->prepare(
+            "SELECT current_decision FROM {$this->p}canonical_continuation_cases WHERE id=%d",
+            $caseId
+        ));
+        if (!$case || (string) $case->current_decision !== 'not_continuing') {
+            throw new \RuntimeException('intro_rebook_original_closure_failed');
+        }
+        $activeHold = $wpdb->get_var($wpdb->prepare(
+            "SELECT id FROM {$this->p}canonical_continuation_reservations
+              WHERE continuation_case_id=%d AND state='active' LIMIT 1",
+            $caseId
+        ));
+        if ($activeHold !== null) throw new \RuntimeException('intro_rebook_hold_still_active');
+    }
+
+    /**
+     * Whether the committed replacement may be projected now.
+     *
+     * A paid-but-unpaid replacement is never sent to the Calendar/Meet projector before its
+     * introductory payment; its confirmation state is the authority. A retryable or pending
+     * confirmation is projected and its actual result is reported.
+     */
+    public static function replacementProjectionDecision(string $confirmationState): string {
+        $state = trim($confirmationState);
+        if ($state === 'awaiting_payment') return 'await_payment';
+        if (in_array($state, array('pending_projection', 'retryable', 'awaiting_conference'), true)) return 'project';
+        return 'not_required';
     }
 
     /** Stable duplicate-retry key; deliberately independent of the replacement id. */

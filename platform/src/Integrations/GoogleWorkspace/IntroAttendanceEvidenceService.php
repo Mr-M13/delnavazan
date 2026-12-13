@@ -8,14 +8,13 @@ use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalAttendanceReposi
  * Single read-only interpretation of introductory Meet attendance.
  *
  * The occurrence is the confirmation, not the classroom. A reschedule reuses the same
- * confirmation and classroom row, and older conference records remain attached to the
- * classroom. The platform cannot prove which conference belongs to a replacement
- * occurrence from provider data alone, so a booking with any reschedule event fails
- * closed for provider evidence. An unrescheduled booking has exactly one occurrence, so
- * its single confirmation identity/version/start/end is sufficient. Presence is measured
- * separately inside each eligible conference and the co-presence intervals are unioned
- * across reconnects, so reconnects aggregate while separate conferences can never pair
- * one participant each.
+ * confirmation and classroom row, so older conference records remain attached to the
+ * classroom. A record is bound to the current occurrence only when its provider start falls
+ * inside that occurrence's window and is strictly nearer the current start than every
+ * previous start recorded by the reschedule authority; a tie is ambiguous and stays
+ * unbound. Presence is measured separately inside each eligible conference and the
+ * co-presence intervals are unioned across reconnects, so reconnects aggregate while
+ * separate conferences can never pair one participant each.
  */
 final class IntroAttendanceEvidenceService {
     public function __construct(
@@ -27,22 +26,59 @@ final class IntroAttendanceEvidenceService {
     }
 
     /**
-     * Conference records eligible for the confirmation's occurrence.
-     *
-     * A rescheduled booking fails closed because provider data cannot prove which
-     * conference belongs to the replacement. An unrescheduled booking has one occurrence,
-     * so every retained record with provider start/end facts belongs to it.
+     * Conference records bound to the confirmation's current occurrence.
      *
      * @return list<object>
      */
     public function recordsForOccurrence(object $classroom,object $confirmation):array{
-        if($this->repository->introRescheduleExists((int)($confirmation->booking_request_id??0)))return array();
-        $records=array();
-        foreach($this->repository->conferenceRecordsForClassroom((int)$classroom->id) as $record){
-            if($record->start_time===null||$record->end_time===null)continue;
-            $records[]=$record;
+        return self::bindConferenceRecords(
+            $this->repository->conferenceRecordsForClassroom((int)$classroom->id),
+            (string)$confirmation->starts_at_utc,
+            (string)$confirmation->ends_at_utc,
+            $this->repository->introRescheduleStarts((int)($confirmation->booking_request_id??0))
+        );
+    }
+
+    /**
+     * Bind provider conference records to one occurrence without trusting nearest-time alone.
+     *
+     * Without a reschedule every retained record remains available and presence is clipped by
+     * the canonical occurrence window. After a reschedule a record must start no more than two
+     * minutes before the current occurrence and no later than 30 minutes after its end, and be
+     * strictly nearer the current start than any recorded previous start; an equal distance or
+     * an early start is ambiguous and is dropped.
+     *
+     * @param list<object> $records
+     * @param list<int> $previousStarts
+     * @return list<object>
+     */
+    public static function bindConferenceRecords(array $records,string $startUtc,string $endUtc,array $previousStarts=array()):array{
+        $start=(int)strtotime($startUtc.' UTC');
+        $end=(int)strtotime($endUtc.' UTC');
+        if($start<1||$end<=$start)return array();
+        $windowStart=$start-120;
+        $windowEnd=$end+1800;
+        $previous=array();
+        foreach($previousStarts as $candidate){
+            $candidate=(int)$candidate;
+            if($candidate>0)$previous[$candidate]=$candidate;
         }
-        return $records;
+        $bound=array();
+        foreach($records as $record){
+            if(trim((string)($record->start_time??''))===''||trim((string)($record->end_time??''))==='')continue;
+            if($previous===array()){
+                $bound[]=$record;
+                continue;
+            }
+            $at=(int)strtotime((string)$record->start_time.' UTC');
+            if($at<$windowStart||$at>$windowEnd)continue;
+            $currentDistance=abs($at-$start);
+            $nearestPrevious=PHP_INT_MAX;
+            foreach($previous as $candidate)$nearestPrevious=min($nearestPrevious,abs($at-$candidate));
+            if($currentDistance>=$nearestPrevious)continue;
+            $bound[]=$record;
+        }
+        return $bound;
     }
 
     /**
@@ -200,7 +236,7 @@ final class IntroAttendanceEvidenceService {
             $confirmationsById[(int)$confirmation->id]=$confirmation;
             $requestIds[(int)$confirmation->booking_request_id]=(int)$confirmation->booking_request_id;
         }
-        $rescheduled=$this->rescheduledRequestIds(array_values($requestIds));
+        $previousStarts=$this->rescheduleStartsByRequest(array_values($requestIds));
         $in=implode(',',array_fill(0,count($confirmationsById),'%d'));
         $classrooms=$wpdb->get_results($wpdb->prepare(
             "SELECT *
@@ -212,13 +248,11 @@ final class IntroAttendanceEvidenceService {
         $this->assertQueryClean($wpdb);
 
         $classroomsByConfirmation=array();
-        $confirmationByClassroom=array();
         $classroomIds=array();
         foreach($classrooms as $classroom){
             $confirmationId=(int)$classroom->booking_confirmation_id;
             if(!isset($confirmationsById[$confirmationId]))continue;
             $classroomsByConfirmation[$confirmationId]=$classroom;
-            $confirmationByClassroom[(int)$classroom->id]=$confirmationsById[$confirmationId];
             $classroomIds[(int)$classroom->id]=(int)$classroom->id;
         }
 
@@ -237,14 +271,28 @@ final class IntroAttendanceEvidenceService {
         }
 
         $recordsByClassroom=array();
-        $recordIds=array();
         foreach($records as $record){
-            $confirmation=$confirmationByClassroom[(int)$record->classroom_id]??null;
-            if(!$confirmation)continue;
-            if(isset($rescheduled[(int)$confirmation->booking_request_id]))continue;
             if($record->start_time===null||$record->end_time===null)continue;
             $recordsByClassroom[(int)$record->classroom_id][]=$record;
-            $recordIds[(int)$record->id]=(int)$record->id;
+        }
+
+        $boundByConfirmation=array();
+        $recordIds=array();
+        foreach($confirmations as $confirmation){
+            $confirmationId=(int)$confirmation->id;
+            $classroom=$classroomsByConfirmation[$confirmationId]??null;
+            if(!$classroom)continue;
+            if((string)$classroom->starts_at_utc!==(string)$confirmation->starts_at_utc)continue;
+            if((string)$classroom->ends_at_utc!==(string)$confirmation->ends_at_utc)continue;
+            $bound=self::bindConferenceRecords(
+                $recordsByClassroom[(int)$classroom->id]??array(),
+                (string)$confirmation->starts_at_utc,
+                (string)$confirmation->ends_at_utc,
+                $previousStarts[(int)$confirmation->booking_request_id]??array()
+            );
+            if($bound===array())continue;
+            $boundByConfirmation[$confirmationId]=$bound;
+            foreach($bound as $record)$recordIds[(int)$record->id]=(int)$record->id;
         }
 
         $sessions=array();
@@ -270,7 +318,6 @@ final class IntroAttendanceEvidenceService {
         foreach($confirmations as $confirmation){
             $confirmationId=(int)$confirmation->id;
             if((string)$confirmation->state!=='confirmed')continue;
-            if(isset($rescheduled[(int)$confirmation->booking_request_id]))continue;
             $classroom=$classroomsByConfirmation[$confirmationId]??null;
             if(!$classroom)continue;
             if((int)($classroom->lesson_id??0)>0)continue;
@@ -281,7 +328,7 @@ final class IntroAttendanceEvidenceService {
             if((string)$classroom->ends_at_utc!==(string)$confirmation->ends_at_utc)continue;
 
             $sessionsByConference=array();
-            foreach(($recordsByClassroom[(int)$classroom->id]??array()) as $record){
+            foreach(($boundByConfirmation[$confirmationId]??array()) as $record){
                 $recordId=(int)$record->id;
                 $sessionsByConference[$recordId]=$sessionsByRecord[$recordId]??array();
             }
@@ -306,12 +353,12 @@ final class IntroAttendanceEvidenceService {
     }
 
     /**
-     * Booking requests with any reschedule event, where provider occurrence identity is unproven.
+     * Previous occurrence starts by booking request, read from reschedule audit evidence.
      *
      * @param list<int> $requestIds
-     * @return array<int,bool>
+     * @return array<int,list<int>>
      */
-    private function rescheduledRequestIds(array $requestIds):array{
+    private function rescheduleStartsByRequest(array $requestIds):array{
         global $wpdb;
         $ids=array();
         foreach($requestIds as $id){
@@ -321,18 +368,32 @@ final class IntroAttendanceEvidenceService {
         if($ids===array()||!is_object($wpdb))return array();
         $p=$wpdb->prefix.'dzn_';
         $in=implode(',',array_fill(0,count($ids),'%d'));
-        $rows=$wpdb->get_col($wpdb->prepare(
-            "SELECT DISTINCT aggregate_id
+        $rows=$wpdb->get_results($wpdb->prepare(
+            "SELECT aggregate_id,safe_detail
                FROM {$p}platform_audit_events
               WHERE aggregate_type='booking_request'
                 AND event_type='booking_request.intro_rescheduled'
-                AND aggregate_id IN ({$in})",
+                AND aggregate_id IN ({$in})
+              ORDER BY id",
             ...array_values($ids)
         ));
         if(!is_array($rows))return array();
         $this->assertQueryClean($wpdb);
         $map=array();
-        foreach($rows as $id)$map[(int)$id]=true;
+        foreach($rows as $row){
+            $detail=json_decode((string)($row->safe_detail??''),true);
+            if(!is_array($detail))continue;
+            $value=trim((string)($detail['previous_starts_at_utc']??''));
+            if($value==='')continue;
+            $timestamp=strtotime($value.' UTC');
+            if($timestamp===false)continue;
+            $requestId=(int)$row->aggregate_id;
+            $map[$requestId][(int)$timestamp]=(int)$timestamp;
+        }
+        foreach($map as $requestId=>$starts){
+            ksort($starts);
+            $map[$requestId]=array_values($starts);
+        }
         return $map;
     }
 

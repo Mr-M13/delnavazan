@@ -164,15 +164,6 @@ function dzn_rebook_slot(int $offsetDays, string $time = '10:00'): array {
     );
 }
 
-/** @return array{local_date:string,local_start_time:string,timezone:string} */
-function dzn_rebook_absolute_slot(DateTimeImmutable $startUtc): array {
-    return array(
-        'local_date' => $startUtc->format('Y-m-d'),
-        'local_start_time' => $startUtc->format('H:i'),
-        'timezone' => 'UTC',
-    );
-}
-
 /** Create one original through the real administrator booking authority. */
 function dzn_rebook_original(int $studentId, int $courseId, int $teacherId, array $slot, string $label): array {
     global $p, $now, $suffix;
@@ -1605,16 +1596,15 @@ if (getenv('DZN_REBOOK_COMPLETED') === '1') {
 }
 
 // ---------------------------------------------------------------- golden-hour policy at the class start instant
-$goldenDay = new DateTimeImmutable('2030-06-09 00:00:00', new DateTimeZone('UTC'));
-$goldenClassA = $goldenDay->setTime(13, 0);
-$goldenClassB = $goldenDay->setTime(14, 0);
-$goldenChange = $goldenDay->setTime(13, 30);
+$goldenClassA = dzn_rebook_slot(30, '13:00');
+$goldenClassB = dzn_rebook_slot(30, '14:00');
+$goldenChange = $goldenClassA['local_date'] . ' 13:30:00';
 $goldenCatalogue = dzn_rebook_catalogue('golden-policy-change');
 $goldenTeacher = dzn_rebook_teacher('golden-policy-change', $goldenCatalogue['course']);
 $goldenStudentA = dzn_rebook_student('golden-policy-change-a');
 $goldenStudentB = dzn_rebook_student('golden-policy-change-b');
-$goldenOriginalA = dzn_rebook_original($goldenStudentA, $goldenCatalogue['course'], $goldenTeacher, dzn_rebook_absolute_slot($goldenClassA), 'golden-policy-change-a');
-$goldenOriginalB = dzn_rebook_original($goldenStudentB, $goldenCatalogue['course'], $goldenTeacher, dzn_rebook_absolute_slot($goldenClassB), 'golden-policy-change-b');
+$goldenOriginalA = dzn_rebook_original($goldenStudentA, $goldenCatalogue['course'], $goldenTeacher, $goldenClassA, 'golden-policy-change-a');
+$goldenOriginalB = dzn_rebook_original($goldenStudentB, $goldenCatalogue['course'], $goldenTeacher, $goldenClassB, 'golden-policy-change-b');
 $goldenKey = \Delnavazan\Platform\Core\Application\Finance\GoldenHourRule::POLICY_KEY_PREFIX . \Delnavazan\Platform\Core\Application\Finance\GoldenHourRule::GLOBAL_IRAN_KEY;
 $GLOBALS['wpdb']->delete($p . 'finance_settings', array('setting_key' => $goldenKey));
 $goldenPolicy = static function (int $basisPoints, string $effectiveFrom): array {
@@ -1633,7 +1623,7 @@ $goldenPolicy = static function (int $basisPoints, string $effectiveFrom): array
 };
 foreach (array(
     array(1, 500, '2020-01-01 00:00:00', 'superseded', null),
-    array(2, 1000, $goldenChange->format('Y-m-d H:i:s'), 'active', 1),
+    array(2, 1000, $goldenChange, 'active', 1),
 ) as $version) {
     dzn_rebook_insert('finance_settings', array(
         'uid' => Identifier::uid(), 'setting_key' => $goldenKey, 'setting_type' => 'golden_hour_policy',

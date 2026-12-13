@@ -242,6 +242,18 @@ is optional strict parity. Docker is required only for the runtime suites.
   with `collection_mode` `manual`). The automation actor is provisioned via
   `wp dzn-direct-term provision_actor` (WP-CLI), and the offer is issued through
   `DirectTermContinuationService::sendPaymentLink` from the Enrolment Desk.
+  The full operator-creation chain is `DirectTermProvisioningService::provision` (direct enrolment
+  → canonical Term create/activate → teacher assignment → twelve canonical sessions → direct
+  recurring pattern), and the historical-enrolment import routes a zero-completed, twelve-remaining
+  import through that same authority while keeping the legacy import path for audit history.
+  `sendPaymentLink` refuses unless the Term is the exact applicable unfunded Term with all twelve
+  canonical sessions for the correct Teacher (`direct_term_not_fundable`,
+  `direct_term_sessions_incomplete`, `direct_term_teacher_mismatch`), records the operator's note as
+  audit evidence (`direct_term.payment_link_sent`), and delivers the link through the student
+  notification + checkout flow (event key `direct_term.payment_link.student`) with the standard
+  price for the Student's country, reporting the actual delivery state. Promotion preview/apply and
+  plan change return a controlled refusal for `direct_term` offers
+  (`promotion_unavailable_for_direct_term`, `plan_change_unavailable_for_direct_term`).
   The operator-surface gate also runs
   `php platform/tests/operator-refusal-coverage-contract.php`, a ratchet that fails when a new
   snake_case domain refusal code has no operator sentence (its baseline is

@@ -400,6 +400,9 @@ final class CommercialOfferService {
             if(!$offer||(int)$offer->beneficiary_student_id!==$studentId||(int)$offer->student_id!==$studentId){
                 throw new \InvalidArgumentException('commercial_obligation_required');
             }
+            if((string)$offer->source_kind==='direct_term'){
+                throw new \InvalidArgumentException('promotion_unavailable_for_direct_term');
+            }
             $promotion=$this->repository->promotion((int)$promotionHint->id,true);
             if(!$promotion)throw new \InvalidArgumentException('promotion_not_found');
 
@@ -577,6 +580,9 @@ final class CommercialOfferService {
             $offer=$this->repository->offer($offerId,true);
             if(!$offer||(int)$offer->beneficiary_student_id!==$studentId||(int)$offer->student_id!==$studentId){
                 throw new \InvalidArgumentException('commercial_offer_required');
+            }
+            if((string)$offer->source_kind==='direct_term'){
+                throw new \InvalidArgumentException('plan_change_unavailable_for_direct_term');
             }
             // A concurrent request may already have produced the successor revision.
             $latest=$this->repository->latestOfferForContinuation((int)$offer->continuation_case_id,true);
@@ -788,6 +794,12 @@ final class CommercialOfferService {
         $offer=$this->repository->offer((int)$obligation->offer_id);
         if(!$offer||(int)$offer->beneficiary_student_id!==$studentId||(int)$offer->student_id!==$studentId){
             throw new \InvalidArgumentException('commercial_obligation_required');
+        }
+        // Direct (no-intro) offers have no continuation lineage; promotion is a continuation
+        // feature and is deliberately not offered here. Refusing on the explicit marker (rather
+        // than casting a NULL continuation_case_id to 0) keeps the refusal controlled and honest.
+        if((string)$offer->source_kind==='direct_term'){
+            throw new \InvalidArgumentException('promotion_unavailable_for_direct_term');
         }
         $promotion=$this->promotions->promotionByCode($code);
         if($promotion===null)throw new \InvalidArgumentException('promotion_not_found');

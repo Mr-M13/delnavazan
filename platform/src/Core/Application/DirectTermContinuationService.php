@@ -2,6 +2,7 @@
 namespace Delnavazan\Platform\Core\Application;
 
 use Delnavazan\Platform\Core\Application\Finance\Pricing\RegionalPricingRule;
+use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalLessonScheduleRepository;
 use Delnavazan\Platform\Core\Infrastructure\Repository\CommercialAuthorityRepository;
 use Delnavazan\Platform\Core\Infrastructure\Repository\PostIntroRepository;
 
@@ -75,8 +76,17 @@ final class DirectTermContinuationService {
             $regionCode = RegionalPricingRule::DEFAULT_REGION;
         }
 
+        // Prove the Term is fundable before any checkout is offered: it must be the exact applicable
+        // unfunded Term with all 12 canonical sessions scheduled for the correct Teacher. A partial
+        // or already-funded Term refuses the payment link instead of taking money it cannot settle.
+        $this->assertFundable($termId, (int) $term->applicable_slot, $teacherId);
+
         $now = CommercialSupport::now();
-        $keySeed = 'direct-term-' . $termId;
+        // The assignment idempotency key must satisfy TeacherAssignmentIdempotency's 24–255 char
+        // key contract for EVERY term, including low IDs (a `direct-term-<int>` key is ~20 chars and
+        // would throw). The Term UID is a stable 26-char Crockford identifier, so the key is valid
+        // for any Term ID and converges on a repeat send.
+        $keySeed = 'direct-term-' . (string) $term->uid;
         $evidence = array(
             'evidence_channel' => 'staff_record',
             'evidence_reference' => 'direct-term:' . (string) $term->uid,
@@ -111,6 +121,12 @@ final class DirectTermContinuationService {
             $keySeed . '-offer'
         );
 
+        // Retain the operator's note as durable audit evidence, then deliver the payment link through
+        // the student portal notification; the Student completes the payment via the existing checkout
+        // flow (StudentCheckoutInitiationService). The delivery state is reported, never assumed.
+        $this->recordPaymentLinkAudit($term, $enrolmentId, $offer, $note, $administratorUserId, $now);
+        $delivery = $this->notifyStudent($studentId, $term, $offer);
+
         return array(
             'state' => 'checkout_pending',
             'message' => 'Payment link issued for direct term ' . (string) $term->reference_code,
@@ -118,6 +134,91 @@ final class DirectTermContinuationService {
             'offer_id' => $offer['offer_id'],
             'term_id' => $termId,
             'enrolment_id' => $enrolmentId,
+            'delivery' => $delivery,
         );
+    }
+
+    /**
+     * Prove the Term can settle before a checkout is offered (finding 3): the Term must be the exact
+     * applicable, unfunded Term carrying all 12 canonical sessions for the correct Teacher. Any gap
+     * refuses the payment link with a controlled code.
+     */
+    private function assertFundable(int $termId, int $applicableSlot, int $teacherId): void {
+        if ($applicableSlot !== 1) {
+            throw new \InvalidArgumentException('direct_term_not_fundable');
+        }
+        if ((new CommercialAuthorityRepository())->fundingPlanForTerm($termId) !== null) {
+            throw new \InvalidArgumentException('direct_term_not_fundable');
+        }
+        $versions = (new CanonicalLessonScheduleRepository())->applicableVersionsForTerm($termId);
+        if (count($versions) !== CanonicalTermAuthorityService::SESSION_ALLOCATION) {
+            throw new \InvalidArgumentException('direct_term_sessions_incomplete');
+        }
+        $sequences = array();
+        foreach ($versions as $version) {
+            if ((int) $version->teacher_id !== $teacherId) {
+                throw new \InvalidArgumentException('direct_term_teacher_mismatch');
+            }
+            $sequences[(int) $version->canonical_sequence] = true;
+        }
+        if (count($sequences) !== CanonicalTermAuthorityService::SESSION_ALLOCATION) {
+            throw new \InvalidArgumentException('direct_term_sessions_incomplete');
+        }
+        for ($sequence = 1; $sequence <= CanonicalTermAuthorityService::SESSION_ALLOCATION; $sequence++) {
+            if (!isset($sequences[$sequence])) {
+                throw new \InvalidArgumentException('direct_term_sessions_incomplete');
+            }
+        }
+    }
+
+    /**
+     * Write the operator's note as a durable audit event so a repeat or later read can always show who
+     * sent the payment link and why. Idempotent on the Term identity.
+     */
+    private function recordPaymentLinkAudit(object $term, int $enrolmentId, array $offer, string $note, int $administratorUserId, string $now): void {
+        global $wpdb;
+        $digest = hash_hmac('sha256', 'direct-term-payment-link:' . (string) $term->uid, wp_salt('dzn_platform_audit'));
+        $inserted = $wpdb->insert($wpdb->prefix . 'dzn_platform_audit_events', array(
+            'aggregate_type' => 'enrolment',
+            'aggregate_id' => $enrolmentId,
+            'event_type' => 'direct_term.payment_link_sent',
+            'actor_type' => 'administrator',
+            'actor_id' => $administratorUserId,
+            'reason_code' => 'direct_term_payment_link_sent',
+            'safe_detail' => wp_json_encode(array(
+                'term_id' => (int) $term->id,
+                'offer_uid' => (string) ($offer['offer_uid'] ?? ''),
+                'offer_id' => (int) ($offer['offer_id'] ?? 0),
+                'note' => $note,
+            )),
+            'idempotency_key' => $digest,
+            'occurred_at' => $now,
+        ));
+        if ($inserted === false) {
+            throw new \RuntimeException('direct_term_payment_link_audit_failed');
+        }
+    }
+
+    /**
+     * Deliver the payment-link notice into the student's portal inbox and report the actual delivery
+     * state. The portal link is the student's checkout entry point; the Student owns the checkout.
+     *
+     * @return array{recorded:bool,id:?int}
+     */
+    private function notifyStudent(int $studentId, object $term, array $offer): array {
+        $portalUrl = function_exists('home_url') ? (string) home_url('/student-portal/') : '';
+        $recordedId = PortalNotificationRecorder::student(
+            $studentId,
+            'direct_term.payment_link.student',
+            'direct_term',
+            (int) $term->id,
+            array(
+                'term_reference' => (string) $term->reference_code,
+                'amount_minor' => (int) ($offer['amount_due_minor'] ?? 0),
+                'currency' => (string) ($offer['currency'] ?? ''),
+            ),
+            $portalUrl
+        );
+        return array('recorded' => $recordedId !== null, 'id' => $recordedId);
     }
 }

@@ -17,6 +17,8 @@ $worker=file_get_contents($root.'/src/Integrations/DirectTermActivationWorker.ph
 $systemActor=file_get_contents($root.'/src/Core/Application/DirectTermSystemActor.php');
 $teacherAssignment=file_get_contents($root.'/src/Core/Application/TeacherAssignmentService.php');
 $payment=file_get_contents($root.'/src/Core/Application/CommercialPaymentService.php');
+$provision=file_get_contents($root.'/src/Core/Application/DirectTermProvisioningService.php');
+$import=file_get_contents($root.'/src/Core/Application/HistoricalEnrolmentImportService.php');
 
 // The direct-Term surface is operator-triggered, not an automatic continuation: it issues a
 // direct_term offer against an already-created canonical Term and lets the Student settle it.
@@ -71,5 +73,29 @@ if(!str_contains($systemActor,'FORBIDDEN_CAPABILITIES')||!str_contains($systemAc
 // Registration: the hook, worker and CLI command are wired into the plugin bootstrap.
 if(!str_contains($plugin,'DirectTermSettlementHook::register()')||!str_contains($plugin,'DirectTermActivationWorker::register()')||!str_contains($plugin,'DirectTermCommand::register()'))throw new RuntimeException('The direct-Term hook, worker and CLI command must be registered in the plugin bootstrap');
 if(!str_contains($plugin,"defined( 'WP_CLI' )")||!str_contains($plugin,'DirectTermCommand::register()'))throw new RuntimeException('The direct-Term provisioning command must be WP-CLI only');
+
+// The provisioning authority walks the full canonical chain at creation: establish enrolment →
+// create Term → activate enrolment+Term → assign teacher → createStandard+schedule the 12 sessions →
+// establish the recurring pattern. Every sub-key derives from the Term UID so retries converge.
+if(!str_contains($provision,'DirectEnrolmentService')||!str_contains($provision,'CanonicalTermAuthorityService'))throw new RuntimeException('The provisioning authority must establish the enrolment and create the canonical Term');
+if(!str_contains($provision,'CanonicalEnrolmentLifecycleService')||!str_contains($provision,'assignDirect')||!str_contains($provision,'createStandard')||!str_contains($provision,'establishDirect'))throw new RuntimeException('The provisioning authority must activate, assign, schedule and pattern at creation');
+if(!str_contains($provision,"'direct-term-'")||!str_contains($provision,'->uid'))throw new RuntimeException('The provisioning keys must derive from the Term UID (stable across retries)');
+
+// Fundable preflight: the Term must be the exact applicable, unfunded Term carrying all 12 canonical
+// sessions for the correct Teacher before a payment link is offered (finding 3).
+if(!str_contains($continuation,'assertFundable'))throw new RuntimeException('The operator payment-link flow must prove the Term fundable before offering checkout');
+if(!str_contains($continuation,'fundingPlanForTerm')||!str_contains($continuation,'direct_term_not_fundable'))throw new RuntimeException('The fundable preflight must reject an already-funded Term');
+if(!str_contains($continuation,'applicableVersionsForTerm')||!str_contains($continuation,'direct_term_sessions_incomplete'))throw new RuntimeException('The fundable preflight must require the full canonical session set');
+if(!str_contains($continuation,'direct_term_teacher_mismatch'))throw new RuntimeException('The fundable preflight must require the correct Teacher');
+
+// The operator note is retained as durable audit evidence and the link is delivered through the
+// existing student notification surface with the actual delivery state reported back (finding 1).
+if(!str_contains($continuation,'recordPaymentLinkAudit')||!str_contains($continuation,'direct_term.payment_link_sent'))throw new RuntimeException('The operator note must be retained as an audit event');
+if(!str_contains($continuation,'notifyStudent')||!str_contains($continuation,'direct_term.payment_link.student'))throw new RuntimeException('The payment link must be delivered through the student notification surface');
+if(!str_contains($continuation,"'delivery'"))throw new RuntimeException('The payment-link flow must report the actual delivery state');
+
+// Historic import routes a direct renewal (no completed classes, the standard allocation) through the
+// provisioning authority; historical imports keep the legacy path for audit (finding 1).
+if(!str_contains($import,'importDirectRenewal')||!str_contains($import,'DirectTermProvisioningService'))throw new RuntimeException('A direct-renewal import must route through the provisioning authority');
 
 echo "Direct no-intro Term renewal contract static test passed\n";

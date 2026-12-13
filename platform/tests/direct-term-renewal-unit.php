@@ -63,5 +63,11 @@ namespace {
     $assert(str_contains($activation, "'direct-term-'"), 'The activation key must derive from the direct term identity.');
     $assert(str_contains($activation, "':claim'") && str_contains($activation, "':bind'") && str_contains($activation, "':recurring'"), 'The activation key must namespace the claim, bind and recurring steps so retries converge.');
 
+    // Provisioning converges on a stable seed derived from the Term UID, never the numeric ID, so the
+    // 24-char idempotency-key contract holds for every Term (including low IDs) and a retry reuses the
+    // same keys (finding 2 + 3).
+    $provision = file_get_contents(dirname(__DIR__) . '/src/Core/Application/DirectTermProvisioningService.php');
+    $assert(str_contains($provision, "'direct-term-'") && str_contains($provision, '->uid'), 'The provisioning seed must derive from the Term UID (stable, ≥24 chars) for every Term.');
+
     echo "Direct no-intro Term renewal unit passed\n";
 }

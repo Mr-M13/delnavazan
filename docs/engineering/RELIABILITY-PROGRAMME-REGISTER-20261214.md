@@ -3,8 +3,9 @@
 - Programme: Delnavazan Reliability, Security and Operational Integrity Programme v1.0
 - Phase: 1 (reconciliation and engineering baseline)
 - Register date: 2026-12-14
-- Evidence baseline: `origin/main` = `021c5f0940afec1e561c78bb41bb9164c157bad8`
-  (`Merge pull request #1105`, 2026-12-14 00:02 +10:00)
+- Evidence baseline: opened at `origin/main` = `021c5f0940afec1e561c78bb41bb9164c157bad8`
+  (`Merge pull request #1105`); refreshed 2026-12-14 at `origin/main` =
+  `3f1597d918c6125009321d1ff9876a41cf144f44` after #1106–#1109 merged
 - Execution authority: OpenCode (AGENTS.md v3.0). Advisory input: ChatGPT review and the
   independent source-code audit. Advisory findings are leads; every status below is backed by a
   source or repository-evidence citation, not by a PR description.
@@ -19,11 +20,11 @@ status change.
 
 | Item | Evidence | Status |
 | --- | --- | --- |
-| Source of truth | `origin/main` = `021c5f0940af` | verified |
-| Production build | `Deploy production` run [49119566247](https://github.com/Mr-M13/delnavazan/actions/runs/49119566247) succeeded for `021c5f0940af` on 2026-12-13T14:08Z | verified — production serves current `main` |
+| Source of truth | `origin/main` = `3f1597d918` (refreshed); register opened at `021c5f0940af` | verified |
+| Production build | `Deploy production` run [49129045267](https://github.com/Mr-M13/delnavazan/actions/runs/49129045267) succeeded for `3f1597d918` on 2026-12-13T15:41Z; previous run [49119566247](https://github.com/Mr-M13/delnavazan/actions/runs/49119566247) served `021c5f0940af` | verified — production serves current `main` |
 | Required merge gates | Ruleset `Protect main` (id 25678884, active), strict up-to-date head, thread resolution required, five contexts: `PHP source contracts`, `Stripe runtime E2E`, `Post-intro runtime lifecycle`, `OAuth scope MariaDB regression`, `Booking stress runtime and fairness` | verified |
 | Schema | `DZN_PLATFORM_SCHEMA_VERSION` = `61`; migrations merged through `092_canonical_continuation_five_week_window`; `093_teacher_principal_role_backfill` merged | verified |
-| Open PRs | #1102 `academy/dashboard-phase3-20261213` (atomic rebook), #1100 `renewal/reminder-boundary-consistency-20261213` | verified |
+| Open PRs | #1102 `academy/dashboard-phase3-20261213` (atomic rebook), #1100 `renewal/reminder-boundary-consistency-20261213`; #1106 register, #1107 notifications, #1108 class cancel and #1109 CSV limits are merged | verified |
 | Local toolchain | native PHP 8.3.35 with `pdo_sqlite`, `sqlite3`, `curl`, `mbstring`, `mysqli`; `tools/ci/check.sh doctor` matches CI PHP line | verified |
 | Local runtime suites | no Docker CLI on this host | BLOCKED locally — runtime suites are CI-only per AGENTS.md §2.2 |
 | Staging | no separate staging environment exists; disposable runtime stacks + production smoke are the only options | verified |
@@ -88,7 +89,7 @@ Legend: ✅ verified complete · 🟡 implemented, unverified · 🟠 partial ·
 | --- | --- | --- | --- | --- | --- |
 | BASE-01 | Reproducible local verification | 🟡 | native PHP 8.3.35 + required extensions; `tools/ci/check.sh` present | runtime suites need Docker/MariaDB, absent on host | document native-only path; rely on CI runtime gate |
 | BASE-02 | Schema and migration ledger | ✅ | schema `61`; `092` merged; `093` merged | upgrade path from older versions not exercised locally | covered by CI contract tests |
-| BASE-03 | Release evidence | ✅ | deploy run 49119566247 for `021c5f09` | production smoke detail not captured in this register | record on each release |
+| BASE-03 | Release evidence | ✅ | deploy run [49129045267](https://github.com/Mr-M13/delnavazan/actions/runs/49129045267) serves `3f1597d918` (2026-12-13T15:41Z); supersedes run 49119566247 for `021c5f09` | smoke detail lives in the run record, not repeated here | record on each release |
 | BASE-04 | Backup and restore readiness | 🟠 | install workflow success 2026-11-22; runbook exists | no CI-visible proof of the newest nightly point; restore never rehearsed | operator rehearsal in an isolated environment; report date |
 | BASE-05 | Environment inventory | ✅ | no staging; disposable runtime stacks in CI; runtime suites documented in AGENTS.md §2 | — | none |
 
@@ -96,8 +97,8 @@ Legend: ✅ verified complete · 🟡 implemented, unverified · 🟠 partial ·
 
 | ID | Requirement | Status | Evidence | Missing verification | Action |
 | --- | --- | --- | --- | --- | --- |
-| NOT-01 | Independent transport outcomes (email / WhatsApp / SMS / portal) | ❌ | `BookingStudentNotificationWorker.php:107` sets `cancelled` whenever the email channel is off, regardless of an accepted mobile hand-off; `BookingAllocationNotificationWorker.php:73` does the same through `$suppressed` | no test covers “email suppressed + SMS accepted” | fix + regression cases (Phase 2A) |
-| NOT-02 | Durable dispatch attempt before provider call | 🟠 | student worker leases the row (`state=sending`, `lease_token_digest`) and records `handoff_outcome_unknown`; allocation worker has a lease but no durable attempt id | crash-after-acceptance for the SMS leg | fold into the ported work |
+| NOT-01 | Independent transport outcomes (email / WhatsApp / SMS / portal) | ✅ | #1107 (`1abb1a0e`) keeps an accepted mobile hand-off durable: the student worker only becomes `cancelled` when the mobile transport is **not** accepted, the allocation worker stays `handed_off` when any transport accepted, and `last_error_code` only carries a genuine mobile failure | per-transport retry state is still aggregate; no provider sandbox runs on the host | follow-up only if independent retry is required (outside Phase 2A) |
+| NOT-02 | Durable dispatch attempt before provider call | 🟠 | student worker leases the row (`state=sending`, `lease_token_digest`) and records `handoff_outcome_unknown`; allocation worker has a lease but no durable attempt id | crash-after-acceptance for the SMS leg | Phase 2A follow-up: durable attempt row for the allocation SMS hand-off; do not promise provider idempotency |
 | NOT-03 | Duplicate worker execution / expired lease | 🟡 | lease digest + `attempt_count` + reclaim path | no runtime proof under concurrency | covered by booking-stress suite; add unit cases |
 | NOT-04 | Provider readiness, template mapping, channel re-enable | 🟡 | `MetaWhatsAppTemplateAuthority/Discovery`, `SmsIrTemplateRegistry`, `IntegrationSettingsService`, `WhatsAppProviderReadinessReadService` | live provider approval state is external | read-only readiness check in Phase 3 |
 | NOT-05 | Telnyx retirement | ⛔ | no Telnyx adapter class; remaining references are policy/history/legal guard | owner confirmation that no live Telnyx credentials are still used | targeted cleanup only in Phase 4 |
@@ -108,8 +109,8 @@ Legend: ✅ verified complete · 🟡 implemented, unverified · 🟠 partial ·
 | ID | Requirement | Status | Evidence | Missing verification | Action |
 | --- | --- | --- | --- | --- | --- |
 | BK-01 | Atomic introduction rebooking | ❌ | `AcademyIntroCommandService::rebook()` (line 562) calls `lifecycle->cancel()` **before** creating the replacement | — | correction already in review as **#1102**; do not duplicate |
-| BK-02 | Atomic class cancellation | ❌ | `AcademyClassCommandService::cancelClass()` (line 64) releases the occurrence only `if ($scheduleVersionId > 0)` and then cancels regardless | failure between release and cancel | require an active version; test missing/zero/stale |
-| BK-03 | Schedule-version validation | 🟠 | `rescheduleClass` rejects `< 1`; cancel does not | cancel path only | same PR as BK-02 |
+| BK-02 | Atomic class cancellation | ✅ | #1108 (`78808cdf`): `cancelClass()` requires a positive `schedule_version_id` (`stale_schedule_version`), then releases and cancels inside one transaction via `releaseWithinTransaction()` / `cancelWithinTransaction()`; any failure rolls back | the MariaDB transaction path is covered by source contracts; no local Docker run exists, so the CI gate is authoritative | none |
+| BK-03 | Schedule-version validation | ✅ | #1108: cancel now refuses a missing, zero or stale version with the same `stale_schedule_version` code `rescheduleClass` uses | — | none |
 | BK-04 | Acceptance survives provisioning failure | 🟡 | #550 shipped; acceptance is durable in the confirmation row | end-to-end runtime proof | rely on `Post-intro runtime lifecycle` job |
 | BK-05 | Calendar revision ordering on reschedule | 🟡 | contract documented in AGENTS.md; runtime suite covers two reschedules | — | none unless CI shows drift |
 | BK-06 | Duplicate provider event prevention | 🟡 | `GoogleMeetClassroomAuthority` / provider revision fence | no direct read yet | inspect in Phase 2C |
@@ -142,7 +143,7 @@ Legend: ✅ verified complete · 🟡 implemented, unverified · 🟠 partial ·
 | SEC-03 | Recorder client provenance and token exposure | 🟠 | `livekit-client@2.23.0` is **vendored** at `theme/assets/js/vendor/livekit-client.umd.min.js` (the CDN requirement is superseded); CSP exists in `theme/inc/routes.php` | recorder page CSP compatibility and token-in-URL review | Phase 2F |
 | SEC-04 | Monitoring/diagnostics exposure | 🟡 | `DiagnosticsService`, `SupportBundleService`, playback `/metrics` | bind addresses and proxy rules not observed | verify read-only in Phase 2F |
 | SEC-05 | Meta webhook challenge hardening | 🟠 | `MetaWhatsAppWebhookController:27` and `MetaGroupsWebhookController:30` read `hub_challenge` with no length/format restriction observed | confirm `nosniff` and bounds | Phase 2F |
-| SEC-06 | CSV import resource limits | ❌ | `PeopleDirectoryController::csvText()` calls `file_get_contents()` on the upload before any size check; pasted CSV is unbounded | row/size caps | Phase 2F (P3) |
+| SEC-06 | CSV import resource limits | ✅ | #1109 (`2e546ca2`): `PeopleDirectoryImportService::MAX_BYTES` (1 MiB) and `MAX_ROWS` (1000); the controller checks `filesize()` before reading an upload and bounds a pasted body | very large well-formed imports above the row cap are refused by design | none |
 | SEC-07 | Immutable GitHub Actions dependencies | 🟡 | workflows exist; pinning not yet audited | per-workflow SHA audit | governance PR (Phase 2F) |
 | SEC-08 | Rate-limiter failure behaviour | 🟡 | limiter infrastructure exists | failure-mode review | Phase 2F |
 
@@ -174,7 +175,7 @@ Legend: ✅ verified complete · 🟡 implemented, unverified · 🟠 partial ·
 | REL-02 | Failure injection | 🟠 | booking-stress scenarios A–G, crash recovery, idempotent replay | notification/attendance/payment fault matrix | Phase 5 |
 | REL-03 | CI duration and redundancy review | 🟡 | gate workflow published | timing history not analysed | Phase 5.3, no coverage reduction |
 
-## 4. Confirmed defects (source-verified at `021c5f09`)
+## 4. Confirmed defects (source-verified at `021c5f09`; resolutions noted)
 
 1. **NOT-01 — accepted mobile hand-off recorded as cancelled.**
    `BookingStudentNotificationWorker::dispatch()`: when `eventChannelEnabled($eventKey,'email')` is
@@ -182,6 +183,7 @@ Legend: ✅ verified complete · 🟡 implemented, unverified · 🟠 partial ·
    was accepted**. `BookingAllocationNotificationWorker::deliver()` has the same shape via
    `$suppressed`. An accepted SMS therefore loses its durable success evidence and can be retried
    or reported as not delivered.
+   **Resolved by #1107; deployed in `3f1597d9` (run 49129045267).**
 2. **BK-01 — destructive-first rebooking.**
    `AcademyIntroCommandService::rebook()` cancels the current confirmation (and releases its
    continuation/reservation) before the replacement is created. A failed replacement destroys a
@@ -190,10 +192,13 @@ Legend: ✅ verified complete · 🟡 implemented, unverified · 🟠 partial ·
    `AcademyClassCommandService::cancelClass()` skips `CanonicalLessonScheduleService::release()`
    when `$scheduleVersionId <= 0` and still cancels the lesson, leaving the occurrence and the
    cancellation in different states.
+   **Resolved by #1108; the release, cancel and rollback now commit as one transaction. Deployed in
+   `3f1597d9`.**
 4. **SEC-06 — unbounded People CSV import.**
    `PeopleDirectoryController::csvText()` reads the uploaded file whole and accepts an unbounded
    pasted body; there is no byte limit before parsing (the finance ledger importer already caps at
    500 rows, which is the pattern to follow).
+   **Resolved by #1109 (1 MiB / 1000-row caps); deployed in `3f1597d9`.**
 5. **OPS-05 — unbounded playback access log.**
    `AccessLog` appends forever and `summary()` reads the entire file for every metrics scrape;
    there is no rotation or cap.
@@ -218,10 +223,10 @@ Legend: ✅ verified complete · 🟡 implemented, unverified · 🟠 partial ·
 | Phase | Work | PRs |
 | --- | --- | --- |
 | 1 | This register; preservation of the dirty notification work; evidence baseline | `docs/programme-register-20261214` (this PR) |
-| 2A | NOT-01 fix + transport regression matrix (port the preserved work; do not re-add merged backfill hunks) | one focused PR |
-| 2B | BK-02/BK-03 atomic class cancellation (coordinate with #1102 for BK-01) | one focused PR |
+| 2A | NOT-01 fix + transport regression matrix (port the preserved work; do not re-add merged backfill hunks) | **#1107** merged |
+| 2B | BK-02/BK-03 atomic class cancellation (coordinate with #1102 for BK-01) | **#1108** merged; BK-01 remains with #1102 |
 | 2C–2E | Provisioning, attendance and payment verification; only confirmed gaps | as confirmed |
-| 2F | SEC-03/05/06 focused hardening; Actions pinning as a separate governance PR | 2–3 PRs |
+| 2F | SEC-03/05/06 focused hardening; Actions pinning as a separate governance PR | #1109 merged (SEC-06); SEC-03/05 and pinning remain |
 | 3 | Worker health inventory + diagnostics extension + recovery projection | 2 PRs |
 | 4 | STATE-01 canonical progress; OPS-05 playback bounds; DEBT inventory | 3 PRs |
 | 5 | Cross-domain regression, failure injection, release report | release PR + deploy |
@@ -237,8 +242,13 @@ competing rebook branch.
   the tooling, but a rehearsal needs an owner-approved isolated target and a date.
 - **Restore window:** decide whether a rehearsal may use a disposable host with a synthetic export
   (preferred) or must wait for a maintenance window.
-- **#1102 merge timing:** BK-02/BK-03 branch from a `main` that already contains BK-01 or rebases
-  onto it; coordinate to avoid two schedule-authority changes in flight.
+- **#1102 merge timing:** BK-02/BK-03 merged independently as #1108 without touching
+  `AcademyIntroCommandService`; #1102 still owns BK-01 and should rebase normally. Coordinate any
+  further schedule-authority change with it.
+- **Release gate ordering:** dispatch the canonical deploy only after the push-triggered PR runtime
+  gate run for the exact merge SHA has succeeded. A dispatch before that run completes fails the
+  validated-commit gate (observed on run 49128369386; the retry after gate 49128344104 succeeded as
+  run 49129045267).
 - **Telnyx credentials:** owner confirmation that the retired provider has no live credentials
   before any code deletion.
 

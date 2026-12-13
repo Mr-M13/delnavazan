@@ -9,6 +9,7 @@ require_once $root . '/src/Core/Application/AcademyDemandWindowRule.php';
 require_once $root . '/src/Core/Application/Finance/Pricing/PricingMoney.php';
 require_once $root . '/src/Core/Application/Finance/GoldenHourRule.php';
 require_once $root . '/src/Core/Application/Finance/FinanceRefusalException.php';
+require_once $root . '/src/Core/Application/Finance/LessonFinanceCaptureContext.php';
 require_once $root . '/src/Core/Application/Finance/GoldenHourWindowDefinition.php';
 require_once $root . '/src/Core/Application/Finance/GoldenHourWindowResolver.php';
 require_once $root . '/src/Core/Application/Finance/GoldenHourCalculator.php';
@@ -23,6 +24,7 @@ use Delnavazan\Platform\Core\Application\Finance\GoldenHourPayService;
 use Delnavazan\Platform\Core\Application\Finance\GoldenHourRule;
 use Delnavazan\Platform\Core\Application\Finance\GoldenHourWindowDefinition;
 use Delnavazan\Platform\Core\Application\Finance\GoldenHourTeacherWindowProjection;
+use Delnavazan\Platform\Core\Application\Finance\LessonFinanceCaptureContext;
 
 $failures = array();
 $check = static function (bool $condition, string $message) use (&$failures): void {
@@ -388,6 +390,18 @@ $check(GoldenHourWindowDefinition::fromBreakdown(array(array('basis_points'=>200
 $check(GoldenHourWindowDefinition::fromBreakdown(array(), 'AU', 'Australia/Brisbane') === null, 'An empty breakdown cannot name a window and must not be reconstructed.');
 $check(GoldenHourWindowDefinition::fromBreakdown($legacyBreakdown, 'AU', '') === null, 'A missing recorded timezone must not be replaced by a default.');
 $check(GoldenHourWindowDefinition::fromBreakdown(array(array('basis_points'=>2000,'seconds'=>60,'minutes'=>1,'bonus_minor'=>13)), 'GLOBAL_IRAN', 'Asia/Tehran') === null, 'A breakdown that never recorded its times must not be reconstructed from a guess.');
+
+// A late seam can attach to a Lesson the interim automation already presumed complete. Its capture
+// must accept that canonical completion instead of recording a false "not finalised" debt, while the
+// presumed-completion automation itself still requires its own exact reason.
+foreach (array('teacher_confirmation','attendance_settlement','administrator_completion','operator_completion','operator_backfill') as $lateTrigger) {
+    $check(LessonFinanceCaptureContext::acceptsCompletionReason($lateTrigger, 'canonical_lesson_presumed_completed'), 'The ' . $lateTrigger . ' seam must accept a presumed completion it can legitimately follow.');
+    $check(LessonFinanceCaptureContext::acceptsCompletionReason($lateTrigger, 'canonical_lesson_completed'), 'The ' . $lateTrigger . ' seam must keep accepting a normally completed Lesson.');
+}
+$check(LessonFinanceCaptureContext::acceptsCompletionReason('presumed_completion', 'canonical_lesson_presumed_completed'), 'Presumed completion must capture against its own completion reason.');
+$check(!LessonFinanceCaptureContext::acceptsCompletionReason('presumed_completion', 'canonical_lesson_completed'), 'Presumed completion must not claim an unrelated normal completion.');
+$check(!LessonFinanceCaptureContext::acceptsCompletionReason('teacher_confirmation', 'lesson_cancelled'), 'An unrelated lifecycle reason must never satisfy the capture proof.');
+$check(!LessonFinanceCaptureContext::acceptsCompletionReason('unknown_trigger', 'canonical_lesson_completed'), 'An unknown capture trigger must never satisfy the proof.');
 
 if ($failures !== array()) {
     fwrite(STDERR, "Golden-hour pay unit failures:\n - " . implode("\n - ", $failures) . "\n");

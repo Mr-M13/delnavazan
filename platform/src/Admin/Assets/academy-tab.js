@@ -192,6 +192,8 @@
                 target.textContent = `Choose the new date, time and timezone for ${classLabel}.`;
             } else if (operation === 'class-cancel') {
                 target.textContent = `Release and cancel ${classLabel}.`;
+            } else if (operation === 'class-attendance') {
+                target.textContent = `Record the attendance for ${classLabel} through the attendance-review authority.`;
             } else {
                 target.textContent = operation === 'allocate'
                     ? `Reallocate the confirmed introduction for ${student} to another Teacher.`
@@ -231,7 +233,7 @@
             fillWhatsApp(dialog, opener);
             return;
         }
-        if (['create', 'enrol', 'decline', 'class-cancel', 'create-class', 'create-term', 'create-instrument'].includes(operation)) {
+        if (['create', 'enrol', 'decline', 'class-cancel', 'class-attendance', 'create-class', 'create-term', 'create-instrument'].includes(operation)) {
             refreshIdempotency(dialog);
             return;
         }

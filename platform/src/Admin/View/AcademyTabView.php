@@ -1292,10 +1292,25 @@ TXT;
      * The in-page dialogs for one class inside an enrolment.
      *
      * @param list<string> $zones
-     * @param array{absent?:bool,cancel?:bool,reschedule?:bool} $actions
+     * @param array{absent?:bool,cancel?:bool,reschedule?:bool,attendance?:bool} $actions
      */
     private static function classModals(string $academyZone, array $zones, array $actions): void {
         $now = new \DateTimeImmutable('now', new \DateTimeZone($academyZone));
+        if (!empty($actions['attendance'])) {
+            echo '<dialog id="dzn-academy-class-attendance" class="dzn-academy-dialog" aria-labelledby="dzn-academy-class-attendance-title">';
+            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-academy-dialog__form">';
+            echo '<h2 id="dzn-academy-class-attendance-title">Change the class attendance</h2>';
+            echo '<p class="dzn-academy-dialog__target" data-dzn-academy-target>Record the attendance through the attendance-review authority.</p>';
+            echo '<input type="hidden" name="action" value="' . esc_attr(AcademyTabController::ACTION) . '">';
+            echo '<input type="hidden" name="operation" value="class_attendance">';
+            echo '<input type="hidden" name="class_id" value="">';
+            echo '<input type="hidden" name="schedule_version_id" value="">';
+            echo wp_nonce_field(AcademyTabController::ACTION, '_wpnonce', true, false);
+            echo '<label class="dzn-academy-field"><span>Evidence reference</span><input type="text" name="evidence_reference" required autocomplete="off"><small class="dzn-academy-field__hint">Required. The staff evidence reference is recorded with the attendance decision.</small></label>';
+            echo '<p class="dzn-academy-dialog__hint">This uses the existing attendance-review command: the case keeps its evidence, the decision chain is append-only, and the action never changes the schedule or the money history.</p>';
+            echo '<div class="dzn-academy-dialog__actions"><button type="button" class="button" data-dzn-academy-close>Close</button><button type="submit" class="button button-primary">Confirm attendance</button></div>';
+            echo '</form></dialog>';
+        }
         if (!empty($actions['reschedule'])) {
             echo '<dialog id="dzn-academy-class-reschedule" class="dzn-academy-dialog" aria-labelledby="dzn-academy-class-reschedule-title">';
             echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-academy-dialog__form">';
@@ -1363,13 +1378,13 @@ TXT;
     /** @param list<array<string,mixed>> $rows */
     private static function enrolmentSection(array $rows, string $academyZone, array $classActions = array(), array $sort = array(), string $baseUrl = ''): void {
         echo '<section class="dzn-academy-section" aria-labelledby="dzn-academy-enrolments-title">';
-        echo '<div class="dzn-academy-section__head"><div><h2 id="dzn-academy-enrolments-title">Enrolments <span class="dzn-academy-count">' . esc_html((string) count($rows)) . '</span></h2><p>Paid and running enrolments with their current Term. Open an enrolment to see every class, its status and the actions for it. A payment pending introduction stays in Completed introductions; once payment activates the Term, it appears here and nowhere else.</p></div></div>';
+        echo '<div class="dzn-academy-section__head"><div><h2 id="dzn-academy-enrolments-title">Enrolments <span class="dzn-academy-count">' . esc_html((string) count($rows)) . '</span></h2><p>Paid and running enrolments with their current Term. Twelve session indicators show the Term progress with text for every status; expand an enrolment for its current-Term classes and the attendance, absence, notification, Meet and recording evidence each one holds. A payment pending introduction stays in Completed introductions; once payment activates the Term, it appears here and nowhere else.</p></div></div>';
         if (!$rows) {
             echo '<p class="dzn-academy-empty">No running enrolments.</p></section>';
             return;
         }
         echo '<div class="dzn-academy-tablewrap" role="region" aria-label="Enrolments" tabindex="0"><table class="dzn-academy-table dzn-academy-table--enrolments">';
-        echo '<caption class="screen-reader-text">Running enrolments with their current Term, progress and next class.</caption>';
+        echo '<caption class="screen-reader-text">Running enrolments with their current Term, 12-session progress, renewal history and next class.</caption>';
         echo '<thead><tr>';
         echo self::sortHead('enrolment', 'student', 'Student', $sort, $baseUrl);
         echo self::sortHead('enrolment', 'instrument', 'Instrument', $sort, $baseUrl);
@@ -1379,6 +1394,7 @@ TXT;
         echo self::sortHead('enrolment', 'term_number', 'Term no.', $sort, $baseUrl);
         echo self::sortHead('enrolment', 'class', 'Class', $sort, $baseUrl);
         echo self::sortHead('enrolment', 'replacement', 'Replacement', $sort, $baseUrl);
+        echo '<th scope="col">Term progress</th>';
         echo '<th scope="col"><span class="screen-reader-text">Actions</span></th>';
         echo '</tr></thead><tbody>';
         foreach ($rows as $row) self::enrolmentRow($row, $academyZone, $classActions);
@@ -1420,43 +1436,66 @@ TXT;
         echo '<td data-label="Term number" class="dzn-academy-num">' . ((int) ($row['term_sequence'] ?? 0) > 0 ? esc_html((string) (int) $row['term_sequence']) : '<span class="dzn-academy-muted">—</span>') . '</td>';
         echo '<td data-label="Class" class="dzn-academy-num">' . esc_html((string) (int) ($row['class_completed'] ?? 0) . ' / ' . (string) (int) ($row['class_total'] ?? 0)) . '</td>';
         echo '<td data-label="Replacement" class="dzn-academy-num">' . esc_html((string) (int) ($row['replacement_used'] ?? 0) . ' / ' . (string) (int) ($row['replacement_total'] ?? 0)) . '</td>';
+        echo self::termProgressCell($row);
         $enrolmentId = (int) ($row['enrolment_id'] ?? 0);
         $classes = (array) ($row['classes'] ?? array());
+        $integrity = (array) ($row['integrity'] ?? array());
+        $stray = (int) ($integrity['stray_unscheduled'] ?? 0);
+        $duplicates = (int) ($integrity['legacy_canonical_duplicates'] ?? 0);
         $panelId = 'dzn-academy-classes-' . $enrolmentId;
         echo '<td data-label="Action" class="dzn-academy-action-cell">';
-        if ($classes) {
-            echo '<button type="button" class="button button-small" data-dzn-academy-toggle="' . esc_attr($panelId) . '" aria-expanded="false" aria-controls="' . esc_attr($panelId) . '">Classes <span class="dzn-academy-count">' . esc_html((string) count($classes)) . '</span></button>';
+        if ($classes || $stray > 0 || $duplicates > 0) {
+            $toggleLabel = $classes ? 'Classes' : 'Unscheduled lessons';
+            echo '<button type="button" class="button button-small" data-dzn-academy-toggle="' . esc_attr($panelId) . '" aria-expanded="false" aria-controls="' . esc_attr($panelId) . '">' . esc_html($toggleLabel) . ' <span class="dzn-academy-count">' . esc_html((string) count($classes)) . '</span></button>';
         } else {
             echo '<span class="dzn-academy-muted">No classes yet</span>';
         }
+        if ($stray > 0 || $duplicates > 0) {
+            echo '<span class="dzn-academy-integrity dzn-academy-integrity--inline" role="status"><strong>Integrity.</strong> ';
+            if ($stray > 0) echo esc_html((string) $stray . ' unscheduled lesson' . ($stray === 1 ? '' : 's'));
+            if ($stray > 0 && $duplicates > 0) echo ' · ';
+            if ($duplicates > 0) echo esc_html((string) $duplicates . ' deduped schedule row' . ($duplicates === 1 ? '' : 's'));
+            if (!$classes) echo '. No scheduled classes in the current Term.';
+            echo '</span>';
+        }
         echo '</td>';
         echo '</tr>';
-        echo '<tr class="dzn-academy-classes-row" id="' . esc_attr($panelId) . '" hidden><td colspan="9">';
+        echo '<tr class="dzn-academy-classes-row" id="' . esc_attr($panelId) . '" hidden><td colspan="10">';
+        if ($stray > 0 || $duplicates > 0) {
+            echo '<p class="dzn-academy-integrity" role="status"><strong>Integrity warning.</strong> ';
+            if ($stray > 0) echo esc_html((string) $stray . ' lesson' . ($stray === 1 ? '' : 's') . ' in this Term have no schedule and are excluded from this list; no data was deleted.');
+            if ($duplicates > 0) echo esc_html(($stray > 0 ? ' ' : '') . (string) $duplicates . ' duplicate legacy/canonical schedule row' . ($duplicates === 1 ? '' : 's') . ' were deduped by lesson.');
+            echo '</p>';
+        }
         self::classList($classes, $academyZone, $classActions);
         echo '</td></tr>';
     }
 
     /**
-     * The classes of one enrolment, earliest first, with status and per-class actions.
+     * The classes of one enrolment's current Term, earliest first, with status and per-class
+     * actions. One row per authoritative session; the evidence for that session is a collapsible
+     * details cell inside the same row, never a second populated row.
      *
      * @param list<array<string,mixed>> $classes
-     * @param array{absent?:bool,cancel?:bool,reschedule?:bool} $actions
+     * @param array{absent?:bool,cancel?:bool,reschedule?:bool,attendance?:bool} $actions
      */
     private static function classList(array $classes, string $academyZone, array $actions): void {
         if (!$classes) {
-            echo '<p class="dzn-academy-empty">This enrolment has no classes yet.</p>';
+            echo '<p class="dzn-academy-empty">This enrolment has no classes in its current Term.</p>';
             return;
         }
         echo '<div class="dzn-academy-classes"><table class="dzn-academy-class-table">';
-        echo '<caption class="screen-reader-text">Every class in this enrolment, earliest first.</caption>';
-        echo '<thead><tr><th scope="col">#</th><th scope="col">Class time</th><th scope="col">Status</th><th scope="col"><span class="screen-reader-text">Actions</span></th></tr></thead><tbody>';
+        echo '<caption class="screen-reader-text">Every class in the current Term, earliest first. Expand Details for schedule, attendance, absence, notification, Meet and recording evidence.</caption>';
+        echo '<thead><tr><th scope="col">#</th><th scope="col">Class time</th><th scope="col">Status</th><th scope="col">Evidence</th><th scope="col"><span class="screen-reader-text">Actions</span></th></tr></thead><tbody>';
         foreach ($classes as $class) self::classRow($class, $academyZone, $actions);
         echo '</tbody></table></div>';
     }
 
     /**
+     * One authoritative session as exactly one <tr> and one action cell.
+     *
      * @param array<string,mixed> $class
-     * @param array{absent?:bool,cancel?:bool,reschedule?:bool} $actions
+     * @param array{absent?:bool,cancel?:bool,reschedule?:bool,attendance?:bool} $actions
      */
     private static function classRow(array $class, string $academyZone, array $actions): void {
         $id = (int) ($class['lesson_id'] ?? 0);
@@ -1467,46 +1506,299 @@ TXT;
         $versionId = (int) ($class['schedule_version_id'] ?? 0);
         $assignmentId = (int) ($class['assignment_id'] ?? 0);
         $state = (string) ($class['state'] ?? '');
+        $detail = (array) ($class['detail'] ?? array());
+        $delivery = (array) ($detail['delivery'] ?? array());
 
-        echo '<tr>';
+        echo '<tr class="dzn-academy-class-row dzn-academy-class-row--' . esc_attr($statusKey) . '">';
         echo '<td data-label="#" class="dzn-academy-num">' . ($sequence > 0 ? esc_html((string) $sequence) : '<span class="dzn-academy-muted">—</span>') . '</td>';
-        echo '<td data-label="Class time">' . self::clocks((string) ($class['starts_at_utc'] ?? ''), array(array('Academy', $academyZone))) . '</td>';
-        echo '<td data-label="Status"><span class="dzn-academy-badge dzn-academy-badge--' . esc_attr($statusKey) . '">' . esc_html($statusLabel) . '</span></td>';
-        $actions_html = '';
+        echo '<td data-label="Class time">' . self::classTimeRange($class, $academyZone) . '</td>';
+        echo '<td data-label="Status"><span class="dzn-academy-badge dzn-academy-badge--' . esc_attr($statusKey) . '">' . esc_html($statusLabel) . '</span>';
+        if (!empty($delivery['available'])) {
+            echo '<span class="dzn-academy-sub">' . esc_html(self::deliveryLabel($delivery)) . '</span>';
+        }
+        echo '</td>';
+        echo '<td data-label="Evidence">' . self::classEvidence($class, $academyZone) . '</td>';
+        echo '<td data-label="Action" class="dzn-academy-action-cell">' . self::classActions($class, $actions, $label, $id, $versionId, $assignmentId, $state) . '</td>';
+        echo '</tr>';
+    }
+
+    /**
+     * The 12-session term-progress visual. Each indicator carries a visible mark and an
+     * accessible name; colour is never the only signal. Two rows of six are produced by the
+     * grid defined for .dzn-academy-progress.
+     *
+     * @param array<string,mixed> $row
+     */
+    private static function termProgressCell(array $row): void {
+        $progress = (array) ($row['term_progress'] ?? array());
+        $slots = (array) ($progress['slots'] ?? array());
+        echo '<td data-label="Term progress" class="dzn-academy-progress-cell">';
+        if (!$slots) {
+            echo '<span class="dzn-academy-muted">No Term yet</span>';
+        } else {
+            echo '<div class="dzn-academy-progress" role="group" aria-label="Term progress: ' . esc_attr((string) count($slots)) . ' sessions, each with a text status">';
+            foreach ($slots as $slot) {
+                $status = (string) ($slot['status'] ?? 'not_scheduled');
+                $aria = (string) ($slot['aria'] ?? '');
+                $mark = match ($status) {
+                    'completed' => '✓',
+                    'awaiting' => '!',
+                    'cancelled' => '×',
+                    'absent' => 'A',
+                    'rescheduled' => '↻',
+                    'not_funded' => '–',
+                    'scheduled' => '•',
+                    default => '·',
+                };
+                echo '<span class="dzn-academy-session dzn-academy-session--' . esc_attr($status) . '" role="img" aria-label="' . esc_attr($aria) . '" title="' . esc_attr($aria) . '">'
+                    . '<span class="dzn-academy-session__mark" aria-hidden="true">' . esc_html($mark) . '</span></span>';
+            }
+            echo '</div>';
+            $counts = (array) ($progress['counts'] ?? array());
+            $parts = array();
+            foreach (\Delnavazan\Platform\Core\Application\AcademyTermProgress::STATUS_LABELS as $key => $statusLabel) {
+                $parts[] = $statusLabel . ' ' . (int) ($counts[$key] ?? 0);
+            }
+            echo '<p class="dzn-academy-progress__legend">' . esc_html(implode(' · ', $parts)) . '</p>';
+            $funded = (int) ($progress['funded_sessions'] ?? 0);
+            $allocation = (int) ($progress['allocation'] ?? 0);
+            if ($funded < $allocation) {
+                echo '<span class="dzn-academy-sub">' . esc_html($funded . ' of ' . $allocation . ' sessions funded') . '</span>';
+            }
+        }
+        if ((string) ($row['renewal_caption'] ?? '') !== '') {
+            echo '<span class="dzn-academy-sub dzn-academy-progress__renewal">' . esc_html((string) $row['renewal_caption']) . '</span>';
+        }
+        echo '</td>';
+    }
+
+    /**
+     * @param array<string,mixed> $class
+     */
+    private static function classTimeRange(array $class, string $academyZone): string {
+        $start = (string) ($class['starts_at_utc'] ?? '');
+        $end = (string) ($class['ends_at_utc'] ?? '');
+        if ($start === '') return '<span class="dzn-academy-muted">Not scheduled</span>';
+        $html = '<div class="dzn-academy-times">';
+        $html .= self::rangeInZone($start, $end, $academyZone, 'Academy');
+        $zone = trim((string) ($class['timezone'] ?? ''));
+        if ($zone !== '' && $zone !== $academyZone) $html .= self::rangeInZone($start, $end, $zone, 'Local');
+        return $html . '</div>';
+    }
+
+    private static function rangeInZone(string $startUtc, string $endUtc, string $zone, string $label): string {
+        try {
+            $start = (new \DateTimeImmutable($startUtc, new \DateTimeZone('UTC')))->setTimezone(new \DateTimeZone($zone));
+            $end = $endUtc !== '' ? (new \DateTimeImmutable($endUtc, new \DateTimeZone('UTC')))->setTimezone(new \DateTimeZone($zone)) : null;
+        } catch (\Throwable) {
+            return '<span class="dzn-academy-time"><span class="dzn-academy-time__label">' . esc_html($label) . '</span><span class="dzn-academy-time__value">Not scheduled</span></span>';
+        }
+        $value = $start->format('D, M j · H:i');
+        if ($end !== null) {
+            $value .= $start->format('Y-m-d') === $end->format('Y-m-d')
+                ? '–' . $end->format('H:i')
+                : ' – ' . $end->format('D, M j · H:i');
+        }
+        return '<span class="dzn-academy-time"><span class="dzn-academy-time__label">' . esc_html($label) . '</span>'
+            . '<span class="dzn-academy-time__value"><time datetime="' . esc_attr($start->format(\DATE_ATOM)) . '">' . esc_html($value) . '</time> '
+            . '<span class="dzn-academy-time__zone">' . esc_html($zone) . '</span></span></span>';
+    }
+
+    /**
+     * Collapsible evidence for one class. It is inside the class row, so the list still has one
+     * populated row per authoritative session.
+     *
+     * @param array<string,mixed> $class
+     */
+    private static function classEvidence(array $class, string $academyZone): string {
+        $detail = (array) ($class['detail'] ?? array());
+        $schedule = (array) ($detail['schedule'] ?? array());
+        $meet = (array) ($detail['meet'] ?? array());
+        $calendar = (array) ($detail['calendar'] ?? array());
+        $attendance = (array) ($detail['attendance'] ?? array());
+        $delivery = (array) ($detail['delivery'] ?? array());
+        $recording = (array) ($detail['recording'] ?? array());
+        $notifications = (array) ($detail['notifications'] ?? array());
+        $unavailable = (array) ($detail['unavailable'] ?? array());
+
+        $rows = array();
+        $minutes = (int) ($schedule['duration_minutes'] ?? 0);
+        $scheduleText = $minutes > 0 ? 'Scheduled ' . $minutes . ' minutes' : 'Schedule duration not recorded';
+        if ((int) ($schedule['version_count'] ?? 0) > 1) $scheduleText .= ' · current occurrence is version ' . (int) $schedule['version_count'];
+        if (!empty($schedule['local_date'])) {
+            $scheduleText .= ' · local ' . (string) $schedule['local_date'] . ' ' . substr((string) $schedule['local_time'], 0, 5)
+                . ((string) ($schedule['timezone'] ?? '') !== '' ? ' (' . (string) $schedule['timezone'] . ')' : '');
+        }
+        if (!empty($schedule['historical'])) $scheduleText .= ' · historical occurrence version ' . (int) ($schedule['schedule_version_id'] ?? 0);
+        $rows[] = array('Schedule', $scheduleText);
+
+        $meetText = (string) ($meet['label'] ?? 'No Meet room recorded');
+        if (!empty($meet['link_recorded'])) $meetText .= ' · join link recorded';
+        if ((string) ($meet['cohost_state'] ?? '') !== '') $meetText .= ' · co-host ' . (string) $meet['cohost_state'];
+        $rows[] = array('Meet', $meetText);
+        $calendarText = (string) ($calendar['label'] ?? 'No calendar projection recorded');
+        if (!empty($calendar['active'])) $calendarText .= ' · active mapping';
+        $rows[] = array('Calendar', $calendarText);
+
+        if (empty($notifications['available'])) {
+            $rows[] = array('Notifications', 'Notification evidence unavailable.');
+        } else {
+            $summary = (array) ($notifications['summary'] ?? array());
+            $bits = array();
+            foreach ($summary as $state => $count) {
+                $bits[] = str_replace('_', ' ', (string) $state) . ' ' . (int) $count;
+            }
+            $notificationText = $bits ? implode(' · ', $bits) : 'No class notification evidence.';
+            $recent = array_slice((array) ($notifications['rows'] ?? array()), 0, 3);
+            foreach ($recent as $row) {
+                $notificationText .= ' · ' . (string) ($row['event_key'] ?? 'event') . ' ' . (string) ($row['audience'] ?? '') . ' ' . (string) ($row['state'] ?? '');
+            }
+            $rows[] = array('Notifications', $notificationText);
+        }
+
+        $claims = (array) ($attendance['claims'] ?? array());
+        $absenceClaims = array_values(array_filter($claims, static fn(array $claim): bool => !empty($claim['is_absence'])));
+        $attendanceClaims = array_values(array_filter($claims, static fn(array $claim): bool => empty($claim['is_absence'])));
+        $historicalAttendance = !empty($attendance['historical']);
+        if (empty($attendance['permitted'])) {
+            $rows[] = array('Absence request', 'Attendance evidence requires the attendance review permission.');
+            $rows[] = array('Attendance', 'Attendance evidence requires the attendance review permission.');
+        } elseif (empty($attendance['available'])) {
+            $rows[] = array('Absence request', (string) ($attendance['reason'] ?? '') === 'no_case' ? 'No attendance case recorded for this class.' : 'Absence evidence unavailable.');
+            $rows[] = array('Attendance', (string) ($attendance['reason'] ?? '') === 'no_case' ? 'No attendance case recorded for this class.' : 'Attendance evidence unavailable.');
+        } else {
+            if (!$absenceClaims) {
+                $rows[] = array('Absence request', 'No absence request recorded.');
+            } else {
+                $claimBits = array();
+                foreach (array_slice($absenceClaims, 0, 4) as $claim) {
+                    $claimBits[] = trim((string) ($claim['label'] ?? 'Absence request') . ' ' . (string) ($claim['observed_at'] ?? ''));
+                }
+                $rows[] = array('Absence request', implode(' · ', $claimBits));
+            }
+            $attendanceText = 'Case ' . ((string) ($attendance['status'] ?? '') !== '' ? (string) $attendance['status'] : 'not recorded')
+                . ' · source ' . (string) ($attendance['source'] ?? 'none')
+                . ' · ' . (!empty($attendance['verified']) ? 'verified delivered' : 'not verified as delivered')
+                . ((int) ($attendance['qualifying_seconds'] ?? 0) > 0 ? ' · qualifying ' . self::duration((int) $attendance['qualifying_seconds']) : '');
+            if ($historicalAttendance) {
+                $attendanceText .= ' · historical occurrence version ' . (int) ($attendance['schedule_version_id'] ?? 0)
+                    . ((string) ($attendance['historical_case_state'] ?? '') !== '' ? ' · historical case ' . (string) $attendance['historical_case_state'] : '');
+            }
+            $rows[] = array('Attendance', $attendanceText);
+            if (!$attendanceClaims) {
+                $rows[] = array('Attendance evidence', 'No attendance confirmation recorded.');
+            } else {
+                $claimBits = array();
+                foreach (array_slice($attendanceClaims, 0, 4) as $claim) {
+                    $claimBits[] = trim((string) ($claim['label'] ?? 'Attendance evidence') . ' ' . (string) ($claim['observed_at'] ?? ''));
+                }
+                $rows[] = array('Attendance evidence', implode(' · ', $claimBits));
+            }
+            $intervals = (array) ($attendance['intervals'] ?? array());
+            if ($intervals) {
+                $intervalBits = array();
+                foreach (array_slice($intervals, 0, 6) as $interval) {
+                    $intervalBits[] = (string) ($interval['role'] ?? 'participant') . ' join ' . (string) ($interval['join_at_utc'] ?? '—')
+                        . ' leave ' . (string) ($interval['leave_at_utc'] ?? '—');
+                }
+                $rows[] = array('Join / leave', implode(' · ', $intervalBits));
+            }
+        }
+
+        if (empty($delivery['permitted'])) {
+            $rows[] = array('Delivery', 'Delivery evidence requires the delivery permission.');
+        } elseif (empty($delivery['available'])) {
+            $rows[] = array('Delivery', 'No canonical delivery outcome recorded.');
+        } else {
+            $deliveryText = self::deliveryLabel($delivery);
+            if (!empty($delivery['historical'])) $deliveryText .= ' · historical occurrence';
+            $rows[] = array('Delivery', $deliveryText);
+        }
+
+        if (empty($recording['permitted'])) {
+            $rows[] = array('Recording', 'Recording evidence is not available to your role.');
+        } elseif (empty($recording['present'])) {
+            $rows[] = array('Recording', 'No recording recorded for this class.');
+        } else {
+            $recordingText = (string) ($recording['label'] ?? 'Recording state unavailable');
+            if ((int) ($recording['duration_ms'] ?? 0) > 0) $recordingText .= ' · ' . self::duration((int) intdiv((int) $recording['duration_ms'], 1000));
+            if (empty($recording['playback_available'])) $recordingText .= ' · playback not available';
+            if (!empty($recording['historical'])) $recordingText .= ' · historical occurrence version ' . (int) ($recording['schedule_version_id'] ?? 0);
+            $rows[] = array('Recording', $recordingText);
+        }
+
+        foreach ($unavailable as $source) {
+            $rows[] = array('Unavailable', ucfirst((string) $source) . ' evidence could not be read (integrity check failed).');
+        }
+
+        $html = '<details class="dzn-academy-class-detail"><summary>Details</summary><dl class="dzn-academy-class-evidence">';
+        foreach ($rows as [$term, $value]) {
+            $html .= '<dt>' . esc_html($term) . '</dt><dd>' . esc_html($value) . '</dd>';
+        }
+        return $html . '</dl></details>';
+    }
+
+    /** @param array<string,mixed> $delivery */
+    private static function deliveryLabel(array $delivery): string {
+        $outcome = (string) ($delivery['outcome'] ?? '');
+        $basis = (string) ($delivery['completion_basis'] ?? '');
+        if ($outcome === 'delivered') return !empty($delivery['verified']) ? 'Delivered attendance verified' : 'Delivered attendance recorded';
+        if ($outcome === 'student_no_show') return 'Student no-show recorded';
+        if ($outcome !== '') return 'Outcome: ' . $outcome;
+        if ($basis === 'presumed') return 'Completed from elapsed time; attendance not verified';
+        return 'No delivery outcome';
+    }
+
+    private static function duration(int $seconds): string {
+        return \Delnavazan\Platform\Core\Application\AcademyClassDetailReadService::formatDuration($seconds);
+    }
+
+    /**
+     * The one action cell for a class. Every button is gated by both the action capability and the
+     * class state the read model exposes; the server re-checks the capability regardless.
+     *
+     * @param array<string,mixed> $class
+     * @param array{absent?:bool,cancel?:bool,reschedule?:bool,attendance?:bool} $actions
+     */
+    private static function classActions(array $class, array $actions, string $label, int $id, int $versionId, int $assignmentId, string $state): string {
+        $html = '';
         if (!empty($actions['absent']) && !empty($class['can_absent'])) {
-            $actions_html .= '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-academy-action">';
-            $actions_html .= '<input type="hidden" name="action" value="' . esc_attr(AcademyTabController::ACTION) . '">';
-            $actions_html .= '<input type="hidden" name="operation" value="class_absent">';
-            $actions_html .= '<input type="hidden" name="class_id" value="' . esc_attr((string) $id) . '">';
-            $actions_html .= '<input type="hidden" name="lesson_state" value="' . esc_attr($state) . '">';
-            $actions_html .= wp_nonce_field(AcademyTabController::ACTION, '_wpnonce', true, false);
-            $actions_html .= '<button type="submit" class="button button-small" aria-label="' . esc_attr('Mark ' . $label . ' absent for the Student') . '">Absent</button>';
-            $actions_html .= '</form>';
+            $html .= '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-academy-action">';
+            $html .= '<input type="hidden" name="action" value="' . esc_attr(AcademyTabController::ACTION) . '">';
+            $html .= '<input type="hidden" name="operation" value="class_absent">';
+            $html .= '<input type="hidden" name="class_id" value="' . esc_attr((string) $id) . '">';
+            $html .= '<input type="hidden" name="lesson_state" value="' . esc_attr($state) . '">';
+            $html .= wp_nonce_field(AcademyTabController::ACTION, '_wpnonce', true, false);
+            $html .= '<button type="submit" class="button button-small" aria-label="' . esc_attr('Mark ' . $label . ' absent for the Student') . '">Absent</button>';
+            $html .= '</form>';
+        }
+        if (!empty($actions['attendance']) && !empty($class['can_change_attendance'])) {
+            $html .= '<button type="button" class="button button-small" data-dzn-academy-open="class-attendance"'
+                . ' data-class-id="' . esc_attr((string) $id) . '"'
+                . ' data-schedule-version-id="' . esc_attr((string) $versionId) . '"'
+                . ' data-class-label="' . esc_attr($label) . '"'
+                . ' aria-label="' . esc_attr('Change the attendance of ' . $label) . '">Change attendance</button>';
+        }
+        if (!empty($actions['reschedule']) && !empty($class['can_reschedule'])) {
+            $html .= '<button type="button" class="button button-small" data-dzn-academy-open="class-reschedule"'
+                . ' data-class-id="' . esc_attr((string) $id) . '"'
+                . ' data-schedule-version-id="' . esc_attr((string) $versionId) . '"'
+                . ' data-assignment-id="' . esc_attr((string) $assignmentId) . '"'
+                . ' data-start-utc="' . esc_attr((string) ($class['starts_at_utc'] ?? '')) . '"'
+                . ' data-default-zone="' . esc_attr(AcademyClock::identifier()) . '"'
+                . ' data-class-label="' . esc_attr($label) . '"'
+                . ' aria-label="' . esc_attr('Change the date and time of ' . $label) . '">Change time</button>';
         }
         if (!empty($actions['cancel']) && !empty($class['can_cancel'])) {
-            $actions_html .= '<button type="button" class="button button-small dzn-academy-button--danger" data-dzn-academy-open="class-cancel"'
+            $html .= '<button type="button" class="button button-small dzn-academy-button--danger" data-dzn-academy-open="class-cancel"'
                 . ' data-class-id="' . esc_attr((string) $id) . '"'
                 . ' data-schedule-version-id="' . esc_attr((string) $versionId) . '"'
                 . ' data-class-label="' . esc_attr($label) . '"'
                 . ' aria-label="' . esc_attr('Cancel ' . $label) . '">Cancel</button>';
         }
-        if (!empty($actions['reschedule']) && !empty($class['can_reschedule'])) {
-            $actions_html .= '<button type="button" class="button button-small" data-dzn-academy-open="class-reschedule"'
-                . ' data-class-id="' . esc_attr((string) $id) . '"'
-                . ' data-schedule-version-id="' . esc_attr((string) $versionId) . '"'
-                . ' data-assignment-id="' . esc_attr((string) $assignmentId) . '"'
-                . ' data-start-utc="' . esc_attr((string) ($class['starts_at_utc'] ?? '')) . '"'
-                . ' data-default-zone="' . esc_attr($academyZone) . '"'
-                . ' data-class-label="' . esc_attr($label) . '"'
-                . ' aria-label="' . esc_attr('Change the date and time of ' . $label) . '">Change time</button>';
-        }
-
-        echo '<tr>';
-        echo '<td data-label="#" class="dzn-academy-num">' . ($sequence > 0 ? esc_html((string) $sequence) : '<span class="dzn-academy-muted">—</span>') . '</td>';
-        echo '<td data-label="Class time">' . self::clocks((string) ($class['starts_at_utc'] ?? ''), array(array('Academy', $academyZone))) . '</td>';
-        echo '<td data-label="Status"><span class="dzn-academy-badge dzn-academy-badge--' . esc_attr($statusKey) . '">' . esc_html($statusLabel) . '</span></td>';
-        echo '<td data-label="Action" class="dzn-academy-action-cell">' . ($actions_html !== '' ? '<div class="dzn-academy-actions">' . $actions_html . '</div>' : '<span class="dzn-academy-muted" aria-label="No action available">—</span>') . '</td>';
-        echo '</tr>';
+        return $html !== ''
+            ? '<div class="dzn-academy-actions">' . $html . '</div>'
+            : '<span class="dzn-academy-muted" aria-label="No action available">—</span>';
     }
 
     /**

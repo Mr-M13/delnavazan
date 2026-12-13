@@ -5876,6 +5876,28 @@ body.dzn-admin-page .dzn-coordination a.button-primary:focus-visible {
 .dzn-academy-class-table td { padding: 6px 8px; text-align: start; vertical-align: middle; border-bottom: 1px solid rgb(15 23 42 / 6%); font-size: 12px; }
 .dzn-academy-class-table th { color: var(--dzn-muted); font-size: 10px; letter-spacing: .05em; text-transform: uppercase; border-bottom-width: 1px; }
 .dzn-academy-class-table tbody tr:last-child td { border-bottom: 0; }
+/* Term progress: 12 indicators, two rows of six, each with a visible mark and a text status. */
+.dzn-academy-progress-cell { min-width: 230px; }
+.dzn-academy-progress { display: grid; grid-template-columns: repeat(6, 1.4rem); gap: 4px; justify-content: start; }
+.dzn-academy-session { display: inline-flex; align-items: center; justify-content: center; width: 1.4rem; height: 1.4rem; border: 1px solid var(--dzn-border); border-radius: 50%; font-size: 11px; font-weight: 800; line-height: 1; }
+.dzn-academy-session--completed { background: #ecfdf5; color: #065f46; border-color: #a7f3d0; }
+.dzn-academy-session--awaiting { background: #fffbeb; color: #92400e; border-color: #fcd34d; border-style: dashed; }
+.dzn-academy-session--cancelled { background: #fef2f2; color: #991b1b; border-color: #fca5a5; }
+.dzn-academy-session--absent { background: #fff7ed; color: #9a3412; border-color: #fdba74; border-width: 2px; }
+.dzn-academy-session--rescheduled { background: #eff6ff; color: #1d4ed8; border-color: #93c5fd; border-style: dotted; border-width: 2px; }
+.dzn-academy-session--not_funded { background: #f5f3ff; color: #5b21b6; border-color: #c4b5fd; border-style: double; border-width: 3px; }
+.dzn-academy-session--scheduled { background: #f8fafc; color: #334155; border-color: #cbd5e1; }
+.dzn-academy-session--not_scheduled { background: #f8fafc; color: #94a3b8; border-color: #e2e8f0; border-style: dotted; }
+.dzn-academy-progress__legend { margin: 4px 0 2px; max-width: 260px; color: var(--dzn-muted); font-size: 10px; line-height: 1.4; }
+.dzn-academy-progress__renewal { display: block; margin-top: 2px; }
+.dzn-academy-integrity { margin: 10px 0 0; padding: 8px 10px; border-inline-start: 3px solid #b45309; background: #fffbeb; color: #6b3f0b; font-size: 12px; }
+.dzn-academy-action-cell .dzn-academy-integrity--inline { display: block; max-width: 190px; margin: 4px 0 0; padding: 4px 6px; border-inline-start-width: 2px; font-size: 10px; line-height: 1.35; white-space: normal; }
+.dzn-academy-class-detail { margin-top: 2px; }
+.dzn-academy-class-detail > summary { cursor: pointer; color: var(--dzn-teal); font-weight: 650; font-size: 11px; }
+.dzn-academy-class-evidence { display: grid; grid-template-columns: max-content minmax(140px, 1fr); gap: 2px 10px; margin: 6px 0 0; font-size: 11px; }
+.dzn-academy-class-evidence dt { color: var(--dzn-muted); font-weight: 650; }
+.dzn-academy-class-evidence dd { margin: 0; }
+.dzn-academy-class-row--cancelled td { color: var(--dzn-muted); }
 .dzn-academy-empty { margin: 0; padding: 20px; color: var(--dzn-muted); }
 .dzn-academy-action-cell { width: 1%; white-space: nowrap; }
 .dzn-academy-action { margin: 0; }

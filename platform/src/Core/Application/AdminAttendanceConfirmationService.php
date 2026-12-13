@@ -21,8 +21,7 @@ final class AdminAttendanceConfirmationService {
         if ($reference === '' || strlen($reference) > 191 || preg_match('/[\x00-\x1F\x7F]/', $reference) === 1) {
             throw new \InvalidArgumentException('attendance_evidence_reference_required');
         }
-        $observedAt = trim((string) ($input['observed_at'] ?? gmdate('Y-m-d H:i:s')));
-        if (!CanonicalAttendanceValidator::utc($observedAt)) throw new \InvalidArgumentException('attendance_observed_at_invalid');
+        $observedInput = trim((string) ($input['observed_at'] ?? ''));
         $channel = (string) ($input['evidence_channel'] ?? 'staff_record');
         if (!in_array($channel, array('staff_record', 'authenticated_platform', 'document_reference'), true)) {
             throw new \InvalidArgumentException('attendance_evidence_channel_invalid');
@@ -30,17 +29,40 @@ final class AdminAttendanceConfirmationService {
         $key = trim($rawKey);
         if ($key === '') throw new \InvalidArgumentException('attendance_command_key_required');
 
-        // Refuse a future occurrence before the claim is committed. Without this
-        // preflight, submitClaim() commits a durable case and the later adjudication
-        // refuses an occurrence that has not started, leaving a misleading case.
+        // Refuse anything that is not the exact applicable canonical occurrence before the claim
+        // is committed. The claim is separate durable evidence, so a future or in-progress class
+        // must be refused here: submitClaim() would otherwise commit a case and the later
+        // adjudication would leave a misleading pending case behind.
         global $wpdb;
         $schedule = $wpdb->get_row($wpdb->prepare(
-            "SELECT starts_at_utc FROM {$wpdb->prefix}dzn_canonical_lesson_schedule_versions WHERE id=%d AND lesson_id=%d AND applicable_slot=1 LIMIT 1",
+            "SELECT v.applicable_slot,v.superseded_at,v.starts_at_utc,v.ends_at_utc,
+                    l.record_model AS lesson_model,l.archived_at
+               FROM {$wpdb->prefix}dzn_canonical_lesson_schedule_versions v
+               INNER JOIN {$wpdb->prefix}dzn_lessons l ON l.id=v.lesson_id
+              WHERE v.id=%d AND v.lesson_id=%d
+              LIMIT 1",
             $scheduleVersionId,
             $lessonId
         ));
-        if (!$schedule || trim((string) $schedule->starts_at_utc) === '') throw new \InvalidArgumentException('canonical_occurrence_required');
-        if ((string) $schedule->starts_at_utc > gmdate('Y-m-d H:i:s')) throw new \InvalidArgumentException('occurrence_not_started');
+        if (!$schedule) throw new \InvalidArgumentException('canonical_occurrence_required');
+        if ((string) ($schedule->lesson_model ?? '') !== 'canonical_term_lesson_v1' || $schedule->archived_at !== null) {
+            throw new \InvalidArgumentException('canonical_occurrence_required');
+        }
+        if ((int) ($schedule->applicable_slot ?? 0) !== 1 || $schedule->superseded_at !== null) {
+            throw new \InvalidArgumentException('stale_schedule_version');
+        }
+        $startsAt = trim((string) ($schedule->starts_at_utc ?? ''));
+        $endsAt = trim((string) ($schedule->ends_at_utc ?? ''));
+        if ($startsAt === '' || $endsAt === '') throw new \InvalidArgumentException('canonical_occurrence_required');
+        $now = gmdate('Y-m-d H:i:s');
+        if ($startsAt > $now) throw new \InvalidArgumentException('occurrence_not_started');
+        if ($endsAt > $now) throw new \InvalidArgumentException('occurrence_not_ended');
+
+        // The default observation instant is the occurrence end, a stable canonical fact. A retry
+        // after a lost response therefore sends the same canonical payload and replays the claim
+        // instead of recording a second piece of evidence in a later second.
+        $observedAt = $observedInput !== '' ? $observedInput : $endsAt;
+        if (!CanonicalAttendanceValidator::utc($observedAt)) throw new \InvalidArgumentException('attendance_observed_at_invalid');
 
         $intake = new CanonicalAttendanceIntakeService();
         $claim = $intake->submitClaim($lessonId, $scheduleVersionId, array(

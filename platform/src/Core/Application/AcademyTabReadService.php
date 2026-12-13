@@ -7,9 +7,9 @@ use Delnavazan\Platform\Core\Application\Finance\{GoldenHourCalculator,GoldenHou
  * Read-only projection for the Academy tab.
  *
  * The tab answers two questions from one place: which introductory lessons are in
- * flight, and which enrolments are running. It is deliberately self-contained: it
- * reads the current tables directly and shares no projection code with the Enrolment
- * desk or the Overview, so an Academy row can never disagree with a retired screen.
+ * flight, and which enrolments are running. It reads the current tables directly and
+ * composes the existing canonical attendance, delivery and recording reads for class
+ * evidence; it never writes and never re-derives an authority the command services own.
  *
  * A confirmed request appears in exactly one of Booked, Completed or Past, and a
  * converted request leaves the introduction ledger entirely so the Enrolments section
@@ -159,20 +159,44 @@ final class AcademyTabReadService {
         $ids = array_map(static fn(object $row): int => (int) $row->id, $rows);
         $terms = $this->currentTerms($ids);
         $termIds = array_map(static fn(array $term): int => (int) $term['id'], array_values($terms));
-        $counts = $this->termProgress($termIds);
+        $termLessons = $this->termLessons($termIds);
+        $funding = $this->termFunding($termIds);
+        $history = $this->termHistory($ids);
         $imports = $this->importedProgress($ids);
-        $next = $this->nextClasses($ids);
-        $classes = $this->classesForEnrolments($ids);
+        $next = $this->nextClasses($ids, $terms);
+        $classComposition = $this->classesForEnrolments($ids, $terms);
+        $classes = $classComposition['classes'];
+        $integrity = $classComposition['integrity'];
+        $details = (new AcademyClassDetailReadService())->details(self::flattenClasses($classes));
+        $now = gmdate('Y-m-d H:i:s');
 
         $enrolments = array();
         foreach ($rows as $row) {
             $id = (int) $row->id;
             $term = $terms[$id] ?? null;
             $termId = $term === null ? 0 : (int) $term['id'];
-            $completed = $termId > 0 ? max((int) ($counts[$termId]['completed'] ?? 0), (int) ($imports[$id] ?? 0)) : (int) ($imports[$id] ?? 0);
+            $progress = $term === null
+                ? AcademyTermProgress::empty()
+                : AcademyTermProgress::compose(
+                    $term,
+                    $termLessons[$termId] ?? array(),
+                    $funding[$termId] ?? null,
+                    $now
+                );
+            $completed = $termId > 0 ? max((int) $progress['completed_lessons'], (int) ($imports[$id] ?? 0)) : (int) ($imports[$id] ?? 0);
+            $renewal = AcademyTermProgress::renewalCaption(
+                $term === null ? 0 : (int) ($term['sequence_number'] ?? 0),
+                $history[$id] ?? array()
+            );
+            $enrolmentClasses = $classes[$id] ?? array();
+            foreach ($enrolmentClasses as &$class) {
+                if (isset($details[(int) $class['lesson_id']])) $class['detail'] = $details[(int) $class['lesson_id']];
+            }
+            unset($class);
             $enrolments[] = array(
                 'enrolment_id' => $id,
                 'reference' => (string) ($row->reference_code ?? ''),
+                'record_model' => (string) ($row->record_model ?? ''),
                 'student_name' => self::personName(
                     (string) ($row->student_display_name ?? ''),
                     (string) ($row->student_first_name ?? ''),
@@ -198,11 +222,17 @@ final class AcademyTabReadService {
                 'class_total' => $term === null ? 0 : (int) ($term['lesson_allocation'] ?? 0),
                 'class_completed' => max(0, $completed),
                 'replacement_total' => $term === null ? 0 : (int) ($term['replacement_allowance'] ?? 0),
-                'replacement_used' => $termId > 0 ? (int) ($counts[$termId]['replacement'] ?? 0) : 0,
+                'replacement_used' => (int) ($progress['integrity']['replacement_lessons'] ?? 0),
+                'term_progress' => $progress,
+                'term_funded_sessions' => (int) $progress['funded_sessions'],
+                'renewal_count' => $term === null ? 0 : (int) $renewal['renewal_count'],
+                'renewal_caption' => $term === null ? '' : (string) $renewal['caption'],
+                'term_history' => $term === null ? array() : (array) $renewal['history'],
+                'integrity' => $integrity[$id] ?? array('stray_unscheduled' => 0, 'legacy_canonical_duplicates' => 0),
                 'next_class_utc' => $next[$id]['starts_at_utc'] ?? '',
                 'next_class_timezone' => $next[$id]['schedule_timezone'] ?? '',
                 'next_class_lesson_id' => $next[$id]['lesson_id'] ?? 0,
-                'classes' => $classes[$id] ?? array(),
+                'classes' => $enrolmentClasses,
             );
         }
         if ($sort !== '') $enrolments = AcademyTableSort::sort($enrolments, $sort, $direction, 'enrolment');
@@ -1133,34 +1163,126 @@ final class AcademyTabReadService {
     }
 
     /**
+     * The one session-progress composition for each Term.
+     *
+     * This replaces the earlier "completed OR lifecycle completed + replacement" aggregate with a
+     * single row set that the 12-session visual and the row count both consume. The formula is in
+     * AcademyTermProgress: canonical lifecycle state when present, legacy `status` otherwise, and
+     * the effective canonical delivery outcome for absence. It is not a second projection beside
+     * the Enrolment workspace's count; it is the Academy's read of the same lesson truth.
+     *
      * @param list<int> $termIds
-     * @return array<int,array{completed:int,replacement:int}>
+     * @return array<int,list<array<string,mixed>>>
      */
-    private function termProgress(array $termIds): array {
+    private function termLessons(array $termIds): array {
         global $wpdb;
         $p = $wpdb->prefix . 'dzn_';
         $ids = array_values(array_filter(array_unique($termIds), static fn(int $id): bool => $id > 0));
         if (!$ids) return array();
         $placeholders = implode(',', array_fill(0, count($ids), '%d'));
         $rows = $wpdb->get_results($wpdb->prepare(
-            "SELECT term_id,
-                    SUM(CASE WHEN lesson_type='standard'
-                              AND (status='completed' OR lifecycle_state='completed') THEN 1 ELSE 0 END) completed,
-                    SUM(CASE WHEN lesson_type='replacement'
-                              AND COALESCE(lifecycle_state,status)<>'cancelled' THEN 1 ELSE 0 END) replacement
-               FROM {$p}lessons
-              WHERE archived_at IS NULL AND term_id IN ({$placeholders})
-              GROUP BY term_id",
+            "SELECT l.id lesson_id,l.term_id,l.lesson_type,l.lifecycle_state,l.status,
+                    COALESCE(l.canonical_sequence,l.sequence_number,0) sequence,
+                    o.outcome_code,o.attendance_state,o.delivery_state,
+                    sv.starts_at_utc,sv.ends_at_utc,sv.local_wall_date,sv.local_wall_time,sv.schedule_timezone,sv.duration_minutes,
+                    lsv.starts_at_utc legacy_starts_at_utc,lsv.ends_at_utc legacy_ends_at_utc,
+                    lsv.local_wall_date legacy_local_wall_date,lsv.local_wall_time legacy_local_wall_time,
+                    lsv.schedule_timezone legacy_schedule_timezone,
+                    (SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_versions v2 WHERE v2.lesson_id=l.id) canonical_version_count,
+                    (SELECT COUNT(*) FROM {$p}lesson_schedule_versions v3 WHERE v3.lesson_id=l.id) legacy_version_count
+               FROM {$p}lessons l
+               LEFT JOIN {$p}canonical_lesson_delivery_outcomes o
+                      ON o.lesson_id=l.id AND o.applicable_slot=1
+               LEFT JOIN {$p}canonical_lesson_schedule_versions sv
+                      ON sv.lesson_id=l.id AND sv.applicable_slot=1 AND sv.superseded_at IS NULL
+               LEFT JOIN {$p}lesson_schedule_versions lsv
+                      ON lsv.id=l.current_schedule_version_id AND lsv.superseded_at IS NULL
+              WHERE l.archived_at IS NULL AND l.term_id IN ({$placeholders})
+              ORDER BY l.term_id,l.canonical_sequence,l.sequence_number,l.id",
             ...$ids
         )) ?: array();
-        $counts = array();
+        $lessons = array();
         foreach ($rows as $row) {
-            $counts[(int) $row->term_id] = array(
-                'completed' => (int) $row->completed,
-                'replacement' => (int) $row->replacement,
+            $state = trim((string) ($row->lifecycle_state ?? ''));
+            if ($state === '') $state = (string) ($row->status ?? '');
+            $starts = trim((string) ($row->starts_at_utc ?? ''));
+            if ($starts === '') $starts = trim((string) ($row->legacy_starts_at_utc ?? ''));
+            $ends = trim((string) ($row->ends_at_utc ?? ''));
+            if ($ends === '') $ends = trim((string) ($row->legacy_ends_at_utc ?? ''));
+            $localDate = trim((string) ($row->local_wall_date ?? ''));
+            if ($localDate === '') $localDate = trim((string) ($row->legacy_local_wall_date ?? ''));
+            $localTime = trim((string) ($row->local_wall_time ?? ''));
+            if ($localTime === '') $localTime = trim((string) ($row->legacy_local_wall_time ?? ''));
+            $zone = trim((string) ($row->schedule_timezone ?? ''));
+            if ($zone === '') $zone = trim((string) ($row->legacy_schedule_timezone ?? ''));
+            $versionCount = (int) ($row->canonical_version_count ?? 0) > 0
+                ? (int) $row->canonical_version_count
+                : (int) ($row->legacy_version_count ?? 0);
+            $lessons[(int) $row->term_id][] = array(
+                'lesson_id' => (int) $row->lesson_id,
+                'lesson_type' => (string) ($row->lesson_type ?? 'standard'),
+                'state' => $state,
+                'status' => (string) ($row->status ?? ''),
+                'sequence' => (int) ($row->sequence ?? 0),
+                'outcome_code' => (string) ($row->outcome_code ?? ''),
+                'attendance_state' => (string) ($row->attendance_state ?? ''),
+                'delivery_state' => (string) ($row->delivery_state ?? ''),
+                'starts_at_utc' => $starts,
+                'ends_at_utc' => $ends,
+                'local_date' => $localDate,
+                'local_time' => $localTime,
+                'timezone' => $zone,
+                'version_count' => $versionCount,
             );
         }
-        return $counts;
+        return $lessons;
+    }
+
+    /**
+     * The existing commercial funding authority, read per Term. `null` means "no funding plan",
+     * which preserves the academic allocation exactly as the lesson issuance guard does.
+     *
+     * @param list<int> $termIds
+     * @return array<int,?int>
+     */
+    private function termFunding(array $termIds): array {
+        $funding = array();
+        foreach (array_values(array_filter(array_unique($termIds), static fn(int $id): bool => $id > 0)) as $termId) {
+            $funding[$termId] = CommercialTermFundingService::standardAllowance($termId);
+        }
+        return $funding;
+    }
+
+    /**
+     * Every Term of each enrolment, newest sequence last, for the renewal caption and history.
+     * This is stored Term history, never a renewal automation state.
+     *
+     * @param list<int> $enrolmentIds
+     * @return array<int,list<array<string,string>>>
+     */
+    private function termHistory(array $enrolmentIds): array {
+        global $wpdb;
+        $p = $wpdb->prefix . 'dzn_';
+        $ids = array_values(array_filter(array_unique($enrolmentIds), static fn(int $id): bool => $id > 0));
+        if (!$ids) return array();
+        $placeholders = implode(',', array_fill(0, count($ids), '%d'));
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT enrolment_id,sequence_number,status,starts_at,ends_at
+               FROM {$p}terms
+              WHERE archived_at IS NULL AND enrolment_id IN ({$placeholders})
+              ORDER BY enrolment_id,sequence_number,id",
+            ...$ids
+        )) ?: array();
+        $history = array();
+        foreach ($rows as $row) {
+            $history[(int) $row->enrolment_id][] = array(
+                'sequence_number' => (int) $row->sequence_number,
+                'status' => (string) $row->status,
+                'starts_at' => (string) ($row->starts_at ?? ''),
+                'ends_at' => (string) ($row->ends_at ?? ''),
+            );
+        }
+        return $history;
     }
 
     /**
@@ -1196,37 +1318,69 @@ final class AcademyTabReadService {
     /**
      * The next scheduled class per enrolment across canonical and legacy schedules.
      *
+     * Both schedule truths can hold a current row for one lesson. The union is therefore deduped
+     * by lesson id with canonical preference before the next occurrence is chosen, and only the
+     * current Term's lessons can supply it. An older Term's future class never becomes "next".
+     *
      * @param list<int> $enrolmentIds
+     * @param array<int,array<string,mixed>> $terms
      * @return array<int,array{starts_at_utc:string,schedule_timezone:string,lesson_id:int}>
      */
-    private function nextClasses(array $enrolmentIds): array {
+    private function nextClasses(array $enrolmentIds, array $terms): array {
         global $wpdb;
         $p = $wpdb->prefix . 'dzn_';
         $ids = array_values(array_filter(array_unique($enrolmentIds), static fn(int $id): bool => $id > 0));
         if (!$ids) return array();
         $placeholders = implode(',', array_fill(0, count($ids), '%d'));
-        $sql = "SELECT l.enrolment_id,l.id lesson_id,sv.starts_at_utc,sv.schedule_timezone
+        // The canonical schedule is selected first, before the future/status filter. Selecting
+        // the next class from a raw union could let a legacy future row speak for a lesson whose
+        // canonical occurrence is already past; the legacy branch is therefore only for lessons
+        // with no canonical applicable version at all. The future/status filters run after the
+        // canonical choice, so a past canonical occurrence can never fall through to legacy.
+        $sql = "SELECT l.enrolment_id,l.id lesson_id,l.term_id,sv.starts_at_utc,sv.schedule_timezone,
+                       COALESCE(l.lifecycle_state,l.status) state,'canonical' source
                   FROM {$p}lessons l
                   INNER JOIN {$p}canonical_lesson_schedule_versions sv
-                          ON sv.lesson_id=l.id AND sv.superseded_at IS NULL
+                          ON sv.lesson_id=l.id AND sv.superseded_at IS NULL AND sv.applicable_slot=1
                  WHERE l.archived_at IS NULL AND l.enrolment_id IN ({$placeholders})
-                   AND sv.starts_at_utc>=UTC_TIMESTAMP()
-                   AND COALESCE(l.lifecycle_state,l.status) NOT IN ('cancelled')
                 UNION ALL
-                SELECT l.enrolment_id,l.id lesson_id,sv.starts_at_utc,sv.schedule_timezone
+                SELECT l.enrolment_id,l.id lesson_id,l.term_id,sv.starts_at_utc,sv.schedule_timezone,
+                       COALESCE(l.lifecycle_state,l.status) state,'legacy' source
                   FROM {$p}lessons l
                   INNER JOIN {$p}lesson_schedule_versions sv
-                          ON sv.lesson_id=l.id AND sv.superseded_at IS NULL
+                          ON sv.id=l.current_schedule_version_id AND sv.superseded_at IS NULL
                  WHERE l.archived_at IS NULL AND l.enrolment_id IN ({$placeholders})
-                   AND sv.starts_at_utc>=UTC_TIMESTAMP()
-                   AND COALESCE(l.lifecycle_state,l.status) NOT IN ('cancelled')
-                 ORDER BY starts_at_utc ASC";
+                   AND NOT EXISTS (SELECT 1 FROM {$p}canonical_lesson_schedule_versions cv
+                                    WHERE cv.lesson_id=l.id AND cv.applicable_slot=1 AND cv.superseded_at IS NULL)";
         $params = array_merge($ids, $ids);
         $rows = $wpdb->get_results($wpdb->prepare($sql, ...$params)) ?: array();
-        $next = array();
+        // Canonical wins for the same lesson; two schedule truths describe one occurrence.
+        $deduped = array();
         foreach ($rows as $row) {
-            $enrolmentId = (int) $row->enrolment_id;
-            if (isset($next[$enrolmentId])) continue;
+            $lessonId = (int) $row->lesson_id;
+            $rank = (string) $row->source === 'canonical' ? 0 : 1;
+            if (!isset($deduped[$lessonId]) || $rank < $deduped[$lessonId]['rank']) {
+                $deduped[$lessonId] = array(
+                    'rank' => $rank,
+                    'enrolment_id' => (int) $row->enrolment_id,
+                    'term_id' => (int) $row->term_id,
+                    'school' => $row,
+                );
+            }
+        }
+        $next = array();
+        $now = gmdate('Y-m-d H:i:s');
+        foreach ($deduped as $entry) {
+            $enrolmentId = (int) $entry['enrolment_id'];
+            $termId = (int) $entry['term_id'];
+            $currentTerm = (int) ($terms[$enrolmentId]['id'] ?? 0);
+            // Current-Term-only: a future class in an older Term is history, not the next class.
+            if ($currentTerm > 0 && $termId !== $currentTerm) continue;
+            if ($currentTerm < 1 && $termId > 0) continue;
+            $row = $entry['school'];
+            if (!in_array((string) ($row->state ?? ''), array('authorised', 'scheduled'), true)) continue;
+            if ((string) $row->starts_at_utc < $now) continue;
+            if (isset($next[$enrolmentId]) && (string) $next[$enrolmentId]['starts_at_utc'] <= (string) $row->starts_at_utc) continue;
             $next[$enrolmentId] = array(
                 'starts_at_utc' => (string) $row->starts_at_utc,
                 'schedule_timezone' => (string) ($row->schedule_timezone ?? ''),
@@ -1237,37 +1391,55 @@ final class AcademyTabReadService {
     }
 
     /**
-     * The classes of each enrolment, earliest first, with their current status.
+     * The classes of each enrolment's current Term, earliest first, with their current status.
      *
-     * The current start instant comes from the canonical schedule version when the lesson is a
-     * canonical Term lesson, and from the legacy schedule pointer otherwise. Absence is the
-     * recorded delivery outcome, never an inference from the clock.
+     * Current-Term-only was approved for the enrolment expansion. A `legacy_phase1` enrolment stays
+     * readable: it has no canonical Term, so its legacy lessons and legacy schedule pointer are
+     * shown. A lesson in an older Term is history and never appears here.
+     *
+     * Both schedule truths can describe one lesson; the row is deduped by lesson id with canonical
+     * preference. A current-Term lesson with no schedule in either truth is excluded from the list
+     * and counted as an integrity warning: it is neither invented as a session nor silently
+     * presented as scheduled.
      *
      * @param list<int> $enrolmentIds
-     * @return array<int,list<array<string,mixed>>>
+     * @param array<int,array<string,mixed>> $terms
+     * @return array{classes:array<int,list<array<string,mixed>>>,integrity:array<int,array{stray_unscheduled:int,legacy_canonical_duplicates:int}>}
      */
-    private function classesForEnrolments(array $enrolmentIds): array {
+    private function classesForEnrolments(array $enrolmentIds, array $terms): array {
         global $wpdb;
         $p = $wpdb->prefix . 'dzn_';
         $ids = array_values(array_filter(array_unique($enrolmentIds), static fn(int $id): bool => $id > 0));
-        if (!$ids) return array();
+        if (!$ids) return array('classes' => array(), 'integrity' => array());
         $placeholders = implode(',', array_fill(0, count($ids), '%d'));
         $rows = $wpdb->get_results($wpdb->prepare(
-            "SELECT l.id,l.enrolment_id,l.lesson_type,l.lifecycle_state,l.status,l.record_model,
+            "SELECT l.id,l.uid lesson_uid,l.enrolment_id,l.term_id,l.lesson_type,l.lifecycle_state,l.status,l.record_model,
                     l.canonical_sequence,l.sequence_number,l.teacher_assignment_id,l.current_schedule_version_id,
                     t.sequence_number term_sequence,
-                    sv.id schedule_version_id,sv.starts_at_utc,sv.local_wall_date,sv.local_wall_time,sv.schedule_timezone,
-                    lsv.id legacy_schedule_version_id,lsv.starts_at_utc legacy_starts_at_utc,
+                    sv.id schedule_version_id,sv.starts_at_utc,sv.ends_at_utc,sv.duration_minutes,
+                    sv.local_wall_date,sv.local_wall_time,sv.schedule_timezone,
+                    lsv.id legacy_schedule_version_id,lsv.starts_at_utc legacy_starts_at_utc,lsv.ends_at_utc legacy_ends_at_utc,
                     lsv.local_wall_date legacy_local_wall_date,lsv.local_wall_time legacy_local_wall_time,
                     lsv.schedule_timezone legacy_schedule_timezone,
+                    legacy_latest.id legacy_latest_version_id,legacy_latest.starts_at_utc legacy_latest_starts_at_utc,
+                    legacy_latest.ends_at_utc legacy_latest_ends_at_utc,legacy_latest.local_wall_date legacy_latest_local_wall_date,
+                    legacy_latest.local_wall_time legacy_latest_local_wall_time,legacy_latest.schedule_timezone legacy_latest_schedule_timezone,
+                    (SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_versions v2 WHERE v2.lesson_id=l.id) canonical_version_count,
+                    (SELECT COUNT(*) FROM {$p}lesson_schedule_versions v3 WHERE v3.lesson_id=l.id) legacy_version_count,
+                    latest.id latest_schedule_version_id,latest.starts_at_utc latest_starts_at_utc,latest.ends_at_utc latest_ends_at_utc,
+                    latest.local_wall_date latest_local_wall_date,latest.local_wall_time latest_local_wall_time,latest.schedule_timezone latest_schedule_timezone,
                     o.outcome_code,o.attendance_state,
                     ac.state attendance_case_state,ac.case_version attendance_case_version
                FROM {$p}lessons l
                LEFT JOIN {$p}terms t ON t.id=l.term_id
                LEFT JOIN {$p}canonical_lesson_schedule_versions sv
                       ON sv.lesson_id=l.id AND sv.applicable_slot=1 AND sv.superseded_at IS NULL
+               LEFT JOIN {$p}canonical_lesson_schedule_versions latest
+                      ON latest.id=(SELECT MAX(v4.id) FROM {$p}canonical_lesson_schedule_versions v4 WHERE v4.lesson_id=l.id)
                LEFT JOIN {$p}lesson_schedule_versions lsv
                       ON lsv.id=l.current_schedule_version_id AND lsv.superseded_at IS NULL
+               LEFT JOIN {$p}lesson_schedule_versions legacy_latest
+                      ON legacy_latest.id=(SELECT MAX(v5.id) FROM {$p}lesson_schedule_versions v5 WHERE v5.lesson_id=l.id)
                LEFT JOIN {$p}canonical_lesson_delivery_outcomes o
                       ON o.lesson_id=l.id AND o.applicable_slot=1
                LEFT JOIN {$p}canonical_attendance_cases ac
@@ -1280,12 +1452,58 @@ final class AcademyTabReadService {
 
         $now = gmdate('Y-m-d H:i:s');
         $classes = array();
+        $integrity = array();
+        $seen = array();
+        $canAttendance = AcademyClassCommandService::canChangeAttendance();
         foreach ($rows as $row) {
             $enrolmentId = (int) $row->enrolment_id;
+            $integrity[$enrolmentId] ??= array('stray_unscheduled' => 0, 'legacy_canonical_duplicates' => 0);
+            $termId = (int) ($row->term_id ?? 0);
+            $currentTerm = (int) ($terms[$enrolmentId]['id'] ?? 0);
+            // Current-Term-only. A legacy enrolment has no current Term and keeps its legacy rows.
+            if ($currentTerm > 0 && $termId !== $currentTerm) continue;
+            if ($currentTerm < 1 && $termId > 0) continue;
+            if (isset($seen[$enrolmentId][(int) $row->id])) {
+                $integrity[$enrolmentId]['legacy_canonical_duplicates']++;
+                continue;
+            }
+            $seen[$enrolmentId][(int) $row->id] = true;
+            // One lesson with both schedule truths is the same occurrence, deduped with canonical
+            // preference. The counter reports the deduped fact; it never becomes a second row.
+            if ((int) ($row->schedule_version_id ?? 0) > 0 && (int) ($row->legacy_schedule_version_id ?? 0) > 0) {
+                $integrity[$enrolmentId]['legacy_canonical_duplicates']++;
+            }
+            $hasSchedule = (int) ($row->schedule_version_id ?? 0) > 0
+                || (int) ($row->latest_schedule_version_id ?? 0) > 0
+                || (int) ($row->legacy_schedule_version_id ?? 0) > 0
+                || (int) ($row->legacy_latest_version_id ?? 0) > 0;
             $starts = trim((string) ($row->starts_at_utc ?? ''));
+            if ($starts === '') $starts = trim((string) ($row->latest_starts_at_utc ?? ''));
             if ($starts === '') $starts = trim((string) ($row->legacy_starts_at_utc ?? ''));
+            if ($starts === '') $starts = trim((string) ($row->legacy_latest_starts_at_utc ?? ''));
+            $ends = trim((string) ($row->ends_at_utc ?? ''));
+            if ($ends === '') $ends = trim((string) ($row->latest_ends_at_utc ?? ''));
+            if ($ends === '') $ends = trim((string) ($row->legacy_ends_at_utc ?? ''));
+            if ($ends === '') $ends = trim((string) ($row->legacy_latest_ends_at_utc ?? ''));
             $zone = trim((string) ($row->schedule_timezone ?? ''));
+            if ($zone === '') $zone = trim((string) ($row->latest_schedule_timezone ?? ''));
             if ($zone === '') $zone = trim((string) ($row->legacy_schedule_timezone ?? ''));
+            if ($zone === '') $zone = trim((string) ($row->legacy_latest_schedule_timezone ?? ''));
+            $localDate = trim((string) ($row->local_wall_date ?? ''));
+            if ($localDate === '') $localDate = trim((string) ($row->latest_local_wall_date ?? ''));
+            if ($localDate === '') $localDate = trim((string) ($row->legacy_local_wall_date ?? ''));
+            if ($localDate === '') $localDate = trim((string) ($row->legacy_latest_local_wall_date ?? ''));
+            $localTime = trim((string) ($row->local_wall_time ?? ''));
+            if ($localTime === '') $localTime = trim((string) ($row->latest_local_wall_time ?? ''));
+            if ($localTime === '') $localTime = trim((string) ($row->legacy_local_wall_time ?? ''));
+            if ($localTime === '') $localTime = trim((string) ($row->legacy_latest_local_wall_time ?? ''));
+            if (!$hasSchedule || $starts === '') {
+                // A lesson with no schedule row at all is a stray integrity fact, never a class.
+                // A completed or cancelled lesson whose occurrence was released keeps its latest
+                // historical version for display; it is not stray and no action targets it.
+                $integrity[$enrolmentId]['stray_unscheduled']++;
+                continue;
+            }
             $state = (string) ($row->lifecycle_state ?? '');
             if ($state === '') $state = (string) ($row->status ?? '');
             $outcome = (string) ($row->outcome_code ?? '');
@@ -1294,16 +1512,40 @@ final class AcademyTabReadService {
             $authorised = $canonical && $state === 'authorised';
             $ended = $starts !== '' && $starts < $now;
             $statusKey = self::classStatus($state, $attendance, $outcome, $starts, $now);
-            $scheduleVersionId = (int) (($row->schedule_version_id ?? 0) ?: ($row->legacy_schedule_version_id ?? 0));
+            // The action version is the authority the command may act on: the canonical applicable
+            // version for a canonical lesson, or the current legacy pointer for a legacy lesson.
+            // A historical version is never actionable.
+            $scheduleVersionId = $canonical
+                ? (int) ($row->schedule_version_id ?? 0)
+                : (int) ($row->legacy_schedule_version_id ?? 0);
+            // Evidence is bound to the exact occurrence shown for this class. The applicable
+            // version is current; the latest historical version is shown for a completed/cancelled
+            // released occurrence and is labelled historical by the detail read.
+            $evidenceScheduleVersionId = (int) ($row->schedule_version_id ?? 0);
+            if ($evidenceScheduleVersionId < 1) $evidenceScheduleVersionId = (int) ($row->latest_schedule_version_id ?? 0);
+            if ($evidenceScheduleVersionId < 1) $evidenceScheduleVersionId = (int) ($row->legacy_schedule_version_id ?? 0);
+            if ($evidenceScheduleVersionId < 1) $evidenceScheduleVersionId = (int) ($row->legacy_latest_version_id ?? 0);
+            $scheduleHistorical = $evidenceScheduleVersionId > 0 && $scheduleVersionId < 1;
             $actions = self::classActions($authorised, $ended, $scheduleVersionId);
             $classes[$enrolmentId][] = array(
                 'lesson_id' => (int) $row->id,
+                'lesson_uid' => (string) ($row->lesson_uid ?? ''),
                 'lesson_type' => (string) ($row->lesson_type ?? ''),
                 'sequence' => (int) ($row->canonical_sequence ?: $row->sequence_number ?: 0),
                 'term_sequence' => (int) ($row->term_sequence ?? 0),
                 'starts_at_utc' => $starts,
                 'schedule_timezone' => $zone,
+                'timezone' => $zone,
+                'ends_at_utc' => $ends,
+                'duration_minutes' => (int) ($row->duration_minutes ?? 0),
+                'local_date' => $localDate,
+                'local_time' => $localTime,
                 'schedule_version_id' => $scheduleVersionId,
+                'evidence_schedule_version_id' => $evidenceScheduleVersionId,
+                'schedule_historical' => $scheduleHistorical,
+                'version_count' => (int) ($row->canonical_version_count ?? 0) > 0
+                    ? (int) $row->canonical_version_count
+                    : (int) ($row->legacy_version_count ?? 0),
                 'assignment_id' => (int) ($row->teacher_assignment_id ?? 0),
                 'state' => $state,
                 'canonical' => $canonical,
@@ -1317,9 +1559,22 @@ final class AcademyTabReadService {
                 'can_absent' => $actions['absent'],
                 'can_cancel' => $actions['cancel'],
                 'can_reschedule' => $actions['reschedule'],
+                'can_change_attendance' => $canAttendance && $authorised && $ended && $scheduleVersionId > 0,
             );
         }
-        return $classes;
+        return array('classes' => $classes, 'integrity' => $integrity);
+    }
+
+    /**
+     * Flatten the per-enrolment classes for the batch detail read.
+     *
+     * @param array<int,list<array<string,mixed>>> $classes
+     * @return list<array<string,mixed>>
+     */
+    private static function flattenClasses(array $classes): array {
+        $flat = array();
+        foreach ($classes as $rows) foreach ($rows as $row) $flat[] = $row;
+        return $flat;
     }
 
     /**

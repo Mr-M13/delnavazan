@@ -11,10 +11,11 @@ use Delnavazan\Platform\Integrations\Payment\Stripe\StripeCheckoutAdapter;
  *
  * The rebook transaction must never expire a Checkout at the provider before the replacement has
  * committed: a later refusal would leave the original lesson alive but its payment page dead. This
- * preflight therefore performs provider reads only, before the transaction starts. A session whose
- * recorded provider expiry has passed is already not payable; an earlier open session is refused
- * unless the payment adapter reports it `expired` or `not_found`. Every unavailable or ambiguous
- * read refuses the rebook, and no method here writes local or provider state.
+ * preflight therefore performs provider reads only, before the transaction starts. A hosted attempt
+ * is refused unless the payment adapter reports it `expired` or `not_found`; a local timestamp that
+ * has passed is not evidence, and an unresolved `creating` attempt is never allowed to bypass the
+ * guard. Every unavailable or ambiguous read refuses the rebook, and no method here writes local or
+ * provider state.
  */
 final class IntroCheckoutRebookPreflight {
     public function __construct(
@@ -35,7 +36,6 @@ final class IntroCheckoutRebookPreflight {
     public function resolve(int $bookingRequestId, string $now): array {
         $none = array('eligible' => true, 'reason' => null, 'proof' => 'no_obligation', 'obligation_id' => 0, 'session_id' => 0, 'not_payable' => true);
         if ($bookingRequestId < 1) return $none;
-        $now = trim($now) !== '' ? trim($now) : gmdate('Y-m-d H:i:s');
         $obligation = $this->repository->obligationByBookingRequest($bookingRequestId);
         if ($obligation === null) {
             if ($this->repository->lastReadFailed()) throw new \RuntimeException('intro_rebook_read_failed');
@@ -56,15 +56,10 @@ final class IntroCheckoutRebookPreflight {
         if (!in_array((string) $session->state, array('creating', 'open'), true)) {
             return $this->refuse('intro_rebook_checkout_unverified', 'checkout_state_unknown', $obligationId, $sessionId);
         }
-        $expiresAt = trim((string) ($session->expires_at ?? ''));
-        if ($expiresAt !== '' && $expiresAt <= $now) {
-            // The provider recorded this expiry when the session was created; a session past it is
-            // no longer payable. This local fact avoids a provider call for an already-dead page.
-            return array('eligible' => true, 'reason' => null, 'proof' => 'recorded_expiry_passed', 'obligation_id' => $obligationId, 'session_id' => $sessionId, 'not_payable' => true);
-        }
         if ((string) $session->state === 'creating') {
-            // A session still being created has no readable provider status yet.
-            return $this->refuse('intro_rebook_checkout_unverified', 'checkout_creation_in_flight', $obligationId, $sessionId);
+            // A locally lapsed creation is still unresolved: it may have reached Stripe, and no
+            // provider status or reconciliation evidence exists yet. Never let a timestamp decide.
+            return $this->refuse('intro_rebook_checkout_active', 'checkout_creation_in_flight', $obligationId, $sessionId);
         }
         if (!is_object($this->stripe) || !method_exists($this->stripe, 'retrieve')) {
             return $this->refuse('intro_rebook_checkout_unverified', 'checkout_provider_unconfigured', $obligationId, $sessionId);

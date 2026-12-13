@@ -965,15 +965,16 @@ final class AcademyTabReadService {
     public static function goldenHour(GoldenHourPolicyService $policy, string $startsAtUtc, array &$cache = array(), string $endsAtUtc = ''): array {
         $start = trim($startsAtUtc);
         if ($start === '') return array('key' => 'not_scheduled', 'label' => 'Golden hour · not scheduled');
-        $day = substr($start, 0, 10);
-        if (!array_key_exists($day, $cache)) {
+        // Policy versions may change inside one UTC day. Cache by the class start instant so a
+        // later class never inherits an earlier class's resolved policy, and never the read time.
+        if (!array_key_exists($start, $cache)) {
             try {
-                $cache[$day] = $policy->effectiveBonusAt($start);
+                $cache[$start] = $policy->effectiveBonusAt($start);
             } catch (\Throwable) {
-                $cache[$day] = null;
+                $cache[$start] = null;
             }
         }
-        return self::goldenHourLabel((array) ($cache[$day] ?? array()), $start, $endsAtUtc);
+        return self::goldenHourLabel((array) ($cache[$start] ?? array()), $start, $endsAtUtc);
     }
 
     /**

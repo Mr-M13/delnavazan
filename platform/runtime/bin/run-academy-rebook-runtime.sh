@@ -84,6 +84,36 @@ if ! dzn_wp_env DZN_REBOOK_STAGE=live_independent_verify "DZN_REBOOK_LIVE_INDEPE
     exit 1
 fi
 
+cancel_container='/var/www/html/wp-content/uploads/dzn-rebook-cancel-race.json'
+cancel_host="$DZN_WP_DIR/wp-content/uploads/dzn-rebook-cancel-race.json"
+dzn_wp_env DZN_REBOOK_STAGE=rebook_cancel_setup "DZN_REBOOK_CANCEL_FILE=$cancel_container" -- eval-file "$plugin_root/tests/academy-rebook-runtime.php" --user=1
+[ -f "$cancel_host" ] || { echo 'Academy rebook runtime: rebook-versus-cancellation fixture missing'; exit 1; }
+dzn_wp_env DZN_REBOOK_STAGE=rebook_cancel_cancellation "DZN_REBOOK_CANCEL_FILE=$cancel_container" -- eval-file "$plugin_root/tests/academy-rebook-runtime.php" --user=1 >"$logs/rebook-cancel-cancellation.out" 2>&1 &
+cancel_pid=$!
+cancel_held=''
+for _ in $(seq 1 300); do
+    if [ -f "$cancel_host.cancel-held" ]; then cancel_held='1'; break; fi
+    sleep 0.05
+done
+if [ -z "$cancel_held" ]; then
+    echo 'Academy rebook runtime: cancellation never reached the Teacher root'
+    cat "$logs/rebook-cancel-cancellation.out" 2>/dev/null || true
+    wait "$cancel_pid" || true
+    exit 1
+fi
+dzn_wp_env DZN_REBOOK_STAGE=rebook_cancel_rebook "DZN_REBOOK_CANCEL_FILE=$cancel_container" -- eval-file "$plugin_root/tests/academy-rebook-runtime.php" --user=1 >"$logs/rebook-cancel-rebook.out" 2>&1 &
+cancel_rebook_pid=$!
+wait "$cancel_pid" || true
+wait "$cancel_rebook_pid" || true
+one="$(sed -n 's/^REBOOK_CANCEL_RESULT //p' "$logs/rebook-cancel-cancellation.out" | tail -1)"
+two="$(sed -n 's/^REBOOK_CANCEL_RESULT //p' "$logs/rebook-cancel-rebook.out" | tail -1)"
+[ -n "$one" ] && [ -n "$two" ] || { echo 'Academy rebook runtime: rebook-versus-cancellation result missing'; cat "$logs/rebook-cancel-cancellation.out" "$logs/rebook-cancel-rebook.out"; exit 1; }
+php -r '
+$a = json_decode((string) ($argv[1] ?? ""), true);
+if (!is_array($a) || ($a["actor"] ?? "") !== "cancellation" || ($a["state"] ?? "") !== "cancelled") { fwrite(STDERR, "cancellation did not commit the expected outcome\n"); exit(1); }
+' "$one"
+dzn_wp_env DZN_REBOOK_STAGE=rebook_cancel_verify "DZN_REBOOK_CANCEL_FILE=$cancel_container" -- eval-file "$plugin_root/tests/academy-rebook-runtime.php" --user=1
+
 payment_container='/var/www/html/wp-content/uploads/dzn-rebook-payment-race.json'
 payment_host="$DZN_WP_DIR/wp-content/uploads/dzn-rebook-payment-race.json"
 dzn_wp_env DZN_REBOOK_STAGE=payment_race_setup "DZN_REBOOK_PAYMENT_RACE_FILE=$payment_container" -- eval-file "$plugin_root/tests/academy-rebook-runtime.php" --user=1

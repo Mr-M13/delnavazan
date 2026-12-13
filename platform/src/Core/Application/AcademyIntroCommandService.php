@@ -676,18 +676,32 @@ final class AcademyIntroCommandService {
             $courseId = (int) ($observed->selected_intro_course_id ?? 0);
             if ($studentId < 1) throw new \InvalidArgumentException('Resolved Student required');
             if ($courseId < 1) throw new \InvalidArgumentException('The introduction has no selected instrument course to rebook');
+            $observedConfirmation = $this->originalRow(
+                "SELECT id,teacher_id FROM {$this->p}booking_request_confirmations
+                  WHERE booking_request_id=%d ORDER BY id DESC LIMIT 1",
+                array($requestId)
+            );
+            if (!$observedConfirmation) throw new \InvalidArgumentException('intro_rebook_not_eligible');
+            $originalTeacherId = (int) ($observedConfirmation->teacher_id ?? 0);
+            $rootTeacherIds = array_values(array_unique(array_filter(
+                array($originalTeacherId, $teacherId),
+                static fn(int $id): bool => $id > 0
+            )));
+            sort($rootTeacherIds, SORT_NUMERIC);
 
             if ($wpdb->query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED') === false
                 || $wpdb->query('START TRANSACTION') === false) {
                 throw new \RuntimeException('intro_rebook_transaction_start_failed');
             }
             try {
-                // Global order: Student root, then Teacher root, then the original rows. The target
-                // Teacher root is the contested resource for two independent rebooks, so acquiring
-                // it before the original rows prevents a cross-request lock cycle.
+                // Global order: Student root, then every relevant Teacher root in ascending order,
+                // then the original rows. Cancellation uses the same Student -> Teacher order, and
+                // the target/original Teacher roots are the contested resources for rebook versus
+                // cancellation, so no command can hold a row while waiting behind the other root.
                 $roots = new CanonicalLessonScheduleRepository();
                 $roots->ensureAndLockStudentRoot($studentId, $now, $actor);
-                $roots->ensureAndLockTeacherRoot($teacherId, $now, $actor);
+                do_action('dzn_academy_rebook_teacher_lock_waiting', $requestId, implode(',', $rootTeacherIds));
+                foreach ($rootTeacherIds as $rootTeacherId) $roots->ensureAndLockTeacherRoot($rootTeacherId, $now, $actor);
                 do_action('dzn_academy_rebook_transaction_started', $requestId, $teacherId);
 
                 // Re-read under the roots and prove the original did not change between the first
@@ -714,6 +728,12 @@ final class AcademyIntroCommandService {
                 // A rebook target always has a confirmation. Treat a failed/null read as a
                 // refusal before touching the payment link or any other original record.
                 if ($confirmation === null) throw new \InvalidArgumentException('intro_rebook_not_eligible');
+                if ((int) $confirmation->id !== (int) $observedConfirmation->id
+                    || (int) $confirmation->teacher_id !== $originalTeacherId) {
+                    // The Teacher root set was chosen from the preview; a changed confirmation
+                    // means those roots no longer cover the aggregate. Refuse before any write.
+                    throw new \RuntimeException('intro_rebook_original_changed');
+                }
                 $live = in_array((string) $confirmation->state, array('confirmed', 'awaiting_payment', 'pending_projection', 'retryable', 'awaiting_conference'), true)
                     && (string) $confirmation->starts_at_utc > $now;
 

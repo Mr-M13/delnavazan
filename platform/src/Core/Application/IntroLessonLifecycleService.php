@@ -101,10 +101,30 @@ final class IntroLessonLifecycleService {
                 if (!$withinTransaction) $repository->commit();
                 return $result;
             }
+            // Same root order as the Academy rebook and every other booking write: Student root,
+            // then Teacher root, then the aggregate rows. The unlocked preview only identifies the
+            // roots; every fact is re-read and re-verified after both roots are held.
+            $previewRequest = $repository->requestForRead($requestId);
+            if (!$previewRequest || $previewRequest->privacy_erased_at !== null) throw new \InvalidArgumentException('Introductory booking not found');
+            $previewConfirmation = $repository->confirmationForRequest($requestId);
+            if (!$previewConfirmation) throw new \InvalidArgumentException('intro_booking_confirmation_required');
+            $rootStudentId = (int) ($previewConfirmation->student_id ?? 0);
+            $rootTeacherId = (int) ($previewConfirmation->teacher_id ?? 0);
+            $rootActor = max(0, (int) get_current_user_id());
+            $rootNow = gmdate('Y-m-d H:i:s');
+            $schedules = new CanonicalLessonScheduleRepository();
+            if ($rootStudentId > 0) $schedules->ensureAndLockStudentRoot($rootStudentId, $rootNow, $rootActor);
+            if ($rootTeacherId > 0) $schedules->ensureAndLockTeacherRoot($rootTeacherId, $rootNow, $rootActor);
+            do_action('dzn_intro_cancellation_teacher_root_held', $requestId, $rootTeacherId);
+
             $request = $repository->requestForUpdate($requestId);
             if (!$request || $request->privacy_erased_at !== null) throw new \InvalidArgumentException('Introductory booking not found');
             $confirmation = $repository->confirmationForRequest($requestId, true);
             if (!$confirmation) throw new \InvalidArgumentException('intro_booking_confirmation_required');
+            if ((int) ($confirmation->student_id ?? 0) !== $rootStudentId
+                || (int) $confirmation->teacher_id !== $rootTeacherId) {
+                throw new \RuntimeException('Booking confirmation changed concurrently');
+            }
             [$actorId, $actorType] = $this->authorise($actorRole, $request, $confirmation, $verifiedStudentId);
             if ($expectedId > 0 && (int) $confirmation->id !== $expectedId) throw new \RuntimeException('Booking confirmation changed concurrently');
             if ($expectedVersion > 0 && (int) $confirmation->version !== $expectedVersion) throw new \RuntimeException('Booking confirmation changed concurrently');
@@ -152,8 +172,6 @@ final class IntroLessonLifecycleService {
             }
             $studentId = (int) ($confirmation->student_id ?? 0);
             if ($studentId < 1) throw new \InvalidArgumentException('Resolved Student required');
-            // Serialise cancellation with intake, acceptance and scheduling before releasing the slot.
-            (new CanonicalLessonScheduleRepository())->ensureAndLockStudentRoot($studentId, gmdate('Y-m-d H:i:s'), $actorId);
             $now = gmdate('Y-m-d H:i:s');
             $cancellationId = $repository->insertCancellation(array(
                 'uid' => \Delnavazan\Platform\Core\Support\Identifier::uid(),

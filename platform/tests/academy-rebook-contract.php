@@ -41,7 +41,8 @@ $require(!str_contains($introPayment, "closeActiveSession((int) \$obligation->id
 $require(str_contains($introPayment, 'obligationByBookingRequest($bookingRequestId, true)'), 'Paid vs pending must be decided under the payment row lock');
 $require(str_contains($introPayment, 'STATE_PAID') && str_contains($introPayment, 'STATE_REFUNDED') && str_contains($introPayment, 'intro_rebook_payment_exists'), 'A paid or refunded original must refuse rebook');
 $require(str_contains($introPayment, "'intro_payment_state_conflict'") && str_contains($introPayment, 'notifyUnreconciledPayment('), 'A late capture against a closed original must keep the existing reconciliation path');
-$require(str_contains($checkoutPreflight, '->retrieve(') && str_contains($checkoutPreflight, 'recorded_expiry_passed'), 'An open Checkout must be proved not payable by the existing provider read authority or its recorded expiry');
+$require(str_contains($checkoutPreflight, '->retrieve(') && !str_contains($checkoutPreflight, 'recorded_expiry_passed') && !str_contains($checkoutPreflight, 'expires_at'), 'An open Checkout must be proved not payable by the provider; a local timestamp is not evidence');
+$require(str_contains($checkoutPreflight, "state === 'creating'") && str_contains($checkoutPreflight, 'checkout_creation_in_flight'), 'An unresolved creating attempt must refuse rebook');
 $require(str_contains($checkoutPreflight, 'intro_rebook_checkout_active') && str_contains($checkoutPreflight, 'intro_rebook_checkout_unverified') && str_contains($checkoutPreflight, 'intro_rebook_payment_exists'), 'An open, unprovable or already-paid Checkout must refuse rebook');
 $require(!str_contains($checkoutPreflight, '->expire('), 'Rebook must never expire the original Checkout at the provider');
 $require(str_contains($introPayment, '$checkoutProof') && str_contains($introPayment, 'intro_rebook_checkout_active'), 'The payment close must accept only the preflight proof and refuse a changed session');
@@ -75,7 +76,12 @@ $require(str_contains($rebookBody, 'stopContinuationAsAdministratorWithinTransac
 $require(str_contains($rebookBody, 'expireWithinTransaction('), 'The unpaid plan must close inside the transaction');
 $require(str_contains($rebookBody, 'checkoutPreflight->resolve(') && str_contains($rebookBody, 'before the transaction starts'), 'The Checkout proof must be read before the rebook transaction starts');
 $require(str_contains($rebookBody, 'ensureAndLockTeacherRoot(') && str_contains($rebookBody, 'dzn_academy_rebook_transaction_started'), 'The target Teacher root must be acquired before the original rows for deterministic contention');
+$require(str_contains($rebookBody, 'rootTeacherIds') && str_contains($rebookBody, 'sort($rootTeacherIds, SORT_NUMERIC)') && str_contains($rebookBody, 'dzn_academy_rebook_teacher_lock_waiting'), 'Rebook must acquire the original and target Teacher roots in one deterministic order');
 $require(str_contains($rebookBody, 'originalRow(') && str_contains($rebookBody, 'intro_rebook_read_failed'), 'Original-side reads must distinguish SQL failure from an empty result');
+$cancelLockPos = strpos($cancel, 'ensureAndLockTeacherRoot(');
+$cancelRowPos = strpos($cancel, 'requestForUpdate(');
+$require($cancelLockPos !== false && $cancelRowPos !== false && $cancelLockPos < $cancelRowPos, 'Cancellation must take the Student and Teacher roots before the original request row');
+$require(str_contains($cancel, 'ensureAndLockStudentRoot(') && str_contains($cancel, 'dzn_intro_cancellation_teacher_root_held'), 'Cancellation must use the same Student-then-Teacher root order and expose the held Teacher root');
 $require(str_contains($rebookBody, 'closeForRebookWithinTransaction('), 'The original intro payment link must close inside the transaction');
 $require(str_contains($rebookBody, 'createWithinTransaction('), 'The replacement must be created inside the transaction');
 $require(str_contains($rebookBody, 'replayRebook('), 'A duplicate retry must replay the committed replacement');

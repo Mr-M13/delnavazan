@@ -22,6 +22,7 @@ $allowedStages = array(
     'independent_setup', 'independent_worker', 'independent_verify',
     'live_independent_setup', 'live_independent_worker', 'live_independent_verify',
     'payment_race_setup', 'payment_race_rebook', 'payment_race_payment', 'payment_race_verify',
+    'rebook_cancel_setup', 'rebook_cancel_cancellation', 'rebook_cancel_rebook', 'rebook_cancel_verify',
     'checkout_provider_regression',
 );
 if (!in_array($stage, $allowedStages, true)) {
@@ -34,7 +35,9 @@ if ($stage === 'runtime' && getenv('DZN_ACADEMY_REBOOK_RUNTIME') !== 'authority'
 }
 
 use Delnavazan\Platform\Core\Application\AcademyIntroCommandService;
+use Delnavazan\Platform\Core\Application\AcademyTabReadService;
 use Delnavazan\Platform\Core\Application\AdministratorIntroBookingService;
+use Delnavazan\Platform\Core\Application\IntroLessonLifecycleService;
 use Delnavazan\Platform\Core\Application\PostIntroSystemActor;
 use Delnavazan\Platform\Core\Application\CanonicalContinuationRule;
 use Delnavazan\Platform\Core\Application\Finance\Intro\IntroPaymentService;
@@ -161,6 +164,15 @@ function dzn_rebook_slot(int $offsetDays, string $time = '10:00'): array {
     );
 }
 
+/** @return array{local_date:string,local_start_time:string,timezone:string} */
+function dzn_rebook_absolute_slot(DateTimeImmutable $startUtc): array {
+    return array(
+        'local_date' => $startUtc->format('Y-m-d'),
+        'local_start_time' => $startUtc->format('H:i'),
+        'timezone' => 'UTC',
+    );
+}
+
 /** Create one original through the real administrator booking authority. */
 function dzn_rebook_original(int $studentId, int $courseId, int $teacherId, array $slot, string $label): array {
     global $p, $now, $suffix;
@@ -224,14 +236,19 @@ function dzn_rebook_pending_link(array $original): int {
     ));
 }
 
+/** The synthetic provider reference used by the injected read-only preflight in this runtime. */
+function dzn_rebook_test_reference(): string {
+    return 'cs_test_RebookRuntimeSynthetic';
+}
+
 /**
- * Seed one open Checkout session for a pending original obligation.
+ * Seed one active Checkout attempt for a pending original obligation.
  *
- * By default the recorded provider expiry is already past, so the rebook preflight can prove it is
- * no longer payable without contacting a provider in this offline runtime. A future expiry is used
- * only by the refusal regression.
+ * The provider digest matches the synthetic adapter used by `dzn_rebook_default_preflight()`. The
+ * local expiry is deliberately a timestamp only: the preflight must still ask the provider, and the
+ * regressions vary this value to prove it never bypasses the guard.
  */
-function dzn_rebook_active_session(int $obligationId, int $expiresInSeconds = -60): int {
+function dzn_rebook_active_session(int $obligationId, int $expiresInSeconds = -60, string $state = 'open'): int {
     global $p, $now;
     $obligation = $GLOBALS['wpdb']->get_row($GLOBALS['wpdb']->prepare(
         "SELECT * FROM {$p}intro_payment_obligations WHERE id=%d",
@@ -242,9 +259,9 @@ function dzn_rebook_active_session(int $obligationId, int $expiresInSeconds = -6
     return dzn_rebook_insert('intro_checkout_sessions', array(
         'uid' => dzn_rebook_uid('intro-session'), 'intro_obligation_id' => $obligationId,
         'student_id' => (int) $obligation->student_id, 'amount_minor' => (int) $obligation->amount_minor,
-        'currency' => (string) $obligation->currency, 'state' => 'open', 'active_slot' => 1,
+        'currency' => (string) $obligation->currency, 'state' => $state, 'active_slot' => 1,
         'request_key_digest' => hash('sha256', $seed), 'provider_key' => 'stripe', 'provider_mode' => 'test',
-        'provider_reference_digest' => hash('sha256', 'provider-ref-' . $seed),
+        'provider_reference_digest' => \Delnavazan\Platform\Core\Application\PaymentExecution\PaymentExecutionIdempotency::reference(dzn_rebook_test_reference()),
         'created_at' => $now, 'created_by' => 1,
         'expires_at' => gmdate('Y-m-d H:i:s', time() + $expiresInSeconds),
         'closed_at' => null, 'close_reason' => null,
@@ -532,7 +549,18 @@ function dzn_rebook_snapshot(int $requestId, array $fixture): array {
     );
 }
 
+/** The real preflight with a synthetic read-only provider adapter for this offline runtime. */
+function dzn_rebook_default_preflight(array $provider = array('state' => 'expired', 'payment_state' => 'unpaid')): \Delnavazan\Platform\Core\Application\Finance\Intro\IntroCheckoutRebookPreflight {
+    return new \Delnavazan\Platform\Core\Application\Finance\Intro\IntroCheckoutRebookPreflight(
+        new \Delnavazan\Platform\Core\Infrastructure\Repository\IntroPaymentRepository(),
+        new DznRebookFakeStripe($provider),
+        new DznRebookFakeVault(dzn_rebook_test_reference()),
+        new DznRebookFakeReferences()
+    );
+}
+
 function dzn_rebook_call(int $requestId, int $confirmationId, int $confirmationVersion, int $teacherId, array $slot, ?\Delnavazan\Platform\Core\Application\Finance\Intro\IntroCheckoutRebookPreflight $preflight = null): array {
+    $preflight ??= dzn_rebook_default_preflight();
     return (new AcademyIntroCommandService(null, $preflight))->rebook(
         $requestId,
         $confirmationId,
@@ -630,11 +658,20 @@ if ($stage === 'checkout_provider_regression') {
     $unavailable = $preflight($session('open', $future), $unavailableStripe)->resolve(1, $now);
     dzn_rebook_assert(!$unavailable['eligible'] && $unavailable['reason'] === 'intro_rebook_checkout_unverified', 'An unreadable provider status must fail closed');
 
-    $localStripe = new DznRebookFakeStripe(array('state' => 'open', 'payment_state' => 'unpaid'));
-    $local = $preflight($session('open', '2026-12-13 11:00:00'), $localStripe)->resolve(1, $now);
-    dzn_rebook_assert($local['eligible'] && $local['proof'] === 'recorded_expiry_passed', 'A recorded provider expiry in the past must prove not payable');
-    dzn_rebook_assert($localStripe->retrieveCalls === 0, 'A recorded expiry must not need a provider call');
-    dzn_rebook_assert($openStripe->expireCalls + $expiredStripe->expireCalls + $missingStripe->expireCalls + $paidStripe->expireCalls + $unavailableStripe->expireCalls + $localStripe->expireCalls === 0, 'The rebook preflight must never expire a Checkout at the provider');
+    $lapsedOpenStripe = new DznRebookFakeStripe(array('state' => 'open', 'payment_state' => 'unpaid'));
+    $lapsedOpen = $preflight($session('open', '2026-12-13 11:00:00'), $lapsedOpenStripe)->resolve(1, $now);
+    dzn_rebook_assert(!$lapsedOpen['eligible'] && $lapsedOpen['reason'] === 'intro_rebook_checkout_active', 'A locally lapsed open attempt must not bypass the provider guard');
+    dzn_rebook_assert($lapsedOpenStripe->retrieveCalls === 1, 'A locally lapsed open attempt must still ask the provider');
+
+    $creatingStripe = new DznRebookFakeStripe(array('state' => 'expired', 'payment_state' => 'unpaid'));
+    $creating = $preflight($session('creating', '2026-12-13 11:00:00'), $creatingStripe)->resolve(1, $now);
+    dzn_rebook_assert(!$creating['eligible'] && $creating['reason'] === 'intro_rebook_checkout_active' && $creating['proof'] === 'checkout_creation_in_flight', 'An unresolved creating attempt must refuse rebook even after its creation window lapses');
+    dzn_rebook_assert($creatingStripe->retrieveCalls === 0, 'An unresolved creating attempt has no provider identity to read');
+
+    $lapsedExpiredStripe = new DznRebookFakeStripe(array('state' => 'expired', 'payment_state' => 'unpaid'));
+    $lapsedExpired = $preflight($session('open', '2026-12-13 11:00:00'), $lapsedExpiredStripe)->resolve(1, $now);
+    dzn_rebook_assert($lapsedExpired['eligible'] && $lapsedExpired['proof'] === 'provider_not_payable', 'A lapsed attempt is allowed only when the provider itself reports it terminal and unpaid');
+    dzn_rebook_assert($openStripe->expireCalls + $expiredStripe->expireCalls + $missingStripe->expireCalls + $paidStripe->expireCalls + $unavailableStripe->expireCalls + $lapsedOpenStripe->expireCalls + $creatingStripe->expireCalls + $lapsedExpiredStripe->expireCalls === 0, 'The rebook preflight must never expire, cancel or otherwise mutate a Checkout at the provider');
     echo "REBOOK_CHECKOUT_PROVIDER_PASS\n";
     exit(0);
 }
@@ -940,6 +977,124 @@ if ($stage === 'live_independent_verify') {
     exit(0);
 }
 
+if ($stage === 'rebook_cancel_setup') {
+    $catalogue = dzn_rebook_catalogue('rebook-vs-cancel');
+    $teacher = dzn_rebook_teacher('rebook-vs-cancel', $catalogue['course']);
+    $cancelStudent = dzn_rebook_student('rebook-vs-cancel-a');
+    $cancelOriginal = dzn_rebook_original($cancelStudent, $catalogue['course'], $teacher, dzn_rebook_slot(3, '09:00'), 'rebook-vs-cancel-a');
+    $rebookStudent = dzn_rebook_student('rebook-vs-cancel-b');
+    $rebookOriginal = dzn_rebook_original($rebookStudent, $catalogue['course'], $teacher, dzn_rebook_slot(3, '10:00'), 'rebook-vs-cancel-b');
+    $rebookObligation = dzn_rebook_pending_link($rebookOriginal);
+    dzn_rebook_active_session($rebookObligation);
+    $target = dzn_rebook_slot(5, '12:00');
+    $blockerStudent = dzn_rebook_student('rebook-vs-cancel-blocker');
+    $blockerOriginal = dzn_rebook_original($blockerStudent, $catalogue['course'], $teacher, $target, 'rebook-vs-cancel-blocker');
+    $before = dzn_rebook_snapshot($rebookOriginal['request_id'], array(
+        'case_id' => 0, 'reservation_id' => 0, 'offer_id' => 0, 'prep_id' => 0,
+        'delivery_id' => $rebookOriginal['delivery_id'],
+    ));
+    $path = (string) getenv('DZN_REBOOK_CANCEL_FILE');
+    dzn_rebook_assert($path !== '', 'Rebook-versus-cancellation fixture path required');
+    if (function_exists('wp_mkdir_p')) wp_mkdir_p(dirname($path));
+    foreach (array('.cancel-held', '.rebook-reaching') as $marker) @unlink($path . $marker);
+    if (file_put_contents($path, (string) wp_json_encode(array(
+        'cancellation' => array(
+            'request_id' => $cancelOriginal['request_id'], 'confirmation_id' => $cancelOriginal['confirmation_id'],
+            'confirmation_version' => $cancelOriginal['confirmation_version'], 'teacher_id' => $teacher,
+        ),
+        'rebook' => array(
+            'request_id' => $rebookOriginal['request_id'], 'confirmation_id' => $rebookOriginal['confirmation_id'],
+            'confirmation_version' => $rebookOriginal['confirmation_version'], 'teacher_id' => $teacher,
+            'slot' => $target, 'student_id' => $rebookStudent, 'delivery_id' => $rebookOriginal['delivery_id'],
+            'before' => $before,
+        ),
+        'blocker' => array('request_id' => $blockerOriginal['request_id'], 'confirmation_id' => $blockerOriginal['confirmation_id']),
+    ))) === false) throw new RuntimeException('Rebook-versus-cancellation fixture write failed');
+    echo "REBOOK_CANCEL_READY\n";
+    exit(0);
+}
+
+if ($stage === 'rebook_cancel_cancellation') {
+    $path = (string) getenv('DZN_REBOOK_CANCEL_FILE');
+    $payload = json_decode((string) file_get_contents($path), true);
+    dzn_rebook_assert($path !== '' && is_array($payload), 'Rebook-versus-cancellation fixture unavailable');
+    $cancellation = (array) ($payload['cancellation'] ?? array());
+    // Hold the Teacher root while the competing rebook reaches it, then let the cancellation
+    // commit. The rebook is blocked on this root before it can touch the original rows.
+    add_action('dzn_intro_cancellation_teacher_root_held', static function (int $requestId, int $teacherId) use ($path): void {
+        if (file_put_contents($path . '.cancel-held', (string) $requestId) === false) throw new RuntimeException('Cancellation lock marker write failed');
+        $deadline = microtime(true) + 15;
+        while (!is_file($path . '.rebook-reaching') && microtime(true) < $deadline) usleep(50000);
+        if (!is_file($path . '.rebook-reaching')) throw new RuntimeException('The competing rebook never reached the Teacher lock');
+        usleep(300000);
+    }, 10, 2);
+    try {
+        $result = (new IntroLessonLifecycleService())->cancel(
+            (int) ($cancellation['request_id'] ?? 0),
+            'admin',
+            'operational_change',
+            'academy-rebook-cancel-race:' . (int) ($cancellation['request_id'] ?? 0),
+            (int) ($cancellation['confirmation_id'] ?? 0),
+            (int) ($cancellation['confirmation_version'] ?? 0)
+        );
+        echo 'REBOOK_CANCEL_RESULT ' . wp_json_encode(array('actor' => 'cancellation', 'state' => (string) ($result['state'] ?? ''), 'confirmation_id' => (int) ($result['confirmation_id'] ?? 0))) . "\n";
+    } catch (Throwable $error) {
+        echo 'REBOOK_CANCEL_RESULT ' . wp_json_encode(array('actor' => 'cancellation', 'state' => 'refused', 'refused' => trim($error->getMessage()))) . "\n";
+    }
+    exit(0);
+}
+
+if ($stage === 'rebook_cancel_rebook') {
+    $path = (string) getenv('DZN_REBOOK_CANCEL_FILE');
+    $payload = json_decode((string) file_get_contents($path), true);
+    dzn_rebook_assert($path !== '' && is_array($payload), 'Rebook-versus-cancellation fixture unavailable');
+    $rebook = (array) ($payload['rebook'] ?? array());
+    add_action('dzn_academy_rebook_teacher_lock_waiting', static function (int $requestId, string $teacherIds) use ($path): void {
+        if (file_put_contents($path . '.rebook-reaching', (string) $requestId) === false) throw new RuntimeException('Rebook lock marker write failed');
+    }, 10, 2);
+    try {
+        $result = dzn_rebook_call(
+            (int) ($rebook['request_id'] ?? 0), (int) ($rebook['confirmation_id'] ?? 0),
+            (int) ($rebook['confirmation_version'] ?? 0), (int) ($rebook['teacher_id'] ?? 0),
+            (array) ($rebook['slot'] ?? array())
+        );
+        echo 'REBOOK_CANCEL_RESULT ' . wp_json_encode(array('actor' => 'rebook', 'request_id' => (int) ($result['request_id'] ?? 0))) . "\n";
+    } catch (Throwable $error) {
+        echo 'REBOOK_CANCEL_RESULT ' . wp_json_encode(array('actor' => 'rebook', 'request_id' => 0, 'refused' => trim($error->getMessage()))) . "\n";
+    }
+    exit(0);
+}
+
+if ($stage === 'rebook_cancel_verify') {
+    $path = (string) getenv('DZN_REBOOK_CANCEL_FILE');
+    $payload = json_decode((string) file_get_contents($path), true);
+    dzn_rebook_assert($path !== '' && is_array($payload), 'Rebook-versus-cancellation fixture unavailable');
+    dzn_rebook_assert(is_file($path . '.cancel-held') && is_file($path . '.rebook-reaching'), 'The rebook must reach the Teacher lock while cancellation holds it');
+    $cancellation = (array) ($payload['cancellation'] ?? array());
+    $rebook = (array) ($payload['rebook'] ?? array());
+    $blocker = (array) ($payload['blocker'] ?? array());
+    dzn_rebook_assert(dzn_rebook_count('booking_request_cancellations', 'booking_request_id=%d', (int) $cancellation['request_id']) === 1, 'The cancellation must be the one committed command');
+    $cancelled = $GLOBALS['wpdb']->get_row($GLOBALS['wpdb']->prepare(
+        "SELECT state,version FROM {$p}booking_request_confirmations WHERE id=%d",
+        (int) $cancellation['confirmation_id']
+    ));
+    dzn_rebook_assert($cancelled !== null && (string) $cancelled->state === 'cancelled', 'The cancellation must commit its original closure');
+    dzn_rebook_assert(dzn_rebook_count('platform_audit_events', "aggregate_type='booking_request' AND aggregate_id=%d AND event_type='booking_request.intro_rebooked'", (int) $rebook['request_id']) === 0, 'The losing rebook must not commit a replacement audit');
+    $after = dzn_rebook_snapshot((int) $rebook['request_id'], array(
+        'case_id' => 0, 'reservation_id' => 0, 'offer_id' => 0, 'prep_id' => 0,
+        'delivery_id' => (int) $rebook['delivery_id'],
+    ));
+    dzn_rebook_assert($after === (array) ($rebook['before'] ?? array()), 'The losing rebook must leave every original record, notice and retraction state untouched');
+    dzn_rebook_assert(dzn_rebook_count('booking_requests', 'student_id=%d', (int) $rebook['student_id']) === 1, 'The losing rebook must not create a replacement');
+    $blocked = $GLOBALS['wpdb']->get_row($GLOBALS['wpdb']->prepare(
+        "SELECT state FROM {$p}booking_request_confirmations WHERE id=%d",
+        (int) $blocker['confirmation_id']
+    ));
+    dzn_rebook_assert($blocked !== null && (string) $blocked->state !== 'cancelled', 'The persistent target blocker must remain in place');
+    echo "REBOOK_CANCEL_PASS\n";
+    exit(0);
+}
+
 if ($stage === 'payment_race_setup') {
     $catalogue = dzn_rebook_catalogue('payment-race');
     $student = dzn_rebook_student('payment-race');
@@ -1117,15 +1272,76 @@ dzn_rebook_active_session($openObligation, 3600);
 $openBefore = dzn_rebook_snapshot($openOriginal['request_id'], array('case_id' => 0, 'reservation_id' => 0, 'offer_id' => 0, 'prep_id' => 0, 'delivery_id' => $openOriginal['delivery_id']));
 $openError = null;
 try {
-    dzn_rebook_call($openOriginal['request_id'], $openOriginal['confirmation_id'], $openOriginal['confirmation_version'], $openTeacher, dzn_rebook_slot(4, '10:00'));
+    dzn_rebook_call($openOriginal['request_id'], $openOriginal['confirmation_id'], $openOriginal['confirmation_version'], $openTeacher, dzn_rebook_slot(4, '10:00'), dzn_rebook_default_preflight(array('state' => 'open', 'payment_state' => 'unpaid')));
 } catch (Throwable $error) {
     $openError = $error;
 }
-dzn_rebook_assert($openError !== null && in_array(trim($openError->getMessage()), array('intro_rebook_checkout_active', 'intro_rebook_checkout_unverified'), true), 'An open hosted Checkout must refuse rebook');
+dzn_rebook_assert($openError !== null && trim($openError->getMessage()) === 'intro_rebook_checkout_active', 'An open hosted Checkout must refuse rebook');
 $openAfter = dzn_rebook_snapshot($openOriginal['request_id'], array('case_id' => 0, 'reservation_id' => 0, 'offer_id' => 0, 'prep_id' => 0, 'delivery_id' => $openOriginal['delivery_id']));
 dzn_rebook_assert($openAfter === $openBefore, 'An open Checkout refusal must leave the session, obligation, confirmation and notices untouched');
 dzn_rebook_assert(dzn_rebook_count('booking_requests', 'student_id=%d', $openStudent) === 1, 'An open Checkout refusal must not create a replacement');
 $results['open_checkout'] = 'PASS';
+
+// ---------------------------------------------------------------- lapsed creating attempt refuses
+$creatingCatalogue = dzn_rebook_catalogue('creating-checkout');
+$creatingStudent = dzn_rebook_student('creating-checkout');
+$creatingTeacher = dzn_rebook_teacher('creating-checkout', $creatingCatalogue['course']);
+$creatingOriginal = dzn_rebook_original($creatingStudent, $creatingCatalogue['course'], $creatingTeacher, dzn_rebook_slot(3, '09:00'), 'creating-checkout');
+$creatingObligation = dzn_rebook_pending_link($creatingOriginal);
+dzn_rebook_active_session($creatingObligation, -3600, 'creating');
+$creatingBefore = dzn_rebook_snapshot($creatingOriginal['request_id'], array('case_id' => 0, 'reservation_id' => 0, 'offer_id' => 0, 'prep_id' => 0, 'delivery_id' => $creatingOriginal['delivery_id']));
+$creatingError = null;
+try {
+    dzn_rebook_call($creatingOriginal['request_id'], $creatingOriginal['confirmation_id'], $creatingOriginal['confirmation_version'], $creatingTeacher, dzn_rebook_slot(4, '10:00'), dzn_rebook_default_preflight(array('state' => 'expired', 'payment_state' => 'unpaid')));
+} catch (Throwable $error) {
+    $creatingError = $error;
+}
+dzn_rebook_assert($creatingError !== null && trim($creatingError->getMessage()) === 'intro_rebook_checkout_active', 'A lapsed creating Checkout attempt must refuse rebook without a provider identity');
+$creatingAfter = dzn_rebook_snapshot($creatingOriginal['request_id'], array('case_id' => 0, 'reservation_id' => 0, 'offer_id' => 0, 'prep_id' => 0, 'delivery_id' => $creatingOriginal['delivery_id']));
+dzn_rebook_assert($creatingAfter === $creatingBefore, 'A lapsed creating attempt must leave the session, obligation, confirmation and notices untouched');
+dzn_rebook_assert(dzn_rebook_count('booking_requests', 'student_id=%d', $creatingStudent) === 1, 'A lapsed creating attempt must not create a replacement');
+$results['lapsed_creating'] = 'PASS';
+
+// ---------------------------------------------------------------- captured payment before expiry + delayed webhook
+$capturedCatalogue = dzn_rebook_catalogue('captured-payment');
+$capturedStudent = dzn_rebook_student('captured-payment');
+$capturedTeacher = dzn_rebook_teacher('captured-payment', $capturedCatalogue['course']);
+$capturedOriginal = dzn_rebook_original($capturedStudent, $capturedCatalogue['course'], $capturedTeacher, dzn_rebook_slot(3, '09:00'), 'captured-payment');
+$capturedObligationId = dzn_rebook_pending_link($capturedOriginal);
+dzn_rebook_active_session($capturedObligationId, 3600);
+$capturedBefore = dzn_rebook_snapshot($capturedOriginal['request_id'], array('case_id' => 0, 'reservation_id' => 0, 'offer_id' => 0, 'prep_id' => 0, 'delivery_id' => $capturedOriginal['delivery_id']));
+$capturedError = null;
+try {
+    dzn_rebook_call($capturedOriginal['request_id'], $capturedOriginal['confirmation_id'], $capturedOriginal['confirmation_version'], $capturedTeacher, dzn_rebook_slot(4, '10:00'), dzn_rebook_default_preflight(array('state' => 'complete', 'payment_state' => 'paid')));
+} catch (Throwable $error) {
+    $capturedError = $error;
+}
+dzn_rebook_assert($capturedError !== null && trim($capturedError->getMessage()) === 'intro_rebook_payment_exists', 'A captured payment before local expiry must refuse rebook');
+$capturedAfter = dzn_rebook_snapshot($capturedOriginal['request_id'], array('case_id' => 0, 'reservation_id' => 0, 'offer_id' => 0, 'prep_id' => 0, 'delivery_id' => $capturedOriginal['delivery_id']));
+dzn_rebook_assert($capturedAfter === $capturedBefore, 'A captured payment refusal must leave the session, obligation, confirmation and notices untouched');
+$capturedObligation = $GLOBALS['wpdb']->get_row($GLOBALS['wpdb']->prepare("SELECT * FROM {$p}intro_payment_obligations WHERE id=%d", $capturedObligationId));
+dzn_rebook_assert($capturedObligation !== null, 'The captured payment regression needs its obligation');
+try {
+    (new IntroPaymentService())->recordProviderEvent(array(
+        'reference' => (string) $capturedObligation->reference_code,
+        'provider_key' => 'stripe', 'provider_mode' => 'test',
+        'event_reference' => 'evt_RB' . strtoupper(bin2hex(random_bytes(8))),
+        'event_kind' => 'payment_succeeded',
+        'amount_minor' => (int) $capturedObligation->amount_minor,
+        'currency' => (string) $capturedObligation->currency,
+        'provider_occurred_at' => $now,
+    ));
+} catch (Throwable $delayedWebhookError) {
+    // The provider event is committed before any projection attempt; the database assertions below
+    // prove the delayed webhook still settled even if a post-commit projector retry failed.
+}
+$capturedEvent = $GLOBALS['wpdb']->get_row($GLOBALS['wpdb']->prepare(
+    "SELECT result_state,reason_code FROM {$p}intro_payment_events WHERE intro_obligation_id=%d ORDER BY id DESC LIMIT 1",
+    $capturedObligationId
+));
+dzn_rebook_assert($capturedEvent !== null && (string) $capturedEvent->result_state === 'accepted', 'The delayed webhook after the rebook refusal must still record the captured payment');
+dzn_rebook_assert((string) $GLOBALS['wpdb']->get_var($GLOBALS['wpdb']->prepare("SELECT state FROM {$p}intro_payment_obligations WHERE id=%d", $capturedObligationId)) === 'paid', 'The delayed webhook must still settle the original obligation');
+$results['captured_before_expiry'] = 'PASS';
 
 // ---------------------------------------------------------------- proved provider expiry + rejected replacement
 $proofCatalogue = dzn_rebook_catalogue('checkout-proof');
@@ -1387,6 +1603,59 @@ if (getenv('DZN_REBOOK_COMPLETED') === '1') {
     dzn_rebook_assert(dzn_rebook_count('booking_requests', 'student_id=%d', $brokenStudent) === 1, 'A refused original-side closure must not create a replacement');
     $results['closure_refusal'] = 'PASS';
 }
+
+// ---------------------------------------------------------------- golden-hour policy at the class start instant
+$goldenDay = new DateTimeImmutable('2030-06-09 00:00:00', new DateTimeZone('UTC'));
+$goldenClassA = $goldenDay->setTime(13, 0);
+$goldenClassB = $goldenDay->setTime(14, 0);
+$goldenChange = $goldenDay->setTime(13, 30);
+$goldenCatalogue = dzn_rebook_catalogue('golden-policy-change');
+$goldenTeacher = dzn_rebook_teacher('golden-policy-change', $goldenCatalogue['course']);
+$goldenStudentA = dzn_rebook_student('golden-policy-change-a');
+$goldenStudentB = dzn_rebook_student('golden-policy-change-b');
+$goldenOriginalA = dzn_rebook_original($goldenStudentA, $goldenCatalogue['course'], $goldenTeacher, dzn_rebook_absolute_slot($goldenClassA), 'golden-policy-change-a');
+$goldenOriginalB = dzn_rebook_original($goldenStudentB, $goldenCatalogue['course'], $goldenTeacher, dzn_rebook_absolute_slot($goldenClassB), 'golden-policy-change-b');
+$goldenKey = \Delnavazan\Platform\Core\Application\Finance\GoldenHourRule::POLICY_KEY_PREFIX . \Delnavazan\Platform\Core\Application\Finance\GoldenHourRule::GLOBAL_IRAN_KEY;
+$GLOBALS['wpdb']->delete($p . 'finance_settings', array('setting_key' => $goldenKey));
+$goldenPolicy = static function (int $basisPoints, string $effectiveFrom): array {
+    return array(
+        'area' => 'GLOBAL_IRAN', 'label' => 'Iran global golden hours', 'enabled' => true,
+        'timezone' => 'Asia/Tehran', 'weekdays' => array(1, 2, 3, 4, 5, 6, 7),
+        'start' => '16:00', 'end' => '21:00',
+        'periods' => array(array('start' => '16:00', 'end' => '21:00')),
+        'bonus_basis_points' => $basisPoints, 'rules_configured' => true,
+        'rules' => array(array(
+            'weekdays' => array(1, 2, 3, 4, 5, 6, 7), 'start' => '16:00', 'end' => '21:00',
+            'bonus_basis_points' => $basisPoints, 'effective_from' => $effectiveFrom,
+        )),
+        'effective_from' => $effectiveFrom, 'effective_until' => null,
+    );
+};
+foreach (array(
+    array(1, 500, '2020-01-01 00:00:00', 'superseded', null),
+    array(2, 1000, $goldenChange->format('Y-m-d H:i:s'), 'active', 1),
+) as $version) {
+    dzn_rebook_insert('finance_settings', array(
+        'uid' => Identifier::uid(), 'setting_key' => $goldenKey, 'setting_type' => 'golden_hour_policy',
+        'setting_value' => wp_json_encode($goldenPolicy((int) $version[1], (string) $version[2])),
+        'setting_version' => (int) $version[0], 'status' => (string) $version[3], 'active_slot' => $version[4],
+        'created_at' => $now, 'created_by' => 1, 'updated_at' => $now, 'updated_by' => 1,
+    ));
+}
+$goldenRead = (new AcademyTabReadService())->intros(300);
+$goldenRows = array();
+foreach ($goldenRead as $goldenSection) {
+    if (!is_array($goldenSection)) continue;
+    foreach ($goldenSection as $goldenRow) {
+        if (is_array($goldenRow) && isset($goldenRow['request_id'])) $goldenRows[(int) $goldenRow['request_id']] = $goldenRow;
+    }
+}
+$goldenRowA = $goldenRows[(int) $goldenOriginalA['request_id']] ?? null;
+$goldenRowB = $goldenRows[(int) $goldenOriginalB['request_id']] ?? null;
+dzn_rebook_assert(is_array($goldenRowA) && is_array($goldenRowB), 'The Academy read path must return both golden-hour fixture rows');
+dzn_rebook_assert((string) ($goldenRowA['golden_hour']['key'] ?? '') === 'yes' && (string) ($goldenRowA['golden_hour']['label'] ?? '') === 'Golden hour · 5%', 'A class before the policy change must resolve the 500-basis-point policy at its own start');
+dzn_rebook_assert((string) ($goldenRowB['golden_hour']['key'] ?? '') === 'yes' && (string) ($goldenRowB['golden_hour']['label'] ?? '') === 'Golden hour · 10%', 'A class after the policy change must resolve the new policy at its own start');
+$results['golden_policy_start'] = 'PASS';
 
 echo 'Academy rebook runtime results: ' . wp_json_encode($results) . "\n";
 echo "Academy rebook runtime: PASS\n";

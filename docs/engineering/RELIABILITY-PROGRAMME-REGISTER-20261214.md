@@ -20,11 +20,11 @@ status change.
 
 | Item | Evidence | Status |
 | --- | --- | --- |
-| Source of truth | `origin/main` = `3f1597d918` (refreshed); register opened at `021c5f0940af` | verified |
-| Production build | `Deploy production` run [49129045267](https://github.com/Mr-M13/delnavazan/actions/runs/49129045267) succeeded for `3f1597d918` on 2026-12-13T15:41Z; previous run [49119566247](https://github.com/Mr-M13/delnavazan/actions/runs/49119566247) served `021c5f0940af` | verified — production serves current `main` |
+| Source of truth | `origin/main` = `948337bba0b0` (refreshed after the Phase 2 corrections); register opened at `021c5f0940af` | verified |
+| Production build | `Deploy production` run [49133395887](https://github.com/Mr-M13/delnavazan/actions/runs/49133395887) succeeded for `948337bba0b0` on 2026-12-13T16:22Z; previous run [49129045267](https://github.com/Mr-M13/delnavazan/actions/runs/49129045267) served `3f1597d918`, and [49119566247](https://github.com/Mr-M13/delnavazan/actions/runs/49119566247) served `021c5f0940af` | verified — production serves current `main` |
 | Required merge gates | Ruleset `Protect main` (id 25678884, active), strict up-to-date head, thread resolution required, five contexts: `PHP source contracts`, `Stripe runtime E2E`, `Post-intro runtime lifecycle`, `OAuth scope MariaDB regression`, `Booking stress runtime and fairness` | verified |
 | Schema | `DZN_PLATFORM_SCHEMA_VERSION` = `61`; migrations merged through `092_canonical_continuation_five_week_window`; `093_teacher_principal_role_backfill` merged | verified |
-| Open PRs | #1102 `academy/dashboard-phase3-20261213` (atomic rebook), #1100 `renewal/reminder-boundary-consistency-20261213`; #1106 register, #1107 notifications, #1108 class cancel and #1109 CSV limits are merged | verified |
+| Open PRs | #1102 `academy/dashboard-phase3-20261213` (atomic rebook), #1100 `renewal/reminder-boundary-consistency-20261213`; #1106 register, #1107 notifications, #1108 class cancel, #1109 CSV limits, #1111 register refresh, #1112 playback bounds and #1113 Meta challenge are merged | verified |
 | Local toolchain | native PHP 8.3.35 with `pdo_sqlite`, `sqlite3`, `curl`, `mbstring`, `mysqli`; `tools/ci/check.sh doctor` matches CI PHP line | verified |
 | Local runtime suites | no Docker CLI on this host | BLOCKED locally — runtime suites are CI-only per AGENTS.md §2.2 |
 | Staging | no separate staging environment exists; disposable runtime stacks + production smoke are the only options | verified |
@@ -89,7 +89,7 @@ Legend: ✅ verified complete · 🟡 implemented, unverified · 🟠 partial ·
 | --- | --- | --- | --- | --- | --- |
 | BASE-01 | Reproducible local verification | 🟡 | native PHP 8.3.35 + required extensions; `tools/ci/check.sh` present | runtime suites need Docker/MariaDB, absent on host | document native-only path; rely on CI runtime gate |
 | BASE-02 | Schema and migration ledger | ✅ | schema `61`; `092` merged; `093` merged | upgrade path from older versions not exercised locally | covered by CI contract tests |
-| BASE-03 | Release evidence | ✅ | deploy run [49129045267](https://github.com/Mr-M13/delnavazan/actions/runs/49129045267) serves `3f1597d918` (2026-12-13T15:41Z); supersedes run 49119566247 for `021c5f09` | smoke detail lives in the run record, not repeated here | record on each release |
+| BASE-03 | Release evidence | ✅ | deploy run [49133395887](https://github.com/Mr-M13/delnavazan/actions/runs/49133395887) serves `948337bba0b0` (2026-12-13T16:22Z); previous run 49129045267 served `3f1597d918` | smoke detail lives in the run record, not repeated here | record on each release |
 | BASE-04 | Backup and restore readiness | 🟠 | install workflow success 2026-11-22; runbook exists | no CI-visible proof of the newest nightly point; restore never rehearsed | operator rehearsal in an isolated environment; report date |
 | BASE-05 | Environment inventory | ✅ | no staging; disposable runtime stacks in CI; runtime suites documented in AGENTS.md §2 | — | none |
 
@@ -119,7 +119,7 @@ Legend: ✅ verified complete · 🟡 implemented, unverified · 🟠 partial ·
 
 | ID | Requirement | Status | Evidence | Missing verification | Action |
 | --- | --- | --- | --- | --- | --- |
-| ATT-01 | Occurrence-bound attendance evidence | 🟠 | the audit named `IntroAttendanceEvidenceService`, which **does not exist** on `main`; current surface is `CanonicalAttendance*` | re-map the requirement to the current services before changing anything | Phase 2D discovery |
+| ATT-01 | Occurrence-bound attendance evidence | 🟠 | `IntroAttendanceEvidenceService` now exists and is the single read-only introduction-Meet interpretation; it deliberately returns no eligible conferences for any request with a `booking_request.intro_rescheduled` audit event because old and replacement conference records share the reused classroom | replacement-occurrence attendance cannot be verified from provider evidence; default 10-minute completion still closes the introduction | Phase 2D dedicated occurrence-binding design (exclude the previous occurrence by its recorded interval, fail closed on overlap) plus runtime cases |
 | ATT-02 | Reconnect aggregation without double counting | 🟡 | `CanonicalAttendanceSettlementService`, `CanonicalAttendanceValidator` | no direct read yet | Phase 2D |
 | ATT-03 | Delivered-by-default completion | ✅ | `intro-default-completion-contract.php` in the gate; 10-minute rule documented in AGENTS.md | — | none |
 | ATT-04 | 30-day post-intro payment window | ⛔ → ✅ | #1001 merged; `payment-window-30d` worktree duplicates it | — | preserve, do not re-open |
@@ -140,12 +140,12 @@ Legend: ✅ verified complete · 🟡 implemented, unverified · 🟠 partial ·
 | --- | --- | --- | --- | --- | --- |
 | SEC-01 | Permission registry and delegated access | ✅ | `permission-registry-unit.php`, `delegated-access-unit.php` in the gate | — | none |
 | SEC-02 | Support View boundaries | ✅ | #1030; `support-view-*` contracts in the gate | — | none |
-| SEC-03 | Recorder client provenance and token exposure | 🟠 | `livekit-client@2.23.0` is **vendored** at `theme/assets/js/vendor/livekit-client.umd.min.js` (the CDN requirement is superseded); CSP exists in `theme/inc/routes.php` | recorder page CSP compatibility and token-in-URL review | Phase 2F |
+| SEC-03 | Recorder client provenance and token exposure | 🟠 | `livekit-client@2.23.0` is **vendored** at `theme/assets/js/vendor/livekit-client.umd.min.js`; the classroom page carries no lesson id or token in the URL (signed launch ticket in the URL fragment, exchanged by an authenticated `wp_rest`-nonce POST to `/livekit/session`); the token response is `no-store` + `Referrer-Policy: no-referrer` and the server revalidates ownership/window | the only CSP is `frame-ancestors 'self'`; a restrictive page CSP (`script-src`, `connect-src`, `media-src`) still needs browser/runtime verification | Phase 2F follow-up with a recorded page-level CSP test; do not add a CSP that could break LiveKit without that evidence |
 | SEC-04 | Monitoring/diagnostics exposure | 🟡 | `DiagnosticsService`, `SupportBundleService`, playback `/metrics` | bind addresses and proxy rules not observed | verify read-only in Phase 2F |
-| SEC-05 | Meta webhook challenge hardening | 🟠 | `MetaWhatsAppWebhookController:27` and `MetaGroupsWebhookController:30` read `hub_challenge` with no length/format restriction observed | confirm `nosniff` and bounds | Phase 2F |
+| SEC-05 | Meta webhook challenge hardening | ✅ | #1113 (`948337bb`): shared `MetaWebhookChallenge` accepts only 1–256 bytes of valid UTF-8 with no control characters; both `MetaWhatsAppWebhookController` and `MetaGroupsWebhookController` validate it before echoing and emit `X-Content-Type-Options: nosniff`; behaviour and source contracts updated | no live Meta subscription handshake was performed | none; `MAX_BYTES` is the single adjustment point if Meta changes the challenge format |
 | SEC-06 | CSV import resource limits | ✅ | #1109 (`2e546ca2`): `PeopleDirectoryImportService::MAX_BYTES` (1 MiB) and `MAX_ROWS` (1000); the controller checks `filesize()` before reading an upload and bounds a pasted body | very large well-formed imports above the row cap are refused by design | none |
 | SEC-07 | Immutable GitHub Actions dependencies | 🟡 | workflows exist; pinning not yet audited | per-workflow SHA audit | governance PR (Phase 2F) |
-| SEC-08 | Rate-limiter failure behaviour | 🟡 | limiter infrastructure exists | failure-mode review | Phase 2F |
+| SEC-08 | Rate-limiter failure behaviour | 🟡 | reviewed the public limiters: booking request/day/preview admission and `PortalRateLimiter` deliberately fail open when transient/cache storage or the owner budget is unavailable; `StripeWebhookRateLimit` fails open only when WordPress option storage is absent and otherwise keeps a bounded option map; provider signature remains the trust decision | no runtime outage drill; fail-open here is a deliberate availability choice, not an authentication boundary | document the per-surface policy; operational visibility belongs to Phase 3 |
 
 ### 3.7 Operational observability and recovery
 
@@ -155,7 +155,7 @@ Legend: ✅ verified complete · 🟡 implemented, unverified · 🟠 partial ·
 | OPS-02 | Consolidate health into existing diagnostics | 🟠 | `DiagnosticsService`, `DiagnosticRegistry`, Settings → Diagnostics | worker state not part of it | Phase 3 |
 | OPS-03 | Unified recovery workspace | 🟠 | Needs Attention + `post-intro-attention-unit.php`, coordination command centre | no single cross-domain projection | Phase 3 |
 | OPS-04 | Portal partial-failure visibility | ✅ | #1086, #1096, #1098; `PortalAuthenticatedReadService` per-row resilience | — | none |
-| OPS-05 | Playback resource bounds | ❌ | `SessionStore` prunes expired tickets; `AccessLog::summary()` scans the whole append-only log on every metrics call and nothing rotates it | rotation policy | Phase 4.5 |
+| OPS-05 | Playback resource bounds | ✅ | #1112 (`06b47057`): `AccessLog` rotates to one `.1` file under `flock` and `summary()` reads only a bounded tail of the current and rotated files; `SessionStore::maintenance()` is non-blocking, throttled and bounded, sweeps expired tickets and prunes replay markers only after `exp + CLOCK_SKEW` (legacy: `created_at + MAX_TTL + CLOCK_SKEW`); `App` runs it best-effort per request | the PHP built-in server is per-request, so the throttle was exercised in-process rather than across server workers; no live OVH host run | deployed in `948337bb` (run 49133395887); no follow-up |
 
 ### 3.8 State consistency and technical debt
 
@@ -202,6 +202,8 @@ Legend: ✅ verified complete · 🟡 implemented, unverified · 🟠 partial ·
 5. **OPS-05 — unbounded playback access log.**
    `AccessLog` appends forever and `summary()` reads the entire file for every metrics scrape;
    there is no rotation or cap.
+   **Resolved by #1112: bounded rotation/summary plus throttled ticket and replay-marker
+   maintenance; deployed in `948337bb`.**
 6. **STATE-01 — four competing term-progress calculations** (documented in
    `docs/engineering/ACADEMY-DASHBOARD-PHASE1-ARCHITECTURE-MAP-20261212.md`, line 236). Presentation
    can disagree with entitlement.
@@ -226,9 +228,9 @@ Legend: ✅ verified complete · 🟡 implemented, unverified · 🟠 partial ·
 | 2A | NOT-01 fix + transport regression matrix (port the preserved work; do not re-add merged backfill hunks) | **#1107** merged |
 | 2B | BK-02/BK-03 atomic class cancellation (coordinate with #1102 for BK-01) | **#1108** merged; BK-01 remains with #1102 |
 | 2C–2E | Provisioning, attendance and payment verification; only confirmed gaps | as confirmed |
-| 2F | SEC-03/05/06 focused hardening; Actions pinning as a separate governance PR | #1109 merged (SEC-06); SEC-03/05 and pinning remain |
-| 3 | Worker health inventory + diagnostics extension + recovery projection | 2 PRs |
-| 4 | STATE-01 canonical progress; OPS-05 playback bounds; DEBT inventory | 3 PRs |
+| 2F | SEC-03/05/06 focused hardening; Actions pinning as a separate governance PR | #1109 (SEC-06) and #1113 (SEC-05) merged; SEC-03 page CSP and SEC-07 pinning remain; SEC-08 reviewed as deliberate fail-open |
+| 3 | Worker health inventory + diagnostics extension + recovery projection | 2 PRs (not started) |
+| 4 | STATE-01 canonical progress; OPS-05 playback bounds; DEBT inventory | **#1112** merged (OPS-05); STATE-01 and DEBT remain |
 | 5 | Cross-domain regression, failure injection, release report | release PR + deploy |
 
 Ordering is by risk, not by the original list. #1102 owns BK-01; this programme must not open a
@@ -257,3 +259,39 @@ competing rebook branch.
 - Every programme PR updates the affected rows (status, evidence path, test, deployed SHA).
 - A status may only move to `VERIFIED_COMPLETE` with a cited test or runtime job.
 - Do not delete superseded rows; they are the record of why the programme narrowed.
+
+## 9. Phase 2 checkpoint (2026-12-13)
+
+| Merged PR | Merge commit | Programme item | Native checks |
+| --- | --- | --- | --- |
+| #1106 | `dbda711b` | Phase 1 register | docs-only |
+| #1107 | `afee71d2` | NOT-01 transport outcomes | doctor, lint, booking-student-notification unit, 6 notification contracts |
+| #1108 | `7069c3df` | BK-02/BK-03 atomic class cancellation | doctor, lint, method-call check, 10 academy/canonical contracts |
+| #1109 | `3f1597d9` | SEC-06 CSV resource limits | doctor, lint, 3 people-directory contracts |
+| #1111 | `d140b6ea` | register refresh | docs-only |
+| #1112 | `06b47057` | OPS-05 playback bounds | services suite (recorder/archiver/playback), recording-archive contract, lint |
+| #1113 | `948337bb` | SEC-05 Meta challenge bounds | 4 notification/webhook contracts, lint |
+
+All seven merge heads satisfied the five required checks on a strict up-to-date head; the docs-only
+merges (#1106, #1111) did not trigger a production dispatch. Deploy run
+[49133395887](https://github.com/Mr-M13/delnavazan/actions/runs/49133395887) succeeded for
+`948337bba0b0` at 2026-12-13T16:22Z, so production serves the checkpoint commit.
+
+Remaining confirmed or partial work, in priority order:
+
+1. **BK-01** — #1102 is still the only owner; it has not been rebased and must be resolved by its
+   session, not duplicated here.
+2. **ATT-01** — replacement-occurrence attendance binding (`IntroAttendanceEvidenceService` fails
+   closed after any reschedule); the safe default completion path remains in force.
+3. **NOT-02** — a durable allocation-SMS attempt row; no provider idempotency promise is possible.
+4. **STATE-01** — one canonical term-progress projection; it overlaps #1102's read-service work, so
+   it was deliberately not started here.
+5. **SEC-03** — a page-level CSP for the classroom/recorder surface with browser verification.
+6. **SEC-04 / BASE-04 / SEC-07** — host bind/proxy inspection, an operator restore rehearsal and
+   GitHub Actions SHA pinning (the last is a governance PR).
+7. **Phase 3** — worker health inventory, diagnostics extension and the unified recovery projection
+   are not started; OPS-01/02/03 remain 🟠.
+
+No claim is made that the platform is defect-free, fully secure, or verified beyond these runs. The
+checkpoint covers the merged source, the required CI gates, and the recorded deploy; it does not
+include a manual production walkthrough or a live provider handshake.

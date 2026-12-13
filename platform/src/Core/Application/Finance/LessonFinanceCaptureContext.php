@@ -10,8 +10,9 @@ namespace Delnavazan\Platform\Core\Application\Finance;
  * canonical facts rather than from a caller-supplied "system" flag:
  *
  *  - the Lesson is a canonical Term Lesson in the `completed` lifecycle state and is not archived;
- *  - its latest lifecycle completion event carries the exact canonical completion reason the
- *    completion seam records for the requested trigger;
+ *  - its latest lifecycle completion event carries a completion reason acceptable for the requested
+ *    trigger: the exact reason that seam records, or the presumed-completion reason when the seam
+ *    can legitimately act on a Lesson the interim automation already completed;
  *  - the proof is bound to exactly one Lesson and therefore to exactly one Teacher.
  *
  * The proof grants no user capability and creates no second completion authority. A caller that
@@ -21,8 +22,10 @@ namespace Delnavazan\Platform\Core\Application\Finance;
 final class LessonFinanceCaptureContext {
     /**
      * The completion seams that may capture under an automated identity, mapped to the exact
-     * canonical lifecycle reason each seam records. `operator_backfill` accepts either recorded
-     * completion reason because it is an explicit human Finance retry, never an unattended trigger.
+     * canonical lifecycle reason each seam records when it completes the Lesson itself.
+     * `operator_backfill` accepts either recorded completion reason because it is an explicit human
+     * Finance retry, never an unattended trigger. A late seam also accepts a completion the interim
+     * automation already presumed; see {@see self::LATE_COMPLETION_TRIGGERS}.
      */
     public const TRIGGERS=array(
         'teacher_confirmation'=>'canonical_lesson_completed',
@@ -32,6 +35,14 @@ final class LessonFinanceCaptureContext {
         'operator_completion'=>'canonical_lesson_completed',
         'operator_backfill'=>null,
     );
+
+    /**
+     * Seams that can act on a Lesson the interim presumed-completion automation already moved to
+     * `completed`: Teacher confirmation and attendance settlement still record their delivered
+     * outcome, and an administrator can still finalise the Lesson. Their capture must accept the
+     * presumed completion as canonical evidence instead of recording a false capture debt.
+     */
+    private const LATE_COMPLETION_TRIGGERS=array('teacher_confirmation','attendance_settlement','administrator_completion','operator_completion');
 
     private const COMPLETION_REASONS=array('canonical_lesson_completed','canonical_lesson_presumed_completed');
 
@@ -46,7 +57,7 @@ final class LessonFinanceCaptureContext {
      * Build the proof from durable canonical completion evidence, or refuse.
      *
      * @throws FinanceRefusalException when the Lesson is not a completed canonical Lesson or its
-     *         recorded completion reason does not match the requested trigger.
+     *         recorded completion reason is not acceptable for the requested trigger.
      */
     public static function forCompletedLesson(int $lessonId,string $trigger):self{
         if($lessonId<1)throw new FinanceRefusalException('finance_parent_not_live','A canonical Lesson is required');
@@ -56,10 +67,23 @@ final class LessonFinanceCaptureContext {
         if(!$lesson||(string)($lesson->record_model??'')!=='canonical_term_lesson_v1')throw new FinanceRefusalException('finance_parent_not_live','The canonical Lesson does not exist',array('lesson_id'=>$lessonId));
         if((string)($lesson->lifecycle_state??'')!=='completed'||$lesson->archived_at!==null)throw new FinanceRefusalException('snapshot_lesson_not_finalised','Only a completed canonical Lesson may be captured by the automated seam',array('lesson_id'=>$lessonId));
         $reason=(string)$wpdb->get_var($wpdb->prepare("SELECT reason_code FROM {$p}canonical_lesson_lifecycle_events WHERE lesson_id=%d AND to_state='completed' ORDER BY event_sequence DESC,id DESC LIMIT 1",$lessonId));
-        $expected=self::TRIGGERS[$trigger];
-        $allowed=$expected===null?self::COMPLETION_REASONS:array($expected);
-        if(!in_array($reason,$allowed,true))throw new FinanceRefusalException('snapshot_lesson_not_finalised','The Lesson completion evidence does not match the requested capture reason',array('lesson_id'=>$lessonId));
+        if(!self::acceptsCompletionReason($trigger,$reason))throw new FinanceRefusalException('snapshot_lesson_not_finalised','The Lesson completion evidence does not match the requested capture reason',array('lesson_id'=>$lessonId));
         return new self($lessonId,$trigger,$reason,(int)$lesson->teacher_id);
+    }
+
+    /**
+     * Whether a recorded completion reason is acceptable proof for the requested capture seam.
+     *
+     * A late seam can act after the interim presumed-completion automation already moved the Lesson
+     * to `completed`. Such a seam records its own delivered outcome but does not append a second
+     * lifecycle completion, so the latest lifecycle reason stays the presumed one. That is valid
+     * canonical completion evidence, and refusing it would create a false Finance capture debt.
+     */
+    public static function acceptsCompletionReason(string $trigger,string $reason):bool{
+        if(!array_key_exists($trigger,self::TRIGGERS))return false;
+        $expected=self::TRIGGERS[$trigger];
+        $allowed=($expected===null||in_array($trigger,self::LATE_COMPLETION_TRIGGERS,true))?self::COMPLETION_REASONS:array($expected);
+        return in_array($reason,$allowed,true);
     }
 
     /** A proof is bound to exactly one Lesson; a substituted Lesson is refused. */

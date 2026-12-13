@@ -42,6 +42,8 @@ $fail( str_contains( $read, 'recipientsForGroup' ), 'Group recipients must be re
 $fail( str_contains( $import, 'matched_student_id' ) && str_contains( $import, 'matched_teacher_id' ), 'Imported contacts must carry a nullable matched Student/Teacher id' );
 $fail( str_contains( $import, 'normalisePhone' ) && str_contains( $import, 'normaliseEmail' ), 'Import must match by normalised phone/email' );
 $fail( str_contains( $import, 'dedupeRows' ), 'Import must collapse duplicate identities' );
+$fail( str_contains( $import, 'MAX_BYTES' ) && str_contains( $import, 'MAX_ROWS' ), 'Import must bound the uploaded/pasted CSV size and row count before parsing' );
+$fail( str_contains( $controller, 'PeopleDirectoryImportService::MAX_BYTES' ) && str_contains( $controller, 'filesize(' ), 'The controller must reject an oversize upload before reading it into memory' );
 
 // The screen is gated behind the narrow, administrator-only capability.
 $fail( str_contains( $controller, "current_user_can( self::CAPABILITY )" ), 'Controller must gate the screen by capability' );

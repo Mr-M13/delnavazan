@@ -21,6 +21,25 @@ $fail( count( $rows ) === 2, 'CSV parsing must return two non-blank rows' );
 $fail( ( $rows[0]['name'] ?? '' ) === 'Alice Example', 'First row name must parse' );
 $fail( ( $rows[1]['country'] ?? '' ) === 'Iran', 'Second row country must parse' );
 
+// The importer refuses an oversize paste before parsing and a batch above its row cap.
+try {
+	PeopleDirectoryImportService::parseCsv( str_repeat( 'a', PeopleDirectoryImportService::MAX_BYTES + 1 ) );
+	throw new RuntimeException( 'Expected oversize CSV refusal' );
+} catch ( InvalidArgumentException $error ) {
+	$fail( str_contains( $error->getMessage(), 'larger than 1 MB' ), 'Oversize CSV must be refused before parsing' );
+}
+$tooManyRows = "name,phone\n";
+for ( $i = 1; $i <= PeopleDirectoryImportService::MAX_ROWS + 1; $i++ ) $tooManyRows .= 'Person ' . $i . ',0912000' . str_pad( (string) $i, 4, '0', STR_PAD_LEFT ) . "\n";
+try {
+	PeopleDirectoryImportService::parseCsv( $tooManyRows );
+	throw new RuntimeException( 'Expected row-cap refusal' );
+} catch ( InvalidArgumentException $error ) {
+	$fail( str_contains( $error->getMessage(), 'more than ' . PeopleDirectoryImportService::MAX_ROWS . ' data rows' ), 'A batch above the row cap must be refused before parsing rows' );
+}
+$atCap = "name,phone\n";
+for ( $i = 1; $i <= PeopleDirectoryImportService::MAX_ROWS; $i++ ) $atCap .= 'Person ' . $i . ',0912000' . str_pad( (string) $i, 4, '0', STR_PAD_LEFT ) . "\n";
+$fail( count( PeopleDirectoryImportService::parseCsv( $atCap ) ) === PeopleDirectoryImportService::MAX_ROWS, 'A batch exactly at the row cap must still import' );
+
 // Row normalisation rejects an empty name and a row with no contact identity.
 $normalised = PeopleDirectoryImportService::normaliseRow( array( 'name' => 'Alice', 'phone' => '+98 912 000 1111', 'email' => 'Alice@Example.INVALID ' ) );
 $fail( $normalised['phone'] === '989120001111', 'Normalised phone must be digits only' );

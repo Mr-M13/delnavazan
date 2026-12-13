@@ -172,7 +172,29 @@ foreach (array('class_absent', 'class_cancel_lesson', 'class_reschedule') as $op
 }
 $require(str_contains($controller, 'AcademyClassCommandService'), 'Class commands must reuse the Academy class command surface');
 $require(str_contains($css, '.dzn-academy-class-table') && str_contains($css, '.dzn-academy-intake'), 'The class list and the two-line intake need their own styles');
-$require(str_contains($service, "'can_absent'") && str_contains($service, "'can_reschedule'"), 'Each class must carry the actions its state allows');
+$require(str_contains($service, "'can_absent'") && str_contains($service, "'can_cancel'") && str_contains($service, "'can_reschedule'"), 'Each class must carry the actions its state allows');
+
+// Cancellation releases the applicable schedule version and cancels the Lesson as one durable
+// fact: a failure in either half rolls back both, and a missing version can never be skipped.
+$classCommands = $read('src/Core/Application/AcademyClassCommandService.php');
+$scheduleAuthority = $read('src/Core/Application/CanonicalLessonScheduleService.php');
+$lessonAuthority = $read('src/Core/Application/CanonicalLessonAuthorityService.php');
+$require(!str_contains($classCommands, 'if ($scheduleVersionId > 0)'), 'Cancellation must never silently skip the schedule release');
+$require(str_contains($classCommands, 'if ($scheduleVersionId < 1) throw new \InvalidArgumentException(') && str_contains($classCommands, "'stale_schedule_version'"), 'An Academy cancellation must require the applicable schedule version');
+$require(str_contains($classCommands, 'releaseWithinTransaction(') && str_contains($classCommands, 'cancelWithinTransaction('), 'Cancellation must use the caller-owned transaction variants of both authorities');
+$require(strpos($classCommands, 'releaseWithinTransaction(') < strpos($classCommands, 'cancelWithinTransaction('), 'The occurrence must be released before the Lesson is cancelled');
+$require(1 === substr_count($classCommands, '->begin()') && 1 === substr_count($classCommands, '->commit()') && str_contains($classCommands, '->rollback()'), 'Release and cancellation must commit or roll back together');
+$require(str_contains($classCommands, 'current_user_can(self::CANCEL_CAP) && current_user_can(self::RESCHEDULE_CAP)'), 'Cancel visibility must require both the Lesson and schedule authorities');
+$require(str_contains($scheduleAuthority, 'function releaseWithinTransaction(') && str_contains($lessonAuthority, 'function cancelWithinTransaction('), 'Both authorities must expose a caller-owned transaction variant');
+$require(str_contains($lessonAuthority, 'bool $ownTransaction=true') && str_contains($lessonAuthority, '},$ownTransaction);'), 'The Lesson transition must honour the caller-owned transaction');
+
+$futureClass = \Delnavazan\Platform\Core\Application\AcademyTabReadService::classActions(true, false, 7);
+$require($futureClass['cancel'] && $futureClass['reschedule'] && !$futureClass['absent'], 'A future authorised class with a schedule version must offer Cancel and Change time');
+$endedClass = \Delnavazan\Platform\Core\Application\AcademyTabReadService::classActions(true, true, 7);
+$require($endedClass['absent'] && $endedClass['cancel'] && !$endedClass['reschedule'], 'An ended authorised class must offer Absent and Cancel, never Change time');
+$unscheduledClass = \Delnavazan\Platform\Core\Application\AcademyTabReadService::classActions(true, false, 0);
+$require(!$unscheduledClass['cancel'] && !$unscheduledClass['reschedule'] && !$unscheduledClass['absent'], 'An authorised class without an applicable schedule version must offer no schedule action');
+$require(!\Delnavazan\Platform\Core\Application\AcademyTabReadService::classActions(false, false, 7)['cancel'], 'A non-authorised class must never offer Cancel');
 $require(str_contains($service, 'canonical_lesson_schedule_versions') && str_contains($service, 'canonical_lesson_delivery_outcomes'), 'The class list must read the canonical schedule and delivery truth');
 $require(str_contains($view, 'name="teacher_id"'), 'Allocate must collect a Teacher');
 $require(str_contains($js, 'showModal()'), 'The Academy script must open the in-page dialog');

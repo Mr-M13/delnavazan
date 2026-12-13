@@ -53,6 +53,16 @@ final class CanonicalLessonScheduleService {
      */
     public function reviseWithinTransaction(int $lessonId,int $expectedAssignmentId,array $input,string $key):array{return $this->apply('schedule_revise',$lessonId,$expectedAssignmentId,$input,$key,false);}
 
+    /**
+     * Release one applicable schedule version inside a caller-owned transaction.
+     *
+     * The Academy class cancellation command calls this method before the canonical Lesson
+     * transition so the release and the cancellation commit or roll back together. It uses the
+     * same supersession, capacity, evidence and idempotency implementation as release(); it never
+     * starts, commits or rolls back a transaction of its own.
+     */
+    public function releaseWithinTransaction(int $lessonId,array $input,string $key):array{return $this->apply('schedule_release',$lessonId,0,$input,$key,false);}
+
     private function apply(string $operation,int $lessonId,int $expectedAssignmentId,array $input,string $rawKey,bool $ownTransaction=true):array{
         $this->capability();
         $actor=$this->actor();

@@ -32,7 +32,9 @@ use Delnavazan\Platform\Core\Application\PostIntroSystemActor;
 use Delnavazan\Platform\Core\Application\CanonicalContinuationRule;
 use Delnavazan\Platform\Core\Support\Identifier;
 
-global $wpdb;
+// wp eval-file evaluates the file inside a function scope. Publish the fixture context as
+// globals so the helper functions and the concurrency worker stages see the same values.
+global $wpdb, $p, $now, $suffix;
 $p = $wpdb->prefix . 'dzn_';
 $now = gmdate('Y-m-d H:i:s');
 $suffix = strtolower(wp_generate_password(10, false, false));

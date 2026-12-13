@@ -49,6 +49,8 @@ $fail('the adapter never falls back to another channel',!str_contains($adapter,'
 $fail('provider failures are bounded and redacted',str_contains($adapter,'providerError')&&str_contains($adapter,"'[email]'")&&str_contains($adapter,"'[number]'")&&str_contains($adapter,'permanentFailure'));
 $fail('the webhook checks the raw-body Meta signature',str_contains($signature,'x-hub-signature-256')&&str_contains($signature,'hash_hmac')&&str_contains($signature,'hash_equals'));
 $fail('the webhook subscription handshake uses the stored verify token',str_contains($webhook,'hub_mode')&&str_contains($webhook,'hub_verify_token')&&str_contains($webhook,'hash_equals')&&str_contains($webhook,'hub_challenge'));
+$fail('both Meta verification handshakes bound the echoed challenge',str_contains($webhook,'MetaWebhookChallenge::valid')&&str_contains($groups,'MetaWebhookChallenge::valid')&&strpos($webhook,'MetaWebhookChallenge::valid')<strpos($webhook,'echo (string)$challenge')&&strpos($groups,'MetaWebhookChallenge::valid')<strpos($groups,'echo (string)$challenge'));
+$fail('both Meta verification handshakes emit nosniff',str_contains($webhook,'X-Content-Type-Options: nosniff')&&str_contains($groups,'X-Content-Type-Options: nosniff'));
 $fail('the webhook route is separate from the groups route',str_contains($webhook,"'/provider-events/meta'")&&str_contains($groups,"'/provider-events/meta-groups'"));
 $fail('the webhook verifies before parsing',strpos($service,'signature->verify')<strpos($service,'normalise'));
 $fail('the webhook is idempotent by event digest',str_contains($service,'event_reference_digest')&&str_contains($service,'incrementReplay')&&str_contains($service,'terminal'));
@@ -70,8 +72,13 @@ $fail('notification admin exposes Meta provider evidence only',str_contains($not
 
 require_once $root.'/src/Integrations/Notifications/NotificationCatalogue.php';
 require_once $root.'/src/Integrations/Notifications/MetaWhatsAppTemplateRegistry.php';
+require_once $root.'/src/Integrations/MetaWebhookChallenge.php';
+use Delnavazan\Platform\Integrations\MetaWebhookChallenge;
 use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateRegistry;
 use Delnavazan\Platform\Integrations\Notifications\NotificationCatalogue;
+$fail('the webhook challenge accepts a provider numeric token',MetaWebhookChallenge::valid('1158201444'));
+$fail('the webhook challenge accepts a token at the byte cap',MetaWebhookChallenge::valid(str_repeat('a',256)));
+$fail('the webhook challenge rejects empty, overlong, control, invalid UTF-8 and non-string values',!MetaWebhookChallenge::valid('')&&!MetaWebhookChallenge::valid(str_repeat('a',257))&&!MetaWebhookChallenge::valid("a\nb")&&!MetaWebhookChallenge::valid("\xC3\x28")&&!MetaWebhookChallenge::valid(null)&&!MetaWebhookChallenge::valid(array('x')));
 $allow=MetaWhatsAppTemplateRegistry::allowlist();
 if(count($allow)!==10)throw new RuntimeException('Meta WhatsApp integration contract failed: the allowlist must contain exactly ten events');
 foreach(array('booking.confirmed.student','booking.intro_reminder.student','post_intro.invitation.student','post_intro.survey.student','lesson.reminder.student','renewal.reminder_14d.student','renewal.reminder_7d.student','renewal.reminder_due.student','renewal.term_lapsed.student','booking.submitted.admin') as $eventKey){

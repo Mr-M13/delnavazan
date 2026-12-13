@@ -168,9 +168,10 @@ final class PostIntroRepository {
         return (int) $wpdb->insert_id;
     }
 
-    public function updatePreparation(int $id, array $changes): void {
+    public function updatePreparation(int $id, array $changes): bool {
         global $wpdb;
         if ($wpdb->update($this->p . 'post_intro_preparations', $changes, array('id' => $id)) === false) throw new \RuntimeException('post_intro_preparation_update_failed');
+        return true;
     }
 
     public function activePlanChoice(int $preparationId, bool $lock = false): ?object {

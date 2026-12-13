@@ -64,4 +64,34 @@ $successB = (int) ($b["request_id"] ?? 0) > 0;
 if (!$successA && !$successB) { fwrite(STDERR, "both independent contenders were refused\n"); exit(1); }
 ' "$one" "$two"
 dzn_wp_env DZN_REBOOK_STAGE=independent_verify "DZN_REBOOK_INDEPENDENT_FILE=$independent_container" -- eval-file "$plugin_root/tests/academy-rebook-runtime.php" --user=1
+
+live_container='/var/www/html/wp-content/uploads/dzn-rebook-live-independent.json'
+live_host="$DZN_WP_DIR/wp-content/uploads/dzn-rebook-live-independent.json"
+dzn_wp_env DZN_REBOOK_STAGE=live_independent_setup "DZN_REBOOK_LIVE_INDEPENDENT_FILE=$live_container" -- eval-file "$plugin_root/tests/academy-rebook-runtime.php" --user=1
+[ -f "$live_host" ] || { echo 'Academy rebook runtime: live independent fixture missing'; exit 1; }
+dzn_wp_env DZN_REBOOK_STAGE=live_independent_worker DZN_REBOOK_CONTENDER=1 "DZN_REBOOK_LIVE_INDEPENDENT_FILE=$live_container" -- eval-file "$plugin_root/tests/academy-rebook-runtime.php" --user=1 >"$logs/live-independent-1.out" 2>&1 &
+live_one=$!
+dzn_wp_env DZN_REBOOK_STAGE=live_independent_worker DZN_REBOOK_CONTENDER=2 "DZN_REBOOK_LIVE_INDEPENDENT_FILE=$live_container" -- eval-file "$plugin_root/tests/academy-rebook-runtime.php" --user=1 >"$logs/live-independent-2.out" 2>&1 &
+live_two=$!
+wait "$live_one" || true
+wait "$live_two" || true
+one="$(sed -n 's/^REBOOK_LIVE_INDEPENDENT_RESULT //p' "$logs/live-independent-1.out" | tail -1)"
+two="$(sed -n 's/^REBOOK_LIVE_INDEPENDENT_RESULT //p' "$logs/live-independent-2.out" | tail -1)"
+[ -n "$one" ] && [ -n "$two" ] || { echo 'Academy rebook runtime: live independent worker result missing'; cat "$logs/live-independent-1.out" "$logs/live-independent-2.out"; exit 1; }
+dzn_wp_env DZN_REBOOK_STAGE=live_independent_verify "DZN_REBOOK_LIVE_INDEPENDENT_FILE=$live_container" -- eval-file "$plugin_root/tests/academy-rebook-runtime.php" --user=1
+
+payment_container='/var/www/html/wp-content/uploads/dzn-rebook-payment-race.json'
+payment_host="$DZN_WP_DIR/wp-content/uploads/dzn-rebook-payment-race.json"
+dzn_wp_env DZN_REBOOK_STAGE=payment_race_setup "DZN_REBOOK_PAYMENT_RACE_FILE=$payment_container" -- eval-file "$plugin_root/tests/academy-rebook-runtime.php" --user=1
+[ -f "$payment_host" ] || { echo 'Academy rebook runtime: payment race fixture missing'; exit 1; }
+dzn_wp_env DZN_REBOOK_STAGE=payment_race_rebook "DZN_REBOOK_PAYMENT_RACE_FILE=$payment_container" -- eval-file "$plugin_root/tests/academy-rebook-runtime.php" --user=1 >"$logs/payment-race-rebook.out" 2>&1 &
+race_rebook=$!
+dzn_wp_env DZN_REBOOK_STAGE=payment_race_payment "DZN_REBOOK_PAYMENT_RACE_FILE=$payment_container" -- eval-file "$plugin_root/tests/academy-rebook-runtime.php" --user=1 >"$logs/payment-race-payment.out" 2>&1 &
+race_payment=$!
+wait "$race_rebook" || true
+wait "$race_payment" || true
+one="$(sed -n 's/^REBOOK_PAYMENT_RACE_RESULT //p' "$logs/payment-race-rebook.out" | tail -1)"
+two="$(sed -n 's/^REBOOK_PAYMENT_RACE_RESULT //p' "$logs/payment-race-payment.out" | tail -1)"
+[ -n "$one" ] && [ -n "$two" ] || { echo 'Academy rebook runtime: payment race result missing'; cat "$logs/payment-race-rebook.out" "$logs/payment-race-payment.out"; exit 1; }
+dzn_wp_env DZN_REBOOK_STAGE=payment_race_verify "DZN_REBOOK_PAYMENT_RACE_FILE=$payment_container" -- eval-file "$plugin_root/tests/academy-rebook-runtime.php" --user=1
 echo 'Academy rebook runtime: PASS'

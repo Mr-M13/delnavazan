@@ -5859,6 +5859,7 @@ body.dzn-admin-page .dzn-coordination a.button-primary:focus-visible {
 .dzn-academy-badge--due,
 .dzn-academy-badge--expiring { background: var(--dzn-gold-soft); color: #74520f; border-color: #ead6a5; }
 .dzn-academy-badge--open { background: #ecfdf5; color: #065f46; border-color: #a7f3d0; }
+.dzn-academy-empty--unavailable { color: #7a2a32; border-color: #eecdd0; background: var(--dzn-accent-soft); }
 .dzn-academy-requested { display: grid; gap: 4px; }
 .dzn-academy-requested__time { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .dzn-academy-requested__index { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--dzn-surface-alt); color: var(--dzn-muted); font-size: 10px; font-weight: 700; }

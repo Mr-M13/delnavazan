@@ -721,6 +721,12 @@ final class AcademyIntroCommandService {
                         ),
                         'academy-rebook-continuation:' . $requestId . ':' . $actor
                     );
+                    // Rebook requires a verified closure. The continuation authority keeps its
+                    // audited override for the Not converted path, but a rebook must not commit
+                    // a replacement over an aggregate it could only close by overriding.
+                    if (!empty($continuationResult['aggregate_conflict'])) {
+                        throw new \RuntimeException('intro_rebook_continuation_integrity_conflict');
+                    }
                     $this->assertContinuationClosure($requestId, $continuationResult);
                     $cancelled = true;
                 }
@@ -892,7 +898,7 @@ final class AcademyIntroCommandService {
                 throw new \RuntimeException('intro_rebook_offer_still_live');
             }
         }
-        $repository->updatePreparation((int) $preparation->id, array(
+        $updated = $repository->updatePreparation((int) $preparation->id, array(
             'state' => 'expired',
             'exception_code' => 'superseded_by_rebook',
             'exception_detail' => 'Replaced by a rebooked introduction.',
@@ -900,6 +906,7 @@ final class AcademyIntroCommandService {
             'offer_uid' => null,
             'updated_at' => gmdate('Y-m-d H:i:s'),
         ));
+        if (!$updated) throw new \RuntimeException('intro_rebook_preparation_close_failed');
         $verified = $repository->preparationByBooking($requestId, true);
         if (!$verified || (string) $verified->state !== 'expired' || (int) ($verified->offer_id ?? 0) !== 0) {
             throw new \RuntimeException('intro_rebook_preparation_close_failed');

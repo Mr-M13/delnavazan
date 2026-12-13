@@ -55,6 +55,8 @@ $require(str_contains($service, "'requested_times_available'") && str_contains($
 $require(str_contains($service, "'term_available'") && str_contains($view, 'Term unavailable'), 'An unavailable Term source must not read as no Term yet');
 $require(str_contains($service, "'reason' => 'restricted'") && str_contains($view, 'Offer history unavailable for your role'), 'A restricted offer-history source must be distinct from a valid empty history');
 $require(str_contains($notifications, "'available'") && str_contains($notifications, 'source_unavailable'), 'The notification status read must publish whether its source was actually read');
+$require(str_contains($service, "'intro_ledger'") && str_contains($service, "'coordination_ledger'"), 'A failed base query must be marked unavailable at its section source');
+$require(str_contains($view, 'dzn-academy-empty--unavailable') && str_contains($view, 'not a valid empty result'), 'A failed base query must never render as a valid empty table');
 $require(str_contains($service, "'golden_hour'") && str_contains($service, 'effectiveBonusAt('), 'Golden hour must reuse the existing global Iran policy');
 $require(str_contains($view, "array('Teacher'") && str_contains($view, "array('Student'") && str_contains($view, "array('Academy'"), 'Every booked/class time must render the Teacher, Student and Academy clocks');
 $require(str_contains($view, "self::sortHead('intro', 'course', 'Course'"), 'The tables must show the Course, not only the instrument');

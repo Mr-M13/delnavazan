@@ -19,6 +19,7 @@ $continuation = $read('src/Core/Application/CanonicalContinuationService.php');
 $offer = $read('src/Core/Application/CommercialOfferService.php');
 $identity = $read('src/Core/Application/StudentIdentityResolutionService.php');
 $introPayment = $read('src/Core/Application/Finance/Intro/IntroPaymentService.php');
+$postIntro = $read('src/Core/Infrastructure/Repository/PostIntroRepository.php');
 
 // The caller owns the whole replacement and the seams must not start/commit their own work.
 foreach (array(
@@ -73,6 +74,9 @@ $require(str_contains($rebookBody, 'replayRebook('), 'A duplicate retry must rep
 $require(str_contains($rebookBody, 'intro_rebook_already_replaced'), 'A different second replacement for the same original must be refused');
 $require(str_contains($rebookBody, 'assertLiveClosure(') && str_contains($rebookBody, 'assertContinuationClosure('), 'Original-side closure must be verified before commit');
 $require(str_contains($rebookBody, 'intro_rebook_original_closure_failed') && str_contains($rebookBody, 'intro_rebook_hold_still_active'), 'A refused or incomplete original closure must roll back the replacement');
+$require(str_contains($rebookBody, 'aggregate_conflict') && str_contains($rebookBody, 'intro_rebook_continuation_integrity_conflict'), 'A continuation integrity refusal must roll back the replacement, never commit over an override');
+$require(str_contains($rebookBody, 'if (!$updated) throw new \\RuntimeException(\'intro_rebook_preparation_close_failed\')'), 'A failed preparation update must not be ignored');
+$require(str_contains($postIntro, 'public function updatePreparation(int $id, array $changes): bool'), 'The preparation authority must expose its write result for checked callers');
 $require(str_contains($rebookBody, 'updatePreparation(') && str_contains($rebookBody, 'intro_rebook_preparation_close_failed'), 'Preparation writes must use the existing repository and be read back');
 $require(!str_contains($rebookBody, '$wpdb->update($this->p . \'post_intro_preparations\''), 'Rebook must not write the preparation table directly');
 $require(str_contains($rebookBody, 'assertContinuationRebookable('), 'A completed rebook must require the continuation authority');

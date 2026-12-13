@@ -20,6 +20,8 @@ $allowedStages = array(
     'runtime',
     'concurrency_setup', 'concurrency_worker', 'concurrency_verify',
     'independent_setup', 'independent_worker', 'independent_verify',
+    'live_independent_setup', 'live_independent_worker', 'live_independent_verify',
+    'payment_race_setup', 'payment_race_rebook', 'payment_race_payment', 'payment_race_verify',
 );
 if (!in_array($stage, $allowedStages, true)) {
     fwrite(STDERR, "Academy rebook runtime stage refused.\n");
@@ -391,7 +393,7 @@ function dzn_rebook_completed_fixture(int $studentId, int $courseId, int $teache
         'occupied_ends_at_utc' => gmdate('Y-m-d H:i:s', strtotime($slotEnd . ' UTC +15 minutes')),
         'duration_minutes' => 30, 'buffer_minutes' => 15, 'schedule_timezone' => 'UTC',
         'local_wall_date' => substr($slotStart, 0, 10), 'local_wall_time' => substr($slotStart, 11),
-        'reserved_at' => $now, 'expires_at' => gmdate('Y-m-d H:i:s', time() + 30 * 86400), 'state' => 'active',
+        'reserved_at' => $now, 'expires_at' => CanonicalContinuationRule::expiresAt($end), 'state' => 'active',
         'rule_version' => CanonicalContinuationRule::RULE_VERSION, 'reservation_version' => 1,
         'created_at' => $now, 'created_by' => 1, 'updated_at' => $now, 'updated_by' => 1,
     ));
@@ -500,6 +502,7 @@ function dzn_rebook_snapshot(int $requestId, array $fixture): array {
         'cancellations' => dzn_rebook_count('booking_request_cancellations', 'booking_request_id=%d', $requestId),
         'retractions' => dzn_rebook_count('booking_request_provider_retraction_jobs', 'confirmation_id=%d', (int) ($fixture['confirmation_id'] ?? 0)),
         'notifications' => dzn_rebook_count('booking_request_student_notifications', 'delivery_id=%d', (int) ($fixture['delivery_id'] ?? 0)),
+        'case_override_audits' => dzn_rebook_count('platform_audit_events', "aggregate_type='canonical_continuation' AND aggregate_id=%d AND event_type='canonical_continuation.inconsistent_case_closed'", (int) ($fixture['case_id'] ?? 0)),
         'rebook_audits' => dzn_rebook_count('platform_audit_events', "aggregate_type='booking_request' AND aggregate_id=%d AND event_type='booking_request.intro_rebooked'", $requestId),
     );
 }
@@ -686,6 +689,7 @@ if ($stage === 'independent_verify') {
     dzn_rebook_assert($winnerSnapshot['reservation_state'] === 'released', 'The winner must release the original hold');
     dzn_rebook_assert($winnerSnapshot['offer_state'] === 'expired', 'The winner must expire the original unpaid plan');
     dzn_rebook_assert($winnerSnapshot['prep_state'] === 'expired', 'The winner must close the original preparation');
+    dzn_rebook_assert(($winnerSnapshot['case_override_audits'] ?? 0) === 0, 'The winner must close a verified continuation, never an overridden aggregate');
     $winnerAudit = $GLOBALS['wpdb']->get_row($GLOBALS['wpdb']->prepare(
         "SELECT safe_detail FROM {$p}platform_audit_events
           WHERE aggregate_type='booking_request' AND aggregate_id=%d AND event_type='booking_request.intro_rebooked' LIMIT 1",
@@ -700,6 +704,172 @@ if ($stage === 'independent_verify') {
     dzn_rebook_assert(($loser['before'] ?? array()) === $loserSnapshot, 'The losing contender must preserve every original record, notice and retraction state');
     dzn_rebook_assert(dzn_rebook_count('booking_requests', 'student_id=(SELECT student_id FROM ' . $p . 'booking_requests WHERE id=%d)', (int) $loser['request_id']) === 1, 'The losing contender must not create a replacement');
     echo "REBOOK_INDEPENDENT_PASS\n";
+    exit(0);
+}
+
+if ($stage === 'live_independent_setup') {
+    $catalogue = dzn_rebook_catalogue('live-independent');
+    $teacher = dzn_rebook_teacher('live-independent', $catalogue['course']);
+    $target = dzn_rebook_slot(5, '11:00');
+    $contenders = array();
+    foreach (array(1, 2) as $index) {
+        $student = dzn_rebook_student('live-independent-' . $index);
+        $original = dzn_rebook_original($student, $catalogue['course'], $teacher, dzn_rebook_slot(3, '09:00'), 'live-independent-' . $index);
+        $obligationId = dzn_rebook_pending_link($original);
+        dzn_rebook_active_session($obligationId);
+        $before = dzn_rebook_snapshot($original['request_id'], array(
+            'case_id' => 0, 'reservation_id' => 0, 'offer_id' => 0, 'prep_id' => 0,
+            'delivery_id' => $original['delivery_id'], 'confirmation_id' => $original['confirmation_id'],
+        ));
+        $contenders[] = array(
+            'request_id' => $original['request_id'], 'confirmation_id' => $original['confirmation_id'],
+            'confirmation_version' => $original['confirmation_version'], 'teacher_id' => $teacher,
+            'slot' => $target, 'student_id' => $student, 'delivery_id' => $original['delivery_id'], 'before' => $before,
+        );
+    }
+    $path = (string) getenv('DZN_REBOOK_LIVE_INDEPENDENT_FILE');
+    dzn_rebook_assert($path !== '', 'Live independent fixture path required');
+    if (function_exists('wp_mkdir_p')) wp_mkdir_p(dirname($path));
+    if (file_put_contents($path, (string) wp_json_encode(array('contenders' => $contenders))) === false) {
+        throw new RuntimeException('Live independent fixture write failed');
+    }
+    echo "REBOOK_LIVE_INDEPENDENT_READY\n";
+    exit(0);
+}
+
+if ($stage === 'live_independent_worker') {
+    $path = (string) getenv('DZN_REBOOK_LIVE_INDEPENDENT_FILE');
+    $index = (int) (getenv('DZN_REBOOK_CONTENDER') ?: 0);
+    dzn_rebook_assert($path !== '' && in_array($index, array(1, 2), true), 'Live independent worker context required');
+    $payload = json_decode((string) file_get_contents($path), true);
+    $contender = (array) (($payload['contenders'] ?? array())[$index - 1] ?? array());
+    try {
+        $result = dzn_rebook_call(
+            (int) ($contender['request_id'] ?? 0), (int) ($contender['confirmation_id'] ?? 0),
+            (int) ($contender['confirmation_version'] ?? 0), (int) ($contender['teacher_id'] ?? 0),
+            (array) ($contender['slot'] ?? array())
+        );
+        echo 'REBOOK_LIVE_INDEPENDENT_RESULT ' . wp_json_encode(array(
+            'contender' => $index, 'request_id' => (int) ($result['request_id'] ?? 0),
+            'projection_state' => (string) ($result['projection_state'] ?? ''),
+        )) . "\n";
+    } catch (Throwable $error) {
+        echo 'REBOOK_LIVE_INDEPENDENT_RESULT ' . wp_json_encode(array(
+            'contender' => $index, 'request_id' => 0, 'refused' => trim($error->getMessage()),
+        )) . "\n";
+    }
+    exit(0);
+}
+
+if ($stage === 'live_independent_verify') {
+    $path = (string) getenv('DZN_REBOOK_LIVE_INDEPENDENT_FILE');
+    $payload = json_decode((string) file_get_contents($path), true);
+    $contenders = (array) ($payload['contenders'] ?? array());
+    dzn_rebook_assert(count($contenders) === 2, 'Live independent fixture must hold two originals');
+    $audits = 0;
+    foreach ($contenders as $contender) {
+        $audits += dzn_rebook_count('platform_audit_events', "aggregate_type='booking_request' AND aggregate_id=%d AND event_type='booking_request.intro_rebooked'", (int) $contender['request_id']);
+    }
+    dzn_rebook_assert($audits === 1, 'Live independent contenders must commit exactly one replacement, got ' . $audits);
+    $winner = null;
+    $loser = null;
+    foreach ($contenders as $contender) {
+        $audit = $GLOBALS['wpdb']->get_var($GLOBALS['wpdb']->prepare(
+            "SELECT id FROM {$p}platform_audit_events WHERE aggregate_type='booking_request' AND aggregate_id=%d AND event_type='booking_request.intro_rebooked' LIMIT 1",
+            (int) $contender['request_id']
+        ));
+        if ($audit !== null) $winner = $contender;
+        else $loser = $contender;
+    }
+    dzn_rebook_assert($winner !== null && $loser !== null, 'Live independent contenders must have one winner and one loser');
+    $winnerSnapshot = dzn_rebook_snapshot((int) $winner['request_id'], array(
+        'case_id' => 0, 'reservation_id' => 0, 'offer_id' => 0, 'prep_id' => 0,
+        'delivery_id' => (int) $winner['delivery_id'], 'confirmation_id' => (int) $winner['confirmation_id'],
+    ));
+    dzn_rebook_assert($winnerSnapshot['confirmation_state'] === 'cancelled' && $winnerSnapshot['intro_link_state'] === 'cancelled', 'The live winner must cancel the original confirmation and payment link');
+    dzn_rebook_assert($winnerSnapshot['intro_session_state'] === 'expired' && $winnerSnapshot['intro_session_active'] === 0, 'The live winner must close the original Checkout session with expired');
+    dzn_rebook_assert($winnerSnapshot['cancellations'] >= 1 && $winnerSnapshot['retractions'] >= 1, 'The live winner must commit the normal cancellation notices and retraction job');
+    $loserSnapshot = dzn_rebook_snapshot((int) $loser['request_id'], array(
+        'case_id' => 0, 'reservation_id' => 0, 'offer_id' => 0, 'prep_id' => 0,
+        'delivery_id' => (int) $loser['delivery_id'], 'confirmation_id' => (int) $loser['confirmation_id'],
+    ));
+    dzn_rebook_assert(($loser['before'] ?? array()) === $loserSnapshot, 'The live loser must preserve its confirmation, payment session, notices and retraction state');
+    dzn_rebook_assert(dzn_rebook_count('booking_requests', 'student_id=%d', (int) $loser['student_id']) === 1, 'The live loser must not create a replacement');
+    echo "REBOOK_LIVE_INDEPENDENT_PASS\n";
+    exit(0);
+}
+
+if ($stage === 'payment_race_setup') {
+    $catalogue = dzn_rebook_catalogue('payment-race');
+    $student = dzn_rebook_student('payment-race');
+    $teacher = dzn_rebook_teacher('payment-race', $catalogue['course']);
+    $original = dzn_rebook_original($student, $catalogue['course'], $teacher, dzn_rebook_slot(3, '09:00'), 'payment-race');
+    $obligationId = dzn_rebook_pending_link($original);
+    dzn_rebook_active_session($obligationId);
+    $obligation = $GLOBALS['wpdb']->get_row($GLOBALS['wpdb']->prepare("SELECT * FROM {$p}intro_payment_obligations WHERE id=%d", $obligationId));
+    dzn_rebook_assert($obligation !== null, 'Payment race obligation required');
+    $path = (string) getenv('DZN_REBOOK_PAYMENT_RACE_FILE');
+    dzn_rebook_assert($path !== '', 'Payment race fixture path required');
+    if (function_exists('wp_mkdir_p')) wp_mkdir_p(dirname($path));
+    $payload = array(
+        'request_id' => $original['request_id'], 'confirmation_id' => $original['confirmation_id'],
+        'confirmation_version' => $original['confirmation_version'], 'teacher_id' => $teacher,
+        'slot' => dzn_rebook_slot(4, '10:00'), 'student_id' => $student,
+        'obligation_id' => $obligationId, 'reference' => (string) $obligation->reference_code,
+        'amount_minor' => (int) $obligation->amount_minor, 'currency' => (string) $obligation->currency,
+    );
+    if (file_put_contents($path, (string) wp_json_encode($payload)) === false) throw new RuntimeException('Payment race fixture write failed');
+    echo "REBOOK_PAYMENT_RACE_READY\n";
+    exit(0);
+}
+
+if ($stage === 'payment_race_rebook' || $stage === 'payment_race_payment') {
+    $path = (string) getenv('DZN_REBOOK_PAYMENT_RACE_FILE');
+    dzn_rebook_assert($path !== '', 'Payment race context required');
+    $payload = json_decode((string) file_get_contents($path), true);
+    dzn_rebook_assert(is_array($payload), 'Payment race fixture unavailable');
+    if ($stage === 'payment_race_rebook') {
+        try {
+            $result = dzn_rebook_call((int) $payload['request_id'], (int) $payload['confirmation_id'], (int) $payload['confirmation_version'], (int) $payload['teacher_id'], (array) $payload['slot']);
+            echo 'REBOOK_PAYMENT_RACE_RESULT ' . wp_json_encode(array('actor' => 'rebook', 'request_id' => (int) ($result['request_id'] ?? 0))) . "\n";
+        } catch (Throwable $error) {
+            echo 'REBOOK_PAYMENT_RACE_RESULT ' . wp_json_encode(array('actor' => 'rebook', 'request_id' => 0, 'refused' => trim($error->getMessage()))) . "\n";
+        }
+    } else {
+        $result = (new IntroPaymentService())->recordProviderEvent(array(
+            'reference' => (string) $payload['reference'], 'provider_key' => 'stripe', 'provider_mode' => 'test',
+            'event_reference' => 'evt_RBPAY' . strtoupper(bin2hex(random_bytes(8))),
+            'event_kind' => 'payment_succeeded', 'amount_minor' => (int) $payload['amount_minor'],
+            'currency' => (string) $payload['currency'], 'provider_occurred_at' => $now,
+        ));
+        echo 'REBOOK_PAYMENT_RACE_RESULT ' . wp_json_encode(array('actor' => 'payment', 'accepted' => !empty($result['accepted']), 'reason' => (string) ($result['reason'] ?? ''))) . "\n";
+    }
+    exit(0);
+}
+
+if ($stage === 'payment_race_verify') {
+    $path = (string) getenv('DZN_REBOOK_PAYMENT_RACE_FILE');
+    $payload = json_decode((string) file_get_contents($path), true);
+    dzn_rebook_assert(is_array($payload), 'Payment race fixture unavailable');
+    $requestId = (int) $payload['request_id'];
+    $obligationId = (int) $payload['obligation_id'];
+    $audits = dzn_rebook_count('platform_audit_events', "aggregate_type='booking_request' AND aggregate_id=%d AND event_type='booking_request.intro_rebooked'", $requestId);
+    $obligationState = (string) $GLOBALS['wpdb']->get_var($GLOBALS['wpdb']->prepare("SELECT state FROM {$p}intro_payment_obligations WHERE id=%d", $obligationId));
+    $event = $GLOBALS['wpdb']->get_row($GLOBALS['wpdb']->prepare("SELECT result_state,reason_code FROM {$p}intro_payment_events WHERE intro_obligation_id=%d ORDER BY id DESC LIMIT 1", $obligationId));
+    dzn_rebook_assert($event !== null, 'The payment race must record the provider event decision');
+    if ($audits === 1) {
+        dzn_rebook_assert($obligationState === 'cancelled', 'The rebook winner must leave the original payment obligation cancelled');
+        dzn_rebook_assert((string) $event->result_state === 'rejected' && (string) $event->reason_code === 'intro_payment_state_conflict', 'A payment losing to rebook must be rejected through the existing reconciliation path');
+        dzn_rebook_assert(dzn_rebook_confirmation($requestId)['state'] === 'cancelled', 'The rebook winner must cancel the original confirmation');
+        dzn_rebook_assert(dzn_rebook_count('booking_requests', 'student_id=%d', (int) $payload['student_id']) === 2, 'The rebook winner must create exactly one replacement');
+    } else {
+        dzn_rebook_assert($audits === 0, 'The payment-versus-rebook race must have one committed outcome');
+        dzn_rebook_assert($obligationState === 'paid', 'The payment winner must leave the original obligation paid');
+        dzn_rebook_assert((string) $event->result_state === 'accepted', 'The payment winner must accept the provider event');
+        dzn_rebook_assert(dzn_rebook_confirmation($requestId)['state'] !== 'cancelled', 'The payment winner must preserve the original confirmation');
+        dzn_rebook_assert(dzn_rebook_count('booking_requests', 'student_id=%d', (int) $payload['student_id']) === 1, 'The payment winner must not create a replacement');
+    }
+    echo "REBOOK_PAYMENT_RACE_PASS\n";
     exit(0);
 }
 
@@ -932,6 +1102,7 @@ if (getenv('DZN_REBOOK_COMPLETED') === '1') {
     $completed = dzn_rebook_completed_fixture($completedStudent, $completedCatalogue['course'], $completedTeacher);
     $completedBefore = dzn_rebook_snapshot($completed['request_id'], $completed);
     dzn_rebook_assert($completedBefore['case_decision'] === 'continue_with_teacher' && $completedBefore['reservation_state'] === 'active' && $completedBefore['offer_state'] === 'issued' && $completedBefore['prep_state'] === 'prepared', 'The completed fixture must start with a live hold and an issued unpaid plan');
+    dzn_rebook_assert(($completedBefore['case_override_audits'] ?? 0) === 0, 'The completed fixture must be a valid continuation aggregate, not an override case');
     $completedError = null;
     try {
         dzn_rebook_call($completed['request_id'], $completed['confirmation_id'], 0, $completedTeacher, array('local_date' => 'not-a-date', 'local_start_time' => '10:00', 'timezone' => 'UTC'));
@@ -948,6 +1119,7 @@ if (getenv('DZN_REBOOK_COMPLETED') === '1') {
     dzn_rebook_assert($completedAfter['reservation_state'] === 'released', 'A completed rebook must release the held slot');
     dzn_rebook_assert($completedAfter['offer_state'] === 'expired', 'A completed rebook must expire the unpaid plan');
     dzn_rebook_assert($completedAfter['prep_state'] === 'expired' && $completedAfter['prep_offer_id'] === 0, 'A completed rebook must close the preparation without a stale offer');
+    dzn_rebook_assert(($completedAfter['case_override_audits'] ?? 0) === 0, 'A rebook must close a verified continuation, never an overridden aggregate');
     dzn_rebook_assert(in_array((string) ($completedResult['projection_state'] ?? ''), array('confirmed', 'retryable', 'awaiting_conference'), true), 'A completed successful rebook must report its actual projection state');
     $results['completed'] = 'PASS';
 

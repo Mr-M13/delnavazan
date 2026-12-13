@@ -41,6 +41,7 @@ final class AcademyTabController {
         'intro_rebook_hold_still_active' => 'The original continuation hold is still active, so the replacement was rolled back.',
         'intro_rebook_offer_still_live' => 'The original unpaid plan is still live, so the replacement was rolled back.',
         'intro_rebook_preparation_close_failed' => 'The original continuation preparation could not be closed, so the replacement was rolled back.',
+        'intro_rebook_continuation_integrity_conflict' => 'The original continuation record could not be verified, so the replacement was rolled back. Review it on the Post-intro automation page.',
         'continuation_override_audit_failed' => 'The continuation could not be closed because the override evidence could not be saved. Nothing was changed.',
         'legacy_review_required' => 'This Student still holds a historical (pre-canonical) enrolment for this instrument, so a new canonical enrolment cannot be opened over it. Retire that historical enrolment first (the academy imported-enrolment retirement procedure), then start the enrolment again.',
         'source_integrity_conflict' => 'The accepted arrangement no longer matches its own Course or Teacher records, so no enrolment was created. Review the arrangement in the Enrolments workspace before trying again.',

@@ -160,6 +160,9 @@ TXT;
         self::quickActions($quickActions);
 
         $introHealth = $intros !== null ? (array) ($intros['read_health'] ?? array()) : array();
+        $introSources = (array) ($introHealth['sources'] ?? array());
+        $coordinationUnavailable = isset($introSources['coordination_ledger']);
+        $introLedgerUnavailable = isset($introSources['intro_ledger']);
         if (($introHealth['status'] ?? 'ok') !== 'ok') {
             echo '<p class="dzn-academy-snapshot__health" role="status">Some introduction evidence could not be read and is shown as unavailable, never as an empty or confirmed value.</p>';
         }
@@ -172,7 +175,8 @@ TXT;
                 $academyZone,
                 $canManualMatch,
                 $coordinationSort,
-                $baseUrl
+                $baseUrl,
+                $coordinationUnavailable
             );
             self::newIntroSection(
                 $booked,
@@ -181,7 +185,8 @@ TXT;
                 $canCancel,
                 $canOverride,
                 $introSort,
-                $baseUrl
+                $baseUrl,
+                $introLedgerUnavailable
             );
             self::completedSection(
                 $completedRows,
@@ -191,7 +196,8 @@ TXT;
                 !empty($completion['rebook']),
                 $completion,
                 $introSort,
-                $baseUrl
+                $baseUrl,
+                $introLedgerUnavailable
             );
         }
 
@@ -200,7 +206,7 @@ TXT;
         }
 
         if ($intros !== null) {
-            self::pastSection((array) ($intros['past'] ?? array()), (int) ($counts['past'] ?? 0), $academyZone, !empty($completion['reopen']), $introSort, $baseUrl);
+            self::pastSection((array) ($intros['past'] ?? array()), (int) ($counts['past'] ?? 0), $academyZone, !empty($completion['reopen']), $introSort, $baseUrl, $introLedgerUnavailable);
         }
 
         if ($intros !== null && ($canOverride || $canManualMatch || ($booked && $canCancel) || ($coordination && $canManualMatch) || !empty($completion['message']) || !empty($completion['reopen']) || ($canOverride && $completedRows))) {
@@ -455,12 +461,14 @@ TXT;
      * @param list<array<string,mixed>> $rows
      * @param array{key?:string,direction?:string} $sort
      */
-    private static function coordinationSection(array $rows, int $count, string $academyZone, bool $canMatch, array $sort, string $baseUrl): void {
+    private static function coordinationSection(array $rows, int $count, string $academyZone, bool $canMatch, array $sort, string $baseUrl, bool $readUnavailable = false): void {
         echo '<section class="dzn-academy-section dzn-academy-section--coordination" aria-labelledby="dzn-academy-coordination-title">';
         echo '<div class="dzn-academy-section__head"><div><h2 id="dzn-academy-coordination-title">Coordination <span class="dzn-academy-count">' . esc_html((string) $count) . '</span></h2>';
         echo '<p>Submitted requests that are not booked yet. A request with no accepted Service Arrangement needs a Teacher; one with a live offer is waiting for that Teacher to answer. A manual match is the matching authority, not a Teacher reallocation.</p></div></div>';
         if (!$rows) {
-            echo '<p class="dzn-academy-empty">No requests are waiting for coordination.</p></section>';
+            echo $readUnavailable
+                ? '<p class="dzn-academy-empty dzn-academy-empty--unavailable" role="status">The coordination source could not be read. This is not a valid empty result; reload the Academy tab and retry.</p></section>'
+                : '<p class="dzn-academy-empty">No requests are waiting for coordination.</p></section>';
             return;
         }
         echo '<div class="dzn-academy-tablewrap" role="region" aria-label="Coordination" tabindex="0"><table class="dzn-academy-table dzn-academy-table--coordination">';
@@ -486,14 +494,16 @@ TXT;
      * @param list<array<string,mixed>> $rows
      * @param array{key?:string,direction?:string} $sort
      */
-    private static function newIntroSection(array $rows, int $count, string $academyZone, bool $canCancel, bool $canOverride, array $sort, string $baseUrl): void {
+    private static function newIntroSection(array $rows, int $count, string $academyZone, bool $canCancel, bool $canOverride, array $sort, string $baseUrl, bool $readUnavailable = false): void {
         echo '<section class="dzn-academy-section dzn-academy-section--new" aria-labelledby="dzn-academy-booked-title">';
         echo '<div class="dzn-academy-section__head"><div><h2 id="dzn-academy-booked-title">New introductions <span class="dzn-academy-count">' . esc_html((string) $count) . '</span></h2>';
         echo '<p>Confirmed introductions that have not happened yet. The booked time is shown on the Teacher, Student and Academy clocks; delivery is confirmed only with delivery evidence, never a queue or provider hand-off. Golden hour is the existing global Iran policy at that instant.</p></div>';
         if ($canOverride) echo '<div class="dzn-academy-section__actions"><button type="button" class="button button-primary" aria-haspopup="dialog" data-dzn-academy-open="create">Create intro</button></div>';
         echo '</div>';
         if (!$rows) {
-            echo '<p class="dzn-academy-empty">No upcoming introductions.</p></section>';
+            echo $readUnavailable
+                ? '<p class="dzn-academy-empty dzn-academy-empty--unavailable" role="status">The introduction source could not be read. This is not a valid empty result; reload the Academy tab and retry.</p></section>'
+                : '<p class="dzn-academy-empty">No upcoming introductions.</p></section>';
             return;
         }
         echo '<div class="dzn-academy-tablewrap" role="region" aria-label="New introductions" tabindex="0"><table class="dzn-academy-table dzn-academy-table--new">';
@@ -520,12 +530,14 @@ TXT;
      * @param array{key?:string,direction?:string} $sort
      * @param array{start?:bool,resend?:bool,decline?:bool,reopen?:bool,rebook?:bool} $completion
      */
-    private static function completedSection(array $rows, int $count, string $academyZone, bool $canOverride, bool $canRebook, array $completion, array $sort, string $baseUrl): void {
+    private static function completedSection(array $rows, int $count, string $academyZone, bool $canOverride, bool $canRebook, array $completion, array $sort, string $baseUrl, bool $readUnavailable = false): void {
         echo '<section class="dzn-academy-section dzn-academy-section--completed" aria-labelledby="dzn-academy-completed-title">';
         echo '<div class="dzn-academy-section__head"><div><h2 id="dzn-academy-completed-title">Completed introductions <span class="dzn-academy-count">' . esc_html((string) $count) . '</span></h2>';
         echo '<p>The introduction was delivered and the continuation still needs a payment or activation decision. Expiry is the frozen or current five-week window; a payment link is confirmed only by delivery evidence. Extend expiry is not offered because no authorised command exists.</p></div></div>';
         if (!$rows) {
-            echo '<p class="dzn-academy-empty">No completed introductions are waiting for payment or activation.</p></section>';
+            echo $readUnavailable
+                ? '<p class="dzn-academy-empty dzn-academy-empty--unavailable" role="status">The completed-introduction source could not be read. This is not a valid empty result; reload the Academy tab and retry.</p></section>'
+                : '<p class="dzn-academy-empty">No completed introductions are waiting for payment or activation.</p></section>';
             return;
         }
         echo '<div class="dzn-academy-tablewrap" role="region" aria-label="Completed introductions" tabindex="0"><table class="dzn-academy-table dzn-academy-table--completed">';
@@ -545,12 +557,14 @@ TXT;
     }
 
     /** @param list<array<string,mixed>> $rows */
-    private static function pastSection(array $rows, int $count, string $academyZone, bool $canReopen = false, array $sort = array(), string $baseUrl = ''): void {
+    private static function pastSection(array $rows, int $count, string $academyZone, bool $canReopen = false, array $sort = array(), string $baseUrl = '', bool $readUnavailable = false): void {
         echo '<details class="dzn-academy-section dzn-academy-past">';
         echo '<summary><span><strong>Not converted introductions</strong> <span class="dzn-academy-count">' . esc_html((string) $count) . '</span></span><span class="dzn-academy-past__hint">Collapsed · introductions that did not become an enrolment</span></summary>';
         echo '<div class="dzn-academy-past__body"><p class="dzn-academy-section__lede">No-shows, cancellations, outcomes still to record, delivered introductions whose continuation has closed, and introductions recorded as not converting.</p>';
         if (!$rows) {
-            echo '<p class="dzn-academy-empty">No introductions here.</p></div></details>';
+            echo $readUnavailable
+                ? '<p class="dzn-academy-empty dzn-academy-empty--unavailable" role="status">The introduction history could not be read. This is not a valid empty result.</p></div></details>'
+                : '<p class="dzn-academy-empty">No introductions here.</p></div></details>';
             return;
         }
         echo '<div class="dzn-academy-tablewrap" role="region" aria-label="Not converted introductions" tabindex="0"><table class="dzn-academy-table">';

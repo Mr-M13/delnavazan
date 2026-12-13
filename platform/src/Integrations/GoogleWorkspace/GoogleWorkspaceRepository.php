@@ -406,6 +406,29 @@ final class GoogleWorkspaceRepository {
         global $wpdb;
         return (int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$this->p}platform_audit_events WHERE aggregate_type='booking_request' AND aggregate_id=%d AND event_type='booking_request.intro_rescheduled' LIMIT 1",$requestId))>0;
     }
+    /**
+     * Previous occurrence starts recorded by the reschedule authority. The audit row keeps the
+     * pre-reschedule start, which is the durable discriminator between the old and replacement
+     * conference records that share one classroom.
+     *
+     * @return list<int>
+     */
+    public function introRescheduleStarts(int $requestId):array{
+        global $wpdb;
+        if($requestId<1)return array();
+        $rows=$wpdb->get_col($wpdb->prepare("SELECT safe_detail FROM {$this->p}platform_audit_events WHERE aggregate_type='booking_request' AND aggregate_id=%d AND event_type='booking_request.intro_rescheduled' ORDER BY id",$requestId));
+        $starts=array();
+        foreach((array)$rows as $json){
+            $detail=json_decode((string)$json,true);
+            if(!is_array($detail))continue;
+            $value=trim((string)($detail['previous_starts_at_utc']??''));
+            if($value==='')continue;
+            $timestamp=strtotime($value.' UTC');
+            if($timestamp!==false)$starts[(int)$timestamp]=(int)$timestamp;
+        }
+        ksort($starts);
+        return array_values($starts);
+    }
     public function studentEmail(int $studentId):string{
         global $wpdb;
         return (string)$wpdb->get_var($wpdb->prepare("SELECT email FROM {$this->p}students WHERE id=%d",$studentId));

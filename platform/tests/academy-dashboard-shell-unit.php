@@ -163,6 +163,28 @@ $overlappingConferences = IntroAttendanceEvidenceService::assessmentForSessionsB
 ), '2026-12-12 10:00:00', '2026-12-12 10:45:00');
 $expect(empty($overlappingConferences['eligible']) && (int) $overlappingConferences['seconds'] === 900, 'Overlapping conference intervals must not be double counted');
 
+$boundRecords = IntroAttendanceEvidenceService::bindConferenceRecords(array(
+    (object) array('id' => 1, 'start_time' => '2026-12-12 11:00:00', 'end_time' => '2026-12-12 11:50:00'),
+    (object) array('id' => 2, 'start_time' => '2026-12-12 13:00:00', 'end_time' => '2026-12-12 13:50:00'),
+    (object) array('id' => 3, 'start_time' => '2026-12-12 12:00:00', 'end_time' => '2026-12-12 12:50:00'),
+    (object) array('id' => 4, 'start_time' => '2026-12-12 18:00:00', 'end_time' => '2026-12-12 18:50:00'),
+    (object) array('id' => 5, 'start_time' => null, 'end_time' => null),
+), '2026-12-12 13:00:00', '2026-12-12 13:50:00', array(strtotime('2026-12-12 11:00:00 UTC')));
+$expect(array_map(static fn(object $record): int => (int) $record->id, $boundRecords) === array(2), 'Only the conference strictly nearer the current occurrence may bind after a reschedule');
+
+$expect(IntroAttendanceEvidenceService::bindConferenceRecords(array(
+    (object) array('id' => 9, 'start_time' => '2026-12-12 12:00:00', 'end_time' => '2026-12-12 12:50:00'),
+), '2026-12-12 13:00:00', '2026-12-12 13:50:00', array(strtotime('2026-12-12 11:00:00 UTC'))) === array(), 'An equidistant conference is ambiguous and must stay unbound');
+
+$expect(array_map(static fn(object $record): int => (int) $record->id, IntroAttendanceEvidenceService::bindConferenceRecords(array(
+    (object) array('id' => 1, 'start_time' => '2026-12-12 11:00:00', 'end_time' => '2026-12-12 11:50:00'),
+    (object) array('id' => 2, 'start_time' => '2026-12-12 13:00:00', 'end_time' => '2026-12-12 13:50:00'),
+), '2026-12-12 13:00:00', '2026-12-12 13:50:00')) === array(1, 2), 'Without a reschedule every retained record stays available to the canonical presence window');
+
+$expect(IntroAttendanceEvidenceService::bindConferenceRecords(array(
+    (object) array('id' => 7, 'start_time' => '2026-12-12 13:00:00', 'end_time' => '2026-12-12 13:50:00'),
+), 'not-a-date', '2026-12-12 13:50:00') === array(), 'An occurrence without a valid interval must bind nothing');
+
 $rate = AcademySnapshotReadService::conversionPercentage(1, 3);
 $expect($rate['available'] === true && $rate['value'] === 33 && $rate['label'] === '33%', 'A real rate must show numerator/denominator as a percentage');
 $rate = AcademySnapshotReadService::conversionPercentage(0, 0);

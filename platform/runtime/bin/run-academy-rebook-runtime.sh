@@ -4,7 +4,6 @@
 set -euo pipefail
 source "$(dirname "$BASH_SOURCE")/common.sh"
 bin="$(cd "$(dirname "$BASH_SOURCE")" && pwd)"
-plugin_root="$DZN_PLUGIN_SOURCE"
 logs="$DZN_RUNTIME_STATE_DIR/rebook-logs"
 dzn_assert_disposable_path "$logs"
 dzn_remove_disposable_path "$logs"
@@ -12,6 +11,7 @@ mkdir -p "$logs"
 trap 'dzn_remove_disposable_path "$logs"' EXIT
 
 "$bin/run-fresh-install.sh"
+plugin_root="$(dzn_plugin_source_from_worktree "$DZN_PLUGIN_WORKTREE")"
 dzn_wp_env DZN_ACADEMY_REBOOK_RUNTIME=authority DZN_REBOOK_COMPLETED=1 -- eval-file "$plugin_root/tests/academy-rebook-runtime.php" --user=1
 
 fixture_container='/var/www/html/wp-content/uploads/dzn-rebook-concurrency.json'

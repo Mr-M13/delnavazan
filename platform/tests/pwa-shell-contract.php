@@ -34,6 +34,9 @@ $expect( false !== strpos( $pwa, 'rel="manifest"' ), 'The document head must pub
 $expect( false !== strpos( $pwa, 'rel="apple-touch-icon"' ), 'iOS installs need the Apple touch icon.' );
 $expect( false !== strpos( $pwa, 'theme-color' ), 'The document head must publish the install theme colour.' );
 $expect( false !== strpos( $pwa, "add_action( 'wp_head', 'dzn_theme_pwa_head', 2 );" ), 'The install tags must be emitted from wp_head.' );
+$expect( false !== strpos( $pwa, 'function dzn_theme_pwa_seasonal_site_icon_meta_tags' ) && false !== strpos( $pwa, "add_filter( 'site_icon_meta_tags', 'dzn_theme_pwa_seasonal_site_icon_meta_tags' );" ), 'The seasonal mark must replace the saved WordPress Site Icon tags.' );
+$expect( false !== strpos( $pwa, "assetUrl( 'apple-touch-icon.png' )" ) && false !== strpos( $pwa, "assetUrl( 'icon-512.png' )" ) && false !== strpos( $pwa, 'preg_replace' ), 'Every saved Site Icon tag must resolve through the seasonal app icons.' );
+$expect( false !== strpos( $pwa, 'rel="icon"' ) && false !== strpos( $pwa, 'dzn_theme_seasonal_logo_active()' ), 'The document head must publish a seasonal favicon.' );
 $expect( false !== strpos( $pwa, "'dznPwa'" ), 'The worker configuration must be localized to the theme script.' );
 $expect( false !== strpos( $pwa, 'serviceWorkerUrl' ), 'The theme must register the Platform-served worker URL.' );
 $expect( false !== strpos( $pwa, "'startUrl'" ) && false !== strpos( $pwa, '$shell::startUrl()' ), 'The theme must expose the dashboard entry URL to the app script.' );

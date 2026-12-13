@@ -24,9 +24,56 @@ function dzn_theme_pwa_head() {
 	<meta name="apple-mobile-web-app-capable" content="yes">
 	<meta name="apple-mobile-web-app-title" content="<?php echo esc_attr( $shell::appName() ); ?>">
 	<link rel="apple-touch-icon" sizes="180x180" href="<?php echo esc_url( $shell::assetUrl( 'apple-touch-icon.png' ) ); ?>">
+	<?php if ( function_exists( 'dzn_theme_seasonal_logo_active' ) && dzn_theme_seasonal_logo_active() ) : ?>
+		<link rel="icon" sizes="192x192" href="<?php echo esc_url( $shell::assetUrl( 'icon-192.png' ) ); ?>">
+	<?php endif; ?>
 	<?php
 }
 add_action( 'wp_head', 'dzn_theme_pwa_head', 2 );
+
+/**
+ * Keep the saved WordPress Site Icon from overriding the seasonal mark in the
+ * browser tab and on iOS home screens while the Christmas window is active.
+ *
+ * WordPress prints its own icon tags late in the document head. Re-point every
+ * tag at the seasonal PWA icon set so the last tag a browser reads is still the
+ * Christmas mark; outside the window the saved Site Icon is untouched.
+ *
+ * @param string[] $meta_tags Site icon meta tags.
+ * @return string[]
+ */
+function dzn_theme_pwa_seasonal_site_icon_meta_tags( $meta_tags ) {
+	if ( ! is_array( $meta_tags ) || ! function_exists( 'dzn_theme_seasonal_logo_active' ) || ! dzn_theme_seasonal_logo_active() ) {
+		return $meta_tags;
+	}
+	if ( ! class_exists( '\\Delnavazan\\Platform\\Pwa\\PwaShell' ) ) {
+		return $meta_tags;
+	}
+
+	$shell = '\\Delnavazan\\Platform\\Pwa\\PwaShell';
+	$icons = array(
+		'32x32'   => $shell::assetUrl( 'icon-192.png' ),
+		'180x180' => $shell::assetUrl( 'apple-touch-icon.png' ),
+		'192x192' => $shell::assetUrl( 'icon-192.png' ),
+		'270x270' => $shell::assetUrl( 'icon-512.png' ),
+	);
+	foreach ( $meta_tags as $index => $tag ) {
+		$icon = $icons['32x32'];
+		if ( false !== strpos( $tag, 'apple-touch-icon' ) ) {
+			$icon = $icons['180x180'];
+		} elseif ( false !== strpos( $tag, 'msapplication-TileImage' ) ) {
+			$icon = $icons['270x270'];
+		} elseif ( preg_match( '/sizes="([^"]+)"/', $tag, $matches ) && isset( $icons[ $matches[1] ] ) ) {
+			$icon = $icons[ $matches[1] ];
+		}
+		if ( '' === $icon ) {
+			continue;
+		}
+		$meta_tags[ $index ] = (string) preg_replace( '/(href|content)="[^"]*"/', '$1="' . esc_url( $icon ) . '"', $tag, 1 );
+	}
+	return $meta_tags;
+}
+add_filter( 'site_icon_meta_tags', 'dzn_theme_pwa_seasonal_site_icon_meta_tags' );
 
 function dzn_theme_pwa_assets() {
 	if ( ! class_exists( '\\Delnavazan\\Platform\\Pwa\\PwaShell' ) ) { return; }

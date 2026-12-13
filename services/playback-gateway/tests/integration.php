@@ -45,8 +45,91 @@ function dzn_gw_wait(string $url, array $headers = []): bool {
     }
     return false;
 }
+/**
+ * OPS-05: playback resources stay bounded. These checks run without HTTP so they can
+ * exercise rotation, pruning and replay-marker retention deterministically.
+ */
+function dzn_gw_resource_bounds(): void {
+    $root = dzn_gw_tmp();
+    try {
+        $logPath = $root . '/access.jsonl';
+        $log = new \Delnavazan\Gateway\AccessLog(new GatewayConfig([
+            'access_log' => $logPath,
+            'access_log_max_bytes' => 65536,
+            'access_log_summary_bytes' => 4096,
+        ]));
+        dzn_gw_assert($log->summary(3600) === ['allow' => 0, 'refuse' => 0, 'unavailable' => 0], 'missing access log must summarise as zero');
+        for ($i = 0; $i < 900; $i++) {
+            if ($i % 2 === 0) $log->write('allow', ['principal_id' => $i]);
+            else $log->write('refuse', ['principal_id' => $i, 'reason' => 'archive_temporarily_unavailable']);
+        }
+        dzn_gw_assert(is_file($logPath . '.1'), 'access log must rotate once it reaches the size cap');
+        $summary = $log->summary(3600);
+        dzn_gw_assert($summary['allow'] > 0 && $summary['refuse'] > 0 && $summary['unavailable'] > 0, 'summary must count the retained rotated window');
+        dzn_gw_assert(substr(sprintf('%o', fileperms($logPath)), -4) === '0600', 'access log must stay private');
+
+        $boundedPath = $root . '/bounded.jsonl';
+        $bounded = new \Delnavazan\Gateway\AccessLog(new GatewayConfig([
+            'access_log' => $boundedPath,
+            'access_log_max_bytes' => 10485760,
+            'access_log_summary_bytes' => 4096,
+        ]));
+        file_put_contents($boundedPath, str_repeat('x', 6000) . "\n" . json_encode(['at' => gmdate('c'), 'event' => 'allow']) . "\n");
+        dzn_gw_assert($bounded->summary(3600)['allow'] === 1, 'summary must read a bounded tail and ignore unparseable prefix bytes');
+    } finally {
+        dzn_gw_cleanup($root);
+    }
+
+    $root = dzn_gw_tmp();
+    try {
+        $config = new GatewayConfig(['runtime_dir' => $root, 'ticket_ttl_seconds' => 120, 'sweep_limit' => 2, 'maintenance_interval_seconds' => 60]);
+        $store = new \Delnavazan\Gateway\SessionStore($config);
+        $dir = $root . '/sessions';
+        $active = $store->create(['ok' => 1]);
+        for ($i = 1; $i <= 5; $i++) {
+            $id = str_pad(dechex($i), 48, '0', STR_PAD_LEFT);
+            file_put_contents($dir . '/' . $id . '.json', json_encode(['payload' => ['ok' => 1], 'expires_at' => time() - 10]));
+        }
+        $store->maintenance(time(), true);
+        dzn_gw_assert(count(glob($dir . '/*.json') ?: []) === 4, 'maintenance must remove no more than the sweep limit');
+        $store->maintenance(time(), true);
+        dzn_gw_assert(count(glob($dir . '/*.json') ?: []) === 2, 'the next bounded maintenance run must remove the next expired tickets');
+        $store->maintenance(time(), true);
+        $remaining = glob($dir . '/*.json') ?: [];
+        dzn_gw_assert(count($remaining) === 1 && basename($remaining[0]) === $active . '.json', 'maintenance must remove expired tickets and keep active ones');
+        dzn_gw_assert(substr(sprintf('%o', fileperms($remaining[0])), -4) === '0600', 'tickets must stay private');
+    } finally {
+        dzn_gw_cleanup($root);
+    }
+
+    $root = dzn_gw_tmp();
+    try {
+        $store = new \Delnavazan\Gateway\SessionStore(new GatewayConfig(['runtime_dir' => $root, 'sweep_limit' => 50, 'maintenance_interval_seconds' => 60]));
+        $expiresAt = time() + 300;
+        $store->recordJti('live-grant', $expiresAt);
+        $marker = $root . '/sessions/jti/' . hash('sha256', 'live-grant') . '.json';
+        dzn_gw_assert(is_file($marker), 'grant replay marker must be durable');
+        $store->maintenance($expiresAt + 30, true);
+        dzn_gw_assert(is_file($marker), 'replay marker must survive while the grant can still validate');
+        $duplicate = false;
+        try { $store->recordJti('live-grant', $expiresAt); } catch (RuntimeException $e) { $duplicate = $e->getMessage() === 'playback_grant_replayed'; }
+        dzn_gw_assert($duplicate, 'duplicate grant jti must be refused while the marker is retained');
+        $store->maintenance($expiresAt + 61, true);
+        dzn_gw_assert(!is_file($marker), 'replay marker must be pruned after expiry plus clock skew');
+        $store->recordJti('live-grant', $expiresAt);
+        dzn_gw_assert(is_file($marker), 'replay marker may be recreated after safe pruning');
+
+        file_put_contents($root . '/sessions/jti/legacy.json', json_encode(['created_at' => time() - 601]));
+        $store->maintenance(time(), true);
+        dzn_gw_assert(!is_file($root . '/sessions/jti/legacy.json'), 'legacy replay markers must expire after the maximum grant lifetime');
+    } finally {
+        dzn_gw_cleanup($root);
+    }
+}
+
 
 echo "Playback gateway integration: start\n";
+dzn_gw_resource_bounds();
 $root = dzn_gw_tmp();
 $server = null;
 try {

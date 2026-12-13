@@ -252,6 +252,7 @@ function dzn_rebook_commercial_claim(int $studentId, int $teacherId, int $course
     $start = $local->setTimezone($utc)->format('Y-m-d H:i:s');
     $end = $local->modify('+30 minutes')->setTimezone($utc)->format('Y-m-d H:i:s');
     $occupied = $local->modify('+45 minutes')->setTimezone($utc)->format('Y-m-d H:i:s');
+    $claimSeed = dzn_rebook_uid('claim-evidence');
     $claimId = dzn_rebook_insert('commercial_capacity_claims', array(
         'uid' => dzn_rebook_uid('claim'), 'reference_code' => null, 'entitlement_id' => null,
         'purchase_id' => null, 'term_id' => null, 'student_id' => $studentId, 'teacher_id' => $teacherId,
@@ -259,7 +260,7 @@ function dzn_rebook_commercial_claim(int $studentId, int $teacherId, int $course
         'predecessor_reservation_id' => null, 'committed_sessions' => 1, 'interval_count' => 1,
         'state' => 'active', 'release_reason_code' => null, 'established_at' => $now,
         'released_at' => null, 'claim_version' => 1, 'rule_version' => 'rebook_runtime_v1',
-        'evidence_channel' => 'staff_record', 'evidence_reference_digest' => hash('sha256', 'claim-' . $claimId . '-' . $now),
+        'evidence_channel' => 'staff_record', 'evidence_reference_digest' => hash('sha256', 'claim-' . $claimSeed),
         'evidence_at' => $now, 'created_at' => $now, 'created_by' => 1, 'updated_at' => $now, 'updated_by' => 1,
     ));
     dzn_rebook_insert('commercial_capacity_claim_intervals', array(
@@ -308,14 +309,15 @@ function dzn_rebook_completed_fixture(int $studentId, int $courseId, int $teache
         'retention_due_at' => gmdate('Y-m-d H:i:s', time() + 90 * 86400), 'version' => 2,
         'created_at' => $now, 'updated_at' => $now, 'created_by' => 1, 'updated_by' => 1,
     ));
+    $fixtureRequestedTimeId = 100000000 + $requestId;
     $deliveryId = dzn_rebook_insert('booking_request_teacher_deliveries', array(
-        'uid' => dzn_rebook_uid('delivery'), 'booking_request_id' => $requestId, 'requested_time_id' => 0,
+        'uid' => dzn_rebook_uid('delivery'), 'booking_request_id' => $requestId, 'requested_time_id' => $fixtureRequestedTimeId,
         'teacher_id' => $teacherId, 'state' => 'confirmed', 'match_strength' => 'runtime',
         'created_at' => $now, 'updated_at' => $now, 'responded_at' => $now,
     ));
     $confirmationId = dzn_rebook_insert('booking_request_confirmations', array(
         'uid' => dzn_rebook_uid('confirmation'), 'delivery_id' => $deliveryId, 'booking_request_id' => $requestId,
-        'requested_time_id' => 0, 'teacher_id' => $teacherId, 'connection_id' => 0, 'state' => 'confirmed', 'version' => 2,
+        'requested_time_id' => $fixtureRequestedTimeId, 'teacher_id' => $teacherId, 'connection_id' => 0, 'state' => 'confirmed', 'version' => 2,
         'starts_at_utc' => $start, 'ends_at_utc' => $end, 'schedule_timezone' => 'UTC',
         'local_wall_date' => substr($start, 0, 10), 'local_wall_time' => substr($start, 11),
         'provider_code' => 'google_calendar', 'provider_event_digest' => hash('sha256', 'rebook-runtime-' . $requestId),
@@ -496,8 +498,8 @@ function dzn_rebook_snapshot(int $requestId, array $fixture): array {
         'intro_session_close_reason' => (string) ($session->close_reason ?? ''),
         'delivery_state' => (string) ($delivery->state ?? ''),
         'cancellations' => dzn_rebook_count('booking_request_cancellations', 'booking_request_id=%d', $requestId),
-        'retractions' => dzn_rebook_count('booking_request_provider_retraction_jobs', 'confirmation_id=%d', (int) $fixture['confirmation_id']),
-        'notifications' => dzn_rebook_count('booking_request_student_notifications', 'delivery_id=%d', (int) $fixture['delivery_id']),
+        'retractions' => dzn_rebook_count('booking_request_provider_retraction_jobs', 'confirmation_id=%d', (int) ($fixture['confirmation_id'] ?? 0)),
+        'notifications' => dzn_rebook_count('booking_request_student_notifications', 'delivery_id=%d', (int) ($fixture['delivery_id'] ?? 0)),
         'rebook_audits' => dzn_rebook_count('platform_audit_events', "aggregate_type='booking_request' AND aggregate_id=%d AND event_type='booking_request.intro_rebooked'", $requestId),
     );
 }

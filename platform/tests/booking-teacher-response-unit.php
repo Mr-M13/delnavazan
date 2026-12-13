@@ -82,6 +82,12 @@ namespace Delnavazan\Platform\Core\Support {
 }
 namespace Delnavazan\Platform\Core\Application {
     final class IdempotencyConflictException extends \RuntimeException {}
+    final class CanonicalContinuationCapacityAuthority {
+        public static function assertNoActiveHold(int $teacherId, string $startsAt, string $occupiedEnd, ?object $repository = null): void {}
+    }
+    final class CommercialCapacityAuthority {
+        public static function assertNoConflictingClaim(int $teacherId, string $startsAt, string $occupiedEnd, int $excludeIntervalId = 0, ?object $repository = null): void {}
+    }
     final class BookingAllocationService {
         public const RESPONSE_SECONDS = 86400;
         public static array $acceptableCalls = array();

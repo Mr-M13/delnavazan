@@ -1,6 +1,8 @@
 <?php
 namespace Delnavazan\Platform\Core\Application;
 
+use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalLessonScheduleRepository;
+
 /**
  * The Academy ledger's commands for one scheduled class inside a running enrolment.
  *
@@ -19,8 +21,12 @@ final class AcademyClassCommandService {
         return current_user_can(self::ABSENT_CAP);
     }
 
+    /**
+     * Cancellation releases the applicable schedule version and then cancels the Lesson, so the
+     * operator must hold both authorities. The UI and the command use this one predicate.
+     */
     public static function canCancelClass(): bool {
-        return current_user_can(self::CANCEL_CAP);
+        return current_user_can(self::CANCEL_CAP) && current_user_can(self::RESCHEDULE_CAP);
     }
 
     public static function canRescheduleClass(): bool {
@@ -57,33 +63,46 @@ final class AcademyClassCommandService {
     }
 
     /**
-     * Cancel one authorised class, releasing its occurrence first so both facts are audited.
+     * Cancel one authorised class and release its occurrence as one durable fact.
+     *
+     * Both writes share one transaction: a failure in either half rolls back both, so a class is
+     * never left released-but-authorised or cancelled with its capacity interval still open. A
+     * retry replays the committed release and cancel commands under the same keys.
      *
      * @return array<string,mixed>
      */
     public function cancelClass(int $lessonId, int $scheduleVersionId, string $reason, string $note): array {
-        if (!current_user_can(self::CANCEL_CAP)) throw new \RuntimeException('Unauthorized');
+        if (!current_user_can(self::CANCEL_CAP) || !current_user_can(self::RESCHEDULE_CAP)) throw new \RuntimeException('Unauthorized');
         if ($lessonId < 1) throw new \InvalidArgumentException('Choose a class first.');
+        if ($scheduleVersionId < 1) throw new \InvalidArgumentException('stale_schedule_version');
         $reason = in_array($reason, self::CANCEL_REASONS, true) ? $reason : 'academy_unavailable';
         $note = trim($note);
         $reference = $note !== '' ? $note : 'academy-class-cancel:' . $lessonId;
         $at = gmdate('Y-m-d H:i:s');
         $key = 'academy-class-cancel:' . $lessonId . ':' . (int) get_current_user_id();
-        if ($scheduleVersionId > 0) {
-            (new CanonicalLessonScheduleService())->release($lessonId, array(
-                'expected_schedule_version_id' => $scheduleVersionId,
-                'reason_code' => 'class_cancelled',
-                'evidence_channel' => 'staff_record',
-                'evidence_reference' => $reference,
-                'evidence_at' => $at,
-            ), $key . ':release');
-        }
-        $result = (new CanonicalLessonAuthorityService())->cancel($lessonId, 'authorised', array(
+        $release = array(
+            'expected_schedule_version_id' => $scheduleVersionId,
+            'reason_code' => 'class_cancelled',
+            'evidence_channel' => 'staff_record',
+            'evidence_reference' => $reference,
+            'evidence_at' => $at,
+        );
+        $evidence = array(
             'reason_code' => $reason,
             'evidence_channel' => 'staff_record',
             'evidence_reference' => $reference,
             'evidence_at' => $at,
-        ), $key);
+        );
+        $repository = new CanonicalLessonScheduleRepository();
+        $repository->begin();
+        try {
+            (new CanonicalLessonScheduleService())->releaseWithinTransaction($lessonId, $release, $key . ':release');
+            $result = (new CanonicalLessonAuthorityService())->cancelWithinTransaction($lessonId, 'authorised', $evidence, $key);
+            $repository->commit();
+        } catch (\Throwable $e) {
+            $repository->rollback();
+            throw $e;
+        }
         return $result + array(
             'message' => 'The class was cancelled. The schedule release, the audit, the attendance evidence, the replacement eligibility and the financial history are preserved.',
         );

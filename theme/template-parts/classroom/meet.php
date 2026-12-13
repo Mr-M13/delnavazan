@@ -13,7 +13,7 @@
  *
  * @package DelnavazanTheme
  */
-$logo = get_theme_file_uri( 'assets/images/delnavazan-logo.png' );
+$logo = dzn_theme_logo_uri();
 $lesson_uid = sanitize_text_field( (string) ( $_GET['lesson_uid'] ?? '' ) );
 $schedule_uid = sanitize_text_field( (string) ( $_GET['schedule_version_uid'] ?? '' ) );
 $confirmation_uid = sanitize_text_field( (string) ( $_GET['confirmation_uid'] ?? '' ) );

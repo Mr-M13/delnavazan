@@ -2,6 +2,7 @@
 namespace Delnavazan\Platform\Pwa;
 
 use Delnavazan\Platform\Core\Support\BrandIdentity;
+use Delnavazan\Platform\Core\Support\SeasonalBranding;
 
 /**
  * Administrator-editable identity for the installable app shell.
@@ -21,6 +22,12 @@ final class PwaSettings {
         'icon-512.png',
         'icon-maskable-512.png',
         'apple-touch-icon.png',
+    );
+    public const SEASONAL_ICON_FILES = array(
+        'icon-192.png' => 'icon-192-christmas.png',
+        'icon-512.png' => 'icon-512-christmas.png',
+        'icon-maskable-512.png' => 'icon-maskable-512-christmas.png',
+        'apple-touch-icon.png' => 'apple-touch-icon-christmas.png',
     );
 
     /**
@@ -107,10 +114,19 @@ final class PwaSettings {
         return true;
     }
 
-    public static function iconUrl(string $file): string {
+    public static function iconUrl(string $file, ?int $timestamp = null): string {
         $file = basename($file);
         if (!in_array($file, self::ICON_FILES, true)) {
             return '';
+        }
+        if (self::seasonalBrandingActive($timestamp)) {
+            $seasonal = self::SEASONAL_ICON_FILES[$file] ?? '';
+            if ('' !== $seasonal) {
+                $seasonalUrl = self::seasonalIconUrl($seasonal);
+                if ('' !== $seasonalUrl) {
+                    return $seasonalUrl;
+                }
+            }
         }
         if (self::hasCustomIcons()) {
             $directory = self::iconDirectory();
@@ -211,10 +227,36 @@ final class PwaSettings {
 
     private static function bundledIconUrl(string $file): string {
         $file = basename($file);
-        if (!in_array($file, self::ICON_FILES, true)) {
+        $allowed = array_merge(self::ICON_FILES, array_values(self::SEASONAL_ICON_FILES));
+        if (!in_array($file, $allowed, true)) {
             return '';
         }
         $plugin = defined('DZN_PLATFORM_FILE') ? DZN_PLATFORM_FILE : dirname(__DIR__, 2) . '/delnavazan-platform.php';
         return plugins_url('assets/pwa/' . $file, $plugin);
+    }
+
+    /**
+     * Seasonal icons ride the bundled asset path and carry their own filemtime,
+     * so next season's replacement is not served from a year-old browser cache.
+     */
+    private static function seasonalIconUrl(string $file): string {
+        $path = dirname(__DIR__, 2) . '/assets/pwa/' . basename($file);
+        if (!is_readable($path)) {
+            return '';
+        }
+        $url = self::bundledIconUrl($file);
+        $modified = (int) filemtime($path);
+        return $modified > 0 ? $url . '?ver=' . $modified : $url;
+    }
+
+    /**
+     * The public surface only switches inside WordPress. Outside it — and in
+     * the PWA unit harness — the everyday icons stay in force.
+     */
+    private static function seasonalBrandingActive(?int $timestamp = null): bool {
+        if (!function_exists('wp_timezone')) {
+            return false;
+        }
+        return class_exists(SeasonalBranding::class) && SeasonalBranding::isActive($timestamp);
     }
 }

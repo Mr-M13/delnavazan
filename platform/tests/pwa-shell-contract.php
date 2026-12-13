@@ -116,6 +116,29 @@ $expect( array( 192, 192 ) === $dimensions( $root . '/assets/pwa/icon-192.png' )
 $expect( array( 512, 512 ) === $dimensions( $root . '/assets/pwa/icon-512.png' ), 'icon-512.png must be 512x512.' );
 $expect( array( 512, 512 ) === $dimensions( $root . '/assets/pwa/icon-maskable-512.png' ), 'icon-maskable-512.png must be 512x512.' );
 $expect( array( 180, 180 ) === $dimensions( $root . '/assets/pwa/apple-touch-icon.png' ), 'apple-touch-icon.png must be 180x180.' );
+$expect( array( 600, 600 ) === $dimensions( $repo . '/theme/assets/images/delnavazan-logo-christmas.png' ), 'The public Christmas logo must be 600x600.' );
+
+/* The seasonal set mirrors the everyday sizes and switches from one clock. */
+$expect( array( 192, 192 ) === $dimensions( $root . '/assets/pwa/icon-192-christmas.png' ), 'icon-192-christmas.png must be 192x192.' );
+$expect( array( 512, 512 ) === $dimensions( $root . '/assets/pwa/icon-512-christmas.png' ), 'icon-512-christmas.png must be 512x512.' );
+$expect( array( 512, 512 ) === $dimensions( $root . '/assets/pwa/icon-maskable-512-christmas.png' ), 'icon-maskable-512-christmas.png must be 512x512.' );
+$expect( array( 180, 180 ) === $dimensions( $root . '/assets/pwa/apple-touch-icon-christmas.png' ), 'apple-touch-icon-christmas.png must be 180x180.' );
+
+$seasonal = $read( $root . '/src/Core/Support/SeasonalBranding.php' );
+$expect( false !== strpos( $seasonal, '12 === $month' ) && false !== strpos( $seasonal, '1 === $month && 1 === $day' ), 'The Christmas window must be December through 1 January.' );
+$expect( false !== strpos( $seasonal, 'wp_timezone' ) && false !== strpos( $seasonal, 'Australia/Sydney' ), 'The seasonal clock must follow the site timezone with the academy fallback.' );
+
+$seasonalSettings = $read( $root . '/src/Pwa/PwaSettings.php' );
+$expect( false !== strpos( $seasonalSettings, 'SEASONAL_ICON_FILES' ) && false !== strpos( $seasonalSettings, 'SeasonalBranding::isActive' ), 'The app icons must share the seasonal clock.' );
+$expect( false !== strpos( $seasonalSettings, 'seasonalIconUrl' ) && false !== strpos( $seasonalSettings, 'filemtime' ), 'A seasonal icon must carry its own cache version.' );
+
+$brand = $read( $repo . '/theme/inc/brand.php' );
+$expect( false !== strpos( $brand, 'function dzn_theme_seasonal_logo_active' ) && false !== strpos( $brand, 'SeasonalBranding' ), 'The theme must read the shared seasonal clock.' );
+$expect( false !== strpos( $brand, 'function dzn_theme_logo_uri' ) && false !== strpos( $brand, 'delnavazan-logo-christmas.png' ), 'The theme must resolve the Christmas logo through one helper.' );
+$expect( false !== strpos( $header, 'has_custom_logo() && ! dzn_theme_seasonal_logo_active()' ) && false !== strpos( $header, 'dzn_theme_logo_uri()' ), 'The header must show the Christmas logo even when a custom logo is saved.' );
+$expect( false !== strpos( $read( $repo . '/theme/footer.php' ), '$footer_logo_uri      = dzn_theme_logo_uri();' ), 'The footer must render the seasonal logo.' );
+$expect( false !== strpos( $read( $repo . '/theme/template-parts/classroom/music.php' ), '$logo = dzn_theme_logo_uri();' ), 'The music classroom must render the seasonal logo.' );
+$expect( false !== strpos( $read( $repo . '/theme/template-parts/classroom/meet.php' ), '$logo = dzn_theme_logo_uri();' ), 'The Meet classroom must render the seasonal logo.' );
 
 /* The production package must ship the shell assets, not only their PHP route. */
 $deploy = $read( $repo . '/deployment/production-deploy.sh' );

@@ -74,7 +74,9 @@ function sanitize_text_field( $value ) {
 
 require dirname( __DIR__ ) . '/src/Pwa/PwaSettings.php';
 require dirname( __DIR__ ) . '/src/Pwa/PwaShell.php';
+require dirname( __DIR__ ) . '/src/Core/Support/SeasonalBranding.php';
 
+use Delnavazan\Platform\Core\Support\SeasonalBranding;
 use Delnavazan\Platform\Pwa\PwaSettings;
 use Delnavazan\Platform\Pwa\PwaShell;
 
@@ -154,6 +156,47 @@ $fail( 'آکادمی تازه' === $saved['short_name'], 'An empty short name mu
 $fail( PwaSettings::DEFAULT_THEME_COLOR === $saved['theme_color'], 'An invalid colour must fall back to the brand value' );
 $fail( '#AABBCC' === $saved['background_color'], 'A valid colour must be normalized' );
 $fail( $saved['updated_at'] > 10, 'A save must advance the settings version' );
+
+/*
+ * Seasonal branding: December and 1 January are Christmas, 2 January reverts.
+ * The site clock is fixed here so the assertion is true in every month.
+ */
+if ( ! function_exists( 'wp_timezone' ) ) {
+	function wp_timezone() {
+		return new DateTimeZone( 'Australia/Sydney' );
+	}
+}
+
+$seasonInstant = static function ( $date ) {
+	return ( new DateTimeImmutable( $date, new DateTimeZone( 'Australia/Sydney' ) ) )->getTimestamp();
+};
+
+$fail( false === SeasonalBranding::isActive( $seasonInstant( '2026-11-30 23:59:59' ) ), 'November must keep the everyday brand' );
+$fail( true === SeasonalBranding::isActive( $seasonInstant( '2026-12-01 00:00:00' ) ), 'December must open the Christmas brand' );
+$fail( true === SeasonalBranding::isActive( $seasonInstant( '2027-01-01 23:59:59' ) ), 'New Year’s Day must keep the Christmas brand' );
+$fail( false === SeasonalBranding::isActive( $seasonInstant( '2027-01-02 00:00:00' ) ), '2 January must restore the everyday brand' );
+
+$november = $seasonInstant( '2026-11-30 23:59:59' );
+$december = $seasonInstant( '2026-12-15 12:00:00' );
+$januaryFirst = $seasonInstant( '2027-01-01 23:59:59' );
+$januarySecond = $seasonInstant( '2027-01-02 00:00:00' );
+
+$everydayIcon = PwaSettings::iconUrl( 'icon-192.png', $november );
+$fail( false !== strpos( $everydayIcon, '/dzn-pwa/icon-192.png?ver=' ), 'The custom set must stay the everyday icon' );
+$fail( $everydayIcon === PwaSettings::iconUrl( 'icon-192.png', $januarySecond ), 'The original icon must return on 2 January' );
+
+$seasonalIcons = array(
+	'icon-192.png'           => 'icon-192-christmas.png',
+	'icon-512.png'           => 'icon-512-christmas.png',
+	'icon-maskable-512.png'  => 'icon-maskable-512-christmas.png',
+	'apple-touch-icon.png'   => 'apple-touch-icon-christmas.png',
+);
+foreach ( $seasonalIcons as $everydayFile => $seasonalFile ) {
+	$path = dirname( __DIR__ ) . '/assets/pwa/' . $seasonalFile;
+	$expected = 'https://delnavazan.com/wp-content/plugins/delnavazan-platform/assets/pwa/' . $seasonalFile . '?ver=' . filemtime( $path );
+	$fail( $expected === PwaSettings::iconUrl( $everydayFile, $december ), 'December must serve the Christmas icon: ' . $seasonalFile );
+	$fail( $expected === PwaSettings::iconUrl( $everydayFile, $januaryFirst ), '1 January must still serve the Christmas icon: ' . $seasonalFile );
+}
 
 PwaSettings::reset();
 $fail( false === get_option( PwaSettings::OPTION, false ), 'Reset must remove the stored app settings' );

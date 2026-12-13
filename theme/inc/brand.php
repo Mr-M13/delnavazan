@@ -65,6 +65,41 @@ function dzn_theme_brand_identity() {
 	return $identity;
 }
 
+/**
+ * Whether the shared seasonal brand window is open.
+ *
+ * The Platform SeasonalBranding class owns the dates, so the public logo and
+ * the installable app icons can never disagree about when Christmas starts or
+ * ends.
+ */
+function dzn_theme_seasonal_logo_active() {
+	static $active = null;
+	if ( is_bool( $active ) ) { return $active; }
+
+	$class = '\\Delnavazan\\Platform\\Core\\Support\\SeasonalBranding';
+	$active = class_exists( $class ) && $class::isActive();
+	return $active;
+}
+
+/** The theme-relative logo file for the current season. */
+function dzn_theme_logo_file() {
+	$seasonal = 'assets/images/delnavazan-logo-christmas.png';
+	if ( dzn_theme_seasonal_logo_active() && file_exists( get_theme_file_path( $seasonal ) ) ) {
+		return $seasonal;
+	}
+	return 'assets/images/delnavazan-logo.png';
+}
+
+/** The absolute path of the logo the current season should render. */
+function dzn_theme_logo_path() {
+	return get_theme_file_path( dzn_theme_logo_file() );
+}
+
+/** The public URL of the logo the current season should render. */
+function dzn_theme_logo_uri() {
+	return get_theme_file_uri( dzn_theme_logo_file() );
+}
+
 /** A WhatsApp deep link with an optional pre-filled customer message. */
 function dzn_theme_whatsapp_link( $message = '' ) {
 	$brand   = dzn_theme_brand_identity();

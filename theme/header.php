@@ -19,7 +19,7 @@
 	<div class="dzn-container site-header__inner">
 		<div class="site-branding">
 			<div class="site-branding__identity">
-				<?php if ( has_custom_logo() ) : ?>
+				<?php if ( has_custom_logo() && ! dzn_theme_seasonal_logo_active() ) : ?>
 					<?php
 					$custom_logo = get_custom_logo();
 					if ( false === strpos( $custom_logo, 'aria-label=' ) ) {
@@ -31,9 +31,9 @@
 					}
 					echo $custom_logo; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core-generated logo HTML with one escaped attribute.
 					?>
-				<?php elseif ( file_exists( get_theme_file_path( 'assets/images/delnavazan-logo.png' ) ) ) : ?>
+				<?php elseif ( file_exists( dzn_theme_logo_path() ) ) : ?>
 					<a class="custom-logo-link" href="<?php echo esc_url( home_url( '/' ) ); ?>" rel="home" aria-label="<?php esc_attr_e( 'خانهٔ دلنوازان', 'delnavazan-theme' ); ?>">
-						<img class="custom-logo" src="<?php echo esc_url( get_theme_file_uri( 'assets/images/delnavazan-logo.png' ) ); ?>" alt="<?php esc_attr_e( 'دلنوازان', 'delnavazan-theme' ); ?>">
+						<img class="custom-logo" src="<?php echo esc_url( dzn_theme_logo_uri() ); ?>" alt="<?php esc_attr_e( 'دلنوازان', 'delnavazan-theme' ); ?>">
 					</a>
 				<?php else : ?>
 					<?php $dzn_brand = dzn_theme_brand_identity(); ?>

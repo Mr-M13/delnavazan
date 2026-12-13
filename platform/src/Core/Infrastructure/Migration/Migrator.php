@@ -657,7 +657,7 @@ final class Migrator {
 		if ( in_array( '090_finance_cashbook_automation', $completed, true ) ) { self::verify_finance_cashbook_automation_schema(); }
 		if ( in_array( '091_whatsapp_booking_groups', $completed, true ) ) { self::verify_whatsapp_booking_groups_schema(); }
 		if ( in_array( '092_canonical_continuation_five_week_window', $completed, true ) ) { self::verify_canonical_continuation_five_week_window(); }
-		if ( (string) get_option( self::OPTION ) === (string) DZN_PLATFORM_SCHEMA_VERSION && in_array( '043_booking_teacher_response', $completed, true ) && in_array( '044_booking_notification_recovery', $completed, true ) && in_array( '045_renewal_cycle_automatic_charge_at', $completed, true ) && in_array( '046_google_oauth_openid_subject', $completed, true ) && in_array( '047_stripe_canonical_account_reference', $completed, true ) && in_array( '048_post_intro_enrolment_automation', $completed, true ) && in_array( '049_finance_administration', $completed, true ) && in_array( '050_intro_payment_authority', $completed, true ) && in_array( '051_teacher_rate_origin', $completed, true ) && in_array( '052_payment_plan_choice', $completed, true ) && in_array( '054_lesson_reschedule_authority', $completed, true ) && in_array( '055_recording_decision_authority', $completed, true ) && in_array( '056_notification_management', $completed, true ) && in_array( '057_telnyx_provider_events', $completed, true ) && in_array( '058_golden_hour_pay_snapshot_details', $completed, true ) && in_array( '059_golden_hour_iran_global', $completed, true ) && in_array( '060_manual_refund_reservations', $completed, true ) && in_array( '061_statement_email_outbox', $completed, true ) && in_array( '062_statement_batch_runs', $completed, true ) && in_array( '063_finance_notification_outbox', $completed, true ) && in_array( '064_teacher_induction_progress', $completed, true ) && in_array( '065_confirmed_intro_cancellation', $completed, true ) && in_array( '066_consent_lifecycle_authority', $completed, true ) && in_array( '067_recording_archive_authority', $completed, true ) && in_array( '068_google_meet_classroom_authority', $completed, true ) && in_array( '069_booking_allocation', $completed, true ) && in_array( '070_stripe_live_mode', $completed, true ) && in_array( '071_post_intro_feedback', $completed, true ) && in_array( '072_intro_recurring_slot_override', $completed, true ) && in_array( '073_teacher_lesson_notes', $completed, true ) && in_array( '074_god_mode_super_tester', $completed, true ) && in_array( '075_teacher_booking_declines', $completed, true ) && in_array( '076_instrument_aware_availability', $completed, true ) && in_array( '077_notification_manual_send', $completed, true ) && in_array( '078_people_directory_contacts', $completed, true ) && in_array( '079_telnyx_template_text', $completed, true ) && in_array( '080_intro_payment_expiry', $completed, true ) && in_array( '081_teacher_booking_priorities', $completed, true ) && in_array( '082_booking_reoffer_lift', $completed, true ) && in_array( '083_telnyx_receipt_evidence', $completed, true ) && in_array( '084_telnyx_correlation_scope', $completed, true ) && in_array( '085_teacher_statement_disbursements', $completed, true ) && in_array( '086_intro_payment_reconciliation', $completed, true ) && in_array( '087_finance_exception_dedupe', $completed, true ) && in_array( '088_golden_hour_window_definition_repair', $completed, true ) && in_array( '089_test_mode_settlement_marker', $completed, true ) && in_array( '090_finance_cashbook_automation', $completed, true ) && in_array( '091_whatsapp_booking_groups', $completed, true ) && in_array( '092_canonical_continuation_five_week_window', $completed, true ) && in_array( '093_teacher_principal_role_backfill', $completed, true ) && ! self::booking_reoffer_lift_needs_repair() ) { self::verify_current_schema(); self::ensure_capabilities(); return; }
+		if ( (string) get_option( self::OPTION ) === (string) DZN_PLATFORM_SCHEMA_VERSION && in_array( '043_booking_teacher_response', $completed, true ) && in_array( '044_booking_notification_recovery', $completed, true ) && in_array( '045_renewal_cycle_automatic_charge_at', $completed, true ) && in_array( '046_google_oauth_openid_subject', $completed, true ) && in_array( '047_stripe_canonical_account_reference', $completed, true ) && in_array( '048_post_intro_enrolment_automation', $completed, true ) && in_array( '049_finance_administration', $completed, true ) && in_array( '050_intro_payment_authority', $completed, true ) && in_array( '051_teacher_rate_origin', $completed, true ) && in_array( '052_payment_plan_choice', $completed, true ) && in_array( '054_lesson_reschedule_authority', $completed, true ) && in_array( '055_recording_decision_authority', $completed, true ) && in_array( '056_notification_management', $completed, true ) && in_array( '057_telnyx_provider_events', $completed, true ) && in_array( '058_golden_hour_pay_snapshot_details', $completed, true ) && in_array( '059_golden_hour_iran_global', $completed, true ) && in_array( '060_manual_refund_reservations', $completed, true ) && in_array( '061_statement_email_outbox', $completed, true ) && in_array( '062_statement_batch_runs', $completed, true ) && in_array( '063_finance_notification_outbox', $completed, true ) && in_array( '064_teacher_induction_progress', $completed, true ) && in_array( '065_confirmed_intro_cancellation', $completed, true ) && in_array( '066_consent_lifecycle_authority', $completed, true ) && in_array( '067_recording_archive_authority', $completed, true ) && in_array( '068_google_meet_classroom_authority', $completed, true ) && in_array( '069_booking_allocation', $completed, true ) && in_array( '070_stripe_live_mode', $completed, true ) && in_array( '071_post_intro_feedback', $completed, true ) && in_array( '072_intro_recurring_slot_override', $completed, true ) && in_array( '073_teacher_lesson_notes', $completed, true ) && in_array( '074_god_mode_super_tester', $completed, true ) && in_array( '075_teacher_booking_declines', $completed, true ) && in_array( '076_instrument_aware_availability', $completed, true ) && in_array( '077_notification_manual_send', $completed, true ) && in_array( '078_people_directory_contacts', $completed, true ) && in_array( '079_telnyx_template_text', $completed, true ) && in_array( '080_intro_payment_expiry', $completed, true ) && in_array( '081_teacher_booking_priorities', $completed, true ) && in_array( '082_booking_reoffer_lift', $completed, true ) && in_array( '083_telnyx_receipt_evidence', $completed, true ) && in_array( '084_telnyx_correlation_scope', $completed, true ) && in_array( '085_teacher_statement_disbursements', $completed, true ) && in_array( '086_intro_payment_reconciliation', $completed, true ) && in_array( '087_finance_exception_dedupe', $completed, true ) && in_array( '088_golden_hour_window_definition_repair', $completed, true ) && in_array( '089_test_mode_settlement_marker', $completed, true ) && in_array( '090_finance_cashbook_automation', $completed, true ) && in_array( '091_whatsapp_booking_groups', $completed, true ) && in_array( '092_canonical_continuation_five_week_window', $completed, true ) && in_array( '093_teacher_principal_role_backfill', $completed, true ) && in_array( '094_direct_term_renewal_authority', $completed, true ) && ! self::booking_reoffer_lift_needs_repair() ) { self::verify_current_schema(); self::ensure_capabilities(); return; }
 		self::ensure_capabilities();
 		$token = wp_generate_uuid4(); $lock = get_option( self::LOCK );
 		if ( $lock && isset( $lock['at'] ) && time() - (int) $lock['at'] >= 900 ) { delete_option( self::LOCK ); }
@@ -885,7 +885,11 @@ final class Migrator {
 				self::install_teacher_principal_role_backfill();
 				$done[]='093_teacher_principal_role_backfill';update_option(self::COMPLETED,$done,false);
 			}
-			self::verify_teacher_rate_origin_schema();self::verify_intro_payment_authority_schema();self::verify_finance_administration_schema();self::verify_post_intro_enrolment_automation_schema();self::verify_payment_plan_choice_schema();self::verify_stripe_canonical_account_reference();self::verify_booking_teacher_response_schema();self::verify_google_oauth_scope_policy();self::verify_renewal_recurring_enrolment_schema();self::verify_lesson_reschedule_authority_schema();self::verify_recording_decision_authority_schema();self::verify_notification_management_schema();self::verify_telnyx_provider_events_schema();self::verify_telnyx_template_text_schema();self::verify_golden_hour_pay_snapshot_details_schema();self::verify_golden_hour_iran_global_schema();self::verify_test_mode_settlement_marker_schema();self::verify_manual_refund_reservations_schema();self::verify_statement_email_outbox_schema();self::verify_statement_batch_runs_schema();self::verify_finance_notification_outbox_schema();self::verify_teacher_induction_progress_schema();self::verify_confirmed_intro_cancellation_schema();self::verify_recording_archive_authority_schema();self::verify_google_meet_classroom_authority_schema();self::verify_booking_allocation_schema();self::verify_stripe_live_mode_schema();self::verify_post_intro_feedback_schema();self::verify_intro_recurring_slot_override_schema();self::verify_teacher_lesson_notes_schema();self::verify_god_mode_super_tester_schema();self::verify_teacher_booking_declines_schema();self::verify_notification_manual_send_schema();self::verify_people_directory_contacts_schema();self::verify_booking_reoffer_lift_schema();self::verify_telnyx_receipt_evidence_schema();self::verify_telnyx_correlation_scope_schema();self::verify_teacher_statement_disbursements_schema();self::verify_intro_payment_reconciliation_schema();self::verify_finance_exception_dedupe_schema();self::verify_finance_cashbook_automation_schema();self::verify_whatsapp_booking_groups_schema();update_option(self::OPTION,DZN_PLATFORM_SCHEMA_VERSION,false);
+			if(!in_array('094_direct_term_renewal_authority',$done,true)){
+				self::install_direct_term_renewal_authority();
+				$done[]='094_direct_term_renewal_authority';update_option(self::COMPLETED,$done,false);
+			}
+			self::verify_teacher_rate_origin_schema();self::verify_intro_payment_authority_schema();self::verify_finance_administration_schema();self::verify_post_intro_enrolment_automation_schema();self::verify_payment_plan_choice_schema();self::verify_stripe_canonical_account_reference();self::verify_booking_teacher_response_schema();self::verify_google_oauth_scope_policy();self::verify_renewal_recurring_enrolment_schema();self::verify_lesson_reschedule_authority_schema();self::verify_recording_decision_authority_schema();self::verify_notification_management_schema();self::verify_telnyx_provider_events_schema();self::verify_telnyx_template_text_schema();self::verify_golden_hour_pay_snapshot_details_schema();self::verify_golden_hour_iran_global_schema();self::verify_test_mode_settlement_marker_schema();self::verify_manual_refund_reservations_schema();self::verify_statement_email_outbox_schema();self::verify_statement_batch_runs_schema();self::verify_finance_notification_outbox_schema();self::verify_teacher_induction_progress_schema();self::verify_confirmed_intro_cancellation_schema();self::verify_recording_archive_authority_schema();self::verify_google_meet_classroom_authority_schema();self::verify_booking_allocation_schema();self::verify_stripe_live_mode_schema();self::verify_post_intro_feedback_schema();self::verify_intro_recurring_slot_override_schema();self::verify_teacher_lesson_notes_schema();self::verify_god_mode_super_tester_schema();self::verify_teacher_booking_declines_schema();self::verify_notification_manual_send_schema();self::verify_people_directory_contacts_schema();self::verify_booking_reoffer_lift_schema();self::verify_telnyx_receipt_evidence_schema();self::verify_telnyx_correlation_scope_schema();self::verify_teacher_statement_disbursements_schema();self::verify_intro_payment_reconciliation_schema();self::verify_finance_exception_dedupe_schema();self::verify_finance_cashbook_automation_schema();self::verify_whatsapp_booking_groups_schema();self::verify_direct_term_renewal_authority_schema();update_option(self::OPTION,DZN_PLATFORM_SCHEMA_VERSION,false);
 		} finally { $current = get_option( self::LOCK ); if ( is_array( $current ) && ( $current['token'] ?? '' ) === $token ) { delete_option( self::LOCK ); } }
 	}
 	/**
@@ -1277,6 +1281,50 @@ final class Migrator {
 			if($user&&!in_array('dzn_teacher',(array)$user->roles,true))throw new \RuntimeException('Teacher principal role backfill verification failed: user '.$userId.' still lacks dzn_teacher');
 		}
 	}
+	/**
+	 * Direct (no-intro) term renewal authority.
+	 *
+	 * Additive only. An offer and a recurring pattern may now be anchored on an existing canonical
+	 * term instead of an introductory continuation case, so a term created without an introduction
+	 * can be paid and join the recurring renewal chain. The introductory provenance columns become
+	 * nullable and the direct anchor columns are added; no existing row is rewritten and the
+	 * source_slot_authority_id unique key is retained (MySQL permits multiple NULLs).
+	 */
+	private static function install_direct_term_renewal_authority():void{
+		global $wpdb; $p=$wpdb->prefix.'dzn_';
+		$offers=$p.'commercial_offers'; $patterns=$p.'commercial_recurring_patterns';
+		foreach(array(
+			"ALTER TABLE {$offers} MODIFY continuation_case_id bigint unsigned NULL",
+			"ALTER TABLE {$offers} MODIFY intro_lesson_id bigint unsigned NULL",
+			"ALTER TABLE {$patterns} MODIFY source_slot_authority_id bigint unsigned NULL",
+			"ALTER TABLE {$patterns} MODIFY intro_lesson_id bigint unsigned NULL",
+		) as $sql){
+			if($wpdb->query($sql)===false)throw new \RuntimeException('Direct term renewal migration failed: '.$wpdb->last_error);
+		}
+		foreach(array(
+			array($offers,'anchor_term_id','bigint unsigned NULL'),
+			array($patterns,'anchor_term_id','bigint unsigned NULL'),
+			array($patterns,'anchor_schedule_version_id','bigint unsigned NULL'),
+		) as $add){
+			list($table,$column,$type)=$add;
+			if(!$wpdb->get_row("SHOW COLUMNS FROM {$table} LIKE '{$column}'")){
+				if($wpdb->query("ALTER TABLE {$table} ADD COLUMN {$column} {$type}")===false)throw new \RuntimeException('Direct term renewal migration failed: '.$wpdb->last_error);
+			}
+		}
+		self::verify_direct_term_renewal_authority_schema();
+	}
+	private static function verify_direct_term_renewal_authority_schema():void{
+		global $wpdb; $p=$wpdb->prefix.'dzn_';
+		$offers=$p.'commercial_offers'; $patterns=$p.'commercial_recurring_patterns';
+		foreach(array('continuation_case_id','intro_lesson_id','anchor_term_id') as $column){
+			$row=$wpdb->get_row("SHOW COLUMNS FROM {$offers} LIKE '{$column}'");
+			if(!$row||$row->Null!=='YES')throw new \RuntimeException('Direct term renewal schema requires nullable commercial_offers.'.$column);
+		}
+		foreach(array('source_slot_authority_id','intro_lesson_id','anchor_term_id','anchor_schedule_version_id') as $column){
+			$row=$wpdb->get_row("SHOW COLUMNS FROM {$patterns} LIKE '{$column}'");
+			if(!$row||$row->Null!=='YES')throw new \RuntimeException('Direct term renewal schema requires nullable commercial_recurring_patterns.'.$column);
+		}
+	}
 	/** Durable pending request delivery; intentionally separate from confirmed Lessons and provider projections. */
 	private static function install_booking_allocation():void{
 		global $wpdb;require_once ABSPATH.'wp-admin/includes/upgrade.php';$p=$wpdb->prefix.'dzn_';$c=$wpdb->get_charset_collate();
@@ -1587,6 +1635,7 @@ final class Migrator {
 		$required[] = '090_finance_cashbook_automation';
 		$required[] = '091_whatsapp_booking_groups';
 		$required[] = '092_canonical_continuation_five_week_window';
+		$required[] = '094_direct_term_renewal_authority';
 
 		$completed = (array) get_option( self::COMPLETED, array() );
 		foreach ( $required as $migration ) if ( ! in_array( $migration, $completed, true ) ) throw new \RuntimeException( 'Migration verification failed: completed migration ' . $migration );

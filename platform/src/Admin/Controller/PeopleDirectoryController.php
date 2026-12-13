@@ -81,10 +81,16 @@ final class PeopleDirectoryController {
 
 	private static function csvText( array $post ): string {
 		if ( isset( $_FILES['csv']['tmp_name'] ) && is_string( $_FILES['csv']['tmp_name'] ) && $_FILES['csv']['tmp_name'] !== '' && is_uploaded_file( $_FILES['csv']['tmp_name'] ) ) {
-			$content = (string) file_get_contents( $_FILES['csv']['tmp_name'] );
+			$path = (string) $_FILES['csv']['tmp_name'];
+			$size = filesize( $path );
+			if ( $size !== false && $size > PeopleDirectoryImportService::MAX_BYTES ) throw new \InvalidArgumentException( 'The uploaded CSV is larger than 1 MB. Split it into smaller files.' );
+			$content = (string) file_get_contents( $path );
+			if ( strlen( $content ) > PeopleDirectoryImportService::MAX_BYTES ) throw new \InvalidArgumentException( 'The uploaded CSV is larger than 1 MB. Split it into smaller files.' );
 			if ( $content !== '' ) return $content;
 		}
-		return (string) ( $post['csv_text'] ?? '' );
+		$pasted = (string) ( $post['csv_text'] ?? '' );
+		if ( strlen( $pasted ) > PeopleDirectoryImportService::MAX_BYTES ) throw new \InvalidArgumentException( 'The pasted CSV is larger than 1 MB. Split it into smaller files.' );
+		return $pasted;
 	}
 
 	private static function redirect( string $url, string $message, bool $error ): never {

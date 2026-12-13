@@ -28,6 +28,7 @@ final class App {
     public function handle(string $method, string $path, string $range, string $body = ''): void {
         header('X-Content-Type-Options: nosniff');
         header('Referrer-Policy: no-referrer');
+        try { $this->sessions->maintenance($this->now); } catch (\Throwable) {}
         if ($method === 'GET' && ($path === '/' || $path === '/index.html')) { $this->page(); return; }
         if ($method === 'POST' && $path === '/session') { $this->session($body); return; }
         if (($method === 'GET' || $method === 'HEAD') && preg_match('#^/stream/([a-f0-9]{48})$#D', $path, $m) === 1) { $this->stream($method, $m[1], $range); return; }
@@ -66,7 +67,7 @@ HTML;
             if (!is_array($decoded) || !is_array($decoded['grant'] ?? null)) throw new \RuntimeException('playback_grant_invalid');
             $payload = $this->validator->validate($decoded['grant']);
             $file = $this->archive->resolve((string) $payload['archive_object_key']);
-            $this->sessions->recordJti((string) $payload['jti']);
+            $this->sessions->recordJti((string) $payload['jti'], (int) ($payload['exp'] ?? 0));
             $id = $this->sessions->create($payload);
             $this->log->write('allow', ['principal_type' => $payload['principal_type'], 'principal_id' => (int) $payload['principal_id'], 'recording_uid' => $payload['recording_uid'], 'content_version' => (int) $payload['content_version'], 'jti_digest' => hash('sha256', (string) $payload['jti'])]);
             $this->json(200, ['stream_url' => '/stream/' . $id, 'expires_in' => (int) $this->config->get('ticket_ttl_seconds'), 'content_type' => 'video/mp4', 'size' => $file['size']]);

@@ -1294,6 +1294,8 @@ final class AcademyTabReadService {
             $authorised = $canonical && $state === 'authorised';
             $ended = $starts !== '' && $starts < $now;
             $statusKey = self::classStatus($state, $attendance, $outcome, $starts, $now);
+            $scheduleVersionId = (int) (($row->schedule_version_id ?? 0) ?: ($row->legacy_schedule_version_id ?? 0));
+            $actions = self::classActions($authorised, $ended, $scheduleVersionId);
             $classes[$enrolmentId][] = array(
                 'lesson_id' => (int) $row->id,
                 'lesson_type' => (string) ($row->lesson_type ?? ''),
@@ -1301,7 +1303,7 @@ final class AcademyTabReadService {
                 'term_sequence' => (int) ($row->term_sequence ?? 0),
                 'starts_at_utc' => $starts,
                 'schedule_timezone' => $zone,
-                'schedule_version_id' => (int) (($row->schedule_version_id ?? 0) ?: ($row->legacy_schedule_version_id ?? 0)),
+                'schedule_version_id' => $scheduleVersionId,
                 'assignment_id' => (int) ($row->teacher_assignment_id ?? 0),
                 'state' => $state,
                 'canonical' => $canonical,
@@ -1312,12 +1314,29 @@ final class AcademyTabReadService {
                 'attendance_case_version' => (int) ($row->attendance_case_version ?? 0),
                 'status_key' => $statusKey,
                 'status_label' => self::classStatusLabel($statusKey),
-                'can_absent' => $authorised && $ended,
-                'can_cancel' => $authorised,
-                'can_reschedule' => $authorised && !$ended,
+                'can_absent' => $actions['absent'],
+                'can_cancel' => $actions['cancel'],
+                'can_reschedule' => $actions['reschedule'],
             );
         }
         return $classes;
+    }
+
+    /**
+     * The actions an Academy class row may offer.
+     *
+     * Cancel and Change time both act on one applicable schedule version, so they are offered only
+     * when the row carries it. An authorised canonical class without one is an integrity
+     * exception to investigate, not a cancellable or movable row.
+     *
+     * @return array{absent:bool,cancel:bool,reschedule:bool}
+     */
+    public static function classActions(bool $authorised, bool $ended, int $scheduleVersionId): array {
+        return array(
+            'absent' => $authorised && $ended,
+            'cancel' => $authorised && $scheduleVersionId > 0,
+            'reschedule' => $authorised && !$ended && $scheduleVersionId > 0,
+        );
     }
 
     /** One class status key, shared by the label and the row styling. */

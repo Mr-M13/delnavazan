@@ -273,6 +273,13 @@ $contains($reconciliation, array(
     'resolution_note',
 ), 'An open Finance exception must be resolvable through the audited reconciliation authority');
 $assert(!str_contains($reconciliation, '$wpdb->update') && !str_contains($reconciliation, '$wpdb->insert'), 'The reconciliation surface must not write exception rows directly');
+$contains($reconciliation, array(
+    'Retry snapshot capture',
+    'Resolve without repair',
+    'does not create a snapshot',
+    'correct that Finance blocker',
+), 'The reconciliation surface must distinguish snapshot retry from closing an exception');
+$assert(str_contains($finance, 'Pending Checkout attempts usually need no action'), 'The payments surface must say that pending Checkout attempts need no routine action');
 
 // Teacher payout authority is statement management plus payment execution, never one alone.
 $disbursementAuthority = $read('src/Core/Application/Finance/Statements/TeacherStatementDisbursementAuthority.php');

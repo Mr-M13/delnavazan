@@ -15,6 +15,10 @@ use Delnavazan\Platform\Core\Support\Identifier;
  */
 final class PeopleDirectoryImportService {
 	public const CAPABILITY = 'dzn_view_people_directory';
+	/** Refuse an oversized upload/paste before parsing it into rows. */
+	public const MAX_BYTES = 1048576;
+	/** Bound the per-import work: matching is one database read per accepted row. */
+	public const MAX_ROWS = 1000;
 
 	/** Accepted CSV columns (header). `country` accepts the ISO code or full name. */
 	public const COLUMNS = array( 'name', 'phone', 'email', 'city', 'country', 'instrument', 'teacher_name', 'source' );
@@ -27,11 +31,13 @@ final class PeopleDirectoryImportService {
 	 * @return array<int,array<string,mixed>>
 	 */
 	public static function parseCsv( string $csv ): array {
+		if ( strlen( $csv ) > self::MAX_BYTES ) throw new \InvalidArgumentException( 'The CSV is larger than 1 MB. Split it into smaller files.' );
 		$csv = trim( (string) $csv );
 		if ( $csv === '' ) return array();
 		$lines = preg_split( '/\r\n|\r|\n/', $csv ) ?: array();
 		$lines = array_values( array_filter( $lines, static fn( string $line ): bool => trim( $line ) !== '' ) );
 		if ( count( $lines ) < 2 ) return array();
+		if ( count( $lines ) - 1 > self::MAX_ROWS ) throw new \InvalidArgumentException( 'The CSV has more than ' . self::MAX_ROWS . ' data rows. Split it into smaller files.' );
 		$header = array_map( static fn( string $cell ): string => strtolower( trim( $cell ) ), str_getcsv( (string) array_shift( $lines ) ) );
 		$rows = array();
 		foreach ( $lines as $line ) {

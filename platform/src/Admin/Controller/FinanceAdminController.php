@@ -967,6 +967,7 @@ final class FinanceAdminController {
         $summary = array();
         try { $summary = $redesign->financeSummary(); } catch (\Throwable) { $summary = array(); }
         echo '<section class="dzn-finance-panel"><h2>Student payments</h2><p>Confirmed settlements, outstanding obligations and administrator-recorded offline payments. A checkout attempt is never shown as received money; confirmed paid amounts come only from accepted settlement evidence.</p>';
+        echo '<p><strong>Pending Checkout attempts usually need no action.</strong> They resolve when Stripe confirms the payment or the session expires. Act only when a learner reports a completed payment that is still pending: review the retained attempt in <a href="' . esc_url(admin_url('admin.php?page=' . PaymentExecutionController::MENU_SLUG)) . '">Payment Execution</a>. Do not record a paid outcome here.</p>';
         echo '<div class="dzn-finance-cards">';
         foreach (array('all' => 'All attempts', 'pending' => 'Pending', 'checkout_completed' => 'Checkout complete', 'failed' => 'Failed', 'settled' => 'Settled', 'refunded' => 'Refund evidence') as $key => $label) {
             echo '<a class="dzn-finance-card" href="' . esc_url(add_query_arg(array('page' => self::MENU_SLUG, 'tab' => self::TAB_PAYMENTS, 'state' => $key), admin_url('admin.php'))) . '"><span>' . esc_html($label) . '</span><strong>' . esc_html((string) ($counts[$key] ?? 0)) . '</strong></a>';
@@ -1229,7 +1230,7 @@ final class FinanceAdminController {
         $page = max(1, absint($_GET['paged'] ?? 1));
         $data = $read->payments($filters, $page);
         echo '<details class="dzn-finance-settings-section" id="checkout-attempts"><summary><strong>Checkout attempts and payment records</strong> · ' . esc_html((string)($counts['all'] ?? 0)) . ' attempt(s)</summary>';
-        echo '<p>A completed Checkout is not an accepted settlement. Administrator-recorded offline payments do not need a Checkout attempt; they appear under Recent settlements.</p>';
+        echo '<p>A completed Checkout is not an accepted settlement. Pending attempts usually need no action: they resolve when Stripe confirms the payment or the session expires. If a learner reports a completed payment that is still pending, review the retained attempt in Payment Execution. Administrator-recorded offline payments do not need a Checkout attempt; they appear under Recent settlements.</p>';
         self::filterForm(self::TAB_PAYMENTS, array(
             'q' => array('label' => 'Search student, offer, purchase or attempt', 'type' => 'search'),
             'state' => array('label' => 'Status', 'type' => 'select', 'options' => array('' => 'All statuses', 'pending' => 'Pending', 'checkout_completed' => 'Checkout complete (not yet settled)', 'settled' => 'Settled', 'failed' => 'Failed', 'refunded' => 'Refund evidence')),

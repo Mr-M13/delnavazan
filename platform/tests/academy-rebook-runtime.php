@@ -793,7 +793,14 @@ if ($stage === 'live_independent_verify') {
         'case_id' => 0, 'reservation_id' => 0, 'offer_id' => 0, 'prep_id' => 0,
         'delivery_id' => (int) $loser['delivery_id'], 'confirmation_id' => (int) $loser['confirmation_id'],
     ));
-    dzn_rebook_assert(($loser['before'] ?? array()) === $loserSnapshot, 'The live loser must preserve its confirmation, payment session, notices and retraction state');
+    $liveBefore = (array) ($loser['before'] ?? array());
+    if ($liveBefore !== $loserSnapshot) {
+        $diff = array();
+        foreach ($liveBefore as $key => $value) {
+            if (($loserSnapshot[$key] ?? null) !== $value) $diff[$key] = array('before' => $value, 'after' => $loserSnapshot[$key] ?? null);
+        }
+        throw new RuntimeException('The live loser must preserve its confirmation, payment session, notices and retraction state: ' . wp_json_encode($diff));
+    }
     dzn_rebook_assert(dzn_rebook_count('booking_requests', 'student_id=%d', (int) $loser['student_id']) === 1, 'The live loser must not create a replacement');
     echo "REBOOK_LIVE_INDEPENDENT_PASS\n";
     exit(0);

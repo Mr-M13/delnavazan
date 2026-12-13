@@ -176,6 +176,10 @@ $expect(IntroAttendanceEvidenceService::bindConferenceRecords(array(
     (object) array('id' => 9, 'start_time' => '2026-12-12 12:00:00', 'end_time' => '2026-12-12 12:50:00'),
 ), '2026-12-12 13:00:00', '2026-12-12 13:50:00', array(strtotime('2026-12-12 11:00:00 UTC'))) === array(), 'An equidistant conference is ambiguous and must stay unbound');
 
+$expect(IntroAttendanceEvidenceService::bindConferenceRecords(array(
+    (object) array('id' => 10, 'start_time' => '2026-12-12 13:55:00', 'end_time' => '2026-12-12 14:40:00'),
+), '2026-12-12 14:00:00', '2026-12-12 14:50:00', array(strtotime('2026-12-12 13:45:00 UTC'))) === array(), 'An early start after the previous occurrence is ambiguous and must stay unbound');
+
 $expect(array_map(static fn(object $record): int => (int) $record->id, IntroAttendanceEvidenceService::bindConferenceRecords(array(
     (object) array('id' => 1, 'start_time' => '2026-12-12 11:00:00', 'end_time' => '2026-12-12 11:50:00'),
     (object) array('id' => 2, 'start_time' => '2026-12-12 13:00:00', 'end_time' => '2026-12-12 13:50:00'),

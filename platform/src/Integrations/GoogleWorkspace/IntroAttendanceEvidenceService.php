@@ -43,9 +43,10 @@ final class IntroAttendanceEvidenceService {
      * Bind provider conference records to one occurrence without trusting nearest-time alone.
      *
      * Without a reschedule every retained record remains available and presence is clipped by
-     * the canonical occurrence window. After a reschedule a record must start inside the current
-     * occurrence window (with a 30-minute operational margin) and be strictly nearer the current
-     * start than any recorded previous start; an equal distance is ambiguous and is dropped.
+     * the canonical occurrence window. After a reschedule a record must start no more than two
+     * minutes before the current occurrence and no later than 30 minutes after its end, and be
+     * strictly nearer the current start than any recorded previous start; an equal distance or
+     * an early start is ambiguous and is dropped.
      *
      * @param list<object> $records
      * @param list<int> $previousStarts
@@ -55,7 +56,7 @@ final class IntroAttendanceEvidenceService {
         $start=(int)strtotime($startUtc.' UTC');
         $end=(int)strtotime($endUtc.' UTC');
         if($start<1||$end<=$start)return array();
-        $windowStart=$start-1800;
+        $windowStart=$start-120;
         $windowEnd=$end+1800;
         $previous=array();
         foreach($previousStarts as $candidate){

@@ -727,6 +727,7 @@ if ($stage === 'live_independent_setup') {
             'slot' => $target, 'student_id' => $student, 'delivery_id' => $original['delivery_id'], 'before' => $before,
         );
     }
+    dzn_rebook_assert($contenders[0]['request_id'] !== $contenders[1]['request_id'], 'Live independent contenders must own distinct original requests');
     $path = (string) getenv('DZN_REBOOK_LIVE_INDEPENDENT_FILE');
     dzn_rebook_assert($path !== '', 'Live independent fixture path required');
     if (function_exists('wp_mkdir_p')) wp_mkdir_p(dirname($path));

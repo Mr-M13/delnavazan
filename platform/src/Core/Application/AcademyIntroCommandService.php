@@ -676,17 +676,13 @@ final class AcademyIntroCommandService {
                       WHERE booking_request_id=%d ORDER BY id DESC LIMIT 1 FOR UPDATE",
                     $requestId
                 ));
-                $live = $confirmation !== null
-                    && in_array((string) $confirmation->state, array('confirmed', 'awaiting_payment', 'pending_projection', 'retryable', 'awaiting_conference'), true)
+                // A rebook target always has a confirmation. Treat a failed/null read as a
+                // refusal before touching the payment link or any other original record.
+                if ($confirmation === null) throw new \InvalidArgumentException('intro_rebook_not_eligible');
+                $live = in_array((string) $confirmation->state, array('confirmed', 'awaiting_payment', 'pending_projection', 'retryable', 'awaiting_conference'), true)
                     && (string) $confirmation->starts_at_utc > $now;
 
-                // The original introductory payment link is resolved under its own row lock before
-                // any cancellation. A paid/refunded original is refused; a pending one is closed
-                // with the supported Checkout terminal transition.
-                $payment = (new IntroPaymentService())->closeForRebookWithinTransaction($requestId, 'superseded_by_rebook', $now);
-                if (!empty($payment['paid'])) throw new \InvalidArgumentException('intro_rebook_payment_exists');
-
-                $cancelled = false;
+                $lessonId = 0;
                 if ($live) {
                     if ($confirmationVersion < 1) throw new \InvalidArgumentException('A current booking confirmation version is required');
                     if ($confirmationId > 0 && (int) $confirmation->id !== $confirmationId) {
@@ -695,6 +691,22 @@ final class AcademyIntroCommandService {
                     if ((int) $confirmation->version !== $confirmationVersion) {
                         throw new \RuntimeException('The booking changed. Reload the Academy tab and retry.');
                     }
+                } else {
+                    // The introduction already happened. Validate its continuation authority and
+                    // lesson before the payment link is touched.
+                    $this->assertContinuationRebookable($requestId);
+                    $lessonId = $this->introLessonId($requestId);
+                    if ($lessonId < 1) throw new \InvalidArgumentException('intro_rebook_continuation_required');
+                }
+
+                // The original introductory payment link is resolved under its own row lock after
+                // the confirmation/continuation eligibility is known. A paid/refunded original is
+                // refused; a pending one is closed with the supported Checkout terminal transition.
+                $payment = (new IntroPaymentService())->closeForRebookWithinTransaction($requestId, 'superseded_by_rebook', $now);
+                if (!empty($payment['paid'])) throw new \InvalidArgumentException('intro_rebook_payment_exists');
+
+                $cancelled = false;
+                if ($live) {
                     $this->lifecycle->cancelWithinTransaction(
                         $requestId,
                         'admin',
@@ -706,12 +718,6 @@ final class AcademyIntroCommandService {
                     $this->assertLiveClosure($requestId, (int) $confirmation->id);
                     $cancelled = true;
                 } else {
-                    // The introduction already happened: close the continuation instead of
-                    // cancelling a class that cannot be cancelled. A completed rebook needs the
-                    // continuation authority, exactly like the Not converted command.
-                    $this->assertContinuationRebookable($requestId);
-                    $lessonId = $this->introLessonId($requestId);
-                    if ($lessonId < 1) throw new \InvalidArgumentException('intro_rebook_continuation_required');
                     $continuationResult = (new CanonicalContinuationService())->stopContinuationAsAdministratorWithinTransaction(
                         $lessonId,
                         array(

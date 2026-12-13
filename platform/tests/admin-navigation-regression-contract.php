@@ -117,6 +117,12 @@ if ( ! str_contains( $operations, 'Absence reports needing administrator review'
     || ! str_contains( $operations, "'class_queue' => 'resolutions'" ) ) {
     throw new RuntimeException( 'Overview pending work must surface Student absences, class issues and class-time decisions.' );
 }
+if ( ! str_contains( $operations, "'Checkout payments awaiting an outcome'" )
+    || ! str_contains( $operations, "'Review pending payments'" )
+    || ! str_contains( $operations, "'state' => 'pending'" )
+    || ! str_contains( $operations, 'usually needs no action' ) ) {
+    throw new RuntimeException( 'The Checkout attention card must land on the pending attempt filter and say that no routine action is needed.' );
+}
 if ( ! str_contains( (string) file_get_contents( $root . '/delnavazan-platform.php' ), 'RescheduleReviewController::register()' ) ) {
     throw new RuntimeException( 'Administrator reschedule confirm/cancel actions must be registered.' );
 }

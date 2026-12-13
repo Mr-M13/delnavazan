@@ -99,6 +99,25 @@ final class CanonicalAttendanceRepository {
         global $wpdb;
         return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}canonical_attendance_case_anomalies WHERE case_id=%d ORDER BY id",$caseId))?:array();
     }
+
+    /**
+     * Only the anomalies raised by the case's latest assessment.
+     *
+     * Anomaly rows are append-only history: a later eligible assessment does not delete the blockers
+     * recorded by an earlier one. The administrator review screen must show what the current
+     * assessment still raises, otherwise a settled or auto-eligible case displays stale blockers as
+     * if they were live. Once an administrator adjudicates, the earlier assessment is history too.
+     *
+     * @return array<int,object>
+     */
+    public function currentAnomaliesForCase(int $caseId):array{
+        global $wpdb;
+        $latest=$this->latestDecision($caseId);
+        if(!$latest||!in_array((string)$latest->decision_kind,array('assessment','anomaly_opened'),true))return array();
+        $assessmentId=(int)$wpdb->get_var($wpdb->prepare("SELECT id FROM {$this->p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='assessment' ORDER BY decision_sequence DESC,id DESC LIMIT 1",$caseId));
+        if($assessmentId<1)return array();
+        return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}canonical_attendance_case_anomalies WHERE case_id=%d AND decision_id=%d ORDER BY id",$caseId,$assessmentId))?:array();
+    }
     public function insertAnomaly(array $data):int{return $this->insert('canonical_attendance_case_anomalies',$data,'Canonical attendance anomaly persistence failed');}
 
     public function command(string $digest):?object{

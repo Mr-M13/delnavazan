@@ -22,6 +22,7 @@ use Delnavazan\Platform\Core\Application\AcademySnapshotReadService;
 use Delnavazan\Platform\Core\Application\CanonicalAttendanceRule;
 use Delnavazan\Platform\Core\Application\CanonicalStandardClassCreationService;
 use Delnavazan\Platform\Core\Application\ProviderEvidenceSystemActor;
+use Delnavazan\Platform\Core\Infrastructure\Migration\Migrator;
 use Delnavazan\Platform\Integrations\GoogleWorkspace\MeetIntroAttendanceService;
 
 global $wpdb;
@@ -181,7 +182,7 @@ function dzn_snapshot_prep(int $requestId, int $outcomeId, string $state, ?int $
  * @param list<string> $roles participant roles to insert
  * @param int|null $classroomId reuse an existing booking classroom
  */
-function dzn_snapshot_meet_attendance(int $confirmationId, array $slot, ?array $recordSlot = null, ?array $segments = null, array $roles = array('teacher', 'student'), ?int $classroomId = null, ?int $confirmationVersion = null): int {
+function dzn_snapshot_meet_attendance(int $confirmationId, array $slot, ?array $recordSlot = null, ?array $segments = null, array $roles = array('teacher', 'student'), ?int $classroomId = null, ?int $confirmationVersion = null, bool $reconcile = false): int {
     $now = gmdate('Y-m-d H:i:s');
     $recordSlot ??= $slot;
     $segments ??= array(array('start' => $recordSlot['start'], 'end' => $recordSlot['end']));
@@ -218,18 +219,35 @@ function dzn_snapshot_meet_attendance(int $confirmationId, array $slot, ?array $
     } else {
         $classroom = $classroomId;
     }
-    $record = dzn_snapshot_insert('meet_conference_records', array(
-        'uid' => dzn_snapshot_uid('conference'),
-        'classroom_id' => $classroom,
-        'conference_record_name' => 'conferenceRecords/' . dzn_snapshot_uid('record'),
-        'space_name' => null,
-        'start_time' => $recordSlot['start'],
-        'end_time' => $recordSlot['end'],
-        'recording_expected' => 0,
-        'confirmation_version' => $confirmationVersion,
-        'discovered_at' => $now,
-        'created_at' => $now,
-    ));
+    if ($reconcile) {
+        $classroomObject = (object) array(
+            'id' => $classroom,
+            'booking_confirmation_id' => $confirmationId,
+            'starts_at_utc' => $slot['start'],
+            'ends_at_utc' => $slot['end'],
+            'recording_state' => 'disabled',
+        );
+        $earned = (new \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetRecordingService(new \Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceRepository()))->upsertConferenceRecord($classroomObject, array(
+            'name' => 'conferenceRecords/' . dzn_snapshot_uid('record'),
+            'space' => null,
+            'startTime' => gmdate('Y-m-d\TH:i:s\Z', strtotime($recordSlot['start'] . ' UTC')),
+            'endTime' => gmdate('Y-m-d\TH:i:s\Z', strtotime($recordSlot['end'] . ' UTC')),
+        ));
+        $record = (int) ($earned->id ?? 0);
+    } else {
+        $record = dzn_snapshot_insert('meet_conference_records', array(
+            'uid' => dzn_snapshot_uid('conference'),
+            'classroom_id' => $classroom,
+            'conference_record_name' => 'conferenceRecords/' . dzn_snapshot_uid('record'),
+            'space_name' => null,
+            'start_time' => $recordSlot['start'],
+            'end_time' => $recordSlot['end'],
+            'recording_expected' => 0,
+            'confirmation_version' => $confirmationVersion,
+            'discovered_at' => $now,
+            'created_at' => $now,
+        ));
+    }
     foreach ($roles as $role) {
         $digest = dzn_snapshot_hash('participant-' . $role);
         foreach ($segments as $segment) {
@@ -876,15 +894,16 @@ dzn_snapshot_audit($r29, 'booking_request.intro_rescheduled', gmdate('Y-m-d H:i:
     'starts_at_utc' => $s29['start'],
     'ends_at_utc' => $s29['end'],
 ));
-$replacementStart = gmdate('Y-m-d H:i:s', $s29Start - 10 * 60);
+$replacementStart = gmdate('Y-m-d H:i:s', $s29Start - 60);
 $replacementEnd = gmdate('Y-m-d H:i:s', $s29Start + 35 * 60);
-dzn_snapshot_meet_attendance($c29, $s29, array(
+$replacementClassroom = dzn_snapshot_meet_attendance($c29, $s29, array(
     'start' => $replacementStart,
     'end' => $replacementEnd,
 ), array(array(
     'start' => $replacementStart,
     'end' => $replacementEnd,
-)), array('teacher', 'student'), null, 2);
+)), array('teacher', 'student'), null, null, true);
+dzn_snapshot_assert((int) $wpdb->get_var($wpdb->prepare("SELECT confirmation_version FROM {$p}meet_conference_records WHERE classroom_id=%d ORDER BY id DESC LIMIT 1", $replacementClassroom)) === 2, 'replacement discovery must earn the current confirmation version');
 $o29 = dzn_snapshot_outcome($r29, $c29, 'delivered', 'administrator_completion', $s29['end']);
 $e29 = dzn_snapshot_enrolment(29, 29);
 $l29 = dzn_snapshot_lesson(0, $e29, 'introductory', 'completed', null, $r29, true);
@@ -1102,10 +1121,11 @@ dzn_snapshot_audit($settleReplacementRequest, 'booking_request.intro_rescheduled
     'ends_at_utc' => $settleReplacementSlot['end'],
 ));
 $settleReplacementConference = array(
-    'start' => gmdate('Y-m-d H:i:s', $settleReplacementStart - 10 * 60),
+    'start' => gmdate('Y-m-d H:i:s', $settleReplacementStart - 60),
     'end' => gmdate('Y-m-d H:i:s', $settleReplacementStart + 35 * 60),
 );
-$settleReplacementClassroom = dzn_snapshot_meet_attendance($settleReplacementConfirmation, $settleReplacementSlot, $settleReplacementConference, array($settleReplacementConference), array('teacher', 'student'), null, 2);
+$settleReplacementClassroom = dzn_snapshot_meet_attendance($settleReplacementConfirmation, $settleReplacementSlot, $settleReplacementConference, array($settleReplacementConference), array('teacher', 'student'), null, null, true);
+dzn_snapshot_assert((int) $wpdb->get_var($wpdb->prepare("SELECT confirmation_version FROM {$p}meet_conference_records WHERE classroom_id=%d ORDER BY id DESC LIMIT 1", $settleReplacementClassroom)) === 2, 'automatic settlement replacement discovery must earn the current confirmation version');
 $settleReplacementWindow = CanonicalAttendanceRule::window($settleReplacementSlot['start'], $settleReplacementSlot['end']);
 $settleReplacementAt = gmdate('Y-m-d H:i:s', (int) $settleReplacementWindow['window_end_ts'] + 60);
 $settleReplacementResult = (new MeetIntroAttendanceService())->settleClassroom($settleReplacementClassroom, $settleReplacementAt);
@@ -1129,5 +1149,24 @@ $settleSplitAt = gmdate('Y-m-d H:i:s', (int) $settleSplitWindow['window_end_ts']
 $settleSplitResult = (new MeetIntroAttendanceService())->settleClassroom($settleSplitClassroom, $settleSplitAt);
 dzn_snapshot_assert((string) ($settleSplitResult['state'] ?? '') === 'not_eligible', 'separate solo conferences must not settle attendance');
 dzn_snapshot_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_intro_outcomes WHERE booking_request_id=%d", $settleSplitRequest)) === 0, 'separate solo conferences must not create a delivered outcome');
+
+// Migration 094 rehearsal: an existing schema-61 install must add the nullable stamp
+// without losing retained conference rows, and a repeat activation must stay idempotent.
+$migrationConferenceId = (int) $wpdb->get_var("SELECT id FROM {$p}meet_conference_records ORDER BY id LIMIT 1");
+dzn_snapshot_assert($migrationConferenceId > 0, 'migration rehearsal needs an existing conference row');
+$wpdb->query("ALTER TABLE {$p}meet_conference_records DROP COLUMN confirmation_version");
+$migrationCompleted = array_values(array_filter((array) get_option('dzn_platform_completed_migrations', array()), static fn($migration): bool => $migration !== '094_meet_conference_occurrence_binding'));
+update_option('dzn_platform_completed_migrations', $migrationCompleted, false);
+update_option('dzn_platform_schema_version', '61', false);
+Migrator::maybe_upgrade();
+dzn_snapshot_assert((bool) $wpdb->get_row("SHOW COLUMNS FROM {$p}meet_conference_records LIKE 'confirmation_version'"), 'migration 094 must restore the confirmation stamp column');
+dzn_snapshot_assert($wpdb->get_var($wpdb->prepare("SELECT confirmation_version FROM {$p}meet_conference_records WHERE id=%d", $migrationConferenceId)) === null, 'an existing conference must survive migration 094 unbound');
+$migrationCompleted = (array) get_option('dzn_platform_completed_migrations', array());
+dzn_snapshot_assert(count(array_keys($migrationCompleted, '094_meet_conference_occurrence_binding', true)) === 1, 'migration 094 must be recorded exactly once');
+dzn_snapshot_assert((string) get_option('dzn_platform_schema_version') === '62', 'migration 094 must publish schema 62');
+$migrationRowCount = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}meet_conference_records");
+Migrator::maybe_upgrade();
+dzn_snapshot_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}meet_conference_records") === $migrationRowCount, 'a repeat activation must not rewrite conference rows');
+dzn_snapshot_assert(count(array_keys((array) get_option('dzn_platform_completed_migrations', array()), '094_meet_conference_occurrence_binding', true)) === 1, 'a repeat activation must not duplicate migration 094');
 
 echo "Academy snapshot runtime: PASS\n";

@@ -208,6 +208,13 @@ $expect(IntroAttendanceEvidenceService::stampOccurrenceVersion($rescheduledClass
 $expect(IntroAttendanceEvidenceService::stampOccurrenceVersion($rescheduledClassroom, '2026-12-12 12:00:00', $previousStarts, 5) === 0, 'An equidistant record is ambiguous and is not stamped');
 $expect(IntroAttendanceEvidenceService::stampOccurrenceVersion($rescheduledClassroom, '2026-12-12 15:00:00', $previousStarts, 5) === 0, 'A record outside the current window is not stamped');
 $expect(IntroAttendanceEvidenceService::stampOccurrenceVersion($rescheduledClassroom, '2026-12-12 13:00:00', $previousStarts, 0) === 0, 'A missing confirmation version can never stamp a record');
+$expect(IntroAttendanceEvidenceService::stampOccurrenceVersion($rescheduledClassroom, '2026-12-12 13:00:00', $previousStarts, 5, true, false) === 0, 'A recorded reschedule with incomplete history can never stamp a record');
+$expect(IntroAttendanceEvidenceService::bindConferenceRecords(array(
+    (object) array('id' => 21, 'start_time' => '2026-12-12 13:00:00', 'end_time' => '2026-12-12 13:50:00', 'confirmation_version' => 5),
+), '2026-12-12 13:00:00', '2026-12-12 13:50:00', $previousStarts, 5, true, false) === array(), 'A recorded reschedule with incomplete history binds nothing even when a stamp matches');
+$wideClassroom = (object) array('starts_at_utc' => '2026-12-12 10:35:00', 'ends_at_utc' => '2026-12-12 11:05:00');
+$expect(IntroAttendanceEvidenceService::stampOccurrenceVersion($wideClassroom, '2026-12-12 10:34:00', array(strtotime('2026-12-12 10:00:00 UTC')), 5, true, true) === 0, 'A record inside the previous discovery window is ambiguous even when the scheduled slots do not overlap');
+$expect(IntroAttendanceEvidenceService::stampOccurrenceVersion($wideClassroom, '2026-12-12 10:34:00', array(strtotime('2026-12-12 09:00:00 UTC')), 5, true, true) === 5, 'A record outside every previous discovery window is stamped');
 $expect(IntroAttendanceEvidenceService::stampOccurrenceVersion($rescheduledClassroom, '2026-12-12 13:00:00', array(strtotime('2026-12-12 12:30:00 UTC')), 5, true) === 0, 'Overlapping occurrence windows are never stamped');
 $expect(IntroAttendanceEvidenceService::stampOccurrenceVersion($rescheduledClassroom, '2026-12-12 13:00:00', array(0, -10), 5, true) === 0, 'Malformed reschedule history is never stamped');
 

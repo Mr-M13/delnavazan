@@ -62,13 +62,18 @@ final class MeetRecordingService {
     }
 
     // ---- Reconciliation --------------------------------------------------------------------
-    private function selectRecord(array $records,object $classroom):?array{
+    public function selectRecord(array $records,object $classroom):?array{
         $lessonStart=(int)strtotime((string)$classroom->starts_at_utc.' UTC');
         $confirmationId=(int)($classroom->booking_confirmation_id??0);
         $confirmation=$confirmationId>0?$this->repository->bookingConfirmation($confirmationId):null;
-        $previousStarts=$confirmation?$this->repository->introRescheduleStarts((int)($confirmation->booking_request_id??0)):array();
+        $history=$confirmation?$this->repository->introRescheduleHistory((int)($confirmation->booking_request_id??0)):array('recorded'=>false,'complete'=>true,'starts'=>array());
         $confirmationVersion=$confirmation?(int)($confirmation->version??0):0;
-        $rescheduleRecorded=$confirmation?$this->repository->introRescheduleExists((int)($confirmation->booking_request_id??0)):false;
+        $recorded=(bool)($history['recorded']??false);
+        $complete=(bool)($history['complete']??true);
+        $previousStarts=(array)($history['starts']??array());
+        // A recorded reschedule with unreadable history, or an unknown confirmation
+        // version, cannot distinguish the current occurrence from an earlier one.
+        if($recorded&&(!$complete||$confirmationVersion<1))return null;
         $best=null;$bestDistance=PHP_INT_MAX;
         foreach($records as $record){
             if(!is_array($record))continue;
@@ -77,14 +82,22 @@ final class MeetRecordingService {
             $distance=abs((int)strtotime($start.' UTC')-$lessonStart);
             // A conference record more than 12 hours away cannot belong to this occurrence.
             if($distance>12*3600)continue;
-            // After a reschedule only a confidently attributable record may be attached.
-            if($previousStarts!==array()&&IntroAttendanceEvidenceService::stampOccurrenceVersion($classroom,$start,$previousStarts,$confirmationVersion,$rescheduleRecorded)<1)continue;
+            if($recorded){
+                $name=GoogleWorkspaceClassroomRule::conferenceRecordName((string)($record['name']??''));
+                $existing=$name!==''?$this->repository->conferenceRecordByName($name):null;
+                if($existing){
+                    // A stored record is eligible only when it was stamped for this occurrence.
+                    if((int)($existing->confirmation_version??0)!==$confirmationVersion)continue;
+                }elseif(IntroAttendanceEvidenceService::stampOccurrenceVersion($classroom,$start,$previousStarts,$confirmationVersion,true,$complete)<1){
+                    continue;
+                }
+            }
             if($distance<$bestDistance){$best=$record;$bestDistance=$distance;}
         }
         return $best;
     }
 
-    private function upsertConferenceRecord(object $classroom,array $record):object{
+    public function upsertConferenceRecord(object $classroom,array $record):object{
         $name=GoogleWorkspaceClassroomRule::conferenceRecordName((string)($record['name']??''));
         $existing=$this->repository->conferenceRecordByName($name);
         if($existing)return $existing;
@@ -93,9 +106,14 @@ final class MeetRecordingService {
         $confirmationId=(int)($classroom->booking_confirmation_id??0);
         $confirmation=$confirmationId>0?$this->repository->bookingConfirmation($confirmationId):null;
         $confirmationVersion=$confirmationId>0?$this->repository->confirmationVersion($confirmationId):0;
-        $previousStarts=$confirmation?$this->repository->introRescheduleStarts((int)($confirmation->booking_request_id??0)):array();
-        $rescheduleRecorded=$confirmation?$this->repository->introRescheduleExists((int)($confirmation->booking_request_id??0)):false;
-        $occurrenceVersion=$start!==null?IntroAttendanceEvidenceService::stampOccurrenceVersion($classroom,$start,$previousStarts,$confirmationVersion,$rescheduleRecorded):0;
+        $history=$confirmation?$this->repository->introRescheduleHistory((int)($confirmation->booking_request_id??0)):array('recorded'=>false,'complete'=>true,'starts'=>array());
+        $recorded=(bool)($history['recorded']??false);
+        $complete=(bool)($history['complete']??true);
+        $previousStarts=(array)($history['starts']??array());
+        $occurrenceVersion=0;
+        if($start!==null&&(!$recorded||($complete&&$confirmationVersion>0))){
+            $occurrenceVersion=IntroAttendanceEvidenceService::stampOccurrenceVersion($classroom,$start,$previousStarts,$confirmationVersion,$recorded,$complete);
+        }
         $id=$this->repository->insertConferenceRecord(array(
             'uid'=>Identifier::uid(),'classroom_id'=>(int)$classroom->id,'conference_record_name'=>$name,
             'space_name'=>$record['space']??null,'start_time'=>$start,'end_time'=>$end,

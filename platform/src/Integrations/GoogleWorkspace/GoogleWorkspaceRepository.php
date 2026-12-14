@@ -316,7 +316,7 @@ final class GoogleWorkspaceRepository {
     }
     public function insertConferenceRecord(array $data):int{return $this->insert('meet_conference_records',$data);}
     public function updateConferenceRecord(int $id,array $data,array $where):int{return $this->update('meet_conference_records',$data,array_merge(array('id'=>$id),$where));}
-    public function confirmationVersion(int $id):int{return (int)$this->value("SELECT version FROM {$this->p}booking_request_confirmations WHERE id=%d",$id);}
+    public function confirmationVersion(int $id):int{global $wpdb;return (int)$wpdb->get_var($wpdb->prepare("SELECT version FROM {$this->p}booking_request_confirmations WHERE id=%d",$id));}
 
     public function recording(string $name,bool $lock=false):?object{
         return $this->row("SELECT * FROM {$this->p}meet_recording_artifacts WHERE recording_name=%s".($lock?' FOR UPDATE':''),$name);

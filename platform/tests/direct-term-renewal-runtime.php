@@ -17,6 +17,7 @@ if (getenv('DZN_DIRECT_TERM_RUNTIME_TEST') !== 'authority' || !defined('WP_CLI')
 }
 
 use Delnavazan\Platform\Core\Application\{CanonicalLessonAuthorityService,CanonicalLessonScheduleService,CanonicalTermAuthorityService,CommercialCapacityService,CommercialPaymentService,DirectEnrolmentService,DirectTermContinuationService,DirectTermProvisioningService,DirectTermSystemActor};
+use Delnavazan\Platform\Core\Application\Checkout\{CheckoutRequest,CheckoutSessionPort,StudentCheckoutInitiationService};
 use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalLessonScheduleRepository,CheckoutSessionRepository,CommercialAuthorityRepository,DirectTermActivationRepository,RecurringEnrolmentRepository};
 use Delnavazan\Platform\Core\Support\Identifier;
 use Delnavazan\Platform\Integrations\DirectTermActivationWorker;
@@ -109,36 +110,39 @@ dzn_dt_assert($caught !== null && $caught->getMessage() === 'active_legacy_enrol
 $wpdb->query($wpdb->prepare("DELETE FROM {$p}terms WHERE id=%d", $legacyTermId));
 $wpdb->query($wpdb->prepare("DELETE FROM {$p}enrolments WHERE id=%d", $legacyEnrolmentId));
 
-// E. Checkout/schedule-release race: opening checkout must freeze the schedule. A synthetic
-// session double proves the guard without contacting Stripe (the offline runtime has no provider).
+// E. Checkout/schedule-release race: drive the REAL Student checkout service with a fake provider
+// port, then exercise the completed-but-unsettled window. This proves the checkout-time fundability
+// check and the schedule guard without contacting Stripe (the offline runtime has no real provider).
 $obligations = $authority->obligationsForOffer($offerId);
 dzn_dt_assert(count($obligations) >= 1, 'the offer must carry obligations');
 $obligation = $obligations[0];
+$obligationUid = (string) $obligation->uid;
 $sessions = new CheckoutSessionRepository();
-$sessionId = $sessions->insert(array(
-    'uid' => Identifier::uid(),
-    'student_id' => $studentId,
-    'offer_id' => $offerId,
-    'obligation_id' => (int) $obligation->id,
-    'amount_minor' => (int) $obligation->amount_minor,
-    'currency' => (string) $obligation->currency,
-    'state' => 'creating',
-    'active_slot' => 1,
-    'request_key_digest' => hash('sha256', wp_generate_uuid4()),
-    'provider_key' => 'synthetic_provider',
-    'provider_mode' => 'live',
-    'created_at' => $now,
-    'created_by' => $actor,
-));
-dzn_dt_assert($sessionId > 0, 'an offline checkout session must be created');
-$sessions->recordOpen($sessionId, hash('sha256', 'synthetic-checkout-reference'), gmdate('Y-m-d H:i:s', time() + 3600));
+$fakeCheckout = new class implements CheckoutSessionPort {
+    public function key(): string { return 'stripe'; }
+    public function create(CheckoutRequest $request): array {
+        return array(
+            'state' => 'open',
+            'redirect_url' => 'https://checkout.stripe.com/c/pay/cs_test_runtime',
+            'provider_reference' => 'cs_test_' . str_repeat('a', 16),
+            'expires_at' => gmdate('Y-m-d H:i:s', time() + 3600),
+            'reason_code' => null,
+        );
+    }
+    public function retrieve(string $providerReference): array { return array('state' => 'complete', 'payment_state' => 'paid'); }
+    public function completionEvent(string $providerReference, int $sessionCreatedAt): array { return array('state' => 'found'); }
+    public function expire(string $providerReference): array { return array('state' => 'expired'); }
+};
+wp_set_current_user($studentPrincipal);
+$initiated = (new StudentCheckoutInitiationService(checkout: $fakeCheckout))->initiate(array('obligation_uid' => $obligationUid));
+wp_set_current_user($actor);
+dzn_dt_assert(($initiated['checkout_state'] ?? '') === 'open' && is_string($initiated['redirect_url'] ?? null), 'the real checkout service must open a session through the fake provider');
 $openSession = $sessions->latestForObligation((int) $obligation->id, false);
-dzn_dt_assert($openSession !== null && (string) $openSession->state === 'open', 'the offline checkout session must be open');
+dzn_dt_assert($openSession !== null && (string) $openSession->state === 'open', 'the checkout session must be open');
 $firstLessonId = (int) $first['lesson_ids'][0];
 $firstVersion = $schedules->firstApplicableVersionForTerm($firstTermId);
 dzn_dt_assert($firstVersion !== null, 'the first applicable schedule version is required');
-$caught = null;
-try {
+$releaseIntent = static function () use ($firstLessonId, $firstVersion, $now): void {
     (new CanonicalLessonScheduleService())->release($firstLessonId, array(
         'reason_code' => 'direct_term_runtime_release',
         'evidence_channel' => 'staff_record',
@@ -146,10 +150,16 @@ try {
         'evidence_at' => $now,
         'expected_schedule_version_id' => (int) $firstVersion->id,
     ), dzn_dt_key('release-while-open'));
-} catch (\InvalidArgumentException $error) { $caught = $error; }
+};
+$caught = null;
+try { $releaseIntent(); } catch (\InvalidArgumentException $error) { $caught = $error; }
 dzn_dt_assert($caught !== null && $caught->getMessage() === 'direct_term_checkout_open', 'schedule release must be refused while checkout can collect payment');
-// Close the synthetic session so the settled path can proceed.
-$sessions->close($sessionId, 'expired', 'runtime_release', $now);
+// Completed-but-unsettled window: reconciliation marks the session completed before settlement lands;
+// the guard must still refuse release until funding is secured.
+$sessions->close((int) $openSession->id, 'completed', 'provider_payment_confirmed', $now);
+$caught = null;
+try { $releaseIntent(); } catch (\InvalidArgumentException $error) { $caught = $error; }
+dzn_dt_assert($caught !== null && $caught->getMessage() === 'direct_term_checkout_open', 'schedule release must be refused while the session is completed but unsettled');
 
 // F. Settlement -> capacity claim -> funding -> recurring enrolment.
 $offer = $authority->offerByUid($offerUid, false);
@@ -173,6 +183,12 @@ $entitlementId = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}commerc
 dzn_dt_assert($entitlementId > 0, 'settlement must issue an entitlement');
 $jobId = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}direct_term_activation_jobs WHERE entitlement_id=%d", $entitlementId));
 dzn_dt_assert($jobId > 0, 'the settlement hook must enqueue an activation job');
+// Settled-before-worker window: settlement marks the offer accepted but the funding plan and claim do
+// not exist until the worker runs; a release in that window must still be refused so a charged
+// student cannot lose a lesson before funding is secured.
+$caught = null;
+try { $releaseIntent(); } catch (\InvalidArgumentException $error) { $caught = $error; }
+dzn_dt_assert($caught !== null && $caught->getMessage() === 'direct_term_checkout_open', 'schedule release must be refused while settled but not yet funded');
 DirectTermActivationWorker::run();
 dzn_dt_assert((int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}commercial_capacity_claims WHERE entitlement_id=%d AND source_kind='direct_term'", $entitlementId)) > 0, 'a direct capacity claim must be established');
 dzn_dt_assert((int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}commercial_term_funding_plans WHERE entitlement_id=%d", $entitlementId)) > 0, 'the funding plan must bind to the existing Term');
@@ -195,31 +211,25 @@ dzn_dt_assert((int) $replayed['purchase_id'] === $purchaseId, 'settlement replay
 dzn_dt_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_purchases WHERE offer_id=%d", $offerId)) === 1, 'settlement replay must not duplicate the purchase');
 
 // G. Successor Term on the same Enrolment via NORMAL closure: the first Term's claim intervals are
-// already satisfied (bound to the scheduled lessons), so no claim release is needed. Complete the
-// 12 lessons, release their schedules (the Term is funded and the checkout guard lifts), close the
-// Term, then provision again from a genuinely later start and prove the successor funds with the
-// shared pattern and recurring enrolment (no second recurring row).
+// already satisfied (bound to the scheduled lessons), so no claim release is needed. Model elapsed,
+// delivered lessons by completing the 12 lessons and backdating their schedule history (so no future
+// schedule remains and close() is not blocked), then close the Term. We must NOT release the
+// schedules — release reopens the satisfied claim intervals to protected and blocks closure.
 $claimId = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}commercial_capacity_claims WHERE entitlement_id=%d AND source_kind='direct_term'", $entitlementId));
 dzn_dt_assert($claimId > 0, 'the first Term must own a direct capacity claim');
 dzn_dt_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_capacity_claim_intervals WHERE claim_id=%d AND state='protected'", $claimId)) === 0, 'the direct claim intervals must be satisfied, not protected, so close() is not blocked');
 $firstLessons = $wpdb->get_results($wpdb->prepare("SELECT id FROM {$p}lessons WHERE term_id=%d ORDER BY canonical_sequence ASC", $firstTermId));
 dzn_dt_assert(count($firstLessons) === 12, 'the first Term must own 12 lessons to complete');
-$versionsByLesson = array();
-foreach ($schedules->applicableVersionsForTerm($firstTermId) as $version) { $versionsByLesson[(int) $version->lesson_id] = $version; }
 foreach ($firstLessons as $lessonRow) {
     (new CanonicalLessonAuthorityService())->complete((int) $lessonRow->id, 'authorised', dzn_dt_evidence('runtime-successor-completion'), dzn_dt_key('complete-lesson'));
 }
-foreach ($firstLessons as $lessonRow) {
-    $version = $versionsByLesson[(int) $lessonRow->id] ?? null;
-    if ($version === null) { continue; }
-    (new CanonicalLessonScheduleService())->release((int) $lessonRow->id, array(
-        'reason_code' => 'direct_term_runtime_release',
-        'evidence_channel' => 'staff_record',
-        'evidence_reference' => 'runtime-successor-completion',
-        'evidence_at' => $now,
-        'expected_schedule_version_id' => (int) $version->id,
-    ), dzn_dt_key('release-lesson'));
-}
+// Backdate the schedule history so activeFutureExists no longer blocks close(). The versions are
+// kept (history intact), so the satisfied claim intervals are untouched.
+$wpdb->query($wpdb->prepare(
+    "UPDATE {$p}canonical_lesson_schedule_versions SET starts_at_utc=DATE_SUB(starts_at_utc, INTERVAL 120 DAY), ends_at_utc=DATE_SUB(ends_at_utc, INTERVAL 120 DAY), occupied_ends_at_utc=DATE_SUB(occupied_ends_at_utc, INTERVAL 120 DAY), local_wall_date=DATE_SUB(local_wall_date, INTERVAL 120 DAY) WHERE term_id=%d",
+    $firstTermId
+));
+dzn_dt_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_capacity_claim_intervals WHERE claim_id=%d AND state='protected'", $claimId)) === 0, 'backdating schedule history must not reopen the satisfied claim intervals');
 (new CanonicalTermAuthorityService())->close($firstTermId, 'current', dzn_dt_evidence('runtime-successor-completion'), dzn_dt_key('close-first'));
 // A genuinely later successor start (well past the first Term's +14-day anchor).
 $successorInput = $provisionInput;
@@ -229,7 +239,14 @@ $secondTermId = (int) $second['term_id'];
 dzn_dt_assert($secondTermId > 0 && $secondTermId !== $firstTermId, 'the successor Term must be a distinct row');
 dzn_dt_assert((int) $second['session_count'] === 12, 'the successor Term must schedule 12 sessions');
 dzn_dt_assert((int) $second['pattern_id'] === $firstPatternId, 'the successor Term must reuse the existing recurring pattern');
-dzn_dt_assert(count($schedules->applicableVersionsForTerm($secondTermId)) === 12, 'the successor Term must own its own 12 schedule versions');
+$secondVersions = $schedules->applicableVersionsForTerm($secondTermId);
+dzn_dt_assert(count($secondVersions) === 12, 'the successor Term must own its own 12 schedule versions');
+$secondSorted = $secondVersions;
+usort($secondSorted, static fn($a, $b) => strcmp((string) $a->starts_at_utc, (string) $b->starts_at_utc));
+for ($i = 1; $i < count($secondSorted); $i++) {
+    $gap = strtotime((string) $secondSorted[$i]->starts_at_utc) - strtotime((string) $secondSorted[$i - 1]->starts_at_utc);
+    dzn_dt_assert($gap === 604800, 'the successor lessons must keep the weekly cadence (7 days between consecutive sessions)');
+}
 $sent2 = (new DirectTermContinuationService())->sendPaymentLink($secondTermId, $actor, array('plan_kind' => 'full', 'note' => 'runtime successor send'));
 dzn_dt_assert(!empty($sent2['offer_uid']) && (int) $sent2['offer_id'] > 0, 'the successor Term must accept its own payment link');
 $secondOfferId = (int) $sent2['offer_id'];

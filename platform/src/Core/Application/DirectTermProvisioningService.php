@@ -132,29 +132,64 @@ final class DirectTermProvisioningService {
         $assignment = (new TeacherAssignmentService())->assignDirect($enrolmentId, $teacherId, $seed . '-assign');
         $assignmentId = (int) $assignment['assignment_id'];
 
-        // 6. First lesson + schedule at the input slot (this becomes the recurring pattern anchor).
+        // 6. Resolve the recurring pattern first (establish or reuse). A successor Term shares the
+        // weekly cadence, so it reuses the already-active pattern for the Student/Course instead of
+        // establishing a second one (which establishDirect would reject as commercial_pattern_exists).
         $lessonService = new CanonicalLessonAuthorityService();
         $scheduleService = new CanonicalLessonScheduleService();
-        $first = $lessonService->createStandard($termId, $assignmentId, $evidence, $termSeed . '-lesson-1', 1);
-        $firstLessonId = (int) $first['lesson_id'];
-        $scheduleService->schedule(
-            $firstLessonId,
-            $assignmentId,
-            $this->scheduleInput($evidence, $evidenceAt, (string) $input['schedule_timezone'], (string) $input['first_local_wall_date'], (string) $input['first_local_wall_time'], $input),
-            $termSeed . '-schedule-1'
-        );
-
-        // 7. Establish or reuse the recurring pattern. A successor Term shares the same weekly
-        // cadence, so it reuses the already-active pattern for the Student/Course instead of
-        // establishing a second one (which establishDirect would reject as commercial_pattern_exists).
+        $schedules = new CanonicalLessonScheduleRepository();
         $capacityRepository = new CommercialCapacityRepository();
         $patternRow = $capacityRepository->patternForAnchorTerm($termId);
+        $patternReused = (bool) $patternRow;
         if (!$patternRow) {
             $patternRow = $capacityRepository->activePatternFor($studentId, $courseId, false);
+            $patternReused = (bool) $patternRow;
         }
-        if ($patternRow) {
+
+        if ($patternReused) {
+            // Successor: snap EVERY lesson onto the saved weekly cadence. The operator's chosen slot
+            // may be off-cadence; resolve it to its wall-clock start, then let intervalsFor pick the
+            // first cadence occurrence at or after it. Lesson 1 = interval[0], lessons 2..12 =
+            // interval[1..11], so every gap stays exactly one week (no raw-slot anchor to drift from).
             $patternId = (int) $patternRow->id;
+            $wallTime = (string) $input['first_local_wall_time'];
+            if (strlen($wallTime) === 5) {
+                $wallTime .= ':00';
+            }
+            $wall = CanonicalContinuationRule::resolveWallClock(
+                (string) $input['schedule_timezone'],
+                (string) $input['first_local_wall_date'],
+                $wallTime,
+                (int) $patternRow->duration_minutes,
+                (int) $patternRow->buffer_minutes
+            );
+            $notBeforeUtc = (string) $wall['starts_at_utc'];
+            $intervals = (new CommercialPatternService())->intervalsFor($patternRow, 12, $notBeforeUtc);
+            $lessonIds = array();
+            foreach ($intervals as $index => $interval) {
+                $sequence = $index + 1;
+                $lesson = $lessonService->createStandard($termId, $assignmentId, $evidence, $termSeed . '-lesson-' . $sequence, $sequence);
+                $lessonId = (int) $lesson['lesson_id'];
+                $scheduleService->schedule(
+                    $lessonId,
+                    $assignmentId,
+                    $this->scheduleInput($evidence, $evidenceAt, (string) $interval['schedule_timezone'], (string) $interval['local_wall_date'], (string) $interval['local_wall_time'], $input),
+                    $termSeed . '-schedule-' . $sequence
+                );
+                $lessonIds[] = $lessonId;
+            }
         } else {
+            // First Term: schedule lesson 1 at the operator's slot (it becomes the pattern anchor),
+            // establish the pattern on it, then schedule lessons 2..12 from the cadence.
+            $first = $lessonService->createStandard($termId, $assignmentId, $evidence, $termSeed . '-lesson-1', 1);
+            $firstLessonId = (int) $first['lesson_id'];
+            $scheduleService->schedule(
+                $firstLessonId,
+                $assignmentId,
+                $this->scheduleInput($evidence, $evidenceAt, (string) $input['schedule_timezone'], (string) $input['first_local_wall_date'], (string) $input['first_local_wall_time'], $input),
+                $termSeed . '-schedule-1'
+            );
+
             $pattern = (new CommercialPatternService())->establishDirect(
                 array(
                     'anchor_term_id' => $termId,
@@ -167,34 +202,29 @@ final class DirectTermProvisioningService {
             );
             $patternId = (int) $pattern['pattern_id'];
             $patternRow = $capacityRepository->pattern($patternId);
-        }
 
-        // 8. Remaining lessons 2..12 from the pattern's weekly cadence. A successor Term reuses the
-        // pattern whose anchor is the FIRST Term's (now past) week, so bind the recurrence to THIS
-        // Term's own first lesson instead of the stale anchor: pass the first lesson's UTC start as
-        // the not-before bound so intervalsFor begins at the successor's week, not the first Term's.
-        $schedules = new CanonicalLessonScheduleRepository();
-        $notBeforeUtc = null;
-        $firstVersion = $schedules->firstApplicableVersionForTerm($termId);
-        if ($firstVersion && !empty($firstVersion->starts_at_utc)) {
-            $notBeforeUtc = (string) $firstVersion->starts_at_utc;
-        }
-        $intervals = (new CommercialPatternService())->intervalsFor($patternRow, 12, $notBeforeUtc);
-        $lessonIds = array($firstLessonId);
-        foreach ($intervals as $index => $interval) {
-            if ($index === 0) {
-                continue;
+            $notBeforeUtc = null;
+            $firstVersion = $schedules->firstApplicableVersionForTerm($termId);
+            if ($firstVersion && !empty($firstVersion->starts_at_utc)) {
+                $notBeforeUtc = (string) $firstVersion->starts_at_utc;
             }
-            $sequence = $index + 1;
-            $lesson = $lessonService->createStandard($termId, $assignmentId, $evidence, $termSeed . '-lesson-' . $sequence, $sequence);
-            $lessonId = (int) $lesson['lesson_id'];
-            $scheduleService->schedule(
-                $lessonId,
-                $assignmentId,
-                $this->scheduleInput($evidence, $evidenceAt, (string) $interval['schedule_timezone'], (string) $interval['local_wall_date'], (string) $interval['local_wall_time'], $input),
-                $termSeed . '-schedule-' . $sequence
-            );
-            $lessonIds[] = $lessonId;
+            $intervals = (new CommercialPatternService())->intervalsFor($patternRow, 12, $notBeforeUtc);
+            $lessonIds = array($firstLessonId);
+            foreach ($intervals as $index => $interval) {
+                if ($index === 0) {
+                    continue;
+                }
+                $sequence = $index + 1;
+                $lesson = $lessonService->createStandard($termId, $assignmentId, $evidence, $termSeed . '-lesson-' . $sequence, $sequence);
+                $lessonId = (int) $lesson['lesson_id'];
+                $scheduleService->schedule(
+                    $lessonId,
+                    $assignmentId,
+                    $this->scheduleInput($evidence, $evidenceAt, (string) $interval['schedule_timezone'], (string) $interval['local_wall_date'], (string) $interval['local_wall_time'], $input),
+                    $termSeed . '-schedule-' . $sequence
+                );
+                $lessonIds[] = $lessonId;
+            }
         }
 
         return array(

@@ -162,7 +162,10 @@ $require(str_contains($view, 'wp_nonce_field(AcademyTabController::ACTION'), 'Ev
 $require(str_contains($view, 'AcademyClock::identifier()'), 'The Academy clock must be the single Academy timezone resolver');
 $require(!str_contains($view, 'EnrolmentDeskView') && !str_contains($view, 'AcademyDashboardScreen'), 'The Academy tab must not reuse an older screen design');
 $require(str_contains($view, '<details class="dzn-academy-section dzn-academy-past">'), 'Past introductions must be collapsed');
-$require(substr_count($view, '<details') === 1, 'Past introductions must be the only collapsed introduction section');
+// Only the Past introduction section collapses. A class-evidence <details> inside the
+// enrolment expansion is a different, per-class disclosure and must not be mistaken for a
+// second collapsed introduction section.
+$require(substr_count($view, '<details class="dzn-academy-section') === 1, 'Past introductions must be the only collapsed introduction section');
 $require(str_contains($view, "array('Teacher'") && str_contains($view, "array('Student'") && str_contains($view, "array('Academy'"), 'Every time must render Teacher, Student and Academy clocks');
 $require(str_contains($view, '<dialog id="dzn-academy-reschedule"') && str_contains($view, '<dialog id="dzn-academy-allocate"'), 'Reschedule and Allocate must open in-page dialogs');
 $require(!str_contains($view, 'window.open'), 'Commands must not open a new window');

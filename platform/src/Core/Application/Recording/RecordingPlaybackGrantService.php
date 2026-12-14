@@ -81,15 +81,32 @@ final class RecordingPlaybackGrantService {
         );
     }
 
-    /** Presentation descriptor only; it never issues a grant or returns a permanent URL. */
+    /** Presentation descriptor for the lesson's latest recording; it never issues a grant. */
     public function descriptorForLesson(string $lessonUid):array{
         global $wpdb;
-        $empty=array('available'=>false,'recording_uid'=>'','status'=>'','label'=>'','state'=>'','content_version'=>0);
-        if(preg_match('/^[0-9A-HJKMNP-TV-Z]{26}$/D',$lessonUid)!==1)return $empty;
+        if(preg_match('/^[0-9A-HJKMNP-TV-Z]{26}$/D',$lessonUid)!==1)return self::emptyDescriptor();
         $row=$wpdb->get_row($wpdb->prepare("SELECT r.uid,r.lifecycle_state,r.disposition_state,r.content_version,r.lesson_id,r.teacher_id,r.student_id,l.uid lesson_uid FROM {$wpdb->prefix}dzn_recordings r INNER JOIN {$wpdb->prefix}dzn_lessons l ON l.id=r.lesson_id WHERE l.uid=%s ORDER BY r.id DESC LIMIT 1",$lessonUid));
-        if(!$row)return $empty;
+        return $this->descriptorForRow($row);
+    }
+
+    /**
+     * Presentation descriptor for one exact recording UID.
+     *
+     * The Academy class evidence must describe the recording it is displaying, not whichever
+     * recording for the lesson happens to be newest. It is read-only and never issues a grant.
+     */
+    public function descriptorForRecording(string $recordingUid):array{
+        global $wpdb;
+        if(preg_match('/^[0-9A-HJKMNP-TV-Z]{26}$/D',$recordingUid)!==1)return self::emptyDescriptor();
+        $row=$wpdb->get_row($wpdb->prepare("SELECT r.uid,r.lifecycle_state,r.disposition_state,r.content_version,r.lesson_id,r.teacher_id,r.student_id,l.uid lesson_uid FROM {$wpdb->prefix}dzn_recordings r INNER JOIN {$wpdb->prefix}dzn_lessons l ON l.id=r.lesson_id WHERE r.uid=%s LIMIT 1",$recordingUid));
+        return $this->descriptorForRow($row);
+    }
+
+    /** @return array{available:bool,recording_uid:string,status:string,label:string,state:string,content_version:int} */
+    private function descriptorForRow(?object $row):array{
+        if(!$row)return self::emptyDescriptor();
         $principal=null;
-        try{$principal=$this->principalForRecording((int)$row->teacher_id,(int)$row->student_id);}catch(\Throwable $error){return $empty;}
+        try{$principal=$this->principalForRecording((int)$row->teacher_id,(int)$row->student_id);}catch(\Throwable $error){return self::emptyDescriptor();}
         $kind=(string)$principal['kind'];$id=(int)$principal['id'];
         $owned=($kind==='teacher'&&$id===(int)$row->teacher_id)||($kind==='student'&&$id===(int)$row->student_id)||($kind==='guardian'&&(int)($principal['grant_id']??0)>0);
         $health=RecordingFeatureFlags::serviceHealth();
@@ -110,6 +127,11 @@ final class RecordingPlaybackGrantService {
         elseif(RecordingLifecycle::playbackCandidate((string)$row->lifecycle_state)&&(string)$row->disposition_state==='none'&&$archive!==true)$label='بایگانی موقتاً در دسترس نیست.';
         return array('available'=>$available,'recording_uid'=>(string)$row->uid,'status'=>(string)$row->lifecycle_state,
             'label'=>$label,'state'=>(string)$row->lifecycle_state,'content_version'=>(int)$row->content_version);
+    }
+
+    /** @return array{available:bool,recording_uid:string,status:string,label:string,state:string,content_version:int} */
+    private static function emptyDescriptor():array{
+        return array('available'=>false,'recording_uid'=>'','status'=>'','label'=>'','state'=>'','content_version'=>0);
     }
 
     /**

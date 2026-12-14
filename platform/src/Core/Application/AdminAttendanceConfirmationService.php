@@ -21,8 +21,7 @@ final class AdminAttendanceConfirmationService {
         if ($reference === '' || strlen($reference) > 191 || preg_match('/[\x00-\x1F\x7F]/', $reference) === 1) {
             throw new \InvalidArgumentException('attendance_evidence_reference_required');
         }
-        $observedAt = trim((string) ($input['observed_at'] ?? gmdate('Y-m-d H:i:s')));
-        if (!CanonicalAttendanceValidator::utc($observedAt)) throw new \InvalidArgumentException('attendance_observed_at_invalid');
+        $observedInput = trim((string) ($input['observed_at'] ?? ''));
         $channel = (string) ($input['evidence_channel'] ?? 'staff_record');
         if (!in_array($channel, array('staff_record', 'authenticated_platform', 'document_reference'), true)) {
             throw new \InvalidArgumentException('attendance_evidence_channel_invalid');
@@ -30,17 +29,33 @@ final class AdminAttendanceConfirmationService {
         $key = trim($rawKey);
         if ($key === '') throw new \InvalidArgumentException('attendance_command_key_required');
 
-        // Refuse a future occurrence before the claim is committed. Without this
-        // preflight, submitClaim() commits a durable case and the later adjudication
-        // refuses an occurrence that has not started, leaving a misleading case.
+        // Resolve the exact occurrence identity this staff evidence names. The mutable state gate
+        // (applicable, started, ended, not cancelled) is deliberately not read here: it is
+        // revalidated inside the intake transaction under the canonical occurrence locks, before
+        // any case or claim exists. A successful replay therefore converges even if the occurrence
+        // changed after the original command committed.
         global $wpdb;
         $schedule = $wpdb->get_row($wpdb->prepare(
-            "SELECT starts_at_utc FROM {$wpdb->prefix}dzn_canonical_lesson_schedule_versions WHERE id=%d AND lesson_id=%d AND applicable_slot=1 LIMIT 1",
+            "SELECT v.ends_at_utc,l.record_model AS lesson_model
+               FROM {$wpdb->prefix}dzn_canonical_lesson_schedule_versions v
+               INNER JOIN {$wpdb->prefix}dzn_lessons l ON l.id=v.lesson_id
+              WHERE v.id=%d AND v.lesson_id=%d
+              LIMIT 1",
             $scheduleVersionId,
             $lessonId
         ));
-        if (!$schedule || trim((string) $schedule->starts_at_utc) === '') throw new \InvalidArgumentException('canonical_occurrence_required');
-        if ((string) $schedule->starts_at_utc > gmdate('Y-m-d H:i:s')) throw new \InvalidArgumentException('occurrence_not_started');
+        if (!$schedule) throw new \InvalidArgumentException('canonical_occurrence_required');
+        if ((string) ($schedule->lesson_model ?? '') !== 'canonical_term_lesson_v1') {
+            throw new \InvalidArgumentException('canonical_occurrence_required');
+        }
+        $endsAt = trim((string) ($schedule->ends_at_utc ?? ''));
+        if ($endsAt === '') throw new \InvalidArgumentException('canonical_occurrence_required');
+
+        // The default observation instant is the occurrence end, a stable canonical fact. A retry
+        // after a lost response therefore sends the same canonical payload and replays the claim
+        // instead of recording a second piece of evidence in a later second.
+        $observedAt = $observedInput !== '' ? $observedInput : $endsAt;
+        if (!CanonicalAttendanceValidator::utc($observedAt)) throw new \InvalidArgumentException('attendance_observed_at_invalid');
 
         $intake = new CanonicalAttendanceIntakeService();
         $claim = $intake->submitClaim($lessonId, $scheduleVersionId, array(
@@ -48,7 +63,7 @@ final class AdminAttendanceConfirmationService {
             'observed_at' => $observedAt,
             'reason_code' => 'administrator_attendance_confirmation',
             'evidence_reference' => $reference,
-        ), $key . ':claim');
+        ), $key . ':claim', true);
 
         $repository = new CanonicalAttendanceRepository();
         $case = $repository->caseFor($lessonId, $scheduleVersionId, true);

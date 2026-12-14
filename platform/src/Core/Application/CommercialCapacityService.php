@@ -223,7 +223,12 @@ final class CommercialCapacityService {
             $this->schedules->ensureAndLockTeacherRoot($teacherId,$now,$actor);
             // The direct pattern establishes the weekly cadence the Term's sessions already follow; it
             // is the claim's source identity and must be active and direct.
+            // A successor Term reuses the Enrolment's already-active direct pattern (anchored to the
+            // first Term). When the pattern is not anchored to this exact Term, fall back to the
+            // active pattern for the Student/Course before refusing: the claim still protects this
+            // Term's own schedule, and the pattern only supplies the claim's recurring source identity.
             $pattern=$this->capacity->patternForAnchorTerm($termId,true);
+            if(!$pattern)$pattern=$this->capacity->activePatternFor($studentId,$courseId,true);
             if(!$pattern||(string)$pattern->state!=='active'||(string)$pattern->source_kind!=='direct_term')throw new \InvalidArgumentException('direct_pattern_required');
             if((int)$pattern->teacher_id!==$teacherId||(int)$pattern->course_id!==$courseId)throw new \InvalidArgumentException('direct_pattern_integrity_conflict');
             // The claim protects the Term's own already-scheduled standard sessions.

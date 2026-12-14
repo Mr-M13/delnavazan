@@ -115,6 +115,7 @@ final class OperatorRefusalCopy {
         'intro_payment_refund_exceeds_amount'         => 'The recorded refunds for this introductory payment already cover the captured amount. Review the payment in Finance before recording another refund.',
         'statement_reversal_required'                 => 'This statement is paid. Reverse the payment before changing its recorded authority.',
         'statement_owner_mismatch'                    => 'The statement lines do not name the recorded Teacher, so its totals cannot be proved. Nothing was changed; review the statement record.',
+        'active_legacy_enrolment_exists'               => 'An active imported or legacy Enrolment already exists for this Student, Course and Teacher. Reconcile or retire the legacy Enrolment before creating a direct renewal.',
         'anchor_schedule_required'                     => 'The recurring pattern needs a scheduled first class to anchor on. Schedule the first class, then create the pattern.',
         'anchor_term_enrolment_required'               => 'This Term has no linked enrolment to anchor the renewal to. Review the Term record before renewing.',
         'anchor_term_required'                         => 'A source Term is required for this direct renewal. Choose the Term to renew.',

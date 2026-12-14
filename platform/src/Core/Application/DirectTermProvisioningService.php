@@ -102,6 +102,16 @@ final class DirectTermProvisioningService {
             throw new \InvalidArgumentException('direct_term_integrity_conflict');
         }
 
+        // Term-scoped idempotency seed. Activation, lesson creation and scheduling belong to THIS
+        // Term, so a successor Term on the same Enrolment must not reuse the first Term's keys (those
+        // commands embed a different Term identity in their payload and would collide). The Term UID
+        // is the stable 26-char identity that keeps every sub-key >=24 chars and distinct per Term.
+        $term = $authority->term($termId, false);
+        if (!$term || (string) $term->uid === '') {
+            throw new \InvalidArgumentException('direct_term_integrity_conflict');
+        }
+        $termSeed = 'direct-term-' . (string) $term->uid;
+
         // 3. Activate the enrolment (authorised → current). Not converging: skip when already current.
         $enrolment = $authority->enrolment($enrolmentId, false);
         if ((string) $enrolment->lifecycle_state === 'authorised') {
@@ -111,9 +121,8 @@ final class DirectTermProvisioningService {
         }
 
         // 4. Activate the Term (authorised → current). Converges on a retry.
-        $term = $authority->term($termId, false);
         if ((string) $term->lifecycle_state === 'authorised') {
-            $termService->activate($termId, 'authorised', $evidence, $seed . '-term-activate');
+            $termService->activate($termId, 'authorised', $evidence, $termSeed . '-activate');
         } elseif ((string) $term->lifecycle_state !== 'current') {
             throw new \InvalidArgumentException('direct_term_term_not_activatable');
         }
@@ -125,13 +134,13 @@ final class DirectTermProvisioningService {
         // 6. First lesson + schedule at the input slot (this becomes the recurring pattern anchor).
         $lessonService = new CanonicalLessonAuthorityService();
         $scheduleService = new CanonicalLessonScheduleService();
-        $first = $lessonService->createStandard($termId, $assignmentId, $evidence, $seed . '-lesson-1', 1);
+        $first = $lessonService->createStandard($termId, $assignmentId, $evidence, $termSeed . '-lesson-1', 1);
         $firstLessonId = (int) $first['lesson_id'];
         $scheduleService->schedule(
             $firstLessonId,
             $assignmentId,
             $this->scheduleInput($evidence, $evidenceAt, (string) $input['schedule_timezone'], (string) $input['first_local_wall_date'], (string) $input['first_local_wall_time'], $input),
-            $seed . '-schedule-1'
+            $termSeed . '-schedule-1'
         );
 
         // 7. Establish or reuse the recurring pattern. A successor Term shares the same weekly
@@ -153,7 +162,7 @@ final class DirectTermProvisioningService {
                     'evidence_reference' => $evidence['evidence_reference'],
                     'evidence_at' => $evidenceAt,
                 ),
-                $seed . '-pattern'
+                $termSeed . '-pattern'
             );
             $patternId = (int) $pattern['pattern_id'];
             $patternRow = $capacityRepository->pattern($patternId);
@@ -167,13 +176,13 @@ final class DirectTermProvisioningService {
                 continue;
             }
             $sequence = $index + 1;
-            $lesson = $lessonService->createStandard($termId, $assignmentId, $evidence, $seed . '-lesson-' . $sequence, $sequence);
+            $lesson = $lessonService->createStandard($termId, $assignmentId, $evidence, $termSeed . '-lesson-' . $sequence, $sequence);
             $lessonId = (int) $lesson['lesson_id'];
             $scheduleService->schedule(
                 $lessonId,
                 $assignmentId,
                 $this->scheduleInput($evidence, $evidenceAt, (string) $interval['schedule_timezone'], (string) $interval['local_wall_date'], (string) $interval['local_wall_time'], $input),
-                $seed . '-schedule-' . $sequence
+                $termSeed . '-schedule-' . $sequence
             );
             $lessonIds[] = $lessonId;
         }

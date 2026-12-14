@@ -34,6 +34,7 @@ final class DirectEnrolmentService {
             $now=gmdate('Y-m-d H:i:s');$this->repository->materializeAndLockIdentityRoot($studentId,$courseId,$actor,$now);
             $student=$this->repository->student($studentId,true);$course=$this->repository->course($courseId,true);$teacher=$this->repository->teacher($teacherId,true);
             if(!$student||!$course||!$teacher)throw new \InvalidArgumentException('direct_identity_unavailable');
+            if($legacy=$this->repository->activeLegacyEnrolment($studentId,$courseId,$teacherId,true))throw new \InvalidArgumentException('active_legacy_enrolment_exists');
             if($existing=$this->repository->canonicalEnrolment($studentId,$courseId,true)){ $result=$this->alreadyEstablished($existing);$this->repository->commit();return$result; }
             $enrolmentId=$this->repository->insertCanonical(array('uid'=>Identifier::uid(),'reference_code'=>null,'student_id'=>$studentId,'teacher_id'=>$teacherId,'course_id'=>$courseId,'status'=>'canonical','record_model'=>'canonical_student_course_v1','accepted_service_arrangement_id'=>null,'direct_source'=>$directSource,'lifecycle_state'=>'authorised','applicable_slot'=>1,'predecessor_enrolment_id'=>null,'lineage_meaning'=>null,'created_at'=>$now,'updated_at'=>$now,'created_by'=>$actor,'updated_by'=>$actor));
             $this->repository->assignReference($enrolmentId,Identifier::reference('ENR',$enrolmentId));

@@ -5,6 +5,7 @@ use Delnavazan\Platform\Core\Application\Finance\Pricing\PricingMoney;
 use Delnavazan\Platform\Core\Application\Finance\Pricing\RegionalPricingRule;
 use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalLessonScheduleRepository;
 use Delnavazan\Platform\Core\Infrastructure\Repository\CommercialAuthorityRepository;
+use Delnavazan\Platform\Core\Infrastructure\Repository\CommercialCapacityRepository;
 use Delnavazan\Platform\Core\Infrastructure\Repository\PostIntroRepository;
 
 /**
@@ -97,16 +98,26 @@ final class DirectTermContinuationService {
         // Converge the direct teacher assignment and recurring pattern (both idempotent when the
         // Term was already created through the direct authority).
         (new TeacherAssignmentService())->assignDirect($enrolmentId, $teacherId, $keySeed . '-assign');
-        (new CommercialPatternService())->establishDirect(
-            array(
-                'anchor_term_id' => $termId,
-                'course_id' => $courseId,
-                'evidence_channel' => $evidence['evidence_channel'],
-                'evidence_reference' => $evidence['evidence_reference'],
-                'evidence_at' => $evidence['evidence_at'],
-            ),
-            $keySeed . '-pattern'
-        );
+        // Converge the recurring pattern idempotently. A successor Term on the same Enrolment shares
+        // the already-active weekly pattern (anchored to the first Term); re-establishing it would
+        // throw commercial_pattern_exists. Only a missing pattern is established here.
+        $capacityRepository = new CommercialCapacityRepository();
+        $patternRow = $capacityRepository->patternForAnchorTerm($termId);
+        if (!$patternRow) {
+            $patternRow = $capacityRepository->activePatternFor($studentId, $courseId, false);
+        }
+        if (!$patternRow) {
+            (new CommercialPatternService())->establishDirect(
+                array(
+                    'anchor_term_id' => $termId,
+                    'course_id' => $courseId,
+                    'evidence_channel' => $evidence['evidence_channel'],
+                    'evidence_reference' => $evidence['evidence_reference'],
+                    'evidence_at' => $evidence['evidence_at'],
+                ),
+                $keySeed . '-pattern'
+            );
+        }
 
         // Issue the direct offer + obligations; the Student then completes the payment-link checkout.
         $offer = (new CommercialOfferService())->issueDirect(

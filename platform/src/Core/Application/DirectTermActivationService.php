@@ -2,6 +2,7 @@
 namespace Delnavazan\Platform\Core\Application;
 
 use Delnavazan\Platform\Core\Infrastructure\Repository\DirectTermActivationRepository;
+use Delnavazan\Platform\Core\Infrastructure\Repository\RecurringEnrolmentRepository;
 
 /**
  * Activates a verified direct-Term purchase through the existing commercial and recurring
@@ -64,19 +65,29 @@ final class DirectTermActivationService {
             $enrolmentId = (int) $bound['enrolment_id'];
             if ($enrolmentId < 1) throw new \RuntimeException('canonical_enrolment_required');
 
-            $recurring = (new RecurringEnrolmentService())->establish(array(
-                'enrolment_id' => $enrolmentId,
-                'collection_mode' => 'manual',
-                'evidence_channel' => 'authenticated_platform',
-                'evidence_reference' => 'direct-term:' . $termId,
-                'evidence_at' => $evidenceAt,
-            ), $key . ':recurring');
+            // A recurring enrolment is per-Enrolment (one financial recurring relationship), not per
+            // Term. A successor Term reuses the existing recurring enrolment instead of establishing a
+            // second one (which would throw recurring_enrolment_already_exists).
+            $recurringRepo = new RecurringEnrolmentRepository();
+            $existingRecurring = $recurringRepo->byEnrolment($enrolmentId);
+            if ($existingRecurring) {
+                $recurringId = (int) $existingRecurring->id;
+            } else {
+                $recurring = (new RecurringEnrolmentService())->establish(array(
+                    'enrolment_id' => $enrolmentId,
+                    'collection_mode' => 'manual',
+                    'evidence_channel' => 'authenticated_platform',
+                    'evidence_reference' => 'direct-term:' . $termId,
+                    'evidence_at' => $evidenceAt,
+                ), $key . ':recurring');
+                $recurringId = (int) $recurring['recurring_enrolment_id'];
+            }
 
             return array(
                 'state' => 'activated',
                 'term_id' => $termId,
                 'enrolment_id' => $enrolmentId,
-                'recurring_enrolment_id' => (int) $recurring['recurring_enrolment_id'],
+                'recurring_enrolment_id' => $recurringId,
                 'collection_mode' => 'manual',
             );
         });

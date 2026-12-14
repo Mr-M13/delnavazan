@@ -118,4 +118,25 @@ if(!str_contains($provision,'patternForAnchorTerm')||!str_contains($provision,'a
 if(strpos($import,'$this->assertNoDuplicate($data);')===false)throw new RuntimeException('The import must keep its active-legacy duplicate guard');
 if(strpos($import,'$this->assertNoDuplicate($data);')>strpos($import,'$this->importDirectRenewal('))throw new RuntimeException('The active-legacy duplicate guard must run before the direct-renewal branch');
 
+// --- Fourth-review regressions (structural proofs) ---
+
+// P1-1: activation, lesson and schedule commands for a Term use a Term-scoped seed, so a successor
+// Term never reuses its predecessor's keys (which embed a different Term identity in their payload).
+if(!str_contains($provision,'$termSeed')||!str_contains($provision,'->uid'))throw new RuntimeException('The provisioning authority must scope activation/lesson/schedule keys to the Term UID');
+
+// P1-2: the recurring pattern and recurring enrolment are per-Enrolment and reused for a successor
+// Term instead of being re-established (which would collide or create a second recurring enrolment).
+if(!str_contains($continuation,'patternForAnchorTerm')||!str_contains($continuation,'activePatternFor'))throw new RuntimeException('Send-payment-link must reuse an existing active pattern for a successor Term');
+if(!str_contains($capacity,'activePatternFor'))throw new RuntimeException('The direct claim must fall back to the Enrolment active pattern for a successor Term');
+if(!str_contains($directActivation,'byEnrolment'))throw new RuntimeException('The activation must reuse an existing recurring enrolment instead of establishing a second one');
+
+// P1-3: schedule revision/release holds the commercial account root before reading checkout state
+// (serializing against checkout initiation) and treats a completed-but-unsettled session as still live.
+if(!str_contains($schedule,'holdDirectTermCheckoutGuard')||!str_contains($schedule,'lockAccountRoot'))throw new RuntimeException('The schedule authority must serialize its checkout guard on the commercial account root');
+if(!str_contains($schedule,'settlementForObligation')||!str_contains($schedule,"state==='completed'"))throw new RuntimeException('The schedule authority must refuse a completed-but-unsettled checkout session');
+
+// P1-4: the direct enrolment authority refuses when an active legacy/imported enrolment already
+// exists for the same Student, Course and Teacher (mirroring the import duplicate guard).
+if(!str_contains($directEnrol,'activeLegacyEnrolment')||!str_contains($directEnrol,'active_legacy_enrolment_exists'))throw new RuntimeException('The direct enrolment authority must refuse a duplicate active legacy enrolment');
+
 echo "Direct no-intro Term renewal contract static test passed\n";

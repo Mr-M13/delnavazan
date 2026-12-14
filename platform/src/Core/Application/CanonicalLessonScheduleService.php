@@ -1,7 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Core\Application;
 
-use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalLessonAuthorityRepository,CanonicalLessonScheduleRepository,CheckoutSessionRepository,CommercialAuthorityRepository,CourseRepository};
+use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalLessonAuthorityRepository,CanonicalLessonScheduleRepository,CheckoutSessionRepository,CommercialAuthorityRepository,CommercialPaymentRepository,CourseRepository};
 use Delnavazan\Platform\Core\Support\Identifier;
 
 /**
@@ -69,6 +69,7 @@ final class CanonicalLessonScheduleService {
         if($lessonId<1)throw new \InvalidArgumentException('Canonical Lesson identity required');
         $intent=$this->intent($operation,$input);
         return $this->execute($operation,$lessonId,$intent,$rawKey,$ownTransaction,function(string $digest,?array &$facts,?string &$payload)use($operation,$lessonId,$expectedAssignmentId,$intent,$actor):array{
+            if($operation==='schedule_revise'||$operation==='schedule_release')$this->holdDirectTermCheckoutGuard($lessonId,$actor);
             [$lesson,$enrolment,$term,$versions]=$this->lockAggregate($lessonId,$operation);
             $facts=$this->facts($operation,$lesson,$expectedAssignmentId,$intent);
             $payload=CanonicalLessonScheduleIdempotency::payload($facts);
@@ -304,6 +305,30 @@ final class CanonicalLessonScheduleService {
     }
 
     /**
+     * Before taking the scheduling chain (which must never be held while acquiring the commercial
+     * account root), hold the commercial account root for a direct-Term lesson. Checkout initiation
+     * holds this same root while it reads the schedule and creates its session, so serializing on it
+     * here closes the race where a schedule release sees "no session" while checkout sees all
+     * scheduled lessons. The lightweight read below only decides whether to lock; the authoritative
+     * refusal happens in assertDirectTermCheckoutClosed() under the already-held root.
+     */
+    private function holdDirectTermCheckoutGuard(int $lessonId,int $actor):void{
+        $hint=$this->lessons->lesson($lessonId);
+        if(!$hint)return;
+        $term=$this->lessons->term((int)$hint->term_id);
+        if(!$term)return;
+        $authority=new CommercialAuthorityRepository();
+        $offers=$authority->offersForTerm((int)$term->id);
+        if(!$offers)return;
+        foreach($offers as $offer){
+            if((string)$offer->source_kind==='direct_term'&&in_array((string)$offer->state,array('issued','accepted'),true)){
+                $authority->lockAccountRoot((int)$hint->student_id,$actor);
+                return;
+            }
+        }
+    }
+
+    /**
      * A direct-Term offer funds a fixed schedule. While the Student can still collect payment (an
      * open or creating checkout session), the schedule may not be revised or released: a shrunken
      * schedule would settle fewer protected intervals than were charged, and only the later
@@ -315,12 +340,19 @@ final class CanonicalLessonScheduleService {
         $offers=$authority->offersForTerm((int)$term->id);
         if(!$offers)return;
         $sessions=new CheckoutSessionRepository();
+        $payments=new CommercialPaymentRepository();
         foreach($offers as $offer){
             if((string)$offer->source_kind!=='direct_term')continue;
             if(!in_array((string)$offer->state,array('issued','accepted'),true))continue;
             foreach($authority->obligationsForOffer((int)$offer->id) as $obligation){
                 $active=$sessions->activeForObligation((int)$obligation->id,false);
                 if($active&&in_array((string)$active->state,array('creating','open'),true)){
+                    throw new \InvalidArgumentException('direct_term_checkout_open');
+                }
+                // Reconciliation marks the session completed BEFORE recording settlement, so a
+                // completed-but-unsettled session is still collecting payment and must keep holding
+                // the schedule until funding is secured.
+                if($active&&(string)$active->state==='completed'&&!$payments->settlementForObligation((int)$obligation->id,false)){
                     throw new \InvalidArgumentException('direct_term_checkout_open');
                 }
             }

@@ -242,7 +242,7 @@ final class CommercialCapacityService {
             foreach($versions as $i=>$version){
                 $intervals[]=array(
                     'interval_sequence'=>$i+1,'expected_session'=>(int)$version->canonical_sequence,
-                    'lesson_id'=>(int)$version->lesson_id,
+                    'lesson_id'=>(int)$version->lesson_id,'schedule_version_id'=>(int)$version->id,
                     'starts_at_utc'=>(string)$version->starts_at_utc,'ends_at_utc'=>(string)$version->ends_at_utc,
                     'occupied_ends_at_utc'=>(string)$version->occupied_ends_at_utc,'duration_minutes'=>(int)$version->duration_minutes,
                     'buffer_minutes'=>(int)$version->buffer_minutes,'schedule_timezone'=>(string)$version->schedule_timezone,
@@ -262,6 +262,10 @@ final class CommercialCapacityService {
             ));
             do_action('dzn_phase_2a2r1_after_claim_insert',$claimId);
             foreach($intervals as $interval){
+                // The direct Term's sessions were scheduled before the claim existed, so each claim
+                // interval is already bound to (satisfied by) its concrete lesson + schedule version.
+                // Inserting them as satisfied — rather than protected — keeps a funded Term closable:
+                // protected intervals would otherwise block normal closure after the sessions finish.
                 $this->capacity->insertInterval(array(
                     'uid'=>Identifier::uid(),'claim_id'=>$claimId,'teacher_id'=>$teacherId,
                     'interval_sequence'=>(int)$interval['interval_sequence'],'expected_session'=>(int)$interval['expected_session'],
@@ -269,7 +273,7 @@ final class CommercialCapacityService {
                     'occupied_ends_at_utc'=>(string)$interval['occupied_ends_at_utc'],'duration_minutes'=>(int)$interval['duration_minutes'],
                     'buffer_minutes'=>(int)$interval['buffer_minutes'],'schedule_timezone'=>(string)$interval['schedule_timezone'],
                     'local_wall_date'=>(string)$interval['local_wall_date'],'local_wall_time'=>(string)$interval['local_wall_time'],
-                    'state'=>'protected','satisfied_lesson_id'=>null,'satisfied_schedule_version_id'=>null,'satisfied_at'=>null,
+                    'state'=>'satisfied','satisfied_lesson_id'=>(int)$interval['lesson_id'],'satisfied_schedule_version_id'=>(int)$interval['schedule_version_id'],'satisfied_at'=>$now,
                     'released_at'=>null,'interval_version'=>1,'created_at'=>$now,'created_by'=>$actor,'updated_at'=>$now,'updated_by'=>$actor,
                 ));
             }

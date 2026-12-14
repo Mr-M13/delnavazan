@@ -316,16 +316,15 @@ final class CanonicalLessonScheduleService {
         $hint=$this->lessons->lesson($lessonId);
         if(!$hint)return;
         $term=$this->lessons->term((int)$hint->term_id);
-        if(!$term)return;
+        if(!$term||($term->record_model??null)!=='canonical_enrolment_term_v1')return;
         $authority=new CommercialAuthorityRepository();
-        $offers=$authority->offersForTerm((int)$term->id);
-        if(!$offers)return;
-        foreach($offers as $offer){
-            if((string)$offer->source_kind==='direct_term'&&in_array((string)$offer->state,array('issued','accepted'),true)){
-                $authority->lockAccountRoot((int)$hint->student_id,$actor);
-                return;
-            }
-        }
+        // Serialize on the commercial account root based on the Term's DIRECT-ENROLMENT identity, not
+        // on an offer read. A release that happens to read "no offer yet" must still hold the same
+        // root a checkout holds while it commits the first offer moments later, so the two cannot
+        // race past each other without a shared lock.
+        $enrolment=$authority->enrolment((int)$term->enrolment_id,false);
+        if(!$enrolment||!CanonicalEnrolmentLifecycleValidator::isDirect($enrolment))return;
+        $authority->lockAccountRoot((int)$enrolment->student_id,$actor);
     }
 
     /**

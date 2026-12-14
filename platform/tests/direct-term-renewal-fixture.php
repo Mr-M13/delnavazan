@@ -23,6 +23,13 @@ $wpdb->insert($p . 'teacher_onboarding_states', array('teacher_id' => $teacherId
 (new TeachingEligibilityService())->setEligibility(array('teacher_id' => $teacherId, 'course_id' => $standardCourse, 'status' => 'active', 'reason_code' => 'synthetic_fixture'));
 (new TeacherAcceptingStateService())->set(array('teacher_id' => $teacherId, 'state' => 'accepting', 'reason_code' => 'synthetic_fixture'));
 (new TeacherAvailabilityService())->setProfile(array('teacher_id' => $teacherId, 'timezone' => 'UTC', 'status' => 'active', 'reason_code' => 'synthetic_fixture'));
+// A recurring weekly rule (08:00-18:00 UTC every day) is required before the scheduler will place
+// the first lesson; a bare profile has no dated coverage and would throw teacher_unavailable.
+$weeklyRanges = array();
+for ($w = 1; $w <= 7; $w++) {
+    $weeklyRanges[] = array('weekday' => $w, 'start' => '08:00', 'end' => '18:00');
+}
+(new TeacherAvailabilityService())->replaceWeeklySchedule($teacherId, $instrument, $weeklyRanges);
 
 // A Student is the only identity the direct flow needs. Create one through the public intake
 // vehicle so it carries a real country (AU -> region AU), then attach a portal principal.

@@ -247,10 +247,10 @@ is optional strict parity. Docker is required only for the runtime suites.
   recurring pattern), and the historical-enrolment import routes a zero-completed, twelve-remaining
   import through that same authority while keeping the legacy import path for audit history. The two
   legacy write paths — Workspace `create_standard_class`'s `legacy_phase1` branch and
-  `ScreenController`'s `create_term` — are **intentionally retained** (approved scope decision): the
-  `retire-imported-enrolment` corrective flow and the historical import audit depend on legacy
-  records, so new direct-renewal writes route through the canonical authorities while those legacy
-  paths remain for historical/audit use only.
+  `ScreenController`'s `create_term` — are **intentionally retained** (approved scope decision, not a
+  restriction): they remain ordinary legacy creation paths because the `retire-imported-enrolment`
+  corrective flow and the historical import audit depend on legacy records. New direct-renewal writes
+  additionally route through the canonical authorities, but the legacy paths are not blocked.
   `sendPaymentLink` refuses unless the Term is the exact applicable unfunded Term with all twelve
   canonical sessions for the correct Teacher (`direct_term_not_fundable`,
   `direct_term_sessions_incomplete`, `direct_term_teacher_mismatch`), records the operator's note as

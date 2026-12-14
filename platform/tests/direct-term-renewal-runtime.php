@@ -194,23 +194,20 @@ $replayed = (new CommercialPaymentService())->ingest(array(
 dzn_dt_assert((int) $replayed['purchase_id'] === $purchaseId, 'settlement replay must converge on the same purchase');
 dzn_dt_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_purchases WHERE offer_id=%d", $offerId)) === 1, 'settlement replay must not duplicate the purchase');
 
-// G. Successor Term on the same Enrolment: retire the first Term's claim, lessons and schedules,
-// close it, provision again, and prove the successor funds with the shared pattern and recurring
-// enrolment (no second recurring row).
+// G. Successor Term on the same Enrolment via NORMAL closure: the first Term's claim intervals are
+// already satisfied (bound to the scheduled lessons), so no claim release is needed. Complete the
+// 12 lessons, release their schedules (the Term is funded and the checkout guard lifts), close the
+// Term, then provision again from a genuinely later start and prove the successor funds with the
+// shared pattern and recurring enrolment (no second recurring row).
 $claimId = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}commercial_capacity_claims WHERE entitlement_id=%d AND source_kind='direct_term'", $entitlementId));
 dzn_dt_assert($claimId > 0, 'the first Term must own a direct capacity claim');
-(new CommercialCapacityService())->releaseClaim($claimId, array(
-    'release_reason_code' => 'commercial_resolution',
-    'evidence_channel' => 'staff_record',
-    'evidence_reference' => 'runtime-successor-teardown',
-    'evidence_at' => $now,
-), dzn_dt_key('release-claim'));
+dzn_dt_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_capacity_claim_intervals WHERE claim_id=%d AND state='protected'", $claimId)) === 0, 'the direct claim intervals must be satisfied, not protected, so close() is not blocked');
 $firstLessons = $wpdb->get_results($wpdb->prepare("SELECT id FROM {$p}lessons WHERE term_id=%d ORDER BY canonical_sequence ASC", $firstTermId));
-dzn_dt_assert(count($firstLessons) === 12, 'the first Term must own 12 lessons to retire');
+dzn_dt_assert(count($firstLessons) === 12, 'the first Term must own 12 lessons to complete');
 $versionsByLesson = array();
 foreach ($schedules->applicableVersionsForTerm($firstTermId) as $version) { $versionsByLesson[(int) $version->lesson_id] = $version; }
 foreach ($firstLessons as $lessonRow) {
-    (new CanonicalLessonAuthorityService())->cancel((int) $lessonRow->id, 'authorised', dzn_dt_evidence('runtime-successor-teardown'), dzn_dt_key('cancel-lesson'));
+    (new CanonicalLessonAuthorityService())->complete((int) $lessonRow->id, 'authorised', dzn_dt_evidence('runtime-successor-completion'), dzn_dt_key('complete-lesson'));
 }
 foreach ($firstLessons as $lessonRow) {
     $version = $versionsByLesson[(int) $lessonRow->id] ?? null;
@@ -218,13 +215,16 @@ foreach ($firstLessons as $lessonRow) {
     (new CanonicalLessonScheduleService())->release((int) $lessonRow->id, array(
         'reason_code' => 'direct_term_runtime_release',
         'evidence_channel' => 'staff_record',
-        'evidence_reference' => 'runtime-successor-teardown',
+        'evidence_reference' => 'runtime-successor-completion',
         'evidence_at' => $now,
         'expected_schedule_version_id' => (int) $version->id,
     ), dzn_dt_key('release-lesson'));
 }
-(new CanonicalTermAuthorityService())->close($firstTermId, 'current', dzn_dt_evidence('runtime-successor-teardown'), dzn_dt_key('close-first'));
-$second = (new DirectTermProvisioningService())->provision($provisionInput, dzn_dt_key('provision-2'));
+(new CanonicalTermAuthorityService())->close($firstTermId, 'current', dzn_dt_evidence('runtime-successor-completion'), dzn_dt_key('close-first'));
+// A genuinely later successor start (well past the first Term's +14-day anchor).
+$successorInput = $provisionInput;
+$successorInput['first_local_wall_date'] = gmdate('Y-m-d', strtotime('+100 days'));
+$second = (new DirectTermProvisioningService())->provision($successorInput, dzn_dt_key('provision-2'));
 $secondTermId = (int) $second['term_id'];
 dzn_dt_assert($secondTermId > 0 && $secondTermId !== $firstTermId, 'the successor Term must be a distinct row');
 dzn_dt_assert((int) $second['session_count'] === 12, 'the successor Term must schedule 12 sessions');

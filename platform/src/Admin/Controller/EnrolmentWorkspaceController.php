@@ -628,10 +628,11 @@ final class EnrolmentWorkspaceController {
                     'evidence_at' => sanitize_text_field((string) ($post['evidence_at'] ?? '')) ?: gmdate('Y-m-d H:i:s'),
                     'duration_minutes' => absint($post['duration_minutes'] ?? 0) ?: null,
                 );
-                // Intentionally retained (scope decision): the legacy `legacy_phase1` branch stays
-                // available for historical imports and the retire-imported-enrolment corrective flow,
-                // whose audit evidence depends on legacy records. The default (canonical) branch and
-                // `create_direct_renewal` are the only paths for new direct-renewal classes.
+                // Intentionally retained (scope decision, not a restriction): the legacy
+                // `legacy_phase1` branch remains an ordinary legacy creation path. It is kept — not
+                // blocked — because the retire-imported-enrolment corrective flow and
+                // historical-import audit evidence depend on legacy records. New direct-renewal
+                // classes use the default (canonical) branch or `create_direct_renewal`.
                 if ($recordModel === 'legacy_phase1') {
                     self::requireCap('dzn_manage_lessons');
                     if ($enrolmentId < 1 || $teacherId < 1 || $studentId < 1 || $courseId < 1) throw new \InvalidArgumentException('Choose an active Enrolment with a current Term and Teacher');

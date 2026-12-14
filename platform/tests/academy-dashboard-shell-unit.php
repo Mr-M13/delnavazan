@@ -184,6 +184,14 @@ $expect(IntroAttendanceEvidenceService::bindConferenceRecords(array(
     (object) array('id' => 9, 'start_time' => '2026-12-12 13:00:00', 'end_time' => '2026-12-12 13:50:00', 'confirmation_version' => null),
 ), '2026-12-12 13:00:00', '2026-12-12 13:50:00', array(strtotime('2026-12-12 11:00:00 UTC')), 5) === array(), 'A legacy unstamped record is unbound once a reschedule exists');
 
+$expect(IntroAttendanceEvidenceService::bindConferenceRecords(array(
+    (object) array('id' => 10, 'start_time' => '2026-12-12 13:00:00', 'end_time' => '2026-12-12 13:50:00', 'confirmation_version' => 5),
+), '2026-12-12 13:00:00', '2026-12-12 13:50:00', array(strtotime('2026-12-12 12:30:00 UTC')), 5, true) === array(), 'Overlapping occurrence windows stay unbound even when a record carries a stamp');
+
+$expect(IntroAttendanceEvidenceService::bindConferenceRecords(array(
+    (object) array('id' => 11, 'start_time' => '2026-12-12 13:00:00', 'end_time' => '2026-12-12 13:50:00', 'confirmation_version' => 5),
+), '2026-12-12 13:00:00', '2026-12-12 13:50:00', array(0, -10), 5, true) === array(), 'Malformed reschedule history binds nothing');
+
 $expect(array_map(static fn(object $record): int => (int) $record->id, IntroAttendanceEvidenceService::bindConferenceRecords(array(
     (object) array('id' => 1, 'start_time' => '2026-12-12 11:00:00', 'end_time' => '2026-12-12 11:50:00'),
     (object) array('id' => 2, 'start_time' => '2026-12-12 13:00:00', 'end_time' => '2026-12-12 13:50:00'),
@@ -200,6 +208,8 @@ $expect(IntroAttendanceEvidenceService::stampOccurrenceVersion($rescheduledClass
 $expect(IntroAttendanceEvidenceService::stampOccurrenceVersion($rescheduledClassroom, '2026-12-12 12:00:00', $previousStarts, 5) === 0, 'An equidistant record is ambiguous and is not stamped');
 $expect(IntroAttendanceEvidenceService::stampOccurrenceVersion($rescheduledClassroom, '2026-12-12 15:00:00', $previousStarts, 5) === 0, 'A record outside the current window is not stamped');
 $expect(IntroAttendanceEvidenceService::stampOccurrenceVersion($rescheduledClassroom, '2026-12-12 13:00:00', $previousStarts, 0) === 0, 'A missing confirmation version can never stamp a record');
+$expect(IntroAttendanceEvidenceService::stampOccurrenceVersion($rescheduledClassroom, '2026-12-12 13:00:00', array(strtotime('2026-12-12 12:30:00 UTC')), 5, true) === 0, 'Overlapping occurrence windows are never stamped');
+$expect(IntroAttendanceEvidenceService::stampOccurrenceVersion($rescheduledClassroom, '2026-12-12 13:00:00', array(0, -10), 5, true) === 0, 'Malformed reschedule history is never stamped');
 
 $rate = AcademySnapshotReadService::conversionPercentage(1, 3);
 $expect($rate['available'] === true && $rate['value'] === 33 && $rate['label'] === '33%', 'A real rate must show numerator/denominator as a percentage');

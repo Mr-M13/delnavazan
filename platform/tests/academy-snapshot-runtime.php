@@ -872,7 +872,7 @@ $c29 = dzn_snapshot_confirmation($r29, $s29, 1029);
 $s29Start = strtotime($s29['start'] . ' UTC');
 dzn_snapshot_audit($r29, 'booking_request.intro_rescheduled', gmdate('Y-m-d H:i:s', $s29Start - 30 * 60), array(
     'confirmation_id' => $c29,
-    'previous_starts_at_utc' => gmdate('Y-m-d H:i:s', $s29Start - 15 * 60),
+    'previous_starts_at_utc' => gmdate('Y-m-d H:i:s', $s29Start - 90 * 60),
     'starts_at_utc' => $s29['start'],
     'ends_at_utc' => $s29['end'],
 ));
@@ -1097,7 +1097,7 @@ $settleReplacementConfirmation = dzn_snapshot_confirmation($settleReplacementReq
 $settleReplacementStart = strtotime($settleReplacementSlot['start'] . ' UTC');
 dzn_snapshot_audit($settleReplacementRequest, 'booking_request.intro_rescheduled', gmdate('Y-m-d H:i:s', $settleReplacementStart - 30 * 60), array(
     'confirmation_id' => $settleReplacementConfirmation,
-    'previous_starts_at_utc' => gmdate('Y-m-d H:i:s', $settleReplacementStart - 15 * 60),
+    'previous_starts_at_utc' => gmdate('Y-m-d H:i:s', $settleReplacementStart - 90 * 60),
     'starts_at_utc' => $settleReplacementSlot['start'],
     'ends_at_utc' => $settleReplacementSlot['end'],
 ));

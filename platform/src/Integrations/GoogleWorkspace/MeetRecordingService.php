@@ -68,6 +68,7 @@ final class MeetRecordingService {
         $confirmation=$confirmationId>0?$this->repository->bookingConfirmation($confirmationId):null;
         $previousStarts=$confirmation?$this->repository->introRescheduleStarts((int)($confirmation->booking_request_id??0)):array();
         $confirmationVersion=$confirmation?(int)($confirmation->version??0):0;
+        $rescheduleRecorded=$confirmation?$this->repository->introRescheduleExists((int)($confirmation->booking_request_id??0)):false;
         $best=null;$bestDistance=PHP_INT_MAX;
         foreach($records as $record){
             if(!is_array($record))continue;
@@ -77,7 +78,7 @@ final class MeetRecordingService {
             // A conference record more than 12 hours away cannot belong to this occurrence.
             if($distance>12*3600)continue;
             // After a reschedule only a confidently attributable record may be attached.
-            if($previousStarts!==array()&&IntroAttendanceEvidenceService::stampOccurrenceVersion($classroom,$start,$previousStarts,$confirmationVersion)<1)continue;
+            if($previousStarts!==array()&&IntroAttendanceEvidenceService::stampOccurrenceVersion($classroom,$start,$previousStarts,$confirmationVersion,$rescheduleRecorded)<1)continue;
             if($distance<$bestDistance){$best=$record;$bestDistance=$distance;}
         }
         return $best;
@@ -93,7 +94,8 @@ final class MeetRecordingService {
         $confirmation=$confirmationId>0?$this->repository->bookingConfirmation($confirmationId):null;
         $confirmationVersion=$confirmationId>0?$this->repository->confirmationVersion($confirmationId):0;
         $previousStarts=$confirmation?$this->repository->introRescheduleStarts((int)($confirmation->booking_request_id??0)):array();
-        $occurrenceVersion=$start!==null?IntroAttendanceEvidenceService::stampOccurrenceVersion($classroom,$start,$previousStarts,$confirmationVersion):0;
+        $rescheduleRecorded=$confirmation?$this->repository->introRescheduleExists((int)($confirmation->booking_request_id??0)):false;
+        $occurrenceVersion=$start!==null?IntroAttendanceEvidenceService::stampOccurrenceVersion($classroom,$start,$previousStarts,$confirmationVersion,$rescheduleRecorded):0;
         $id=$this->repository->insertConferenceRecord(array(
             'uid'=>Identifier::uid(),'classroom_id'=>(int)$classroom->id,'conference_record_name'=>$name,
             'space_name'=>$record['space']??null,'start_time'=>$start,'end_time'=>$end,

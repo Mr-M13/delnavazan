@@ -36,7 +36,8 @@ final class IntroAttendanceEvidenceService {
             (string)$confirmation->starts_at_utc,
             (string)$confirmation->ends_at_utc,
             $this->repository->introRescheduleStarts((int)($confirmation->booking_request_id??0)),
-            (int)($confirmation->version??0)
+            (int)($confirmation->version??0),
+            $this->repository->introRescheduleExists((int)($confirmation->booking_request_id??0))
         );
     }
 
@@ -53,7 +54,7 @@ final class IntroAttendanceEvidenceService {
      * @param list<int> $previousStarts
      * @return list<object>
      */
-    public static function bindConferenceRecords(array $records,string $startUtc,string $endUtc,array $previousStarts=array(),int $confirmationVersion=0):array{
+    public static function bindConferenceRecords(array $records,string $startUtc,string $endUtc,array $previousStarts=array(),int $confirmationVersion=0,bool $rescheduleRecorded=false):array{
         $start=(int)strtotime($startUtc.' UTC');
         $end=(int)strtotime($endUtc.' UTC');
         if($start<1||$end<=$start)return array();
@@ -61,6 +62,11 @@ final class IntroAttendanceEvidenceService {
         foreach($previousStarts as $candidate){
             $candidate=(int)$candidate;
             if($candidate>0)$previous[$candidate]=$candidate;
+        }
+        if($rescheduleRecorded&&$previous===array())return array();
+        if($previous!==array()){
+            $duration=$end-$start;
+            foreach($previous as $candidate)if($candidate<$end&&$candidate+$duration>$start)return array();
         }
         $bound=array();
         foreach($records as $record){
@@ -84,19 +90,29 @@ final class IntroAttendanceEvidenceService {
      *
      * @param list<int> $previousStarts
      */
-    public static function stampOccurrenceVersion(object $classroom,string $recordStartUtc,array $previousStarts,int $confirmationVersion):int{
+    public static function stampOccurrenceVersion(object $classroom,string $recordStartUtc,array $previousStarts,int $confirmationVersion,bool $rescheduleRecorded=false):int{
         if($confirmationVersion<1)return 0;
         $current=(int)strtotime((string)($classroom->starts_at_utc??'').' UTC');
         $end=(int)strtotime((string)($classroom->ends_at_utc??'').' UTC');
         $at=(int)strtotime($recordStartUtc.' UTC');
         if($current<1||$end<=$current||$at<1)return 0;
         if($at<$current-120||$at>$end+1800)return 0;
-        $nearest=PHP_INT_MAX;
+        $previous=array();
         foreach($previousStarts as $candidate){
             $candidate=(int)$candidate;
-            if($candidate>0)$nearest=min($nearest,abs($at-$candidate));
+            if($candidate>0)$previous[$candidate]=$candidate;
         }
-        if($nearest!==PHP_INT_MAX&&abs($at-$current)>=$nearest)return 0;
+        if($rescheduleRecorded&&$previous===array())return 0;
+        if($previous!==array()){
+            // Overlapping occurrence windows have no reliable discriminator; stay unbound.
+            $duration=$end-$current;
+            foreach($previous as $candidate){
+                if($candidate<$end&&$candidate+$duration>$current)return 0;
+            }
+            $nearest=PHP_INT_MAX;
+            foreach($previous as $candidate)$nearest=min($nearest,abs($at-$candidate));
+            if($nearest!==PHP_INT_MAX&&abs($at-$current)>=$nearest)return 0;
+        }
         return $confirmationVersion;
     }
 
@@ -308,7 +324,8 @@ final class IntroAttendanceEvidenceService {
                 (string)$confirmation->starts_at_utc,
                 (string)$confirmation->ends_at_utc,
                 $previousStarts[(int)$confirmation->booking_request_id]??array(),
-                (int)($confirmation->version??0)
+                (int)($confirmation->version??0),
+                isset($rescheduled[(int)$confirmation->booking_request_id])
             );
             if($bound===array())continue;
             $boundByConfirmation[$confirmationId]=$bound;

@@ -191,6 +191,10 @@ final class ScreenController {
                 ),
                 'create_instrument' => (new CatalogueService())->setupInstrument(self::createPayload('instrument', $post))['instrument_id'],
                 'create_course' => (new CatalogueService())->course(self::createPayload('course', $post)),
+                // Intentionally retained (scope decision): the legacy Term write path stays available
+                // for historical imports and the retire-imported-enrolment corrective flow, whose
+                // audit evidence depends on legacy records. New direct-renewal terms are created
+                // through `create_canonical_term` (or DirectTermProvisioningService), never here.
                 'create_term' => (new TermService())->create(self::createPayload('term', $post)),
                 'create_canonical_term' => self::canonicalTermCreate($post),
                 'activate_canonical_enrolment' => self::canonicalEnrolmentTransition($post, 'activate'),

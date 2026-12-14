@@ -245,7 +245,12 @@ is optional strict parity. Docker is required only for the runtime suites.
   The full operator-creation chain is `DirectTermProvisioningService::provision` (direct enrolment
   → canonical Term create/activate → teacher assignment → twelve canonical sessions → direct
   recurring pattern), and the historical-enrolment import routes a zero-completed, twelve-remaining
-  import through that same authority while keeping the legacy import path for audit history.
+  import through that same authority while keeping the legacy import path for audit history. The two
+  legacy write paths — Workspace `create_standard_class`'s `legacy_phase1` branch and
+  `ScreenController`'s `create_term` — are **intentionally retained** (approved scope decision): the
+  `retire-imported-enrolment` corrective flow and the historical import audit depend on legacy
+  records, so new direct-renewal writes route through the canonical authorities while those legacy
+  paths remain for historical/audit use only.
   `sendPaymentLink` refuses unless the Term is the exact applicable unfunded Term with all twelve
   canonical sessions for the correct Teacher (`direct_term_not_fundable`,
   `direct_term_sessions_incomplete`, `direct_term_teacher_mismatch`), records the operator's note as

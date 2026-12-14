@@ -132,8 +132,16 @@ if(!str_contains($directActivation,'byEnrolment'))throw new RuntimeException('Th
 
 // P1-3: schedule revision/release holds the commercial account root before reading checkout state
 // (serializing against checkout initiation) and treats a completed-but-unsettled session as still live.
+// The completed check must read the LATEST session (reconciliation clears active_slot on completion),
+// and a settled-but-unfunded Term (pre-claim window) must stay frozen too.
 if(!str_contains($schedule,'holdDirectTermCheckoutGuard')||!str_contains($schedule,'lockAccountRoot'))throw new RuntimeException('The schedule authority must serialize its checkout guard on the commercial account root');
+if(!str_contains($schedule,'latestForObligation'))throw new RuntimeException('The schedule authority must read the latest checkout session (reconciliation clears active_slot on completion)');
 if(!str_contains($schedule,'settlementForObligation')||!str_contains($schedule,"state==='completed'"))throw new RuntimeException('The schedule authority must refuse a completed-but-unsettled checkout session');
+if(!str_contains($schedule,'fundingPlanForTerm'))throw new RuntimeException('The schedule authority must freeze a settled-but-unfunded Term (pre-claim window)');
+
+// P1-successor-dates: a successor Term generates its lessons 2..12 from its own start (notBeforeUtc
+// = the successor lesson-1 start), not the first Term's past anchor week.
+if(!str_contains($provision,'firstApplicableVersionForTerm')||!str_contains($provision,'notBeforeUtc'))throw new RuntimeException('The provisioning authority must generate successor lessons from the successor own start, not the first Term anchor');
 
 // P1-4: the direct enrolment authority refuses when an active legacy/imported enrolment already
 // exists for the same Student, Course and Teacher (mirroring the import duplicate guard).

@@ -1,6 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Core\Application;
 
+use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalLessonScheduleRepository;
 use Delnavazan\Platform\Core\Infrastructure\Repository\CommercialAuthorityRepository;
 use Delnavazan\Platform\Core\Infrastructure\Repository\CommercialCapacityRepository;
 
@@ -168,8 +169,17 @@ final class DirectTermProvisioningService {
             $patternRow = $capacityRepository->pattern($patternId);
         }
 
-        // 8. Remaining lessons 2..12 from the pattern's weekly intervals (interval 0 = anchor week).
-        $intervals = (new CommercialPatternService())->intervalsFor($patternRow, 12);
+        // 8. Remaining lessons 2..12 from the pattern's weekly cadence. A successor Term reuses the
+        // pattern whose anchor is the FIRST Term's (now past) week, so bind the recurrence to THIS
+        // Term's own first lesson instead of the stale anchor: pass the first lesson's UTC start as
+        // the not-before bound so intervalsFor begins at the successor's week, not the first Term's.
+        $schedules = new CanonicalLessonScheduleRepository();
+        $notBeforeUtc = null;
+        $firstVersion = $schedules->firstApplicableVersionForTerm($termId);
+        if ($firstVersion && !empty($firstVersion->starts_at_utc)) {
+            $notBeforeUtc = (string) $firstVersion->starts_at_utc;
+        }
+        $intervals = (new CommercialPatternService())->intervalsFor($patternRow, 12, $notBeforeUtc);
         $lessonIds = array($firstLessonId);
         foreach ($intervals as $index => $interval) {
             if ($index === 0) {

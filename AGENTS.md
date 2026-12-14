@@ -254,6 +254,13 @@ is optional strict parity. Docker is required only for the runtime suites.
   price for the Student's country, reporting the actual delivery state. Promotion preview/apply and
   plan change return a controlled refusal for `direct_term` offers
   (`promotion_unavailable_for_direct_term`, `plan_change_unavailable_for_direct_term`).
+  The WordPress/MariaDB runtime suite `platform/runtime/bin/run-direct-term-runtime.sh` (a required
+  check for this surface) drives `direct-term-renewal-fixture.php` then
+  `direct-term-renewal-runtime.php` over a fresh disposable stack: operator creation, send and repeat
+  send, Student checkout with a synthetic provider double, settlement replay (no duplicate records),
+  capacity claim and funding, a concurrent schedule release, a partial import retry, and a successor
+  Term that reuses the Enrolment's active pattern and recurring enrolment while generating its own
+  lesson dates. Its CI job is the `direct-term-runtime` job in `.github/workflows/pr-runtime-gate.yml`.
   The operator-surface gate also runs
   `php platform/tests/operator-refusal-coverage-contract.php`, a ratchet that fails when a new
   snake_case domain refusal code has no operator sentence (its baseline is

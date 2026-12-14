@@ -344,15 +344,22 @@ final class CanonicalLessonScheduleService {
         foreach($offers as $offer){
             if((string)$offer->source_kind!=='direct_term')continue;
             if(!in_array((string)$offer->state,array('issued','accepted'),true))continue;
+            // Once a funding plan binds this Term to a settled offer, the schedule is no longer
+            // constrained by the collection window and may be revised or released.
+            if((string)$offer->state==='accepted'&&$authority->fundingPlanForTerm((int)$term->id,false))continue;
+            // Settled-but-unfunded: settlement has committed but the activation worker has not yet
+            // bound the funding plan. Releasing a lesson in this window would let the worker refuse
+            // the now-incomplete schedule after the Student already paid.
+            if((string)$offer->state==='accepted')throw new \InvalidArgumentException('direct_term_checkout_open');
+            // Issued (payment link out, not yet settled): block while any session is still collecting.
+            // Reconciliation clears active_slot when it marks a session completed, so read the LATEST
+            // session (not the active one) to also catch the completed-but-unsettled window.
             foreach($authority->obligationsForOffer((int)$offer->id) as $obligation){
-                $active=$sessions->activeForObligation((int)$obligation->id,false);
-                if($active&&in_array((string)$active->state,array('creating','open'),true)){
+                $latest=$sessions->latestForObligation((int)$obligation->id,false);
+                if($latest&&in_array((string)$latest->state,array('creating','open'),true)){
                     throw new \InvalidArgumentException('direct_term_checkout_open');
                 }
-                // Reconciliation marks the session completed BEFORE recording settlement, so a
-                // completed-but-unsettled session is still collecting payment and must keep holding
-                // the schedule until funding is secured.
-                if($active&&(string)$active->state==='completed'&&!$payments->settlementForObligation((int)$obligation->id,false)){
+                if($latest&&(string)$latest->state==='completed'&&!$payments->settlementForObligation((int)$obligation->id,false)){
                     throw new \InvalidArgumentException('direct_term_checkout_open');
                 }
             }

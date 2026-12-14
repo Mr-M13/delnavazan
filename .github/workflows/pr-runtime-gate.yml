@@ -369,6 +369,8 @@ jobs:
           php platform/tests/academy-intro-management-contract.php
           php platform/tests/academy-intro-management-unit.php
           php platform/tests/academy-rebook-contract.php
+          php platform/tests/academy-enrolment-contract.php
+          php platform/tests/academy-enrolment-unit.php
           php platform/tests/finance-monthly-activity-unit.php
           php platform/tests/livekit-administrator-classroom-unit.php
           php platform/tests/academy-pipeline-stage-unit.php
@@ -645,6 +647,21 @@ jobs:
           DZN_COMPOSE_PROJECT: dzn-post-intro-runtime
           DZN_WP_PORT: 18080
         run: platform/runtime/bin/run-post-intro-runtime.sh
+      # This suite rides the existing required `Post-intro runtime lifecycle` check so the
+      # Academy enrolment runtime is enforceable without a Protect main ruleset change.
+      - name: Run disposable Academy enrolment, attendance and cancellation regression
+        env:
+          DZN_RUNTIME_STATE_DIR: /tmp/dzn-academy-enrolment-runtime
+          DZN_COMPOSE_PROJECT: dzn-academy-enrolment-runtime
+          DZN_WP_PORT: 18102
+        run: platform/runtime/bin/run-academy-enrolment-runtime.sh
+      - name: Dispose Academy enrolment runtime
+        if: always()
+        env:
+          DZN_RUNTIME_STATE_DIR: /tmp/dzn-academy-enrolment-runtime
+          DZN_COMPOSE_PROJECT: dzn-academy-enrolment-runtime
+          DZN_WP_PORT: 18102
+        run: platform/runtime/bin/destroy.sh YES || true
       - name: Dispose runtime
         if: always()
         env:

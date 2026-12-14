@@ -257,7 +257,7 @@ final class IntroAttendanceEvidenceService {
         $p=$wpdb->prefix.'dzn_';
         $in=implode(',',array_fill(0,count($ids),'%d'));
         $confirmations=$wpdb->get_results($wpdb->prepare(
-            "SELECT id,booking_request_id,starts_at_utc,ends_at_utc,state
+            "SELECT id,booking_request_id,starts_at_utc,ends_at_utc,state,version
                FROM {$p}booking_request_confirmations
               WHERE id IN ({$in})",
             ...array_values($ids)

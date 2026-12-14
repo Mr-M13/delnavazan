@@ -124,7 +124,8 @@ $check( 'a lapsed plan tells the student what to do next', str_contains( $lapsed
 $check( 'history without a lapsed row keeps the plain empty state', 'empty' === $empty['state'] );
 
 /* 3. Schedule ranking keeps the active class first and never invents a join. */
-$now = time();
+// Fixed instant: 2026-06-15 09:00 UTC = 12:30 Asia/Tehran, far from any date boundary.
+$now = 1781514000;
 $lesson = static fn( string $start, string $end, array $extra = array() ): array => array_merge( array(
 	'lesson_uid' => 'L', 'schedule_version_uid' => 'S', 'enrolment_uid' => 'E',
 	'course_name' => 'سه‌تار', 'starts_at_utc' => $start, 'ends_at_utc' => $end,
@@ -143,6 +144,20 @@ $check( 'a completed canonical row still accepts a missed-class report', ! empty
 $check( 'schedule shows a human timezone with the identifier', 'تهران · Asia/Tehran' === $rows[0]['timezone_label'] );
 $check( 'schedule rows carry the teacher from the enrolment', 'نازنین' === $rows[0]['teacher'] );
 $check( 'schedule rows distinguish today from future days', ! empty( $rows[0]['is_today'] ) && empty( $rows[0]['is_future'] ) && ! empty( $rows[1]['is_future'] ) && ! empty( $rows[2]['is_past'] ) );
+
+/* 3a. Tehran date boundary: is_today follows the lesson's local start date, not its end. */
+$tehran_midnight = 1781555400; // 2026-06-15 20:30 UTC = 2026-06-16 00:00 Asia/Tehran
+$boundary_now = $tehran_midnight + 300; // 00:05 Asia/Tehran
+$crossing = $lesson( gmdate( 'Y-m-d H:i:s', $boundary_now - 900 ), gmdate( 'Y-m-d H:i:s', $boundary_now + 900 ) );
+$crossing_rows = dzn_theme_platform_student_schedule_rows( array( $crossing ), array(), array(), 'Asia/Tehran', $boundary_now );
+$check( 'a lesson that began before Tehran midnight is still in progress', 'in_progress' === ( $crossing_rows[0]['temporal_state'] ?? '' ) );
+$check( 'a lesson that began before Tehran midnight is dated yesterday after midnight', empty( $crossing_rows[0]['is_today'] ) && ! empty( $crossing_rows[0]['is_past'] ) && empty( $crossing_rows[0]['is_future'] ) );
+$at_midnight = $lesson( gmdate( 'Y-m-d H:i:s', $tehran_midnight ), gmdate( 'Y-m-d H:i:s', $tehran_midnight + 1200 ) );
+$midnight_rows = dzn_theme_platform_student_schedule_rows( array( $at_midnight ), array(), array(), 'Asia/Tehran', $boundary_now );
+$check( 'a lesson beginning exactly at Tehran midnight is today', ! empty( $midnight_rows[0]['is_today'] ) );
+$after_midnight = $lesson( gmdate( 'Y-m-d H:i:s', $boundary_now ), gmdate( 'Y-m-d H:i:s', $boundary_now + 1200 ) );
+$after_rows = dzn_theme_platform_student_schedule_rows( array( $after_midnight ), array(), array(), 'Asia/Tehran', $boundary_now );
+$check( 'a lesson beginning after Tehran midnight is today', ! empty( $after_rows[0]['is_today'] ) );
 
 $booking = $lesson( gmdate( 'Y-m-d H:i:s', $now - 300 ), gmdate( 'Y-m-d H:i:s', $now + 900 ), array(
 	'version' => 'student_booking_class_v1', 'confirmation_state' => 'confirmed',

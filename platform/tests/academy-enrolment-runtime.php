@@ -61,7 +61,9 @@ function dzn_enrolment_assert(bool $ok, string $message): void {
     if (!$ok) throw new RuntimeException($message);
 }
 function dzn_enrolment_uid(string $seed): string {
-    return substr(hash('sha256', $seed . ':' . random_int(1, PHP_INT_MAX)), 0, 26);
+    // Canonical 26-character Crockford UID shape, matching Identifier::uid(). Fixtures must use
+    // the same alphabet the read paths validate, or a format guard would mask a real regression.
+    return strtoupper(substr(hash('sha256', $seed . ':' . random_int(1, PHP_INT_MAX)), 0, 26));
 }
 function dzn_enrolment_hash(string $seed): string {
     return hash('sha256', $seed . ':' . random_int(1, PHP_INT_MAX));
@@ -321,6 +323,19 @@ function dzn_enrolment_reschedule_notice(int $lessonId, int $versionId, int $enr
     return $proposalId;
 }
 
+// A real Student row is required by the canonical reads and by the recording principal resolver.
+if (!$wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}students WHERE id=%d", 1))) {
+    dzn_enrolment_insert('students', array(
+        'id' => 1, 'uid' => dzn_enrolment_uid('student'), 'reference_code' => 'DZN-STU-RUNTIME-1',
+        'status' => 'active', 'first_name' => 'Runtime', 'last_name' => 'Student',
+        'display_name' => 'Runtime Student', 'email' => 'runtime-student@dzn.invalid',
+        'phone' => null, 'whatsapp_phone' => null, 'country_code' => 'AU', 'city' => 'Brisbane',
+        'timezone' => 'UTC', 'timezone_source' => 'fixture', 'locale' => 'en',
+        'calendar_preference' => 'auto', 'wordpress_user_id' => 1,
+        'created_at' => $now, 'updated_at' => $now, 'created_by' => 1, 'updated_by' => 1,
+        'archived_at' => null, 'archived_by' => null,
+    ));
+}
 // A real Teacher row is required by the canonical aggregate and the read joins.
 if (!$wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}teachers WHERE id=%d", 1))) {
     dzn_enrolment_insert('teachers', array(

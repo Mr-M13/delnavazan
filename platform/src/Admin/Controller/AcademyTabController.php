@@ -80,6 +80,15 @@ final class AcademyTabController {
         'schedule_required_for_delivery_outcome' => 'This class has no scheduled occurrence to record attendance against.',
         'occurrence_not_started' => 'The class has not started yet, so attendance cannot be recorded.',
         'occurrence_not_ended' => 'The class has not ended yet.',
+        'canonical_occurrence_required' => 'This class has no scheduled occurrence, so its attendance cannot be confirmed.',
+        'attendance_case_not_confirmable' => 'This attendance case is already settled or is waiting for a different review decision.',
+        'attendance_evidence_reference_required' => 'Record the evidence reference for this attendance confirmation.',
+        'attendance_observed_at_invalid' => 'The attendance observation time is not a valid UTC instant.',
+        'attendance_evidence_channel_invalid' => 'That attendance evidence channel is not allowed.',
+        'attendance_command_key_required' => 'The attendance form expired. Reload the Academy tab and try again.',
+        'canonical_attendance_case_required' => 'No attendance case exists for this class yet, so attendance cannot be confirmed from here.',
+        'canonical_attendance_integrity_conflict' => 'The attendance evidence for this class is incomplete or inconsistent, so it was not confirmed.',
+        'canonical_lesson_cancelled' => 'The class was cancelled, so attendance cannot be confirmed.',
         'lesson_completed_reconciliation_required' => 'The class is already completed; a delivered outcome needs the reconciliation path.',
         'stale_schedule_version' => 'The class schedule changed while you were looking at it. Reload the Academy tab and try again.',
         'lesson_not_schedulable' => 'This class cannot be rescheduled in its current state.',
@@ -168,6 +177,7 @@ final class AcademyTabController {
                 'absent' => AcademyClassCommandService::canMarkAbsent(),
                 'cancel' => AcademyClassCommandService::canCancelClass(),
                 'reschedule' => AcademyClassCommandService::canRescheduleClass(),
+                'attendance' => AcademyClassCommandService::canChangeAttendance(),
             ),
             $snapshotRead->snapshot(),
             $quickActions,
@@ -261,7 +271,7 @@ final class AcademyTabController {
                         sanitize_textarea_field((string) ($_POST['note'] ?? ''))
                     );
                 }
-            } elseif (in_array($operation, array('class_absent', 'class_cancel_lesson', 'class_reschedule'), true)) {
+            } elseif (in_array($operation, array('class_absent', 'class_cancel_lesson', 'class_reschedule', 'class_attendance'), true)) {
                 $classId = absint($_POST['class_id'] ?? 0);
                 if ($classId < 1) {
                     self::redirect('Choose a class first.');
@@ -279,6 +289,12 @@ final class AcademyTabController {
                         $classId,
                         absint($_POST['schedule_version_id'] ?? 0),
                         sanitize_key((string) ($_POST['reason_code'] ?? '')),
+                        $reference
+                    );
+                } elseif ($operation === 'class_attendance') {
+                    $result = $classes->changeAttendance(
+                        $classId,
+                        absint($_POST['schedule_version_id'] ?? 0),
                         $reference
                     );
                 } else {

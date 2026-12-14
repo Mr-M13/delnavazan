@@ -7,14 +7,16 @@ use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalLessonScheduleRe
  * The Academy ledger's commands for one scheduled class inside a running enrolment.
  *
  * Each command reuses the canonical lesson authority: attendance is the recorded delivery
- * outcome, cancellation is the lifecycle authority after the schedule release, and a time
- * change is the canonical schedule revision. Nothing here invents a second attendance,
- * cancellation or scheduling path, and nothing here charges, refunds or deletes.
+ * outcome, cancellation is the lifecycle authority after the schedule release, a time change is
+ * the canonical schedule revision, and an attendance change is the existing attendance-review
+ * command. Nothing here invents a second attendance, cancellation or scheduling path, and nothing
+ * here charges, refunds or deletes.
  */
 final class AcademyClassCommandService {
     public const ABSENT_CAP = 'dzn_manage_canonical_lesson_delivery';
     public const CANCEL_CAP = 'dzn_manage_canonical_lessons';
     public const RESCHEDULE_CAP = 'dzn_manage_canonical_lesson_schedules';
+    public const ATTENDANCE_CAP = AdminAttendanceConfirmationService::CAPABILITY;
     private const CANCEL_REASONS = array('academy_unavailable', 'student_cancelled', 'teacher_cancelled', 'attested_non_delivery');
 
     public static function canMarkAbsent(): bool {
@@ -31,6 +33,10 @@ final class AcademyClassCommandService {
 
     public static function canRescheduleClass(): bool {
         return current_user_can(self::RESCHEDULE_CAP);
+    }
+
+    public static function canChangeAttendance(): bool {
+        return current_user_can(self::ATTENDANCE_CAP);
     }
 
     /**
@@ -59,6 +65,34 @@ final class AcademyClassCommandService {
         );
         return $result + array(
             'message' => 'The class was recorded as absent for the Student. The lesson state, the replacement allowance and the financial history were not changed.',
+        );
+    }
+
+    /**
+     * Change the recorded attendance through the existing attendance-review command.
+     *
+     * The Academy does not adjudicate attendance itself: it calls
+     * AdminAttendanceConfirmationService::confirm(), which records explicit staff evidence and
+     * applies the canonical settle_delivered decision. Only an operator holding the review
+     * capability sees the button, and the command re-checks it.
+     *
+     * @return array<string,mixed>
+     */
+    public function changeAttendance(int $lessonId, int $scheduleVersionId, string $reference): array {
+        if (!current_user_can(self::ATTENDANCE_CAP)) throw new \RuntimeException('Unauthorized');
+        if ($lessonId < 1 || $scheduleVersionId < 1) throw new \InvalidArgumentException('canonical_occurrence_required');
+        $reference = trim($reference);
+        if ($reference === '') throw new \InvalidArgumentException('attendance_evidence_reference_required');
+        $key = 'academy-class-attendance:' . $lessonId . ':' . $scheduleVersionId . ':' . (int) get_current_user_id()
+            . ':' . hash('sha256', $reference);
+        // No observed_at is supplied: the authority uses the exact occurrence end, a stable
+        // canonical fact, so a lost-response retry sends the same payload and replays.
+        $result = (new AdminAttendanceConfirmationService())->confirm($lessonId, $scheduleVersionId, array(
+            'evidence_reference' => $reference,
+            'evidence_channel' => 'staff_record',
+        ), $key);
+        return $result + array(
+            'message' => 'The class attendance was confirmed through the attendance-review authority. The attendance case, decision and audit evidence are preserved.',
         );
     }
 

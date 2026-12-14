@@ -147,16 +147,26 @@ final class CanonicalAttendanceIntakeService {
      * Submit a human claim (advance absence, attendance, delivery or review request).
      * Claims are evidence only: they never settle, complete, cancel or create entitlement.
      */
-    public function submitClaim(int $lessonId,int $scheduleVersionId,array $input,string $key):array{
+    public function submitClaim(int $lessonId,int $scheduleVersionId,array $input,string $key,bool $staffConfirmation=false):array{
         $kind=(string)($input['claim_kind']??'');
         if(!in_array($kind,self::CLAIM_KINDS,true))throw new \InvalidArgumentException('Controlled claim kind required');
         if(!is_user_logged_in())$this->requireCapability($kind==='delivery_claim'?self::TEACHER_CLAIM_CAPABILITY:self::STUDENT_CLAIM_CAPABILITY);
         $actor=$this->actor();
         $intent=$this->claimIntent($kind,$input);
         $digest=CanonicalAttendanceIdempotency::key($key);
+        // A successful replay must not be re-refused merely because the occurrence later changed,
+        // and it must never write a second claim. Resolve that under the same occurrence locks: an
+        // existing command is a replay, so it skips the state guard; a new command is revalidated
+        // before the case or claim is written.
+        $occurrenceGuard=$staffConfirmation
+            ?function(object $lockedLesson,object $lockedVersion)use($digest):void{
+                if($this->repository->command($digest)!==null)return;
+                $this->assertStaffConfirmationOccurrence($lockedLesson,$lockedVersion);
+            }
+            :null;
         $this->repository->begin();
         try{
-            [$case,$lesson,$version,$created]=$this->lockOccurrence($lessonId,$scheduleVersionId);
+            [$case,$lesson,$version,$created]=$this->lockOccurrence($lessonId,$scheduleVersionId,null,null,$occurrenceGuard);
             $facts=$this->claimFacts($case,$intent);
             $payload=CanonicalAttendanceIdempotency::payload($facts);
             if($winner=$this->repository->command($digest)){ $replay=$this->replayCommand($winner,$payload,'submit_claim'); $this->repository->commit(); return $replay; }
@@ -369,7 +379,7 @@ final class CanonicalAttendanceIntakeService {
     // ---------------------------------------------------------------------
 
     /** @return array{0:object,1:object,2:object,3:bool} */
-    private function lockOccurrence(int $lessonId,int $scheduleVersionId,?int $auditActor=null,?array $capabilityAudit=null):array{
+    private function lockOccurrence(int $lessonId,int $scheduleVersionId,?int $auditActor=null,?array $capabilityAudit=null,?callable $occurrenceGuard=null):array{
         $hint=$this->lessons->lesson($lessonId);
         if(!$hint||(string)($hint->record_model??'')!=='canonical_term_lesson_v1')throw new \InvalidArgumentException('canonical_lesson_required');
         $enrolmentHint=$this->lessons->enrolment((int)$hint->enrolment_id);
@@ -382,6 +392,10 @@ final class CanonicalAttendanceIntakeService {
         if(!$version)throw new \InvalidArgumentException('schedule_version_conflict');
         $latest=$versions?$versions[count($versions)-1]:null;
         if(!$latest||(int)$latest->id!==$scheduleVersionId)throw new \InvalidArgumentException('schedule_version_conflict');
+        // Staff confirmation revalidates the exact applicable, ended canonical occurrence under
+        // these occurrence locks, before the case or claim is written. Generic historical intake
+        // passes no guard and keeps its existing behaviour.
+        if($occurrenceGuard!==null)$occurrenceGuard($lesson,$version);
         // Policy rows are immutable authority: read without a lock so occurrences that share one
         // policy never serialise against each other.
         $policy=$this->repository->applicablePolicy((string)$version->starts_at_utc,false);
@@ -420,6 +434,22 @@ final class CanonicalAttendanceIntakeService {
         do_action('dzn_phase_2a2p_occurrence_locks_held',$lessonId,$scheduleVersionId);
         if(!CanonicalAttendanceValidator::validForCase((int)$case->id,$this->repository,$this->lessons,$this->schedules,true,$capabilityAudit))throw new \InvalidArgumentException('canonical_attendance_integrity_conflict');
         return array($case,$lesson,$version,$created);
+    }
+
+    /**
+     * Staff confirmation only: the exact applicable, ended canonical occurrence is revalidated
+     * under the occurrence locks. A cancelled or released occurrence, a future occurrence and an
+     * in-progress occurrence are refused before any case or claim is inserted.
+     */
+    private function assertStaffConfirmationOccurrence(object $lesson,object $version):void{
+        if((string)($lesson->record_model??'')!=='canonical_term_lesson_v1'||($lesson->archived_at??null)!==null)throw new \InvalidArgumentException('canonical_occurrence_required');
+        if((int)($version->applicable_slot??0)!==1||($version->superseded_at??null)!==null)throw new \InvalidArgumentException('stale_schedule_version');
+        $starts=(string)($version->starts_at_utc??'');$ends=(string)($version->ends_at_utc??'');
+        if($starts===''||$ends==='')throw new \InvalidArgumentException('canonical_occurrence_required');
+        $now=gmdate('Y-m-d H:i:s');
+        if($starts>$now)throw new \InvalidArgumentException('occurrence_not_started');
+        if($ends>$now)throw new \InvalidArgumentException('occurrence_not_ended');
+        if((string)($lesson->lifecycle_state??'')==='cancelled')throw new \InvalidArgumentException('canonical_lesson_cancelled');
     }
 
     /** A durable case is re-validated in full before any canonical consequence may be attempted. */

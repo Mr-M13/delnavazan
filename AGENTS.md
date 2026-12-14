@@ -280,7 +280,31 @@ is optional strict parity. Docker is required only for the runtime suites.
   `php platform/tests/academy-dashboard-shell-unit.php`. The timezone conversion is covered by
   `node platform/tests/academy-timezone-unit.js`; the snapshot SQL and the Create Term/Class replay
   paths run against MariaDB through `platform/runtime/bin/run-academy-snapshot-runtime.sh` in the
-  `Academy snapshot runtime` job. That bundle's
+  `Academy snapshot runtime` job. The Phase 4 enrolment and class-management surface is covered by
+  `php platform/tests/academy-enrolment-contract.php` and
+  `php platform/tests/academy-enrolment-unit.php`: one `<tr>` per class, current-Term-only detail
+  with legacy readability, canonical-first next-class selection, legacy/canonical schedule dedupe
+  by lesson id, stray unscheduled lessons as an integrity warning, the 12-session progress
+  composition and its distinct completed/in-progress/awaiting/cancelled/absent/rescheduled/
+  not-funded states, the renewal caption, class actions gated by the capability that executes
+  them, attendance actions and the Awaiting outcome state gated on the occurrence end (reschedule
+  timing stays start-based), and atomic class
+  cancellation through `releaseWithinTransaction()` + `cancelWithinTransaction()` with
+  server-side schedule-version validation and safe retry. Attendance confirmation refuses a blank
+  staff reference, revalidates the exact applicable, ended canonical occurrence under the canonical
+  occurrence locks before any case or claim exists, and defaults the observation instant to the
+  occurrence end so a later-second retry sends the same canonical payload; an existing command is
+  resolved under those locks as a replay before the state guard. Class evidence binds current
+  attendance, Meet, recording and calendar evidence to the exact lesson and schedule version, labels
+  historical evidence, binds playback status to the exact displayed recording, includes portal-only
+  reschedule notices and surfaces the all-unscheduled warning in
+  the enrolment row. `platform/runtime/bin/run-academy-enrolment-runtime.sh` runs the
+  same surface against disposable MariaDB/WordPress inside the existing required
+  `Post-intro runtime lifecycle` check, including blank-reference and in-progress refusals,
+  later-second attendance replay, a two-connection cancellation-first race that leaves no case,
+  evidence, decision or command, attendance-source/claim labelling, exact-version evidence,
+  two recordings for one lesson, recording permission,
+  cancellation-rollback and refused-reschedule evidence. The Academy dashboard shell's
   clock is covered by `php platform/tests/admin-overview-dual-timezone-unit.php`: the saved Academy
   timezone policy is the dominant clock, the learner's own slot timezone is shown beneath it, and an
   unsaved or invalid policy never becomes the policy default. One resolver, `AcademyClock`, is the
@@ -301,6 +325,20 @@ is optional strict parity. Docker is required only for the runtime suites.
   The `Academy snapshot runtime` job runs
   `platform/runtime/bin/run-academy-snapshot-runtime.sh` against disposable MariaDB/WordPress to
   execute the Academy snapshot SQL and verify the Create Term and Create Class replay paths.
+  The required `Post-intro runtime lifecycle` job also runs
+  `platform/runtime/bin/run-academy-enrolment-runtime.sh` against disposable MariaDB/WordPress to
+  execute the current-Term class read, canonical-first next-class selection, exact-version
+  attendance/Meet/recording/calendar evidence with historical labels, the 12-session progress
+  composition, blank-reference and in-progress attendance refusals, later-second attendance
+  replay without duplicate evidence, a two-connection cancellation-first confirmation that leaves
+  no case/evidence/decision/command, absence/confirmation labelling, portal-only reschedule
+  notices, playback status bound to the exact displayed recording across two recordings for one
+  lesson, atomic class cancellation rollback/retry and a refused reschedule that leaves the
+  original occurrence applicable. Running this suite inside the already-required
+  `Post-intro runtime lifecycle` check makes it enforceable without changing the `Protect main`
+  ruleset. No owner settings action is required, and no administrator bypass is used or needed.
+  If a dedicated `Academy enrolment runtime` check is ever wanted, adding it to the ruleset is a
+  separate owner action and must not be replaced by a bypass; this PR does not request it.
   The `booking-stress-runtime` job provisions a disposable stack with
   `platform/runtime/bin/reset-disposable.sh`, then runs
   `platform/runtime/bin/run-booking-engine-stress.sh`: scenarios A–G plus the 2–100 worker

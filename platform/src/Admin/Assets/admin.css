@@ -6031,3 +6031,31 @@ body.dzn-admin-page .dzn-coordination a.button-primary:focus-visible {
 #app-icon input[type="file"] {
   max-inline-size: 100%;
 }
+
+/* Read-only record diagnostics: one exact Class or Term. */
+.dzn-record-diagnostics { max-width: 1180px; }
+.dzn-record-diagnostics__return { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-block: 12px; }
+.dzn-record-diagnostics__summary { border-inline-start: 4px solid var(--dzn-teal, #0d6b63); }
+.dzn-record-diagnostics__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-block: 12px; }
+.dzn-record-diagnostics__card { display: grid; gap: 3px; padding: 12px 14px; border: 1px solid var(--dzn-border, #dcdcde); border-radius: 8px; background: #fff; }
+.dzn-record-diagnostics__card > span { color: var(--dzn-muted, #646970); font-size: 11px; letter-spacing: .05em; text-transform: uppercase; }
+.dzn-record-diagnostics__card > strong { color: var(--dzn-text, #1d2327); line-height: 1.35; }
+.dzn-record-diagnostics__card > small { color: var(--dzn-muted, #646970); }
+.dzn-record-diagnostics__sections { display: grid; gap: 10px; }
+.dzn-record-diagnostics__findings { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.dzn-record-diagnostics__finding { padding: 12px 14px; border: 1px solid var(--dzn-border, #dcdcde); border-radius: 8px; background: #fff; }
+.dzn-record-diagnostics__finding--critical { border-inline-start: 4px solid #b32d2e; }
+.dzn-record-diagnostics__finding--warning { border-inline-start: 4px solid #b26b00; }
+.dzn-record-diagnostics__finding--info { border-inline-start: 4px solid var(--dzn-teal, #0d6b63); }
+.dzn-record-diagnostics__finding p { margin: 6px 0 0; color: #3c434a; }
+.dzn-record-diagnostics__facts { display: grid; grid-template-columns: minmax(180px, 0.45fr) 1fr; gap: 6px 16px; margin-block: 10px; }
+.dzn-record-diagnostics__facts dt { color: var(--dzn-muted, #646970); font-weight: 600; }
+.dzn-record-diagnostics__facts dd { margin: 0; overflow-wrap: anywhere; }
+.dzn-record-diagnostics__related { display: grid; gap: 8px; margin: 0; padding-inline-start: 18px; }
+.dzn-record-diagnostics__tag { display: inline-block; margin-inline-start: 6px; padding: 1px 6px; border-radius: 999px; background: #f0f0f1; color: #50575e; font-size: 10px; font-weight: 600; }
+.dzn-record-diagnostics__unavailable { padding: 10px 12px; border-inline-start: 4px solid #b32d2e; background: #fcf0f1; }
+.dzn-record-diagnostics__pager { display: flex; gap: 8px; }
+@media (max-width: 782px) {
+  .dzn-record-diagnostics__facts { grid-template-columns: 1fr; gap: 2px; }
+  .dzn-record-diagnostics__facts dd { margin-block-end: 8px; }
+}

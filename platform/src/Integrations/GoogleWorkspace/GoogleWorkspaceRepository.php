@@ -428,6 +428,7 @@ final class GoogleWorkspaceRepository {
         $out=array('recorded'=>false,'complete'=>true,'starts'=>array());
         if($requestId<1)return $out;
         $rows=$wpdb->get_col($wpdb->prepare("SELECT safe_detail FROM {$this->p}platform_audit_events WHERE aggregate_type='booking_request' AND aggregate_id=%d AND event_type='booking_request.intro_rescheduled' ORDER BY id",$requestId));
+        if($wpdb->last_error!=='')return array('recorded'=>true,'complete'=>false,'starts'=>array());
         $rows=is_array($rows)?$rows:array();
         $out['recorded']=$rows!==array();
         $starts=array();

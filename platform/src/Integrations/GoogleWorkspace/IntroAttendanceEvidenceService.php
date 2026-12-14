@@ -429,7 +429,8 @@ final class IntroAttendanceEvidenceService {
               ORDER BY id",
             ...array_values($ids)
         ));
-        if(!is_array($rows))return array();
+        if($wpdb->last_error!=='')return $this->unreadableHistories($ids);
+        if(!is_array($rows))return $this->unreadableHistories($ids);
         $this->assertQueryClean($wpdb);
         $map=array();
         foreach($rows as $row){
@@ -448,6 +449,13 @@ final class IntroAttendanceEvidenceService {
             $map[$requestId]['starts']=array_values($starts);
             if($map[$requestId]['starts']===array())$map[$requestId]['complete']=false;
         }
+        return $map;
+    }
+
+    /** A failed audit read is never "no reschedule"; it must disable every requested binding. */
+    private function unreadableHistories(array $ids):array{
+        $map=array();
+        foreach($ids as $id)$map[(int)$id]=array('recorded'=>true,'complete'=>false,'starts'=>array());
         return $map;
     }
 

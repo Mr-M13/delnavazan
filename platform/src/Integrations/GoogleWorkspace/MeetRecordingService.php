@@ -98,6 +98,16 @@ final class MeetRecordingService {
     }
 
     public function upsertConferenceRecord(object $classroom,array $record):object{
+        // Publication must use the same occurrence that selection saw. A reschedule that
+        // committed in between invalidates the selection rather than repointing the classroom.
+        $current=$this->repository->classroom((int)$classroom->id);
+        if(!$current
+            ||(int)$current->version!==(int)$classroom->version
+            ||(string)$current->starts_at_utc!==(string)$classroom->starts_at_utc
+            ||(string)$current->ends_at_utc!==(string)$classroom->ends_at_utc){
+            throw new \RuntimeException('meet_classroom_occurrence_changed');
+        }
+        $classroom=$current;
         $name=GoogleWorkspaceClassroomRule::conferenceRecordName((string)($record['name']??''));
         $existing=$this->repository->conferenceRecordByName($name);
         if($existing)return $existing;
@@ -121,7 +131,8 @@ final class MeetRecordingService {
             'confirmation_version'=>$occurrenceVersion>0?$occurrenceVersion:null,
             'discovered_at'=>gmdate('Y-m-d H:i:s'),'created_at'=>gmdate('Y-m-d H:i:s'),
         ));
-        $this->repository->updateClassroom((int)$classroom->id,array('conference_record_name'=>$name,'updated_at'=>gmdate('Y-m-d H:i:s')),array('id'=>(int)$classroom->id));
+        $updated=$this->repository->updateClassroom((int)$classroom->id,array('conference_record_name'=>$name,'updated_at'=>gmdate('Y-m-d H:i:s')),array('version'=>(int)$classroom->version));
+        if($updated!==1)throw new \RuntimeException('meet_classroom_occurrence_changed');
         return $this->repository->conferenceRecordByName($name)?:(object)array('id'=>$id,'conference_record_name'=>$name);
     }
 

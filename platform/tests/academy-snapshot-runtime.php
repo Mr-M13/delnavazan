@@ -1150,6 +1150,55 @@ $settleSplitResult = (new MeetIntroAttendanceService())->settleClassroom($settle
 dzn_snapshot_assert((string) ($settleSplitResult['state'] ?? '') === 'not_eligible', 'separate solo conferences must not settle attendance');
 dzn_snapshot_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_intro_outcomes WHERE booking_request_id=%d", $settleSplitRequest)) === 0, 'separate solo conferences must not create a delivered outcome');
 
+// A failed audit read must never look like "never rescheduled": both the single-request
+// reader and the bulk reader must fail closed for every requested id.
+$auditTable = $p . 'platform_audit_events';
+$auditProbe = $auditTable . '_read_failure_probe';
+$wpdb->query("RENAME TABLE {$auditTable} TO {$auditProbe}");
+$failedHistory = array();
+$failedBulk = array();
+try {
+    $failedHistory = (new \Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceRepository())->introRescheduleHistory($r29);
+    $historyReader = new \ReflectionMethod(\Delnavazan\Platform\Integrations\GoogleWorkspace\IntroAttendanceEvidenceService::class, 'rescheduleHistoriesByRequest');
+    $failedBulk = (array) $historyReader->invoke(new \Delnavazan\Platform\Integrations\GoogleWorkspace\IntroAttendanceEvidenceService(), array($r29));
+} finally {
+    $wpdb->query("RENAME TABLE {$auditProbe} TO {$auditTable}");
+}
+dzn_snapshot_assert(!empty($failedHistory['recorded']) && empty($failedHistory['complete']) && $failedHistory['starts'] === array(), 'a failed audit read must be recorded and incomplete, never "never rescheduled"');
+dzn_snapshot_assert(!empty($failedBulk[$r29]['recorded']) && empty($failedBulk[$r29]['complete']), 'a failed bulk audit read must mark every requested history incomplete');
+
+// A reschedule that commits between selection and publication must not let the old
+// classroom snapshot publish its conference record.
+$staleRow = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}meet_classrooms WHERE id=%d", (int) $replacementClassroom));
+dzn_snapshot_assert(is_object($staleRow), 'stale publication probe needs the replacement classroom');
+$staleSnapshot = (object) array(
+    'id' => (int) $staleRow->id,
+    'version' => (int) $staleRow->version,
+    'starts_at_utc' => (string) $staleRow->starts_at_utc,
+    'ends_at_utc' => (string) $staleRow->ends_at_utc,
+    'booking_confirmation_id' => (int) $staleRow->booking_confirmation_id,
+    'recording_state' => (string) $staleRow->recording_state,
+);
+$staleStart = strtotime((string) $staleRow->starts_at_utc . ' UTC');
+$staleProvider = array(
+    'name' => 'conferenceRecords/stale-probe-' . bin2hex(random_bytes(6)),
+    'startTime' => gmdate('c', $staleStart - 60),
+    'endTime' => gmdate('c', $staleStart + 2100),
+);
+$staleService = new \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetRecordingService();
+$staleService->upsertConferenceRecord($staleSnapshot, $staleProvider);
+$pointerBefore = (string) $wpdb->get_var($wpdb->prepare("SELECT conference_record_name FROM {$p}meet_classrooms WHERE id=%d", (int) $staleRow->id));
+$wpdb->query($wpdb->prepare("UPDATE {$p}meet_classrooms SET version=version+1, starts_at_utc=%s WHERE id=%d", gmdate('Y-m-d H:i:s', $staleStart + 900), (int) $staleRow->id));
+$staleRefused = false;
+try {
+    $staleService->upsertConferenceRecord($staleSnapshot, $staleProvider);
+} catch (\RuntimeException $error) {
+    $staleRefused = $error->getMessage() === 'meet_classroom_occurrence_changed';
+}
+$pointerAfter = (string) $wpdb->get_var($wpdb->prepare("SELECT conference_record_name FROM {$p}meet_classrooms WHERE id=%d", (int) $staleRow->id));
+dzn_snapshot_assert($staleRefused, 'a stale classroom snapshot must be refused at publication');
+dzn_snapshot_assert($pointerAfter === $pointerBefore, 'a stale publication must leave the replacement pointer untouched');
+
 // Migration 094 rehearsal: an existing schema-61 install must add the nullable stamp
 // without losing retained conference rows, and a repeat activation must stay idempotent.
 $migrationConferenceId = (int) $wpdb->get_var("SELECT id FROM {$p}meet_conference_records ORDER BY id LIMIT 1");
@@ -1160,6 +1209,7 @@ update_option('dzn_platform_completed_migrations', $migrationCompleted, false);
 update_option('dzn_platform_schema_version', '61', false);
 Migrator::maybe_upgrade();
 dzn_snapshot_assert((bool) $wpdb->get_row("SHOW COLUMNS FROM {$p}meet_conference_records LIKE 'confirmation_version'"), 'migration 094 must restore the confirmation stamp column');
+dzn_snapshot_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}meet_conference_records WHERE id=%d", $migrationConferenceId)) === 1, 'the existing conference must survive migration 094');
 dzn_snapshot_assert($wpdb->get_var($wpdb->prepare("SELECT confirmation_version FROM {$p}meet_conference_records WHERE id=%d", $migrationConferenceId)) === null, 'an existing conference must survive migration 094 unbound');
 $migrationCompleted = (array) get_option('dzn_platform_completed_migrations', array());
 dzn_snapshot_assert(count(array_keys($migrationCompleted, '094_meet_conference_occurrence_binding', true)) === 1, 'migration 094 must be recorded exactly once');

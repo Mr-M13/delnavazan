@@ -222,6 +222,7 @@ function dzn_snapshot_meet_attendance(int $confirmationId, array $slot, ?array $
     if ($reconcile) {
         $classroomObject = (object) array(
             'id' => $classroom,
+            'version' => 1,
             'booking_confirmation_id' => $confirmationId,
             'starts_at_utc' => $slot['start'],
             'ends_at_utc' => $slot['end'],

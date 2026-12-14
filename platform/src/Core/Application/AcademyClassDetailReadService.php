@@ -63,7 +63,6 @@ final class AcademyClassDetailReadService {
         foreach ($byLesson as $lessonId => $class) {
             $evidenceVersionId = (int) ($class['evidence_schedule_version_id'] ?? $class['schedule_version_id'] ?? 0);
             $classHistorical = !empty($class['schedule_historical']);
-            $lessonUid = (string) ($class['lesson_uid'] ?? '');
             $state = (string) ($class['state'] ?? '');
             $canonical = !empty($class['canonical']);
             $detail = array(
@@ -110,6 +109,7 @@ final class AcademyClassDetailReadService {
                 'recording' => array(
                     'permitted' => $recordingPermitted,
                     'present' => isset($recordings[$lessonId]),
+                    'uid' => '',
                     'state' => '',
                     'label' => '',
                     'duration_ms' => 0,
@@ -216,9 +216,12 @@ final class AcademyClassDetailReadService {
                 $disposition = (string) ($row->disposition_state ?? 'none');
                 $legalHold = (string) ($row->legal_hold_state ?? 'none');
                 $playback = false;
-                if ($lessonUid !== '') {
+                $recordingUid = (string) ($row->uid ?? '');
+                if ($recordingUid !== '') {
                     try {
-                        $descriptor = (new RecordingPlaybackGrantService())->descriptorForLesson($lessonUid);
+                        // The badge follows the exact recording row displayed for this class, not
+                        // whichever recording for the lesson happens to be newest.
+                        $descriptor = (new RecordingPlaybackGrantService())->descriptorForRecording($recordingUid);
                         $playback = !empty($descriptor['available']);
                     } catch (\Throwable) {
                         $detail['unavailable'][] = 'recording';
@@ -227,6 +230,7 @@ final class AcademyClassDetailReadService {
                 $detail['recording'] = array(
                     'permitted' => true,
                     'present' => true,
+                    'uid' => $recordingUid,
                     'state' => (string) ($row->lifecycle_state ?? ''),
                     'label' => self::recordingLabel((string) ($row->lifecycle_state ?? '')),
                     'duration_ms' => (int) ($row->duration_ms ?? 0),

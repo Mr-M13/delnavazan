@@ -19,6 +19,10 @@ $commands = $read('src/Core/Application/AcademyClassCommandService.php');
 $schedule = $read('src/Core/Application/CanonicalLessonScheduleService.php');
 $lessonAuthority = $read('src/Core/Application/CanonicalLessonAuthorityService.php');
 $attendanceAuthority = $read('src/Core/Application/AdminAttendanceConfirmationService.php');
+$intake = $read('src/Core/Application/CanonicalAttendanceIntakeService.php');
+$recordingService = $read('src/Core/Application/Recording/RecordingPlaybackGrantService.php');
+$runtime = $read('tests/academy-enrolment-runtime.php');
+$cancelHold = $read('tests/academy-enrolment-cancel-hold.php');
 $controller = $read('src/Admin/Controller/AcademyTabController.php');
 $view = $read('src/Admin/View/AcademyTabView.php');
 $js = $read('src/Admin/Assets/academy-tab.js');
@@ -85,7 +89,7 @@ $require(str_contains($view, 'renewal_caption'), 'The enrolment row must render 
 // ---------------------------------------------------------------------------
 $require(str_contains($detail, 'CanonicalAttendanceReadService') && str_contains($detail, '->forOccurrence('), 'Attendance must compose the canonical attendance read');
 $require(str_contains($detail, 'CanonicalLessonDeliveryReadService') && str_contains($detail, '->forLesson('), 'Delivery must compose the canonical delivery read');
-$require(str_contains($detail, 'RecordingPlaybackGrantService') && str_contains($detail, '->descriptorForLesson('), 'Recording presentation must compose the read-only playback descriptor');
+$require(str_contains($detail, 'RecordingPlaybackGrantService') && str_contains($detail, '->descriptorForRecording('), 'Recording presentation must compose the read-only playback descriptor for the exact recording');
 $require(!str_contains($detail, 'issueForRecording('), 'A class detail must never issue a playback grant');
 $require(!str_contains($detail, 'insertAccessEvent('), 'A class detail must never write a playback access event');
 $require(!str_contains($detail, 'AdminAttendanceConfirmationService'), 'The read service must not call a write command');
@@ -111,7 +115,7 @@ $require(str_contains($progress, "'Scheduled; attendance is not assumed.'"), 'A 
 // ---------------------------------------------------------------------------
 $require(str_contains($commands, "RESCHEDULE_CAP = 'dzn_manage_canonical_lesson_schedules'"), 'The schedule release capability must be explicit');
 $require(str_contains($commands, 'current_user_can(self::CANCEL_CAP) && current_user_can(self::RESCHEDULE_CAP)'), 'Cancellation must require both capabilities up front');
-$require(str_contains($service, 'self::classActions($authorised, $ended, $scheduleVersionId)') && str_contains($service, "'can_cancel' => \$actions['cancel']"), 'The class action projection must be the single state source for the row');
+$require(str_contains($service, 'self::classActions($authorised, $started, $scheduleVersionId)') && str_contains($service, "'can_cancel' => \$actions['cancel']"), 'The class action projection must be the single state source for the row');
 $require(str_contains($commands, 'repository->begin()') && str_contains($commands, 'repository->commit()') && str_contains($commands, 'repository->rollback()'), 'Class cancellation must own one transaction');
 $require(str_contains($commands, '->releaseWithinTransaction(') && str_contains($commands, '->cancelWithinTransaction('), 'Cancellation must compose the caller-owned release and cancellation');
 $require(str_contains($schedule, 'public function releaseWithinTransaction('), 'The schedule authority must expose a caller-owned release');
@@ -149,11 +153,12 @@ $require(str_contains($service, '$wpdb->prepare('), 'Identifiers and limits must
 // ---------------------------------------------------------------------------
 // 6. Attendance confirmation: exact occurrence end, blank refusal and replay.
 // ---------------------------------------------------------------------------
-$require(str_contains($attendanceAuthority, 'superseded_at') && str_contains($attendanceAuthority, 'applicable_slot'), 'Attendance confirmation must target the exact applicable canonical occurrence');
-$require(str_contains($attendanceAuthority, 'occurrence_not_started') && str_contains($attendanceAuthority, 'occurrence_not_ended'), 'Attendance confirmation must enforce the occurrence start and end before writing a claim');
-$require(strpos($attendanceAuthority, 'occurrence_not_ended') < strpos($attendanceAuthority, '->submitClaim('), 'The occurrence end must be checked before the claim is submitted');
+$require(str_contains($attendanceAuthority, 'v.id=%d AND v.lesson_id=%d') && str_contains($attendanceAuthority, 'canonical_occurrence_required'), 'Attendance confirmation must resolve the exact canonical occurrence identity before intake');
+$require(!str_contains($attendanceAuthority, 'occurrence_not_ended') && str_contains($intake, 'occurrence_not_ended'), 'The occurrence start/end state gate must live in the locked intake guard, not in an unlocked pre-check');
+$require(str_contains($intake, 'applicable_slot') && str_contains($intake, 'superseded_at') && str_contains($intake, 'canonical_lesson_cancelled'), 'The locked staff guard must revalidate applicability, supersession and cancellation');
+$require(strpos($intake, 'if($occurrenceGuard!==null)$occurrenceGuard($lesson,$version);') < strpos($intake, '$case=$this->repository->caseFor($lessonId,$scheduleVersionId,true)'), 'The staff state guard must run under the locks before any attendance case is created');
 $require(str_contains($attendanceAuthority, '$observedAt = $observedInput !== \'\' ? $observedInput : $endsAt;'), 'The observation default must be the stable occurrence end, so a later-second retry sends the same payload');
-$require(str_contains($attendanceAuthority, "'occurrence_not_ended'"), 'The in-progress refusal must be an explicit domain code');
+$require(str_contains($intake, "'occurrence_not_ended'"), 'The in-progress refusal must be an explicit domain code');
 $require(str_contains($commands, "'attendance_evidence_reference_required'"), 'The Academy command must refuse a blank staff evidence reference');
 $require(!str_contains($commands, "'academy-attendance:' . \$lessonId"), 'The Academy command must never synthesise a blank evidence reference');
 $require(str_contains($commands, "hash('sha256', \$reference)"), 'The replay key must bind the staff evidence reference deterministically');
@@ -175,5 +180,35 @@ $require(str_contains($view, "'Absence request'") && str_contains($view, "'Atten
 $require(str_contains($view, "'Calendar'"), 'The class evidence must render the calendar projection');
 $require(str_contains($view, 'dzn-academy-integrity--inline') && str_contains($view, 'No scheduled classes in the current Term.'), 'The all-unscheduled warning must be visible without opening a hidden panel');
 $require(str_contains($css, '.dzn-academy-integrity--inline'), 'The visible integrity warning needs its own style');
+
+
+// ---------------------------------------------------------------------------
+// 8. Locked staff confirmation, end-gated actions and exact playback binding.
+// ---------------------------------------------------------------------------
+$require(str_contains($intake, 'bool $staffConfirmation=false'), 'Staff confirmation must be an explicit intake mode, leaving generic historical intake unchanged');
+$require(str_contains($intake, 'assertStaffConfirmationOccurrence'), 'Staff confirmation must revalidate the exact occurrence under the intake locks');
+$require(str_contains($intake, 'if($occurrenceGuard!==null)$occurrenceGuard($lesson,$version);'), 'The staff occurrence guard must run under the occurrence locks');
+$require(strpos($intake, 'if($occurrenceGuard!==null)$occurrenceGuard') < strpos($intake, '$case=$this->repository->caseFor($lessonId,$scheduleVersionId,true)'), 'The guard must run before a case is created');
+$require(str_contains($attendanceAuthority, "':claim', true"), 'The staff confirmation authority must request the locked staff guard');
+$require(str_contains($intake, "throw new \InvalidArgumentException('stale_schedule_version')") && str_contains($intake, "throw new \InvalidArgumentException('occurrence_not_started')") && str_contains($intake, "throw new \InvalidArgumentException('occurrence_not_ended')"), 'The locked guard must refuse a released, future or in-progress occurrence');
+$require(str_contains($intake, 'if($this->repository->command($digest)!==null)return;') && strpos($intake, 'if($this->repository->command($digest)!==null)return;') < strpos($intake, 'assertStaffConfirmationOccurrence'), 'A committed replay must be resolved under the occurrence locks before the staff state guard');
+$require(!str_contains($intake, 'replayExists'), 'The replay exemption must live under the transaction, not in an unlocked pre-check');
+
+$require(str_contains($runtime, 'proc_open') && str_contains($runtime, 'academy-enrolment-cancel-hold.php'), 'The runtime must include the two-connection cancellation-first regression');
+$require(str_contains($runtime, 'raceElapsed') && str_contains($runtime, 'emptyAttendance'), 'The lost-race confirmation must prove the lock wait and leave no attendance rows');
+$require(str_contains($cancelHold, 'releaseWithinTransaction') && str_contains($cancelHold, 'cancelWithinTransaction') && str_contains($cancelHold, 'file_put_contents($lockedFile'), 'The child must hold the real cancellation locks before the competing confirmation');
+$require(str_contains($cancelHold, 'DZN_ACADEMY_CANCEL_HOLD') && str_contains($cancelHold, 'wp_get_environment_type()'), 'The child helper must be disposable-runtime only');
+
+$require(str_contains($service, "'can_change_attendance' =>") && str_contains($service, '$occurrenceEnded'), 'Attendance confirmation must be gated on the occurrence end');
+$require(str_contains($service, "'can_absent' =>") && str_contains($service, '$occurrenceEnded'), 'Mark as Absence must be gated on the occurrence end');
+$require(str_contains($service, 'self::classActions($authorised, $started, $scheduleVersionId)'), 'Reschedule timing must stay start-based and separate');
+$require(str_contains($service, "'in_progress' => 'In progress'") && str_contains($service, '$endsAtUtc <= $now'), 'The Awaiting outcome state must be end-based and an in-progress state must exist');
+$require(str_contains($progress, "'in_progress' => 'In progress'") && str_contains($progress, '$starts <= $now && ($ends ==='), 'The term-progress indicator must not call an in-progress class awaiting');
+$require(str_contains($css, '.dzn-academy-session--in_progress') && str_contains($css, '.dzn-academy-badge--in_progress'), 'The in-progress state needs its own styles');
+$require(str_contains($view, "'in_progress' => '▶'") && str_contains($view, 'dzn-academy-session--' . "' . esc_attr(\$status)"), 'The in-progress session indicator needs a visible, distinct mark');
+
+$require(str_contains($recordingService, 'public function descriptorForRecording(') && str_contains($recordingService, 'descriptorForRow('), 'Playback status must be resolvable for one exact recording');
+$require(str_contains($detail, 'descriptorForRecording($recordingUid)') && str_contains($detail, "'uid' => \$recordingUid"), 'The class detail must bind playback to the displayed recording UID');
+$require(str_contains($runtime, 'currentRecordingUid') && str_contains($runtime, 'descriptorForLesson($l5LessonUid)'), 'The two-recording regression must prove the badge follows the displayed recording, not the lesson latest');
 
 echo "Academy enrolment contract passed\n";

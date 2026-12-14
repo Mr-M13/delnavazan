@@ -25,6 +25,7 @@ final class AcademyTermProgress {
     /** Display order also reads as a severity order in the accessible legend. */
     public const STATUS_LABELS = array(
         'completed' => 'Completed',
+        'in_progress' => 'In progress',
         'awaiting' => 'Awaiting outcome',
         'cancelled' => 'Cancelled',
         'absent' => 'Absent',
@@ -234,10 +235,13 @@ final class AcademyTermProgress {
         } elseif (!$funded) {
             $status = 'not_funded';
             $detail = 'This session is above the funded allowance for the Term.';
+        } elseif ($starts !== '' && $starts <= $now && ($ends === '' || $ends > $now)) {
+            $status = 'in_progress';
+            $detail = 'The class has started and has not ended; attendance is not assumed.';
         } elseif ($rescheduled) {
             $status = 'rescheduled';
             $detail = 'This class was moved; the current occurrence is the authoritative time.';
-        } elseif ($starts !== '' && $starts < $now) {
+        } elseif (($ends !== '' && $ends <= $now)) {
             $status = 'awaiting';
             $detail = 'The class has ended and no attendance outcome is recorded yet.';
         } else {

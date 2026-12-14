@@ -29,14 +29,14 @@ final class AdminAttendanceConfirmationService {
         $key = trim($rawKey);
         if ($key === '') throw new \InvalidArgumentException('attendance_command_key_required');
 
-        // Refuse anything that is not the exact applicable canonical occurrence before the claim
-        // is committed. The claim is separate durable evidence, so a future or in-progress class
-        // must be refused here: submitClaim() would otherwise commit a case and the later
-        // adjudication would leave a misleading pending case behind.
+        // Resolve the exact occurrence identity this staff evidence names. The mutable state gate
+        // (applicable, started, ended, not cancelled) is deliberately not read here: it is
+        // revalidated inside the intake transaction under the canonical occurrence locks, before
+        // any case or claim exists. A successful replay therefore converges even if the occurrence
+        // changed after the original command committed.
         global $wpdb;
         $schedule = $wpdb->get_row($wpdb->prepare(
-            "SELECT v.applicable_slot,v.superseded_at,v.starts_at_utc,v.ends_at_utc,
-                    l.record_model AS lesson_model,l.archived_at
+            "SELECT v.ends_at_utc,l.record_model AS lesson_model
                FROM {$wpdb->prefix}dzn_canonical_lesson_schedule_versions v
                INNER JOIN {$wpdb->prefix}dzn_lessons l ON l.id=v.lesson_id
               WHERE v.id=%d AND v.lesson_id=%d
@@ -45,18 +45,11 @@ final class AdminAttendanceConfirmationService {
             $lessonId
         ));
         if (!$schedule) throw new \InvalidArgumentException('canonical_occurrence_required');
-        if ((string) ($schedule->lesson_model ?? '') !== 'canonical_term_lesson_v1' || $schedule->archived_at !== null) {
+        if ((string) ($schedule->lesson_model ?? '') !== 'canonical_term_lesson_v1') {
             throw new \InvalidArgumentException('canonical_occurrence_required');
         }
-        if ((int) ($schedule->applicable_slot ?? 0) !== 1 || $schedule->superseded_at !== null) {
-            throw new \InvalidArgumentException('stale_schedule_version');
-        }
-        $startsAt = trim((string) ($schedule->starts_at_utc ?? ''));
         $endsAt = trim((string) ($schedule->ends_at_utc ?? ''));
-        if ($startsAt === '' || $endsAt === '') throw new \InvalidArgumentException('canonical_occurrence_required');
-        $now = gmdate('Y-m-d H:i:s');
-        if ($startsAt > $now) throw new \InvalidArgumentException('occurrence_not_started');
-        if ($endsAt > $now) throw new \InvalidArgumentException('occurrence_not_ended');
+        if ($endsAt === '') throw new \InvalidArgumentException('canonical_occurrence_required');
 
         // The default observation instant is the occurrence end, a stable canonical fact. A retry
         // after a lost response therefore sends the same canonical payload and replays the claim
@@ -70,7 +63,7 @@ final class AdminAttendanceConfirmationService {
             'observed_at' => $observedAt,
             'reason_code' => 'administrator_attendance_confirmation',
             'evidence_reference' => $reference,
-        ), $key . ':claim');
+        ), $key . ':claim', true);
 
         $repository = new CanonicalAttendanceRepository();
         $case = $repository->caseFor($lessonId, $scheduleVersionId, true);

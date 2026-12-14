@@ -11,9 +11,14 @@
  *  - current-Term-only class detail with legacy readability;
  *  - one class per lesson when both schedule truths exist, with canonical preference;
  *  - a stray unscheduled lesson is an integrity warning, not a class;
- *  - the 12-session progress composition includes completed, absent, cancelled, awaiting and
- *    rescheduled statuses;
+ *  - the 12-session progress composition includes completed, in-progress, absent, cancelled,
+ *    awaiting and rescheduled statuses;
  *  - attendance source and recording permission are composed with their capabilities;
+ *  - staff confirmation revalidates the exact applicable, ended occurrence under the canonical
+ *    locks, and a two-connection cancellation-first race leaves no case, evidence, decision or
+ *    command while a successful later-second retry replays;
+ *  - playback status follows the exact displayed recording when two recordings exist for one
+ *    lesson;
  *  - class cancellation is atomic, version-validated and safely retryable;
  *  - a refused reschedule leaves the original schedule version applicable.
  */
@@ -239,15 +244,15 @@ function dzn_enrolment_outcome(int $lessonId, int $enrolmentId, int $termId, int
         'recorded_at' => $now, 'recorded_by' => 1, 'created_at' => $now, 'created_by' => 1,
     ));
 }
-function dzn_enrolment_recording(int $lessonId, int $versionId, string $versionUid, int $teacherId, int $studentId, int $durationMs): int {
+function dzn_enrolment_recording(int $lessonId, int $versionId, string $versionUid, int $teacherId, int $studentId, int $durationMs, string $state = 'archived', string $disposition = 'none'): int {
     $now = gmdate('Y-m-d H:i:s');
     return dzn_enrolment_insert('recordings', array(
         'uid' => dzn_enrolment_uid('recording'), 'lesson_id' => $lessonId, 'schedule_version_id' => $versionId,
         'schedule_version_uid' => $versionUid, 'teacher_id' => $teacherId, 'student_id' => $studentId,
         'teacher_uid' => dzn_enrolment_uid('teacher-owner'), 'student_uid' => dzn_enrolment_uid('student-owner'),
         'authorisation_evidence_id' => 1, 'authorisation_digest' => dzn_enrolment_hash('recording-auth'),
-        'lifecycle_state' => 'archived', 'media_format' => 'mp4', 'duration_ms' => $durationMs,
-        'disposition_state' => 'none', 'legal_hold_state' => 'none', 'version' => 1,
+        'lifecycle_state' => $state, 'media_format' => 'mp4', 'duration_ms' => $durationMs,
+        'disposition_state' => $disposition, 'legal_hold_state' => 'none', 'version' => 1,
         'created_at' => $now, 'updated_at' => $now,
     ));
 }
@@ -654,6 +659,78 @@ dzn_enrolment_assert($afterReplay === $beforeReplay, 'A later-second replay must
 dzn_enrolment_assert($afterReplay['evidence'] === 1, 'A later-second replay must leave exactly one claim');
 
 // ---------------------------------------------------------------------------
+// Two-connection cancellation-first staff confirmation.
+// ---------------------------------------------------------------------------
+$e7 = dzn_enrolment_enrolment(7, 7, 'canonical_student_course_v1', 'current', 1);
+$a7 = dzn_enrolment_assignment($e7);
+$t7 = dzn_enrolment_term($e7, 1, 'current', 1);
+$lRace = dzn_enrolment_lesson($t7, $e7, $a7, 1, 'authorised');
+$raceSlot = dzn_enrolment_slot_from(time() - 3600);
+$sRace = dzn_enrolment_schedule($lRace, $e7, $t7, $a7, $raceSlot, 1, 1, null, null);
+dzn_enrolment_lifecycle($lRace, 'authorised', 'canonical_standard_issued', 1, $now);
+dzn_enrolment_schedule_event($lRace, 1, 'scheduled', null, $sRace['id'], $sRace['created_at']);
+dzn_enrolment_assert($attendanceCounts($lRace) === $emptyAttendance, 'The cancellation-first fixture starts with no attendance rows');
+
+dzn_enrolment_assert(function_exists('proc_open'), 'The two-connection regression requires proc_open');
+$raceDir = rtrim(sys_get_temp_dir(), '/') . '/dzn-academy-cancel-hold-' . bin2hex(random_bytes(6));
+dzn_enrolment_assert(mkdir($raceDir, 0700, true), 'The cancellation-hold fixture directory must be creatable');
+$raceLocked = $raceDir . '/locked';
+$raceStarted = $raceDir . '/started';
+$raceErrorFile = $raceDir . '/child-error';
+$childEnv = getenv();
+if (!is_array($childEnv)) $childEnv = array();
+$childEnv = array_merge($childEnv, array(
+    'DZN_ACADEMY_CANCEL_HOLD' => 'authority',
+    'DZN_WP_ROOT' => ABSPATH,
+    'DZN_CHILD_LESSON' => (string) $lRace,
+    'DZN_CHILD_VERSION' => (string) $sRace['id'],
+    'DZN_CHILD_LOCKED' => $raceLocked,
+    'DZN_CHILD_STARTED' => $raceStarted,
+    'DZN_CHILD_ERROR' => $raceErrorFile,
+    'DZN_CHILD_KEY' => 'academy-race-' . $nowTs,
+    'DZN_CHILD_REFERENCE' => 'academy race cancellation',
+));
+$child = proc_open(array(PHP_BINARY, __DIR__ . '/academy-enrolment-cancel-hold.php'), array(
+    1 => array('pipe', 'w'),
+    2 => array('pipe', 'w'),
+), $childPipes, null, $childEnv);
+dzn_enrolment_assert(is_resource($child), 'The cancellation-hold child process must start');
+$deadline = microtime(true) + 20.0;
+while (!is_file($raceLocked) && microtime(true) < $deadline) usleep(50000);
+dzn_enrolment_assert(is_file($raceLocked), 'The cancellation child must hold the canonical locks');
+file_put_contents($raceStarted, 'started');
+
+$raceRefusal = null;
+$raceStartedAt = microtime(true);
+try {
+    (new AdminAttendanceConfirmationService())->confirm($lRace, (int) $sRace['id'], array(
+        'evidence_reference' => 'academy race staff confirmation',
+        'evidence_channel' => 'staff_record',
+    ), 'academy-race-confirm-' . $nowTs);
+} catch (Throwable $error) {
+    $raceRefusal = $error->getMessage();
+}
+$raceElapsed = microtime(true) - $raceStartedAt;
+$childStdout = stream_get_contents($childPipes[1]);
+$childStderr = stream_get_contents($childPipes[2]);
+fclose($childPipes[1]);
+fclose($childPipes[2]);
+$childExit = proc_close($child);
+$childError = is_file($raceErrorFile) ? trim((string) file_get_contents($raceErrorFile)) : '';
+@unlink($raceLocked);
+@unlink($raceStarted);
+@unlink($raceErrorFile);
+@rmdir($raceDir);
+
+dzn_enrolment_assert($childExit === 0 && $childError === '', 'The cancellation child must commit cleanly: ' . $childError . ' ' . trim($childStderr));
+dzn_enrolment_assert($raceRefusal !== null, 'A staff confirmation that loses the cancellation race must be refused');
+dzn_enrolment_assert(in_array($raceRefusal, array('stale_schedule_version', 'canonical_lesson_cancelled'), true), 'The lost-race confirmation must be refused by the canonical occurrence guard, got ' . $raceRefusal);
+dzn_enrolment_assert($raceElapsed >= 1.5, 'The competing confirmation must reach the contested lock, elapsed=' . $raceElapsed);
+dzn_enrolment_assert($attendanceCounts($lRace) === $emptyAttendance, 'A refused lost-race confirmation must leave no attendance case, evidence, decision or command');
+dzn_enrolment_assert((string) $wpdb->get_var($wpdb->prepare("SELECT lifecycle_state FROM {$p}lessons WHERE id=%d", $lRace)) === 'cancelled', 'The cancellation child must commit the lesson cancellation');
+dzn_enrolment_assert((string) $wpdb->get_var($wpdb->prepare("SELECT applicable_slot FROM {$p}canonical_lesson_schedule_versions WHERE id=%d", (int) $sRace['id'])) !== '1', 'The cancellation child must commit the schedule release');
+
+// ---------------------------------------------------------------------------
 // Class evidence: canonical-first next class, exact version binding and labels.
 // ---------------------------------------------------------------------------
 // A canonical applicable occurrence in the past must not fall through to a future legacy row.
@@ -673,13 +750,38 @@ $t6 = dzn_enrolment_term($e6, 1, 'current', 1);
 $l6unscheduled = dzn_enrolment_lesson($t6, $e6, $a6, 1, 'authorised');
 dzn_enrolment_lifecycle($l6unscheduled, 'authorised', 'canonical_standard_issued', 1, $now);
 
-// Current evidence for L5 is bound to its applicable v2. Seed only historical v1 evidence: the
-// detail must label it historical, never present it as current attendance/Meet/recording/calendar.
+// Current evidence for L5 is bound to its applicable v2. The Meet/calendar/attendance evidence is
+// historical v1 (labelled); the recording evidence is the exact v2 recording, and the playback
+// badge must follow that row even though a newer historical recording exists for the lesson.
 $l5v1 = (int) $s5a['id'];
 $l5v1Uid = (string) $s5a['uid'];
 $l5v1Slot = dzn_enrolment_slot(20, '10:00:00');
+$l5v2 = (int) $s5b['id'];
+$l5v2Uid = (string) $s5b['uid'];
 dzn_enrolment_case($l5, $l5v1, $e1, $t, $a1, $l5v1Slot, $pastPolicy, 'ready_for_review');
-dzn_enrolment_recording($l5, $l5v1, $l5v1Uid, 1, 1, 1200000);
+$currentRecordingId = dzn_enrolment_recording($l5, $l5v2, $l5v2Uid, 1, 1, 1800000);
+$currentRecording = $wpdb->get_row($wpdb->prepare("SELECT uid FROM {$p}recordings WHERE id=%d", $currentRecordingId));
+$currentRecordingUid = $currentRecording ? (string) $currentRecording->uid : '';
+dzn_enrolment_assert($currentRecordingUid !== '', 'The current recording fixture must have a UID');
+// The historical recording is newer by id and not a playback candidate. A lesson-level descriptor
+// would pick it; the exact-recording badge must not.
+dzn_enrolment_recording($l5, $l5v1, $l5v1Uid, 1, 1, 1200000, 'quarantined');
+$studentLink = (int) $wpdb->get_var($wpdb->prepare(
+    "SELECT id FROM {$p}student_principal_links WHERE student_id=%d AND wordpress_user_id=%d AND status='active' AND revoked_at IS NULL LIMIT 1",
+    1, 1
+));
+if ($studentLink < 1) {
+    dzn_enrolment_insert('student_principal_links', array(
+        'student_id' => 1, 'wordpress_user_id' => 1, 'status' => 'active', 'link_sequence' => 1,
+        'active_slot' => 1, 'version' => 1, 'verification_basis' => 'runtime_fixture',
+        'evidence_channel' => 'authenticated_platform', 'evidence_reference' => 'academy-enrolment-runtime-link',
+        'evidence_at' => $now, 'linked_at' => $now, 'linked_by' => 1, 'updated_at' => $now, 'updated_by' => 1,
+    ));
+}
+update_option('dzn_recording_service_health', array(
+    'received_at' => time(), 'ready' => true, 'archive_available' => true,
+    'archive_mount_identity' => 'academy-enrolment-runtime', 'archive_free_bytes' => 1073741824,
+));
 dzn_enrolment_meet($l5, $l5v1, $l5v1Slot);
 dzn_enrolment_calendar($l5, $l5v1, $l5v1Slot);
 dzn_enrolment_reschedule_notice($l5, $l5v1, $e1, $t, $a1, $l5v1Slot);
@@ -711,7 +813,12 @@ dzn_enrolment_assert((int) $byId[$e6]['integrity']['stray_unscheduled'] === 1, '
 $e1Classes = array();
 foreach ($byId[$e1]['classes'] as $class) $e1Classes[(int) $class['lesson_id']] = $class;
 $l5detail = (array) ($e1Classes[$l5]['detail'] ?? array());
-dzn_enrolment_assert(!empty($l5detail['recording']['historical']) && (int) $l5detail['recording']['schedule_version_id'] === $l5v1, 'A recording from another version must be labelled historical');
+dzn_enrolment_assert(empty($l5detail['recording']['historical']) && (int) $l5detail['recording']['schedule_version_id'] === $l5v2, 'The current recording must bind to the exact displayed schedule version');
+dzn_enrolment_assert((string) $l5detail['recording']['uid'] === $currentRecordingUid, 'The recording badge must identify the displayed recording');
+dzn_enrolment_assert(!empty($l5detail['recording']['playback_available']), 'The playback badge must follow the exact displayed recording, not a newer historical one');
+$l5LessonUid = (string) $wpdb->get_var($wpdb->prepare("SELECT uid FROM {$p}lessons WHERE id=%d", $l5));
+$lessonLevelDescriptor = (new \Delnavazan\Platform\Core\Application\Recording\RecordingPlaybackGrantService())->descriptorForLesson($l5LessonUid);
+dzn_enrolment_assert(empty($lessonLevelDescriptor['available']), 'The lesson-level descriptor must resolve the newer historical recording and remain unavailable');
 dzn_enrolment_assert(!empty($l5detail['meet']['historical']) && (int) $l5detail['meet']['schedule_version_id'] === $l5v1, 'A Meet room from another version must be labelled historical');
 dzn_enrolment_assert(!empty($l5detail['calendar']['historical']) && (int) $l5detail['calendar']['schedule_version_id'] === $l5v1, 'A calendar projection from another version must be labelled historical');
 dzn_enrolment_assert(!empty($l5detail['attendance']['historical']) && (int) $l5detail['attendance']['schedule_version_id'] === $l5v1, 'Attendance from another version must be labelled historical');
@@ -732,6 +839,17 @@ dzn_enrolment_assert(!empty($l4claims) && !empty($l4claims[0]['is_absence']) && 
 $l8detail = (array) ($e1Classes[$l8]['detail'] ?? array());
 $l8claims = (array) ($l8detail['attendance']['claims'] ?? array());
 dzn_enrolment_assert(!empty($l8claims) && !empty($l8claims[0]['is_confirmation']) && empty($l8claims[0]['is_absence']), 'The administrator attendance claim must remain an attendance confirmation');
+
+$l4Class = (array) ($e1Classes[$l4] ?? array());
+dzn_enrolment_assert((string) ($l4Class['status_key'] ?? '') === 'awaiting_outcome', 'An ended class without an outcome must be awaiting an outcome');
+dzn_enrolment_assert(!empty($l4Class['can_absent']) && !empty($l4Class['can_change_attendance']) && empty($l4Class['can_reschedule']), 'An ended class may take attendance actions but not be rescheduled');
+$l7Class = (array) ($e1Classes[$l7] ?? array());
+dzn_enrolment_assert((string) ($l7Class['status_key'] ?? '') === 'scheduled' && !empty($l7Class['can_reschedule']) && empty($l7Class['can_change_attendance']), 'A future class may be rescheduled but not take attendance actions');
+$e4Classes = array();
+foreach ((array) ($byId[$e4]['classes'] ?? array()) as $class) $e4Classes[(int) $class['lesson_id']] = $class;
+$progressClass = (array) ($e4Classes[$lProgress] ?? array());
+dzn_enrolment_assert((string) ($progressClass['status_key'] ?? '') === 'in_progress', 'A started, not-ended class must be in progress, not awaiting an outcome');
+dzn_enrolment_assert(empty($progressClass['can_absent']) && empty($progressClass['can_change_attendance']) && empty($progressClass['can_reschedule']), 'An in-progress class must not offer attendance actions or a reschedule');
 
 // ---------------------------------------------------------------------------
 // Atomic cancellation: stale version, rollback after release, retry, capability.

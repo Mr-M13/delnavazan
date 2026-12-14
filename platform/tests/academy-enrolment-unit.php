@@ -51,7 +51,7 @@ $slot = static function (array $progress, int $index): array {
 };
 
 $statuses = array_keys(AcademyTermProgress::STATUS_LABELS);
-foreach (array('completed', 'awaiting', 'cancelled', 'absent', 'rescheduled', 'not_funded', 'scheduled', 'not_scheduled') as $requiredStatus) {
+foreach (array('completed', 'in_progress', 'awaiting', 'cancelled', 'absent', 'rescheduled', 'not_funded', 'scheduled', 'not_scheduled') as $requiredStatus) {
     $require(in_array($requiredStatus, $statuses, true), 'Missing status label: ' . $requiredStatus);
 }
 
@@ -60,7 +60,7 @@ $progress = $compose(array(
     $lesson(array('lesson_id' => 2, 'sequence' => 2, 'state' => 'completed')),
     $lesson(array('lesson_id' => 3, 'sequence' => 3, 'state' => 'completed', 'outcome_code' => 'student_no_show')),
     $lesson(array('lesson_id' => 4, 'sequence' => 4, 'state' => 'cancelled')),
-    $lesson(array('lesson_id' => 5, 'sequence' => 5, 'state' => 'authorised', 'starts_at_utc' => $past)),
+    $lesson(array('lesson_id' => 5, 'sequence' => 5, 'state' => 'authorised', 'starts_at_utc' => $past, 'ends_at_utc' => '2026-12-10 10:45:00')),
     $lesson(array('lesson_id' => 6, 'sequence' => 6, 'version_count' => 2)),
     $lesson(array('lesson_id' => 7, 'sequence' => 7, 'state' => 'completed', 'outcome_code' => 'delivered')),
     $lesson(array('lesson_id' => 8, 'sequence' => 8)),
@@ -80,6 +80,25 @@ $require($progress['counts']['completed'] === 3, 'Completed counts must include 
 $require($progress['counts']['absent'] === 1, 'Absent must be counted separately');
 $require($progress['counts']['awaiting'] === 1, 'Awaiting must be counted');
 $require($progress['counts']['rescheduled'] === 1, 'Rescheduled must be counted');
+$require($progress['counts']['in_progress'] === 0, 'The ended fixtures must not be in progress');
+
+$inProgress = $compose(array($lesson(array(
+    'lesson_id' => 51,
+    'sequence' => 1,
+    'state' => 'authorised',
+    'starts_at_utc' => '2026-12-14 08:50:00',
+    'ends_at_utc' => '2026-12-14 09:35:00',
+))));
+$require($slot($inProgress, 1)['status'] === 'in_progress', 'A class that has started and not ended is in progress, not awaiting an outcome');
+$require($slot($inProgress, 1)['detail'] !== '' && str_contains($slot($inProgress, 1)['aria'], 'In progress'), 'The in-progress indicator must carry its accessible label');
+$noEnd = $compose(array($lesson(array(
+    'lesson_id' => 52,
+    'sequence' => 1,
+    'state' => 'authorised',
+    'starts_at_utc' => '2026-12-14 08:50:00',
+    'ends_at_utc' => '',
+))));
+$require($slot($noEnd, 1)['status'] === 'in_progress', 'A started class without a recorded end is never called awaiting merely because its start passed');
 $require($progress['completed_lessons'] === 4, 'The row count must use the same composition and include a completed lifecycle whatever the delivery outcome');
 
 // The funding boundary is a cap, never a prediction: sessions 11 and 12 have no lesson and

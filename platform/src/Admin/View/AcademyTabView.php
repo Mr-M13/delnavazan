@@ -1542,6 +1542,7 @@ TXT;
                 $aria = (string) ($slot['aria'] ?? '');
                 $mark = match ($status) {
                     'completed' => '✓',
+                    'in_progress' => '▶',
                     'awaiting' => '!',
                     'cancelled' => '×',
                     'absent' => 'A',

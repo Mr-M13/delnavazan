@@ -5828,6 +5828,7 @@ body.dzn-admin-page .dzn-coordination a.button-primary:focus-visible {
 .dzn-academy-badge--awaiting_outcome { background: var(--dzn-surface-alt); color: #5a4b33; border-color: var(--dzn-border); }
 .dzn-academy-badge--delivered { background: #eef1ee; color: #43524a; border-color: #d7ded8; }
 .dzn-academy-badge--completed { background: #ecfdf5; color: #065f46; border-color: #a7f3d0; }
+.dzn-academy-badge--in_progress { background: #ecfeff; color: #0e7490; border-color: #67e8f9; }
 .dzn-academy-badge--absent { background: var(--dzn-accent-soft); color: #7a2a32; border-color: #eecdd0; }
 .dzn-academy-badge--recorded { background: #e8f2fb; color: var(--dzn-blue); border-color: #c6dcef; }
 .dzn-academy-badge--account-active,
@@ -5881,6 +5882,7 @@ body.dzn-admin-page .dzn-coordination a.button-primary:focus-visible {
 .dzn-academy-progress { display: grid; grid-template-columns: repeat(6, 1.4rem); gap: 4px; justify-content: start; }
 .dzn-academy-session { display: inline-flex; align-items: center; justify-content: center; width: 1.4rem; height: 1.4rem; border: 1px solid var(--dzn-border); border-radius: 50%; font-size: 11px; font-weight: 800; line-height: 1; }
 .dzn-academy-session--completed { background: #ecfdf5; color: #065f46; border-color: #a7f3d0; }
+.dzn-academy-session--in_progress { background: #ecfeff; color: #0e7490; border-color: #67e8f9; }
 .dzn-academy-session--awaiting { background: #fffbeb; color: #92400e; border-color: #fcd34d; border-style: dashed; }
 .dzn-academy-session--cancelled { background: #fef2f2; color: #991b1b; border-color: #fca5a5; }
 .dzn-academy-session--absent { background: #fff7ed; color: #9a3412; border-color: #fdba74; border-width: 2px; }

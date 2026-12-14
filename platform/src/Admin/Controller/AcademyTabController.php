@@ -88,6 +88,7 @@ final class AcademyTabController {
         'attendance_command_key_required' => 'The attendance form expired. Reload the Academy tab and try again.',
         'canonical_attendance_case_required' => 'No attendance case exists for this class yet, so attendance cannot be confirmed from here.',
         'canonical_attendance_integrity_conflict' => 'The attendance evidence for this class is incomplete or inconsistent, so it was not confirmed.',
+        'canonical_lesson_cancelled' => 'The class was cancelled, so attendance cannot be confirmed.',
         'lesson_completed_reconciliation_required' => 'The class is already completed; a delivered outcome needs the reconciliation path.',
         'stale_schedule_version' => 'The class schedule changed while you were looking at it. Reload the Academy tab and try again.',
         'lesson_not_schedulable' => 'This class cannot be rescheduled in its current state.',

@@ -1510,8 +1510,11 @@ final class AcademyTabReadService {
             $attendance = (string) ($row->attendance_state ?? '');
             $canonical = (string) ($row->record_model ?? '') === 'canonical_term_lesson_v1';
             $authorised = $canonical && $state === 'authorised';
-            $ended = $starts !== '' && $starts < $now;
-            $statusKey = self::classStatus($state, $attendance, $outcome, $starts, $now);
+            // Reschedule timing is start-based. Attendance actions and the "Awaiting outcome"
+            // state are end-based; a class that has started but not ended is in progress.
+            $started = $starts !== '' && $starts < $now;
+            $occurrenceEnded = $ends !== '' && $ends <= $now;
+            $statusKey = self::classStatus($state, $attendance, $outcome, $starts, $ends, $now);
             // The action version is the authority the command may act on: the canonical applicable
             // version for a canonical lesson, or the current legacy pointer for a legacy lesson.
             // A historical version is never actionable.
@@ -1526,7 +1529,7 @@ final class AcademyTabReadService {
             if ($evidenceScheduleVersionId < 1) $evidenceScheduleVersionId = (int) ($row->legacy_schedule_version_id ?? 0);
             if ($evidenceScheduleVersionId < 1) $evidenceScheduleVersionId = (int) ($row->legacy_latest_version_id ?? 0);
             $scheduleHistorical = $evidenceScheduleVersionId > 0 && $scheduleVersionId < 1;
-            $actions = self::classActions($authorised, $ended, $scheduleVersionId);
+            $actions = self::classActions($authorised, $started, $scheduleVersionId);
             $classes[$enrolmentId][] = array(
                 'lesson_id' => (int) $row->id,
                 'lesson_uid' => (string) ($row->lesson_uid ?? ''),
@@ -1556,10 +1559,10 @@ final class AcademyTabReadService {
                 'attendance_case_version' => (int) ($row->attendance_case_version ?? 0),
                 'status_key' => $statusKey,
                 'status_label' => self::classStatusLabel($statusKey),
-                'can_absent' => $actions['absent'],
+                'can_absent' => $actions['absent'] && $occurrenceEnded,
                 'can_cancel' => $actions['cancel'],
                 'can_reschedule' => $actions['reschedule'],
-                'can_change_attendance' => $canAttendance && $authorised && $ended && $scheduleVersionId > 0,
+                'can_change_attendance' => $canAttendance && $authorised && $occurrenceEnded && $scheduleVersionId > 0,
             );
         }
         return array('classes' => $classes, 'integrity' => $integrity);
@@ -1582,24 +1585,27 @@ final class AcademyTabReadService {
      *
      * Cancel and Change time both act on one applicable schedule version, so they are offered only
      * when the row carries it. An authorised canonical class without one is an integrity
-     * exception to investigate, not a cancellable or movable row.
+     * exception to investigate, not a cancellable or movable row. Reschedule is start-based;
+     * attendance actions are end-gated by the caller, because a class that has started but not
+     * ended is still in progress.
      *
      * @return array{absent:bool,cancel:bool,reschedule:bool}
      */
-    public static function classActions(bool $authorised, bool $ended, int $scheduleVersionId): array {
+    public static function classActions(bool $authorised, bool $started, int $scheduleVersionId): array {
         return array(
-            'absent' => $authorised && $ended,
+            'absent' => $authorised && $started,
             'cancel' => $authorised && $scheduleVersionId > 0,
-            'reschedule' => $authorised && !$ended && $scheduleVersionId > 0,
+            'reschedule' => $authorised && !$started && $scheduleVersionId > 0,
         );
     }
 
     /** One class status key, shared by the label and the row styling. */
-    private static function classStatus(string $state, string $attendance, string $outcome, string $startsAtUtc, string $now): string {
+    private static function classStatus(string $state, string $attendance, string $outcome, string $startsAtUtc, string $endsAtUtc, string $now): string {
         if ($state === 'cancelled') return 'cancelled';
         if ($state === 'completed') return $attendance === 'student_absent' || $outcome === 'student_no_show' ? 'absent' : 'completed';
         if ($attendance !== '' || $outcome !== '') return $attendance === 'student_absent' ? 'absent' : 'recorded';
-        if ($startsAtUtc !== '' && $startsAtUtc < $now) return 'awaiting_outcome';
+        if ($endsAtUtc !== '' && $endsAtUtc <= $now) return 'awaiting_outcome';
+        if ($startsAtUtc !== '' && $startsAtUtc <= $now) return 'in_progress';
         return 'scheduled';
     }
 
@@ -1609,6 +1615,7 @@ final class AcademyTabReadService {
             'absent' => 'Absent',
             'cancelled' => 'Cancelled',
             'recorded' => 'Delivered outcome recorded',
+            'in_progress' => 'In progress',
             'awaiting_outcome' => 'Awaiting outcome',
             default => 'Scheduled',
         };

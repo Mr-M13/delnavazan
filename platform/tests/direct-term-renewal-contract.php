@@ -19,6 +19,8 @@ $teacherAssignment=file_get_contents($root.'/src/Core/Application/TeacherAssignm
 $payment=file_get_contents($root.'/src/Core/Application/CommercialPaymentService.php');
 $provision=file_get_contents($root.'/src/Core/Application/DirectTermProvisioningService.php');
 $import=file_get_contents($root.'/src/Core/Application/HistoricalEnrolmentImportService.php');
+$checkout=file_get_contents($root.'/src/Core/Application/Checkout/StudentCheckoutInitiationService.php');
+$schedulesRepo=file_get_contents($root.'/src/Core/Infrastructure/Repository/CanonicalLessonScheduleRepository.php');
 
 // The direct-Term surface is operator-triggered, not an automatic continuation: it issues a
 // direct_term offer against an already-created canonical Term and lets the Student settle it.
@@ -146,5 +148,13 @@ if(!str_contains($provision,'firstApplicableVersionForTerm')||!str_contains($pro
 // P1-4: the direct enrolment authority refuses when an active legacy/imported enrolment already
 // exists for the same Student, Course and Teacher (mirroring the import duplicate guard).
 if(!str_contains($directEnrol,'activeLegacyEnrolment')||!str_contains($directEnrol,'active_legacy_enrolment_exists'))throw new RuntimeException('The direct enrolment authority must refuse a duplicate active legacy enrolment');
+
+// P1-second-session: checkout refuses a new Stripe attempt while a paid completion (session state
+// 'completed', cleared active slot, no settlement row yet) is awaiting reconciliation.
+if(!str_contains($checkout,'checkout_payment_awaiting_settlement')||!str_contains($checkout,'latestForObligation'))throw new RuntimeException('Checkout must refuse a second session while a paid completion awaits settlement');
+
+// P1-cancelled-lesson: the fundable session count excludes cancelled lessons, so checkout and the
+// capacity claim cannot sell a cancelled session.
+if(!str_contains($schedulesRepo,"lifecycle_state IN ('authorised','completed')"))throw new RuntimeException('The applicable-session count must exclude cancelled lessons');
 
 echo "Direct no-intro Term renewal contract static test passed\n";

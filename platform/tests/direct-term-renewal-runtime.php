@@ -119,8 +119,10 @@ $obligation = $obligations[0];
 $obligationUid = (string) $obligation->uid;
 $sessions = new CheckoutSessionRepository();
 $fakeCheckout = new class implements CheckoutSessionPort {
+    public int $calls = 0;
     public function key(): string { return 'stripe'; }
     public function create(CheckoutRequest $request): array {
+        $this->calls++;
         return array(
             'state' => 'open',
             'redirect_url' => 'https://checkout.stripe.com/c/pay/cs_test_runtime',
@@ -160,6 +162,14 @@ $sessions->close((int) $openSession->id, 'completed', 'provider_payment_confirme
 $caught = null;
 try { $releaseIntent(); } catch (\InvalidArgumentException $error) { $caught = $error; }
 dzn_dt_assert($caught !== null && $caught->getMessage() === 'direct_term_checkout_open', 'schedule release must be refused while the session is completed but unsettled');
+// A paid completion awaiting settlement must not mint a second Stripe session for the same obligation.
+wp_set_current_user($studentPrincipal);
+$caught = null;
+try { (new StudentCheckoutInitiationService(checkout: $fakeCheckout))->initiate(array('obligation_uid' => $obligationUid)); }
+catch (\InvalidArgumentException $error) { $caught = $error; }
+wp_set_current_user($actor);
+dzn_dt_assert($caught !== null && $caught->getMessage() === 'checkout_payment_awaiting_settlement', 'checkout must refuse a second session while a paid completion awaits settlement');
+dzn_dt_assert($fakeCheckout->calls === 1, 'the provider must be called exactly once for the obligation');
 
 // F. Settlement -> capacity claim -> funding -> recurring enrolment.
 $offer = $authority->offerByUid($offerUid, false);
@@ -274,5 +284,15 @@ DirectTermActivationWorker::run();
 dzn_dt_assert((int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}commercial_capacity_claims WHERE entitlement_id=%d AND source_kind='direct_term'", $secondEntitlementId)) > 0, 'the successor must establish its own direct capacity claim');
 dzn_dt_assert((int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}commercial_term_funding_plans WHERE entitlement_id=%d", $secondEntitlementId)) > 0, 'the successor must bind its funding plan');
 dzn_dt_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recurring_enrolments WHERE enrolment_id=%d", $firstEnrolmentId)) === 1, 'the successor must reuse the Enrolment recurring relationship, not create a second');
+
+// H. A cancelled lesson must not count toward the 12 sessions being sold. Checkout and the capacity
+// claim both read applicableVersionsForTerm as their fundable-session source of truth; a cancelled
+// lesson must drop out so a 12-session offer can never sell a session that was cancelled.
+$beforeCancel = count($schedules->applicableVersionsForTerm($secondTermId));
+$cancelLessonId = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}lessons WHERE term_id=%d ORDER BY canonical_sequence ASC LIMIT 1", $secondTermId));
+dzn_dt_assert($cancelLessonId > 0, 'the successor must own a lesson to cancel');
+(new CanonicalLessonAuthorityService())->cancel($cancelLessonId, 'authorised', dzn_dt_evidence('runtime-cancel'), dzn_dt_key('cancel-lesson'));
+$afterCancel = count($schedules->applicableVersionsForTerm($secondTermId));
+dzn_dt_assert($beforeCancel === 12 && $afterCancel === 11, 'a cancelled lesson must drop out of the fundable session count');
 
 echo "Direct-term runtime: PASS\n";

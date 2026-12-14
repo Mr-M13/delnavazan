@@ -99,7 +99,7 @@ final class CanonicalLessonScheduleRepository {
             "SELECT v.*,l.canonical_sequence AS canonical_sequence,l.lesson_type AS lesson_type
              FROM {$this->p}canonical_lesson_schedule_versions v
              INNER JOIN {$this->p}lessons l ON l.id=v.lesson_id
-             WHERE v.term_id=%d AND v.applicable_slot=1 AND l.lesson_type='standard'
+             WHERE v.term_id=%d AND v.applicable_slot=1 AND l.lesson_type='standard' AND l.lifecycle_state IN ('authorised','completed')
              ORDER BY v.starts_at_utc ASC,v.id ASC{$suffix}",$termId));
         PortalReadQuery::assertClean();
         return is_array($rows)?$rows:array();

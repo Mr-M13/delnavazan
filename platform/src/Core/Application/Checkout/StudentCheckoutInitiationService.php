@@ -77,6 +77,14 @@ final class StudentCheckoutInitiationService {
             if ($this->payments->settlementForObligation((int) $obligation->id, true)) {
                 throw new \InvalidArgumentException('checkout_unavailable');
             }
+            // Reconciliation records a paid completion before the settlement row exists and clears the
+            // active slot in the same step. In that window there is neither a settlement nor an active
+            // session, so a naive re-entry would mint a second Stripe session for the same obligation
+            // and charge it twice. Refuse while a paid completion is awaiting settlement.
+            $latest = $this->sessions->latestForObligation((int) $obligation->id, true);
+            if ($latest && (string) $latest->state === 'completed') {
+                throw new \InvalidArgumentException('checkout_payment_awaiting_settlement');
+            }
             // A later instalment is never normally collectable before its predecessor settles.
             // Reconciliation may still record valid out-of-sequence provider evidence; that path
             // does not pass through this student Checkout seam.

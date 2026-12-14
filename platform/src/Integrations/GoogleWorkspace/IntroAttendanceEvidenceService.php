@@ -35,29 +35,28 @@ final class IntroAttendanceEvidenceService {
             $this->repository->conferenceRecordsForClassroom((int)$classroom->id),
             (string)$confirmation->starts_at_utc,
             (string)$confirmation->ends_at_utc,
-            $this->repository->introRescheduleStarts((int)($confirmation->booking_request_id??0))
+            $this->repository->introRescheduleStarts((int)($confirmation->booking_request_id??0)),
+            (int)($confirmation->version??0)
         );
     }
 
     /**
-     * Bind provider conference records to one occurrence without trusting nearest-time alone.
+     * Bind provider conference records to one occurrence using the durable confirmation version
+     * stamped when the record was first discovered.
      *
-     * Without a reschedule every retained record remains available and presence is clipped by
-     * the canonical occurrence window. After a reschedule a record must start no more than two
-     * minutes before the current occurrence and no later than 30 minutes after its end, and be
-     * strictly nearer the current start than any recorded previous start; an equal distance or
-     * an early start is ambiguous and is dropped.
+     * Without a reschedule every retained record remains available and presence is clipped by the
+     * canonical occurrence window. After a reschedule only a record whose stamped
+     * `confirmation_version` equals the current confirmation version is eligible; a legacy,
+     * missing or stale stamp is ambiguous and stays unbound.
      *
      * @param list<object> $records
      * @param list<int> $previousStarts
      * @return list<object>
      */
-    public static function bindConferenceRecords(array $records,string $startUtc,string $endUtc,array $previousStarts=array()):array{
+    public static function bindConferenceRecords(array $records,string $startUtc,string $endUtc,array $previousStarts=array(),int $confirmationVersion=0):array{
         $start=(int)strtotime($startUtc.' UTC');
         $end=(int)strtotime($endUtc.' UTC');
         if($start<1||$end<=$start)return array();
-        $windowStart=$start-120;
-        $windowEnd=$end+1800;
         $previous=array();
         foreach($previousStarts as $candidate){
             $candidate=(int)$candidate;
@@ -70,15 +69,35 @@ final class IntroAttendanceEvidenceService {
                 $bound[]=$record;
                 continue;
             }
-            $at=(int)strtotime((string)$record->start_time.' UTC');
-            if($at<$windowStart||$at>$windowEnd)continue;
-            $currentDistance=abs($at-$start);
-            $nearestPrevious=PHP_INT_MAX;
-            foreach($previous as $candidate)$nearestPrevious=min($nearestPrevious,abs($at-$candidate));
-            if($currentDistance>=$nearestPrevious)continue;
+            if($confirmationVersion<1)continue;
+            if((int)($record->confirmation_version??0)!==$confirmationVersion)continue;
             $bound[]=$record;
         }
         return $bound;
+    }
+
+    /**
+     * Stamp a newly discovered record with the confirmation version only when attribution is
+     * confident: the provider start is inside the current occurrence window, and after a
+     * reschedule it is strictly nearer the current start than every recorded previous start.
+     * A zero result means unbound and must be stored as NULL.
+     *
+     * @param list<int> $previousStarts
+     */
+    public static function stampOccurrenceVersion(object $classroom,string $recordStartUtc,array $previousStarts,int $confirmationVersion):int{
+        if($confirmationVersion<1)return 0;
+        $current=(int)strtotime((string)($classroom->starts_at_utc??'').' UTC');
+        $end=(int)strtotime((string)($classroom->ends_at_utc??'').' UTC');
+        $at=(int)strtotime($recordStartUtc.' UTC');
+        if($current<1||$end<=$current||$at<1)return 0;
+        if($at<$current-120||$at>$end+1800)return 0;
+        $nearest=PHP_INT_MAX;
+        foreach($previousStarts as $candidate){
+            $candidate=(int)$candidate;
+            if($candidate>0)$nearest=min($nearest,abs($at-$candidate));
+        }
+        if($nearest!==PHP_INT_MAX&&abs($at-$current)>=$nearest)return 0;
+        return $confirmationVersion;
     }
 
     /**
@@ -288,7 +307,8 @@ final class IntroAttendanceEvidenceService {
                 $recordsByClassroom[(int)$classroom->id]??array(),
                 (string)$confirmation->starts_at_utc,
                 (string)$confirmation->ends_at_utc,
-                $previousStarts[(int)$confirmation->booking_request_id]??array()
+                $previousStarts[(int)$confirmation->booking_request_id]??array(),
+                (int)($confirmation->version??0)
             );
             if($bound===array())continue;
             $boundByConfirmation[$confirmationId]=$bound;

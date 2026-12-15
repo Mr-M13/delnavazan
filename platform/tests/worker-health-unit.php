@@ -6,6 +6,7 @@
 $GLOBALS['dzn_w_health_options'] = array();
 $GLOBALS['dzn_w_health_actions'] = array();
 $GLOBALS['dzn_w_health_scheduled'] = array();
+$GLOBALS['dzn_w_health_stale_notoptions'] = array();
 
 function dzn_wh_split_top(string $expr, string $operator): array {
     $parts = array();
@@ -168,13 +169,18 @@ final class DznWorkerHealthWpdb {
 $GLOBALS['wpdb'] = new DznWorkerHealthWpdb();
 
 function get_option(string $key, $default = false) {
+    if (!empty($GLOBALS['dzn_w_health_stale_notoptions'][$key])) return $default;
     return array_key_exists($key, $GLOBALS['dzn_w_health_options']) ? $GLOBALS['dzn_w_health_options'][$key] : $default;
 }
 function update_option(string $key, $value, $autoload = null): bool {
     $GLOBALS['dzn_w_health_options'][$key] = $value;
+    unset($GLOBALS['dzn_w_health_stale_notoptions'][$key]);
     return true;
 }
-function wp_cache_delete(string $key, string $group = 'options'): bool { return true; }
+function wp_cache_delete(string $key, string $group = 'options'): bool {
+    if ($group === 'options' && $key === 'notoptions') $GLOBALS['dzn_w_health_stale_notoptions'] = array();
+    return true;
+}
 function add_action(string $hook, $callback, int $priority = 10, int $acceptedArgs = 1): void {
     $GLOBALS['dzn_w_health_actions'][$hook][$priority][] = $callback;
 }
@@ -224,6 +230,7 @@ $reset = static function (?int $installedAt = null) use ($now): void {
     foreach (array('dzn_monthly_statement_draft_enabled', 'dzn_monthly_statement_draft_actor') as $key) unset($GLOBALS['dzn_w_health_options'][$key]);
     if ($installedAt !== null) $GLOBALS['dzn_w_health_options'][WorkerHealthService::INSTALLED_OPTION] = $installedAt;
     $GLOBALS['dzn_w_health_scheduled'] = array();
+    $GLOBALS['dzn_w_health_stale_notoptions'] = array();
     $GLOBALS['wpdb']->tables = array();
     $GLOBALS['wpdb']->failTables = array();
     $GLOBALS['wpdb']->throwTables = array();
@@ -275,6 +282,16 @@ WorkerHealthService::complete($directHook, $tokenA, $now);
 $postAfter = $rowFor($postHook, $now);
 $fail($postAfter['state'] === 'healthy' && $postAfter['last_success_at'] === $healthy['last_success_at'], 'One worker must not overwrite another worker record');
 $fail(count($GLOBALS['wpdb']->lockLog) >= 8 && count(array_filter($GLOBALS['wpdb']->lockLog, static fn(string $entry): bool => $entry === 'release')) >= 4, 'Evidence writes must acquire and release the hook lock');
+
+/* Two-request first creation: stale notoptions cache must not hide the first request's token. */
+$reset($now - 100);
+$scheduleRequired($now);
+$tokenA = WorkerHealthService::begin($postHook, $now - 5);
+$optionKey = 'dzn_worker_health_' . $postHook;
+$GLOBALS['dzn_w_health_stale_notoptions'][$optionKey] = true;
+$tokenB = WorkerHealthService::begin($postHook, $now);
+$storedBoth = $GLOBALS['dzn_w_health_options'][$optionKey] ?? array();
+$fail(isset($storedBoth['active_runs'][$tokenA], $storedBoth['active_runs'][$tokenB]) && count($storedBoth['active_runs']) === 2, 'Locked read must clear notoptions cache and preserve both first-creation tokens');
 
 /* A shutdown before completion records an interrupted attempt, never a success. */
 $reset($now - 1000);
@@ -443,6 +460,17 @@ $fail($noopWorker['state'] === 'noop' && $noopWorker['last_worker_outcome'] === 
 $noopSummary = (new WorkerHealthService())->summary($now);
 $fail(!in_array('teacher_statement.schedule', $noopSummary['attention_ids'], true), 'Verified no-op must not raise attention');
 
+unset($GLOBALS['dzn_w_health_scheduled'][$stmtHook]);
+$noopMissing = $rowFor($stmtHook, time());
+$fail($noopMissing['state'] === 'missing_schedule' && $noopMissing['last_worker_outcome'] === 'noop' && $noopMissing['last_error_code'] === 'already_completed', 'Verified no-op evidence must stay visible while a missing schedule raises attention');
+$noopMissingSummary = (new WorkerHealthService())->summary(time());
+$fail(in_array('teacher_statement.schedule', $noopMissingSummary['attention_ids'], true), 'No-op with missing required schedule must appear in attention');
+$GLOBALS['dzn_w_health_scheduled'][$stmtHook] = time() - 10000;
+$noopOverdue = $rowFor($stmtHook, time());
+$fail($noopOverdue['state'] === 'overdue' && $noopOverdue['last_worker_outcome'] === 'noop' && $noopOverdue['last_error_code'] === 'already_completed', 'Verified no-op evidence must stay visible while an overdue schedule raises attention');
+$noopOverdueSummary = (new WorkerHealthService())->summary(time());
+$fail(in_array('teacher_statement.schedule', $noopOverdueSummary['attention_ids'], true), 'No-op with overdue required schedule must appear in attention');
+
 $reset($now - 1000);
 $scheduleRequired($now);
 $GLOBALS['dzn_w_health_scheduled'][$stmtHook] = $now + 60;
@@ -471,6 +499,23 @@ $fail($lateCompletion['last_failure_error_code'] === 'worker_abandoned' && $late
 WorkerHealthService::complete($postHook, $tokenB, $now + 2);
 $afterOverlapLate = $rowFor($postHook, $now + 2);
 $fail($afterOverlapLate['state'] === 'healthy' && $afterOverlapLate['active_run_count'] === 0 && $lateCompletion['last_failure_error_code'] === 'worker_abandoned', 'Second completion must leave healthy with timeout history retained');
+
+/* Older late success must not clear a newer run's failure or reset its streak. */
+$reset($now - 1000);
+$scheduleRequired($now);
+$tokenA = WorkerHealthService::begin($postHook, $now - 1000);
+add_action($postHook, static function (): void { do_action('dzn_post_intro_activation_failed', 'RuntimeException'); }, 10, 0);
+do_action($postHook);
+unset($GLOBALS['dzn_w_health_actions'][$postHook][10]);
+$afterBFailure = $rowFor($postHook, time());
+$fail($afterBFailure['state'] === 'failed' && $afterBFailure['consecutive_failures'] === 2 && $afterBFailure['last_error_code'] === 'dzn_post_intro_activation_failed' && $afterBFailure['last_success_at'] === null, 'Newer failure must remain current after timeout failure');
+$newerCallbackAt = $afterBFailure['last_callback_completed_at'];
+$lateAt = $now + 5;
+WorkerHealthService::complete($postHook, $tokenA, $lateAt);
+$afterOlderLate = $rowFor($postHook, $lateAt + 1);
+$fail($afterOlderLate['state'] === 'failed' && $afterOlderLate['consecutive_failures'] === 2 && $afterOlderLate['last_error_code'] === 'dzn_post_intro_activation_failed' && $afterOlderLate['last_success_at'] === null, 'Older late success must not clear the newer run failure or reset the streak');
+$fail($afterOlderLate['late_completions'] === 1 && $afterOlderLate['last_late_completion_outcome'] === 'success' && $afterOlderLate['last_late_completion_at'] === gmdate('Y-m-d H:i:s', $lateAt) && $afterOlderLate['last_late_completion_duration_ms'] === 1005000, 'Older late completion must be preserved as late completion evidence');
+$fail($afterOlderLate['last_callback_completed_at'] === $newerCallbackAt, 'Older late completion must not overwrite the newer run callback timestamp');
 
 /* Hard-stop abandoned tokens reconcile into durable failure evidence; later success recovers. */
 $reset($now - 1000);

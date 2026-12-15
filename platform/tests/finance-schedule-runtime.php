@@ -15,6 +15,8 @@ $schedule = new TeacherStatementScheduleService();
 dzn_schedule_runtime_assert(!$schedule->enabled(), 'Monthly scheduling must default off');
 $schedule->setEnabled(true);
 dzn_schedule_runtime_assert($schedule->enabled() && (int) get_option(TeacherStatementScheduleService::ACTOR_OPTION) === 1, 'Enabling must record the authorising administrator');
+TeacherStatementScheduleService::schedule();
+dzn_schedule_runtime_assert((bool) wp_next_scheduled(TeacherStatementScheduleService::HOOK), 'Enabling must schedule the daily worker hook for the no-op check');
 $first = $schedule->runMonth('2026-01');
 dzn_schedule_runtime_assert((string) ($first['state'] ?? '') === 'completed', 'A draft-only monthly run must complete');
 $row = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_statement_batch_runs WHERE run_key=%s", 'utc_month:2026-01'));

@@ -158,7 +158,7 @@ final class WorkerHealthService {
                 }
                 if ($oldestToken === null) break;
                 unset($record['active_runs'][$oldestToken]);
-                self::recordFailure($record, $now, 'worker_active_run_bound');
+                self::recordFailure($record, $now, 'worker_active_run_bound', (int) ($oldestStart ?? 0));
             }
             $record['last_started_at'] = $now;
             $record['active_runs'][$token] = array('started_at' => $now, 'failure_code' => '', 'failure_at' => 0, 'skip_code' => '', 'noop_code' => '', 'success_seen' => false);
@@ -179,38 +179,61 @@ final class WorkerHealthService {
             if ($read['corrupt']) return;
             $record = self::reconcileAbandoned($read['record'], $now, $token);
             $run = null;
+            $fromTimedOut = false;
             if (isset($record['active_runs'][$token])) {
                 $run = $record['active_runs'][$token];
                 unset($record['active_runs'][$token]);
             } elseif (isset($record['timed_out_runs'][$token])) {
                 $run = $record['timed_out_runs'][$token];
                 unset($record['timed_out_runs'][$token]);
+                $fromTimedOut = true;
             }
             if (!is_array($run)) return;
-            $duration = max(0, ($now - (int) $run['started_at']) * 1000);
+            $startedAt = (int) $run['started_at'];
+            $duration = max(0, ($now - $startedAt) * 1000);
             $failureCode = (string) ($run['failure_code'] ?? '');
             $skipCode = (string) ($run['skip_code'] ?? '');
             $noopCode = (string) ($run['noop_code'] ?? '');
             $successSeen = !empty($run['success_seen']);
-            $record['last_callback_completed_at'] = $now;
+            if ($failureCode !== '') { $outcome = 'failed'; $code = $failureCode; }
+            elseif ($skipCode !== '') { $outcome = 'skipped'; $code = $skipCode; }
+            elseif ($noopCode !== '') { $outcome = 'noop'; $code = $noopCode; }
+            elseif (self::requiresExplicitOutcome($hook) && !$successSeen) { $outcome = 'unknown'; $code = 'worker_outcome_unknown'; }
+            else { $outcome = 'success'; $code = ''; }
             $record['callback_completions']++;
+            $currentOutcome = (string) ($record['last_outcome'] ?? '');
+            $lateOlderRun = $fromTimedOut
+                && $startedAt < (int) ($record['last_outcome_started_at'] ?? 0)
+                && in_array($currentOutcome, array('failed', 'interrupted', 'skipped', 'unknown'), true);
+            if ($lateOlderRun) {
+                $record['late_completions'] = (int) ($record['late_completions'] ?? 0) + 1;
+                $record['last_late_completion_at'] = $now;
+                $record['last_late_completion_outcome'] = $outcome;
+                $record['last_late_completion_duration_ms'] = $duration;
+                $record['last_late_completion_error_code'] = $code;
+                if ($outcome === 'success') $record['run_count']++;
+                self::writeRecord($hook, $record);
+                return;
+            }
+            $record['last_callback_completed_at'] = $now;
             $record['last_duration_ms'] = $duration;
-            if ($failureCode !== '') {
+            $record['last_outcome_started_at'] = max((int) ($record['last_outcome_started_at'] ?? 0), $startedAt);
+            if ($outcome === 'failed') {
                 $record['last_outcome'] = 'failed';
                 $record['last_worker_outcome'] = 'failed';
                 $record['last_failure_at'] = $now;
                 $record['last_failure_error_code'] = $failureCode;
                 $record['last_error_code'] = $failureCode;
                 $record['consecutive_failures']++;
-            } elseif ($skipCode !== '') {
+            } elseif ($outcome === 'skipped') {
                 $record['last_outcome'] = 'skipped';
                 $record['last_worker_outcome'] = 'skipped';
                 $record['last_error_code'] = $skipCode;
-            } elseif ($noopCode !== '') {
+            } elseif ($outcome === 'noop') {
                 $record['last_outcome'] = 'noop';
                 $record['last_worker_outcome'] = 'noop';
                 $record['last_error_code'] = $noopCode;
-            } elseif (self::requiresExplicitOutcome($hook) && !$successSeen) {
+            } elseif ($outcome === 'unknown') {
                 $record['last_outcome'] = 'unknown';
                 $record['last_worker_outcome'] = 'unknown';
                 $record['last_error_code'] = 'worker_outcome_unknown';
@@ -234,12 +257,19 @@ final class WorkerHealthService {
             if ($read['corrupt']) return;
             $record = self::reconcileAbandoned($read['record'], $now, $token);
             $timedOut = false;
+            $startedAt = 0;
             if (isset($record['active_runs'][$token])) {
+                $startedAt = (int) $record['active_runs'][$token]['started_at'];
                 unset($record['active_runs'][$token]);
             } elseif (isset($record['timed_out_runs'][$token])) {
+                $startedAt = (int) $record['timed_out_runs'][$token]['started_at'];
                 unset($record['timed_out_runs'][$token]);
                 $timedOut = true;
             } else {
+                return;
+            }
+            if ($timedOut && $startedAt < (int) ($record['last_outcome_started_at'] ?? 0) && in_array((string) ($record['last_outcome'] ?? ''), array('failed', 'interrupted', 'skipped', 'unknown'), true)) {
+                self::writeRecord($hook, $record);
                 return;
             }
             $record['last_failure_at'] = max((int) $record['last_failure_at'], $now);
@@ -247,6 +277,7 @@ final class WorkerHealthService {
             $record['last_worker_outcome'] = 'interrupted';
             $record['last_failure_error_code'] = 'worker_interrupted';
             $record['last_error_code'] = 'worker_interrupted';
+            $record['last_outcome_started_at'] = max((int) ($record['last_outcome_started_at'] ?? 0), $startedAt);
             if (!$timedOut) $record['consecutive_failures']++;
             self::writeRecord($hook, $record);
         });
@@ -328,6 +359,11 @@ final class WorkerHealthService {
                 'last_error_code' => $record['last_error_code'],
                 'active_run_count' => count($record['active_runs']),
                 'timed_out_run_count' => count($record['timed_out_runs'] ?? array()),
+                'late_completions' => (int) ($record['late_completions'] ?? 0),
+                'last_late_completion_at' => self::date((int) ($record['last_late_completion_at'] ?? 0)),
+                'last_late_completion_outcome' => (string) ($record['last_late_completion_outcome'] ?? ''),
+                'last_late_completion_duration_ms' => (int) ($record['last_late_completion_duration_ms'] ?? 0),
+                'last_late_completion_error_code' => (string) ($record['last_late_completion_error_code'] ?? ''),
                 'state' => $evaluated[0],
                 'detail' => $evaluated[1],
                 'pending_applicable' => $pendingApplicable,
@@ -431,9 +467,15 @@ final class WorkerHealthService {
             'last_worker_outcome' => '',
             'last_error_code' => '',
             'last_failure_error_code' => '',
+            'last_outcome_started_at' => 0,
             'consecutive_failures' => 0,
             'run_count' => 0,
             'callback_completions' => 0,
+            'late_completions' => 0,
+            'last_late_completion_at' => 0,
+            'last_late_completion_outcome' => '',
+            'last_late_completion_duration_ms' => 0,
+            'last_late_completion_error_code' => '',
             'active_runs' => array(),
             'timed_out_runs' => array(),
         );
@@ -466,9 +508,15 @@ final class WorkerHealthService {
                 'last_worker_outcome' => $workerOutcome,
                 'last_error_code' => self::safeCode((string) ($raw['last_error_code'] ?? '')),
                 'last_failure_error_code' => self::safeCode((string) ($raw['last_failure_error_code'] ?? '')),
+                'last_outcome_started_at' => max(0, (int) ($raw['last_outcome_started_at'] ?? 0)),
                 'consecutive_failures' => max(0, (int) ($raw['consecutive_failures'] ?? 0)),
                 'run_count' => max(0, (int) ($raw['run_count'] ?? 0)),
                 'callback_completions' => max(0, (int) ($raw['callback_completions'] ?? ($raw['run_count'] ?? 0))),
+                'late_completions' => max(0, (int) ($raw['late_completions'] ?? 0)),
+                'last_late_completion_at' => max(0, (int) ($raw['last_late_completion_at'] ?? 0)),
+                'last_late_completion_outcome' => in_array((string) ($raw['last_late_completion_outcome'] ?? ''), $validOutcomes, true) ? (string) $raw['last_late_completion_outcome'] : '',
+                'last_late_completion_duration_ms' => max(0, (int) ($raw['last_late_completion_duration_ms'] ?? 0)),
+                'last_late_completion_error_code' => self::safeCode((string) ($raw['last_late_completion_error_code'] ?? '')),
                 'active_runs' => $activeRuns,
                 'timed_out_runs' => $timedOutRuns,
             ),
@@ -479,15 +527,17 @@ final class WorkerHealthService {
     private static function writeRecord(string $hook, array $record): void {
         if (!function_exists('update_option')) return;
         update_option(self::optionKey($hook), $record, false);
+        if (function_exists('wp_cache_delete')) wp_cache_delete('notoptions', 'options');
     }
 
     /** @param array<string,mixed> $record */
-    private static function recordFailure(array &$record, int $at, string $code): void {
+    private static function recordFailure(array &$record, int $at, string $code, int $startedAt = 0): void {
         $record['last_failure_at'] = max((int) $record['last_failure_at'], $at);
         $record['last_outcome'] = 'interrupted';
         $record['last_worker_outcome'] = 'interrupted';
         $record['last_failure_error_code'] = $code;
         $record['last_error_code'] = $code;
+        $record['last_outcome_started_at'] = max((int) ($record['last_outcome_started_at'] ?? 0), $startedAt);
         $record['consecutive_failures'] = (int) $record['consecutive_failures'] + 1;
     }
 
@@ -503,7 +553,7 @@ final class WorkerHealthService {
             $timedOutAt = $started + self::STALL_AFTER_SECONDS;
             $run['timed_out_at'] = $timedOutAt;
             $record['timed_out_runs'][$token] = $run;
-            self::recordFailure($record, $timedOutAt, 'worker_abandoned');
+            self::recordFailure($record, $timedOutAt, 'worker_abandoned', $started);
         }
         $record['timed_out_runs'] = $record['timed_out_runs'] ?? array();
         foreach ($record['timed_out_runs'] as $token => $run) {
@@ -568,7 +618,10 @@ final class WorkerHealthService {
                 $locked = (string) $result === '1';
             }
             if (!$locked) return;
-            if (function_exists('wp_cache_delete')) wp_cache_delete(self::optionKey($hook), 'options');
+            if (function_exists('wp_cache_delete')) {
+                wp_cache_delete(self::optionKey($hook), 'options');
+                wp_cache_delete('notoptions', 'options');
+            }
             $callback();
         } catch (\Throwable $error) {
             return;
@@ -622,18 +675,21 @@ final class WorkerHealthService {
         if ((string) $record['last_outcome'] === 'skipped') {
             return array('skipped', 'Last callback reported skipped (' . $record['last_error_code'] . ') at ' . self::date($record['last_callback_completed_at']) . ' UTC; no worker success was recorded.');
         }
-        if ((string) $record['last_outcome'] === 'noop') {
-            return array('noop', 'Last callback completed at ' . self::date($record['last_callback_completed_at']) . ' UTC; verified no-op (' . $record['last_error_code'] . ').');
-        }
+        $noopEvidence = (string) $record['last_outcome'] === 'noop';
         if ((string) $record['last_outcome'] === 'unknown') {
             return array('unknown_outcome', 'Last callback returned at ' . self::date($record['last_callback_completed_at']) . ' UTC without explicit worker success evidence.');
         }
         if ($scheduledNext === null) {
-            return array('missing_schedule', 'Required worker has no next scheduled run.');
+            $noopSuffix = $noopEvidence ? '; last callback was a verified no-op (' . $record['last_error_code'] . ') at ' . self::date($record['last_callback_completed_at']) . ' UTC' : '';
+            return array('missing_schedule', 'Required worker has no next scheduled run' . $noopSuffix . '.');
         }
         $grace = max(self::MIN_SCHEDULE_GRACE_SECONDS, min($interval, 3600));
         if ($scheduledNext < $now - $grace) {
-            return array('overdue', 'Next scheduled run was due ' . self::date($scheduledNext) . ' UTC and is overdue.');
+            $noopSuffix = $noopEvidence ? '; last callback was a verified no-op (' . $record['last_error_code'] . ') at ' . self::date($record['last_callback_completed_at']) . ' UTC' : '';
+            return array('overdue', 'Next scheduled run was due ' . self::date($scheduledNext) . ' UTC and is overdue' . $noopSuffix . '.');
+        }
+        if ($noopEvidence) {
+            return array('noop', 'Last callback completed at ' . self::date($record['last_callback_completed_at']) . ' UTC; verified no-op (' . $record['last_error_code'] . ').');
         }
         if ($record['last_success_at'] === 0 && $record['last_failure_at'] === 0) {
             if ($installedAt > 0 && $now - $installedAt > max(2 * $interval, self::MIN_FRESHNESS_SECONDS)) {

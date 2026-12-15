@@ -1,0 +1,160 @@
+{
+  "description": "SYNTHETIC developer fixture for DelKook Setar pilot automated tests only. Not teacher-approved, not real musical data, never loaded automatically and excluded from production packaging.",
+  "schema_version": 1,
+  "status": "teacher_approved",
+  "teacher_review": {
+    "teacher_approved": true,
+    "copy_reviewed": true,
+    "illustration_reviewed": true,
+    "reviewed_by": "fixture-synthetic-teacher",
+    "reviewed_at": "2026-12-15"
+  },
+  "instrument": {
+    "instrument_id": "fixture-setar",
+    "catalogue_slug": "setar",
+    "variant_id": "fixture-setar-four-string",
+    "name_fa": "ستار (نمونه آزمایشی)",
+    "variant_name_fa": "ستار چهارسیم (نمونه آزمایشی)",
+    "preselected": true,
+    "string_count": 4
+  },
+  "illustration": {
+    "perspective_fa": "نمای آزمایشی روبه‌رو از سیم‌ها و گوشی‌ها؛ این تصویر باید توسط استاد تأیید شود.",
+    "orientation": "fixed",
+    "reviewed": true,
+    "string_count": 4
+  },
+  "copy": {
+    "isolated_string": "سیم انتخاب‌شده را به‌تنهایی به صدا درآورید",
+    "verify_string_peg": "سیم و گوشی مشخص‌شده را بررسی کنید",
+    "teacher_reviewed": true
+  },
+  "modes": [
+    {
+      "mode_id": "fixture-dastgah-shur",
+      "name_fa": "دستگاه شور (نمونه آزمایشی)",
+      "presets": [
+        {
+          "preset_id": "fixture-shur-standard",
+          "name_fa": "کوک شور پایه (نمونه آزمایشی)",
+          "revision_id": "fixture-shur-standard-r1",
+          "allowed_tolerances_cents": [5],
+          "approved_min_hz": 100,
+          "approved_max_hz": 1000,
+          "units": [
+            {
+              "unit_id": "setar-string-4",
+              "peg_id": "setar-peg-4",
+              "display_label": "سیم چهارم (نمونه)",
+              "tolerance_cents": 5,
+              "target": { "base_note": "C", "octave": 4, "accidental": "natural", "teacher_approved": true }
+            },
+            {
+              "unit_id": "setar-string-3",
+              "peg_id": "setar-peg-3",
+              "display_label": "سیم سوم (نمونه)",
+              "tolerance_cents": 5,
+              "target": { "base_note": "G", "octave": 3, "accidental": "natural", "teacher_approved": true }
+            },
+            {
+              "unit_id": "setar-string-2",
+              "peg_id": "setar-peg-2",
+              "display_label": "سیم دوم (نمونه)",
+              "tolerance_cents": 5,
+              "target": { "base_note": "D", "octave": 4, "accidental": "natural", "teacher_approved": true }
+            },
+            {
+              "unit_id": "setar-string-1",
+              "peg_id": "setar-peg-1",
+              "display_label": "سیم اول (نمونه)",
+              "tolerance_cents": 5,
+              "target": { "base_note": "A", "octave": 4, "accidental": "natural", "teacher_approved": true }
+            }
+          ]
+        },
+        {
+          "preset_id": "fixture-shur-koron",
+          "name_fa": "کوک شور با لا کرن (نمونه آزمایشی)",
+          "revision_id": "fixture-shur-koron-r1",
+          "allowed_tolerances_cents": [5],
+          "approved_min_hz": 100,
+          "approved_max_hz": 1000,
+          "units": [
+            {
+              "unit_id": "setar-string-4",
+              "peg_id": "setar-peg-4",
+              "display_label": "سیم چهارم (نمونه)",
+              "tolerance_cents": 5,
+              "target": { "base_note": "C", "octave": 4, "accidental": "natural", "teacher_approved": true }
+            },
+            {
+              "unit_id": "setar-string-3",
+              "peg_id": "setar-peg-3",
+              "display_label": "سیم سوم (نمونه)",
+              "tolerance_cents": 5,
+              "target": { "base_note": "G", "octave": 3, "accidental": "natural", "teacher_approved": true }
+            },
+            {
+              "unit_id": "setar-string-2",
+              "peg_id": "setar-peg-2",
+              "display_label": "سیم دوم (نمونه)",
+              "tolerance_cents": 5,
+              "target": { "base_note": "D", "octave": 4, "accidental": "natural", "teacher_approved": true }
+            },
+            {
+              "unit_id": "setar-string-1",
+              "peg_id": "setar-peg-1",
+              "display_label": "سیم اول (نمونه)",
+              "tolerance_cents": 5,
+              "target": { "base_note": "A", "octave": 4, "accidental": "koron", "offset_cents": -35, "teacher_approved": true }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "mode_id": "fixture-dastgah-mahur",
+      "name_fa": "دستگاه ماهور (نمونه آزمایشی)",
+      "presets": [
+        {
+          "preset_id": "fixture-mahur-standard",
+          "name_fa": "کوک ماهور (نمونه آزمایشی)",
+          "revision_id": "fixture-mahur-standard-r1",
+          "allowed_tolerances_cents": [5],
+          "approved_min_hz": 100,
+          "approved_max_hz": 1000,
+          "units": [
+            {
+              "unit_id": "setar-string-4",
+              "peg_id": "setar-peg-4",
+              "display_label": "سیم چهارم (نمونه)",
+              "tolerance_cents": 5,
+              "target": { "base_note": "C", "octave": 4, "accidental": "natural", "teacher_approved": true }
+            },
+            {
+              "unit_id": "setar-string-3",
+              "peg_id": "setar-peg-3",
+              "display_label": "سیم سوم (نمونه)",
+              "tolerance_cents": 5,
+              "target": { "base_note": "G", "octave": 3, "accidental": "natural", "teacher_approved": true }
+            },
+            {
+              "unit_id": "setar-string-2",
+              "peg_id": "setar-peg-2",
+              "display_label": "سیم دوم (نمونه)",
+              "tolerance_cents": 5,
+              "target": { "base_note": "D", "octave": 4, "accidental": "sharp", "teacher_approved": true }
+            },
+            {
+              "unit_id": "setar-string-1",
+              "peg_id": "setar-peg-1",
+              "display_label": "سیم اول (نمونه)",
+              "tolerance_cents": 5,
+              "target": { "base_note": "A", "octave": 4, "accidental": "natural", "teacher_approved": true }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -31,6 +31,16 @@ final class StudentCommercialCheckoutReadService {
             // expired snapshots are immutable history: showing their rows presents a second,
             // unbillable amount beside the current plan (for example an old regional currency).
             if(!in_array((string)$offer->state,array('issued','accepted'),true))continue;
+            // A direct-Term offer is live only while its anchor Term remains open; a closed or archived
+            // Term is history, and failing its lineage check here would refuse the entire checkout
+            // list, hiding unrelated payable plans. Skip it and keep its history in the payment read.
+            if((string)$offer->source_kind==='direct_term'){
+                $anchor=$this->authority->term((int)$offer->anchor_term_id,false);
+                if(!$anchor||$anchor->archived_at!==null
+                    ||!in_array((string)$anchor->lifecycle_state,array('authorised','current'),true)){
+                    continue;
+                }
+            }
             CommercialLineageValidator::assertForOffer($offer,false,$this->authority);
             // An accepted commitment keeps later instalments payable after the initial checkout
             // hold; only an unaccepted issued offer is bounded by its expiry instant.
@@ -54,7 +64,7 @@ final class StudentCommercialCheckoutReadService {
             if($offerExpired&&$paidObligations===0)continue;
             // A code may only replace an offer before the first settlement. Once a plan has started,
             // later instalments remain payable but the accepted pricing snapshot cannot be re-derived.
-            $promotionEligible=$offerState==='issued'&&$offer->promotion_id===null&&$paidObligations===0;
+            $promotionEligible=$offerState==='issued'&&$offer->promotion_id===null&&$paidObligations===0&&(string)$offer->source_kind!=='direct_term';
             foreach($obligations as $obligation){
                 $sequence=(int)$obligation->obligation_sequence;
                 $prerequisiteSatisfied=$sequence===1||!empty($settledBySequence[$sequence-1]['settled']);

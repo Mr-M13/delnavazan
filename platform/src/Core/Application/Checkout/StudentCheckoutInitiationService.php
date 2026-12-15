@@ -3,7 +3,7 @@ namespace Delnavazan\Platform\Core\Application\Checkout;
 
 use Delnavazan\Platform\Core\Application\{CommercialIdempotency};
 use Delnavazan\Platform\Core\Application\PaymentExecution\{PaymentExecutionIdempotency,StripeProviderMode};
-use Delnavazan\Platform\Core\Infrastructure\Repository\{CheckoutSessionRepository,CommercialAuthorityRepository,CommercialPaymentRepository};
+use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalLessonScheduleRepository,CheckoutSessionRepository,CommercialAuthorityRepository,CommercialPaymentRepository};
 use Delnavazan\Platform\Core\Support\Identifier;
 use Delnavazan\Platform\Portals\PortalPrincipalResolver;
 
@@ -27,7 +27,8 @@ final class StudentCheckoutInitiationService {
         private ?CheckoutSessionRepository $sessions = null,
         private ?CheckoutSessionPort $checkout = null,
         private ?PortalPrincipalResolver $principals = null,
-        private ?CheckoutSessionReferenceService $references = null
+        private ?CheckoutSessionReferenceService $references = null,
+        private ?CanonicalLessonScheduleRepository $schedules = null
     ) {
         $this->authority ??= new CommercialAuthorityRepository();
         $this->payments ??= new CommercialPaymentRepository();
@@ -35,6 +36,7 @@ final class StudentCheckoutInitiationService {
         $this->checkout ??= new \Delnavazan\Platform\Integrations\Payment\Stripe\StripeCheckoutAdapter();
         $this->principals ??= new PortalPrincipalResolver();
         $this->references ??= new CheckoutSessionReferenceService();
+        $this->schedules ??= new CanonicalLessonScheduleRepository();
     }
 
     /** @return array{checkout_state:string,redirect_url:?string} */
@@ -71,8 +73,17 @@ final class StudentCheckoutInitiationService {
             }
             $offer = $this->authority->offer((int) $obligation->offer_id, true);
             $this->assertPayable($studentId, $offer, $obligation);
+            $this->assertDirectTermFundable($offer);
             if ($this->payments->settlementForObligation((int) $obligation->id, true)) {
                 throw new \InvalidArgumentException('checkout_unavailable');
+            }
+            // Reconciliation records a paid completion before the settlement row exists and clears the
+            // active slot in the same step. In that window there is neither a settlement nor an active
+            // session, so a naive re-entry would mint a second Stripe session for the same obligation
+            // and charge it twice. Refuse while a paid completion is awaiting settlement.
+            $latest = $this->sessions->latestForObligation((int) $obligation->id, true);
+            if ($latest && (string) $latest->state === 'completed') {
+                throw new \InvalidArgumentException('checkout_payment_awaiting_settlement');
             }
             // A later instalment is never normally collectable before its predecessor settles.
             // Reconciliation may still record valid out-of-sequence provider evidence; that path
@@ -230,6 +241,28 @@ final class StudentCheckoutInitiationService {
             throw new \InvalidArgumentException('checkout_unavailable');
         }
         if ((int) $obligation->amount_minor < 1 || preg_match('/^[A-Z]{3}$/D', (string) $obligation->currency) !== 1) {
+            throw new \InvalidArgumentException('checkout_unavailable');
+        }
+    }
+
+    /**
+     * A direct-Term offer is payable only while its anchor Term still carries the exact committed
+     * sessions. The operator preflight proves fundability at send time; checkout repeats the check so
+     * a schedule that shrank after issuance can no longer be charged.
+     */
+    private function assertDirectTermFundable(?object $offer): void {
+        if (!$offer || (string) $offer->source_kind !== 'direct_term') {
+            return;
+        }
+        $termId = (int) $offer->anchor_term_id;
+        $term = $this->authority->term($termId, false);
+        if (!$term || (string) $term->record_model !== 'canonical_enrolment_term_v1'
+            || !in_array((string) $term->lifecycle_state, array('authorised', 'current'), true)
+            || $term->archived_at !== null) {
+            throw new \InvalidArgumentException('checkout_unavailable');
+        }
+        $versions = $this->schedules->applicableVersionsForTerm($termId);
+        if (count($versions) !== (int) $offer->committed_sessions) {
             throw new \InvalidArgumentException('checkout_unavailable');
         }
     }

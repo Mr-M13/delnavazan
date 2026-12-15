@@ -22,6 +22,7 @@ final class CommercialCommandShape {
     public const ESTABLISH='establish_protected_capacity';
     public const RELEASE='release_protected_capacity';
     public const BIND='bind_entitlement_to_term';
+    public const DIRECT_ESTABLISH='establish_direct_protected_capacity';
 
     /** Every nullable selector the commercial command schema carries, in schema order. */
     public const SELECTORS=array('student_id','teacher_id','offer_id','obligation_id','purchase_id','entitlement_id','claim_id','term_id');
@@ -37,7 +38,7 @@ final class CommercialCommandShape {
      */
     public static function selectorsFor(string $operation):?array{
         return match($operation){
-            self::ESTABLISH=>array('student_id','teacher_id','offer_id','purchase_id','entitlement_id','claim_id'),
+            self::ESTABLISH,self::DIRECT_ESTABLISH=>array('student_id','teacher_id','offer_id','purchase_id','entitlement_id','claim_id'),
             self::RELEASE=>array('student_id','teacher_id','purchase_id','entitlement_id','claim_id'),
             self::BIND=>array('student_id','offer_id','purchase_id','entitlement_id','claim_id','term_id'),
             default=>null,

@@ -79,6 +79,32 @@ final class CanonicalLessonScheduleRepository {
     public function lessonIdsByTerm(int $termId):array{return $this->ids("SELECT DISTINCT lesson_id FROM {$this->p}canonical_lesson_schedule_versions WHERE term_id=%d ORDER BY lesson_id",$termId);}
     public function lessonIdsByTeacher(int $teacherId):array{return $this->ids("SELECT DISTINCT lesson_id FROM {$this->p}canonical_lesson_schedule_versions WHERE teacher_id=%d ORDER BY lesson_id",$teacherId);}
 
+    /** Earliest applicable schedule version for a Term — the direct recurring-pattern anchor. */
+    public function firstApplicableVersionForTerm(int $termId):?object{
+        return $this->one("SELECT * FROM {$this->p}canonical_lesson_schedule_versions WHERE term_id=%d AND applicable_slot=1 ORDER BY starts_at_utc ASC,id ASC LIMIT 1",$termId);
+    }
+
+    /**
+     * Every applicable standard-session schedule version for a Term, in chronological order, with
+     * the owning Lesson's canonical session sequence joined in.
+     *
+     * This is the source of truth for a direct-Term capacity claim: the claim protects exactly the
+     * Term's already-scheduled standard sessions (never a replacement, which the replacement
+     * allowance funds separately). Chronological order keeps interval_sequence stable.
+     */
+    public function applicableVersionsForTerm(int $termId,bool $lock=false):array{
+        global $wpdb;
+        $suffix=$lock?' FOR UPDATE':'';
+        $rows=$wpdb->get_results($wpdb->prepare(
+            "SELECT v.*,l.canonical_sequence AS canonical_sequence,l.lesson_type AS lesson_type
+             FROM {$this->p}canonical_lesson_schedule_versions v
+             INNER JOIN {$this->p}lessons l ON l.id=v.lesson_id
+             WHERE v.term_id=%d AND v.applicable_slot=1 AND l.lesson_type='standard' AND l.lifecycle_state IN ('authorised','completed')
+             ORDER BY v.starts_at_utc ASC,v.id ASC{$suffix}",$termId));
+        PortalReadQuery::assertClean();
+        return is_array($rows)?$rows:array();
+    }
+
     /** Occupied-interval overlap authority: [starts_at, occupied_end) half-open semantics. */
     public function overlappingApplicable(int $teacherId,string $startsAt,string $occupiedEnd,int $excludeLessonId):array{
         global $wpdb;

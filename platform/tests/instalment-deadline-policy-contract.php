@@ -103,8 +103,8 @@ $contains($offers, array(
     "\$type==='policy_reference'",
     'InstalmentDeadlinePolicy::referenceSeconds($value)===InstalmentDeadlinePolicy::LEAD_SECONDS',
 ), 'The offer authority must read the recorded reference policy as the approved lead time');
-if (substr_count($offers, '$this->instalmentPolicyApproved($policy)') !== 2) {
-    throw new RuntimeException('Both the issue and the plan-change paths must prove the instalment policy through the one gate');
+if (substr_count($offers, '$this->instalmentPolicyApproved($policy)') !== 3) {
+    throw new RuntimeException('The issue, direct-term issue, and plan-change paths must prove the instalment policy through the one gate');
 }
 unset($offers);
 

@@ -29,8 +29,7 @@ $fail('ready mobile routes have one explicit bulk opt-in in Integrations', str_c
 $fail('the bespoke manual-send composer is removed', !str_contains($controller, 'Send a notification') && !str_contains($controller, 'ms_students') && !str_contains($controller, 'dzn_notification_manual_send'));
 $lessonLifecycle = file_get_contents($root . '/src/Core/Application/LessonLifecycleNotificationService.php');
 $renewal = file_get_contents($root . '/src/Core/Application/RenewalAutomationNotificationService.php');
-$payment = file_get_contents($root . '/src/Core/Application/PaymentRefundNotificationService.php');
 $fail('teacher SMS falls back to the teacher WhatsApp number', str_contains($lessonLifecycle, "t.whatsapp_phone teacher_whatsapp") && str_contains($lessonLifecycle, "(\$row['teacher_whatsapp']"));
 $fail('student WhatsApp falls back to the student mobile', str_contains($lessonLifecycle, "(\$row['student_phone']") && str_contains($renewal, "\$row['student_phone']"));
-$fail('finance events never use a mobile fallback', !str_contains($payment, 'WhatsAppAdapter') && !str_contains($payment, 'SmsIrAdapter'));
+$fail('retired finance notification service is removed and unregistered', !is_file($root . '/src/Core/Application/PaymentRefundNotificationService.php') && !str_contains(file_get_contents($root . '/delnavazan-platform.php'), 'PaymentRefundNotificationService'));
 $fail('one stored number fills the phone/WhatsApp pair for every mobile producer', str_contains($lessonLifecycle, 'PhoneNumberNormalizer::pair') && str_contains($renewal, 'PhoneNumberNormalizer::pair') && str_contains($mobile, 'PhoneNumberNormalizer::pair'));

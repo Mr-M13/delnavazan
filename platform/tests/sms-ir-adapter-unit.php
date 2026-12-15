@@ -58,7 +58,7 @@ if (!in_array('دلنوازان: کلاس «تار» شما با باران در
     throw new RuntimeException('SMS.ir class-cancelled template mapping failed');
 }
 if (SmsIrTemplateRegistry::keyForEvent('booking.new.teacher') !== 'teacher_new_booking'
-    || SmsIrTemplateRegistry::keyForEvent('reschedule.replacement.cancelled.teacher') !== 'teacher_replacement_cancelled'
+    || SmsIrTemplateRegistry::keyForEvent('reschedule.replacement.rejected.teacher') !== 'teacher_replacement_rejected'
     || SmsIrTemplateRegistry::keyForEvent('lesson.reminder.student') !== SmsIrTemplateRegistry::GENERIC) {
     throw new RuntimeException('SMS.ir event-to-template mapping is not deterministic');
 }

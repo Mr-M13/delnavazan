@@ -25,7 +25,7 @@ $fail = static function (string $name, bool $ok): void { if (!$ok) throw new Run
 foreach (array(
     'dzn_notification_copy_save_draft', 'dzn_notification_copy_publish', 'dzn_notification_copy_discard',
     'dzn_notification_copy_restore', 'dzn_notification_copy_restore_default',
-    'dzn_notification_event_toggle', 'dzn_notification_event_channel_toggle', 'dzn_notification_inbox_prune', 'dzn_notification_inbox_test',
+    'dzn_notification_event_toggle', 'dzn_notification_event_channel_toggle', 'dzn_notification_inbox_prune',
     'dzn_notification_recover_leases', 'dzn_notification_disable_blocked_mobile',
     'dzn_notification_enable_ready_mobile',
     'dzn_notification_approve_draft', 'dzn_notification_revoke_approval',
@@ -43,8 +43,7 @@ $fail('redirects are validated', str_contains($controller, 'wp_safe_redirect'));
 $fail('no eval or request superglobal', !str_contains($controller, 'eval(') && !str_contains($controller, '$_REQUEST'));
 $fail('no unfiltered HTML authority', !str_contains($controller, 'unfiltered_html'));
 $fail('output is escaped', str_contains($controller, 'esc_html(') && str_contains($controller, 'esc_attr(') && str_contains($controller, 'esc_url('));
-$fail('the recorder is imported from its real namespace', str_contains($controller, 'use Delnavazan\\Platform\\Core\\Application\\PortalNotificationRecorder;'));
-$fail('the safe inbox test uses a catalogue event', str_contains($controller, "system.inbox_check.admin"));
+$fail('the retired safe inbox test is removed', !str_contains($controller, 'dzn_notification_inbox_test') && !str_contains($controller, 'system.inbox_check.admin') && !str_contains($controller, 'PortalNotificationRecorder'));
 
 /* 1b. The preview regression is fixed at the call site, not hidden behind a suppression. */
 $fail('preview passes the locale into the primary action helper', str_contains($library, '$this->ctaFor($eventKey,$body,$variables,(string)(NotificationCatalogue::get($eventKey)[\'audience\']??\'student\'),$locale)'));
@@ -98,7 +97,7 @@ $fail('no provider credential is stored', !str_contains($library, 'api_key') && 
 foreach (array('CATEGORIES', 'TASKS', 'taskKey', 'AUTHORITIES', 'IMPLEMENTATION', 'variables', 'defaultCopy', 'templateKey', 'isMandatory') as $needle) {
     $fail('catalogue exposes ' . $needle, str_contains($catalogue, $needle));
 }
-$fail('one-time secret events stay security-only', !str_contains($catalogue, "'account.claim_issued.student'") && str_contains($catalogue, "'teacher.invitation_issued.teacher'"));
+$fail('removed one-time secret events are absent', !str_contains($catalogue, "'account.claim_issued.student'") && !str_contains($catalogue, "'teacher.invitation_issued.teacher'"));
 $fail('account-claim mobile routes are administrator-controlled and audited', !str_contains($library, 'notification_channel_secure_route') && str_contains($library, "audit(\$enabled?'enable_channel':'disable_channel'"));
 $fail('the Meta template category must match the reviewed event contract', str_contains($authority, "Meta reports the template category") && str_contains($authority, "\$definition['category']") && str_contains((string) file_get_contents($root . '/src/Integrations/Notifications/MetaWhatsAppTemplateRegistry.php'), "'post_intro.survey.student'=>array('category'=>'UTILITY'") && str_contains((string) file_get_contents($root . '/src/Integrations/Notifications/MetaWhatsAppTemplateRegistry.php'), "'lesson.reminder.student'=>array('category'=>'UTILITY'"));
 $fail('new intro bookings record an admin inbox alert', str_contains($catalogue, "'booking.submitted.admin'") && str_contains($submission, "PortalNotificationRecorder::admin('booking.submitted.admin'"));
@@ -121,13 +120,13 @@ foreach ($mobileMap as $mobileEvent => $mobileChannels) {
 }
 $fail('the confirmed booking has a WhatsApp producer', $catalogueClass::producesMobileChannel('booking.confirmed.student', 'whatsapp'));
 $fail('student booking is WhatsApp-only', $catalogueClass::producesMobileChannel('booking.confirmed.student', 'whatsapp') && !$catalogueClass::producesMobileChannel('booking.confirmed.student', 'sms'));
-$fail('student reschedule has no WhatsApp producer', !$catalogueClass::producesMobileChannel('reschedule.change.proposed.student', 'whatsapp'));
-$fail('the intro cancellation has no WhatsApp producer', !$catalogueClass::producesMobileChannel('booking.cancelled.student', 'whatsapp'));
+$fail('removed student reschedule has no catalogue event or WhatsApp producer', $catalogueClass::get('reschedule.change.proposed.student') === null && !$catalogueClass::producesMobileChannel('reschedule.change.proposed.student', 'whatsapp'));
+$fail('removed student intro cancellation has no catalogue event or WhatsApp producer', $catalogueClass::get('booking.cancelled.student') === null && !$catalogueClass::producesMobileChannel('booking.cancelled.student', 'whatsapp'));
 $fail('the retired session-count renewal reminder has no WhatsApp producer', !$catalogueClass::producesMobileChannel('renewal.reminder.student', 'whatsapp'));
 $fail('the feedback survey has a WhatsApp producer', $catalogueClass::producesMobileChannel('post_intro.survey.student', 'whatsapp'));
 $fail('teacher new intro uses SMS', $catalogueClass::producesMobileChannel('booking.new.teacher', 'sms'));
-$fail('the remaining teacher lifecycle notices use SMS', $catalogueClass::producesMobileChannel('reschedule.replacement.proposed.teacher', 'sms') && $catalogueClass::producesMobileChannel('attendance.absence_reported.teacher', 'sms'));
-$fail('teacher lifecycle notices never use WhatsApp', !$catalogueClass::producesMobileChannel('attendance.absence_reported.teacher', 'whatsapp') && !$catalogueClass::producesMobileChannel('reschedule.replacement.proposed.teacher', 'whatsapp'));
+$fail('the remaining teacher lifecycle notices use SMS', $catalogueClass::producesMobileChannel('reschedule.change.rejected.teacher', 'sms') && $catalogueClass::producesMobileChannel('reschedule.replacement.rejected.teacher', 'sms') && $catalogueClass::producesMobileChannel('attendance.absence_reported.teacher', 'sms'));
+$fail('teacher lifecycle notices never use WhatsApp', !$catalogueClass::producesMobileChannel('attendance.absence_reported.teacher', 'whatsapp') && !$catalogueClass::producesMobileChannel('reschedule.change.rejected.teacher', 'whatsapp') && !$catalogueClass::producesMobileChannel('reschedule.replacement.rejected.teacher', 'whatsapp'));
 $fail('the intro class reminder is a student WhatsApp event', $catalogueClass::producesMobileChannel('booking.intro_reminder.student', 'whatsapp') && !$catalogueClass::producesMobileChannel('booking.intro_reminder.student', 'sms'));
 $fail('the intro reminder appears in the Intro Lessons filter', $catalogueClass::taskKey('booking.intro_reminder.student') === 'enrolment_booking' && (string)($catalogueClass::get('booking.intro_reminder.student')['category']??'') === 'booking');
 $fail('the intro reminder is one-shot and bounded to the next 24 hours', str_contains((string) file_get_contents($root . '/src/Integrations/IntroReminderWorker.php'), 'DATE_ADD(UTC_TIMESTAMP(),INTERVAL %d SECOND)') && str_contains((string) file_get_contents($root . '/src/Integrations/IntroReminderWorker.php'), 'NOT EXISTS (SELECT 1 FROM') && str_contains((string) file_get_contents($root . '/src/Core/Application/BookingNotificationRelevance.php'), "kind === 'intro_reminder'"));
@@ -135,10 +134,10 @@ $fail('the intro reminder scheduler is registered and runs one day before the cl
 $fail('the renewal date notices have WhatsApp producers', $catalogueClass::producesMobileChannel('renewal.reminder_14d.student', 'whatsapp') && $catalogueClass::producesMobileChannel('renewal.reminder_7d.student', 'whatsapp') && $catalogueClass::producesMobileChannel('renewal.reminder_due.student', 'whatsapp'));
 $fail('the manual-payment and guarantee renewal notices are not WhatsApp', !$catalogueClass::producesMobileChannel('renewal.manual_payment_required.student', 'whatsapp') && !$catalogueClass::producesMobileChannel('renewal.guarantee_deadline_approaching.student', 'whatsapp'));
 $fail('the teacher cancellation is SMS-only', $catalogueClass::producesMobileChannel('booking.cancelled.teacher', 'sms') && !$catalogueClass::producesMobileChannel('booking.cancelled.teacher', 'whatsapp'));
-$fail('the intro cancellation is labelled without the lesson/decline split', (string)($catalogueClass::get('booking.cancelled.student')['label']??'') === 'Intro Cancelled' && (string)($catalogueClass::get('booking.cancelled.teacher')['label']??'') === 'Intro Cancelled');
+$fail('the retained teacher intro cancellation is labelled without the lesson/decline split', $catalogueClass::get('booking.cancelled.student') === null && (string)($catalogueClass::get('booking.cancelled.teacher')['label']??'') === 'Intro Cancelled');
 $fail('the retired intro notifications are gone', $catalogueClass::get('booking.declined.student') === null && $catalogueClass::get('booking.payment_lapsed.student') === null && $catalogueClass::get('booking.payment_lapsed.teacher') === null && $catalogueClass::get('booking.payment_conflict.student') === null && $catalogueClass::get('booking.payment_conflict.admin') === null && $catalogueClass::get('booking.terminal.student') === null && $catalogueClass::get('booking.requested.student') === null && $catalogueClass::get('booking.expired.teacher') === null && $catalogueClass::get('booking.hold.teacher') === null && $catalogueClass::get('booking.rescheduled.teacher') === null);
 $fail('one-time account codes have no mobile producer', !$catalogueClass::producesMobileChannel('account.claim_issued.student', 'whatsapp') && !$catalogueClass::producesMobileChannel('account.claim_issued.student', 'sms'));
-$fail('consent notices have no mobile producer', !$catalogueClass::producesMobileChannel('consent.student_required.student', 'whatsapp'));
+$fail('removed consent notices have no catalogue event or mobile producer', $catalogueClass::get('consent.student_required.student') === null && !$catalogueClass::producesMobileChannel('consent.student_required.student', 'whatsapp'));
 $fail('only the new intro admin event has a mobile producer', (static function () use ($mobileMap): bool {
     $admin = array();
     foreach ($mobileMap as $eventKey => $channels) if (str_ends_with((string) $eventKey, '.admin')) $admin[$eventKey] = $channels;
@@ -153,7 +152,7 @@ $fail('the admin event send never reuses a numeric booking-notification id', $ev
 $fail('admin WhatsApp is scheduled after the intake commit', str_contains((string) file_get_contents($root . '/src/Core/Application/BookingRequestSubmissionService.php'), 'AdminIntroWhatsAppNotifier::schedule') && str_contains((string) file_get_contents($root . '/src/Core/Application/BookingStudentAccountService.php'), 'AdminIntroWhatsAppNotifier::schedule'));
 $receipt = (string) file_get_contents($root . '/src/Core/Application/OperationalNotificationReceipt.php');
 $fail('operational receipts use the unique audit key', str_contains($receipt, 'platform_audit_events') && str_contains($receipt, 'idempotency_key') && str_contains($receipt, 'return $ok!==false;'));
-$fail('lesson, renewal and payment sends claim a durable receipt', str_contains((string) file_get_contents($root . '/src/Core/Application/LessonLifecycleNotificationService.php'), "OperationalNotificationReceipt::claim(") && str_contains((string) file_get_contents($root . '/src/Core/Application/RenewalAutomationNotificationService.php'), "OperationalNotificationReceipt::claim(") && str_contains((string) file_get_contents($root . '/src/Core/Application/PaymentRefundNotificationService.php'), "OperationalNotificationReceipt::claim("));
+$fail('lesson and renewal sends claim a durable receipt', str_contains((string) file_get_contents($root . '/src/Core/Application/LessonLifecycleNotificationService.php'), "OperationalNotificationReceipt::claim(") && str_contains((string) file_get_contents($root . '/src/Core/Application/RenewalAutomationNotificationService.php'), "OperationalNotificationReceipt::claim(") && !is_file($root . '/src/Core/Application/PaymentRefundNotificationService.php'));
 $fail('mobile methods without a producer are not offered', str_contains($library, 'producesMobileChannel($eventKey,$channel)') && !str_contains($library, 'return $event!==null&&in_array($channel,(array)$event[\'channels\'],true);'));
 $fail('the card renders only offered methods', str_contains($controller, "foreach((array)\$row['offered'] as \$channel)"));
 $fail('the editor hides an unoffered method', str_contains($controller, 'if(!$library->channelOffered($eventKey,$channel))continue;'));

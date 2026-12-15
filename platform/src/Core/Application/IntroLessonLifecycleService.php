@@ -200,7 +200,6 @@ final class IntroLessonLifecycleService {
             // introduction, which would misstate a Student no-show. The follow-up is an
             // operator action for both the Student and the Teacher.
             if (!$noShow) {
-                $this->queueNotification((int) $confirmation->delivery_id, (int) $confirmation->id, 'cancelled', $now, false);
                 $this->queueNotification((int) $confirmation->delivery_id, (int) $confirmation->id, 'cancelled_teacher', $now, false);
             }
             $secret = $repository->projectionSecret((int) $confirmation->id);
@@ -244,7 +243,7 @@ final class IntroLessonLifecycleService {
                 'starts_at_utc' => (string) $confirmation->starts_at_utc,
                 'timezone' => (string) $confirmation->schedule_timezone,
                 'resolution_state' => $noShow ? self::NO_SHOW_REASON : 'cancelled',
-                'student_notice' => $noShow ? 'not_queued_no_show' : 'queued',
+                'student_notice' => $noShow ? 'not_queued_no_show' : 'removed',
                 'teacher_notice' => $noShow ? 'not_queued_no_show' : 'queued',
                 'note' => $note,
                 'provider_sync' => 'queued',
@@ -271,8 +270,8 @@ final class IntroLessonLifecycleService {
                 'confirmation_id' => (int) $confirmation->id,
                 'state' => 'cancelled',
                 'message' => $needsProviderRetraction
-                    ? 'Introductory lesson cancelled. The Student and Teacher notices are queued; Google Calendar/Meet retraction is queued for the provider worker.'
-                    : 'Introductory lesson cancelled. The Student and Teacher notices are queued; no active provider projection required retraction.',
+                    ? 'Introductory lesson cancelled. The Teacher notice is queued; Google Calendar/Meet retraction is queued for the provider worker.'
+                    : 'Introductory lesson cancelled. The Teacher notice is queued; no active provider projection required retraction.',
                 'provider_sync' => $providerSync,
             );
         } catch (\Throwable $exception) {

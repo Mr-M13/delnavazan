@@ -33,7 +33,8 @@ $assert(($third['state']??'')==='cancelled','A later command did not converge on
 $assert((int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}booking_request_cancellations WHERE confirmation_id={$confirmation}")===1,'Duplicate cancellation evidence was written');
 $assert((int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}booking_request_cancellation_commands")===1,'Duplicate command evidence was written');
 $assert((int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}booking_request_provider_retraction_jobs WHERE confirmation_id={$confirmation}")===1,'Duplicate retraction job was written');
-$assert((int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}booking_request_student_notifications WHERE confirmation_id={$confirmation} AND notification_kind IN ('cancelled','cancelled_teacher')")===2,'Cancellation notices were not queued exactly once');
+$assert((int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}booking_request_student_notifications WHERE confirmation_id={$confirmation} AND notification_kind='cancelled'")===0,'The retired Student cancellation notice must not be queued');
+$assert((int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}booking_request_student_notifications WHERE confirmation_id={$confirmation} AND notification_kind='cancelled_teacher'")===1,'Teacher cancellation notice was not queued exactly once');
 $assert((string)$wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}booking_request_confirmations WHERE id=%d",$confirmation))==='cancelled','Confirmation was not cancelled');
 $assert((string)$wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}booking_request_teacher_deliveries WHERE id=%d",$delivery))==='cancelled','Delivery was not cancelled');
 $assert((string)$wpdb->get_var($wpdb->prepare("SELECT resolution_state FROM {$p}booking_requests WHERE id=%d",$request))==='cancelled','Request resolution was not reconciled');

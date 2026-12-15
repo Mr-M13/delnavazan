@@ -249,13 +249,11 @@ dzn_dt_assert($claimId > 0, 'the first Term must own a direct capacity claim');
 dzn_dt_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_capacity_claim_intervals WHERE claim_id=%d AND state='protected'", $claimId)) === 0, 'the direct claim intervals must be satisfied, not protected, so close() is not blocked');
 $firstLessons = $wpdb->get_results($wpdb->prepare("SELECT id FROM {$p}lessons WHERE term_id=%d ORDER BY canonical_sequence ASC", $firstTermId));
 dzn_dt_assert(count($firstLessons) === 12, 'the first Term must own 12 lessons to complete');
-foreach ($firstLessons as $lessonRow) {
-    (new CanonicalLessonAuthorityService())->complete((int) $lessonRow->id, 'authorised', dzn_dt_evidence('runtime-successor-completion'), dzn_dt_key('complete-lesson'));
-}
-// Backdate the schedule history so activeFutureExists no longer blocks close(). The versions are
-// kept (history intact), so the satisfied claim intervals are untouched. Each version is moved to a
-// past instant (keeping their weekly relative order) via a PHP-computed literal rather than a MySQL
-// date function, so the past/future comparison against gmdate() is unambiguous.
+// Backdate the schedule history FIRST so the lesson transition (complete) and Term close() no longer
+// see a future schedule (CanonicalLessonAuthorityRepository::transition refuses complete/cancel on any
+// lesson whose applicable schedule version is still in the future). The versions are kept (history
+// intact), so the satisfied claim intervals are untouched. Each version is moved to a past instant
+// (keeping their weekly relative order) via a PHP-computed literal rather than a MySQL date function.
 $elapsedBase = time() - 120 * 86400;
 $firstVersions = $wpdb->get_results($wpdb->prepare(
     "SELECT id FROM {$p}canonical_lesson_schedule_versions WHERE term_id=%d ORDER BY starts_at_utc ASC, id ASC",
@@ -273,6 +271,9 @@ dzn_dt_assert(
     (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_versions WHERE term_id=%d AND starts_at_utc > %s", $firstTermId, gmdate('Y-m-d H:i:s'))) === 0,
     'backdating schedule history must leave no future schedule for close()'
 );
+foreach ($firstLessons as $lessonRow) {
+    (new CanonicalLessonAuthorityService())->complete((int) $lessonRow->id, 'authorised', dzn_dt_evidence('runtime-successor-completion'), dzn_dt_key('complete-lesson'));
+}
 dzn_dt_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_capacity_claim_intervals WHERE claim_id=%d AND state='protected'", $claimId)) === 0, 'backdating schedule history must not reopen the satisfied claim intervals');
 (new CanonicalTermAuthorityService())->close($firstTermId, 'current', dzn_dt_evidence('runtime-successor-completion'), dzn_dt_key('close-first'));
 // A genuinely later successor start (well past the first Term's +14-day anchor).
@@ -325,6 +326,17 @@ dzn_dt_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recu
 $beforeCancel = count($schedules->applicableVersionsForTerm($secondTermId));
 $cancelLessonId = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}lessons WHERE term_id=%d ORDER BY canonical_sequence ASC LIMIT 1", $secondTermId));
 dzn_dt_assert($cancelLessonId > 0, 'the successor must own a lesson to cancel');
+// The successor lesson is still future-scheduled, and CanonicalLessonAuthorityRepository::transition
+// refuses a cancel on any lesson whose applicable schedule version is still in the future. Backdate
+// that one applicable version to the past so the cancel succeeds; the lesson lifecycle (authorised ->
+// cancelled) is what drops it out of the fundable count, not the schedule.
+$cancelVersionId = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}canonical_lesson_schedule_versions WHERE lesson_id=%d AND applicable_slot=1 ORDER BY id DESC LIMIT 1", $cancelLessonId));
+$pastCancelUtc = gmdate('Y-m-d H:i:s', time() - 130 * 86400);
+$pastCancelDate = gmdate('Y-m-d', time() - 130 * 86400);
+$wpdb->query($wpdb->prepare(
+    "UPDATE {$p}canonical_lesson_schedule_versions SET starts_at_utc=%s, ends_at_utc=%s, occupied_ends_at_utc=%s, local_wall_date=%s WHERE id=%d",
+    $pastCancelUtc, $pastCancelUtc, $pastCancelUtc, $pastCancelDate, $cancelVersionId
+));
 (new CanonicalLessonAuthorityService())->cancel($cancelLessonId, 'authorised', dzn_dt_evidence('runtime-cancel'), dzn_dt_key('cancel-lesson'));
 $afterCancel = count($schedules->applicableVersionsForTerm($secondTermId));
 dzn_dt_assert($beforeCancel === 12 && $afterCancel === 11, 'a cancelled lesson must drop out of the fundable session count');

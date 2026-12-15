@@ -17,10 +17,12 @@ if (getenv('DZN_DIRECT_TERM_RUNTIME_TEST') !== 'authority' || !defined('WP_CLI')
 }
 
 use Delnavazan\Platform\Core\Application\{CanonicalLessonAuthorityService,CanonicalLessonScheduleService,CanonicalTermAuthorityService,CommercialCapacityService,CommercialPaymentService,DirectEnrolmentService,DirectTermContinuationService,DirectTermProvisioningService,DirectTermSystemActor};
-use Delnavazan\Platform\Core\Application\Checkout\{CheckoutRequest,CheckoutSessionPort,StudentCheckoutInitiationService};
+use Delnavazan\Platform\Core\Application\Checkout\{CheckoutRequest,CheckoutSessionPort,CheckoutSessionReferenceService,StudentCheckoutInitiationService,StripeCheckoutReconciliationService};
+use Delnavazan\Platform\Core\Application\PaymentExecution\StripeTestConfigurationService;
 use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalLessonScheduleRepository,CheckoutSessionRepository,CommercialAuthorityRepository,DirectTermActivationRepository,RecurringEnrolmentRepository};
 use Delnavazan\Platform\Core\Support\Identifier;
 use Delnavazan\Platform\Integrations\DirectTermActivationWorker;
+use Delnavazan\Platform\Integrations\Payment\Stripe\{StripeCheckoutAdapter,StripeVaultCheckoutCredentialSource};
 
 global $wpdb;
 $p = $wpdb->prefix . 'dzn_';
@@ -183,26 +185,66 @@ wp_set_current_user($actor);
 dzn_dt_assert($caught !== null && $caught->getMessage() === 'checkout_payment_awaiting_settlement', 'checkout must refuse a second session while a paid completion awaits settlement');
 dzn_dt_assert($fakeCheckout->calls === 1, 'the provider must be called exactly once for the obligation');
 
-// F. Settlement -> capacity claim -> funding -> recurring enrolment.
+// F. Reconcile a Stripe test-mode checkout through settlement and funding on the SAME attempt, then
+// replay the event to prove it does not settle or fund twice. The reconciliation service drives the
+// real Stripe adapter (retrieve + completionEvent) against a fake HTTP boundary; no live Stripe.
+if (!defined('DZN_PLATFORM_PAYMENT_TEST_VAULT')) { define('DZN_PLATFORM_PAYMENT_TEST_VAULT', true); }
+if (!defined('DZN_STRIPE_CHECKOUT_TEST_MODE_AUTHORIZED')) { define('DZN_STRIPE_CHECKOUT_TEST_MODE_AUTHORIZED', true); }
+$stripeConfiguration = new StripeTestConfigurationService();
+$stripeConfiguration->save(array(
+    'publishable_key' => 'pk_test_' . str_repeat('P', 24),
+    'secret_key' => 'sk_test_' . str_repeat('A', 24),
+    'webhook_signing_secret' => 'whsec_' . str_repeat('B', 32),
+));
+$stripeConfiguration->activateTestCheckout();
+$accountReference = (string) (new StripeVaultCheckoutCredentialSource())->credentials()['account_reference'];
+
 $offer = $authority->offerByUid($offerUid, false);
-dzn_dt_assert($offer !== null, 'offer required for settlement');
-$suffix = substr(hash('sha256', wp_generate_uuid4()), 0, 10);
-$settled = (new CommercialPaymentService())->ingest(array(
-    'provider_key' => 'synthetic_provider', 'provider_mode' => 'live',
-    'provider_reference' => 'direct-term-success-' . $suffix,
-    'evidence_kind' => 'success',
-    'amount_minor' => (string) $obligations[0]->amount_minor,
-    'currency' => (string) $obligations[0]->currency,
-    'obligation_reference' => (string) $offerUid . ':1',
-    'provider_occurred_at' => $now,
-    'evidence_channel' => 'provider_evidence',
-    'evidence_reference' => 'direct-term-success-evidence-' . $suffix,
-    'evidence_at' => $now,
-), $settleKey = dzn_dt_key('settle'));
-$purchaseId = (int) $settled['purchase_id'];
-dzn_dt_assert($purchaseId > 0, 'settlement must record a purchase');
+dzn_dt_assert($offer !== null, 'offer required for reconciliation');
+$attemptUid = (string) $openSession->uid;
+$referenceService = new CheckoutSessionReferenceService();
+$storedReference = $referenceService->references((int) $openSession->id);
+dzn_dt_assert($storedReference !== null, 'a provider reference must be recorded at checkout');
+$sessionReference = (string) $storedReference['provider_object_reference'];
+$eventId = 'evt_' . str_repeat('b', 16);
+$obligationReference = (string) $offerUid . ':1';
+
+$reconcileSession = array(
+    'id' => $sessionReference,
+    'object' => 'checkout.session',
+    'mode' => 'payment',
+    'status' => 'complete',
+    'livemode' => false,
+    'payment_status' => 'paid',
+    'amount_total' => (int) $obligations[0]->amount_minor,
+    'currency' => strtolower((string) $obligations[0]->currency),
+    'created' => time(),
+    'metadata' => array(
+        'obligation_reference' => $obligationReference,
+        'checkout_attempt_uid' => $attemptUid,
+        'provider_account_reference' => $accountReference,
+    ),
+);
+$reconcileEvent = array(
+    'id' => $eventId,
+    'type' => 'checkout.session.completed',
+    'created' => time(),
+    'data' => array('object' => $reconcileSession),
+);
+$reconcileHttp = static function (string $url, array $options) use ($reconcileSession, $reconcileEvent): array {
+    $body = str_contains($url, '/v1/events')
+        ? wp_json_encode(array('data' => array($reconcileEvent), 'has_more' => false))
+        : wp_json_encode($reconcileSession);
+    return array('headers' => array(), 'body' => $body, 'response' => array('code' => 200, 'message' => 'OK'), 'cookies' => array(), 'filename' => null);
+};
+$reconcileStripe = new StripeCheckoutAdapter(null, $reconcileHttp);
+$reconciled = (new StripeCheckoutReconciliationService(stripe: $reconcileStripe))->reconcile(array('attempt_uid' => $attemptUid));
+dzn_dt_assert(($reconciled['state'] ?? '') === 'settled', 'reconciliation must settle the checkout');
+
+$purchaseId = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}commercial_purchases WHERE offer_id=%d ORDER BY id DESC LIMIT 1", $offerId));
+dzn_dt_assert($purchaseId > 0, 'reconciliation must record a purchase');
 $entitlementId = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}commercial_entitlements WHERE purchase_id=%d", $purchaseId));
-dzn_dt_assert($entitlementId > 0, 'settlement must issue an entitlement');
+dzn_dt_assert($entitlementId > 0, 'reconciliation must issue an entitlement');
 $jobId = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}direct_term_activation_jobs WHERE entitlement_id=%d", $entitlementId));
 dzn_dt_assert($jobId > 0, 'the settlement hook must enqueue an activation job');
 // Settled-before-worker window: settlement marks the offer accepted but the funding plan and claim do
@@ -219,21 +261,13 @@ dzn_dt_assert((int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}commercial
 dzn_dt_assert((int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}commercial_term_funding_plans WHERE entitlement_id=%d", $entitlementId)) > 0, 'the funding plan must bind to the existing Term');
 dzn_dt_assert((int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}recurring_enrolments WHERE enrolment_id=%d", $firstEnrolmentId)) > 0, 'a recurring enrolment must be established');
 
-// Replay settlement with the SAME key: converge on the same purchase without duplicating records.
-$replayed = (new CommercialPaymentService())->ingest(array(
-    'provider_key' => 'synthetic_provider', 'provider_mode' => 'live',
-    'provider_reference' => 'direct-term-success-' . $suffix,
-    'evidence_kind' => 'success',
-    'amount_minor' => (string) $obligations[0]->amount_minor,
-    'currency' => (string) $obligations[0]->currency,
-    'obligation_reference' => (string) $offerUid . ':1',
-    'provider_occurred_at' => $now,
-    'evidence_channel' => 'provider_evidence',
-    'evidence_reference' => 'direct-term-success-evidence-' . $suffix,
-    'evidence_at' => $now,
-), $settleKey);
-dzn_dt_assert((int) $replayed['purchase_id'] === $purchaseId, 'settlement replay must converge on the same purchase');
-dzn_dt_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_purchases WHERE offer_id=%d", $offerId)) === 1, 'settlement replay must not duplicate the purchase');
+// Replay reconciliation on the SAME attempt: converge without a second settlement or funding.
+$replayed = (new StripeCheckoutReconciliationService(stripe: $reconcileStripe))->reconcile(array('attempt_uid' => $attemptUid));
+dzn_dt_assert(($replayed['state'] ?? '') === 'settled', 'reconciliation replay must remain settled');
+dzn_dt_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_purchases WHERE offer_id=%d", $offerId)) === 1, 'reconciliation replay must not duplicate the purchase');
+dzn_dt_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_entitlements WHERE purchase_id=%d", $purchaseId)) === 1, 'reconciliation replay must not duplicate the entitlement');
+dzn_dt_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_term_funding_plans WHERE entitlement_id=%d", $entitlementId)) === 1, 'reconciliation replay must not duplicate the funding plan');
+dzn_dt_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recurring_enrolments WHERE enrolment_id=%d", $firstEnrolmentId)) === 1, 'reconciliation replay must not duplicate the recurring enrolment');
 
 // G. Successor Term on the same Enrolment via NORMAL closure: the first Term's claim intervals are
 // already satisfied (bound to the scheduled lessons), so no claim release is needed. Model elapsed,

@@ -406,10 +406,12 @@ is optional strict parity. Docker is required only for the runtime suites.
   a coordination request retires to `resolution_state='waiting_list'` (keeping
   `lifecycle_status='submitted'`, so it leaves every allocation/matching/coordination surface
   without a guard edit) either manually by an Administrator or automatically on a terminal
-  no-match referral (`no_viable_teacher`, `candidates_exhausted`,
+  no-match referral (`candidates_exhausted`,
   `terminal_offer_window_closed`, `teacher_became_unavailable` — never the retryable
-  `requested_time_inside_lead_time` or `legacy_delivery_requires_review`), the
-  `booking_request_waiting_entries` ledger (migration 097) records the retirement reason and the
+  `requested_time_inside_lead_time` or `legacy_delivery_requires_review`, and not the
+  submission-time `no_viable_teacher` referral which keeps the existing manual-coordination
+  intake path and can still be retired manually), the
+  `booking_request_waiting_entries` ledger (migration 099) records the retirement reason and the
   stable original weekday/time facts, a `booking.no_match.student` WhatsApp notice (template
   `dzn_no_teacher_match_v1`) is sent automatically three hours before the originally requested
   time (or immediately when retirement is later), reactivation writes a fresh requested time

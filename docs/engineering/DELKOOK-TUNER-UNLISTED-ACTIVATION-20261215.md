@@ -128,7 +128,8 @@ merged to `main` (and the PR head is green):
 - `php platform/tests/tuner-pilot-unit.php` — OK.
 - `php platform/tests/tuner-pilot-contract.php` — OK.
 - `php platform/tests/tuner-phase1-contract.php` — OK.
-- PWA and SEO contracts/units — recorded in PR checks (unchanged and green).
+- `php platform/tests/pwa-shell-contract.php` / `pwa-shell-unit.php` — passed.
+- `php platform/tests/seo-virtual-route-canonical-contract.php` / `-unit.php` — passed.
 - PR runtime gate — recorded on the exact PR head in the PR.
 
 ## Blocked evidence / remaining limitations

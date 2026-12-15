@@ -21,7 +21,6 @@ $signature=$read($root.'/src/Integrations/Notifications/MetaWhatsAppWebhookSigna
 $settings=$read($root.'/src/Core/Application/IntegrationSettingsService.php');
 $repository=$read($root.'/src/Core/Infrastructure/Repository/NotificationProviderRepository.php');
 $renewal=$read($root.'/src/Integrations/RenewalReminderWorker.php');
-$payment=$read($root.'/src/Core/Application/PaymentRefundNotificationService.php');
 $allocation=$read($root.'/src/Integrations/BookingAllocationNotificationWorker.php');
 $attendance=$read($root.'/src/Core/Application/CanonicalAttendanceNotificationService.php');
 $lifecycle=$read($root.'/src/Core/Application/LessonLifecycleNotificationService.php');
@@ -64,7 +63,7 @@ $fail('Meta settings are encrypted-at-rest and Meta-only',str_contains($settings
 $fail('provider evidence is provider-tagged and history-preserving',str_contains($repository,"provider")&&str_contains($repository,"'meta'")&&str_contains($migration,'telnyx_messages')&&!str_contains($migration,'DROP TABLE'));
 $fail('renewal reminders are date-based at 14, 7 and 0 days',str_contains($renewal,"14=>'renewal.reminder_14d.student'")&&str_contains($renewal,"7=>'renewal.reminder_7d.student'")&&str_contains($renewal,"0=>'renewal.reminder_due.student'")&&str_contains($renewal,'intervalForTerm'));
 $fail('renewal WhatsApp uses the Meta adapter',str_contains($renewal,'MetaWhatsAppAdapter')&&str_contains($renewal,'MetaWhatsAppConfiguration')&&!str_contains($renewal,'Telnyx'));
-$fail('payment and refund events never use WhatsApp',!str_contains($payment,'WhatsAppAdapter')&&!str_contains($payment,'whatsappReady')&&str_contains($payment,'channel_not_allowlisted'));
+$fail('the retired payment/refund notification service is removed and unregistered', !is_file($root.'/src/Core/Application/PaymentRefundNotificationService.php') && !str_contains($plugin,'PaymentRefundNotificationService'));
 $fail('teacher SMS producers use SMS.ir only',!str_contains($allocation,'Telnyx')&&!str_contains($attendance,'Telnyx')&&str_contains($allocation,'SmsIrAdapter')&&str_contains($attendance,'SmsIrAdapter'));
 $fail('lesson lifecycle teacher SMS uses SMS.ir only',!str_contains($lifecycle,'Telnyx')&&str_contains($lifecycle,'SmsIrAdapter'));
 $fail('admin exposes Meta refresh and no Telnyx actions',str_contains($admin,'MetaWhatsAppTemplateDiscoveryService')&&str_contains($admin,'dzn_meta_whatsapp_template_refresh')&&!str_contains($admin,'Telnyx'));
@@ -87,11 +86,17 @@ foreach(array('booking.confirmed.student','booking.intro_reminder.student','post
     $order=MetaWhatsAppTemplateRegistry::variableOrder($eventKey);
     if($order===array()||array_diff($order,$declared)!==array())throw new RuntimeException('Meta WhatsApp integration contract failed: registry variable order is not declared for '.$eventKey);
 }
-foreach(array('payment.failed.student','payment.recovered.student','refund.review_required.student','refund.resolved.student','booking.new.teacher','lesson.cancelled.teacher','post_intro.activated.student') as $eventKey){
+foreach(array('payment.failed.student','payment.recovered.student','refund.review_required.student','refund.resolved.student','post_intro.activated.student') as $eventKey){
+    if(NotificationCatalogue::get($eventKey)!==null)throw new RuntimeException('Meta WhatsApp integration contract failed: retired event is still in the catalogue: '.$eventKey);
+    if(NotificationCatalogue::producesMobileChannel($eventKey,'whatsapp'))throw new RuntimeException('Meta WhatsApp integration contract failed: retired event still produces WhatsApp: '.$eventKey);
+}
+foreach(array('booking.new.teacher','lesson.cancelled.teacher','booking.cancelled.teacher','reschedule.change.rejected.teacher','reschedule.replacement.rejected.teacher','attendance.absence_reported.teacher') as $eventKey){
     if(MetaWhatsAppTemplateRegistry::allowlisted($eventKey))throw new RuntimeException('Meta WhatsApp integration contract failed: disallowed event is on the WhatsApp allowlist: '.$eventKey);
+    if(NotificationCatalogue::get($eventKey)===null)throw new RuntimeException('Meta WhatsApp integration contract failed: retained event missing from catalogue: '.$eventKey);
+    if(NotificationCatalogue::whatsappAllowed($eventKey))throw new RuntimeException('Meta WhatsApp integration contract failed: retained teacher event must not allow WhatsApp: '.$eventKey);
+    if(NotificationCatalogue::producesMobileChannel($eventKey,'whatsapp'))throw new RuntimeException('Meta WhatsApp integration contract failed: retained teacher event must not produce WhatsApp: '.$eventKey);
 }
 if(!NotificationCatalogue::producesMobileChannel('renewal.reminder_due.student','whatsapp'))throw new RuntimeException('Meta WhatsApp integration contract failed: due-today renewal has no WhatsApp producer');
-if(NotificationCatalogue::producesMobileChannel('payment.failed.student','whatsapp'))throw new RuntimeException('Meta WhatsApp integration contract failed: payment failure must not produce WhatsApp');
 
 $manifest=json_decode((string)file_get_contents($repo.'/deployment/notifications/meta-whatsapp-templates.json'),true);
 $fail('the reviewed Meta template manifest exists',is_array($manifest)&&is_array($manifest['templates']??null));

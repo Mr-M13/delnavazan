@@ -11,16 +11,12 @@ foreach(array('enrolment_booking','classes_scheduling','finance_payments','renew
     if(NotificationCatalogue::task($task)===null)throw new RuntimeException('Missing task metadata for '.$task);
 }
 $expect('booking.confirmed.student','enrolment_booking');
-$expect('post_intro.activated.teacher','enrolment_booking');
+$expect('post_intro.invitation.student','enrolment_booking');
 $expect('lesson.reminder.student','classes_scheduling');
-$expect('reschedule.change.accepted.teacher','classes_scheduling');
-$expect('payment.recovered.student','finance_payments');
-$expect('renewal.automatic_upcoming.student','renewals');
-$expect('account.claim_issued.student','accounts_onboarding');
-$expect('teacher.invitation_issued.teacher','accounts_onboarding');
-$expect('consent.student_required.student','accounts_onboarding');
-$expect('system.inbox_check.admin','system');
-$expect('support.manual_follow_up.admin','support');
-if(NotificationCatalogue::categoryPolicy('payment.recovered.student')!=='financial')throw new RuntimeException('Task projection changed financial policy');
-if(NotificationCatalogue::isMandatory('account.claim_issued.student')!==true)throw new RuntimeException('Task projection changed account mandatory status');
+$expect('reschedule.change.rejected.teacher','classes_scheduling');
+$expect('renewal.manual_payment_required.student','renewals');
+$expect('renewal.reminder.student','renewals');
+if(NotificationCatalogue::categoryPolicy('renewal.manual_payment_required.student')!=='financial')throw new RuntimeException('Task projection changed financial policy');
+if(NotificationCatalogue::isMandatory('direct_term.payment_link.student')!==true)throw new RuntimeException('Task projection changed payment mandatory status');
+foreach(array('post_intro.activated.teacher','payment.recovered.student','account.claim_issued.student','teacher.invitation_issued.teacher','consent.student_required.student','system.inbox_check.admin') as $removed) if(NotificationCatalogue::get($removed)!==null) throw new RuntimeException('Removed event remains in the catalogue: '.$removed);
 echo "Notification task taxonomy unit passed\n";

@@ -28,9 +28,9 @@ final class BookingStudentNotificationWorker {
         $repository??=new BookingTeacherResponseRepository();$repository->begin();
         try{
             $row=$repository->notificationPayload($notificationId,true);if(!$row)throw new \InvalidArgumentException('Booking notification is not dispatchable');$now=gmdate('Y-m-d H:i:s');$state=(string)$row->state;
-            // Four retired intro notices may still have rows queued from before the change. They are
+            // Retired intro notices may still have rows queued from before the change. They are
             // closed without transport rather than falling through to an unrelated template.
-            if(in_array((string)$row->notification_kind,array('requested_student','payment_lapsed','payment_lapsed_teacher','payment_conflict','terminal','hold_teacher','rescheduled_teacher'),true)){
+            if(in_array((string)$row->notification_kind,array('requested_student','payment_lapsed','payment_lapsed_teacher','payment_conflict','terminal','hold_teacher','rescheduled_teacher','cancelled','declined','post_intro_activated'),true)){
                 $repository->updateNotification($notificationId,$state,array('state'=>'cancelled','next_attempt_at'=>null,'lease_token_digest'=>null,'lease_expires_at'=>null,'last_error_code'=>'event_retired','updated_at'=>$now));
                 $repository->commit();
                 return array('notification_id'=>$notificationId,'state'=>'cancelled','recipient_delivery_confirmed'=>false);
@@ -60,14 +60,10 @@ final class BookingStudentNotificationWorker {
             [$subject,$body,$variables]=self::message($row);
             $eventKey='booking.'.(string)$row->notification_kind.'.student';
             if((string)$row->notification_kind==='requested_teacher')$eventKey='booking.new.teacher';
-            if((string)$row->notification_kind==='cancelled')$eventKey='booking.cancelled.student';
-            // The separate decline notice was merged into the single Intro Cancelled event.
-            if((string)$row->notification_kind==='declined')$eventKey='booking.cancelled.student';
             if((string)$row->notification_kind==='cancelled_teacher')$eventKey='booking.cancelled.teacher';
             if((string)$row->notification_kind==='rescheduled')$eventKey='booking.rescheduled.student';
             if((string)$row->notification_kind==='intro_reminder')$eventKey='booking.intro_reminder.student';
             if((string)$row->notification_kind==='post_intro_invitation'||(string)$row->notification_kind==='post_intro_reminder')$eventKey='post_intro.invitation.student';
-            if((string)$row->notification_kind==='post_intro_activated')$eventKey='post_intro.activated.student';
             if((string)$row->notification_kind===PostIntroSurveyWorker::NOTIFICATION_KIND)$eventKey=PostIntroSurveyWorker::EVENT_KEY;
             $copy=array('subject'=>$subject,'body'=>$body);
             if(class_exists(NotificationCopyResolver::class)){
@@ -193,11 +189,6 @@ final class BookingStudentNotificationWorker {
             $deadline=self::formatInstant($deadlineUtc,$timezone);
             return array('New Delnavazan booking request',"Hello {$teacher},\n\nA new introductory {$course} booking request from {$name} was received for {$when}.\n\nPlease respond within {$windowHours} hours, by {$deadline}. If no response is received, the request will be offered to the next available Teacher.\n\nReview it in your Teacher Portal: {$teacherPortal}\n\nDelnavazan",$base+array('when'=>$when,'response_window'=>$windowLabel,'response_deadline'=>$deadline));
         }
-        if((string)$row->notification_kind==='cancelled'){
-            $timezone=in_array((string)$row->student_timezone,timezone_identifiers_list(),true)?(string)$row->student_timezone:(string)$row->schedule_timezone;
-            $when=self::formatWhen((string)$row->starts_at_utc,(string)$row->ends_at_utc,$timezone,self::calendarPreference($row));
-            return array('Delnavazan introductory lesson cancelled',"Hello {$name},\n\nYour introductory {$course} lesson with {$teacher} for {$when} has been cancelled. No attendance or payment decision was inferred from this cancellation.\n\nOpen your account: {$portal}\n\nDelnavazan",$base+array('when'=>$when));
-        }
         if((string)$row->notification_kind==='cancelled_teacher'){
             $timezone=in_array((string)$row->teacher_timezone,timezone_identifiers_list(),true)?(string)$row->teacher_timezone:(string)$row->schedule_timezone;
             $when=self::formatWhen((string)$row->starts_at_utc,(string)$row->ends_at_utc,$timezone,'gregorian');
@@ -243,12 +234,6 @@ final class BookingStudentNotificationWorker {
         }
         if((string)$row->notification_kind==='post_intro_invitation')return array('Your Delnavazan enrolment is ready',"Hello {$name},\n\n{$teacher} confirmed that your introductory {$course} lesson was delivered. You can now complete payment and confirm your enrolment with the same Teacher.\n\nOpen your account: {$portal}\n\nYour enrolment, weekly schedule and future lessons are activated automatically after the payment is verified. No further Teacher approval is required.\n\nDelnavazan",$base);
         if((string)$row->notification_kind==='post_intro_reminder')return array('Reminder: complete your Delnavazan enrolment',"Hello {$name},\n\nThis is a reminder that your introductory {$course} lesson with {$teacher} is complete and your continuation decision and payment are still outstanding. The available reservation expires at the deadline shown in your account.\n\nOpen your account: {$portal}\n\nIf you have already paid, no further action is required and the payment evidence will be reviewed.\n\nDelnavazan",$base);
-        if((string)$row->notification_kind==='post_intro_activated')return array('Your Delnavazan enrolment is active',"Hello {$name},\n\nYour payment was verified and your {$course} enrolment with {$teacher} is now active. Your weekly schedule and future lessons are available in your account.\n\nOpen your account: {$portal}\n\nDelnavazan",$base);
-        if((string)$row->notification_kind==='declined'){
-            $timezone=in_array((string)$row->student_timezone,timezone_identifiers_list(),true)?(string)$row->student_timezone:(string)$row->schedule_timezone;
-            $when=self::formatWhen((string)$row->starts_at_utc,(string)$row->ends_at_utc,$timezone,self::calendarPreference($row));
-            return array('Delnavazan introductory lesson cancelled',"Hello {$name},\n\nYour introductory {$course} lesson with {$teacher} for {$when} has been cancelled. No attendance or payment decision was inferred from this cancellation.\n\nOpen your account: {$portal}\n\nDelnavazan",$base+array('when'=>$when));
-        }
         if((string)$row->notification_kind!=='confirmed'||(int)$row->confirmation_record_id<1)throw new \RuntimeException('Booking confirmation notification incomplete');
         $timezone=in_array((string)$row->student_timezone,timezone_identifiers_list(),true)?(string)$row->student_timezone:(string)$row->schedule_timezone;
         $when=self::formatWhen((string)$row->starts_at_utc,(string)$row->ends_at_utc,$timezone,self::calendarPreference($row));

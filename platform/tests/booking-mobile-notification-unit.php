@@ -5,7 +5,6 @@ namespace Delnavazan\Platform\Integrations\Notifications {
         public static function message(string $eventKey, string $channel, string $locale, array $variables, array $fallback): array {
             if ($channel !== 'sms') return $fallback;
             $bodies = array(
-                'booking.cancelled.student' => 'Delnavazan: {{course}} with {{teacher}} at {{when}} cancelled. Portal: {{portal_url}}',
                 'booking.new.teacher' => 'Delnavazan: new booking {{course}} with {{student}} at {{when}}. Portal: {{teacher_portal_url}}',
             );
             $body = $bodies[$eventKey] ?? '';
@@ -95,7 +94,7 @@ namespace {
     $sms = array();
     $smsOnly = static fn(string $eventKey, string $channel): bool => $channel === 'sms';
     $dispatcher = new BookingNotificationMobileDispatcher($settings, $configuration, $smsOnly, $notSuppressed, $wa, $smsAccepted);
-    $result = $dispatcher->dispatch($student, 'booking.cancelled.student', $cancelledVariables);
+    $result = $dispatcher->dispatch($student, 'booking.confirmed.student', $confirmedVariables);
     $assert(($result['state'] ?? '') === 'skipped' && count($sms) === 0, 'a student event must not fall back to SMS');
 
     // 5. A transient WhatsApp failure remains retryable when SMS is disabled for the event.

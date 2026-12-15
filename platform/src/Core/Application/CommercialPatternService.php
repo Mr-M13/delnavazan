@@ -1,7 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Core\Application;
 
-use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalContinuationRepository,CommercialCapacityRepository,CourseRepository};
+use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalContinuationRepository,CanonicalLessonScheduleRepository,CommercialAuthorityRepository,CommercialCapacityRepository,CourseRepository};
 use Delnavazan\Platform\Core\Support\Identifier;
 
 /**
@@ -18,10 +18,14 @@ final class CommercialPatternService {
     private const CAPABILITY='dzn_manage_commercial_capacity';
     public function __construct(
         private ?CommercialCapacityRepository $repository=null,
-        private ?CanonicalContinuationRepository $continuations=null
+        private ?CanonicalContinuationRepository $continuations=null,
+        private ?CommercialAuthorityRepository $authority=null,
+        private ?CanonicalLessonScheduleRepository $schedules=null
     ){
         $this->repository??=new CommercialCapacityRepository();
         $this->continuations??=new CanonicalContinuationRepository();
+        $this->authority??=new CommercialAuthorityRepository();
+        $this->schedules??=new CanonicalLessonScheduleRepository();
     }
 
     public function establish(array $input,string $key):array{
@@ -77,6 +81,72 @@ final class CommercialPatternService {
                 'uid'=>Identifier::uid(),'command_domain'=>CommercialRule::DOMAIN,'operation'=>'establish_pattern',
                 'command_key_digest'=>$digest,'command_payload_digest'=>$payload,'student_id'=>$studentId,
                 'teacher_id'=>(int)$slot->teacher_id,'result_state'=>'active','result_id'=>$id,'created_at'=>$now,'created_by'=>$actor,
+            ));
+            $this->repository->commit();
+            $pattern=$this->repository->pattern($id);
+            return $this->view($pattern,true,false);
+        }catch(\Throwable$e){
+            $this->repository->rollback();
+            if($this->repository->duplicate($e)==='command_key_digest'&&($winner=$this->repository->command($digest)))return $this->replay($winner,$payload);
+            throw $e;
+        }
+    }
+
+    /**
+     * Establish the recurring pattern for a Term created without an introduction.
+     *
+     * The direct anchor is the Term's FIRST applicable canonical schedule version (its earliest
+     * scheduled class), whose wall-clock fields are already authoritative canonical facts. The
+     * introduction date is never used, and no occurrence is inferred from a slot authority or a
+     * reservation, so the paid relationship stays anchored to what the Student was actually
+     * scheduled for.
+     */
+    public function establishDirect(array $input,string $key):array{
+        CommercialSupport::requireCapability(self::CAPABILITY);
+        $actor=CommercialSupport::actor();
+        $termId=CommercialSupport::positiveInt($input['anchor_term_id']??null,'Anchor term required');
+        $courseId=CommercialSupport::positiveInt($input['course_id']??null,'Academy Course required');
+        $evidence=CommercialSupport::evidence($input);
+        $term=$this->authority->term($termId,false);
+        if(!$term||(string)$term->record_model!=='canonical_enrolment_term_v1'||$term->archived_at!==null||!in_array((string)$term->lifecycle_state,array('authorised','current'),true))throw new \InvalidArgumentException('canonical_source_term_required');
+        $enrolment=$this->authority->enrolment((int)$term->enrolment_id,false);
+        if(!$enrolment)throw new \InvalidArgumentException('anchor_term_enrolment_required');
+        $studentId=(int)$enrolment->student_id;
+        $digest=CommercialSupport::keyString($key);
+        $payload=CommercialIdempotency::payload(array(
+            'domain'=>CommercialRule::DOMAIN,'operation'=>'establish_direct_pattern','anchor_term_id'=>$termId,
+            'course_id'=>$courseId,'student_id'=>$studentId,'evidence_reference_digest'=>$evidence['digest'],
+        ));
+        $this->repository->begin();
+        try{
+            if($winner=$this->repository->command($digest)){$result=$this->replay($winner,$payload);$this->repository->commit();return $result;}
+            $course=$this->standardCourse($courseId);
+            $term=$this->authority->term($termId,true);
+            if(!$term||(string)$term->record_model!=='canonical_enrolment_term_v1'||$term->archived_at!==null||!in_array((string)$term->lifecycle_state,array('authorised','current'),true))throw new \InvalidArgumentException('canonical_source_term_required');
+            $enrolment=$this->authority->enrolment((int)$term->enrolment_id,true);
+            if(!$enrolment||(int)$enrolment->student_id!==$studentId)throw new \RuntimeException('Recurring pattern context changed');
+            if((int)$enrolment->course_id!==$courseId)throw new \InvalidArgumentException('commercial_course_continuity_conflict');
+            if($existing=$this->repository->patternForAnchorTerm($termId,true)){$this->repository->commit();return $this->view($existing,false,true);}
+            if($this->repository->activePatternFor($studentId,$courseId,true))throw new \InvalidArgumentException('commercial_pattern_exists');
+            $anchor=$this->schedules->firstApplicableVersionForTerm($termId);
+            if(!$anchor)throw new \InvalidArgumentException('anchor_schedule_required');
+            $now=CommercialSupport::now();
+            $id=$this->repository->insertPattern(array(
+                'uid'=>Identifier::uid(),'reference_code'=>null,'student_id'=>$studentId,'teacher_id'=>(int)$anchor->teacher_id,
+                'course_id'=>$courseId,'source_kind'=>'direct_term','source_slot_authority_id'=>null,
+                'intro_lesson_id'=>null,'anchor_term_id'=>$termId,'anchor_schedule_version_id'=>(int)$anchor->id,
+                'weekday'=>(int)gmdate('N',strtotime((string)$anchor->local_wall_date.' UTC')),
+                'local_wall_time'=>(string)$anchor->local_wall_time,'schedule_timezone'=>(string)$anchor->schedule_timezone,
+                'duration_minutes'=>(int)$anchor->duration_minutes,'buffer_minutes'=>(int)$anchor->buffer_minutes,
+                'anchor_starts_at_utc'=>(string)$anchor->starts_at_utc,'anchor_local_wall_date'=>(string)$anchor->local_wall_date,
+                'pattern_version'=>1,'rule_version'=>CommercialRule::RULE_VERSION,'state'=>'active','superseded_by_pattern_id'=>null,
+                'evidence_channel'=>$evidence['channel'],'evidence_reference_digest'=>$evidence['digest'],'evidence_at'=>$evidence['at'],
+                'recorded_at'=>$now,'recorded_by'=>$actor,'created_at'=>$now,'created_by'=>$actor,'updated_at'=>$now,'updated_by'=>$actor,
+            ));
+            $this->repository->insertCommand(array(
+                'uid'=>Identifier::uid(),'command_domain'=>CommercialRule::DOMAIN,'operation'=>'establish_direct_pattern',
+                'command_key_digest'=>$digest,'command_payload_digest'=>$payload,'student_id'=>$studentId,
+                'teacher_id'=>(int)$anchor->teacher_id,'result_state'=>'active','result_id'=>$id,'created_at'=>$now,'created_by'=>$actor,
             ));
             $this->repository->commit();
             $pattern=$this->repository->pattern($id);
@@ -190,7 +260,7 @@ final class CommercialPatternService {
     }
     private function replay(object $command,string $payload):array{
         if(!hash_equals((string)$command->command_payload_digest,$payload))throw new \RuntimeException('Idempotency conflict');
-        if((string)$command->command_domain!==CommercialRule::DOMAIN||!in_array((string)$command->operation,array('establish_pattern','retire_pattern'),true))throw new \RuntimeException('Contaminated commercial pattern command');
+        if((string)$command->command_domain!==CommercialRule::DOMAIN||!in_array((string)$command->operation,array('establish_pattern','establish_direct_pattern','retire_pattern'),true))throw new \RuntimeException('Contaminated commercial pattern command');
         $pattern=$this->repository->pattern((int)$command->result_id);
         if(!$pattern)throw new \RuntimeException('Contaminated commercial pattern result');
         if((string)$command->operation==='retire_pattern')return array('pattern_id'=>(int)$pattern->id,'state'=>(string)$pattern->state,'created'=>false,'idempotent'=>true);

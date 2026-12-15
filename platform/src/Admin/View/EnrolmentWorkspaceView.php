@@ -38,6 +38,13 @@ final class EnrolmentWorkspaceView {
         $canIntros = current_user_can(Menu::ENROLMENT_TRIALS_CAP);
         $canCreateIntro = current_user_can('dzn_manage_booking_request_coordination') && current_user_can('dzn_manage_teacher_availability_assent');
         $canCreateStandard = (current_user_can('dzn_manage_canonical_lessons') && current_user_can('dzn_manage_canonical_lesson_schedules')) || current_user_can('dzn_manage_lessons');
+        $canDirectRenewal = current_user_can('dzn_create_direct_enrolments')
+            && current_user_can('dzn_manage_canonical_terms')
+            && current_user_can('dzn_manage_canonical_enrolment_lifecycle')
+            && current_user_can('dzn_manage_canonical_lessons')
+            && current_user_can('dzn_manage_canonical_lesson_schedules')
+            && current_user_can('dzn_manage_teacher_assignments')
+            && current_user_can('dzn_manage_commercial_capacity');
 
         echo '<div class="wrap dzn-enrolment dzn-enrolment--dashboard">';
         self::notices();
@@ -45,6 +52,7 @@ final class EnrolmentWorkspaceView {
         echo '<p>Create an introductory lesson, a standard class, a term or an instrument. Reading and acting on records happens on the Enrolment desk.</p></div><div class="dzn-enrolment__hero-actions">';
         if ($canCreateIntro) echo '<button type="button" class="button button-primary" aria-haspopup="dialog" data-dzn-open-dialog="dzn-create-intro">Create intro</button>';
         if ($canCreateStandard) echo '<button type="button" class="button" aria-haspopup="dialog" data-dzn-open-dialog="dzn-create-standard">Create standard class</button>';
+        if ($canDirectRenewal) echo '<button type="button" class="button" aria-haspopup="dialog" data-dzn-open-dialog="dzn-create-direct-renewal">Create direct renewal</button>';
         if (self::canManageOffer()) echo '<button type="button" class="button" aria-haspopup="dialog" data-dzn-open-dialog="dzn-create-instrument">Create instrument</button>';
         if (current_user_can('dzn_manage_booking_request_coordination')) echo '<a class="button" href="' . esc_url(admin_url('admin.php?page=dzn-booking-request-coordination')) . '">Open Class admin</a>';
         echo '</div></header>';
@@ -57,6 +65,7 @@ final class EnrolmentWorkspaceView {
 
         if ($canCreateIntro) self::createIntroPanel($read);
         if ($canCreateStandard) self::createStandardPanel($read);
+        if ($canDirectRenewal) self::createDirectRenewalPanel($read);
         if (self::canManageOffer()) self::createInstrumentPanel();
         self::modal();
         self::dialogScript();
@@ -134,6 +143,31 @@ final class EnrolmentWorkspaceView {
         echo '<button class="button button-primary">Create standard class</button></form>';
         echo '<p class="description">The class is added only through the owning Lesson and Schedule authority. If the Teacher is already booked, the allocation is refused and nothing is double-booked. A duration override applies to canonical classes; historical classes use the Course default.</p>';
         self::historicalRetirementForm($legacy);
+        echo '</div></dialog>';
+    }
+
+    /**
+     * Create a fresh no-intro Term renewal through the canonical authorities: canonical Enrolment,
+     * current Term, 12 scheduled sessions and the recurring pattern, with no booking request.
+     */
+    private static function createDirectRenewalPanel(EnrolmentWorkspaceReadService $read): void {
+        $students = $read->studentOptions();
+        $courses = $read->courseOptions();
+        $teachers = $read->teacherOptions();
+        echo '<dialog class="dzn-workspace-dialog" id="dzn-create-direct-renewal" aria-labelledby="dzn-direct-renewal-title"' . (((string)($_GET['dzn_form']??'')==='direct-renewal'?' data-open-on-load="1"':'')) . '><div class="dzn-dialog-head"><h2 id="dzn-direct-renewal-title">Create direct renewal</h2><button type="button" class="button" onclick="this.closest(\'dialog\').close()">Close</button></div><p>Create a fresh no-intro Term renewal: a canonical Enrolment, a current Term, 12 scheduled sessions for the Teacher, and the recurring pattern. No booking request is needed; the payment link is sent later from the Term record.</p><div class="dzn-create-intro__body">';
+        if ((string)($_GET['dzn_form']??'')==='direct-renewal') echo '<div class="notice notice-error inline" role="alert"><p>' . esc_html(sanitize_text_field(wp_unslash((string)($_GET['dzn_workspace_notice']??'Direct renewal could not be created.')))) . '</p></div>';
+        echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-create-intro__form">';
+        wp_nonce_field(EnrolmentWorkspaceController::ACTION);
+        echo '<input type="hidden" name="action" value="' . esc_attr(EnrolmentWorkspaceController::ACTION) . '"><input type="hidden" name="operation" value="create_direct_renewal"><input type="hidden" name="idempotency_key" value="' . esc_attr(wp_generate_uuid4()) . '">';
+        self::studentSelect('student_id', $students);
+        self::courseSelect('course_id', $courses);
+        self::teacherSelect('teacher_id', $teachers);
+        self::input('local_wall_date', 'First class date', 'date', '', true);
+        self::timeSelect('local_wall_time', 'First class start time');
+        self::timezoneSelect('schedule_timezone', 'Service-area timezone');
+        self::input('duration_minutes', 'Duration (minutes)', 'number', '30');
+        echo '<button class="button button-primary">Create direct renewal</button></form>';
+        echo '<p class="description">The renewal is created only through the canonical enrolment, term, lesson and schedule authorities. If the Teacher is already booked, the time is refused and nothing is double-booked.</p>';
         echo '</div></dialog>';
     }
 
@@ -1233,6 +1267,16 @@ final class EnrolmentWorkspaceView {
         }
         echo '</dl>';
         if (current_user_can('dzn_manage_canonical_terms') && $class['term_id'] > 0) echo '<p><a class="button" href="' . esc_url(admin_url('admin.php?page=dzn-term&id=' . (int) $class['term_id'])) . '">Open protected Term</a></p>';
+        if (current_user_can('dzn_issue_commercial_offers') && $class['term_id'] > 0) {
+            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-direct-term-send">';
+            wp_nonce_field(\Delnavazan\Platform\Admin\Controller\EnrolmentWorkspaceController::ACTION);
+            echo '<input type="hidden" name="action" value="' . esc_attr(\Delnavazan\Platform\Admin\Controller\EnrolmentWorkspaceController::ACTION) . '">';
+            echo '<input type="hidden" name="operation" value="send_direct_payment_link">';
+            echo '<input type="hidden" name="term_id" value="' . esc_attr((string) $class['term_id']) . '">';
+            echo '<p><label>What was agreed<textarea name="note" rows="2" maxlength="1000" required placeholder="Who confirmed the term and plan, how, and when"></textarea></label></p>';
+            echo '<p><button class="button button-primary">Send payment link</button> <span class="description">Issues the direct-Term offer and delivers the payment link to the Student. The existing Term is funded once the payment is verified; no new class is created here.</span></p>';
+            echo '</form>';
+        }
         echo '</section>';
     }
 
@@ -1316,6 +1360,12 @@ final class EnrolmentWorkspaceView {
     private static function courseSelect(string $name, array $courses, int $selectedId = 0): void {
         echo '<p><label>Course<select name="' . esc_attr($name) . '" required><option value="">Choose an active Course</option>';
         foreach ($courses as $course) echo '<option value="' . esc_attr((string) $course->id) . '"' . selected($selectedId, (int) $course->id, false) . '>' . esc_html((string) $course->instrument_name . ' · ' . $course->name . ' · ' . $course->course_type) . '</option>';
+        echo '</select></label></p>';
+    }
+
+    private static function teacherSelect(string $name, array $teachers, int $selectedId = 0): void {
+        echo '<p><label>Teacher<select name="' . esc_attr($name) . '" required><option value="">Choose an active Teacher</option>';
+        foreach ($teachers as $teacher) echo '<option value="' . esc_attr((string) $teacher->id) . '"' . selected($selectedId, (int) $teacher->id, false) . '>' . esc_html((string) $teacher->reference_code . ' · ' . $teacher->display_name) . '</option>';
         echo '</select></label></p>';
     }
 

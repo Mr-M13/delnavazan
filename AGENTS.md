@@ -513,6 +513,34 @@ is optional strict parity. Docker is required only for the runtime suites.
   remain, the retained lessons and Term are intact, and one audit event exists. Its offline source
   contract, `bash deployment/qa/remove-stray-canonical-lessons-contract.sh`, runs in the PR gate's
   production-tooling step. A session never runs the execute mode directly.
+- **Introductory-enrolment removal:** an introductory Enrolment that should never have existed
+  (for example one left `current` with no Term beside closed introductory requests) has no
+  compensating action in the admin UI — the in-app close keeps the record visible and the
+  retirement flow refuses non-legacy imports. The one guarded removal is
+  `deployment/qa/remove-introductory-enrolment.sh` (report, then execute with a pre-state
+  fingerprint and a verified full database export). It targets one Enrolment by its `ENR-…`
+  reference (both dashed and undashed forms accepted) and that Student's closed introductory
+  requests by their `REQ-…` references, and it **archives in order** any Terms and their lessons
+  under the Enrolment, then **hard-deletes** the Enrolment, the named requests and every row
+  reachable from them inside the reviewed purge table classification. It never touches the
+  Student, their WordPress account, a Teacher, or money, provider, class and notification
+  records, and it refuses anything not matching: an ambiguous or archived Enrolment, an
+  unavailable Student, a request that is missing, ambiguous, already privacy-erased, not
+  `closed` or owned by another Student, a Term whose `payment_state` recorded money, a lesson
+  that already started or is linked to a request outside the named set, a lesson under another
+  Enrolment linked to a named request, any downstream reference from the excluded tables, and a
+  shared accepted service arrangement. It records `enrolment.introductory_removal` and
+  `booking_request.introductory_removal` audit events with the operator note. Execute mode is
+  dispatched only through the protected, workflow-dispatch-only
+  `remove-introductory-enrolment.yml` from `main`, with the pinned tool source SHA, the deployed
+  build SHA, the report fingerprint, the `REMOVE_INTRO_ENROLMENT` confirm token and a 3–500
+  character note. It reuses the production-only `PURGE_ATTESTATION_TOKEN` secret, is serialized
+  with production deploys, and verifies afterwards that the Enrolment and requests are gone, no
+  reachable row remains, the Terms and lessons are archived, and the Student, catalogue and
+  administrators are intact. Its offline source contract,
+  `bash deployment/qa/remove-introductory-enrolment-contract.sh`, and the pure decision unit
+  harness, `php deployment/qa/remove-introductory-enrolment-unit.php`, run in the PR gate's
+  production-tooling step. A session never runs the execute mode directly.
 - **ENR11 wrong-Course repair:** the one-off correction for preparation
   `01M91W32C8G59SVZPXDH8813MT` (ENR11) is `deployment/qa/enr11-repair.sh` (report, then execute with
   a pre-state fingerprint and a verified full database export). It is pinned to that preparation,

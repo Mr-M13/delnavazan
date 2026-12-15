@@ -522,6 +522,9 @@ jobs:
           php deployment/qa/retire-imported-enrolment-unit.php
           bash -n deployment/qa/remove-stray-canonical-lessons.sh
           bash deployment/qa/remove-stray-canonical-lessons-contract.sh
+          bash -n deployment/qa/remove-introductory-enrolment.sh
+          bash deployment/qa/remove-introductory-enrolment-contract.sh
+          php deployment/qa/remove-introductory-enrolment-unit.php
           bash -n deployment/qa/enr11-repair.sh
           bash deployment/qa/enr11-repair-contract.sh
           bash -n deployment/qa/reverse-intro-no-show.sh

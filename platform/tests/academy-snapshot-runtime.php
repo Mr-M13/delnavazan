@@ -1321,7 +1321,7 @@ dzn_snapshot_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$
 dzn_snapshot_assert($wpdb->get_var($wpdb->prepare("SELECT confirmation_version FROM {$p}meet_conference_records WHERE id=%d", $migrationConferenceId)) === null, 'an existing conference must survive migration 097 unbound');
 $migrationCompleted = (array) get_option('dzn_platform_completed_migrations', array());
 dzn_snapshot_assert(count(array_keys($migrationCompleted, '097_meet_conference_occurrence_binding', true)) === 1, 'migration 097 must be recorded exactly once');
-dzn_snapshot_assert((string) get_option('dzn_platform_schema_version') === '62', 'migration 097 must publish schema 62');
+dzn_snapshot_assert((string) get_option('dzn_platform_schema_version') === '63', 'migration 097 must publish schema 63');
 $migrationRowCount = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}meet_conference_records");
 Migrator::maybe_upgrade();
 dzn_snapshot_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}meet_conference_records") === $migrationRowCount, 'a repeat activation must not rewrite conference rows');

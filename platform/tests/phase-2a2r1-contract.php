@@ -175,7 +175,7 @@ if(!str_contains($schedules,'CommercialCapacityAuthority::assertScheduleAllowed'
 if(!str_contains($schedules,'CommercialCapacityAuthority::satisfyForLesson'))throw new RuntimeException('Phase N must satisfy the protected interval atomically with its schedule');
 if(!str_contains($schedules,'CommercialCapacityAuthority::reopenForLesson'))throw new RuntimeException('Phase N must restore protection when a canonical schedule is released');
 if(!str_contains($continuation,'CommercialCapacityAuthority::assertNoConflictingClaim'))throw new RuntimeException('Phase Q must consult protected capacity before holding a slot');
-if(!str_contains($continuationRule,"RESERVATION_STATES=array('active','expired','released')"))throw new RuntimeException('Phase Q reservation vocabulary must not be extended by Phase R1');
+if(!str_contains($continuationRule,"RESERVATION_STATES=array('active','expired','released','conflicted')"))throw new RuntimeException('Phase Q reservation vocabulary must stay exactly active/expired/released/conflicted');
 if(str_contains($continuationRule,'+7 days')||str_contains($pattern,'+7 days'))throw new RuntimeException('Neither Phase Q nor Phase R1 may infer a future paid slot from the introduction date');
 if(!str_contains($pattern,'CanonicalContinuationRule::resolveWallClock'))throw new RuntimeException('Recurring occurrences must reuse the authoritative wall-clock resolver');
 if(!str_contains($pattern,'continuation_slot_duration_mismatch'))throw new RuntimeException('The pattern anchor must fail closed when it does not match the authorised slot');

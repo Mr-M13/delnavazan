@@ -134,7 +134,7 @@ final class RecordDiagnosticsController {
         $aggregate = RecordDiagnosticsContext::normaliseType($aggregate);
         if ($aggregate === '' || $id < 1) return is_string($url) ? $url : '';
         $service = new RecordDiagnosticsReadService();
-        if (!$service->canOpen($aggregate)) return is_string($url) ? $url : '';
+        if (!$service->canOpen($aggregate)) return '';
         return self::link($aggregate, $id, 'academy');
     }
 

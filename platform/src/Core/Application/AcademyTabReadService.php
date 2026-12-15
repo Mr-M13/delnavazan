@@ -111,6 +111,14 @@ final class AcademyTabReadService {
         ));
     }
 
+    /** @return array{status:string,sources:array<string,string>} */
+    public function lastReadHealth(): array {
+        return array(
+            'status' => $this->readHealth === array() ? 'ok' : 'degraded',
+            'sources' => $this->readHealth,
+        );
+    }
+
     /**
      * Running enrolments with their current Term, progress and next class.
      *
@@ -121,10 +129,11 @@ final class AcademyTabReadService {
         global $wpdb;
         $p = $wpdb->prefix . 'dzn_';
         $limit = max(1, min(1000, $limit));
+        $this->readHealth = array();
         // `authorised` is the pre-payment canonical state created when a Student continues an
         // introduction. It stays in Completed introductions until verified payment activates the
         // Term; only a current or paused enrolment is a running Academy enrolment.
-        $rows = $wpdb->get_results($wpdb->prepare(
+        $rawRows = $wpdb->get_results($wpdb->prepare(
             "SELECT e.id,e.reference_code,e.student_id,e.teacher_id,e.course_id,e.record_model,
                     e.lifecycle_state,e.status,e.created_at,
                     st.display_name student_display_name,st.first_name student_first_name,
@@ -153,8 +162,12 @@ final class AcademyTabReadService {
               ORDER BY e.created_at DESC,e.id DESC
               LIMIT %d",
             $limit
-        )) ?: array();
-
+        ));
+        if ((string) ($wpdb->last_error ?? '') !== '' || !is_array($rawRows)) {
+            $this->readHealth['enrolment_ledger'] = 'unavailable';
+            return array();
+        }
+        $rows = $rawRows;
         if (!$rows) return array();
         $ids = array_map(static fn(object $row): int => (int) $row->id, $rows);
         $terms = $this->currentTerms($ids);
@@ -233,6 +246,11 @@ final class AcademyTabReadService {
                 'next_class_timezone' => $next[$id]['schedule_timezone'] ?? '',
                 'next_class_lesson_id' => $next[$id]['lesson_id'] ?? 0,
                 'classes' => $enrolmentClasses,
+                'term_available' => !isset($this->readHealth['terms']),
+                'term_lessons_available' => !isset($this->readHealth['term_lessons']),
+                'term_funding_available' => !isset($this->readHealth['term_funding']),
+                'next_class_available' => !isset($this->readHealth['next_classes']),
+                'classes_available' => !isset($this->readHealth['enrolment_classes']),
             );
         }
         if ($sort !== '') $enrolments = AcademyTableSort::sort($enrolments, $sort, $direction, 'enrolment');
@@ -1200,7 +1218,11 @@ final class AcademyTabReadService {
               WHERE l.archived_at IS NULL AND l.term_id IN ({$placeholders})
               ORDER BY l.term_id,l.canonical_sequence,l.sequence_number,l.id",
             ...$ids
-        )) ?: array();
+        ));
+        if ((string) ($wpdb->last_error ?? '') !== '' || !is_array($rows)) {
+            $this->readHealth['term_lessons'] = 'unavailable';
+            return array();
+        }
         $lessons = array();
         foreach ($rows as $row) {
             $state = trim((string) ($row->lifecycle_state ?? ''));
@@ -1248,7 +1270,12 @@ final class AcademyTabReadService {
     private function termFunding(array $termIds): array {
         $funding = array();
         foreach (array_values(array_filter(array_unique($termIds), static fn(int $id): bool => $id > 0)) as $termId) {
-            $funding[$termId] = CommercialTermFundingService::standardAllowance($termId);
+            try {
+                $funding[$termId] = CommercialTermFundingService::standardAllowance($termId);
+            } catch (\Throwable) {
+                $funding[$termId] = null;
+                $this->readHealth['term_funding'] = 'unavailable';
+            }
         }
         return $funding;
     }
@@ -1272,7 +1299,11 @@ final class AcademyTabReadService {
               WHERE archived_at IS NULL AND enrolment_id IN ({$placeholders})
               ORDER BY enrolment_id,sequence_number,id",
             ...$ids
-        )) ?: array();
+        ));
+        if ((string) ($wpdb->last_error ?? '') !== '' || !is_array($rows)) {
+            $this->readHealth['term_history'] = 'unavailable';
+            return array();
+        }
         $history = array();
         foreach ($rows as $row) {
             $history[(int) $row->enrolment_id][] = array(
@@ -1306,7 +1337,11 @@ final class AcademyTabReadService {
                 AND aggregate_id IN ({$placeholders})
               ORDER BY id ASC",
             ...$ids
-        )) ?: array();
+        ));
+        if ((string) ($wpdb->last_error ?? '') !== '' || !is_array($rows)) {
+            $this->readHealth['imported_progress'] = 'unavailable';
+            return array();
+        }
         $imports = array();
         foreach ($rows as $row) {
             $detail = json_decode((string) $row->safe_detail, true);
@@ -1353,7 +1388,11 @@ final class AcademyTabReadService {
                    AND NOT EXISTS (SELECT 1 FROM {$p}canonical_lesson_schedule_versions cv
                                     WHERE cv.lesson_id=l.id AND cv.applicable_slot=1 AND cv.superseded_at IS NULL)";
         $params = array_merge($ids, $ids);
-        $rows = $wpdb->get_results($wpdb->prepare($sql, ...$params)) ?: array();
+        $rows = $wpdb->get_results($wpdb->prepare($sql, ...$params));
+        if ((string) ($wpdb->last_error ?? '') !== '' || !is_array($rows)) {
+            $this->readHealth['next_classes'] = 'unavailable';
+            return array();
+        }
         // Canonical wins for the same lesson; two schedule truths describe one occurrence.
         $deduped = array();
         foreach ($rows as $row) {
@@ -1448,7 +1487,11 @@ final class AcademyTabReadService {
                 AND l.archived_at IS NULL
               ORDER BY l.term_id,l.canonical_sequence,l.sequence_number,l.id",
             ...$ids
-        )) ?: array();
+        ));
+        if ((string) ($wpdb->last_error ?? '') !== '' || !is_array($rows)) {
+            $this->readHealth['enrolment_classes'] = 'unavailable';
+            return array('classes' => array(), 'integrity' => array());
+        }
 
         $now = gmdate('Y-m-d H:i:s');
         $classes = array();

@@ -73,9 +73,9 @@ final class PermissionRegistry {
                     'recurring' => self::action('Manage recurring schedules', 'Read and manage recurring lesson authorities.', array('dzn_view_recurring_authority')),
                 )),
                 'attendance' => self::area('Attendance', 'Attendance evidence, confirmation and review.', array(
-                    'view' => self::action('Read and decide attendance', 'Read attendance cases and evidence, and adjudicate them. This grant includes the review decision.', array('dzn_manage_canonical_attendance_review')),
+                    'view' => self::action('Read and decide attendance', 'Read attendance cases and evidence, and adjudicate them. This grant includes the review decision.', array('dzn_view_canonical_attendance_review', 'dzn_manage_canonical_attendance_review')),
                     'confirm' => self::action('Confirm attendance', 'Confirm attendance through the canonical authority.', array('dzn_ingest_canonical_attendance_evidence')),
-                    'review' => self::action('Review attendance', 'Adjudicate attendance review cases.', array('dzn_manage_canonical_attendance_review'), true),
+                    'review' => self::action('Review attendance', 'Adjudicate attendance review cases.', array('dzn_view_canonical_attendance_review', 'dzn_manage_canonical_attendance_review'), true),
                 )),
                 'classroom' => self::area('Classroom provisioning', 'Google Meet classroom and recovery.', array(
                     'view' => self::action('View classroom state', 'Read classroom and Meet provisioning state.', array('dzn_view_provider_integrations')),

@@ -577,10 +577,10 @@ final class RecordDiagnosticsReadService {
         $rows[] = $this->relatedRow('student', 'Student', $student, 'dzn_manage_students', (int) ($lesson['student_id'] ?? 0), 'admin.php?page=dzn-student&id=', $student === null ? '' : $this->person((array) $student));
         $rows[] = $this->relatedRow('teacher', 'Teacher', $teacher, 'dzn_manage_teachers', (int) ($lesson['teacher_id'] ?? 0), 'admin.php?page=dzn-teachers-menu&id=', $teacher === null ? '' : $this->person((array) $teacher));
         $rows[] = $this->relatedRow('course', 'Course', $course, 'dzn_manage_courses', (int) ($lesson['course_id'] ?? 0), 'admin.php?page=dzn-course&id=', $course === null ? '' : (string) (($course->name_en ?? '') ?: ($course->name_fa ?? '')));
-        if (current_user_can(self::ATTENDANCE_CAP)) {
+        if (current_user_can('dzn_manage_canonical_attendance_review')) {
             $rows[] = array('kind' => 'attendance', 'label' => 'Attendance review', 'value' => 'Open the review queue', 'url' => 'admin.php?page=dzn-attendance-review', 'permitted' => true, 'reason' => '');
         } else {
-            $rows[] = array('kind' => 'attendance', 'label' => 'Attendance review', 'value' => 'Restricted', 'url' => '', 'permitted' => false, 'reason' => self::ATTENDANCE_CAP);
+            $rows[] = array('kind' => 'attendance', 'label' => 'Attendance review', 'value' => 'Restricted', 'url' => '', 'permitted' => false, 'reason' => 'dzn_manage_canonical_attendance_review');
         }
         if (current_user_can(self::NOTIFICATION_CAP)) {
             $rows[] = array('kind' => 'notifications', 'label' => 'Notification register', 'value' => 'Filtered to this class', 'url' => 'admin.php?page=dzn-system-health&component=notifications&subject=lesson&subject_id=' . (int) ($lesson['id'] ?? 0) . '#notification-register', 'permitted' => true, 'reason' => '');
@@ -597,14 +597,14 @@ final class RecordDiagnosticsReadService {
         $rows[] = $this->relatedRow('student', 'Student', $student, 'dzn_manage_students', $enrolment === null ? 0 : (int) $enrolment->student_id, 'admin.php?page=dzn-student&id=', $student === null ? '' : $this->person((array) $student));
         $rows[] = $this->relatedRow('teacher', 'Teacher', $teacher, 'dzn_manage_teachers', $teacher === null ? 0 : (int) $teacher->id, 'admin.php?page=dzn-teachers-menu&id=', $teacher === null ? '' : $this->person((array) $teacher));
         $rows[] = $this->relatedRow('course', 'Course', $course, 'dzn_manage_courses', $course === null ? 0 : (int) $course->id, 'admin.php?page=dzn-course&id=', $course === null ? '' : (string) (($course->name_en ?? '') ?: ($course->name_fa ?? '')));
-        if (current_user_can('dzn_manage_lessons') || current_user_can('dzn_manage_canonical_lessons')) {
+        if (current_user_can('dzn_manage_lessons')) {
             foreach (array_slice($lessons, 0, 12) as $lesson) {
                 $lessonId = (int) ($lesson['lesson_id'] ?? 0);
                 if ($lessonId < 1) continue;
                 $rows[] = array('kind' => 'lesson', 'label' => 'Class ' . (int) ($lesson['sequence'] ?? 0), 'value' => (string) ($lesson['reference'] ?? ('#' . $lessonId)), 'url' => 'admin.php?page=dzn-lesson&id=' . $lessonId, 'permitted' => true, 'reason' => '');
             }
         } else {
-            $rows[] = array('kind' => 'lesson', 'label' => 'Class records', 'value' => 'Restricted', 'url' => '', 'permitted' => false, 'reason' => 'dzn_manage_canonical_lessons');
+            $rows[] = array('kind' => 'lesson', 'label' => 'Class records', 'value' => 'Restricted', 'url' => '', 'permitted' => false, 'reason' => 'dzn_manage_lessons');
         }
         return array_values(array_filter($rows, static fn(array $row): bool => $row['value'] !== '' || $row['permitted']));
     }

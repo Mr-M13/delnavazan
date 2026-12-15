@@ -1,0 +1,565 @@
+<?php
+/**
+ * Disposable WordPress/MariaDB end-to-end Academy Phase 6 regression.
+ *
+ * Run inside the offline runtime:
+ *   DZN_ACADEMY_PHASE6_RUNTIME=authority wp eval-file platform/tests/academy-dashboard-phase6-runtime.php
+ *
+ * Synthetic local data only. No provider, mail or payment network is contacted. It drives the
+ * shipped authorities through the full Academy journey:
+ *
+ *   empty state -> create intro (idempotent) -> allocate Teacher (coordinate) -> Teacher outcome
+ *   deliver/complete -> start enrolment -> verified settlement -> activation (Term + 12 classes)
+ *   -> Academy reads/snapshot -> staff attendance (idempotent, no false attendance) -> renewal.
+ *
+ * It also proves permission denial on direct commands and that queued notifications are never
+ * reported as delivered.
+ */
+if (getenv('DZN_ACADEMY_PHASE6_RUNTIME') !== 'authority'
+    || !defined('WP_CLI') || !WP_CLI
+    || !in_array(wp_get_environment_type(), array('local', 'development'), true)) {
+    fwrite(STDERR, "Academy Phase 6 runtime refused.\n");
+    exit(1);
+}
+
+use Delnavazan\Platform\Core\Application\AcademyClassCommandService;
+use Delnavazan\Platform\Core\Application\AcademyClock;
+use Delnavazan\Platform\Core\Application\AcademyIntroCommandService;
+use Delnavazan\Platform\Core\Application\AcademyQuickActionService;
+use Delnavazan\Platform\Core\Application\AcademySnapshotReadService;
+use Delnavazan\Platform\Core\Application\AcademyTabReadService;
+use Delnavazan\Platform\Core\Application\CanonicalAttendanceRule;
+use Delnavazan\Platform\Core\Application\CatalogueService;
+use Delnavazan\Platform\Core\Application\CommercialCatalogueService;
+use Delnavazan\Platform\Core\Application\CommercialPaymentService;
+use Delnavazan\Platform\Core\Application\Diagnostics\RecordDiagnosticsReadService;
+use Delnavazan\Platform\Core\Application\NotificationDeliveryStatusReadService;
+use Delnavazan\Platform\Core\Application\PostIntroContinuationService;
+use Delnavazan\Platform\Core\Application\PostIntroPreparationService;
+use Delnavazan\Platform\Core\Application\PostIntroSystemActor;
+use Delnavazan\Platform\Core\Application\RecurringEnrolmentService;
+use Delnavazan\Platform\Core\Application\RenewalCycleService;
+use Delnavazan\Platform\Core\Application\StudentService;
+use Delnavazan\Platform\Core\Application\TeacherAcceptingStateService;
+use Delnavazan\Platform\Core\Application\TeacherAvailabilityService;
+use Delnavazan\Platform\Core\Application\TeacherService;
+use Delnavazan\Platform\Core\Application\TeachingEligibilityService;
+use Delnavazan\Platform\Core\Application\CollectionIntentService;
+use Delnavazan\Platform\Core\Infrastructure\Repository\PostIntroRepository;
+use Delnavazan\Platform\Core\Support\Identifier;
+use Delnavazan\Platform\Integrations\PostIntroActivationWorker;
+
+global $wpdb;
+$p = $wpdb->prefix . 'dzn_';
+$suffix = strtolower(wp_generate_password(10, false, false));
+$now = gmdate('Y-m-d H:i:s');
+
+function dzn_p6_assert(bool $ok, string $message): void {
+    if (!$ok) throw new RuntimeException($message);
+}
+function dzn_p6_key(string $label): string {
+    return 'dzn-phase6-' . $label . '-' . wp_generate_uuid4();
+}
+function dzn_p6_count(string $table, string $where = '', int ...$args): int {
+    global $wpdb, $p;
+    if ($where === '') return (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}{$table}");
+    return (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}{$table} WHERE {$where}", ...$args));
+}
+function dzn_p6_evidence(string $reference): array {
+    return array('evidence_channel' => 'staff_record', 'evidence_reference' => $reference, 'evidence_at' => gmdate('Y-m-d H:i:s'));
+}
+
+// Offline safety net: no provider or mail call can leave the disposable stack.
+add_filter('pre_wp_mail', static fn() => true);
+add_filter('pre_http_request', static fn() => new WP_Error('dzn_phase6_offline', 'Offline synthetic runtime'));
+
+wp_set_current_user(1);
+$admin = get_user_by('id', 1);
+if (!$admin instanceof WP_User) throw new RuntimeException('The disposable administrator is missing.');
+foreach (array(
+    'manage_options', 'dzn_view_booking_requests', 'dzn_access_enrolment_workspace', 'dzn_view_diagnostics',
+    'dzn_manage_students', 'dzn_manage_teachers', 'dzn_manage_courses', 'dzn_manage_teaching_eligibility',
+    'dzn_manage_teacher_availability', 'dzn_manage_commercial_catalogue', 'dzn_manage_teacher_availability_assent',
+    'dzn_override_canonical_lesson_schedule_availability', 'dzn_manage_booking_request_coordination',
+    'dzn_manage_post_intro_automation', 'dzn_finalize_service_arrangements',
+    'dzn_convert_service_arrangements_to_enrolments', 'dzn_issue_commercial_offers', 'dzn_ingest_commercial_payment_evidence',
+    'dzn_issue_booking_request_proposals', 'dzn_record_booking_request_provisional_acceptance',
+    'dzn_manage_canonical_continuation', 'dzn_manage_canonical_terms', 'dzn_manage_canonical_lessons',
+    'dzn_manage_canonical_lesson_schedules', 'dzn_manage_canonical_lesson_delivery', 'dzn_manage_lessons',
+    'dzn_manage_terms', 'dzn_manage_enrolments', 'dzn_manage_canonical_attendance_review',
+    'dzn_view_canonical_attendance_review', 'dzn_manage_recurring_enrolments', 'dzn_manage_renewal_cycles',
+    'dzn_manage_collection_intents', 'dzn_manage_payment_execution',
+    'dzn_view_finance_authority', 'dzn_view_notification_authority', 'dzn_manage_commercial_capacity',
+    'dzn_bind_commercial_term_funding', 'dzn_view_commercial_authority', 'dzn_manage_commercial_policies',
+    'dzn_manage_commercial_promotions',
+    'dzn_manage_canonical_enrolment_lifecycle', 'dzn_manage_teacher_assignments', 'dzn_view_recording_operations',
+    'dzn_view_provider_integrations',
+) as $capability) {
+    if (!$admin->has_cap($capability)) $admin->add_cap($capability);
+}
+wp_set_current_user(0);
+wp_set_current_user(1);
+
+update_option('dzn_booking_availability_policy', array('academy_timezone' => 'Australia/Brisbane'));
+AcademyClock::reset();
+PostIntroSystemActor::provision();
+
+// ---------------------------------------------------------------------------
+// 1. Empty states are healthy zero/unavailable, never fabricated rows.
+// ---------------------------------------------------------------------------
+$read = new AcademyTabReadService();
+$emptyIntros = $read->intros(50);
+dzn_p6_assert(($emptyIntros['counts'] ?? null) === array('coordination' => 0, 'booked' => 0, 'completed' => 0, 'past' => 0), 'An empty Academy must report zero introduction buckets');
+dzn_p6_assert(($emptyIntros['read_health']['status'] ?? '') === 'ok', 'An empty introduction ledger must be a healthy read');
+$emptyEnrolments = $read->enrolments(50);
+dzn_p6_assert($emptyEnrolments === array() && ($read->lastReadHealth()['status'] ?? '') === 'ok', 'An empty enrolment ledger must be a healthy empty read');
+$emptySnapshot = (new AcademySnapshotReadService())->snapshot();
+dzn_p6_assert(($emptySnapshot['intros']['active'] ?? null) === 0 && ($emptySnapshot['intros']['conversion']['label'] ?? '') === 'Unavailable', 'An empty snapshot must show zero metrics and an unavailable conversion rate');
+dzn_p6_assert(($emptySnapshot['terms']['active'] ?? null) === 0 && ($emptySnapshot['read_health']['status'] ?? '') === 'ok', 'An empty snapshot must report healthy zero Terms');
+
+// ---------------------------------------------------------------------------
+// 2. Synthetic catalogue, Teachers, availability and Student.
+// ---------------------------------------------------------------------------
+$catalogue = new CatalogueService();
+$setup = $catalogue->setupInstrument(array(
+    'name_fa' => 'ساز فاز شش ' . $suffix,
+    'name_en' => 'Phase Six Synthetic ' . $suffix,
+    'standard_duration_minutes' => 30,
+    'gap_between_lessons_minutes' => 15,
+));
+$instrumentId = (int) $setup['instrument_id'];
+$introCourse = (int) $setup['introductory_course_id'];
+$standardCourse = (int) $setup['standard_course_id'];
+$productId = (int) $setup['product_id'];
+dzn_p6_assert($instrumentId > 0 && $introCourse > 0 && $standardCourse > 0 && $productId > 0, 'The Academy catalogue setup must create the instrument, both Courses and the standard product');
+(new CommercialCatalogueService())->setPrice(array(
+    'product_id' => $productId,
+    'region_code' => 'AU',
+    'amount_minor' => 12000,
+    'evidence_channel' => 'staff_record',
+    'evidence_reference' => 'phase6-price-' . $suffix,
+    'evidence_at' => $now,
+), dzn_p6_key('price'));
+
+$makeTeacher = static function (string $label) use ($introCourse, $standardCourse, $suffix, $now): array {
+    global $p;
+    $user = wp_insert_user(array(
+        'user_login' => 'phase6-teacher-' . strtolower($label) . '-' . $suffix,
+        'user_pass' => wp_generate_password(32, true, true),
+        'user_email' => 'phase6-teacher-' . strtolower($label) . '-' . $suffix . '@example.invalid',
+        'role' => 'subscriber',
+        'display_name' => 'Phase Six Teacher ' . $label,
+    ));
+    if (is_wp_error($user)) throw new RuntimeException('Synthetic Teacher user creation failed');
+    $teacherId = (new TeacherService())->create(array(
+        'display_name' => 'Phase Six Teacher ' . $label,
+        'english_name' => 'Phase Six Teacher ' . $label,
+        'email' => 'phase6-teacher-' . strtolower($label) . '-' . $suffix . '@example.invalid',
+        'timezone' => 'UTC',
+        'timezone_source' => 'admin_selected',
+        'country_code' => 'AU',
+        'locale' => 'en_AU',
+        'calendar_preference' => 'gregorian',
+        'status' => 'active',
+        'wordpress_user_id' => (int) $user,
+    ));
+    $wpdb = $GLOBALS['wpdb'];
+    $wpdb->insert($p . 'teacher_principal_links', array(
+        'teacher_id' => $teacherId, 'wordpress_user_id' => (int) $user, 'status' => 'active',
+        'linked_at' => $now, 'linked_by' => 1,
+    ));
+    $wpdb->insert($p . 'teacher_onboarding_states', array(
+        'teacher_id' => $teacherId, 'state' => 'active', 'readiness_state' => 'ready',
+        'profile_state' => 'complete', 'availability_state' => 'complete',
+        'agreement_state' => 'not_required', 'activated_at' => $now, 'version' => 1,
+        'created_at' => $now, 'updated_at' => $now, 'created_by' => 1, 'updated_by' => 1,
+    ));
+    $eligibility = new TeachingEligibilityService();
+    $eligibility->setEligibility(array('teacher_id' => $teacherId, 'course_id' => $introCourse, 'status' => 'active', 'reason_code' => 'phase6_runtime'));
+    $eligibility->setEligibility(array('teacher_id' => $teacherId, 'course_id' => $standardCourse, 'status' => 'active', 'reason_code' => 'phase6_runtime'));
+    (new TeacherAcceptingStateService())->set(array('teacher_id' => $teacherId, 'state' => 'accepting', 'reason_code' => 'phase6_runtime'));
+    $availability = new TeacherAvailabilityService();
+    $availability->setProfile(array('teacher_id' => $teacherId, 'timezone' => 'UTC', 'status' => 'active', 'reason_code' => 'phase6_runtime'));
+    foreach (array(1, 2, 3, 4, 5, 6, 7) as $weekday) {
+        $availability->setRecurringRule(array(
+            'teacher_id' => $teacherId, 'timezone' => 'UTC', 'weekday' => $weekday,
+            'local_start_time' => '00:00:00', 'local_end_time' => '23:59:59',
+            'state' => 'requestable', 'status' => 'active', 'reason_code' => 'phase6_runtime',
+        ));
+    }
+    return array('id' => $teacherId, 'user' => (int) $user);
+};
+$teacherOne = $makeTeacher('one');
+$teacherTwo = $makeTeacher('two');
+$studentId = (new StudentService())->create(array(
+    'display_name' => 'Phase Six Student ' . $suffix,
+    'first_name' => 'Phase', 'last_name' => 'Six Student',
+    'email' => 'phase6-student-' . $suffix . '@example.invalid',
+    'phone' => '+61400000606', 'whatsapp_phone' => '+61400000606',
+    'country_code' => 'AU', 'city' => 'Brisbane', 'timezone' => 'Australia/Brisbane',
+    'timezone_source' => 'admin_selected', 'locale' => 'en_AU', 'calendar_preference' => 'gregorian', 'status' => 'active',
+));
+dzn_p6_assert($studentId > 0, 'The synthetic Student must be created');
+
+// ---------------------------------------------------------------------------
+// 3. Create intro (Academy command, idempotent) and invalid-input refusal.
+// ---------------------------------------------------------------------------
+$commands = new AcademyIntroCommandService();
+$slotDate = gmdate('Y-m-d', time() + 21 * 86400);
+$createKey = dzn_p6_key('create');
+$invalidCaught = null;
+try {
+    $commands->create($studentId, $introCourse, (int) $teacherOne['id'], $slotDate, '10:00', 'UTC', ' ', 'phone', 'phase6-invalid-' . $suffix, $now, $createKey);
+} catch (Throwable $error) {
+    $invalidCaught = $error->getMessage();
+}
+dzn_p6_assert($invalidCaught !== null && str_contains($invalidCaught, 'staff reason'), 'A missing staff reason must be refused');
+dzn_p6_assert(dzn_p6_count('booking_requests', 'student_id=%d', $studentId) === 0, 'An invalid create must not leave a booking request behind');
+$created = $commands->create($studentId, $introCourse, (int) $teacherOne['id'], $slotDate, '10:00', 'UTC', 'Phase 6 synthetic create intro reason', 'phone', 'phase6-agreement-' . $suffix, $now, $createKey);
+$requestId = (int) ($created['request_id'] ?? 0);
+$confirmationId = (int) ($created['confirmation_id'] ?? 0);
+dzn_p6_assert($requestId > 0 && $confirmationId > 0, 'Academy create must return the request and confirmation identities');
+dzn_p6_assert(in_array((string) ($created['state'] ?? ''), array('confirmed', 'awaiting_payment', 'pending_projection', 'retryable', 'failed', 'awaiting_conference'), true), 'Academy create must return a controlled confirmation state, got ' . (string) ($created['state'] ?? ''));
+$projectedConfirmation = $wpdb->get_row($wpdb->prepare("SELECT state,attempt_count,failure_reason_code FROM {$p}booking_request_confirmations WHERE id=%d", $confirmationId));
+dzn_p6_assert($projectedConfirmation !== null && ((string) $projectedConfirmation->state !== 'pending_projection' || (int) $projectedConfirmation->attempt_count > 0), 'Academy create must invoke the confirmation projector');
+$replay = $commands->create($studentId, $introCourse, (int) $teacherOne['id'], $slotDate, '10:00', 'UTC', 'Phase 6 synthetic create intro reason', 'phone', 'phase6-agreement-' . $suffix, $now, $createKey);
+dzn_p6_assert((int) ($replay['request_id'] ?? 0) === $requestId && (int) ($replay['confirmation_id'] ?? 0) === $confirmationId, 'A duplicate create command must replay the same request and confirmation');
+dzn_p6_assert(dzn_p6_count('booking_requests', 'student_id=%d', $studentId) === 1, 'Create replay must not create a duplicate booking request');
+dzn_p6_assert(dzn_p6_count('booking_request_confirmations', 'booking_request_id=%d', $requestId) === 1, 'Create replay must not create a duplicate confirmation');
+dzn_p6_assert(dzn_p6_count('booking_request_intro_outcomes', 'booking_request_id=%d', $requestId) === 0, 'Create must not claim a delivery outcome');
+
+// ---------------------------------------------------------------------------
+// 4. Coordinate: Teacher reallocation total override with version + audit evidence.
+// ---------------------------------------------------------------------------
+$confirmation = $wpdb->get_row($wpdb->prepare("SELECT id,version,teacher_id FROM {$p}booking_request_confirmations WHERE id=%d", $confirmationId));
+dzn_p6_assert($confirmation !== null && (int) $confirmation->teacher_id === (int) $teacherOne['id'], 'The created confirmation must start with the first Teacher');
+$allocated = $commands->allocate($requestId, (int) $teacherTwo['id'], $confirmationId, (int) $confirmation->version);
+dzn_p6_assert((int) ($allocated['teacher_id'] ?? 0) === (int) $teacherTwo['id'] && in_array((string) ($allocated['state'] ?? ''), array('confirmed', 'awaiting_payment', 'pending_projection', 'retryable', 'awaiting_conference'), true), 'Teacher allocation must move the confirmation to the second Teacher');
+$afterAllocate = $wpdb->get_row($wpdb->prepare("SELECT teacher_id,version FROM {$p}booking_request_confirmations WHERE id=%d", $confirmationId));
+dzn_p6_assert($afterAllocate !== null && (int) $afterAllocate->teacher_id === (int) $teacherTwo['id'] && (int) $afterAllocate->version === (int) $confirmation->version + 1, 'Allocation must rewrite the confirmation Teacher and bump its version');
+dzn_p6_assert(dzn_p6_count('platform_audit_events', "aggregate_type='booking_request' AND aggregate_id=%d AND event_type='booking_request.intro_teacher_allocated'", $requestId) === 1, 'Allocation must write exactly one audit event');
+$confirmedDeliveryId = (int) $wpdb->get_var($wpdb->prepare("SELECT delivery_id FROM {$p}booking_request_confirmations WHERE id=%d", $confirmationId));
+dzn_p6_assert(dzn_p6_count('booking_request_student_notifications', "delivery_id=%d AND notification_kind='rescheduled'", $confirmedDeliveryId) === 1, 'Allocation must queue one rescheduled Student notice');
+
+// Move the confirmed occurrence to a recent past 10:00 UTC window so the weekly continuation
+// slot is deterministic, mid-day in the Teacher's calendar and safely inside published
+// availability. The confirmed interval keeps the 30-minute course duration and 15-minute buffer.
+$pastDate = gmdate('Y-m-d', time() - 7200);
+$startPast = $pastDate . ' 10:00:00';
+if (strtotime($startPast . ' UTC') + 1800 > time()) {
+    $pastDate = gmdate('Y-m-d', time() - 86400);
+    $startPast = $pastDate . ' 10:00:00';
+}
+$startPastTs = strtotime($startPast . ' UTC');
+$endPast = gmdate('Y-m-d H:i:s', $startPastTs + 30 * 60);
+$occupiedPast = gmdate('Y-m-d H:i:s', $startPastTs + 45 * 60);
+$confirmationRow = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}booking_request_confirmations WHERE id=%d", $confirmationId));
+dzn_p6_assert($confirmationRow !== null, 'The confirmation row must exist before the synthetic time shift');
+$wpdb->update($p . 'booking_request_requested_times', array(
+    'local_date' => $pastDate, 'local_start_time' => '10:00:00',
+    'timezone' => 'UTC', 'starts_at_utc' => $startPast, 'instructional_ends_at_utc' => $endPast, 'occupied_ends_at_utc' => $occupiedPast,
+), array('id' => (int) $confirmationRow->requested_time_id));
+$wpdb->update($p . 'booking_request_confirmations', array(
+    'starts_at_utc' => $startPast, 'ends_at_utc' => $endPast, 'schedule_timezone' => 'UTC',
+    'local_wall_date' => $pastDate, 'local_wall_time' => '10:00:00',
+), array('id' => $confirmationId));
+// The disposable stack has no Google organizer connection, so the projector correctly leaves the
+// confirmation retryable. Normalise that provider-only lease to the fixture shape the remaining
+// local authorities expect, exactly as the post-intro runtime does.
+$wpdb->update($p . 'booking_requests', array(
+    'lifecycle_status' => 'closed', 'resolution_state' => 'teacher_confirmed', 'updated_at' => $now, 'updated_by' => 1,
+), array('id' => $requestId));
+$wpdb->update($p . 'booking_request_teacher_deliveries', array(
+    'state' => 'confirmed', 'teacher_id' => (int) $teacherTwo['id'], 'updated_at' => $now, 'responded_at' => $now,
+), array('id' => $confirmedDeliveryId));
+$wpdb->update($p . 'booking_request_confirmations', array(
+    'state' => 'confirmed', 'confirmed_at' => $now, 'failure_reason_code' => null, 'next_attempt_at' => null,
+    'updated_at' => $now, 'updated_by' => 1,
+), array('id' => $confirmationId));
+$confirmationRow = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}booking_request_confirmations WHERE id=%d", $confirmationId));
+dzn_p6_assert($confirmationRow !== null && (string) $confirmationRow->state === 'confirmed', 'The synthetic provider normalisation must confirm the occurrence');
+
+// ---------------------------------------------------------------------------
+// 5. Deliver and complete the introduction through the Teacher outcome path.
+// ---------------------------------------------------------------------------
+$confirmationUid = (string) $confirmationRow->uid;
+wp_set_current_user((int) $teacherTwo['user']);
+$outcome = (new PostIntroPreparationService())->recordTeacherOutcome($confirmationUid, (int) $teacherTwo['id'], 'delivered', 'Phase 6 synthetic delivered intro');
+$repository = new PostIntroRepository();
+$preparation = null;
+$deadline = microtime(true) + 10.0;
+do {
+    $preparation = $repository->preparationByBooking($requestId);
+    if ($preparation && (string) $preparation->state !== 'preparing') break;
+    if ($preparation) {
+        try { (new PostIntroPreparationService())->prepare((int) $preparation->outcome_id); } catch (Throwable) {}
+    }
+    usleep(200000);
+} while (microtime(true) < $deadline);
+wp_set_current_user(1);
+dzn_p6_assert((int) ($outcome['outcome_id'] ?? 0) > 0, 'The Teacher outcome must be recorded');
+dzn_p6_assert($preparation !== null && (string) $preparation->state === 'prepared', 'The delivered intro must prepare the continuation, got ' . (string) ($preparation->state ?? 'missing'));
+dzn_p6_assert(dzn_p6_count('booking_request_intro_outcomes', 'booking_request_id=%d', $requestId) === 1, 'The introduction must have exactly one outcome');
+dzn_p6_assert(dzn_p6_count('booking_request_student_notifications', "delivery_id=%d AND notification_kind='post_intro_invitation'", (int) $confirmationRow->delivery_id) === 1, 'Preparation must queue exactly one continuation invitation');
+$preparationUid = (string) $preparation->uid;
+
+// Queued booking notices must not over-claim delivery at this point.
+$noticeStatus = (new NotificationDeliveryStatusReadService())->forBookingRequest($requestId);
+dzn_p6_assert(!empty($noticeStatus['available']), 'The notification status source must be available');
+$noticeSummary = (array) ($noticeStatus['summary'] ?? array());
+dzn_p6_assert((int) ($noticeSummary[NotificationDeliveryStatusReadService::DELIVERY_CONFIRMED] ?? 0) === 0, 'Queued notices must never report delivery confirmed without a provider receipt');
+$invitationEvidence = AcademyTabReadService::notificationEvidence($noticeStatus, 'post_intro_invitation');
+dzn_p6_assert(($invitationEvidence['key'] ?? '') === NotificationDeliveryStatusReadService::QUEUED && empty($invitationEvidence['confirmed']), 'The invitation evidence chip must not claim confirmed delivery from a queued notice');
+
+// ---------------------------------------------------------------------------
+// 6. Enrol: start the continuation as administrator, then settle payment and activate.
+// ---------------------------------------------------------------------------
+$started = $commands->startEnrolment($requestId, 'full', 'Phase 6 synthetic administrator continuation agreement');
+$preparation = $repository->preparationByBooking($requestId);
+$enrolmentId = (int) ($preparation->enrolment_id ?? 0);
+$offerId = (int) ($preparation->offer_id ?? 0);
+dzn_p6_assert($enrolmentId > 0 && $offerId > 0, 'Starting the enrolment must create the canonical Enrolment and the offer');
+dzn_p6_assert(in_array((string) $started['state'], array('checkout_pending', 'payment_received'), true), 'Starting the enrolment must issue a pending payment offer');
+dzn_p6_assert(dzn_p6_count('terms', 'enrolment_id=%d', $enrolmentId) === 0, 'No Term may exist before verified payment');
+dzn_p6_assert(dzn_p6_count('lessons', 'enrolment_id=%d', $enrolmentId) === 0, 'No class may exist before verified payment');
+dzn_p6_assert(dzn_p6_count('enrolments', 'id=%d', $enrolmentId) === 1, 'Exactly one Enrolment must exist for the continuation');
+$offer = $repository->offer($offerId);
+$obligations = $repository->obligationsForOffer($offerId);
+dzn_p6_assert($offer !== null && count($obligations) === 1, 'A full plan must hold exactly one payment obligation');
+$obligation = $obligations[0];
+sleep(1);
+$paymentAt = gmdate('Y-m-d H:i:s');
+$settled = (new CommercialPaymentService())->ingest(array(
+    'provider_key' => 'synthetic_provider', 'provider_mode' => 'live', 'provider_reference' => 'phase6-payment-' . $suffix,
+    'evidence_kind' => 'success', 'amount_minor' => (string) $obligation->amount_minor, 'currency' => (string) $obligation->currency,
+    'obligation_reference' => (string) $offer->uid . ':1', 'provider_occurred_at' => $paymentAt,
+    'evidence_channel' => 'provider_evidence', 'evidence_reference' => 'phase6-payment-evidence-' . $suffix, 'evidence_at' => $paymentAt,
+), dzn_p6_key('payment'));
+dzn_p6_assert(($settled['processing_state'] ?? '') === 'accepted', 'The verified payment must be accepted, got ' . json_encode($settled));
+$job = $wpdb->get_row($wpdb->prepare("SELECT j.* FROM {$p}post_intro_activation_jobs j INNER JOIN {$p}commercial_purchases c ON c.id=j.purchase_id WHERE c.offer_id=%d ORDER BY j.id DESC LIMIT 1", $offerId));
+dzn_p6_assert($job !== null && (string) $job->state === 'queued', 'Verified settlement must enqueue exactly one activation job');
+$activation = PostIntroActivationWorker::runJob((int) $job->id);
+dzn_p6_assert(is_array($activation) && isset($activation['state']), 'The activation worker must return a controlled state');
+if ((string) ($activation['state'] ?? '') !== 'completed') {
+    dzn_p6_assert(!empty($activation['last_error_code']), 'A partial provider failure must keep its controlled error code');
+}
+// Provider projection may be left retryable offline; canonical provisioning must still commit.
+$enrolmentRow = $repository->enrolment($enrolmentId);
+dzn_p6_assert($enrolmentRow !== null && (string) $enrolmentRow->lifecycle_state === 'current', 'The paid Enrolment must become current');
+$preparation = $repository->preparationByBooking($requestId);
+dzn_p6_assert($preparation !== null && (string) $preparation->state === 'activated', 'The preparation must become activated after canonical provisioning');
+$termId = (int) $wpdb->get_var($wpdb->prepare("SELECT term_id FROM {$p}commercial_term_funding_plans WHERE purchase_id=%d LIMIT 1", (int) $job->purchase_id));
+$term = $repository->term($termId);
+dzn_p6_assert($termId > 0 && $term !== null && (string) $term->lifecycle_state === 'current', 'Activation must create one current canonical Term');
+$lessonCount = dzn_p6_count('lessons', "term_id=%d AND lesson_type='standard'", $termId);
+$scheduledCount = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_versions v INNER JOIN {$p}lessons l ON l.id=v.lesson_id WHERE l.term_id=%d AND v.applicable_slot=1 AND v.superseded_at IS NULL", $termId));
+dzn_p6_assert($lessonCount === 12 && $scheduledCount === 12, 'Activation must create twelve standard Lessons with one applicable schedule each, got ' . $lessonCount . '/' . $scheduledCount);
+dzn_p6_assert(dzn_p6_count('terms', 'enrolment_id=%d', $enrolmentId) === 1, 'Activation must not create a duplicate Term');
+dzn_p6_assert(dzn_p6_count('enrolments', 'id=%d', $enrolmentId) === 1, 'Activation must not create a duplicate Enrolment');
+
+// ---------------------------------------------------------------------------
+// 7. Academy reads and snapshot reflect the converted introduction once.
+// ---------------------------------------------------------------------------
+$afterConversion = new AcademyTabReadService();
+$introsAfter = $afterConversion->intros(50);
+dzn_p6_assert(($introsAfter['counts'] ?? null) === array('coordination' => 0, 'booked' => 0, 'completed' => 0, 'past' => 0), 'A converted introduction must leave the introduction ledger entirely');
+$enrolmentRows = $afterConversion->enrolments(50);
+dzn_p6_assert(count($enrolmentRows) === 1 && (int) $enrolmentRows[0]['enrolment_id'] === $enrolmentId, 'The paid Enrolment must appear exactly once in Academy Enrolments');
+dzn_p6_assert((int) $enrolmentRows[0]['term_id'] === $termId && count((array) $enrolmentRows[0]['classes']) === 12, 'The enrolment row must carry the current Term and twelve classes');
+dzn_p6_assert(count(array_unique(array_map(static fn(array $class): int => (int) $class['lesson_id'], (array) $enrolmentRows[0]['classes']))) === 12, 'The class list must not duplicate a lesson');
+dzn_p6_assert(($enrolmentRows[0]['integrity']['stray_unscheduled'] ?? 0) === 0 && ($enrolmentRows[0]['integrity']['legacy_canonical_duplicates'] ?? 0) === 0, 'A clean activation must carry no class integrity warning');
+dzn_p6_assert(($afterConversion->lastReadHealth()['status'] ?? '') === 'ok', 'A healthy enrolment ledger must report healthy read_health');
+$snapshot = (new AcademySnapshotReadService())->snapshot();
+dzn_p6_assert(($snapshot['read_health']['status'] ?? '') === 'ok', 'The healthy snapshot must report ok');
+dzn_p6_assert((int) ($snapshot['intros']['enrolled'] ?? 0) === 1, 'The snapshot Enrolled count must include the converted introduction');
+dzn_p6_assert((int) ($snapshot['intros']['conversion']['numerator'] ?? 0) === 1 && (int) ($snapshot['intros']['conversion']['denominator'] ?? 0) === 1 && (string) ($snapshot['intros']['conversion']['label'] ?? '') === '100%', 'The all-time conversion rate must count this delivered, paid, same-intro enrolment once');
+dzn_p6_assert((int) ($snapshot['terms']['active'] ?? 0) === 1, 'The active Term count must be one');
+
+// ---------------------------------------------------------------------------
+// 8. Attendance: an ended class is not attendance until staff confirmation; replay is idempotent.
+// ---------------------------------------------------------------------------
+$attendanceClass = $wpdb->get_row($wpdb->prepare(
+    "SELECT l.id lesson_id,v.id schedule_version_id,v.starts_at_utc,v.ends_at_utc,
+            v.duration_minutes,v.buffer_minutes,l.lifecycle_state
+       FROM {$p}lessons l
+       INNER JOIN {$p}canonical_lesson_schedule_versions v ON v.lesson_id=l.id AND v.applicable_slot=1 AND v.superseded_at IS NULL
+      WHERE l.term_id=%d AND l.lesson_type='standard'
+      ORDER BY l.canonical_sequence,l.id LIMIT 1",
+    $termId
+));
+dzn_p6_assert($attendanceClass !== null, 'The activated Term must have a first class to attend');
+$classLessonId = (int) $attendanceClass->lesson_id;
+$classVersionId = (int) $attendanceClass->schedule_version_id;
+$endedStartTs = time() - 7200;
+$endedStart = gmdate('Y-m-d H:i:s', $endedStartTs);
+// Preserve the canonical interval arithmetic and wall-clock provenance the schedule validator
+// checks; only the occurrence moves into the recent past for staff confirmation.
+$endedEnd = gmdate('Y-m-d H:i:s', $endedStartTs + (int) $attendanceClass->duration_minutes * 60);
+$endedOccupied = gmdate('Y-m-d H:i:s', $endedStartTs + ((int) $attendanceClass->duration_minutes + (int) $attendanceClass->buffer_minutes) * 60);
+$wpdb->update($p . 'canonical_lesson_schedule_versions', array(
+    'starts_at_utc' => $endedStart, 'ends_at_utc' => $endedEnd, 'occupied_ends_at_utc' => $endedOccupied,
+    'schedule_timezone' => 'UTC', 'local_wall_date' => gmdate('Y-m-d', $endedStartTs), 'local_wall_time' => gmdate('H:i:s', $endedStartTs),
+), array('id' => $classVersionId));
+$pastPolicy = $wpdb->insert($p . 'canonical_attendance_cutover_policies', array(
+    'uid' => Identifier::uid(), 'policy_version' => 'canonical_attendance_cutover_v1',
+    'cutover_utc' => gmdate('Y-m-d H:i:s', time() - 30 * 86400),
+    'rule_version' => CanonicalAttendanceRule::RULE_VERSION,
+    'threshold_seconds' => CanonicalAttendanceRule::THRESHOLD_SECONDS,
+    'pre_grace_seconds' => CanonicalAttendanceRule::PRE_GRACE_SECONDS,
+    'post_grace_seconds' => CanonicalAttendanceRule::POST_GRACE_SECONDS,
+    'created_at' => $now, 'created_by' => 1,
+));
+dzn_p6_assert($pastPolicy !== false && dzn_p6_count('canonical_attendance_cases') === 0, 'The past cutover policy must be seeded without inventing an attendance case');
+
+$beforeAttendance = $afterConversion->enrolments(50);
+dzn_p6_assert(($beforeAttendance[0]['term_progress']['counts']['completed'] ?? -1) === 0 && ($beforeAttendance[0]['term_progress']['counts']['awaiting'] ?? 0) === 1, 'An ended class without confirmation must be awaiting outcome, never completed');
+$beforeDetail = (array) ($beforeAttendance[0]['classes'][0]['detail'] ?? array());
+dzn_p6_assert(empty($beforeDetail['attendance']['available']) && empty($beforeDetail['delivery']['available']), 'A scheduled/ended class with no evidence must not claim attendance or delivery');
+
+$attendanceCommands = new AcademyClassCommandService();
+$attendanceReference = 'phase6-staff-attendance-' . $suffix;
+$confirmed = $attendanceCommands->changeAttendance($classLessonId, $classVersionId, $attendanceReference);
+dzn_p6_assert((string) ($confirmed['state'] ?? '') === 'settled', 'Staff attendance confirmation must settle the canonical attendance case');
+$counts = static function () use ($wpdb, $p, $classLessonId): array {
+    return array(
+        'cases' => (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_cases WHERE lesson_id=%d", $classLessonId)),
+        'evidence' => (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_evidence WHERE lesson_id=%d", $classLessonId)),
+        'decisions' => (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions d INNER JOIN {$p}canonical_attendance_cases c ON c.id=d.case_id WHERE c.lesson_id=%d", $classLessonId)),
+        'outcomes' => dzn_p6_count('canonical_lesson_delivery_outcomes', 'lesson_id=%d', $classLessonId),
+    );
+};
+$firstCounts = $counts();
+dzn_p6_assert($firstCounts['cases'] === 1 && $firstCounts['evidence'] === 1 && $firstCounts['outcomes'] === 1, 'The first confirmation must record one case, one claim and one delivered outcome');
+sleep(1);
+$replayedAttendance = $attendanceCommands->changeAttendance($classLessonId, $classVersionId, $attendanceReference);
+dzn_p6_assert(!empty($replayedAttendance['idempotent']), 'A later-second attendance replay must be idempotent');
+dzn_p6_assert($counts() === $firstCounts, 'An attendance replay must not duplicate case, evidence, decision or outcome rows');
+$afterAttendance = (new AcademyTabReadService())->enrolments(50);
+dzn_p6_assert(($afterAttendance[0]['term_progress']['counts']['completed'] ?? 0) === 1 && ($afterAttendance[0]['term_progress']['counts']['absent'] ?? 0) === 0, 'The confirmed class must count as one completed session, never absent');
+$afterDetail = (array) ($afterAttendance[0]['classes'][0]['detail'] ?? array());
+dzn_p6_assert(!empty($afterDetail['attendance']['available']) && (string) ($afterDetail['attendance']['status'] ?? '') === 'settled', 'The class detail must carry the settled attendance evidence');
+dzn_p6_assert(!empty($afterDetail['delivery']['available']) && (string) ($afterDetail['delivery']['outcome'] ?? '') === 'delivered', 'The class detail must carry the canonical delivered outcome');
+dzn_p6_assert(dzn_p6_count('lessons', 'term_id=%d', $termId) === 12, 'Attendance must not duplicate or delete Lessons');
+
+// ---------------------------------------------------------------------------
+// 9. Renewal: establish the recurring enrolment and collect one renewal cycle.
+// ---------------------------------------------------------------------------
+$recurringResult = (new RecurringEnrolmentService())->establish(array(
+    'enrolment_id' => $enrolmentId, 'collection_mode' => 'manual',
+    'evidence_channel' => 'staff_record', 'evidence_reference' => 'phase6-renewal-establish-' . $suffix,
+    'evidence_at' => gmdate('Y-m-d H:i:s'),
+), dzn_p6_key('recurring-establish'));
+$recurringId = (int) ($recurringResult['recurring_enrolment_id'] ?? 0);
+dzn_p6_assert($recurringId > 0 && ($recurringResult['state'] ?? '') === 'active', 'The funded Enrolment must establish the recurring renewal authority');
+$cycleKey = dzn_p6_key('renewal-cycle');
+$cycleInput = array(
+    'source_term_id' => $termId,
+    'evidence_channel' => 'staff_record', 'evidence_reference' => 'phase6-renewal-cycle-' . $suffix,
+    'evidence_at' => gmdate('Y-m-d H:i:s'),
+);
+$cycleResult = (new RenewalCycleService())->openCycle($recurringId, $cycleInput, $cycleKey);
+$cycleId = (int) ($cycleResult['renewal_cycle_id'] ?? 0);
+dzn_p6_assert($cycleId > 0 && ($cycleResult['state'] ?? '') === 'pending' && ($cycleResult['boundary_derived_at'] ?? '') > $endedEnd, 'The renewal cycle must open pending with a derived next-Term boundary');
+$replayedCycle = (new RenewalCycleService())->openCycle($recurringId, $cycleInput, $cycleKey);
+dzn_p6_assert(!empty($replayedCycle['idempotent']) && (int) $replayedCycle['renewal_cycle_id'] === $cycleId, 'A renewal cycle replay must return the original cycle');
+dzn_p6_assert(dzn_p6_count('renewal_cycles', 'recurring_enrolment_id=%d', $recurringId) === 1, 'A renewal cycle replay must not create a second cycle');
+$cycles = new RenewalCycleService();
+$guaranteed = $cycles->activateManualGuarantee($cycleId, dzn_p6_evidence('phase6-guarantee-' . $suffix), dzn_p6_key('guarantee'));
+dzn_p6_assert(($guaranteed['state'] ?? '') === 'guarantee_protected', 'The manual same-slot guarantee must protect the renewal slot');
+$required = $cycles->requirePayment($cycleId, dzn_p6_evidence('phase6-payment-required-' . $suffix), dzn_p6_key('require'));
+dzn_p6_assert(($required['state'] ?? '') === 'payment_required', 'The renewal cycle must enter payment_required');
+$collections = new CollectionIntentService();
+$intent = $collections->openManualPaymentRequired($cycleId, array(
+    'obligation_id' => (int) $obligation->id,
+    'evidence_channel' => 'staff_record', 'evidence_reference' => 'phase6-collection-intent-' . $suffix,
+    'evidence_at' => gmdate('Y-m-d H:i:s'),
+), dzn_p6_key('collection-intent'));
+$intentId = (int) ($intent['collection_intent_id'] ?? 0);
+dzn_p6_assert($intentId > 0 && ($intent['state'] ?? '') === 'pending', 'A manual collection intent must open for the cycle obligation');
+$collections->submit($intentId, dzn_p6_evidence('phase6-collection-submit-' . $suffix), dzn_p6_key('collection-submit'));
+$collections->confirm($intentId, dzn_p6_evidence('phase6-collection-confirm-' . $suffix), dzn_p6_key('collection-confirm'));
+$collected = $cycles->confirmCollection($cycleId, dzn_p6_evidence('phase6-collect-' . $suffix), dzn_p6_key('collect'));
+dzn_p6_assert(($collected['state'] ?? '') === 'collected', 'The settled obligation must collect the renewal cycle');
+dzn_p6_assert(dzn_p6_count('recurring_enrolments', 'enrolment_id=%d', $enrolmentId) === 1, 'Renewal must keep exactly one recurring enrolment');
+dzn_p6_assert(dzn_p6_count('renewal_cycles', 'recurring_enrolment_id=%d', $recurringId) === 1, 'Renewal must keep exactly one cycle');
+dzn_p6_assert(dzn_p6_count('collection_intents', 'renewal_cycle_id=%d', $cycleId) === 1, 'Renewal must keep exactly one collection intent');
+
+// ---------------------------------------------------------------------------
+// 10. Permission denial and direct Inspect refusal do not mutate records.
+// ---------------------------------------------------------------------------
+$limitedId = wp_create_user(
+    'phase6-limited-' . $suffix,
+    wp_generate_password(24),
+    'phase6-limited-' . $suffix . '@example.invalid'
+);
+if (is_wp_error($limitedId)) throw new RuntimeException('Could not create the limited Phase 6 actor.');
+$limited = new WP_User((int) $limitedId);
+$limited->set_role('subscriber');
+$limited->add_cap('dzn_access_enrolment_workspace');
+$limited->add_cap('dzn_view_booking_requests');
+$limited->add_cap('dzn_view_canonical_attendance_review');
+wp_set_current_user((int) $limitedId);
+$deniedCreate = null;
+try {
+    (new AcademyIntroCommandService())->create($studentId, $introCourse, (int) $teacherOne['id'], gmdate('Y-m-d', time() + 25 * 86400), '11:00', 'UTC', 'Unauthorized attempt', 'phone', 'phase6-denied-' . $suffix, $now, dzn_p6_key('denied-create'));
+} catch (Throwable $error) {
+    $deniedCreate = $error->getMessage();
+}
+dzn_p6_assert($deniedCreate === 'Unauthorized', 'A limited actor must be denied the total-override create command');
+dzn_p6_assert(dzn_p6_count('booking_requests', 'student_id=%d', $studentId) === 1, 'A denied create must not create a booking request');
+$deniedAttendance = null;
+try {
+    (new AcademyClassCommandService())->changeAttendance($classLessonId, $classVersionId, 'denied reference');
+} catch (Throwable $error) {
+    $deniedAttendance = $error->getMessage();
+}
+dzn_p6_assert($deniedAttendance === 'Unauthorized', 'Attendance-view-only must not confirm attendance');
+dzn_p6_assert($counts() === $firstCounts, 'A denied attendance command must not mutate attendance evidence');
+$deniedTerm = null;
+try {
+    (new AcademyQuickActionService())->createTerm(array('enrolment_id' => $enrolmentId, 'evidence_reference' => 'denied-term-' . $suffix, 'evidence_at' => gmdate('Y-m-d H:i:s')), dzn_p6_key('denied-term'));
+} catch (Throwable $error) {
+    $deniedTerm = $error->getMessage();
+}
+dzn_p6_assert($deniedTerm === 'Unauthorized', 'A limited actor must not create a canonical Term');
+dzn_p6_assert(dzn_p6_count('terms', 'enrolment_id=%d', $enrolmentId) === 1, 'A denied Term create must not change the Term count');
+$deniedInspect = null;
+try {
+    (new RecordDiagnosticsReadService())->summary('term', $termId, 'academy');
+} catch (Throwable $error) {
+    $deniedInspect = $error->getMessage();
+}
+dzn_p6_assert($deniedInspect === 'Unauthorized', 'A direct Inspect id for a Term must be refused without the diagnostics capability');
+wp_set_current_user(1);
+
+// ---------------------------------------------------------------------------
+// 11. Admin Inspect and final duplicate/notification honesty checks.
+// ---------------------------------------------------------------------------
+$diagnostics = new RecordDiagnosticsReadService();
+$termSummary = $diagnostics->summary('term', $termId, 'term');
+dzn_p6_assert(($termSummary['identity']['type_label'] ?? '') === 'Term', 'The exact Term diagnostics record must open for the authorized actor');
+$termMarkdown = $diagnostics->markdown('term', $termId, 'term');
+dzn_p6_assert(str_contains($termMarkdown, 'Source freshness and availability'), 'The copyable Term report must contain the source freshness section');
+dzn_p6_assert(!str_contains($termMarkdown, 'phase6-student-' . $suffix . '@example.invalid'), 'The diagnostics report must not leak the Student contact address');
+$classSummary = $diagnostics->summary('lesson', $classLessonId, 'lesson');
+dzn_p6_assert(($classSummary['identity']['record_model'] ?? '') === 'canonical_term_lesson_v1', 'The exact Class diagnostics record must open for the authorized actor');
+$finalCounts = array(
+    'requests' => dzn_p6_count('booking_requests', 'student_id=%d', $studentId),
+    'confirmations' => dzn_p6_count('booking_request_confirmations', 'booking_request_id=%d', $requestId),
+    'outcomes' => dzn_p6_count('booking_request_intro_outcomes', 'booking_request_id=%d', $requestId),
+    'enrolments' => dzn_p6_count('enrolments', 'student_id=%d', $studentId),
+    'terms' => dzn_p6_count('terms', 'enrolment_id=%d', $enrolmentId),
+    'lessons' => dzn_p6_count('lessons', 'term_id=%d', $termId),
+    'attendance_cases' => $counts()['cases'],
+    'attendance_outcomes' => $counts()['outcomes'],
+    'renewal_cycles' => dzn_p6_count('renewal_cycles', 'recurring_enrolment_id=%d', $recurringId),
+);
+dzn_p6_assert($finalCounts === array(
+    'requests' => 1, 'confirmations' => 1, 'outcomes' => 1, 'enrolments' => 1, 'terms' => 1,
+    'lessons' => 12, 'attendance_cases' => 1, 'attendance_outcomes' => 1, 'renewal_cycles' => 1,
+), 'The full Academy journey must leave no duplicate records: ' . json_encode($finalCounts));
+$finalNotifications = (new NotificationDeliveryStatusReadService())->forBookingRequest($requestId);
+$finalSummary = (array) ($finalNotifications['summary'] ?? array());
+dzn_p6_assert((int) ($finalSummary[NotificationDeliveryStatusReadService::DELIVERY_CONFIRMED] ?? 0) === 0, 'The offline journey must never over-claim notification delivery');
+
+echo "Academy dashboard Phase 6 runtime passed\n";

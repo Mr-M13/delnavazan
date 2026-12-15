@@ -35,11 +35,15 @@ final class AcademyClassDetailReadService {
         'dzn_manage_recording_legal_hold',
     );
 
+    /** @var array<string,bool> Source queries that failed during the current details() read. */
+    private array $sourceFailures = array();
+
     /**
      * @param list<array<string,mixed>> $classes Composed class rows from AcademyTabReadService.
      * @return array<int,array<string,mixed>> lesson id => detail
      */
     public function details(array $classes): array {
+        $this->sourceFailures = array();
         $byLesson = array();
         foreach ($classes as $class) {
             $lessonId = (int) ($class['lesson_id'] ?? 0);
@@ -137,8 +141,32 @@ final class AcademyClassDetailReadService {
                         'reason' => '',
                     );
                 } catch (\Throwable) {
-                    $detail['unavailable'][] = 'delivery';
+                    $detail['delivery']['reason'] = 'unavailable';
+                    if (!in_array('delivery', $detail['unavailable'], true)) $detail['unavailable'][] = 'delivery';
                 }
+            }
+            if (!empty($this->sourceFailures['attendance']) && $attendancePermitted) {
+                $detail['attendance']['available'] = false;
+                $detail['attendance']['reason'] = 'unavailable';
+                if (!in_array('attendance', $detail['unavailable'], true)) $detail['unavailable'][] = 'attendance';
+            }
+            if (!empty($this->sourceFailures['meet'])) {
+                $detail['meet']['available'] = false;
+                $detail['meet']['label'] = 'Meet evidence unavailable';
+                if (!in_array('meet', $detail['unavailable'], true)) $detail['unavailable'][] = 'meet';
+            }
+            if (!empty($this->sourceFailures['calendar'])) {
+                $detail['calendar']['available'] = false;
+                $detail['calendar']['label'] = 'Calendar evidence unavailable';
+                if (!in_array('calendar', $detail['unavailable'], true)) $detail['unavailable'][] = 'calendar';
+            }
+            if (!empty($this->sourceFailures['recording']) && $recordingPermitted) {
+                $detail['recording']['reason'] = 'unavailable';
+                if (!in_array('recording', $detail['unavailable'], true)) $detail['unavailable'][] = 'recording';
+            }
+            if (!empty($this->sourceFailures['notifications'])) {
+                $detail['notifications']['available'] = false;
+                if (!in_array('notifications', $detail['unavailable'], true)) $detail['unavailable'][] = 'notifications';
             }
 
             if ($attendancePermitted) {
@@ -190,7 +218,9 @@ final class AcademyClassDetailReadService {
                             'reason' => $classHistorical ? 'historical_occurrence' : '',
                         );
                     } catch (\Throwable) {
-                        $detail['unavailable'][] = 'attendance';
+                        $detail['attendance']['available'] = false;
+                        $detail['attendance']['reason'] = 'unavailable';
+                        if (!in_array('attendance', $detail['unavailable'], true)) $detail['unavailable'][] = 'attendance';
                     }
                 } elseif ($historicalCase !== null) {
                     $detail['attendance'] = array(
@@ -224,7 +254,7 @@ final class AcademyClassDetailReadService {
                         $descriptor = (new RecordingPlaybackGrantService())->descriptorForRecording($recordingUid);
                         $playback = !empty($descriptor['available']);
                     } catch (\Throwable) {
-                        $detail['unavailable'][] = 'recording';
+                        if (!in_array('recording', $detail['unavailable'], true)) $detail['unavailable'][] = 'recording';
                     }
                 }
                 $detail['recording'] = array(
@@ -250,7 +280,8 @@ final class AcademyClassDetailReadService {
                         'rows' => (array) ($notifications['rows'] ?? array()),
                     );
                 } catch (\Throwable) {
-                    $detail['unavailable'][] = 'notifications';
+                    $detail['notifications']['available'] = false;
+                    if (!in_array('notifications', $detail['unavailable'], true)) $detail['unavailable'][] = 'notifications';
                 }
             }
 
@@ -356,7 +387,11 @@ final class AcademyClassDetailReadService {
               WHERE lesson_id IN ({$placeholders})
               ORDER BY id DESC",
             ...$ids
-        )) ?: array();
+        ));
+        if ((string) ($wpdb->last_error ?? '') !== '' || !is_array($rows)) {
+            $this->sourceFailures['attendance'] = true;
+            return array();
+        }
         $cases = array();
         foreach ($rows as $row) {
             $lessonId = (int) $row->lesson_id;
@@ -391,7 +426,11 @@ final class AcademyClassDetailReadService {
               WHERE lesson_id IN ({$placeholders})
               ORDER BY id DESC",
             ...$ids
-        )) ?: array();
+        ));
+        if ((string) ($wpdb->last_error ?? '') !== '' || !is_array($rows)) {
+            $this->sourceFailures['recording'] = true;
+            return array();
+        }
         $byLessonRows = array();
         foreach ($rows as $row) {
             $lessonId = (int) $row->lesson_id;
@@ -425,7 +464,11 @@ final class AcademyClassDetailReadService {
               WHERE lesson_id IN ({$placeholders})
               ORDER BY id DESC",
             ...$ids
-        )) ?: array();
+        ));
+        if ((string) ($wpdb->last_error ?? '') !== '' || !is_array($rows)) {
+            $this->sourceFailures['meet'] = true;
+            return array();
+        }
         $rowsByLesson = array();
         foreach ($rows as $row) {
             $lessonId = (int) $row->lesson_id;
@@ -467,7 +510,11 @@ final class AcademyClassDetailReadService {
               WHERE lesson_id IN ({$placeholders})
               ORDER BY id DESC",
             ...$ids
-        )) ?: array();
+        ));
+        if ((string) ($wpdb->last_error ?? '') !== '' || !is_array($rows)) {
+            $this->sourceFailures['calendar'] = true;
+            return array();
+        }
         $byLessonRows = array();
         foreach ($rows as $row) {
             $lessonId = (int) $row->lesson_id;
@@ -496,13 +543,21 @@ final class AcademyClassDetailReadService {
                INNER JOIN {$p}lesson_reschedule_proposals p ON p.id=n.proposal_id
               WHERE p.lesson_id IN ({$placeholders})",
             ...$ids
-        )) ?: array();
+        ));
+        if ((string) ($wpdb->last_error ?? '') !== '' || !is_array($reschedule)) {
+            $this->sourceFailures['notifications'] = true;
+            return array();
+        }
         $portalAttendance = $wpdb->get_col($wpdb->prepare(
             "SELECT DISTINCT source_id
                FROM {$p}portal_notifications
               WHERE source_kind='attendance_notification' AND source_id IN ({$placeholders})",
             ...$ids
-        )) ?: array();
+        ));
+        if ((string) ($wpdb->last_error ?? '') !== '' || !is_array($portalAttendance)) {
+            $this->sourceFailures['notifications'] = true;
+            return array();
+        }
         // Portal-only reschedule notices store the proposal id, not the lesson id. Resolve the
         // proposal back to its lesson so those notices are included in the class evidence.
         $portalReschedule = $wpdb->get_col($wpdb->prepare(
@@ -511,7 +566,11 @@ final class AcademyClassDetailReadService {
                INNER JOIN {$p}lesson_reschedule_proposals r ON r.id=n.source_id
               WHERE n.source_kind='lesson_reschedule' AND r.lesson_id IN ({$placeholders})",
             ...$ids
-        )) ?: array();
+        ));
+        if ((string) ($wpdb->last_error ?? '') !== '' || !is_array($portalReschedule)) {
+            $this->sourceFailures['notifications'] = true;
+            return array();
+        }
         return array_values(array_unique(array_merge(
             array_map('intval', $reschedule),
             array_map('intval', $portalAttendance),

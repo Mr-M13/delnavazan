@@ -157,9 +157,12 @@ final class AcademyTabController {
                 error_log('[Delnavazan Academy quick actions] term options ' . get_class($error) . ': ' . $error->getMessage());
             }
         }
+        $intros = $read->canReadIntros() ? $read->intros(300, $introSort['key'], $introSort['direction'], $coordinationSort['key'], $coordinationSort['direction']) : null;
+        $enrolments = $read->canReadEnrolments() ? $read->enrolments(300, $enrolmentSort['key'], $enrolmentSort['direction']) : null;
+        $enrolmentHealth = $read->canReadEnrolments() ? $read->lastReadHealth() : array();
         AcademyTabView::render(
-            $read->canReadIntros() ? $read->intros(300, $introSort['key'], $introSort['direction'], $coordinationSort['key'], $coordinationSort['direction']) : null,
-            $read->canReadEnrolments() ? $read->enrolments(300, $enrolmentSort['key'], $enrolmentSort['direction']) : null,
+            $intros,
+            $enrolments,
             self::notice(),
             ($canOverride || $canManualMatch) ? AcademyIntroCommandService::activeTeachers() : array(),
             $canCancel,
@@ -182,7 +185,8 @@ final class AcademyTabController {
             $snapshotRead->snapshot(),
             $quickActions,
             array('intro' => $introSort, 'coordination' => $coordinationSort, 'enrolment' => $enrolmentSort),
-            $canManualMatch
+            $canManualMatch,
+            $enrolmentHealth
         );
     }
 

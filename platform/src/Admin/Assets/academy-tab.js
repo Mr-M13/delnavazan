@@ -34,7 +34,8 @@
     /**
      * Preserve the proposed instant when the operator switches the service timezone.
      * A DST gap or an unusable zone returns null so the caller can clear the fields
-     * instead of silently reinterpreting the wall clock.
+     * instead of silently reinterpreting the wall clock. A repeated autumn wall clock
+     * resolves consistently to its earliest (first) occurrence in the source zone.
      */
     const convertWallClock = (date, time, fromZone, toZone) => {
         if (!date || !time || !fromZone || !toZone) return null;
@@ -49,23 +50,31 @@
         const second = Number(timeMatch[3] || 0);
         const desired = Date.UTC(year, month - 1, day, hour, minute, second);
         if (!Number.isFinite(desired)) return null;
-        let stamp = desired;
         try {
-            for (let attempt = 0; attempt < 4; attempt += 1) {
-                const actual = zonedParts(new Date(stamp), fromZone);
-                if (!actual) return null;
-                const actualStamp = Date.UTC(actual.year, actual.month - 1, actual.day, actual.hour, actual.minute, actual.second);
-                const delta = desired - actualStamp;
-                if (delta === 0) break;
-                stamp += delta;
+            // Candidate zone offsets around the wall date cover both sides of a DST change.
+            // Verify every candidate against the requested wall clock; a spring-forward gap
+            // produces no match and fails closed, while a fold produces two matches and the
+            // earliest stamp (the first occurrence) wins in every timezone.
+            const offsets = new Set();
+            for (const probe of [desired - 2 * 86400000, desired, desired + 2 * 86400000]) {
+                const parts = zonedParts(new Date(probe), fromZone);
+                if (!parts) return null;
+                offsets.add(Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second) - probe);
             }
-            const verified = zonedParts(new Date(stamp), fromZone);
-            if (!verified
-                || verified.year !== year || verified.month !== month || verified.day !== day
-                || verified.hour !== hour || verified.minute !== minute || verified.second !== second) {
-                return null;
+            const matches = [];
+            for (const offset of offsets) {
+                const candidate = desired - offset;
+                if (!Number.isFinite(candidate)) continue;
+                const local = zonedParts(new Date(candidate), fromZone);
+                if (!local) return null;
+                if (local.year === year && local.month === month && local.day === day
+                    && local.hour === hour && local.minute === minute && local.second === second) {
+                    matches.push(candidate);
+                }
             }
-            const target = zonedParts(new Date(stamp), toZone);
+            if (matches.length === 0) return null;
+            matches.sort((a, b) => a - b);
+            const target = zonedParts(new Date(matches[0]), toZone);
             if (!target) return null;
             return {
                 date: `${target.year}-${pad(target.month)}-${pad(target.day)}`,

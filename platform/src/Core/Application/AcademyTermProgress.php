@@ -55,14 +55,21 @@ final class AcademyTermProgress {
     /**
      * Compose the 12 session indicators for one current Term.
      *
+     * `fundingKnown=false` means the funding authority could not be read: funding coverage is
+     * unknown (`funded_sessions` and each slot's `funded` are null) and no session may be labelled
+     * funded or not funded from a failed read. A readable "no funding plan" remains `null` with
+     * `fundingKnown=true` and preserves the full academic allocation.
+     *
      * @param array{id?:int,lesson_allocation?:int,replacement_allowance?:int} $term
      * @param list<array<string,mixed>> $lessons Standard and replacement lesson rows for the Term.
-     * @return array{slots:list<array<string,mixed>>,counts:array<string,int>,completed_lessons:int,funded_sessions:int,allocation:int,integrity:array{excess_standard:int,duplicate_sequence:int,replacement_lessons:int}}
+     * @return array{slots:list<array<string,mixed>>,counts:array<string,int>,completed_lessons:int,funded_sessions:?int,allocation:int,integrity:array{excess_standard:int,duplicate_sequence:int,replacement_lessons:int}}
      */
-    public static function compose(array $term, array $lessons, ?int $fundedAllowance, string $now): array {
+    public static function compose(array $term, array $lessons, ?int $fundedAllowance, string $now, bool $fundingKnown = true): array {
         $allocation = (int) ($term['lesson_allocation'] ?? 0);
         if ($allocation < 1) $allocation = self::SESSIONS;
-        $funded = $fundedAllowance === null ? $allocation : max(0, min($allocation, $fundedAllowance));
+        $funded = $fundingKnown
+            ? ($fundedAllowance === null ? $allocation : max(0, min($allocation, $fundedAllowance)))
+            : null;
 
         $standard = array();
         $replacement = 0;
@@ -102,7 +109,7 @@ final class AcademyTermProgress {
         $completedLessons = 0;
         for ($index = 1; $index <= $allocation; $index++) {
             $lesson = $standard[$index] ?? null;
-            $isFunded = $index <= $funded;
+            $isFunded = $funded === null ? null : ($index <= $funded);
             $slot = self::slot($index, $lesson, $isFunded, $now);
             $counts[$slot['status']]++;
             // The row's completed count uses the same lesson state the indicator read: the
@@ -170,7 +177,7 @@ final class AcademyTermProgress {
      * @param array<string,mixed>|null $lesson
      * @return array<string,mixed>
      */
-    private static function slot(int $index, ?array $lesson, bool $funded, string $now): array {
+    private static function slot(int $index, ?array $lesson, ?bool $funded, string $now): array {
         $base = array(
             'index' => $index,
             'lesson_id' => 0,
@@ -188,7 +195,7 @@ final class AcademyTermProgress {
             'attendance_verified' => false,
         );
         if ($lesson === null) {
-            if (!$funded) {
+            if ($funded === false) {
                 $base['status'] = 'not_funded';
                 $base['label'] = self::STATUS_LABELS['not_funded'];
                 $base['detail'] = 'This session is above the funded allowance for the Term.';
@@ -232,7 +239,7 @@ final class AcademyTermProgress {
             // A lesson row without any schedule is an integrity fact, not a scheduled class.
             $status = 'not_scheduled';
             $detail = 'This lesson has no schedule recorded.';
-        } elseif (!$funded) {
+        } elseif ($funded === false) {
             $status = 'not_funded';
             $detail = 'This session is above the funded allowance for the Term.';
         } elseif ($starts !== '' && $starts <= $now && ($ends === '' || $ends > $now)) {

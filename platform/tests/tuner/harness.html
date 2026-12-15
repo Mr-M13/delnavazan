@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>DelKook Tuner Phase 1 disposable harness</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 1rem; max-width: 70rem; }
+    section { border: 1px solid #bbb; padding: .75rem; margin: .75rem 0; }
+    button { margin: .15rem; }
+    pre { background: #f4f4f4; padding: .5rem; overflow: auto; white-space: pre-wrap; }
+    .muted { color: #555; }
+  </style>
+</head>
+<body>
+  <h1>DelKook Tuner Phase 1 disposable harness</h1>
+  <p class="muted">Test-only page, excluded from the production package. Synthetic fixtures are not teacher-approved Setar data. Real recordings, consent/provenance and physical device evidence remain blocked.</p>
+  <pre id="env"></pre>
+
+  <section>
+    <h2>1. Environment / reference playback</h2>
+    <p>Reference tone uses the browser-native Web Audio API and does not request microphone permission.</p>
+    <button data-tone="261.6255653005986">262 Hz (C4)</button>
+    <button data-tone="195.9977179908746">196 Hz (G3)</button>
+    <button data-tone="293.6647679174076">294 Hz (D4)</button>
+    <button data-tone="440">440 Hz (A4)</button>
+    <button id="stop-tone">Stop reference tone</button>
+    <div id="tone-status" class="muted">idle</div>
+  </section>
+
+  <section>
+    <h2>2. Live microphone / capture lifecycle</h2>
+    <p>Use headphones to avoid the reference tone being captured. Start listening is the only microphone permission request.</p>
+    <button id="start-mic">Start listening</button>
+    <button id="stop-mic">Stop listening</button>
+    <button id="recheck-all">Recheck all strings</button>
+    <label>String <select id="unit-select"></select></label>
+    <div id="mic-state" class="muted">idle</div>
+    <pre id="live"></pre>
+  </section>
+
+  <section>
+    <h2>3. Synthetic benchmark (same fixtures as Node/CI proof)</h2>
+    <button id="run-benchmark">Run synthetic benchmark</button>
+    <pre id="benchmark">not run</pre>
+  </section>
+
+  <section>
+    <h2>4. Labelled file playback (for future consented recordings)</h2>
+    <p class="muted">No real Setar recording is bundled. This control accepts a future labelled WAV file, decodes it with the device AudioContext sample rate and reports the same production pipeline metrics. Ground-truth manifest/provenance is still required.</p>
+    <input type="file" id="wav-file" accept="audio/wav,audio/*">
+    <pre id="wav-result">no file</pre>
+  </section>
+
+  <script type="module" src="./harness.js"></script>
+</body>
+</html>

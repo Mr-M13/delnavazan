@@ -1,0 +1,162 @@
+{
+  "version": "phase1-synthetic-v1",
+  "description": "Phase 1 labelled SYNTHETIC audio scenarios for the DelKook detector adapter proof. Not real Setar recordings; no teacher or device claim is made from these results. Real recordings and physical mobile evidence remain blocked.",
+  "dataset_definition": {
+    "synthetic_only": true,
+    "sample_rates_hz": [48000, 44100],
+    "window_size": 4096,
+    "frame_cadence_ms": 50,
+    "sample_duration_ms": 1800,
+    "session_config": {
+      "toleranceCents": 5,
+      "minClarity": 0.75,
+      "requiredStableMs": 500,
+      "maxAbsDeltaCents": 1200,
+      "settlingMs": 300
+    },
+    "signal_options": {
+      "minRms": 0.005,
+      "clipThreshold": 0.99,
+      "maxClippedRatio": 0.02
+    }
+  },
+  "pass_criteria": {
+    "clean_beginner": {
+      "min_cases": 24,
+      "max_false_completions": 0,
+      "max_missed_completions": 0,
+      "min_valid_detection_rate": 0.95,
+      "max_abs_mean_bias_cents": 2.0,
+      "max_mean_abs_cent_error": 3.0,
+      "max_abs_cent_error": 6.0,
+      "max_octave_errors": 0,
+      "max_incorrect_directional_frames": 0,
+      "max_time_to_first_reading_ms": 250,
+      "max_time_to_confirmation_ms": 2000
+    },
+    "directional": {
+      "min_cases": 16,
+      "max_false_completions": 0,
+      "max_incorrect_directional_frames": 0,
+      "min_cases_with_correct_direction": 16,
+      "min_valid_detection_rate": 0.95,
+      "max_octave_errors": 0,
+      "max_time_to_first_direction_ms": 2000
+    },
+    "negative": {
+      "min_cases": 10,
+      "max_false_completions": 0,
+      "max_incorrect_directional_frames": 0
+    },
+    "safety_ambiguous": {
+      "min_cases": 8,
+      "max_false_completions": 0,
+      "max_incorrect_directional_frames": 0
+    },
+    "limitation_documented": {
+      "min_cases": 8,
+      "max_identity_claims": 0
+    }
+  },
+  "templates": [
+    {
+      "id": "clean_pluck",
+      "category": "clean_beginner",
+      "kind": "tone",
+      "all_strings": true,
+      "detune_offsets_cents": [-3, 0, 4],
+      "repeats": 2,
+      "expected_completion": true
+    },
+    {
+      "id": "directional_pluck",
+      "category": "directional",
+      "kind": "tone",
+      "all_strings": true,
+      "detune_offsets_cents": [-25, 25],
+      "repeats": 2,
+      "expected_completion": false,
+      "expected_direction_from_sign": true
+    },
+    {
+      "id": "silence",
+      "category": "negative",
+      "kind": "silence",
+      "all_strings": false,
+      "unit_id": "fixture.string.1",
+      "repeats": 2,
+      "expected_completion": false
+    },
+    {
+      "id": "weak_pluck",
+      "category": "negative",
+      "kind": "weak",
+      "all_strings": true,
+      "repeats": 1,
+      "expected_completion": false
+    },
+    {
+      "id": "clipped_pluck",
+      "category": "negative",
+      "kind": "clipped",
+      "all_strings": true,
+      "repeats": 1,
+      "expected_completion": false
+    },
+    {
+      "id": "noise",
+      "category": "negative",
+      "kind": "noise",
+      "all_strings": false,
+      "unit_id": "fixture.string.1",
+      "repeats": 2,
+      "expected_completion": false
+    },
+    {
+      "id": "transient",
+      "category": "negative",
+      "kind": "transient",
+      "all_strings": true,
+      "repeats": 1,
+      "expected_completion": false
+    },
+    {
+      "id": "near_octave",
+      "category": "safety_ambiguous",
+      "kind": "near_octave",
+      "all_strings": true,
+      "repeats": 1,
+      "expected_completion": false
+    },
+    {
+      "id": "two_string_decay",
+      "category": "safety_ambiguous",
+      "kind": "two_string_decay",
+      "all_strings": true,
+      "repeats": 1,
+      "expected_completion": false
+    },
+    {
+      "id": "wrong_string_same_pitch",
+      "category": "limitation_documented",
+      "kind": "wrong_string_same_pitch",
+      "all_strings": true,
+      "repeats": 1,
+      "expected_completion": null
+    },
+    {
+      "id": "wrong_string_different_pitch",
+      "category": "limitation_documented",
+      "kind": "wrong_string_different_pitch",
+      "all_strings": true,
+      "repeats": 1,
+      "expected_completion": null
+    }
+  ],
+  "blocked_real_evidence": [
+    "Consented real Setar recordings for all four strings with calibrated-tuner ground truth and provenance",
+    "Teacher-approved physical string/peg mapping, illustration perspective, Persian copy and preset revision IDs",
+    "Actual iPhone Safari, installed iPhone PWA, Android Chrome and desktop browser/device matrix",
+    "Measured teacher-approved tolerance and stability defaults replacing the draft ±5 cents / 500 ms values"
+  ]
+}

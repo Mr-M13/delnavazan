@@ -280,7 +280,14 @@ is optional strict parity. Docker is required only for the runtime suites.
   `php platform/tests/academy-dashboard-shell-unit.php`. The timezone conversion is covered by
   `node platform/tests/academy-timezone-unit.js`; the snapshot SQL and the Create Term/Class replay
   paths run against MariaDB through `platform/runtime/bin/run-academy-snapshot-runtime.sh` in the
-  `Academy snapshot runtime` job. The Phase 4 enrolment and class-management surface is covered by
+  `Academy snapshot runtime` job. The DelKook tuner Phase 1 audio proof runs in the
+  `PHP source contracts` job with Node 24: `node --test platform/tests/tuner/*.test.mjs`,
+  `node platform/tests/tuner/phase1-benchmark.mjs`, `php platform/tests/tuner-tuning-math-unit.php`
+  and `php platform/tests/tuner-phase1-contract.php`. The synthetic benchmark is not real Setar,
+  teacher or device evidence; real recordings, teacher-approved presets/artwork/copy and physical
+  device runs remain blocked and are tracked in `docs/engineering/DELKOOK-TUNER-PHASE1-AUDIO-PROOF-20261215.md`.
+  The disposable manual browser harness is test-only under `platform/tests/tuner/harness.html`
+  and is excluded from the deployment package. The Phase 4 enrolment and class-management surface is covered by
   `php platform/tests/academy-enrolment-contract.php` and
   `php platform/tests/academy-enrolment-unit.php`: one `<tr>` per class, current-Term-only detail
   with legacy readability, canonical-first next-class selection, legacy/canonical schedule dedupe

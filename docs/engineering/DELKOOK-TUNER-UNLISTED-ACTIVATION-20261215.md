@@ -145,3 +145,13 @@ merged to `main` (and the PR head is green):
   Chrome and desktop device runs remain unverified.
 - Public launch/Phase 3 routing, indexing, analytics and offline public-session evidence:
   **not started**, remains disabled.
+
+## Addendum — 2026-12-15 owner pilot activation
+
+The Academy owner authorized a working unlisted version without waiting for precise
+string-to-peg mapping or final frequency-band verification. `platform/content/tuner/setar-approved.php`
+now ships the «شور ـ دو، سل، دو، دو» preset with numbered string choices («سیم ۱»–«سیم ۴»),
+provisional illustrative peg highlights and explicit server-only owner-pilot approval
+metadata (stripped from browser payload; `teacher_verification_pending` remains true).
+Strings 3 and 4 stay separately selectable C3 units. The flag remains default off and is
+enabled by the owner/operator on the host after the canonical deployment.

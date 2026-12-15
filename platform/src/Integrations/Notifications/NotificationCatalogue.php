@@ -1003,7 +1003,7 @@ final class NotificationCatalogue {
                 'whatsapp'=>array('body'=>'Hello {{name}}, the review of your refund request is complete. Requested amount: {{amount}}. The final outcome is in your account: {{portal_url}} — Delnavazan'),
             ),
         ));
-        $out[]=self::event('direct_term.payment_link.student','Direct-Term Payment Link','payment','student','DirectTermContinuationService','canonical',array('email','website'),'financial',true,array('term_reference','amount','portal_url'),'direct_term.payment_link',array(
+        $out[]=self::event('direct_term.payment_link.student','Direct-Term Payment Link','payment','student','DirectTermContinuationService','queue',array('email','website'),'financial',true,array('term_reference','amount','portal_url'),'direct_term.payment_link',array(
             self::PRIMARY_LOCALE=>array(
                 'email'=>array('subject'=>'دلنوازان · لینک پرداخت ترم','body'=>"درود،\n\nلینک پرداخت برای ترم «{{term_reference}}» شما آماده است.\n\nمبلغ: {{amount}}\n\nبرای تکمیل پرداخت از بخش پرداخت حساب کاربری استفاده کنید:\n{{portal_url}}\n\nبا احترام، دلنوازان"),
                 'website'=>array('subject'=>'لینک پرداخت ترم','body'=>'لینک پرداخت ترم «{{term_reference}}» با مبلغ {{amount}} آماده است. برای تکمیل پرداخت به بخش پرداخت حساب کاربری بروید.'),

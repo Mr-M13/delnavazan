@@ -132,7 +132,8 @@ $scheduled=$conflicts($student,$slot);
 $assert(count($scheduled)===1&&(string)$scheduled[0]['source']==='booking_confirmation'&&(int)$scheduled[0]['conflict_id']===$replacementConfirmation,'The replacement confirmation did not own the released slot.');
 $assert((int)$scheduled[0]['conflict_id']!==$confirmation,'The cancelled confirmation still owned the slot.');
 
-$assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_student_notifications WHERE delivery_id=%d AND notification_kind IN ('cancelled','cancelled_teacher')",$delivery))===2,'Cancellation notices were not queued exactly once for both audiences.');
+$assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_student_notifications WHERE delivery_id=%d AND notification_kind='cancelled'",$delivery))===0,'The retired Student cancellation notice must not be queued.');
+$assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_student_notifications WHERE delivery_id=%d AND notification_kind='cancelled_teacher'",$delivery))===1,'Teacher cancellation notice was not queued exactly once.');
 
 echo wp_json_encode(array(
     'confirmed_slot'=>'occupied',

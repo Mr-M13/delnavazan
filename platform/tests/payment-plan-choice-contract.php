@@ -77,7 +77,8 @@ $assert(strpos($checkoutRead, '->ingest(') === false, 'Checkout read must not se
 $contains($settlement, array('effectiveSessions', 'funding_target', 'funding_materialised', 'state === \'running\'', 'additional_funding', 'activeJobForPurchase'), 'settlement hook must raise the target under the job lock');
 $contains($worker, array('effectiveSessions', 'funding_materialised', 'additional_funding_pending', 'retryable', 'completed', '->job((int) $job->id, true)', 'funding_target'), 'worker must lock the job and requeue when more sessions became effective');
 $contains($fulfilment, array('awaiting_next_instalment', 'next_instalment_due', 'effective_lesson_count'), 'the fulfilment projection must distinguish a half-funded two-instalment Term from a provisioning failure');
-$contains($activation, array('effectiveSessions', 'commercial_funding_not_effective', '$count = min(52, $effectiveSessions)', 'new_lessons', '$this->notify($preparation'), 'activation must materialise only the effective sessions and retry idempotent notifications');
+$contains($activation, array('effectiveSessions', 'commercial_funding_not_effective', '$count = min(52, $effectiveSessions)', 'new_lessons'), 'activation must materialise only the effective sessions');
+$assert(!str_contains($activation, '$this->notify($preparation') && !str_contains($activation, 'post_intro_activated'), 'the retired post-intro activation notification must not be queued');
 
 // Term-level wording, not an "instalment" label for a full payment.
 $contains($checkoutUi, array('termLabel', 'term_paid', 'پرداخت ترم بعد', 'پرداخت کامل ترم', 'قسط '), 'student account must use term-level payment wording');

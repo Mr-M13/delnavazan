@@ -88,7 +88,9 @@ $need(!str_contains($controller, 'wp_insert_post') && !str_contains($controller,
 $need(str_contains($controller, 'check_admin_referer'), 'Every administrative action must verify a nonce');
 $need(str_contains($controller, 'current_user_can(self::CAPABILITY)'), 'Every administrative action must re-check capability');
 $need(!str_contains($controller, 'wp_remote_'), 'Policies must not bypass the canonical notification transport');
-$need(str_contains($controller, 'ConsentNotificationService'), 'Reminders must use the canonical notification producer');
+$need(!str_contains($controller, 'ConsentNotificationService') && !str_contains($controller, 'dzn_consent_reminder'), 'The retired consent reminder notification must not remain wired into Policies');
+$need(!is_file($root . '/src/Core/Application/ConsentNotificationService.php'), 'The retired ConsentNotificationService must be removed');
+$need(!str_contains($plugin, 'ConsentNotificationService::register'), 'The retired consent notification hooks must not be registered');
 
 /* UI: unified single-line consent, guardian path, RTL. Backend purposes stay separate. */
 $need(str_contains($student, 'dzn_unified_student_consent'), 'Student unified consent form is required');
@@ -109,12 +111,12 @@ require_once $root . '/src/Integrations/Notifications/NotificationCatalogue.php'
 $catalogue = \Delnavazan\Platform\Integrations\Notifications\NotificationCatalogue::events();
 foreach (array(
     'consent.teacher_required.teacher', 'consent.student_required.student', 'consent.guardian_required.guardian',
-    'consent.recorded.student', 'consent.policy_updated.student', 'consent.withdrawal_confirmed.student',
-    'consent.admin_attention.admin',
-) as $key) $need(isset($catalogue[$key]), 'Notification catalogue missing: ' . $key);
+    'consent.recorded.student', 'consent.recorded.teacher', 'consent.policy_updated.student',
+    'consent.policy_updated.teacher', 'consent.withdrawal_confirmed.student',
+    'consent.withdrawal_confirmed.teacher', 'consent.admin_attention.admin',
+) as $key) $need(!isset($catalogue[$key]), 'Retired consent notification must not remain in the catalogue: ' . $key);
 foreach ($catalogue as $key => $event) {
-    if (!str_starts_with((string) $key, 'consent.')) continue;
-    $need(!preg_match('/notice_text_digest|decision_id|guardian_actor|recording_url|content_digest/i', json_encode($event)), 'Consent notification must not carry evidence or media references: ' . $key);
+    $need(!str_starts_with((string) $key, 'consent.'), 'Retired consent notification family must be removed: ' . $key);
 }
 
 if ($fail) {

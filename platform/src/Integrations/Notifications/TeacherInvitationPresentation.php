@@ -1,22 +1,17 @@
 <?php
 namespace Delnavazan\Platform\Integrations\Notifications;
 
-/** Editable, validated copy for the bounded one-time invitation delivery adapter. */
+/** Validated copy for the bounded one-time invitation email delivery adapter. */
 final class TeacherInvitationPresentation {
     public const SUBJECT = 'دعوت به پنل مدرس دلنوازان';
     public const BODY = "درود،\n\nبرای شروع همکاری در پنل مدرس دلنوازان، کد یک‌بارمصرف زیر را کامل کپی کنید:\n\n{{invitation_code}}\n\nسپس صفحهٔ امن دعوت را باز کنید و کد را در کادر «کد دعوت» بچسبانید:\n{{claim_url}}\n\nاین کد فقط یک‌بار قابل استفاده است، تا ۷ روز اعتبار دارد و نباید با دیگران به اشتراک گذاشته شود. اگر منتظر این دعوت نبودید، این پیام را نادیده بگیرید.\n\nبا احترام،\nگروه دلنوازان";
     private const ALLOWED = array('claim_url', 'invitation_code');
 
     /**
-     * The catalogue is the single editable source: the published Teacher-invitation email when one
-     * exists, otherwise the reviewed default in the same catalogue. The one-time secret is still
+     * The one-time invitation delivery copy is fixed and validated here; the one-time secret is
      * added only at the delivery boundary, never stored in copy.
      */
     public static function values(): array {
-        try {
-            $active = (new NotificationTemplateLibrary())->activeCopy('teacher.invitation_issued.teacher', 'email', NotificationCatalogue::PRIMARY_LOCALE);
-            if (is_array($active)) return self::validate((string) ($active['subject'] ?? ''), (string) ($active['body'] ?? ''));
-        } catch (\Throwable) {}
         return self::validate(self::SUBJECT, self::BODY);
     }
     public static function validate(string $subject, string $body): array {

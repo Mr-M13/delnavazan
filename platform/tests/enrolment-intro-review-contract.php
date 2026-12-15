@@ -145,9 +145,10 @@ $contains($match, array(
     'confirmation never becomes portal-visible',
 ), 'Administrator manual matching must project the booking and queue its notifications');
 $contains($worker, array(
-    "==='cancelled')", "==='cancelled_teacher')", "==='rescheduled')",
-    'booking.cancelled.student', 'booking.rescheduled.student',
-), 'Booking notification worker must handle cancellation and the student reschedule');
+    "==='cancelled_teacher')", "==='rescheduled')",
+    'booking.cancelled.teacher', 'booking.rescheduled.student',
+), 'Booking notification worker must handle the retained Teacher cancellation and student reschedule');
+$notContains($worker, array("==='cancelled')", 'booking.cancelled.student'), 'Booking notification worker must not expose the retired Student cancellation notice');
 
 // 7. Review queue contains the required facts and the 14-day removal rule.
 $contains($readService, array(
@@ -173,7 +174,7 @@ $contains($lifecycle, array(
     'dzn_manage_booking_request_coordination',
     'BookingTeacherOccupancyReadService',
     'LessonRescheduleRepository',
-    "queueNotification((int) \$confirmation->delivery_id, (int) \$confirmation->id, 'cancelled'",
+    "queueNotification((int) \$confirmation->delivery_id, (int) \$confirmation->id, 'cancelled_teacher'",
     "'rescheduled_teacher'",
     'platform_audit_events',
 ), 'Intro lifecycle must enforce actor scope, real collisions, audit and notifications');

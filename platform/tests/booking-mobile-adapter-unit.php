@@ -100,7 +100,7 @@ $otherQueue = $whatsApp->sendBookingNotification('09123456789', 81, 'booking.con
 $assert(($otherQueue['acknowledged'] ?? false) === true && count($requests) === 2 && isset($provider->messages['81:0:whatsapp:reschedule_notification']), 'a reused numeric id in another queue must not be treated as already delivered');
 
 // A non-allowlisted event must never reach Meta.
-$cancelled = $whatsApp->sendBookingNotification('09123456789', 84, 'booking.cancelled.student', $params);
+$cancelled = $whatsApp->sendBookingNotification('09123456789', 84, 'booking.new.teacher', $params);
 $assert(($cancelled['acknowledged'] ?? false) === false && count($requests) === 2, 'a non-allowlisted event must be refused before any Meta call');
 
 $smsRequests = array();

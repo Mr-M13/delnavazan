@@ -16,7 +16,6 @@ require __DIR__ . '/phase-2a2r1-fixture.php';
 use Delnavazan\Platform\Core\Application\{CommercialIdempotency,CommercialPaymentService};
 use Delnavazan\Platform\Core\Application\CommercialTermFundingService;
 use Delnavazan\Platform\Core\Application\Finance\{ManualPaymentSettlementService,ManualRefundService};
-use Delnavazan\Platform\Core\Application\PaymentRefundNotificationService;
 use Delnavazan\Platform\Core\Application\PaymentExecution\{PaymentExecutionSupport,PaymentExecutionWorkerContext};
 use Delnavazan\Platform\Core\Application\RefundReviewReadService;
 use Delnavazan\Platform\Core\Application\RefundReviewService;
@@ -146,7 +145,7 @@ $reviewIntents = static function (int $caseId) use ($wpdb, $p): array {
 $reviewIntentsRecorded = $reviewIntents((int) $refund['refund_review_id']);
 dzn_manual_runtime_assert(in_array('REFUND_REVIEW_REQUIRED', $reviewIntentsRecorded, true), 'A manual refund review must publish the REFUND_REVIEW_REQUIRED intent so a decision is actually visible');
 dzn_manual_runtime_assert(count(array_keys($reviewIntentsRecorded, 'REFUND_REVIEW_REQUIRED', true)) === 1, 'A manual refund review must publish the review-required intent exactly once');
-dzn_manual_runtime_assert(function_exists('wp_next_scheduled') && wp_next_scheduled(PaymentRefundNotificationService::DISPATCH_HOOK, array(PaymentRefundNotificationService::REFUND_REVIEW_REQUIRED_EVENT, (int) $refund['refund_review_id'])) !== false, 'A manual refund review must queue the existing refund-review notification dispatch');
+dzn_manual_runtime_assert(!function_exists('wp_next_scheduled') || wp_next_scheduled('dzn_payment_refund_notification', array('refund.review_required.student', (int) $refund['refund_review_id'])) === false, 'A manual refund review must not queue the retired refund-review notification dispatch');
 
 $replay = $refunds->record(array(
     'offer_uid' => (string) $offer['offer_uid'],
@@ -348,7 +347,7 @@ $humanReviewId = (int) $humanCase['refund_review_id'];
 dzn_manual_runtime_assert((string) $humanCase['state'] === 'review_required', 'A human-recorded refund review must be created for review, never left silently open');
 dzn_manual_runtime_assert($reviewEventTypes($humanReviewId) === array('opened', 'review_required'), 'A recorded refund review must keep exactly the opened → review_required history');
 $requireReviewIntentCount($humanReviewId, 1);
-dzn_manual_runtime_assert(wp_next_scheduled(PaymentRefundNotificationService::DISPATCH_HOOK, array(PaymentRefundNotificationService::REFUND_REVIEW_REQUIRED_EVENT, $humanReviewId)) !== false, 'A recorded refund review must queue the existing refund-review notification dispatch');
+dzn_manual_runtime_assert(wp_next_scheduled('dzn_payment_refund_notification', array('refund.review_required.student', $humanReviewId)) === false, 'A recorded refund review must not queue the retired refund-review notification dispatch');
 
 $humanReplay = (new RefundReviewService())->recordRefundEvidence($reviewInput($humanEvidence, 'refund-review-alerting-human'), $humanKey);
 dzn_manual_runtime_assert(!empty($humanReplay['idempotent']) && (int) $humanReplay['refund_review_id'] === $humanReviewId, 'A replayed refund-review command must converge on the recorded case');

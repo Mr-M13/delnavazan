@@ -6,7 +6,6 @@ use Delnavazan\Platform\Core\Application\BookingAvailabilityPolicy;
 use Delnavazan\Platform\Core\Application\BookingRequestValidationService;
 use Delnavazan\Platform\Core\Application\CommercialPolicyService;
 use Delnavazan\Platform\Core\Application\ConsentLifecycleWorker;
-use Delnavazan\Platform\Core\Application\ConsentNotificationService;
 use Delnavazan\Platform\Core\Application\ConsentOperationsReadService;
 use Delnavazan\Platform\Core\Application\ConsentPurposeRegistry;
 use Delnavazan\Platform\Core\Application\ConsentWithdrawalService;
@@ -29,7 +28,6 @@ final class PoliciesController {
     public const ACTION_QUIET_HOURS='dzn_policies_quiet_hours';
     public const ACTION_ACADEMY_CLOCK='dzn_policies_academy_clock';
     public const ACTION_SMS_ROUTING='dzn_policies_sms_routing';
-    public const ACTION_REMINDER='dzn_consent_reminder';
     public const ACTION_RETRY='dzn_consent_retry_job';
     public const ACTION_REEVALUATE='dzn_consent_reevaluate';
     public const ACTION_WORKER='dzn_consent_run_worker';
@@ -43,7 +41,7 @@ final class PoliciesController {
         add_action('admin_post_'.self::ACTION_QUIET_HOURS,array(__CLASS__,'saveQuietHours'));
         add_action('admin_post_'.self::ACTION_ACADEMY_CLOCK,array(__CLASS__,'saveAcademyClock'));
         add_action('admin_post_'.self::ACTION_SMS_ROUTING,array(__CLASS__,'saveSmsRouting'));
-        foreach(array(self::ACTION_REMINDER,self::ACTION_RETRY,self::ACTION_REEVALUATE,self::ACTION_WORKER,self::ACTION_EXPORT)as$action)add_action('admin_post_'.$action,array(__CLASS__,'command'));
+        foreach(array(self::ACTION_RETRY,self::ACTION_REEVALUATE,self::ACTION_WORKER,self::ACTION_EXPORT)as$action)add_action('admin_post_'.$action,array(__CLASS__,'command'));
     }
 
     public static function command():never{
@@ -53,16 +51,7 @@ final class PoliciesController {
         check_admin_referer($action);
         $status='done';
         try{
-            if($action===self::ACTION_REMINDER){
-                $type=sanitize_key((string)wp_unslash($_POST['subject_type']??''));
-                $id=absint($_POST['subject_id']??0);
-                if($id<1||!in_array($type,array('teacher','student','guardian'),true))throw new \InvalidArgumentException('consent_subject_invalid');
-                $notifications=new ConsentNotificationService();
-                if($type==='teacher')$id=$notifications->teacherRequired($id);
-                elseif($type==='guardian')$id=$notifications->guardianRequired($id);
-                else $id=$notifications->studentRequired($id);
-                $status=$id===null?'reminder_unavailable':'reminder_sent';
-            }elseif($action===self::ACTION_RETRY){
+            if($action===self::ACTION_RETRY){
                 $jobId=absint($_POST['job_id']??0);
                 $ok=(new ConsentLifecycleWorker())->retry($jobId,get_current_user_id());
                 $status=$ok?'job_retried':'job_not_retryable';
@@ -483,7 +472,7 @@ final class PoliciesController {
         if($type===''||$type==='student')foreach($service->pendingStudents()as$row)$rows[]=array('type'=>'student','row'=>$row);
         if($rows===array())echo '<tr><td colspan="4"><em>No one matches this consent filter.</em></td></tr>';
         foreach($rows as$entry){$row=$entry['row'];$subjectType=$entry['type'];
-            echo '<tr><td>'.esc_html((string)$row->display_name).' <span class="dzn-settings-meta">#'.esc_html((string)$row->id).'</span></td><td>'.esc_html(ucfirst($subjectType)).'</td><td>'.esc_html((string)($row->classification??'—')).'</td><td>'.self::linkProfile($subjectType,(int)$row->id).' '.self::reminderButton($subjectType,(int)$row->id).'</td></tr>';
+            echo '<tr><td>'.esc_html((string)$row->display_name).' <span class="dzn-settings-meta">#'.esc_html((string)$row->id).'</span></td><td>'.esc_html(ucfirst($subjectType)).'</td><td>'.esc_html((string)($row->classification??'—')).'</td><td>'.self::linkProfile($subjectType,(int)$row->id).'</td></tr>';
         }
         echo '</tbody></table>';
     }
@@ -510,7 +499,7 @@ final class PoliciesController {
         echo '<h3>Guardian decisions requiring attention</h3><table class="widefat striped dzn-settings-table"><thead><tr><th>Student</th><th>Active guardian grants</th><th>Action</th></tr></thead><tbody>';
         $rows=$service->guardianAttention();
         if($rows===array())echo '<tr><td colspan="3"><em>No minor student is awaiting a guardian decision.</em></td></tr>';
-        foreach($rows as$row)echo '<tr><td>'.esc_html((string)$row->display_name).' <span class="dzn-settings-meta">#'.esc_html((string)$row->id).'</span></td><td>'.esc_html((string)$row->active_grants).'</td><td>'.self::linkProfile('student',(int)$row->id).' '.self::reminderButton('guardian',(int)$row->id).'</td></tr>';
+        foreach($rows as$row)echo '<tr><td>'.esc_html((string)$row->display_name).' <span class="dzn-settings-meta">#'.esc_html((string)$row->id).'</span></td><td>'.esc_html((string)$row->active_grants).'</td><td>'.self::linkProfile('student',(int)$row->id).'</td></tr>';
         echo '</tbody></table>';
     }
 
@@ -586,11 +575,6 @@ final class PoliciesController {
         return '<a class="button button-small" href="'.esc_url($url).'">Open profile</a>';
     }
 
-    private static function reminderButton(string $type,int $id):string{
-        if(!current_user_can(self::CAPABILITY))return '';
-        return '<form method="post" action="'.esc_url(admin_url('admin-post.php')).'" style="display:inline"><input type="hidden" name="action" value="'.esc_attr(self::ACTION_REMINDER).'"><input type="hidden" name="subject_type" value="'.esc_attr($type).'"><input type="hidden" name="subject_id" value="'.esc_attr((string)$id).'">'.wp_nonce_field(self::ACTION_REMINDER,'_wpnonce',true,false).'<button class="button button-small" type="submit">Send reminder</button></form>';
-    }
-
     public static function saveCommercialPolicy():never{
         if('POST'!==strtoupper((string)($_SERVER['REQUEST_METHOD']??'')))wp_die('Method not allowed','Delnavazan',array('response'=>405));
         if(!current_user_can('dzn_manage_commercial_policies'))wp_die('Forbidden','Delnavazan',array('response'=>403));
@@ -620,8 +604,6 @@ final class PoliciesController {
     private static function flash(string $status):void{
         if($status==='')return;
         $messages=array(
-            'reminder_sent'=>'Reminder recorded through the canonical notification service.',
-            'reminder_unavailable'=>'The reminder could not be resolved. No direct message was sent.',
             'job_retried'=>'The failed job was re-queued.',
             'job_not_retryable'=>'Only a failed job can be retried.',
             'reevaluation_queued'=>'Dataset re-evaluation jobs were queued.',

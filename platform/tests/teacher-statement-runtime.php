@@ -22,6 +22,7 @@ use Delnavazan\Platform\Core\Application\Finance\{FinancePolicyService, GoldenHo
 use Delnavazan\Platform\Core\Application\Finance\Pricing\PricingMoney;
 use Delnavazan\Platform\Core\Application\Finance\Read\TeacherStatementReadService;
 use Delnavazan\Platform\Core\Application\Finance\Integrity\FinanceStatementIntegrity;
+use Delnavazan\Platform\Core\Application\Diagnostics\WorkerHealthService;
 use Delnavazan\Platform\Core\Application\Finance\Statements\{TeacherStatementEmailService,TeacherStatementPaymentService};
 
 global $wpdb;
@@ -244,6 +245,25 @@ dzn_u_fix_assert((int) $intent['attempt_count'] === 1, 'one delivery attempt mus
 $afterSend = $email->enqueueOwn($statementId);
 dzn_u_fix_assert(($afterSend['queued'] ?? null) === true && (string) $afterSend['reason'] === 'already_transport_accepted', 'a replay after acceptance must not queue another email');
 dzn_u_fix_assert($intents() === 1, 'a replay after acceptance must never create a second email intent');
+
+// The actual statement-email worker callback must fail health on a retryable batch result.
+$wpdb->update($p . 'finance_statement_email_intents', array(
+    'state' => 'retryable', 'next_attempt_at' => gmdate('Y-m-d H:i:s'), 'lease_token_digest' => null,
+    'lease_expires_at' => null, 'transport_accepted_at' => null,
+), array('statement_id' => $statementId));
+$mailFailure = static fn() => false;
+add_filter('pre_wp_mail', $mailFailure, 10, 1);
+do_action(\Delnavazan\Platform\Integrations\TeacherStatementEmailWorker::HOOK);
+remove_filter('pre_wp_mail', $mailFailure, 10);
+$statementEmailHealth = null;
+foreach ((new WorkerHealthService())->inventory() as $workerRow) {
+    if ($workerRow['hook'] === \Delnavazan\Platform\Integrations\TeacherStatementEmailWorker::HOOK) $statementEmailHealth = $workerRow;
+}
+dzn_u_fix_assert($statementEmailHealth !== null && $statementEmailHealth['state'] === 'failed' && $statementEmailHealth['last_worker_outcome'] === 'failed' && $statementEmailHealth['last_error_code'] === 'dzn_teacher_statement_email_retryable' && $statementEmailHealth['last_callback_completed_at'] !== null, 'statement email worker callback must record a retryable batch result as failed health evidence');
+$wpdb->update($p . 'finance_statement_email_intents', array(
+    'state' => 'transport_accepted', 'next_attempt_at' => gmdate('Y-m-d H:i:s'), 'lease_token_digest' => null,
+    'lease_expires_at' => null, 'transport_accepted_at' => gmdate('Y-m-d H:i:s'),
+), array('statement_id' => $statementId));
 
 // Another Teacher must never read or enqueue this statement, and no intent may be created for it.
 wp_set_current_user($userB);

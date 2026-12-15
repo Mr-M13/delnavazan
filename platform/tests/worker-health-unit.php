@@ -431,6 +431,47 @@ $fail($completedWorker['state'] === 'healthy' && $completedWorker['last_worker_o
 $summaryStmt = (new WorkerHealthService())->summary($now);
 $fail(!in_array('teacher_statement.schedule', $summaryStmt['attention_ids'], true), 'Healthy explicit-outcome worker must leave attention');
 
+$reset($now - 1000);
+$scheduleRequired($now);
+$GLOBALS['dzn_w_health_scheduled'][$stmtHook] = $now + 60;
+$GLOBALS['dzn_w_health_options'][\Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementScheduleService::OPTION_ENABLED] = '1';
+add_action($stmtHook, static function (): void { do_action(\Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementScheduleService::NOOP_ACTION, 'already_completed'); }, 10, 0);
+do_action($stmtHook);
+unset($GLOBALS['dzn_w_health_actions'][$stmtHook][10]);
+$noopWorker = $rowFor($stmtHook, time());
+$fail($noopWorker['state'] === 'noop' && $noopWorker['last_worker_outcome'] === 'noop' && $noopWorker['last_error_code'] === 'already_completed' && $noopWorker['last_success_at'] === null, 'Verified already-completed no-op must be recorded separately from actionable skips');
+$noopSummary = (new WorkerHealthService())->summary($now);
+$fail(!in_array('teacher_statement.schedule', $noopSummary['attention_ids'], true), 'Verified no-op must not raise attention');
+
+$reset($now - 1000);
+$scheduleRequired($now);
+$GLOBALS['dzn_w_health_scheduled'][$stmtHook] = $now + 60;
+$GLOBALS['dzn_w_health_options'][\Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementScheduleService::OPTION_ENABLED] = '1';
+add_action($stmtHook, array(\Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementScheduleService::class, 'runDue'), 10, 0);
+do_action($stmtHook);
+unset($GLOBALS['dzn_w_health_actions'][$stmtHook][10]);
+$skippedWorker = $rowFor($stmtHook, time());
+$fail($skippedWorker['state'] === 'skipped' && $skippedWorker['last_error_code'] === 'actor_unconfigured', 'Actionable monthly skip must remain distinct and visible');
+$skippedSummary = (new WorkerHealthService())->summary($now);
+$fail(in_array('teacher_statement.schedule', $skippedSummary['attention_ids'], true), 'Actionable skip must raise attention');
+
+/* Timeout evidence stays visible while an overlapping live run can still complete late. */
+$reset($now - 1000);
+$scheduleRequired($now);
+$tokenA = WorkerHealthService::begin($postHook, $now - 1000);
+$tokenB = WorkerHealthService::begin($postHook, $now);
+$timeoutStart = $rowFor($postHook, $now);
+$fail($timeoutStart['state'] === 'running' && $timeoutStart['active_run_count'] === 1 && $timeoutStart['timed_out_run_count'] === 1 && $timeoutStart['last_failure_error_code'] === 'worker_abandoned', 'Second invocation must retain timeout evidence while the live run remains active');
+WorkerHealthService::complete($postHook, $tokenA, $now + 1);
+$lateCompletion = $rowFor($postHook, $now + 1);
+$fail($lateCompletion['state'] === 'running' && $lateCompletion['active_run_count'] === 1 && $lateCompletion['timed_out_run_count'] === 0, 'Late completion must reconcile its own timed-out token while the second invocation remains active');
+$fail($lateCompletion['last_callback_completed_at'] === gmdate('Y-m-d H:i:s', $now + 1) && $lateCompletion['last_success_at'] === gmdate('Y-m-d H:i:s', $now + 1), 'Late completion must retain callback completion and success evidence');
+$fail($lateCompletion['duration_ms'] === 1001000, 'Late completion duration must use its own start time');
+$fail($lateCompletion['last_failure_error_code'] === 'worker_abandoned' && $lateCompletion['last_failure_at'] !== null, 'Late completion must keep the timeout failure evidence visible');
+WorkerHealthService::complete($postHook, $tokenB, $now + 2);
+$afterOverlapLate = $rowFor($postHook, $now + 2);
+$fail($afterOverlapLate['state'] === 'healthy' && $afterOverlapLate['active_run_count'] === 0 && $lateCompletion['last_failure_error_code'] === 'worker_abandoned', 'Second completion must leave healthy with timeout history retained');
+
 /* Hard-stop abandoned tokens reconcile into durable failure evidence; later success recovers. */
 $reset($now - 1000);
 $scheduleRequired($now);
@@ -455,6 +496,16 @@ $boundRow = $rowFor($postHook, $now - 50);
 $fail($boundRow['active_run_count'] === WorkerHealthService::MAX_ACTIVE_RUNS, 'Retained active invocation records must be bounded');
 $storedBound = $GLOBALS['dzn_w_health_options']['dzn_worker_health_' . $postHook];
 $fail(count($storedBound['active_runs'] ?? array()) === WorkerHealthService::MAX_ACTIVE_RUNS && ($storedBound['last_failure_error_code'] ?? '') === 'worker_active_run_bound', 'Bounded eviction must leave durable failure evidence');
+$reset($now - 1000);
+$scheduleRequired($now);
+$seededActive = array();
+for ($i = 0; $i < WorkerHealthService::MAX_TIMED_OUT_RUNS + 6; $i++) {
+    $seededActive[sprintf('%024x', $i + 1)] = array('started_at' => $now - 2000, 'failure_code' => '', 'failure_at' => 0, 'skip_code' => '', 'noop_code' => '', 'success_seen' => false);
+}
+$GLOBALS['dzn_w_health_options']['dzn_worker_health_' . $postHook] = array('active_runs' => $seededActive);
+WorkerHealthService::begin($postHook, $now);
+$storedTimedOut = $GLOBALS['dzn_w_health_options']['dzn_worker_health_' . $postHook];
+$fail(count($storedTimedOut['timed_out_runs'] ?? array()) === WorkerHealthService::MAX_TIMED_OUT_RUNS && count($storedTimedOut['active_runs'] ?? array()) === 1, 'Retained timed-out invocation records must be bounded');
 $reset($now - 10000);
 $scheduleRequired($now);
 $staleToken = WorkerHealthService::begin($postHook, $now - 5000);

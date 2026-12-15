@@ -1035,6 +1035,44 @@ $mixedJobs = array_column((new \Delnavazan\Platform\Core\Application\Diagnostics
 $mixedDetail = (string) ($mixedJobs['jobs.post_intro']['detail'] ?? '');
 dzn_enrolment_assert(str_contains($mixedDetail, '501+ pending post-intro activation job(s)') && str_contains($mixedDetail, 'sample-only oldest ' . $olderHidden), 'jobs.post_intro must label a truncated age as sample-only and not claim it is the proven oldest');
 
+// Allocation queue plan and work bound on a large same-state fixture.
+$wpdb->query("DELETE FROM {$p}booking_allocation_notifications");
+$sameNext = gmdate('Y-m-d H:i:s', $nowTs - 3600);
+$expiredLease = gmdate('Y-m-d H:i:s', $nowTs - 60);
+$wpdb->query('START TRANSACTION');
+try {
+    for ($i = 0; $i < 1500; $i++) {
+        $ok = $wpdb->insert($p . 'booking_allocation_notifications', array(
+            'offer_id' => 7000000 + $i,
+            'state' => 'sending',
+            'attempt_count' => 1,
+            'next_attempt_at' => $sameNext,
+            'lease_expires_at' => $expiredLease,
+            'created_at' => gmdate('Y-m-d H:i:s', $nowTs - 10000 + $i),
+            'updated_at' => gmdate('Y-m-d H:i:s', $nowTs - 10000 + $i),
+        ));
+        if ($ok === false) throw new RuntimeException('allocation queue seed failed: ' . $wpdb->last_error);
+    }
+    $wpdb->query('COMMIT');
+} catch (Throwable $error) {
+    $wpdb->query('ROLLBACK');
+    throw $error;
+}
+$allocationPlan = $wpdb->get_row("EXPLAIN SELECT created_at, lease_expires_at FROM {$p}booking_allocation_notifications WHERE state='sending' ORDER BY next_attempt_at, lease_expires_at, id LIMIT 501");
+dzn_enrolment_assert($allocationPlan !== null && (string) ($allocationPlan->key ?? '') === 'dispatch' && !str_contains(strtolower((string) ($allocationPlan->Extra ?? '')), 'filesort'), 'allocation notification probe query must use the dispatch index without filesort');
+$handlerSum = static function () use ($wpdb): int {
+    $sum = 0;
+    foreach ((array) $wpdb->get_results("SHOW SESSION STATUS LIKE 'Handler_read%'") as $row) $sum += (int) ($row->Value ?? 0);
+    return $sum;
+};
+$handlerBefore = $handlerSum();
+$allocationProbe = WorkerHealthService::pendingAllocationNotifications();
+$handlerAfter = $handlerSum();
+$handlerDelta = $handlerAfter - $handlerBefore;
+dzn_enrolment_assert($allocationProbe[0] === WorkerHealthService::PENDING_ROW_LIMIT && $allocationProbe[1] !== null && $allocationProbe[2] === true, 'Large same-state allocation fixture must return a bounded truncated sample');
+dzn_enrolment_assert($handlerDelta <= 2500, 'allocation notification probe must examine bounded index rows, handler delta was ' . $handlerDelta);
+$wpdb->query("DELETE FROM {$p}booking_allocation_notifications");
+
 $cron = function_exists('_get_cron_array') ? _get_cron_array() : array();
 $scheduledRecurring = array();
 foreach ((array) $cron as $events) {

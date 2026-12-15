@@ -249,6 +249,12 @@ final class IntroLessonLifecycleService {
                 'note' => $note,
                 'provider_sync' => 'queued',
             ), ($noShow ? 'intro-no-show:' : 'intro-cancel:') . $idempotencyKey, $now);
+            // The booking aggregate is closed above; the Phase-Q continuation hold this introduction
+            // owns is a separate aggregate the cancellation authority does not otherwise touch.
+            // Cancelling an introduction whose scheduled window already ended must therefore also
+            // release that hold, otherwise the Teacher's weekly slot stays blocked by an active
+            // reservation. The release is a no-op for every booking that never produced a hold.
+            $this->releaseContinuationHoldForCancelledBooking($requestId, $actorType, $actorId, $idempotencyKey);
             if (!$withinTransaction) $repository->commit();
             $providerSync = $needsProviderRetraction ? 'queued' : 'not_required';
             if ($noShow) {
@@ -285,6 +291,25 @@ final class IntroLessonLifecycleService {
         if (!$cancellation) throw new \RuntimeException('Contaminated cancellation command');
         if ($mode === self::NO_SHOW_REASON) return array('confirmation_id' => (int) $cancellation->confirmation_id, 'state' => self::NO_SHOW_REASON, 'message' => 'This introductory booking is already recorded as a Student no-show. No duplicate record, notice or retraction job was created.', 'provider_sync' => 'not_required');
         return array('confirmation_id' => (int) $cancellation->confirmation_id, 'state' => 'cancelled', 'message' => 'This introductory lesson was already cancelled. No duplicate cancellation, notice or retraction job was created.', 'provider_sync' => 'not_required');
+    }
+
+    /**
+     * Release the Phase-Q continuation hold when the cancelled introduction already ended.
+     *
+     * The hold lives on the continuation case this booking owns after delivery; the cancellation
+     * authority does not otherwise touch that aggregate, so without this release a cancelled
+     * introduction leaves the Teacher's weekly slot blocked by an active reservation. The lookup is
+     * the same introduced-lesson query the Academy rebook uses, and the release itself is a no-op
+     * for every introduction that never produced a continuation case or an active reservation.
+     */
+    private function releaseContinuationHoldForCancelledBooking(int $requestId, string $actorType, int $actorId, string $idempotencyKey): void {
+        global $wpdb;
+        $introLessonId = (int) $wpdb->get_var($wpdb->prepare(
+            "SELECT id FROM {$this->p}lessons WHERE booking_request_id=%d AND lesson_type='introductory' AND archived_at IS NULL ORDER BY id DESC LIMIT 1",
+            $requestId
+        ));
+        if ($introLessonId < 1) return;
+        (new CanonicalContinuationService())->releaseHoldForCancelledBookingWithinTransaction($introLessonId, $actorType, $actorId, 'intro-cancel-release-hold:' . $idempotencyKey);
     }
 
     /**

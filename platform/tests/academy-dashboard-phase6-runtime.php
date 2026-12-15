@@ -49,7 +49,9 @@ use Delnavazan\Platform\Core\Infrastructure\Repository\PostIntroRepository;
 use Delnavazan\Platform\Core\Support\Identifier;
 use Delnavazan\Platform\Integrations\PostIntroActivationWorker;
 
-global $wpdb;
+// wp eval-file evaluates the file inside a function scope. Publish the fixture prefix as a
+// global so helper functions and closures that read `$p` share the same table prefix.
+global $wpdb, $p;
 $p = $wpdb->prefix . 'dzn_';
 $suffix = strtolower(wp_generate_password(10, false, false));
 $now = gmdate('Y-m-d H:i:s');

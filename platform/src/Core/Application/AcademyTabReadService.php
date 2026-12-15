@@ -1270,10 +1270,18 @@ final class AcademyTabReadService {
      * @return array<int,?int>
      */
     private function termFunding(array $termIds): array {
+        global $wpdb;
         $funding = array();
         foreach (array_values(array_filter(array_unique($termIds), static fn(int $id): bool => $id > 0)) as $termId) {
             try {
                 $funding[$termId] = CommercialTermFundingService::standardAllowance($termId);
+                // WordPress returns null from a failed query as well as from a missing plan. Keep
+                // the failed read distinct so "no plan" still preserves full allocation while a
+                // database failure stays unknown instead of silently funding every session.
+                if ((string) ($wpdb->last_error ?? '') !== '') {
+                    $funding[$termId] = null;
+                    $this->readHealth['term_funding'] = 'unavailable';
+                }
             } catch (\Throwable) {
                 $funding[$termId] = null;
                 $this->readHealth['term_funding'] = 'unavailable';

@@ -189,5 +189,86 @@ try {
     dzn_diag_assert($error->getMessage() === 'record_type_not_supported', 'Phase 6 record types must be refused');
 }
 
+dzn_diag_assert(in_array('Funding evidence', (array) ($restricted['omitted_sections'] ?? array()), true) && in_array('Protected capacity evidence', (array) ($restricted['omitted_sections'] ?? array()), true), 'A finance-restricted report must name its omitted sections');
+$restrictedRelated = array();
+foreach ((array) ($restricted['related'] ?? array()) as $related) $restrictedRelated[(string) ($related['kind'] ?? '')] = $related;
+dzn_diag_assert(isset($restrictedRelated['student']) && $restrictedRelated['student']['permitted'] === false && $restrictedRelated['student']['url'] === '' && $restrictedRelated['student']['reason'] === 'dzn_manage_students', 'Related navigation must expose a restricted Student row without a link when the route capability is absent');
+$restrictedMarkdown = $service->markdown('term', 7, 'term');
+dzn_diag_assert(str_contains($restrictedMarkdown, '## Sections omitted') && str_contains($restrictedMarkdown, 'Funding evidence (permission required; not included)') && str_contains($restrictedMarkdown, 'Protected capacity evidence (permission required; not included)'), 'The copied report must name restricted finance sections as omitted');
+dzn_diag_assert(!str_contains($restrictedMarkdown, 'synthetic.student@dzn.invalid'), 'The copied report must still redact contact details for a restricted actor');
+try {
+    $service->section('term', 7, 'not_a_section');
+    throw new RuntimeException('An unsupported section was accepted');
+} catch (InvalidArgumentException $error) {
+    dzn_diag_assert($error->getMessage() === 'section_not_supported', 'An unsupported evidence section must be refused');
+}
+
+// A class-only record reader: can open Class 701, must not open Term 7, and receives explicit
+// permission states for the restricted evidence sections and related links.
+$classReaderId = wp_create_user(
+    'dzn_diag_class_' . strtolower((string) substr(hash('sha256', 'term-7-class-reader'), 0, 8)),
+    wp_generate_password(24),
+    'diag-class@dzn.invalid'
+);
+if (is_wp_error($classReaderId)) throw new RuntimeException('Could not create the class-only diagnostics actor.');
+$classReader = new WP_User((int) $classReaderId);
+$classReader->set_role('subscriber');
+foreach (array('dzn_view_diagnostics', 'dzn_manage_lessons') as $capability) $classReader->add_cap($capability);
+wp_set_current_user((int) $classReaderId);
+try {
+    $service->summary('term', 7, 'term');
+    throw new RuntimeException('A class-only actor opened a Term by constructed id');
+} catch (RuntimeException $error) {
+    dzn_diag_assert($error->getMessage() === 'Unauthorized', 'A class-only actor must be refused the Term, not shown an empty report');
+}
+$classOnly = $service->summary('lesson', 701, 'lesson');
+$classRelated = array();
+foreach ((array) ($classOnly['related'] ?? array()) as $related) $classRelated[(string) ($related['kind'] ?? '')] = $related;
+dzn_diag_assert(isset($classRelated['student']) && $classRelated['student']['permitted'] === false && $classRelated['student']['url'] === '', 'A class-only actor must not receive a related Student link without the Student capability');
+dzn_diag_assert(isset($classRelated['attendance']) && $classRelated['attendance']['permitted'] === false && $classRelated['attendance']['reason'] === 'dzn_manage_canonical_attendance_review', 'A class-only actor must not receive the Attendance review link without the attendance review capability');
+dzn_diag_assert(isset($classRelated['notifications']) && $classRelated['notifications']['permitted'] === false, 'A class-only actor must not receive the notification register link without the notification capability');
+$classOnlyDetail = $service->section('lesson', 701, 'findings', 1, 25, 'lesson');
+$classSources = array();
+foreach ((array) ($classOnlyDetail['report']['sources'] ?? array()) as $source) $classSources[(string) ($source['key'] ?? '')] = $source;
+dzn_diag_assert(($classSources['canonical_attendance_cases']['state'] ?? '') === 'permission' && ($classSources['canonical_lesson_delivery_outcomes']['state'] ?? '') === 'permission' && ($classSources['lesson_reschedule_notifications']['state'] ?? '') === 'permission', 'Restricted class evidence sections must expose permission states, not empty healthy values');
+$classOnlyMarkdown = $service->markdown('lesson', 701, 'lesson');
+foreach (array('Attendance evidence', 'Delivery evidence', 'Notification evidence') as $omitted) {
+    dzn_diag_assert(str_contains($classOnlyMarkdown, $omitted . ' (permission required; not included)'), 'The class-only copied report must name the omitted section: ' . $omitted);
+}
+
+// A canonical-lesson-only actor can inspect a Term but must not receive a link to the legacy
+// Classes route, which still requires dzn_manage_lessons.
+$canonicalReaderId = wp_create_user(
+    'dzn_diag_canonical_' . strtolower((string) substr(hash('sha256', 'term-7-canonical-reader'), 0, 8)),
+    wp_generate_password(24),
+    'diag-canonical@dzn.invalid'
+);
+if (is_wp_error($canonicalReaderId)) throw new RuntimeException('Could not create the canonical-only diagnostics actor.');
+$canonicalReader = new WP_User((int) $canonicalReaderId);
+$canonicalReader->set_role('subscriber');
+foreach (array('dzn_view_diagnostics', 'dzn_manage_canonical_terms', 'dzn_manage_canonical_lessons') as $capability) $canonicalReader->add_cap($capability);
+wp_set_current_user((int) $canonicalReaderId);
+$canonicalTerm = $service->summary('term', 7, 'term');
+$canonicalLessons = array_values(array_filter((array) ($canonicalTerm['related'] ?? array()), static fn(array $row): bool => ($row['kind'] ?? '') === 'lesson'));
+dzn_diag_assert(count($canonicalLessons) === 1 && $canonicalLessons[0]['permitted'] === false && $canonicalLessons[0]['url'] === '' && $canonicalLessons[0]['reason'] === 'dzn_manage_lessons', 'A canonical-lesson-only actor must not receive a dead link to the legacy Classes route');
+
+// An actor without the base diagnostics capability is refused even with a record capability.
+$noDiagnosticsId = wp_create_user(
+    'dzn_diag_none_' . strtolower((string) substr(hash('sha256', 'term-7-no-diagnostics'), 0, 8)),
+    wp_generate_password(24),
+    'diag-none@dzn.invalid'
+);
+if (is_wp_error($noDiagnosticsId)) throw new RuntimeException('Could not create the no-diagnostics actor.');
+$noDiagnostics = new WP_User((int) $noDiagnosticsId);
+$noDiagnostics->set_role('subscriber');
+$noDiagnostics->add_cap('dzn_manage_canonical_terms');
+wp_set_current_user((int) $noDiagnosticsId);
+try {
+    $service->summary('term', 7, 'term');
+    throw new RuntimeException('An actor without dzn_view_diagnostics opened a record');
+} catch (RuntimeException $error) {
+    dzn_diag_assert($error->getMessage() === 'Unauthorized', 'The base diagnostics capability must be required even when a record capability is held');
+}
+
 wp_set_current_user(1);
 echo "Record diagnostics runtime passed\n";

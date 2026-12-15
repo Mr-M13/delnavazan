@@ -79,12 +79,15 @@ final class TermApplicabilityAssessment {
     private function validCanonicalEnrolment(object $row): bool {
         $state = (string) ($row->lifecycle_state ?? '');
         $expectedSlot = in_array($state, array('authorised', 'current', 'paused'), true) ? 1 : null;
-        return ($row->record_model ?? null) === 'canonical_student_course_v1'
-            && ($row->status ?? null) === 'canonical'
-            && in_array($state, array('authorised', 'current', 'paused', 'closed'), true)
-            && (($row->applicable_slot === null ? null : (int) $row->applicable_slot) === $expectedSlot)
-            && (int) ($row->accepted_service_arrangement_id ?? 0) > 0
-            && $row->archived_at === null;
+        $direct = CanonicalEnrolmentLifecycleValidator::isDirect($row);
+        if (($row->record_model ?? null) !== 'canonical_student_course_v1'
+            || ($row->status ?? null) !== 'canonical'
+            || !in_array($state, array('authorised', 'current', 'paused', 'closed'), true)
+            || (($row->applicable_slot === null ? null : (int) $row->applicable_slot) !== $expectedSlot)
+            || (!$direct && (int) ($row->accepted_service_arrangement_id ?? 0) < 1)
+            || ($direct && (int) ($row->accepted_service_arrangement_id ?? 0) >= 1)
+            || $row->archived_at !== null) return false;
+        return true;
     }
 
     private function canonicalEnrolmentIsApplicable(object $row): bool {

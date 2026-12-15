@@ -79,12 +79,32 @@ final class HistoricalEnrolmentImportService {
                 'idempotent' => true,
             );
         }
-        $this->assertNoDuplicate($data);
         $this->assertTeacherAndCourse($data);
         $slots = $this->futureSlots($data);
-        $this->assertNoScheduleConflicts($data['teacher_id'], $data['course_id'], $slots);
         $now = gmdate('Y-m-d H:i:s');
         $actor = (int) get_current_user_id();
+
+        // A fresh direct-Term renewal must still refuse a duplicate of an active legacy Enrolment.
+        // The guard is legacy-only (it never matches the canonical records the direct repository
+        // creates), so it blocks a fresh legacy duplicate while leaving a canonical retry free to
+        // reuse its own partial work.
+        $this->assertNoDuplicate($data);
+
+        // A fresh direct-Term renewal (no completed history, exactly the standard 12-session
+        // allocation) routes through the canonical provisioning authority, so the operator can later
+        // send a payment link for the same fundable Term. This branch runs BEFORE the occupancy
+        // precheck: provisioning is idempotent on the Term identity, so a retry after a partial
+        // failure reuses the classes it already created instead of being rejected by
+        // assertNoScheduleConflicts for its own partial work. Historical imports (any completed
+        // classes, or a non-standard remaining count) keep the legacy path, preserving their audit
+        // trail and the retire-imported-enrolment corrective flow.
+        if ((int) $data['completed_classes'] === 0
+            && (int) $data['remaining_classes'] === CanonicalTermAuthorityService::SESSION_ALLOCATION) {
+            return $this->importDirectRenewal($data, $slots, $digest, $now, $actor);
+        }
+
+        $this->assertNoScheduleConflicts($data['teacher_id'], $data['course_id'], $slots);
+
         $this->enrolments->begin();
         try {
             // Serialize imports for one Student; the duplicate check must run after this lock.
@@ -171,6 +191,65 @@ final class HistoricalEnrolmentImportService {
             'enrolment_id' => $enrolmentId,
             'term_id' => $termId,
             'lesson_ids' => $lessonIds,
+            'completed_classes' => $data['completed_classes'],
+            'remaining_classes' => $data['remaining_classes'],
+            'idempotent' => false,
+        );
+    }
+
+    /**
+     * Fresh direct-Term renewal import: walk the canonical provisioning authority (enrolment → term
+     * → schedules → assignment → recurring pattern), then record the same historical import audit
+     * evidence. Idempotent on the caller key (the audit digest) and on the provisioning seed.
+     *
+     * @param array<string,mixed> $data normalized import data
+     * @param array<int,array<string,string>> $slots futureSlots output (first slot is the anchor)
+     * @return array<string,mixed>
+     */
+    private function importDirectRenewal(array $data, array $slots, string $digest, string $now, int $actor): array {
+        $first = $slots[0];
+        $provisioned = (new DirectTermProvisioningService())->provision(
+            array(
+                'student_id' => $data['student_id'],
+                'course_id' => $data['course_id'],
+                'teacher_id' => $data['teacher_id'],
+                'schedule_timezone' => $data['timezone'],
+                'first_local_wall_date' => (string) $first['local_date'],
+                'first_local_wall_time' => (string) $first['local_time'],
+            ),
+            'historical-enrolment-import:' . $digest
+        );
+        global $wpdb;
+        $inserted = $wpdb->insert($wpdb->prefix . 'dzn_platform_audit_events', array(
+            'aggregate_type' => 'enrolment',
+            'aggregate_id' => (int) $provisioned['enrolment_id'],
+            'event_type' => 'enrolment.historical_import',
+            'actor_type' => 'administrator',
+            'actor_id' => $actor,
+            'reason_code' => 'historical_course_import',
+            'safe_detail' => wp_json_encode(array(
+                'enrolment_id' => (int) $provisioned['enrolment_id'],
+                'term_id' => (int) $provisioned['term_id'],
+                'lesson_ids' => array_map('intval', (array) $provisioned['lesson_ids']),
+                'completed_classes' => $data['completed_classes'],
+                'remaining_classes' => $data['remaining_classes'],
+                'original_start_date' => $data['original_start_date'],
+                'payment_status' => $data['payment_status'],
+                'payment_evidence_digest' => $data['payment_evidence_reference'] !== '' ? hash('sha256', $data['payment_evidence_reference']) : null,
+                'attendance_evidence_state' => $data['attendance_evidence_state'],
+                'attendance_evidence_digest' => $data['attendance_evidence_reference'] !== '' ? hash('sha256', $data['attendance_evidence_reference']) : null,
+                'payment_claimed_paid' => $data['payment_status'] === 'paid',
+            )),
+            'idempotency_key' => $digest,
+            'occurred_at' => $now,
+        ));
+        if ($inserted === false) {
+            throw new \RuntimeException('Import evidence could not be recorded');
+        }
+        return array(
+            'enrolment_id' => (int) $provisioned['enrolment_id'],
+            'term_id' => (int) $provisioned['term_id'],
+            'lesson_ids' => array_map('intval', (array) $provisioned['lesson_ids']),
             'completed_classes' => $data['completed_classes'],
             'remaining_classes' => $data['remaining_classes'],
             'idempotent' => false,

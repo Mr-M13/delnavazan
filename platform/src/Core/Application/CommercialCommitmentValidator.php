@@ -119,14 +119,22 @@ final class CommercialCommitmentValidator {
         if((int)$claim->teacher_id!==(int)$offer->teacher_id)throw new \InvalidArgumentException($conflict);
         if((int)$claim->course_id!==(int)$offer->course_id)throw new \InvalidArgumentException($conflict);
         if((int)$claim->committed_sessions!==(int)$offer->committed_sessions)throw new \InvalidArgumentException($conflict);
-        // An R1 successor claim is established by the Q → R1 succession: it must name the exact
-        // Phase-Q hold the offer's window is bound to, never a null or foreign predecessor.
-        if($claim->predecessor_reservation_id===null)throw new \InvalidArgumentException($conflict);
-        if((int)$claim->predecessor_reservation_id!==(int)($offer->reservation_id??0))throw new \InvalidArgumentException($conflict);
         // The immutable source identity must be internally coherent (claimValid proves the rest).
         $sourceKind=(string)$claim->source_kind;
-        if($sourceKind==='regular_pattern'&&($claim->pattern_id===null||(int)$claim->pattern_id<1))throw new \InvalidArgumentException($conflict);
-        if($sourceKind==='q_succession'&&$claim->pattern_id!==null)throw new \InvalidArgumentException($conflict);
+        if($sourceKind==='direct_term'){
+            // A direct-Term claim is established from the Term's own canonical schedule, not from a
+            // Phase-Q hold: it carries no predecessor reservation and must reference the direct
+            // recurring pattern its intervals were sourced from.
+            if($claim->predecessor_reservation_id!==null)throw new \InvalidArgumentException($conflict);
+            if($claim->pattern_id===null||(int)$claim->pattern_id<1)throw new \InvalidArgumentException($conflict);
+        }else{
+            // An R1 successor claim is established by the Q → R1 succession: it must name the exact
+            // Phase-Q hold the offer's window is bound to, never a null or foreign predecessor.
+            if($claim->predecessor_reservation_id===null)throw new \InvalidArgumentException($conflict);
+            if((int)$claim->predecessor_reservation_id!==(int)($offer->reservation_id??0))throw new \InvalidArgumentException($conflict);
+            if($sourceKind==='regular_pattern'&&($claim->pattern_id===null||(int)$claim->pattern_id<1))throw new \InvalidArgumentException($conflict);
+            if($sourceKind==='q_succession'&&$claim->pattern_id!==null)throw new \InvalidArgumentException($conflict);
+        }
     }
 
     /**
@@ -142,9 +150,18 @@ final class CommercialCommitmentValidator {
         if($requiredStates&&!in_array((string)$claim->state,$requiredStates,true))throw new \InvalidArgumentException($conflict);
         if(!CommercialValidator::claimValid($claim,$intervals))throw new \InvalidArgumentException($conflict);
         // The complete aggregate: every required protected interval present, none extra, exactly the
-        // declared count, and never more than the commitment it belongs to.
+        // declared count. A direct-Term claim is sourced from the Term's own full schedule, so it must
+        // protect exactly the committed session count it sold — never fewer, so a schedule that shrank
+        // after issuance cannot settle fewer protected intervals than were charged. A flexible
+        // q_succession claim is deliberately partial: it protects only the one interval that was
+        // explicitly authorised while the offer commits the remaining sessions, so it may cover fewer
+        // than `committed_sessions` but never more.
         if((int)$claim->interval_count<1||(int)$claim->interval_count!==count($intervals))throw new \InvalidArgumentException($conflict);
-        if((int)$claim->interval_count>(int)$claim->committed_sessions)throw new \InvalidArgumentException($conflict);
+        if((string)$claim->source_kind==='direct_term'){
+            if((int)$claim->interval_count!==(int)$claim->committed_sessions)throw new \InvalidArgumentException($conflict);
+        }elseif((int)$claim->interval_count>(int)$claim->committed_sessions){
+            throw new \InvalidArgumentException($conflict);
+        }
     }
 
     /**

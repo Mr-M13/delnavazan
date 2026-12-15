@@ -73,7 +73,7 @@ foreach(array(
     "INSTALMENT_TRANCHES=2","TRANCHE_ONE_FROM=1","TRANCHE_ONE_TO=6","TRANCHE_TWO_FROM=7","TRANCHE_TWO_TO=12",
     "OFFER_STATES=array('issued','accepted','expired','withdrawn','superseded')","ENTITLEMENT_STATES=array('issued','term_bound')",
     "CLAIM_STATES=array('active','released','expired')","CLAIM_INTERVAL_STATES=array('protected','satisfied','released')",
-    "CLAIM_SOURCE_KINDS=array('q_succession','regular_pattern')","EVIDENCE_KINDS=array('attempt','success','failure','refund','mandate')",
+    "CLAIM_SOURCE_KINDS=array('q_succession','regular_pattern','direct_term')","EVIDENCE_KINDS=array('attempt','success','failure','refund','mandate')",
     "ADJUSTMENT_SOURCE_TYPES=array('promotion','account_adjustment','credit')","IMPLEMENTED_ADJUSTMENT_SOURCES=array('promotion','account_adjustment')",
 ) as $constant) if(!str_contains($rule,$constant))throw new RuntimeException('Missing locked Phase R1 rule constant: '.$constant);
 foreach(array('unmatched_payment_evidence','ambiguous_obligation_attribution','amount_mismatch','currency_mismatch','invalid_or_expired_offer','conflicting_payment_evidence','missing_instalment_predecessor','capacity_handoff_failed','duplicate_entitlement_binding','funding_term_mismatch','late_payment_after_offer_window','capacity_conflict_during_transition','refund_evidence_received') as $reason) if(!str_contains($rule,$reason))throw new RuntimeException('Missing controlled commercial exception reason: '.$reason);
@@ -280,9 +280,9 @@ if(!str_contains($commitment,'STATES_PRE_CAPACITY')||!str_contains($commitment,'
 if(!str_contains($commitment,'CommercialLineageValidator::assertForOffer'))throw new RuntimeException('The commitment validator must delegate the upstream offer lineage proof');
 foreach(array('INSERT INTO','UPDATE ','DELETE FROM') as $sql) if(str_contains($commitment,$sql))throw new RuntimeException('The commitment validator must never write storage: '.$sql);
 // Both downstream mutation owners consume the one implementation, not their own comparisons.
-// Capacity proves the commitment once at its handoff boundary; Term binding proves it at the
-// binding boundary and again when a recorded binding is replayed.
-if(substr_count($capacity,'CommercialCommitmentValidator::assertForEntitlement')!==1||substr_count($funding,'CommercialCommitmentValidator::assertForEntitlement')!==2)throw new RuntimeException('Each downstream mutation owner must prove the commitment at every mutation/replay boundary');
+// Capacity proves the commitment once at its handoff boundary and once at its direct-Term claim
+// boundary; Term binding proves it at the binding boundary and again when a recorded binding is replayed.
+if(substr_count($capacity,'CommercialCommitmentValidator::assertForEntitlement')!==2||substr_count($funding,'CommercialCommitmentValidator::assertForEntitlement')!==2)throw new RuntimeException('Each downstream mutation owner must prove the commitment at every mutation/replay boundary');
 // Once at the mutation boundary and again in the replay revalidation. The Term binding also
 // re-proves its claim through its boundary helper, so it must carry at least the two canonical proofs.
 if(substr_count($capacity,'CommercialCommitmentValidator::assertClaimAggregateBelongsToCommitment')<2||substr_count($funding,'CommercialCommitmentValidator::assertClaimAggregateBelongsToCommitment')<2)throw new RuntimeException('Each downstream mutation owner must prove its existing claim aggregate at its boundary and on replay');
@@ -360,7 +360,7 @@ if(!str_contains($commitment,'(string)$settlement->settled_at!==(string)$evidenc
 $capacityReplayV=substr($capacity,strpos($capacity,'private function replay(object $command'));
 if(!str_contains($capacityReplayV,'$releasing?array(\'released\'):array(\'active\')'))throw new RuntimeException('A recorded release must replay only against the exact released claim state');
 foreach(array('CLAIM_RELEASE_REASONS','release_reason_code','released_at','protected','command->claim_id','CommercialCommandShape::assertShape') as $proved) if(!str_contains($capacityReplayV,$proved))throw new RuntimeException('The capacity replay must prove the release lifecycle/result field: '.$proved);
-if(!str_contains($capacityReplayV,"CommercialCommandShape::RELEASE:CommercialCommandShape::ESTABLISH"))throw new RuntimeException('The capacity replay must use the operation-specific command shape');
+if(!str_contains($capacityReplayV,'CommercialCommandShape::RELEASE')||!str_contains($capacityReplayV,'CommercialCommandShape::DIRECT_ESTABLISH')||!str_contains($capacityReplayV,'CommercialCommandShape::ESTABLISH'))throw new RuntimeException('The capacity replay must use the operation-specific command shape (release, direct-establish and establish)');
 if(strpos($capacityReplayV,'CommercialCommitmentValidator::assertCommitment')>strpos($capacityReplayV,'return $this->claimResult'))throw new RuntimeException('The capacity replay must re-prove the aggregate before reporting success');
 // A release command records no offer identity of its own.
 if(!str_contains($capacity,"'release_protected_capacity',(int)\$claim->student_id,(int)\$claim->teacher_id,\$claim->purchase_id===null?null:(int)\$claim->purchase_id,null,"))throw new RuntimeException('A release command must not record a borrowed offer identity');
@@ -384,7 +384,7 @@ if(!str_contains($continuity,'Correction round 5'))throw new RuntimeException('T
 if(!str_contains($commandShape,'final class CommercialCommandShape'))throw new RuntimeException('The canonical commercial command-shape validator is missing');
 if(!str_contains($commandShape,"SELECTORS=array('student_id','teacher_id','offer_id','obligation_id','purchase_id','entitlement_id','claim_id','term_id')"))throw new RuntimeException('The command-shape validator must enumerate every nullable command selector');
 if(!str_contains($commandShape,'public static function selectorsFor')||!str_contains($commandShape,'public static function assertShape'))throw new RuntimeException('The command-shape validator must expose its per-operation shape and its check');
-foreach(array('self::ESTABLISH=>','self::RELEASE=>','self::BIND=>') as $operation) if(!str_contains($commandShape,$operation))throw new RuntimeException('The command-shape validator must declare each operation shape: '.$operation);
+foreach(array('self::ESTABLISH','self::DIRECT_ESTABLISH','self::RELEASE=>','self::BIND=>') as $operation) if(!str_contains($commandShape,$operation))throw new RuntimeException('The command-shape validator must declare each operation shape: '.$operation);
 foreach(array(
     "(string)\$command->command_domain!==CommercialRule::DOMAIN","(string)\$command->operation!==\$operation",
     "(string)\$command->result_state!==\$resultState","(int)\$command->result_id!==\$resultId",

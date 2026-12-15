@@ -1,0 +1,204 @@
+{
+  "description": "Shared DelKook tuner pitch arithmetic fixtures. Synthetic test data only; not teacher-approved and never shipped in public responses.",
+  "targetCases": [
+    {
+      "name": "A4 natural at default A4=440",
+      "target": { "base_note": "A", "octave": 4, "accidental": "natural" },
+      "expected_hz": 440
+    },
+    {
+      "name": "A5 natural is one octave above",
+      "target": { "base_note": "A", "octave": 5, "accidental": "natural" },
+      "expected_hz": 880
+    },
+    {
+      "name": "A3 natural is one octave below",
+      "target": { "base_note": "A", "octave": 3, "accidental": "natural" },
+      "expected_hz": 220
+    },
+    {
+      "name": "C4 natural",
+      "target": { "base_note": "C", "octave": 4, "accidental": "natural" },
+      "expected_hz": 261.6255653005986
+    },
+    {
+      "name": "C5 natural",
+      "target": { "base_note": "C", "octave": 5, "accidental": "natural" },
+      "expected_hz": 523.251130601197
+    },
+    {
+      "name": "D4 natural",
+      "target": { "base_note": "D", "octave": 4, "accidental": "natural" },
+      "expected_hz": 293.6647679174076
+    },
+    {
+      "name": "E4 natural",
+      "target": { "base_note": "E", "octave": 4, "accidental": "natural" },
+      "expected_hz": 329.6275569128699
+    },
+    {
+      "name": "G3 natural",
+      "target": { "base_note": "G", "octave": 3, "accidental": "natural" },
+      "expected_hz": 195.9977179908746
+    },
+    {
+      "name": "A4 sharp default +100 cents",
+      "target": { "base_note": "A", "octave": 4, "accidental": "sharp" },
+      "expected_hz": 466.1637615180899
+    },
+    {
+      "name": "B4 flat default -100 cents",
+      "target": { "base_note": "B", "octave": 4, "accidental": "flat" },
+      "expected_hz": 466.1637615180899
+    },
+    {
+      "name": "C4 sharp explicit -50 cents replaces default",
+      "target": { "base_note": "C", "octave": 4, "accidental": "sharp", "offset_cents": -50 },
+      "expected_hz": 254.1775933119
+    },
+    {
+      "name": "A4 sharp explicit -50 cents",
+      "target": { "base_note": "A", "octave": 4, "accidental": "sharp", "offset_cents": -50 },
+      "expected_hz": 427.474054107587
+    },
+    {
+      "name": "C4 koron with teacher-confirmed offset",
+      "target": { "base_note": "C", "octave": 4, "accidental": "koron", "offset_cents": -35 },
+      "expected_hz": 256.389442608783
+    },
+    {
+      "name": "C4 koron with explicit Hz",
+      "target": { "base_note": "C", "octave": 4, "accidental": "koron", "target_hz": 260.5 },
+      "expected_hz": 260.5
+    },
+    {
+      "name": "Explicit Hz wins over note and accidental",
+      "target": { "base_note": "C", "octave": 4, "accidental": "natural", "target_hz": 261 },
+      "expected_hz": 261
+    },
+    {
+      "name": "Policy A4=432 scales natural note",
+      "target": { "base_note": "A", "octave": 4, "accidental": "natural", "a4_hz": 432 },
+      "expected_hz": 432
+    },
+    {
+      "name": "Policy A4=432 with conventional accidental",
+      "target": { "base_note": "A", "octave": 4, "accidental": "sharp", "a4_hz": 432 },
+      "expected_hz": 457.68805676321557
+    }
+  ],
+  "invalidTargets": [
+    {
+      "name": "unknown natural note",
+      "target": { "base_note": "H", "octave": 4, "accidental": "natural" },
+      "expected_code": "invalid_note"
+    },
+    {
+      "name": "invalid octave",
+      "target": { "base_note": "A", "octave": 10, "accidental": "natural" },
+      "expected_code": "invalid_octave"
+    },
+    {
+      "name": "unknown accidental",
+      "target": { "base_note": "A", "octave": 4, "accidental": "quarter" },
+      "expected_code": "invalid_accidental"
+    },
+    {
+      "name": "koron without confirmed offset or explicit Hz",
+      "target": { "base_note": "C", "octave": 4, "accidental": "koron" },
+      "expected_code": "confirmed_offset_required"
+    },
+    {
+      "name": "sori without confirmed offset or explicit Hz",
+      "target": { "base_note": "D", "octave": 4, "accidental": "sori" },
+      "expected_code": "confirmed_offset_required"
+    },
+    {
+      "name": "zero explicit Hz",
+      "target": { "base_note": "A", "octave": 4, "accidental": "natural", "target_hz": 0 },
+      "expected_code": "invalid_target_hz"
+    },
+    {
+      "name": "negative explicit Hz",
+      "target": { "base_note": "A", "octave": 4, "accidental": "natural", "target_hz": -5 },
+      "expected_code": "invalid_target_hz"
+    },
+    {
+      "name": "non-numeric explicit Hz",
+      "target": { "base_note": "A", "octave": 4, "accidental": "natural", "target_hz": "440" },
+      "expected_code": "invalid_target_hz"
+    },
+    {
+      "name": "zero A4 reference",
+      "target": { "base_note": "A", "octave": 4, "accidental": "natural", "a4_hz": 0 },
+      "expected_code": "invalid_a4"
+    },
+    {
+      "name": "negative A4 reference",
+      "target": { "base_note": "A", "octave": 4, "accidental": "natural", "a4_hz": -440 },
+      "expected_code": "invalid_a4"
+    },
+    {
+      "name": "non-finite offset",
+      "target": { "base_note": "A", "octave": 4, "accidental": "natural", "offset_cents": "NaN" },
+      "expected_code": "non_finite_offset"
+    }
+  ],
+  "centCases": [
+    { "name": "equal pitch", "detected_hz": 440, "target_hz": 440, "expected_cents": 0 },
+    { "name": "octave below", "detected_hz": 220, "target_hz": 440, "expected_cents": -1200 },
+    { "name": "octave above", "detected_hz": 880, "target_hz": 440, "expected_cents": 1200 },
+    { "name": "+10 cents", "detected_hz": 442.5488940698555, "target_hz": 440, "expected_cents": 10 },
+    { "name": "-5 cents", "detected_hz": 438.73106346721926, "target_hz": 440, "expected_cents": -5 },
+    { "name": "equal but different frequency", "detected_hz": 261.6255653005986, "target_hz": 261.6255653005986, "expected_cents": 0 }
+  ],
+  "noteLabelCases": [
+    { "name": "C4 natural writes بکار", "target": { "base_note": "C", "octave": 4, "accidental": "natural" }, "expected_label": "دو بکار" },
+    { "name": "D4 sharp", "target": { "base_note": "D", "octave": 4, "accidental": "sharp" }, "expected_label": "ر دیز" },
+    { "name": "E4 flat", "target": { "base_note": "E", "octave": 4, "accidental": "flat" }, "expected_label": "می بمل" },
+    { "name": "F4 koron", "target": { "base_note": "F", "octave": 4, "accidental": "koron", "offset_cents": -30 }, "expected_label": "فا کرن" },
+    { "name": "G3 sori", "target": { "base_note": "G", "octave": 3, "accidental": "sori", "offset_cents": 25 }, "expected_label": "سل سری" },
+    { "name": "A4 natural", "target": { "base_note": "A", "octave": 4, "accidental": "natural" }, "expected_label": "لا بکار" },
+    { "name": "B4 natural", "target": { "base_note": "B", "octave": 4, "accidental": "natural" }, "expected_label": "سی بکار" }
+  ],
+  "validRevision": {
+    "instrument_variant": "fixture-setar-4string-v1",
+    "mode_id": "fixture-mode",
+    "preset_id": "fixture-preset-do-not-publish",
+    "revision_id": "fixture-preset-r1",
+    "expected_unit_count": 4,
+    "allowed_tolerances_cents": [5],
+    "approved_min_hz": 100,
+    "approved_max_hz": 1000,
+    "units": [
+      {
+        "unit_id": "fixture.string.1",
+        "peg_id": "fixture.peg.1",
+        "display_label": "سیم آزمایشی ۱",
+        "tolerance_cents": 5,
+        "target": { "base_note": "C", "octave": 4, "accidental": "natural", "a4_hz": 440, "teacher_approved": true }
+      },
+      {
+        "unit_id": "fixture.string.2",
+        "peg_id": "fixture.peg.2",
+        "display_label": "سیم آزمایشی ۲",
+        "tolerance_cents": 5,
+        "target": { "base_note": "G", "octave": 3, "accidental": "natural", "a4_hz": 440, "teacher_approved": true }
+      },
+      {
+        "unit_id": "fixture.string.3",
+        "peg_id": "fixture.peg.3",
+        "display_label": "سیم آزمایشی ۳",
+        "tolerance_cents": 5,
+        "target": { "base_note": "D", "octave": 4, "accidental": "natural", "a4_hz": 440, "teacher_approved": true }
+      },
+      {
+        "unit_id": "fixture.string.4",
+        "peg_id": "fixture.peg.4",
+        "display_label": "سیم آزمایشی ۴",
+        "tolerance_cents": 5,
+        "target": { "base_note": "A", "octave": 4, "accidental": "natural", "a4_hz": 440, "teacher_approved": true }
+      }
+    ]
+  }
+}

@@ -84,16 +84,20 @@ final class EnrolmentApplicabilityService {
     }
 
     private function validCanonical(object $row, AcceptedServiceArrangementRepository $arrangements, EnrolmentRepository $enrolments): bool {
+        $direct = CanonicalEnrolmentLifecycleValidator::isDirect($row);
         if (!in_array((string) $row->lifecycle_state, self::LIFECYCLE_STATES, true)
-            || (int) ($row->accepted_service_arrangement_id ?? 0) < 1
+            || (!$direct && (int) ($row->accepted_service_arrangement_id ?? 0) < 1)
+            || ($direct && (int) ($row->accepted_service_arrangement_id ?? 0) >= 1)
             || $row->archived_at !== null
             || $row->status !== 'canonical') return false;
         $expectedSlot = in_array($row->lifecycle_state, self::APPLICABLE_STATES, true) ? 1 : null;
         if (($row->applicable_slot === null ? null : (int) $row->applicable_slot) !== $expectedSlot) return false;
         if (($row->teacher_id !== null && (int) $row->teacher_id < 1)
             || (($row->predecessor_enrolment_id === null) !== ($row->lineage_meaning === null))) return false;
-        $source = $arrangements->arrangementById((int) $row->accepted_service_arrangement_id);
-        if (!$source || (int) $source->student_id !== (int) $row->student_id || (int) ($source->course_id ?? 0) !== (int) $row->course_id) return false;
+        if (!$direct) {
+            $source = $arrangements->arrangementById((int) $row->accepted_service_arrangement_id);
+            if (!$source || (int) $source->student_id !== (int) $row->student_id || (int) ($source->course_id ?? 0) !== (int) $row->course_id) return false;
+        }
         if ($row->predecessor_enrolment_id !== null) {
             if (!in_array((string) $row->lineage_meaning, self::LINEAGE_MEANINGS, true)) return false;
             $predecessor = $enrolments->find((int) $row->predecessor_enrolment_id);

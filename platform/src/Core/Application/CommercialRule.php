@@ -45,7 +45,7 @@ final class CommercialRule {
     public const ADJUSTMENT_EVENT_TYPES=array('granted','consumed','revoked','expired');
     public const CLAIM_STATES=array('active','released','expired');
     public const CLAIM_INTERVAL_STATES=array('protected','satisfied','released');
-    public const CLAIM_SOURCE_KINDS=array('q_succession','regular_pattern');
+    public const CLAIM_SOURCE_KINDS=array('q_succession','regular_pattern','direct_term');
     public const CLAIM_RELEASE_REASONS=array('payment_opportunity_lapsed','commercial_resolution','commitment_cancelled');
     public const EVIDENCE_KINDS=array('attempt','success','failure','refund','chargeback','mandate');
     /**

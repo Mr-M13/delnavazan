@@ -1312,19 +1312,19 @@ dzn_snapshot_assert($startPointerAfter === $startPointerBefore, 'a failed transa
 $migrationConferenceId = (int) $wpdb->get_var("SELECT id FROM {$p}meet_conference_records ORDER BY id LIMIT 1");
 dzn_snapshot_assert($migrationConferenceId > 0, 'migration rehearsal needs an existing conference row');
 $wpdb->query("ALTER TABLE {$p}meet_conference_records DROP COLUMN confirmation_version");
-$migrationCompleted = array_values(array_filter((array) get_option('dzn_platform_completed_migrations', array()), static fn($migration): bool => $migration !== '094_meet_conference_occurrence_binding'));
+$migrationCompleted = array_values(array_filter((array) get_option('dzn_platform_completed_migrations', array()), static fn($migration): bool => $migration !== '097_meet_conference_occurrence_binding'));
 update_option('dzn_platform_completed_migrations', $migrationCompleted, false);
 update_option('dzn_platform_schema_version', '61', false);
 Migrator::maybe_upgrade();
-dzn_snapshot_assert((bool) $wpdb->get_row("SHOW COLUMNS FROM {$p}meet_conference_records LIKE 'confirmation_version'"), 'migration 094 must restore the confirmation stamp column');
-dzn_snapshot_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}meet_conference_records WHERE id=%d", $migrationConferenceId)) === 1, 'the existing conference must survive migration 094');
-dzn_snapshot_assert($wpdb->get_var($wpdb->prepare("SELECT confirmation_version FROM {$p}meet_conference_records WHERE id=%d", $migrationConferenceId)) === null, 'an existing conference must survive migration 094 unbound');
+dzn_snapshot_assert((bool) $wpdb->get_row("SHOW COLUMNS FROM {$p}meet_conference_records LIKE 'confirmation_version'"), 'migration 097 must restore the confirmation stamp column');
+dzn_snapshot_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}meet_conference_records WHERE id=%d", $migrationConferenceId)) === 1, 'the existing conference must survive migration 097');
+dzn_snapshot_assert($wpdb->get_var($wpdb->prepare("SELECT confirmation_version FROM {$p}meet_conference_records WHERE id=%d", $migrationConferenceId)) === null, 'an existing conference must survive migration 097 unbound');
 $migrationCompleted = (array) get_option('dzn_platform_completed_migrations', array());
-dzn_snapshot_assert(count(array_keys($migrationCompleted, '094_meet_conference_occurrence_binding', true)) === 1, 'migration 094 must be recorded exactly once');
-dzn_snapshot_assert((string) get_option('dzn_platform_schema_version') === '62', 'migration 094 must publish schema 62');
+dzn_snapshot_assert(count(array_keys($migrationCompleted, '097_meet_conference_occurrence_binding', true)) === 1, 'migration 097 must be recorded exactly once');
+dzn_snapshot_assert((string) get_option('dzn_platform_schema_version') === '62', 'migration 097 must publish schema 62');
 $migrationRowCount = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}meet_conference_records");
 Migrator::maybe_upgrade();
 dzn_snapshot_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}meet_conference_records") === $migrationRowCount, 'a repeat activation must not rewrite conference rows');
-dzn_snapshot_assert(count(array_keys((array) get_option('dzn_platform_completed_migrations', array()), '094_meet_conference_occurrence_binding', true)) === 1, 'a repeat activation must not duplicate migration 094');
+dzn_snapshot_assert(count(array_keys((array) get_option('dzn_platform_completed_migrations', array()), '097_meet_conference_occurrence_binding', true)) === 1, 'a repeat activation must not duplicate migration 097');
 
 echo "Academy snapshot runtime: PASS\n";

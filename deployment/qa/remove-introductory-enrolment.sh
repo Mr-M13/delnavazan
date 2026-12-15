@@ -83,10 +83,14 @@ if [[ "$mode" == 'execute' ]]; then
 fi
 attestation="${DZN_REMOVE_INTRO_ATTESTATION:-}"
 
-ssh -T "$PRODUCTION_SSH_USER@$HOST" bash -s -- "$ROOT_REL" "$mode" "$bundle" "$sha" "$enrolment" "$requests" "$fingerprint" "$confirm" "$note_b64" "$attestation" <<'REMOTE'
+ssh -T "$PRODUCTION_SSH_USER@$HOST" bash -s -- "$ROOT_REL" "$mode" "$bundle" "$sha" "$enrolment" "$requests" "${fingerprint:-none}" "${confirm:-none}" "${note_b64:-none}" "${attestation:-none}" <<'REMOTE'
 set -Eeuo pipefail
 
-root_rel="$1"; mode="$2"; bundle="$3"; sha="$4"; enrolment="$5"; requests="$6"; fingerprint="$7"; confirm="$8"; note_b64="$9"; attestation="${10:-}"
+root_rel="$1"; mode="$2"; bundle="$3"; sha="$4"; enrolment="$5"; requests="$6"; fingerprint="$7"; confirm="$8"; note_b64="$9"; attestation="${10}"
+[[ "$fingerprint" == 'none' ]] && fingerprint=''
+[[ "$confirm" == 'none' ]] && confirm=''
+[[ "$note_b64" == 'none' ]] && note_b64=''
+[[ "$attestation" == 'none' ]] && attestation=''
 
 SHA_RE='^[0-9a-f]{40}$'
 HASH_RE='^[0-9a-f]{64}$'

@@ -11,16 +11,16 @@ the live site before any delivery channel is switched on.
 
 | Measure | Value |
 |---|---|
-| Notification events | 60 |
-| Supported event/channel combinations | 141 |
-| Required event/channel/language templates | 282 |
-| Templates present and valid | 282 |
+| Notification events | 61 |
+| Supported event/channel combinations | 143 |
+| Required event/channel/language templates | 286 |
+| Templates present and valid | 286 |
 | Templates missing | 0 |
 | Templates invalid | 0 |
 | Missing translations | 0 |
 | Unpublished canonical templates | live check |
 | Events offering WhatsApp without a registry mapping | 0 |
-| Unsupported event/channel routes | 99 |
+| Unsupported event/channel routes | 101 |
 | Events with no registered producer class | 0 |
 
 ## 2. Distribution
@@ -30,17 +30,17 @@ the live site before any delivery channel is switched on.
 | Category | lesson | 25 |
 | Category | booking | 11 |
 | Category | account | 12 |
-| Category | payment | 11 |
+| Category | payment | 12 |
 | Category | security | 1 |
 | Recipient | admin | 14 |
 | Recipient | teacher | 15 |
-| Recipient | student | 30 |
+| Recipient | student | 31 |
 | Recipient | guardian | 1 |
-| Channel | website | 60 |
-| Channel | email | 60 |
+| Channel | website | 61 |
+| Channel | email | 61 |
 | Channel | sms | 11 |
 | Channel | whatsapp | 10 |
-| Implementation | implemented | 50 |
+| Implementation | implemented | 51 |
 | Implementation | partial | 10 |
 | Implementation | declared | 0 |
 
@@ -69,6 +69,7 @@ the live site before any delivery channel is switched on.
 | `consent.teacher_required.teacher` | Teacher Consent Required | teacher | account | queue | partial | website, email | complete (fa + en) | Email: shell provider | — |
 | `consent.withdrawal_confirmed.student` | Student Consent Withdrawal Confirmed | student | account | queue | partial | website, email | complete (fa + en) | Email: shell provider | — |
 | `consent.withdrawal_confirmed.teacher` | Teacher Consent Withdrawal Confirmed | teacher | account | queue | partial | website, email | complete (fa + en) | Email: shell provider | — |
+| `direct_term.payment_link.student` | Direct-Term Payment Link | student | payment | canonical | implemented | website, email | complete (fa + en) | Email: shell provider | — |
 | `lesson.cancelled.student` | Class Cancelled | student | lesson | queue | implemented | website, email | complete (fa + en) | Email: shell provider | — |
 | `lesson.cancelled.teacher` | Class Cancelled | teacher | lesson | queue | implemented | website, email, sms | complete (fa + en) | SMS: Teacher · class cancelled (approved SMS.ir template); Email: shell provider | — |
 | `lesson.reminder.student` | Class Reminder | student | lesson | queue | implemented | website, email, whatsapp | complete (fa + en) | WhatsApp: registry entry, approval unverified; Email: shell provider | — |

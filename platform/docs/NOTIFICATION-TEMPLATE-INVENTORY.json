@@ -1,42 +1,42 @@
 {
-    "generated_at": "2026-12-09T15:33:40+00:00",
+    "generated_at": "2026-12-13T20:11:49+00:00",
     "catalogue_version": "2026-12-04.2",
     "source": "platform/src/Integrations/Notifications/NotificationCatalogue.php + MetaWhatsAppTemplateRegistry.php",
     "scope": "Repository source of truth. Published versions, prepared drafts and Meta approval rows are live WordPress data and are listed under live_checks_outstanding.",
     "totals": {
-        "events": 60,
-        "supported_event_channel_combinations": 141,
-        "required_templates": 282,
-        "existing_valid_templates": 282,
+        "events": 61,
+        "supported_event_channel_combinations": 143,
+        "required_templates": 286,
+        "existing_valid_templates": 286,
         "missing_templates": 0,
         "invalid_templates": 0,
         "missing_translations": 0,
         "unpublished_canonical_templates": "live_check_required",
         "missing_provider_mappings": 0,
-        "unsupported_routes": 99,
+        "unsupported_routes": 101,
         "events_without_registered_producer": 0
     },
     "by_category": {
         "lesson": 25,
         "booking": 11,
         "account": 12,
-        "payment": 11,
+        "payment": 12,
         "security": 1
     },
     "by_recipient": {
         "admin": 14,
         "teacher": 15,
-        "student": 30,
+        "student": 31,
         "guardian": 1
     },
     "events_per_channel": {
-        "website": 60,
-        "email": 60,
+        "website": 61,
+        "email": 61,
         "sms": 11,
         "whatsapp": 10
     },
     "implementation": {
-        "implemented": 50,
+        "implemented": 51,
         "partial": 10,
         "declared": 0
     },
@@ -446,6 +446,8 @@
         "consent.withdrawal_confirmed.student.sms",
         "consent.withdrawal_confirmed.teacher.whatsapp",
         "consent.withdrawal_confirmed.teacher.sms",
+        "direct_term.payment_link.student.whatsapp",
+        "direct_term.payment_link.student.sms",
         "lesson.cancelled.student.whatsapp",
         "lesson.cancelled.student.sms",
         "lesson.cancelled.teacher.whatsapp",
@@ -1512,6 +1514,51 @@
                 },
                 "email.en": {
                     "template_key": "consent.withdrawal_confirmed.teacher.email.en",
+                    "status": "present",
+                    "errors": []
+                }
+            },
+            "provider": {
+                "whatsapp_registry_name": null,
+                "whatsapp_state": "unsupported",
+                "sms_registry_key": null,
+                "sms_state": "unsupported"
+            }
+        },
+        {
+            "event_key": "direct_term.payment_link.student",
+            "notification": "Direct-Term Payment Link",
+            "category": "payment",
+            "task": "support",
+            "recipient": "student",
+            "producer": "DirectTermContinuationService",
+            "producer_registered": true,
+            "producer_class_found": true,
+            "implementation": "implemented",
+            "delivery_authority": "canonical",
+            "channels": [
+                "website",
+                "email"
+            ],
+            "review_outstanding": [],
+            "templates": {
+                "website.fa-IR": {
+                    "template_key": "direct_term.payment_link.student.website.fa-IR",
+                    "status": "present",
+                    "errors": []
+                },
+                "website.en": {
+                    "template_key": "direct_term.payment_link.student.website.en",
+                    "status": "present",
+                    "errors": []
+                },
+                "email.fa-IR": {
+                    "template_key": "direct_term.payment_link.student.email.fa-IR",
+                    "status": "present",
+                    "errors": []
+                },
+                "email.en": {
+                    "template_key": "direct_term.payment_link.student.email.en",
                     "status": "present",
                     "errors": []
                 }

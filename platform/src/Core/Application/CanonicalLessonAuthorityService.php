@@ -2,6 +2,9 @@
 namespace Delnavazan\Platform\Core\Application;
 
 use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalLessonAuthorityRepository;
+use Delnavazan\Platform\Core\Infrastructure\Repository\CheckoutSessionRepository;
+use Delnavazan\Platform\Core\Infrastructure\Repository\CommercialAuthorityRepository;
+use Delnavazan\Platform\Core\Infrastructure\Repository\CommercialPaymentRepository;
 use Delnavazan\Platform\Core\Support\Identifier;
 
 /** Explicit canonical Lesson issuance and lifecycle; it has no schedule, attendance or provider authority. */
@@ -68,6 +71,10 @@ final class CanonicalLessonAuthorityService {
         return $this->execute($operation,(int)$hint->enrolment_id,(int)$hint->term_id,$facts,$key,function($digest,$payload)use($operation,$lessonId,$expected,$proof,$facts,$actor,$hint,$guard,$teacherId){
             $enrolmentHint=$this->repository->enrolment((int)$hint->enrolment_id);
             if(!$enrolmentHint)throw new \InvalidArgumentException('canonical_enrolment_required');
+            // Cancelling a lesson shrinks the fundable count, so it must respect the same direct-Term
+            // payment window a schedule release does. The guard holds the commercial account root
+            // BEFORE the enrolment-chain lock (lock-order invariant).
+            if($operation==='cancel')$this->assertDirectTermCancellationClosed((int)$hint->term_id,(int)$hint->enrolment_id,$actor);
             $this->repository->lockRoot($enrolmentHint);
             $e=$this->repository->enrolment((int)$hint->enrolment_id,true);
             $t=$this->repository->term((int)$hint->term_id,true);
@@ -92,6 +99,35 @@ final class CanonicalLessonAuthorityService {
             do_action('dzn_phase_2a2m_after_command_insert',$operation);
             return array('lesson_id'=>$lessonId,'created'=>false,'operation'=>$operation);
         },$ownTransaction);
+    }
+    /**
+     * A direct-Term offer funds a fixed 12-session schedule. While the Student can still collect
+     * payment (an open or creating checkout session, a paid completion awaiting settlement, or a
+     * settled-but-unfunded Term), a lesson may not be cancelled: dropping it would shrink the
+     * fundable count to 11 and the activation worker would refuse the already-paid Term. The check
+     * mirrors CanonicalLessonScheduleService::assertDirectTermCheckoutClosed under the same
+     * commercial account root, so cancellation and checkout cannot race past each other.
+     */
+    private function assertDirectTermCancellationClosed(int $termId,int $enrolmentId,int $actor):void{
+        $authority=new CommercialAuthorityRepository();
+        $enrolment=$authority->enrolment($enrolmentId,false);
+        if(!$enrolment||!CanonicalEnrolmentLifecycleValidator::isDirect($enrolment))return;
+        $authority->lockAccountRoot((int)$enrolment->student_id,$actor);
+        $offers=$authority->offersForTerm($termId);
+        if(!$offers)return;
+        $sessions=new CheckoutSessionRepository();
+        $payments=new CommercialPaymentRepository();
+        foreach($offers as $offer){
+            if((string)$offer->source_kind!=='direct_term')continue;
+            if(!in_array((string)$offer->state,array('issued','accepted'),true))continue;
+            if((string)$offer->state==='accepted'&&$authority->fundingPlanForTerm($termId,false))continue;
+            if((string)$offer->state==='accepted')throw new \InvalidArgumentException('direct_term_checkout_open');
+            foreach($authority->obligationsForOffer((int)$offer->id) as $obligation){
+                $latest=$sessions->latestForObligation((int)$obligation->id,false);
+                if($latest&&in_array((string)$latest->state,array('creating','open'),true))throw new \InvalidArgumentException('direct_term_checkout_open');
+                if($latest&&(string)$latest->state==='completed'&&!$payments->settlementForObligation((int)$obligation->id,false))throw new \InvalidArgumentException('direct_term_checkout_open');
+            }
+        }
     }
     private function execute(string $operation,int $enrolmentId,int $termId,array $facts,string $raw,callable $work,bool $ownTransaction=true):array{$digest=CanonicalLessonIdempotency::key($raw);$payload=CanonicalLessonIdempotency::payload(array('domain'=>'canonical_lesson_v1','operation'=>$operation,'enrolment_id'=>$enrolmentId,'term_id'=>$termId,'facts'=>$facts));if(!$ownTransaction)return $work($digest,$payload);$this->repository->begin();try{$r=$work($digest,$payload);$this->repository->commit();return$r;}catch(\Throwable$e){$this->repository->rollback();if($this->repository->duplicate($e)==='command_key_digest'&&($winner=$this->repository->command($digest)))return $this->replay($winner,$payload,$operation,$enrolmentId,$termId,$facts);throw$e;}}
     /**

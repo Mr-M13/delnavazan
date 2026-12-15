@@ -23,6 +23,9 @@ final class CommercialCapacityRepository {
     public function patternForSlotAuthority(int $slotAuthorityId,bool $lock=false):?object{
         return $this->one("SELECT * FROM {$this->p}commercial_recurring_patterns WHERE source_slot_authority_id=%d".($lock?' FOR UPDATE':''),$slotAuthorityId);
     }
+    public function patternForAnchorTerm(int $termId,bool $lock=false):?object{
+        return $this->one("SELECT * FROM {$this->p}commercial_recurring_patterns WHERE anchor_term_id=%d".($lock?' FOR UPDATE':''),$termId);
+    }
     public function activePatternFor(int $studentId,int $courseId,bool $lock=false):?object{
         return $this->one("SELECT * FROM {$this->p}commercial_recurring_patterns WHERE student_id=%d AND course_id=%d AND state='active'".($lock?' FOR UPDATE':''),$studentId,$courseId);
     }

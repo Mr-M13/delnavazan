@@ -670,7 +670,7 @@ final class WorkerHealthService {
     }
 
     /** @return array{0:array<int,object|array>,1:bool} */
-    private static function boundedStateRows(string $table, string $stateColumn, string $state, string $orderColumn, array $extraColumns = array()): array {
+    private static function boundedStateRows(string $table, string $stateColumn, string $state, string $orderColumn, array $extraColumns = array(), string $forceIndex = ''): array {
         global $wpdb;
         if (!is_object($wpdb) || !isset($wpdb->prefix) || !method_exists($wpdb, 'get_results')) {
             throw new \RuntimeException('pending database unavailable');
@@ -680,9 +680,14 @@ final class WorkerHealthService {
         }
         if (preg_match('/^[a-z0-9_]+(?:,\s*[a-z0-9_]+)*$/D', $orderColumn) !== 1) throw new \RuntimeException('pending query failed');
         $from = $wpdb->prefix . 'dzn_' . $table;
+        $force = '';
+        if ($forceIndex !== '') {
+            if (preg_match('/^[a-z0-9_]+$/D', $forceIndex) !== 1) throw new \RuntimeException('pending query failed');
+            $force = " FORCE INDEX ({$forceIndex})";
+        }
         $columns = array_values(array_unique(array_merge(array('created_at'), $extraColumns)));
         $limit = self::PENDING_ROW_LIMIT + 1;
-        $sql = "SELECT " . implode(', ', $columns) . " FROM {$from} WHERE {$stateColumn}='{$state}' ORDER BY {$orderColumn}, id LIMIT {$limit}";
+        $sql = "SELECT " . implode(', ', $columns) . " FROM {$from}{$force} WHERE {$stateColumn}='{$state}' ORDER BY {$orderColumn}, id LIMIT {$limit}";
         $rows = $wpdb->get_results($sql);
         if (($wpdb->last_error ?? '') !== '') throw new \RuntimeException('pending query failed');
         if (!is_array($rows)) throw new \RuntimeException('pending query failed');
@@ -692,12 +697,12 @@ final class WorkerHealthService {
     }
 
     /** @return array{0:int,1:?string,2:bool} */
-    private static function pendingByState(string $table, string $stateColumn, array $states, string $orderColumn, array $extraColumns = array()): array {
+    private static function pendingByState(string $table, string $stateColumn, array $states, string $orderColumn, array $extraColumns = array(), string $forceIndex = ''): array {
         $rows = array();
         $truncated = false;
         $nowUtc = gmdate('Y-m-d H:i:s');
         foreach ($states as $state => $filter) {
-            [$stateRows, $stateTruncated] = self::boundedStateRows($table, $stateColumn, (string) $state, $orderColumn, $extraColumns);
+            [$stateRows, $stateTruncated] = self::boundedStateRows($table, $stateColumn, (string) $state, $orderColumn, $extraColumns, $forceIndex);
             if ($stateTruncated) $truncated = true;
             foreach ($stateRows as $row) {
                 $values = array();
@@ -749,7 +754,7 @@ final class WorkerHealthService {
     /** @return array{0:int,1:?string,2:bool} */
     public static function pendingAllocationNotifications(): array {
         $expired = static fn(array $row, string $now): bool => $row['lease_expires_at'] !== '' && strcmp($row['lease_expires_at'], $now) <= 0;
-        return self::pendingByState('booking_allocation_notifications', 'state', array('queued' => null, 'retryable' => null, 'sending' => $expired), 'next_attempt_at, lease_expires_at', array('lease_expires_at'));
+        return self::pendingByState('booking_allocation_notifications', 'state', array('queued' => null, 'retryable' => null, 'sending' => $expired), 'next_attempt_at, lease_expires_at', array('lease_expires_at'), 'dispatch');
     }
 
     /** @return array{0:int,1:?string,2:bool} */

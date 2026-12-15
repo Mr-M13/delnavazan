@@ -1058,7 +1058,7 @@ try {
     $wpdb->query('ROLLBACK');
     throw $error;
 }
-$allocationPlan = $wpdb->get_row("EXPLAIN SELECT created_at, lease_expires_at FROM {$p}booking_allocation_notifications WHERE state='sending' ORDER BY next_attempt_at, lease_expires_at, id LIMIT 501");
+$allocationPlan = $wpdb->get_row("EXPLAIN SELECT created_at, lease_expires_at FROM {$p}booking_allocation_notifications FORCE INDEX (dispatch) WHERE state='sending' ORDER BY next_attempt_at, lease_expires_at, id LIMIT 501");
 dzn_enrolment_assert($allocationPlan !== null && (string) ($allocationPlan->key ?? '') === 'dispatch' && !str_contains(strtolower((string) ($allocationPlan->Extra ?? '')), 'filesort'), 'allocation notification probe query must use the dispatch index without filesort');
 $handlerSum = static function () use ($wpdb): int {
     $sum = 0;

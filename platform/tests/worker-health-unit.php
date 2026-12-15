@@ -146,7 +146,7 @@ final class DznWorkerHealthWpdb {
         $this->last_error = '';
         $table = $this->tableName($sql);
         if ($table !== '' && isset($this->throwTables[$table])) throw new RuntimeException('simulated read failure for ' . $table);
-        if (!preg_match('/SELECT\s+(.+?)\s+FROM\s+([A-Za-z0-9_]+)\s+WHERE\s+(.+?)\s+ORDER\s+BY\s+.+?\s+LIMIT\s+(\d+)\s*$/is', $sql, $match)) {
+        if (!preg_match('/SELECT\s+(.+?)\s+FROM\s+([A-Za-z0-9_]+)(?:\s+FORCE\s+INDEX\s*\([^)]+\))?\s+WHERE\s+(.+?)\s+ORDER\s+BY\s+.+?\s+LIMIT\s+(\d+)\s*$/is', $sql, $match)) {
             $this->last_error = 'query_failed';
             return array();
         }

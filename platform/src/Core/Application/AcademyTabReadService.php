@@ -144,7 +144,7 @@ final class AcademyTabReadService {
         // Term; only a current or paused enrolment is a running Academy enrolment.
         $rawRows = $wpdb->get_results($wpdb->prepare(
             "SELECT e.id,e.reference_code,e.student_id,e.teacher_id,e.course_id,e.record_model,
-                    e.lifecycle_state,e.status,e.created_at,
+                    e.lifecycle_state,e.status,e.created_at,e.direct_source,
                     st.display_name student_display_name,st.first_name student_first_name,
                     st.last_name student_last_name,st.reference_code student_reference,
                     st.timezone student_timezone,
@@ -221,6 +221,7 @@ final class AcademyTabReadService {
                 'enrolment_id' => $id,
                 'reference' => (string) ($row->reference_code ?? ''),
                 'record_model' => (string) ($row->record_model ?? ''),
+                'direct_source' => (string) ($row->direct_source ?? ''),
                 'student_name' => self::personName(
                     (string) ($row->student_display_name ?? ''),
                     (string) ($row->student_first_name ?? ''),

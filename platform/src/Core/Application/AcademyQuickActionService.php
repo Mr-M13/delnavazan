@@ -31,6 +31,7 @@ final class AcademyQuickActionService {
         'dzn_manage_canonical_lesson_schedules',
         'dzn_manage_teacher_assignments',
         'dzn_manage_commercial_capacity',
+        'dzn_issue_commercial_offers',
     );
     public const INSTRUMENT_CAPABILITIES = array(
         'dzn_manage_courses',
@@ -161,8 +162,10 @@ final class AcademyQuickActionService {
     /**
      * Create a no-intro direct renewal: the canonical direct Enrolment, its current
      * Term, the Teacher assignment, 12 scheduled sessions and the recurring pattern,
-     * through DirectTermProvisioningService. Every provisioning command key derives
-     * from the durable enrolment identity, so a retry converges instead of duplicating.
+     * through DirectTermProvisioningService, then issue the first payment offer and
+     * deliver the payment link through DirectTermContinuationService. Every command
+     * key derives from the durable enrolment identity, so a retry converges instead
+     * of duplicating.
      *
      * @param array<string,mixed> $input
      * @return array<string,mixed>
@@ -188,6 +191,10 @@ final class AcademyQuickActionService {
             throw new \InvalidArgumentException('Choose the first class time.');
         }
         if (strlen($time) === 5) $time .= ':00';
+        $note = trim((string) ($input['note'] ?? ''));
+        if ($note === '' || mb_strlen($note) > 1000) {
+            throw new \InvalidArgumentException('Record what was agreed (1 to 1000 characters) before creating the direct renewal.');
+        }
         if (trim($idempotencyKey) === '') {
             throw new \InvalidArgumentException('The form expired. Reload the Academy tab and try again.');
         }
@@ -200,10 +207,22 @@ final class AcademyQuickActionService {
             'first_local_wall_time' => $time,
             'duration_minutes' => ((int) ($input['duration_minutes'] ?? 0)) ?: null,
         ), $idempotencyKey);
+        $payment = (new DirectTermContinuationService())->sendPaymentLink(
+            (int) ($result['term_id'] ?? 0),
+            (int) get_current_user_id(),
+            array('plan_kind' => 'full', 'note' => $note)
+        );
+        $result['payment_link'] = $payment;
+        $result['offer_id'] = (int) ($payment['offer_id'] ?? 0);
+        $result['offer_uid'] = (string) ($payment['offer_uid'] ?? '');
+        $result['payment_link_delivered'] = !empty($payment['delivery']['recorded']);
         $result['message'] = 'Direct renewal created: Enrolment ' . (int) ($result['enrolment_id'] ?? 0)
             . ', Term ' . (int) ($result['term_id'] ?? 0)
             . ' with ' . (int) ($result['session_count'] ?? 0)
-            . ' scheduled sessions. Send the payment link from the Term record when ready.';
+            . ' scheduled sessions. '
+            . ($result['payment_link_delivered']
+                ? 'The payment link was issued and delivered to the Student.'
+                : 'The payment link was issued, but the notification could not be recorded; send it again from the Term record.');
         return $result;
     }
 

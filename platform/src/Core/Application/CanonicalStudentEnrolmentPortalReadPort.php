@@ -2,7 +2,7 @@
 namespace Delnavazan\Platform\Core\Application;
 
 use Delnavazan\Platform\Portals\{AuthenticatedPortalReadSubject,StudentEnrolmentPortalReadPort,PortalReadFailure,PortalReadQuery};
-use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalLessonAuthorityRepository,CourseRepository,EnrolmentRepository,InstrumentRepository,LessonRescheduleRepository,StudentRepository,TeacherAssignmentRepository,TeacherRepository};
+use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalLessonAuthorityRepository,CommercialCapacityRepository,CourseRepository,EnrolmentRepository,InstrumentRepository,LessonRescheduleRepository,StudentRepository,TeacherAssignmentRepository,TeacherRepository};
 
 /**
  * Student-owned Enrolment read that is usable before Term/Teacher Assignment provisioning.
@@ -129,7 +129,8 @@ final class CanonicalStudentEnrolmentPortalReadPort implements StudentEnrolmentP
         $replacementPending = (int) ($allocation['pending'] ?? 0);
         $replacementAvailable = (int) ($allocation['available'] ?? 0);
 
-        $source = PortalReadQuery::guard(fn () => $this->assignments->initialSource($enrolmentId));
+        $direct = CanonicalEnrolmentLifecycleValidator::isDirect($enrolment);
+        $source = $direct ? null : PortalReadQuery::guard(fn () => $this->assignments->initialSource($enrolmentId));
         $frequency = 0;
         $timezone = '';
         $acceptedAt = (string) $enrolment->created_at;
@@ -137,6 +138,16 @@ final class CanonicalStudentEnrolmentPortalReadPort implements StudentEnrolmentP
             $frequency = (int) ($source['arrangement']->frequency_per_week ?? 0);
             $timezone = (string) ($source['arrangement']->timezone ?? '');
             $acceptedAt = (string) ($source['arrangement']->accepted_at ?? $acceptedAt);
+        } elseif ($direct && $currentTerm) {
+            $capacity = new CommercialCapacityRepository();
+            $pattern = PortalReadQuery::guard(static fn () => $capacity->patternForAnchorTerm((int) $currentTerm->id));
+            if (!$pattern) {
+                $pattern = PortalReadQuery::guard(static fn () => $capacity->activePatternFor((int) $enrolment->student_id, (int) $enrolment->course_id));
+            }
+            if ($pattern) {
+                $frequency = 1;
+                $timezone = trim((string) ($pattern->schedule_timezone ?? ''));
+            }
         }
 
         $fulfilment = array(

@@ -9,6 +9,7 @@ use Delnavazan\Platform\Core\Application\AcademySnapshotReadService;
 use Delnavazan\Platform\Core\Application\AcademyTabReadService;
 use Delnavazan\Platform\Core\Application\AcademyTableSort;
 use Delnavazan\Platform\Core\Application\CanonicalStandardClassCreationService;
+use Delnavazan\Platform\Core\Application\DirectTermContinuationService;
 use Delnavazan\Platform\Core\Application\EnrolmentWorkspaceReadService;
 
 /**
@@ -108,6 +109,17 @@ final class AcademyTabController {
         'direct_term_integrity_conflict' => 'The existing enrolment state could not be verified, so no Term or class was created.',
         'direct_term_enrolment_not_activatable' => 'The direct enrolment is not in a state that can be activated.',
         'direct_term_term_not_activatable' => 'The Term is not in a state that can be activated.',
+        'direct_term_not_fundable' => 'This Term cannot take a payment link: it is not the single applicable unfunded Term, or the historical import already records it as paid.',
+        'direct_term_sessions_incomplete' => 'This Term must have exactly 12 eligible scheduled sessions before a payment link can be issued.',
+        'direct_term_teacher_mismatch' => 'Every scheduled session must belong to the Term\'s assigned Teacher before a payment link can be issued.',
+        'direct_term_payment_link_audit_failed' => 'The payment-link evidence could not be saved, so the link was not issued. Retry in a moment.',
+        'direct_term_checkout_open' => 'A payment is already being collected for this Term, so its schedule or classes cannot be changed. Wait for checkout to complete or expire.',
+        'commercial_product_unresolved' => 'This Course has no single active standard product, so it cannot be priced. Fix the Course catalogue first.',
+        'commercial_price_required' => 'This Student\'s country has no standard price configured for the Course product. Set the regional price in Finance settings first.',
+        'commercial_offer_exists' => 'A live payment offer already exists for this Term. Reload the Academy tab; the existing offer is kept.',
+        'commercial_course_continuity_conflict' => 'The Course of the Term does not match the Course product, so no payment link was issued.',
+        'commercial_pattern_exists' => 'Another active recurring pattern already exists for this Student and Course, so no second pattern was created.',
+        'anchor_schedule_required' => 'Schedule the first class before creating the recurring pattern.',
         'stale_term_state' => 'The Term changed while you were looking at it. Reload the Academy tab and try again.',
         'canonical_term_required' => 'Only a canonical Term can be created or changed from here.',
         'canonical_enrolment_required' => 'The selected enrolment is no longer a canonical enrolment.',
@@ -262,6 +274,7 @@ final class AcademyTabController {
                         'local_wall_time' => sanitize_text_field((string) ($_POST['local_wall_time'] ?? '')),
                         'schedule_timezone' => sanitize_text_field((string) ($_POST['schedule_timezone'] ?? '')),
                         'duration_minutes' => absint($_POST['duration_minutes'] ?? 0),
+                        'note' => sanitize_textarea_field((string) ($_POST['note'] ?? '')),
                     ), $idempotency);
                 } else {
                     $result = $actions->createInstrument(array(
@@ -271,6 +284,26 @@ final class AcademyTabController {
                         'gap_between_lessons_minutes' => absint($_POST['gap_between_lessons_minutes'] ?? 0),
                     ), $idempotency);
                 }
+            } elseif ($operation === 'send_direct_payment_link') {
+                $termId = absint($_POST['term_id'] ?? 0);
+                if ($termId < 1) {
+                    self::redirect('Choose a direct renewal Term first.');
+                }
+                $payment = (new DirectTermContinuationService())->sendPaymentLink(
+                    $termId,
+                    (int) get_current_user_id(),
+                    array(
+                        'plan_kind' => 'full',
+                        'note' => sanitize_textarea_field((string) ($_POST['note'] ?? '')),
+                    )
+                );
+                $delivered = !empty($payment['delivery']['recorded']);
+                $result = array(
+                    'message' => 'Payment step opened (' . (string) ($payment['state'] ?? 'checkout_pending') . '). '
+                        . ($delivered
+                            ? 'The offer is issued and the payment link was delivered to the Student.'
+                            : 'The offer is issued, but the payment-link notification could not be recorded. Sending again re-attempts delivery.'),
+                );
             } elseif (in_array($operation, array('start_enrolment', 'resend_payment_link', 'decline_continuation', 'reopen_continuation'), true)) {
                 if ($requestId < 1) {
                     self::redirect('Choose a completed introduction first.');

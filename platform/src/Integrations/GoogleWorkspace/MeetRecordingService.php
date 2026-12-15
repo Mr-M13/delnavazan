@@ -46,7 +46,7 @@ class MeetRecordingService {
         $selectionHistory=array('recorded'=>false,'complete'=>true,'starts'=>array());
         $selectionConfirmationVersion=0;
         if($confirmationId>0){
-            $selectionConfirmation=$this->repository->bookingConfirmation($confirmationId);
+            $selectionConfirmation=$this->readConfirmation($confirmationId);
             if(!$selectionConfirmation)return array('reconciled'=>false,'reason'=>'occurrence_binding_unavailable');
             $selectionHistory=$this->repository->introRescheduleHistory((int)($selectionConfirmation->booking_request_id??0));
             if((bool)($selectionHistory['recorded']??false)&&!(bool)($selectionHistory['complete']??true)){
@@ -81,7 +81,7 @@ class MeetRecordingService {
         $confirmationId=(int)($classroom->booking_confirmation_id??0);
         if($confirmationId>0){
             if(!$confirmation){
-                $confirmation=$this->repository->bookingConfirmation($confirmationId);
+                $confirmation=$this->readConfirmation($confirmationId);
                 if(!$confirmation)return null;
                 $history=null;
             }
@@ -135,7 +135,7 @@ class MeetRecordingService {
             }
             $classroom=$current;
             $confirmationId=(int)($classroom->booking_confirmation_id??0);
-            $confirmation=$confirmationId>0?$this->repository->bookingConfirmation($confirmationId,true):null;
+            $confirmation=$confirmationId>0?$this->readConfirmation($confirmationId,true):null;
             if($confirmationId>0&&!$confirmation){$this->repository->rollback();return null;}
             $confirmationVersion=$confirmation?(int)($confirmation->version??0):0;
             if($expectedConfirmationVersion>0&&$confirmationVersion!==$expectedConfirmationVersion){
@@ -184,6 +184,9 @@ class MeetRecordingService {
         }
         return $this->repository->conferenceRecordByName($name)?:(object)array('id'=>$id,'conference_record_name'=>$name);
     }
+
+    /** Test seam for an unreadable confirmation snapshot; production reads the repository. */
+    protected function readConfirmation(int $confirmationId,bool $lock=false):?object{return $this->repository->bookingConfirmation($confirmationId,$lock);}
 
     /** Checked transaction start; a failed start throws before any publication write. */
     protected function beginPublication():void{$this->repository->begin();}

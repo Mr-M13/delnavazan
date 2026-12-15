@@ -1250,12 +1250,12 @@ dzn_snapshot_assert($confirmPointerAfter === $confirmPointerBefore, 'a refused c
 
 // A failed selection confirmation read must defer; when the locked read recovers, an existing
 // conference stamped for an earlier confirmation version must not be returned.
-class DznSnapshotFailOnceRepository extends \Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceRepository {
+class DznSnapshotFailOnceRecordingService extends \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetRecordingService {
     public int $confirmationReads = 0;
-    public function bookingConfirmation(int $id, bool $lock = false): ?object {
+    protected function readConfirmation(int $id, bool $lock = false): ?object {
         $this->confirmationReads++;
         if ($this->confirmationReads === 1) return null;
-        return parent::bookingConfirmation($id, $lock);
+        return parent::readConfirmation($id, $lock);
     }
 }
 $staleStampName = 'conferenceRecords/stale-stamp-' . bin2hex(random_bytes(6));
@@ -1277,8 +1277,8 @@ $staleStampRowId = dzn_snapshot_insert('meet_conference_records', array(
     'created_at' => gmdate('Y-m-d H:i:s'),
 ));
 $lockedConfirmationVersion = (int) $wpdb->get_var($wpdb->prepare("SELECT version FROM {$p}booking_request_confirmations WHERE id=%d", (int) $staleRow->booking_confirmation_id));
-$failOnce = new DznSnapshotFailOnceRepository();
-$failService = new \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetRecordingService($failOnce);
+$failOnce = new DznSnapshotFailOnceRecordingService();
+$failService = $failOnce;
 $failSelection = $failService->selectRecord(array($staleStampProvider), $staleSnapshot);
 $failPointerBefore = (string) $wpdb->get_var($wpdb->prepare("SELECT conference_record_name FROM {$p}meet_classrooms WHERE id=%d", (int) $staleRow->id));
 $failPublication = $failService->upsertConferenceRecord($staleSnapshot, $staleStampProvider, $lockedConfirmationVersion);

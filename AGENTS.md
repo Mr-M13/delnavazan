@@ -227,6 +227,45 @@ is optional strict parity. Docker is required only for the runtime suites.
   `php platform/tests/people-directory-status-rules-unit.php`,
   `php platform/tests/people-directory-import-unit.php` and
   `php platform/tests/people-directory-read-service-contract.php`.
+  The direct (no-intro) Term renewal surface is covered by
+  `php platform/tests/direct-term-renewal-contract.php` and
+  `php platform/tests/direct-term-renewal-unit.php`: an Administrator sends a payment link for an
+  already-created canonical Term (operator-triggered, never automatic), the direct enrolment is
+  born from a `direct_source` marker (`operator_term_renewal`) rather than an accepted service
+  arrangement, and the canonical-enrolment/term/teacher-assignment validator relaxations are scoped
+  to that marker (a non-direct enrolment still requires `accepted_service_arrangement_id >= 1`).
+  It adds migrations 095 (`enrolments.direct_source` + `enrolment_direct_commands`) and 096
+  (`direct_term_activation_jobs`), the capability `dzn_create_direct_enrolments`, a `direct_term`
+  capacity-claim path (`establishDirectClaimFromTerm` over the Term's own schedule intervals), and
+  the settlement dispatch `DirectTermSettlementHook` → `DirectTermActivationWorker` →
+  `DirectTermActivationService` (claim → `bindEntitlementToExistingTerm` → `RecurringEnrolmentService::establish`
+  with `collection_mode` `manual`). The automation actor is provisioned via
+  `wp dzn-direct-term provision_actor` (WP-CLI), and the offer is issued through
+  `DirectTermContinuationService::sendPaymentLink` from the Enrolment Desk.
+  The full operator-creation chain is `DirectTermProvisioningService::provision` (direct enrolment
+  → canonical Term create/activate → teacher assignment → twelve canonical sessions → direct
+  recurring pattern), and the historical-enrolment import routes a zero-completed, twelve-remaining
+  import through that same authority while keeping the legacy import path for audit history. The two
+  legacy write paths — Workspace `create_standard_class`'s `legacy_phase1` branch and
+  `ScreenController`'s `create_term` — are **intentionally retained** (approved scope decision, not a
+  restriction): they remain ordinary legacy creation paths because the `retire-imported-enrolment`
+  corrective flow and the historical import audit depend on legacy records. New direct-renewal writes
+  additionally route through the canonical authorities, but the legacy paths are not blocked.
+  `sendPaymentLink` refuses unless the Term is the exact applicable unfunded Term with all twelve
+  canonical sessions for the correct Teacher (`direct_term_not_fundable`,
+  `direct_term_sessions_incomplete`, `direct_term_teacher_mismatch`), records the operator's note as
+  audit evidence (`direct_term.payment_link_sent`), and delivers the link through the student
+  notification + checkout flow (event key `direct_term.payment_link.student`) with the standard
+  price for the Student's country, reporting the actual delivery state. Promotion preview/apply and
+  plan change return a controlled refusal for `direct_term` offers
+  (`promotion_unavailable_for_direct_term`, `plan_change_unavailable_for_direct_term`).
+  The WordPress/MariaDB runtime suite `platform/runtime/bin/run-direct-term-runtime.sh` (a required
+  check for this surface) drives `direct-term-renewal-fixture.php` then
+  `direct-term-renewal-runtime.php` over a fresh disposable stack: operator creation, send and repeat
+  send, Student checkout with a synthetic provider double, settlement replay (no duplicate records),
+  capacity claim and funding, a concurrent schedule release, a partial import retry, and a successor
+  Term that reuses the Enrolment's active pattern and recurring enrolment while generating its own
+  lesson dates. Its CI job is the `direct-term-runtime` job in `.github/workflows/pr-runtime-gate.yml`.
   The operator-surface gate also runs
   `php platform/tests/operator-refusal-coverage-contract.php`, a ratchet that fails when a new
   snake_case domain refusal code has no operator sentence (its baseline is

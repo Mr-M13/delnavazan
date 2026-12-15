@@ -53,6 +53,46 @@ final class TeacherAssignmentService {
         });
     }
 
+    public function assignDirect(int $enrolmentId, int $teacherId, string $idempotencyKey): array {
+        $this->requireManager();
+        $actor = $this->actor();
+        if ($teacherId < 1) throw new \InvalidArgumentException('Teacher identity required');
+        $payloadFacts = array('authority' => 'direct_term_authority');
+        return $this->execute('direct', $enrolmentId, $teacherId, $payloadFacts, $idempotencyKey, function(string $key, string $payload) use ($enrolmentId, $teacherId, $actor): array {
+            $enrolment = $this->repository->enrolment($enrolmentId, true);
+            if (!$enrolment || !CanonicalEnrolmentLifecycleValidator::isDirect($enrolment)) throw new \InvalidArgumentException('direct_enrolment_required');
+            if (!TeacherAssignmentAssessment::applicableEnrolment($enrolment)) throw new \InvalidArgumentException('enrolment_not_applicable');
+            if ($winner = $this->repository->commandForDigest($key)) return $this->replay($winner, $payload, 'direct', $enrolmentId, $teacherId, array('authority' => 'direct_term_authority'));
+            $teachers = $this->repository->lockTeachers(array($teacherId));
+            $assignments = $this->repository->assignmentsForEnrolment($enrolmentId, true);
+            do_action('dzn_phase_2a2j_assignment_locks_held', 'direct', $enrolmentId);
+            if (!TeacherAssignmentAssessment::validHistory($this->repository, $enrolmentId, $assignments)) throw new \InvalidArgumentException('data_integrity_conflict');
+            if ($assignments) {
+                $initial = $assignments[0];
+                if ($this->completeResult('direct', $enrolmentId, $teacherId, array('authority' => 'direct_term_authority'), $initial, false)) {
+                    return $this->existing($initial, 'direct');
+                }
+                throw new \InvalidArgumentException('initial_assignment_already_recorded');
+            }
+            if (!TeacherAssignmentAssessment::currentTeacher($teachers[$teacherId] ?? null)) throw new \InvalidArgumentException('teacher_not_current');
+
+            $now = gmdate('Y-m-d H:i:s');
+            $assignmentId = $this->createAssignment($enrolmentId, $teacherId, 1, null, 'direct_term_assignment', null, $now, $actor);
+            do_action('dzn_phase_2a2j_after_initial_assignment_insert');
+            $reference = 'direct-term:' . $enrolmentId . ':' . $teacherId;
+            $this->repository->insertEvent($this->event(
+                $assignmentId, 1, 'direct_term_assigned', null, 'assigned', null,
+                'direct_term_authority', 'direct_term_authority', 'authenticated_platform',
+                TeacherAssignmentIdempotency::evidenceDigest($reference), $now,
+                null, null, null,
+                $now, $actor
+            ));
+            do_action('dzn_phase_2a2j_after_initial_event_insert');
+            $this->recordCommand($key, $payload, 'direct', $enrolmentId, $teacherId, $assignmentId, $now, $actor);
+            return $this->created($assignmentId, 'direct');
+        });
+    }
+
     public function replace(int $enrolmentId, int $newTeacherId, array $agreement, string $idempotencyKey): array {
         if ($newTeacherId < 1) throw new \InvalidArgumentException('Teacher identity required');
         $normalized = $this->normalizeReplacementAgreement($newTeacherId, $agreement);
@@ -173,6 +213,10 @@ final class TeacherAssignmentService {
                 $assignment = $this->repository->currentForEnrolment($enrolmentId);
                 if ($assignment && $this->completeResult($operation, $enrolmentId, $teacherId, $payloadFacts, $assignment, false)) return $this->existing($assignment, $operation);
             }
+            if ($operation === 'direct' && in_array($constraint, array('enrolment_sequence', 'enrolment_applicable', 'source_arrangement'), true)) {
+                $assignment = $this->repository->currentForEnrolment($enrolmentId);
+                if ($assignment && $this->completeResult($operation, $enrolmentId, $teacherId, $payloadFacts, $assignment, false)) return $this->existing($assignment, $operation);
+            }
             if ($operation === 'replace' && in_array($constraint, array('enrolment_sequence', 'enrolment_applicable', 'predecessor_assignment_id'), true)) {
                 $assignment = $this->repository->currentForEnrolment($enrolmentId);
                 if ($assignment && $this->completeResult($operation, $enrolmentId, $teacherId, $payloadFacts, $assignment, false)) return $this->existing($assignment, $operation);
@@ -242,6 +286,16 @@ final class TeacherAssignmentService {
                 && $assignment->assignment_origin === 'initial_final_arrangement'
                 && (int) $assignment->teacher_id === (int) $source['arrangement']->teacher_id
                 && (int) $assignment->source_accepted_service_arrangement_id === (int) $source['arrangement']->id
+                && ($replay || ($assignment->state === 'assigned' && (int) $assignment->applicable_slot === 1));
+        }
+        if ($operation === 'direct') {
+            $origin = $events[0] ?? null;
+            return $origin
+                && (int) $assignment->assignment_sequence === 1
+                && $assignment->assignment_origin === 'direct_term_assignment'
+                && (int) $assignment->teacher_id === $teacherId
+                && $assignment->source_accepted_service_arrangement_id === null
+                && $origin->event_kind === 'direct_term_assigned'
                 && ($replay || ($assignment->state === 'assigned' && (int) $assignment->applicable_slot === 1));
         }
         if ($operation === 'replace') {

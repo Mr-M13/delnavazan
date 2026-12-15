@@ -22,6 +22,8 @@ use Delnavazan\Platform\Core\Application\CatalogueService;
 use Delnavazan\Platform\Core\Application\CoordinationCaseService;
 use Delnavazan\Platform\Core\Application\CoordinationWorkspaceReadService;
 use Delnavazan\Platform\Core\Application\DeclineBookingRequestService;
+use Delnavazan\Platform\Core\Application\DirectTermContinuationService;
+use Delnavazan\Platform\Core\Application\DirectTermProvisioningService;
 use Delnavazan\Platform\Core\Application\EnrolmentWorkspaceReadService;
 use Delnavazan\Platform\Core\Application\HistoricalEnrolmentImportService;
 use Delnavazan\Platform\Core\Application\HistoricalEnrolmentRetirementService;
@@ -137,6 +139,7 @@ final class EnrolmentWorkspaceController {
                 self::redirect($return,$message,true,array('dzn_form'=>'instrument'),'dzn-create-instrument');
             }
             if ($operation === 'create_standard_class') self::redirect($return,$message,true,array('dzn_form'=>'standard'),'dzn-create-standard');
+            if ($operation === 'create_direct_renewal') self::redirect($return,$message,true,array('dzn_form'=>'direct-renewal'),'dzn-create-direct-renewal');
             if ($operation === 'retire_historical_enrolment') self::redirect($return,$message,true,array('dzn_form'=>'standard'),'dzn-create-standard');
             self::redirect($return, $message, true);
         }
@@ -625,6 +628,11 @@ final class EnrolmentWorkspaceController {
                     'evidence_at' => sanitize_text_field((string) ($post['evidence_at'] ?? '')) ?: gmdate('Y-m-d H:i:s'),
                     'duration_minutes' => absint($post['duration_minutes'] ?? 0) ?: null,
                 );
+                // Intentionally retained (scope decision, not a restriction): the legacy
+                // `legacy_phase1` branch remains an ordinary legacy creation path. It is kept — not
+                // blocked — because the retire-imported-enrolment corrective flow and
+                // historical-import audit evidence depend on legacy records. New direct-renewal
+                // classes use the default (canonical) branch or `create_direct_renewal`.
                 if ($recordModel === 'legacy_phase1') {
                     self::requireCap('dzn_manage_lessons');
                     if ($enrolmentId < 1 || $teacherId < 1 || $studentId < 1 || $courseId < 1) throw new \InvalidArgumentException('Choose an active Enrolment with a current Term and Teacher');
@@ -690,6 +698,43 @@ final class EnrolmentWorkspaceController {
                         . ' Open the class and schedule it from the class record; the allocation is retained.';
                 }
                 return 'Standard class created and scheduled through the canonical lesson and schedule authorities.';
+            case 'send_direct_payment_link':
+                self::requireCap('dzn_issue_commercial_offers');
+                $directTermId = absint($post['term_id'] ?? 0);
+                if ($directTermId < 1) throw new \InvalidArgumentException('Choose a term first.');
+                $directNote = sanitize_textarea_field((string) ($post['note'] ?? ''));
+                if (trim($directNote) === '') throw new \InvalidArgumentException('Record what was agreed before sending the payment link.');
+                $directResult = (new DirectTermContinuationService())->sendPaymentLink($directTermId, (int) get_current_user_id(), array('plan_kind' => 'full', 'note' => $directNote));
+                $directDelivered = ! empty($directResult['delivery']['recorded']);
+                return $directDelivered
+                    ? 'Payment step opened (' . (string) $directResult['state'] . '). The offer is issued and the payment link was delivered to the Student.'
+                    : 'Payment step opened (' . (string) $directResult['state'] . '), but the payment-link notification could not be recorded. Sending again re-attempts delivery.';
+            case 'create_direct_renewal':
+                self::requireCap('dzn_create_direct_enrolments');
+                self::requireCap('dzn_manage_canonical_terms');
+                self::requireCap('dzn_manage_teacher_assignments');
+                self::requireCap('dzn_manage_commercial_capacity');
+                $renewalStudentId = absint($post['student_id'] ?? 0);
+                $renewalCourseId = absint($post['course_id'] ?? 0);
+                $renewalTeacherId = absint($post['teacher_id'] ?? 0);
+                if ($renewalStudentId < 1 || $renewalCourseId < 1 || $renewalTeacherId < 1) throw new \InvalidArgumentException('Choose a verified Student, an active Course and an active Teacher.');
+                $renewalTimezone = sanitize_text_field((string) ($post['schedule_timezone'] ?? ''));
+                if (!in_array($renewalTimezone, timezone_identifiers_list(), true)) throw new \InvalidArgumentException('Choose a valid service-area timezone.');
+                $renewalDate = sanitize_text_field((string) ($post['local_wall_date'] ?? ''));
+                $renewalTime = sanitize_text_field((string) ($post['local_wall_time'] ?? ''));
+                if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $renewalDate) !== 1) throw new \InvalidArgumentException('Choose the first class date.');
+                if (preg_match('/^\d{2}:\d{2}(:\d{2})?$/D', $renewalTime) !== 1) throw new \InvalidArgumentException('Choose the first class time.');
+                if (strlen($renewalTime) === 5) $renewalTime .= ':00';
+                $renewalResult = (new DirectTermProvisioningService())->provision(array(
+                    'student_id' => $renewalStudentId,
+                    'course_id' => $renewalCourseId,
+                    'teacher_id' => $renewalTeacherId,
+                    'schedule_timezone' => $renewalTimezone,
+                    'first_local_wall_date' => $renewalDate,
+                    'first_local_wall_time' => $renewalTime,
+                    'duration_minutes' => absint($post['duration_minutes'] ?? 0) ?: null,
+                ), $idempotency);
+                return 'Direct renewal created: Enrolment ' . (int) $renewalResult['enrolment_id'] . ', Term ' . (int) $renewalResult['term_id'] . ' with ' . (int) $renewalResult['session_count'] . ' scheduled sessions. Send the payment link from the Term record when ready.';
             default:
                 throw new \InvalidArgumentException('Unsupported operation');
         }

@@ -641,9 +641,30 @@ function dzn_remove_state( string $enrolment_ref, array $request_refs, array $pl
 			$lesson_referencing = dzn_remove_referencing_tables( 'lesson_id', DZN_REMOVE_LESSON_SELF );
 			$intro_referencing = dzn_remove_referencing_tables( 'intro_lesson_id', DZN_REMOVE_LESSON_SELF );
 			foreach ( $state['outside_lessons'] as $index => $lesson ) {
-				$state['outside_lessons'][ $index ]['reference_count'] =
-					dzn_remove_reference_count( $lesson_referencing, 'lesson_id', (int) $lesson['id'] )
-					+ dzn_remove_reference_count( $intro_referencing, 'intro_lesson_id', (int) $lesson['id'] );
+				$references = array();
+				foreach ( array_unique( array_merge( $lesson_referencing, $intro_referencing ) ) as $ref_short ) {
+					$ref_table = dzn_remove_table( $ref_short );
+					if ( ! dzn_remove_table_exists( $ref_table ) ) {
+						continue;
+					}
+					$ref_ids = array();
+					foreach ( dzn_remove_columns( $ref_table ) as $ref_column => $meta ) {
+						if ( ! in_array( $ref_column, array( 'lesson_id', 'intro_lesson_id' ), true ) ) {
+							continue;
+						}
+						$ref_ids = array_merge( $ref_ids, array_map( 'intval', (array) $wpdb->get_col(
+							$wpdb->prepare(
+								'SELECT id FROM ' . dzn_remove_ident( $ref_table ) . ' WHERE ' . dzn_remove_ident( $ref_column ) . '=%d ORDER BY id ASC LIMIT 200',
+								(int) $lesson['id']
+							)
+						) ) );
+					}
+					if ( $ref_ids ) {
+						$references[ $ref_short ] = array_values( array_unique( $ref_ids ) );
+					}
+				}
+				$state['outside_lessons'][ $index ]['references'] = $references;
+				$state['outside_lessons'][ $index ]['reference_count'] = array_sum( array_map( 'count', $references ) );
 			}
 		}
 	}
@@ -886,7 +907,10 @@ function dzn_remove_decision( array $state ): array {
 	foreach ( (array) ( $state['outside_lessons'] ?? array() ) as $outside ) {
 		if ( 0 === (int) ( $outside['archived_at_present'] ?? 0 ) ) {
 			$starts = (string) ( $outside['starts_at_utc'] ?? '' );
-			if ( '' === $starts || strtotime( $starts ) <= strtotime( (string) ( $state['now'] ?? '' ) ) ) {
+			$status = (string) ( $outside['status'] ?? '' );
+			if ( strtotime( $starts ) !== false && strtotime( $starts ) <= strtotime( (string) ( $state['now'] ?? '' ) ) ) {
+				$problems[] = 'lesson_already_started';
+			} elseif ( '' === $starts && 'draft' !== $status ) {
 				$problems[] = 'lesson_already_started';
 			}
 		}
@@ -974,6 +998,7 @@ function dzn_remove_fingerprint( array $state ): string {
 			'starts_at_utc'    => (string) ( $lesson['starts_at_utc'] ?? '' ),
 			'ends_at_utc'      => (string) ( $lesson['ends_at_utc'] ?? '' ),
 			'archived'         => (int) ( $lesson['archived_at_present'] ?? 0 ),
+			'references'       => (array) ( $lesson['references'] ?? array() ),
 		), (array) ( $state['outside_lessons'] ?? array() ) ),
 		'preparations'  => array_map( static fn( array $preparation ): array => array(
 			'id'               => (int) $preparation['id'],
@@ -1058,6 +1083,7 @@ function dzn_remove_public_state( array $state, array $problems, string $fingerp
 			'starts_at_utc'    => (string) ( $lesson['starts_at_utc'] ?? '' ),
 			'archived'         => (int) ( $lesson['archived_at_present'] ?? 0 ),
 			'reference_count'  => (int) ( $lesson['reference_count'] ?? 0 ),
+			'references'       => (array) ( $lesson['references'] ?? array() ),
 		), (array) ( $state['outside_lessons'] ?? array() ) ),
 		'preparations'               => array_map( static fn( array $preparation ): array => array(
 			'id'               => (int) $preparation['id'],

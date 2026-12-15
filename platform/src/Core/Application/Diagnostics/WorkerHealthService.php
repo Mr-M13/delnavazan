@@ -10,6 +10,7 @@ use Delnavazan\Platform\Core\Application\PortalNotificationRecorder;
 use Delnavazan\Platform\Core\Application\Recording\RecordingReconciliationWorker;
 use Delnavazan\Platform\Core\Application\TeacherInvitationDeliveryWorker;
 use Delnavazan\Platform\Integrations\BookingAllocationNotificationWorker;
+use Delnavazan\Platform\Integrations\BookingNoMatchWhatsAppWorker;
 use Delnavazan\Platform\Integrations\BookingAllocationWorker;
 use Delnavazan\Platform\Integrations\BookingCalendarProjectionWorker;
 use Delnavazan\Platform\Integrations\BookingCancellationRetractionWorker;
@@ -81,6 +82,7 @@ final class WorkerHealthService {
             'booking.student_notification' => array('label' => 'Booking student notifications', 'domain' => 'Notifications', 'hook' => BookingStudentNotificationWorker::HOOK, 'interval' => 120, 'pending' => array(self::class, 'pendingStudentNotifications'), 'failure_actions' => array('dzn_booking_student_notification_failed')),
             'booking.allocation' => array('label' => 'Booking allocation offers', 'domain' => 'Booking', 'hook' => BookingAllocationWorker::HOOK, 'interval' => 120, 'pending' => null, 'failure_actions' => array('dzn_booking_allocation_failed', 'dzn_booking_allocation_notification_failed')),
             'booking.allocation_notification' => array('label' => 'Booking allocation notifications', 'domain' => 'Notifications', 'hook' => BookingAllocationNotificationWorker::HOOK, 'interval' => 120, 'pending' => array(self::class, 'pendingAllocationNotifications'), 'failure_actions' => array('dzn_booking_allocation_notification_failed', 'dzn_booking_allocation_sms_failed')),
+            'booking.no_match_whatsapp' => array('label' => 'Booking no-match WhatsApp notice', 'domain' => 'Notifications', 'hook' => BookingNoMatchWhatsAppWorker::HOOK, 'interval' => 120, 'pending' => null, 'failure_actions' => array('dzn_booking_no_match_failed')),
             'intro.payment_expiry' => array('label' => 'Intro payment expiry', 'domain' => 'Finance', 'hook' => IntroPaymentExpiryWorker::HOOK, 'interval' => 120, 'pending' => null, 'failure_actions' => array('dzn_intro_payment_expiry_failed')),
             'booking.cancellation_retraction' => array('label' => 'Booking cancellation retraction', 'domain' => 'Booking', 'hook' => BookingCancellationRetractionWorker::HOOK, 'interval' => 120, 'pending' => null, 'failure_actions' => array('dzn_booking_cancellation_retraction_failed')),
             'google.workspace' => array('label' => 'Google Workspace projection', 'domain' => 'Integrations', 'hook' => GoogleWorkspaceWorker::HOOK, 'interval' => 300, 'pending' => null, 'failure_actions' => array('dzn_meet_reconciliation_failed', 'dzn_meet_configuration_failed', 'dzn_meet_attendance_reconciliation_failed')),
@@ -146,22 +148,31 @@ final class WorkerHealthService {
         self::withHookLock($hook, static function () use ($hook, $token, $now): void {
             $read = self::readRecord($hook);
             $record = self::reconcileAbandoned($read['record'], $now);
+            $maxOrder = max((int) ($record['last_run_order'] ?? 0), (int) ($record['last_outcome_order'] ?? 0));
+            foreach (array_merge($record['active_runs'], $record['timed_out_runs'] ?? array()) as $existingRun) {
+                $maxOrder = max($maxOrder, (int) ($existingRun['order'] ?? 0));
+            }
             while (count($record['active_runs']) >= self::MAX_ACTIVE_RUNS) {
                 $oldestToken = null;
+                $oldestOrder = null;
                 $oldestStart = null;
                 foreach ($record['active_runs'] as $activeToken => $run) {
+                    $order = (int) ($run['order'] ?? 0);
                     $started = (int) $run['started_at'];
-                    if ($oldestStart === null || $started < $oldestStart || ($started === $oldestStart && strcmp($activeToken, $oldestToken) < 0)) {
+                    if ($oldestToken === null || $order < $oldestOrder || ($order === $oldestOrder && ($started < $oldestStart || ($started === $oldestStart && strcmp((string) $activeToken, (string) $oldestToken) < 0)))) {
                         $oldestToken = (string) $activeToken;
+                        $oldestOrder = $order;
                         $oldestStart = $started;
                     }
                 }
                 if ($oldestToken === null) break;
                 unset($record['active_runs'][$oldestToken]);
-                self::recordFailure($record, $now, 'worker_active_run_bound', (int) ($oldestStart ?? 0));
+                self::applyFailure($record, $now, 'worker_active_run_bound', (int) ($oldestOrder ?? 0), (int) ($oldestStart ?? 0));
             }
+            $order = $maxOrder + 1;
+            $record['last_run_order'] = $order;
             $record['last_started_at'] = $now;
-            $record['active_runs'][$token] = array('started_at' => $now, 'failure_code' => '', 'failure_at' => 0, 'skip_code' => '', 'noop_code' => '', 'success_seen' => false);
+            $record['active_runs'][$token] = array('started_at' => $now, 'order' => $order, 'failure_code' => '', 'failure_at' => 0, 'skip_code' => '', 'noop_code' => '', 'success_seen' => false);
             self::writeRecord($hook, $record);
         });
         if (function_exists('register_shutdown_function')) {
@@ -188,6 +199,7 @@ final class WorkerHealthService {
             }
             if (!is_array($run)) return;
             $startedAt = (int) $run['started_at'];
+            $runOrder = (int) ($run['order'] ?? 0);
             $duration = max(0, ($now - $startedAt) * 1000);
             $failureCode = (string) ($run['failure_code'] ?? '');
             $skipCode = (string) ($run['skip_code'] ?? '');
@@ -199,7 +211,12 @@ final class WorkerHealthService {
             elseif (self::requiresExplicitOutcome($hook) && !$successSeen) { $outcome = 'unknown'; $code = 'worker_outcome_unknown'; }
             else { $outcome = 'success'; $code = ''; }
             $record['callback_completions']++;
-            if ($startedAt < (int) ($record['last_outcome_started_at'] ?? 0)) {
+            $lastOrder = (int) ($record['last_outcome_order'] ?? 0);
+            $lastStarted = (int) ($record['last_outcome_started_at'] ?? 0);
+            $isOlder = $runOrder > 0
+                ? ($lastOrder > 0 && $runOrder < $lastOrder)
+                : ($lastOrder > 0 && $startedAt < $lastStarted);
+            if ($isOlder) {
                 $record['late_completions'] = (int) ($record['late_completions'] ?? 0) + 1;
                 $record['last_late_completion_at'] = $now;
                 $record['last_late_completion_outcome'] = $outcome;
@@ -211,7 +228,8 @@ final class WorkerHealthService {
             }
             $record['last_callback_completed_at'] = $now;
             $record['last_duration_ms'] = $duration;
-            $record['last_outcome_started_at'] = max((int) ($record['last_outcome_started_at'] ?? 0), $startedAt);
+            $record['last_outcome_order'] = max($lastOrder, $runOrder);
+            $record['last_outcome_started_at'] = max($lastStarted, $startedAt);
             if ($outcome === 'failed') {
                 $record['last_outcome'] = 'failed';
                 $record['last_worker_outcome'] = 'failed';
@@ -252,17 +270,25 @@ final class WorkerHealthService {
             $record = self::reconcileAbandoned($read['record'], $now, $token);
             $timedOut = false;
             $startedAt = 0;
+            $runOrder = 0;
             if (isset($record['active_runs'][$token])) {
                 $startedAt = (int) $record['active_runs'][$token]['started_at'];
+                $runOrder = (int) ($record['active_runs'][$token]['order'] ?? 0);
                 unset($record['active_runs'][$token]);
             } elseif (isset($record['timed_out_runs'][$token])) {
                 $startedAt = (int) $record['timed_out_runs'][$token]['started_at'];
+                $runOrder = (int) ($record['timed_out_runs'][$token]['order'] ?? 0);
                 unset($record['timed_out_runs'][$token]);
                 $timedOut = true;
             } else {
                 return;
             }
-            if ($startedAt < (int) ($record['last_outcome_started_at'] ?? 0)) {
+            $lastOrder = (int) ($record['last_outcome_order'] ?? 0);
+            $lastStarted = (int) ($record['last_outcome_started_at'] ?? 0);
+            $isOlder = $runOrder > 0
+                ? ($lastOrder > 0 && $runOrder < $lastOrder)
+                : ($lastOrder > 0 && $startedAt < $lastStarted);
+            if ($isOlder) {
                 $record['late_interruptions'] = (int) ($record['late_interruptions'] ?? 0) + 1;
                 $record['last_late_interruption_at'] = $now;
                 $record['last_late_interruption_error_code'] = 'worker_interrupted';
@@ -274,7 +300,8 @@ final class WorkerHealthService {
             $record['last_worker_outcome'] = 'interrupted';
             $record['last_failure_error_code'] = 'worker_interrupted';
             $record['last_error_code'] = 'worker_interrupted';
-            $record['last_outcome_started_at'] = max((int) ($record['last_outcome_started_at'] ?? 0), $startedAt);
+            $record['last_outcome_order'] = max($lastOrder, $runOrder);
+            $record['last_outcome_started_at'] = max($lastStarted, $startedAt);
             if (!$timedOut) $record['consecutive_failures']++;
             self::writeRecord($hook, $record);
         });
@@ -364,6 +391,9 @@ final class WorkerHealthService {
                 'late_interruptions' => (int) ($record['late_interruptions'] ?? 0),
                 'last_late_interruption_at' => self::date((int) ($record['last_late_interruption_at'] ?? 0)),
                 'last_late_interruption_error_code' => (string) ($record['last_late_interruption_error_code'] ?? ''),
+                'late_failures' => (int) ($record['late_failures'] ?? 0),
+                'last_late_failure_at' => self::date((int) ($record['last_late_failure_at'] ?? 0)),
+                'last_late_failure_error_code' => (string) ($record['last_late_failure_error_code'] ?? ''),
                 'state' => $evaluated[0],
                 'detail' => $evaluated[1],
                 'pending_applicable' => $pendingApplicable,
@@ -443,6 +473,7 @@ final class WorkerHealthService {
             if ($started <= 0) continue;
             $runs[$token] = array(
                 'started_at' => $started,
+                'order' => max(0, (int) ($run['order'] ?? 0)),
                 'failure_code' => self::safeCode((string) ($run['failure_code'] ?? '')),
                 'failure_at' => max(0, (int) ($run['failure_at'] ?? 0)),
                 'skip_code' => self::safeCode((string) ($run['skip_code'] ?? '')),
@@ -468,6 +499,8 @@ final class WorkerHealthService {
             'last_error_code' => '',
             'last_failure_error_code' => '',
             'last_outcome_started_at' => 0,
+            'last_run_order' => 0,
+            'last_outcome_order' => 0,
             'consecutive_failures' => 0,
             'run_count' => 0,
             'callback_completions' => 0,
@@ -479,6 +512,9 @@ final class WorkerHealthService {
             'late_interruptions' => 0,
             'last_late_interruption_at' => 0,
             'last_late_interruption_error_code' => '',
+            'late_failures' => 0,
+            'last_late_failure_at' => 0,
+            'last_late_failure_error_code' => '',
             'active_runs' => array(),
             'timed_out_runs' => array(),
         );
@@ -492,7 +528,7 @@ final class WorkerHealthService {
         if ($activeRuns === array() && (int) ($raw['running_since'] ?? 0) > 0) {
             $legacyToken = (string) ($raw['running_token'] ?? '');
             if (preg_match('/^[a-f0-9]{16,64}$/D', $legacyToken) === 1) {
-                $activeRuns[$legacyToken] = array('started_at' => (int) $raw['running_since'], 'failure_code' => '', 'failure_at' => 0, 'skip_code' => '', 'noop_code' => '', 'success_seen' => false);
+                $activeRuns[$legacyToken] = array('started_at' => (int) $raw['running_since'], 'order' => 0, 'failure_code' => '', 'failure_at' => 0, 'skip_code' => '', 'noop_code' => '', 'success_seen' => false);
             }
         }
         $validOutcomes = array('success', 'failed', 'interrupted', 'skipped', 'noop', 'unknown');
@@ -512,6 +548,8 @@ final class WorkerHealthService {
                 'last_error_code' => self::safeCode((string) ($raw['last_error_code'] ?? '')),
                 'last_failure_error_code' => self::safeCode((string) ($raw['last_failure_error_code'] ?? '')),
                 'last_outcome_started_at' => max(0, (int) ($raw['last_outcome_started_at'] ?? 0)),
+                'last_run_order' => max(0, (int) ($raw['last_run_order'] ?? 0)),
+                'last_outcome_order' => max(0, (int) ($raw['last_outcome_order'] ?? 0)),
                 'consecutive_failures' => max(0, (int) ($raw['consecutive_failures'] ?? 0)),
                 'run_count' => max(0, (int) ($raw['run_count'] ?? 0)),
                 'callback_completions' => max(0, (int) ($raw['callback_completions'] ?? ($raw['run_count'] ?? 0))),
@@ -523,6 +561,9 @@ final class WorkerHealthService {
                 'late_interruptions' => max(0, (int) ($raw['late_interruptions'] ?? 0)),
                 'last_late_interruption_at' => max(0, (int) ($raw['last_late_interruption_at'] ?? 0)),
                 'last_late_interruption_error_code' => self::safeCode((string) ($raw['last_late_interruption_error_code'] ?? '')),
+                'late_failures' => max(0, (int) ($raw['late_failures'] ?? 0)),
+                'last_late_failure_at' => max(0, (int) ($raw['last_late_failure_at'] ?? 0)),
+                'last_late_failure_error_code' => self::safeCode((string) ($raw['last_late_failure_error_code'] ?? '')),
                 'active_runs' => $activeRuns,
                 'timed_out_runs' => $timedOutRuns,
             ),
@@ -537,13 +578,25 @@ final class WorkerHealthService {
     }
 
     /** @param array<string,mixed> $record */
-    private static function recordFailure(array &$record, int $at, string $code, int $startedAt = 0): void {
+    private static function applyFailure(array &$record, int $at, string $code, int $runOrder = 0, int $startedAt = 0): void {
+        $currentOrder = (int) ($record['last_outcome_order'] ?? 0);
+        $currentStarted = (int) ($record['last_outcome_started_at'] ?? 0);
+        $older = $runOrder > 0
+            ? ($currentOrder > 0 && $runOrder < $currentOrder)
+            : ($currentOrder > 0 && $startedAt > 0 && $startedAt < $currentStarted);
+        if ($older) {
+            $record['late_failures'] = (int) ($record['late_failures'] ?? 0) + 1;
+            $record['last_late_failure_at'] = max((int) ($record['last_late_failure_at'] ?? 0), $at);
+            $record['last_late_failure_error_code'] = $code;
+            return;
+        }
         $record['last_failure_at'] = max((int) $record['last_failure_at'], $at);
         $record['last_outcome'] = 'interrupted';
         $record['last_worker_outcome'] = 'interrupted';
         $record['last_failure_error_code'] = $code;
         $record['last_error_code'] = $code;
-        $record['last_outcome_started_at'] = max((int) ($record['last_outcome_started_at'] ?? 0), $startedAt);
+        $record['last_outcome_order'] = max($currentOrder, $runOrder);
+        $record['last_outcome_started_at'] = max($currentStarted, $startedAt);
         $record['consecutive_failures'] = (int) $record['consecutive_failures'] + 1;
     }
 
@@ -551,15 +604,26 @@ final class WorkerHealthService {
      *  @return array<string,mixed>
      */
     private static function reconcileAbandoned(array $record, int $now, ?string $keepToken = null): array {
-        foreach ($record['active_runs'] as $token => $run) {
+        $tokens = array_keys($record['active_runs']);
+        usort($tokens, static function (string $a, string $b) use ($record): int {
+            $runA = $record['active_runs'][$a];
+            $runB = $record['active_runs'][$b];
+            $cmp = ((int) ($runA['order'] ?? 0)) <=> ((int) ($runB['order'] ?? 0));
+            if ($cmp !== 0) return $cmp;
+            $cmp = ((int) ($runA['started_at'] ?? 0)) <=> ((int) ($runB['started_at'] ?? 0));
+            return $cmp !== 0 ? $cmp : strcmp($a, $b);
+        });
+        foreach ($tokens as $token) {
             if ($keepToken !== null && (string) $token === $keepToken) continue;
+            if (!isset($record['active_runs'][$token])) continue;
+            $run = $record['active_runs'][$token];
             $started = (int) $run['started_at'];
             if ($started <= 0 || $now - $started <= self::STALL_AFTER_SECONDS) continue;
             unset($record['active_runs'][$token]);
             $timedOutAt = $started + self::STALL_AFTER_SECONDS;
             $run['timed_out_at'] = $timedOutAt;
-            $record['timed_out_runs'][$token] = $run;
-            self::recordFailure($record, $timedOutAt, 'worker_abandoned', $started);
+            $record['timed_out_runs'][(string) $token] = $run;
+            self::applyFailure($record, $timedOutAt, 'worker_abandoned', (int) ($run['order'] ?? 0), $started);
         }
         $record['timed_out_runs'] = $record['timed_out_runs'] ?? array();
         foreach ($record['timed_out_runs'] as $token => $run) {

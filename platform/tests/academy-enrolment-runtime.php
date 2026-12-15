@@ -1087,6 +1087,6 @@ $definedHooks = array_column(WorkerHealthService::definitions(), 'hook');
 $missingScheduled = array_values(array_diff(array_unique($scheduledRecurring), $definedHooks));
 dzn_enrolment_assert($missingScheduled === array(), 'Worker inventory must cover every recurring dzn hook actually scheduled by the plugin: ' . implode(', ', $missingScheduled));
 dzn_enrolment_assert(in_array(PortalNotificationRecorder::RETENTION_HOOK, $definedHooks, true), 'Portal notification retention must be in the worker inventory');
-dzn_enrolment_assert(count($definedHooks) >= 30, 'Worker inventory must cover every active recurring hook');
+dzn_enrolment_assert(count($definedHooks) >= 31, 'Worker inventory must cover every active recurring hook');
 
 echo "Academy enrolment runtime passed\n";

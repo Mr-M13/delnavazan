@@ -535,6 +535,8 @@ jobs:
           bash deployment/qa/record-intro-continuation-override-contract.sh
           bash -n deployment/qa/intro-preflight-diagnostic.sh
           bash deployment/qa/intro-preflight-diagnostic-contract.sh
+          bash -n deployment/qa/diagnose-post-intro-enrolment.sh
+          bash deployment/qa/diagnose-post-intro-enrolment-contract.sh
           bash deployment/qa/backup-rollback-contract.sh
           bash -n deployment/qa/install-host-tooling-contract.sh
           bash deployment/qa/install-host-tooling-contract.sh

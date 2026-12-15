@@ -253,7 +253,7 @@ $stmtHook = \Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStat
 $GLOBALS['dzn_w_health_actions'] = array();
 WorkerHealthService::register();
 $definitions = WorkerHealthService::definitions();
-$fail(count($definitions) === 30, 'Expected all 30 recurring plugin worker hooks in the inventory');
+$fail(count($definitions) === 31, 'Expected all 31 recurring plugin worker hooks in the inventory');
 $hooks = array_column($definitions, 'hook');
 $fail(in_array(\Delnavazan\Platform\Core\Application\PortalNotificationRecorder::RETENTION_HOOK, $hooks, true), 'Portal notification retention hook must be covered');
 foreach ($definitions as $definition) {
@@ -394,6 +394,51 @@ WorkerHealthService::interrupted($postHook, $tokenA, $now + 5);
 $afterOlderShutdown = $rowFor($postHook, $now + 5);
 $fail($afterOlderShutdown['state'] === 'healthy' && $afterOlderShutdown['last_success_at'] === $afterB['last_success_at'] && $afterOlderShutdown['consecutive_failures'] === 0 && $afterOlderShutdown['last_error_code'] === '', 'Older shutdown callback must not flip newer recovered worker to failed');
 $fail($afterOlderShutdown['timed_out_run_count'] === 0 && $afterOlderShutdown['late_interruptions'] === 1 && $afterOlderShutdown['last_late_interruption_at'] === gmdate('Y-m-d H:i:s', $now + 5) && $afterOlderShutdown['last_late_interruption_error_code'] === 'worker_interrupted', 'Older interruption must be preserved separately as late interruption evidence');
+
+/* A starts, B starts and succeeds, then A crosses timeout: older timeout remains historical evidence. */
+$reset($now - 1000);
+$scheduleRequired($now);
+$aStart = $now - 901;
+$bStart = $now - 881;
+$bComplete = $now - 880;
+$tokenA = WorkerHealthService::begin($postHook, $aStart);
+$tokenB = WorkerHealthService::begin($postHook, $bStart);
+WorkerHealthService::complete($postHook, $tokenB, $bComplete);
+$bCurrent = $rowFor($postHook, $bComplete);
+$fail($bCurrent['state'] === 'running' && $bCurrent['last_success_at'] === gmdate('Y-m-d H:i:s', $bComplete), 'B success must be recorded while older A is still active');
+$afterTimeout = $rowFor($postHook, $now);
+$fail($afterTimeout['state'] === 'healthy' && $afterTimeout['last_success_at'] === gmdate('Y-m-d H:i:s', $bComplete) && $afterTimeout['consecutive_failures'] === 0 && $afterTimeout['last_error_code'] === '' && $afterTimeout['last_failure_at'] === null, 'Older timeout must not overwrite newer success or increment failure streak');
+$fail($afterTimeout['timed_out_run_count'] === 1 && $afterTimeout['late_failures'] === 1 && $afterTimeout['last_late_failure_at'] === gmdate('Y-m-d H:i:s', $aStart + WorkerHealthService::STALL_AFTER_SECONDS) && $afterTimeout['last_late_failure_error_code'] === 'worker_abandoned', 'Older timeout must be preserved as historical late failure evidence');
+
+/* Active-run eviction must also respect invocation order and preserve older failures historically. */
+$reset($now - 1000);
+$scheduleRequired($now);
+$tokenA = WorkerHealthService::begin($postHook, $now - 10);
+$tokenB = WorkerHealthService::begin($postHook, $now - 5);
+WorkerHealthService::complete($postHook, $tokenB, $now - 4);
+$optionKeyEvict = 'dzn_worker_health_' . $postHook;
+$seeded = $GLOBALS['dzn_w_health_options'][$optionKeyEvict];
+for ($i = 0; $i < WorkerHealthService::MAX_ACTIVE_RUNS - 1; $i++) {
+    $seeded['active_runs'][sprintf('%024x', 5000 + $i)] = array('started_at' => $now - 10, 'order' => 0, 'failure_code' => '', 'failure_at' => 0, 'skip_code' => '', 'noop_code' => '', 'success_seen' => false);
+}
+$GLOBALS['dzn_w_health_options'][$optionKeyEvict] = $seeded;
+WorkerHealthService::begin($postHook, $now);
+$evictedStored = $GLOBALS['dzn_w_health_options'][$optionKeyEvict];
+$fail(count($evictedStored['active_runs'] ?? array()) === WorkerHealthService::MAX_ACTIVE_RUNS && ($evictedStored['last_outcome'] ?? '') === 'success' && (int) ($evictedStored['consecutive_failures'] ?? 0) === 0 && (int) ($evictedStored['late_failures'] ?? 0) === 1 && ($evictedStored['last_late_failure_error_code'] ?? '') === 'worker_active_run_bound', 'Older active-run eviction must not overwrite newer success and must retain historical failure evidence');
+
+/* Same-second invocations receive stable per-hook order; older completion cannot clear newer interruption. */
+$reset($now - 1000);
+$scheduleRequired($now);
+$tokenA = WorkerHealthService::begin($postHook, $now);
+$tokenB = WorkerHealthService::begin($postHook, $now);
+$storedSameSecond = $GLOBALS['dzn_w_health_options']['dzn_worker_health_' . $postHook];
+$orders = array_values(array_map(static fn(array $run): int => (int) ($run['order'] ?? 0), $storedSameSecond['active_runs'] ?? array()));
+$fail(count($orders) === 2 && count(array_unique($orders)) === 2, 'Same-second invocations must receive distinct stable order values under the hook lock');
+WorkerHealthService::interrupted($postHook, $tokenB, $now);
+WorkerHealthService::complete($postHook, $tokenA, $now + 1);
+$sameSecond = $rowFor($postHook, $now + 1);
+$fail($sameSecond['state'] === 'failed' && $sameSecond['consecutive_failures'] === 1 && $sameSecond['last_error_code'] === 'worker_interrupted' && $sameSecond['last_success_at'] === null, 'Same-second older completion must not clear newer interruption');
+$fail($sameSecond['late_completions'] === 1 && $sameSecond['last_late_completion_outcome'] === 'success' && $sameSecond['last_late_completion_at'] === gmdate('Y-m-d H:i:s', $now + 1) && $sameSecond['last_late_completion_duration_ms'] === 1000, 'Same-second older completion must be preserved as late evidence');
 
 /* Controlled failure signals: the real LessonRescheduleWorker catches both dispatch failures and returns normally. */
 $reset($now - 1000);

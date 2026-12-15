@@ -5,7 +5,7 @@
 - Register date: 2026-12-14; refreshed 2026-12-15
 - Evidence baseline: opened at `origin/main` = `021c5f0940afec1e561c78bb41bb9164c157bad8`
   (`Merge pull request #1105`); refreshed 2026-12-14 at `3f1597d918c6125009321d1ff9876a41cf144f44`;
-  refreshed 2026-12-15 at `origin/main` = `1fff2e535459a68c28b690434478d2d303faf897` after #1119,
+  refreshed 2026-12-15 at `origin/main` = `ad43faecf34e22434796c29c09b20117f8108223` after #1119,
   #1124–#1137 and the Phase 3 worker health work started
 - Execution authority: OpenCode (AGENTS.md v3.0). Advisory input: ChatGPT review and the
   independent source-code audit. Advisory findings are leads; every status below is backed by a
@@ -21,8 +21,8 @@ status change.
 
 | Item | Evidence | Status |
 | --- | --- | --- |
-| Source of truth | `origin/main` = `1fff2e535459` (refreshed 2026-12-15); includes #1119 ATT-01 correction and #1126–#1146; register opened at `021c5f0940af` | verified |
-| Production build | latest verified `Deploy production` run [49570014349](https://github.com/Mr-M13/delnavazan/actions/runs/49570014349) serves `70bb7cd21114d2431f62c39b809a012031b6bb7e` with schema 63 and passing smoke; current `main` `1fff2e535459` is newer and not yet recorded as deployed | verified deployment record — production behind current `main` until dispatched |
+| Source of truth | `origin/main` = `ad43faecf34e` (refreshed 2026-12-15); includes #1119 ATT-01 correction and #1126–#1146 and #1132; register opened at `021c5f0940af` | verified |
+| Production build | latest verified `Deploy production` run [49570014349](https://github.com/Mr-M13/delnavazan/actions/runs/49570014349) serves `70bb7cd21114d2431f62c39b809a012031b6bb7e` with schema 63 and passing smoke; current `main` `ad43faecf34e` is newer and not yet recorded as deployed | verified deployment record — production behind current `main` until dispatched |
 | Required merge gates | Ruleset `Protect main` (id 25678884, active), strict up-to-date head, thread resolution required, five contexts: `PHP source contracts`, `Stripe runtime E2E`, `Post-intro runtime lifecycle`, `OAuth scope MariaDB regression`, `Booking stress runtime and fairness` | verified |
 | Schema | `DZN_PLATFORM_SCHEMA_VERSION` = `63`; migrations merged through `098_post_intro_slot_conflict` (with `097_meet_conference_occurrence_binding`, `094`–`096` direct-term renewal authority and `093` backfill) | verified |
 | Open PRs | #1100 renewal reminder boundary, #1129 direct-term reconciliation CI, #1131 Settings → Courses tab, #1132 Overview snapshot consolidation, #1133 notification allowlist, plus this worker-health PR; #1102 and #1106–#1128 are merged | verified (2026-12-15) |
@@ -304,7 +304,7 @@ Remaining confirmed or partial work, in priority order:
 
 | Work item | Evidence | Status |
 | --- | --- | --- |
-| Baseline reconciliation | `origin/main` = `1fff2e535459`; latest verified production deploy run [49570014349](https://github.com/Mr-M13/delnavazan/actions/runs/49570014349) serves `70bb7cd21114` (schema 63, smoke PASS); current main `1fff2e535459` is not yet deployed; #1119 (`54c54da`) corrected ATT-01 and deployed via run 49486548821; #1102 (`b8a0973b`) merged BK-01 | verified (production record) |
+| Baseline reconciliation | `origin/main` = `ad43faecf34e`; latest verified production deploy run [49570014349](https://github.com/Mr-M13/delnavazan/actions/runs/49570014349) serves `70bb7cd21114` (schema 63, smoke PASS); current main `ad43faecf34e` is not yet deployed; #1119 (`54c54da`) corrected ATT-01 and deployed via run 49486548821; #1102 (`b8a0973b`) merged BK-01 | verified (production record) |
 | OPS-01 worker inventory + health evidence | revised PR adds `WorkerHealthService` (30 recurring plugin hooks incl. portal retention; per-hook locked options; per-invocation active runs and token-bound completion/interruption; hard-stop abandonment reconciled to durable `worker_abandoned` failure evidence and active-run cap 32; callback completion separate from failure/skipped/explicit-success/unknown outcomes; required missing schedule vs disabled-with-retained-event vs intentionally disabled; bounded per-state index-compatible pending scans with sample-only truncated ages (allocation queue ordered by `next_attempt_at, lease_expires_at, id` and verified by MariaDB EXPLAIN/handler-count fixture); monthly statement worker explicit completed/no-op/skipped/failure outcome signals; delivery workers map failed/retryable batch counts to health; no migration); existing runtime scripts gain seeded life-cycle/mixed-state/truncation, allocation-plan and actual callback regressions plus cron coverage; local native PHP 8.3.35 `worker-health-unit.php`/`worker-health-contract.php` pass | IMPLEMENTED_UNVERIFIED — required CI and independent review pending; explicit unit/contract gate + AGENTS.md change split into a dedicated governance PR |
 | OPS-02 diagnostics consolidation | revised PR adds `jobs.workers` to `DiagnosticRegistry` with healthy/degraded/failed/not_configured mapping, missing-schedule/worker-failure/skipped/unknown-outcome attention, sample-only truncated age labels and unreadable-queue degradation; activation queue checks use repository lifecycle and bounded per-state probes | IMPLEMENTED_UNVERIFIED — required CI and independent review pending; governance gate split pending |
 | OPS-03 unified recovery workspace | not started; remains open | PARTIAL / not started |

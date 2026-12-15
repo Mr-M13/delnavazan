@@ -1,6 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Admin\View;
 
+use Delnavazan\Platform\Admin\Controller\CourseSettingsController;
 use Delnavazan\Platform\Admin\Controller\EnrolmentDeskController;
 use Delnavazan\Platform\Admin\Controller\EnrolmentWorkspaceController;
 use Delnavazan\Platform\Admin\Controller\Menu;
@@ -16,12 +17,12 @@ final class EnrolmentWorkspaceView {
     /** The owner execution card owns the primary action when it is rendered. */
     private static bool $executeAgreementRendered = false;
 
-    /** Catalogue-only staff see the offer, rendered once, on the shared panel. */
+    /** Catalogue-only staff can create an instrument here; the public offer lives in Settings → Courses. */
     public static function offerOnly(): void {
         echo '<div class="wrap dzn-enrolment"><h1>Enrolment · instruments</h1>';
         self::notices();
         if (self::canManageOffer()) self::createInstrumentPanel();
-        EnrolmentOverviewView::instruments();
+        echo '<p><a class="button" href="' . esc_url(admin_url('admin.php?page=' . CourseSettingsController::MENU_SLUG)) . '">Open Settings → Courses</a></p>';
         self::dialogScript();
         echo '</div>';
     }
@@ -29,7 +30,7 @@ final class EnrolmentWorkspaceView {
     /**
      * Creation surface and a pointer to the desk.
      *
-     * The queue, the snapshot, the public offer and the class history are one page now:
+     * The queue, the snapshot and the class history are one page now:
      * the Enrolment desk. Repeating them here would recreate the second Enrolment page this
      * screen exists to retire, so the page keeps only what it uniquely owns — the create
      * dialogs — and links to the desk for everything an operator reads or acts on.
@@ -57,7 +58,7 @@ final class EnrolmentWorkspaceView {
         if (current_user_can('dzn_manage_booking_request_coordination')) echo '<a class="button" href="' . esc_url(admin_url('admin.php?page=dzn-booking-request-coordination')) . '">Open Class admin</a>';
         echo '</div></header>';
 
-        echo '<section class="dzn-enrolment__section dzn-enrolment__pointer" aria-labelledby="dzn-desk-pointer-title"><div class="dzn-enrolment__section-head"><div><p class="dzn-eyebrow">One Enrolment page</p><h2 id="dzn-desk-pointer-title">Day-to-day work is on the Enrolment desk</h2><p>One row per person or progression — from the first request to the running term — with the snapshot at the top and the public offer and class history collapsed below it.</p></div></div>';
+        echo '<section class="dzn-enrolment__section dzn-enrolment__pointer" aria-labelledby="dzn-desk-pointer-title"><div class="dzn-enrolment__section-head"><div><p class="dzn-eyebrow">One Enrolment page</p><h2 id="dzn-desk-pointer-title">Day-to-day work is on the Enrolment desk</h2><p>One row per person or progression — from the first request to the running term — with the snapshot at the top and the class history collapsed below it.</p></div></div>';
         echo '<p><a class="button button-primary" href="' . esc_url(admin_url('admin.php?page=' . EnrolmentDeskController::PAGE)) . '">Open Enrolment desk</a>';
         if ($canIntros) echo ' <a class="button" href="' . esc_url(admin_url('admin.php?page=' . EnrolmentWorkspaceController::PAGE . '&view=insights')) . '">Conversion, survey and follow-up evidence</a>';
         echo ' <a class="button" href="' . esc_url(admin_url('admin.php?page=' . EnrolmentWorkspaceController::PAGE . '&view=reconciliation')) . '">Reconciliation report</a>';

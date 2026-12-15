@@ -66,6 +66,7 @@ foreach (array(
 ) as $needle => $message) {
     if (!str_contains($desk, $needle)) throw new RuntimeException($message . ': ' . $needle);
 }
+if (str_contains($desk, 'Offered instruments')) throw new RuntimeException('The Enrolment desk must not render the offered instruments panel.');
 if (str_contains($intro, '<nav class="nav-tab-wrapper dzn-enrolment__tabs"')) throw new RuntimeException('Enrolment must not render sub-tabs');
 if (str_contains($intro, '>Enrolled classes</a>')) throw new RuntimeException('The old Enrolled classes tab is still rendered');
 if (str_contains($intro, 'Enrolment administration')) throw new RuntimeException('The old Enrolment administration card text is still rendered');

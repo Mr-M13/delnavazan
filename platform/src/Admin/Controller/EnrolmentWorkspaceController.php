@@ -779,7 +779,8 @@ final class EnrolmentWorkspaceController {
     }
 
     private static function returnUrl(): string {
-        $args = array('page' => self::PAGE);
+        $returnPage = is_scalar($_POST['dzn_return_page'] ?? null) ? wp_unslash((string) $_POST['dzn_return_page']) : '';
+        $args = array('page' => $returnPage === 'dzn-courses' ? 'dzn-courses' : self::PAGE);
         foreach (array('view', 'request_id', 'class_id', 'q', 'stage', 'type', 'attention', 'when', 'teacher_id', 'student_id', 'course_id', 'term_id', 'date', 'action', 'dzn_modal') as $key) {
             $raw = $_GET[$key] ?? (in_array($key, array('request_id', 'class_id', 'dzn_modal'), true) ? ($_POST[$key] ?? null) : null);
             if (!is_scalar($raw)) continue;

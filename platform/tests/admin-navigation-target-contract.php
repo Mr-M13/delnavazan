@@ -29,10 +29,12 @@ foreach (array(
     "['Enrolment', 'dzn-enrolment-desk', Menu::ENROLMENT_WORKSPACE_CAP]",
     "['Finance', 'dzn-finance', Menu::FINANCE_WORKSPACE_CAP, ['tab' => 'payments']]",
     "'general' => ['General'", "'access' => ['Roles'",
+    "'courses' => ['Courses'", "['Courses', 'dzn-courses', 'dzn_manage_courses']",
     "'policy' => ['Policy'", "'notifications' => ['Notifications'",
     "'integrations' => ['Integrations'", "'diagnostics' => ['Diagnostics'",
     "'dzn-catalogue-workspace' => 'enrolment'",
 ) as $needle) $require(str_contains($shell, $needle), 'Missing current destination: ' . $needle);
+$require(str_contains($menu, "['Courses', CourseSettingsController::CAPABILITY, CourseSettingsController::MENU_SLUG"), 'Courses Settings route must be registered with its capability and slug');
 $require(str_contains($general, 'Backup and rollback'), 'General must own the read-only backup and rollback status card');
 $require(str_contains($general, 'Site information') && !str_contains($general, 'dzn-catalogue-workspace'), 'General must be simplified and must not own catalogue management');
 foreach (array('dzn-booking-requests','dzn-booking-request-coordination','dzn-enrolment','dzn-term','dzn-course','dzn-instrument','dzn-attendance-review','dzn-post-intro','dzn-recording-notices','dzn-core-dataset-readiness') as $slug) {

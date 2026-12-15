@@ -1,0 +1,134 @@
+name: Diagnose post-intro enrolment
+
+# Read-only diagnostic for a stuck post-intro enrolment recovery.
+#
+# The post-intro recovery surface has no authorised read-only production path
+# keyed by an Enrolment reference: corrective report modes all require the
+# booking-request reference (REQ-...), which is exactly what an incident like
+# "records removed, student still active" cannot supply. This workflow reports
+# the recorded states for one Enrolment (ENR reference) or one booking request
+# (numeric id): the historical lesson and occurrence, the continuation hold,
+# the offer, checkout, settlement and activation states, and the notification
+# and audit trail.
+#
+# It writes nothing: no backup, no confirm token, no attestation, no provider
+# call and no notification.
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full 40-char SHA of the reviewed diagnostic on main
+        type: string
+        required: true
+      commit_sha:
+        description: Full 40-char SHA of the build currently deployed to production
+        type: string
+        required: true
+      enrolment_reference:
+        description: Enrolment reference (for example ENR000018) or none
+        type: string
+        required: false
+      request_id:
+        description: Booking request numeric id (for example 56) or none
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: delnavazan-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  diagnose:
+    name: Diagnose one post-intro enrolment
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 15
+    steps:
+      - name: Require dispatch from main
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main ]] || { echo 'Run this diagnostic from main only.' >&2; exit 1; }
+
+      - name: Check out the reviewed diagnostic source
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.source_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate source and target
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          ENROLMENT_REFERENCE: ${{ inputs.enrolment_reference }}
+          REQUEST_ID: ${{ inputs.request_id }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Provide one full 40-character reviewed source SHA.' >&2; exit 1; }
+          [[ "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Provide one full 40-character deployed SHA.' >&2; exit 1; }
+          enrolment_ref="${ENROLMENT_REFERENCE:-none}"
+          request_id="${REQUEST_ID:-none}"
+          [[ "$enrolment_ref" =~ ^(ENR-?[0-9]{6}|none)$ ]] || { echo 'Enrolment reference must look like ENR000018 or none.' >&2; exit 1; }
+          [[ "$request_id" =~ ^([0-9]+|none)$ ]] || { echo 'Request id must be numeric or none.' >&2; exit 1; }
+          [[ "$enrolment_ref" != 'none' || "$request_id" != 'none' ]] || { echo 'Provide an enrolment reference or a request id.' >&2; exit 1; }
+          git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
+          git merge-base --is-ancestor "$SOURCE_SHA" origin/main \
+            || { echo 'The reviewed source SHA must be a commit on main.' >&2; exit 1; }
+          git merge-base --is-ancestor "$COMMIT_SHA" origin/main \
+            || { echo 'The deployed SHA must be a commit on main.' >&2; exit 1; }
+          bash deployment/qa/diagnose-post-intro-enrolment-contract.sh
+
+      - name: Configure pinned production SSH access
+        shell: bash
+        env:
+          PRODUCTION_SSH_PRIVATE_KEY: ${{ secrets.PRODUCTION_SSH_PRIVATE_KEY }}
+          PRODUCTION_KNOWN_HOSTS: ${{ secrets.PRODUCTION_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          [[ -n "$PRODUCTION_SSH_PRIVATE_KEY" && -n "$PRODUCTION_KNOWN_HOSTS" ]] || { echo 'Production SSH secrets are not configured in the protected environment.' >&2; exit 1; }
+          grep -Eq '^cp119\.hosting-cloud\.net[[:space:]]+ssh-(ed25519|rsa|ecdsa)' <<<"$PRODUCTION_KNOWN_HOSTS" || { echo 'Known-hosts secret must pin cp119.hosting-cloud.net.' >&2; exit 1; }
+          install -m 700 -d "$HOME/.ssh"
+          install -m 600 /dev/null "$HOME/.ssh/id_production"
+          printf '%s\n' "$PRODUCTION_SSH_PRIVATE_KEY" > "$HOME/.ssh/id_production"
+          printf '%s\n' "$PRODUCTION_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          ssh-keygen -y -f "$HOME/.ssh/id_production" >/dev/null
+          cat >> "$HOME/.ssh/config" <<'EOF'
+          Host cp119.hosting-cloud.net
+            UserKnownHostsFile ~/.ssh/known_hosts
+            StrictHostKeyChecking yes
+            IdentityFile ~/.ssh/id_production
+            IdentitiesOnly yes
+            BatchMode yes
+          EOF
+          chmod 600 "$HOME/.ssh/config"
+
+      - name: Run the read-only diagnostic
+        shell: bash
+        env:
+          PRODUCTION_SSH_USER: ${{ secrets.PRODUCTION_SSH_USER }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          ENROLMENT_REFERENCE: ${{ inputs.enrolment_reference }}
+          REQUEST_ID: ${{ inputs.request_id }}
+        run: |
+          set -Eeuo pipefail
+          [[ -n "$PRODUCTION_SSH_USER" ]] || { echo 'Production SSH user is not configured.' >&2; exit 1; }
+          enrolment_ref="${ENROLMENT_REFERENCE:-none}"
+          request_id="${REQUEST_ID:-none}"
+          bash deployment/qa/diagnose-post-intro-enrolment.sh "$COMMIT_SHA" "$enrolment_ref" "$request_id" \
+            | tee "$RUNNER_TEMP/diagnose-post-intro-enrolment.json"
+          jq -e '.read_only == true' "$RUNNER_TEMP/diagnose-post-intro-enrolment.json" >/dev/null
+
+      - name: Preserve diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-post-intro-enrolment-${{ inputs.commit_sha }}
+          path: ${{ runner.temp }}/diagnose-post-intro-enrolment.json
+          if-no-files-found: warn
+          retention-days: 30

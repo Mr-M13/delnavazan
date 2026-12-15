@@ -807,6 +807,7 @@ $preparations->recordTeacherOutcome($noAvailBooking['confirmation'], $teacherId,
 $noAvailPrep = $repository->preparationByBooking($noAvailBooking['request']);
 dzn_pia_assert($noAvailPrep !== null && (string) $noAvailPrep->state === 'exception', 'missing availability must become an explicit exception');
 dzn_pia_assert((string) $noAvailPrep->exception_code === 'teacher_unavailable', 'missing availability must be teacher_unavailable, got ' . (string) $noAvailPrep->exception_code);
+dzn_pia_assert(str_contains((string) $noAvailPrep->exception_detail, 'weekly slot') && str_contains((string) $noAvailPrep->exception_detail, 'Teacher #' . $teacherId) && str_contains((string) $noAvailPrep->exception_detail, 'outside published availability'), 'teacher_unavailable must name the weekly slot, the Teacher and the availability gap, got ' . (string) $noAvailPrep->exception_detail);
 dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_student_notifications WHERE delivery_id=%d AND notification_kind='post_intro_invitation'", (int) $noAvailBooking['delivery'])) === 0, 'missing availability must not invite payment');
 wp_set_current_user($teacherUser);
 $matchCaught = null;

@@ -501,4 +501,31 @@ $assert(str_contains($lessonAuthority, 'createStandard(int $termId,int $expected
 $assert(str_contains($lessonAuthority, '($canonicalSequence!==null&&$canonicalSequence>=1)?$canonicalSequence:count($lessons)+1'), 'an explicit canonical sequence must override the count-derived fallback');
 $assert(str_contains($activation, ",\n                    \$sequence\n                );"), 'the activation loop must pass its sequence as the explicit canonical sequence');
 
+// 18. A capacity/availability refusal carries a structured, single-line operator explanation next to
+// its machine-readable code, without changing the code any existing catch site compares.
+$capacityConflict = $read('platform/src/Core/Application/ContinuationCapacityConflictException.php');
+$occupancyRead = $read('platform/src/Core/Application/CanonicalTeacherOccupancyReadService.php');
+$commercialAuthority = $read('platform/src/Core/Application/CommercialCapacityAuthority.php');
+$contains($capacityConflict, array(
+    'final class ContinuationCapacityConflictException extends \InvalidArgumentException',
+    'public function detail(): string',
+    'mb_substr',
+    'parent::__construct($code)',
+), 'the structured conflict exception must extend InvalidArgumentException and expose a single-line detail');
+$assert(str_contains($preparation, 'instanceof ContinuationCapacityConflictException') && str_contains($preparation, '$error->detail()'), 'the preparation must surface the structured conflict detail, not discard it');
+$assert(str_contains($preparation, 'ContinuationCapacityConflictException') && str_contains($preparation, 'new ContinuationCapacityConflictException'), 'the slot-availability refusal must be raised through the structured exception');
+$contains($occupancyRead, array("'kind'=>'booking_confirmation'", "'kind'=>'lesson'"), 'committed occupancy must carry the source kind so a conflict can be named');
+$assert(str_contains($commercialAuthority, 'public static function conflictingClaims'), 'the commercial authority must expose the blocking interval rows, not only a count');
+$contains($continuationService, array(
+    'new ContinuationCapacityConflictException(\'teacher_slot_conflict\'',
+    'function slotConflict(',
+    'function slotLabel(',
+    'function utcShort(',
+    'conflictingClaims(',
+    'continuation reservation #',
+    'paid claim #',
+    'confirmed intro booking #',
+), 'the canonical continuation must name exactly what occupies a conflicted slot');
+$assert(str_contains($continuationService, 'overlappingEffectiveReservations') && str_contains($continuationService, "'teacher_slot_conflict'"), 'the reservation capacity check must remain explicit');
+
 echo "Post-intro enrolment automation contract passed.\n";

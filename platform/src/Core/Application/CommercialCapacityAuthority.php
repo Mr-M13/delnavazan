@@ -53,6 +53,28 @@ final class CommercialCapacityAuthority {
     }
 
     /**
+     * The ACTIVE, PROTECTED, other-commitment intervals blocking this exact Teacher interval
+     * (diagnostic). Mirrors `conflictingClaimCount` but returns the blocking interval rows so the
+     * caller can name exactly which paid claim occupies the slot. Integrity failures still throw
+     * `commercial_capacity_integrity_conflict` before any row is trusted.
+     *
+     * @return list<object>
+     */
+    public static function conflictingClaims(int $teacherId,string $startsAt,string $occupiedEnd,int $excludeIntervalId=0,?CommercialCapacityRepository $repository=null):array{
+        $repository??=new CommercialCapacityRepository();
+        $blocking=array();
+        foreach($repository->overlappingIntervals($teacherId,$startsAt,$occupiedEnd,$excludeIntervalId) as $interval){
+            $claim=$repository->claim((int)$interval->claim_id);
+            $siblings=$repository->intervals((int)$interval->claim_id);
+            if(!$claim||!CommercialValidator::claimValid($claim,$siblings))throw new \InvalidArgumentException('commercial_capacity_integrity_conflict');
+            if((string)$claim->state!=='active')continue;
+            if((string)$interval->state!=='protected')continue;
+            $blocking[]=$interval;
+        }
+        return $blocking;
+    }
+
+    /**
      * The protected interval that authorises this exact canonical occurrence, if any.
      *
      * Candidates are matched structurally by Term and canonical session sequence. Exactly one

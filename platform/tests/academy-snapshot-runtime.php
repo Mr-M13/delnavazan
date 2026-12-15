@@ -1248,6 +1248,48 @@ dzn_snapshot_assert($confirmExisting === null, 'a confirmation version advance m
 dzn_snapshot_assert($confirmRows === 0, 'a refused confirmation race must leave no new conference row');
 dzn_snapshot_assert($confirmPointerAfter === $confirmPointerBefore, 'a refused confirmation race must leave the pointer untouched');
 
+// A failed selection confirmation read must defer; when the locked read recovers, an existing
+// conference stamped for an earlier confirmation version must not be returned.
+class DznSnapshotFailOnceRepository extends \Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceRepository {
+    public int $confirmationReads = 0;
+    public function bookingConfirmation(int $id, bool $lock = false): ?object {
+        $this->confirmationReads++;
+        if ($this->confirmationReads === 1) return null;
+        return parent::bookingConfirmation($id, $lock);
+    }
+}
+$staleStampName = 'conferenceRecords/stale-stamp-' . bin2hex(random_bytes(6));
+$staleStampProvider = array(
+    'name' => $staleStampName,
+    'startTime' => gmdate('c', $staleStart - 60),
+    'endTime' => gmdate('c', $staleStart + 2100),
+);
+$staleStampRowId = dzn_snapshot_insert('meet_conference_records', array(
+    'uid' => dzn_snapshot_uid('record'),
+    'classroom_id' => (int) $staleRow->id,
+    'conference_record_name' => $staleStampName,
+    'space_name' => null,
+    'start_time' => gmdate('Y-m-d H:i:s', $staleStart - 60),
+    'end_time' => gmdate('Y-m-d H:i:s', $staleStart + 2100),
+    'recording_expected' => 0,
+    'confirmation_version' => 1,
+    'discovered_at' => gmdate('Y-m-d H:i:s'),
+    'created_at' => gmdate('Y-m-d H:i:s'),
+));
+$lockedConfirmationVersion = (int) $wpdb->get_var($wpdb->prepare("SELECT version FROM {$p}booking_request_confirmations WHERE id=%d", (int) $staleRow->booking_confirmation_id));
+$failOnce = new DznSnapshotFailOnceRepository();
+$failService = new \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetRecordingService($failOnce);
+$failSelection = $failService->selectRecord(array($staleStampProvider), $staleSnapshot);
+$failPointerBefore = (string) $wpdb->get_var($wpdb->prepare("SELECT conference_record_name FROM {$p}meet_classrooms WHERE id=%d", (int) $staleRow->id));
+$failPublication = $failService->upsertConferenceRecord($staleSnapshot, $staleStampProvider, $lockedConfirmationVersion);
+$failPointerAfter = (string) $wpdb->get_var($wpdb->prepare("SELECT conference_record_name FROM {$p}meet_classrooms WHERE id=%d", (int) $staleRow->id));
+$staleStampAfter = (int) $wpdb->get_var($wpdb->prepare("SELECT confirmation_version FROM {$p}meet_conference_records WHERE id=%d", (int) $staleStampRowId));
+dzn_snapshot_assert($failSelection === null, 'a failed selection confirmation read must defer instead of using the never-rescheduled path');
+dzn_snapshot_assert($failOnce->confirmationReads >= 2, 'the locked confirmation read must run after selection recovers');
+dzn_snapshot_assert($failPublication === null, 'a recovered locked read must not return an existing conference stamped for an earlier occurrence');
+dzn_snapshot_assert($failPointerAfter === $failPointerBefore, 'a refused stale existing conference must leave the pointer untouched');
+dzn_snapshot_assert($staleStampAfter === 1, 'a refused stale existing conference must keep its stored stamp unchanged');
+
 // A failed transaction start must occur before any insert or pointer write.
 class DznSnapshotStartFailureRecordingService extends \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetRecordingService {
     protected function beginPublication(): void { throw new \RuntimeException('meet_txn_start_failed'); }

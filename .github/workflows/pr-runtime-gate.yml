@@ -181,6 +181,8 @@ jobs:
           php platform/tests/student-occupancy-authority-contract.php
           php platform/tests/coordination-blocker-assessment-unit.php
           php platform/tests/coordination-command-centre-contract.php
+          php platform/tests/waiting-list-contract.php
+          php platform/tests/waiting-list-unit.php
           php platform/tests/confirmed-intro-cancellation-contract.php
           php platform/tests/intro-cancellation-releases-hold-contract.php
           php platform/tests/booking-upcoming-classes-contract.php

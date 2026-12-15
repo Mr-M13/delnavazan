@@ -34,13 +34,12 @@ final class BookingAllocationService {
     public const LEAD_TIME_REFERRAL_REASON='requested_time_inside_lead_time';
     /**
      * Terminal no-match referrals that retire the request to the waiting list automatically.
-     * Retryable reasons (`requested_time_inside_lead_time`, `legacy_delivery_requires_review`)
-     * are deliberately excluded: a Student can still choose a later time for those.
-     * The submission-time `no_viable_teacher` referral is also excluded: it is the existing
-     * manual-coordination intake (the referral opens a Coordination Case for an Administrator),
-     * and that request can still be retired manually from the coordination list.
+     * Only `terminal_offer_window_closed` (the T−1h projection-buffer terminal gate) retires
+     * automatically. The other referrals keep the existing manual-coordination intake so a
+     * declined/exhausted/unavailable request stays open for an Administrator, and can still be
+     * retired manually from the coordination list.
      */
-    private const AUTO_RETIRE_REFERRAL_REASONS=array('candidates_exhausted','terminal_offer_window_closed','teacher_became_unavailable');
+    private const AUTO_RETIRE_REFERRAL_REASONS=array('terminal_offer_window_closed');
     private BookingTeacherOccupancyReadService $occupancy;
     private BookingTeacherWorkloadService $workload;
     private TeacherBookingPriorityService $priorities;

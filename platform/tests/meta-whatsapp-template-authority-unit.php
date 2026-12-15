@@ -11,7 +11,7 @@ use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateAuthority
 use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateRegistry;
 
 $definitions=MetaWhatsAppTemplateRegistry::definitions();
-if(count($definitions)!==20)throw new RuntimeException('the reviewed contract must hold ten events in two locales');
+if(count($definitions)!==24)throw new RuntimeException('the reviewed contract must hold twelve events in two locales');
 $evidence=array();foreach($definitions as $d)$evidence[$d['name'].'|'.$d['language']]=array('status'=>'APPROVED','parameter_count'=>count($d['variable_order']),'category'=>$d['category'],'verified_at'=>'2026-12-10 00:00:00');
 $authority=new MetaWhatsAppTemplateAuthority();$authority->store($evidence);
 foreach(MetaWhatsAppTemplateRegistry::allowlist() as $eventKey){

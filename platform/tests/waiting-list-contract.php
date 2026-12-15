@@ -65,12 +65,11 @@ $reasonSet = '';
 if (preg_match('/AUTO_RETIRE_REFERRAL_REASONS\s*=\s*array\(([^)]*)\)/', $allocation, $m) === 1) {
     $reasonSet = (string) $m[1];
 }
-foreach (array('candidates_exhausted', 'terminal_offer_window_closed', 'teacher_became_unavailable') as $reason) {
-    $fail('terminal reason ' . $reason . ' is in the auto-retire set', str_contains($reasonSet, "'" . $reason . "'"));
+$fail('terminal reason terminal_offer_window_closed is in the auto-retire set', str_contains($reasonSet, "'terminal_offer_window_closed'"));
+foreach (array('no_viable_teacher', 'candidates_exhausted', 'teacher_became_unavailable', 'requested_time_inside_lead_time', 'legacy_delivery_requires_review') as $reason) {
+    $fail('manual-coordination reason ' . $reason . ' is kept out of the auto-retire set', !str_contains($reasonSet, "'" . $reason . "'"));
 }
-$fail('submission-time no_viable_teacher keeps the manual-coordination intake path', !str_contains($reasonSet, "'no_viable_teacher'"));
-$fail('retryable lead-time referral is kept out of the terminal set', !str_contains($reasonSet, "'requested_time_inside_lead_time'") && str_contains($allocation, 'requested_time_inside_lead_time'));
-$fail('retryable legacy-delivery referral is kept out of the terminal set', !str_contains($reasonSet, "'legacy_delivery_requires_review'"));
+$fail('retryable lead-time referral is still handled by allocation', str_contains($allocation, 'requested_time_inside_lead_time'));
 
 /* 4. The guard invariant: awaiting rows keep excluding waiting_list; waiting rows select it. */
 $read = $src('src/Core/Application/AcademyTabReadService.php');

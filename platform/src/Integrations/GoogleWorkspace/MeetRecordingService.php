@@ -12,7 +12,7 @@ use Delnavazan\Platform\Core\Support\Identifier;
  *   spaces.get → conferenceRecords.list → recordings.list → Drive files.get.
  * It never starts a second recorder, never injects into the Meet UI and never rewrites sharing.
  */
-final class MeetRecordingService {
+class MeetRecordingService {
     private const END_GRACE_SECONDS=1800;
     private const PROCESSING_GRACE_SECONDS=7200;
     /** A recording that ended this long before the last participant left was cut short. */
@@ -41,9 +41,23 @@ final class MeetRecordingService {
         $code=GoogleWorkspaceClassroomRule::meetingCode((string)$references['join_uri_reference']);
         $records=$this->api->listConferenceRecords($code);
         if($records['status']<200||$records['status']>=300)return array('reconciled'=>false,'reason'=>'conference_records_unavailable','response'=>$records);
-        $selected=$this->selectRecord((array)($records['body']['conferenceRecords']??array()),$classroom);
+        $confirmationId=(int)($classroom->booking_confirmation_id??0);
+        $selectionConfirmation=null;
+        $selectionHistory=array('recorded'=>false,'complete'=>true,'starts'=>array());
+        $selectionConfirmationVersion=0;
+        if($confirmationId>0){
+            $selectionConfirmation=$this->readConfirmation($confirmationId);
+            if(!$selectionConfirmation)return array('reconciled'=>false,'reason'=>'occurrence_binding_unavailable');
+            $selectionHistory=$this->repository->introRescheduleHistory((int)($selectionConfirmation->booking_request_id??0));
+            if((bool)($selectionHistory['recorded']??false)&&!(bool)($selectionHistory['complete']??true)){
+                return array('reconciled'=>false,'reason'=>'occurrence_binding_unavailable');
+            }
+            $selectionConfirmationVersion=(int)($selectionConfirmation->version??0);
+        }
+        $selected=$this->selectRecord((array)($records['body']['conferenceRecords']??array()),$classroom,$selectionConfirmation,$selectionHistory);
         if($selected===null)return $this->handleMissingRecord($classroom);
-        $record=$this->upsertConferenceRecord($classroom,$selected);
+        $record=$this->upsertConferenceRecord($classroom,$selected,$selectionConfirmationVersion);
+        if($record===null)return array('reconciled'=>false,'reason'=>'occurrence_binding_unavailable');
         $recordings=$this->api->listRecordings((string)$record->conference_record_name);
         $artifacts=array();
         if($recordings['status']>=200&&$recordings['status']<300){
@@ -62,8 +76,26 @@ final class MeetRecordingService {
     }
 
     // ---- Reconciliation --------------------------------------------------------------------
-    private function selectRecord(array $records,object $classroom):?array{
+    public function selectRecord(array $records,object $classroom,?object $confirmation=null,?array $history=null):?array{
         $lessonStart=(int)strtotime((string)$classroom->starts_at_utc.' UTC');
+        $confirmationId=(int)($classroom->booking_confirmation_id??0);
+        if($confirmationId>0){
+            if(!$confirmation){
+                $confirmation=$this->readConfirmation($confirmationId);
+                if(!$confirmation)return null;
+                $history=null;
+            }
+            if($history===null)$history=$this->repository->introRescheduleHistory((int)($confirmation->booking_request_id??0));
+        }else{
+            $history??=array('recorded'=>false,'complete'=>true,'starts'=>array());
+        }
+        $confirmationVersion=$confirmation?(int)($confirmation->version??0):0;
+        $recorded=(bool)($history['recorded']??false);
+        $complete=(bool)($history['complete']??true);
+        $previousStarts=(array)($history['starts']??array());
+        // A recorded reschedule with unreadable history, or an unknown confirmation
+        // version, cannot distinguish the current occurrence from an earlier one.
+        if($recorded&&(!$complete||$confirmationVersion<1))return null;
         $best=null;$bestDistance=PHP_INT_MAX;
         foreach($records as $record){
             if(!is_array($record))continue;
@@ -72,26 +104,95 @@ final class MeetRecordingService {
             $distance=abs((int)strtotime($start.' UTC')-$lessonStart);
             // A conference record more than 12 hours away cannot belong to this occurrence.
             if($distance>12*3600)continue;
+            if($recorded){
+                $name=GoogleWorkspaceClassroomRule::conferenceRecordName((string)($record['name']??''));
+                $existing=$name!==''?$this->repository->conferenceRecordByName($name):null;
+                if($existing){
+                    // A stored record is eligible only when it was stamped for this occurrence.
+                    if((int)($existing->confirmation_version??0)!==$confirmationVersion)continue;
+                }elseif(IntroAttendanceEvidenceService::stampOccurrenceVersion($classroom,$start,$previousStarts,$confirmationVersion,true,$complete)<1){
+                    continue;
+                }
+            }
             if($distance<$bestDistance){$best=$record;$bestDistance=$distance;}
         }
         return $best;
     }
 
-    private function upsertConferenceRecord(object $classroom,array $record):object{
-        $name=GoogleWorkspaceClassroomRule::conferenceRecordName((string)($record['name']??''));
-        $existing=$this->repository->conferenceRecordByName($name);
-        if($existing)return $existing;
-        $start=GoogleWorkspaceClassroomRule::fromRfc3339((string)($record['startTime']??''));
-        $end=GoogleWorkspaceClassroomRule::fromRfc3339((string)($record['endTime']??''));
-        $id=$this->repository->insertConferenceRecord(array(
-            'uid'=>Identifier::uid(),'classroom_id'=>(int)$classroom->id,'conference_record_name'=>$name,
-            'space_name'=>$record['space']??null,'start_time'=>$start,'end_time'=>$end,
-            'recording_expected'=>(string)$classroom->recording_state==='configured'?1:0,
-            'discovered_at'=>gmdate('Y-m-d H:i:s'),'created_at'=>gmdate('Y-m-d H:i:s'),
-        ));
-        $this->repository->updateClassroom((int)$classroom->id,array('conference_record_name'=>$name,'updated_at'=>gmdate('Y-m-d H:i:s')),array('id'=>(int)$classroom->id));
+    public function upsertConferenceRecord(object $classroom,array $record,int $expectedConfirmationVersion=0):?object{
+        // Publication owns one transaction: it locks the classroom and the canonical booking
+        // confirmation, validates them against the selection snapshot, and only then returns an
+        // existing row or writes the new row plus the guarded classroom pointer.
+        try{$this->beginPublication();}catch(\Throwable $error){return null;}
+        try{
+            $current=$this->repository->classroom((int)$classroom->id,true);
+            if(!$current
+                ||(int)$current->version!==(int)$classroom->version
+                ||(string)$current->starts_at_utc!==(string)$classroom->starts_at_utc
+                ||(string)$current->ends_at_utc!==(string)$classroom->ends_at_utc){
+                $this->repository->rollback();
+                return null;
+            }
+            $classroom=$current;
+            $confirmationId=(int)($classroom->booking_confirmation_id??0);
+            $confirmation=$confirmationId>0?$this->readConfirmation($confirmationId,true):null;
+            if($confirmationId>0&&!$confirmation){$this->repository->rollback();return null;}
+            $confirmationVersion=$confirmation?(int)($confirmation->version??0):0;
+            if($expectedConfirmationVersion>0&&$confirmationVersion!==$expectedConfirmationVersion){
+                $this->repository->rollback();
+                return null;
+            }
+            $name=GoogleWorkspaceClassroomRule::conferenceRecordName((string)($record['name']??''));
+            $history=$confirmation?$this->repository->introRescheduleHistory((int)($confirmation->booking_request_id??0)):array('recorded'=>false,'complete'=>true,'starts'=>array());
+            $recorded=(bool)($history['recorded']??false);
+            $complete=(bool)($history['complete']??true);
+            // An unreadable binding check must defer publication before any row is written; a
+            // retry after the audit store recovers can then bind the same conference correctly.
+            if($recorded&&!$complete){$this->repository->rollback();return null;}
+            $existing=$this->repository->conferenceRecordByName($name);
+            if($existing){
+                // After a reschedule an existing conference may be returned only when its durable
+                // stamp belongs to the confirmation version locked for this publication.
+                if($recorded&&(int)($existing->confirmation_version??0)!==$confirmationVersion){
+                    $this->repository->rollback();
+                    return null;
+                }
+                $this->repository->commit();
+                return $existing;
+            }
+            $start=GoogleWorkspaceClassroomRule::fromRfc3339((string)($record['startTime']??''));
+            $end=GoogleWorkspaceClassroomRule::fromRfc3339((string)($record['endTime']??''));
+            $previousStarts=(array)($history['starts']??array());
+            $occurrenceVersion=0;
+            if($start!==null){
+                $occurrenceVersion=IntroAttendanceEvidenceService::stampOccurrenceVersion($classroom,$start,$previousStarts,$confirmationVersion,$recorded,$complete);
+            }
+            $id=$this->repository->insertConferenceRecord(array(
+                'uid'=>Identifier::uid(),'classroom_id'=>(int)$classroom->id,'conference_record_name'=>$name,
+                'space_name'=>$record['space']??null,'start_time'=>$start,'end_time'=>$end,
+                'recording_expected'=>(string)$classroom->recording_state==='configured'?1:0,
+                'confirmation_version'=>$occurrenceVersion>0?$occurrenceVersion:null,
+                'discovered_at'=>gmdate('Y-m-d H:i:s'),'created_at'=>gmdate('Y-m-d H:i:s'),
+            ));
+            $this->beforePointerUpdate($classroom);
+            $updated=$this->repository->updateClassroom((int)$classroom->id,array('conference_record_name'=>$name,'updated_at'=>gmdate('Y-m-d H:i:s')),array('version'=>(int)$classroom->version));
+            if($updated!==1){$this->repository->rollback();return null;}
+            $this->repository->commit();
+        }catch(\Throwable $error){
+            $this->repository->rollback();
+            throw $error;
+        }
         return $this->repository->conferenceRecordByName($name)?:(object)array('id'=>$id,'conference_record_name'=>$name);
     }
+
+    /** Test seam for an unreadable confirmation snapshot; production reads the repository. */
+    protected function readConfirmation(int $confirmationId,bool $lock=false):?object{return $this->repository->bookingConfirmation($confirmationId,$lock);}
+
+    /** Checked transaction start; a failed start throws before any publication write. */
+    protected function beginPublication():void{$this->repository->begin();}
+
+    /** Test seam for the interleaving between the conference insert and the classroom pointer update. */
+    protected function beforePointerUpdate(object $classroom):void{}
 
     private function upsertRecording(object $classroom,object $record,array $recording):array{
         $name=GoogleWorkspaceClassroomRule::recordingName((string)($recording['name']??''));

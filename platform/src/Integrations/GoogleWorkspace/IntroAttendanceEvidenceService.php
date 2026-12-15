@@ -31,38 +31,43 @@ final class IntroAttendanceEvidenceService {
      * @return list<object>
      */
     public function recordsForOccurrence(object $classroom,object $confirmation):array{
+        $history=$this->repository->introRescheduleHistory((int)($confirmation->booking_request_id??0));
         return self::bindConferenceRecords(
             $this->repository->conferenceRecordsForClassroom((int)$classroom->id),
             (string)$confirmation->starts_at_utc,
             (string)$confirmation->ends_at_utc,
-            $this->repository->introRescheduleStarts((int)($confirmation->booking_request_id??0))
+            $history['starts'],
+            (int)($confirmation->version??0),
+            (bool)$history['recorded'],
+            (bool)$history['complete']
         );
     }
 
     /**
-     * Bind provider conference records to one occurrence without trusting nearest-time alone.
+     * Bind provider conference records to one occurrence using the durable confirmation version
+     * stamped when the record was first discovered.
      *
-     * Without a reschedule every retained record remains available and presence is clipped by
-     * the canonical occurrence window. After a reschedule a record must start no more than two
-     * minutes before the current occurrence and no later than 30 minutes after its end, and be
-     * strictly nearer the current start than any recorded previous start; an equal distance or
-     * an early start is ambiguous and is dropped.
+     * Without a reschedule every retained record remains available and presence is clipped by the
+     * canonical occurrence window. After a reschedule only a record whose stamped
+     * `confirmation_version` equals the current confirmation version is eligible; a legacy,
+     * missing or stale stamp is ambiguous and stays unbound. A recorded reschedule with an
+     * incomplete or unreadable history also binds nothing.
      *
      * @param list<object> $records
      * @param list<int> $previousStarts
      * @return list<object>
      */
-    public static function bindConferenceRecords(array $records,string $startUtc,string $endUtc,array $previousStarts=array()):array{
+    public static function bindConferenceRecords(array $records,string $startUtc,string $endUtc,array $previousStarts=array(),int $confirmationVersion=0,bool $rescheduleRecorded=false,bool $historyComplete=true):array{
         $start=(int)strtotime($startUtc.' UTC');
         $end=(int)strtotime($endUtc.' UTC');
         if($start<1||$end<=$start)return array();
-        $windowStart=$start-120;
-        $windowEnd=$end+1800;
         $previous=array();
         foreach($previousStarts as $candidate){
             $candidate=(int)$candidate;
             if($candidate>0)$previous[$candidate]=$candidate;
         }
+        if($rescheduleRecorded&&(!$historyComplete||$previous===array()))return array();
+        if($previous!==array()&&self::occurrenceWindowsOverlap($start,$end,$previous))return array();
         $bound=array();
         foreach($records as $record){
             if(trim((string)($record->start_time??''))===''||trim((string)($record->end_time??''))==='')continue;
@@ -70,15 +75,61 @@ final class IntroAttendanceEvidenceService {
                 $bound[]=$record;
                 continue;
             }
-            $at=(int)strtotime((string)$record->start_time.' UTC');
-            if($at<$windowStart||$at>$windowEnd)continue;
-            $currentDistance=abs($at-$start);
-            $nearestPrevious=PHP_INT_MAX;
-            foreach($previous as $candidate)$nearestPrevious=min($nearestPrevious,abs($at-$candidate));
-            if($currentDistance>=$nearestPrevious)continue;
+            if($confirmationVersion<1)continue;
+            if((int)($record->confirmation_version??0)!==$confirmationVersion)continue;
             $bound[]=$record;
         }
         return $bound;
+    }
+
+    /**
+     * Stamp a newly discovered record with the confirmation version only when attribution is
+     * confident: the provider start is inside the current occurrence window, and after a
+     * reschedule it is strictly nearer the current start than every recorded previous start.
+     * A zero result means unbound and must be stored as NULL.
+     *
+     * @param list<int> $previousStarts
+     */
+    public static function stampOccurrenceVersion(object $classroom,string $recordStartUtc,array $previousStarts,int $confirmationVersion,bool $rescheduleRecorded=false,bool $historyComplete=true):int{
+        if($confirmationVersion<1)return 0;
+        $current=(int)strtotime((string)($classroom->starts_at_utc??'').' UTC');
+        $end=(int)strtotime((string)($classroom->ends_at_utc??'').' UTC');
+        $at=(int)strtotime($recordStartUtc.' UTC');
+        if($current<1||$end<=$current||$at<1)return 0;
+        if($at<$current-120||$at>$end+1800)return 0;
+        $previous=array();
+        foreach($previousStarts as $candidate){
+            $candidate=(int)$candidate;
+            if($candidate>0)$previous[$candidate]=$candidate;
+        }
+        if($rescheduleRecorded&&(!$historyComplete||$previous===array()))return 0;
+        if($previous!==array()){
+            if(self::occurrenceWindowsOverlap($current,$end,$previous))return 0;
+            $nearest=PHP_INT_MAX;
+            foreach($previous as $candidate)$nearest=min($nearest,abs($at-$candidate));
+            if($nearest!==PHP_INT_MAX&&abs($at-$current)>=$nearest)return 0;
+        }
+        return $confirmationVersion;
+    }
+
+    /**
+     * Two occurrences share a discovery window when either actual conference window could
+     * contain the other's evidence. Such windows are ambiguous without a provider occurrence id.
+     *
+     * @param list<int> $previousStarts
+     */
+    private static function occurrenceWindowsOverlap(int $start,int $end,array $previousStarts):bool{
+        $duration=$end-$start;
+        $currentStart=$start-120;
+        $currentEnd=$end+1800;
+        foreach($previousStarts as $candidate){
+            $candidate=(int)$candidate;
+            if($candidate<1)continue;
+            $previousStart=$candidate-120;
+            $previousEnd=$candidate+$duration+1800;
+            if($previousStart<=$currentEnd&&$previousEnd>=$currentStart)return true;
+        }
+        return false;
     }
 
     /**
@@ -222,7 +273,7 @@ final class IntroAttendanceEvidenceService {
         $p=$wpdb->prefix.'dzn_';
         $in=implode(',',array_fill(0,count($ids),'%d'));
         $confirmations=$wpdb->get_results($wpdb->prepare(
-            "SELECT id,booking_request_id,starts_at_utc,ends_at_utc,state
+            "SELECT id,booking_request_id,starts_at_utc,ends_at_utc,state,version
                FROM {$p}booking_request_confirmations
               WHERE id IN ({$in})",
             ...array_values($ids)
@@ -236,7 +287,7 @@ final class IntroAttendanceEvidenceService {
             $confirmationsById[(int)$confirmation->id]=$confirmation;
             $requestIds[(int)$confirmation->booking_request_id]=(int)$confirmation->booking_request_id;
         }
-        $previousStarts=$this->rescheduleStartsByRequest(array_values($requestIds));
+        $histories=$this->rescheduleHistoriesByRequest(array_values($requestIds));
         $in=implode(',',array_fill(0,count($confirmationsById),'%d'));
         $classrooms=$wpdb->get_results($wpdb->prepare(
             "SELECT *
@@ -284,11 +335,15 @@ final class IntroAttendanceEvidenceService {
             if(!$classroom)continue;
             if((string)$classroom->starts_at_utc!==(string)$confirmation->starts_at_utc)continue;
             if((string)$classroom->ends_at_utc!==(string)$confirmation->ends_at_utc)continue;
+            $history=$histories[(int)$confirmation->booking_request_id]??array('recorded'=>false,'complete'=>true,'starts'=>array());
             $bound=self::bindConferenceRecords(
                 $recordsByClassroom[(int)$classroom->id]??array(),
                 (string)$confirmation->starts_at_utc,
                 (string)$confirmation->ends_at_utc,
-                $previousStarts[(int)$confirmation->booking_request_id]??array()
+                $history['starts'],
+                (int)($confirmation->version??0),
+                (bool)$history['recorded'],
+                (bool)$history['complete']
             );
             if($bound===array())continue;
             $boundByConfirmation[$confirmationId]=$bound;
@@ -353,18 +408,15 @@ final class IntroAttendanceEvidenceService {
     }
 
     /**
-     * Previous occurrence starts by booking request, read from reschedule audit evidence.
+     * Reschedule history by booking request, including completeness of every audit row.
      *
      * @param list<int> $requestIds
-     * @return array<int,list<int>>
+     * @return array<int,array{recorded:bool,complete:bool,starts:list<int>}>
      */
-    private function rescheduleStartsByRequest(array $requestIds):array{
+    private function rescheduleHistoriesByRequest(array $requestIds):array{
         global $wpdb;
         $ids=array();
-        foreach($requestIds as $id){
-            $id=(int)$id;
-            if($id>0)$ids[$id]=$id;
-        }
+        foreach($requestIds as $id){ $id=(int)$id; if($id>0)$ids[$id]=$id; }
         if($ids===array()||!is_object($wpdb))return array();
         $p=$wpdb->prefix.'dzn_';
         $in=implode(',',array_fill(0,count($ids),'%d'));
@@ -377,23 +429,33 @@ final class IntroAttendanceEvidenceService {
               ORDER BY id",
             ...array_values($ids)
         ));
-        if(!is_array($rows))return array();
+        if($wpdb->last_error!=='')return $this->unreadableHistories($ids);
+        if(!is_array($rows))return $this->unreadableHistories($ids);
         $this->assertQueryClean($wpdb);
         $map=array();
         foreach($rows as $row){
-            $detail=json_decode((string)($row->safe_detail??''),true);
-            if(!is_array($detail))continue;
-            $value=trim((string)($detail['previous_starts_at_utc']??''));
-            if($value==='')continue;
-            $timestamp=strtotime($value.' UTC');
-            if($timestamp===false)continue;
             $requestId=(int)$row->aggregate_id;
-            $map[$requestId][(int)$timestamp]=(int)$timestamp;
+            if(!isset($map[$requestId]))$map[$requestId]=array('recorded'=>true,'complete'=>true,'starts'=>array());
+            $detail=json_decode((string)($row->safe_detail??''),true);
+            if(!is_array($detail)){ $map[$requestId]['complete']=false; continue; }
+            $value=trim((string)($detail['previous_starts_at_utc']??''));
+            $timestamp=$value===''?false:strtotime($value.' UTC');
+            if($timestamp===false){ $map[$requestId]['complete']=false; continue; }
+            $map[$requestId]['starts'][(int)$timestamp]=(int)$timestamp;
         }
-        foreach($map as $requestId=>$starts){
+        foreach($map as $requestId=>$history){
+            $starts=$history['starts'];
             ksort($starts);
-            $map[$requestId]=array_values($starts);
+            $map[$requestId]['starts']=array_values($starts);
+            if($map[$requestId]['starts']===array())$map[$requestId]['complete']=false;
         }
+        return $map;
+    }
+
+    /** A failed audit read is never "no reschedule"; it must disable every requested binding. */
+    private function unreadableHistories(array $ids):array{
+        $map=array();
+        foreach($ids as $id)$map[(int)$id]=array('recorded'=>true,'complete'=>false,'starts'=>array());
         return $map;
     }
 

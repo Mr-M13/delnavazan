@@ -128,7 +128,7 @@ foreach ( array(
     }
 }
 
-// Settings is exactly seven sections. Legacy provider/staff/recovery routes remain
+// Settings is exactly eight sections. Legacy provider/staff/recovery routes remain
 // resolvable but are never rendered as separate Settings entries.
 $GLOBALS['dzn_shell_test_caps'] = array_values( array_unique( array_merge( ...array_values( $routeCaps ) ) ) );
 $_GET['page'] = 'dzn-integration-email';
@@ -138,6 +138,7 @@ $settingsHtml = ob_get_clean();
 if ( ! str_contains( $settingsHtml, 'Settings sections' )
     || ! str_contains( $settingsHtml, 'General' )
     || ! str_contains( $settingsHtml, '>App<' )
+    || ! str_contains( $settingsHtml, '>Courses<' )
     || ! str_contains( $settingsHtml, '>Roles<' )
     || ! str_contains( $settingsHtml, 'Policy' )
     || ! str_contains( $settingsHtml, 'Notifications' )
@@ -153,7 +154,7 @@ if ( ! str_contains( $settingsHtml, 'Settings sections' )
     || str_contains( $settingsHtml, 'Notification templates' )
     || str_contains( $settingsHtml, 'Portal capabilities' )
     || str_contains( $settingsHtml, 'Advanced Recovery' ) ) {
-    throw new RuntimeException( 'Settings must show exactly seven sections and no legacy entries.' );
+    throw new RuntimeException( 'Settings must show exactly eight sections and no legacy entries.' );
 }
 
 // A notification-only operator sees Notifications and cannot see General,
@@ -166,6 +167,7 @@ $restrictedSettings = ob_get_clean();
 if ( ! str_contains( $restrictedSettings, 'Notifications' )
     || str_contains( $restrictedSettings, '>General<' )
     || str_contains( $restrictedSettings, '>App<' )
+    || str_contains( $restrictedSettings, '>Courses<' )
     || str_contains( $restrictedSettings, '>Policy<' )
     || str_contains( $restrictedSettings, '>Roles<' )
     || str_contains( $restrictedSettings, '>Integrations<' )

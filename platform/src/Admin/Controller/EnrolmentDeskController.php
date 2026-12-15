@@ -51,9 +51,6 @@ final class EnrolmentDeskController {
             'finder'         => $canClasses ? $read->classFinder( $finder ) : array(),
             'finder_filters' => $finder,
             'finder_url'     => admin_url( 'admin.php?page=' . self::PAGE ),
-            // The offer panel is only rendered for course managers, so its facts are only read
-            // for them: the coverage atlas is the most expensive read on this page.
-            'instruments'    => current_user_can( 'dzn_manage_courses' ) ? $read->instrumentStats() : array(),
         ) );
     }
 

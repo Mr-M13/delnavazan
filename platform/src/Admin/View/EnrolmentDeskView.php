@@ -13,11 +13,11 @@ use Delnavazan\Platform\Core\Application\Finance\ManualPaymentSettlementService;
 final class EnrolmentDeskView {
 
     /**
-     * The one Enrolment page: the action bar, the snapshot, the live queue, then the public
-     * offer and the class finder collapsed underneath.
+     * The one Enrolment page: the action bar, the snapshot, the live queue, then the class
+     * finder collapsed underneath.
      *
      * @param array<int,array<string,mixed>> $rows
-     * @param array<string,mixed> $panels snapshot, finder, finder_filters, finder_url, instruments
+     * @param array<string,mixed> $panels snapshot, finder, finder_filters, finder_url
      */
     public static function index( array $rows, int $total, ?array $notice = null, array $panels = array() ): void {
         echo '<div class="wrap dzn-enrolment-desk"><h1>Enrolment desk</h1>';
@@ -67,8 +67,6 @@ final class EnrolmentDeskView {
             }
             echo '</table>';
         }
-
-        EnrolmentOverviewView::instruments( (array) ( $panels['instruments'] ?? array() ) );
 
         $finder = (array) ( $panels['finder'] ?? array() );
         if ( $finder !== array() ) {

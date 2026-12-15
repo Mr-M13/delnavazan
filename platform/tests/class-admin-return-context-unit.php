@@ -28,6 +28,16 @@ $_POST = array('action' => EnrolmentWorkspaceController::ACTION);
 $listUrl = $method->invoke(null);
 if (!str_contains($listUrl, 'attention=1') || str_contains($listUrl, 'request_id=')) throw new \RuntimeException('List action changed its filter context.');
 
+$_GET = array();
+$_POST = array('action' => EnrolmentWorkspaceController::ACTION, 'dzn_return_page' => 'dzn-courses', 'instrument_id' => '12');
+$coursesUrl = $method->invoke(null);
+if (!str_contains($coursesUrl, 'page=dzn-courses') || str_contains($coursesUrl, 'page=dzn-enrolment-workspace')) throw new \RuntimeException('Courses tab update did not return to the Courses tab.');
+
+$_GET = array();
+$_POST = array('action' => EnrolmentWorkspaceController::ACTION, 'dzn_return_page' => 'plugins');
+$rejectedReturnUrl = $method->invoke(null);
+if (!str_contains($rejectedReturnUrl, 'page=dzn-enrolment-workspace') || str_contains($rejectedReturnUrl, 'page=plugins')) throw new \RuntimeException('An unlisted return page was accepted.');
+
 $_GET = array('page' => EnrolmentWorkspaceController::PAGE, 'dzn_modal' => '1');
 if (!str_contains(AdminShellController::bodyClass('wp-admin'), 'dzn-class-admin-frame')) throw new \RuntimeException('Modal record did not receive frame layout.');
 $_GET['dzn_modal'] = '0';

@@ -550,6 +550,15 @@ is optional strict parity. Docker is required only for the runtime suites.
   Teacher's availability must cover. Its offline source
   contract, `bash deployment/qa/reverse-intro-no-show-contract.sh`, runs in the PR gate's
   production-tooling step. A session never runs execute mode directly.
+- **Cancellation releases the continuation hold:** cancelling an introduction whose scheduled window
+  already ended also releases its active Phase-Q continuation reservation (the operator-facing
+  "place held" hold), so the Teacher's weekly slot stops blocking new bookings at that time. The
+  release is a no-op for every cancellation without a continuation case or an active reservation,
+  records the not-continuing decision and command evidence inside the same transaction, and never
+  opens a case. It is covered by `php platform/tests/intro-cancellation-releases-hold-contract.php`
+  (in the PR gate's PHP source contracts job) and by the ended-intro hold-release scenario at the
+  end of `platform/tests/confirmed-intro-cancellation-runtime.php` (existing `Booking release
+  runtime` job).
 - **Continuation slot outside availability:** when an introduction was delivered at a time the Teacher
   had accepted outside their published availability, the post-intro preparation refuses with
   `teacher_unavailable` and leaves only that code and a Retry button. `deployment/qa/record-intro-continuation-override.sh`

@@ -585,11 +585,15 @@ final class CanonicalContinuationService {
         $next=(new CommercialPatternService())->intervalsFor($pattern,1,$now);
         if(!$next)throw new \RuntimeException('commercial_pattern_conflict');
         $row=$next[0];
-        if($this->occupancy->overlapping((int)$case->teacher_id,(string)$row['starts_at_utc'],(string)$row['occupied_ends_at_utc']))throw new \InvalidArgumentException('teacher_slot_conflict');
+        $occupancy=$this->occupancy->overlapping((int)$case->teacher_id,(string)$row['starts_at_utc'],(string)$row['occupied_ends_at_utc']);
+        if($occupancy)throw $this->slotConflict((int)$case->teacher_id,$row,$occupancy,array(),array());
+        $reservations=array();
         foreach($this->repository->overlappingEffectiveReservations((int)$case->teacher_id,(string)$row['starts_at_utc'],(string)$row['occupied_ends_at_utc'],$now)as$hold){
-            if((int)$hold->continuation_case_id!==$caseId)throw new \InvalidArgumentException('teacher_slot_conflict');
+            if((int)$hold->continuation_case_id!==$caseId)$reservations[]=$hold;
         }
-        CommercialCapacityAuthority::assertNoConflictingClaim((int)$case->teacher_id,(string)$row['starts_at_utc'],(string)$row['occupied_ends_at_utc']);
+        if($reservations)throw $this->slotConflict((int)$case->teacher_id,$row,array(),$reservations,array());
+        $claims=CommercialCapacityAuthority::conflictingClaims((int)$case->teacher_id,(string)$row['starts_at_utc'],(string)$row['occupied_ends_at_utc']);
+        if($claims)throw $this->slotConflict((int)$case->teacher_id,$row,array(),array(),$claims);
         return $row;
     }
 
@@ -658,10 +662,13 @@ final class CanonicalContinuationService {
         // Same per-Teacher serialization device and lock order as canonical Lesson scheduling.
         $this->schedules->ensureAndLockTeacherRoot((int)$case->teacher_id,$now,$actor);
         do_action('dzn_phase_2a2q_teacher_root_held','hold_first_regular_slot',(int)$case->teacher_id);
-        if($this->occupancy->overlapping((int)$case->teacher_id,$slot['starts_at_utc'],$slot['occupied_ends_at_utc']))throw new \InvalidArgumentException('teacher_slot_conflict');
-        if($this->repository->overlappingEffectiveReservations((int)$case->teacher_id,$slot['starts_at_utc'],$slot['occupied_ends_at_utc'],$now))throw new \InvalidArgumentException('teacher_slot_conflict');
+        $occupancy=$this->occupancy->overlapping((int)$case->teacher_id,$slot['starts_at_utc'],$slot['occupied_ends_at_utc']);
+        if($occupancy)throw $this->slotConflict((int)$case->teacher_id,$slot,$occupancy,array(),array());
+        $reservations=$this->repository->overlappingEffectiveReservations((int)$case->teacher_id,$slot['starts_at_utc'],$slot['occupied_ends_at_utc'],$now);
+        if($reservations)throw $this->slotConflict((int)$case->teacher_id,$slot,array(),$reservations,array());
         // An interval already protected by a paid commercial commitment is not available to a new hold.
-        CommercialCapacityAuthority::assertNoConflictingClaim((int)$case->teacher_id,$slot['starts_at_utc'],$slot['occupied_ends_at_utc']);
+        $claims=CommercialCapacityAuthority::conflictingClaims((int)$case->teacher_id,$slot['starts_at_utc'],$slot['occupied_ends_at_utc']);
+        if($claims)throw $this->slotConflict((int)$case->teacher_id,$slot,array(),array(),$claims);
         $state=CanonicalContinuationRule::capacityEffective('active',$expires,$now)?'active':'expired';
         $id=$this->repository->insertReservation(array(
             'uid'=>Identifier::uid(),'continuation_case_id'=>(int)$case->id,'decision_id'=>$decisionId,
@@ -884,4 +891,42 @@ final class CanonicalContinuationService {
 
     private function requireCapability(string $capability):void{if(!current_user_can($capability))throw new \RuntimeException('Unauthorized');}
     private function actor():int{$id=get_current_user_id();if($id<1)throw new \RuntimeException('Continuation actor unavailable');return$id;}
+
+    /**
+     * Build the structured `teacher_slot_conflict` explanation naming exactly what occupies the
+     * weekly slot: a confirmed intro booking, a concrete Lesson, an active continuation reservation
+     * from another case, or a protected paid commercial interval. The bare code stays in
+     * `getMessage()` so every existing catch site is unaffected.
+     *
+     * @param list<array{lesson_id:int,starts_at_utc:string,occupied_ends_at_utc:string,kind?:string}> $occupancy
+     * @param list<object> $reservations
+     * @param list<object> $claims
+     */
+    private function slotConflict(int $teacherId,array $slot,array $occupancy,array $reservations,array $claims):ContinuationCapacityConflictException{
+        $parts=array();
+        foreach($occupancy as $row){
+            $kind=(($row['kind']??'')==='booking_confirmation')?'confirmed intro booking #':'lesson #';
+            $parts[]=$kind.(int)$row['lesson_id'].' ('.self::utcShort((string)$row['starts_at_utc']).'–'.self::utcShort((string)$row['occupied_ends_at_utc']).' UTC)';
+        }
+        foreach($reservations as $hold){
+            $parts[]='continuation reservation #'.(int)$hold->id.' case #'.(int)$hold->continuation_case_id.' ('.self::utcShort((string)$hold->starts_at_utc).'–'.self::utcShort((string)$hold->occupied_ends_at_utc).' UTC)';
+        }
+        foreach($claims as $interval){
+            $parts[]='paid claim #'.(int)$interval->claim_id.' interval #'.(int)$interval->id.' ('.self::utcShort((string)$interval->starts_at_utc).'–'.self::utcShort((string)$interval->occupied_ends_at_utc).' UTC)';
+        }
+        $detail='Teacher #'.$teacherId.' '.$this->slotLabel($slot).' conflicts with: '.implode('; ',array_slice($parts,0,4));
+        return new ContinuationCapacityConflictException('teacher_slot_conflict',$detail);
+    }
+
+    /** Single-line weekly-slot label preferring the local wall clock, falling back to the UTC anchor. */
+    private function slotLabel(array $slot):string{
+        if(((string)($slot['local_wall_date']??''))!==''&&((string)($slot['local_wall_time']??''))!==''){
+            $tz=((string)($slot['schedule_timezone']??''))!==''?' ('.(string)$slot['schedule_timezone'].')':'';
+            return 'weekly slot '.(string)$slot['local_wall_date'].' '.(string)$slot['local_wall_time'].$tz;
+        }
+        return 'weekly slot '.self::utcShort((string)($slot['starts_at_utc']??'')).' UTC';
+    }
+
+    /** UTC DB timestamp to the minute (`Y-m-d H:i`), so the operator detail stays compact. */
+    private static function utcShort(string $utc):string{return strlen($utc)>=16?substr($utc,0,16):$utc;}
 }

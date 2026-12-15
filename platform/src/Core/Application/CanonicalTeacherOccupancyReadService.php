@@ -36,17 +36,17 @@ final class CanonicalTeacherOccupancyReadService {
             // Applicable schedule facts remain authoritative until an explicit release.
             // Cancellation/completion state alone does not release Teacher capacity.
             if((int)$version->teacher_id!==$teacherId||!CanonicalLessonScheduleValidator::utc($version->starts_at_utc??null)||!CanonicalLessonScheduleValidator::utc($version->occupied_ends_at_utc??null)||$version->occupied_ends_at_utc<=$version->starts_at_utc)throw new \RuntimeException('canonical_schedule_integrity_conflict');
-            if($lessonId!==$excludeLessonId&&!self::belongsToBooking($version,$excludeBookingRequestId)&&self::overlaps((string)$version->starts_at_utc,(string)$version->occupied_ends_at_utc,$startsAtUtc,$occupiedEndUtc))$result[]=array('lesson_id'=>$lessonId,'starts_at_utc'=>(string)$version->starts_at_utc,'occupied_ends_at_utc'=>(string)$version->occupied_ends_at_utc);
+            if($lessonId!==$excludeLessonId&&!self::belongsToBooking($version,$excludeBookingRequestId)&&self::overlaps((string)$version->starts_at_utc,(string)$version->occupied_ends_at_utc,$startsAtUtc,$occupiedEndUtc))$result[]=array('kind'=>'lesson','lesson_id'=>$lessonId,'starts_at_utc'=>(string)$version->starts_at_utc,'occupied_ends_at_utc'=>(string)$version->occupied_ends_at_utc);
         }
         foreach($this->schedules->legacyApplicableForTeacher($teacherId) as $version){
             $lessonId=(int)($version->lesson_id??0);
             if($lessonId<1||(int)($version->teacher_id??0)!==$teacherId||!CanonicalLessonScheduleValidator::utc($version->starts_at_utc??null)||!CanonicalLessonScheduleValidator::utc($version->ends_at_utc??null)||!CanonicalLessonScheduleValidator::utc($version->occupied_ends_at_utc??null)||$version->ends_at_utc<=$version->starts_at_utc||$version->occupied_ends_at_utc<=$version->ends_at_utc)throw new \RuntimeException('legacy_schedule_integrity_conflict');
-            if($lessonId!==$excludeLessonId&&!self::belongsToBooking($version,$excludeBookingRequestId)&&self::overlaps((string)$version->starts_at_utc,(string)$version->occupied_ends_at_utc,$startsAtUtc,$occupiedEndUtc))$result[]=array('lesson_id'=>$lessonId,'starts_at_utc'=>(string)$version->starts_at_utc,'occupied_ends_at_utc'=>(string)$version->occupied_ends_at_utc);
+            if($lessonId!==$excludeLessonId&&!self::belongsToBooking($version,$excludeBookingRequestId)&&self::overlaps((string)$version->starts_at_utc,(string)$version->occupied_ends_at_utc,$startsAtUtc,$occupiedEndUtc))$result[]=array('kind'=>'lesson','lesson_id'=>$lessonId,'starts_at_utc'=>(string)$version->starts_at_utc,'occupied_ends_at_utc'=>(string)$version->occupied_ends_at_utc);
         }
         // A settled (or free-accepted) introductory confirmation predates the canonical
         // Lesson. It is committed Teacher capacity again — but only in the committed
         // states. An `awaiting_payment` acceptance and a pending offer reserve nothing.
-        foreach(TeacherBookingOccupancyQuery::committedConfirmationConflicts($teacherId,$startsAtUtc,$occupiedEndUtc,$excludeBookingRequestId) as $conflict)$result[]=array('lesson_id'=>(int)$conflict['conflict_id'],'starts_at_utc'=>$conflict['starts_at_utc'],'occupied_ends_at_utc'=>$conflict['occupied_ends_at_utc']);
+        foreach(TeacherBookingOccupancyQuery::committedConfirmationConflicts($teacherId,$startsAtUtc,$occupiedEndUtc,$excludeBookingRequestId) as $conflict)$result[]=array('kind'=>'booking_confirmation','lesson_id'=>(int)$conflict['conflict_id'],'starts_at_utc'=>$conflict['starts_at_utc'],'occupied_ends_at_utc'=>$conflict['occupied_ends_at_utc']);
         usort($result,static fn(array $a,array $b):int=>($a['starts_at_utc']<=>$b['starts_at_utc'])?:($a['lesson_id']<=>$b['lesson_id']));
         return $result;
     }

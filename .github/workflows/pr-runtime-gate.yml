@@ -373,6 +373,8 @@ jobs:
           php platform/tests/academy-enrolment-unit.php
           php platform/tests/record-diagnostics-contract.php
           php platform/tests/record-diagnostics-unit.php
+          php platform/tests/academy-dashboard-phase6-contract.php
+          php platform/tests/academy-dashboard-phase6-unit.php
           php platform/tests/finance-monthly-activity-unit.php
           php platform/tests/livekit-administrator-classroom-unit.php
           php platform/tests/academy-pipeline-stage-unit.php
@@ -458,6 +460,9 @@ jobs:
 
       - name: Run Academy timezone conversion unit
         run: node platform/tests/academy-timezone-unit.js
+
+      - name: Run Academy dashboard Phase 6 UI unit
+        run: node platform/tests/academy-dashboard-phase6-ui-unit.js
 
       - name: Run homepage footer/pricing background contract
         run: php platform/tests/homepage-footer-pricing-background-contract.php
@@ -678,6 +683,21 @@ jobs:
           DZN_RUNTIME_STATE_DIR: /tmp/dzn-record-diagnostics-runtime
           DZN_COMPOSE_PROJECT: dzn-record-diagnostics-runtime
           DZN_WP_PORT: 18103
+        run: platform/runtime/bin/destroy.sh YES || true
+      # The Academy dashboard Phase 6 end-to-end regression rides the same required runtime
+      # check. It provisions a fresh disposable stack and drives the complete synthetic journey.
+      - name: Run disposable Academy dashboard Phase 6 regression
+        env:
+          DZN_RUNTIME_STATE_DIR: /tmp/dzn-academy-dashboard-phase6-runtime
+          DZN_COMPOSE_PROJECT: dzn-academy-dashboard-phase6-runtime
+          DZN_WP_PORT: 18104
+        run: platform/runtime/bin/run-academy-dashboard-phase6-runtime.sh
+      - name: Dispose Academy dashboard Phase 6 runtime
+        if: always()
+        env:
+          DZN_RUNTIME_STATE_DIR: /tmp/dzn-academy-dashboard-phase6-runtime
+          DZN_COMPOSE_PROJECT: dzn-academy-dashboard-phase6-runtime
+          DZN_WP_PORT: 18104
         run: platform/runtime/bin/destroy.sh YES || true
       - name: Dispose runtime
         if: always()

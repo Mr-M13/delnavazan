@@ -1603,4 +1603,476 @@ $freeObligations = $repository->obligationsForOffer((int) $freeOffer->id);
 dzn_pia_assert(count($freeObligations) === 1 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_obligation_settlements WHERE obligation_id=%d", (int) $freeObligations[0]->id)) === 1, 'the zero-value obligation must have exactly one internal settlement');
 dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}post_intro_activation_jobs WHERE preparation_id=%d", (int) $freePrep->id)) === 1, 'the paid term must enqueue exactly one activation job');
 
+/* -------------------------------------------------------------------------------------------------
+ * N–R. Academy resume surface: historical occurrences, window re-opens, step-distinct diagnosis.
+ *
+ * Every new scenario sits on its own weekly-slot date (hoursAgo 50/74/98/122/146 → the slot lands
+ * day+5…day+1), so the new holds can never collide with the A–M bands on day+6/day+7 or with each
+ * other, regardless of the wall clock the runtime runs at.
+ * ------------------------------------------------------------------------------------------------- */
+dzn_pia_assert(user_can($actor, 'dzn_manage_post_intro_automation') && user_can($actor, 'dzn_manage_booking_request_coordination') && user_can($actor, 'dzn_manage_canonical_continuation'), 'the runtime administrator must hold the post-intro resume and continuation capabilities');
+
+// N. A delivered introduction stays historical (request #56): the original occurrence is frozen,
+// a duplicate at its weekly slot is cancelled, rescheduling is refused, the first regular class
+// moves without touching the occurrence, and repeated resumes never reopen or duplicate anything.
+$nBooking = $booking('n', 50, '09:15:00');
+wp_set_current_user($teacherUser);
+$preparations->recordTeacherOutcome($nBooking['confirmation'], $teacherId, 'delivered', 'Synthetic request-56 delivery');
+$nPrep = $awaitPreparation(static fn () => $repository->preparationByBooking((int) $nBooking['request']));
+dzn_pia_assert($nPrep !== null && (string) $nPrep->state === 'prepared', 'N delivered intro must prepare the continuation');
+$nConfirmation = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}booking_request_confirmations WHERE uid=%s", $nBooking['confirmation']));
+dzn_pia_assert($nConfirmation !== null, 'N confirmation required');
+$nLessonId = (int) $nPrep->intro_lesson_id;
+$nSchedule = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_lesson_schedule_versions WHERE lesson_id=%d AND superseded_at IS NULL", $nLessonId));
+dzn_pia_assert($nSchedule !== null && (string) $nSchedule->starts_at_utc === (string) $nConfirmation->starts_at_utc && (string) $nSchedule->ends_at_utc === (string) $nConfirmation->ends_at_utc, 'the original occurrence must be bound exactly to the confirmation');
+$nOrigStarts = (string) $nSchedule->starts_at_utc;
+$nOrigEnds = (string) $nSchedule->ends_at_utc;
+$nOrigTz = (string) $nSchedule->schedule_timezone;
+dzn_pia_assert($nOrigTz === 'UTC', 'N occurrence must be recorded in UTC');
+$nSlot = $repository->slotAuthorityForIntro($nLessonId);
+dzn_pia_assert($nSlot !== null, 'N weekly slot authority required');
+$nSlotStart = (string) $nSlot->starts_at_utc;
+$nSlotOccEnd = (string) $nSlot->occupied_ends_at_utc;
+
+// A duplicate booking at the same weekly slot is committed Teacher capacity until it is
+// cancelled (per #1140 the cancellation releases the slot for the continuation hold).
+$nDup = $booking('n-dup', 50, '09:15:00');
+$nDupConfirmation = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}booking_request_confirmations WHERE uid=%s", $nDup['confirmation']));
+dzn_pia_assert($nDupConfirmation !== null, 'N duplicate confirmation required');
+dzn_pia_assert($wpdb->update($p . 'booking_request_requested_times', array(
+    'local_date' => gmdate('Y-m-d', strtotime($nSlotStart . ' UTC')),
+    'local_start_time' => gmdate('H:i:s', strtotime($nSlotStart . ' UTC')),
+    'timezone' => 'UTC',
+    'starts_at_utc' => $nSlotStart,
+    'instructional_ends_at_utc' => gmdate('Y-m-d H:i:s', strtotime($nSlotStart . ' UTC +30 minutes')),
+    'occupied_ends_at_utc' => gmdate('Y-m-d H:i:s', strtotime($nSlotStart . ' UTC +45 minutes')),
+), array('id' => (int) $nDupConfirmation->requested_time_id)) === 1, 'duplicate requested time must land on the weekly slot');
+dzn_pia_assert($wpdb->update($p . 'booking_request_confirmations', array(
+    'starts_at_utc' => $nSlotStart,
+    'ends_at_utc' => gmdate('Y-m-d H:i:s', strtotime($nSlotStart . ' UTC +30 minutes')),
+    'local_wall_date' => gmdate('Y-m-d', strtotime($nSlotStart . ' UTC')),
+    'local_wall_time' => gmdate('H:i:s', strtotime($nSlotStart . ' UTC')),
+), array('id' => (int) $nDupConfirmation->id)) === 1, 'duplicate confirmation must land on the weekly slot');
+$nDupOccupies = array_values(array_filter((new \Delnavazan\Platform\Core\Infrastructure\Repository\TeacherBookingOccupancyQuery())->committedConfirmationConflicts($teacherId, $nSlotStart, $nSlotOccEnd, 0), static fn (array $row): bool => (int) $row['conflict_id'] === (int) $nDupConfirmation->id));
+dzn_pia_assert(count($nDupOccupies) === 1, 'a future confirmed duplicate must be committed Teacher capacity at the weekly slot');
+wp_set_current_user($actor);
+$nCancel = (new \Delnavazan\Platform\Core\Application\AcademyIntroCommandService())->cancel((int) $nDup['request'], (int) $nDupConfirmation->id, (int) $nDupConfirmation->version);
+dzn_pia_assert(($nCancel['state'] ?? '') === 'cancelled', 'the duplicate must cancel through the Academy command');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_cancellations WHERE booking_request_id=%d", (int) $nDup['request'])) === 1, 'the cancellation must leave one durable row');
+$nDupReleased = array_values(array_filter((new \Delnavazan\Platform\Core\Infrastructure\Repository\TeacherBookingOccupancyQuery())->committedConfirmationConflicts($teacherId, $nSlotStart, $nSlotOccEnd, 0), static fn (array $row): bool => (int) $row['conflict_id'] === (int) $nDupConfirmation->id));
+dzn_pia_assert(count($nDupReleased) === 0, 'cancelling the duplicate must release the weekly slot (per #1140)');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_intro_outcomes WHERE booking_request_id=%d", (int) $nBooking['request'])) === 1 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}post_intro_preparations WHERE booking_request_id=%d", (int) $nBooking['request'])) === 1 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}lessons WHERE booking_request_id=%d", (int) $nBooking['request'])) === 1, 'the duplicate cancellation must never disturb the delivered original');
+
+// Rescheduling a delivered introduction is refused: its occurrence is locked history.
+$nRescheduleRefused = null;
+try {
+    (new \Delnavazan\Platform\Core\Application\AcademyIntroCommandService())->reschedule((int) $nBooking['request'], (int) $nConfirmation->id, (int) $nConfirmation->version, '2030-01-01', '10:00', 'UTC');
+} catch (Throwable $nRescheduleError) {
+    $nRescheduleRefused = $nRescheduleError;
+}
+dzn_pia_assert($nRescheduleRefused !== null && $nRescheduleRefused->getMessage() === 'intro_occurrence_history_locked', 'a delivered introduction must refuse rescheduling as locked history');
+
+// The Student chooses the plan, then the first regular class moves +1h pre-activation: the
+// introductory occurrence stays untouched while the slot authority and the hold move together.
+wp_set_current_user((int) $nBooking['principal']);
+$nAction = $continuePrepared((string) $nPrep->uid, (int) $nBooking['principal']);
+dzn_pia_assert(in_array($nAction['state'], array('checkout_pending', 'payment_received'), true), 'N Student action must issue the offer');
+$nPrep = $repository->preparationByBooking((int) $nBooking['request']);
+dzn_pia_assert((int) $nPrep->continuation_case_id > 0 && (int) $nPrep->reservation_id > 0, 'N must hold its case and reservation before the first-class move');
+$nReservationBefore = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_continuation_reservations WHERE continuation_case_id=%d", (int) $nPrep->continuation_case_id));
+$nSlotBefore = $repository->slotAuthorityForIntro($nLessonId);
+dzn_pia_assert($nReservationBefore !== null && $nSlotBefore !== null && (string) $nReservationBefore->starts_at_utc === (string) $nSlotBefore->starts_at_utc, 'the hold must be bound to the slot authority');
+// The pre-activation move reads the preparation's enrolment pointer to choose between the hold
+// move and the canonical lesson revision. The production checkpoint writes the enrolment during
+// the Student action, so restore the pre-enrolment-checkpoint shape for the move; the enrolment
+// row itself stays and the pointer is restored afterwards.
+$nEnrolmentPointer = (int) $nPrep->enrolment_id;
+wp_set_current_user($actor);
+dzn_pia_assert($wpdb->update($p . 'post_intro_preparations', array('enrolment_id' => null), array('id' => (int) $nPrep->id)) === 1, 'pre-activation checkpoint fixture');
+$nMoved = null;
+try {
+    $nMoved = (new \Delnavazan\Platform\Core\Application\AcademyIntroCommandService())->moveFirstClass(
+        (int) $nBooking['request'],
+        'UTC',
+        gmdate('Y-m-d', strtotime($nSlotBefore->starts_at_utc . ' UTC')),
+        gmdate('H:i:00', strtotime($nSlotBefore->starts_at_utc . ' UTC') + 3600),
+        'Synthetic one-hour shift'
+    );
+} finally {
+    $wpdb->update($p . 'post_intro_preparations', array('enrolment_id' => $nEnrolmentPointer), array('id' => (int) $nPrep->id));
+}
+dzn_pia_assert(is_array($nMoved) && ($nMoved['starts_at_utc'] ?? '') === gmdate('Y-m-d H:i:s', strtotime($nSlotBefore->starts_at_utc . ' UTC') + 3600), 'the pre-activation move must land one hour after the slot');
+$nScheduleAfter = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_lesson_schedule_versions WHERE lesson_id=%d AND superseded_at IS NULL", $nLessonId));
+dzn_pia_assert((string) $nScheduleAfter->starts_at_utc === $nOrigStarts && (string) $nScheduleAfter->ends_at_utc === $nOrigEnds, 'the introductory occurrence must stay untouched by the first-class move');
+$nSlotAfter = $repository->slotAuthorityForIntro($nLessonId);
+$nReservationAfter = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_continuation_reservations WHERE continuation_case_id=%d", (int) $nPrep->continuation_case_id));
+$nExpectedMovedStart = gmdate('Y-m-d H:i:s', strtotime($nSlotBefore->starts_at_utc . ' UTC') + 3600);
+dzn_pia_assert((string) $nSlotAfter->starts_at_utc === $nExpectedMovedStart && (string) $nReservationAfter->starts_at_utc === $nExpectedMovedStart, 'the slot authority and the reservation must move together');
+dzn_pia_assert((int) $nReservationAfter->reservation_version === (int) $nReservationBefore->reservation_version + 1, 'the moved hold must increment its reservation version');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE aggregate_type='booking_request' AND aggregate_id=%d AND event_type='post_intro.first_class_moved'", (int) $nBooking['request'])) === 1, 'the first-class move must leave exactly one audit event');
+
+// Two resumes on the healthy moved case record two correlation ids and never reopen the window.
+wp_set_current_user($actor);
+$nResume = new \Delnavazan\Platform\Core\Application\PostIntroEnrolmentResumeService();
+$nResume1 = $nResume->resume((int) $nBooking['request'], $actor, 'Synthetic resume #1');
+$nResume2 = $nResume->resume((int) $nBooking['request'], $actor, 'Synthetic resume #2');
+dzn_pia_assert((string) $nResume1['correlation_id'] !== '' && (string) $nResume2['correlation_id'] !== '' && $nResume1['correlation_id'] !== $nResume2['correlation_id'], 'each resume must record its own correlation id');
+dzn_pia_assert(in_array($nResume1['action_taken'], array('none', 'repair_invitation'), true) && in_array($nResume2['action_taken'], array('none', 'repair_invitation'), true), 'a healthy delivered continuation must never reopen the payment window');
+dzn_pia_assert(count($repository->recoveryAttemptsForRequest((int) $nBooking['request'])) >= 2, 'both resumes must append to the recovery history');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_student_notifications WHERE delivery_id=%d AND notification_kind='post_intro_invitation'", (int) $nBooking['delivery'])) === 1, 'exactly one durable invitation row');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_continuation_reservations WHERE continuation_case_id=%d", (int) $nPrep->continuation_case_id)) === 1, 'exactly one reservation for the case');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}post_intro_preparations WHERE booking_request_id=%d", (int) $nBooking['request'])) === 1, 'exactly one preparation');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}enrolments WHERE student_id=%d AND teacher_id=%d", (int) $nBooking['student'], $teacherId)) === 1, 'resumes must never duplicate the enrolment');
+
+// Portals agree: the Student keeps the ORIGINAL occurrence and the Teacher sees history only.
+$nCard = (new \Delnavazan\Platform\Portals\PostIntroStudentReadService())->forStudent((int) $nBooking['student']);
+dzn_pia_assert(count($nCard) === 1 && ($nCard[0]['intro_starts_at_utc'] ?? '') === $nOrigStarts, 'the Student card must keep the ORIGINAL intro start, not the moved hold');
+wp_set_current_user($teacherUser);
+$nTeacherModel = dzn_theme_platform_teacher_model('classes');
+$nIntroLessonUid = (string) $wpdb->get_var($wpdb->prepare("SELECT uid FROM {$p}lessons WHERE id=%d", $nLessonId));
+$nIntroVisibleFuture = array_values(array_filter(array_merge((array) ($nTeacherModel['today_classes'] ?? array()), (array) ($nTeacherModel['next_classes'] ?? array())), static fn (array $row): bool => (string) ($row['lesson_uid'] ?? '') === $nIntroLessonUid));
+dzn_pia_assert(count($nIntroVisibleFuture) === 0, 'the delivered intro must be history, never a future class');
+$nRecordedRow = array_values(array_filter((array) ($nTeacherModel['post_intro_recorded_outcomes'] ?? array()), static fn (array $row): bool => (string) ($row['student'] ?? '') === 'Synthetic Post Intro n'));
+dzn_pia_assert(count($nRecordedRow) === 1, 'the recorded outcome list must keep the delivered result');
+dzn_pia_assert(!empty($nCard[0]['plan_options']), 'the Student must keep the plan chooser after the first-class move');
+dzn_pia_assert(($nCard[0]['hold_expires_at'] ?? '') !== '' && strtotime((string) $nCard[0]['hold_expires_at'] . ' UTC') > time(), 'the moved hold must keep a future payment window');
+
+/* -------------------------------------------------------------------------------------------------
+ * O. A live offer behind a lapsed reservation with a stale hosted checkout reopens twice; the plan
+ * chooser returns each time and the prior checkout can never collect.
+ * ------------------------------------------------------------------------------------------------- */
+$oBooking = $booking('o', 74, '10:05:00');
+wp_set_current_user($teacherUser);
+$preparations->recordTeacherOutcome($oBooking['confirmation'], $teacherId, 'delivered', 'Synthetic lapsed-window delivery');
+$oPrep = $awaitPreparation(static fn () => $repository->preparationByBooking((int) $oBooking['request']));
+dzn_pia_assert($oPrep !== null && (string) $oPrep->state === 'prepared', 'O preparation');
+wp_set_current_user((int) $oBooking['principal']);
+$oAction = $continuePrepared((string) $oPrep->uid, (int) $oBooking['principal']);
+dzn_pia_assert(in_array($oAction['state'], array('checkout_pending', 'payment_received'), true), 'O Student action must issue the offer');
+$oPrep = $repository->preparationByBooking((int) $oBooking['request']);
+$oCaseId = (int) $oPrep->continuation_case_id;
+dzn_pia_assert($oCaseId > 0 && (int) $oPrep->offer_id > 0, 'O must own its case and issued offer');
+$oOldOffer = $repository->offer((int) $oPrep->offer_id);
+dzn_pia_assert($oOldOffer !== null && (string) $oOldOffer->state === 'issued', 'the first offer must be issued');
+$oOldObligations = $repository->obligationsForOffer((int) $oOldOffer->id);
+dzn_pia_assert(count($oOldObligations) === 1, 'a full plan must have one obligation');
+$oReservation = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_continuation_reservations WHERE continuation_case_id=%d", $oCaseId));
+dzn_pia_assert($oReservation !== null && (string) $oReservation->state === 'active', 'the initial hold must be active');
+// A raw hosted checkout session a provider never reported back on.
+dzn_pia_assert($wpdb->insert($p . 'checkout_sessions', array(
+    'uid' => \Delnavazan\Platform\Core\Support\Identifier::uid(), 'student_id' => (int) $oPrep->student_id,
+    'offer_id' => (int) $oOldOffer->id, 'obligation_id' => (int) $oOldObligations[0]->id,
+    'amount_minor' => (int) $oOldObligations[0]->amount_minor, 'currency' => (string) $oOldObligations[0]->currency,
+    'state' => 'open', 'active_slot' => 1, 'request_key_digest' => hash('sha256', 'post-intro-o-checkout-' . wp_generate_uuid4()),
+    'provider_key' => 'stripe', 'provider_mode' => 'test', 'provider_reference_digest' => null,
+    'created_at' => gmdate('Y-m-d H:i:s'), 'created_by' => $actor,
+    'expires_at' => gmdate('Y-m-d H:i:s', time() + 3600), 'closed_at' => null, 'close_reason' => null,
+)) === 1, 'a stale open hosted checkout fixture is required');
+$oSessionUid = (string) $wpdb->get_var($wpdb->prepare("SELECT uid FROM {$p}checkout_sessions WHERE offer_id=%d ORDER BY id DESC LIMIT 1", (int) $oOldOffer->id));
+// Lapse the hold behind the live offer (the expired-hold shape of #1082).
+dzn_pia_assert($wpdb->update($p . 'canonical_continuation_reservations', array('expires_at' => gmdate('Y-m-d H:i:s', time() - 60), 'state' => 'expired'), array('id' => (int) $oReservation->id)) === 1, 'reservation lapse fixture');
+// Resume #1 reopens the window, retires the stale plan and closes its hosted checkout.
+wp_set_current_user($actor);
+$oResume = new \Delnavazan\Platform\Core\Application\PostIntroEnrolmentResumeService();
+$oResume1 = $oResume->resume((int) $oBooking['request'], $actor, 'Synthetic reopen one');
+dzn_pia_assert(($oResume1['action_taken'] ?? '') === 'reopen_payment_window', 'a lapsed hold with a live offer must reopen the payment window, got ' . ($oResume1['action_taken'] ?? 'none'));
+$oExpiredAttempt = array_values(array_filter($repository->recoveryAttemptsForRequest((int) $oBooking['request']), static fn (object $row): bool => (string) $row->reason_code === 'continuation_reservation_expired' && (string) $row->recovery_action === 'reopen_payment_window'));
+dzn_pia_assert(count($oExpiredAttempt) >= 1, 'the resume must record the expired-reservation reason');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE aggregate_type='booking_request' AND aggregate_id=%d AND event_type='post_intro.reopened'", (int) $oBooking['request'])) === 1, 'the reopen must leave one audit event');
+$oOldOffer = $repository->offer((int) $oOldOffer->id);
+dzn_pia_assert((string) $oOldOffer->state === 'expired', 'the stale plan must be expired, never edited');
+$oSession = $wpdb->get_row($wpdb->prepare("SELECT state,closed_at FROM {$p}checkout_sessions WHERE uid=%s", $oSessionUid));
+dzn_pia_assert($oSession !== null && !in_array((string) $oSession->state, array('open', 'creating'), true), 'the stale hosted checkout must be closed');
+$oPrep = $repository->preparationByBooking((int) $oBooking['request']);
+dzn_pia_assert((string) $oPrep->state === 'prepared' && (int) $oPrep->offer_id === 0, 'the reopen must return the preparation to the plan chooser');
+// The Student re-chooses the other plan and gets a fresh snapshot.
+wp_set_current_user((int) $oBooking['principal']);
+$oCard = (new \Delnavazan\Platform\Portals\PostIntroStudentReadService())->forStudent((int) $oBooking['student']);
+$oPlanKinds = array_map(static fn (array $option): string => (string) ($option['plan_kind'] ?? ''), (array) ($oCard[0]['plan_options'] ?? array()));
+dzn_pia_assert(in_array('full', $oPlanKinds, true) && in_array('two_instalments', $oPlanKinds, true), 'the reopened window must offer both plans');
+$oRechoose = $continuePrepared((string) $oPrep->uid, (int) $oBooking['principal'], 'two_instalments');
+dzn_pia_assert(in_array($oRechoose['state'], array('checkout_pending', 'payment_received'), true), 'the re-chosen plan must issue its offer');
+$oPrep = $repository->preparationByBooking((int) $oBooking['request']);
+$oNewOffer = $repository->offer((int) $oPrep->offer_id);
+dzn_pia_assert($oNewOffer !== null && (int) $oNewOffer->id !== (int) $oOldOffer->id && (string) $oNewOffer->plan_kind === 'two_instalments' && (string) $oNewOffer->state === 'issued', 'the re-choice must issue a fresh two-instalment snapshot');
+$oNewObligations = $repository->obligationsForOffer((int) $oNewOffer->id);
+dzn_pia_assert(count($oNewObligations) === 2, 'a two-instalment offer must have two obligations');
+// Lapse again, keeping the new offer issued and adding another open hosted checkout.
+dzn_pia_assert($wpdb->update($p . 'canonical_continuation_reservations', array('expires_at' => gmdate('Y-m-d H:i:s', time() - 60), 'state' => 'expired'), array('continuation_case_id' => $oCaseId)) === 1, 'second lapse fixture');
+dzn_pia_assert($wpdb->insert($p . 'checkout_sessions', array(
+    'uid' => \Delnavazan\Platform\Core\Support\Identifier::uid(), 'student_id' => (int) $oPrep->student_id,
+    'offer_id' => (int) $oNewOffer->id, 'obligation_id' => (int) $oNewObligations[0]->id,
+    'amount_minor' => (int) $oNewObligations[0]->amount_minor, 'currency' => (string) $oNewObligations[0]->currency,
+    'state' => 'open', 'active_slot' => 1, 'request_key_digest' => hash('sha256', 'post-intro-o-checkout-2-' . wp_generate_uuid4()),
+    'provider_key' => 'stripe', 'provider_mode' => 'test', 'provider_reference_digest' => null,
+    'created_at' => gmdate('Y-m-d H:i:s'), 'created_by' => $actor,
+    'expires_at' => gmdate('Y-m-d H:i:s', time() + 3600), 'closed_at' => null, 'close_reason' => null,
+)) === 1, 'second stale hosted checkout fixture is required');
+// Resume #2 reopens again; the case keeps exactly two expired snapshots and zero money.
+wp_set_current_user($actor);
+$oResume2 = $oResume->resume((int) $oBooking['request'], $actor, 'Synthetic reopen two');
+dzn_pia_assert(($oResume2['action_taken'] ?? '') === 'reopen_payment_window', 'the second lapse must reopen the window again');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE aggregate_type='booking_request' AND aggregate_id=%d AND event_type='post_intro.reopened'", (int) $oBooking['request'])) === 2, 'each reopen must leave its own audit event');
+$oPrep = $repository->preparationByBooking((int) $oBooking['request']);
+dzn_pia_assert((string) $oPrep->state === 'prepared' && (int) $oPrep->offer_id === 0, 'the second reopen must restore the plan chooser again');
+$oOffers = (new \Delnavazan\Platform\Core\Infrastructure\Repository\CommercialAuthorityRepository())->offersForContinuation($oCaseId);
+$oExpiredOffers = array_values(array_filter($oOffers, static fn (object $row): bool => (string) $row->state === 'expired'));
+dzn_pia_assert(count($oOffers) === 2 && count($oExpiredOffers) === 2, 'the case must keep exactly two expired snapshots');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_obligation_settlements s INNER JOIN {$p}commercial_offer_obligations o ON o.id=s.obligation_id INNER JOIN {$p}commercial_offers f ON f.id=o.offer_id WHERE f.continuation_case_id=%d", $oCaseId)) === 0, 'no money may exist on the case');
+// The prior hosted checkout can never collect against its retired snapshot.
+$oStaleIngest = null;
+try {
+    $oStaleIngest = $payments->ingest(array(
+        'provider_key' => 'synthetic_provider', 'provider_mode' => 'live',
+        'provider_reference' => 'post-intro-o-stale-' . $suffix, 'evidence_kind' => 'success',
+        'amount_minor' => (string) $oOldObligations[0]->amount_minor, 'currency' => (string) $oOldObligations[0]->currency,
+        'obligation_reference' => (string) $oOldOffer->uid . ':1', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'),
+        'evidence_channel' => 'provider_evidence', 'evidence_reference' => 'post-intro-o-stale-evidence-' . $suffix, 'evidence_at' => gmdate('Y-m-d H:i:s'),
+    ), dzn_pia_key('o-stale-payment'));
+} catch (Throwable $oStaleError) {
+    $oStaleIngest = array('processing_state' => 'rejected', 'reason_code' => trim($oStaleError->getMessage()));
+}
+dzn_pia_assert(($oStaleIngest['processing_state'] ?? '') === 'rejected', 'the retired snapshot must refuse a late provider payment');
+dzn_pia_assert(in_array((string) ($oStaleIngest['reason_code'] ?? ''), array('invalid_or_expired_offer', 'late_payment_after_offer_window'), true), 'the refusal must name the retired offer, got ' . (string) ($oStaleIngest['reason_code'] ?? 'none'));
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_obligation_settlements s INNER JOIN {$p}commercial_offer_obligations o ON o.id=s.obligation_id INNER JOIN {$p}commercial_offers f ON f.id=o.offer_id WHERE f.continuation_case_id=%d", $oCaseId)) === 0, 'the refused payment must never settle');
+wp_set_current_user((int) $oBooking['principal']);
+$oCardAfter = (new \Delnavazan\Platform\Portals\PostIntroStudentReadService())->forStudent((int) $oBooking['student']);
+dzn_pia_assert(!empty($oCardAfter[0]['plan_options']), 'the plan chooser must remain usable after both reopens');
+
+/* -------------------------------------------------------------------------------------------------
+ * P. Failure injections and concurrency: a lost invitation is repaired exactly once, a stale offer
+ * behind a live hold is never reopened, sequential administrator resumes converge without
+ * duplicates, and a payment arriving mid-recovery wins over the lapsed hold.
+ * ------------------------------------------------------------------------------------------------- */
+$pBooking = $booking('p', 98, '11:25:00');
+wp_set_current_user($teacherUser);
+$preparations->recordTeacherOutcome($pBooking['confirmation'], $teacherId, 'delivered', 'Synthetic injection delivery');
+$pPrep = $awaitPreparation(static fn () => $repository->preparationByBooking((int) $pBooking['request']));
+dzn_pia_assert($pPrep !== null && (string) $pPrep->state === 'prepared', 'P preparation');
+$pResume = new \Delnavazan\Platform\Core\Application\PostIntroEnrolmentResumeService();
+// A lost invitation queue record is repaired exactly once.
+dzn_pia_assert($wpdb->delete($p . 'booking_request_student_notifications', array('delivery_id' => (int) $pBooking['delivery'], 'notification_kind' => 'post_intro_invitation')) === 1, 'invitation-loss fixture');
+wp_set_current_user($actor);
+$pRepair = $pResume->resume((int) $pBooking['request'], $actor, 'Synthetic repair one');
+dzn_pia_assert(($pRepair['action_taken'] ?? '') === 'repair_invitation', 'a lost invitation must be repaired, got ' . ($pRepair['action_taken'] ?? 'none'));
+$pRepairAttempts = array_values(array_filter($repository->recoveryAttemptsForRequest((int) $pBooking['request']), static fn (object $row): bool => (string) $row->step === 'invitation' && (string) $row->reason_code === 'post_intro_invitation_queue_missing' && (string) $row->recovery_action === 'repair_invitation'));
+dzn_pia_assert(count($pRepairAttempts) >= 1, 'the repair must record the invitation step');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_student_notifications WHERE delivery_id=%d AND notification_kind='post_intro_invitation'", (int) $pBooking['delivery'])) === 1, 'the repair must recreate exactly one invitation row');
+$pRepeat = $pResume->resume((int) $pBooking['request'], $actor, 'Synthetic repair two');
+dzn_pia_assert(($pRepeat['action_taken'] ?? '') === 'none', 'a second resume must find nothing to repair');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_student_notifications WHERE delivery_id=%d AND notification_kind='post_intro_invitation'", (int) $pBooking['delivery'])) === 1, 'the second resume must not duplicate the invitation');
+// A stale offer snapshot behind a live hold is history: resume must not reopen the window.
+wp_set_current_user((int) $pBooking['principal']);
+$pAction = $continuePrepared((string) $pPrep->uid, (int) $pBooking['principal']);
+dzn_pia_assert(in_array($pAction['state'], array('checkout_pending', 'payment_received'), true), 'P Student action must issue the offer');
+$pPrep = $repository->preparationByBooking((int) $pBooking['request']);
+$pCaseId = (int) $pPrep->continuation_case_id;
+$pStaleOfferId = (int) $pPrep->offer_id;
+dzn_pia_assert($pCaseId > 0 && $pStaleOfferId > 0, 'P must own its case and offer');
+dzn_pia_assert($wpdb->update($p . 'commercial_offers', array('state' => 'expired'), array('id' => $pStaleOfferId)) === 1, 'stale offer fixture');
+dzn_pia_assert($wpdb->delete($p . 'commercial_commands', array('offer_id' => $pStaleOfferId, 'operation' => 'issue_offer')) !== false, 'stale offer command fixture');
+dzn_pia_assert($wpdb->update($p . 'post_intro_preparations', array('offer_id' => 0, 'offer_uid' => '', 'state' => 'prepared'), array('id' => (int) $pPrep->id)) === 1, 'lost offer checkpoint fixture');
+wp_set_current_user($actor);
+$pStaleResume = $pResume->resume((int) $pBooking['request'], $actor, 'Synthetic stale-offer resume');
+dzn_pia_assert(($pStaleResume['action_taken'] ?? '') === 'none', 'a stale snapshot behind a live hold must not reopen the window, got ' . ($pStaleResume['action_taken'] ?? 'none'));
+wp_set_current_user((int) $pBooking['principal']);
+$pCard = (new \Delnavazan\Platform\Portals\PostIntroStudentReadService())->forStudent((int) $pBooking['student']);
+dzn_pia_assert(!empty($pCard[0]['plan_options']), 'the plan chooser must be restored while the hold stays live');
+$pFresh = $continuePrepared((string) $pPrep->uid, (int) $pBooking['principal']);
+dzn_pia_assert(in_array($pFresh['state'], array('checkout_pending', 'payment_received'), true), 'the Student must be able to re-issue the plan');
+$pPrep = $repository->preparationByBooking((int) $pBooking['request']);
+$pFreshOffer = $repository->offer((int) $pPrep->offer_id);
+dzn_pia_assert($pFreshOffer !== null && (string) $pFreshOffer->state === 'issued' && (int) $pFreshOffer->id !== $pStaleOfferId, 'the re-issue must create a fresh live snapshot');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_offers WHERE continuation_case_id=%d AND state='issued'", $pCaseId)) === 1, 'exactly one live offer may exist for the case');
+// Two sequential administrator resumes converge without duplicating records.
+wp_set_current_user($actor);
+$pConcurrent1 = $pResume->resume((int) $pBooking['request'], $actor, 'Synthetic concurrent resume #1');
+$pConcurrent2 = $pResume->resume((int) $pBooking['request'], $actor, 'Synthetic concurrent resume #2');
+dzn_pia_assert(in_array($pConcurrent1['action_taken'], array('none', 'concurrent_resume'), true) && in_array($pConcurrent2['action_taken'], array('none', 'concurrent_resume'), true), 'sequential administrator resumes must converge');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}post_intro_preparations WHERE booking_request_id=%d", (int) $pBooking['request'])) === 1, 'converged resumes must not duplicate the preparation');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_continuation_reservations WHERE continuation_case_id=%d", $pCaseId)) === 1, 'converged resumes must not duplicate the reservation');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_student_notifications WHERE delivery_id=%d AND notification_kind='post_intro_invitation'", (int) $pBooking['delivery'])) === 1, 'converged resumes must not duplicate the invitation');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_offers WHERE continuation_case_id=%d AND state='issued'", $pCaseId)) === 1, 'converged resumes must not duplicate the live offer');
+// A payment arriving mid-recovery wins over the lapsed hold: the settlements guard resumes
+// activation instead of reopening the window.
+$pObligations = $repository->obligationsForOffer((int) $pFreshOffer->id);
+dzn_pia_assert(count($pObligations) === 1, 'the fresh full offer must have one obligation');
+dzn_pia_assert($wpdb->update($p . 'canonical_continuation_reservations', array('expires_at' => gmdate('Y-m-d H:i:s', time() - 60), 'state' => 'expired'), array('continuation_case_id' => $pCaseId)) === 1, 'late payment window fixture');
+$pPaymentAt = gmdate('Y-m-d H:i:s');
+$pSettled = $payments->ingest(array(
+    'provider_key' => 'synthetic_provider', 'provider_mode' => 'live',
+    'provider_reference' => 'post-intro-p-success-' . $suffix, 'evidence_kind' => 'success',
+    'amount_minor' => (string) $pObligations[0]->amount_minor, 'currency' => (string) $pObligations[0]->currency,
+    'obligation_reference' => (string) $pFreshOffer->uid . ':1', 'provider_occurred_at' => $pPaymentAt,
+    'evidence_channel' => 'provider_evidence', 'evidence_reference' => 'post-intro-p-success-evidence-' . $suffix, 'evidence_at' => $pPaymentAt,
+), dzn_pia_key('p-success'));
+dzn_pia_assert(($pSettled['processing_state'] ?? '') === 'accepted', 'the verified payment must settle');
+$pPurchaseId = (int) $pSettled['purchase_id'];
+$pResumePaid = $pResume->resume((int) $pBooking['request'], $actor, 'Synthetic resume after payment');
+dzn_pia_assert(($pResumePaid['action_taken'] ?? '') === 'resume_activation', 'a verified settlement must win over the lapsed hold, got ' . ($pResumePaid['action_taken'] ?? 'none'));
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_obligation_settlements s INNER JOIN {$p}commercial_offer_obligations o ON o.id=s.obligation_id INNER JOIN {$p}commercial_offers f ON f.id=o.offer_id WHERE f.continuation_case_id=%d", $pCaseId)) === 1, 'exactly one settlement for the case');
+$pActivationAttempts = array_values(array_filter($repository->recoveryAttemptsForRequest((int) $pBooking['request']), static fn (object $row): bool => (string) $row->step === 'activation' && (string) $row->recovery_action === 'resume_activation'));
+dzn_pia_assert(count($pActivationAttempts) >= 1, 'the resume must record the activation step');
+\Delnavazan\Platform\Integrations\PostIntroActivationWorker::run();
+$pPrep = $repository->preparationByBooking((int) $pBooking['request']);
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}post_intro_activation_jobs WHERE preparation_id=%d", (int) $pPrep->id)) === 1, 'exactly one activation job for the preparation');
+dzn_pia_assert((int) $pPrep->enrolment_id > 0, 'P enrolment must exist');
+$pTermId = (int) $wpdb->get_var($wpdb->prepare("SELECT term_id FROM {$p}commercial_term_funding_plans WHERE purchase_id=%d LIMIT 1", $pPurchaseId));
+dzn_pia_assert($pTermId > 0, 'the payment must fund one Term');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}lessons WHERE term_id=%d AND lesson_type='standard'", $pTermId)) === 12, 'activation must materialise twelve standard Lessons');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(DISTINCT id) FROM {$p}lessons WHERE term_id=%d AND lesson_type='standard'", $pTermId)) === 12, 'activation must not duplicate Lessons');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}terms WHERE enrolment_id=%d", (int) $pPrep->enrolment_id)) === 1, 'activation must not duplicate the Term');
+
+/* -------------------------------------------------------------------------------------------------
+ * Q. Step-distinct diagnosis: an occupied future slot fails at the reservation step, a missing
+ * historical occurrence fails at the preparation step, and the recovery history separates them.
+ * ------------------------------------------------------------------------------------------------- */
+$qBooking = $booking('q', 122, '13:40:00');
+wp_set_current_user($teacherUser);
+$preparations->recordTeacherOutcome($qBooking['confirmation'], $teacherId, 'delivered', 'Synthetic conflict-step delivery');
+$qPrep = $awaitPreparation(static fn () => $repository->preparationByBooking((int) $qBooking['request']));
+dzn_pia_assert($qPrep !== null && (string) $qPrep->state === 'prepared', 'Q preparation must be clean before the occupant exists');
+$qSlot = $repository->slotAuthorityForIntro((int) $qPrep->intro_lesson_id);
+dzn_pia_assert($qSlot !== null, 'Q slot authority required');
+$qSlotStart = (string) $qSlot->starts_at_utc;
+// An occupant: a future CONFIRMED booking for the same Teacher at the slot's next weekly
+// occurrence is committed Teacher capacity, so the hold attempt must fail against it.
+$qOccupant = $booking('q-occupant', 122, '13:40:00');
+$qOccupantConfirmation = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}booking_request_confirmations WHERE uid=%s", $qOccupant['confirmation']));
+dzn_pia_assert($qOccupantConfirmation !== null, 'occupant confirmation required');
+dzn_pia_assert($wpdb->update($p . 'booking_request_requested_times', array(
+    'local_date' => gmdate('Y-m-d', strtotime($qSlotStart . ' UTC')),
+    'local_start_time' => gmdate('H:i:s', strtotime($qSlotStart . ' UTC')),
+    'timezone' => 'UTC',
+    'starts_at_utc' => $qSlotStart,
+    'instructional_ends_at_utc' => gmdate('Y-m-d H:i:s', strtotime($qSlotStart . ' UTC +30 minutes')),
+    'occupied_ends_at_utc' => gmdate('Y-m-d H:i:s', strtotime($qSlotStart . ' UTC +45 minutes')),
+), array('id' => (int) $qOccupantConfirmation->requested_time_id)) === 1, 'occupant requested time must land on the weekly slot');
+dzn_pia_assert($wpdb->update($p . 'booking_request_confirmations', array(
+    'starts_at_utc' => $qSlotStart,
+    'ends_at_utc' => gmdate('Y-m-d H:i:s', strtotime($qSlotStart . ' UTC +30 minutes')),
+    'local_wall_date' => gmdate('Y-m-d', strtotime($qSlotStart . ' UTC')),
+    'local_wall_time' => gmdate('H:i:s', strtotime($qSlotStart . ' UTC')),
+), array('id' => (int) $qOccupantConfirmation->id)) === 1, 'occupant confirmation must land on the weekly slot');
+// The Student continues: the hold attempt at the future slot fails against the occupant and the
+// continuation holds `conflicted` (no capacity) while the offer still issues.
+wp_set_current_user((int) $qBooking['principal']);
+$qAction = $continuePrepared((string) $qPrep->uid, (int) $qBooking['principal']);
+dzn_pia_assert(in_array($qAction['state'], array('checkout_pending', 'payment_received'), true), 'the conflicted continuation must still issue its offer');
+$qPrep = $repository->preparationByBooking((int) $qBooking['request']);
+$qCaseId = (int) $qPrep->continuation_case_id;
+$qReservation = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_continuation_reservations WHERE continuation_case_id=%d", $qCaseId));
+dzn_pia_assert($qReservation !== null && (string) $qReservation->state === 'conflicted' && str_contains((string) $qReservation->conflict_detail, 'confirmed intro booking'), 'the occupied future slot must hold the reservation conflicted, got ' . (string) ($qReservation->conflict_detail ?? 'none'));
+// Resume resolves the slot, finds the occupant still there, and records the step-distinct refusal.
+wp_set_current_user($actor);
+$qResume = new \Delnavazan\Platform\Core\Application\PostIntroEnrolmentResumeService();
+$qResumeCaught = null;
+try {
+    $qResume->resume((int) $qBooking['request'], $actor, 'Synthetic slot resolve');
+} catch (Throwable $qResumeError) {
+    $qResumeCaught = $qResumeError;
+}
+dzn_pia_assert($qResumeCaught !== null && $qResumeCaught->getMessage() === 'teacher_slot_conflict', 'resolving a still-occupied slot must fail closed with teacher_slot_conflict');
+$qReservationAttempts = array_values(array_filter($repository->recoveryAttemptsForRequest((int) $qBooking['request']), static fn (object $row): bool => (string) $row->step === 'reservation' && (string) $row->reason_code === 'teacher_slot_conflict' && (string) $row->recovery_action === 'move_first_class' && (string) $row->result === 'blocked'));
+dzn_pia_assert(count($qReservationAttempts) >= 1, 'the future-slot failure must be recorded at the reservation step with the move_first_class recovery action');
+// A failed historical lesson write: the confirmation is edited after the outcome froze, and the
+// derived records are removed so the re-run must reconstruct the occurrence from history.
+$q2Booking = $booking('q2', 122, '14:50:00');
+wp_set_current_user($teacherUser);
+$preparations->recordTeacherOutcome($q2Booking['confirmation'], $teacherId, 'delivered', 'Synthetic tampered-history delivery');
+$q2Prep = $awaitPreparation(static fn () => $repository->preparationByBooking((int) $q2Booking['request']));
+dzn_pia_assert($q2Prep !== null && (string) $q2Prep->state === 'prepared', 'Q2 must prepare before the tamper');
+$q2Outcome = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}booking_request_intro_outcomes WHERE booking_request_id=%d", (int) $q2Booking['request']));
+$q2Confirmation = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}booking_request_confirmations WHERE uid=%s", $q2Booking['confirmation']));
+dzn_pia_assert($q2Outcome !== null && $q2Confirmation !== null, 'Q2 outcome and confirmation required');
+$q2OriginalEnds = (string) $q2Outcome->occurred_at;
+$q2OriginalStarts = gmdate('Y-m-d H:i:s', strtotime($q2OriginalEnds . ' UTC -30 minutes'));
+// A later confirmation edit moves the wall facts two hours, the request #56 seam.
+dzn_pia_assert($wpdb->update($p . 'booking_request_confirmations', array(
+    'starts_at_utc' => gmdate('Y-m-d H:i:s', strtotime($q2Confirmation->starts_at_utc . ' UTC +2 hours')),
+    'ends_at_utc' => gmdate('Y-m-d H:i:s', strtotime($q2Confirmation->ends_at_utc . ' UTC +2 hours')),
+    'version' => (int) $q2Confirmation->version + 1,
+), array('id' => (int) $q2Confirmation->id)) === 1, 'confirmation edit fixture');
+// Remove the derived records so advance() must re-bind the occurrence from history.
+$q2LessonId = (int) $q2Prep->intro_lesson_id;
+foreach (array(
+    $wpdb->prepare("DELETE FROM {$p}post_intro_preparations WHERE booking_request_id=%d", (int) $q2Booking['request']),
+    $wpdb->prepare("DELETE FROM {$p}canonical_continuation_slot_authorities WHERE intro_lesson_id=%d", $q2LessonId),
+    $wpdb->prepare("DELETE FROM {$p}canonical_lesson_schedule_versions WHERE lesson_id=%d", $q2LessonId),
+    $wpdb->prepare("DELETE FROM {$p}lessons WHERE id=%d", $q2LessonId),
+) as $q2DeleteSql) {
+    dzn_pia_assert($wpdb->query($q2DeleteSql) !== false, 'Q2 derived-record deletion failed: ' . $wpdb->last_error);
+}
+dzn_pia_assert($wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}booking_request_intro_outcomes WHERE id=%d", (int) $q2Outcome->id)) !== null, 'the outcome must survive as the occurrence anchor');
+$q2Prepare = null;
+try {
+    $q2Prepare = $preparations->prepare((int) $q2Outcome->id);
+} catch (Throwable $q2PrepareError) {
+    $q2Prepare = array('state' => 'exception', 'code' => trim($q2PrepareError->getMessage()));
+}
+dzn_pia_assert(($q2Prepare['state'] ?? '') === 'exception' || isset($q2Prepare['code']), 'the re-run must refuse the unprovable occurrence');
+$q2Prep = $repository->preparationByBooking((int) $q2Booking['request']);
+dzn_pia_assert($q2Prep !== null && (string) $q2Prep->state === 'exception' && (string) $q2Prep->exception_code === 'historical_occurrence_evidence_missing', 'the re-run must name the missing historical evidence');
+$q2ResumeCaught = null;
+try {
+    $qResume->resume((int) $q2Booking['request'], $actor, 'Synthetic historical resume');
+} catch (Throwable $q2ResumeError) {
+    $q2ResumeCaught = $q2ResumeError;
+}
+dzn_pia_assert($q2ResumeCaught !== null && $q2ResumeCaught->getMessage() === 'historical_occurrence_evidence_missing', 'the resume must refuse with the missing historical evidence');
+$q2PreparationAttempts = array_values(array_filter($repository->recoveryAttemptsForRequest((int) $q2Booking['request']), static fn (object $row): bool => (string) $row->step === 'preparation' && (string) $row->reason_code === 'historical_occurrence_evidence_missing' && (string) $row->recovery_action === 'attest_intro_occurrence' && (string) $row->result === 'blocked'));
+dzn_pia_assert(count($q2PreparationAttempts) >= 1, 'the historical failure must be recorded at the preparation step with the attest recovery action');
+// The controlled correction attests the original occurrence and the continuation prepares from it.
+wp_set_current_user($actor);
+$q2Attested = (new \Delnavazan\Platform\Core\Application\AcademyIntroCommandService())->attestIntroOccurrence(
+    (int) $q2Booking['request'],
+    'UTC',
+    gmdate('Y-m-d', strtotime($q2OriginalStarts . ' UTC')),
+    gmdate('H:i:s', strtotime($q2OriginalStarts . ' UTC')),
+    'Synthetic attestation of the original occurrence'
+);
+dzn_pia_assert(($q2Attested['starts_at_utc'] ?? '') === $q2OriginalStarts, 'the attestation must freeze the original start');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_intro_occurrence_attestations WHERE booking_request_id=%d", (int) $q2Booking['request'])) === 1, 'exactly one attestation row');
+$q2Prep = $repository->preparationByBooking((int) $q2Booking['request']);
+dzn_pia_assert($q2Prep !== null && (string) $q2Prep->state === 'prepared', 'the attested occurrence must prepare the continuation');
+$q2ReboundSchedule = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_lesson_schedule_versions WHERE lesson_id=%d AND superseded_at IS NULL", (int) $q2Prep->intro_lesson_id));
+dzn_pia_assert($q2ReboundSchedule !== null && (string) $q2ReboundSchedule->starts_at_utc === $q2OriginalStarts && (string) $q2ReboundSchedule->ends_at_utc === $q2OriginalEnds, 'the rebound occurrence must be the attested original, never the edited confirmation');
+// The two failure modes record DIFFERENT steps.
+$qSteps = array_values(array_unique(array_map(static fn (object $row): string => (string) $row->step, $repository->recoveryAttemptsForRequest((int) $qBooking['request']))));
+$q2Steps = array_values(array_unique(array_map(static fn (object $row): string => (string) $row->step, $repository->recoveryAttemptsForRequest((int) $q2Booking['request']))));
+dzn_pia_assert(in_array('reservation', $qSteps, true) && !in_array('preparation', $qSteps, true), 'the slot failure must be diagnosed at the reservation step');
+dzn_pia_assert(in_array('preparation', $q2Steps, true) && !in_array('reservation', $q2Steps, true), 'the historical failure must be diagnosed at the preparation step');
+
+/* -------------------------------------------------------------------------------------------------
+ * R. Zero-pending Teacher visibility: a recorded outcome leaves no pending item, the recorded
+ * history still renders, and the Student reads the same past occurrence.
+ * ------------------------------------------------------------------------------------------------- */
+$rBooking = $booking('r', 146, '15:30:00');
+wp_set_current_user($teacherUser);
+$preparations->recordTeacherOutcome($rBooking['confirmation'], $teacherId, 'delivered', 'Synthetic recorded-history delivery');
+$rPrep = $awaitPreparation(static fn () => $repository->preparationByBooking((int) $rBooking['request']));
+dzn_pia_assert($rPrep !== null && (string) $rPrep->state === 'prepared', 'R preparation');
+$rModel = dzn_theme_platform_teacher_model('classes');
+$rPending = array_values(array_filter((array) ($rModel['post_intro_outcomes'] ?? array()), static fn (array $row): bool => (string) ($row['confirmation_uid'] ?? '') === (string) $rBooking['confirmation']));
+dzn_pia_assert(count($rPending) === 0, 'a recorded outcome must leave zero pending outcome items for its confirmation');
+$rRecorded = array_values(array_filter((array) ($rModel['post_intro_recorded_outcomes'] ?? array()), static fn (array $row): bool => (string) ($row['student'] ?? '') === 'Synthetic Post Intro r'));
+dzn_pia_assert(count($rRecorded) === 1 && trim((string) ($rRecorded[0]['course'] ?? '')) !== '' && trim((string) ($rRecorded[0]['outcome'] ?? '')) !== '', 'the delivered result must stay visible with zero pending outcomes');
+// The template renders the recorded history without any pending items.
+$rRendered = (static function (array $items, array $recorded): string {
+    ob_start();
+    $args = array('items' => $items, 'recorded' => $recorded);
+    require dirname(__DIR__, 2) . '/theme/template-parts/teacher-portal/post-intro-outcomes.php';
+    return (string) ob_get_clean();
+})(array(), (array) ($rModel['post_intro_recorded_outcomes'] ?? array()));
+dzn_pia_assert(str_contains($rRendered, 'dzn-tp-post-intro'), 'the post-intro section must render with zero pending items');
+dzn_pia_assert(str_contains($rRendered, 'dzn-tp-outcome-history'), 'the recorded history block must render');
+// The Student reads the same past occurrence with a live payment window.
+wp_set_current_user((int) $rBooking['principal']);
+$rCard = (new \Delnavazan\Platform\Portals\PostIntroStudentReadService())->forStudent((int) $rBooking['student']);
+dzn_pia_assert(count($rCard) === 1 && ($rCard[0]['state'] ?? '') === 'ready' && ($rCard[0]['actionable'] ?? false) === true, 'the Student must read one ready continuation card');
+dzn_pia_assert(strtotime((string) ($rCard[0]['intro_starts_at_utc'] ?? '') . ' UTC') < time(), 'the introductory occurrence must be past for the Student');
+dzn_pia_assert(($rCard[0]['hold_expires_at'] ?? '') !== '' && strtotime((string) $rCard[0]['hold_expires_at'] . ' UTC') > time(), 'the payment window must still be future');
+$rStudentModel = dzn_theme_platform_student_model('home');
+dzn_pia_assert((string) ($rStudentModel['post_intro'][0]['intro_starts_at_utc'] ?? '') === (string) $rCard[0]['intro_starts_at_utc'], 'the Student theme model must expose the same past occurrence');
+
 echo "Post-intro enrolment automation runtime passed\n";

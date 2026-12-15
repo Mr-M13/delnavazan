@@ -139,6 +139,35 @@ final class AcademyTabController {
         'continuation_case_source_changed' => 'This introduction was reallocated to a different Teacher after its continuation record was created, so the continuation can no longer be closed from the Enrolments tab. Review it on the Post-intro automation page.',
         'continuation_case_decision_missing' => 'The continuation record is incomplete: its decision history does not match its current state. Review it on the Post-intro automation page.',
         'continuation_case_lineage_changed' => 'The enrolment or Teacher assignment behind this continuation changed after the record was created, so the continuation can no longer be closed from the Enrolments tab. Review it on the Post-intro automation page.',
+        'continuation_not_active' => 'This introduction is not set to continue with the same Teacher, so the first regular class cannot be moved here.',
+        'commercial_pattern_required' => 'The recurring pattern for this enrolment is missing; it must be re-established before the slot can move.',
+        'intro_occurrence_history_locked' => 'This introduction already has a recorded outcome, so its history is locked and its time cannot be changed. Move the first regular class instead.',
+        'historical_occurrence_evidence_missing' => 'The recorded introduction time cannot be reconstructed from the available records. Attest the historical occurrence from the Academy case to proceed.',
+        'intro_occurrence_attestation_date_required' => 'Choose a valid local date for the historical occurrence.',
+        'intro_occurrence_attestation_time_required' => 'Choose a valid local start time for the historical occurrence.',
+        'intro_occurrence_attestation_outcome_required' => 'This introduction has no recorded outcome, so its occurrence cannot be attested yet.',
+        'intro_occurrence_attestation_out_of_order' => 'The attested start must be before the recorded delivery end time.',
+        'intro_occurrence_attestation_time_invalid' => 'That date and time do not exist or are ambiguous in the chosen timezone.',
+        'intro_occurrence_attestation_audit_failed' => 'The occurrence attestation could not be saved, so nothing was changed.',
+        'first_regular_class_date_required' => 'Choose a valid local date for the first regular class.',
+        'first_regular_class_time_required' => 'Choose a valid local start time for the first regular class.',
+        'first_regular_class_not_found' => 'The first regular class does not exist yet, so it cannot be moved.',
+        'intro_first_class_move_audit_failed' => 'The first-class move could not be recorded, so nothing was changed.',
+        'continuation_slot_wall_date_required' => 'Choose a valid local date for the replacement weekly slot.',
+        'continuation_slot_wall_time_required' => 'Choose a valid local start time for the replacement weekly slot.',
+        'first_regular_slot_not_future' => 'The replacement weekly slot must be in the future.',
+        'commercial_pattern_wall_date_required' => 'Choose a valid local date for the replacement weekly slot.',
+        'commercial_pattern_wall_time_required' => 'Choose a valid local start time for the replacement weekly slot.',
+        'commercial_pattern_not_active' => 'The recurring class pattern is no longer active, so it cannot be moved.',
+        'commercial_pattern_claims_exist' => 'Paid classes already exist for this pattern; move the first class from the Enrolments workspace instead.',
+        'post_intro_resume_lock_unavailable' => 'The recovery engine is busy. Retry the resume in a moment.',
+        'post_intro_resume_in_progress' => 'Another resume is already running for this introduction. Wait for it to finish and reload.',
+        'post_intro_invitation_queue_missing' => 'The payment invitation queue record was missing and has been restored.',
+        'post_intro_invitation_redelivery_required' => 'The payment invitation delivery failed and is being retried.',
+        'checkout_sessions_stale' => 'The hosted checkout was stale and has been closed; the Student can pay in a fresh checkout.',
+        'post_intro_activation_required' => 'Payment is verified but the classes were not scheduled; activation is resuming.',
+        'post_intro_resume_failed' => 'The enrolment recovery failed. Review the recovery history on the Post-intro automation page.',
+        'post_intro_slot_unresolved' => 'The continuation slot is still occupied. Free the slot or move the first regular class, then resume again.',
     );
 
     public static function register(): void {
@@ -208,6 +237,9 @@ final class AcademyTabController {
                 'decline' => AcademyIntroCommandService::canDeclineContinuation(),
                 'reopen' => AcademyIntroCommandService::canReopenContinuation(),
                 'rebook' => $canOverride && AcademyIntroCommandService::canDeclineContinuation(),
+                'resume' => AcademyIntroCommandService::canResumeEnrolment(),
+                'move_first_class' => AcademyIntroCommandService::canMoveFirstClass(),
+                'attest_occurrence' => AcademyIntroCommandService::canResumeEnrolment(),
             ),
             array(
                 'absent' => AcademyClassCommandService::canMarkAbsent(),
@@ -314,7 +346,7 @@ final class AcademyTabController {
                             ? 'The offer is issued and the payment link was delivered to the Student.'
                             : 'The offer is issued, but the payment-link notification could not be recorded. Sending again re-attempts delivery.'),
                 );
-            } elseif (in_array($operation, array('start_enrolment', 'resend_payment_link', 'decline_continuation', 'reopen_continuation'), true)) {
+            } elseif (in_array($operation, array('start_enrolment', 'resend_payment_link', 'decline_continuation', 'reopen_continuation', 'resume_enrolment', 'attest_intro_occurrence', 'move_first_class'), true)) {
                 if ($requestId < 1) {
                     self::redirect('Choose a completed introduction first.');
                 }
@@ -328,6 +360,27 @@ final class AcademyTabController {
                     $result = $commands->startEnrolment(
                         $requestId,
                         sanitize_key((string) ($_POST['plan_kind'] ?? '')),
+                        sanitize_textarea_field((string) ($_POST['note'] ?? ''))
+                    );
+                } elseif ($operation === 'resume_enrolment') {
+                    $result = $commands->resumeEnrolment(
+                        $requestId,
+                        sanitize_textarea_field((string) ($_POST['note'] ?? ''))
+                    );
+                } elseif ($operation === 'attest_intro_occurrence') {
+                    $result = $commands->attestIntroOccurrence(
+                        $requestId,
+                        sanitize_text_field((string) ($_POST['timezone'] ?? '')),
+                        sanitize_text_field((string) ($_POST['local_date'] ?? '')),
+                        sanitize_text_field((string) ($_POST['local_start_time'] ?? '')),
+                        sanitize_textarea_field((string) ($_POST['note'] ?? ''))
+                    );
+                } elseif ($operation === 'move_first_class') {
+                    $result = $commands->moveFirstClass(
+                        $requestId,
+                        sanitize_text_field((string) ($_POST['timezone'] ?? '')),
+                        sanitize_text_field((string) ($_POST['local_date'] ?? '')),
+                        sanitize_text_field((string) ($_POST['local_start_time'] ?? '')),
                         sanitize_textarea_field((string) ($_POST['note'] ?? ''))
                     );
                 } elseif ($operation === 'resend_payment_link') {

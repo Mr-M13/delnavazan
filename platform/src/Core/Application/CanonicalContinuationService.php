@@ -723,6 +723,102 @@ final class CanonicalContinuationService {
     }
 
     /**
+     * Move the agreed first-regular-class weekly slot to a replacement time chosen by the
+     * administrator.
+     *
+     * The introductory occurrence, its lesson schedule version and the confirmation row are
+     * never touched: only the slot authority wall clock and the case's single reservation
+     * interval move in place, under the same capacity policy as an initial hold. An occupant
+     * keeps the hold in `conflicted` when the authority basis is the confirmed booking
+     * recurrence; an administrator-attested authority fails closed with `teacher_slot_conflict`.
+     *
+     * @param array{schedule_timezone:string,local_wall_date:string,local_wall_time:string,evidence_channel?:string,evidence_reference?:string,evidence_at?:string} $input
+     * @return array{reservation_id:int,state:string,starts_at_utc:string,ends_at_utc:string,occupied_ends_at_utc:string,schedule_timezone:string,local_wall_date:string,local_wall_time:string,conflict_detail:?string,idempotent:bool}
+     */
+    public function moveFirstRegularSlot(int $introLessonId,array $input,string $key):array{
+        $this->requireCapability(self::CAPABILITY_ADMIN);
+        $actor=$this->actor();
+        $evidence=$this->evidence($input);
+        $timezone=Normalizer::timezone((string)($input['schedule_timezone']??''));
+        $date=(string)($input['local_wall_date']??'');
+        $time=(string)($input['local_wall_time']??'');
+        if(preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/',$date)!==1)throw new \InvalidArgumentException('continuation_slot_wall_date_required');
+        if(preg_match('/^[0-9]{2}:[0-9]{2}:[0-9]{2}$/',$time)!==1)throw new \InvalidArgumentException('continuation_slot_wall_time_required');
+        $digest=CanonicalContinuationIdempotency::key($key);
+        $facts=array(
+            'domain'=>'canonical_continuation_v1','operation'=>'move_first_regular_slot',
+            'intro_lesson_id'=>$introLessonId,'schedule_timezone'=>$timezone,
+            'local_wall_date'=>$date,'local_wall_time'=>$time,
+            'rule_version'=>CanonicalContinuationRule::RULE_VERSION,
+            'evidence_reference_digest'=>$evidence['reference_digest'],
+        );
+        $payload=CanonicalContinuationIdempotency::payload($facts);
+        $this->repository->begin();
+        try{
+            $command=$this->repository->command($digest);
+            if($command!==null)return $this->replay($command,$payload,'move_first_regular_slot');
+            $intro=$this->hydrateIntro($introLessonId,true);
+            $case=$this->existingCase($introLessonId);
+            if(!$case)throw new \InvalidArgumentException('continuation_case_missing');
+            if((string)$case->current_decision!==CanonicalContinuationRule::DECISION_CONTINUE)throw new \InvalidArgumentException('continuation_not_active');
+            $slot=$this->repository->slotAuthorityForIntro($introLessonId,true);
+            if(!$slot)throw new \InvalidArgumentException('first_regular_slot_authority_required');
+            $reservation=$this->repository->reservationForCase((int)$case->id,true);
+            if(!$reservation)throw new \InvalidArgumentException('continuation_reservation_required');
+            if((string)$reservation->state==='released')throw new \InvalidArgumentException('continuation_reopen_not_eligible');
+            $duration=(int)$slot->duration_minutes;
+            $buffer=(int)$slot->buffer_minutes;
+            $clock=CanonicalContinuationRule::resolveWallClock($timezone,$date,$time,$duration,$buffer);
+            $now=gmdate('Y-m-d H:i:s');
+            if($clock['starts_at_utc']<=(string)$intro['occurrence']->ends_at_utc)throw new \InvalidArgumentException('first_regular_slot_not_after_introduction');
+            if($clock['starts_at_utc']<=$now)throw new \InvalidArgumentException('first_regular_slot_not_future');
+            $teacherId=(int)$case->teacher_id;
+            $this->schedules->ensureAndLockTeacherRoot($teacherId,$now,$actor);
+            do_action('dzn_phase_2a2q_teacher_root_held',$teacherId);
+            $occupancy=$this->occupancy->overlapping($teacherId,$clock['starts_at_utc'],$clock['occupied_ends_at_utc']);
+            $reservations=$this->repository->overlappingEffectiveReservations($teacherId,$clock['starts_at_utc'],$clock['occupied_ends_at_utc'],$now);
+            $reservations=array_values(array_filter($reservations,static function(object $row)use($case):bool{return(int)$row->continuation_case_id!==(int)$case->id;}));
+            $claims=CommercialCapacityAuthority::conflictingClaims($teacherId,$clock['starts_at_utc'],$clock['occupied_ends_at_utc']);
+            $conflictDetail=null;
+            $state=CanonicalContinuationRule::capacityEffective((string)$reservation->state,(string)$reservation->expires_at,$now)?'active':'expired';
+            if($occupancy||$reservations||$claims){
+                if((string)$slot->authority_basis==='confirmed_booking_recurrence'){
+                    $conflictDetail=$this->conflictDetail($teacherId,$clock,$occupancy,$reservations,$claims);
+                    $state='conflicted';
+                }else{
+                    throw $this->slotConflict($teacherId,$clock,$occupancy,$reservations,$claims);
+                }
+            }
+            $this->repository->moveReservation((int)$reservation->id,(int)$reservation->reservation_version,array(
+                'starts_at_utc'=>$clock['starts_at_utc'],'ends_at_utc'=>$clock['ends_at_utc'],'occupied_ends_at_utc'=>$clock['occupied_ends_at_utc'],
+                'schedule_timezone'=>$timezone,'local_wall_date'=>$date,'local_wall_time'=>$time,
+                'state'=>$state,'conflict_detail'=>$conflictDetail,'rule_version'=>CanonicalContinuationRule::RULE_VERSION,
+            ),$now,$actor);
+            $this->repository->updateSlotAuthority((int)$slot->id,array(
+                'schedule_timezone'=>$timezone,'local_wall_date'=>$date,'local_wall_time'=>$time,
+                'starts_at_utc'=>$clock['starts_at_utc'],'ends_at_utc'=>$clock['ends_at_utc'],'occupied_ends_at_utc'=>$clock['occupied_ends_at_utc'],
+                'reason_code'=>'rescheduled_agreement','rule_version'=>CanonicalContinuationRule::RULE_VERSION,
+                'recorded_at'=>$now,'recorded_by'=>$actor,
+            ));
+            $this->writeCommand($this->commandRow($digest,$payload,'move_first_regular_slot',$facts,$case,(int)$reservation->id,(int)$reservation->decision_id,null,$state,$now,$actor));
+            $this->repository->commit();
+            return array(
+                'reservation_id'=>(int)$reservation->id,'state'=>$state,
+                'starts_at_utc'=>$clock['starts_at_utc'],'ends_at_utc'=>$clock['ends_at_utc'],'occupied_ends_at_utc'=>$clock['occupied_ends_at_utc'],
+                'schedule_timezone'=>$timezone,'local_wall_date'=>$date,'local_wall_time'=>$time,
+                'conflict_detail'=>$conflictDetail,'idempotent'=>false,
+            );
+        }catch(\Throwable $exception){
+            $this->repository->rollback();
+            if($this->repository->duplicate($exception)){
+                $command=$this->repository->command($digest);
+                if($command!==null)return $this->replay($command,$payload,'move_first_regular_slot');
+            }
+            throw$exception;
+        }
+    }
+
+    /**
      * Q-R1-1 delayed convergence: turn an already-recorded continuing decision into the hold.
      *
      * The original Student decision is never rewritten or duplicated; the reservation references it.

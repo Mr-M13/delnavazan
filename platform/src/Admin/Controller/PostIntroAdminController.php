@@ -137,6 +137,23 @@ final class PostIntroAdminController {
                                     <button class="button button-primary">Resolve slot</button>
                                 </form>
                             <?php endif; ?>
+                            <?php if ((string) $row['exception_code'] === 'historical_occurrence_evidence_missing') : ?>
+                                <p><small>The recorded outcome and the later-edited confirmation disagree, and the legacy evidence cannot reconstruct the original occurrence. Attesting the historical occurrence records the administrator correction once, then preparation resumes.</small></p>
+                                <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" onsubmit="return confirm('Attest the historical occurrence from this date, time and timezone? The recorded outcome end time stays authoritative.')">
+                                    <input type="hidden" name="action" value="<?php echo esc_attr(self::ACTION); ?>">
+                                    <input type="hidden" name="operation" value="attest_intro_occurrence">
+                                    <input type="hidden" name="preparation_id" value="<?php echo esc_attr((string) $rowId); ?>">
+                                    <label>Date <input type="date" name="local_date" required></label>
+                                    <label>Start time <input type="time" name="local_start_time" step="60" required></label>
+                                    <label>Timezone <input type="text" name="timezone" required placeholder="Asia/Tehran"></label>
+                                    <label>Note <textarea name="note" rows="2" maxlength="500" required placeholder="Evidence for the original introductory time."></textarea></label>
+                                    <?php wp_nonce_field(self::ACTION); ?>
+                                    <button class="button button-primary">Attest historical occurrence and retry</button>
+                                </form>
+                            <?php endif; ?>
+                            <?php if ((string) $row['exception_code'] === 'teacher_slot_conflict') : ?>
+                                <p><small>The slot is occupied by a live lesson, booking or claim. Move the first regular class to an agreed free slot (Academy case → Move first class) or free the occupant, then retry.</small></p>
+                            <?php endif; ?>
                             <?php if ((int) $row['enrolment_id'] > 0) : ?>
                                 <a class="button" href="<?php echo esc_url(add_query_arg(array('page' => self::MENU_SLUG, 'post_intro_admin' => 'inspect', 'enrolment_id' => (int) $row['enrolment_id']), admin_url('admin.php'))); ?>">Inspect</a>
                             <?php endif; ?>
@@ -146,6 +163,32 @@ final class PostIntroAdminController {
                 </tbody></table>
             <?php else : ?>
                 <p class="dzn-all-clear"><span aria-hidden="true">✓</span> No post-intro preparation needs an operator action.</p>
+            <?php endif; ?>
+
+            <?php if ($focusPreparation > 0) : ?>
+                <?php $focusedAttempts = array(); ?>
+                <?php try { $focusedAttempts = (new PostIntroRepository())->recoveryAttemptsForPreparation($focusPreparation, 25); } catch (\Throwable $attemptReadError) { $focusedAttempts = array(); } ?>
+                <h2>Recovery attempts — preparation <?php echo esc_html((string) $focusPreparation); ?></h2>
+                <p>The append-only history of every enrolment-resume attempt for this preparation. Each row names the actor, the step that ran or failed, the stable reason code, the affected records and the correlation id for protected diagnostics.</p>
+                <?php if ($focusedAttempts) : ?>
+                    <table class="widefat striped dzn-post-intro-attempts"><thead><tr><th>When (UTC)</th><th>Actor</th><th>Step</th><th>Reason</th><th>Explanation</th><th>Affected</th><th>Action</th><th>Result</th><th>Correlation</th></tr></thead><tbody>
+                    <?php foreach ($focusedAttempts as $attempt) : ?>
+                        <tr>
+                            <td><?php echo esc_html((string) $attempt->attempted_at); ?></td>
+                            <td><?php echo esc_html((string) $attempt->actor_type); ?> #<?php echo esc_html((string) $attempt->actor_id); ?></td>
+                            <td><code><?php echo esc_html((string) $attempt->step); ?></code></td>
+                            <td><?php echo esc_html((string) ($attempt->reason_code ?? '')); ?></td>
+                            <td><?php echo esc_html((string) ($attempt->explanation ?? '')); ?></td>
+                            <td><small><?php echo esc_html((string) ($attempt->affected_references ?? '')); ?></small></td>
+                            <td><?php echo esc_html((string) ($attempt->recovery_action ?? '')); ?></td>
+                            <td><?php echo esc_html((string) $attempt->result); ?></td>
+                            <td><code><?php echo esc_html((string) $attempt->correlation_id); ?></code></td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody></table>
+                <?php else : ?>
+                    <p>No recovery attempts have been recorded for this preparation yet.</p>
+                <?php endif; ?>
             <?php endif; ?>
 
             <h2>Automation identity</h2>
@@ -552,6 +595,33 @@ final class PostIntroAdminController {
                 if ((int) $preparation->continuation_case_id < 1) throw new \InvalidArgumentException('continuation_case_required');
                 $result = (new CanonicalContinuationService())->resolveConflictedReservation((int) $preparation->continuation_case_id, gmdate('Y-m-d H:i:s'), (int) get_current_user_id());
                 self::redirect(empty($result['resolved']) ? 'slot_already_active' : 'slot_resolved');
+            } elseif ($operation === 'attest_intro_occurrence') {
+                // The controlled correction for a legacy delivered introduction whose original
+                // occurrence cannot be reconstructed from the recorded evidence.
+                if (!current_user_can('dzn_manage_booking_request_coordination')) throw new \RuntimeException('Unauthorized');
+                $preparationId = absint($_POST['preparation_id'] ?? 0);
+                $preparation = (new PostIntroRepository())->preparation($preparationId);
+                if (!$preparation) throw new \InvalidArgumentException('post_intro_preparation_not_found');
+                $result = (new AcademyIntroCommandService())->attestIntroOccurrence(
+                    (int) $preparation->booking_request_id,
+                    sanitize_text_field((string) ($_POST['timezone'] ?? '')),
+                    sanitize_text_field((string) ($_POST['local_date'] ?? '')),
+                    sanitize_text_field((string) ($_POST['local_start_time'] ?? '')),
+                    sanitize_textarea_field((string) ($_POST['note'] ?? ''))
+                );
+                self::redirect('occurrence_attested');
+            } elseif ($operation === 'move_first_class') {
+                $preparationId = absint($_POST['preparation_id'] ?? 0);
+                $preparation = (new PostIntroRepository())->preparation($preparationId);
+                if (!$preparation) throw new \InvalidArgumentException('post_intro_preparation_not_found');
+                $result = (new AcademyIntroCommandService())->moveFirstClass(
+                    (int) $preparation->booking_request_id,
+                    sanitize_text_field((string) ($_POST['timezone'] ?? '')),
+                    sanitize_text_field((string) ($_POST['local_date'] ?? '')),
+                    sanitize_text_field((string) ($_POST['local_start_time'] ?? '')),
+                    sanitize_textarea_field((string) ($_POST['note'] ?? ''))
+                );
+                self::redirect('first_class_moved');
             } else {
                 throw new \InvalidArgumentException('unsupported_operation');
             }
@@ -594,6 +664,8 @@ final class PostIntroAdminController {
             'outcome_corrected' => 'The outcome was corrected, the Lesson it created was withdrawn and the preparation was re-run.',
             'continuation_override_recorded' => 'The attested weekly-slot override was recorded and preparation was retried. Review the preparation state below.',
             'slot_resolved' => 'The weekly slot is free, so the hold is now active and activation can proceed.',
+            'occurrence_attested' => 'The historical occurrence was attested and preparation resumed. The recorded outcome end time stayed authoritative.',
+            'first_class_moved' => 'The first regular class moved to the new time. The introductory occurrence and its history were not changed.',
             'slot_already_active' => 'That continuation slot is not waiting on a conflict, so there was nothing to resolve.',
             'continuation_case_required' => 'That preparation has no continuation case, so its slot cannot be resolved.',
             'continuation_reservation_resolution_conflict' => 'The weekly slot is still occupied. The current occupant is shown under Needs attention now.',

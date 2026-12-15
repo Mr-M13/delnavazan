@@ -196,6 +196,16 @@ function runCase(testCase, revision, dataset, options) {
   const session = new TuningSession({ revision, config: dataset.session_config });
   session.startListening(0);
   session.selectUnit(testCase.unitId);
+  // Model the quiet lead-in before a fresh pluck. Without this quiet-to-valid
+  // transition a steady synthetic tone that begins at t=0 is correctly
+  // rejected after a string change until a fresh onset is observed.
+  session.handleFrame({
+    detectedHz: null,
+    clarity: 0,
+    timestampMs: 0,
+    targetRevision: session.targetRevisionToken,
+    signal: { ok: false, reason: 'silent', rms: 0 },
+  });
   const reusable = new Float32Array(windowSize);
   const windowMs = (windowSize / sampleRate) * 1000;
   const frameCount = Math.floor((dataset.sample_duration_ms - windowMs) / cadenceMs) + 1;

@@ -348,9 +348,9 @@ $assert(str_contains($adminShell, "'dzn-post-intro'") && str_contains($attendanc
 // 11. Notification delivery reuses the durable hand-off table and adds explicit kinds.
 $contains($notificationWorker, array(
     "'post_intro_invitation'",
-    "'post_intro_activated'",
     "home_url('/student-portal/')",
-), 'post-intro email must reuse the durable notification worker');
+), 'post-intro invitation email must reuse the durable notification worker');
+$assert(!str_contains($notificationWorker, "notification_kind==='post_intro_activated'") && str_contains($notificationWorker, "'post_intro_activated'") && !str_contains($read('platform/src/Core/Application/PostIntroActivationService.php'), 'post_intro_activated'), 'the retired post-intro activation notice must never be delivered');
 $assert(str_contains($repository, "insertNotificationIfMissing"), 'notification enqueue must be idempotent');
 
 // 11b. Last-day post-intro feedback is separate from continuation and uses the durable queue.

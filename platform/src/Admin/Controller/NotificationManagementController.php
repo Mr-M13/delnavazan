@@ -20,7 +20,6 @@ use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppConfiguration;
 use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateDiscoveryService;
 use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateRegistry;
 use Delnavazan\Platform\Portals\PortalNotificationInbox;
-use Delnavazan\Platform\Core\Application\PortalNotificationRecorder;
 
 /**
  * Notifications — one capability-checked, nonce-protected communications workspace.
@@ -57,7 +56,6 @@ final class NotificationManagementController {
         add_action('admin_post_dzn_notification_enable_ready_mobile',array(__CLASS__,'enableReadyMobile'));
         add_action('admin_post_dzn_notification_disable_blocked_mobile',array(__CLASS__,'disableBlockedMobile'));
         add_action('admin_post_dzn_notification_inbox_prune',array(__CLASS__,'pruneInbox'));
-        add_action('admin_post_dzn_notification_inbox_test',array(__CLASS__,'testInbox'));
         add_action('admin_post_dzn_notification_recover_leases',array(__CLASS__,'recoverLeases'));
     }
 
@@ -506,7 +504,6 @@ HTML;
             echo '</td></tr>';
         }
         echo '</tbody></table>';
-        self::renderDedicatedAuthorityLink();
     }
 
     private static function renderEditor(NotificationTemplateLibrary $library,string $eventKey,string $channel,string $locale):void{
@@ -595,10 +592,6 @@ HTML;
             echo '<div class="dzn-nc-issues"><strong>Readiness details</strong><ul class="dzn-notif-list">';
             foreach(array_values(array_unique($extraIssues)) as $issue)echo '<li>'.esc_html($issue).'</li>';
             echo '</ul></div>';
-        }
-
-        if((string)$event['authority']==='dedicated'&&self::canEditTeacherInvitation()){
-            echo '<div class="notice notice-info inline"><p>This invitation email is the only copy that carries the one-time code and the claim link; the portal, WhatsApp and SMS copies stay notification-only. Email delivery is always attempted, and SMS is sent only when the Teacher has a phone number. The one-time secret is added at the delivery boundary and never appears in a preview.</p></div>';
         }
 
         if($channel==='whatsapp')self::renderProviderMapping($library,$eventKey,$channel,$locale,$status);
@@ -1150,11 +1143,6 @@ HTML;
         return array('type'=>'success','message'=>$deleted.' expired notifications pruned.');
     },array('nonce'=>'dzn_notification_inbox_prune','tab'=>'diagnostics','event_required'=>false));}
 
-    public static function testInbox():never{self::handle(function(NotificationTemplateLibrary $library,array $input):array{
-        $id=PortalNotificationRecorder::admin('system.inbox_check.admin','admin_test',(int)get_current_user_id(),array('when'=>'Test sample'),null);
-        return $id===null?array('type'=>'error','message'=>'The test notification could not be recorded. Check the portal template configuration.'):array('type'=>'success','message'=>'The test notification was recorded in the admin list only. No email, WhatsApp or SMS message was sent.');
-    },array('nonce'=>'dzn_notification_inbox_test','tab'=>'diagnostics','event_required'=>false));}
-
     public static function recoverLeases():never{
         if(!current_user_can('dzn_operate_notification_dispatch')&&!current_user_can('manage_options'))wp_die('Forbidden',403);
         check_admin_referer('dzn_notification_recover_leases');
@@ -1299,12 +1287,6 @@ CSS;
         if(!current_user_can('manage_options')&&!current_user_can(self::CAP_EDIT))wp_die('Forbidden',403);
     }
     private static function canEdit():bool{return current_user_can('manage_options')||current_user_can(self::CAP_EDIT);}
-    private static function canEditTeacherInvitation():bool{return current_user_can('manage_options')||current_user_can('dzn_manage_provider_integrations');}
-    private static function renderDedicatedAuthorityLink():void{
-        if(!self::canEditTeacherInvitation())return;
-        echo '<hr><h3>Dedicated secure authority</h3><p class="dzn-notif-note">The Teacher invitation email is edited here like every other template. Its one-time code and claim link stay out of the portal, WhatsApp and SMS copies, and the secret is added only at the delivery boundary. <a href="'.esc_url(self::url(array('tab'=>'templates','template'=>'teacher.invitation_issued.teacher','channel'=>'email','locale'=>NotificationCatalogue::PRIMARY_LOCALE))).'">Open the Teacher invitation email</a>.</p>';
-    }
-
     /** Local provider configuration only; never a live send or provider verification. */
     private static function providerReady(string $channel):?bool{
         if(!in_array($channel,array('email','whatsapp','sms','sms_ir'),true))return null;

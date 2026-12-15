@@ -53,41 +53,17 @@ final class SmsIrTemplateRegistry {
                 'variables'=>array('student','course','when'),
                 'events'=>array('attendance.absence_reported.teacher'),
             ),
-            'teacher_change_proposed'=>array(
-                'label'=>'Teacher · lesson change proposed',
-                'body'=>'دلنوازان: تغییر زمان کلاس — درخواست ثبت شد. زمان پیشنهادی: #WHEN#. تا پاسخ هنرجو قطعی نیست. — #TEACHER_PORTAL_URL#',
-                'variables'=>array('when','teacher_portal_url'),
-                'events'=>array('reschedule.change.proposed.teacher'),
-            ),
             'teacher_change_rejected'=>array(
                 'label'=>'Teacher · lesson change declined',
                 'body'=>'دلنوازان: هنرجو زمان #WHEN# را رد کرد و تغییر زمان کلاس لغو شد.',
                 'variables'=>array('when'),
                 'events'=>array('reschedule.change.rejected.teacher'),
             ),
-            'teacher_replacement_proposed'=>array(
-                'label'=>'Teacher · replacement session proposed',
-                'body'=>'دلنوازان: جلسهٔ جبرانی — درخواست ثبت شد. زمان پیشنهادی: #WHEN#. تا پاسخ هنرجو قطعی نیست. — #TEACHER_PORTAL_URL#',
-                'variables'=>array('when','teacher_portal_url'),
-                'events'=>array('reschedule.replacement.proposed.teacher'),
-            ),
-            'teacher_replacement_accepted'=>array(
-                'label'=>'Teacher · replacement session accepted',
-                'body'=>'دلنوازان: هنرجو جلسهٔ جبرانی را برای #WHEN# پذیرفت. پرتال مدرس: #TEACHER_PORTAL_URL#',
-                'variables'=>array('when','teacher_portal_url'),
-                'events'=>array('reschedule.replacement.accepted.teacher'),
-            ),
             'teacher_replacement_rejected'=>array(
                 'label'=>'Teacher · replacement session declined',
                 'body'=>'دلنوازان: هنرجو زمان #WHEN# را رد کرد و جلسهٔ جبرانی لغو شد.',
                 'variables'=>array('when'),
                 'events'=>array('reschedule.replacement.rejected.teacher'),
-            ),
-            'teacher_replacement_cancelled'=>array(
-                'label'=>'Teacher · replacement session cancelled',
-                'body'=>'دلنوازان: پیشنهاد جلسهٔ جبرانی توسط مدیر لغو شد. پرتال مدرس: #TEACHER_PORTAL_URL#',
-                'variables'=>array('teacher_portal_url'),
-                'events'=>array('reschedule.replacement.cancelled.teacher'),
             ),
         );
     }

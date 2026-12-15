@@ -551,8 +551,10 @@ is optional strict parity. Docker is required only for the runtime suites.
   `closed` or owned by another Student, a Term whose `payment_state` recorded money (only
   `unknown`, `not_required`, `pending` and `not_applicable` are accepted), a lesson that already
   started or is linked to a request outside the named set, a lesson under another Enrolment
-  linked to a named request — unless it has not started and nothing references it through
-  `lesson_id` or `intro_lesson_id`, in which case it is archived and its request link cleared —
+  linked to a named request — unless it has not started (a `draft` lesson with no schedule has
+  never started) and nothing references it through `lesson_id` or `intro_lesson_id`, in which
+  case it is archived and its request link cleared; the report names each referencing table so
+  a surviving reference is diagnosable —
   a post-intro preparation bound to the named requests or the Enrolment that is not in a
   terminal state (`expired` or `exception`) or is referenced through `preparation_id` (otherwise
   it is removed), any downstream reference from the excluded tables, and an accepted service

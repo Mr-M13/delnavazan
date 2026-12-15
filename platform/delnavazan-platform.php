@@ -71,7 +71,6 @@ add_action( 'plugins_loaded', static function () {
 	Delnavazan\Platform\Portals\PortalNotificationController::register();
 	Delnavazan\Platform\Core\Application\Finance\FinanceCashAutomationListener::register();
 	Delnavazan\Platform\Core\Application\PortalNotificationRecorder::register();
-	Delnavazan\Platform\Core\Application\ConsentNotificationService::register();
 	Delnavazan\Platform\Core\Application\Recording\RecordingInvalidationListener::register();
 	Delnavazan\Platform\Core\Application\Recording\RecordingWithdrawalListener::register();
 	Delnavazan\Platform\Core\Application\Recording\RecordingReconciliationWorker::register();
@@ -187,7 +186,6 @@ add_action( 'plugins_loaded', static function () {
 	Delnavazan\Platform\Core\Application\Finance\FinanceNotificationService::register();
 	Delnavazan\Platform\Core\Application\FinanceOutboxIntentDispositionService::register();
 	Delnavazan\Platform\Core\Application\PaymentExecution\PaymentEventRetentionService::register();
-	Delnavazan\Platform\Core\Application\PaymentRefundNotificationService::register();
 	Delnavazan\Platform\Core\Application\RenewalAutomationNotificationService::register();
 	Delnavazan\Platform\Core\Application\AdminIntroWhatsAppNotifier::register();
 	Delnavazan\Platform\Core\Application\IntroCancellationRedirect::register();

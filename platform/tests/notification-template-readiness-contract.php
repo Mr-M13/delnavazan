@@ -43,7 +43,7 @@ $placeholders = static function (string $text): array {
 
 /* 1. Coverage: every supported pair has its own copy in both languages. */
 $coverage = NotificationCatalogue::coverage();
-$fail('the catalogue declares supported notifications', $coverage['events'] >= 50 && $coverage['channel_pairs'] > 0);
+$fail('the catalogue declares exactly the retained 27 notifications', $coverage['events'] === 27 && $coverage['channel_pairs'] > 0);
 $fail('every required template is defined', $coverage['required'] === $coverage['present'] && $coverage['missing'] === array());
 $derivedRequired = 0;
 foreach (NotificationCatalogue::events() as $event) $derivedRequired += count((array) $event['channels']) * count(NotificationCatalogue::SUPPORTED_LOCALES);
@@ -102,18 +102,11 @@ foreach ($subjects as $subject => $categories) {
 $fail('the student account invitation event is retired', NotificationCatalogue::get('account.claim_issued.student') === null);
 $invitation = NotificationCatalogue::get('teacher.invitation_issued.teacher');
 $presentation = (string) file_get_contents($root . '/src/Integrations/Notifications/TeacherInvitationPresentation.php');
-$fail('the invitation delivery renders the catalogue copy, not a parallel option', str_contains($presentation, 'activeCopy(') && !str_contains($presentation, 'get_option(self::OPTION'));
-$fail('the teacher invitation is owned by a dedicated authority', $invitation['authority'] === 'dedicated' && in_array('dedicated_authority', NotificationCatalogue::reviewFor('teacher.invitation_issued.teacher'), true));
-$fail('a dedicated event keeps every non-email copy notification-only', (static function () use ($placeholders): bool {
-    foreach (array('website', 'whatsapp', 'sms') as $channel) {
-        foreach (NotificationCatalogue::SUPPORTED_LOCALES as $locale) {
-            $copy = NotificationCatalogue::exactCopy('teacher.invitation_issued.teacher', $channel, $locale);
-            if (!is_array($copy) || $placeholders((string) $copy['body']) !== array()) return false;
-        }
-    }
-    return true;
-})());
-$fail('the teacher invitation SMS copy is notification-only: present in both locales and carries no code or link', NotificationCatalogue::exactCopy('teacher.invitation_issued.teacher','sms','fa-IR')['body']!==null && NotificationCatalogue::exactCopy('teacher.invitation_issued.teacher','sms','en')['body']!==null && $placeholders((string) NotificationCatalogue::exactCopy('teacher.invitation_issued.teacher','sms','fa-IR')['body']) === array() && $placeholders((string) NotificationCatalogue::exactCopy('teacher.invitation_issued.teacher','sms','en')['body']) === array());
+$fail('the retired teacher invitation notification remains absent from the catalogue', $invitation === null);
+$fail('the transactional teacher invitation email is fixed and validated, not catalogue copy', str_contains($presentation, 'validate(self::SUBJECT, self::BODY)') && !str_contains($presentation, 'activeCopy(') && !str_contains($presentation, 'NotificationCatalogue'));
+foreach (NotificationCatalogue::events() as $eventKey => $event) {
+    $fail('no retained event is owned by the retired dedicated authority: ' . $eventKey, ($event['authority'] ?? '') !== 'dedicated' && NotificationCatalogue::reviewFor((string) $eventKey) === array());
+}
 foreach (NotificationCatalogue::events() as $eventKey => $event) {
     foreach ((array) $event['channels'] as $channel) {
         foreach (NotificationCatalogue::SUPPORTED_LOCALES as $locale) {
@@ -162,8 +155,7 @@ $fail('the inventory is generated from the current catalogue version', (string) 
  *    producer state, and the bulk publish path is gated by an explicit editorial approval. */
 $controller = (string) file_get_contents($root . '/src/Admin/Controller/NotificationManagementController.php');
 $fail('the catalogue editor is the only copy surface for every event', !str_contains($controller, '$isDedicated') && str_contains($controller, '$editable=self::canEdit()&&$offered;') && !str_contains($controller, 'dzn-communications-templates'));
-$fail('the invitation editor states the one-time-secret and optional-SMS policy', str_contains($controller, 'only copy that carries the one-time code') && str_contains($controller, 'SMS is sent only when the Teacher has a phone number'));
-$fail('the invitation copy saves through the normal catalogue path', !str_contains($controller, 'is not edited from this page'));
+$fail('the retired invitation editor and dedicated authority link are gone', !str_contains($controller, 'only copy that carries the one-time code') && !str_contains($controller, 'renderDedicatedAuthorityLink') && !str_contains($controller, 'canEditTeacherInvitation') && !str_contains($controller, 'teacher.invitation_issued.teacher'));
 $fail('the cancelled class notification is a normal queue event', (NotificationCatalogue::get('lesson.cancelled.teacher')['authority'] ?? '') === 'queue' && NotificationCatalogue::reviewFor('lesson.cancelled.teacher') === array());
 $librarySource = (string) file_get_contents($root . '/src/Integrations/Notifications/NotificationTemplateLibrary.php');
 foreach (array('Catalogue copy', 'Drafts', 'Publication', 'Approvals', 'Delivery', 'Producer') as $dimension) {
@@ -216,8 +208,12 @@ foreach (MetaWhatsAppTemplateRegistry::allowlist() as $eventKey) {
     $fail('the reviewed Meta variable order uses only declared variables: ' . $eventKey, array_diff(MetaWhatsAppTemplateRegistry::variableOrder($eventKey), $declared) === array());
 }
 
-foreach (array('payment.failed.student', 'payment.recovered.student', 'refund.review_required.student', 'refund.resolved.student', 'booking.new.teacher', 'lesson.cancelled.teacher') as $eventKey) {
-    $fail('finance and Teacher events are never WhatsApp-eligible: ' . $eventKey, !NotificationCatalogue::whatsappAllowed($eventKey) && !in_array('whatsapp', (array) NotificationCatalogue::get($eventKey)['channels'], true));
+foreach (array('payment.failed.student', 'payment.recovered.student', 'refund.review_required.student', 'refund.resolved.student') as $eventKey) {
+    $fail('retired finance events are absent and never WhatsApp-eligible: ' . $eventKey, NotificationCatalogue::get($eventKey) === null && !NotificationCatalogue::whatsappAllowed($eventKey));
+}
+foreach (array('booking.new.teacher', 'lesson.cancelled.teacher', 'booking.cancelled.teacher', 'reschedule.change.rejected.teacher', 'reschedule.replacement.rejected.teacher') as $eventKey) {
+    $retainedTeacherEvent = NotificationCatalogue::get($eventKey);
+    $fail('retained Teacher events are never WhatsApp-eligible: ' . $eventKey, is_array($retainedTeacherEvent) && !NotificationCatalogue::whatsappAllowed($eventKey) && !in_array('whatsapp', (array) $retainedTeacherEvent['channels'], true));
 }
 
 $manifestPath = dirname($root) . '/deployment/notifications/meta-whatsapp-templates.json';
@@ -270,20 +266,15 @@ $fail('the cancellation template route is a fixed public path', str_contains($re
 $fail('the cancellation template route redirects to the reviewed WhatsApp link', str_contains($redirectSource, 'BrandIdentity::introCancellationLink()') && str_contains($redirectSource, 'wp_redirect'));
 $fail('the cancellation template route is registered by the plugin', str_contains((string) file_get_contents($root . '/delnavazan-platform.php'), 'IntroCancellationRedirect::register()'));
 
-/* 9. SMS.ir uses one reviewed body per Teacher event plus the account-referral fallback. Every
- *    registry body must equal the catalogue SMS copy after converting `{{code}}` to `#CODE#`; the
- *    dedicated one-time-secret invitation SMS keeps its own secure route and is not mapped here. */
+/* 9. SMS.ir uses one reviewed body per retained Teacher event plus the account-referral fallback.
+ *    Every registry body must equal the catalogue SMS copy after converting `{{code}}` to `#CODE#`. */
 $teacherSmsTemplates = array(
     'booking.new.teacher' => 'teacher_new_booking',
     'booking.cancelled.teacher' => 'teacher_intro_cancelled',
     'lesson.cancelled.teacher' => 'teacher_class_cancelled',
     'attendance.absence_reported.teacher' => 'teacher_absence_notice',
-    'reschedule.change.proposed.teacher' => 'teacher_change_proposed',
     'reschedule.change.rejected.teacher' => 'teacher_change_rejected',
-    'reschedule.replacement.proposed.teacher' => 'teacher_replacement_proposed',
-    'reschedule.replacement.accepted.teacher' => 'teacher_replacement_accepted',
     'reschedule.replacement.rejected.teacher' => 'teacher_replacement_rejected',
-    'reschedule.replacement.cancelled.teacher' => 'teacher_replacement_cancelled',
 );
 foreach ($teacherSmsTemplates as $smsEvent => $templateKey) {
     $fail('the Teacher event has its own SMS.ir template: ' . $smsEvent, SmsIrTemplateRegistry::keyForEvent($smsEvent) === $templateKey);
@@ -305,7 +296,8 @@ $smsByEvent = array();
 foreach ((array) ($inventory['events'] ?? array()) as $inventoryEvent) if (isset($inventoryEvent['event_key'])) $smsByEvent[(string) $inventoryEvent['event_key']] = (array) ($inventoryEvent['provider'] ?? array());
 $fail('the inventory maps the new booking to its own template', (string) ($smsByEvent['booking.new.teacher']['sms_registry_key'] ?? '') === 'teacher_new_booking');
 $fail('student reminder events are WhatsApp-only and never route to SMS', !in_array('sms', (array) NotificationCatalogue::get('lesson.reminder.student')['channels'], true) && ($smsByEvent['lesson.reminder.student']['sms_registry_key'] ?? null) === null);
-$fail('the inventory keeps the dedicated invitation SMS outside the general mapping', (string) ($smsByEvent['teacher.invitation_issued.teacher']['sms_state'] ?? '') === 'dedicated_secure_route');
+$invitationSmsDefinitions = array_filter(SmsIrTemplateRegistry::definitions(), static fn(array $definition): bool => (string) ($definition['event_key'] ?? '') === 'teacher.invitation_issued.teacher');
+$fail('the retired invitation SMS mapping is absent from the inventory and SMS registry', !isset($smsByEvent['teacher.invitation_issued.teacher']) && NotificationCatalogue::get('teacher.invitation_issued.teacher') === null && $invitationSmsDefinitions === array());
 
 /* 10. WhatsApp provider readiness projection. It must distinguish an approved discovery mapping,
  *    a stale variable contract, a manual mapping with no provider evidence and an event whose

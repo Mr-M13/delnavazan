@@ -174,9 +174,10 @@ foreach (NotificationCatalogue::events() as $key => $event) {
     $fail('notification copy greets with درود: ' . $key, str_starts_with($body, 'درود'));
     $fail('notification copy contains no old greeting: ' . $key, preg_match('/(?<![\p{L}])سلام(?=[\s،])/u', $body) !== 1);
 }
-$proposal = NotificationCatalogue::defaultCopy('reschedule.replacement.proposed.student', 'email', 'fa-IR');
-$fail('a proposed replacement is not called confirmed', is_array($proposal)
-    && str_contains((string) $proposal['body'], 'تا پاسخ شما')
-    && !str_contains((string) $proposal['body'], 'قطعی شد'));
+$fail('the retired replacement proposal copy is removed', NotificationCatalogue::get('reschedule.replacement.proposed.student') === null);
+$rejected = NotificationCatalogue::defaultCopy('reschedule.replacement.rejected.teacher', 'email', 'fa-IR');
+$fail('a rejected replacement keeps the original session and never claims confirmation', is_array($rejected)
+    && str_contains((string) $rejected['body'], 'بدون تغییر')
+    && !str_contains((string) $rejected['body'], 'قطعی شد'));
 
 echo "communications-brand-contract: OK\n";

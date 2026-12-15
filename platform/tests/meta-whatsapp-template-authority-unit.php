@@ -8,6 +8,7 @@ require_once $root.'/src/Integrations/Notifications/NotificationCatalogue.php';
 require_once $root.'/src/Integrations/Notifications/MetaWhatsAppTemplateRegistry.php';
 require_once $root.'/src/Integrations/Notifications/MetaWhatsAppTemplateAuthority.php';
 use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateAuthority;
+use Delnavazan\Platform\Integrations\Notifications\NotificationCatalogue;
 use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateRegistry;
 
 $definitions=MetaWhatsAppTemplateRegistry::definitions();
@@ -28,7 +29,8 @@ if($authority->resolve('lesson.reminder.student','fa-IR')['state']!==MetaWhatsAp
 $authority->store(array());
 if($authority->resolve('lesson.reminder.student','fa-IR')['state']!==MetaWhatsAppTemplateAuthority::NOT_MAPPED)throw new RuntimeException('missing refresh evidence must stay unmapped');
 if($authority->resolve('lesson.cancelled.student','fa-IR')['state']!==MetaWhatsAppTemplateAuthority::NOT_ALLOWLISTED)throw new RuntimeException('non-allowlisted event must never resolve');
-if($authority->resolve('payment.failed.student','fa-IR')['state']!==MetaWhatsAppTemplateAuthority::NOT_ALLOWLISTED)throw new RuntimeException('payment events must never resolve on WhatsApp');
+if($authority->resolve('payment.failed.student','fa-IR')['state']!==MetaWhatsAppTemplateAuthority::NOT_ALLOWLISTED)throw new RuntimeException('removed payment events must never resolve on WhatsApp');
+if(\Delnavazan\Platform\Integrations\Notifications\NotificationCatalogue::get('payment.failed.student')!==null)throw new RuntimeException('payment failure event must be removed from the catalogue');
 if($authority->resolve('booking.new.teacher','fa-IR')['state']!==MetaWhatsAppTemplateAuthority::NOT_ALLOWLISTED)throw new RuntimeException('teacher events must never resolve on WhatsApp');
 $authority->store($evidence);
 if($authority->resolve('lesson.reminder.student','en')['state']!==MetaWhatsAppTemplateAuthority::MAPPED)throw new RuntimeException('English reviewed template must map');

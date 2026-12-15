@@ -81,11 +81,14 @@ namespace {
     $fail('email CTA uses the synthetic portal URL', str_contains((string) $emailPreview['html'], 'https://example.invalid/student-portal/'));
     $fail('email CTA is localised', str_contains((string) $emailPreview['html'], 'رفتن به حساب کاربری'));
 
-    // Never render a real one-time secret, even if a caller passes one directly.
+    // No retained notification carries a one-time secret, and an arbitrary supplied secret is not rendered.
     $secret = 'REAL-ONE-TIME-SECRET-123';
-    $invitation = NotificationCatalogue::defaultCopy('teacher.invitation_issued.teacher', 'email', 'fa-IR');
-    $invitePreview = $library->preview('teacher.invitation_issued.teacher', 'email', (string) $invitation['subject'], (string) $invitation['body'], 'fa-IR', array('invitation_code' => $secret, 'claim_url' => 'https://example.invalid/teacher-invitation/'));
-    $fail('invitation preview never exposes a supplied secret', !str_contains((string) $invitePreview['html'], $secret) && !str_contains((string) $invitePreview['text'], $secret));
+    foreach (NotificationCatalogue::events() as $eventKey => $event) {
+        $fail('no retained event declares a secret placeholder: ' . $eventKey, array_intersect(array('claim_code', 'invitation_code'), NotificationCatalogue::variables($eventKey)) === array());
+    }
+    $confirmed = NotificationCatalogue::defaultCopy('booking.confirmed.student', 'email', 'fa-IR');
+    $secretPreview = $library->preview('booking.confirmed.student', 'email', (string) $confirmed['subject'], (string) $confirmed['body'], 'fa-IR', array('invitation_code' => $secret, 'claim_url' => 'https://example.invalid/teacher-invitation/'));
+    $fail('preview never exposes a supplied secret', !str_contains((string) $secretPreview['html'], $secret) && !str_contains((string) $secretPreview['text'], $secret));
 
     $fail('preview never sends mail', $GLOBALS['dzn_preview_mail'] === array());
 

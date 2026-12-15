@@ -514,7 +514,7 @@ final class IntegrationControlPlaneController {
         }
         if($provider==='sms_ir')echo '<h2>SMS.ir connection</h2><p>SMS.ir is an independent provider. Credentials are write-only, readiness is provider-specific, and a failed or unavailable SMS.ir connection never switches a destination to another provider or channel.</p><p>Each optional template ID maps one approved event body. When an ID is set, the SMS for that event uses the SMS.ir template endpoint with named parameters; when it is blank, the exact approved body is sent through the bulk endpoint. Manual sends and tests always use the body entered in the form.</p>';
         if($provider==='sms_ir'){
-            echo '<p><strong>The approved SMS.ir templates:</strong> the account-referral template (<em>please check your account</em>) covers events without a dedicated body. Teacher events each have their own reviewed body: new booking, introductory cancellation, class cancellation, absence notice, lesson-change proposed and declined, and replacement session proposed, accepted, declined and cancelled. Enter a template ID beside each body you have created in SMS.ir; the adapter uses the template endpoint when an ID is present and the exact approved body otherwise.</p>';
+            echo '<p><strong>The approved SMS.ir templates:</strong> the account-referral template (<em>please check your account</em>) covers events without a dedicated body. Teacher events each have their own reviewed body: new booking, introductory cancellation, class cancellation, absence notice, and lesson-change and replacement-session declined. Enter a template ID beside each body you have created in SMS.ir; the adapter uses the template endpoint when an ID is present and the exact approved body otherwise.</p>';
             if(class_exists(SmsIrTemplateRegistry::class)){
                 echo '<table class="widefat striped"><thead><tr><th>Template</th><th>Events</th><th>Approved body</th><th>Provider ID</th></tr></thead><tbody>';
                 foreach(SmsIrTemplateRegistry::definitions() as $key=>$definition){
@@ -533,7 +533,7 @@ final class IntegrationControlPlaneController {
             echo '<p class="dzn-notif-meta">Mapping is automatic from the reviewed Meta evidence. Open any event above to inspect its linked template and editable copy.</p>';
         }
         if($provider==='email'){
-            echo '<p>The teacher invitation email is edited in the notification catalogue; its one-time secret is added only at the delivery boundary. <a href="'.esc_url(add_query_arg(array('page'=>'dzn-notifications','tab'=>'templates','template'=>'teacher.invitation_issued.teacher','channel'=>'email','locale'=>'fa-IR'),admin_url('admin.php'))).'">Open the Teacher invitation email</a>.</p>';
+            echo '<p>The teacher invitation email is a fixed securely validated onboarding message; its one-time secret is added only at the delivery boundary.</p>';
         }
         if($provider==='google'){
             $health=(new \Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceOAuthService())->health();

@@ -104,8 +104,7 @@ final class RenewalAutomationNotificationService {
 
     /**
      * The two automatic-charge notices follow the committed `confirm` and `record_failure` transitions
-     * of a collection intent. The manual collection intent is owned by PaymentRefundNotificationService,
-     * so the kind is re-verified at dispatch and only an `automatic_charge` intent produces here.
+     * of a collection intent; only an `automatic_charge` intent produces here.
      */
     public static function onCollectionIntentEvent(string $operation,int $intentId):void{
         // Automatic charged/failed notices are retired; the finance fact is unchanged.

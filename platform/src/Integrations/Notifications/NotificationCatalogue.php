@@ -27,7 +27,7 @@ require_once __DIR__ . '/../../Core/Support/BrandIdentity.php';
  *   never rendered into a message.
  */
 final class NotificationCatalogue {
-    public const VERSION='2026-12-04.2';
+    public const VERSION='2026-12-15';
     public const PRIMARY_LOCALE='fa-IR';
     public const SUPPORTED_LOCALES=array('fa-IR','en');
 
@@ -63,15 +63,10 @@ final class NotificationCatalogue {
         'renewal.reminder_7d.student'=>array('whatsapp'),
         'renewal.reminder_due.student'=>array('whatsapp'),
         'renewal.term_lapsed.student'=>array('whatsapp'),
-        'teacher.invitation_issued.teacher'=>array('sms'),
         'booking.cancelled.teacher'=>array('sms'),
         'booking.new.teacher'=>array('sms'),
-        'reschedule.change.proposed.teacher'=>array('sms'),
         'reschedule.change.rejected.teacher'=>array('sms'),
-        'reschedule.replacement.proposed.teacher'=>array('sms'),
-        'reschedule.replacement.accepted.teacher'=>array('sms'),
         'reschedule.replacement.rejected.teacher'=>array('sms'),
-        'reschedule.replacement.cancelled.teacher'=>array('sms'),
         'attendance.absence_reported.teacher'=>array('sms'),
         'lesson.cancelled.teacher'=>array('sms'),
     );
@@ -148,8 +143,7 @@ final class NotificationCatalogue {
         foreach(self::teacherEvents() as $event)$events[$event['key']]=$event;
         foreach(self::adminEvents() as $event)$events[$event['key']]=$event;
         foreach(self::renewalAutomationEvents() as $event)$events[$event['key']]=$event;
-        foreach(self::paymentRefundEvents() as $event)$events[$event['key']]=$event;
-        foreach(self::consentEvents() as $event)$events[$event['key']]=$event;
+        foreach(self::paymentEvents() as $event)$events[$event['key']]=$event;
         ksort($events,SORT_STRING);
         return $events;
     }
@@ -167,8 +161,6 @@ final class NotificationCatalogue {
         if(str_starts_with($eventKey,'lesson.')||str_starts_with($eventKey,'attendance.')||str_starts_with($eventKey,'reschedule.'))return 'classes_scheduling';
         if(str_starts_with($eventKey,'renewal.'))return 'renewals';
         if(str_starts_with($eventKey,'payment.'))return 'finance_payments';
-        if(str_starts_with($eventKey,'account.')||str_starts_with($eventKey,'teacher.invitation_')||str_starts_with($eventKey,'consent.'))return 'accounts_onboarding';
-        if(str_starts_with($eventKey,'system.'))return 'system';
         return 'support';
     }
     public static function taskForEvent(string $eventKey):?array{return self::task(self::taskKey($eventKey));}
@@ -413,18 +405,6 @@ final class NotificationCatalogue {
                 'whatsapp'=>array('body'=>'Hello {{name}}, your orientation {{course}} class with {{teacher}} is confirmed for {{when}}. The class takes place in the Delnavazan online classroom — account: {{portal_url}} To cancel the intro class, use the “Cancel intro class” button. — Delnavazan'),
             ),
         ));
-        $out[]=self::event('booking.cancelled.student','Intro Cancelled','booking','student','IntroLessonLifecycleService','queue',array('email','website','whatsapp'),'operational',true,array('name','teacher','course','when','portal_url'),'booking.cancelled',array(
-            self::PRIMARY_LOCALE=>array(
-                'email'=>array('subject'=>'دلنوازان · کلاس آشنایی لغو شد','body'=>"درود {{name}}،\n\nکلاس آشنایی «{{course}}» با {{teacher}} در {{when}} لغو شد. این لغو به معنی ثبت حضور یا پرداخت نیست.\n\nجزئیات در حساب کاربری:\n{{portal_url}}\n\nبا احترام، دلنوازان"),
-                'website'=>array('subject'=>'کلاس آشنایی لغو شد','body'=>'کلاس آشنایی «{{course}}» با {{teacher}} در {{when}} لغو شد.'),
-                'whatsapp'=>array('body'=>'درود {{name}} عزیز، کلاس آشنایی «{{course}}» با {{teacher}} در {{when}} لغو شد. جزئیات در حساب کاربری شماست: {{portal_url}} — دلنوازان'),
-            ),
-            'en'=>array(
-                'email'=>array('subject'=>'Delnavazan · introductory lesson cancelled','body'=>"Hello {{name}},\n\nYour introductory {{course}} lesson with {{teacher}} for {{when}} has been cancelled. No attendance or payment decision was inferred.\n\nOpen your account:\n{{portal_url}}\n\nDelnavazan"),
-                'website'=>array('subject'=>'Introductory lesson cancelled','body'=>'Your {{course}} lesson with {{teacher}} for {{when}} was cancelled.'),
-                'whatsapp'=>array('body'=>'Hello {{name}}, your introductory {{course}} lesson with {{teacher}} for {{when}} has been cancelled. Details in your account: {{portal_url}} — Delnavazan'),
-            ),
-        ));
         $out[]=self::event('booking.rescheduled.student','Intro Lesson Rescheduled','booking','student','IntroLessonLifecycleService','queue',array('email','website','whatsapp'),'operational',true,array('name','teacher','course','when','portal_url'),'booking.rescheduled',array(
             self::PRIMARY_LOCALE=>array(
                 'email'=>array('subject'=>'دلنوازان · زمان کلاس آشنایی تغییر کرد','body'=>"درود {{name}}،\n\nزمان کلاس آشنایی «{{course}}» با {{teacher}} به {{when}} تغییر کرد.\n\nجزئیات در حساب کاربری:\n{{portal_url}}\n\nبا احترام، دلنوازان"),
@@ -488,18 +468,6 @@ final class NotificationCatalogue {
                 'email'=>array('subject'=>'Delnavazan · term renewal reminder','body'=>"Hello {{name}},\n\nOnly {{remaining_sessions}} sessions remain in your {{course}} term with {{teacher}}.\n\nTo keep your place, complete the renewal from the payments section of your account.\n\n{{instalment_note}}\n\nDeadline: {{term_end_date}}\n\nPay and renew:\n{{payment_url}}\n\nStudent account:\n{{portal_url}}\n\nIf payment is not completed by the end of the term and you have not spoken with your Teacher or the academy, this place will be released for other students.\n\nDelnavazan"),
                 'website'=>array('subject'=>'Term renewal reminder','body'=>'Only {{remaining_sessions}} sessions remain in your {{course}} term. {{instalment_note}} Renew from the payments section to keep your place.'),
                 'whatsapp'=>array('body'=>'Hello {{name}}, only {{remaining_sessions}} sessions remain in your {{course}} term with {{teacher}}. To keep your place, complete the renewal from the payments section of your account. {{instalment_note}} Deadline: {{term_end_date}} — {{payment_url}} — Account: {{portal_url}} — Delnavazan'),
-            ),
-        ));
-        $out[]=self::event('post_intro.activated.student','Enrolment Activated','account','student','PostIntroActivationService','queue',array('email','website','whatsapp'),'operational',true,array('name','teacher','course','portal_url'),'post_intro.activated',array(
-            self::PRIMARY_LOCALE=>array(
-                'email'=>array('subject'=>'دلنوازان · ثبت‌نام شما فعال شد','body'=>"درود {{name}}،\n\nپرداخت شما تأیید شد و ثبت‌نام «{{course}}» با {{teacher}} فعال است. برنامهٔ هفتگی و کلاس‌های آیندهٔ شما در حساب کاربری نمایش داده می‌شود.\n\nمشاهدهٔ برنامه و کلاس‌ها:\n{{portal_url}}\n\nبا احترام، دلنوازان"),
-                'website'=>array('subject'=>'ثبت‌نام شما فعال شد','body'=>'ثبت‌نام «{{course}}» با {{teacher}} فعال شد و برنامهٔ کلاس‌ها در حساب کاربری نمایش داده می‌شود.'),
-                'whatsapp'=>array('body'=>'درود {{name}}، پرداخت تأیید شد و ثبت‌نام «{{course}}» با {{teacher}} فعال است. برنامهٔ هفتگی و کلاس‌های آینده در حساب کاربری شماست: {{portal_url}} — دلنوازان'),
-            ),
-            'en'=>array(
-                'email'=>array('subject'=>'Your Delnavazan enrolment is active','body'=>"Hello {{name}},\n\nYour payment was verified and your {{course}} enrolment with {{teacher}} is now active. Your weekly schedule and future lessons are available in your account.\n\nOpen your account:\n{{portal_url}}\n\nDelnavazan"),
-                'website'=>array('subject'=>'Your enrolment is active','body'=>'Your {{course}} enrolment with {{teacher}} is active and your class schedule is shown in your account.'),
-                'whatsapp'=>array('body'=>'Hello {{name}}, your {{course}} enrolment with {{teacher}} is active. Your class schedule is available in your account: {{portal_url}} — Delnavazan'),
             ),
         ));
         $out[]=self::event('booking.intro_reminder.student','Intro Class Reminder','booking','student','IntroReminderWorker','queue',array('email','website','whatsapp'),'operational',true,array('name','course','teacher','instrument','when','timezone','teacher_time','term_schedule','portal_url'),'booking.intro_reminder',array(
@@ -578,7 +546,6 @@ final class NotificationCatalogue {
                 'whatsapp'=>array('body'=>'Hello {{name}}, we found a teacher for your {{course}} introduction class. Proposed: {{when}} with {{teacher}}. If you prefer a different time, let us know and we will arrange it. Details: {{portal_url}} — Delnavazan'),
             ),
         ));
-        self::appendRescheduleStudent($out);
         return $out;
     }
 
@@ -598,20 +565,6 @@ final class NotificationCatalogue {
                 'sms'=>array('body'=>'Delnavazan: {{student}} reported an absence for {{course}} on {{when}}. Coordinate in the Teacher Portal.'),
             ),
         ));
-        $out[]=self::event('teacher.invitation_issued.teacher','Teacher Invitation','security','teacher','TeacherInvitationDeliveryWorker','dedicated',array('email','sms'),'security',true,array('invitation_code','claim_url'),'teacher.invitation',array(
-            self::PRIMARY_LOCALE=>array(
-                'email'=>array('subject'=>"دعوت به پنل مدرس دلنوازان",'body'=>"درود،\n\nبرای شروع همکاری در پنل مدرس دلنوازان، کد یک‌بارمصرف زیر را کامل کپی کنید:\n\n{{invitation_code}}\n\nسپس صفحهٔ امن دعوت را باز کنید و کد را در کادر «کد دعوت» بچسبانید:\n{{claim_url}}\n\nاین کد فقط یک‌بار قابل استفاده است، تا ۷ روز اعتبار دارد و نباید با دیگران به اشتراک گذاشته شود. اگر منتظر این دعوت نبودید، این پیام را نادیده بگیرید.\n\nبا احترام،\nگروه دلنوازان"),
-                'website'=>array('subject'=>'دعوت به همکاری با دلنوازان','body'=>'دعوت‌نامهٔ همکاری برای شما صادر شد. پیوند و کد یک‌بارمصرف فقط در ایمیل شماست.'),
-                'whatsapp'=>array('body'=>'دلنوازان: دعوت‌نامهٔ همکاری برای شما صادر شد. پیوند و کد یک‌بارمصرف در ایمیل شماست.'),
-                'sms'=>array('body'=>'دلنوازان: دعوت‌نامهٔ همکاری برای شما صادر شد. کد و پیوند در ایمیل شماست.'),
-            ),
-            'en'=>array(
-                'email'=>array('subject'=>'An invitation to teach with Delnavazan','body'=>"Hello,\n\nYou have been invited to teach with the Delnavazan music academy.\n\nTo begin, open the link below and enter the one-time code:\n{{claim_url}}\n\nInvitation code: {{invitation_code}}\n\nThis code can be used once and must stay confidential. If you did not expect this invitation, ignore this message.\n\nDelnavazan"),
-                'website'=>array('subject'=>'An invitation to teach with Delnavazan','body'=>'Your teaching invitation has been issued. The one-time link and code are only in your email.'),
-                'whatsapp'=>array('body'=>'Delnavazan: your teaching invitation has been issued. The one-time link and code are in your email.'),
-                'sms'=>array('body'=>'Delnavazan: your teaching invitation has been issued. The code and link are in your email.'),
-            ),
-        ),array('security','dedicated_authority'));
         $out[]=self::event('booking.new.teacher','New Booking for Teacher','booking','teacher','BookingTeacherDeliveryService','queue',array('email','website','whatsapp','sms'),'operational',true,array('teacher','course','student','when','teacher_portal_url','response_window','response_deadline'),'booking.new.teacher',array(
             self::PRIMARY_LOCALE=>array(
                 'email'=>array('subject'=>'دلنوازان · رزرو تازه برای کلاس شما','body'=>"درود {{teacher}}،\n\nرزرو تازه‌ای برای کلاس «{{course}}» با هنرجو {{student}} ثبت شد.\n\nزمان کلاس: {{when}}\n\nلطفاً حداکثر تا {{response_window}} (تا {{response_deadline}}) پاسخ دهید. اگر در این بازه پاسخی ثبت نشود، درخواست به مدرس در دسترس بعدی ارجاع می‌شود.\n\nبرای بررسی جزئیات به پرتال مدرس بروید:\n{{teacher_portal_url}}\n\nبا احترام، دلنوازان"),
@@ -658,10 +611,6 @@ final class NotificationCatalogue {
 
     private static function adminEvents():array{
         $out=array();
-        $out[]=self::event('system.inbox_check.admin','Portal Notification Check','account','admin','notification_management','queue',array('website'),'operational',false,array('when'),'system.inbox_check.admin',array(
-            self::PRIMARY_LOCALE=>array('website'=>array('subject'=>'اعلان آزمایشی دلنوازان','body'=>'این یک اعلان آزمایشی داخلی است. زمان ثبت: {{when}}. هیچ ایمیل، واتس‌اپ یا پیامکی ارسال نشده است.')),
-            'en'=>array('website'=>array('subject'=>'Delnavazan internal test notification','body'=>'This is an internal test notification. Recorded at {{when}}. No email, WhatsApp or SMS message was sent.')),
-        ));
         $out[]=self::event('booking.referral.admin','Intro Booking Needs Coordination','booking','admin','BookingAllocationWorker','queue',array('website'),'operational',true,array(),'booking.referral.admin',array(
             self::PRIMARY_LOCALE=>array('website'=>array('subject'=>'درخواست آشنایی نیازمند هماهنگی است','body'=>'مدرس مناسبی برای درخواست پیدا نشد یا نوبت همهٔ مدرس‌ها پایان یافت. درخواست را در صف هماهنگی بررسی کنید.')),
             'en'=>array('website'=>array('subject'=>'Intro booking needs coordination','body'=>'No suitable Teacher was found for the request, or every Teacher turn has ended. Review the request in the coordination queue.')),
@@ -704,175 +653,6 @@ final class NotificationCatalogue {
                 'sms'=>array('body'=>'Delnavazan: {{student}} reported an absence for {{course}} on {{when}}; {{claim_kind_label}}. Review: {{attendance_review_url}}'),
             ),
         ));
-        foreach(array(
-            'change'=>array('label'=>'Lesson Change','faLabel'=>'تغییر زمان کلاس'),
-            'replacement'=>array('label'=>'Replacement Session','faLabel'=>'جلسهٔ جبرانی'),
-        ) as $kind=>$meta){
-            $states=array(
-                'proposed'=>array(
-                    'label'=>'Proposal Created','fa_short'=>'پیشنهاد زمان','en_short'=>'proposal created','variables'=>array('when','timezone'),
-                    'fa'=>'زمان {{when}} ({{timezone}}) پیشنهاد شد و در انتظار پاسخ هنرجو است.',
-                    'en'=>'The time {{when}} ({{timezone}}) was proposed and is awaiting the student response.',
-                ),
-                'accepted'=>array(
-                    'label'=>'Proposal Accepted','fa_short'=>'پذیرش پیشنهاد','en_short'=>'proposal accepted','variables'=>array('when','timezone'),
-                    'fa'=>'هنرجو پیشنهاد را پذیرفت و زمان {{when}} ({{timezone}}) قطعی شد.',
-                    'en'=>'The student accepted the proposal and the time {{when}} ({{timezone}}) is now confirmed.',
-                ),
-                'rejected'=>array(
-                    'label'=>'Proposal Rejected','fa_short'=>'رد پیشنهاد','en_short'=>'proposal rejected','variables'=>array(),
-                    'fa'=>'هنرجو پیشنهاد را رد کرد. زمان فعلی کلاس بدون تغییر می‌ماند.',
-                    'en'=>'The student rejected the proposal. The current class time is unchanged.',
-                ),
-                'failed'=>array(
-                    'label'=>'Proposal Closed','fa_short'=>'پیشنهاد ثبت‌نشده','en_short'=>'proposal closed','variables'=>array(),
-                    'fa'=>'پیشنهاد ثبت نشد و بسته شد؛ مورد برای بررسی در صف مدیر قرار گرفت.',
-                    'en'=>'The proposal could not be recorded and was closed; the case was placed in the administrator queue.',
-                ),
-                'cancelled'=>array(
-                    'label'=>'Proposal Cancelled','fa_short'=>'لغو پیشنهاد','en_short'=>'proposal cancelled','variables'=>array(),
-                    'fa'=>'پیشنهاد توسط مدیر لغو شد.',
-                    'en'=>'The proposal was cancelled by an administrator.',
-                ),
-            );
-            foreach($states as $state=>$content){
-                if($kind==='change'&&in_array($state,array('accepted','cancelled'),true))continue;
-                $out[]=self::event('reschedule.'.$kind.'.'.$state.'.admin','Admin · '.$meta['label'].' · '.$content['label'],'lesson','admin','LessonRescheduleService','queue',array('email'),'operational',true,$content['variables'],'reschedule.'.$kind.'.'.$state.'.admin',array(
-                    self::PRIMARY_LOCALE=>array('email'=>array('subject'=>'دلنوازان · '.$meta['faLabel'].' · '.$content['fa_short'],'body'=>"درود،\n\n".$meta['faLabel'].": ".$content['fa']."\n\nاین پیام فقط برای اطلاع مدیر آموزشگاه است.\n\nدلنوازان")),
-                    'en'=>array('email'=>array('subject'=>'Delnavazan · '.$meta['label'].' · '.$content['en_short'],'body'=>"Hello,\n\n".$meta['label'].": ".$content['en']."\n\nThis message is for academy administrator awareness only.\n\nDelnavazan")),
-                ));
-            }
-        }
-        return $out;
-    }
-
-    // ------------------------------------------------------------------ consent lifecycle events
-
-    /**
-     * Consent notices are operational account messages. They never contain decision evidence,
-     * guardian identity, recording contents or research material.
-     */
-    private static function consentEvents():array{
-        $definitions=array(
-            'consent.teacher_required.teacher'=>array(
-                'label'=>'Teacher Consent Required','template'=>'consent_required','audience'=>'teacher','channels'=>array('email','website'),'review'=>array(),
-                'variables'=>array('teacher','teacher_portal_url'),
-                'fa_subject'=>"لطفاً انتخاب‌های ضبط کلاس و پژوهش را بررسی کنید",
-                'fa_email'=>"درود {{teacher}}،\n\nبرای ادامهٔ همکاری لازم است انتخاب‌های ضبط کلاس و پژوهش را در پرتال مدرس بررسی کنید. هیچ کلاسی به‌صورت خودکار ضبط نمی‌شود.\n\nبررسی و ثبت انتخاب‌ها:\n{{teacher_portal_url}}\n\nبا احترام، دلنوازان",
-                'fa_portal'=>"برای ادامهٔ همکاری، انتخاب‌های ضبط کلاس و پژوهش را در پرتال مدرس بررسی کنید.",
-                'en_subject'=>'Please review your recorded-work terms and research choice',
-                'en_email'=>"Hello {{teacher}},\n\nEvery class is recorded for teaching-quality review and dispute resolution. To continue teaching with the academy, please review your recorded-work terms and your research choice in the Teacher Portal.\n\nReview and record your choices:\n{{teacher_portal_url}}\n\nDelnavazan",
-                'en_portal'=>'To continue teaching, review your recorded-work terms and research choice in the Teacher Portal.',
-            ),
-            'consent.student_required.student'=>array(
-                'label'=>'Student Consent Required','template'=>'consent_required','audience'=>'student','channels'=>array('email','website'),'review'=>array(),
-                'variables'=>array('name','portal_url'),
-                'fa_subject'=>"لطفاً انتخاب‌های ضبط کلاس و پژوهش را بررسی کنید",
-                'fa_email'=>"درود {{name}}،\n\nلطفاً انتخاب‌های ضبط کلاس و پژوهش را در حساب کاربری بررسی کنید. هیچ کلاسی بدون انتخاب شما ضبط نمی‌شود.\n\nبررسی و ثبت انتخاب‌ها:\n{{portal_url}}\n\nبا احترام، دلنوازان",
-                'fa_portal'=>"لطفاً انتخاب‌های ضبط کلاس و پژوهش را در حساب کاربری بررسی کنید. هیچ کلاسی بدون انتخاب شما ضبط نمی‌شود.",
-                'en_subject'=>'Your research choice and the class recording notice',
-                'en_email'=>"Hello {{name}},\n\nClasses are recorded for teaching-quality review and dispute resolution. Using those recordings for research is optional, and you can withdraw that permission at any time. To record or withdraw your choice, visit your account:\n{{portal_url}}\n\nDelnavazan",
-                'en_portal'=>'Classes are recorded for quality review and dispute resolution. Research use is optional and can be withdrawn at any time.',
-            ),
-            'consent.guardian_required.guardian'=>array(
-                'label'=>'Guardian Consent Required','template'=>'consent_required','audience'=>'guardian','channels'=>array('email','website'),'review'=>array(),
-                'variables'=>array('portal_url'),
-                'fa_subject'=>"تأیید سرپرست برای ضبط کلاس و پژوهش لازم است",
-                'fa_email'=>"درود،\n\nبرای هنرجوی زیر ۱۸ سال، تصمیم دربارهٔ ضبط کلاس و پژوهش نیازمند تأیید سرپرست دارای اختیار است. لطفاً از حساب کاربری اقدام کنید:\n{{portal_url}}\n\nهیچ کلاسی بدون این تأیید ضبط نمی‌شود.\n\nبا احترام، دلنوازان",
-                'fa_portal'=>"برای هنرجوی زیر ۱۸ سال، تصمیم دربارهٔ ضبط کلاس و پژوهش نیازمند تأیید سرپرست دارای اختیار است. لطفاً از حساب کاربری اقدام کنید.",
-                'en_subject'=>'Guardian approval is required for research participation',
-                'en_email'=>"Hello,\n\nFor a student under 18, joining the research programme requires approval from a guardian with authority. Classes are recorded for quality review and dispute resolution regardless of that choice. Please act in the account:\n{{portal_url}}\n\nDelnavazan",
-                'en_portal'=>'For a student under 18, research participation requires approval from a guardian with authority. Class recording for quality review is independent of that choice.',
-            ),
-            'consent.recorded.teacher'=>array(
-                'label'=>'Teacher Consent Recorded','template'=>'consent_recorded','audience'=>'teacher','channels'=>array('website'),'review'=>array(),
-                'variables'=>array('teacher_portal_url'),
-                'fa_subject'=>'انتخاب شما ثبت شد',
-                'fa_email'=>"درود،\n\nانتخاب شما ثبت شد. تاریخچهٔ تصمیم‌ها در پرتال مدرس قابل مشاهده است:\n{{teacher_portal_url}}\n\nبا احترام، دلنوازان",
-                'fa_portal'=>'انتخاب شما ثبت شد. تاریخچهٔ تصمیم‌ها در پرتال مدرس قابل مشاهده است.',
-                'en_subject'=>'Your choice was recorded',
-                'en_email'=>"Hello,\n\nYour choice was recorded. The decision history is available in the Teacher Portal:\n{{teacher_portal_url}}\n\nDelnavazan",
-                'en_portal'=>'Your choice was recorded. The decision history is available in the Teacher Portal.',
-            ),
-            'consent.recorded.student'=>array(
-                'label'=>'Student Consent Recorded','template'=>'consent_recorded','audience'=>'student','channels'=>array('website'),'review'=>array(),
-                'variables'=>array('portal_url'),
-                'fa_subject'=>'انتخاب شما ثبت شد',
-                'fa_email'=>"درود،\n\nانتخاب شما ثبت شد. تاریخچهٔ تصمیم‌ها در حساب کاربری قابل مشاهده است:\n{{portal_url}}\n\nبا احترام، دلنوازان",
-                'fa_portal'=>'انتخاب شما ثبت شد. تاریخچهٔ تصمیم‌ها در حساب کاربری قابل مشاهده است.',
-                'en_subject'=>'Your choice was recorded',
-                'en_email'=>"Hello,\n\nYour choice was recorded. The decision history is available in your account:\n{{portal_url}}\n\nDelnavazan",
-                'en_portal'=>'Your choice was recorded. The decision history is available in your account.',
-            ),
-            'consent.policy_updated.student'=>array(
-                'label'=>'Student Consent Policy Updated','template'=>'consent_policy_updated','audience'=>'student','channels'=>array('email','website'),'review'=>array(),
-                'variables'=>array('portal_url'),
-                'fa_subject'=>'اطلاعیهٔ ضبط و پژوهش به‌روزرسانی شد',
-                'fa_email'=>"درود،\n\nاطلاعیهٔ ضبط یا پژوهش به‌روزرسانی شده است. لطفاً نسخهٔ تازه را در حساب کاربری بررسی کنید:\n{{portal_url}}\n\nانتخاب‌های پیشین شما تغییر نکرده است؛ اگر بخواهید می‌توانید آن‌ها را به‌روزرسانی کنید.\n\nبا احترام، دلنوازان",
-                'fa_portal'=>'اطلاعیهٔ ضبط یا پژوهش به‌روزرسانی شده است. لطفاً نسخهٔ تازه را در حساب کاربری بررسی کنید.',
-                'en_subject'=>'Recording and research notice updated',
-                'en_email'=>"Hello,\n\nThe class recording or research notice has been updated. Please review the current version in your account:\n{{portal_url}}\n\nYour previous choices are unchanged; you can update them if you wish.\n\nDelnavazan",
-                'en_portal'=>'The class recording or research notice has been updated. Please review the current version in your account.',
-            ),
-            'consent.policy_updated.teacher'=>array(
-                'label'=>'Teacher Consent Policy Updated','template'=>'consent_policy_updated','audience'=>'teacher','channels'=>array('email','website'),'review'=>array(),
-                'variables'=>array('teacher_portal_url'),
-                'fa_subject'=>'اطلاعیهٔ ضبط و پژوهش به‌روزرسانی شد',
-                'fa_email'=>"درود،\n\nاطلاعیهٔ ضبط یا پژوهش به‌روزرسانی شده است. لطفاً نسخهٔ تازه را در پرتال مدرس بررسی کنید:\n{{teacher_portal_url}}\n\nانتخاب‌های پیشین شما تغییر نکرده است؛ اگر بخواهید می‌توانید آن‌ها را به‌روزرسانی کنید.\n\nبا احترام، دلنوازان",
-                'fa_portal'=>'اطلاعیهٔ ضبط یا پژوهش به‌روزرسانی شده است. لطفاً نسخهٔ تازه را در پرتال مدرس بررسی کنید.',
-                'en_subject'=>'Recording and research notice updated',
-                'en_email'=>"Hello,\n\nThe class recording or research notice has been updated. Please review the current version in the Teacher Portal:\n{{teacher_portal_url}}\n\nYour previous choices are unchanged; you can update them if you wish.\n\nDelnavazan",
-                'en_portal'=>'The class recording or research notice has been updated. Please review the current version in the Teacher Portal.',
-            ),
-            'consent.withdrawal_confirmed.teacher'=>array(
-                'label'=>'Teacher Consent Withdrawal Confirmed','template'=>'consent_withdrawal','audience'=>'teacher','channels'=>array('email','website'),'review'=>array(),
-                'variables'=>array('teacher_portal_url'),
-                'fa_subject'=>'درخواست پس گرفتن رضایت ثبت شد',
-                'fa_email'=>"درود،\n\nدرخواست پس گرفتن رضایت ثبت شد. پردازش‌های آیندهٔ وابسته به آن رضایت متوقف می‌شود. تصمیم‌های پیشین و سابقهٔ آموزشی شما بدون تغییر باقی می‌ماند.\n\nجزئیات در پرتال مدرس:\n{{teacher_portal_url}}\n\nبا احترام، دلنوازان",
-                'fa_portal'=>'درخواست پس گرفتن رضایت شما ثبت شد. پردازش‌های آیندهٔ وابسته متوقف می‌شود و سابقهٔ تدریس شما بدون تغییر می‌ماند.',
-                'en_subject'=>'Consent withdrawal recorded',
-                'en_email'=>"Hello,\n\nYour consent withdrawal request was recorded. Future processing that depends on that consent stops. Previous decisions and your teaching record remain unchanged.\n\nDetails in the Teacher Portal:\n{{teacher_portal_url}}\n\nDelnavazan",
-                'en_portal'=>'Your consent withdrawal was recorded. Future dependent processing stops and your teaching record is unchanged.',
-            ),
-            'consent.withdrawal_confirmed.student'=>array(
-                'label'=>'Student Consent Withdrawal Confirmed','template'=>'consent_withdrawal','audience'=>'student','channels'=>array('email','website'),'review'=>array(),
-                'variables'=>array('portal_url'),
-                'fa_subject'=>'درخواست پس گرفتن رضایت ثبت شد',
-                'fa_email'=>"درود،\n\nدرخواست پس گرفتن رضایت ثبت شد. پردازش‌های آیندهٔ وابسته به آن رضایت متوقف می‌شود. تصمیم‌های پیشین و سابقهٔ آموزشی شما بدون تغییر باقی می‌ماند.\n\nجزئیات در حساب کاربری:\n{{portal_url}}\n\nبا احترام، دلنوازان",
-                'fa_portal'=>'درخواست پس گرفتن رضایت شما ثبت شد. پردازش‌های آیندهٔ وابسته متوقف می‌شود و سابقهٔ آموزشی شما بدون تغییر می‌ماند.',
-                'en_subject'=>'Consent withdrawal recorded',
-                'en_email'=>"Hello,\n\nYour consent withdrawal request was recorded. Future processing that depends on that consent stops. Previous decisions and your learning record remain unchanged.\n\nDetails in your account:\n{{portal_url}}\n\nDelnavazan",
-                'en_portal'=>'Your consent withdrawal was recorded. Future dependent processing stops and your learning record is unchanged.',
-            ),
-            'consent.admin_attention.admin'=>array(
-                'label'=>'Consent Action Required','template'=>'consent_attention','audience'=>'admin','channels'=>array('website'),'review'=>array(),
-                'variables'=>array('when'),
-                'fa_subject'=>'مورد رضایت نیازمند بررسی مدیر است',
-                'fa_email'=>"درود،\n\nیک مورد رضایت یا پردازش پس از پس گرفتن نیازمند بررسی مدیر است. زمان: {{when}}\n\nدلنوازان",
-                'fa_portal'=>'یک مورد رضایت یا پردازش پس از پس گرفتن نیازمند بررسی مدیر است. زمان: {{when}}',
-                'en_subject'=>'Consent case requires administrator review',
-                'en_email'=>"Hello,\n\nA consent case, or processing after a withdrawal, requires administrator review. Time: {{when}}\n\nDelnavazan",
-                'en_portal'=>'A consent case, or processing after a withdrawal, requires administrator review. Time: {{when}}',
-            ),
-        );
-        $out=array();
-        foreach($definitions as $key=>$definition){
-            $channels=array_values(array_unique((array)$definition['channels']));
-            $defaults=array();
-            foreach(self::SUPPORTED_LOCALES as $locale){
-                $prefix=$locale===self::PRIMARY_LOCALE?'fa_':'en_';
-                $copy=array();
-                foreach($channels as $channel){
-                    if($channel==='website'){$copy['website']=array('subject'=>(string)$definition[$prefix.'subject'],'body'=>(string)$definition[$prefix.'portal']);continue;}
-                    if($channel==='email'){$copy['email']=array('subject'=>($locale===self::PRIMARY_LOCALE?'دلنوازان · ':'').(string)$definition[$prefix.'subject'],'body'=>(string)$definition[$prefix.'email']);continue;}
-                }
-                $defaults[$locale]=$copy;
-            }
-            $event=self::event($key,(string)$definition['label'],'account',(string)$definition['audience'],'ConsentNotificationService','queue',$channels,(string)$definition['template'],false,(array)$definition['variables'],(string)$definition['template'],$defaults,(array)$definition['review']);
-            // The producer is registered but the consent worker does not yet publish every notice.
-            $event['implementation']='partial';
-            $out[]=$event;
-        }
         return $out;
     }
 
@@ -966,69 +746,9 @@ final class NotificationCatalogue {
         return $out;
     }
 
-    /**
-     * The four payment/refund notices the dedicated PaymentRefundNotificationService produces after
-     * the authoritative R2 finance aggregate fact commits. Each is a student, financial, mandatory
-     * event delivered over email, website and WhatsApp; the WhatsApp leg is bound to the closed
-     * provider-template registry (verified at dispatch, never free-form).
-     */
-    private static function paymentRefundEvents():array{
+    /** The direct-term payment link issued by the operator renewal flow. */
+    private static function paymentEvents():array{
         $out=array();
-        $out[]=self::event('payment.failed.student','Payment Failed','payment','student','PaymentRefundNotificationService','queue',array('email','website','whatsapp'),'financial',true,array('name','course','amount','portal_url'),'payment.failed',array(
-            self::PRIMARY_LOCALE=>array(
-                'email'=>array('subject'=>"دلنوازان · پرداخت انجام نشد",'body'=>"درود {{name}}،\n\nپرداخت شما برای دوره «{{course}}» موفق نبود.\n\nمبلغ: {{amount}}\n\nمی‌توانید پرداخت را دوباره از بخش پرداخت حساب کاربری انجام دهید:\n{{portal_url}}\n\nکلاس یا جلسهٔ شما با این پیام لغو نمی‌شود.\n\nبا احترام، دلنوازان"),
-                'website'=>array('subject'=>'پرداخت انجام نشد','body'=>'پرداخت ترم «{{course}}» انجام نشد. برای تلاش دوباره به بخش پرداخت حساب کاربری بروید.'),
-                'whatsapp'=>array('body'=>'درود {{name}}،
-
-پرداخت شما برای دوره «{{course}}» موفق نبود. مبلغ: {{amount}}
-
-پرداخت را دوباره از بخش پرداخت حساب کاربری انجام دهید:
-{{portal_url}}
-
-کلاس شما با این پیام لغو نمی‌شود. — دلنوازان'),
-            ),
-            'en'=>array(
-                'email'=>array('subject'=>'Your payment did not complete','body'=>"Hello {{name}},\n\nYour payment for the {{course}} term did not complete.\n\nAmount: {{amount}}\n\nYou can try again from the payments section of your account:\n{{portal_url}}\n\nIf an amount was deducted from your account, its status is tracked and shown in your account based on the bank result. This message does not cancel your class or session.\n\nDelnavazan"),
-                'website'=>array('subject'=>'Your payment did not complete','body'=>'Your {{course}} payment did not complete. Try again from the payments section of your account.'),
-                'whatsapp'=>array('body'=>'Hello {{name}}, your payment for the {{course}} term did not complete. Amount: {{amount}}. Try again from your account: {{portal_url}} — Delnavazan'),
-            ),
-        ));
-        $out[]=self::event('payment.recovered.student','Payment Recovered','payment','student','PaymentRefundNotificationService','queue',array('email','website','whatsapp'),'financial',true,array('name','course','amount','paid_date','portal_url'),'payment.recovered',array(
-            self::PRIMARY_LOCALE=>array(
-                'email'=>array('subject'=>'دلنوازان · پرداخت شما تأیید شد','body'=>"درود {{name}}،\n\nپرداخت شما برای ترم «{{course}}» تأیید شد.\n\nمبلغ: {{amount}}\nتاریخ: {{paid_date}}\n\nرسید و جزئیات پرداخت در حساب کاربری در دسترس است:\n{{portal_url}}\n\nبا احترام، دلنوازان"),
-                'website'=>array('subject'=>'پرداخت شما تأیید شد','body'=>'پرداخت ترم «{{course}}» با مبلغ {{amount}} در {{paid_date}} تأیید شد.'),
-                'whatsapp'=>array('body'=>'درود {{name}} عزیز، پرداخت ترم «{{course}}» تأیید شد. مبلغ: {{amount}}، تاریخ: {{paid_date}}. جزئیات در حساب کاربری: {{portal_url}} — دلنوازان'),
-            ),
-            'en'=>array(
-                'email'=>array('subject'=>'Your payment was confirmed','body'=>"Hello {{name}},\n\nYour payment for the {{course}} term was confirmed.\n\nAmount: {{amount}}\nDate: {{paid_date}}\n\nThe receipt and payment details are available in your account:\n{{portal_url}}\n\nDelnavazan"),
-                'website'=>array('subject'=>'Your payment was confirmed','body'=>'Your {{course}} payment of {{amount}} was confirmed on {{paid_date}}.'),
-                'whatsapp'=>array('body'=>'Hello {{name}}, your {{course}} payment was confirmed. Amount: {{amount}}, date: {{paid_date}}. Details in your account: {{portal_url}} — Delnavazan'),
-            ),
-        ));
-        $out[]=self::event('refund.review_required.student','Refund Under Review','payment','student','PaymentRefundNotificationService','queue',array('email','website','whatsapp'),'financial',true,array('name','course','amount','portal_url'),'refund.review_required',array(
-            self::PRIMARY_LOCALE=>array(
-                'email'=>array('subject'=>'دلنوازان · درخواست بازپرداخت در حال بررسی است','body'=>"درود {{name}}،\n\nدرخواست بازپرداخت شما برای ترم «{{course}}» ثبت شد و در حال بررسی است.\n\nمبلغ درخواستی: {{amount}}\n\nنتیجهٔ بررسی، همراه با مبلغ نهایی و هر توضیح لازم، در حساب کاربری نمایش داده می‌شود:\n{{portal_url}}\n\nتا زمان اعلام نتیجه، وضعیت کلاس و پرداخت‌های شما تغییری نمی‌کند.\n\nبا احترام، دلنوازان"),
-                'website'=>array('subject'=>'درخواست بازپرداخت در حال بررسی است','body'=>'درخواست بازپرداخت شما ثبت شد و در حال بررسی است. مبلغ درخواستی: {{amount}}.'),
-                'whatsapp'=>array('body'=>'درود {{name}} عزیز، درخواست بازپرداخت شما ثبت شد و در حال بررسی است. مبلغ درخواستی: {{amount}}. نتیجه در حساب کاربری اعلام می‌شود: {{portal_url}} — دلنوازان'),
-            ),
-            'en'=>array(
-                'email'=>array('subject'=>'Your refund request is under review','body'=>"Hello {{name}},\n\nYour refund request for the {{course}} term was recorded and is under review.\n\nRequested amount: {{amount}}\n\nThe review outcome, the final amount and any explanation are shown in your account:\n{{portal_url}}\n\nUntil the outcome is announced, your class and payment status are unchanged.\n\nDelnavazan"),
-                'website'=>array('subject'=>'Your refund request is under review','body'=>'Your refund request was recorded and is under review. Requested amount: {{amount}}.'),
-                'whatsapp'=>array('body'=>'Hello {{name}}, your refund request was recorded and is under review. Requested amount: {{amount}}. The outcome is announced in your account: {{portal_url}} — Delnavazan'),
-            ),
-        ));
-        $out[]=self::event('refund.resolved.student','Refund Resolved','payment','student','PaymentRefundNotificationService','queue',array('email','website','whatsapp'),'financial',true,array('name','course','amount','portal_url'),'refund.resolved',array(
-            self::PRIMARY_LOCALE=>array(
-                'email'=>array('subject'=>'دلنوازان · نتیجهٔ درخواست بازپرداخت','body'=>"درود {{name}}،\n\nبررسی درخواست بازپرداخت شما برای ترم «{{course}}» به پایان رسید.\n\nمبلغ درخواستی: {{amount}}\n\nنتیجهٔ نهایی و جزئیات مبلغ در حساب کاربری قابل مشاهده است:\n{{portal_url}}\n\nاگر پرسشی دارید، از راه‌های ارتباطی حساب کاربری با ما در تماس باشید.\n\nبا احترام، دلنوازان"),
-                'website'=>array('subject'=>'نتیجهٔ درخواست بازپرداخت','body'=>'بررسی درخواست بازپرداخت شما به پایان رسید. نتیجهٔ نهایی در حساب کاربری قابل مشاهده است.'),
-                'whatsapp'=>array('body'=>'درود {{name}} عزیز، بررسی درخواست بازپرداخت شما به پایان رسید. مبلغ درخواستی: {{amount}}. نتیجهٔ نهایی در حساب کاربری: {{portal_url}} — دلنوازان'),
-            ),
-            'en'=>array(
-                'email'=>array('subject'=>'The outcome of your refund request','body'=>"Hello {{name}},\n\nThe review of your refund request for the {{course}} term is complete.\n\nRequested amount: {{amount}}\n\nThe final outcome and amount details are available in your account:\n{{portal_url}}\n\nIf you have a question, contact us through your account.\n\nDelnavazan"),
-                'website'=>array('subject'=>'The outcome of your refund request','body'=>'The review of your refund request is complete. The final outcome is available in your account.'),
-                'whatsapp'=>array('body'=>'Hello {{name}}, the review of your refund request is complete. Requested amount: {{amount}}. The final outcome is in your account: {{portal_url}} — Delnavazan'),
-            ),
-        ));
         $out[]=self::event('direct_term.payment_link.student','Direct-Term Payment Link','payment','student','DirectTermContinuationService','queue',array('email','website'),'financial',true,array('term_reference','amount','portal_url'),'direct_term.payment_link',array(
             self::PRIMARY_LOCALE=>array(
                 'email'=>array('subject'=>'دلنوازان · لینک پرداخت ترم','body'=>"درود،\n\nلینک پرداخت برای ترم «{{term_reference}}» شما آماده است.\n\nمبلغ: {{amount}}\n\nبرای تکمیل پرداخت از بخش پرداخت حساب کاربری استفاده کنید:\n{{portal_url}}\n\nبا احترام، دلنوازان"),
@@ -1044,196 +764,41 @@ final class NotificationCatalogue {
 
     // ------------------------------------------------------------------ reschedule families
 
-    private static function appendRescheduleStudent(array &$out):void{
-        foreach(self::rescheduleKinds() as $kind=>$meta){
-            foreach(self::rescheduleStudentCopy($kind) as $state=>$copy){
-                if(in_array($kind.'.'.$state,array('change.accepted','change.cancelled','change.failed','replacement.failed'),true))continue;
-                $variables=array('name','portal_url');
-                if($state==='proposed')$variables=array_merge($variables,array('when','timezone','teacher','course','current_when','new_when'));
-                elseif($state==='accepted')$variables=array_merge($variables,array('when','timezone','course','teacher','previous_when','new_when'));
-                elseif($state==='rejected')$variables=array_merge($variables,array('course','teacher','when'));
-                $out[]=self::event($meta['prefix'].'.'.$state.'.student',ucfirst($meta['label']).' · '.ucfirst($state).' · Student','lesson','student','LessonRescheduleService','queue',array('email','website','whatsapp'),'operational',true,$variables,$meta['prefix'].'.'.$state,array(
-                    self::PRIMARY_LOCALE=>array(
-                        'email'=>array('subject'=>$copy['fa_subject'],'body'=>$copy['fa_email']),
-                        'website'=>array('subject'=>$meta['fa'],'body'=>$copy['fa_portal']),
-                        'whatsapp'=>array('body'=>$copy['fa_whatsapp']),
-                    ),
-                    'en'=>array(
-                        'email'=>array('subject'=>$copy['en_subject'],'body'=>$copy['en_email']),
-                        'website'=>array('subject'=>$meta['label'],'body'=>$copy['en_portal']),
-                        'whatsapp'=>array('body'=>$copy['en_whatsapp']),
-                    ),
-                ));
-            }
-        }
-    }
-
     private static function appendRescheduleTeacher(array &$out):void{
         foreach(self::rescheduleKinds() as $kind=>$meta){
-            foreach(self::rescheduleTeacherCopy($kind) as $state=>$copy){
-                if(in_array($kind.'.'.$state,array('change.accepted','change.cancelled','change.failed','replacement.failed'),true))continue;
-                $variables=array('teacher','teacher_portal_url');
-                if($state==='proposed')$variables=array_merge($variables,array('when','timezone','course','student','current_when','new_when'));
-                elseif($state==='accepted')$variables=array_merge($variables,array('when','timezone','course','student','previous_when','new_when'));
-                elseif($state==='rejected')$variables=array_merge($variables,array('course','student','when'));
-                $labelFa=$kind==='replacement'?'جلسهٔ جبرانی':'تغییر زمان کلاس';
-                $labelEn=$kind==='replacement'?'replacement session':'lesson change';
-                $faSms=array(
-                    'proposed'=>'دلنوازان: '.$labelFa.' — درخواست ثبت شد. زمان پیشنهادی: {{when}}. تا پاسخ هنرجو قطعی نیست. — {{teacher_portal_url}}',
-                    'accepted'=>'دلنوازان: هنرجو '.$labelFa.' را برای {{when}} پذیرفت. پرتال مدرس: {{teacher_portal_url}}',
-                    'rejected'=>'دلنوازان: هنرجو زمان {{when}} را رد کرد و '.$labelFa.' لغو شد.',
-                    'failed'=>'دلنوازان: پیشنهاد '.$labelFa.' ثبت نشد و بسته شد. پرتال مدرس: {{teacher_portal_url}}',
-                    'cancelled'=>'دلنوازان: پیشنهاد '.$labelFa.' توسط مدیر لغو شد. پرتال مدرس: {{teacher_portal_url}}',
-                );
-                $enSms=array(
-                    'proposed'=>'Delnavazan: '.$labelEn.' requested for {{when}}; not final until the student responds. Portal: {{teacher_portal_url}}',
-                    'accepted'=>'Delnavazan: the student accepted {{when}} for your '.$labelEn.'. Teacher Portal: {{teacher_portal_url}}',
-                    'rejected'=>'Delnavazan: the student declined {{when}}; the '.$labelEn.' was withdrawn.',
-                    'failed'=>'Delnavazan: the '.$labelEn.' proposal could not be recorded and was closed. Portal: {{teacher_portal_url}}',
-                    'cancelled'=>'Delnavazan: the '.$labelEn.' proposal was cancelled by an administrator. Portal: {{teacher_portal_url}}',
-                );
-                $out[]=self::event($meta['prefix'].'.'.$state.'.teacher',ucfirst($meta['label']).' · '.ucfirst($state).' · Teacher','lesson','teacher','LessonRescheduleService','queue',array('email','website','sms'),'operational',true,$variables,$meta['prefix'].'.'.$state,array(
-                    self::PRIMARY_LOCALE=>array(
-                        'email'=>array('subject'=>$copy['fa_subject'],'body'=>$copy['fa_email']),
-                        'website'=>array('subject'=>$meta['fa'],'body'=>$copy['fa_portal']),
-                        'sms'=>array('body'=>$faSms[$state]),
-                        'whatsapp'=>array('body'=>$copy['fa_whatsapp']),
-                    ),
-                    'en'=>array(
-                        'email'=>array('subject'=>$copy['en_subject'],'body'=>$copy['en_email']),
-                        'website'=>array('subject'=>$meta['label'],'body'=>$copy['en_portal']),
-                        'sms'=>array('body'=>$enSms[$state]),
-                        'whatsapp'=>array('body'=>$copy['en_whatsapp']),
-                    ),
-                ));
-            }
+            $copy=self::rescheduleTeacherCopy($kind);
+            $state='rejected';
+            $variables=array('teacher','teacher_portal_url','course','student','when');
+            $labelFa=$kind==='replacement'?'جلسهٔ جبرانی':'تغییر زمان کلاس';
+            $labelEn=$kind==='replacement'?'replacement session':'lesson change';
+            $faSms='دلنوازان: هنرجو زمان {{when}} را رد کرد و '.$labelFa.' لغو شد.';
+            $enSms='Delnavazan: the student declined {{when}}; the '.$labelEn.' was withdrawn.';
+            $out[]=self::event($meta['prefix'].'.'.$state.'.teacher',ucfirst($meta['label']).' · '.ucfirst($state).' · Teacher','lesson','teacher','LessonRescheduleService','queue',array('email','website','sms'),'operational',true,$variables,$meta['prefix'].'.'.$state,array(
+                self::PRIMARY_LOCALE=>array(
+                    'email'=>array('subject'=>$copy['fa_subject'],'body'=>$copy['fa_email']),
+                    'website'=>array('subject'=>$meta['fa'],'body'=>$copy['fa_portal']),
+                    'sms'=>array('body'=>$faSms),
+                ),
+                'en'=>array(
+                    'email'=>array('subject'=>$copy['en_subject'],'body'=>$copy['en_email']),
+                    'website'=>array('subject'=>$meta['label'],'body'=>$copy['en_portal']),
+                    'sms'=>array('body'=>$enSms),
+                ),
+            ));
         }
     }
 
-    /**
-     * Student copy for one reschedule family. Each state has its own email body, portal summary and
-     * WhatsApp message, and every message names the family so a lesson-time change is never presented
-     * with the wording of a replacement session (or the reverse).
-     *
-     * @return array<string,array<string,string>>
-     */
-    private static function rescheduleStudentCopy(string $kind):array{
-        $labelFa=$kind==='replacement'?'جلسهٔ جبرانی':'تغییر زمان کلاس';
-        $labelEn=$kind==='replacement'?'replacement session':'lesson time change';
-        return array(
-            'proposed'=>array(
-                'fa_subject'=>'دلنوازان · '.$labelFa,
-                'fa_email'=>"درود {{name}}،\n\nبرای ".$labelFa." شما یک زمان تازه پیشنهاد شد:\n{{when}} ({{timezone}})\n\nلطفاً در حساب کاربری آن را بپذیرید یا رد کنید:\n{{portal_url}}\n\nتا پاسخ شما، زمان فعلی کلاس تغییر نمی‌کند.\n\nبا احترام، دلنوازان",
-                'fa_portal'=>$labelFa.' — زمان تازه‌ای پیشنهاد شد: {{when}} ({{timezone}}). تا پاسخ شما زمان فعلی تغییر نمی‌کند.',
-                'fa_whatsapp'=>'درود {{name}}، برای '.$labelFa.' شما زمان تازه‌ای پیشنهاد شد: {{when}} ({{timezone}}). تا پاسخ شما زمان فعلی تغییر نمی‌کند. پذیرش یا رد در حساب کاربری: {{portal_url}} — دلنوازان',
-                'en_subject'=>'Delnavazan · '.$labelEn,
-                'en_email'=>"Hello {{name}},\n\nA new time has been proposed for your ".$labelEn.":\n{{when}} ({{timezone}})\n\nAccept or decline it in your account:\n{{portal_url}}\n\nYour current class time does not change until you respond.\n\nDelnavazan",
-                'en_portal'=>ucfirst($labelEn).' — a new time was proposed: {{when}} ({{timezone}}). Your current time is unchanged until you respond.',
-                'en_whatsapp'=>'Hello {{name}}, a new time was proposed for your '.$labelEn.': {{when}} ({{timezone}}). Your current time is unchanged until you respond. Accept or decline in your account: {{portal_url}} — Delnavazan',
-            ),
-            'accepted'=>array(
-                'fa_subject'=>'دلنوازان · '.$labelFa.' · تأیید زمان پیشنهادی',
-                'fa_email'=>"درود {{name}}،\n\nزمان پیشنهادی برای ".$labelFa." تأیید شد.\n\nزمان جدید: {{when}} ({{timezone}})\n\nجزئیات در حساب کاربری در دسترس است:\n{{portal_url}}\n\nبا احترام، دلنوازان",
-                'fa_portal'=>$labelFa.' — زمان پیشنهادی تأیید شد. زمان جدید: {{when}} ({{timezone}}).',
-                'fa_whatsapp'=>"درود {{name}} عزیز، زمان پیشنهادی ".$labelFa." تأیید شد. زمان جدید: {{when}} ({{timezone}}). جزئیات در حساب کاربری: {{portal_url}} — دلنوازان",
-                'en_subject'=>'Delnavazan · '.$labelEn.' · time confirmed',
-                'en_email'=>"Hello {{name}},\n\nThe proposed time for your ".$labelEn." was confirmed.\n\nNew time: {{when}} ({{timezone}})\n\nDetails are available in your account:\n{{portal_url}}\n\nDelnavazan",
-                'en_portal'=>ucfirst($labelEn).' — the proposed time was confirmed. New time: {{when}} ({{timezone}}).',
-                'en_whatsapp'=>'Hello {{name}}, the proposed time for your '.$labelEn.' was confirmed. New time: {{when}} ({{timezone}}). Details in your account: {{portal_url}} — Delnavazan',
-            ),
-            'rejected'=>array(
-                'fa_subject'=>'دلنوازان · '.$labelFa.' · زمان پیشنهادی رد شد',
-                'fa_email'=>"درود {{name}}،\n\nزمان پیشنهادی برای ".$labelFa." رد شد و زمان فعلی کلاس بدون تغییر باقی می‌ماند.\n\nزمان فعلی: {{when}}\n\nاگر زمان تازه‌ای مناسب شماست، از حساب کاربری با مدرس هماهنگ کنید:\n{{portal_url}}\n\nبا احترام، دلنوازان",
-                'fa_portal'=>$labelFa.' — زمان پیشنهادی رد شد و زمان فعلی کلاس بدون تغییر می‌ماند. زمان فعلی: {{when}}.',
-                'fa_whatsapp'=>'درود {{name}}، زمان پیشنهادی '.$labelFa.' رد شد و زمان فعلی {{when}} تغییر نمی‌کند. هماهنگی زمان تازه در حساب کاربری: {{portal_url}} — دلنوازان',
-                'en_subject'=>'Delnavazan · '.$labelEn.' · time declined',
-                'en_email'=>"Hello {{name}},\n\nThe proposed time for your ".$labelEn." was declined and your current class time stays unchanged.\n\nCurrent time: {{when}}\n\nIf you have another time in mind, coordinate with your Teacher from your account:\n{{portal_url}}\n\nDelnavazan",
-                'en_portal'=>ucfirst($labelEn).' — the proposed time was declined; your current class time is unchanged. Current time: {{when}}.',
-                'en_whatsapp'=>'Hello {{name}}, the proposed time for your '.$labelEn.' was declined and your current time {{when}} is unchanged. Arrange a new time in your account: {{portal_url}} — Delnavazan',
-            ),
-            'failed'=>array(
-                'fa_subject'=>'دلنوازان · '.$labelFa.' · زمان پیشنهادی ثبت نشد',
-                'fa_email'=>"درود {{name}}،\n\nزمان پیشنهادی برای ".$labelFa." ثبت نشد و بسته شد. زمان فعلی کلاس بدون تغییر باقی می‌ماند.\n\nلطفاً زمان تازه‌ای پیشنهاد کنید یا با پشتیبانی دلنوازان تماس بگیرید:\n{{portal_url}}\n\nبا احترام، دلنوازان",
-                'fa_portal'=>$labelFa.' — زمان پیشنهادی ثبت نشد و بسته شد. زمان فعلی کلاس بدون تغییر می‌ماند.',
-                'fa_whatsapp'=>'درود {{name}} عزیز، زمان پیشنهادی '.$labelFa.' ثبت نشد و بسته شد. زمان فعلی کلاس تغییر نمی‌کند. پیگیری در حساب کاربری: {{portal_url}} — دلنوازان',
-                'en_subject'=>'Delnavazan · '.$labelEn.' · time not recorded',
-                'en_email'=>"Hello {{name}},\n\nThe proposed time for your ".$labelEn." could not be recorded and was closed. Your current class time stays unchanged.\n\nPlease propose a new time, or contact Delnavazan support:\n{{portal_url}}\n\nDelnavazan",
-                'en_portal'=>ucfirst($labelEn).' — the proposed time could not be recorded and was closed. Your current class time is unchanged.',
-                'en_whatsapp'=>'Hello {{name}}, the proposed time for your '.$labelEn.' could not be recorded and was closed. Your current class time is unchanged. Follow up in your account: {{portal_url}} — Delnavazan',
-            ),
-            'cancelled'=>array(
-                'fa_subject'=>'دلنوازان · '.$labelFa.' · پیشنهاد زمان لغو شد',
-                'fa_email'=>"درود {{name}}،\n\nپیشنهاد زمان برای ".$labelFa." توسط مدیر لغو شد. زمان فعلی کلاس بدون تغییر باقی می‌ماند.\n\nجزئیات در حساب کاربری:\n{{portal_url}}\n\nبا احترام، دلنوازان",
-                'fa_portal'=>$labelFa.' — پیشنهاد زمان توسط مدیر لغو شد. زمان فعلی کلاس شما بدون تغییر می‌ماند. جزئیات در حساب کاربری.',
-                'fa_whatsapp'=>"درود {{name}} عزیز، پیشنهاد زمان ".$labelFa." توسط مدیر لغو شد. زمان فعلی کلاس تغییر نمی‌کند. جزئیات در حساب کاربری: {{portal_url}} — دلنوازان",
-                'en_subject'=>'Delnavazan · '.$labelEn.' · time cancelled',
-                'en_email'=>"Hello {{name}},\n\nThe proposed time for your ".$labelEn." was cancelled by an administrator. Your current class time stays unchanged.\n\nDetails in your account:\n{{portal_url}}\n\nDelnavazan",
-                'en_portal'=>ucfirst($labelEn).' — the proposed time was cancelled by an administrator. Your current class time is unchanged.',
-                'en_whatsapp'=>'Hello {{name}}, the proposed time for your '.$labelEn.' was cancelled by an administrator. Your current class time is unchanged. Details in your account: {{portal_url}} — Delnavazan',
-            ),
-        );
-    }
-
-    /**
-     * Teacher copy for one reschedule family. Same structure as the student copy, with the Teacher
-     * Portal as the authoritative destination and the family named in every message.
-     *
-     * @return array<string,array<string,string>>
-     */
+    /** @return array<string,string> */
     private static function rescheduleTeacherCopy(string $kind):array{
         $labelFa=$kind==='replacement'?'جلسهٔ جبرانی':'تغییر زمان کلاس';
         $labelEn=$kind==='replacement'?'replacement session':'lesson time change';
         return array(
-            'proposed'=>array(
-                'fa_subject'=>'دلنوازان · '.$labelFa,
-                'fa_email'=>"درود {{teacher}}،\n\nدرخواست ".$labelFa." ثبت شد.\n\nزمان پیشنهادی: {{when}} ({{timezone}})\n\nتا پاسخ هنرجو، این پیشنهاد قطعی نیست. وضعیت را در پرتال مدرس ببینید:\n{{teacher_portal_url}}\n\nبا احترام، دلنوازان",
-                'fa_portal'=>$labelFa.' — درخواست ثبت شد. زمان پیشنهادی: {{when}} ({{timezone}}). تا پاسخ هنرجو قطعی نیست.',
-                'fa_whatsapp'=>'درود {{teacher}} عزیز، درخواست '.$labelFa.' برای {{when}} ({{timezone}}) ثبت شد و تا پاسخ هنرجو قطعی نیست. پرتال مدرس: {{teacher_portal_url}} — دلنوازان',
-                'en_subject'=>'Delnavazan · '.$labelEn,
-                'en_email'=>"Hello {{teacher}},\n\nA ".$labelEn." request was recorded.\n\nProposed time: {{when}} ({{timezone}})\n\nThe proposal is not final until the student responds. Check the status in the Teacher Portal:\n{{teacher_portal_url}}\n\nDelnavazan",
-                'en_portal'=>ucfirst($labelEn).' — the request was recorded. Proposed time: {{when}} ({{timezone}}). It is not final until the student responds.',
-                'en_whatsapp'=>'Hello {{teacher}}, a '.$labelEn.' request for {{when}} ({{timezone}}) was recorded and is not final until the student responds. Teacher Portal: {{teacher_portal_url}} — Delnavazan',
-            ),
-            'accepted'=>array(
-                'fa_subject'=>'دلنوازان · '.$labelFa.' · هنرجو زمان پیشنهادی را پذیرفت',
-                'fa_email'=>"درود {{teacher}}،\n\nهنرجو زمان پیشنهادی ".$labelFa." را پذیرفت و زمان {{when}} ({{timezone}}) قطعی شد.\n\nمشاهدهٔ کلاس‌ها:\n{{teacher_portal_url}}\n\nبا احترام، دلنوازان",
-                'fa_portal'=>$labelFa.' — هنرجو زمان پیشنهادی را پذیرفت و زمان {{when}} ({{timezone}}) قطعی شد.',
-                'fa_whatsapp'=>'درود {{teacher}} عزیز، هنرجو زمان پیشنهادی '.$labelFa.' را پذیرفت و {{when}} ({{timezone}}) قطعی شد. پرتال مدرس: {{teacher_portal_url}} — دلنوازان',
-                'en_subject'=>'Delnavazan · '.$labelEn.' · time accepted',
-                'en_email'=>"Hello {{teacher}},\n\nThe student accepted the proposed time for the ".$labelEn." and {{when}} ({{timezone}}) is now confirmed.\n\nView your classes:\n{{teacher_portal_url}}\n\nDelnavazan",
-                'en_portal'=>ucfirst($labelEn).' — the student accepted the proposed time and {{when}} ({{timezone}}) is confirmed.',
-                'en_whatsapp'=>'Hello {{teacher}}, the student accepted the proposed time for the '.$labelEn.' and {{when}} ({{timezone}}) is confirmed. Teacher Portal: {{teacher_portal_url}} — Delnavazan',
-            ),
-            'rejected'=>array(
-                'fa_subject'=>'دلنوازان · '.$labelFa.' · هنرجو زمان پیشنهادی را رد کرد',
-                'fa_email'=>"درود {{teacher}}،\n\nهنرجو زمان پیشنهادی ".$labelFa." را رد کرد. زمان فعلی کلاس بدون تغییر می‌ماند.\n\nزمان فعلی: {{when}}\n\nلطفاً با هنرجو هماهنگ کنید و زمان تازه‌ای پیشنهاد دهید:\n{{teacher_portal_url}}\n\nبا احترام، دلنوازان",
-                'fa_portal'=>$labelFa.' — هنرجو زمان پیشنهادی را رد کرد. زمان فعلی {{when}} بدون تغییر می‌ماند.',
-                'fa_whatsapp'=>'درود {{teacher}} عزیز، هنرجو زمان پیشنهادی '.$labelFa.' را رد کرد و زمان فعلی {{when}} تغییر نمی‌کند. لطفاً زمان تازه‌ای پیشنهاد دهید: {{teacher_portal_url}} — دلنوازان',
-                'en_subject'=>'Delnavazan · '.$labelEn.' · time declined',
-                'en_email'=>"Hello {{teacher}},\n\nThe student declined the proposed time for the ".$labelEn.". The current class time stays unchanged.\n\nCurrent time: {{when}}\n\nPlease coordinate with the student and propose a new time:\n{{teacher_portal_url}}\n\nDelnavazan",
-                'en_portal'=>ucfirst($labelEn).' — the student declined the proposed time. The current time {{when}} is unchanged.',
-                'en_whatsapp'=>'Hello {{teacher}}, the student declined the proposed time for the '.$labelEn.' and the current time {{when}} is unchanged. Please propose a new time: {{teacher_portal_url}} — Delnavazan',
-            ),
-            'failed'=>array(
-                'fa_subject'=>'دلنوازان · '.$labelFa.' · پیشنهاد زمان ثبت نشد',
-                'fa_email'=>"درود {{teacher}}،\n\nپیشنهاد زمان برای ".$labelFa." ثبت نشد و بسته شد. زمان فعلی کلاس بدون تغییر می‌ماند.\n\nدر صورت نیاز، زمان تازه‌ای پیشنهاد دهید:\n{{teacher_portal_url}}\n\nبا احترام، دلنوازان",
-                'fa_portal'=>$labelFa.' — پیشنهاد زمان ثبت نشد و بسته شد. زمان فعلی کلاس بدون تغییر می‌ماند.',
-                'fa_whatsapp'=>'درود {{teacher}} عزیز، پیشنهاد زمان '.$labelFa.' ثبت نشد و بسته شد. زمان فعلی کلاس تغییر نمی‌کند. پرتال مدرس: {{teacher_portal_url}} — دلنوازان',
-                'en_subject'=>'Delnavazan · '.$labelEn.' · time not recorded',
-                'en_email'=>"Hello {{teacher}},\n\nThe proposed time for the ".$labelEn." could not be recorded and was closed. The current class time stays unchanged.\n\nIf needed, propose a new time:\n{{teacher_portal_url}}\n\nDelnavazan",
-                'en_portal'=>ucfirst($labelEn).' — the proposed time could not be recorded and was closed. The current class time is unchanged.',
-                'en_whatsapp'=>'Hello {{teacher}}, the proposed time for the '.$labelEn.' could not be recorded and was closed. The current class time is unchanged. Teacher Portal: {{teacher_portal_url}} — Delnavazan',
-            ),
-            'cancelled'=>array(
-                'fa_subject'=>'دلنوازان · '.$labelFa.' · پیشنهاد زمان لغو شد',
-                'fa_email'=>"درود {{teacher}}،\n\nپیشنهاد زمان برای ".$labelFa." توسط مدیر لغو شد. زمان فعلی کلاس بدون تغییر باقی می‌ماند.\n\nجزئیات در پرتال مدرس:\n{{teacher_portal_url}}\n\nبا احترام، دلنوازان",
-                'fa_portal'=>$labelFa.' — پیشنهاد زمان توسط مدیر لغو شد. زمان فعلی کلاس شما بدون تغییر می‌ماند. جزئیات در پرتال مدرس.',
-                'fa_whatsapp'=>'درود {{teacher}} عزیز، پیشنهاد زمان '.$labelFa.' توسط مدیر لغو شد. زمان فعلی کلاس تغییر نمی‌کند. پرتال مدرس: {{teacher_portal_url}} — دلنوازان',
-                'en_subject'=>'Delnavazan · '.$labelEn.' · time cancelled',
-                'en_email'=>"Hello {{teacher}},\n\nThe proposed time for the ".$labelEn." was cancelled by an administrator. The current class time stays unchanged.\n\nDetails in the Teacher Portal:\n{{teacher_portal_url}}\n\nDelnavazan",
-                'en_portal'=>ucfirst($labelEn).' — the proposed time was cancelled by an administrator. The current class time is unchanged.',
-                'en_whatsapp'=>'Hello {{teacher}}, the proposed time for the '.$labelEn.' was cancelled by an administrator. The current class time is unchanged. Teacher Portal: {{teacher_portal_url}} — Delnavazan',
-            ),
+            'fa_subject'=>'دلنوازان · '.$labelFa.' · هنرجو زمان پیشنهادی را رد کرد',
+            'fa_email'=>"درود {{teacher}}،\n\nهنرجو زمان پیشنهادی ".$labelFa." را رد کرد. زمان فعلی کلاس بدون تغییر می‌ماند.\n\nزمان فعلی: {{when}}\n\nلطفاً با هنرجو هماهنگ کنید و زمان تازه‌ای پیشنهاد دهید:\n{{teacher_portal_url}}\n\nبا احترام، دلنوازان",
+            'fa_portal'=>$labelFa.' — هنرجو زمان پیشنهادی را رد کرد. زمان فعلی {{when}} بدون تغییر می‌ماند.',
+            'en_subject'=>'Delnavazan · '.$labelEn.' · time declined',
+            'en_email'=>"Hello {{teacher}},\n\nThe student declined the proposed time for the ".$labelEn.". The current class time stays unchanged.\n\nCurrent time: {{when}}\n\nPlease coordinate with the student and propose a new time:\n{{teacher_portal_url}}\n\nDelnavazan",
+            'en_portal'=>ucfirst($labelEn).' — the student declined the proposed time. The current time {{when}} is unchanged.',
         );
     }
 
@@ -1293,7 +858,6 @@ final class NotificationCatalogue {
         if(str_starts_with($key,'lesson.reminder.'))return $audience==='teacher'?'Reminds the Teacher that the class is about to start and where to join it.':'Reminds the student that the class is about to start and where to join it.';
         if(str_starts_with($key,'lesson.cancelled.'))return $audience==='teacher'?'Tells the Teacher that their class was cancelled and how a replacement session is arranged.':'Explains that the class was cancelled and how a replacement session is arranged.';
         if(str_starts_with($key,'attendance.'))return 'Records an attendance outcome and tells the recipient whether a follow-up or replacement action is required.';
-        if(str_starts_with($key,'consent.'))return str_contains($key,'required')?'Requests the specific consent decision needed before the related recording or research action can proceed.':'Confirms a consent decision or policy change and points to its durable history.';
         if(str_starts_with($key,'renewal.automatic_upcoming'))return 'Warns the student that an automatic renewal will be processed and how to change or stop it.';
         if(str_starts_with($key,'renewal.automatic_charged'))return 'Confirms that an automatic renewal was processed and points to the receipt.';
         if(str_starts_with($key,'renewal.automatic_failed'))return 'Explains that an automatic renewal did not complete and how to complete it before the deadline.';
@@ -1301,13 +865,7 @@ final class NotificationCatalogue {
         if(str_starts_with($key,'renewal.guarantee_deadline'))return 'Warns that the held place expires and what happens after the deadline.';
         if(str_starts_with($key,'renewal.term_lapsed'))return 'States that the term ended without renewal and how to start a new term.';
         if(str_starts_with($key,'renewal.reminder'))return 'Reminds the student how many sessions remain and how to renew before the place is released.';
-        if(str_starts_with($key,'payment.failed'))return 'Explains that the payment did not complete and how to try again, without changing lesson or transaction state.';
-        if(str_starts_with($key,'payment.recovered'))return 'Confirms a verified payment and points to its receipt.';
-        if(str_starts_with($key,'refund.review_required'))return 'Confirms that a refund request was received and is under review, without promising an outcome.';
-        if(str_starts_with($key,'refund.resolved'))return 'Tells the student that the refund review is complete and where the outcome is recorded.';
-        if(str_starts_with($key,'account.')||str_starts_with($key,'teacher.invitation'))return 'Guides the recipient through the account-access or onboarding step required to continue securely.';
         if(str_starts_with($key,'post_intro.'))return 'Moves the student to the next post-introduction step and provides the account action needed to complete it.';
-        if(str_starts_with($key,'system.'))return 'Proves the portal notification path end to end without contacting any recipient.';
         if($audience==='admin')return 'Gives the operations team a decision or exception requiring review, with the event time and affected participant.';
         return 'Delivers the recorded '.$label.' notice and identifies the next action available to the recipient.';
     }

@@ -28,8 +28,7 @@ foreach (array('LessonLifecycleNotificationService','RenewalAutomationNotificati
     $source = (string) file_get_contents(dirname(__DIR__) . '/src/Core/Application/' . $producer . '.php');
     if (strpos($source, 'NotificationSuppressionGuard') === false) throw new RuntimeException($producer . ' must consult the recipient suppression register before a mobile send');
 }
-$payment = (string) file_get_contents(dirname(__DIR__) . '/src/Core/Application/PaymentRefundNotificationService.php');
-if (str_contains($payment, 'NotificationSuppressionGuard') || str_contains($payment, 'WhatsAppAdapter')) throw new RuntimeException('Finance notices must never attempt a mobile channel');
+if (is_file(dirname(__DIR__) . '/src/Core/Application/PaymentRefundNotificationService.php')) throw new RuntimeException('Retired finance notification service must be removed');
 $guard = (string) file_get_contents(dirname(__DIR__) . '/src/Core/Application/NotificationSuppressionGuard.php');
 if (strpos($guard, 'NotificationSuppressionRepository') === false) throw new RuntimeException('The suppression guard must use the canonical register');
 if (strpos($guard, "'recipient:' . \$audience . ':' . \$recipientId") === false) throw new RuntimeException('The suppression guard must use the recipient digest the register writes');

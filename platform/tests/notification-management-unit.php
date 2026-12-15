@@ -305,7 +305,7 @@ namespace {
 
     /* 1. The catalogue is closed, unique and editorially complete in both supported languages. */
     $events = NotificationCatalogue::events();
-    $fail('catalogue is not empty', count($events) >= 25);
+    $fail('catalogue is exactly the retained 27 notifications', count($events) === 27);
     $absenceAdmin = NotificationCatalogue::get('attendance.absence_reported.admin');
     $fail('the administrator absence notice is declared for the admin audience', is_array($absenceAdmin) && $absenceAdmin['audience'] === 'admin' && in_array('attendance_review_url', $absenceAdmin['variables'], true));
     $fail('the administrator absence notice claims no mobile producer', !NotificationCatalogue::producesMobileChannel('attendance.absence_reported.admin', 'sms') && !NotificationCatalogue::producesMobileChannel('attendance.absence_reported.admin', 'whatsapp'));
@@ -366,8 +366,9 @@ namespace {
         }
     }
     $fail('review metadata is only used for known approval codes', array_diff(array_merge(...array_values(array_map(static fn(array $event): array => (array) ($event['review'] ?? array()), $events))), array_keys(NotificationCatalogue::REVIEW)) === array());
-    $fail('financial copy carries no outstanding review', NotificationCatalogue::reviewFor('payment.failed.student') === array());
-    $fail('security copy is flagged for security review', in_array('security', NotificationCatalogue::reviewFor('teacher.invitation_issued.teacher'), true));
+    $fail('financial copy carries no outstanding review', NotificationCatalogue::reviewFor('renewal.manual_payment_required.student') === array());
+    $fail('no retained notification carries a review hold', array_filter(array_map(static fn(string $key): array => NotificationCatalogue::reviewFor($key), array_keys(NotificationCatalogue::events()))) === array());
+    $fail('the retired dedicated invitation event is not in the catalogue', NotificationCatalogue::get('teacher.invitation_issued.teacher') === null);
     $fail('operational copy carries no outstanding review', NotificationCatalogue::reviewFor('booking.confirmed.student') === array());
 
     /* 2. Editorial safety and SMS segmentation. */
@@ -490,21 +491,21 @@ namespace {
     /* 5. Every notification and every offered channel is administrator-controlled, including the
      *    sensitive security, account and payment notices that used to be locked. */
     $claimEmail = false;
-    try { $library->saveEventChannel('teacher.invitation_issued.teacher', 'email', false); } catch (InvalidArgumentException $error) { $claimEmail = true; }
-    $fail('a sensitive notification email can be disabled', !$claimEmail && $library->eventChannelEnabled('teacher.invitation_issued.teacher', 'email') === false);
-    $fail('a disabled sensitive channel stops dispatch', NotificationChannelPolicy::allows('teacher.invitation_issued.teacher', 'email') === false);
-    $fail('the sensitive classification is kept as a warning only', NotificationCatalogue::isMandatory('teacher.invitation_issued.teacher') === true);
-    $library->saveEventChannel('teacher.invitation_issued.teacher', 'email', true);
-    $fail('re-enabling the sensitive channel restores it', $library->eventChannelEnabled('teacher.invitation_issued.teacher', 'email') === true);
-    $library->saveEventEnabled('teacher.invitation_issued.teacher', false);
-    $fail('a sensitive notification can be disabled across all channels', $library->eventEnabled('teacher.invitation_issued.teacher') === false);
-    $fail('a disabled notification blocks every offered channel', NotificationChannelPolicy::allows('teacher.invitation_issued.teacher', 'email') === false);
-    $fail('saved channel preferences survive a notification-wide disable', $library->eventChannelEnabled('teacher.invitation_issued.teacher', 'email') === true);
-    $library->saveEventEnabled('teacher.invitation_issued.teacher', true);
-    $fail('re-enabling a notification restores its saved channel preferences', NotificationChannelPolicy::allows('teacher.invitation_issued.teacher', 'email') === true);
+    try { $library->saveEventChannel('renewal.manual_payment_required.student', 'email', false); } catch (InvalidArgumentException $error) { $claimEmail = true; }
+    $fail('a sensitive notification email can be disabled', !$claimEmail && $library->eventChannelEnabled('renewal.manual_payment_required.student', 'email') === false);
+    $fail('a disabled sensitive channel stops dispatch', NotificationChannelPolicy::allows('renewal.manual_payment_required.student', 'email') === false);
+    $fail('the sensitive classification is kept as a warning only', NotificationCatalogue::isMandatory('renewal.manual_payment_required.student') === true);
+    $library->saveEventChannel('renewal.manual_payment_required.student', 'email', true);
+    $fail('re-enabling the sensitive channel restores it', $library->eventChannelEnabled('renewal.manual_payment_required.student', 'email') === true);
+    $library->saveEventEnabled('renewal.manual_payment_required.student', false);
+    $fail('a sensitive notification can be disabled across all channels', $library->eventEnabled('renewal.manual_payment_required.student') === false);
+    $fail('a disabled notification blocks every offered channel', NotificationChannelPolicy::allows('renewal.manual_payment_required.student', 'email') === false);
+    $fail('saved channel preferences survive a notification-wide disable', $library->eventChannelEnabled('renewal.manual_payment_required.student', 'email') === true);
+    $library->saveEventEnabled('renewal.manual_payment_required.student', true);
+    $fail('re-enabling a notification restores its saved channel preferences', NotificationChannelPolicy::allows('renewal.manual_payment_required.student', 'email') === true);
     $auditActions = array_column($library->auditLog(40), 'action');
     $fail('administrator changes are audited', in_array('disable_event', $auditActions, true) && in_array('disable_channel', $auditActions, true) && in_array('enable_event', $auditActions, true));
-    $fail('claim event offers SMS but never WhatsApp', !$library->channelOffered('teacher.invitation_issued.teacher', 'whatsapp') && $library->channelOffered('teacher.invitation_issued.teacher', 'sms'));
+    $fail('teacher cancellation offers SMS but never WhatsApp', !$library->channelOffered('booking.cancelled.teacher', 'whatsapp') && $library->channelOffered('booking.cancelled.teacher', 'sms'));
     $disabledWhatsApp = $library->status('lesson.reminder.student', 'whatsapp', 'fa-IR');
     $fail('a disabled offered channel is not advertised as active', !in_array('whatsapp', $library->permittedChannels('lesson.reminder.student'), true));
     $fail('a disabled offered channel keeps its factual provider state', $disabledWhatsApp['permitted'] === false && $disabledWhatsApp['provider_state'] === 'not_mapped');
@@ -521,19 +522,19 @@ namespace {
     $fail('resolver falls back for an unknown event', $unknown['source'] === 'fallback');
 
     /* 7. Event controls keep mandatory channels locked and gate optional channels. */
-    $fail('security never allows WhatsApp', NotificationChannelPolicy::allows('teacher.invitation_issued.teacher', 'whatsapp') === false);
-    $fail('security never allows SMS', NotificationChannelPolicy::allows('teacher.invitation_issued.teacher', 'sms') === false);
+    $fail('the retired invitation event is refused on every channel', NotificationChannelPolicy::allows('teacher.invitation_issued.teacher', 'whatsapp') === false && NotificationChannelPolicy::allows('teacher.invitation_issued.teacher', 'sms') === false && NotificationChannelPolicy::allows('teacher.invitation_issued.teacher', 'email') === false);
+    $fail('a notification without an SMS producer never allows SMS', NotificationChannelPolicy::allows('lesson.reminder.student', 'sms') === false);
     $fail('website is allowed for an operational event', NotificationChannelPolicy::allows('booking.confirmed.student', 'website') === true);
-    $fail('a channel outside the event is refused', NotificationChannelPolicy::allows('post_intro.activated.student', 'sms') === false);
+    $fail('a channel outside the event is refused', NotificationChannelPolicy::allows('booking.rescheduled.student', 'sms') === false);
     $library->saveEventChannel('booking.confirmed.student', 'whatsapp', true);
     $fail('an event-scoped WhatsApp decision enables only that event', NotificationChannelPolicy::allows('booking.confirmed.student', 'whatsapp') === true);
 
     /* 8. Website inbox: dedupe, ownership and read state. */
     $GLOBALS['wpdb']->seed('dzn_students', array(array('id' => 9, 'wordpress_user_id' => 7, 'status' => 'active', 'archived_at' => null, 'locale' => 'fa_IR')));
     $inbox = new PortalNotificationInbox();
-    $inboxId = $inbox->record('post_intro.activated.student', 'student', 9, 'contract_test', 55, array('name' => 'باران', 'teacher' => 'استاد ندا', 'course' => 'تار', 'portal_url' => 'https://delnavazan.com/student-portal/'));
+    $inboxId = $inbox->record('booking.confirmed.student', 'student', 9, 'contract_test', 55, array('name' => 'باران', 'teacher' => 'استاد ندا', 'course' => 'تار', 'portal_url' => 'https://delnavazan.com/student-portal/'));
     $fail('inbox records a student notification', is_int($inboxId) && $inboxId > 0);
-    $again = $inbox->record('post_intro.activated.student', 'student', 9, 'contract_test', 55, array('name' => 'باران', 'teacher' => 'استاد ندا', 'course' => 'تار', 'portal_url' => 'https://delnavazan.com/student-portal/'));
+    $again = $inbox->record('booking.confirmed.student', 'student', 9, 'contract_test', 55, array('name' => 'باران', 'teacher' => 'استاد ندا', 'course' => 'تار', 'portal_url' => 'https://delnavazan.com/student-portal/'));
     $fail('inbox dedupe converges on the same row', $again === $inboxId);
     $rows = $inbox->forUser(7);
     $fail('inbox reads only the linked user rows', count($rows) === 1 && $rows[0]['is_unread'] === true);
@@ -590,8 +591,7 @@ namespace {
     $fail('configured provider without a mapping keeps the blocker visible while off', $unmappedState['state'] === 'disabled' && $unmappedState['enable_blocked'] === true && str_contains($unmappedState['reason'], 'Meta-approved'));
     $unmappedBlocker = $blockerMethod->invoke(null, $library, $unmappedEvent, 'whatsapp');
     $fail('the toggle handler receives the same unavailable blocker', is_array($unmappedBlocker) && $unmappedBlocker['state'] === 'missing_provider');
-    $canonicalBlocker = $blockerMethod->invoke(null, $library, 'teacher.invitation_issued.teacher', 'whatsapp');
-    $fail('a sensitive dedicated event is handled by its own authority', is_array($canonicalBlocker) && $canonicalBlocker['state'] !== 'missing_copy');
+    $fail('the retired dedicated invitation event is absent from the catalogue', NotificationCatalogue::get('teacher.invitation_issued.teacher') === null);
     $operationalFinanceBlocker = $blockerMethod->invoke(null, $library, 'renewal.manual_payment_required.student', 'email');
     $fail('a wired finance event is never held for editorial approval', is_array($operationalFinanceBlocker) && $operationalFinanceBlocker['state'] !== 'awaiting_approval');
     $fail('an unsupported channel is not described as a fault', (static function () use ($stateMethod, $library): bool {
@@ -611,27 +611,27 @@ namespace {
     $fail('preparation created the missing drafts', $prepared['created'] > 0);
     $again = $library->prepareMissingCatalogueDrafts();
     $fail('bulk draft preparation is idempotent', $again['created'] === 0 && $again['existing'] > 0 && $again['missing'] === array());
-    $fail('dedicated one-time-secret copy is never prepared here', $library->workingCopy('teacher.invitation_issued.teacher', 'email', 'fa-IR')['draft'] === null);
+    $fail('no catalogue event uses the retired dedicated authority', array_filter(NotificationCatalogue::events(), static fn(array $event): bool => (string) ($event['authority'] ?? '') === 'dedicated' || (array) ($event['review'] ?? array()) !== array()) === array());
     $fail('an English draft is prepared from English copy', is_string((string) ($library->workingCopy('lesson.reminder.student', 'email', 'en')['draft']['body'] ?? '')) && str_contains((string) $library->workingCopy('lesson.reminder.student', 'email', 'en')['draft']['body'], 'Hello'));
-    $fail('financial drafts need editorial approval, not a finance hold', $library->draftReviewPolicy('payment.failed.student', 'email', 'fa-IR')['allowed'] === false && str_contains($library->draftReviewPolicy('payment.failed.student', 'email', 'fa-IR')['reason'], 'approved'));
+    $fail('financial drafts need editorial approval, not a finance hold', $library->draftReviewPolicy('renewal.manual_payment_required.student', 'email', 'fa-IR')['allowed'] === false && str_contains($library->draftReviewPolicy('renewal.manual_payment_required.student', 'email', 'fa-IR')['reason'], 'approved'));
     $fail('an unapproved WhatsApp draft is not publishable in bulk', $library->draftReviewPolicy('lesson.reminder.student', 'whatsapp', 'fa-IR')['allowed'] === false && str_contains($library->draftReviewPolicy('lesson.reminder.student', 'whatsapp', 'fa-IR')['reason'], 'approved'));
     $library->approveDraft('lesson.reminder.student', 'whatsapp', 'fa-IR');
     $approvedWhatsApp = $library->draftReviewPolicy('lesson.reminder.student', 'whatsapp', 'fa-IR');
     $fail('editorial approval never unlocks an unmapped provider route', $approvedWhatsApp['allowed'] === false && str_contains((string) $approvedWhatsApp['reason'], 'Meta'));
 
     /* 11a. Bulk publication needs an explicit editorial approval bound to the exact copy. */
-    $fail('an unapproved operational draft is not publishable in bulk', $library->draftReviewPolicy('booking.cancelled.student', 'email', 'fa-IR')['allowed'] === false && str_contains($library->draftReviewPolicy('booking.cancelled.student', 'email', 'fa-IR')['reason'], 'approved'));
-    $fail('no approval exists before one is granted', $library->draftApproval('booking.cancelled.student', 'email', 'fa-IR') === null);
-    $library->approveDraft('booking.cancelled.student', 'email', 'fa-IR');
-    $approved = $library->draftApproval('booking.cancelled.student', 'email', 'fa-IR');
+    $fail('an unapproved operational draft is not publishable in bulk', $library->draftReviewPolicy('booking.cancelled.teacher', 'email', 'fa-IR')['allowed'] === false && str_contains($library->draftReviewPolicy('booking.cancelled.teacher', 'email', 'fa-IR')['reason'], 'approved'));
+    $fail('no approval exists before one is granted', $library->draftApproval('booking.cancelled.teacher', 'email', 'fa-IR') === null);
+    $library->approveDraft('booking.cancelled.teacher', 'email', 'fa-IR');
+    $approved = $library->draftApproval('booking.cancelled.teacher', 'email', 'fa-IR');
     $fail('an approval records its actor and copy digest', is_array($approved) && (int) $approved['approved_by'] === 7 && strlen((string) $approved['digest']) === 64);
-    $fail('an approved operational draft becomes publishable', $library->draftReviewPolicy('booking.cancelled.student', 'email', 'fa-IR')['allowed'] === true);
-    $approvedDraft = $library->workingCopy('booking.cancelled.student', 'email', 'fa-IR')['draft'];
-    $library->saveDraft('booking.cancelled.student', 'email', 'fa-IR', (string) $approvedDraft['subject'], (string) $approvedDraft['body'] . "\n" . 'با احترام، دلنوازان');
-    $fail('editing approved copy invalidates the approval', $library->draftApproval('booking.cancelled.student', 'email', 'fa-IR') === null && $library->draftReviewPolicy('booking.cancelled.student', 'email', 'fa-IR')['allowed'] === false);
-    $library->discardDraft('booking.cancelled.student', 'email', 'fa-IR');
-    $fail('discarding a draft removes its approval', $library->draftApproval('booking.cancelled.student', 'email', 'fa-IR') === null);
-    $library->saveDraft('booking.cancelled.student', 'email', 'fa-IR', (string) $approvedDraft['subject'], (string) $approvedDraft['body']);
+    $fail('an approved operational draft becomes publishable', $library->draftReviewPolicy('booking.cancelled.teacher', 'email', 'fa-IR')['allowed'] === true);
+    $approvedDraft = $library->workingCopy('booking.cancelled.teacher', 'email', 'fa-IR')['draft'];
+    $library->saveDraft('booking.cancelled.teacher', 'email', 'fa-IR', (string) $approvedDraft['subject'], (string) $approvedDraft['body'] . "\n" . 'با احترام، دلنوازان');
+    $fail('editing approved copy invalidates the approval', $library->draftApproval('booking.cancelled.teacher', 'email', 'fa-IR') === null && $library->draftReviewPolicy('booking.cancelled.teacher', 'email', 'fa-IR')['allowed'] === false);
+    $library->discardDraft('booking.cancelled.teacher', 'email', 'fa-IR');
+    $fail('discarding a draft removes its approval', $library->draftApproval('booking.cancelled.teacher', 'email', 'fa-IR') === null);
+    $library->saveDraft('booking.cancelled.teacher', 'email', 'fa-IR', (string) $approvedDraft['subject'], (string) $approvedDraft['body']);
 
     /* 11b. The provider gate is a whitelist: only a positively mapped template may be published. */
     $providerLibrary = $library;
@@ -674,26 +674,26 @@ namespace {
     $fail('a contract mismatch reports the approved parameter count', (int) ($mismatchEvidence['primary']['parameter_count'] ?? 0) === 3);
     $GLOBALS['dzn_test_options'][\Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateAuthority::OPTION][$metaName . '|fa']['parameter_count'] = 4;
 
-    $fail('operational drafts still require approval', $library->draftReviewPolicy('booking.cancelled.student', 'email', 'fa-IR')['allowed'] === false);
-    $library->approveDraft('booking.cancelled.student', 'email', 'fa-IR');
-    $fail('an approved operational draft is publishable', $library->draftReviewPolicy('booking.cancelled.student', 'email', 'fa-IR')['allowed'] === true);
-    $historyBefore = count($library->history('booking.cancelled.student', 'email', 'fa-IR'));
+    $fail('operational drafts still require approval', $library->draftReviewPolicy('booking.cancelled.teacher', 'email', 'fa-IR')['allowed'] === false);
+    $library->approveDraft('booking.cancelled.teacher', 'email', 'fa-IR');
+    $fail('an approved operational draft is publishable', $library->draftReviewPolicy('booking.cancelled.teacher', 'email', 'fa-IR')['allowed'] === true);
+    $historyBefore = count($library->history('booking.cancelled.teacher', 'email', 'fa-IR'));
     $bulk = $library->publishReviewedDrafts();
     $blockedKeys = array_column($bulk['blocked'], 'template_key');
-    $fail('bulk publishing activates approved operational copy', in_array('booking.cancelled.student.email.fa-IR', $bulk['published'], true));
-    $fail('bulk publishing still adds exactly one immutable version per template', count($library->history('booking.cancelled.student', 'email', 'fa-IR')) === $historyBefore + 1);
-    $fail('publishing consumes the approval', $library->draftApproval('booking.cancelled.student', 'email', 'fa-IR') === null);
-    $fail('an unapproved draft is never bulk-published', in_array('payment.failed.student.email.fa-IR', $blockedKeys, true));
+    $fail('bulk publishing activates approved operational copy', in_array('booking.cancelled.teacher.email.fa-IR', $bulk['published'], true));
+    $fail('bulk publishing still adds exactly one immutable version per template', count($library->history('booking.cancelled.teacher', 'email', 'fa-IR')) === $historyBefore + 1);
+    $fail('publishing consumes the approval', $library->draftApproval('booking.cancelled.teacher', 'email', 'fa-IR') === null);
+    $fail('an unapproved draft is never bulk-published', in_array('renewal.manual_payment_required.student.email.fa-IR', $blockedKeys, true));
     $fail('provider-pending drafts are never bulk-published', in_array('lesson.reminder.student.whatsapp.fa-IR', $blockedKeys, true));
-    $fail('publishing a template never enables its channel', $library->eventChannelEnabled('booking.cancelled.student', 'website') === true && $library->eventChannelEnabled('lesson.reminder.student', 'whatsapp') === false);
+    $fail('publishing a template never enables its channel', $library->eventChannelEnabled('booking.cancelled.teacher', 'website') === true && $library->eventChannelEnabled('lesson.reminder.student', 'whatsapp') === false);
     $publishedAgain = $library->publishReviewedDrafts();
-    $fail('a second bulk publish does not duplicate versions', in_array('booking.cancelled.student.email.fa-IR', $publishedAgain['published'], true) === false && count($library->history('booking.cancelled.student', 'email', 'fa-IR')) === $historyBefore + 1);
+    $fail('a second bulk publish does not duplicate versions', in_array('booking.cancelled.teacher.email.fa-IR', $publishedAgain['published'], true) === false && count($library->history('booking.cancelled.teacher', 'email', 'fa-IR')) === $historyBefore + 1);
     $coverage = $library->coverageReport();
     $fail('the coverage report accounts for every supported template', $coverage['required'] === $coverage['copy_present'] && $coverage['copy_missing'] === 0);
     $fail('the coverage report tracks prepared and approved drafts separately', isset($coverage['drafts'], $coverage['drafts_approved']) && $coverage['drafts'] > $coverage['drafts_approved']);
     $fail('the coverage report keeps canonical gaps visible', $coverage['unpublished_canonical'] === array());
     $fail('the coverage report no longer marks wired renewal producers declared-only', $coverage['declared_only'] === array());
-    $fail('the coverage report marks non-allowlisted WhatsApp routes unsupported', in_array('payment.failed.student.whatsapp', $coverage['unsupported'], true) && in_array('booking.new.teacher.whatsapp', $coverage['unsupported'], true) && !in_array('booking.confirmed.student.whatsapp', $coverage['unsupported'], true));
+    $fail('the coverage report marks non-allowlisted WhatsApp routes unsupported', in_array('renewal.manual_payment_required.student.whatsapp', $coverage['unsupported'], true) && in_array('booking.new.teacher.whatsapp', $coverage['unsupported'], true) && !in_array('booking.confirmed.student.whatsapp', $coverage['unsupported'], true));
     $fail('the coverage report keeps unmapped allowlisted WhatsApp routes visible without naming teacher events', in_array('lesson.reminder.student', $coverage['unmapped_whatsapp'], true) && !in_array('booking.new.teacher', $coverage['unmapped_whatsapp'], true));
 
     /* 12. Exhaustive administration matrix: every catalogue event and every offered channel can be
@@ -735,11 +735,11 @@ namespace {
     $controllerSource = (string) file_get_contents(dirname(__DIR__) . '/src/Admin/Controller/NotificationManagementController.php');
     $fail('SMS is presented as an independent method, never a fallback', !str_contains($controllerSource, 'SMS fallback') && !str_contains($controllerSource, 'WhatsApp → SMS') && !str_contains($controllerSource, 'notification_event_mandatory'));
     $fail('the workspace never claims a locked mandatory channel', !str_contains($controllerSource, 'cannot disable all channels') && !str_contains($controllerSource, 'Mandatory and locked'));
-    $fail('the account-claim route offers SMS but never WhatsApp', !$library->channelOffered('teacher.invitation_issued.teacher', 'whatsapp') && $library->channelOffered('teacher.invitation_issued.teacher', 'sms'));
+    $fail('teacher cancellation offers SMS but never WhatsApp', !$library->channelOffered('booking.cancelled.teacher', 'whatsapp') && $library->channelOffered('booking.cancelled.teacher', 'sms'));
     $fail('an unproduced mobile switch cannot be enabled', (static function () use ($library): bool {
-        try { $library->saveEventChannel('teacher.invitation_issued.teacher', 'whatsapp', true); }
+        try { $library->saveEventChannel('booking.cancelled.teacher', 'whatsapp', true); }
         catch (InvalidArgumentException $error) { return true; }
-        return $library->eventChannelEnabled('teacher.invitation_issued.teacher', 'whatsapp') === false;
+        return $library->eventChannelEnabled('booking.cancelled.teacher', 'whatsapp') === false;
     })());
 
     /* 13. The administrator switch is consulted at provider hand-off, not only when the work was
@@ -803,8 +803,8 @@ namespace {
     $fail('preparation and publication never create the catalogue-seeded marker', !array_key_exists(\Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary::OPTION_SEEDED, $optionsAfter));
     $fail('preparation and publication never rewrite saved event switches', ($optionsBefore[\Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary::OPTION_EVENT_ENABLED] ?? null) === ($optionsAfter[\Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary::OPTION_EVENT_ENABLED] ?? null));
     $fail('preparation and publication never rewrite saved channel preferences', ($optionsBefore[\Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary::OPTION_EVENT_CHANNELS] ?? null) === ($optionsAfter[\Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary::OPTION_EVENT_CHANNELS] ?? null));
-    $fail('running the workflow twice does not duplicate a published version', count($library->history('payment.failed.student', 'email', 'en')) === 0);
-    $fail('a template with no explicitly approved draft stays unpublished', $library->status('payment.failed.student', 'email', 'en')['published'] === false);
+    $fail('running the workflow twice does not duplicate a published version', count($library->history('renewal.manual_payment_required.student', 'email', 'en')) === 0);
+    $fail('a template with no explicitly approved draft stays unpublished', $library->status('renewal.manual_payment_required.student', 'email', 'en')['published'] === false);
 
     $GLOBALS['dzn_test_options']['dzn_notification_channel_policy'] = array('security' => array('email' => true));
     $GLOBALS['dzn_test_options'][\Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary::OPTION_EVENT_ENABLED] = array('booking.confirmed.student' => false);
@@ -823,14 +823,14 @@ namespace {
     /* 15. The administration projection keeps six independent facts per notification. */
     $lifecycleMethod = new \ReflectionMethod($controllerClass, 'lifecycleSummary');
     $lifecycleMethod->setAccessible(true);
-    $publishedEvent = $lifecycleMethod->invoke(null, $library, 'booking.cancelled.student', array('email', 'website'));
+    $publishedEvent = $lifecycleMethod->invoke(null, $library, 'booking.cancelled.teacher', array('email', 'website'));
     $fail('every readiness dimension is reported separately', array_keys($publishedEvent) === array('Catalogue copy', 'Drafts', 'Publication', 'Approvals', 'Delivery', 'Producer'));
     $fail('complete copy is reported as complete, not as readiness to send', $publishedEvent['Catalogue copy']['text'] === 'Complete in both languages');
     $fail('publication is reported independently of copy', str_contains($publishedEvent['Publication']['text'], 'published'));
     $fail('a registered producer is reported separately from copy', $publishedEvent['Producer']['text'] === 'Registered');
     $renewalEvent = $lifecycleMethod->invoke(null, $library, 'renewal.manual_payment_required.student', array('email', 'website', 'whatsapp'));
     $fail('a wired renewal event reports its producer', $renewalEvent['Producer']['text'] === 'Registered' && $renewalEvent['Producer']['class'] === 'is-ok');
-    $financialEvent = $lifecycleMethod->invoke(null, $library, 'payment.failed.student', array('email', 'website', 'whatsapp'));
+    $financialEvent = $lifecycleMethod->invoke(null, $library, 'renewal.manual_payment_required.student', array('email', 'website', 'whatsapp'));
     $fail('financial copy shows no finance/legal hold, only provider readiness', !str_contains($financialEvent['Approvals']['text'], 'Finance') && !str_contains($financialEvent['Approvals']['text'], 'Legal'));
     $fail('a wired financial event reports its producer separately from copy', $financialEvent['Producer']['text'] === 'Registered');
 
@@ -851,15 +851,8 @@ namespace {
         $bulkPublish = $library->publishReviewedDrafts();
     $fail('step 3 publishes the approved drafts', count($bulkPublish['published']) > 0);
     $fail('step 3 changes the catalogue state it was meant to change', $library->status($targetEvent, 'email', 'fa-IR')['published'] === true);
-    $fail('step 3 publishes the financial copy once approved', $library->status('payment.failed.student', 'email', 'fa-IR')['published'] === true);
-    $fail('step 3 still refuses security copy even when approved', (static function () use ($library): bool {
-        try {
-            $library->approveDraft('teacher.invitation_issued.teacher', 'email', 'fa-IR');
-        } catch (Throwable $error) {
-            // an approval can be recorded, but publication must stay refused for a one-time-code route
-        }
-        return $library->draftReviewPolicy('teacher.invitation_issued.teacher', 'email', 'fa-IR')['allowed'] === false;
-    })());
+    $fail('step 3 publishes the financial copy once approved', $library->status('renewal.manual_payment_required.student', 'email', 'fa-IR')['published'] === true);
+    $fail('the retired dedicated invitation event has no publication path', NotificationCatalogue::get('teacher.invitation_issued.teacher') === null && $library->draftReviewPolicy('teacher.invitation_issued.teacher', 'email', 'fa-IR')['allowed'] === false);
     $fail('a second run publishes nothing new', count($library->publishReviewedDrafts()['published']) === 0);
     $library->saveDraft($targetEvent, 'website', 'en', 'Your class with a new student is active', "Hello {{teacher}},\n\nThe student enrolment is active.\n\nView your classes:\n{{teacher_portal_url}}\n\nDelnavazan");
     $library->saveEventChannel($targetEvent, 'website', false);

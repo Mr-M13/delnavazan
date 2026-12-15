@@ -166,6 +166,105 @@ final class CanonicalContinuationService {
         }
     }
 
+    /**
+     * Release the Phase-Q continuation hold when the owning introductory booking is cancelled.
+     *
+     * The booking-cancellation authority closes the booking aggregate; the continuation case and its
+     * bounded pre-payment reservation are a different aggregate, so a cancelled introduction whose
+     * scheduled window already ended could otherwise leave the Teacher's weekly slot blocked by an
+     * active reservation. This seam records the same not-continuing decision and reservation release
+     * the operator decline path records, attributed to the cancellation's own verified actor, and it
+     * never requires an administrator session and never opens a case.
+     *
+     * It runs inside a transaction owned by the caller (the booking-cancellation authority): it never
+     * begins, commits or rolls back, and every absence — no continuation case, no active reservation —
+     * is a no-op return, so a future or unconverted introduction is always safe. A genuine integrity
+     * conflict is tolerated exactly like the administrator decline (the inconsistent case must not
+     * hold the Teacher's slot hostage and is audited), while any other failure propagates so the
+     * cancellation rolls back fail-closed.
+     *
+     * @return array{released:bool,case_id:?int,reservation_id:?int,decision_id:?int,already_closed:bool,aggregate_conflict:bool,reason:string}
+     */
+    public function releaseHoldForCancelledBookingWithinTransaction(int $introLessonId,string $actorType,int $actorId,string $key):array{
+        if($introLessonId<1)throw new \InvalidArgumentException('Introductory lesson required');
+        if($actorId<1)throw new \RuntimeException('Continuation actor unavailable');
+        $attribution=self::cancellationAttribution($actorType);
+        $evidence=array('channel'=>$attribution['channel'],'at'=>gmdate('Y-m-d H:i:s'),'digest'=>CanonicalContinuationIdempotency::evidence('intro-booking-cancellation:'.$key));
+        $digest=CanonicalContinuationIdempotency::key($key);
+        $payload=null;
+        try{
+            $case=$this->existingCase($introLessonId,true);
+            if(!$case)return array('released'=>false,'case_id'=>null,'reservation_id'=>null,'decision_id'=>null,'already_closed'=>false,'aggregate_conflict'=>false,'reason'=>'no_continuation_case');
+            $reservation=$this->repository->reservationForCase((int)$case->id,true);
+            if(!$reservation||(string)$reservation->state!=='active')return array('released'=>false,'case_id'=>(int)$case->id,'reservation_id'=>$reservation?(int)$reservation->id:null,'decision_id'=>null,'already_closed'=>(string)$case->current_decision===CanonicalContinuationRule::DECISION_NOT_CONTINUING,'aggregate_conflict'=>false,'reason'=>'no_active_reservation');
+            $facts=array('domain'=>'canonical_continuation_v1','operation'=>'booking_cancellation_release',
+                'intro_lesson_id'=>(int)$case->intro_lesson_id,'intro_schedule_version_id'=>(int)$case->intro_schedule_version_id,
+                'student_id'=>(int)$case->student_id,'teacher_id'=>(int)$case->teacher_id,
+                'course_id'=>(int)$case->course_id,'decision'=>CanonicalContinuationRule::DECISION_NOT_CONTINUING,
+                'actor_user_id'=>$actorId,'actor_type'=>$actorType,'evidence_reference_digest'=>$evidence['digest']);
+            $payload=CanonicalContinuationIdempotency::payload($facts);
+            if($winner=$this->repository->command($digest))return $this->replayBookingCancellationRelease($winner,$payload);
+            $now=gmdate('Y-m-d H:i:s');
+            $aggregateConflict=false;
+            try{$this->guardAggregate((int)$case->id,true);}
+            catch(\InvalidArgumentException $guard){
+                if(trim($guard->getMessage())!=='canonical_continuation_integrity_conflict')throw $guard;
+                $aggregateConflict=true;
+            }
+            $decisionId=null;
+            if((string)$case->current_decision!==CanonicalContinuationRule::DECISION_NOT_CONTINUING){
+                $decisionId=$this->recordDecision($case,CanonicalContinuationRule::DECISION_NOT_CONTINUING,$attribution['source'],$evidence,$attribution['basis'],null,null,$now,$actorId);
+            }
+            $this->releaseReservation($case,$now,$actorId);
+            if($aggregateConflict)$this->recordAggregateOverride((int)$case->id,(int)$case->intro_lesson_id,$actorId,$now,$digest);
+            try{$this->guardAggregate((int)$case->id,true);}
+            catch(\InvalidArgumentException $guard){
+                if(trim($guard->getMessage())!=='canonical_continuation_integrity_conflict')throw $guard;
+                if(!$aggregateConflict)$this->recordAggregateOverride((int)$case->id,(int)$case->intro_lesson_id,$actorId,$now,$digest);
+                $aggregateConflict=true;
+            }
+            $this->writeCommand($this->commandRow($digest,$payload,'booking_cancellation_release',$facts,$case,(int)$reservation->id,$decisionId,null,'recorded',$now,$actorId));
+            return array('released'=>true,'case_id'=>(int)$case->id,'reservation_id'=>(int)$reservation->id,'decision_id'=>$decisionId,'already_closed'=>$decisionId===null,'aggregate_conflict'=>$aggregateConflict,'reason'=>'released');
+        }catch(\Throwable $e){
+            if($payload!==null&&$this->repository->duplicate($e)==='command_key_digest'&&($winner=$this->repository->command($digest)))return $this->replayBookingCancellationRelease($winner,$payload);
+            throw $e;
+        }
+    }
+
+    /**
+     * The verified cancellation actor's authority inside the continuation aggregate.
+     *
+     * The booking authority has already proven ownership (administrator capability, portal principal
+     * or verified sender reply); this maps that attribution onto the continuation aggregate's
+     * controlled vocabulary so the recorded decision validates. Unknown actor types fail closed.
+     *
+     * @return array{source:string,basis:string,channel:string}
+     */
+    public static function cancellationAttribution(string $actorType):array{
+        switch($actorType){
+            case 'administrator':return array('source'=>'administrator','basis'=>'administrator','channel'=>'staff_record');
+            case 'teacher':return array('source'=>'teacher','basis'=>'teacher_principal','channel'=>'authenticated_platform');
+            case 'student':return array('source'=>'student','basis'=>'adult_principal','channel'=>'authenticated_platform');
+            case 'student_reply':return array('source'=>'student','basis'=>'adult_principal','channel'=>'message_reference');
+        }
+        throw new \InvalidArgumentException('Unsupported continuation cancellation actor');
+    }
+
+    /** Exact replay for the booking-cancellation release seam; the same digest discipline as every other command. */
+    private function replayBookingCancellationRelease(object $command,string $payload):array{
+        if(!hash_equals((string)$command->command_payload_digest,$payload))throw new \RuntimeException('Idempotency conflict');
+        if((string)$command->command_domain!=='canonical_continuation_v1'||(string)$command->operation!=='booking_cancellation_release')throw new \RuntimeException('Contaminated continuation command');
+        return array(
+            'released'=>(string)$command->result_state==='recorded',
+            'case_id'=>$command->continuation_case_id===null?null:(int)$command->continuation_case_id,
+            'reservation_id'=>$command->result_reservation_id===null?null:(int)$command->result_reservation_id,
+            'decision_id'=>$command->result_decision_id===null?null:(int)$command->result_decision_id,
+            'already_closed'=>$command->result_decision_id===null,
+            'aggregate_conflict'=>false,
+            'reason'=>(string)$command->result_state==='recorded'?'released':'no_active_reservation',
+        );
+    }
+
     /** Teacher reports that this match requires administrator handling (Q-D8). */
     public function markMatchNeedsAdmin(int $introLessonId,array $input,string $key):array{
         $this->requireCapability(self::CAPABILITY_TEACHER);

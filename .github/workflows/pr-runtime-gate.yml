@@ -182,6 +182,7 @@ jobs:
           php platform/tests/coordination-blocker-assessment-unit.php
           php platform/tests/coordination-command-centre-contract.php
           php platform/tests/confirmed-intro-cancellation-contract.php
+          php platform/tests/intro-cancellation-releases-hold-contract.php
           php platform/tests/booking-upcoming-classes-contract.php
           php platform/tests/booking-upcoming-classes-unit.php
           php platform/tests/booking-upcoming-classes-theme-unit.php

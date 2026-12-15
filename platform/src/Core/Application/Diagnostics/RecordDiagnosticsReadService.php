@@ -49,14 +49,12 @@ final class RecordDiagnosticsReadService {
             'dzn_manage_canonical_lesson_schedules',
             'dzn_manage_canonical_lesson_delivery',
             'dzn_view_canonical_attendance_review',
-            'dzn_access_enrolment_workspace',
             'dzn_use_enrolment_desk',
         ),
         'term' => array(
             'dzn_manage_terms',
             'dzn_manage_canonical_terms',
             'dzn_manage_enrolments',
-            'dzn_access_enrolment_workspace',
             'dzn_use_enrolment_desk',
         ),
     );

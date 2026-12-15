@@ -221,10 +221,10 @@ foreach (array('dzn_manage_terms', 'dzn_manage_canonical_terms', 'dzn_manage_enr
     $expect($diagnostics->canOpen('term'), 'Term Inspect must open with base diagnostics + ' . $cap);
     $expect(!$diagnostics->canOpen('lesson'), 'Term-only record capability ' . $cap . ' must not open a class');
 }
-foreach (array('dzn_access_enrolment_workspace', 'dzn_use_enrolment_desk') as $cap) {
-    $withCaps(array('dzn_view_diagnostics', $cap));
-    $expect($diagnostics->canOpen('lesson') && $diagnostics->canOpen('term'), 'The shared Academy workspace capability must open both Class and Term Inspect: ' . $cap);
-}
+$withCaps(array('dzn_view_diagnostics', 'dzn_use_enrolment_desk'));
+$expect($diagnostics->canOpen('lesson') && $diagnostics->canOpen('term'), 'The shared Enrolment desk capability must open both Class and Term Inspect');
+$withCaps(array('dzn_view_diagnostics', 'dzn_access_enrolment_workspace'));
+$expect(!$diagnostics->canOpen('lesson') && !$diagnostics->canOpen('term'), 'The navigation-only Academy workspace meta cap must not widen record Inspect by itself');
 $withCaps(array('dzn_view_diagnostics', 'dzn_manage_canonical_terms'));
 $expect(!$diagnostics->canOpen('booking_request'), 'Phase 5/6 Inspect must not expose an out-of-scope booking_request record type');
 $expect(!$diagnostics->canOpen('student'), 'Phase 5/6 Inspect must not expose an out-of-scope student record type');

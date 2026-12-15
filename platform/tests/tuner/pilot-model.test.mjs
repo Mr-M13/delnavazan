@@ -15,6 +15,7 @@ import {
 
 const projectionPath = fileURLToPath(new URL('../fixtures/tuner-setar-pilot-projection.json', import.meta.url));
 const projection = JSON.parse(readFileSync(projectionPath, 'utf8'));
+const shurProjection = JSON.parse(readFileSync(fileURLToPath(new URL('../fixtures/tuner-setar-shur-doo-sol-doo-doo-projection.json', import.meta.url)), 'utf8'));
 const clone = () => JSON.parse(JSON.stringify(projection));
 
 test('Persian fixed-do note labels include written accidentals and بکار', () => {
@@ -59,6 +60,35 @@ test('validated projection keeps modes and presets separate with four mapped uni
   assert.equal(snapshot.selectedUnit.noteLabelFa, 'دو بکار');
   assert.ok(Math.abs(snapshot.selectedUnit.targetHz - 261.6255653005986) < 1e-9);
   assert.deepEqual(snapshot.presets.map((preset) => preset.presetId), ['fixture-shur-standard', 'fixture-shur-koron']);
+});
+
+test('Shur دو، سل، دو، دو preset keeps four physical strings and two separate C3 units', () => {
+  const model = createPilotModel(shurProjection);
+  const snapshot = model.snapshot();
+  assert.equal(snapshot.instrument.variantId, 'setar-four-string');
+  assert.equal(snapshot.selectedModeId, 'dastgah-shur');
+  assert.equal(snapshot.selectedPresetId, 'shur-doo-sol-doo-doo');
+  assert.equal(snapshot.selectedRevisionId, 'shur-doo-sol-doo-doo-r1');
+  assert.equal(snapshot.presets[0].nameFa, 'شور ـ دو، سل، دو، دو');
+  assert.deepEqual(snapshot.units.map((unit) => [unit.unitId, unit.pegId, unit.displayLabel, unit.noteLabelFa]), [
+    ['setar-string-1', 'setar-peg-1', 'سیم سفید', 'دو بکار'],
+    ['setar-string-2', 'setar-peg-2', 'سیم زرد', 'سل بکار'],
+    ['setar-string-3', 'setar-peg-3', 'سیم مشتاق', 'دو بکار'],
+    ['setar-string-4', 'setar-peg-4', 'سیم بم', 'دو بکار'],
+  ]);
+  assert.ok(Math.abs(snapshot.units[0].targetHz - 261.6255653005986) < 1e-9);
+  assert.ok(Math.abs(snapshot.units[1].targetHz - 195.99771799087463) < 1e-9);
+  assert.ok(Math.abs(snapshot.units[2].targetHz - 130.8127826502993) < 1e-9);
+  assert.equal(snapshot.units[2].targetHz, snapshot.units[3].targetHz);
+  assert.notEqual(snapshot.units[2].unitId, snapshot.units[3].unitId);
+  assert.notEqual(snapshot.units[2].pegId, snapshot.units[3].pegId);
+  const third = model.selectUnit('setar-string-3');
+  assert.equal(third.selectedUnitId, 'setar-string-3');
+  assert.equal(third.selectedUnit.pegId, 'setar-peg-3');
+  const fourth = model.selectUnit('setar-string-4');
+  assert.equal(fourth.selectedUnitId, 'setar-string-4');
+  assert.equal(fourth.selectedUnit.pegId, 'setar-peg-4');
+  assert.equal(fourth.selectedUnit.targetHz, 130.8127826502993);
 });
 
 test('incompatible mode clears the selected preset and requires an explicit new choice', () => {

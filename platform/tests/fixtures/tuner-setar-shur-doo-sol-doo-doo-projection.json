@@ -1,0 +1,111 @@
+{
+    "schema_version": 1,
+    "teacher_approved": true,
+    "instrument": {
+        "instrument_id": "setar",
+        "catalogue_slug": "setar",
+        "variant_id": "setar-four-string",
+        "name_fa": "سه‌تار",
+        "variant_name_fa": "سه‌تار چهارسیم",
+        "preselected": true,
+        "string_count": 4
+    },
+    "illustration": {
+        "perspective_fa": "نمای روبه‌روی شماتیک از چهار سیم و چهار گوشی؛ زاویهٔ دید و ترتیب گوشی‌ها در انتظار تأیید استاد سه‌تار است.",
+        "orientation": "fixed",
+        "reviewed": true,
+        "string_count": 4
+    },
+    "copy": {
+        "isolated_string": "سیم انتخاب‌شده را به‌تنهایی به صدا درآورید",
+        "verify_string_peg": "سیم و گوشی مشخص‌شده را بررسی کنید",
+        "teacher_reviewed": true
+    },
+    "modes": [
+        {
+            "mode_id": "dastgah-shur",
+            "name_fa": "دستگاه شور",
+            "presets": [
+                {
+                    "preset_id": "shur-doo-sol-doo-doo",
+                    "name_fa": "شور ـ دو، سل، دو، دو",
+                    "revision_id": "shur-doo-sol-doo-doo-r1",
+                    "revision": {
+                        "instrument_variant": "setar-four-string",
+                        "mode_id": "dastgah-shur",
+                        "preset_id": "shur-doo-sol-doo-doo",
+                        "revision_id": "shur-doo-sol-doo-doo-r1",
+                        "expected_unit_count": 4,
+                        "allowed_tolerances_cents": [
+                            5
+                        ],
+                        "approved_min_hz": 100,
+                        "approved_max_hz": 1000,
+                        "units": [
+                            {
+                                "unit_id": "setar-string-1",
+                                "peg_id": "setar-peg-1",
+                                "display_label": "سیم سفید",
+                                "note_label_fa": "دو بکار",
+                                "tolerance_cents": 5,
+                                "target": {
+                                    "base_note": "C",
+                                    "octave": 4,
+                                    "accidental": "natural",
+                                    "a4_hz": 440,
+                                    "teacher_approved": true
+                                },
+                                "resolved_hz": 261.6255653005986
+                            },
+                            {
+                                "unit_id": "setar-string-2",
+                                "peg_id": "setar-peg-2",
+                                "display_label": "سیم زرد",
+                                "note_label_fa": "سل بکار",
+                                "tolerance_cents": 5,
+                                "target": {
+                                    "base_note": "G",
+                                    "octave": 3,
+                                    "accidental": "natural",
+                                    "a4_hz": 440,
+                                    "teacher_approved": true
+                                },
+                                "resolved_hz": 195.99771799087463
+                            },
+                            {
+                                "unit_id": "setar-string-3",
+                                "peg_id": "setar-peg-3",
+                                "display_label": "سیم مشتاق",
+                                "note_label_fa": "دو بکار",
+                                "tolerance_cents": 5,
+                                "target": {
+                                    "base_note": "C",
+                                    "octave": 3,
+                                    "accidental": "natural",
+                                    "a4_hz": 440,
+                                    "teacher_approved": true
+                                },
+                                "resolved_hz": 130.8127826502993
+                            },
+                            {
+                                "unit_id": "setar-string-4",
+                                "peg_id": "setar-peg-4",
+                                "display_label": "سیم بم",
+                                "note_label_fa": "دو بکار",
+                                "tolerance_cents": 5,
+                                "target": {
+                                    "base_note": "C",
+                                    "octave": 3,
+                                    "accidental": "natural",
+                                    "a4_hz": 440,
+                                    "teacher_approved": true
+                                },
+                                "resolved_hz": 130.8127826502993
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    ]
+}

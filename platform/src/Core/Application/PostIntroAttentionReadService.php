@@ -30,7 +30,8 @@ final class PostIntroAttentionReadService {
         return self::compose(
             $this->repository->exceptionPreparations($limit),
             $this->repository->failedJobs($limit),
-            $this->repository->paidPreparationsWithoutActivationJob($limit)
+            $this->repository->paidPreparationsWithoutActivationJob($limit),
+            $this->repository->conflictedPreparations($limit)
         );
     }
 
@@ -42,9 +43,10 @@ final class PostIntroAttentionReadService {
      * @param list<object> $exceptionRows
      * @param list<object> $jobRows
      * @param list<object> $paidRows
+     * @param list<object> $conflictedRows
      * @return list<array<string,mixed>>
      */
-    public static function compose(array $exceptionRows, array $jobRows, array $paidRows): array {
+    public static function compose(array $exceptionRows, array $jobRows, array $paidRows, array $conflictedRows = array()): array {
         $rows = array();
         foreach ($exceptionRows as $row) {
             $id = (int) ($row->id ?? 0);
@@ -90,6 +92,20 @@ final class PostIntroAttentionReadService {
                     : 'Activation is queued but overdue',
                 'action' => 'retry_activation',
                 'job_id' => (int) ($job->id ?? 0),
+            );
+        }
+        // A conflicted hold wins over every other reason: payment may be verified and an activation
+        // job may be retryable, but the only action that moves it forward is resolving the slot.
+        foreach ($conflictedRows as $row) {
+            $id = (int) ($row->id ?? 0);
+            if ($id < 1) continue;
+            $base = self::baseFromPreparation($row);
+            $base['exception_detail'] = (string) ($row->conflict_detail ?? $row->exception_detail ?? '');
+            $rows[$id] = $base + array(
+                'reason_code' => 'slot_conflict',
+                'reason_label' => 'Continuation slot needs rescheduling',
+                'action' => 'resolve_slot',
+                'job_id' => 0,
             );
         }
         $rows = array_values($rows);

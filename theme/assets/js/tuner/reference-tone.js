@@ -33,6 +33,8 @@ export class ReferenceTonePlayer {
     this.onError = onError;
     this.state = 'idle';
     this._context = null;
+    this._contextStateHandler = null;
+    this._closePromise = null;
     this._current = null;
     this._generation = 0;
   }
@@ -42,13 +44,84 @@ export class ReferenceTonePlayer {
     this.onStateChange({ state });
   }
 
+  _detachContextEvents(context) {
+    const handler = this._contextStateHandler;
+    if (!context || !handler) return;
+    try {
+      if (typeof context.removeEventListener === 'function') {
+        context.removeEventListener('statechange', handler);
+      } else if (context.onstatechange === handler) {
+        context.onstatechange = null;
+      }
+    } catch {
+      // ignore
+    }
+    this._contextStateHandler = null;
+  }
+
+  _handleContextState(context) {
+    if (context !== this._context) return;
+    if (context.state === 'running') return;
+    if (context.state === 'closed') {
+      this.stop('context_closed');
+      this._context = null;
+      this._detachContextEvents(context);
+      return;
+    }
+    // A suspended/interrupted context cannot safely continue a tone or be
+    // trusted for a later gesture; close it and let the next play reopen one.
+    this.stop(context.state === 'interrupted' ? 'context_interrupted' : 'context_suspended');
+    this._closeContext(context);
+    this.onError({ code: 'context_suspended', name: context.state || null });
+  }
+
+  _attachContextEvents(context) {
+    if (!context) return;
+    const handler = () => this._handleContextState(context);
+    this._contextStateHandler = handler;
+    try {
+      if (typeof context.addEventListener === 'function') {
+        context.addEventListener('statechange', handler);
+      } else {
+        context.onstatechange = handler;
+      }
+    } catch {
+      // Context events are best-effort on older engines.
+    }
+  }
+
   _ensureContext() {
     if (this._context) return this._context;
     if (typeof this.AudioContextClass !== 'function') {
       throw new ReferenceToneError('unsupported');
     }
-    this._context = new this.AudioContextClass({ latencyHint: 'interactive' });
-    return this._context;
+    const context = new this.AudioContextClass({ latencyHint: 'interactive' });
+    this._context = context;
+    this._attachContextEvents(context);
+    return context;
+  }
+
+  _closeContext(context = this._context) {
+    if (!context) return Promise.resolve();
+    if (context === this._context) this._context = null;
+    this._detachContextEvents(context);
+    if (typeof context.close !== 'function') return Promise.resolve();
+    try {
+      const result = context.close();
+      if (result && typeof result.catch === 'function') {
+        const safe = result.catch(() => {});
+        this._closePromise = safe;
+        return safe;
+      }
+      if (result && typeof result.then === 'function') {
+        const safe = result.then(() => {}, () => {});
+        this._closePromise = safe;
+        return safe;
+      }
+    } catch {
+      // ignore
+    }
+    return Promise.resolve();
   }
 
   async play(frequencyHz) {
@@ -62,10 +135,16 @@ export class ReferenceTonePlayer {
     let context;
     try {
       context = this._ensureContext();
-      if (context.state === 'suspended' && typeof context.resume === 'function') {
-        await context.resume();
+      if ((context.state === 'suspended' || context.state === 'interrupted') && typeof context.resume === 'function') {
+        try {
+          await context.resume();
+        } catch (resumeError) {
+          if (generation !== this._generation) return { stopped: true, stale: true };
+          throw resumeError;
+        }
       }
     } catch (error) {
+      if (generation !== this._generation) return { stopped: true, stale: true };
       if (error instanceof ReferenceToneError) {
         this.onError({ code: error.code });
         throw error;
@@ -79,6 +158,7 @@ export class ReferenceTonePlayer {
       return { stopped: true, stale: true };
     }
     if (!context || context.state !== 'running') {
+      this._closeContext(context);
       const error = new ReferenceToneError('context_suspended');
       this.onError({ code: error.code });
       throw error;
@@ -99,10 +179,8 @@ export class ReferenceTonePlayer {
     oscillator.connect(gain);
     gain.connect(context.destination);
 
-    return new Promise((resolve) => {
-      const tone = { oscillator, gain, generation, finished: false, resolve };
-      this._current = tone;
-      this._emit('playing');
+    return new Promise((resolve, reject) => {
+      const tone = { oscillator, gain, generation, finished: false, resolve, reject };
       const finish = () => {
         if (tone.finished) return;
         tone.finished = true;
@@ -118,11 +196,18 @@ export class ReferenceTonePlayer {
       try {
         oscillator.start(now);
         oscillator.stop(now + attack + sustain + release + 0.02);
-      } catch (error) {
-        finish();
+      } catch {
+        tone.finished = true;
+        try { oscillator.disconnect(); } catch { /* ignore */ }
+        try { gain.disconnect(); } catch { /* ignore */ }
+        if (this._current === tone) this._current = null;
+        if (this.state !== 'idle') this._emit('idle');
         this.onError({ code: 'unavailable' });
+        reject(new ReferenceToneError('unavailable'));
         return;
       }
+      this._current = tone;
+      this._emit('playing');
     });
   }
 
@@ -146,15 +231,21 @@ export class ReferenceTonePlayer {
     return Boolean(this._current);
   }
 
+  _backgroundStop(reason) {
+    this.stop(reason);
+    const closing = this._closeContext();
+    closing.catch(() => {});
+  }
+
   attachLifecycle(win = globalThis.window, doc = globalThis.document) {
     if (!win || typeof win.addEventListener !== 'function' || !doc || typeof doc.addEventListener !== 'function') {
       return () => {};
     }
-    const onPageHide = () => this.stop('pagehide');
+    const onPageHide = () => this._backgroundStop('pagehide');
     const onVisibility = () => {
-      if (doc.visibilityState === 'hidden' || doc.hidden === true) this.stop('background');
+      if (doc.visibilityState === 'hidden' || doc.hidden === true) this._backgroundStop('background');
     };
-    const onFreeze = () => this.stop('freeze');
+    const onFreeze = () => this._backgroundStop('freeze');
     win.addEventListener('pagehide', onPageHide);
     doc.addEventListener('visibilitychange', onVisibility);
     doc.addEventListener('freeze', onFreeze);
@@ -168,12 +259,8 @@ export class ReferenceTonePlayer {
   async dispose() {
     this.stop('dispose');
     const context = this._context;
-    this._context = null;
-    if (context && typeof context.close === 'function') {
-      try {
-        const result = context.close();
-        if (result && typeof result.catch === 'function') await result.catch(() => {});
-      } catch { /* ignore */ }
-    }
+    const closing = this._closeContext(context);
+    await closing.catch(() => {});
+    if (this._closePromise) await this._closePromise.catch(() => {});
   }
 }

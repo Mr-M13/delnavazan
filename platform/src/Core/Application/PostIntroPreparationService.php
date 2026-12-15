@@ -530,7 +530,24 @@ final class PostIntroPreparationService {
         if (!$slot) throw new \RuntimeException('continuation_slot_unavailable');
         $override = $repository->recurringSlotOverrideForConfirmation((int) $confirmation->id);
         $authorisedTeacherOverride = $override && IntroRecurringSlotOverridePolicy::matches((array) $override, (array) $confirmation);
-        if (! $authorisedTeacherOverride) $this->assertSlotAvailable($teacherId, (string) $slot->starts_at_utc, (string) $slot->ends_at_utc, (int) $course->id);
+        if (! $authorisedTeacherOverride) {
+            try {
+                $this->assertSlotAvailable($teacherId, (string) $slot->starts_at_utc, (string) $slot->ends_at_utc, (int) $course->id, $slot);
+            } catch (ContinuationCapacityConflictException $e) {
+                if ($e->getMessage() !== 'teacher_unavailable') throw $e;
+                (new IntroLessonLifecycleService())->recordSystemAvailabilityOverride(
+                    (int) $confirmation->id,
+                    (int) $confirmation->booking_request_id,
+                    $teacherId,
+                    (int) PostIntroSystemActor::ensure(),
+                    (string) $confirmation->starts_at_utc,
+                    (string) $confirmation->ends_at_utc,
+                    (string) $confirmation->schedule_timezone,
+                    (string) $confirmation->local_wall_date,
+                    (string) $confirmation->local_wall_time
+                );
+            }
+        }
         if (CanonicalContinuationRule::expiresAt((string) $confirmation->ends_at_utc) <= gmdate('Y-m-d H:i:s')) {
             throw new \RuntimeException('continuation_window_expired');
         }
@@ -694,11 +711,15 @@ final class PostIntroPreparationService {
     }
 
     /** The published Teacher availability must cover the committed weekly slot. */
-    private function assertSlotAvailable(int $teacherId, string $startsAtUtc, string $endsAtUtc, ?int $courseId = null): void {
+    private function assertSlotAvailable(int $teacherId, string $startsAtUtc, string $endsAtUtc, ?int $courseId = null, ?object $slot = null): void {
+        $label = $this->slotLabelFor($slot, $startsAtUtc);
+        $unavailable = fn (string $uncovered) => new ContinuationCapacityConflictException('teacher_unavailable',
+            'Teacher #' . $teacherId . ' ' . $label . ' is outside published availability (first uncovered from ' . self::utcShort($uncovered) . ' UTC). Record an availability override to accept it.'
+        );
         try {
             $availability = new TeacherAvailabilityService(); $segments = $availability->effective($teacherId, $startsAtUtc, $endsAtUtc, $courseId ? $availability->instrumentIdForCourse($courseId) : null);
         } catch (\Throwable $error) {
-            throw new \RuntimeException('teacher_unavailable');
+            throw $unavailable($startsAtUtc);
         }
         $cursor = $startsAtUtc;
         foreach ($segments as $segment) {
@@ -708,8 +729,20 @@ final class PostIntroPreparationService {
             $cursor = (string) $segment['ends_at_utc'];
             if ($cursor >= $endsAtUtc) return;
         }
-        throw new \RuntimeException('teacher_unavailable');
+        throw $unavailable($cursor);
     }
+
+    /** Single-line weekly-slot label preferring the local wall clock, falling back to the UTC anchor. */
+    private function slotLabelFor(?object $slot, string $startsAtUtc): string {
+        if ($slot && (string) $slot->local_wall_date !== '' && (string) $slot->local_wall_time !== '') {
+            $tz = (string) $slot->schedule_timezone !== '' ? ' (' . (string) $slot->schedule_timezone . ')' : '';
+            return 'weekly slot ' . (string) $slot->local_wall_date . ' ' . (string) $slot->local_wall_time . $tz;
+        }
+        return 'weekly slot ' . self::utcShort($startsAtUtc) . ' UTC';
+    }
+
+    /** UTC DB timestamp to the minute (`Y-m-d H:i`), so the operator detail stays compact. */
+    private static function utcShort(string $utc): string { return strlen($utc) >= 16 ? substr($utc, 0, 16) : $utc; }
 
     private function save(int $id, array $changes): object {
         $this->repository->updatePreparation($id, $changes);
@@ -725,9 +758,14 @@ final class PostIntroPreparationService {
     }
 
     private function safeDetail(\Throwable $error): string {
+        if ($error instanceof ContinuationCapacityConflictException) return $error->detail();
         $message = trim($error->getMessage());
-        return preg_match('/^[a-z0-9_]{3,64}$/D', $message) === 1
-            ? $message
-            : 'Preparation failed in a controlled authority; see the server log.';
+        if (preg_match('/^[a-z0-9_]{3,64}$/D', $message) === 1) return $message;
+        // A non-code throw would otherwise be redacted into a generic sentence, which makes the
+        // real failure undiagnosable. Surface the class + message (single line, bounded) so an
+        // operator on the protected Post-intro automation page can see exactly what tripped.
+        $detail = get_class($error) . ': ' . $message;
+        $detail = preg_replace('/\s+/', ' ', $detail);
+        return mb_substr($detail, 0, 480);
     }
 }

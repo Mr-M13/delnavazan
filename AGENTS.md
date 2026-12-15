@@ -528,6 +528,39 @@ is optional strict parity. Docker is required only for the runtime suites.
   remain, the retained lessons and Term are intact, and one audit event exists. Its offline source
   contract, `bash deployment/qa/remove-stray-canonical-lessons-contract.sh`, runs in the PR gate's
   production-tooling step. A session never runs the execute mode directly.
+- **Introductory-enrolment removal:** an introductory Enrolment that should never have existed
+  (for example one left `current` with no Term beside closed introductory requests) has no
+  compensating action in the admin UI — the in-app close keeps the record visible and the
+  retirement flow refuses non-legacy imports. The one guarded removal is
+  `deployment/qa/remove-introductory-enrolment.sh` (report, then execute with a pre-state
+  fingerprint and a verified full database export). It targets one Enrolment by its `ENR-…`
+  reference (both dashed and undashed forms accepted) and that Student's closed introductory
+  requests by their `REQ-…` references, and it **archives in order** any Terms and their lessons
+  under the Enrolment, then **hard-deletes** the Enrolment, the named requests and every row
+  reachable from them inside the reviewed purge table classification. It never touches the
+  Student, their WordPress account, a Teacher, or money, provider, class and notification
+  records, and it refuses anything not matching: an ambiguous or archived Enrolment, an
+  unavailable Student, a request that is missing, ambiguous, already privacy-erased, not
+  `closed` or owned by another Student, a Term whose `payment_state` recorded money (only
+  `unknown`, `not_required`, `pending` and `not_applicable` are accepted), a lesson that already
+  started or is linked to a request outside the named set, a lesson under another Enrolment
+  linked to a named request — unless it has not started and nothing references it through
+  `lesson_id` or `intro_lesson_id`, in which case it is archived and its request link cleared —
+  a post-intro preparation bound to the named requests or the Enrolment that is not in a
+  terminal state (`expired` or `exception`) or is referenced through `preparation_id` (otherwise
+  it is removed), any downstream reference from the excluded tables, and an accepted service
+  arrangement that is shared or still referenced. It records `enrolment.introductory_removal` and
+  `booking_request.introductory_removal` audit events with the operator note. Execute mode is
+  dispatched only through the protected, workflow-dispatch-only
+  `remove-introductory-enrolment.yml` from `main`, with the pinned tool source SHA, the deployed
+  build SHA, the report fingerprint, the `REMOVE_INTRO_ENROLMENT` confirm token and a 3–500
+  character note. It reuses the production-only `PURGE_ATTESTATION_TOKEN` secret, is serialized
+  with production deploys, and verifies afterwards that the Enrolment and requests are gone, no
+  reachable row remains, the Terms and lessons are archived, and the Student, catalogue and
+  administrators are intact. Its offline source contract,
+  `bash deployment/qa/remove-introductory-enrolment-contract.sh`, and the pure decision unit
+  harness, `php deployment/qa/remove-introductory-enrolment-unit.php`, run in the PR gate's
+  production-tooling step. A session never runs the execute mode directly.
 - **ENR11 wrong-Course repair:** the one-off correction for preparation
   `01M91W32C8G59SVZPXDH8813MT` (ENR11) is `deployment/qa/enr11-repair.sh` (report, then execute with
   a pre-state fingerprint and a verified full database export). It is pinned to that preparation,
@@ -565,6 +598,15 @@ is optional strict parity. Docker is required only for the runtime suites.
   Teacher's availability must cover. Its offline source
   contract, `bash deployment/qa/reverse-intro-no-show-contract.sh`, runs in the PR gate's
   production-tooling step. A session never runs execute mode directly.
+- **Cancellation releases the continuation hold:** cancelling an introduction whose scheduled window
+  already ended also releases its active Phase-Q continuation reservation (the operator-facing
+  "place held" hold), so the Teacher's weekly slot stops blocking new bookings at that time. The
+  release is a no-op for every cancellation without a continuation case or an active reservation,
+  records the not-continuing decision and command evidence inside the same transaction, and never
+  opens a case. It is covered by `php platform/tests/intro-cancellation-releases-hold-contract.php`
+  (in the PR gate's PHP source contracts job) and by the ended-intro hold-release scenario at the
+  end of `platform/tests/confirmed-intro-cancellation-runtime.php` (existing `Booking release
+  runtime` job).
 - **Continuation slot outside availability:** when an introduction was delivered at a time the Teacher
   had accepted outside their published availability, the post-intro preparation refuses with
   `teacher_unavailable` and leaves only that code and a Retry button. `deployment/qa/record-intro-continuation-override.sh`

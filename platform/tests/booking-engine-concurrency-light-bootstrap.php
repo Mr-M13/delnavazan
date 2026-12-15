@@ -32,7 +32,7 @@ if (function_exists('wp_cookie_constants')) wp_cookie_constants();
 
 if (!defined('DZN_PLATFORM_DIR')) define('DZN_PLATFORM_DIR', dirname(__DIR__) . '/');
 if (!defined('DZN_PLATFORM_VERSION')) define('DZN_PLATFORM_VERSION', '0.1.0');
-if (!defined('DZN_PLATFORM_SCHEMA_VERSION')) define('DZN_PLATFORM_SCHEMA_VERSION', '61');
+if (!defined('DZN_PLATFORM_SCHEMA_VERSION')) define('DZN_PLATFORM_SCHEMA_VERSION', '63');
 
 spl_autoload_register(static function (string $class): void {
     $prefix = 'Delnavazan\\Platform\\';

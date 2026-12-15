@@ -50,7 +50,7 @@ $notificationWorker = $read('platform/src/Integrations/BookingStudentNotificatio
 $executionRule = $read('platform/src/Core/Application/PaymentExecution/PaymentExecutionRule.php');
 
 // 1. Additive migration and existing-data compatibility.
-$assert(str_contains($plugin, "DZN_PLATFORM_SCHEMA_VERSION', '61'"), 'The current additive schema must be published');
+$assert(str_contains($plugin, "DZN_PLATFORM_SCHEMA_VERSION', '63'"), 'The current additive schema must be published');
 $contains($migrator, array(
     '048_post_intro_enrolment_automation',
     "'adult_self_attested'",
@@ -500,5 +500,72 @@ $lessonAuthority = $read('platform/src/Core/Application/CanonicalLessonAuthority
 $assert(str_contains($lessonAuthority, 'createStandard(int $termId,int $expectedAssignment,array $evidence,string $key,?int $canonicalSequence=null'), 'the lesson authority must accept an explicit canonical sequence');
 $assert(str_contains($lessonAuthority, '($canonicalSequence!==null&&$canonicalSequence>=1)?$canonicalSequence:count($lessons)+1'), 'an explicit canonical sequence must override the count-derived fallback');
 $assert(str_contains($activation, ",\n                    \$sequence\n                );"), 'the activation loop must pass its sequence as the explicit canonical sequence');
+
+// 18. A capacity/availability refusal carries a structured, single-line operator explanation next to
+// its machine-readable code, without changing the code any existing catch site compares.
+$capacityConflict = $read('platform/src/Core/Application/ContinuationCapacityConflictException.php');
+$occupancyRead = $read('platform/src/Core/Application/CanonicalTeacherOccupancyReadService.php');
+$commercialAuthority = $read('platform/src/Core/Application/CommercialCapacityAuthority.php');
+$contains($capacityConflict, array(
+    'final class ContinuationCapacityConflictException extends \InvalidArgumentException',
+    'public function detail(): string',
+    'mb_substr',
+    'parent::__construct($code)',
+), 'the structured conflict exception must extend InvalidArgumentException and expose a single-line detail');
+$assert(str_contains($preparation, 'instanceof ContinuationCapacityConflictException') && str_contains($preparation, '$error->detail()'), 'the preparation must surface the structured conflict detail, not discard it');
+$assert(str_contains($preparation, 'ContinuationCapacityConflictException') && str_contains($preparation, 'new ContinuationCapacityConflictException'), 'the slot-availability refusal must be raised through the structured exception');
+$contains($occupancyRead, array("'kind'=>'booking_confirmation'", "'kind'=>'lesson'"), 'committed occupancy must carry the source kind so a conflict can be named');
+$assert(str_contains($commercialAuthority, 'public static function conflictingClaims'), 'the commercial authority must expose the blocking interval rows, not only a count');
+$contains($continuationService, array(
+    'new ContinuationCapacityConflictException(\'teacher_slot_conflict\'',
+    'function slotConflict(',
+    'function slotLabel(',
+    'function utcShort(',
+    'conflictingClaims(',
+    'continuation reservation #',
+    'paid claim #',
+    'confirmed intro booking #',
+), 'the canonical continuation must name exactly what occupies a conflicted slot');
+$assert(str_contains($continuationService, 'overlappingEffectiveReservations') && str_contains($continuationService, "'teacher_slot_conflict'"), 'the reservation capacity check must remain explicit');
+
+// 19. A genuine slot clash keeps the promised anchor and the payment link, but defers activation
+// until the occupant clears; a published-availability gap auto-creates the classes and notifies the
+// Teacher. Neither changes the machine-readable code any existing catch site compares.
+$rule = $read('platform/src/Core/Application/CanonicalContinuationRule.php');
+$attention = $read('platform/src/Core/Application/PostIntroAttentionReadService.php');
+$overridePolicy = $read('platform/src/Core/Application/IntroRecurringSlotOverridePolicy.php');
+$lifecycle = $read('platform/src/Core/Application/IntroLessonLifecycleService.php');
+$continuationRepository = $read('platform/src/Core/Infrastructure/Repository/CanonicalContinuationRepository.php');
+$assert(str_contains($rule, "'active','expired','released','conflicted'"), 'a conflicted reservation state must exist without holding capacity');
+$assert(str_contains($rule, 'public static function proceedsToOffer') && str_contains($rule, "\$state==='conflicted'"), 'a conflicted hold must still proceed to the offer while never counting as effective capacity');
+$assert(str_contains($rule, "return \$state==='active'&&\$expiresAt>\$now"), 'capacityEffective must stay active-only so a conflicted hold blocks nothing');
+$contains($continuationService, array(
+    'conflict_detail',
+    'function conflictDetail(',
+    'public function resolveConflictedReservation(',
+), 'the hold must record its conflict and expose a resolve path');
+$assert(str_contains($continuationRepository, 'function resolveReservation') && str_contains($continuationRepository, "'conflict_detail'=>null"), 'resolving a conflicted hold must clear the conflict detail and re-activate it');
+$assert(str_contains($continuation, 'proceedsToOffer') && str_contains($commercialOffer, 'proceedsToOffer'), 'both the Student and administrator continuation and the commercial offer must accept a conflicted hold');
+$assert(str_contains($activation, 'post_intro_slot_unresolved'), 'activation must refuse to materialise classes while the weekly slot is still conflicted');
+$assert(str_contains($worker, "'post_intro_slot_unresolved'"), 'an unresolved slot must leave the activation job retryable, not failed');
+$assert(str_contains($repository, 'conflictedPreparations') && str_contains($repository, "res.state='conflicted'"), 'the repository must surface preparations waiting on a conflicted slot');
+$contains($attention, array(
+    "'slot_conflict'",
+    'Continuation slot needs rescheduling',
+    "'resolve_slot'",
+    'conflictedPreparations',
+), 'the Needs Attention inbox must name the slot conflict and its resolve action');
+$assert(str_contains($admin, "'resolve_slot'") && str_contains($admin, 'resolveConflictedReservation'), 'the admin surface must offer the resolve-slot action');
+$assert(str_contains($admin, "'slot_resolved'"), 'the admin surface must explain a resolved slot');
+$assert(str_contains($overridePolicy, 'SYSTEM_BASIS') && str_contains($overridePolicy, "\$actor === 'system'"), 'the system must be able to attest an availability gap without a human');
+$assert(str_contains($lifecycle, 'recordSystemAvailabilityOverride') && str_contains($lifecycle, "\$actorType === 'system' ? IntroRecurringSlotOverridePolicy::SYSTEM_BASIS"), 'the lifecycle must record a system-attested availability override');
+$assert(str_contains($preparation, 'recordSystemAvailabilityOverride') && str_contains($preparation, "getMessage() !== 'teacher_unavailable'"), 'preparation must auto-accept a published-availability gap and only that gap');
+$assert(str_contains($migrator, '098_post_intro_slot_conflict') && str_contains($migrator, 'conflict_detail varchar(500) NULL'), 'the conflicted hold must have an additive schema migration');
+$assert(!str_contains($migrator, "'state','conflict_detail','rule_version'"), 'conflict_detail must be owned by migration 098, not the Phase-Q reservation whitelist (which runs before 098 on an upgrade)');
+
+// 20. A non-code throw (a human-readable domain error) must stay diagnosable: the preparation must
+// record the exception class and message rather than collapsing every non-code failure into the
+// opaque generic sentence that hid the real blocker on the post-intro automation page.
+$assert(str_contains($preparation, 'get_class($error)') && str_contains($preparation, 'mb_substr($detail, 0, 480)'), 'a non-code preparation failure must surface the exception class and message, not a generic redaction');
 
 echo "Post-intro enrolment automation contract passed.\n";

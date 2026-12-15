@@ -48,7 +48,7 @@ foreach (array('retire', 'retireAutomatically', 'reactivate', 'markBooked', 'noM
 
 /* 2. Migration 097 is fully wired and creates the waiting-entries ledger. */
 $migrator = $src('src/Core/Infrastructure/Migration/Migrator.php');
-foreach (array("'097_booking_waiting_list'", 'install_booking_waiting_list', 'verify_booking_waiting_list_schema') as $needle) {
+foreach (array("'099_booking_waiting_list'", 'install_booking_waiting_list', 'verify_booking_waiting_list_schema') as $needle) {
     $fail('Migrator wires migration 097: ' . $needle, str_contains($migrator, $needle));
 }
 $fail('migration 097 creates the waiting-entries ledger', str_contains($migrator, 'booking_request_waiting_entries'));

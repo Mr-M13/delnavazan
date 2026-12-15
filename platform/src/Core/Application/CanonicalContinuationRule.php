@@ -42,7 +42,7 @@ final class CanonicalContinuationRule {
         'student_requested_different_teacher','student_requested_contact','teacher_match_unsuitable','integrity_conflict',
         'first_regular_slot_authority_required',
     );
-    public const RESERVATION_STATES=array('active','expired','released');
+    public const RESERVATION_STATES=array('active','expired','released','conflicted');
 
     /**
      * Resolve one EXPLICITLY AUTHORISED local wall-clock slot into exact UTC instants.
@@ -136,5 +136,16 @@ final class CanonicalContinuationRule {
     /** A reservation is capacity-effective only while it is active AND its frozen expiry has not passed. */
     public static function capacityEffective(string $state,string $expiresAt,string $now):bool{
         return $state==='active'&&$expiresAt>$now;
+    }
+
+    /**
+     * A reservation may still proceed to an offer even when its anchor slot is
+     * conflicted: a `conflicted` reservation holds no capacity (it is excluded from
+     * `capacityEffective`) but the continuation may issue the offer and payment link
+     * while the slot awaits resolution, provided its frozen expiry has not passed.
+     */
+    public static function proceedsToOffer(string $state,string $expiresAt,string $now):bool{
+        if($state==='conflicted')return $expiresAt>$now;
+        return self::capacityEffective($state,$expiresAt,$now);
     }
 }

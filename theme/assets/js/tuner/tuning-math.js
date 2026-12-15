@@ -193,8 +193,12 @@ export function validatePresetRevision(revision, expectedUnitCount = 4) {
     requireCondition(allowedTolerances.includes(unit.tolerance_cents), 'tolerance_not_allowed');
     requireCondition(unit.target && typeof unit.target === 'object', 'invalid_target');
     requireCondition(unit.target.teacher_approved === true, 'target_not_teacher_approved');
+    const unitMinHz = unit.min_hz === undefined || unit.min_hz === null ? minHz : unit.min_hz;
+    const unitMaxHz = unit.max_hz === undefined || unit.max_hz === null ? maxHz : unit.max_hz;
+    requireCondition(isFiniteNumber(unitMinHz) && isFiniteNumber(unitMaxHz) && unitMinHz > 0 && unitMaxHz > unitMinHz, 'invalid_unit_frequency_range');
+    requireCondition(unitMinHz >= minHz && unitMaxHz <= maxHz, 'unit_range_outside_approved_range');
     const hz = targetHz(unit.target);
-    requireCondition(Number.isFinite(hz) && hz >= minHz && hz <= maxHz, 'target_outside_approved_range');
+    requireCondition(Number.isFinite(hz) && hz >= unitMinHz && hz <= unitMaxHz, 'target_outside_approved_range');
     resolved[unit.unit_id] = hz;
   }
   requireCondition(Object.keys(resolved).length === expectedUnitCount, 'unit_coverage_mismatch');

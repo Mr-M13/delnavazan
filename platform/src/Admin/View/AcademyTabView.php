@@ -375,7 +375,7 @@ TXT;
         $buttons = array();
         if (!empty($quickActions['intro'])) $buttons[] = array('create', 'Create intro');
         if (!empty($quickActions['class'])) $buttons[] = array('create-class', 'Create class');
-        if (!empty($quickActions['term'])) $buttons[] = array('create-term', 'Create term');
+        if (!empty($quickActions['direct_renewal'])) $buttons[] = array('create-direct-renewal', 'Create direct renewal');
         if (!empty($quickActions['instrument'])) $buttons[] = array('create-instrument', 'Create instrument');
         if (!$buttons) return;
         echo '<section class="dzn-academy-quick" aria-labelledby="dzn-academy-quick-title">';
@@ -389,7 +389,7 @@ TXT;
     }
 
     /**
-     * In-page dialogs for the class, Term and instrument quick actions.
+     * In-page dialogs for the class, direct renewal and instrument quick actions.
      *
      * @param list<string> $zones
      * @param array<string,mixed> $quickActions
@@ -449,35 +449,64 @@ TXT;
             echo '</form></dialog>';
         }
 
-        if (!empty($quickActions['term'])) {
-            $options = (array) ($quickActions['term_options'] ?? array());
-            $optionsFailed = !empty($quickActions['term_options_failed']);
-            echo '<dialog id="dzn-academy-create-term" class="dzn-academy-dialog" aria-labelledby="dzn-academy-create-term-title">';
+        if (!empty($quickActions['direct_renewal'])) {
+            $options = (array) ($quickActions['direct_renewal_options'] ?? array());
+            $students = (array) ($options['students'] ?? array());
+            $courses = (array) ($options['courses'] ?? array());
+            $teachers = (array) ($options['teachers'] ?? array());
+            $optionsFailed = !empty($quickActions['direct_renewal_options_failed']);
+            echo '<dialog id="dzn-academy-create-direct-renewal" class="dzn-academy-dialog" aria-labelledby="dzn-academy-create-direct-renewal-title">';
             echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-academy-dialog__form">';
-            echo '<h2 id="dzn-academy-create-term-title">Create Term</h2>';
-            echo '<p class="dzn-academy-dialog__target" data-dzn-academy-target>Create the next canonical Term for an enrolment.</p>';
+            echo '<h2 id="dzn-academy-create-direct-renewal-title">Create direct renewal</h2>';
+            echo '<p class="dzn-academy-dialog__target" data-dzn-academy-target>Create a no-intro renewal: a canonical Enrolment, current Term, 12 scheduled sessions and the recurring pattern.</p>';
             echo '<input type="hidden" name="action" value="' . esc_attr(AcademyTabController::ACTION) . '">';
-            echo '<input type="hidden" name="operation" value="create_term">';
+            echo '<input type="hidden" name="operation" value="create_direct_renewal">';
             echo '<input type="hidden" name="idempotency_key" value="' . esc_attr(wp_generate_uuid4()) . '">';
-            echo '<input type="hidden" name="evidence_at" value="' . esc_attr(gmdate('Y-m-d H:i:s')) . '">';
             echo wp_nonce_field(AcademyTabController::ACTION, '_wpnonce', true, false);
-            echo '<label class="dzn-academy-field"><span>Enrolment <span class="dzn-academy-required" aria-hidden="true">*</span></span><select name="enrolment_id" required>';
-            echo '<option value="">Choose an active canonical Enrolment</option>';
-            foreach ($options as $option) {
+            echo '<label class="dzn-academy-field"><span>Student <span class="dzn-academy-required" aria-hidden="true">*</span></span><select name="student_id" required>';
+            echo '<option value="">Choose a verified Student</option>';
+            foreach ($students as $student) {
                 $label = trim(implode(' · ', array_filter(array(
-                    (string) ($option->student_name ?? ''),
-                    (string) ($option->course_name ?? ''),
-                    (string) ($option->reference_code ?? ''),
+                    (string) ($student->reference_code ?? ''),
+                    (string) ($student->display_name ?? ''),
+                    (string) ($student->email ?? ''),
                 ))));
-                echo '<option value="' . esc_attr((string) (int) ($option->id ?? 0)) . '">' . esc_html($label) . '</option>';
+                echo '<option value="' . esc_attr((string) (int) ($student->id ?? 0)) . '">' . esc_html($label) . '</option>';
             }
-            echo '</select><small class="dzn-academy-field__hint">Required. The expected latest Term is derived on the server; the authority refuses a stale or already-applicable Term.</small></label>';
+            echo '</select></label>';
+            echo '<label class="dzn-academy-field"><span>Course <span class="dzn-academy-required" aria-hidden="true">*</span></span><select name="course_id" required>';
+            echo '<option value="">Choose an active Course</option>';
+            foreach ($courses as $course) {
+                $label = trim(implode(' · ', array_filter(array(
+                    (string) ($course->instrument_name ?? ''),
+                    (string) ($course->name ?? ''),
+                    (string) ($course->course_type ?? ''),
+                ))));
+                echo '<option value="' . esc_attr((string) (int) ($course->id ?? 0)) . '">' . esc_html($label) . '</option>';
+            }
+            echo '</select></label>';
+            echo '<label class="dzn-academy-field"><span>Teacher <span class="dzn-academy-required" aria-hidden="true">*</span></span><select name="teacher_id" required>';
+            echo '<option value="">Choose an active Teacher</option>';
+            foreach ($teachers as $teacher) {
+                $label = trim(implode(' · ', array_filter(array(
+                    (string) ($teacher->reference_code ?? ''),
+                    (string) ($teacher->display_name ?? ''),
+                ))));
+                echo '<option value="' . esc_attr((string) (int) ($teacher->id ?? 0)) . '">' . esc_html($label) . '</option>';
+            }
+            echo '</select></label>';
+            echo '<div class="dzn-academy-dialog__grid">';
+            echo '<label class="dzn-academy-field"><span>First class date <span class="dzn-academy-required" aria-hidden="true">*</span></span><input type="date" name="local_wall_date" required value="' . esc_attr($classTime->format('Y-m-d')) . '"></label>';
+            echo '<label class="dzn-academy-field"><span>First class start time <span class="dzn-academy-required" aria-hidden="true">*</span></span><input type="time" name="local_wall_time" step="60" required value="' . esc_attr($classTime->format('H:i')) . '"></label>';
+            echo '</div>';
+            echo '<label class="dzn-academy-field"><span>Timezone <span class="dzn-academy-required" aria-hidden="true">*</span></span><input type="text" name="schedule_timezone" list="dzn-academy-direct-renewal-timezones" required autocomplete="off" value="' . esc_attr($academyZone) . '"></label>';
+            echo self::timezoneList($zones, 'dzn-academy-direct-renewal-timezones');
+            echo '<label class="dzn-academy-field"><span>Duration (minutes)</span><input type="number" name="duration_minutes" min="5" max="480" step="5" value="30"><small class="dzn-academy-field__hint">Optional. The Course default applies when empty.</small></label>';
             if ($optionsFailed) {
-                echo '<p class="dzn-academy-dialog__hint" role="alert">The eligible enrolment list could not be read. Reload the Academy tab; nothing was changed.</p>';
+                echo '<p class="dzn-academy-dialog__hint" role="alert">The Student, Course and Teacher lists could not be read. Reload the Academy tab; nothing was changed.</p>';
             }
-            echo '<label class="dzn-academy-field"><span>Audit reference <span class="dzn-academy-required" aria-hidden="true">*</span></span><input type="text" name="evidence_reference" required minlength="3" maxlength="191" value="academy-create-term"><small class="dzn-academy-field__hint">Required, 3–191 characters. Recorded with the Term evidence.</small></label>';
-            echo '<p class="dzn-academy-dialog__hint">This creates one canonical Term in authorised state with its immutable origin event. Activation is a separate step; no funding, class or payment is created here.</p>';
-            echo '<div class="dzn-academy-dialog__actions"><button type="button" class="button" data-dzn-academy-close>Close</button><button type="submit" class="button button-primary">Create Term</button></div>';
+            echo '<p class="dzn-academy-dialog__hint">Creates the direct canonical Enrolment, the current Term, the Teacher assignment, 12 scheduled sessions and the recurring pattern through the canonical authorities. Send the payment link from the Term record when ready.</p>';
+            echo '<div class="dzn-academy-dialog__actions"><button type="button" class="button" data-dzn-academy-close>Close</button><button type="submit" class="button button-primary">Create direct renewal</button></div>';
             echo '</form></dialog>';
         }
 

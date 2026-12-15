@@ -62,6 +62,7 @@ final class OperatorRefusalCopy {
         'post_intro_proposal_missing'                 => 'The continuation proposal is missing. Rebuild the continuation before this action.',
         'post_intro_provisional_acceptance_missing'   => 'The Student has not accepted provisionally yet. Wait for acceptance, or record the agreement.',
         'post_intro_preparation_missing'              => 'The continuation preparation is missing. Record the introductory stage first.',
+        'post_intro_slot_unresolved'                  => 'The continuation weekly slot is still occupied by another class or booking, so the classes cannot be created yet. Resolve the slot from Needs attention, then retry activation.',
         'continuation_course_conflict'                => 'The continuation names a different Course than the accepted proposal, arrangement or enrolment, so no offer or charge was made. Align the Course on the case, or start a new request for the correct Course.',
         'course_repair_audit_failed'                  => 'The Course repair could not be recorded in the audit trail, so no Course change was made. Retry, and escalate to platform support if it keeps failing.',
         'course_repair_forbidden'                     => 'Your role cannot repair a post-introduction Course. A platform administrator with the post-intro, arrangement and conversion capabilities must run this repair.',

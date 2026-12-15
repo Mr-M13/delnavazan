@@ -76,7 +76,7 @@ $require($numeratorSql !== '' && str_contains($numeratorSql, "closedIntroOccurre
 $require(str_contains($snapshot, 'function administrativeAttendanceGuard(') && str_contains($snapshot, 'function administrativeAttendanceConfirmationIds(') && str_contains($snapshot, 'new IntroAttendanceEvidenceService()'), 'Administrator completion must be resolved through the canonical attendance evidence service');
 $require(!str_contains($snapshot, 'meet_participant_sessions') && !str_contains($snapshot, 'TIMESTAMPDIFF'), 'The snapshot must not reinterpret Meet presence in SQL');
 $require(str_contains($evidence, 'function recordsForOccurrence(') && str_contains($evidence, 'conferenceRecordsForClassroom'), 'The evidence service must read conference records for the occurrence');
-$require(str_contains($evidence, 'introRescheduleStarts') && str_contains($evidence, 'bindConferenceRecords') && str_contains($evidence, 'previous_starts_at_utc') && !str_contains($evidence, 'booking_confirmation_version') && !str_contains($evidence, 'occurrence_starts_at_utc'), 'Rescheduled provider evidence must bind to the current occurrence without schema binding columns');
+$require(str_contains($evidence, 'introRescheduleHistory') && str_contains($evidence, 'bindConferenceRecords') && str_contains($evidence, 'rescheduleRecorded') && str_contains($evidence, 'historyComplete') && str_contains($evidence, 'confirmation_version') && str_contains($evidence, 'stampOccurrenceVersion'), 'Rescheduled provider evidence must bind through the durable confirmation-version stamp');
 $require(str_contains($evidence, 'function presenceForSessions(') && str_contains($evidence, 'CanonicalAttendanceRule::presence(') && str_contains($evidence, 'participant_account_digest'), 'Presence must use the canonical reconnect-aware rule');
 $require(str_contains($evidence, 'function assessmentForSessionsByConference(') && str_contains($evidence, 'function mergeIntervals('), 'Co-presence must be measured per conference and unioned across reconnects');
 $require(str_contains($snapshot, 'function closedIntroOccurrenceExists(') && str_contains($snapshot, "cc.state='cancelled'") && str_contains($snapshot, "'student_no_show'"), 'Cancellation and no-show closure must be read from the current confirmation and request state');
@@ -94,7 +94,7 @@ $require(str_contains($snapshot, "o.outcome='delivered'"), 'Only delivered intro
 $require(str_contains($snapshot, "o.source<>'automatic_completion'"), 'Automatic completion alone must be excluded');
 $require(str_contains($snapshot, 'booking_request.intro_rebooked'), 'A superseded rebooked introduction must be excluded');
 $require(str_contains($snapshot, 'scc.intro_ends_at_utc<>sc.ends_at_utc') && str_contains($snapshot, 'po.occurred_at<>pc.ends_at_utc'), 'Superseded occurrences must be compared by occurrence identity and evidence end');
-$require(!str_contains($snapshot, 'booking_request.intro_rescheduled') && str_contains($evidence, 'booking_request.intro_rescheduled') && str_contains($evidence, 'introRescheduleStarts') && str_contains($evidence, 'previous_starts_at_utc') && str_contains($evidence, 'bindConferenceRecords') && !str_contains($evidence, 'closest'), 'Rescheduled provider evidence must bind through the recorded previous start, never ad-hoc nearest matching');
+$require(!str_contains($snapshot, 'booking_request.intro_rescheduled') && str_contains($evidence, 'booking_request.intro_rescheduled') && str_contains($evidence, 'introRescheduleHistory') && str_contains($evidence, 'bindConferenceRecords') && str_contains($evidence, 'confirmation_version') && str_contains($evidence, 'rescheduleRecorded') && !str_contains($evidence, 'closest'), 'Rescheduled provider evidence must bind through the recorded previous start and durable confirmation version, never ad-hoc nearest matching');
 $require(str_contains($snapshot, "pe.record_model='canonical_student_course_v1'"), 'Only a canonical enrolment is conversion evidence');
 $require(str_contains($snapshot, 'booking_allocation_offers') && str_contains($snapshot, 'accepted_service_arrangements'), 'Coordination must use the authoritative awaiting predicate');
 $require(str_contains($snapshot, "po.state='pending' AND po.active_slot=1"), 'Only a live pending offer counts as awaiting the Teacher');
@@ -139,16 +139,16 @@ $require(str_contains($view, 'dzn-academy-snapshot__health'), 'A degraded snapsh
 $require(str_contains($view, 'Today: ') && str_contains($view, 'Next 7 days: '), 'Scheduled classes must show Today and Next 7 days separately');
 
 // Four quick actions, each an in-page dialog over the existing authorities.
-foreach (array('create', 'create-class', 'create-term', 'create-instrument') as $open) {
+foreach (array('create', 'create-class', 'create-direct-renewal', 'create-instrument') as $open) {
     $require(str_contains($view, "'" . $open . "'"), 'Missing quick action: ' . $open);
 }
 $require(str_contains($view, 'data-dzn-academy-open="'), 'Quick actions must open through the shared in-page dialog attribute');
-foreach (array('dzn-academy-create', 'dzn-academy-create-class', 'dzn-academy-create-term', 'dzn-academy-create-instrument') as $dialog) {
+foreach (array('dzn-academy-create', 'dzn-academy-create-class', 'dzn-academy-create-direct-renewal', 'dzn-academy-create-instrument') as $dialog) {
     $require(str_contains($view, '<dialog id="' . $dialog . '"'), 'Missing in-page dialog: ' . $dialog);
 }
-$require(str_contains($view, 'name="operation" value="create_class"') && str_contains($view, 'name="operation" value="create_term"') && str_contains($view, 'name="operation" value="create_instrument"'), 'Each quick action must post its own operation');
+$require(str_contains($view, 'name="operation" value="create_class"') && str_contains($view, 'name="operation" value="create_direct_renewal"') && str_contains($view, 'name="operation" value="create_instrument"'), 'Each quick action must post its own operation');
 $require(str_contains($view, 'name="term_assignment"') && str_contains($view, 'data-dzn-academy-class-enrolment'), 'Create class must use the composite term_assignment option');
-$require(str_contains($view, 'name="enrolment_id"') && str_contains($view, 'name="evidence_reference"'), 'Create Term must collect the enrolment and its audit reference');
+$require(str_contains($view, 'name="student_id"') && str_contains($view, 'name="course_id"') && str_contains($view, 'name="teacher_id"') && str_contains($view, 'name="local_wall_date"') && str_contains($view, 'name="local_wall_time"') && str_contains($view, 'name="schedule_timezone"'), 'Create direct renewal must collect the Student, Course, Teacher and first class slot');
 $require(str_contains($view, 'name="name_fa"') && str_contains($view, 'name="name_en"') && str_contains($view, 'name="standard_duration_minutes"'), 'Create instrument must collect the catalogue inputs');
 $require(substr_count($view, 'name="idempotency_key"') >= 4, 'Every quick action must carry an idempotency key');
 $require(str_contains($view, 'dzn-academy-required'), 'Required fields must be visibly marked');
@@ -161,7 +161,8 @@ $require(str_contains($standard, 'CanonicalLessonAuthorityService') && str_conta
 $require(str_contains($standard, 'schedule_error'), 'A schedule refusal after Lesson creation must be reported as a partial success');
 $require(str_contains($standard, 'function scheduleRefusalSentence('), 'A schedule refusal must carry a precise, non-leaking operator sentence');
 $require(str_contains($workspace, 'scheduleRefusalSentence'), 'The Enrolment workspace must report the same partial-success sentence');
-$require(str_contains($controller, 'create_class') && str_contains($controller, 'create_term') && str_contains($controller, 'create_instrument'), 'The controller must dispatch all three new quick actions');
+$require(str_contains($controller, 'create_class') && str_contains($controller, 'create_direct_renewal') && str_contains($controller, 'create_instrument'), 'The controller must dispatch all three new quick actions');
+$require(str_contains($quick, 'DirectTermProvisioningService') && str_contains($quick, 'canCreateDirectRenewal(') && str_contains($quick, 'dzn_create_direct_enrolments'), 'Create direct renewal must provision through the direct-term authority and check its capabilities');
 $require(str_contains($controller, 'idempotency_key') && str_contains($controller, 'wp_safe_redirect'), 'New POST operations must carry an idempotency key and a safe redirect');
 $require(str_contains($quick, 'dzn_manage_canonical_lessons') && str_contains($quick, 'dzn_manage_canonical_lesson_schedules') && str_contains($quick, 'dzn_manage_canonical_terms'), 'The quick actions must check their server-side capabilities');
 $require(str_contains($quick, 'dzn_manage_courses') && str_contains($quick, 'dzn_manage_teaching_eligibility') && str_contains($quick, 'dzn_manage_commercial_catalogue'), 'Create instrument must check its three capabilities');
@@ -173,7 +174,7 @@ $require(str_contains($quick, 'ORDER BY sequence_number DESC,id DESC LIMIT 1'), 
 $require(str_contains($quick, "in_array(\$expectedState, array('closed', 'cancelled'), true)"), 'Create Term must refuse an applicable latest Term');
 $require(str_contains($quick, "'academy-create-term:' . \$enrolmentId . ':' . \$reference"), 'Create Term must bind its evidence reference to the enrolment');
 $require(str_contains($quick, 'mb_strlen($reference) < 3') && str_contains($quick, "'evidence_channel' => 'staff_record'"), 'Create Term must validate and record attested evidence');
-$require(str_contains($view, 'name="evidence_at"') && substr_count($view, 'name="evidence_at"') >= 2, 'Create Term and Create Class must carry a stable evidence instant');
+$require(str_contains($view, 'name="evidence_at"') && substr_count($view, 'name="evidence_at"') >= 1, 'Create Class must carry a stable evidence instant');
 $require(str_contains($quick, 'existingTermCreation(') && str_contains($quick, 'commandForDigest(') && str_contains($quick, 'CanonicalTermIdempotency::keyDigest('), 'Create Term must resolve a lost-response retry from the durable command');
 $require(str_contains($quick, 'CanonicalTermIdempotency::payloadDigest(') && str_contains($quick, 'hash_equals('), 'A Term retry must validate the stored command payload, not the key alone');
 $require(str_contains($quick, 'Idempotency conflict') && str_contains($quick, 'function evidenceAt('), 'Create Term must reject a contaminated command and validate evidence');
@@ -203,7 +204,7 @@ $require(str_contains($existingContract, 'Missing Academy sortable column') && s
 $require(str_contains($js, 'data-dzn-academy-submitting') && str_contains($js, 'event.preventDefault()') && str_contains($js, 'button.disabled = true'), 'Quick-action forms must disable their submit button once');
 $require(str_contains($js, 'showModal()') && str_contains($js, 'data-dzn-academy-open'), 'The existing in-page dialog behaviour must stay');
 $require(str_contains($js, 'data-dzn-academy-toggle') && str_contains($js, 'navigator.clipboard'), 'The existing toggle and copy behaviour must stay');
-$require(str_contains($js, 'create-class') && str_contains($js, 'create-term') && str_contains($js, 'create-instrument'), 'The script must handle the new dialogs');
+$require(str_contains($js, 'create-class') && str_contains($js, 'create-direct-renewal') && str_contains($js, 'create-instrument'), 'The script must handle the new dialogs');
 
 // CSS: scoped tints, focus visibility and responsive blocks.
 $require(str_contains($css, '.dzn-academy-snapshot__card--intro') && str_contains($css, '#fbf1f2'), 'The intro snapshot must use a light maroon tint');
@@ -234,7 +235,7 @@ $require(str_contains($runtimeTest, 'the first Term creation must commit through
 $require(str_contains($runtimeTest, 'enrolment_identity_roots') && str_contains($runtimeTest, 'accepted_service_arrangements'), 'The runtime fixture must supply the identity root and canonical arrangement required by the authorities');
 $require(str_contains($runtimeTest, 'dzn_snapshot_meet_attendance') && str_contains($runtimeTest, 'meet_participant_sessions') && str_contains($runtimeTest, 'administrator_completion'), 'The runtime must prove administrator completion needs independent Meet attendance evidence');
 $require(str_contains($runtimeTest, 'reconnectSegments') && str_contains($runtimeTest, 'ten-minute reconnect segments'), 'The runtime must prove reconnect segments total the canonical threshold');
-$require(str_contains($runtimeTest, 'oldSessionsStart') && str_contains($runtimeTest, 'replacementStart') && str_contains($runtimeTest, 'booking_request.intro_rescheduled') && !str_contains($runtimeTest, 'booking_confirmation_version'), 'The runtime must prove rescheduled provider evidence fails closed without schema binding');
+$require(str_contains($runtimeTest, 'oldSessionsStart') && str_contains($runtimeTest, 'replacementStart') && str_contains($runtimeTest, 'booking_request.intro_rescheduled') && str_contains($runtimeTest, 'confirmation_version'), 'The runtime must prove rescheduled provider evidence binds only through the durable confirmation version');
 $require(str_contains($runtimeTest, 'classroom30') && str_contains($runtimeTest, "array('teacher')") && str_contains($runtimeTest, "array('student')"), 'The runtime must prove separate solo conferences do not combine');
 $require(str_contains($runtimeTest, 'settleOldClassroom') && str_contains($runtimeTest, 'settleReplacementClassroom') && str_contains($runtimeTest, 'settleSplitClassroom'), 'The runtime must prove automatic settlement uses the same occurrence-bound evidence');
 $require(str_contains($runtimeTest, 'dzn_snapshot_cancellation') && str_contains($runtimeTest, 'booking_request_cancellations') && str_contains($runtimeTest, 'followed by cancellation'), 'The runtime must prove a delivered outcome followed by cancellation leaves both counts');

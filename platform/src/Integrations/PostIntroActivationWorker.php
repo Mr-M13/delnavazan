@@ -207,6 +207,7 @@ final class PostIntroActivationWorker {
         return in_array($message, array(
             'commercial_entitlement_required',
             'teacher_notification_failed',
+            'post_intro_slot_unresolved',
         ), true);
     }
 

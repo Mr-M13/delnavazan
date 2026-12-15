@@ -2,7 +2,24 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ReferenceTonePlayer, ReferenceToneError } from '../../../theme/assets/js/tuner/reference-tone.js';
 
-function makeAudioEnv({ startState = 'running', resumeFails = false, staySuspended = false } = {}) {
+function makeTarget() {
+  const listeners = new Map();
+  return {
+    listeners,
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      if (listeners.has(type)) listeners.get(type).delete(fn);
+    },
+    dispatch(type) {
+      for (const fn of [...(listeners.get(type) || [])]) fn();
+    },
+  };
+}
+
+function makeAudioEnv({ startState = 'running', resumeFails = false, staySuspended = false, deferResume = false } = {}) {
   const instances = [];
   class FakeParam {
     constructor() { this.events = []; }
@@ -50,6 +67,7 @@ function makeAudioEnv({ startState = 'running', resumeFails = false, staySuspend
       this.closed = false;
       this.oscillators = [];
       this.gains = [];
+      this.resumeResolvers = [];
       instances.push(this);
     }
     createOscillator() {
@@ -63,8 +81,11 @@ function makeAudioEnv({ startState = 'running', resumeFails = false, staySuspend
       return gain;
     }
     async resume() {
+      if (deferResume) {
+        await new Promise((resolve, reject) => this.resumeResolvers.push({ resolve, reject }));
+      }
       if (resumeFails) throw Object.assign(new Error('blocked'), { name: 'NotAllowedError' });
-      if (!staySuspended) this.state = 'running';
+      if (!staySuspended && !this.closed) this.state = 'running';
     }
     async close() { this.closed = true; this.state = 'closed'; }
   }
@@ -233,4 +254,75 @@ test('reference tone works without microphone and stops on background/pagehide',
 test('missing AudioContext reports unsupported', async () => {
   const player = new ReferenceTonePlayer({ AudioContextClass: null });
   await assert.rejects(player.play(440), (error) => error.code === 'unsupported');
+});
+
+test('backgrounding closes the reference AudioContext and the next gesture opens a fresh one', async () => {
+  const win = makeTarget();
+  const doc = { visibilityState: 'visible', hidden: false, addEventListener() {}, removeEventListener() {} };
+  const env = makeAudioEnv();
+  const player = new ReferenceTonePlayer({ AudioContextClass: env.FakeContext });
+  player.attachLifecycle(win, doc);
+  const firstPromise = player.play(440);
+  const firstCtx = env.instances[0];
+  assert.equal(firstCtx.closed, false);
+  win.dispatch('pagehide');
+  assert.equal(firstCtx.closed, true);
+  assert.equal((await firstPromise).stopped, true);
+  assert.equal(player.isPlaying(), false);
+  // Next playback after background creates a new context lazily.
+  const secondPromise = player.play(550);
+  assert.equal(env.instances.length, 2);
+  const secondCtx = env.instances[1];
+  assert.notEqual(secondCtx, firstCtx);
+  assert.equal(secondCtx.closed, false);
+  assert.equal(secondCtx.oscillators.length, 1);
+  secondCtx.oscillators[0].onended();
+  assert.equal((await secondPromise).finished, true);
+  await player.dispose();
+});
+
+test('pagehide during a pending resume closes the context and prevents stale playback', async () => {
+  const env = makeAudioEnv({ startState: 'suspended', deferResume: true });
+  const win = makeTarget();
+  const doc = { visibilityState: 'visible', hidden: false, addEventListener() {}, removeEventListener() {} };
+  const player = new ReferenceTonePlayer({ AudioContextClass: env.FakeContext });
+  player.attachLifecycle(win, doc);
+  const promise = player.play(440);
+  await new Promise((resolve) => setImmediate(resolve));
+  const ctx = env.instances[0];
+  assert.equal(ctx.resumeResolvers.length, 1);
+  assert.equal(ctx.closed, false);
+  win.dispatch('pagehide');
+  assert.equal(ctx.closed, true);
+  assert.equal(player.isPlaying(), false);
+  ctx.resumeResolvers[0].resolve();
+  const result = await promise;
+  assert.equal(result.stopped, true);
+  assert.equal(ctx.oscillators.length, 0);
+  assert.equal(player.state, 'idle');
+});
+
+test('suspended context statechange closes the context and next play recovers', async () => {
+  const env = makeAudioEnv();
+  const errors = [];
+  const player = new ReferenceTonePlayer({ AudioContextClass: env.FakeContext, onError: (event) => errors.push(event) });
+  const promise = player.play(440);
+  const ctx = env.instances[0];
+  assert.equal(typeof ctx.onstatechange, 'function');
+  const staleHandler = ctx.onstatechange;
+  ctx.state = 'suspended';
+  staleHandler();
+  assert.equal(ctx.closed, true);
+  assert.equal(player.isPlaying(), false);
+  assert.equal(errors.at(-1).code, 'context_suspended');
+  const stopped = await promise;
+  assert.equal(stopped.stopped, true);
+  // Stale handler cannot affect a newer context.
+  const secondPromise = player.play(550);
+  const secondCtx = env.instances[1];
+  staleHandler();
+  assert.equal(secondCtx.closed, false);
+  assert.equal(player.isPlaying(), true);
+  secondCtx.oscillators[0].onended();
+  assert.equal((await secondPromise).finished, true);
 });

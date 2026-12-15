@@ -12,7 +12,7 @@ function makeStream(count = 1) {
   return { tracks, getTracks() { return tracks; } };
 }
 
-function makeAudioEnv({ resumeFails = false, staySuspended = false, startState = null } = {}) {
+function makeAudioEnv({ resumeFails = false, staySuspended = false, startState = null, deferResume = false } = {}) {
   const instances = [];
   class FakeSource {
     constructor(stream) {
@@ -47,6 +47,7 @@ function makeAudioEnv({ resumeFails = false, staySuspended = false, startState =
       this.closed = false;
       this.sources = [];
       this.analysers = [];
+      this.resumeResolvers = [];
       instances.push(this);
     }
     createMediaStreamSource(stream) {
@@ -60,8 +61,11 @@ function makeAudioEnv({ resumeFails = false, staySuspended = false, startState =
       return analyser;
     }
     async resume() {
+      if (deferResume) {
+        await new Promise((resolve, reject) => this.resumeResolvers.push({ resolve, reject }));
+      }
       if (resumeFails) throw Object.assign(new Error('resume failed'), { name: 'NotAllowedError' });
-      if (!staySuspended) this.state = 'running';
+      if (!staySuspended && !this.closed) this.state = 'running';
     }
     async close() {
       this.closed = true;
@@ -385,4 +389,110 @@ test('frame callback errors are reported without breaking the scheduler', async 
   assert.equal(scheduler.runNext(), true);
   assert.equal(errors.filter((event) => event.code === 'frame_error').length, 2);
   controller.stop();
+});
+
+test('stop during a pending AudioContext.resume tears down provisional stream and context synchronously', async () => {
+  const env = makeAudioEnv({ startState: 'suspended', deferResume: true });
+  const stream = makeStream(2);
+  const scheduler = makeScheduler();
+  const events = [];
+  const controller = new CaptureController({
+    mediaDevices: { getUserMedia: async () => stream },
+    AudioContextClass: env.FakeContext,
+    setTimeoutFn: scheduler.setTimeoutFn,
+    clearTimeoutFn: scheduler.clearTimeoutFn,
+    onStateChange: (event) => events.push(event.state),
+  });
+  const pending = controller.start();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(env.instances.length, 1);
+  const ctx = env.instances[0];
+  assert.equal(ctx.state, 'suspended');
+  assert.equal(ctx.resumeResolvers.length, 1);
+  // Before resume resolves, both the stream and context are already owned.
+  assert.equal(stream.tracks[0].stopped, 0);
+  assert.equal(ctx.closed, false);
+  const stop = controller.stop('background');
+  assert.equal(stop.ok, true);
+  assert.equal(controller.state, CAPTURE_STATES.IDLE);
+  assert.equal(stream.tracks[0].stopped, 1);
+  assert.equal(stream.tracks[1].stopped, 1);
+  assert.equal(ctx.closed, true);
+  assert.equal(scheduler.timers.size, 0);
+  // Late resume resolution cannot revive the stale session or create nodes.
+  ctx.resumeResolvers[0].resolve();
+  const result = await pending;
+  assert.equal(result.ok, false);
+  assert.equal(result.stale, true);
+  assert.equal(controller.state, CAPTURE_STATES.IDLE);
+  assert.equal(ctx.sources.length, 0);
+  assert.equal(ctx.analysers.length, 0);
+  assert.equal(scheduler.timers.size, 0);
+  assert.equal(events.includes(CAPTURE_STATES.LISTENING), false);
+});
+
+test('pagehide during pending resume immediately stops tracks and closes context', async () => {
+  const win = makeTarget();
+  const doc = makeTarget();
+  doc.visibilityState = 'visible';
+  doc.hidden = false;
+  const env = makeAudioEnv({ startState: 'suspended', deferResume: true });
+  const stream = makeStream(1);
+  const controller = new CaptureController({
+    mediaDevices: { getUserMedia: async () => stream },
+    AudioContextClass: env.FakeContext,
+  });
+  controller.attachLifecycle(win, doc);
+  const pending = controller.start();
+  await new Promise((resolve) => setImmediate(resolve));
+  win.dispatch('pagehide');
+  assert.equal(stream.tracks[0].stopped, 1);
+  assert.equal(env.instances[0].closed, true);
+  assert.equal(controller.state, CAPTURE_STATES.IDLE);
+  env.instances[0].resumeResolvers[0].resolve();
+  assert.equal((await pending).stale, true);
+  assert.equal(env.instances[0].sources.length, 0);
+  controller.stop();
+});
+
+test('context statechange suspension tears down and stale context events cannot touch a newer session', async () => {
+  const stream = makeStream();
+  const env = makeAudioEnv();
+  const errors = [];
+  const controller = new CaptureController({
+    mediaDevices: { getUserMedia: async () => stream },
+    AudioContextClass: env.FakeContext,
+    onError: (event) => errors.push(event),
+  });
+  const first = await controller.start();
+  assert.equal(first.ok, true);
+  const firstCtx = env.instances[0];
+  assert.equal(typeof firstCtx.onstatechange, 'function');
+  const staleHandler = firstCtx.onstatechange;
+  firstCtx.state = 'suspended';
+  staleHandler();
+  assert.equal(controller.state, CAPTURE_STATES.SUSPENDED);
+  assert.equal(controller.errorCode, 'context_suspended');
+  assert.equal(stream.tracks[0].stopped, 1);
+  assert.equal(firstCtx.closed, true);
+  assert.equal(errors.at(-1).code, 'context_suspended');
+  // Start a newer session; a late stale context event must be ignored.
+  const second = makeStream();
+  const env2 = makeAudioEnv();
+  controller.mediaDevices = { getUserMedia: async () => second };
+  controller.AudioContextClass = env2.FakeContext;
+  const started = await controller.start();
+  assert.equal(started.ok, true);
+  staleHandler();
+  assert.equal(controller.state, CAPTURE_STATES.LISTENING);
+  assert.equal(second.tracks[0].stopped, 0);
+  assert.equal(env2.instances[0].closed, false);
+  // Closed context event reports interruption and tears down.
+  const secondCtx = env2.instances[0];
+  secondCtx.state = 'closed';
+  secondCtx.onstatechange();
+  assert.equal(controller.state, CAPTURE_STATES.INTERRUPTED);
+  assert.equal(controller.errorCode, 'context_closed');
+  assert.equal(second.tracks[0].stopped, 1);
+  assert.equal(secondCtx.closed, true);
 });

@@ -15,17 +15,32 @@ final class TunerCatalogue {
     public const SCHEMA_VERSION = 1;
     public const EXPECTED_UNIT_COUNT = 4;
     private const ID_PATTERN = '/^[a-z0-9][a-z0-9-]{1,63}$/D';
+    /** Explicit allowlist of target fields exposed to the browser. */
+    private const TARGET_FIELDS = array( 'base_note', 'octave', 'accidental', 'offset_cents', 'a4_hz', 'target_hz', 'teacher_approved' );
+    /** @var array<string,?array<string,mixed>> One validated snapshot per request. */
+    private static array $cache = array();
 
     public static function defaultPath(): string {
-        return dirname( __DIR__, 2 ) . '/content/tuner/setar-approved.json';
+        return dirname( __DIR__, 2 ) . '/content/tuner/setar-approved.php';
+    }
+
+    public static function clearCache(): void {
+        self::$cache = array();
     }
 
     public static function load( ?string $path = null ): ?array {
-        try {
-            return self::loadOrFail( $path );
-        } catch ( \Throwable $error ) {
-            return null;
+        $file = $path ?? self::defaultPath();
+        $key = $file . '|' . ( is_file( $file ) ? (string) filemtime( $file ) . '|' . (string) filesize( $file ) : 'missing' );
+        if ( array_key_exists( $key, self::$cache ) ) {
+            return self::$cache[ $key ];
         }
+        try {
+            $projection = self::loadOrFail( $file );
+        } catch ( \Throwable $error ) {
+            $projection = null;
+        }
+        self::$cache[ $key ] = $projection;
+        return $projection;
     }
 
     /** @return array<string,mixed> Public-safe projection of an approved catalogue. */
@@ -34,19 +49,42 @@ final class TunerCatalogue {
         if ( ! is_file( $file ) || ! is_readable( $file ) ) {
             throw new \InvalidArgumentException( 'catalogue_unavailable' );
         }
-        $raw = file_get_contents( $file );
-        if ( ! is_string( $raw ) ) {
-            throw new \InvalidArgumentException( 'catalogue_unavailable' );
-        }
-        try {
-            $document = json_decode( $raw, true, 512, JSON_THROW_ON_ERROR );
-        } catch ( \JsonException $error ) {
-            throw new \InvalidArgumentException( 'catalogue_invalid_json' );
+        if ( strtolower( pathinfo( $file, PATHINFO_EXTENSION ) ) === 'php' ) {
+            $document = ( static function ( string $dataFile ) {
+                return require $dataFile;
+            } )( $file );
+        } else {
+            $raw = file_get_contents( $file );
+            if ( ! is_string( $raw ) ) {
+                throw new \InvalidArgumentException( 'catalogue_unavailable' );
+            }
+            try {
+                $document = json_decode( $raw, true, 512, JSON_THROW_ON_ERROR );
+            } catch ( \JsonException $error ) {
+                throw new \InvalidArgumentException( 'catalogue_invalid_json' );
+            }
         }
         if ( ! is_array( $document ) ) {
             throw new \InvalidArgumentException( 'catalogue_invalid_document' );
         }
         return self::project( $document );
+    }
+
+    /** Copy only explicitly allowed target fields to the public projection. */
+    private static function projectTarget( array $target ): array {
+        foreach ( array( 'base_note', 'octave', 'accidental' ) as $required ) {
+            if ( ! array_key_exists( $required, $target ) ) {
+                throw new \InvalidArgumentException( 'invalid_target' );
+            }
+        }
+        $projected = array();
+        foreach ( self::TARGET_FIELDS as $field ) {
+            if ( array_key_exists( $field, $target ) && null !== $target[ $field ] ) {
+                $projected[ $field ] = $target[ $field ];
+            }
+        }
+        $projected['teacher_approved'] = ( $target['teacher_approved'] ?? null ) === true;
+        return $projected;
     }
 
     /** Validate an approved document and return the public-safe projection. */
@@ -192,21 +230,27 @@ final class TunerCatalogue {
                     if ( ! is_array( $unit['target'] ) ) {
                         throw new \InvalidArgumentException( 'invalid_target' );
                     }
-                    $units[] = array(
+                    $target = self::projectTarget( $unit['target'] );
+                    $unitRow = array(
                         'unit_id' => $unit['unit_id'],
                         'peg_id' => $unit['peg_id'],
                         'display_label' => $unit['display_label'],
-                        'note_label_fa' => TuningMath::persianNoteLabel( $unit['target'] ),
+                        'note_label_fa' => TuningMath::persianNoteLabel( $target ),
                         'tolerance_cents' => $unit['tolerance_cents'] ?? null,
-                        'target' => $unit['target'],
+                        'target' => $target,
                     );
+                    if ( array_key_exists( 'min_hz', $unit ) && null !== $unit['min_hz'] ) {
+                        $unitRow['min_hz'] = $unit['min_hz'];
+                    }
+                    if ( array_key_exists( 'max_hz', $unit ) && null !== $unit['max_hz'] ) {
+                        $unitRow['max_hz'] = $unit['max_hz'];
+                    }
+                    $units[] = $unitRow;
                 }
-                ksort( $unitIds );
                 $mapping = array();
                 foreach ( $units as $unitRow ) {
-                    $mapping[ $unitRow['unit_id'] ] = $unitRow['peg_id'];
+                    $mapping[] = $unitRow['unit_id'] . '=>' . $unitRow['peg_id'];
                 }
-                ksort( $mapping );
                 if ( null === $variantMapping ) {
                     $variantMapping = $mapping;
                 } elseif ( $variantMapping !== $mapping ) {
@@ -223,25 +267,28 @@ final class TunerCatalogue {
                     'approved_max_hz' => $preset['approved_max_hz'] ?? null,
                     'units' => $units,
                 );
-                foreach ( $revision['units'] as &$unitRow ) {
-                    $unitRow['target']['teacher_approved'] = ( $unitRow['target']['teacher_approved'] ?? null ) === true;
-                }
-                unset( $unitRow );
                 if ( ! is_array( $revision['allowed_tolerances_cents'] ) || ! is_int( $revision['approved_min_hz'] ) || ! is_int( $revision['approved_max_hz'] ) ) {
                     throw new \InvalidArgumentException( 'preset_missing_validation_bounds' );
                 }
                 $resolved = TuningMath::validatePresetRevision( $revision, self::EXPECTED_UNIT_COUNT );
                 $projectedUnits = array();
                 foreach ( $revision['units'] as $unitRow ) {
-                    $projectedUnits[] = array(
+                    $projectedUnit = array(
                         'unit_id' => $unitRow['unit_id'],
                         'peg_id' => $unitRow['peg_id'],
                         'display_label' => $unitRow['display_label'],
                         'note_label_fa' => TuningMath::persianNoteLabel( $unitRow['target'] ),
                         'tolerance_cents' => $unitRow['tolerance_cents'],
-                        'target' => $unitRow['target'],
+                        'target' => self::projectTarget( $unitRow['target'] ),
                         'resolved_hz' => $resolved[ $unitRow['unit_id'] ],
                     );
+                    if ( array_key_exists( 'min_hz', $unitRow ) ) {
+                        $projectedUnit['min_hz'] = $unitRow['min_hz'];
+                    }
+                    if ( array_key_exists( 'max_hz', $unitRow ) ) {
+                        $projectedUnit['max_hz'] = $unitRow['max_hz'];
+                    }
+                    $projectedUnits[] = $projectedUnit;
                 }
                 $preset = array(
                     'preset_id' => $preset['preset_id'],

@@ -214,8 +214,8 @@
                 target.textContent = 'Create an introduction for an existing Student. The Teacher agreement is recorded and the scheduling layer is a total-override attestation.';
             } else if (operation === 'create-class') {
                 target.textContent = 'Create a standard class for an active canonical enrolment. The Lesson and schedule authorities check capacity and Teacher occupancy.';
-            } else if (operation === 'create-term') {
-                target.textContent = 'Create the next canonical Term for an active enrolment. Activation remains a separate step.';
+            } else if (operation === 'create-direct-renewal') {
+                target.textContent = 'Create a no-intro renewal: a canonical Enrolment, current Term, 12 scheduled sessions and the recurring pattern.';
             } else if (operation === 'create-instrument') {
                 target.textContent = 'Create an instrument and its introductory and standard catalogue rows through the catalogue authority.';
             } else if (operation === 'enrol') {
@@ -288,7 +288,7 @@
             fillWhatsApp(dialog, opener);
             return;
         }
-        if (['create', 'enrol', 'decline', 'class-cancel', 'class-attendance', 'create-class', 'create-term', 'create-instrument'].includes(operation)) {
+        if (['create', 'enrol', 'decline', 'class-cancel', 'class-attendance', 'create-class', 'create-direct-renewal', 'create-instrument'].includes(operation)) {
             refreshIdempotency(dialog);
             return;
         }

@@ -316,6 +316,7 @@ final class GoogleWorkspaceRepository {
     }
     public function insertConferenceRecord(array $data):int{return $this->insert('meet_conference_records',$data);}
     public function updateConferenceRecord(int $id,array $data,array $where):int{return $this->update('meet_conference_records',$data,array_merge(array('id'=>$id),$where));}
+    public function confirmationVersion(int $id):int{global $wpdb;return (int)$wpdb->get_var($wpdb->prepare("SELECT version FROM {$this->p}booking_request_confirmations WHERE id=%d",$id));}
 
     public function recording(string $name,bool $lock=false):?object{
         return $this->row("SELECT * FROM {$this->p}meet_recording_artifacts WHERE recording_name=%s".($lock?' FOR UPDATE':''),$name);
@@ -414,20 +415,35 @@ final class GoogleWorkspaceRepository {
      * @return list<int>
      */
     public function introRescheduleStarts(int $requestId):array{
+        return $this->introRescheduleHistory($requestId)['starts'];
+    }
+    /**
+     * Reschedule history with completeness. A recorded reschedule whose previous start is
+     * missing or unparseable can never bind provider evidence confidently.
+     *
+     * @return array{recorded:bool,complete:bool,starts:list<int>}
+     */
+    public function introRescheduleHistory(int $requestId):array{
         global $wpdb;
-        if($requestId<1)return array();
+        $out=array('recorded'=>false,'complete'=>true,'starts'=>array());
+        if($requestId<1)return $out;
         $rows=$wpdb->get_col($wpdb->prepare("SELECT safe_detail FROM {$this->p}platform_audit_events WHERE aggregate_type='booking_request' AND aggregate_id=%d AND event_type='booking_request.intro_rescheduled' ORDER BY id",$requestId));
+        if($wpdb->last_error!=='')return array('recorded'=>true,'complete'=>false,'starts'=>array());
+        $rows=is_array($rows)?$rows:array();
+        $out['recorded']=$rows!==array();
         $starts=array();
-        foreach((array)$rows as $json){
+        foreach($rows as $json){
             $detail=json_decode((string)$json,true);
-            if(!is_array($detail))continue;
+            if(!is_array($detail)){$out['complete']=false;continue;}
             $value=trim((string)($detail['previous_starts_at_utc']??''));
-            if($value==='')continue;
-            $timestamp=strtotime($value.' UTC');
-            if($timestamp!==false)$starts[(int)$timestamp]=(int)$timestamp;
+            $timestamp=$value===''?false:strtotime($value.' UTC');
+            if($timestamp===false){$out['complete']=false;continue;}
+            $starts[(int)$timestamp]=(int)$timestamp;
         }
         ksort($starts);
-        return array_values($starts);
+        $out['starts']=array_values($starts);
+        if($out['recorded']&&$out['starts']===array())$out['complete']=false;
+        return $out;
     }
     public function studentEmail(int $studentId):string{
         global $wpdb;

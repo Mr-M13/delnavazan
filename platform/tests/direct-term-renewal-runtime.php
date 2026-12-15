@@ -169,6 +169,11 @@ $sessions->close((int) $openSession->id, 'completed', 'provider_payment_confirme
 $caught = null;
 try { $releaseIntent(); } catch (\InvalidArgumentException $error) { $caught = $error; }
 dzn_dt_assert($caught !== null && $caught->getMessage() === 'direct_term_checkout_open', 'schedule release must be refused while the session is completed but unsettled');
+// Cancelling a lesson in the same completed-but-unsettled window must be refused too: dropping the
+// lesson now would shrink the fundable count after payment was already confirmed.
+$caught = null;
+try { $cancelIntent(); } catch (\InvalidArgumentException $error) { $caught = $error; }
+dzn_dt_assert($caught !== null && $caught->getMessage() === 'direct_term_checkout_open', 'lesson cancellation must be refused while the session is completed but unsettled');
 // A paid completion awaiting settlement must not mint a second Stripe session for the same obligation.
 wp_set_current_user($studentPrincipal);
 $caught = null;

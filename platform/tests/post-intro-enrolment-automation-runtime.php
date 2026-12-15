@@ -818,16 +818,16 @@ foreach (array(1, 2, 3, 4, 5, 6, 7) as $weekday) {
 // B2. A genuine occupant holds the promised anchor instead of aborting: the continuation still
 // prepares and invites payment, but its reservation is held `conflicted` (holding no capacity) and
 // surfaced for rescheduling until the weekly slot is free. The two one-off intros sit 60 minutes
-// apart (09:30 vs 10:30) so they never collide, while their next-weekly continuations overlap
-// (09:30–10:45 vs 10:30), producing the deterministic clash. A 26-hour delivery age keeps both
-// confirmations on the same past date so the weekly slots land on the same weekday regardless of
-// the runtime clock.
-$conflictABooking = $booking('conflict-a', 26, '09:30:00');
+// apart (21:00 vs 22:00, chosen clear of every other scenario's wall time) so they never collide,
+// while their next-weekly continuations overlap (21:00–22:15 vs 22:00), producing the deterministic
+// clash. A 26-hour delivery age keeps both confirmations on the same past date so the weekly slots
+// land on the same weekday regardless of the runtime clock.
+$conflictABooking = $booking('conflict-a', 26, '21:00:00');
 wp_set_current_user($teacherUser);
 $preparations->recordTeacherOutcome($conflictABooking['confirmation'], $teacherId, 'delivered', 'Synthetic conflict A');
 $conflictAPrep = $awaitPreparation(static fn () => $repository->preparationByBooking($conflictABooking['request']));
 dzn_pia_assert($conflictAPrep !== null && (string) $conflictAPrep->state === 'prepared', 'the first occupant continuation must prepare');
-$conflictBBooking = $booking('conflict-b', 26, '10:30:00');
+$conflictBBooking = $booking('conflict-b', 26, '22:00:00');
 $preparations->recordTeacherOutcome($conflictBBooking['confirmation'], $teacherId, 'delivered', 'Synthetic conflict B');
 $conflictBPrep = $awaitPreparation(static fn () => $repository->preparationByBooking($conflictBBooking['request']));
 dzn_pia_assert($conflictBPrep !== null && (string) $conflictBPrep->state === 'prepared', 'a genuine slot clash must still prepare and hold the anchor, got ' . (string) $conflictBPrep->state);

@@ -304,7 +304,24 @@ is optional strict parity. Docker is required only for the runtime suites.
   later-second attendance replay, a two-connection cancellation-first race that leaves no case,
   evidence, decision or command, attendance-source/claim labelling, exact-version evidence,
   two recordings for one lesson, recording permission,
-  cancellation-rollback and refused-reschedule evidence. The Academy dashboard shell's
+  cancellation-rollback and refused-reschedule evidence. The Phase 5 shared record diagnostics are
+  covered by `php platform/tests/record-diagnostics-contract.php` and
+  `php platform/tests/record-diagnostics-unit.php`: one strictly read-only Class/Term interface
+  opened with the exact record, summary-then-lazy sections, per-section and related-navigation
+  permissions, source-failure isolation as unavailable (never false empty or healthy), a
+  signed/normalised Inspect context, a server-rebuilt Markdown report, historical expected-vs-actual
+  evidence kept as recorded, and the synthetic Term #7 fixture. That fixture proves four lesson
+  records with one applicable schedule version despite the canonical pointer being unset (the
+  expected canonical shape, not a missing schedule), the session-2 request selecting canonical
+  sequence 4, protected interval 2 occupying the session-4 date, the all-12-recurring-dates claim
+  contradicted by the state, and the failed attempt, retry blocker, verified cleanup and recovery as
+  separate facts: the incident snapshot has a verified cleanup and an unverified recovery, and a
+  recovered variant verifies recovery only when current state proves it (recovery is never inferred
+  from cleanup or from a claim).
+  `platform/runtime/bin/run-record-diagnostics-runtime.sh` runs the same fixture and the Class
+  delivery/attendance/notification reads against disposable MariaDB/WordPress inside the existing
+  required `Post-intro runtime lifecycle` check, including a finance-restricted permission state
+  and a term-only actor refused a class by constructed id. The Academy dashboard shell's
   clock is covered by `php platform/tests/admin-overview-dual-timezone-unit.php`: the saved Academy
   timezone policy is the dominant clock, the learner's own slot timezone is shown beneath it, and an
   unsaved or invalid policy never becomes the policy default. One resolver, `AcademyClock`, is the

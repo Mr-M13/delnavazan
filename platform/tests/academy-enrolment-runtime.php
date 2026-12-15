@@ -47,6 +47,9 @@ use Delnavazan\Platform\Core\Application\CanonicalLessonScheduleValidator;
 use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalLessonAuthorityRepository;
 use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalLessonScheduleRepository;
 use Delnavazan\Platform\Core\Application\CanonicalLessonScheduleService;
+use Delnavazan\Platform\Core\Application\Diagnostics\WorkerHealthService;
+use Delnavazan\Platform\Core\Application\PortalNotificationRecorder;
+use Delnavazan\Platform\Integrations\PostIntroActivationWorker;
 
 global $wpdb;
 $p = $wpdb->prefix . 'dzn_';
@@ -928,5 +931,91 @@ dzn_enrolment_assert($refused !== null, 'A conflicting replacement must be refus
 dzn_enrolment_assert((string) $wpdb->get_var($wpdb->prepare("SELECT lifecycle_state FROM {$p}lessons WHERE id=%d", $l11)) === 'authorised', 'A refused replacement must leave the lesson authorised');
 dzn_enrolment_assert((int) $wpdb->get_var($wpdb->prepare("SELECT applicable_slot FROM {$p}canonical_lesson_schedule_versions WHERE id=%d", (int) $s11['id'])) === 1, 'A refused replacement must leave the original version applicable');
 dzn_enrolment_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_versions WHERE lesson_id=%d", $l11)) === $beforeVersions, 'A refused replacement must not create a replacement version');
+
+// ---------------------------------------------------------------------------
+// Worker health pending probes against seeded MariaDB lifecycle rows.
+// ---------------------------------------------------------------------------
+$wpdb->query("DELETE FROM {$p}post_intro_activation_jobs");
+$wpdb->query("DELETE FROM {$p}direct_term_activation_jobs");
+$seedActivation = static function (string $table, array $row) use ($wpdb, $p): void {
+    $defaults = array(
+        'uid' => dzn_enrolment_uid('worker-health-' . $table . '-' . $row['state'] . '-' . random_int(1, PHP_INT_MAX)),
+        'attempt_count' => 0,
+        'next_attempt_at' => null,
+        'lease_token_digest' => null,
+        'lease_expires_at' => null,
+        'last_error_code' => null,
+        'last_error_detail' => null,
+        'completed_at' => null,
+        'updated_at' => $row['created_at'],
+    );
+    if ($table === 'post_intro_activation_jobs') {
+        $defaults['preparation_id'] = 900000 + random_int(1, 99999);
+        $defaults['checkpoint'] = null;
+        $defaults['entitlement_id'] = null;
+    } else {
+        $defaults['term_id'] = 900000 + random_int(1, 99999);
+        $defaults['entitlement_id'] = 900000 + random_int(1, 99999);
+    }
+    $data = array_merge($defaults, $row);
+    if ($wpdb->insert($p . $table, $data) === false) throw new RuntimeException('worker health seed failed for ' . $table . ': ' . $wpdb->last_error);
+};
+$oldestPost = gmdate('Y-m-d H:i:s', $nowTs - 7200);
+$midPost = gmdate('Y-m-d H:i:s', $nowTs - 3600);
+$recentPost = gmdate('Y-m-d H:i:s', $nowTs - 600);
+$futureLease = gmdate('Y-m-d H:i:s', $nowTs + 3600);
+foreach (array(
+    array('state' => 'queued', 'created_at' => $oldestPost, 'lease_expires_at' => null),
+    array('state' => 'retryable', 'created_at' => $midPost, 'lease_expires_at' => null),
+    array('state' => 'running', 'created_at' => $recentPost, 'lease_expires_at' => $midPost),
+    array('state' => 'running', 'created_at' => $recentPost, 'lease_expires_at' => $futureLease),
+    array('state' => 'pending', 'created_at' => $oldestPost, 'lease_expires_at' => null),
+    array('state' => 'scheduled', 'created_at' => $oldestPost, 'lease_expires_at' => null),
+    array('state' => 'retry', 'created_at' => $oldestPost, 'lease_expires_at' => null),
+    array('state' => 'completed', 'created_at' => $oldestPost, 'lease_expires_at' => null),
+    array('state' => 'failed', 'created_at' => $oldestPost, 'lease_expires_at' => null),
+) as $index => $row) {
+    $seedActivation('post_intro_activation_jobs', $row + array('purchase_id' => 910000 + $index, 'offer_id' => 920000 + $index));
+}
+$oldestDirect = gmdate('Y-m-d H:i:s', $nowTs - 9000);
+$midDirect = gmdate('Y-m-d H:i:s', $nowTs - 5000);
+foreach (array(
+    array('state' => 'retryable', 'created_at' => $oldestDirect, 'lease_expires_at' => null),
+    array('state' => 'running', 'created_at' => $midDirect, 'lease_expires_at' => $midDirect),
+    array('state' => 'running', 'created_at' => $midDirect, 'lease_expires_at' => $futureLease),
+    array('state' => 'queued', 'created_at' => $midDirect, 'lease_expires_at' => null),
+    array('state' => 'pending', 'created_at' => $oldestDirect, 'lease_expires_at' => null),
+    array('state' => 'failed', 'created_at' => $oldestDirect, 'lease_expires_at' => null),
+) as $index => $row) {
+    $seedActivation('direct_term_activation_jobs', $row + array('purchase_id' => 930000 + $index, 'offer_id' => 940000 + $index));
+}
+$postProbe = WorkerHealthService::pendingPostIntroJobs();
+$directProbe = WorkerHealthService::pendingDirectTermJobs();
+dzn_enrolment_assert($postProbe === array(3, $oldestPost, false), 'Post-intro pending probe must count queued, retryable and expired running jobs from real MariaDB rows');
+dzn_enrolment_assert($directProbe === array(3, $oldestDirect, false), 'Direct-term pending probe must count queued, retryable and expired running jobs from real MariaDB rows');
+$postInventory = null;
+foreach ((new WorkerHealthService())->inventory($nowTs) as $row) {
+    if ($row['hook'] === PostIntroActivationWorker::HOOK) $postInventory = $row;
+}
+dzn_enrolment_assert($postInventory !== null && $postInventory['pending_count'] === 3 && $postInventory['oldest_pending_at'] === $oldestPost, 'Worker inventory must expose the seeded post-intro pending count and oldest timestamp');
+$jobsCategory = (new \Delnavazan\Platform\Core\Application\Diagnostics\DiagnosticRegistry())->category('jobs');
+$jobChecks = array_column($jobsCategory['checks'], null, 'id');
+dzn_enrolment_assert(str_contains((string) ($jobChecks['jobs.post_intro']['detail'] ?? ''), '3 pending post-intro activation job(s)') && str_contains((string) ($jobChecks['jobs.post_intro']['detail'] ?? ''), $oldestPost), 'Post-intro diagnostic check must report the seeded lifecycle-based pending count and oldest timestamp');
+
+$cron = function_exists('_get_cron_array') ? _get_cron_array() : array();
+$scheduledRecurring = array();
+foreach ((array) $cron as $events) {
+    foreach ((array) $events as $hook => $entries) {
+        if (!is_string($hook) || !str_starts_with($hook, 'dzn_')) continue;
+        foreach ((array) $entries as $entry) {
+            if (!empty($entry['schedule'])) { $scheduledRecurring[] = $hook; break; }
+        }
+    }
+}
+$definedHooks = array_column(WorkerHealthService::definitions(), 'hook');
+$missingScheduled = array_values(array_diff(array_unique($scheduledRecurring), $definedHooks));
+dzn_enrolment_assert($missingScheduled === array(), 'Worker inventory must cover every recurring dzn hook actually scheduled by the plugin: ' . implode(', ', $missingScheduled));
+dzn_enrolment_assert(in_array(PortalNotificationRecorder::RETENTION_HOOK, $definedHooks, true), 'Portal notification retention must be in the worker inventory');
+dzn_enrolment_assert(count($definedHooks) >= 30, 'Worker inventory must cover every active recurring hook');
 
 echo "Academy enrolment runtime passed\n";

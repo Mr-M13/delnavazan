@@ -389,10 +389,11 @@ final class DiagnosticRegistry {
 
     private function checkPostIntro(): array {
         $failed = $this->int("SELECT COUNT(*) FROM {$this->p()}post_intro_activation_jobs WHERE state='failed'");
-        $pending = $this->int("SELECT COUNT(*) FROM {$this->p()}post_intro_activation_jobs WHERE state IN ('pending','scheduled','retry')");
+        [$pending, , $truncated] = WorkerHealthService::pendingPostIntroJobs();
+        $label = $pending . ($truncated ? '+' : '');
         return $failed > 0
-            ? array('state' => 'degraded', 'detail' => $failed . ' post-intro activation job(s) failed; ' . $pending . ' pending.', 'technical_code' => 'post_intro_failed', 'related' => array('page=dzn-post-intro'))
-            : array('state' => 'healthy', 'detail' => $pending . ' post-intro activation job(s) are pending; no terminal failure.', 'technical_code' => 'post_intro_progressing');
+            ? array('state' => 'degraded', 'detail' => $failed . ' post-intro activation job(s) failed; ' . $label . ' pending.', 'technical_code' => 'post_intro_failed', 'related' => array('page=dzn-post-intro'))
+            : array('state' => 'healthy', 'detail' => $label . ' post-intro activation job(s) are pending; no terminal failure.', 'technical_code' => 'post_intro_progressing');
     }
 
     private function checkClassSchedules(): array {
@@ -581,7 +582,7 @@ final class DiagnosticRegistry {
 
     private function checkConsentJobs(): array {
         $failed = $this->int("SELECT COUNT(*) FROM {$this->p()}consent_processing_jobs WHERE state='failed'");
-        $pending = $this->int("SELECT COUNT(*) FROM {$this->p()}consent_processing_jobs WHERE state IN ('pending','leased','retry')");
+        $pending = $this->int("SELECT COUNT(*) FROM {$this->p()}consent_processing_jobs WHERE state='pending' OR (state='running' AND lease_expires_at IS NOT NULL AND lease_expires_at<=UTC_TIMESTAMP())");
         return $failed > 0
             ? array('state' => 'degraded', 'detail' => $failed . ' consent job(s) failed; ' . $pending . ' pending.', 'technical_code' => 'consent_jobs_failed', 'related' => array('page=dzn-policies'))
             : array('state' => 'healthy', 'detail' => $pending . ' consent job(s) are pending; no terminal failure.', 'technical_code' => 'consent_jobs_progressing');
@@ -661,9 +662,8 @@ final class DiagnosticRegistry {
     }
 
     private function checkPostIntroQueue(): array {
-        $pending = $this->int("SELECT COUNT(*) FROM {$this->p()}post_intro_activation_jobs WHERE state IN ('pending','scheduled','retry')");
-        $oldest = $this->value("SELECT MIN(created_at) FROM {$this->p()}post_intro_activation_jobs WHERE state IN ('pending','scheduled','retry')");
-        return array('state' => 'healthy', 'detail' => $pending . ' pending post-intro activation job(s)' . ($oldest ? '; oldest ' . $oldest . ' UTC' : '') . '.', 'technical_code' => 'post_intro_queue_readable');
+        [$pending, $oldest, $truncated] = WorkerHealthService::pendingPostIntroJobs();
+        return array('state' => 'healthy', 'detail' => $pending . ($truncated ? '+' : '') . ' pending post-intro activation job(s)' . ($oldest ? '; oldest ' . $oldest . ' UTC' : '') . '.', 'technical_code' => 'post_intro_queue_readable');
     }
 
     private function checkWorkers(): array {
@@ -683,19 +683,21 @@ final class DiagnosticRegistry {
         }
         $problems = array();
         $reasons = array(
-            'failed' => 'last attempt did not complete',
+            'failed' => 'worker failure recorded',
+            'missing_schedule' => 'required worker has no schedule',
             'overdue' => 'overdue',
             'stale' => 'stale',
-            'unscheduled' => 'no next run scheduled',
             'unknown' => 'unreadable evidence',
         );
         foreach ($reasons as $state => $label) {
             if ((int) ($summary[$state] ?? 0) > 0) $problems[] = (int) $summary[$state] . ' ' . $label;
         }
         if ((int) ($summary['pending_unreadable'] ?? 0) > 0) $problems[] = (int) $summary['pending_unreadable'] . ' pending queue read(s) unavailable';
+        if ((int) ($summary['pending_truncated'] ?? 0) > 0) $problems[] = (int) $summary['pending_truncated'] . ' pending queue sample(s) truncated at ' . WorkerHealthService::PENDING_ROW_LIMIT;
         if ($problems !== array()) {
             $attentionIds = (array) $summary['attention_ids'];
             if ((int) ($summary['pending_unreadable'] ?? 0) > 0) $attentionIds = array_values(array_unique(array_merge($attentionIds, (array) $summary['pending_unreadable_ids'])));
+            if ((int) ($summary['pending_truncated'] ?? 0) > 0) $attentionIds = array_values(array_unique(array_merge($attentionIds, (array) $summary['pending_truncated_ids'])));
             return array(
                 'state' => 'degraded',
                 'detail' => $problems[0] . '; worker health needs attention: ' . $ids($attentionIds) . '.',
@@ -707,7 +709,7 @@ final class DiagnosticRegistry {
         $running = (int) ($summary['running'] ?? 0);
         if ($healthy + $running > 0) {
             $detail = $healthy . ' healthy, ' . $running . ' running, ' . (int) ($summary['awaiting_first_run'] ?? 0)
-                . ' awaiting first run, ' . (int) ($summary['not_scheduled'] ?? 0) . ' not scheduled; '
+                . ' awaiting first run, ' . (int) ($summary['disabled'] ?? 0) . ' intentionally disabled; '
                 . (int) ($summary['total_pending'] ?? 0) . ' pending queue item(s)';
             if (!empty($summary['oldest_pending_at'])) $detail .= '; oldest ' . $summary['oldest_pending_at'] . ' UTC';
             return array('state' => 'healthy', 'detail' => $detail . '.', 'technical_code' => 'worker_health_recorded');

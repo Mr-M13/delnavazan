@@ -110,7 +110,7 @@ Legend: ✅ verified complete · 🟡 implemented, unverified · 🟠 partial ·
 | ID | Requirement | Status | Evidence | Missing verification | Action |
 | --- | --- | --- | --- | --- | --- |
 | BK-01 | Atomic introduction rebooking | ✅ | #1102 (`b8a0973b`) merged the atomic rebook; `academy-intro-management-*` contracts and the disposable `Academy rebook runtime` job cover it | — | none; coordinate further schedule work with Academy dashboard owners |
-| BK-02 | Atomic class cancellation | 🟡 | #1108 (`7069c3df`): `cancelClass()` requires a positive `schedule_version_id` (`stale_schedule_version`), then releases and cancels inside one transaction via `releaseWithinTransaction()` / `cancelWithinTransaction()`; failure rolls back | the MariaDB transaction path is covered by source contracts; no local Docker or dedicated runtime proof, so the owner still keeps this open | **owner-listed open follow-up:** verify the transaction path under runtime/concurrency evidence before closing |
+| BK-02 | Atomic class cancellation | 🟠 | #1108 (`7069c3df`) implements one release/cancel transaction and stale-version refusal, **but the idempotency key `'academy-class-cancel:'.$lessonId.':'.get_current_user_id()` omits `scheduleVersionId`, reason and note**, so a retry with changed inputs can replay the first result instead of executing the requested cancellation | confirmed idempotent-retry defect; MariaDB path lacks dedicated runtime/concurrency proof | **corrective work:** include the schedule version and request payload in the idempotency contract (or validate replayed payload), add a runtime regression for same-actor retries with changed inputs, and verify the transaction path before closing |
 | BK-03 | Schedule-version validation | ✅ | #1108: cancel now refuses a missing, zero or stale version with the same `stale_schedule_version` code `rescheduleClass` uses | — | none |
 | BK-04 | Acceptance survives provisioning failure | 🟡 | #550 shipped; acceptance is durable in the confirmation row | end-to-end runtime proof | rely on `Post-intro runtime lifecycle` job |
 | BK-05 | Calendar revision ordering on reschedule | 🟡 | contract documented in AGENTS.md; runtime suite covers two reschedules | — | none unless CI shows drift |
@@ -152,11 +152,11 @@ Legend: ✅ verified complete · 🟡 implemented, unverified · 🟠 partial ·
 
 | ID | Requirement | Status | Evidence | Missing verification | Action |
 | --- | --- | --- | --- | --- | --- |
-| OPS-01 | Worker inventory with health evidence | 🟡 | current Phase 3 PR adds `WorkerHealthService`: every recurring worker hook (29) has cadence, next schedule, last success/start/failure, duration, last error code and pending count/oldest pending for main queues; per-hook non-autoloaded option evidence, shutdown interruption accounting, stalled/overdue/stale/unscheduled states, no migration; unit and contract tests added to `PHP source contracts` | required CI on the new head and independent review are pending; no live host walkthrough yet | merge after review; validate on production diagnostics after release |
-| OPS-02 | Consolidate health into existing diagnostics | 🟡 | current Phase 3 PR adds `jobs.workers` to `DiagnosticRegistry` using `WorkerHealthService::summary()`: healthy/degraded/failed/not_configured states, stalled worker failure, attention identifiers, oldest pending summary, unreadable queue degradation; `diagnostic-registry-unit.php` plus worker health unit/contract added to `PHP source contracts` | required CI on the new head and independent review are pending; no UI/browser walkthrough yet | merge after review; verify Settings → Diagnostics on release |
+| OPS-01 | Worker inventory with health evidence | 🟡 | current Phase 3 PR adds `WorkerHealthService`: all 30 recurring plugin hooks (including `dzn_portal_notification_retention`) have cadence, next schedule, last success/start/failure, callback-completion time, duration, error code and bounded pending count/oldest pending for main queues; per-hook non-autoloaded option evidence with database advisory lock; per-invocation tokens/active runs preserve overlapping completions and interruptions; controlled failure signals distinguish returned callbacks from worker failure; required missing schedules and intentionally disabled optional workers are distinct; no migration; seeded MariaDB pending/cron coverage added to existing `academy-enrolment-runtime.php`; unit/contract tests exist locally | required CI on the new head and independent review are pending; explicit unit/contract gating and AGENTS.md update are split into a separate governance PR per AGENTS.md §1.1/§6; no live host walkthrough yet | merge code after review; open dedicated governance PR to gate the new tests; validate on production diagnostics after release |
+| OPS-02 | Consolidate health into existing diagnostics | 🟡 | current Phase 3 PR adds `jobs.workers` to `DiagnosticRegistry` using `WorkerHealthService::summary()`: healthy/degraded/failed/not_configured states, stalled worker failure, missing-schedule/worker-failure attention, pending truncation and unreadable-queue degradation; `jobs.post_intro` and consent queue checks align with repository lifecycles and bounded reads; `diagnostic-registry-unit.php` and worker health unit/contract tests exist locally | required CI on the new head and independent review are pending; unit/contract gating is split into the dedicated governance PR; no UI/browser walkthrough yet | merge code after review; gate tests via governance PR; verify Settings → Diagnostics on release |
 | OPS-03 | Unified recovery workspace | 🟠 | Needs Attention + `post-intro-attention-unit.php`, coordination command centre | no single cross-domain projection | Phase 3 |
 | OPS-04 | Portal partial-failure visibility | ✅ | #1086, #1096, #1098; `PortalAuthenticatedReadService` per-row resilience | — | none |
-| OPS-05 | Playback resource bounds | 🟡 | #1112 (`06b47057`): `AccessLog` rotates to one `.1` file under `flock` and `summary()` reads only a bounded tail of the current and rotated files; `SessionStore::maintenance()` is non-blocking, throttled and bounded, sweeps expired tickets and prunes replay markers only after `exp + CLOCK_SKEW`; deployed in `948337bb` (run 49133395887) | the PHP built-in server is per-request, so the throttle was exercised in-process rather than across server workers; no live OVH host run | **owner-listed open follow-up:** verify on the live host before closing |
+| OPS-05 | Playback resource bounds | 🟠 | #1112 (`06b47057`) added `AccessLog` rotation/bounded summary and throttled maintenance, **but confirmed defects remain in the separate playback gateway:** `SessionStore::recordJti()` creates the marker with `fopen('x')` then writes it non-atomically while `pruneJti()` deletes unreadable/partial marker files, so concurrent maintenance can remove an in-flight replay marker; `sweep()` and `pruneJti()` call `glob()` over the entire directory before applying `sweep_limit`, so cleanup work is not bounded by directory size | replay-marker concurrency and cleanup-bound defects remain; the playback gateway is deployed separately and WordPress deploy run 49510662271 does **not** verify its deployment; no live gateway host run | **owner-listed corrective work:** make replay-marker write/read/cleanup atomic and prune without full-directory `glob()`, add concurrency/cleanup-bound tests, and verify the separate gateway deployment/run before closing |
 
 ### 3.8 State consistency and technical debt
 
@@ -193,8 +193,9 @@ Legend: ✅ verified complete · 🟡 implemented, unverified · 🟠 partial ·
    `AcademyClassCommandService::cancelClass()` skips `CanonicalLessonScheduleService::release()`
    when `$scheduleVersionId <= 0` and still cancels the lesson, leaving the occurrence and the
    cancellation in different states.
-   **Implementation merged as #1108 (one release/cancel/rollback transaction); owner keeps the
-   runtime-verification follow-up open.**
+   **Implementation merged as #1108 (one release/cancel/rollback transaction), but the idempotency
+   key omits schedule version/reason/note (confirmed idempotent-retry defect) and runtime proof
+   remains open; BK-02 stays open for corrective work.**
 4. **SEC-06 — unbounded People CSV import.**
    `PeopleDirectoryController::csvText()` reads the uploaded file whole and accepts an unbounded
    pasted body; there is no byte limit before parsing (the finance ledger importer already caps at
@@ -203,8 +204,9 @@ Legend: ✅ verified complete · 🟡 implemented, unverified · 🟠 partial ·
 5. **OPS-05 — unbounded playback access log.**
    `AccessLog` appends forever and `summary()` reads the entire file for every metrics scrape;
    there is no rotation or cap.
-   **Implementation merged as #1112 (bounded rotation/summary plus throttled ticket and replay-marker
-   maintenance), deployed in `948337bb`; owner keeps the live-host follow-up open.**
+   **Implementation merged as #1112, but replay-marker concurrency and full-directory `glob()`
+   cleanup bounds remain defective; the separate playback gateway is not deployed/verified by the
+   WordPress deploy, so OPS-05 stays open for corrective work and gateway verification.**
 6. **STATE-01 — four competing term-progress calculations** (documented in
    `docs/engineering/ACADEMY-DASHBOARD-PHASE1-ARCHITECTURE-MAP-20261212.md`, line 236). Presentation
    can disagree with entitlement.
@@ -227,11 +229,11 @@ Legend: ✅ verified complete · 🟡 implemented, unverified · 🟠 partial ·
 | --- | --- | --- |
 | 1 | This register; preservation of the dirty notification work; evidence baseline | `docs/programme-register-20261214` (this PR) |
 | 2A | NOT-01 fix + transport regression matrix (port the preserved work; do not re-add merged backfill hunks) | **#1107** merged |
-| 2B | BK-02/BK-03 atomic class cancellation (coordinate with #1102 for BK-01) | **#1108** merged; **#1102** merged BK-01 (`b8a0973b`); BK-02 remains owner-open for runtime verification |
+| 2B | BK-02/BK-03 atomic class cancellation (coordinate with #1102 for BK-01) | **#1108** merged; **#1102** merged BK-01 (`b8a0973b`); BK-02 stays open for idempotent-retry corrective work and runtime verification |
 | 2C–2E | Provisioning, attendance and payment verification; only confirmed gaps | **#1115** superseded/corrected by **#1119** (`54c54da`, deployed; migration 097/schema 62) for ATT-01; BK-04/BK-06, NOT-02 (and owner-open NOT-01 verification) and PAY-01/02 remain |
 | 2F | SEC-03/05/06 focused hardening; Actions pinning as a separate governance PR | #1109 (SEC-06) and #1113 (SEC-05) merged; SEC-03 page CSP and SEC-07 pinning remain; SEC-08 reviewed as deliberate fail-open |
-| 3 | Worker health inventory + diagnostics extension + recovery projection | OPS-01/OPS-02 in the current `reliability/worker-health-20261215` PR (pending CI/review); OPS-03 not started |
-| 4 | STATE-01 canonical progress; OPS-05 playback bounds; DEBT inventory | **#1112** merged (OPS-05); STATE-01 and DEBT remain |
+| 3 | Worker health inventory + diagnostics extension + recovery projection | OPS-01/OPS-02 in the current `reliability/worker-health-20261215` PR (revised head pending CI/review; governance workflow/AGENTS split out); OPS-03 not started |
+| 4 | STATE-01 canonical progress; OPS-05 playback bounds; DEBT inventory | **#1112** merged but OPS-05 stays open for replay-marker concurrency, cleanup-bound and separate gateway verification; STATE-01 and DEBT remain |
 | 5 | Cross-domain regression, failure injection, release report | release PR + deploy |
 
 Ordering is by risk, not by the original list. #1102 owns BK-01; this programme must not open a
@@ -248,8 +250,9 @@ competing rebook branch.
 - **#1102:** merged as `b8a0973b` on 2026-12-13 (BK-01 atomic rebook); no longer waiting for review.
   Coordinate further schedule-authority changes with the Academy dashboard owners.
 - **Owner-listed open items:** OPS-05, NOT-01, NOT-02 and BK-02 remain open even where partial
-  implementation is merged; record the missing runtime/provider/host verification rather than
-  marking them complete.
+  implementation is merged; BK-02 still carries the idempotent-retry defect and OPS-05 still carries
+  replay-marker concurrency/cleanup-bound defects plus separate playback-gateway deployment
+  verification. Record corrective work and missing verification rather than marking them complete.
 - **Release gate ordering:** dispatch the canonical deploy only after the push-triggered PR runtime
   gate run for the exact merge SHA has succeeded. A dispatch before that run completes fails the
   validated-commit gate (observed on run 49128369386; the retry after gate 49128344104 succeeded as
@@ -300,16 +303,18 @@ Remaining confirmed or partial work, in priority order:
 | Work item | Evidence | Status |
 | --- | --- | --- |
 | Baseline reconciliation | `origin/main` = `ffab8ac835d9`; production deploy run [49510662271](https://github.com/Mr-M13/delnavazan/actions/runs/49510662271) serves it (schema 62, smoke PASS); #1119 (`54c54da`) corrected ATT-01 and deployed via run 49486548821; #1102 (`b8a0973b`) merged BK-01 | verified |
-| OPS-01 worker inventory + health evidence | current PR adds `WorkerHealthService` (29 recurring workers, per-hook non-autoloaded options, cadence/schedule/last success/last failure/last duration/oldest pending, shutdown interruption, stalled/overdue/stale/unscheduled/unknown states, no migration); local native PHP 8.3.35 `worker-health-unit.php` and `worker-health-contract.php` pass; both added to `PHP source contracts` in `.github/workflows/pr-runtime-gate.yml` | IMPLEMENTED_UNVERIFIED — required CI and independent review pending |
-| OPS-02 diagnostics consolidation | current PR adds `jobs.workers` to `DiagnosticRegistry` with healthy/degraded/failed/not_configured mapping, stalled failure, attention identifiers, pending summary and unreadable-queue degradation; `diagnostic-registry-unit.php` added to `PHP source contracts` in the same workflow change | IMPLEMENTED_UNVERIFIED — required CI and independent review pending |
+| OPS-01 worker inventory + health evidence | revised PR adds `WorkerHealthService` (30 recurring plugin hooks incl. portal retention; per-hook locked options; per-invocation active runs and token-bound completion/interruption; callback completion separate from failure signals; required missing schedule vs intentionally disabled; bounded per-table pending row fetch aligned with repository lifecycles; no migration); existing `academy-enrolment-runtime.php` gains seeded MariaDB pending checks and actual-scheduled-hook coverage; local native PHP 8.3.35 `worker-health-unit.php`/`worker-health-contract.php` pass | IMPLEMENTED_UNVERIFIED — required CI and independent review pending; explicit unit/contract gate + AGENTS.md change split into a dedicated governance PR |
+| OPS-02 diagnostics consolidation | revised PR adds `jobs.workers` to `DiagnosticRegistry` with healthy/degraded/failed/not_configured mapping, stalled failure, missing-schedule/worker-failure attention, pending summary/truncation and unreadable-queue degradation; activation queue checks use the repository lifecycle and bounded probes | IMPLEMENTED_UNVERIFIED — required CI and independent review pending; governance gate split pending |
 | OPS-03 unified recovery workspace | not started; remains open | PARTIAL / not started |
 
-The workflow change in this PR adds only three PHP source-contract commands for the worker health
-surface (and updates AGENTS.md §2 in the same commit); it changes no required-check names, ruleset
-contexts, permissions or deployment workflow. The owner-listed items OPS-05, NOT-01/02, BK-02 and
-the remaining programme work stay open; this PR does not close them. Remaining next work after
-review/merge of OPS-01/02: OPS-03 unified recovery projection, then the owner-open verification items
-and the other Phase 2/4 gaps in the priority order above.
+The `.github/workflows/pr-runtime-gate.yml` and `AGENTS.md` §2 contract/gate changes were split out
+of the code PR per AGENTS.md §1.1/§6 into a dedicated governance PR; the code PR changes no workflow,
+required-check name, ruleset context, permission or deployment control. The runtime pending/cron
+checks ride an already-required runtime script. The owner-listed items OPS-05 (replay-marker
+concurrency, cleanup bound, separate gateway deployment), NOT-01/02, BK-02 (idempotent-retry defect)
+and OPS-03 remain open; this PR does not close them. Remaining next work after review/merge of
+OPS-01/02: OPS-03 unified recovery projection, BK-02/OPS-05 corrective fixes, and the other Phase
+2/4 gaps in priority order.
 
 No claim is made that the platform is defect-free, fully secure, or verified beyond these runs. The
 checkpoint covers the merged source, the required CI gates, and the recorded deploy; it does not

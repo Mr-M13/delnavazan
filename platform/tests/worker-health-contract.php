@@ -8,49 +8,89 @@ $serviceFile = $root . '/src/Core/Application/Diagnostics/WorkerHealthService.ph
 $registryFile = $root . '/src/Core/Application/Diagnostics/DiagnosticRegistry.php';
 $pluginFile = $root . '/delnavazan-platform.php';
 $migratorFile = $root . '/src/Core/Infrastructure/Migration/Migrator.php';
+$portalFile = $root . '/src/Core/Application/PortalNotificationRecorder.php';
 $fail(is_file($serviceFile), 'WorkerHealthService must exist');
 $service = (string) file_get_contents($serviceFile);
 $registry = (string) file_get_contents($registryFile);
 $plugin = (string) file_get_contents($pluginFile);
 $migrator = (string) file_get_contents($migratorFile);
+$portal = (string) file_get_contents($portalFile);
 
 $fail(str_contains($plugin, 'WorkerHealthService::register()'), 'Plugin bootstrap must register worker health instrumentation');
 $lastWorker = strpos($plugin, 'RenewalAutomationWorker::register()');
 $healthRegister = strpos($plugin, 'WorkerHealthService::register()');
 $fail($lastWorker !== false && $healthRegister !== false && $healthRegister > $lastWorker, 'Worker health must register after every recurring worker hook');
+$fail(str_contains($portal, "RETENTION_HOOK = 'dzn_portal_notification_retention'") && str_contains($portal, 'self::RETENTION_HOOK'), 'Portal notification retention must expose and schedule its hook constant');
 
 $fail(str_contains($registry, "'jobs.workers'"), 'Diagnostics registry must expose jobs.workers');
 $fail(str_contains($registry, 'checkWorkers'), 'Diagnostics registry must define checkWorkers');
+$fail(str_contains($registry, 'missing_schedule'), 'Diagnostics check must include missing required schedules in attention');
+$fail(str_contains($registry, 'pending_truncated'), 'Diagnostics check must expose bounded pending queue truncation');
+$fail(!str_contains($registry, "post_intro_activation_jobs WHERE state IN ('pending','scheduled','retry')"), 'Post-intro queue check must not use the retired legacy states');
 $fail(str_contains($registry, "'Scheduled workers report recent execution and bounded pending work.'"), 'Worker check must carry its operator description');
 
-$expected = array(
-    'RecordingReconciliationWorker::HOOK', 'ConsentLifecycleWorker::CRON_HOOK', 'AttendanceEscalationWorker::CRON_HOOK',
-    'TeacherInvitationDeliveryWorker::HOOK', 'NotificationWorkerBootstrap::HOOK', 'LessonRescheduleWorker::HOOK',
-    'BookingCalendarProjectionWorker::HOOK', 'WhatsAppBookingGroupWorker::HOOK', 'ChatGptAdsConversionWorker::HOOK',
-    'BookingStudentNotificationWorker::HOOK', 'BookingAllocationWorker::HOOK', 'BookingAllocationNotificationWorker::HOOK',
-    'IntroPaymentExpiryWorker::HOOK', 'BookingCancellationRetractionWorker::HOOK', 'GoogleWorkspaceWorker::HOOK',
-    'GoogleCalendarProjectionWorker::HOOK', 'PostIntroActivationWorker::HOOK', 'DirectTermActivationWorker::HOOK',
-    'LessonCompletionAutomationWorker::HOOK', 'IntroCompletionDeadlineWorker::HOOK', 'LessonReminderWorker::HOOK',
-    'IntroReminderWorker::HOOK', 'RenewalReminderWorker::HOOK', 'PostIntroSurveyWorker::HOOK',
-    'TeacherStatementEmailWorker::HOOK', 'TeacherStatementScheduleService::HOOK', 'FinanceNotificationService::HOOK',
-    'FinanceOutboxIntentDispositionService::HOOK', 'RenewalAutomationWorker::HOOK',
-);
-foreach ($expected as $constant) {
-    $fail(str_contains($service, $constant), 'Worker inventory is missing scheduled hook ' . $constant);
-}
-$fail(!str_contains($service, 'DISPATCH_HOOK'), 'One-off event hooks must not be misrepresented as recurring workers');
-$fail(substr_count($service, "'pending' => array(self::class") >= 9, 'Main queues must expose pending aggregates and oldest pending work');
+spl_autoload_register(static function (string $class) use ($root): void {
+    $prefix = 'Delnavazan\\Platform\\';
+    if (!str_starts_with($class, $prefix)) return;
+    $file = $root . '/src/' . str_replace('\\', '/', substr($class, strlen($prefix))) . '.php';
+    if (is_readable($file)) require_once $file;
+});
+require_once $serviceFile;
+$definitions = \Delnavazan\Platform\Core\Application\Diagnostics\WorkerHealthService::definitions();
+$definedHooks = array_column($definitions, 'hook');
 
+/* Every recurring hook scheduled by a class actually registered in the plugin must be covered. */
+preg_match_all('/([A-Za-z0-9_\\\\]+)::register\(\)/', $plugin, $registrations);
+$scheduledHooks = array();
+foreach (array_unique($registrations[1]) as $class) {
+    $prefix = 'Delnavazan\\Platform\\';
+    if (!str_starts_with($class, $prefix)) continue;
+    $file = $root . '/src/' . str_replace('\\', '/', substr($class, strlen($prefix))) . '.php';
+    if (!is_readable($file)) continue;
+    $source = (string) file_get_contents($file);
+    if (!str_contains($source, 'wp_schedule_event')) continue;
+    preg_match_all('/const\s+([A-Z0-9_]+)\s*=\s*\'([^\']+)\'/i', $source, $constants, PREG_SET_ORDER);
+    $byName = array();
+    foreach ($constants as $constant) $byName[strtoupper($constant[1])] = $constant[2];
+    foreach (array('HOOK', 'CRON_HOOK', 'RETENTION_HOOK') as $name) {
+        if (isset($byName[$name])) $scheduledHooks[] = $byName[$name];
+    }
+    if (!isset($byName['HOOK']) && !isset($byName['CRON_HOOK']) && !isset($byName['RETENTION_HOOK'])) {
+        if (preg_match_all('/wp_schedule_event\s*\([^;]*?,\s*(?:self::[A-Z0-9_]+|\'[^\']+\')\s*,\s*\'([^\']+)\'/i', $source, $literal)) {
+            foreach ($literal[1] as $hook) $scheduledHooks[] = $hook;
+        }
+    }
+}
+$scheduledHooks = array_values(array_unique($scheduledHooks));
+sort($scheduledHooks);
+$definedSorted = array_values(array_unique($definedHooks));
+sort($definedSorted);
+$fail($scheduledHooks !== array(), 'Contract must discover recurring hooks from plugin-registered classes');
+$missingHooks = array_values(array_diff($scheduledHooks, $definedSorted));
+$extraHooks = array_values(array_diff($definedSorted, $scheduledHooks));
+$fail($missingHooks === array(), 'Worker inventory misses plugin-registered recurring hooks: ' . implode(', ', $missingHooks));
+$fail($extraHooks === array(), 'Worker inventory declares hooks not scheduled by plugin-registered classes: ' . implode(', ', $extraHooks));
+$fail(in_array('dzn_portal_notification_retention', $definedSorted, true), 'Portal notification retention must be in the inventory');
+foreach ($definitions as $definition) {
+    if (empty($definition['optional'])) continue;
+    $fail(is_callable($definition['enabled'] ?? null), 'Optional worker must declare its enablement condition: ' . $definition['hook']);
+}
+
+/* Overlap/finalization, failure signals, locking and bounded pending probes are required. */
+foreach (array('active_runs', 'last_callback_completed_at', 'last_worker_outcome', 'recordFailureSignal', 'GET_LOCK', 'RELEASE_LOCK') as $needle) {
+    $fail(str_contains($service, $needle), 'Worker health must implement concurrency/stage evidence: ' . $needle);
+}
+$fail(str_contains($service, 'dzn_lesson_reschedule_notification_failed') && str_contains($service, 'dzn_lesson_reschedule_calendar_failed'), 'Lesson reschedule failure signals must be wired');
+$fail(str_contains($service, 'missing_schedule') && str_contains($service, 'disabled'), 'Missing schedules must differ from intentionally disabled workers');
+$fail(str_contains($service, "state IN ('queued','retryable')") && str_contains($service, "state='running'") && str_contains($service, 'lease_expires_at<=UTC_TIMESTAMP()'), 'Activation probes must align with repository claim lifecycle');
+$fail(str_contains($service, 'PENDING_ROW_LIMIT') && str_contains($service, 'get_results') && str_contains($service, 'LIMIT {$limit}'), 'Pending probes must use bounded row fetches');
+$fail(!str_contains($service, 'SELECT COUNT(*)') && !str_contains($service, 'SELECT MIN(created_at)'), 'Pending probes must not run unbounded aggregate scans');
 $fail(!str_contains($service, 'wp_schedule_event') && !str_contains($service, 'wp_schedule_single_event'), 'Worker health must not add schedules or event hooks');
 $fail(!str_contains($migrator, 'WorkerHealth') && !str_contains($migrator, 'worker_health'), 'Worker health must not add a schema table or migration');
-$fail(!str_contains($service, 'SELECT *'), 'Worker health must use bounded aggregate reads only');
+$fail(!str_contains($service, 'SELECT *'), 'Worker health must use bounded reads only');
 $fail(!str_contains($service, 'shell_exec') && !str_contains($service, 'eval('), 'Worker health must not execute commands');
 foreach (array('message_body', 'access_token', 'phone_number', 'recipient_contact') as $forbidden) {
     $fail(!str_contains($service, $forbidden), 'Worker health must not read or expose sensitive data: ' . $forbidden);
 }
-$fail(str_contains($service, "'worker_interrupted'"), 'Interrupted execution must be recorded as failure evidence');
-$fail(str_contains($service, 'register_shutdown_function'), 'Uncaught worker failure must be finalised on shutdown');
-$fail(str_contains($service, 'pending_readable'), 'Pending read failure must be represented honestly');
-$fail(str_contains($registry, "worker_health_stalled") && str_contains($registry, "worker_health_attention"), 'Diagnostic check must distinguish stalled and attention states');
 
 echo "Worker health contract passed\n";

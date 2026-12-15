@@ -11,6 +11,8 @@ use Delnavazan\Platform\Portals\PortalNotificationInbox;
  * rolls back a lesson, booking, attendance or payment decision.
  */
 final class PortalNotificationRecorder {
+    public const RETENTION_HOOK = 'dzn_portal_notification_retention';
+
     public static function student(int $studentId,string $eventKey,string $sourceKind,int $sourceId,array $variables=array(),?string $linkUrl=null):?int{
         return self::record($eventKey,'student',$studentId,$sourceKind,$sourceId,$variables,$linkUrl);
     }
@@ -44,11 +46,11 @@ final class PortalNotificationRecorder {
         },10,7);
         // Retention is enforced by the row expiry and a bounded daily sweep; neither touches the
         // authoritative class, booking, attendance or payment history.
-        add_action('dzn_portal_notification_retention',static function():void{
+        add_action(self::RETENTION_HOOK,static function():void{
             try{(new PortalNotificationInbox())->prune();}catch(\Throwable $error){do_action('dzn_portal_notification_retention_failed',$error->getMessage());}
         });
         add_action('init',static function():void{
-            if(function_exists('wp_next_scheduled')&&!wp_next_scheduled('dzn_portal_notification_retention'))wp_schedule_event(time()+3600,'daily','dzn_portal_notification_retention');
+            if(function_exists('wp_next_scheduled')&&!wp_next_scheduled(self::RETENTION_HOOK))wp_schedule_event(time()+3600,'daily',self::RETENTION_HOOK);
         });
     }
 }

@@ -1,30 +1,163 @@
 <?php
 /**
- * Worker health inventory unit coverage without WordPress database or cron runtime.
- * Options, hooks, schedules and pending aggregates are deterministic in-memory fakes.
+ * Worker health inventory unit coverage without WordPress runtime.
+ * Options, locks, hooks, schedules and seeded queue rows are deterministic in-memory fakes.
  */
 $GLOBALS['dzn_w_health_options'] = array();
 $GLOBALS['dzn_w_health_actions'] = array();
 $GLOBALS['dzn_w_health_scheduled'] = array();
-$GLOBALS['dzn_w_health_shutdown'] = array();
+
+function dzn_wh_split_top(string $expr, string $operator): array {
+    $parts = array();
+    $depth = 0;
+    $quote = '';
+    $start = 0;
+    $length = strlen($expr);
+    $opLength = strlen($operator);
+    for ($i = 0; $i < $length; $i++) {
+        $char = $expr[$i];
+        if ($quote !== '') {
+            if ($char === $quote) $quote = '';
+            continue;
+        }
+        if ($char === "'" || $char === '"') { $quote = $char; continue; }
+        if ($char === '(') { $depth++; continue; }
+        if ($char === ')') { $depth--; continue; }
+        if ($depth === 0 && substr($expr, $i, $opLength) === $operator) {
+            $before = $i === 0 ? '' : $expr[$i - 1];
+            $after = $i + $opLength >= $length ? '' : $expr[$i + $opLength];
+            if (($before === ' ' || $before === ')') && ($after === ' ' || $after === '(')) {
+                $parts[] = trim(substr($expr, $start, $i - $start));
+                $i += $opLength - 1;
+                $start = $i + 1;
+            }
+        }
+    }
+    $parts[] = trim(substr($expr, $start));
+    return $parts;
+}
+
+function dzn_wh_outer_wraps(string $expr): bool {
+    if ($expr === '' || $expr[0] !== '(' || substr($expr, -1) !== ')') return false;
+    $depth = 0; $quote = '';
+    for ($i = 0, $length = strlen($expr); $i < $length; $i++) {
+        $char = $expr[$i];
+        if ($quote !== '') { if ($char === $quote) $quote = ''; continue; }
+        if ($char === "'" || $char === '"') { $quote = $char; continue; }
+        if ($char === '(') $depth++;
+        elseif ($char === ')') {
+            $depth--;
+            if ($depth === 0 && $i < $length - 1) return false;
+        }
+    }
+    return $depth === 0;
+}
+
+function dzn_wh_matches(string $expr, array $row, string $nowUtc): bool {
+    $expr = trim($expr);
+    while (dzn_wh_outer_wraps($expr)) $expr = trim(substr($expr, 1, -1));
+    $or = dzn_wh_split_top($expr, 'OR');
+    if (count($or) > 1) { foreach ($or as $part) if (dzn_wh_matches($part, $row, $nowUtc)) return true; return false; }
+    $and = dzn_wh_split_top($expr, 'AND');
+    if (count($and) > 1) { foreach ($and as $part) if (!dzn_wh_matches($part, $row, $nowUtc)) return false; return true; }
+    if (preg_match('/^([a-z0-9_]+)\s+IN\s*\((.*)\)$/is', $expr, $match)) {
+        preg_match_all("/'([^']*)'/", $match[2], $quoted);
+        return in_array((string) ($row[$match[1]] ?? ''), $quoted[1], true);
+    }
+    if (preg_match("/^([a-z0-9_]+)\s*=\s*'([^']*)'$/i", $expr, $match)) {
+        return (string) ($row[$match[1]] ?? '') === $match[2];
+    }
+    if (preg_match('/^([a-z0-9_]+)\s+IS\s+NOT\s+NULL$/i', $expr, $match)) {
+        return isset($row[$match[1]]) && $row[$match[1]] !== null && $row[$match[1]] !== '';
+    }
+    if (preg_match('/^([a-z0-9_]+)\s*<=\s*UTC_TIMESTAMP\(\)$/i', $expr, $match)) {
+        $value = $row[$match[1]] ?? null;
+        return $value !== null && $value !== '' && strcmp((string) $value, $nowUtc) <= 0;
+    }
+    if (preg_match("/^([a-z0-9_]+)\s*(<=|>=|<|>|=)\s*'([^']*)'$/i", $expr, $match)) {
+        $value = (string) ($row[$match[1]] ?? '');
+        return match ($match[2]) {
+            '<=' => strcmp($value, $match[3]) <= 0,
+            '>=' => strcmp($value, $match[3]) >= 0,
+            '<' => strcmp($value, $match[3]) < 0,
+            '>' => strcmp($value, $match[3]) > 0,
+            default => $value === $match[3],
+        };
+    }
+    return false;
+}
 
 final class DznWorkerHealthWpdb {
     public string $prefix = 'wp_';
     public string $last_error = '';
-    public array $counts = array();
-    public array $oldest = array();
+    public array $tables = array();
     public array $failTables = array();
-    public function prepare(string $sql, ...$args): string { return $sql; }
+    public array $throwTables = array();
+    public array $lockLog = array();
+    public bool $lockAvailable = true;
+    public function prepare(string $sql, ...$args): string {
+        foreach ($args as $arg) {
+            $replacement = is_int($arg) ? (string) $arg : "'" . str_replace("'", "''", (string) $arg) . "'";
+            $sql = preg_replace('/%[sd]/', $replacement, $sql, 1) ?? $sql;
+        }
+        return $sql;
+    }
+    private function tableName(string $sql): string {
+        if (preg_match('/FROM\s+([A-Za-z0-9_]+)/i', $sql, $match)) return $match[1];
+        return '';
+    }
+    private function failIfRequested(string $table): bool {
+        if (isset($this->failTables[$table]) || isset($this->failTables['*'])) {
+            $this->last_error = 'query_failed';
+            return true;
+        }
+        return false;
+    }
     public function get_var(string $sql) {
         $this->last_error = '';
-        $table = '';
-        if (preg_match('/FROM\s+([A-Za-z0-9_]+)/', $sql, $match)) $table = $match[1];
-        if (isset($this->failTables[$table])) {
-            $this->last_error = 'query_failed';
-            return null;
+        if (str_contains($sql, 'GET_LOCK')) {
+            $this->lockLog[] = 'acquire';
+            return $this->lockAvailable ? '1' : null;
         }
-        if (str_contains($sql, 'COUNT(*)')) return $this->counts[$table] ?? 0;
-        return $this->oldest[$table] ?? null;
+        if (str_contains($sql, 'RELEASE_LOCK')) {
+            $this->lockLog[] = 'release';
+            return '1';
+        }
+        $table = $this->tableName($sql);
+        if ($table === '') return null;
+        if ($this->failIfRequested($table)) return null;
+        $rows = $this->tables[$table] ?? array();
+        $where = '';
+        if (preg_match('/WHERE\s+(.+?)(?:\s+ORDER\s+BY|\s+GROUP\s+BY|\s+LIMIT|$)/is', $sql, $match)) $where = $match[1];
+        $now = gmdate('Y-m-d H:i:s');
+        $filtered = $where === '' ? $rows : array_values(array_filter($rows, static fn(array $row): bool => dzn_wh_matches($where, $row, $now)));
+        if (str_contains(strtoupper($sql), 'COUNT(*)')) return count($filtered);
+        if (str_contains(strtoupper($sql), 'MIN(CREATED_AT)')) {
+            $oldest = null;
+            foreach ($filtered as $row) {
+                $created = (string) ($row['created_at'] ?? '');
+                if ($created !== '' && ($oldest === null || strcmp($created, $oldest) < 0)) $oldest = $created;
+            }
+            return $oldest;
+        }
+        return null;
+    }
+    public function get_results(string $sql): array {
+        $this->last_error = '';
+        $table = $this->tableName($sql);
+        if ($table !== '' && isset($this->throwTables[$table])) throw new RuntimeException('simulated read failure for ' . $table);
+        if (!preg_match('/FROM\s+([A-Za-z0-9_]+)\s+WHERE\s+(.+?)\s+ORDER\s+BY\s+.+?\s+LIMIT\s+(\d+)\s*$/is', $sql, $match)) {
+            $this->last_error = 'query_failed';
+            return array();
+        }
+        $table = $match[1];
+        if ($this->failIfRequested($table)) return array();
+        $predicate = $match[2];
+        $limit = (int) $match[3];
+        $now = gmdate('Y-m-d H:i:s');
+        $rows = array_values(array_filter($this->tables[$table] ?? array(), static fn(array $row): bool => dzn_wh_matches($predicate, $row, $now)));
+        $rows = array_slice($rows, 0, $limit);
+        return array_map(static fn(array $row): object => (object) array('created_at' => (string) ($row['created_at'] ?? '')), $rows);
     }
 }
 $GLOBALS['wpdb'] = new DznWorkerHealthWpdb();
@@ -36,12 +169,21 @@ function update_option(string $key, $value, $autoload = null): bool {
     $GLOBALS['dzn_w_health_options'][$key] = $value;
     return true;
 }
+function wp_cache_delete(string $key, string $group = 'options'): bool { return true; }
 function add_action(string $hook, $callback, int $priority = 10, int $acceptedArgs = 1): void {
     $GLOBALS['dzn_w_health_actions'][$hook][$priority][] = $callback;
+}
+function do_action(string $hook, ...$args): void {
+    $entries = $GLOBALS['dzn_w_health_actions'][$hook] ?? array();
+    ksort($entries);
+    foreach ($entries as $callbacks) {
+        foreach ($callbacks as $callback) call_user_func_array($callback, $args);
+    }
 }
 function wp_next_scheduled(string $hook, array $args = array()) {
     return $GLOBALS['dzn_w_health_scheduled'][$hook] ?? false;
 }
+function wp_get_environment_type(): string { return 'local'; }
 function current_user_can(string $capability): bool {
     return in_array($capability, array('dzn_view_diagnostics', 'manage_options'), true);
 }
@@ -75,143 +217,323 @@ $reset = static function (?int $installedAt = null) use ($now): void {
     }
     if ($installedAt !== null) $GLOBALS['dzn_w_health_options'][WorkerHealthService::INSTALLED_OPTION] = $installedAt;
     $GLOBALS['dzn_w_health_scheduled'] = array();
-    $GLOBALS['dzn_w_health_shutdown'] = array();
-    $GLOBALS['wpdb']->counts = array();
-    $GLOBALS['wpdb']->oldest = array();
+    $GLOBALS['wpdb']->tables = array();
     $GLOBALS['wpdb']->failTables = array();
+    $GLOBALS['wpdb']->throwTables = array();
+    $GLOBALS['wpdb']->lockLog = array();
+    $GLOBALS['wpdb']->lockAvailable = true;
+};
+$scheduleRequired = static function (int $at) use ($now): void {
+    foreach (WorkerHealthService::definitions() as $definition) {
+        if (!empty($definition['optional'])) continue;
+        $GLOBALS['dzn_w_health_scheduled'][$definition['hook']] = $now + 60;
+    }
 };
 $postHook = \Delnavazan\Platform\Integrations\PostIntroActivationWorker::HOOK;
 $directHook = \Delnavazan\Platform\Integrations\DirectTermActivationWorker::HOOK;
 $consentHook = \Delnavazan\Platform\Core\Application\ConsentLifecycleWorker::CRON_HOOK;
+$lessonHook = \Delnavazan\Platform\Integrations\LessonRescheduleWorker::HOOK;
 
-/* Registration instruments every recurring definition with start and completion wrappers. */
+/* Registration instruments every recurring definition, failure signal and optional worker. */
 $GLOBALS['dzn_w_health_actions'] = array();
 WorkerHealthService::register();
 $definitions = WorkerHealthService::definitions();
-$fail(count($definitions) >= 29, 'Expected every recurring worker in the inventory');
+$fail(count($definitions) === 30, 'Expected all 30 recurring plugin worker hooks in the inventory');
+$hooks = array_column($definitions, 'hook');
+$fail(in_array(\Delnavazan\Platform\Core\Application\PortalNotificationRecorder::RETENTION_HOOK, $hooks, true), 'Portal notification retention hook must be covered');
 foreach ($definitions as $definition) {
     $hook = $definition['hook'];
     $fail(isset($GLOBALS['dzn_w_health_actions'][$hook][PHP_INT_MIN][0]), 'Missing start wrapper for ' . $hook);
     $fail(isset($GLOBALS['dzn_w_health_actions'][$hook][PHP_INT_MAX][0]), 'Missing completion wrapper for ' . $hook);
 }
+foreach (array('dzn_lesson_reschedule_notification_failed', 'dzn_lesson_reschedule_calendar_failed') as $failureAction) {
+    $fail(isset($GLOBALS['dzn_w_health_actions'][$failureAction][10][0]), 'Missing failure signal listener: ' . $failureAction);
+}
 $fail((int) get_option(WorkerHealthService::INSTALLED_OPTION, 0) > 0, 'Registration must record the monitoring baseline');
 
-/* Wrapper execution records a healthy completion with duration and per-hook isolation. */
+/* Wrapper execution records healthy completion, duration, callback evidence and per-hook isolation. */
 $reset($now - 1000);
-$GLOBALS['dzn_w_health_scheduled'][$postHook] = $now + 120;
+$scheduleRequired($now);
 $GLOBALS['dzn_w_health_actions'][$postHook][PHP_INT_MIN][0]();
 $running = $rowFor($postHook, time());
 $fail($running['state'] === 'running', 'Started hook must be running, not healthy');
 $GLOBALS['dzn_w_health_actions'][$postHook][PHP_INT_MAX][0]();
 $healthy = $rowFor($postHook, time());
 $fail($healthy['state'] === 'healthy', 'Completed hook must be healthy');
-$fail($healthy['last_success_at'] !== null && $healthy['duration_ms'] !== null, 'Healthy row must expose last success and duration');
-$fail(isset($GLOBALS['dzn_w_health_options']['dzn_worker_health_' . $postHook]), 'Health evidence must live in the hook option');
-$GLOBALS['dzn_w_health_scheduled'][$directHook] = $now + 120;
-WorkerHealthService::begin($directHook, $now - 4);
-WorkerHealthService::complete($directHook, $now);
+$fail($healthy['last_success_at'] !== null && $healthy['last_callback_completed_at'] !== null && $healthy['duration_ms'] !== null, 'Healthy row must expose last success, callback completion and duration');
+$fail($healthy['last_worker_outcome'] === 'success' && $healthy['last_error_code'] === '', 'Clean callback must have success worker outcome');
+$tokenA = WorkerHealthService::begin($directHook, $now - 4);
+WorkerHealthService::complete($directHook, $tokenA, $now);
 $postAfter = $rowFor($postHook, $now);
 $fail($postAfter['state'] === 'healthy' && $postAfter['last_success_at'] === $healthy['last_success_at'], 'One worker must not overwrite another worker record');
+$fail(count($GLOBALS['wpdb']->lockLog) >= 8 && count(array_filter($GLOBALS['wpdb']->lockLog, static fn(string $entry): bool => $entry === 'release')) >= 4, 'Evidence writes must acquire and release the hook lock');
 
 /* A shutdown before completion records an interrupted attempt, never a success. */
 $reset($now - 1000);
-$GLOBALS['dzn_w_health_scheduled'][$consentHook] = $now + 3600;
-WorkerHealthService::begin($consentHook, $now - 2);
-$token = (string) ($GLOBALS['dzn_w_health_options']['dzn_worker_health_' . $consentHook]['running_token'] ?? '');
-$fail($token !== '', 'Begin must issue a running token');
+$scheduleRequired($now);
+$token = WorkerHealthService::begin($consentHook, $now - 2);
 WorkerHealthService::interrupted($consentHook, $token, $now);
 $interrupted = $rowFor($consentHook, $now);
 $fail($interrupted['state'] === 'failed', 'Interrupted worker must be failed');
 $fail($interrupted['last_error_code'] === 'worker_interrupted', 'Interrupted worker must identify the error code');
 $fail($interrupted['consecutive_failures'] === 1, 'Interrupted worker must increment the failure streak');
 $fail($interrupted['last_success_at'] === null, 'Interrupted worker must not claim a success');
-WorkerHealthService::begin($consentHook, $now);
-WorkerHealthService::complete($consentHook, $now + 1);
+$token = WorkerHealthService::begin($consentHook, $now);
+WorkerHealthService::complete($consentHook, $token, $now + 1);
 $recovered = $rowFor($consentHook, $now + 2);
 $fail($recovered['state'] === 'healthy', 'A later completion must recover worker health');
-$fail($recovered['last_error_code'] === '' && $recovered['consecutive_failures'] === 0, 'Recovery must clear the failure streak');
+$fail($recovered['last_error_code'] === '' && $recovered['consecutive_failures'] === 0, 'Recovery must clear the active failure streak');
 $fail($recovered['last_failure_at'] !== null, 'Recovery must retain the earlier failure evidence');
 WorkerHealthService::interrupted($consentHook, $token, $now + 2);
 $stillHealthy = $rowFor($consentHook, $now + 2);
 $fail($stillHealthy['state'] === 'healthy', 'A stale shutdown callback must not fail a completed run');
 
-/* Running past the bound is stalled; stale success and overdue schedule are distinct. */
+/* Overlap: A starts, B starts, A completes, B is interrupted: failure stays visible and duration is A's. */
 $reset($now - 1000);
-$GLOBALS['dzn_w_health_scheduled'][$postHook] = $now + 120;
-WorkerHealthService::begin($postHook, $now - 1000);
+$scheduleRequired($now);
+$tokenA = WorkerHealthService::begin($postHook, $now - 100);
+$tokenB = WorkerHealthService::begin($postHook, $now - 50);
+$overlap = $rowFor($postHook, $now - 40);
+$fail($overlap['active_run_count'] === 2 && $overlap['state'] === 'running', 'Two overlapping invocations must remain separately active');
+WorkerHealthService::complete($postHook, $tokenA, $now - 10);
+$afterA = $rowFor($postHook, $now - 10);
+$fail($afterA['state'] === 'running' && $afterA['active_run_count'] === 1, 'Completing A must leave B active instead of reporting healthy');
+$fail($afterA['duration_ms'] === 90000, 'A duration must be measured from A start');
+WorkerHealthService::interrupted($postHook, $tokenB, $now - 45);
+$afterB = $rowFor($postHook, $now - 45);
+$fail($afterB['state'] === 'failed', 'Interruption of B must not be erased by A completion');
+$fail($afterB['last_failure_at'] !== null && $afterB['last_error_code'] === 'worker_interrupted', 'B interruption must record failure timestamp and code');
+$fail($afterB['duration_ms'] === 90000, 'B interruption must not rewrite A duration');
+$fail($afterB['last_success_at'] !== null, 'A historical success must remain visible with the B failure');
+$fail($afterB['active_run_count'] === 0 && $afterB['consecutive_failures'] === 1, 'All overlapping runs must finalize cleanly');
+
+/* Overlap completion order 1: B completes first, then A; final duration belongs to A. */
+$reset($now - 1000);
+$scheduleRequired($now);
+$tokenA = WorkerHealthService::begin($postHook, $now - 100);
+$tokenB = WorkerHealthService::begin($postHook, $now - 50);
+WorkerHealthService::complete($postHook, $tokenB, $now - 20);
+$afterB = $rowFor($postHook, $now - 20);
+$fail($afterB['state'] === 'running' && $afterB['active_run_count'] === 1 && $afterB['duration_ms'] === 30000, 'B completion must keep A active with B duration');
+WorkerHealthService::complete($postHook, $tokenA, $now);
+$afterBoth = $rowFor($postHook, $now);
+$fail($afterBoth['state'] === 'healthy' && $afterBoth['active_run_count'] === 0, 'After both completions the worker must be healthy');
+$fail($afterBoth['duration_ms'] === 100000, 'Last completion duration must use the finalizing invocation start');
+
+/* Overlap completion order 2: A completes first, then B; final duration belongs to B. */
+$reset($now - 1000);
+$scheduleRequired($now);
+$tokenA = WorkerHealthService::begin($postHook, $now - 100);
+$tokenB = WorkerHealthService::begin($postHook, $now - 50);
+WorkerHealthService::complete($postHook, $tokenA, $now - 10);
+$afterA = $rowFor($postHook, $now - 10);
+$fail($afterA['state'] === 'running' && $afterA['duration_ms'] === 90000, 'A completion must keep B active with A duration');
+WorkerHealthService::complete($postHook, $tokenB, $now);
+$afterBoth = $rowFor($postHook, $now);
+$fail($afterBoth['state'] === 'healthy' && $afterBoth['duration_ms'] === 50000 && $afterBoth['last_success_at'] === gmdate('Y-m-d H:i:s', $now), 'B completion must leave healthy state with B duration');
+
+/* Overlap interruption while A remains active: state stays running, B failure retained, then A recovers. */
+$reset($now - 1000);
+$scheduleRequired($now);
+$tokenA = WorkerHealthService::begin($postHook, $now - 100);
+$tokenB = WorkerHealthService::begin($postHook, $now - 50);
+WorkerHealthService::interrupted($postHook, $tokenB, $now - 30);
+$whileRunning = $rowFor($postHook, $now - 30);
+$fail($whileRunning['state'] === 'running' && $whileRunning['active_run_count'] === 1 && $whileRunning['last_failure_at'] !== null, 'Interrupting one overlapping run must keep the other running with failure retained');
+WorkerHealthService::complete($postHook, $tokenA, $now);
+$afterRecovery = $rowFor($postHook, $now);
+$fail($afterRecovery['state'] === 'healthy' && $afterRecovery['last_failure_at'] !== null && $afterRecovery['last_failure_error_code'] === 'worker_interrupted', 'Later success must retain historical failure evidence');
+
+/* Controlled failure signals: the real LessonRescheduleWorker catches both dispatch failures and returns normally. */
+$reset($now - 1000);
+$scheduleRequired($now);
+$GLOBALS['wpdb']->throwTables['wp_dzn_lesson_reschedule_notifications'] = true;
+$GLOBALS['wpdb']->throwTables['wp_dzn_lesson_reschedule_calendar_jobs'] = true;
+add_action($lessonHook, array(\Delnavazan\Platform\Integrations\LessonRescheduleWorker::class, 'run'), 10, 0);
+do_action($lessonHook);
+unset($GLOBALS['dzn_w_health_actions'][$lessonHook][10]);
+$failedLesson = $rowFor($lessonHook, time());
+$fail($failedLesson['state'] === 'failed', 'Both real LessonRescheduleWorker dispatch failures must fail the worker even when hook returns');
+$fail($failedLesson['last_callback_completed_at'] !== null, 'Returned callback must still record callback completion separately');
+$fail($failedLesson['last_worker_outcome'] === 'failed' && $failedLesson['last_success_at'] === null, 'Failed worker outcome must not claim success');
+$fail($failedLesson['last_error_code'] === 'dzn_lesson_reschedule_notification_failed', 'Failure signal code must be retained');
+$fail(str_contains($failedLesson['detail'], 'callback returned'), 'Failure evidence must distinguish callback return from worker outcome');
+$GLOBALS['wpdb']->throwTables = array();
+$cleanToken = WorkerHealthService::begin($lessonHook, time());
+WorkerHealthService::complete($lessonHook, $cleanToken, time() + 1);
+$recoveredLesson = $rowFor($lessonHook, time() + 2);
+$fail($recoveredLesson['state'] === 'healthy' && $recoveredLesson['last_failure_at'] !== null, 'A clean later run must recover while retaining failure history');
+
+/* Missing schedule is attention for required workers; optional disabled workers are neutral. */
+$reset($now - 1000);
+$scheduleRequired($now);
+$healthyToken = WorkerHealthService::begin($postHook, $now - 10);
+WorkerHealthService::complete($postHook, $healthyToken, $now);
+unset($GLOBALS['dzn_w_health_scheduled'][$postHook]);
+$missing = $rowFor($postHook, $now);
+$fail($missing['state'] === 'missing_schedule', 'Required hook with no schedule must be missing_schedule, not healthy/not_scheduled');
+$disabledRow = $rowFor(\Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementScheduleService::HOOK, $now);
+$fail($disabledRow['state'] === 'disabled', 'Optional statement scheduler disabled by option must be disabled');
+$notificationDisabled = $rowFor(\Delnavazan\Platform\Integrations\Notifications\NotificationWorkerBootstrap::HOOK, $now);
+$fail($notificationDisabled['state'] === 'disabled', 'Notification dispatch outside configured staging/production must be disabled');
+$GLOBALS['dzn_w_health_options'][\Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementScheduleService::OPTION_ENABLED] = '1';
+$enabledMissing = $rowFor(\Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementScheduleService::HOOK, $now);
+$fail($enabledMissing['state'] === 'missing_schedule', 'An enabled optional worker without schedule must be missing_schedule');
+unset($GLOBALS['dzn_w_health_options'][\Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementScheduleService::OPTION_ENABLED]);
+$summary = (new WorkerHealthService())->summary($now);
+$fail(in_array('post_intro.activation', $summary['attention_ids'], true), 'Missing required schedule must appear in attention identifiers');
+$fail(!in_array('teacher_statement.schedule', $summary['attention_ids'], true), 'Disabled optional worker must not appear in attention identifiers');
+
+/* Stalled, stale, overdue, first run, unreadable states. */
+$reset($now - 1000);
+$scheduleRequired($now);
+$stallToken = WorkerHealthService::begin($postHook, $now - 1000);
 $fail($rowFor($postHook, $now)['state'] === 'stalled', 'Long-running worker must be stalled');
+WorkerHealthService::interrupted($postHook, $stallToken, $now);
 $reset($now - 10000);
-$GLOBALS['dzn_w_health_scheduled'][$postHook] = $now + 120;
-WorkerHealthService::begin($postHook, $now - 5000);
-WorkerHealthService::complete($postHook, $now - 4000);
+$scheduleRequired($now);
+$staleToken = WorkerHealthService::begin($postHook, $now - 5000);
+WorkerHealthService::complete($postHook, $staleToken, $now - 4000);
 $fail($rowFor($postHook, $now)['state'] === 'stale', 'Old success must be stale');
 $reset($now - 10000);
+$scheduleRequired($now);
 $GLOBALS['dzn_w_health_scheduled'][$postHook] = $now - 1000;
 $fail($rowFor($postHook, $now)['state'] === 'overdue', 'Past-due scheduled run must be overdue');
 $reset($now - 100);
-$GLOBALS['dzn_w_health_scheduled'][$postHook] = $now + 120;
+$scheduleRequired($now);
 $fail($rowFor($postHook, $now)['state'] === 'awaiting_first_run', 'Fresh scheduled worker must await its first run');
-$fail($rowFor($postHook, $now)['next_scheduled_at'] === gmdate('Y-m-d H:i:s', $now + 120), 'Next schedule must be exposed in UTC');
+$fail($rowFor($postHook, $now)['next_scheduled_at'] === gmdate('Y-m-d H:i:s', $now + 60), 'Next schedule must be exposed in UTC');
 $reset($now - 100000);
-$GLOBALS['dzn_w_health_scheduled'][$postHook] = $now + 120;
+$scheduleRequired($now);
 $fail($rowFor($postHook, $now)['state'] === 'overdue', 'A worker with no execution since monitoring baseline must be overdue');
-$reset($now - 1000);
-$fail($rowFor($postHook, $now)['state'] === 'not_scheduled', 'Unscheduled worker without evidence must be not_scheduled');
-$GLOBALS['dzn_w_health_scheduled'][$postHook] = $now + 120;
-WorkerHealthService::begin($postHook, $now - 10);
-WorkerHealthService::complete($postHook, $now);
-unset($GLOBALS['dzn_w_health_scheduled'][$postHook]);
-$fail($rowFor($postHook, $now)['state'] === 'unscheduled', 'A previously running worker with no next schedule must be unscheduled');
 $GLOBALS['dzn_w_health_options']['dzn_worker_health_' . $postHook] = 'corrupt';
-$corrupt = $rowFor($postHook, $now);
-$fail($corrupt['state'] === 'unknown', 'Malformed health option must be unknown, never healthy');
-$summary = (new WorkerHealthService())->summary($now);
-$fail(in_array('post_intro.activation', $summary['attention_ids'], true), 'Corrupt worker must appear in attention identifiers');
+$fail($rowFor($postHook, $now)['state'] === 'unknown', 'Malformed health option must be unknown, never healthy');
 
-/* Pending aggregates expose counts and oldest UTC work; unreadable queries are isolated. */
+/* Pending probes follow repository lifecycles and bounded index-ordered rows. */
 $reset($now - 1000);
-$GLOBALS['dzn_w_health_scheduled'][$postHook] = $now + 120;
-WorkerHealthService::begin($postHook, $now - 10);
-WorkerHealthService::complete($postHook, $now);
-$oldest = gmdate('Y-m-d H:i:s', $now - 7200);
-$GLOBALS['wpdb']->counts['wp_dzn_post_intro_activation_jobs'] = 3;
-$GLOBALS['wpdb']->oldest['wp_dzn_post_intro_activation_jobs'] = $oldest;
-$GLOBALS['wpdb']->counts['wp_dzn_direct_term_activation_jobs'] = 0;
+$scheduleRequired($now);
+$past = gmdate('Y-m-d H:i:s', $now - 3600);
+$mid = gmdate('Y-m-d H:i:s', $now - 1800);
+$recent = gmdate('Y-m-d H:i:s', $now - 600);
+$future = gmdate('Y-m-d H:i:s', $now + 3600);
+$GLOBALS['wpdb']->tables['wp_dzn_post_intro_activation_jobs'] = array(
+    array('id' => 1, 'state' => 'queued', 'created_at' => $past, 'lease_expires_at' => null),
+    array('id' => 2, 'state' => 'retryable', 'created_at' => $mid, 'lease_expires_at' => null),
+    array('id' => 3, 'state' => 'running', 'created_at' => $recent, 'lease_expires_at' => $mid),
+    array('id' => 4, 'state' => 'running', 'created_at' => $recent, 'lease_expires_at' => $future),
+    array('id' => 5, 'state' => 'pending', 'created_at' => $recent, 'lease_expires_at' => null),
+    array('id' => 6, 'state' => 'scheduled', 'created_at' => $recent, 'lease_expires_at' => null),
+    array('id' => 7, 'state' => 'retry', 'created_at' => $recent, 'lease_expires_at' => null),
+    array('id' => 8, 'state' => 'completed', 'created_at' => $recent, 'lease_expires_at' => null),
+    array('id' => 9, 'state' => 'failed', 'created_at' => $recent, 'lease_expires_at' => null),
+);
+$probe = WorkerHealthService::pendingPostIntroJobs();
+$fail($probe === array(3, $past, false), 'Post-intro probe must count queued, retryable and expired running rows only');
+$GLOBALS['wpdb']->tables['wp_dzn_direct_term_activation_jobs'] = array(
+    array('id' => 1, 'state' => 'queued', 'created_at' => $past, 'lease_expires_at' => null),
+    array('id' => 2, 'state' => 'retryable', 'created_at' => $mid, 'lease_expires_at' => null),
+    array('id' => 3, 'state' => 'running', 'created_at' => $recent, 'lease_expires_at' => $past),
+    array('id' => 4, 'state' => 'running', 'created_at' => $recent, 'lease_expires_at' => $future),
+    array('id' => 5, 'state' => 'pending', 'created_at' => $past, 'lease_expires_at' => null),
+);
+$directProbe = WorkerHealthService::pendingDirectTermJobs();
+$fail($directProbe === array(3, $past, false), 'Direct-term probe must align with repository claim lifecycle');
+$GLOBALS['wpdb']->tables['wp_dzn_consent_processing_jobs'] = array(
+    array('id' => 1, 'state' => 'pending', 'created_at' => $past),
+    array('id' => 2, 'state' => 'running', 'created_at' => $recent, 'lease_expires_at' => $mid),
+    array('id' => 3, 'state' => 'running', 'created_at' => $recent, 'lease_expires_at' => $future),
+    array('id' => 4, 'state' => 'failed', 'created_at' => $recent),
+    array('id' => 5, 'state' => 'completed', 'created_at' => $recent),
+);
+$fail(WorkerHealthService::pendingConsentJobs() === array(2, $past, false), 'Consent probe must count pending and expired running jobs');
+$GLOBALS['wpdb']->tables['wp_dzn_lesson_reschedule_notifications'] = array(
+    array('id' => 1, 'state' => 'queued', 'created_at' => $past),
+    array('id' => 2, 'state' => 'retry', 'created_at' => $mid),
+    array('id' => 3, 'state' => 'sent', 'created_at' => $recent),
+    array('id' => 4, 'state' => 'failed', 'created_at' => $recent),
+);
+$fail(WorkerHealthService::pendingLessonReschedule() === array(2, $past, false), 'Lesson reschedule probe must count queued and retry only');
+$GLOBALS['wpdb']->tables['wp_dzn_booking_request_student_notifications'] = array(
+    array('id' => 1, 'state' => 'queued', 'created_at' => $past, 'lease_expires_at' => null),
+    array('id' => 2, 'state' => 'retryable', 'created_at' => $mid, 'lease_expires_at' => null),
+    array('id' => 3, 'state' => 'sending', 'created_at' => $recent, 'lease_expires_at' => $mid),
+    array('id' => 4, 'state' => 'sending', 'created_at' => $recent, 'lease_expires_at' => $future),
+    array('id' => 5, 'state' => 'cancelled', 'created_at' => $past, 'lease_expires_at' => null),
+);
+$fail(WorkerHealthService::pendingStudentNotifications() === array(3, $past, false), 'Student notification probe must include queued, retryable and expired sending');
+$GLOBALS['wpdb']->tables['wp_dzn_booking_allocation_notifications'] = array(
+    array('id' => 1, 'state' => 'queued', 'created_at' => $past, 'lease_expires_at' => null),
+    array('id' => 2, 'state' => 'retryable', 'created_at' => $mid, 'lease_expires_at' => null),
+    array('id' => 3, 'state' => 'sending', 'created_at' => $recent, 'lease_expires_at' => $mid),
+    array('id' => 4, 'state' => 'handed_off', 'created_at' => $past, 'lease_expires_at' => null),
+);
+$fail(WorkerHealthService::pendingAllocationNotifications() === array(3, $past, false), 'Allocation notification probe must align with dispatch states');
+$GLOBALS['wpdb']->tables['wp_dzn_notifications'] = array(
+    array('id' => 1, 'state' => 'scheduled', 'created_at' => $past),
+    array('id' => 2, 'state' => 'queued', 'created_at' => $mid),
+    array('id' => 3, 'state' => 'retryable', 'created_at' => $recent),
+    array('id' => 4, 'state' => 'sent', 'created_at' => $past),
+);
+$fail(WorkerHealthService::pendingNotifications() === array(3, $past, false), 'Notification probe must count scheduled, queued and retryable rows');
+$GLOBALS['wpdb']->tables['wp_dzn_platform_outbox'] = array(
+    array('id' => 1, 'event_type' => 'teacher_invitation.delivery_requested', 'status' => 'pending', 'created_at' => $past),
+    array('id' => 2, 'event_type' => 'teacher_invitation.delivery_requested', 'status' => 'delivered', 'created_at' => $past),
+    array('id' => 3, 'event_type' => 'TEACHER_STATEMENT_ISSUED', 'status' => 'pending', 'created_at' => $mid),
+    array('id' => 4, 'event_type' => 'OTHER_EVENT', 'status' => 'pending', 'created_at' => $past),
+);
+$fail(WorkerHealthService::pendingTeacherInvitations() === array(1, $past, false), 'Teacher invitation probe must filter event type and pending status');
+$fail(WorkerHealthService::pendingOutbox() === array(1, $mid, false), 'Finance outbox probe must filter declared finance intents only');
 $postRow = $rowFor($postHook, $now);
-$fail($postRow['pending_count'] === 3 && $postRow['oldest_pending_at'] === $oldest, 'Pending count and oldest work must be reported');
 $directRow = $rowFor($directHook, $now);
-$fail($directRow['pending_count'] === 0 && $directRow['oldest_pending_at'] === null, 'Empty pending queue must report zero with no oldest');
-$summary = (new WorkerHealthService())->summary($now);
-$fail($summary['oldest_pending_at'] === $oldest && $summary['total_pending'] >= 3, 'Summary must aggregate pending work');
-$GLOBALS['wpdb']->counts['wp_dzn_consent_processing_jobs'] = 9;
+$fail($postRow['pending_count'] === 3 && $postRow['oldest_pending_at'] === $past && $directRow['pending_count'] === 3, 'Inventory rows must expose aligned pending counts and oldest timestamp');
+
+/* Bounded sample: 501 matching rows fetch at most 500 and report truncation. */
+$many = array();
+for ($i = 0; $i < WorkerHealthService::PENDING_ROW_LIMIT + 1; $i++) {
+    $many[] = array('id' => $i + 1, 'state' => 'queued', 'created_at' => gmdate('Y-m-d H:i:s', $now - 500 + $i), 'lease_expires_at' => null);
+}
+$GLOBALS['wpdb']->tables['wp_dzn_post_intro_activation_jobs'] = $many;
+$truncatedProbe = WorkerHealthService::pendingPostIntroJobs();
+$fail($truncatedProbe[0] === WorkerHealthService::PENDING_ROW_LIMIT && $truncatedProbe[2] === true, 'Pending probe must bound rows to PENDING_ROW_LIMIT and mark truncation');
+$truncatedSummary = (new WorkerHealthService())->summary($now);
+$fail($truncatedSummary['pending_truncated'] === 1 && in_array('post_intro.activation', $truncatedSummary['pending_truncated_ids'], true), 'Truncated pending queue must appear in summary attention evidence');
+
+/* Pending read failure is isolated as unreadable, never zero. */
+$GLOBALS['wpdb']->tables['wp_dzn_post_intro_activation_jobs'] = array();
 $GLOBALS['wpdb']->failTables['wp_dzn_consent_processing_jobs'] = true;
 $consentRow = $rowFor($consentHook, $now);
 $fail($consentRow['pending_readable'] === false && $consentRow['pending_count'] === null, 'Unreadable pending query must not become zero');
 $failedSummary = (new WorkerHealthService())->summary($now);
 $fail($failedSummary['pending_unreadable'] === 1 && in_array('consent.lifecycle', $failedSummary['pending_unreadable_ids'], true), 'Unreadable queue must be identified');
 $GLOBALS['wpdb']->failTables = array();
-$GLOBALS['wpdb']->counts = array();
-$GLOBALS['wpdb']->oldest = array();
+$GLOBALS['wpdb']->tables = array();
 
 /* Diagnostic registry: healthy, degraded attention and stalled mapping. */
-$reset($now - 1000);
-$GLOBALS['dzn_w_health_scheduled'][$postHook] = $now + 120;
-WorkerHealthService::begin($postHook, $now - 10);
-WorkerHealthService::complete($postHook, $now);
+$reset($now - 100);
+$scheduleRequired($now);
+$healthyToken = WorkerHealthService::begin($postHook, $now - 10);
+WorkerHealthService::complete($postHook, $healthyToken, $now);
 $registry = new DiagnosticRegistry();
 $jobs = $registry->category('jobs');
 $checkStates = array_column($jobs['checks'], 'state', 'id');
 $fail(isset($checkStates['jobs.workers']), 'Diagnostics registry must expose jobs.workers');
 $fail($checkStates['jobs.workers'] === 'healthy', 'Worker health check must be healthy with a healthy worker and no attention');
+unset($GLOBALS['dzn_w_health_scheduled'][$postHook]);
+$jobs = (new DiagnosticRegistry())->category('jobs');
+$checkStates = array_column($jobs['checks'], 'state', 'id');
+$fail($checkStates['jobs.workers'] === 'degraded', 'Missing required schedule must degrade the diagnostic check');
+$reset($now - 1000);
+$scheduleRequired($now);
 $GLOBALS['dzn_w_health_options']['dzn_worker_health_' . $directHook] = 'corrupt';
 $jobs = (new DiagnosticRegistry())->category('jobs');
 $checkStates = array_column($jobs['checks'], 'state', 'id');
 $fail($checkStates['jobs.workers'] === 'degraded', 'Unreadable worker evidence must degrade the diagnostic check');
 $reset($now - 1000);
-$GLOBALS['dzn_w_health_scheduled'][$postHook] = $now + 120;
-WorkerHealthService::begin($postHook, $now - 2000);
+$scheduleRequired($now);
+$stallToken = WorkerHealthService::begin($postHook, $now - 2000);
 $jobs = (new DiagnosticRegistry())->category('jobs');
 $checkStates = array_column($jobs['checks'], 'state', 'id');
 $fail($checkStates['jobs.workers'] === 'failed', 'Stalled worker must fail the diagnostic check');
+WorkerHealthService::interrupted($postHook, $stallToken, $now);
 
 echo "Worker health unit passed\n";

@@ -625,9 +625,12 @@ final class AcademySnapshotReadService {
 
     /**
      * The authoritative same-intro payment lineage: the preparation is received/activated,
-     * its continuation case owns the canonical Enrolment, and that case's introductory
-     * Lesson is the outcome's booking request. A paid preparation pointing at an unrelated
-     * Enrolment does not satisfy this.
+     * its continuation case's introductory Lesson is the outcome's booking request, and the
+     * canonical Enrolment belongs to this introduction. The continuation case binds the
+     * Enrolment when one exists at case creation; for the normal conversion-before-assignment
+     * path the optional case lineage stays null, so the Enrolment's own accepted Service
+     * Arrangement for this exact booking request is the authoritative same-intro link.
+     * A paid preparation pointing at an unrelated Enrolment does not satisfy this.
      */
     private function canonicalPaidEnrolmentExists(string $outcomeAlias): string {
         global $wpdb;
@@ -637,11 +640,21 @@ final class AcademySnapshotReadService {
                     INNER JOIN {$p}enrolments pe ON pe.id=pp.enrolment_id AND pe.archived_at IS NULL
                     INNER JOIN {$p}canonical_continuation_cases pcc ON pcc.id=pp.continuation_case_id
                     INNER JOIN {$p}lessons pcl ON pcl.id=pcc.intro_lesson_id AND pcl.booking_request_id={$outcomeAlias}.booking_request_id
+                    LEFT JOIN {$p}accepted_service_arrangements psa ON psa.id=pe.accepted_service_arrangement_id
                      WHERE pp.booking_request_id={$outcomeAlias}.booking_request_id
                        AND pp.state IN ('payment_received','activated')
                        AND pe.record_model='canonical_student_course_v1'
                        AND pe.status='canonical'
-                       AND pcc.enrolment_id=pe.id
+                       AND (
+                           pcc.enrolment_id=pe.id
+                           OR (
+                               pcc.enrolment_id IS NULL
+                               AND psa.booking_request_id={$outcomeAlias}.booking_request_id
+                               AND psa.student_id=pe.student_id
+                               AND psa.teacher_id=pe.teacher_id
+                               AND psa.course_id=pe.course_id
+                           )
+                       )
                 )";
     }
 

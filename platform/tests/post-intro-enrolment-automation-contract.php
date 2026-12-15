@@ -563,4 +563,9 @@ $assert(str_contains($preparation, 'recordSystemAvailabilityOverride') && str_co
 $assert(str_contains($migrator, '098_post_intro_slot_conflict') && str_contains($migrator, 'conflict_detail varchar(500) NULL'), 'the conflicted hold must have an additive schema migration');
 $assert(!str_contains($migrator, "'state','conflict_detail','rule_version'"), 'conflict_detail must be owned by migration 098, not the Phase-Q reservation whitelist (which runs before 098 on an upgrade)');
 
+// 20. A non-code throw (a human-readable domain error) must stay diagnosable: the preparation must
+// record the exception class and message rather than collapsing every non-code failure into the
+// opaque generic sentence that hid the real blocker on the post-intro automation page.
+$assert(str_contains($preparation, 'get_class($error)') && str_contains($preparation, 'mb_substr($detail, 0, 480)'), 'a non-code preparation failure must surface the exception class and message, not a generic redaction');
+
 echo "Post-intro enrolment automation contract passed.\n";

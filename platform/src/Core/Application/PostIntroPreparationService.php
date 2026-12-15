@@ -760,8 +760,12 @@ final class PostIntroPreparationService {
     private function safeDetail(\Throwable $error): string {
         if ($error instanceof ContinuationCapacityConflictException) return $error->detail();
         $message = trim($error->getMessage());
-        return preg_match('/^[a-z0-9_]{3,64}$/D', $message) === 1
-            ? $message
-            : 'Preparation failed in a controlled authority; see the server log.';
+        if (preg_match('/^[a-z0-9_]{3,64}$/D', $message) === 1) return $message;
+        // A non-code throw would otherwise be redacted into a generic sentence, which makes the
+        // real failure undiagnosable. Surface the class + message (single line, bounded) so an
+        // operator on the protected Post-intro automation page can see exactly what tripped.
+        $detail = get_class($error) . ': ' . $message;
+        $detail = preg_replace('/\s+/', ' ', $detail);
+        return mb_substr($detail, 0, 480);
     }
 }

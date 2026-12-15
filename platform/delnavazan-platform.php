@@ -106,6 +106,7 @@ add_action( 'plugins_loaded', static function () {
 	Delnavazan\Platform\Admin\Controller\GeneralSettingsController::register();
 	Delnavazan\Platform\Admin\Controller\PwaSettingsController::register();
 	Delnavazan\Platform\Admin\Controller\DiagnosticsController::register();
+	Delnavazan\Platform\Admin\Controller\RecordDiagnosticsController::register();
 	Delnavazan\Platform\Admin\Controller\LegalPagesController::register();
 	Delnavazan\Platform\Admin\Controller\RecordingNoticeAdminController::register();
 	Delnavazan\Platform\Admin\Controller\PoliciesController::register();

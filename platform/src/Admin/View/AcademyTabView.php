@@ -1429,6 +1429,8 @@ TXT;
         if ($termId > 0) {
             $label = (string) ($row['term_reference'] ?? '');
             echo '<strong>' . esc_html($label !== '' ? $label : 'Term') . '</strong><span class="dzn-academy-sub">#' . esc_html((string) $termId) . '</span>';
+            $termInspect = AcademyTabController::inspectUrl('term', $termId);
+            if ($termInspect !== '') echo '<a class="dzn-academy-sub" href="' . esc_url($termInspect) . '" aria-label="Inspect this Term">Inspect</a>';
         } else {
             echo '<span class="dzn-academy-muted">No Term yet</span>';
         }
@@ -1796,6 +1798,12 @@ TXT;
                 . ' data-schedule-version-id="' . esc_attr((string) $versionId) . '"'
                 . ' data-class-label="' . esc_attr($label) . '"'
                 . ' aria-label="' . esc_attr('Cancel ' . $label) . '">Cancel</button>';
+        }
+        // Inspect is a read-only link to the exact record, never a command. It is rendered only when
+        // the diagnostics seam has checked that this actor may open this class.
+        $inspect = AcademyTabController::inspectUrl('lesson', $id);
+        if ($inspect !== '') {
+            $html .= '<a class="button button-small" href="' . esc_url($inspect) . '" aria-label="' . esc_attr('Inspect ' . $label) . '">Inspect</a>';
         }
         return $html !== ''
             ? '<div class="dzn-academy-actions">' . $html . '</div>'

@@ -356,6 +356,10 @@ final class ScreenController {
             $heading = $profile ? ucfirst($entity) . ' profile · ' . (string) ($record->reference_code ?? '') : ($canonicalTerm ? 'Term · ' . (string) ($record->reference_code ?? '') : ($canonicalLesson ? 'Class · ' . (string) ($record->reference_code ?? '') : 'Record #' . (string) $id));
         }
         echo '<p><a href="' . esc_url(admin_url('admin.php?page=' . ($entity==='teacher'?'dzn-teachers-menu':'dzn-'.$entity))) . '">← Back to list</a></p><h2>' . esc_html($heading) . '</h2>';
+        if (in_array($entity, array('term', 'lesson'), true) && class_exists(\Delnavazan\Platform\Admin\Controller\RecordDiagnosticsController::class)) {
+            $inspect = \Delnavazan\Platform\Admin\Controller\RecordDiagnosticsController::recordLink($entity, $id, $entity);
+            if ($inspect !== '') echo '<p><a class="button" href="' . esc_url($inspect) . '">Inspect this ' . ($entity === 'term' ? 'Term' : 'class') . '</a></p>';
+        }
         if ($entity === 'student') {
             self::studentDetailTabs($record);
             return;

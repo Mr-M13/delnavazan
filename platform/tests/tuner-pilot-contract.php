@@ -89,6 +89,9 @@ foreach ( array( 'catalogue_not_teacher_approved', 'teacher_review_incomplete', 
 }
 $assert( str_contains( $catalogue, 'expected_unit_count' ) && str_contains( $catalogue, 'TuningMath::validatePresetRevision' ), 'catalogue reuses single authoritative revision validation' );
 $assert( str_contains( $catalogue, "'/content/tuner/setar-approved.php'" ), 'approved data path is separate from tests' );
+$deployment = $read( 'deployment/production-deploy.sh' );
+$assert( str_contains( $deployment, 'platform/content' ), 'deployment package preserves platform/content approved catalogue source' );
+$assert( str_contains( $catalogue, 'TARGET_FIELDS' ) && str_contains( $catalogue, 'projectTarget' ), 'catalogue projection uses explicit target allowlist' );
 $assert( ! preg_match( '/INSERT\s+INTO|UPDATE\s+|DELETE\s+FROM|CREATE\s+TABLE/i', $catalogue ), 'no database writes in read-only catalogue' );
 
 $draftPath = $root . '/platform/tests/fixtures/tuner-setar-pilot-draft.json';

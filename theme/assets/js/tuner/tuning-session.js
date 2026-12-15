@@ -196,7 +196,12 @@ export class TuningSession {
 
   _acceptFreshOnset(rms, firstObservation) {
     if (!this._requiresFreshOnset) return true;
-    if (this._quietObserved || firstObservation) return true;
+    if (this._quietObserved) return true;
+    // Only an initial listen start may seed from its first observed frame.
+    // After a string change, recheck, revision change or reference playback,
+    // the first observed frame may itself be an already-ringing steady tone,
+    // so it can only establish the baseline for a later RMS rise.
+    if (firstObservation && this._freshReason === 'start') return true;
     if (rms !== null && this._lastObservedRms !== null) {
       const rising = rms >= this._lastObservedRms * this.config.freshOnsetRmsRiseRatio
         && (rms - this._lastObservedRms) >= this.config.freshOnsetRmsRise;

@@ -224,6 +224,75 @@ test('evidence never carries across strings and requires fresh onset after unit 
   assert.ok(tuned.completedAt >= 800);
 });
 
+test('steady tone present before the first frame after changing strings cannot complete tuning without a fresh onset', () => {
+  const session = new TuningSession({ revision: revision() });
+  session.startListening(0);
+  // Change strings before any audio frame has ever been observed.
+  session.selectUnit('fixture.string.3');
+  const target = TARGETS['fixture.string.3'];
+  let result = null;
+  for (let ts = 0; ts <= 700; ts += 50) {
+    result = feed(session, target, ts);
+    assert.equal(result.completed, false, `steady tone must not complete at ${ts}ms`);
+    assert.equal(result.accepted, false);
+    assert.equal(result.discarded, 'fresh_onset_required');
+  }
+  assert.equal(session.snapshot().progress.tunedCount, 0);
+  // A quiet gap followed by a fresh pluck can tune the newly selected string.
+  quiet(session, 750);
+  result = null;
+  for (let ts = 800; ts <= 1400; ts += 50) {
+    result = feed(session, target, ts);
+    if (result.completed) break;
+  }
+  assert.equal(result.completed, true);
+  assert.equal(result.unitId, 'fixture.string.3');
+  assert.equal(session.snapshot().progress.tunedCount, 1);
+});
+
+test('steady tone present before the first frame after Recheck all cannot complete tuning without a fresh onset', () => {
+  const session = new TuningSession({ revision: revision() });
+  session.startListening(0);
+  // Press Recheck before any audio frame has ever been observed.
+  session.recheckAll();
+  const target = TARGETS[session.selectedUnitId];
+  let result = null;
+  for (let ts = 0; ts <= 700; ts += 50) {
+    result = feed(session, target, ts);
+    assert.equal(result.completed, false, `steady tone must not complete after recheck at ${ts}ms`);
+    assert.equal(result.accepted, false);
+    assert.equal(result.discarded, 'fresh_onset_required');
+  }
+  assert.equal(session.snapshot().progress.tunedCount, 0);
+  // A quiet gap followed by a fresh pluck satisfies the recheck.
+  quiet(session, 750);
+  result = null;
+  for (let ts = 800; ts <= 1400; ts += 50) {
+    result = feed(session, target, ts);
+    if (result.completed) break;
+  }
+  assert.equal(result.completed, true);
+  assert.equal(session.snapshot().progress.tunedCount, 1);
+});
+
+test('steady tone present before the first frame after rechecking the selected unit cannot complete tuning', () => {
+  const session = new TuningSession({ revision: revision() });
+  session.startListening(0);
+  session.recheckUnit('fixture.string.1');
+  const target = TARGETS['fixture.string.1'];
+  for (let ts = 0; ts <= 600; ts += 50) {
+    assert.equal(feed(session, target, ts).discarded, 'fresh_onset_required');
+  }
+  assert.equal(session.snapshot().progress.tunedCount, 0);
+  quiet(session, 650);
+  let result = null;
+  for (let ts = 700; ts <= 1300; ts += 50) {
+    result = feed(session, target, ts);
+    if (result.completed) break;
+  }
+  assert.equal(result.completed, true);
+});
+
 test('fresh onset may also be proven by an RMS rise after target change', () => {
   const session = new TuningSession({ revision: revision() });
   session.startListening(0);

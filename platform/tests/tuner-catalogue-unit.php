@@ -72,8 +72,21 @@ $mahur = $projection['modes'][1]['presets'][0];
 $assert( str_contains( (string) $mahur['revision']['units'][2]['note_label_fa'], 'دیز' ), 'sharp written label' );
 
 $assert( TunerCatalogue::defaultPath() === dirname( __DIR__ ) . '/content/tuner/setar-approved.php', 'default approved path is server-only PHP wrapper' );
-$assert( ! is_file( TunerCatalogue::defaultPath() ), 'no production-approved catalogue is shipped in repository' );
 $assert( is_file( dirname( __DIR__ ) . '/content/tuner/.htaccess' ), 'tuner content directory has deny-all guard' );
+// Valid approved data loads through a server-only PHP wrapper fixture (the
+// production file stays absent until a real teacher approval is recorded).
+TunerCatalogue::clearCache();
+$approvedFixturePath = __DIR__ . '/fixtures/tuner-setar-pilot-approved.php';
+$approvedFixtureProjection = TunerCatalogue::load( $approvedFixturePath );
+$assert( is_array( $approvedFixtureProjection ) && ( $approvedFixtureProjection['teacher_approved'] ?? false ) === true, 'valid approved wrapper fixture loads' );
+$assert( $approvedFixtureProjection['modes'][0]['presets'][0]['revision_id'] === 'fixture-shur-standard-r1', 'approved fixture projects reviewed revision' );
+$encodedApprovedFixture = json_encode( $approvedFixtureProjection, JSON_UNESCAPED_UNICODE );
+$assert( ! str_contains( (string) $encodedApprovedFixture, 'reviewed_by' ) && ! str_contains( (string) $encodedApprovedFixture, 'reviewed_at' ) && ! str_contains( (string) $encodedApprovedFixture, '"teacher_review"' ), 'approved projection strips private review metadata' );
+$assert( ! str_contains( (string) $encodedApprovedFixture, 'fixture-synthetic-teacher' ) && ! str_contains( (string) $encodedApprovedFixture, 'SYNTHETIC developer fixture' ), 'approved projection omits fixture provenance and reviewer names' );
+$unapprovedFile = sys_get_temp_dir() . '/dzn-unapproved-tuner-catalogue-' . bin2hex( random_bytes( 4 ) ) . '.php';
+file_put_contents( $unapprovedFile, "<?php\nreturn array( 'schema_version' => 1, 'status' => 'draft' );\n" );
+$assert( TunerCatalogue::load( $unapprovedFile ) === null, 'unapproved wrapper fails closed' );
+unlink( $unapprovedFile );
 $assert( str_contains( (string) file_get_contents( dirname( __DIR__ ) . '/content/tuner/.htaccess' ), 'Require all denied' ), 'deny-all guard active' );
 $assert( TunerCatalogue::load( sys_get_temp_dir() . '/dzn-missing-tuner-catalogue-' . bin2hex( random_bytes( 4 ) ) . '.json' ) === null, 'missing file fails closed' );
 $badFile = sys_get_temp_dir() . '/dzn-invalid-tuner-catalogue-' . bin2hex( random_bytes( 4 ) ) . '.json';

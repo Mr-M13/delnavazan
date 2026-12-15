@@ -16,6 +16,7 @@ class WP_Post {
 }
 
 $GLOBALS['dzn_tuner_filter_enabled'] = false;
+$GLOBALS['dzn_tuner_catalogue_path_override'] = '';
 $GLOBALS['dzn_tuner_actions'] = array();
 $GLOBALS['dzn_tuner_enqueued'] = array();
 $GLOBALS['dzn_tuner_localized'] = array();
@@ -27,6 +28,9 @@ function add_filter( ...$args ) {}
 function apply_filters( $tag, $value, ...$args ) {
 	if ( 'dzn_theme_tuner_pilot_enabled' === $tag ) {
 		return $GLOBALS['dzn_tuner_filter_enabled'];
+	}
+	if ( 'dzn_tuner_catalogue_path' === $tag && $GLOBALS['dzn_tuner_catalogue_path_override'] !== '' ) {
+		return $GLOBALS['dzn_tuner_catalogue_path_override'];
 	}
 	return $value;
 }
@@ -174,6 +178,41 @@ $assert( ! str_contains( $htmlUnavailable, 'data-tuner-listen' ), 'unavailable s
 $assert( ! str_contains( $htmlUnavailable, 'data-tuner-reference' ), 'unavailable state has no reference control' );
 $assert( ! str_contains( $htmlUnavailable, 'data-tuner-string' ), 'unavailable state has no SVG string controls' );
 $assert( str_contains( $htmlUnavailable, 'هیچ صدایی از میکروفون درخواست نمی‌شود' ), 'unavailable state declares no microphone request' );
+
+/* The theme loader honours a valid approved wrapper and fails closed for
+ * missing, invalid and unapproved catalogue data. */
+$withCatalogue = static function ( string $path, callable $assertion ) use ( &$failures, $render ): void {
+	$GLOBALS['dzn_tuner_catalogue_path_override'] = $path;
+	TunerCatalogue::clearCache();
+	$loaded = dzn_theme_tuner_pilot_catalogue();
+	$html = $render( $loaded );
+	$assertion( $loaded, $html );
+	$GLOBALS['dzn_tuner_catalogue_path_override'] = '';
+};
+
+$withCatalogue( __DIR__ . '/fixtures/tuner-setar-pilot-approved.php', static function ( ?array $loaded, string $html ) use ( &$failures ): void {
+	if ( ! is_array( $loaded ) || ( $loaded['teacher_approved'] ?? false ) !== true ) { $failures[] = 'valid approved wrapper loads through theme loader'; return; }
+	if ( ! str_contains( $html, 'data-tuner-state="approved"' ) || ! str_contains( $html, 'data-tuner-listen' ) ) { $failures[] = 'valid approved catalogue renders working controls'; }
+	if ( str_contains( $html, 'reviewed_by' ) || str_contains( json_encode( $loaded, JSON_UNESCAPED_UNICODE ), 'reviewed_by' ) ) { $failures[] = 'browser payload omits reviewer identity'; }
+} );
+$withCatalogue( sys_get_temp_dir() . '/dzn-missing-tuner-pilot-' . bin2hex( random_bytes( 4 ) ) . '.php', static function ( ?array $loaded, string $html ) use ( &$failures ): void {
+	if ( $loaded !== null ) { $failures[] = 'missing approved catalogue returns null'; }
+	if ( ! str_contains( $html, 'data-tuner-state="unavailable"' ) || str_contains( $html, 'data-tuner-listen' ) || str_contains( $html, 'data-tuner-reference' ) ) { $failures[] = 'missing catalogue renders unavailable without audio controls'; }
+} );
+$invalidPath = sys_get_temp_dir() . '/dzn-invalid-tuner-pilot-' . bin2hex( random_bytes( 4 ) ) . '.json';
+file_put_contents( $invalidPath, '{not json' );
+$withCatalogue( $invalidPath, static function ( ?array $loaded, string $html ) use ( &$failures ): void {
+	if ( $loaded !== null ) { $failures[] = 'invalid approved catalogue returns null'; }
+	if ( ! str_contains( $html, 'data-tuner-state="unavailable"' ) || str_contains( $html, 'data-tuner-listen' ) ) { $failures[] = 'invalid catalogue renders unavailable without audio controls'; }
+} );
+unlink( $invalidPath );
+$unapprovedPath = sys_get_temp_dir() . '/dzn-unapproved-tuner-pilot-' . bin2hex( random_bytes( 4 ) ) . '.php';
+file_put_contents( $unapprovedPath, "<?php\nreturn array( 'schema_version' => 1, 'status' => 'draft' );\n" );
+$withCatalogue( $unapprovedPath, static function ( ?array $loaded, string $html ) use ( &$failures ): void {
+	if ( $loaded !== null ) { $failures[] = 'unapproved approved catalogue returns null'; }
+	if ( ! str_contains( $html, 'data-tuner-state="unavailable"' ) || str_contains( $html, 'data-tuner-listen' ) ) { $failures[] = 'unapproved catalogue renders unavailable without audio controls'; }
+} );
+unlink( $unapprovedPath );
 
 if ( $failures ) {
 	fwrite( STDERR, "tuner-pilot-unit failures:\n - " . implode( "\n - ", $failures ) . "\n" );

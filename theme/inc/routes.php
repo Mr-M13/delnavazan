@@ -22,6 +22,11 @@ function dzn_theme_route() {
 	// Preserve the recovered public enrolment URL while the booking experience uses one canonical renderer.
 	if ( 'enrol' === $path ) { $path = 'booking'; }
 	$routes = array( 'booking', 'login', 'dashboard', 'student-portal', 'teacher-portal', 'teacher-invitation', 'student-account-claim', 'admin-operations', 'recording-and-research', 'music-classroom' );
+	// Phase 2 Setar pilot is an internal, default-off route. With the flag off
+	// /tuner/ is not a route, no assets are enqueued and no navigation entry exists.
+	if ( function_exists( 'dzn_theme_tuner_pilot_enabled' ) && dzn_theme_tuner_pilot_enabled() ) {
+		$routes[] = 'tuner';
+	}
 	return in_array( $path, $routes, true ) ? $path : '';
 }
 
@@ -55,6 +60,7 @@ function dzn_theme_virtual_route_document_title( $title ) {
 		return $page ? (string) $page['title'] . ' – Delnavazan' : $title;
 	}
 	if ( 'recording-and-research' === $route ) { return 'پروژه پژوهشی – دلنوازان'; }
+	if ( 'tuner' === $route ) { return 'کوک‌سنج ستار – دلنوازان'; }
 	return 'booking' === dzn_theme_route() ? 'درخواست کلاس آشنایی – Delnavazan' : $title;
 }
 add_filter( 'pre_get_document_title', 'dzn_theme_virtual_route_document_title' );
@@ -602,6 +608,9 @@ function dzn_theme_render_virtual_route() {
 		dzn_theme_send_protected_response_headers();
 	} elseif ( $is_legal_pending ) {
 		dzn_theme_legal_pending_headers();
+	} elseif ( 'tuner' === $route && function_exists( 'dzn_theme_send_tuner_pilot_headers' ) ) {
+		nocache_headers();
+		dzn_theme_send_tuner_pilot_headers();
 	} else {
 		nocache_headers();
 	}
@@ -622,6 +631,9 @@ function dzn_theme_render_virtual_route() {
 		case 'admin-operations': dzn_theme_render_admin_route(); break;
 		case 'recording-and-research': dzn_theme_render_recording_information_route(); break;
 		case 'music-classroom': dzn_theme_render_music_classroom_route(); break;
+		case 'tuner':
+			if ( function_exists( 'dzn_theme_render_tuner_route' ) ) { dzn_theme_render_tuner_route(); }
+			break;
 	}
 	get_footer();
 	exit;

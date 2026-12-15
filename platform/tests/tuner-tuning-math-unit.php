@@ -71,6 +71,13 @@ $expectCode(
 	'reject infinite offset'
 );
 
+foreach ( $fixtures['noteLabelCases'] as $case ) {
+	$assert(
+		TuningMath::persianNoteLabel( $case['target'] ) === $case['expected_label'],
+		'note label ' . $case['name']
+	);
+}
+
 $resolved = TuningMath::validatePresetRevision( $fixtures['validRevision'] );
 $assert( array_keys( $resolved ) === array( 'fixture.string.1', 'fixture.string.2', 'fixture.string.3', 'fixture.string.4' ), 'resolved unit keys' );
 $assert( abs( $resolved['fixture.string.1'] - 261.6255653005986 ) < 1e-9, 'resolved string 1 C4' );

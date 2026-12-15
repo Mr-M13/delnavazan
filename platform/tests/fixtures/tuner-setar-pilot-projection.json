@@ -1,0 +1,264 @@
+{
+    "schema_version": 1,
+    "teacher_approved": true,
+    "instrument": {
+        "instrument_id": "fixture-setar",
+        "catalogue_slug": "setar",
+        "variant_id": "fixture-setar-four-string",
+        "name_fa": "ستار (نمونه آزمایشی)",
+        "variant_name_fa": "ستار چهارسیم (نمونه آزمایشی)",
+        "preselected": true,
+        "string_count": 4
+    },
+    "illustration": {
+        "perspective_fa": "نمای آزمایشی روبه‌رو از سیم‌ها و گوشی‌ها؛ این تصویر باید توسط استاد تأیید شود.",
+        "orientation": "fixed",
+        "reviewed": true,
+        "string_count": 4
+    },
+    "copy": {
+        "isolated_string": "سیم انتخاب‌شده را به‌تنهایی به صدا درآورید",
+        "verify_string_peg": "سیم و گوشی مشخص‌شده را بررسی کنید",
+        "teacher_reviewed": true
+    },
+    "modes": [
+        {
+            "mode_id": "fixture-dastgah-shur",
+            "name_fa": "دستگاه شور (نمونه آزمایشی)",
+            "presets": [
+                {
+                    "preset_id": "fixture-shur-standard",
+                    "name_fa": "کوک شور پایه (نمونه آزمایشی)",
+                    "revision_id": "fixture-shur-standard-r1",
+                    "revision": {
+                        "instrument_variant": "fixture-setar-four-string",
+                        "mode_id": "fixture-dastgah-shur",
+                        "preset_id": "fixture-shur-standard",
+                        "revision_id": "fixture-shur-standard-r1",
+                        "expected_unit_count": 4,
+                        "allowed_tolerances_cents": [
+                            5
+                        ],
+                        "approved_min_hz": 100,
+                        "approved_max_hz": 1000,
+                        "units": [
+                            {
+                                "unit_id": "setar-string-4",
+                                "peg_id": "setar-peg-4",
+                                "display_label": "سیم چهارم (نمونه)",
+                                "note_label_fa": "دو بکار",
+                                "tolerance_cents": 5,
+                                "target": {
+                                    "base_note": "C",
+                                    "octave": 4,
+                                    "accidental": "natural",
+                                    "teacher_approved": true
+                                },
+                                "resolved_hz": 261.6255653005986
+                            },
+                            {
+                                "unit_id": "setar-string-3",
+                                "peg_id": "setar-peg-3",
+                                "display_label": "سیم سوم (نمونه)",
+                                "note_label_fa": "سل بکار",
+                                "tolerance_cents": 5,
+                                "target": {
+                                    "base_note": "G",
+                                    "octave": 3,
+                                    "accidental": "natural",
+                                    "teacher_approved": true
+                                },
+                                "resolved_hz": 195.99771799087463
+                            },
+                            {
+                                "unit_id": "setar-string-2",
+                                "peg_id": "setar-peg-2",
+                                "display_label": "سیم دوم (نمونه)",
+                                "note_label_fa": "ر بکار",
+                                "tolerance_cents": 5,
+                                "target": {
+                                    "base_note": "D",
+                                    "octave": 4,
+                                    "accidental": "natural",
+                                    "teacher_approved": true
+                                },
+                                "resolved_hz": 293.6647679174076
+                            },
+                            {
+                                "unit_id": "setar-string-1",
+                                "peg_id": "setar-peg-1",
+                                "display_label": "سیم اول (نمونه)",
+                                "note_label_fa": "لا بکار",
+                                "tolerance_cents": 5,
+                                "target": {
+                                    "base_note": "A",
+                                    "octave": 4,
+                                    "accidental": "natural",
+                                    "teacher_approved": true
+                                },
+                                "resolved_hz": 440.0
+                            }
+                        ]
+                    }
+                },
+                {
+                    "preset_id": "fixture-shur-koron",
+                    "name_fa": "کوک شور با لا کرن (نمونه آزمایشی)",
+                    "revision_id": "fixture-shur-koron-r1",
+                    "revision": {
+                        "instrument_variant": "fixture-setar-four-string",
+                        "mode_id": "fixture-dastgah-shur",
+                        "preset_id": "fixture-shur-koron",
+                        "revision_id": "fixture-shur-koron-r1",
+                        "expected_unit_count": 4,
+                        "allowed_tolerances_cents": [
+                            5
+                        ],
+                        "approved_min_hz": 100,
+                        "approved_max_hz": 1000,
+                        "units": [
+                            {
+                                "unit_id": "setar-string-4",
+                                "peg_id": "setar-peg-4",
+                                "display_label": "سیم چهارم (نمونه)",
+                                "note_label_fa": "دو بکار",
+                                "tolerance_cents": 5,
+                                "target": {
+                                    "base_note": "C",
+                                    "octave": 4,
+                                    "accidental": "natural",
+                                    "teacher_approved": true
+                                },
+                                "resolved_hz": 261.6255653005986
+                            },
+                            {
+                                "unit_id": "setar-string-3",
+                                "peg_id": "setar-peg-3",
+                                "display_label": "سیم سوم (نمونه)",
+                                "note_label_fa": "سل بکار",
+                                "tolerance_cents": 5,
+                                "target": {
+                                    "base_note": "G",
+                                    "octave": 3,
+                                    "accidental": "natural",
+                                    "teacher_approved": true
+                                },
+                                "resolved_hz": 195.99771799087463
+                            },
+                            {
+                                "unit_id": "setar-string-2",
+                                "peg_id": "setar-peg-2",
+                                "display_label": "سیم دوم (نمونه)",
+                                "note_label_fa": "ر بکار",
+                                "tolerance_cents": 5,
+                                "target": {
+                                    "base_note": "D",
+                                    "octave": 4,
+                                    "accidental": "natural",
+                                    "teacher_approved": true
+                                },
+                                "resolved_hz": 293.6647679174076
+                            },
+                            {
+                                "unit_id": "setar-string-1",
+                                "peg_id": "setar-peg-1",
+                                "display_label": "سیم اول (نمونه)",
+                                "note_label_fa": "لا کرن",
+                                "tolerance_cents": 5,
+                                "target": {
+                                    "base_note": "A",
+                                    "octave": 4,
+                                    "accidental": "koron",
+                                    "offset_cents": -35,
+                                    "teacher_approved": true
+                                },
+                                "resolved_hz": 431.19392639724697
+                            }
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "mode_id": "fixture-dastgah-mahur",
+            "name_fa": "دستگاه ماهور (نمونه آزمایشی)",
+            "presets": [
+                {
+                    "preset_id": "fixture-mahur-standard",
+                    "name_fa": "کوک ماهور (نمونه آزمایشی)",
+                    "revision_id": "fixture-mahur-standard-r1",
+                    "revision": {
+                        "instrument_variant": "fixture-setar-four-string",
+                        "mode_id": "fixture-dastgah-mahur",
+                        "preset_id": "fixture-mahur-standard",
+                        "revision_id": "fixture-mahur-standard-r1",
+                        "expected_unit_count": 4,
+                        "allowed_tolerances_cents": [
+                            5
+                        ],
+                        "approved_min_hz": 100,
+                        "approved_max_hz": 1000,
+                        "units": [
+                            {
+                                "unit_id": "setar-string-4",
+                                "peg_id": "setar-peg-4",
+                                "display_label": "سیم چهارم (نمونه)",
+                                "note_label_fa": "دو بکار",
+                                "tolerance_cents": 5,
+                                "target": {
+                                    "base_note": "C",
+                                    "octave": 4,
+                                    "accidental": "natural",
+                                    "teacher_approved": true
+                                },
+                                "resolved_hz": 261.6255653005986
+                            },
+                            {
+                                "unit_id": "setar-string-3",
+                                "peg_id": "setar-peg-3",
+                                "display_label": "سیم سوم (نمونه)",
+                                "note_label_fa": "سل بکار",
+                                "tolerance_cents": 5,
+                                "target": {
+                                    "base_note": "G",
+                                    "octave": 3,
+                                    "accidental": "natural",
+                                    "teacher_approved": true
+                                },
+                                "resolved_hz": 195.99771799087463
+                            },
+                            {
+                                "unit_id": "setar-string-2",
+                                "peg_id": "setar-peg-2",
+                                "display_label": "سیم دوم (نمونه)",
+                                "note_label_fa": "ر دیز",
+                                "tolerance_cents": 5,
+                                "target": {
+                                    "base_note": "D",
+                                    "octave": 4,
+                                    "accidental": "sharp",
+                                    "teacher_approved": true
+                                },
+                                "resolved_hz": 311.1269837220809
+                            },
+                            {
+                                "unit_id": "setar-string-1",
+                                "peg_id": "setar-peg-1",
+                                "display_label": "سیم اول (نمونه)",
+                                "note_label_fa": "لا بکار",
+                                "tolerance_cents": 5,
+                                "target": {
+                                    "base_note": "A",
+                                    "octave": 4,
+                                    "accidental": "natural",
+                                    "teacher_approved": true
+                                },
+                                "resolved_hz": 440.0
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    ]
+}

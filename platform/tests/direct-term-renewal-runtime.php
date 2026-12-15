@@ -252,21 +252,14 @@ dzn_dt_assert(count($firstLessons) === 12, 'the first Term must own 12 lessons t
 // Backdate the schedule history FIRST so the lesson transition (complete) and Term close() no longer
 // see a future schedule (CanonicalLessonAuthorityRepository::transition refuses complete/cancel on any
 // lesson whose applicable schedule version is still in the future). The versions are kept (history
-// intact), so the satisfied claim intervals are untouched. Each version is moved to a past instant
-// (keeping their weekly relative order) via a PHP-computed literal rather than a MySQL date function.
-$elapsedBase = time() - 120 * 86400;
-$firstVersions = $wpdb->get_results($wpdb->prepare(
-    "SELECT id FROM {$p}canonical_lesson_schedule_versions WHERE term_id=%d ORDER BY starts_at_utc ASC, id ASC",
+// intact), so the satisfied claim intervals are untouched. DATE_SUB shifts starts/ends/occupied and
+// local_wall_date by the SAME 120 days, preserving the immutable interval self-consistency
+// (ends = starts + duration, occupied = ends + buffer, starts = wall-clock in UTC) that
+// CanonicalLessonScheduleValidator::interval() enforces.
+$wpdb->query($wpdb->prepare(
+    "UPDATE {$p}canonical_lesson_schedule_versions SET starts_at_utc=DATE_SUB(starts_at_utc, INTERVAL 120 DAY), ends_at_utc=DATE_SUB(ends_at_utc, INTERVAL 120 DAY), occupied_ends_at_utc=DATE_SUB(occupied_ends_at_utc, INTERVAL 120 DAY), local_wall_date=DATE_SUB(local_wall_date, INTERVAL 120 DAY) WHERE term_id=%d",
     $firstTermId
 ));
-foreach ($firstVersions as $index => $version) {
-    $pastUtc = gmdate('Y-m-d H:i:s', $elapsedBase + $index * 86400);
-    $pastDate = gmdate('Y-m-d', $elapsedBase + $index * 86400);
-    $wpdb->query($wpdb->prepare(
-        "UPDATE {$p}canonical_lesson_schedule_versions SET starts_at_utc=%s, ends_at_utc=%s, occupied_ends_at_utc=%s, local_wall_date=%s WHERE id=%d",
-        $pastUtc, $pastUtc, $pastUtc, $pastDate, (int) $version->id
-    ));
-}
 dzn_dt_assert(
     (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_versions WHERE term_id=%d AND starts_at_utc > %s", $firstTermId, gmdate('Y-m-d H:i:s'))) === 0,
     'backdating schedule history must leave no future schedule for close()'
@@ -331,11 +324,9 @@ dzn_dt_assert($cancelLessonId > 0, 'the successor must own a lesson to cancel');
 // that one applicable version to the past so the cancel succeeds; the lesson lifecycle (authorised ->
 // cancelled) is what drops it out of the fundable count, not the schedule.
 $cancelVersionId = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}canonical_lesson_schedule_versions WHERE lesson_id=%d AND applicable_slot=1 ORDER BY id DESC LIMIT 1", $cancelLessonId));
-$pastCancelUtc = gmdate('Y-m-d H:i:s', time() - 130 * 86400);
-$pastCancelDate = gmdate('Y-m-d', time() - 130 * 86400);
 $wpdb->query($wpdb->prepare(
-    "UPDATE {$p}canonical_lesson_schedule_versions SET starts_at_utc=%s, ends_at_utc=%s, occupied_ends_at_utc=%s, local_wall_date=%s WHERE id=%d",
-    $pastCancelUtc, $pastCancelUtc, $pastCancelUtc, $pastCancelDate, $cancelVersionId
+    "UPDATE {$p}canonical_lesson_schedule_versions SET starts_at_utc=DATE_SUB(starts_at_utc, INTERVAL 130 DAY), ends_at_utc=DATE_SUB(ends_at_utc, INTERVAL 130 DAY), occupied_ends_at_utc=DATE_SUB(occupied_ends_at_utc, INTERVAL 130 DAY), local_wall_date=DATE_SUB(local_wall_date, INTERVAL 130 DAY) WHERE id=%d",
+    $cancelVersionId
 ));
 (new CanonicalLessonAuthorityService())->cancel($cancelLessonId, 'authorised', dzn_dt_evidence('runtime-cancel'), dzn_dt_key('cancel-lesson'));
 $afterCancel = count($schedules->applicableVersionsForTerm($secondTermId));

@@ -5,11 +5,13 @@ use Delnavazan\Platform\Core\Support\Identifier;
 use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalTermAuthorityRepository;
 
 /**
- * The Academy shell's class, Term and instrument quick actions.
+ * The Academy shell's class, direct renewal and instrument quick actions.
  *
  * These are thin compositions over the existing authorities:
  * - class: CanonicalLessonAuthorityService::createStandard() then
  *   CanonicalLessonScheduleService::schedule(), through the shared creation service;
+ * - direct renewal: DirectTermProvisioningService::provision() (canonical direct
+ *   Enrolment, current Term, teacher assignment, 12 sessions, recurring pattern);
  * - Term: CanonicalTermAuthorityService::create() only (activation stays separate);
  * - instrument: CatalogueService::setupInstrument().
  * No table is written here and no pricing, funding, attendance or payment rule is
@@ -21,6 +23,15 @@ final class AcademyQuickActionService {
         'dzn_manage_canonical_lesson_schedules',
     );
     public const TERM_CAPABILITIES = array('dzn_manage_canonical_terms');
+    public const DIRECT_RENEWAL_CAPABILITIES = array(
+        'dzn_create_direct_enrolments',
+        'dzn_manage_canonical_terms',
+        'dzn_manage_canonical_enrolment_lifecycle',
+        'dzn_manage_canonical_lessons',
+        'dzn_manage_canonical_lesson_schedules',
+        'dzn_manage_teacher_assignments',
+        'dzn_manage_commercial_capacity',
+    );
     public const INSTRUMENT_CAPABILITIES = array(
         'dzn_manage_courses',
         'dzn_manage_teaching_eligibility',
@@ -33,6 +44,10 @@ final class AcademyQuickActionService {
 
     public static function canCreateTerm(): bool {
         return self::canAll(self::TERM_CAPABILITIES);
+    }
+
+    public static function canCreateDirectRenewal(): bool {
+        return self::canAll(self::DIRECT_RENEWAL_CAPABILITIES);
     }
 
     public static function canCreateInstrument(): bool {
@@ -140,6 +155,55 @@ final class AcademyQuickActionService {
         $result['message'] = ($created ? 'Term ' : 'Term already exists: ')
             . Identifier::reference('DZN-TRM-', $termId)
             . ' created in authorised state. Activation is a separate step; no funding, class or payment was created.';
+        return $result;
+    }
+
+    /**
+     * Create a no-intro direct renewal: the canonical direct Enrolment, its current
+     * Term, the Teacher assignment, 12 scheduled sessions and the recurring pattern,
+     * through DirectTermProvisioningService. Every provisioning command key derives
+     * from the durable enrolment identity, so a retry converges instead of duplicating.
+     *
+     * @param array<string,mixed> $input
+     * @return array<string,mixed>
+     */
+    public function createDirectRenewal(array $input, string $idempotencyKey): array {
+        self::requireAll(self::DIRECT_RENEWAL_CAPABILITIES);
+        $studentId = (int) ($input['student_id'] ?? 0);
+        $courseId = (int) ($input['course_id'] ?? 0);
+        $teacherId = (int) ($input['teacher_id'] ?? 0);
+        if ($studentId < 1 || $courseId < 1 || $teacherId < 1) {
+            throw new \InvalidArgumentException('Choose a verified Student, an active Course and an active Teacher.');
+        }
+        $timezone = trim((string) ($input['schedule_timezone'] ?? ''));
+        if (!in_array($timezone, timezone_identifiers_list(), true)) {
+            throw new \InvalidArgumentException('Choose a valid service-area timezone.');
+        }
+        $date = trim((string) ($input['local_wall_date'] ?? ''));
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $date) !== 1) {
+            throw new \InvalidArgumentException('Choose the first class date.');
+        }
+        $time = trim((string) ($input['local_wall_time'] ?? ''));
+        if (preg_match('/^\d{2}:\d{2}(:\d{2})?$/D', $time) !== 1) {
+            throw new \InvalidArgumentException('Choose the first class time.');
+        }
+        if (strlen($time) === 5) $time .= ':00';
+        if (trim($idempotencyKey) === '') {
+            throw new \InvalidArgumentException('The form expired. Reload the Academy tab and try again.');
+        }
+        $result = (new DirectTermProvisioningService())->provision(array(
+            'student_id' => $studentId,
+            'course_id' => $courseId,
+            'teacher_id' => $teacherId,
+            'schedule_timezone' => $timezone,
+            'first_local_wall_date' => $date,
+            'first_local_wall_time' => $time,
+            'duration_minutes' => ((int) ($input['duration_minutes'] ?? 0)) ?: null,
+        ), $idempotencyKey);
+        $result['message'] = 'Direct renewal created: Enrolment ' . (int) ($result['enrolment_id'] ?? 0)
+            . ', Term ' . (int) ($result['term_id'] ?? 0)
+            . ' with ' . (int) ($result['session_count'] ?? 0)
+            . ' scheduled sessions. Send the payment link from the Term record when ready.';
         return $result;
     }
 

@@ -139,16 +139,16 @@ $require(str_contains($view, 'dzn-academy-snapshot__health'), 'A degraded snapsh
 $require(str_contains($view, 'Today: ') && str_contains($view, 'Next 7 days: '), 'Scheduled classes must show Today and Next 7 days separately');
 
 // Four quick actions, each an in-page dialog over the existing authorities.
-foreach (array('create', 'create-class', 'create-term', 'create-instrument') as $open) {
+foreach (array('create', 'create-class', 'create-direct-renewal', 'create-instrument') as $open) {
     $require(str_contains($view, "'" . $open . "'"), 'Missing quick action: ' . $open);
 }
 $require(str_contains($view, 'data-dzn-academy-open="'), 'Quick actions must open through the shared in-page dialog attribute');
-foreach (array('dzn-academy-create', 'dzn-academy-create-class', 'dzn-academy-create-term', 'dzn-academy-create-instrument') as $dialog) {
+foreach (array('dzn-academy-create', 'dzn-academy-create-class', 'dzn-academy-create-direct-renewal', 'dzn-academy-create-instrument') as $dialog) {
     $require(str_contains($view, '<dialog id="' . $dialog . '"'), 'Missing in-page dialog: ' . $dialog);
 }
-$require(str_contains($view, 'name="operation" value="create_class"') && str_contains($view, 'name="operation" value="create_term"') && str_contains($view, 'name="operation" value="create_instrument"'), 'Each quick action must post its own operation');
+$require(str_contains($view, 'name="operation" value="create_class"') && str_contains($view, 'name="operation" value="create_direct_renewal"') && str_contains($view, 'name="operation" value="create_instrument"'), 'Each quick action must post its own operation');
 $require(str_contains($view, 'name="term_assignment"') && str_contains($view, 'data-dzn-academy-class-enrolment'), 'Create class must use the composite term_assignment option');
-$require(str_contains($view, 'name="enrolment_id"') && str_contains($view, 'name="evidence_reference"'), 'Create Term must collect the enrolment and its audit reference');
+$require(str_contains($view, 'name="student_id"') && str_contains($view, 'name="course_id"') && str_contains($view, 'name="teacher_id"') && str_contains($view, 'name="local_wall_date"') && str_contains($view, 'name="local_wall_time"') && str_contains($view, 'name="schedule_timezone"'), 'Create direct renewal must collect the Student, Course, Teacher and first class slot');
 $require(str_contains($view, 'name="name_fa"') && str_contains($view, 'name="name_en"') && str_contains($view, 'name="standard_duration_minutes"'), 'Create instrument must collect the catalogue inputs');
 $require(substr_count($view, 'name="idempotency_key"') >= 4, 'Every quick action must carry an idempotency key');
 $require(str_contains($view, 'dzn-academy-required'), 'Required fields must be visibly marked');
@@ -161,7 +161,8 @@ $require(str_contains($standard, 'CanonicalLessonAuthorityService') && str_conta
 $require(str_contains($standard, 'schedule_error'), 'A schedule refusal after Lesson creation must be reported as a partial success');
 $require(str_contains($standard, 'function scheduleRefusalSentence('), 'A schedule refusal must carry a precise, non-leaking operator sentence');
 $require(str_contains($workspace, 'scheduleRefusalSentence'), 'The Enrolment workspace must report the same partial-success sentence');
-$require(str_contains($controller, 'create_class') && str_contains($controller, 'create_term') && str_contains($controller, 'create_instrument'), 'The controller must dispatch all three new quick actions');
+$require(str_contains($controller, 'create_class') && str_contains($controller, 'create_direct_renewal') && str_contains($controller, 'create_instrument'), 'The controller must dispatch all three new quick actions');
+$require(str_contains($quick, 'DirectTermProvisioningService') && str_contains($quick, 'canCreateDirectRenewal(') && str_contains($quick, 'dzn_create_direct_enrolments'), 'Create direct renewal must provision through the direct-term authority and check its capabilities');
 $require(str_contains($controller, 'idempotency_key') && str_contains($controller, 'wp_safe_redirect'), 'New POST operations must carry an idempotency key and a safe redirect');
 $require(str_contains($quick, 'dzn_manage_canonical_lessons') && str_contains($quick, 'dzn_manage_canonical_lesson_schedules') && str_contains($quick, 'dzn_manage_canonical_terms'), 'The quick actions must check their server-side capabilities');
 $require(str_contains($quick, 'dzn_manage_courses') && str_contains($quick, 'dzn_manage_teaching_eligibility') && str_contains($quick, 'dzn_manage_commercial_catalogue'), 'Create instrument must check its three capabilities');
@@ -173,7 +174,7 @@ $require(str_contains($quick, 'ORDER BY sequence_number DESC,id DESC LIMIT 1'), 
 $require(str_contains($quick, "in_array(\$expectedState, array('closed', 'cancelled'), true)"), 'Create Term must refuse an applicable latest Term');
 $require(str_contains($quick, "'academy-create-term:' . \$enrolmentId . ':' . \$reference"), 'Create Term must bind its evidence reference to the enrolment');
 $require(str_contains($quick, 'mb_strlen($reference) < 3') && str_contains($quick, "'evidence_channel' => 'staff_record'"), 'Create Term must validate and record attested evidence');
-$require(str_contains($view, 'name="evidence_at"') && substr_count($view, 'name="evidence_at"') >= 2, 'Create Term and Create Class must carry a stable evidence instant');
+$require(str_contains($view, 'name="evidence_at"') && substr_count($view, 'name="evidence_at"') >= 1, 'Create Class must carry a stable evidence instant');
 $require(str_contains($quick, 'existingTermCreation(') && str_contains($quick, 'commandForDigest(') && str_contains($quick, 'CanonicalTermIdempotency::keyDigest('), 'Create Term must resolve a lost-response retry from the durable command');
 $require(str_contains($quick, 'CanonicalTermIdempotency::payloadDigest(') && str_contains($quick, 'hash_equals('), 'A Term retry must validate the stored command payload, not the key alone');
 $require(str_contains($quick, 'Idempotency conflict') && str_contains($quick, 'function evidenceAt('), 'Create Term must reject a contaminated command and validate evidence');
@@ -203,7 +204,7 @@ $require(str_contains($existingContract, 'Missing Academy sortable column') && s
 $require(str_contains($js, 'data-dzn-academy-submitting') && str_contains($js, 'event.preventDefault()') && str_contains($js, 'button.disabled = true'), 'Quick-action forms must disable their submit button once');
 $require(str_contains($js, 'showModal()') && str_contains($js, 'data-dzn-academy-open'), 'The existing in-page dialog behaviour must stay');
 $require(str_contains($js, 'data-dzn-academy-toggle') && str_contains($js, 'navigator.clipboard'), 'The existing toggle and copy behaviour must stay');
-$require(str_contains($js, 'create-class') && str_contains($js, 'create-term') && str_contains($js, 'create-instrument'), 'The script must handle the new dialogs');
+$require(str_contains($js, 'create-class') && str_contains($js, 'create-direct-renewal') && str_contains($js, 'create-instrument'), 'The script must handle the new dialogs');
 
 // CSS: scoped tints, focus visibility and responsive blocks.
 $require(str_contains($css, '.dzn-academy-snapshot__card--intro') && str_contains($css, '#fbf1f2'), 'The intro snapshot must use a light maroon tint');

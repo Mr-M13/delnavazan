@@ -9,6 +9,7 @@ use Delnavazan\Platform\Core\Application\AcademySnapshotReadService;
 use Delnavazan\Platform\Core\Application\AcademyTabReadService;
 use Delnavazan\Platform\Core\Application\AcademyTableSort;
 use Delnavazan\Platform\Core\Application\CanonicalStandardClassCreationService;
+use Delnavazan\Platform\Core\Application\EnrolmentWorkspaceReadService;
 
 /**
  * The Academy tab: the joined introduction and enrolment ledger.
@@ -101,6 +102,12 @@ final class AcademyTabController {
         'term_not_current' => 'Only a class in the current Term can be changed.',
         'transition_not_allowed' => 'The class is not in a state where that action is allowed.',
         'applicable_term_exists' => 'A current or authorised Term already exists for that enrolment. Close it before creating the next Term.',
+        'active_legacy_enrolment_exists' => 'An active imported or legacy Enrolment already exists for this Student, Course and Teacher. Reconcile or retire the legacy Enrolment before creating a direct renewal.',
+        'direct_term_required' => 'The selected enrolment is not a direct renewal enrolment.',
+        'direct_term_identity_conflict' => 'This Student, Course or Teacher does not match the direct enrolment that already exists. Review the enrolment before retrying.',
+        'direct_term_integrity_conflict' => 'The existing enrolment state could not be verified, so no Term or class was created.',
+        'direct_term_enrolment_not_activatable' => 'The direct enrolment is not in a state that can be activated.',
+        'direct_term_term_not_activatable' => 'The Term is not in a state that can be activated.',
         'stale_term_state' => 'The Term changed while you were looking at it. Reload the Academy tab and try again.',
         'canonical_term_required' => 'Only a canonical Term can be created or changed from here.',
         'canonical_enrolment_required' => 'The selected enrolment is no longer a canonical enrolment.',
@@ -134,12 +141,12 @@ final class AcademyTabController {
         $quickActions = array(
             'intro' => $canOverride,
             'class' => AcademyQuickActionService::canCreateClass(),
-            'term' => AcademyQuickActionService::canCreateTerm(),
+            'direct_renewal' => AcademyQuickActionService::canCreateDirectRenewal(),
             'instrument' => AcademyQuickActionService::canCreateInstrument(),
             'class_options' => array(),
-            'term_options' => array(),
+            'direct_renewal_options' => array('students' => array(), 'courses' => array(), 'teachers' => array()),
             'class_options_failed' => false,
-            'term_options_failed' => false,
+            'direct_renewal_options_failed' => false,
         );
         if ($quickActions['class']) {
             try {
@@ -149,12 +156,17 @@ final class AcademyTabController {
                 error_log('[Delnavazan Academy quick actions] class options ' . get_class($error) . ': ' . $error->getMessage());
             }
         }
-        if ($quickActions['term']) {
+        if ($quickActions['direct_renewal']) {
             try {
-                $quickActions['term_options'] = $snapshotRead->termEnrolmentOptions();
+                $workspaceRead = new EnrolmentWorkspaceReadService();
+                $quickActions['direct_renewal_options'] = array(
+                    'students' => $workspaceRead->studentOptions(),
+                    'courses' => $workspaceRead->courseOptions(),
+                    'teachers' => $workspaceRead->teacherOptions(),
+                );
             } catch (\Throwable $error) {
-                $quickActions['term_options_failed'] = true;
-                error_log('[Delnavazan Academy quick actions] term options ' . get_class($error) . ': ' . $error->getMessage());
+                $quickActions['direct_renewal_options_failed'] = true;
+                error_log('[Delnavazan Academy quick actions] direct renewal options ' . get_class($error) . ': ' . $error->getMessage());
             }
         }
         $intros = $read->canReadIntros() ? $read->intros(300, $introSort['key'], $introSort['direction'], $coordinationSort['key'], $coordinationSort['direction']) : null;
@@ -218,7 +230,7 @@ final class AcademyTabController {
                     sanitize_text_field((string) ($_POST['agreement_at'] ?? '')),
                     sanitize_text_field((string) ($_POST['idempotency_key'] ?? ''))
                 );
-            } elseif (in_array($operation, array('create_class', 'create_term', 'create_instrument'), true)) {
+            } elseif (in_array($operation, array('create_class', 'create_direct_renewal', 'create_instrument'), true)) {
                 $idempotency = sanitize_text_field((string) ($_POST['idempotency_key'] ?? ''));
                 if ($idempotency === '') throw new \InvalidArgumentException('The form expired. Reload the Academy tab and try again.');
                 $actions = new AcademyQuickActionService();
@@ -237,11 +249,15 @@ final class AcademyTabController {
                             . '), but the requested time was refused: ' . CanonicalStandardClassCreationService::scheduleRefusalSentence((string) ($result['schedule_error'] ?? ''))
                             . ' The class is unscheduled; open it in the Enrolment workspace to choose another time. The allocation is retained.';
                     }
-                } elseif ($operation === 'create_term') {
-                    $result = $actions->createTerm(array(
-                        'enrolment_id' => absint($_POST['enrolment_id'] ?? 0),
-                        'evidence_reference' => sanitize_text_field((string) ($_POST['evidence_reference'] ?? '')),
-                        'evidence_at' => sanitize_text_field((string) ($_POST['evidence_at'] ?? '')),
+                } elseif ($operation === 'create_direct_renewal') {
+                    $result = $actions->createDirectRenewal(array(
+                        'student_id' => absint($_POST['student_id'] ?? 0),
+                        'course_id' => absint($_POST['course_id'] ?? 0),
+                        'teacher_id' => absint($_POST['teacher_id'] ?? 0),
+                        'local_wall_date' => sanitize_text_field((string) ($_POST['local_wall_date'] ?? '')),
+                        'local_wall_time' => sanitize_text_field((string) ($_POST['local_wall_time'] ?? '')),
+                        'schedule_timezone' => sanitize_text_field((string) ($_POST['schedule_timezone'] ?? '')),
+                        'duration_minutes' => absint($_POST['duration_minutes'] ?? 0),
                     ), $idempotency);
                 } else {
                     $result = $actions->createInstrument(array(

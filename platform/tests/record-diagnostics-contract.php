@@ -75,6 +75,18 @@ $require(str_contains($service, 'RecordAuditTimelineReadService'), 'The timeline
 $require(str_contains($audit, 'platform_audit_events') && str_contains($audit, 'ORDER BY e.occurred_at DESC'), 'The audit reader must read the append-only audit table newest first');
 $require(str_contains($audit, 'LIMIT %d OFFSET %d'), 'The audit timeline must be paginated');
 $require(str_contains($audit, 'RecordDiagnosticsRedaction::auditDetail'), 'The audit reader must apply the record redaction policy');
+$require(str_contains($audit, "LEFT JOIN {\$wpdb->users} u ON e.actor_type IN ('administrator','user','staff') AND u.ID=e.actor_id"), 'The WP user join must be restricted to WP-user actor types');
+$require(str_contains($audit, "LEFT JOIN {\$teachers} t ON e.actor_type='teacher' AND t.id=e.actor_id") && str_contains($audit, "LEFT JOIN {\$students} s ON e.actor_type IN ('student','student_reply') AND s.id=e.actor_id"), 'Principal actors must join the teacher/student tables, never wp_users');
+$require(str_contains($audit, 'public static function actorLabel(') && str_contains($audit, 'self::actorLabel('), 'Principal actor names must resolve without borrowing a WP user display name');
+$require(str_contains($unit, 'RecordDiagnosticsUnitWpdb') && str_contains($unit, 'Synthetic Teacher') && str_contains($unit, "actorLabel('teacher'"), 'The unit harness must include a principal actor case');
+$require(str_contains($classAssessor, '$applicableCount') && str_contains($classAssessor, 'multiple_applicable_versions') && str_contains($classAssessor, "'applicable_count' =>") && str_contains($classAssessor, "'conflict' =>"), 'The Class assessor must independently count applicable versions and emit a conflict finding');
+$require(str_contains($unit, 'multiple_applicable_versions') && str_contains($unit, '5511'), 'The unit harness must cover two applicable schedule versions');
+$require(str_contains($service, 'private function sourceConflict(') && str_contains($service, "'state' => 'conflict'") && str_contains($service, 'integrity gate refused'), 'An integrity-gate refusal must be a distinct conflict source state, never available with rows');
+$require(str_contains($service, "sourceConflict('canonical_lesson_delivery_outcomes'") && str_contains($service, "sourceConflict('canonical_attendance_cases'"), 'Delivery and attendance refusals must override the source state to conflict');
+$require(str_contains($view, "refused by the integrity gate") && str_contains($view, "'conflict' => 0"), 'The source freshness card must report integrity conflicts');
+$require(str_contains($service, "'evidence_at'") && str_contains($service, 'latestEvidenceTimestamp(') && str_contains($service, 'EVIDENCE_TIMESTAMPS'), 'Source data_as_of must include evidence_at and other evidence-bearing timestamps');
+$require(str_contains($unit, 'latestEvidenceTimestamp('), 'The unit harness must cover evidence_at freshness');
+$require(str_contains($controller, 'deliberately omits ctx verification'), 'The lazy section AJAX must document that ctx verification is deliberately omitted (capabilities are re-checked)');
 
 // ---------------------------------------------------------------------------
 // 3. The required report sections and evidence states.
@@ -91,6 +103,14 @@ $require(str_contains($view, 'Historical evidence, kept as recorded'), 'The view
 $require(str_contains($view, 'data-dzn-record-section') && str_contains($view, 'loadSection'), 'The evidence sections must load lazily');
 $require(str_contains($view, 'data-dzn-record-page'), 'The timeline must expose pagination controls');
 $require(str_contains($view, 'data-dzn-copy-report') && str_contains($view, 'Download Markdown report'), 'The report must be copyable and downloadable');
+$require(str_contains($view, 'data-dzn-preview-report') && str_contains($view, 'id="dzn-record-preview"') && str_contains($view, 'readonly'), 'The page must render a read-only redacted Markdown preview and a preview refresh control');
+$require(str_contains($view, 'Redacted Markdown report preview'), 'The in-page report preview must be labelled');
+$require(str_contains($view, 'name="issue_description"') && str_contains($view, 'maxlength="'), 'The report form must provide a bounded operator-authored issue-description field');
+$require(str_contains($view, 'RecordDiagnosticsRedaction::MAX_ISSUE_DESCRIPTION'), 'The issue-description bound must come from the redaction policy');
+$require(str_contains($controller, "issue_description") && str_contains($controller, '->markdown($type, $id, $context[\'return\'], $issueDescription)'), 'The download/copy report must carry the issue description into the server-rebuilt Markdown');
+$require(str_contains($controller, '$service->markdown($type, $id, $context[\'return\'])') && str_contains($controller, 'RecordDiagnosticsView::render($summary, $preview)'), 'The in-page preview must be rebuilt server-side under current permissions');
+$require(str_contains($report, '## Issue description (operator-provided)') && str_contains($report, 'RecordDiagnosticsRedaction::issueDescription'), 'The Markdown report must carry the redacted issue description under its own section');
+$require(str_contains($redaction, 'public static function issueDescription(') && str_contains($redaction, '[redacted email]') && str_contains($redaction, '[redacted number]') && str_contains($redaction, '[redacted link]'), 'The free-text issue description must apply the redaction policy on output');
 $require(str_contains($view, 'This section could not load. It is reported as unavailable, not healthy.'), 'A failed lazy section must be labelled unavailable in the browser');
 $require(str_contains($service, "'read_at' =>") && str_contains($service, "'data_as_of' =>"), 'Every source must carry read time and data freshness');
 $require(str_contains($view, 'Data as of (UTC)') && str_contains($view, 'Read at (UTC)'), 'The view must render source freshness');

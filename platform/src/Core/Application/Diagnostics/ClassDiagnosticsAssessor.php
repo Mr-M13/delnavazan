@@ -57,10 +57,17 @@ final class ClassDiagnosticsAssessor {
         $sequence = (int) ($lesson['canonical_sequence'] ?? $lesson['sequence_number'] ?? 0);
         $pointer = $lesson['current_schedule_version_id'] ?? null;
         $applicable = null;
+        $applicableCount = 0;
         $historicalVersions = array();
         foreach ($versions as $version) {
-            if ((int) ($version['applicable_slot'] ?? 0) === 1 && ($version['superseded_at'] ?? null) === null) $applicable = $version;
-            else $historicalVersions[] = $version;
+            if ((int) ($version['applicable_slot'] ?? 0) === 1 && ($version['superseded_at'] ?? null) === null) {
+                $applicableCount++;
+                // First-wins matches attendanceEvidence; more than one applicable version is a
+                // conflict and is reported rather than silently choosing the last row.
+                if ($applicable === null) $applicable = $version;
+            } else {
+                $historicalVersions[] = $version;
+            }
         }
         $legacyApplicable = null;
         foreach ($legacyVersions as $version) {
@@ -89,7 +96,9 @@ final class ClassDiagnosticsAssessor {
                     'canonical_pointer_expected_null',
                     'The unset current-version pointer is the required canonical shape',
                     $scheduled
-                        ? 'An applicable canonical schedule version #' . (int) ($applicable['id'] ?? 0) . ' exists while current_schedule_version_id is unset. For canonical_term_lesson_v1 the unset pointer is the required canonical shape; the applicable version row is the schedule truth.'
+                        ? ($applicableCount > 1
+                            ? $applicableCount . ' canonical schedule versions are applicable while current_schedule_version_id is unset. The first (#' . (int) ($applicable['id'] ?? 0) . ') is displayed to match attendanceEvidence, but multiple applicable versions are a conflict.'
+                            : 'An applicable canonical schedule version #' . (int) ($applicable['id'] ?? 0) . ' exists while current_schedule_version_id is unset. For canonical_term_lesson_v1 the unset pointer is the required canonical shape; the applicable version row is the schedule truth.')
                         : 'No applicable canonical schedule version exists and current_schedule_version_id is unset. The unset pointer is the required canonical shape, not a missing schedule; the canonical source confirms the class is unscheduled.',
                     'lessons'
                 );
@@ -121,18 +130,31 @@ final class ClassDiagnosticsAssessor {
             $findings[] = self::finding(self::STATUS_CONFIRMED, 'critical', 'schedule_integrity_conflict', 'The canonical schedule aggregate fails its integrity gate', 'CanonicalLessonScheduleReadService refused the aggregate. No schedule state is presented as healthy.', 'canonical_lesson_schedule_versions');
         } elseif ($scheduleIntegrity === 'unavailable') {
             $findings[] = self::finding(self::STATUS_UNKNOWN, 'warning', 'schedule_unavailable', 'Canonical schedule validation could not run', 'The schedule integrity gate could not be read; this is not a clean schedule.', 'canonical_lesson_schedule_versions');
-        } elseif ($canonical && $scheduleTruthAvailable) {
+        } elseif ($canonical && $scheduleTruthAvailable && $applicableCount <= 1) {
             $findings[] = self::finding(self::STATUS_CONFIRMED, 'info', 'schedule_integrity_valid', 'The canonical schedule aggregate passes its integrity gate', $scheduled ? 'One applicable version is authoritative.' : 'The aggregate has no applicable version.', 'canonical_lesson_schedule_versions');
         }
-        if ($scheduleTruthAvailable) {
+        if ($canonical && $scheduleTruthAvailable && $applicableCount > 1) {
             $findings[] = self::finding(
                 self::STATUS_CONFIRMED,
-                $scheduled ? 'info' : 'warning',
+                'critical',
+                'multiple_applicable_versions',
+                'More than one applicable schedule version exists',
+                $applicableCount . ' canonical schedule versions have applicable_slot=1 and superseded_at unset. The first version #' . (int) ($applicable['id'] ?? 0) . ' is displayed to match attendanceEvidence; this is a conflict, not a healthy schedule.',
+                'canonical_lesson_schedule_versions'
+            );
+        }
+        if ($scheduleTruthAvailable) {
+            $hasConflict = $canonical && $applicableCount > 1;
+            $findings[] = self::finding(
+                self::STATUS_CONFIRMED,
+                $hasConflict ? 'critical' : ($scheduled ? 'info' : 'warning'),
                 'class_schedule_state',
-                $scheduled ? 'The class has one applicable occurrence' : 'The class has no applicable occurrence',
-                $scheduled
-                    ? 'The class is scheduled for ' . (string) ($applicable['starts_at_utc'] ?? $legacyApplicable['starts_at_utc'] ?? '') . ' UTC across ' . (count($versions) + count($legacyVersions)) . ' stored version(s). A scheduled class is not proof of attendance.'
-                    : 'No applicable schedule version was read. The class is unscheduled, not silently scheduled.',
+                $hasConflict ? 'The class has conflicting applicable occurrences' : ($scheduled ? 'The class has one applicable occurrence' : 'The class has no applicable occurrence'),
+                $hasConflict
+                    ? $applicableCount . ' schedule versions are applicable at the same time; the schedule aggregate is conflicting. The first version #' . (int) ($applicable['id'] ?? 0) . ' is displayed to match attendanceEvidence. A class is not proof of attendance.'
+                    : ($scheduled
+                        ? 'The class is scheduled for ' . (string) ($applicable['starts_at_utc'] ?? $legacyApplicable['starts_at_utc'] ?? '') . ' UTC across ' . (count($versions) + count($legacyVersions)) . ' stored version(s). A scheduled class is not proof of attendance.'
+                        : 'No applicable schedule version was read. The class is unscheduled, not silently scheduled.'),
                 $canonical ? 'canonical_lesson_schedule_versions' : 'lesson_schedule_versions'
             );
         } else {
@@ -238,10 +260,24 @@ final class ClassDiagnosticsAssessor {
             'evidence' => 'lessons.current_schedule_version_id',
         );
         if ($scheduleTruthAvailable) {
+            $effectiveApplicable = $canonical ? $applicableCount : ($legacyApplicable !== null ? 1 : 0);
+            $expectedActual[] = array(
+                'field' => 'Applicable schedule versions',
+                'expected' => 'Exactly one applicable version',
+                'actual' => $effectiveApplicable . ' applicable version(s)',
+                'state' => $effectiveApplicable === 1 ? 'match' : ($effectiveApplicable === 0 ? 'not_recorded' : 'mismatch'),
+                'historical' => false,
+                'evidence' => $canonical ? 'canonical_lesson_schedule_versions' : 'lesson_schedule_versions',
+            );
+            $applicableSeen = 0;
             foreach ($versions as $index => $version) {
                 $isCurrent = (int) ($version['applicable_slot'] ?? 0) === 1 && ($version['superseded_at'] ?? null) === null;
+                if ($isCurrent) $applicableSeen++;
+                $versionLabel = $isCurrent
+                    ? ($applicableCount > 1 ? ' (applicable ' . $applicableSeen . ' of ' . $applicableCount . ')' : ' (applicable)')
+                    : ' (historical)';
                 $expectedActual[] = array(
-                    'field' => 'Schedule version ' . (int) ($version['version_number'] ?? ($index + 1)) . ($isCurrent ? ' (applicable)' : ' (historical)'),
+                    'field' => 'Schedule version ' . (int) ($version['version_number'] ?? ($index + 1)) . $versionLabel,
                     'expected' => 'Recorded version start ' . (string) ($version['starts_at_utc'] ?? '') . ' UTC',
                     'actual' => (string) ($version['starts_at_utc'] ?? '') . ' UTC → ' . (string) ($version['ends_at_utc'] ?? '') . ' UTC',
                     'state' => 'match',
@@ -315,6 +351,8 @@ final class ClassDiagnosticsAssessor {
                     'truth' => $canonical ? 'canonical' : ($legacyVersions ? 'legacy' : 'none'),
                     'scheduled' => $scheduleTruthAvailable ? $scheduled : null,
                     'source_available' => $scheduleTruthAvailable,
+                    'applicable_count' => $canonical ? $applicableCount : ($legacyApplicable !== null ? 1 : 0),
+                    'conflict' => $canonical && $applicableCount > 1,
                     'applicable_version_id' => $applicable !== null ? (int) ($applicable['id'] ?? 0) : ($legacyApplicable !== null ? (int) ($legacyApplicable['id'] ?? 0) : null),
                     'starts_at_utc' => $applicable !== null ? (string) ($applicable['starts_at_utc'] ?? '') : ($legacyApplicable !== null ? (string) ($legacyApplicable['starts_at_utc'] ?? '') : ''),
                     'ends_at_utc' => $applicable !== null ? (string) ($applicable['ends_at_utc'] ?? '') : ($legacyApplicable !== null ? (string) ($legacyApplicable['ends_at_utc'] ?? '') : ''),

@@ -15,12 +15,26 @@ require_once $root . '/src/Core/Application/Diagnostics/RecordDiagnosticsRedacti
 require_once $root . '/src/Core/Application/Diagnostics/TermDiagnosticsAssessor.php';
 require_once $root . '/src/Core/Application/Diagnostics/ClassDiagnosticsAssessor.php';
 require_once $root . '/src/Core/Application/Diagnostics/RecordDiagnosticsReport.php';
+require_once $root . '/src/Core/Application/Diagnostics/RecordAuditTimelineReadService.php';
 
 use Delnavazan\Platform\Core\Application\Diagnostics\ClassDiagnosticsAssessor;
+use Delnavazan\Platform\Core\Application\Diagnostics\RecordAuditTimelineReadService;
 use Delnavazan\Platform\Core\Application\Diagnostics\RecordDiagnosticsContext;
+use Delnavazan\Platform\Core\Application\Diagnostics\RecordDiagnosticsReadService;
 use Delnavazan\Platform\Core\Application\Diagnostics\RecordDiagnosticsRedaction;
 use Delnavazan\Platform\Core\Application\Diagnostics\RecordDiagnosticsReport;
 use Delnavazan\Platform\Core\Application\Diagnostics\TermDiagnosticsAssessor;
+
+final class RecordDiagnosticsUnitWpdb {
+    public string $prefix = 'wp_';
+    public string $users = 'wp_users';
+    public string $last_error = '';
+    /** @param list<array<string,mixed>> $rows */
+    public function __construct(private array $rows) {}
+    public function prepare(string $query, ...$args): string { return $query; }
+    public function get_var(string $query): int { $this->last_error = ''; return count($this->rows); }
+    public function get_results(string $query): array { $this->last_error = ''; return array_map(static fn(array $row): object => (object) $row, $this->rows); }
+}
 
 $require = static function (bool $ok, string $message): void {
     if (!$ok) throw new RuntimeException($message);
@@ -264,6 +278,25 @@ $require(str_contains($historical['actual'], '2026-10-01 10:45:00'), 'Historical
 $require($current !== null && $current['historical'] === false && str_contains($current['actual'], '2026-10-08 10:00:00'), 'The current version must keep its own time and not replace historical evidence');
 $require($finding($classReport, 'historical_schedule_versions') !== null, 'Historical versions must be named');
 
+// Two applicable versions must be an explicit conflict, with the first-wins selector matching
+// attendanceEvidence (never silently last-wins).
+$twoApplicable = $classFixture;
+$twoApplicable['schedule_versions'] = array(
+    array('id' => 5511, 'lesson_id' => 501, 'version_number' => 1, 'applicable_slot' => 1, 'superseded_at' => null, 'starts_at_utc' => '2026-10-08 10:00:00', 'ends_at_utc' => '2026-10-08 10:45:00', 'duration_minutes' => 45),
+    array('id' => 5512, 'lesson_id' => 501, 'version_number' => 2, 'applicable_slot' => 1, 'superseded_at' => null, 'starts_at_utc' => '2026-10-15 10:00:00', 'ends_at_utc' => '2026-10-15 10:45:00', 'duration_minutes' => 45),
+);
+$twoApplicable['schedule_integrity'] = 'conflict';
+$twoApplicableReport = (new ClassDiagnosticsAssessor())->assess($twoApplicable);
+$conflictFinding = $finding($twoApplicableReport, 'multiple_applicable_versions');
+$require($conflictFinding !== null && $conflictFinding['status'] === 'confirmed' && $conflictFinding['severity'] === 'critical', 'Two applicable versions must produce a confirmed critical conflict finding');
+$require((int) ($twoApplicableReport['state']['schedule']['applicable_count'] ?? 0) === 2, 'The applicable version count must be two');
+$require((int) ($twoApplicableReport['state']['schedule']['applicable_version_id'] ?? 0) === 5511, 'The displayed applicable version must be the first (matching attendanceEvidence)');
+$require(($twoApplicableReport['state']['schedule']['conflict'] ?? false) === true, 'The schedule state must flag the conflict');
+$applicableRow = null;
+foreach ($twoApplicableReport['expected_actual'] as $row) if (($row['field'] ?? '') === 'Applicable schedule versions') $applicableRow = $row;
+$require($applicableRow !== null && $applicableRow['state'] === 'mismatch' && str_contains((string) $applicableRow['actual'], '2 applicable'), 'The expected/actual row must expose the multiple applicable versions');
+$require(($finding($twoApplicableReport, 'class_schedule_state')['severity'] ?? '') === 'critical', 'The schedule state finding must be critical for conflicting applicable versions');
+
 $noAttendance = $classFixture;
 $noAttendance['attendance_permitted'] = false;
 $noAttendance['attendance'] = null;
@@ -318,6 +351,30 @@ $require(array_key_exists('scheduled', $failedClassReport['state']['schedule']) 
 
 
 // ---------------------------------------------------------------------------
+// 3b. Audit principal actors do not borrow a WP user name from the same numeric id.
+// ---------------------------------------------------------------------------
+$require(RecordAuditTimelineReadService::actorLabel('teacher', 'Wrong WP User', 'Synthetic Teacher', '') === 'Synthetic Teacher', 'A teacher actor must resolve the teacher name, never the WP user name');
+$require(RecordAuditTimelineReadService::actorLabel('student', 'Wrong WP User', '', 'Synthetic Student') === 'Synthetic Student', 'A student actor must resolve the student name');
+$require(RecordAuditTimelineReadService::actorLabel('student_reply', 'Wrong WP User', '', 'Synthetic Student') === 'Synthetic Student', 'A verified student reply must resolve the student name');
+$require(RecordAuditTimelineReadService::actorLabel('administrator', 'Administrator', 'Other', 'Other') === 'Administrator', 'An administrator actor must resolve the WP user name');
+$require(RecordAuditTimelineReadService::actorLabel('system', 'Wrong WP User', '', '') === 'System', 'A system actor must not borrow any user or principal name');
+$previousWpdb = $GLOBALS['wpdb'] ?? null;
+$GLOBALS['wpdb'] = new RecordDiagnosticsUnitWpdb(array(
+    array('id' => 1, 'aggregate_type' => 'term', 'aggregate_id' => 7, 'event_type' => 'term_teacher_event', 'actor_type' => 'teacher', 'actor_id' => 72, 'reason_code' => '', 'safe_detail' => null, 'occurred_at' => '2026-12-14 09:01:00', 'wp_user_name' => 'Wrong WP User', 'teacher_name' => 'Synthetic Teacher', 'student_name' => ''),
+    array('id' => 2, 'aggregate_type' => 'term', 'aggregate_id' => 7, 'event_type' => 'term_student_reply_event', 'actor_type' => 'student_reply', 'actor_id' => 71, 'reason_code' => '', 'safe_detail' => null, 'occurred_at' => '2026-12-14 09:02:00', 'wp_user_name' => 'Wrong WP User', 'teacher_name' => '', 'student_name' => 'Synthetic Student'),
+    array('id' => 3, 'aggregate_type' => 'term', 'aggregate_id' => 7, 'event_type' => 'term_admin_event', 'actor_type' => 'administrator', 'actor_id' => 1, 'reason_code' => '', 'safe_detail' => null, 'occurred_at' => '2026-12-14 09:03:00', 'wp_user_name' => 'Administrator', 'teacher_name' => 'Other', 'student_name' => 'Other'),
+    array('id' => 4, 'aggregate_type' => 'term', 'aggregate_id' => 7, 'event_type' => 'term_system_event', 'actor_type' => 'system', 'actor_id' => null, 'reason_code' => '', 'safe_detail' => null, 'occurred_at' => '2026-12-14 09:04:00', 'wp_user_name' => 'Wrong WP User', 'teacher_name' => 'Other', 'student_name' => 'Other'),
+));
+$principalTimeline = (new RecordAuditTimelineReadService())->forAggregates(array('term' => array(7)), 1, 25);
+$actorByEvent = array();
+foreach ($principalTimeline['rows'] as $row) $actorByEvent[(string) $row['event']] = (string) $row['actor'];
+$require(($actorByEvent['term_teacher_event'] ?? '') === 'Synthetic Teacher', 'A principal teacher actor must not be misattributed to a WP user display name');
+$require(($actorByEvent['term_student_reply_event'] ?? '') === 'Synthetic Student', 'A principal student reply actor must resolve the student name');
+$require(($actorByEvent['term_admin_event'] ?? '') === 'Administrator', 'An administrator actor must use the WP user name');
+$require(($actorByEvent['term_system_event'] ?? '') === 'System', 'A system actor must remain System');
+if ($previousWpdb === null) unset($GLOBALS['wpdb']); else $GLOBALS['wpdb'] = $previousWpdb;
+
+// ---------------------------------------------------------------------------
 // 4. Markdown report and redaction.
 // ---------------------------------------------------------------------------
 $report['timeline'] = array(array('occurred_at' => '2026-10-21 09:05:00', 'label' => 'Term activation failed', 'event' => 'term_activation_failed', 'state' => 'failed', 'source' => 'platform_audit_events', 'detail' => array('reason_code' => 'activation_session_mismatch')));
@@ -332,6 +389,22 @@ $require(!str_contains($markdown, 'synthetic.student@dzn.invalid'), 'The report 
 $details = RecordDiagnosticsRedaction::auditDetail('{"email":"student@dzn.invalid","phone":"0400000000","amount":1200,"reason_code":"ok","payload":{"raw":"x"}}');
 $require(!isset($details['email']) && !isset($details['phone']) && !isset($details['payload']), 'Audit redaction must strip contact values and payloads');
 $require(($details['amount'] ?? '') === '1200' && ($details['reason_code'] ?? '') === 'ok', 'Audit redaction must keep counts, amounts and reason codes');
+
+$issueRaw = "Term DZN-TRM-7 interval 2 on 2026-11-03 10:00, reason activation_session_mismatch. Contact analyst@example.test or +61 400 000 000. Authorization: Bearer abc.def.ghi token=supersecret https://example.test/x?token=secret123";
+$issueClean = RecordDiagnosticsRedaction::issueDescription($issueRaw);
+$require(str_contains($issueClean, 'DZN-TRM-7') && str_contains($issueClean, '2026-11-03 10:00') && str_contains($issueClean, 'activation_session_mismatch'), 'Issue redaction must keep record references, dates and reason codes');
+$require(!str_contains($issueClean, 'analyst@example.test') && str_contains($issueClean, '[redacted email]'), 'Issue redaction must remove email addresses');
+$require(!str_contains($issueClean, '400 000 000') && str_contains($issueClean, '[redacted number]'), 'Issue redaction must remove phone numbers');
+$require(!str_contains($issueClean, 'abc.def.ghi') && !str_contains($issueClean, 'supersecret') && !str_contains($issueClean, 'secret123'), 'Issue redaction must remove bearer tokens, credential assignments and token-bearing links');
+$require(strlen(RecordDiagnosticsRedaction::issueDescription(str_repeat('a', 2500))) <= 2000, 'The issue description must be bounded');
+$issueMarkdown = RecordDiagnosticsReport::markdown($report, $issueRaw);
+$require(str_contains($issueMarkdown, '## Issue description (operator-provided)'), 'The Markdown report must carry a dedicated issue description section');
+$require(str_contains($issueMarkdown, '> Term DZN-TRM-7 interval 2') && str_contains($issueMarkdown, '[redacted email]'), 'The issue description in the Markdown report must be redacted');
+$require(!str_contains($issueMarkdown, 'analyst@example.test') && !str_contains($issueMarkdown, 'supersecret'), 'The Markdown report must not contain the unredacted issue description');
+$require(str_contains(RecordDiagnosticsReport::markdown($report, ''), 'No issue description was provided.'), 'An empty issue description must be explicit in the report section');
+$require(RecordDiagnosticsReadService::latestEvidenceTimestamp(array('starts_at_utc' => '2099-01-01 00:00:00', 'expires_at' => '2099-01-01 00:00:00', 'rows' => array(array('evidence_at' => '2026-12-10 10:00:00', 'updated_at' => '2026-12-11 10:00:00')))) === '2026-12-11 10:00:00', 'Source data_as_of must include evidence_at and exclude future scheduled timestamps');
+$conflictSource = RecordDiagnosticsReadService::conflictSource('canonical_lesson_delivery_outcomes', 'Delivery evidence', 'canonical_delivery_integrity_conflict', $now);
+$require(($conflictSource['state'] ?? '') === 'conflict' && (int) ($conflictSource['records'] ?? -1) === 0 && str_contains((string) ($conflictSource['detail'] ?? ''), 'integrity gate refused'), 'An integrity-gate refusal must be a conflict state with zero healthy rows');
 
 // ---------------------------------------------------------------------------
 // 5. Signed record context.

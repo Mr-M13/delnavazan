@@ -10,7 +10,7 @@ namespace Delnavazan\Platform\Core\Application\Diagnostics;
  */
 final class RecordDiagnosticsReport {
     /** @param array<string,mixed> $report */
-    public static function markdown(array $report): string {
+    public static function markdown(array $report, string $issueDescription = ''): string {
         $identity = is_array($report['identity'] ?? null) ? $report['identity'] : array();
         $findings = is_array($report['findings'] ?? null) ? $report['findings'] : array();
         $state = is_array($report['state'] ?? null) ? $report['state'] : array();
@@ -20,6 +20,7 @@ final class RecordDiagnosticsReport {
         $sources = is_array($report['sources'] ?? null) ? $report['sources'] : array();
         $omitted = is_array($report['omitted_sections'] ?? null) ? $report['omitted_sections'] : array();
         $attempts = is_array($report['attempts'] ?? null) ? $report['attempts'] : array();
+        $issue = RecordDiagnosticsRedaction::issueDescription($issueDescription);
 
         $lines = array();
         $lines[] = '# ' . self::text((string) ($identity['type_label'] ?? 'Record')) . ' diagnostics · ' . self::text((string) ($identity['title'] ?? 'Record'));
@@ -36,6 +37,18 @@ final class RecordDiagnosticsReport {
         if (!empty($identity['course_name'])) $lines[] = '- Course: ' . self::text((string) $identity['course_name']);
         $lines[] = '';
         $lines[] = '> Redaction: contact values, credentials, message bodies and raw provider payloads are excluded. Amounts are shown only inside a permitted finance section.';
+        $lines[] = '';
+
+        $lines[] = '## Issue description (operator-provided)';
+        if ($issue === '') {
+            $lines[] = 'No issue description was provided.';
+        } else {
+            $lines[] = '> The operator-authored description below is bounded and redacted by the same record policy.';
+            foreach (explode("\n", $issue) as $issueLine) {
+                $issueLine = trim($issueLine);
+                $lines[] = $issueLine === '' ? '>' : '> ' . self::text($issueLine);
+            }
+        }
         $lines[] = '';
 
         $lines[] = '## Findings (Confirmed / Inferred / Unknown)';

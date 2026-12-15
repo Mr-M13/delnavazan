@@ -4,6 +4,7 @@ namespace Delnavazan\Platform\Admin\Controller;
 use Delnavazan\Platform\Admin\View\RecordDiagnosticsView;
 use Delnavazan\Platform\Core\Application\Diagnostics\RecordDiagnosticsContext;
 use Delnavazan\Platform\Core\Application\Diagnostics\RecordDiagnosticsReadService;
+use Delnavazan\Platform\Core\Application\Diagnostics\RecordDiagnosticsRedaction;
 
 /**
  * The read-only record Inspect route.
@@ -51,19 +52,34 @@ final class RecordDiagnosticsController {
         if ($type === '' || $id < 1) wp_die('A record type and exact record id are required.', 'Delnavazan', array('response' => 400));
         try {
             $context = self::context($type, $id);
-            $summary = (new RecordDiagnosticsReadService())->summary($type, $id, $context['return']);
+            $service = new RecordDiagnosticsReadService();
+            $summary = $service->summary($type, $id, $context['return']);
         } catch (\RuntimeException $error) {
             self::failure($error);
             return;
+        }
+        $preview = '';
+        try {
+            // The preview is rebuilt server-side (and therefore capability-checked) for the
+            // operator's current role. It is read-only; the report form can refresh it with the
+            // issue description through the same permission-checked download action.
+            $preview = $service->markdown($type, $id, $context['return']);
+        } catch (\Throwable) {
+            $preview = "The redacted Markdown preview is unavailable for this request. No report content was produced.\n";
         }
         $summary['type'] = $type;
         $summary['record_id'] = $id;
         $summary['return_key'] = $context['return'];
         $summary['context_token'] = $context['token'];
-        RecordDiagnosticsView::render($summary);
+        RecordDiagnosticsView::render($summary, $preview);
     }
 
     public static function ajaxSection(): void {
+        // The Inspect context token is display context, never an access grant. The lazy section
+        // request deliberately omits ctx verification: it re-resolves the exact record and
+        // re-checks entry and section capabilities server-side on every POST, and `return` is
+        // normalised and only affects display links. A direct section POST therefore cannot read
+        // more than a direct GET URL without a token.
         if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? '')) !== 'POST') wp_send_json_error(array('message' => 'Method not allowed'), 405);
         if (!current_user_can(self::CAP)) wp_send_json_error(array('message' => 'Forbidden'), 403);
         check_admin_referer(self::ACTION_SECTION);
@@ -93,9 +109,12 @@ final class RecordDiagnosticsController {
         $type = RecordDiagnosticsContext::normaliseType($_POST['type'] ?? '');
         $id = isset($_POST['id']) && is_scalar($_POST['id']) ? absint($_POST['id']) : 0;
         if ($type === '' || $id < 1) wp_die('A record type and exact record id are required.', 'Delnavazan', array('response' => 400));
+        $issueDescription = isset($_POST['issue_description']) && is_scalar($_POST['issue_description'])
+            ? RecordDiagnosticsRedaction::issueDescription(wp_unslash((string) $_POST['issue_description']))
+            : '';
         try {
             $context = self::context($type, $id);
-            $markdown = (new RecordDiagnosticsReadService())->markdown($type, $id, $context['return']);
+            $markdown = (new RecordDiagnosticsReadService())->markdown($type, $id, $context['return'], $issueDescription);
         } catch (\RuntimeException $error) {
             self::failure($error);
             return;

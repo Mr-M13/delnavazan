@@ -30,6 +30,18 @@ final class RecordDiagnosticsReadService {
 
     public const TYPES = array('lesson', 'term');
 
+    /**
+     * Evidence-bearing timestamps counted by source `data_as_of`, without scheduled/future times
+     * such as starts_at_utc, expires_at or next_attempt_at.
+     */
+    public const EVIDENCE_TIMESTAMPS = array(
+        'updated_at', 'created_at', 'occurred_at', 'recorded_at', 'last_attempt_at',
+        'evidence_at', 'assigned_at', 'activated_at', 'completed_at', 'cancelled_at',
+        'terminated_at', 'superseded_at', 'released_at', 'satisfied_at', 'established_at',
+        'decided_at', 'bound_at', 'accepted_at', 'ingested_at', 'provider_occurred_at',
+        'handed_off_at', 'sent_at', 'received_at',
+    );
+
     private const RECORD_CAPS = array(
         'lesson' => array(
             'dzn_manage_lessons',
@@ -129,8 +141,8 @@ final class RecordDiagnosticsReadService {
         return $this->build($type, $id, $returnKey, $this->allExtras($type), 1, RecordAuditTimelineReadService::MAX_PER_PAGE);
     }
 
-    public function markdown(string $type, int $id, string $returnKey = ''): string {
-        return RecordDiagnosticsReport::markdown($this->full($type, $id, $returnKey));
+    public function markdown(string $type, int $id, string $returnKey = '', string $issueDescription = ''): string {
+        return RecordDiagnosticsReport::markdown($this->full($type, $id, $returnKey), $issueDescription);
     }
 
     /** @return list<string> */
@@ -198,7 +210,7 @@ final class RecordDiagnosticsReadService {
 
         $scheduleIntegrity = $this->scheduleIntegrity($id, (string) ($lessonArray['record_model'] ?? ''));
         $canonical = (string) ($lessonArray['record_model'] ?? '') === 'canonical_term_lesson_v1';
-        $delivery = in_array('delivery', $extras, true) ? ($canonical ? $this->deliveryEvidence($id) : $this->legacyEvidence('canonical_lesson_delivery_outcomes', 'Delivery evidence')) : null;
+        $delivery = in_array('delivery', $extras, true) ? ($canonical ? $this->deliveryEvidence($id, $versions) : $this->legacyEvidence('canonical_lesson_delivery_outcomes', 'Delivery evidence')) : null;
         $attendance = in_array('attendance', $extras, true) ? ($canonical ? $this->attendanceEvidence($id, $lessonArray, $versions) : $this->legacyEvidence('canonical_attendance_cases', 'Attendance evidence')) : null;
         $notifications = in_array('notifications', $extras, true) ? $this->notificationEvidence($id) : null;
 
@@ -356,6 +368,7 @@ final class RecordDiagnosticsReadService {
         if (is_array($assessment)) {
             $classification = (string) ($assessment['classification'] ?? '');
             if ($classification === TermApplicabilityAssessment::DATA_INTEGRITY_CONFLICT) {
+                $this->sourceConflict('term_applicability_assessment', 'Term integrity classification', 'data_integrity_conflict');
                 $assessor['findings'][] = $this->finding('confirmed', 'critical', 'term_applicability_conflict', 'The Term applicability aggregate fails its integrity gate', 'TermApplicabilityAssessment reports data_integrity_conflict. No Term state is presented as healthy.', 'term_applicability_assessment');
             } elseif ($classification !== '') {
                 $assessor['findings'][] = $this->finding('confirmed', 'info', 'term_applicability_classification', 'The Term applicability classification was read', 'Classification: ' . $classification . '.', 'term_applicability_assessment');
@@ -383,6 +396,7 @@ final class RecordDiagnosticsReadService {
             return array('state' => $valid ? 'valid' : 'conflict');
         });
         $state = is_array($result) ? (string) ($result['state'] ?? '') : '';
+        if ($state === 'conflict') $this->sourceConflict('canonical_schedule_validation', 'Canonical schedule integrity gate', 'canonical_schedule_integrity_conflict');
         return $state === 'valid' ? 'valid' : ($state === 'conflict' ? 'conflict' : 'unavailable');
     }
 
@@ -392,11 +406,20 @@ final class RecordDiagnosticsReadService {
         return array('legacy' => true);
     }
 
-    /** @return array<string,mixed>|null */
-    private function deliveryEvidence(int $lessonId): ?array {
+    /** @param list<object> $versions */
+    private function deliveryEvidence(int $lessonId, array $versions = array()): ?array {
         if (!current_user_can(self::DELIVERY_CAP)) {
             $this->sourcePermission('canonical_lesson_delivery_outcomes', 'Delivery evidence', self::DELIVERY_CAP);
             return null;
+        }
+        $applicable = 0;
+        foreach ($versions as $version) {
+            if ((int) ($version->applicable_slot ?? 0) === 1 && ($version->superseded_at ?? null) === null) $applicable++;
+        }
+        if ($applicable > 1) {
+            $code = 'multiple_applicable_versions';
+            $this->sourceConflict('canonical_lesson_delivery_outcomes', 'Delivery evidence', $code);
+            return array('available' => false, 'integrity_conflict' => true, 'error_code' => $code);
         }
         $result = $this->source('canonical_lesson_delivery_outcomes', 'Delivery evidence', function () use ($lessonId): array {
             try {
@@ -415,7 +438,9 @@ final class RecordDiagnosticsReadService {
                 return array('available' => false, 'integrity_conflict' => true, 'error_code' => $this->safeError($error));
             }
         });
-        if (is_array($result) && empty($result['integrity_conflict']) && (string) ($result['outcome'] ?? '') === '') {
+        if (is_array($result) && !empty($result['integrity_conflict'])) {
+            $this->sourceConflict('canonical_lesson_delivery_outcomes', 'Delivery evidence', (string) ($result['error_code'] ?? 'canonical_delivery_integrity_conflict'));
+        } elseif (is_array($result) && (string) ($result['outcome'] ?? '') === '') {
             $this->sources['canonical_lesson_delivery_outcomes']['records'] = 0;
             $this->sources['canonical_lesson_delivery_outcomes']['detail'] = 'No effective delivery outcome is recorded.';
         }
@@ -430,6 +455,8 @@ final class RecordDiagnosticsReadService {
         }
         $versionId = 0;
         foreach ($versions as $version) {
+            // First applicable version wins, matching ClassDiagnosticsAssessor. More than one is a
+            // conflict reported by the assessor and refused by the canonical validators.
             if ((int) ($version->applicable_slot ?? 0) === 1 && ($version->superseded_at ?? null) === null) { $versionId = (int) $version->id; break; }
         }
         if ($versionId < 1) {
@@ -452,7 +479,9 @@ final class RecordDiagnosticsReadService {
                 return array('case_required' => false, 'integrity_conflict' => true, 'error_code' => $code);
             }
         });
-        if (is_array($result) && !empty($result['case_required'])) {
+        if (is_array($result) && !empty($result['integrity_conflict'])) {
+            $this->sourceConflict('canonical_attendance_cases', 'Attendance evidence', (string) ($result['error_code'] ?? 'canonical_attendance_integrity_conflict'));
+        } elseif (is_array($result) && !empty($result['case_required'])) {
             $this->sourceEmpty('canonical_attendance_cases', 'Attendance evidence', 'No attendance case is recorded for this occurrence. That is unknown evidence, not a false healthy result.');
         }
         return $result;
@@ -696,6 +725,23 @@ final class RecordDiagnosticsReadService {
         );
     }
 
+    private function sourceConflict(string $key, string $label, string $code): void {
+        $this->sources[$key] = self::conflictSource($key, $label, $code, $this->readAt);
+    }
+
+    /** The explicit freshness state for an integrity-gate refusal; never available with rows. */
+    public static function conflictSource(string $key, string $label, string $code, string $readAt = ''): array {
+        return array(
+            'key' => $key,
+            'label' => $label,
+            'state' => 'conflict',
+            'records' => 0,
+            'read_at' => $readAt,
+            'data_as_of' => '',
+            'detail' => 'The integrity gate refused this source (' . ($code !== '' ? $code : 'integrity_conflict') . '). This is not an empty or healthy result.',
+        );
+    }
+
     private function sourceEmpty(string $key, string $label, string $detail): void {
         $this->sources[$key] = array(
             'key' => $key,
@@ -755,21 +801,26 @@ final class RecordDiagnosticsReadService {
     }
 
     private function dataAsOf(mixed $value): string {
+        return self::latestEvidenceTimestamp($value);
+    }
+
+    /** Latest evidence-bearing timestamp inside a source result; scheduled/future times are ignored. */
+    public static function latestEvidenceTimestamp(mixed $value): string {
         $dates = array();
-        $this->collectDates($value, $dates, 0);
+        self::collectEvidenceDates($value, $dates, 0);
         return $dates === array() ? '' : max($dates);
     }
 
-    private function collectDates(mixed $value, array &$dates, int $depth): void {
+    private static function collectEvidenceDates(mixed $value, array &$dates, int $depth): void {
         if ($depth > 4) return;
         $row = is_object($value) ? get_object_vars($value) : $value;
         if (!is_array($row)) return;
         foreach ($row as $key => $item) {
-            if (is_string($key) && in_array($key, array('updated_at', 'created_at', 'occurred_at', 'recorded_at', 'last_attempt_at'), true) && is_string($item) && preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D', $item)) {
+            if (is_string($key) && in_array($key, self::EVIDENCE_TIMESTAMPS, true) && is_string($item) && preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D', $item)) {
                 $dates[] = $item;
                 continue;
             }
-            if (is_array($item) || is_object($item)) $this->collectDates($item, $dates, $depth + 1);
+            if (is_array($item) || is_object($item)) self::collectEvidenceDates($item, $dates, $depth + 1);
         }
     }
 

@@ -33,6 +33,8 @@ final class RecordAuditTimelineReadService {
         if (!$clauses) return array('rows' => array(), 'total' => 0, 'page' => 1, 'per_page' => $perPage, 'pages' => 1);
         $where = implode(' OR ', $clauses);
         $table = $wpdb->prefix . 'dzn_platform_audit_events';
+        $teachers = $wpdb->prefix . 'dzn_teachers';
+        $students = $wpdb->prefix . 'dzn_students';
         $totalSql = "SELECT COUNT(*) FROM {$table} e WHERE {$where}";
         $total = $wpdb->get_var($wpdb->prepare($totalSql, ...$args));
         if ((string) $wpdb->last_error !== '') throw new \RuntimeException('audit_read_failed');
@@ -42,9 +44,13 @@ final class RecordAuditTimelineReadService {
         $offset = ($page - 1) * $perPage;
         $rows = $wpdb->get_results($wpdb->prepare(
             "SELECT e.id,e.aggregate_type,e.aggregate_id,e.event_type,e.actor_type,e.actor_id,e.reason_code,e.safe_detail,e.occurred_at,
-                    COALESCE(NULLIF(u.display_name,''),NULL) actor_name
+                    COALESCE(NULLIF(u.display_name,''),'') wp_user_name,
+                    COALESCE(NULLIF(t.display_name,''),NULLIF(t.english_name,''),NULLIF(t.persian_name,''),'') teacher_name,
+                    COALESCE(NULLIF(s.display_name,''),NULLIF(TRIM(CONCAT_WS(' ',s.first_name,s.last_name)),''),'') student_name
                FROM {$table} e
-               LEFT JOIN {$wpdb->users} u ON u.ID=e.actor_id
+               LEFT JOIN {$wpdb->users} u ON e.actor_type IN ('administrator','user','staff') AND u.ID=e.actor_id
+               LEFT JOIN {$teachers} t ON e.actor_type='teacher' AND t.id=e.actor_id
+               LEFT JOIN {$students} s ON e.actor_type IN ('student','student_reply') AND s.id=e.actor_id
               WHERE {$where}
               ORDER BY e.occurred_at DESC,e.id DESC
               LIMIT %d OFFSET %d",
@@ -55,15 +61,21 @@ final class RecordAuditTimelineReadService {
         foreach (($rows ?: array()) as $row) {
             $detail = RecordDiagnosticsRedaction::auditDetail($row->safe_detail ?? null);
             $event = (string) $row->event_type;
+            $actorType = (string) $row->actor_type;
             $normalised[] = array(
                 'id' => (int) $row->id,
                 'aggregate_type' => (string) $row->aggregate_type,
                 'aggregate_id' => (int) $row->aggregate_id,
                 'event' => $event,
                 'event_label' => self::eventLabel($event),
-                'actor_type' => (string) $row->actor_type,
+                'actor_type' => $actorType,
                 'actor_id' => $row->actor_id === null ? null : (int) $row->actor_id,
-                'actor' => (string) ($row->actor_name ?: ucfirst(str_replace('_', ' ', (string) $row->actor_type))),
+                'actor' => self::actorLabel(
+                    $actorType,
+                    (string) ($row->wp_user_name ?? ''),
+                    (string) ($row->teacher_name ?? ''),
+                    (string) ($row->student_name ?? '')
+                ),
                 'reason' => (string) ($row->reason_code ?? ''),
                 'detail' => $detail,
                 'occurred_at' => (string) $row->occurred_at,
@@ -71,6 +83,31 @@ final class RecordAuditTimelineReadService {
             );
         }
         return array('rows' => $normalised, 'total' => $total, 'page' => $page, 'per_page' => $perPage, 'pages' => $pages);
+    }
+
+    /**
+     * Resolve an audit actor without cross-walking identity spaces.
+     *
+     * `platform_audit_events.actor_id` is a WordPress user id for administrator/user/staff actors,
+     * a dzn_teachers id for `teacher`, and a dzn_students id for `student`/`student_reply`. A WP
+     * user row with the same numeric id must never be used as a Teacher or Student name.
+     */
+    public static function actorLabel(string $actorType, string $wpUserName = '', string $teacherName = '', string $studentName = ''): string {
+        $type = strtolower(trim($actorType));
+        if (in_array($type, array('administrator', 'user', 'staff'), true)) {
+            $name = trim($wpUserName);
+            return $name !== '' ? $name : ucfirst($type);
+        }
+        if ($type === 'teacher') {
+            $name = trim($teacherName);
+            return $name !== '' ? $name : 'Teacher';
+        }
+        if (in_array($type, array('student', 'student_reply'), true)) {
+            $name = trim($studentName);
+            return $name !== '' ? $name : 'Student';
+        }
+        if ($type === 'system' || $type === '') return 'System';
+        return ucfirst(str_replace('_', ' ', $type));
     }
 
     /** A failed attempt, a retry blocker, a verified cleanup and a verified recovery are distinct. */

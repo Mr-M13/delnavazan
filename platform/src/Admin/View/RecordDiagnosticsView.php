@@ -3,6 +3,7 @@ namespace Delnavazan\Platform\Admin\View;
 
 use Delnavazan\Platform\Admin\Controller\RecordDiagnosticsController;
 use Delnavazan\Platform\Core\Application\Diagnostics\RecordAuditTimelineReadService;
+use Delnavazan\Platform\Core\Application\Diagnostics\RecordDiagnosticsRedaction;
 
 /**
  * Presentation for one record's read-only diagnostics.
@@ -14,7 +15,7 @@ use Delnavazan\Platform\Core\Application\Diagnostics\RecordAuditTimelineReadServ
  */
 final class RecordDiagnosticsView {
     /** @param array<string,mixed> $summary */
-    public static function render(array $summary): void {
+    public static function render(array $summary, string $previewMarkdown = ''): void {
         $identity = is_array($summary['identity'] ?? null) ? $summary['identity'] : array();
         $findings = is_array($summary['findings'] ?? null) ? $summary['findings'] : array();
         $summaryCounts = is_array($summary['findings_summary'] ?? null) ? $summary['findings_summary'] : array();
@@ -35,7 +36,7 @@ final class RecordDiagnosticsView {
         echo '<div class="dzn-record-diagnostics__grid">';
         self::card('Record', (string) ($identity['type_label'] ?? 'Record') . ' · ' . (string) ($identity['title'] ?? ''), 'Model ' . (string) ($identity['record_model'] ?? '') . ($identity['state_label'] ?? '' ? ' · ' . (string) $identity['state_label'] : ''));
         self::card('Findings', (int) ($summaryCounts['confirmed'] ?? 0) . ' confirmed · ' . (int) ($summaryCounts['inferred'] ?? 0) . ' inferred · ' . (int) ($summaryCounts['unknown'] ?? 0) . ' unknown', 'Core findings; open All findings to include every permitted evidence section.');
-        self::card('Sources (loaded)', $health['available'] . ' available · ' . $health['permission'] . ' permission · ' . $health['unavailable'] . ' unavailable', 'Loaded sources only; each lazy section rechecks its own permission.');
+        self::card('Sources (loaded)', $health['available'] . ' available · ' . $health['permission'] . ' permission · ' . $health['unavailable'] . ' unavailable · ' . $health['conflict'] . ' conflict', 'Loaded sources only; each lazy section rechecks its own permission.');
         if (!empty($identity['term_label'])) self::card('Term', (string) $identity['term_label'], '');
         if (!empty($identity['student_name'])) self::card('Student', (string) $identity['student_name'], '');
         if (!empty($identity['teacher_name'])) self::card('Teacher', (string) $identity['teacher_name'], '');
@@ -43,6 +44,9 @@ final class RecordDiagnosticsView {
         echo '</div>';
         if ($health['unavailable'] > 0) {
             echo '<div class="notice notice-error inline" role="status"><p><strong>' . (int) $health['unavailable'] . ' source(s) are unavailable.</strong> Their sections are labelled unavailable; nothing in this summary promotes them to healthy.</p></div>';
+        }
+        if ($health['conflict'] > 0) {
+            echo '<div class="notice notice-error inline" role="status"><p><strong>' . (int) $health['conflict'] . ' source(s) were refused by the integrity gate.</strong> Their sections are labelled conflict; nothing in this summary promotes them to healthy.</p></div>';
         }
         if ($health['permission'] > 0) {
             echo '<div class="notice notice-info inline" role="status"><p><strong>' . (int) $health['permission'] . ' source(s) require a capability your role does not hold.</strong> Restricted evidence is named, never shown as an empty result.</p></div>';
@@ -79,8 +83,18 @@ final class RecordDiagnosticsView {
         echo '<input type="hidden" name="return" value="' . esc_attr((string) ($summary['return_key'] ?? '')) . '">';
         echo '<input type="hidden" name="ctx" value="' . esc_attr((string) ($summary['context_token'] ?? '')) . '">';
         wp_nonce_field(RecordDiagnosticsController::ACTION_REPORT);
+        echo '<p><label for="dzn-record-issue-description"><strong>Issue description (optional)</strong></label></p>';
+        echo '<textarea id="dzn-record-issue-description" name="issue_description" rows="3" maxlength="' . (int) RecordDiagnosticsRedaction::MAX_ISSUE_DESCRIPTION . '" class="large-text" aria-describedby="dzn-record-issue-description-help" placeholder="Describe the question or incident this report is for."></textarea>';
+        echo '<p id="dzn-record-issue-description-help" class="dzn-settings-meta">Operator-authored and bounded to ' . (int) RecordDiagnosticsRedaction::MAX_ISSUE_DESCRIPTION . ' characters. It is carried into the server-rebuilt Markdown under its own section and redacted on output (contact values, credentials and token-bearing links are removed). It never changes record evidence.</p>';
         echo '<p><button type="submit" class="button button-primary">Download Markdown report</button> ';
-        echo '<button type="button" class="button" data-dzn-copy-report>Copy report</button></p></form>';
+        echo '<button type="button" class="button" data-dzn-preview-report>Preview report</button> ';
+        echo '<button type="button" class="button" data-dzn-copy-report>Copy report</button> <span class="dzn-settings-meta" data-dzn-report-status role="status" aria-live="polite"></span></p></form>';
+        echo '</section>';
+
+        echo '<section class="dzn-settings-card" id="dzn-record-preview-card" aria-labelledby="dzn-record-preview-title">';
+        echo '<h2 id="dzn-record-preview-title">Redacted Markdown report preview</h2>';
+        echo '<p class="dzn-settings-meta">This read-only preview is rebuilt on the server with your current permissions; it is not assembled from data your role may not read. Use <strong>Preview report</strong> above to rebuild it with the issue description. Copy and Download use the same server-side report.</p>';
+        echo '<textarea id="dzn-record-preview" class="large-text code" rows="14" readonly aria-label="Redacted Markdown report preview">' . esc_textarea($previewMarkdown) . '</textarea>';
         echo '</section>';
 
         self::scripts($summary);
@@ -360,23 +374,38 @@ final class RecordDiagnosticsView {
     if (details.open) loadSection(details);
   });
   var copy = document.querySelector('[data-dzn-copy-report]');
+  var previewButton = document.querySelector('[data-dzn-preview-report]');
+  var previewField = document.getElementById('dzn-record-preview');
+  var reportStatus = document.querySelector('[data-dzn-report-status]');
   var form = document.getElementById('dzn-record-report-form');
+  function reportRequest(){
+    var data = new FormData(form);
+    data.set('action', reportAction);
+    return fetch(form.action, {method:'POST', credentials:'same-origin', body:data})
+      .then(function(response){ if (!response.ok) throw new Error('report_unavailable'); return response.text(); })
+      .then(function(text){ if (!text || text.indexOf('# ') !== 0) throw new Error('report_incomplete'); return text; });
+  }
+  if (previewButton && form && previewField){
+    previewButton.addEventListener('click', function(){
+      previewButton.disabled = true;
+      if (reportStatus) reportStatus.textContent = 'Rebuilding preview…';
+      reportRequest()
+        .then(function(text){ previewField.value = text; if (reportStatus) reportStatus.textContent = 'Preview rebuilt with your current permissions.'; previewButton.disabled = false; })
+        .catch(function(){ if (reportStatus) reportStatus.textContent = 'Preview unavailable; nothing was rebuilt.'; previewButton.disabled = false; });
+    });
+  }
   if (copy && form){
     copy.addEventListener('click', function(){
       copy.disabled = true;
       var original = copy.textContent;
-      var data = new FormData(form);
-      data.set('action', reportAction);
-      fetch(form.action, {method:'POST', credentials:'same-origin', body:data})
-        .then(function(response){ if (!response.ok) throw new Error('report_unavailable'); return response.text(); })
+      reportRequest()
         .then(function(text){
-          if (!text || text.indexOf('# ') !== 0) throw new Error('report_incomplete');
           if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text);
           var field = document.createElement('textarea'); field.value = text; document.body.appendChild(field); field.select();
           var ok = document.execCommand('copy'); document.body.removeChild(field);
           if (!ok) throw new Error('copy_unavailable');
         })
-        .then(function(){ copy.textContent = 'Copied'; copy.disabled = false; })
+        .then(function(){ copy.textContent = 'Copied'; if (reportStatus) reportStatus.textContent = 'Report copied from the server-rebuilt Markdown.'; copy.disabled = false; })
         .catch(function(){ copy.textContent = 'Copy unavailable'; copy.disabled = false; setTimeout(function(){ copy.textContent = original; }, 3000); });
     });
   }
@@ -385,9 +414,9 @@ final class RecordDiagnosticsView {
 HTML;
     }
 
-    /** @param list<array<string,mixed>> $sources @return array{available:int,permission:int,unavailable:int} */
+    /** @param list<array<string,mixed>> $sources @return array{available:int,permission:int,unavailable:int,conflict:int} */
     private static function sourceHealth(array $sources): array {
-        $health = array('available' => 0, 'permission' => 0, 'unavailable' => 0);
+        $health = array('available' => 0, 'permission' => 0, 'unavailable' => 0, 'conflict' => 0);
         foreach ($sources as $source) {
             $state = (string) ($source['state'] ?? 'unavailable');
             if (isset($health[$state])) $health[$state]++;
@@ -466,6 +495,7 @@ HTML;
         return match ($state) {
             'available' => 'is-ok',
             'permission' => 'is-locked',
+            'unavailable', 'conflict' => 'is-error',
             default => 'is-error',
         };
     }

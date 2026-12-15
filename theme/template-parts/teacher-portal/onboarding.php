@@ -78,6 +78,16 @@ $step_available = static function ( int $number ) use ( $max_step, $submitted, $
 		<p><a class="dzn-button" href="<?php echo esc_url( home_url( '/teacher-portal/' ) ); ?>">رفتن به پرتال مدرس</a></p>
 	</section>
 <?php elseif ( 1 === $step ) : ?>
+	<?php if ( isset( $_GET['welcome'] ) && 'created' === sanitize_key( wp_unslash( $_GET['welcome'] ) ) ) : ?>
+	<section class="dzn-tp-section dzn-tp-welcome-card" aria-labelledby="tp-welcome-created">
+		<div class="dzn-tp-heading"><div><p class="dzn-tp-kicker">حساب شما ساخته شد</p><h2 id="tp-welcome-created">به دلنوازان خوش آمدید</h2></div></div>
+		<p>حساب مدرس شما ساخته شد و اکنون وارد آن شده‌اید. از این پس می‌توانید با همان ایمیل و رمزی که ثبت کردید از <a href="<?php echo esc_url( home_url( '/login/' ) ); ?>">صفحهٔ ورود عادی</a> وارد شوید و راه‌اندازی را هر زمان ادامه دهید.</p>
+		<p>پیش از نخستین کلاس، راه‌اندازی حساب را کامل کنید تا پرتال مدرس شما فعال شود.</p>
+		<div class="dzn-tp-how-it-works"><p><strong>دلنوازان چطور کار می‌کند؟</strong> شما اطلاعات حساب، سازهایی که تدریس می‌کنید و زمان‌های تدریس را ثبت می‌کنید؛ کلاس‌ها به‌صورت متمرکز توسط دلنوازان در Google Meet زمان‌بندی می‌شوند و شما سر وقت به کلاس می‌پیوندید.</p></div>
+		<p>برای دسترسی سریع‌تر، می‌توانید دلنوازان را مانند یک برنامه روی دستگاه خود نصب کنید:</p>
+		<p><button type="button" class="dzn-button dzn-button--secondary" data-dzn-install-app hidden><span data-dzn-install-label>نصب برنامه</span></button></p>
+	</section>
+	<?php endif; ?>
 	<section class="dzn-tp-section" aria-labelledby="tp-welcome-start">
 		<div class="dzn-tp-heading"><div><p class="dzn-tp-kicker">مرحلهٔ ۱ از ۵</p><h2 id="tp-welcome-start">شروع راه‌اندازی</h2></div></div>
 		<p>پیش از نخستین کلاس، سه چیز را کامل می‌کنیم:</p>

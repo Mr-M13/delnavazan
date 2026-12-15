@@ -1,8 +1,10 @@
 <?php
 /**
- * Source contract for the completed Overview: exactly two sections — the attention inbox with
- * grouped, record-level administrator work (including intro requests inside a Teacher acceptance
- * window) and the coverage clock — plus the workspaces those tasks open.
+ * Source contract for the completed Overview: exactly two sections — the attention inbox, which
+ * opens with a consolidated six-figure academy-status glance (Students, Teachers, open booking
+ * requests, active enrolments, open exceptions and pending Teacher onboarding) before the grouped,
+ * record-level administrator work (including intro requests inside a Teacher acceptance window),
+ * and the coverage clock — plus the workspaces those tasks open.
  */
 $root = dirname(__DIR__);
 $read = static fn(string $path): string => (string) file_get_contents($root . '/' . $path);
@@ -80,6 +82,34 @@ $notContains($dashboard, array(
     "shows('schedule')", "shows('finance')",
 ), 'Removed Overview sections must not render or survive as dead renderers.');
 $contains($dashboard, array('Needs Attention', 'id="dzn-pending-work"', 'Intro class outcomes due', 'Post-intro enrolments needing attention', 'Payment webhooks refused'), 'The attention inbox must retain every administrator task it collects.');
+// The Overview opens with a consolidated academy-status glance inside the attention inbox: six
+// capability-gated counts — the four core facts plus open exceptions and pending onboarding —
+// reused from the read service, never a second write path or a duplicated WordPress dashboard widget.
+$contains($dashboard, array(
+    'private static function snapshotBand',
+    'self::snapshotBand($summary)',
+    'Academy at a glance',
+    'dzn-snapshot-band',
+    'dzn-kpi-grid',
+    'dzn-kpi--restricted',
+    'dzn-kpi--attention',
+    "'key' => 'students'",
+    "'key' => 'teachers'",
+    "'key' => 'bookings'",
+    "'key' => 'enrolments'",
+    "'key' => 'exceptions'",
+    "'key' => 'onboarding'",
+    "'label' => 'Students'",
+    "'label' => 'Teachers'",
+    "'label' => 'Open booking requests'",
+    "'label' => 'Active enrolments'",
+    "'label' => 'Open exceptions'",
+    "'label' => 'Teacher onboarding'",
+    "\$summary['counts']",
+), 'The Overview must open with the academy-status glance: the four core counts plus open exceptions and pending onboarding, capability-gated from the read service.');
+$contains($css, array('.dzn-snapshot-band', '.dzn-kpi-grid', '.dzn-kpi'), 'The academy-status glance needs its KPI band styling.');
+$expect(!file_exists($root . '/src/Admin/Controller/AdminDashboardController.php'), 'The dead WordPress dashboard widget controller must be deleted, not merely unreferenced.');
+$expect(!str_contains($dashboard, 'wp_add_dashboard_widget'), 'The Overview must not re-add a WordPress dashboard widget.');
 $contains($dashboard, array(
     'introResponseQueue()',
     'introResponseRequests()',
@@ -93,6 +123,7 @@ $contains($dashboard, array(
 $attentionStart = strpos($dashboard, 'private static function pendingActions');
 $attentionEnd = strpos($dashboard, 'private static function attentionStat', $attentionStart);
 $expect(str_contains(substr($dashboard, (int) $attentionStart, (int) $attentionEnd - (int) $attentionStart), 'self::introResponseQueue()'), 'Introductory requests awaiting a Teacher must render inside the attention inbox, not as a separate panel.');
+$expect(str_contains(substr($dashboard, (int) $attentionStart, (int) $attentionEnd - (int) $attentionStart), 'self::snapshotBand($summary)'), 'The academy-status glance must render inside the attention inbox, not as a separate panel.');
 $contains($dashboard, array(
     'private static function attentionAreas',
     "'learners' => 'Learners & bookings'",

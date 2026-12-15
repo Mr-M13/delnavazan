@@ -24,6 +24,35 @@ export const CONVENTIONAL_ACCIDENTALS = Object.freeze({
 
 export const CONFIRMED_ACCIDENTALS = Object.freeze(['koron', 'sori']);
 
+export const PERSIAN_NATURAL_NOTES = Object.freeze({
+  C: 'دو',
+  D: 'ر',
+  E: 'می',
+  F: 'فا',
+  G: 'سل',
+  A: 'لا',
+  B: 'سی',
+});
+
+export const PERSIAN_ACCIDENTAL_LABELS = Object.freeze({
+  natural: 'بکار',
+  sharp: 'دیز',
+  flat: 'بمل',
+  koron: 'کرن',
+  sori: 'سری',
+});
+
+/**
+ * Persian fixed-do display label. Accidentals are written out explicitly,
+ * including بکار for natural notes.
+ */
+export function persianNoteLabel(target) {
+  requireCondition(target && typeof target === 'object', 'invalid_target');
+  requireCondition(typeof target.base_note === 'string' && Object.hasOwn(PERSIAN_NATURAL_NOTES, target.base_note), 'invalid_note');
+  requireCondition(typeof target.accidental === 'string' && Object.hasOwn(PERSIAN_ACCIDENTAL_LABELS, target.accidental), 'invalid_accidental');
+  return `${PERSIAN_NATURAL_NOTES[target.base_note]} ${PERSIAN_ACCIDENTAL_LABELS[target.accidental]}`;
+}
+
 export class TuningValidationError extends Error {
   constructor(code) {
     super(code);

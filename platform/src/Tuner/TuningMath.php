@@ -26,6 +26,38 @@ final class TuningMath {
 		'flat' => -100,
 	);
 	public const CONFIRMED_ACCIDENTALS = array( 'koron', 'sori' );
+	public const PERSIAN_NATURAL_NOTES = array(
+		'C' => 'دو',
+		'D' => 'ر',
+		'E' => 'می',
+		'F' => 'فا',
+		'G' => 'سل',
+		'A' => 'لا',
+		'B' => 'سی',
+	);
+	public const PERSIAN_ACCIDENTAL_LABELS = array(
+		'natural' => 'بکار',
+		'sharp' => 'دیز',
+		'flat' => 'بمل',
+		'koron' => 'کرن',
+		'sori' => 'سری',
+	);
+
+	/**
+	 * Persian fixed-do display label. Accidentals are written out explicitly,
+	 * including بکار for natural notes.
+	 */
+	public static function persianNoteLabel( array $target ): string {
+		$note = $target['base_note'] ?? null;
+		$accidental = $target['accidental'] ?? null;
+		if ( ! is_string( $note ) || ! array_key_exists( $note, self::PERSIAN_NATURAL_NOTES ) ) {
+			throw new \InvalidArgumentException( 'invalid_note' );
+		}
+		if ( ! is_string( $accidental ) || ! array_key_exists( $accidental, self::PERSIAN_ACCIDENTAL_LABELS ) ) {
+			throw new \InvalidArgumentException( 'invalid_accidental' );
+		}
+		return self::PERSIAN_NATURAL_NOTES[ $note ] . ' ' . self::PERSIAN_ACCIDENTAL_LABELS[ $accidental ];
+	}
 
 	public static function semitoneIndex( string $note, int $octave ): int {
 		if ( ! array_key_exists( $note, self::NATURAL_SEMITONES ) ) {

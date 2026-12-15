@@ -253,11 +253,26 @@ foreach ($firstLessons as $lessonRow) {
     (new CanonicalLessonAuthorityService())->complete((int) $lessonRow->id, 'authorised', dzn_dt_evidence('runtime-successor-completion'), dzn_dt_key('complete-lesson'));
 }
 // Backdate the schedule history so activeFutureExists no longer blocks close(). The versions are
-// kept (history intact), so the satisfied claim intervals are untouched.
-$wpdb->query($wpdb->prepare(
-    "UPDATE {$p}canonical_lesson_schedule_versions SET starts_at_utc=DATE_SUB(starts_at_utc, INTERVAL 120 DAY), ends_at_utc=DATE_SUB(ends_at_utc, INTERVAL 120 DAY), occupied_ends_at_utc=DATE_SUB(occupied_ends_at_utc, INTERVAL 120 DAY), local_wall_date=DATE_SUB(local_wall_date, INTERVAL 120 DAY) WHERE term_id=%d",
+// kept (history intact), so the satisfied claim intervals are untouched. Each version is moved to a
+// past instant (keeping their weekly relative order) via a PHP-computed literal rather than a MySQL
+// date function, so the past/future comparison against gmdate() is unambiguous.
+$elapsedBase = time() - 120 * 86400;
+$firstVersions = $wpdb->get_results($wpdb->prepare(
+    "SELECT id FROM {$p}canonical_lesson_schedule_versions WHERE term_id=%d ORDER BY starts_at_utc ASC, id ASC",
     $firstTermId
 ));
+foreach ($firstVersions as $index => $version) {
+    $pastUtc = gmdate('Y-m-d H:i:s', $elapsedBase + $index * 86400);
+    $pastDate = gmdate('Y-m-d', $elapsedBase + $index * 86400);
+    $wpdb->query($wpdb->prepare(
+        "UPDATE {$p}canonical_lesson_schedule_versions SET starts_at_utc=%s, ends_at_utc=%s, occupied_ends_at_utc=%s, local_wall_date=%s WHERE id=%d",
+        $pastUtc, $pastUtc, $pastUtc, $pastDate, (int) $version->id
+    ));
+}
+dzn_dt_assert(
+    (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_versions WHERE term_id=%d AND starts_at_utc > %s", $firstTermId, gmdate('Y-m-d H:i:s'))) === 0,
+    'backdating schedule history must leave no future schedule for close()'
+);
 dzn_dt_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_capacity_claim_intervals WHERE claim_id=%d AND state='protected'", $claimId)) === 0, 'backdating schedule history must not reopen the satisfied claim intervals');
 (new CanonicalTermAuthorityService())->close($firstTermId, 'current', dzn_dt_evidence('runtime-successor-completion'), dzn_dt_key('close-first'));
 // A genuinely later successor start (well past the first Term's +14-day anchor).

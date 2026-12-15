@@ -372,8 +372,14 @@ is optional strict parity. Docker is required only for the runtime suites.
   `platform/runtime/bin/run-record-diagnostics-runtime.sh` runs the same fixture and the Class
   delivery/attendance/notification reads against disposable MariaDB/WordPress inside the existing
   required `Post-intro runtime lifecycle` check, including a finance-restricted permission state
-  and a term-only actor refused a class by constructed id. The Phase 6 integration and regression
-  gate is covered by `php platform/tests/academy-dashboard-phase6-contract.php`,
+  and a term-only actor refused a class by constructed id. The worker health inventory and
+  diagnostics surface is covered by `php platform/tests/worker-health-unit.php`,
+  `php platform/tests/worker-health-contract.php` and `php platform/tests/diagnostic-registry-unit.php`
+  in the `PHP source contracts` job: every recurring worker hook is listed with its cadence and
+  schedule, health evidence is stored per hook without a migration, an interrupted or stalled run
+  is never reported as success, oldest pending work is bounded aggregate data, and unreadable
+  health or queue evidence becomes unknown/degraded rather than healthy. The Phase 6 integration and
+  regression gate is covered by `php platform/tests/academy-dashboard-phase6-contract.php`,
   `php platform/tests/academy-dashboard-phase6-unit.php` and
   `node platform/tests/academy-dashboard-phase6-ui-unit.js` in the PR source-contracts job: every
   Academy action and Inspect entry/section/related/copy permission, Brisbane/Tehran/DST boundaries,

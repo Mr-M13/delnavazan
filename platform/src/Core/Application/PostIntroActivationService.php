@@ -212,10 +212,6 @@ final class PostIntroActivationService {
                 ));
             }
 
-            // notify() is idempotent (insertNotificationIfMissing). The Teacher activation notice
-            // was retired; the Student confirmation remains the single Term-level notice.
-            $this->notify($preparation, $now);
-
             // Provider projection is a projection only. All canonical Lessons and schedules are
             // already durable before this loop, so a missing Google connection or transient Google
             // failure is retryable without hiding or duplicating academic truth. The deterministic
@@ -300,17 +296,5 @@ final class PostIntroActivationService {
             $mappingId,
             'post-intro-calendar-dispatch-' . $uid . '-' . $sequence
         );
-    }
-
-    private function notify(object $preparation, string $now): void {
-        $confirmation = $this->repository->confirmationByBooking((int) $preparation->booking_request_id);
-        if ($confirmation) {
-            $this->repository->insertNotificationIfMissing(
-                (int) $confirmation->delivery_id,
-                (int) $confirmation->id,
-                'post_intro_activated',
-                $now
-            );
-        }
     }
 }

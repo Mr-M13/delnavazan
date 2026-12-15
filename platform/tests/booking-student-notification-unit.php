@@ -35,13 +35,13 @@ namespace Delnavazan\Platform\Core\Infrastructure\Repository {
         public function __construct(string $state='queued',int $attempts=0) {
             $this->row=(object)array(
                 'id'=>81,'uid'=>'01ARZ3NDEKTSV4RRFFQ69G5FAX','delivery_id'=>41,'confirmation_id'=>null,
-                'notification_kind'=>'declined','state'=>$state,'attempt_count'=>$attempts,'next_attempt_at'=>null,
+                'notification_kind'=>'confirmed','state'=>$state,'attempt_count'=>$attempts,'next_attempt_at'=>null,
                 'lease_token_digest'=>$state==='sending'?hash('sha256','old-lease'):null,
                 'lease_expires_at'=>$state==='sending'?gmdate('Y-m-d H:i:s',time()-60):null,
                 'last_error_code'=>null,'handed_off_at'=>null,'updated_at'=>gmdate('Y-m-d H:i:s'),
-                'delivery_state'=>'declined','lifecycle_status'=>'closed','resolution_state'=>'teacher_declined','confirmation_state'=>'',
+                'delivery_state'=>'confirmed','lifecycle_status'=>'closed','resolution_state'=>'teacher_confirmed','confirmation_state'=>'confirmed',
                 'email'=>'student@example.test','student_email'=>'student@example.test','student_id'=>55,'full_name'=>'Student','teacher_name'=>'Teacher','course_name'=>'Course',
-                'confirmation_record_id'=>null,'student_timezone'=>'Australia/Brisbane','schedule_timezone'=>'Australia/Brisbane',
+                'confirmation_record_id'=>44,'student_timezone'=>'Australia/Brisbane','schedule_timezone'=>'Australia/Brisbane',
                 'starts_at_utc'=>'2026-11-10 13:30:00','ends_at_utc'=>'2026-11-10 14:30:00',
             );
         }
@@ -110,6 +110,7 @@ namespace {
     function wp_mail(string $to,string $subject,string $body,array $headers=array()): bool { global $mailCalls;$mailCalls[]=compact('to','subject','body','headers');return $GLOBALS['mailAccepts']??true; }
     function get_userdata(int $id): object { return (object)array('ID'=>$id,'user_email'=>'teacher@example.test'); }
 
+    require_once dirname(__DIR__).'/src/Core/Support/BrandIdentity.php';
     require_once dirname(__DIR__).'/src/Core/Application/BookingNotificationRecipient.php';
     require_once dirname(__DIR__).'/src/Core/Application/BookingNotificationRelevance.php';
     require_once dirname(__DIR__).'/src/Core/Support/CalendarPreference.php';
@@ -128,9 +129,9 @@ namespace {
     $messageIds=array_values(array_filter($mailCalls[0]['headers'],static fn(string $header):bool=>str_starts_with($header,'Message-ID:')));
     $assert(count($messageIds)===1&&str_contains($messageIds[0],strtolower((string)$repository->row->uid)),'Each retry must carry a stable notification Message-ID.');
     $mobile=\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls;
-    $assert(count($mobile)===1&&$mobile[0]['notification_id']===81&&$mobile[0]['event_key']==='booking.cancelled.student','Every booking notification must reach the mobile dispatcher with its event key.');
+    $assert(count($mobile)===1&&$mobile[0]['notification_id']===81&&$mobile[0]['event_key']==='booking.confirmed.student','Every booking notification must reach the mobile dispatcher with its event key.');
     $studentPortal=\Delnavazan\Platform\Core\Application\PortalNotificationRecorder::$calls;
-    $assert(count($studentPortal)===1&&$studentPortal[0]['audience']==='student'&&$studentPortal[0]['event']==='booking.cancelled.student'&&$studentPortal[0]['id']===55,'A resolved student must receive a portal notification for a booking update.');
+    $assert(count($studentPortal)===1&&$studentPortal[0]['audience']==='student'&&$studentPortal[0]['event']==='booking.confirmed.student'&&$studentPortal[0]['id']===55,'A resolved student must receive a portal notification for a booking update.');
 
     // The email switch is channel authority for email only. A mobile hand-off that the provider
     // accepted is its own transport acceptance and must never become a cancellation.
@@ -163,7 +164,7 @@ namespace {
     $reclaimedResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$reclaimed);
     $assert($reclaimedResult['state']==='cancelled'&&$reclaimed->row->last_error_code==='email_disabled_by_administrator','A reclaimed lease must respect the current email switch instead of sending.');
     $assert(count($mailCalls)===1,'A reclaimed lease must not reach the mailer while email is disabled.');
-    $assert($reclaimed->row->delivery_state==='declined'&&$reclaimed->row->lifecycle_status==='closed'&&$reclaimed->row->resolution_state==='teacher_declined','Reclaiming a lease must not alter the booking record.');
+    $assert($reclaimed->row->delivery_state==='confirmed'&&$reclaimed->row->lifecycle_status==='closed'&&$reclaimed->row->resolution_state==='teacher_confirmed','Reclaiming a lease must not alter the booking record.');
 
     \Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$result=array('state'=>'accepted','channel'=>'whatsapp');
     \Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary::$emailEnabled=true;

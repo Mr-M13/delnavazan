@@ -1210,7 +1210,7 @@ if ($stage === 'same_cancel_verify') {
     dzn_rebook_assert(dzn_rebook_count('booking_request_cancellations', 'booking_request_id=%d', $requestId) === 1, 'The same original must have exactly one cancellation row');
     dzn_rebook_assert(dzn_rebook_count('platform_audit_events', "aggregate_type='booking_request' AND aggregate_id=%d AND event_type='booking_request.intro_rebooked'", $requestId) === 0, 'The losing same-original rebook must not commit a replacement audit');
     dzn_rebook_assert(dzn_rebook_count('booking_requests', 'student_id=%d', $studentId) === 1, 'The losing same-original rebook must not create a replacement request');
-    dzn_rebook_assert(dzn_rebook_count('booking_request_student_notifications', "delivery_id=%d AND notification_kind='cancelled'", $deliveryId) === 1, 'The cancellation must queue exactly one Student cancellation notice');
+    dzn_rebook_assert(dzn_rebook_count('booking_request_student_notifications', "delivery_id=%d AND notification_kind='cancelled'", $deliveryId) === 0, 'The retired Student cancellation notice must not be queued');
     dzn_rebook_assert(dzn_rebook_count('booking_request_student_notifications', "delivery_id=%d AND notification_kind='cancelled_teacher'", $deliveryId) === 1, 'The cancellation must queue exactly one Teacher cancellation notice');
     dzn_rebook_assert(dzn_rebook_count('booking_request_provider_retraction_jobs', 'confirmation_id=%d', $confirmationId) <= 1, 'The same original must not accumulate duplicate retraction jobs');
     $obligation = (array) $GLOBALS['wpdb']->get_row($GLOBALS['wpdb']->prepare("SELECT state,version FROM {$p}intro_payment_obligations WHERE id=%d", (int) $payload['obligation_id']));

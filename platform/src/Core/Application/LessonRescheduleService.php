@@ -200,8 +200,6 @@ final class LessonRescheduleService {
             ));
             $row=$this->store->proposal($id);
             $this->event($row,'proposed',null,self::STATE_PENDING,$kind==='replacement'?'teacher_replacement_proposed':'teacher_reschedule_proposed',$digest,$teacherUserId,null,$now);
-            $this->notify($id,'proposed','student',$uid);
-            $this->notify($id,'proposed','admin',$uid);
             $this->store->commit();
             return $this->row($row)+array('idempotent'=>false,'kind'=>$kind,'outside_availability_confirmed'=>$outsideAvailabilityConfirmed);
         }catch(\Throwable $e){
@@ -330,9 +328,7 @@ final class LessonRescheduleService {
             if('reject'===$decision){
                 $this->store->updateProposal((int)$proposal->id,(int)$proposal->version,array('state'=>self::STATE_REJECTED,'pending_slot'=>null,'decision_key_digest'=>$decisionDigest,'decided_at'=>$now,'decided_by'=>$authenticatedUserId,'updated_at'=>$now,'updated_by'=>$authenticatedUserId));
                 $this->event($proposal,'rejected',self::STATE_PENDING,self::STATE_REJECTED,'student_reschedule_rejected',$decisionDigest,$authenticatedUserId,null,$now);
-                $this->notify((int)$proposal->id,'rejected','student',(string)$proposal->uid);
                 $this->notify((int)$proposal->id,'rejected','teacher',(string)$proposal->uid);
-                $this->notify((int)$proposal->id,'rejected','admin',(string)$proposal->uid);
                 $this->store->commit();
                 $this->escalateAfterRejection($proposal);
                 return $this->row($this->store->proposal((int)$proposal->id))+array('idempotent'=>false);
@@ -415,9 +411,6 @@ final class LessonRescheduleService {
             // its accepted event and durable outbox jobs.
             $this->store->updateProposal((int)$proposal->id,$proposalVersion,array('state'=>self::STATE_ACCEPTED,'pending_slot'=>null,'result_schedule_version_id'=>$versionId,'decision_key_digest'=>$decisionDigest,'decided_at'=>$now,'decided_by'=>$authenticatedUserId,'failure_code'=>null,'updated_at'=>$now,'updated_by'=>$authenticatedUserId));
             $this->event($proposal,'accepted',self::STATE_PENDING,self::STATE_ACCEPTED,$eventReason,$decisionDigest,$authenticatedUserId,$versionId,$now);
-            $this->notify((int)$proposal->id,'accepted','student',(string)$proposal->uid);
-            $this->notify((int)$proposal->id,'accepted','teacher',(string)$proposal->uid);
-            $this->notify((int)$proposal->id,'accepted','admin',(string)$proposal->uid);
             $this->store->insertCalendarJob(array(
                 'uid'=>Identifier::uid(),'proposal_id'=>(int)$proposal->id,'lesson_id'=>$calendarLessonId,
                 'from_schedule_version_id'=>(int)$proposal->schedule_version_id,'to_schedule_version_id'=>$versionId,
@@ -475,9 +468,6 @@ final class LessonRescheduleService {
             if(!$fresh||(string)$fresh->state!=='pending'){ $this->store->commit(); return; }
             $this->store->updateProposal((int)$fresh->id,(int)$fresh->version,array('state'=>self::STATE_FAILED,'pending_slot'=>null,'failure_code'=>$code,'decided_at'=>$now,'decided_by'=>$actor,'updated_at'=>$now,'updated_by'=>$actor));
             $this->event($fresh,'failed',self::STATE_PENDING,self::STATE_FAILED,'reschedule_acceptance_failed',hash('sha256','reschedule-failed:'.$fresh->uid.':'.$code),$actor,null,$now);
-            $this->notify((int)$fresh->id,'failed','student',(string)$fresh->uid);
-            $this->notify((int)$fresh->id,'failed','teacher',(string)$fresh->uid);
-            $this->notify((int)$fresh->id,'failed','admin',(string)$fresh->uid);
             $this->store->commit();
         }catch(\Throwable){
             $this->store->rollback();
@@ -509,9 +499,6 @@ final class LessonRescheduleService {
             if((string)$proposal->state!==self::STATE_PENDING)throw new \InvalidArgumentException('reschedule_proposal_already_decided');
             $this->store->updateProposal((int)$proposal->id,(int)$proposal->version,array('state'=>self::STATE_CANCELLED,'pending_slot'=>null,'decision_key_digest'=>$digest,'decided_at'=>$now,'decided_by'=>$actor,'updated_at'=>$now,'updated_by'=>$actor));
             $this->event($proposal,'cancelled',self::STATE_PENDING,self::STATE_CANCELLED,'administrator_reschedule_cancelled',$digest,$actor,null,$now);
-            $this->notify((int)$proposal->id,'cancelled','student',(string)$proposal->uid);
-            $this->notify((int)$proposal->id,'cancelled','teacher',(string)$proposal->uid);
-            $this->notify((int)$proposal->id,'cancelled','admin',(string)$proposal->uid);
             $this->store->commit();
             return $this->row($this->store->proposal((int)$proposal->id))+array('idempotent'=>false);
         }catch(\Throwable $e){
@@ -541,10 +528,10 @@ final class LessonRescheduleService {
     }
 
     private function notify(int $proposalId,string $eventType,string $audience,string $proposalUid):void{
-        // Students receive WhatsApp and Teachers receive SMS; the email row stays for
-        // the existing fallback/audit.
-        $channels=$audience==='student'?array('email','whatsapp'):($audience==='teacher'?array('email','sms'):array('email'));
-        foreach($channels as $channel){
+        // Only the retained Teacher declined notices are queued: Teacher receives SMS with an
+        // email row as the existing fallback/audit.
+        if($eventType!=='rejected'||$audience!=='teacher')return;
+        foreach(array('email','sms') as $channel){
             try{
                 $suffix=$channel==='email'?'':':'.$channel;
                 $this->store->insertNotification(array(

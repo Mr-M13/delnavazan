@@ -372,7 +372,23 @@ is optional strict parity. Docker is required only for the runtime suites.
   `platform/runtime/bin/run-record-diagnostics-runtime.sh` runs the same fixture and the Class
   delivery/attendance/notification reads against disposable MariaDB/WordPress inside the existing
   required `Post-intro runtime lifecycle` check, including a finance-restricted permission state
-  and a term-only actor refused a class by constructed id. The Academy dashboard shell's
+  and a term-only actor refused a class by constructed id. The Phase 6 integration and regression
+  gate is covered by `php platform/tests/academy-dashboard-phase6-contract.php`,
+  `php platform/tests/academy-dashboard-phase6-unit.php` and
+  `node platform/tests/academy-dashboard-phase6-ui-unit.js` in the PR source-contracts job: every
+  Academy action and Inspect entry/section/related/copy permission, Brisbane/Tehran/DST boundaries,
+  read-health and failed-source honesty, no false attendance or notification delivery claims,
+  route-capability-gated profile links, dialog focus/close, double-submit and restore reset, ARIA
+  disclosure state, timezone conversion and in-page WhatsApp/copy composition. The end-to-end
+  Phase 6 journey runs through
+  `platform/runtime/bin/run-academy-dashboard-phase6-runtime.sh` against a fresh disposable
+  MariaDB/WordPress stack inside the existing required `Post-intro runtime lifecycle` check
+  (`DZN_RUNTIME_STATE_DIR=/tmp/dzn-academy-dashboard-phase6-runtime`,
+  `DZN_COMPOSE_PROJECT=dzn-academy-dashboard-phase6-runtime`, `DZN_WP_PORT=18104`): empty state,
+  idempotent create and Teacher allocation, Teacher outcome/preparation, administrator enrolment
+  start, verified settlement and activation (Term plus twelve classes), Academy reads and snapshot
+  conversion, idempotent staff attendance, renewal establish/open/guarantee/payment/collect,
+  permission denial and exact-record Inspect/redaction. The Academy dashboard shell's
   clock is covered by `php platform/tests/admin-overview-dual-timezone-unit.php`: the saved Academy
   timezone policy is the dominant clock, the learner's own slot timezone is shown beneath it, and an
   unsaved or invalid policy never becomes the policy default. One resolver, `AcademyClock`, is the
@@ -402,7 +418,14 @@ is optional strict parity. Docker is required only for the runtime suites.
   no case/evidence/decision/command, absence/confirmation labelling, portal-only reschedule
   notices, playback status bound to the exact displayed recording across two recordings for one
   lesson, atomic class cancellation rollback/retry and a refused reschedule that leaves the
-  original occurrence applicable. Running this suite inside the already-required
+  original occurrence applicable. The same job also runs
+  `platform/runtime/bin/run-record-diagnostics-runtime.sh` to prove the shared diagnostics
+  permission states, fixture and redaction, and
+  `platform/runtime/bin/run-academy-dashboard-phase6-runtime.sh` to execute the complete Phase 6
+  synthetic Academy journey (empty state, create/allocate, outcome/preparation, enrolment start,
+  verified settlement/activation, snapshot conversion, idempotent staff attendance, renewal
+  establish/open/guarantee/payment/collect, permission denial and Inspect/redaction). Running
+  these suites inside the already-required
   `Post-intro runtime lifecycle` check makes it enforceable without changing the `Protect main`
   ruleset. No owner settings action is required, and no administrator bypass is used or needed.
   If a dedicated `Academy enrolment runtime` check is ever wanted, adding it to the ruleset is a

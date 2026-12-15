@@ -33,6 +33,15 @@ final class PostIntroActivationService {
         if (!$entitlement) throw new \RuntimeException('commercial_entitlement_required');
         $effectiveSessions = (new CommercialTermFundingService())->effectiveSessions((int) $purchase->offer_id);
         if ($effectiveSessions < 1) throw new \RuntimeException('commercial_funding_not_effective');
+        // A `conflicted` hold keeps its anchor but holds no capacity: payment may complete, but
+        // the weekly classes materialise only once the slot is resolved. Deferring here keeps the
+        // preparation in `payment_received` (and the job retryable) instead of failing it.
+        if ((int) $preparation->reservation_id > 0) {
+            $reservation = $this->repository->reservationForCase((int) $preparation->continuation_case_id);
+            if ($reservation && (string) $reservation->state === 'conflicted') {
+                throw new \RuntimeException('post_intro_slot_unresolved');
+            }
+        }
 
         return PostIntroSystemActor::run(function () use ($job, $preparation, $purchase, $entitlement, $effectiveSessions): array {
             $repository = $this->repository;

@@ -9,6 +9,7 @@ namespace Delnavazan\Platform\Core\Application;
 final class IntroRecurringSlotOverridePolicy {
     public const BASIS = 'teacher_rescheduled_outside_availability';
     public const ADMIN_BASIS = 'administrator_attested_outside_availability';
+    public const SYSTEM_BASIS = 'system_auto_accepted_outside_availability';
 
     public static function requiresRecord(string $actorType, bool $coveredByPublishedAvailability): bool {
         return ! $coveredByPublishedAvailability && in_array($actorType, array('teacher', 'administrator'), true);
@@ -19,7 +20,8 @@ final class IntroRecurringSlotOverridePolicy {
         $basis = (string) ($override['authority_basis'] ?? '');
         $actor = (string) ($override['actor_type'] ?? '');
         $authority = ($basis === self::BASIS && $actor === 'teacher')
-            || ($basis === self::ADMIN_BASIS && $actor === 'administrator');
+            || ($basis === self::ADMIN_BASIS && $actor === 'administrator')
+            || ($basis === self::SYSTEM_BASIS && $actor === 'system');
         return $authority
             && preg_match('/^[a-f0-9]{64}$/D', (string) ($override['evidence_reference_digest'] ?? '')) === 1
             && (int) ($override['confirmation_id'] ?? 0) === (int) ($confirmation['id'] ?? 0)

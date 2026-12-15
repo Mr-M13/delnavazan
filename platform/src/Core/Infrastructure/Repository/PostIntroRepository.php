@@ -262,6 +262,37 @@ final class PostIntroRepository {
     }
 
     /**
+     * Preparations whose continuation holds a `conflicted` reservation: the anchor is kept and
+     * the offer/payment link may proceed, but the weekly classes await a slot resolution. The
+     * reservation's occupant detail is surfaced verbatim as `conflict_detail`.
+     *
+     * @return list<object>
+     */
+    public function conflictedPreparations(int $limit = 100): array {
+        global $wpdb;
+        $limit = max(1, min(250, $limit));
+        $terminal = $this->terminalOutcomeSql('p');
+        $complete = $this->provisioningCompleteSql('p');
+        return $wpdb->get_results(
+            "SELECT p.id,p.booking_request_id,p.enrolment_id,p.state,p.exception_code,p.exception_detail,p.updated_at,
+                    res.conflict_detail AS conflict_detail,
+                    r.reference_code,
+                    COALESCE(NULLIF(s.full_name,''),'Learner') learner_name,
+                    e.reference_code enrolment_reference
+               FROM {$this->p}post_intro_preparations p
+               INNER JOIN {$this->p}canonical_continuation_reservations res
+                 ON res.continuation_case_id=p.continuation_case_id AND res.state='conflicted'
+               LEFT JOIN {$this->p}booking_requests r ON r.id=p.booking_request_id
+               LEFT JOIN {$this->p}booking_request_contact_snapshots s ON s.booking_request_id=r.id AND s.snapshot_sequence=1
+               LEFT JOIN {$this->p}enrolments e ON e.id=p.enrolment_id
+              WHERE p.state IN ('prepared','checkout_pending','payment_received')
+                AND {$terminal}
+                AND NOT {$complete}
+              ORDER BY p.updated_at DESC,p.id DESC LIMIT {$limit}"
+        ) ?: array();
+    }
+
+    /**
      * Preparations that never reached `activated` but already own an applicable canonical
      * Term and Teacher Assignment. Their academic provisioning is complete, so a leftover
      * automation exception is history and must not be presented as work an operator can finish.

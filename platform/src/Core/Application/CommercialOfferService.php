@@ -84,7 +84,7 @@ final class CommercialOfferService {
             $reservation=$this->continuations->reservationForCase($caseId,true);
             if(!$reservation)throw new \InvalidArgumentException('continuation_reservation_required');
             $now=CommercialSupport::now();
-            if(!CanonicalContinuationRule::capacityEffective((string)$reservation->state,(string)$reservation->expires_at,$now))throw new \InvalidArgumentException('continuation_reservation_expired');
+            if(!CanonicalContinuationRule::proceedsToOffer((string)$reservation->state,(string)$reservation->expires_at,$now))throw new \InvalidArgumentException('continuation_reservation_expired');
             $slotAuthority=$this->continuations->slotAuthorityForIntro((int)$case->intro_lesson_id,true);
             if(!$slotAuthority)throw new \InvalidArgumentException('first_regular_slot_authority_required');
             $product=$this->repository->product($productId,true);

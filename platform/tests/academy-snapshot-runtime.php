@@ -234,6 +234,7 @@ function dzn_snapshot_meet_attendance(int $confirmationId, array $slot, ?array $
             'startTime' => gmdate('Y-m-d\TH:i:s\Z', strtotime($recordSlot['start'] . ' UTC')),
             'endTime' => gmdate('Y-m-d\TH:i:s\Z', strtotime($recordSlot['end'] . ' UTC')),
         ));
+        if (!is_object($earned)) throw new \RuntimeException('snapshot reconcile did not publish a conference');
         $record = (int) ($earned->id ?? 0);
     } else {
         $record = dzn_snapshot_insert('meet_conference_records', array(
@@ -1168,10 +1169,15 @@ try {
 dzn_snapshot_assert(!empty($failedHistory['recorded']) && empty($failedHistory['complete']) && $failedHistory['starts'] === array(), 'a failed audit read must be recorded and incomplete, never "never rescheduled"');
 dzn_snapshot_assert(!empty($failedBulk[$r29]['recorded']) && empty($failedBulk[$r29]['complete']), 'a failed bulk audit read must mark every requested history incomplete');
 
-// A reschedule that commits between selection and publication must not let the old
-// classroom snapshot publish its conference record.
+class DznSnapshotInterleavingRecordingService extends \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetRecordingService {
+    protected function beforePointerUpdate(object $classroom): void {
+        global $wpdb, $p;
+        $wpdb->query($wpdb->prepare("UPDATE {$p}meet_classrooms SET version=version+1 WHERE id=%d", (int) $classroom->id));
+    }
+}
+// A reschedule that commits during publication must leave neither a conference row nor a pointer.
 $staleRow = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}meet_classrooms WHERE id=%d", (int) $replacementClassroom));
-dzn_snapshot_assert(is_object($staleRow), 'stale publication probe needs the replacement classroom');
+dzn_snapshot_assert(is_object($staleRow), 'publication probe needs the replacement classroom');
 $staleSnapshot = (object) array(
     'id' => (int) $staleRow->id,
     'version' => (int) $staleRow->version,
@@ -1181,24 +1187,45 @@ $staleSnapshot = (object) array(
     'recording_state' => (string) $staleRow->recording_state,
 );
 $staleStart = strtotime((string) $staleRow->starts_at_utc . ' UTC');
+$staleName = 'conferenceRecords/interleave-probe-' . bin2hex(random_bytes(6));
 $staleProvider = array(
-    'name' => 'conferenceRecords/stale-probe-' . bin2hex(random_bytes(6)),
+    'name' => $staleName,
     'startTime' => gmdate('c', $staleStart - 60),
     'endTime' => gmdate('c', $staleStart + 2100),
 );
-$staleService = new \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetRecordingService();
-$staleService->upsertConferenceRecord($staleSnapshot, $staleProvider);
 $pointerBefore = (string) $wpdb->get_var($wpdb->prepare("SELECT conference_record_name FROM {$p}meet_classrooms WHERE id=%d", (int) $staleRow->id));
-$wpdb->query($wpdb->prepare("UPDATE {$p}meet_classrooms SET version=version+1, starts_at_utc=%s WHERE id=%d", gmdate('Y-m-d H:i:s', $staleStart + 900), (int) $staleRow->id));
-$staleRefused = false;
-try {
-    $staleService->upsertConferenceRecord($staleSnapshot, $staleProvider);
-} catch (\RuntimeException $error) {
-    $staleRefused = $error->getMessage() === 'meet_classroom_occurrence_changed';
-}
+$staleResult = (new DznSnapshotInterleavingRecordingService())->upsertConferenceRecord($staleSnapshot, $staleProvider);
+$staleRowCount = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}meet_conference_records WHERE conference_record_name=%s", $staleName));
 $pointerAfter = (string) $wpdb->get_var($wpdb->prepare("SELECT conference_record_name FROM {$p}meet_classrooms WHERE id=%d", (int) $staleRow->id));
-dzn_snapshot_assert($staleRefused, 'a stale classroom snapshot must be refused at publication');
-dzn_snapshot_assert($pointerAfter === $pointerBefore, 'a stale publication must leave the replacement pointer untouched');
+dzn_snapshot_assert($staleResult === null, 'an interleaved reschedule must refuse publication');
+dzn_snapshot_assert($staleRowCount === 0, 'an interleaved reschedule must leave no new conference row');
+dzn_snapshot_assert($pointerAfter === $pointerBefore, 'an interleaved reschedule must leave the replacement pointer untouched');
+
+// An unreadable audit read during publication defers without writing; a retry can still bind.
+$retryName = 'conferenceRecords/retry-probe-' . bin2hex(random_bytes(6));
+$retryProvider = array(
+    'name' => $retryName,
+    'startTime' => gmdate('c', $staleStart - 60),
+    'endTime' => gmdate('c', $staleStart + 2100),
+);
+$retryService = new \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetRecordingService();
+$wpdb->query("RENAME TABLE {$auditTable} TO {$auditProbe}");
+$retryFirst = null;
+$retryThrew = false;
+try {
+    $retryFirst = $retryService->upsertConferenceRecord($staleSnapshot, $retryProvider);
+} catch (\Throwable $error) {
+    $retryThrew = true;
+} finally {
+    $wpdb->query("RENAME TABLE {$auditProbe} TO {$auditTable}");
+}
+$retryDeferredRows = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}meet_conference_records WHERE conference_record_name=%s", $retryName));
+dzn_snapshot_assert(!$retryThrew && $retryFirst === null, 'an unreadable audit read during publication must defer without throwing');
+dzn_snapshot_assert($retryDeferredRows === 0, 'a deferred publication must not leave a conference row behind');
+$retrySecond = $retryService->upsertConferenceRecord($staleSnapshot, $retryProvider);
+dzn_snapshot_assert(is_object($retrySecond), 'the same conference must publish on retry after audit recovery');
+$retryStamp = $wpdb->get_var($wpdb->prepare("SELECT confirmation_version FROM {$p}meet_conference_records WHERE conference_record_name=%s", $retryName));
+dzn_snapshot_assert((int) $retryStamp === 2, 'the recovered retry conference must bind to the current confirmation version');
 
 // Migration 094 rehearsal: an existing schema-61 install must add the nullable stamp
 // without losing retained conference rows, and a repeat activation must stay idempotent.

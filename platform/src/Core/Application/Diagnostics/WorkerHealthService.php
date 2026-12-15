@@ -347,13 +347,13 @@ final class WorkerHealthService {
     private static function pendingQuery(string $table, string $where): array {
         global $wpdb;
         if (!is_object($wpdb) || !isset($wpdb->prefix) || !method_exists($wpdb, 'get_var')) {
-            throw new \RuntimeException('pending_database_unavailable');
+            throw new \RuntimeException('pending database unavailable');
         }
         $from = $wpdb->prefix . 'dzn_' . $table;
         $count = $wpdb->get_var("SELECT COUNT(*) FROM {$from} WHERE {$where}");
-        if (($wpdb->last_error ?? '') !== '') throw new \RuntimeException('pending_query_failed');
+        if (($wpdb->last_error ?? '') !== '') throw new \RuntimeException('pending query failed');
         $oldest = $wpdb->get_var("SELECT MIN(created_at) FROM {$from} WHERE {$where}");
-        if (($wpdb->last_error ?? '') !== '') throw new \RuntimeException('pending_query_failed');
+        if (($wpdb->last_error ?? '') !== '') throw new \RuntimeException('pending query failed');
         return array((int) $count, $oldest === null || $oldest === '' ? null : (string) $oldest);
     }
 

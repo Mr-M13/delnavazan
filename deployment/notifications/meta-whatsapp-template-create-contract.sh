@@ -149,16 +149,16 @@ manifest = json.load(open(sys.argv[1], encoding="utf-8"))
 templates = manifest.get("templates")
 if manifest.get("provider") != "meta_whatsapp_cloud":
     raise SystemExit("manifest provider must be meta_whatsapp_cloud")
-if len(templates) != 20:
-    raise SystemExit("manifest must contain exactly 20 reviewed templates")
-if len({(item["event_key"], item["locale"]) for item in templates}) != 20:
-    raise SystemExit("manifest must cover 10 events in both locales")
+if len(templates) != 24:
+    raise SystemExit("manifest must contain exactly 24 reviewed templates")
+if len({(item["event_key"], item["locale"]) for item in templates}) != 24:
+    raise SystemExit("manifest must cover 12 events in both locales")
 if any(item.get("review_state") != "reviewed" for item in templates):
     raise SystemExit("every template must be reviewed")
 if any(item.get("category") not in ("UTILITY", "MARKETING") for item in templates):
     raise SystemExit("every template must be UTILITY or MARKETING")
 PY
-pass 'the reviewed manifest covers exactly 10 allowlisted events in fa and en'
+pass 'the reviewed manifest covers exactly 12 allowlisted events in fa and en'
 
 tmpdir="$(mktemp -d)"
 trap 'rm -rf "$tmpdir"' EXIT

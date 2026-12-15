@@ -98,6 +98,16 @@ final class AcademyIntroCommandService {
         return self::canStartEnrolment();
     }
 
+    /** Retiring a coordination request to the waiting list needs the coordination authority. */
+    public static function canRetire(): bool {
+        return self::canManualMatch();
+    }
+
+    /** Reactivating a waiting-list request (and booking it) needs the same matching authority. */
+    public static function canReactivate(): bool {
+        return self::canManualMatch();
+    }
+
     /** @param list<string> $capabilities */
     private static function requireAll(array $capabilities): void {
         foreach ($capabilities as $capability) {
@@ -353,6 +363,88 @@ final class AcademyIntroCommandService {
         );
         return $result + array(
             'message' => 'The request was matched to the Teacher and confirmed through the normal booking path. The Student notice and the provider projection follow the normal confirmation flow.',
+        );
+    }
+
+    /** @return WaitingListService */
+    private function waitingList(): WaitingListService {
+        return new WaitingListService();
+    }
+
+    /**
+     * Move a coordination request to the waiting list.
+     *
+     * The request keeps its submitted lifecycle but leaves the allocation queue; the no-match
+     * WhatsApp notice is scheduled against the original requested time.
+     *
+     * @return array<string,mixed>
+     */
+    public function retire(int $requestId, string $reasonCode, string $commandKey): array {
+        self::requireAll(self::MATCH_CAPS);
+        return $this->waitingList()->retire($requestId, $reasonCode, $commandKey) + array(
+            'message' => 'The request was retired to the waiting list.',
+        );
+    }
+
+    /**
+     * Reactivate a waiting-list request, defaulting to the next occurrence of its original
+     * weekday and time.
+     *
+     * @return array<string,mixed>
+     */
+    public function reactivate(int $requestId, string $commandKey): array {
+        self::requireAll(self::MATCH_CAPS);
+        return $this->waitingList()->reactivate($requestId, $commandKey) + array(
+            'message' => 'The request was reactivated for coordination at its original weekday and time.',
+        );
+    }
+
+    /**
+     * Book a waiting-list request for a chosen Teacher and a chosen date/time.
+     *
+     * This is the second of the deliberate two steps: the request is reactivated to 'unresolved'
+     * with the chosen requested time, then confirmed through the normal manual-match authority so
+     * the confirmation, Student notice and provider projection take over from there. No Teacher
+     * offer is sent (the manual-match authority never sends offers).
+     *
+     * @return array<string,mixed>
+     */
+    public function confirmBooking(int $requestId, int $teacherId, string $channel, string $reference, string $agreementAt, string $staffReason, string $overrideReason, string $localDate, string $localStartTime): array {
+        self::requireAll(self::MATCH_CAPS);
+        if ($requestId < 1 || $teacherId < 1) throw new \InvalidArgumentException('Choose the request and a Teacher.');
+        $channel = sanitize_key($channel);
+        $reference = trim($reference);
+        $agreementAt = trim($agreementAt);
+        $staffReason = trim($staffReason);
+        $localDate = trim($localDate);
+        $localStartTime = trim($localStartTime);
+        if ($reference === '') throw new \InvalidArgumentException('Record an attributable Teacher agreement reference.');
+        if (mb_strlen($staffReason) < 3 || mb_strlen($staffReason) > 1000) throw new \InvalidArgumentException('Record the staff reason for this booking (3 to 1000 characters).');
+        if ($localDate === '' || $localStartTime === '') throw new \InvalidArgumentException('Choose the date and time for the introduction.');
+        $overrideReason = sanitize_key($overrideReason);
+        $commandKey = wp_generate_uuid4();
+        $reactivation = $this->waitingList()->reactivate($requestId, 'academy-confirm-booking:' . $commandKey, $localDate, $localStartTime);
+        $requestedTimeId = (int) ($reactivation['requested_time_id'] ?? 0);
+        if ($requestedTimeId < 1) throw new \RuntimeException('The reactivated request did not produce a requested time.');
+        $key = 'academy-confirm-booking:' . $requestId . ':' . $requestedTimeId . ':' . $teacherId . ':'
+            . hash('sha256', $channel . '|' . $reference . '|' . $agreementAt . '|' . $staffReason . '|' . $overrideReason);
+        $result = (new AdministratorBookingMatchService())->confirm(
+            $requestId,
+            $requestedTimeId,
+            $teacherId,
+            array(
+                'agreement_channel' => $channel,
+                'agreement_reference' => $reference,
+                'agreement_at' => $agreementAt,
+                'staff_reason' => $staffReason,
+                'override_reason_code' => $overrideReason,
+            ),
+            $key,
+            false
+        );
+        $this->waitingList()->markBooked($requestId, gmdate('Y-m-d H:i:s'));
+        return $result + array(
+            'message' => 'The waiting-list request was booked for the chosen Teacher, date and time. The normal booking path took over from confirmation.',
         );
     }
 

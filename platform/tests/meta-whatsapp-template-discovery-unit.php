@@ -27,7 +27,7 @@ foreach(MetaWhatsAppTemplateRegistry::definitions() as $definition){
 $templates[]=array('name'=>'dzn_unreviewed_announcement','language'=>'fa','category'=>'MARKETING','status'=>'APPROVED','components'=>array(array('type'=>'BODY','text'=>'{{1}}')));
 $http=function(string $url,array $args)use($templates){if(!str_contains($url,'graph.facebook.com/v23.0/1421107699354690/message_templates'))throw new RuntimeException('discovery must call the Meta WABA template endpoint');return array('code'=>200,'body'=>json_encode(array('data'=>$templates)));};
 $result=(new MetaWhatsAppTemplateDiscoveryService(new DznMetaDiscoverySettings(),$http))->refresh();
-if($result['state']!=='refreshed'||$result['listed']!==20||$result['approved']!==18||$result['not_created']!==0)throw new RuntimeException('Meta discovery counts failed: '.json_encode($result));
+if($result['state']!=='refreshed'||$result['listed']!==24||$result['approved']!==22||$result['not_created']!==0)throw new RuntimeException('Meta discovery counts failed: '.json_encode($result));
 $authority=new \Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateAuthority();
 if($authority->resolve('lesson.reminder.student','fa-IR')['state']!==\Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateAuthority::MAPPED)throw new RuntimeException('approved Meta row did not map');
 if($authority->resolve('post_intro.survey.student','fa-IR')['state']!==\Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateAuthority::NOT_APPROVED)throw new RuntimeException('pending Meta row must fail closed');

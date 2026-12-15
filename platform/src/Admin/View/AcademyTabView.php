@@ -106,6 +106,35 @@ TXT;
     }
 
     /**
+     * The reviewed "a Teacher is ready for you" copy, resolved through the same template
+     * authority. The page only composes text: it never sends. The waiting-list booking dialog
+     * prefills this so the operator can message the Student before confirming.
+     */
+    private static function waitingMessageTemplate(): string {
+        $fallback = array('subject' => '', 'body' => "درود {{name}} عزیز،\nمدرس مناسبی برای کلاس آشنایی «{{course}}» شما پیدا شد.\nپیشنهاد ما: {{when}} با {{teacher}}.\nاگر زمان دیگری را ترجیح می‌دهید، به ما اطلاع دهید تا هماهنگ کنیم.\nدلنوازان");
+        $variables = array(
+            'name' => '{{name}}',
+            'teacher' => '{{teacher}}',
+            'course' => '{{course}}',
+            'when' => '{{when}}',
+            'portal_url' => '{{portal_url}}',
+        );
+        try {
+            $copy = NotificationCopyResolver::message(
+                'booking.waiting_list_match_found.student',
+                'whatsapp',
+                NotificationCatalogue::PRIMARY_LOCALE,
+                $variables,
+                $fallback
+            );
+            $body = trim((string) ($copy['body'] ?? ''));
+            return $body !== '' ? $body : $fallback['body'];
+        } catch (\Throwable) {
+            return $fallback['body'];
+        }
+    }
+
+    /**
      * @param array<string,mixed>|null $intros null when the actor may not read introductions
      * @param list<array<string,mixed>>|null $enrolments null when the actor may not read enrolments
      * @param array{message:string,error:bool}|null $notice
@@ -129,13 +158,16 @@ TXT;
         array $quickActions = array(),
         array $sort = array(),
         bool $canManualMatch = false,
-        array $enrolmentHealth = array()
+        array $enrolmentHealth = array(),
+        bool $canRetire = false,
+        bool $canReactivate = false
     ): void {
         $academyZone = AcademyClock::identifier();
         $coordination = $intros !== null ? (array) ($intros['coordination'] ?? array()) : array();
+        $waitingRows = $intros !== null ? (array) ($intros['waiting_list'] ?? array()) : array();
         $booked = $intros !== null ? (array) ($intros['booked'] ?? array()) : array();
         $completedRows = $intros !== null ? (array) ($intros['completed'] ?? array()) : array();
-        $zones = self::timezones(array_merge($booked, $completedRows, $coordination), $academyZone);
+        $zones = self::timezones(array_merge($booked, $completedRows, $coordination, $waitingRows), $academyZone);
         $hasCompletion = !empty($completion['start']) || !empty($completion['resend']) || !empty($completion['decline']) || !empty($completion['reopen']);
         $completion['message'] = $completedRows && ($canOverride || $canCancel || $hasCompletion);
         $quickActions = is_array($quickActions) ? $quickActions : array();
@@ -163,6 +195,7 @@ TXT;
         $introHealth = $intros !== null ? (array) ($intros['read_health'] ?? array()) : array();
         $introSources = (array) ($introHealth['sources'] ?? array());
         $coordinationUnavailable = isset($introSources['coordination_ledger']);
+        $waitingUnavailable = isset($introSources['waiting_list_ledger']);
         $introLedgerUnavailable = isset($introSources['intro_ledger']);
         if (($introHealth['status'] ?? 'ok') !== 'ok') {
             echo '<p class="dzn-academy-snapshot__health" role="status">Some introduction evidence could not be read and is shown as unavailable, never as an empty or confirmed value.</p>';
@@ -175,9 +208,18 @@ TXT;
                 (int) ($counts['coordination'] ?? 0),
                 $academyZone,
                 $canManualMatch,
+                $canRetire,
                 $coordinationSort,
                 $baseUrl,
                 $coordinationUnavailable
+            );
+            self::waitingSection(
+                $waitingRows,
+                (int) ($counts['waiting_list'] ?? 0),
+                $academyZone,
+                $canReactivate,
+                $baseUrl,
+                $waitingUnavailable
             );
             self::newIntroSection(
                 $booked,
@@ -215,8 +257,8 @@ TXT;
             self::pastSection((array) ($intros['past'] ?? array()), (int) ($counts['past'] ?? 0), $academyZone, !empty($completion['reopen']), $introSort, $baseUrl, $introLedgerUnavailable);
         }
 
-        if ($intros !== null && ($canOverride || $canManualMatch || ($booked && $canCancel) || ($coordination && $canManualMatch) || !empty($completion['message']) || !empty($completion['reopen']) || ($canOverride && $completedRows))) {
-            self::modals($academyZone, $teachers, $zones, $canCancel, $canOverride, $students, $courses, ($completedRows || !empty($completion['reopen'])) ? $completion : array(), $canManualMatch);
+        if ($intros !== null && ($canOverride || $canManualMatch || ($booked && $canCancel) || ($coordination && $canManualMatch) || ($waitingRows && $canReactivate) || !empty($completion['message']) || !empty($completion['reopen']) || ($canOverride && $completedRows))) {
+            self::modals($academyZone, $teachers, $zones, $canCancel, $canOverride, $students, $courses, ($completedRows || !empty($completion['reopen'])) ? $completion : array(), $canManualMatch, $canReactivate);
         }
         if (!empty($quickActions['class']) || !empty($quickActions['term']) || !empty($quickActions['instrument'])) {
             self::quickActionModals($academyZone, $zones, $quickActions);
@@ -468,7 +510,7 @@ TXT;
      * @param list<array<string,mixed>> $rows
      * @param array{key?:string,direction?:string} $sort
      */
-    private static function coordinationSection(array $rows, int $count, string $academyZone, bool $canMatch, array $sort, string $baseUrl, bool $readUnavailable = false): void {
+    private static function coordinationSection(array $rows, int $count, string $academyZone, bool $canMatch, bool $canRetire, array $sort, string $baseUrl, bool $readUnavailable = false): void {
         echo '<section class="dzn-academy-section dzn-academy-section--coordination" aria-labelledby="dzn-academy-coordination-title">';
         echo '<div class="dzn-academy-section__head"><div><h2 id="dzn-academy-coordination-title">Coordination <span class="dzn-academy-count">' . esc_html((string) $count) . '</span></h2>';
         echo '<p>Submitted requests that are not booked yet. A request with no accepted Service Arrangement needs a Teacher; one with a live offer is waiting for that Teacher to answer. A manual match is the matching authority, not a Teacher reallocation.</p></div></div>';
@@ -489,7 +531,7 @@ TXT;
         echo self::sortHead('coordination', 'urgency', 'Priority', $sort, $baseUrl);
         echo '<th scope="col"><span class="screen-reader-text">Actions</span></th>';
         echo '</tr></thead><tbody>';
-        foreach ($rows as $row) self::coordinationRow($row, $academyZone, $canMatch, $baseUrl);
+        foreach ($rows as $row) self::coordinationRow($row, $academyZone, $canMatch, $canRetire, $baseUrl);
         echo '</tbody></table></div></section>';
     }
 
@@ -613,7 +655,7 @@ TXT;
     }
 
     /** @param array<string,mixed> $row */
-    private static function coordinationRow(array $row, string $academyZone, bool $canMatch, string $baseUrl): void {
+    private static function coordinationRow(array $row, string $academyZone, bool $canMatch, bool $canRetire, string $baseUrl): void {
         $awaiting = (string) ($row['awaiting_state'] ?? '');
         $rowClass = $awaiting === 'needs_teacher' ? 'dzn-academy-row--needs-teacher' : 'dzn-academy-row--awaiting-teacher';
         echo '<tr class="' . esc_attr($rowClass) . '">';
@@ -650,8 +692,109 @@ TXT;
                 . ' data-dzn-academy-times="' . esc_attr((string) wp_json_encode($times)) . '"'
                 . ' aria-label="' . esc_attr('Manually match ' . (string) ($row['student_name'] ?? 'this Student') . ' to a Teacher') . '">Manual match</button>';
         }
+        if ($canRetire && (int) ($row['request_id'] ?? 0) > 0) {
+            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-academy-action">';
+            echo '<input type="hidden" name="action" value="' . esc_attr(AcademyTabController::ACTION) . '">';
+            echo '<input type="hidden" name="operation" value="retire_intro">';
+            echo '<input type="hidden" name="request_id" value="' . esc_attr((string) (int) $row['request_id']) . '">';
+            echo wp_nonce_field(AcademyTabController::ACTION, '_wpnonce', true, false);
+            echo '<button type="submit" class="button button-small" aria-label="' . esc_attr('Retire ' . (string) ($row['student_name'] ?? 'this Student') . ' to the waiting list') . '">Retire to waiting list</button>';
+            echo '</form>';
+        }
         echo self::supportAndInspect((int) ($row['student_id'] ?? 0), (int) ($row['request_id'] ?? 0), $baseUrl);
         echo '</div></td></tr>';
+    }
+
+    /**
+     * Waiting list: retired requests with no Teacher match. Each row offers a direct booking
+     * (with the match-found message profiled beside it) and a plain reactivation at the original
+     * weekday and time.
+     *
+     * @param list<array<string,mixed>> $rows
+     */
+    private static function waitingSection(array $rows, int $count, string $academyZone, bool $canReactivate, string $baseUrl, bool $readUnavailable = false): void {
+        echo '<section class="dzn-academy-section dzn-academy-section--waiting" aria-labelledby="dzn-academy-waiting-title">';
+        echo '<div class="dzn-academy-section__head"><div><h2 id="dzn-academy-waiting-title">Waiting list <span class="dzn-academy-count">' . esc_html((string) $count) . '</span></h2>';
+        echo '<p>Requests retired because no Teacher could be matched. The Student is told automatically when no match is found. Reactivate to coordinate again, or book a Teacher directly at the agreed day and time.</p></div></div>';
+        if (!$rows) {
+            echo $readUnavailable
+                ? '<p class="dzn-academy-empty dzn-academy-empty--unavailable" role="status">The waiting-list source could not be read. This is not a valid empty result; reload the Academy tab and retry.</p></section>'
+                : '<p class="dzn-academy-empty">No requests are waiting.</p></section>';
+            return;
+        }
+        echo '<div class="dzn-academy-tablewrap" role="region" aria-label="Waiting list" tabindex="0"><table class="dzn-academy-table dzn-academy-table--waiting">';
+        echo '<caption class="screen-reader-text">Retired requests waiting for a Teacher.</caption>';
+        echo '<thead><tr>';
+        echo '<th scope="col">Student</th>';
+        echo '<th scope="col">Original time</th>';
+        echo '<th scope="col">Intake date</th>';
+        echo '<th scope="col">Course</th>';
+        echo '<th scope="col">Reason</th>';
+        echo '<th scope="col"><span class="screen-reader-text">Actions</span></th>';
+        echo '</tr></thead><tbody>';
+        foreach ($rows as $row) self::waitingRow($row, $academyZone, $canReactivate, $baseUrl);
+        echo '</tbody></table></div></section>';
+    }
+
+    /** @param array<string,mixed> $row */
+    private static function waitingRow(array $row, string $academyZone, bool $canReactivate, string $baseUrl): void {
+        echo '<tr class="dzn-academy-row--waiting">';
+        echo '<td data-label="Student" class="dzn-academy-cell--student">' . self::studentIdentity($row) . '</td>';
+        $date = (string) ($row['original_local_date'] ?? '');
+        $time = substr((string) ($row['original_local_start_time'] ?? ''), 0, 5);
+        $zone = (string) ($row['original_timezone'] ?? '');
+        echo '<td data-label="Original time">';
+        if ($date !== '' && $time !== '') {
+            echo '<span class="dzn-academy-waiting-time">' . esc_html($date . ' · ' . $time) . '</span>';
+            if ($zone !== '') echo '<span class="dzn-academy-sub">' . esc_html($zone) . '</span>';
+        } else {
+            echo '<span class="dzn-academy-muted">Not recorded</span>';
+        }
+        echo ((string) ($row['no_match_notified_at'] ?? '') !== '')
+            ? '<span class="dzn-academy-badge dzn-academy-badge--open">No-match message sent</span>'
+            : '<span class="dzn-academy-badge dzn-academy-badge--pending">No-match message pending</span>';
+        echo '</td>';
+        echo '<td data-label="Intake date">' . self::intake((string) ($row['request_created_at'] ?? ''), $academyZone) . '</td>';
+        echo '<td data-label="Course"><strong>' . esc_html((string) ($row['course_name'] ?? '') !== '' ? (string) $row['course_name'] : 'Introductory Course') . '</strong>';
+        if ((string) ($row['course_reference'] ?? '') !== '') echo '<span class="dzn-academy-sub">' . esc_html((string) $row['course_reference']) . '</span>';
+        if ((string) ($row['instrument_name'] ?? '') !== '') echo '<span class="dzn-academy-sub">' . esc_html((string) $row['instrument_name']) . '</span>';
+        echo '</td>';
+        echo '<td data-label="Reason"><span class="dzn-academy-badge dzn-academy-badge--waiting">' . esc_html(self::waitingReasonLabel((string) ($row['retired_reason_code'] ?? ''))) . '</span></td>';
+        echo '<td data-label="Action" class="dzn-academy-action-cell"><div class="dzn-academy-actions">';
+        if ($canReactivate && (int) ($row['request_id'] ?? 0) > 0) {
+            echo '<button type="button" class="button button-small button-primary" aria-haspopup="dialog" data-dzn-academy-open="confirm-booking"'
+                . ' data-request-id="' . esc_attr((string) (int) $row['request_id']) . '"'
+                . ' data-student="' . esc_attr((string) ($row['student_name'] ?? 'this Student')) . '"'
+                . ' data-course="' . esc_attr((string) ($row['course_name'] ?? '') !== '' ? (string) $row['course_name'] : (string) ($row['instrument_name'] ?? '')) . '"'
+                . ' data-phone="' . esc_attr((string) ($row['student_mobile'] ?? '')) . '"'
+                . ' data-portal="' . esc_attr(home_url('/student-portal/')) . '"'
+                . ' data-original-date="' . esc_attr($date) . '"'
+                . ' data-original-time="' . esc_attr($time) . '"'
+                . ' data-original-zone="' . esc_attr($zone) . '"'
+                . ' aria-label="' . esc_attr('Book ' . (string) ($row['student_name'] ?? 'this Student') . ' from the waiting list') . '">Confirm booking</button>';
+            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-academy-action">';
+            echo '<input type="hidden" name="action" value="' . esc_attr(AcademyTabController::ACTION) . '">';
+            echo '<input type="hidden" name="operation" value="reactivate_intro">';
+            echo '<input type="hidden" name="request_id" value="' . esc_attr((string) (int) $row['request_id']) . '">';
+            echo wp_nonce_field(AcademyTabController::ACTION, '_wpnonce', true, false);
+            echo '<button type="submit" class="button button-small" aria-label="' . esc_attr('Reactivate ' . (string) ($row['student_name'] ?? 'this Student') . ' at its original weekday and time') . '">Reactivate</button>';
+            echo '</form>';
+        }
+        echo self::supportAndInspect((int) ($row['student_id'] ?? 0), (int) ($row['request_id'] ?? 0), $baseUrl);
+        echo '</div></td></tr>';
+    }
+
+    /** A human label for the waiting-list retirement reason code. */
+    private static function waitingReasonLabel(string $code): string {
+        return match ($code) {
+            'no_viable_teacher' => 'No Teacher available',
+            'candidates_exhausted' => 'No Teacher accepted',
+            'terminal_offer_window_closed' => 'Offer window closed',
+            'teacher_became_unavailable' => 'Teacher became unavailable',
+            'admin_retired' => 'Retired by administrator',
+            '' => 'No match',
+            default => ucwords(str_replace('_', ' ', $code)),
+        };
     }
 
     /** @param array<string,mixed> $row */
@@ -1056,7 +1199,7 @@ TXT;
      * @param list<string> $zones
      * @param array{start?:bool,resend?:bool,decline?:bool} $completion
      */
-    private static function modals(string $academyZone, array $teachers, array $zones, bool $canCancel, bool $canOverride, array $students = array(), array $courses = array(), array $completion = array(), bool $canManualMatch = false): void {
+    private static function modals(string $academyZone, array $teachers, array $zones, bool $canCancel, bool $canOverride, array $students = array(), array $courses = array(), array $completion = array(), bool $canManualMatch = false, bool $canReactivate = false): void {
         if ($canManualMatch) {
             $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
             echo '<dialog id="dzn-academy-match" class="dzn-academy-dialog" aria-labelledby="dzn-academy-match-title">';
@@ -1292,6 +1435,54 @@ TXT;
             echo '<a class="button button-primary" data-dzn-academy-whatsapp-link href="#" target="_blank" rel="noopener noreferrer">Open WhatsApp</a></div>';
             echo '</div></dialog>';
             echo '<template id="dzn-academy-whatsapp-template"><pre>' . esc_html(self::messageTemplate()) . '</pre></template>';
+        }
+
+        if ($canReactivate) {
+            $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
+            echo '<dialog id="dzn-academy-confirm-booking" class="dzn-academy-dialog dzn-academy-dialog--wide" aria-labelledby="dzn-academy-confirm-booking-title">';
+            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-academy-dialog__form">';
+            echo '<h2 id="dzn-academy-confirm-booking-title">Confirm waiting-list booking</h2>';
+            echo '<p class="dzn-academy-dialog__target" data-dzn-academy-target>Book a waiting-list request for a Teacher at the agreed day and time.</p>';
+            echo '<input type="hidden" name="action" value="' . esc_attr(AcademyTabController::ACTION) . '">';
+            echo '<input type="hidden" name="operation" value="confirm_booking_intro">';
+            echo '<input type="hidden" name="request_id" value="">';
+            echo wp_nonce_field(AcademyTabController::ACTION, '_wpnonce', true, false);
+            echo '<label class="dzn-academy-field"><span>Teacher <span class="dzn-academy-required" aria-hidden="true">*</span></span><select name="teacher_id" required data-dzn-academy-confirm-teacher>';
+            echo '<option value="">Choose a Teacher</option>';
+            foreach ($teachers as $teacher) {
+                $label = (string) ($teacher['name'] ?? 'Teacher');
+                if ((string) ($teacher['reference'] ?? '') !== '') $label .= ' · ' . (string) $teacher['reference'];
+                if ((string) ($teacher['timezone'] ?? '') !== '') $label .= ' · ' . (string) $teacher['timezone'];
+                echo '<option value="' . esc_attr((string) (int) ($teacher['id'] ?? 0)) . '">' . esc_html($label) . '</option>';
+            }
+            echo '</select></label>';
+            echo '<div class="dzn-academy-dialog__grid">';
+            echo '<label class="dzn-academy-field"><span>Local date <span class="dzn-academy-required" aria-hidden="true">*</span></span><input type="date" name="local_date" required></label>';
+            echo '<label class="dzn-academy-field"><span>Local start time <span class="dzn-academy-required" aria-hidden="true">*</span></span><input type="time" name="local_time" step="60" required></label>';
+            echo '</div>';
+            echo '<p class="dzn-academy-dialog__hint" data-dzn-academy-confirm-zone></p>';
+            echo '<label class="dzn-academy-field"><span>Teacher agreement channel <span class="dzn-academy-required" aria-hidden="true">*</span></span><select name="agreement_channel" required>';
+            foreach (array('phone' => 'Phone', 'whatsapp' => 'WhatsApp', 'email' => 'Email', 'in_person' => 'In person', 'video_call' => 'Video call', 'other_verified' => 'Other verified') as $value => $label) {
+                echo '<option value="' . esc_attr($value) . '">' . esc_html($label) . '</option>';
+            }
+            echo '</select></label>';
+            echo '<label class="dzn-academy-field"><span>Agreement reference <span class="dzn-academy-required" aria-hidden="true">*</span></span><input type="text" name="agreement_reference" required autocomplete="off"></label>';
+            echo '<label class="dzn-academy-field"><span>Agreement time (UTC) <span class="dzn-academy-required" aria-hidden="true">*</span></span><input type="text" name="agreement_at" required autocomplete="off" value="' . esc_attr($now->format('Y-m-d H:i:s')) . '"><small class="dzn-academy-field__hint">YYYY-MM-DD HH:MM:SS UTC</small></label>';
+            echo '<label class="dzn-academy-field"><span>Availability-preference override</span><select name="override_reason">';
+            echo '<option value="">Within published availability</option>';
+            echo '<option value="teacher_agreed_outside_preference">Teacher agreed outside preference</option>';
+            echo '<option value="mutual_reschedule">Mutual reschedule</option>';
+            echo '<option value="operational_exception">Operational exception</option>';
+            echo '</select></label>';
+            echo '<label class="dzn-academy-field"><span>Staff reason <span class="dzn-academy-required" aria-hidden="true">*</span></span><textarea name="staff_reason" rows="2" required minlength="3" maxlength="1000"></textarea></label>';
+            echo '<label class="dzn-academy-field"><span>Match-found message (copy to tell the Student)</span><textarea rows="6" readonly data-dzn-academy-waiting-message></textarea></label>';
+            echo '<p class="dzn-academy-dialog__hint">The message above is composed text only; nothing is sent from here. Copy it, message the Student over WhatsApp to agree the time, then confirm.</p>';
+            echo '<p class="dzn-academy-dialog__hint">Confirming reactivates the request at this day and time and books it through the normal manual-match authority. No Teacher offer is sent; the Student notice and the provider projection follow the normal confirmation flow.</p>';
+            echo '<div class="dzn-academy-dialog__actions"><button type="button" class="button" data-dzn-academy-close>Close</button>';
+            echo '<button type="button" class="button" data-dzn-academy-copy>Copy message</button>';
+            echo '<button type="submit" class="button button-primary">Confirm booking</button></div>';
+            echo '</form></dialog>';
+            echo '<template id="dzn-academy-waiting-whatsapp-template"><pre>' . esc_html(self::waitingMessageTemplate()) . '</pre></template>';
         }
     }
 

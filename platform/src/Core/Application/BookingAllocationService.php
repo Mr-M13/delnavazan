@@ -32,6 +32,12 @@ final class BookingAllocationService {
      * is retryable: the Student chooses later times and allocation succeeds.
      */
     public const LEAD_TIME_REFERRAL_REASON='requested_time_inside_lead_time';
+    /**
+     * Terminal no-match referrals that retire the request to the waiting list automatically.
+     * Retryable reasons (`requested_time_inside_lead_time`, `legacy_delivery_requires_review`)
+     * are deliberately excluded: a Student can still choose a later time for those.
+     */
+    private const AUTO_RETIRE_REFERRAL_REASONS=array('no_viable_teacher','candidates_exhausted','terminal_offer_window_closed','teacher_became_unavailable');
     private BookingTeacherOccupancyReadService $occupancy;
     private BookingTeacherWorkloadService $workload;
     private TeacherBookingPriorityService $priorities;
@@ -52,12 +58,24 @@ final class BookingAllocationService {
         $this->priorities=$priorities??new TeacherBookingPriorityService();
     }
 
+    /**
+     * Record a referral and, when it is a terminal no-match, retire the request to the waiting
+     * list. Runs inside the allocation transaction: the retirement shares the ambient transaction,
+     * so a waiting-list failure can never roll back the referral decision.
+     */
+    private function refer(int $requestId,string $reason,string $now):void{
+        $this->repo->referral($requestId,$reason,$now);
+        if(in_array($reason,self::AUTO_RETIRE_REFERRAL_REASONS,true) && class_exists(WaitingListService::class)){
+            (new WaitingListService())->retireAutomatically($requestId,$reason,$now);
+        }
+    }
+
     /** Called inside the submission transaction, which already owns the new request. */
     public function startWithinTransaction(int $requestId,int $courseId,array $times,string $now):?array{
         if($this->repo->delivery($requestId))throw new \RuntimeException('Allocation already started');
         $this->lockEligibleTeacherRoots($courseId,$now);
         $candidates=$this->candidates($courseId,$times,$now);
-        if(!$candidates){$this->repo->referral($requestId,$this->emptyCandidatesReason($times,$now,true,'no_viable_teacher'),$now);return null;}
+        if(!$candidates){$this->refer($requestId,$this->emptyCandidatesReason($times,$now,true,'no_viable_teacher'),$now);return null;}
         $timeSetVersion=$this->repo->currentTimeSetVersion($requestId);
         $offered=$this->repo->stickyDeclinedTeacherIds($requestId,$timeSetVersion);
         // A priority offer is not a round-robin turn: it does not move the cursor.
@@ -65,9 +83,9 @@ final class BookingAllocationService {
         if($priority!==null)return $this->startOffer($requestId,$priority['candidate'],$priority['deadline'],$now,$timeSetVersion);
         $last=$this->repo->cursor($courseId,$now);
         $chosen=$this->next($candidates,$last,$offered,$now);
-        if(!$chosen){$this->repo->referral($requestId,'candidates_exhausted',$now);return null;}
+        if(!$chosen){$this->refer($requestId,'candidates_exhausted',$now);return null;}
         $deadline=$this->deadlineFor($this->startForTimeId((int)$chosen['requested_time_id'],$times),$now,count($this->availablePool($candidates,$offered)));
-        if($deadline===null){$this->repo->referral($requestId,self::TERMINAL_REFERRAL_REASON,$now);return null;}
+        if($deadline===null){$this->refer($requestId,self::TERMINAL_REFERRAL_REASON,$now);return null;}
         $this->repo->advanceCursor($courseId,$chosen['teacher_id'],$now);
         return $this->startOffer($requestId,$chosen,$deadline,$now,$timeSetVersion);
     }
@@ -174,11 +192,11 @@ final class BookingAllocationService {
         $this->repo->transitionOffer((int)$offer->id,$outcome,$now,$outcome);
         $this->deliveries->transitionForAllocation((int)$delivery->id,'pending_request',$outcome,$now);
         if($terminal){
-            $this->repo->referral($requestId,self::TERMINAL_REFERRAL_REASON,$now);
+            $this->refer($requestId,self::TERMINAL_REFERRAL_REASON,$now);
             return null;
         }
         $reason=isset($viable[(int)$offer->teacher_id])?'candidates_exhausted':'teacher_became_unavailable';
-        $this->repo->referral($requestId,$this->emptyCandidatesReason($times,$now,true,$reason),$now);
+        $this->refer($requestId,$this->emptyCandidatesReason($times,$now,true,$reason),$now);
         return null;
     }
 
@@ -313,12 +331,12 @@ final class BookingAllocationService {
             $request=$this->repo->request($requestId,true);
             $preview=$this->recoveryPreview($requestId,$now);
             if(!$request||$preview['action']==='preserve_existing_lifecycle'||$preview['action']==='already_allocated'||$preview['action']==='missing'){$this->repo->commit();return $preview;}
-            if($preview['action']==='manual_review'){$this->repo->referral($requestId,'legacy_delivery_requires_review',$now);}
+            if($preview['action']==='manual_review'){$this->refer($requestId,'legacy_delivery_requires_review',$now);}
             elseif($preview['action']==='reconcile_legacy_offer'){
                 $delivery=$this->repo->delivery($requestId,true);
                 $start=$this->earliestStart($this->repo->times($requestId));
                 $deadline=$start!==null?$this->deadlineFor($start,(string)$delivery->created_at,max(0,(int)$preview['viable_teacher_count'])):null;
-                if($deadline===null){$this->repo->referral($requestId,self::TERMINAL_REFERRAL_REASON,$now);}
+                if($deadline===null){$this->refer($requestId,self::TERMINAL_REFERRAL_REASON,$now);}
                 else{
                     $this->repo->historicalOffer($requestId,$delivery,$deadline,$this->repo->currentTimeSetVersion($requestId));
                     if($deadline<=$now)$this->advanceLocked($delivery,'expired',$now);

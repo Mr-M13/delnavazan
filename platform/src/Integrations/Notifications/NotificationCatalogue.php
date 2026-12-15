@@ -57,6 +57,8 @@ final class NotificationCatalogue {
         'post_intro.invitation.student'=>array('whatsapp'),
         'post_intro.survey.student'=>array('whatsapp'),
         'lesson.reminder.student'=>array('whatsapp'),
+        'booking.no_match.student'=>array('whatsapp'),
+        'booking.waiting_list_match_found.student'=>array('whatsapp'),
         'renewal.reminder_14d.student'=>array('whatsapp'),
         'renewal.reminder_7d.student'=>array('whatsapp'),
         'renewal.reminder_due.student'=>array('whatsapp'),
@@ -550,6 +552,30 @@ final class NotificationCatalogue {
                 'website'=>array('subject'=>'Class cancelled','body'=>'Your {{course}} class with {{teacher}} on {{when}} was cancelled.'),
                 'whatsapp'=>array('body'=>'Hello {{name}}, your {{course}} class with {{teacher}} on {{when}} has been cancelled. Contact us from your account to arrange a replacement session: {{portal_url}} — Delnavazan'),
                 'sms'=>array('body'=>'Delnavazan: class {{course}} with {{teacher}} on {{when}} was cancelled. Account: {{portal_url}}'),
+            ),
+        ));
+        $out[]=self::event('booking.no_match.student','No Teacher Match','booking','student','BookingNoMatchWhatsAppWorker','queue',array('email','website','whatsapp'),'operational',true,array('name','course','when','portal_url'),'booking.no_match',array(
+            self::PRIMARY_LOCALE=>array(
+                'email'=>array('subject'=>'دلنوازان · هنوز مدرسی برای کلاس شما پیدا نشده','body'=>"درود {{name}}،\n\nبرای درخواست کلاس آشنایی «{{course}}» در {{when}} هنوز مدرس مناسبی پیدا نشده است.\n\nدرخواست شما حفظ شده و به محض پیدا شدن مدرس، برای هماهنگی با شما تماس می‌گیریم.\n\nجزئیات در حساب کاربری:\n{{portal_url}}\n\nبا احترام، دلنوازان"),
+                'website'=>array('subject'=>'هنوز مدرسی برای کلاس شما پیدا نشده','body'=>'برای کلاس آشنایی «{{course}}» در {{when}} هنوز مدرس مناسبی پیدا نشده است. درخواست شما حفظ شده و به محض پیدا شدن مدرس با شما تماس می‌گیریم.'),
+                'whatsapp'=>array('body'=>"درود {{name}} عزیز،\nبرای کلاس آشنایی «{{course}}» در {{when}} هنوز مدرس مناسبی پیدا نشده است.\nدرخواست شما حفظ شده و به محض پیدا شدن مدرس با شما هماهنگ می‌کنیم.\nجزئیات در حساب کاربری: {{portal_url}}\nدلنوازان"),
+            ),
+            'en'=>array(
+                'email'=>array('subject'=>'Delnavazan · no matching teacher yet','body'=>"Hello {{name}},\n\nWe could not find a teacher matching your {{course}} introduction request for {{when}} yet.\n\nYour request is kept, and we will contact you to arrange a time as soon as a teacher is available.\n\nDetails in your account:\n{{portal_url}}\n\nDelnavazan"),
+                'website'=>array('subject'=>'No matching teacher yet','body'=>'We could not find a teacher matching your {{course}} request for {{when}} yet. Your request is kept and we will contact you as soon as a teacher is available.'),
+                'whatsapp'=>array('body'=>'Hello {{name}}, we could not find a teacher matching your {{course}} introduction request for {{when}} yet. Your request is kept, and we will contact you as soon as a teacher is available. Details: {{portal_url}} — Delnavazan'),
+            ),
+        ));
+        $out[]=self::event('booking.waiting_list_match_found.student','Waiting List Match Found','booking','student','AcademyTabView','queue',array('email','website','whatsapp'),'operational',true,array('name','course','teacher','when','portal_url'),'booking.waiting_list_match_found',array(
+            self::PRIMARY_LOCALE=>array(
+                'email'=>array('subject'=>'دلنوازان · مدرس برای کلاس شما پیدا شد','body'=>"درود {{name}}،\n\nمدرس مناسبی برای کلاس آشنایی «{{course}}» شما پیدا شد.\n\nپیشنهاد ما: {{when}} با {{teacher}}\n\nاگر زمان دیگری را ترجیح می‌دهید، به ما اطلاع دهید تا هماهنگ کنیم.\n\nجزئیات در حساب کاربری:\n{{portal_url}}\n\nبا احترام، دلنوازان"),
+                'website'=>array('subject'=>'مدرس برای کلاس شما پیدا شد','body'=>'مدرس مناسبی برای کلاس «{{course}}» پیدا شد. پیشنهاد: {{when}} با {{teacher}}. اگر زمان دیگری ترجیح می‌دهید به ما اطلاع دهید.'),
+                'whatsapp'=>array('body'=>"درود {{name}} عزیز،\nمدرس مناسبی برای کلاس آشنایی «{{course}}» شما پیدا شد.\nپیشنهاد ما: {{when}} با {{teacher}}.\nاگر زمان دیگری را ترجیح می‌دهید، به ما اطلاع دهید تا هماهنگ کنیم.\nجزئیات در حساب کاربری: {{portal_url}}\nدلنوازان"),
+            ),
+            'en'=>array(
+                'email'=>array('subject'=>'Delnavazan · a teacher is ready for you','body'=>"Hello {{name}},\n\nWe found a teacher for your {{course}} introduction class.\n\nProposed time: {{when}} with {{teacher}}\n\nIf you prefer a different time, let us know and we will arrange it.\n\nDetails in your account:\n{{portal_url}}\n\nDelnavazan"),
+                'website'=>array('subject'=>'A teacher is ready for you','body'=>'We found a teacher for your {{course}} class. Proposed: {{when}} with {{teacher}}. If you prefer a different time, let us know.'),
+                'whatsapp'=>array('body'=>'Hello {{name}}, we found a teacher for your {{course}} introduction class. Proposed: {{when}} with {{teacher}}. If you prefer a different time, let us know and we will arrange it. Details: {{portal_url}} — Delnavazan'),
             ),
         ));
         self::appendRescheduleStudent($out);

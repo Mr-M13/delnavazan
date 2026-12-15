@@ -408,6 +408,7 @@ function dzn_theme_render_teacher_invitation_route() {
 	$claim_messages = array(
 		'password_short' => 'رمز عبور باید دست‌کم ۸ نویسه داشته باشد.',
 		'password_mismatch' => 'رمز عبور و تکرار آن یکسان نیستند.',
+		'invitation_invalid' => 'کد دعوت معتبر نیست، منقضی شده یا قبلاً استفاده شده است. کد را بررسی کنید یا کد تازه دریافت کنید.',
 		'existing_account' => 'برای این نشانی ایمیل از قبل حسابی وجود دارد. ابتدا با همان حساب وارد شوید، سپس به این صفحه برگردید و کد دعوت را دوباره وارد کنید. رمز حساب موجود تغییر نمی‌کند.',
 		'account_mismatch' => 'این دعوت با حسابی که اکنون وارد آن هستید مطابقت ندارد. از این حساب خارج شوید، با حساب مربوط به ایمیل دعوت وارد شوید و کد را دوباره ثبت کنید.',
 	);
@@ -421,7 +422,7 @@ function dzn_theme_render_teacher_invitation_route() {
 			<?php if ( isset( $_GET['dzn_notice'] ) ) : ?><p role="status"><?php echo esc_html( sanitize_text_field( wp_unslash( $_GET['dzn_notice'] ) ) ); ?></p><?php endif; ?>
 			<?php if ( 'existing_account' === $claim_state && ! is_user_logged_in() ) : ?><p><a class="wp-block-button__link wp-element-button" href="<?php echo esc_url( $invitation_login ); ?>">ورود با حساب موجود</a></p><?php endif; ?>
 			<?php if ( 'account_mismatch' === $claim_state && is_user_logged_in() ) : ?><p><a class="wp-block-button__link wp-element-button" href="<?php echo esc_url( wp_logout_url( $invitation_login ) ); ?>">خروج و ورود با حساب درست</a></p><?php endif; ?>
-			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+			<form method="post" novalidate action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 				<input type="hidden" name="action" value="dzn_teacher_invitation_claim"><?php wp_nonce_field( 'dzn_teacher_invitation_claim' ); ?>
 					<p><label>کد دعوت<br><input class="dzn-invitation-code" required dir="ltr" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" inputmode="text" minlength="64" maxlength="64" name="invitation_code"></label><small>کد ۶۴ نویسه‌ای را بدون فاصله در این کادر بچسبانید.</small></p>
 				<?php if ( ! is_user_logged_in() ) : ?>

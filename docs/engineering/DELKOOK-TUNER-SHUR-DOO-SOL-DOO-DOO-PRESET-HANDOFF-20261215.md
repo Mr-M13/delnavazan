@@ -83,3 +83,36 @@ Checks run on native macOS host PHP 8.3.35 / Node v24.10.0 (results recorded in 
 - `node --test --test-timeout=15000 platform/tests/tuner/*.test.mjs`
 - `node platform/tests/tuner/phase1-benchmark.mjs`
 - tuner PHP units/contracts plus PWA/SEO contract checks.
+
+## Owner activation update — 2026-12-15 (unlisted pilot version)
+
+After the candidate PR merged, the Academy owner explicitly authorized a working
+unlisted pilot version without waiting for precise string-to-peg mapping or final
+frequency-band verification:
+
+> «No need for super accurate string to peg mapping as long as they can just choose
+> string number one two three four that's it that's all they need they don't need to
+> be connected to the peg and the frequency bands will be verified later don't worry
+> about it they just give us a version so we can work with it.»
+
+To make the preset usable while preserving the existing fail-closed validator, the
+same preset is now shipped at the existing server-only approved path
+`platform/content/tuner/setar-approved.php`:
+
+- `owner_pilot_approval` records Hamed (Academy owner) on 2026-12-15, scope
+  «unlisted signed-out Setar pilot», and explicitly states teacher verification is deferred.
+- `teacher_verification_pending` keeps all four pending flags set (physical
+  string-to-peg mapping, illustration perspective, learner copy, tolerance/bounds).
+- `teacher_review.reviewed_by` truthfully labels the approval as owner pilot activation
+  with teacher verification deferred; it does not claim a Setar teacher reviewed it.
+- Display labels are numbered for direct learner selection: «سیم ۱ — سیم سفید»,
+  «سیم ۲ — سیم زرد», «سیم ۳ — سیم مشتاق», «سیم ۴ — سیم بم». Strings 3 and 4 remain
+  separate selectable C3 units with separate progress; the generic one-to-one peg
+  highlight is illustrative only and does not need to match the physical peg order.
+- All owner/reviewer/pending metadata is server-only and is stripped from the browser
+  projection; the projection schema and frequency calculations are unchanged.
+- The active file is deployed with `platform/content` (deploy archive includes
+  `platform/content/tuner/setar-approved.php` and its deny-all `.htaccess`), so it
+  survives deployment without copying into a live plugin directory.
+- The pilot route flag remains default off; an owner/operator still enables
+  `DZN_TUNER_PILOT_ENABLED` or option `dzn_tuner_pilot_enabled=1` after deployment.

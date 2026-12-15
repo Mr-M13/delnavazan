@@ -76,7 +76,15 @@ $copy_all_url = admin_url( 'admin-post.php?action=dzn_teacher_availability_copy_
 		</div>
 		<span class="dzn-ap__tz"><bdi><?php echo esc_html( (string) ( $planner['timezone_label'] ?? $timezone ) ); ?></bdi></span>
 	</div>
-	<p class="dzn-tp-help">روز را انتخاب کنید، سپس روی ساعت بکشید یا دو نقطه را بزنید. هر روز می‌تواند چند بازهٔ جدا داشته باشد. حلقهٔ داخلی کلاس‌های ثبت‌شدهٔ همین هفته را نشان می‌دهد؛ ساعت طلایی و کم‌پوشش‌ها هم همان‌جا مشخص‌اند تا بدانید کدام ساعت‌ها برای آکادمی مهم‌ترند.</p>
+	<div class="dzn-ap__howto">
+		<p class="dzn-tp-help dzn-ap__howto-title">برای ثبت زمان تدریس، این چهار مرحله را دنبال کنید:</p>
+		<ol class="dzn-ap__steps">
+			<li>روز موردنظر را از ردیف روزهای هفته انتخاب کنید.</li>
+			<li>روی دکمهٔ «افزودن بازهٔ زمانی» کلیک کنید تا یک بازه ساخته شود.</li>
+			<li>ساعت شروع و پایان را از کادرهای «از» و «تا» تنظیم کنید؛ یا روی ساعت بکشید تا بازه رسم شود.</li>
+			<li>در پایان دکمهٔ «ذخیرهٔ برنامه» را بزنید.</li>
+		</ol>
+	</div>
 
 	<div class="dzn-ap__overview" role="group" aria-label="خلاصهٔ برنامهٔ هفتگی">
 		<div><span>اختصاص‌یافته به دلنوازان</span><strong data-dzn-ap-metric="allocated"><?php echo esc_html( number_format_i18n( (int) ( $overview['allocated_minutes'] ?? 0 ) / 60, 1 ) ); ?></strong><small>ساعت در هفته</small></div>
@@ -125,7 +133,7 @@ $copy_all_url = admin_url( 'admin-post.php?action=dzn_teacher_availability_copy_
 			<p class="dzn-tp-help dzn-ap__day-help">برای دقت بیشتر، از ورودی‌های ۱۵ دقیقه‌ای «از» و «تا» هم می‌توانید استفاده کنید.</p>
 			<div class="dzn-ap__ranges" data-dzn-ap-ranges></div>
 			<div class="dzn-ap__actions">
-				<button type="button" class="dzn-button dzn-button--secondary dzn-button--small" data-dzn-ap-add>افزودن بازه</button>
+				<button type="button" class="dzn-button" data-dzn-ap-add>افزودن بازهٔ زمانی</button>
 				<button type="button" class="dzn-button dzn-button--secondary dzn-button--small" data-dzn-ap-clear-day>پاک کردن این روز</button>
 			</div>
 			<div class="dzn-ap__save-row">

@@ -77,8 +77,27 @@ $assert( str_contains( (string) $mahur['revision']['units'][2]['note_label_fa'],
 
 $assert( TunerCatalogue::defaultPath() === dirname( __DIR__ ) . '/content/tuner/setar-approved.php', 'default approved path is server-only PHP wrapper' );
 $assert( is_file( dirname( __DIR__ ) . '/content/tuner/.htaccess' ), 'tuner content directory has deny-all guard' );
-// Valid approved data loads through a server-only PHP wrapper fixture (the
-// production file stays absent until a real teacher approval is recorded).
+// The unlisted pilot activates the Shur preset through the default
+// server-only PHP wrapper; private owner/reviewer metadata stays server-side.
+$activePath = dirname( __DIR__ ) . '/content/tuner/setar-approved.php';
+$assert( is_file( $activePath ), 'default approved wrapper exists for unlisted pilot' );
+TunerCatalogue::clearCache();
+$activeProjection = TunerCatalogue::load();
+$assert( is_array( $activeProjection ) && ( $activeProjection['teacher_approved'] ?? false ) === true, 'default approved wrapper loads validated projection' );
+$activePreset = $activeProjection['modes'][0]['presets'][0] ?? array();
+$assert( ( $activePreset['preset_id'] ?? '' ) === 'shur-doo-sol-doo-doo' && ( $activePreset['revision_id'] ?? '' ) === 'shur-doo-sol-doo-doo-r1', 'active unlisted preset identity' );
+$activeUnits = $activePreset['revision']['units'] ?? array();
+$assert( count( $activeUnits ) === 4, 'active unlisted preset has four strings' );
+$assert( ( $activeUnits[0]['unit_id'] ?? '' ) === 'setar-string-1' && ( $activeUnits[0]['display_label'] ?? '' ) === 'سیم ۱ — سیم سفید', 'active unlisted string 1 label' );
+$assert( ( $activeUnits[3]['unit_id'] ?? '' ) === 'setar-string-4' && ( $activeUnits[3]['display_label'] ?? '' ) === 'سیم ۴ — سیم بم', 'active unlisted string 4 label' );
+$assert( $activeUnits[2]['resolved_hz'] === $activeUnits[3]['resolved_hz'] && $activeUnits[2]['unit_id'] !== $activeUnits[3]['unit_id'], 'active unlisted unison strings stay separately selectable' );
+$activePayload = json_encode( $activeProjection, JSON_UNESCAPED_UNICODE );
+foreach ( array( 'Hamed', 'owner_pilot_approval', 'owner_confirmation', 'teacher_verification_pending', '"teacher_review"', 'reviewed_by' ) as $privateKey ) {
+	$assert( ! str_contains( (string) $activePayload, $privateKey ), 'active unlisted browser projection omits private metadata: ' . $privateKey );
+}
+$assert( TunerCatalogue::defaultPath() !== dirname( __DIR__ ) . '/content/tuner/setar-shur-doo-sol-doo-doo-pending.php', 'pending source is not the active path' );
+
+// Valid approved data also loads through a server-only PHP wrapper fixture.
 TunerCatalogue::clearCache();
 $approvedFixturePath = __DIR__ . '/fixtures/tuner-setar-pilot-approved.php';
 $approvedFixtureProjection = TunerCatalogue::load( $approvedFixturePath );

@@ -115,6 +115,8 @@ $assert( $GLOBALS['dzn_tuner_enqueued'] === array(), 'flag off enqueues no tuner
 $GLOBALS['dzn_tuner_filter_enabled'] = true;
 $GLOBALS['dzn_tuner_enqueued'] = array();
 $GLOBALS['dzn_tuner_localized'] = array();
+$GLOBALS['dzn_tuner_catalogue_path_override'] = sys_get_temp_dir() . '/dzn-missing-tuner-config-' . bin2hex( random_bytes( 4 ) ) . '.php';
+TunerCatalogue::clearCache();
 dzn_theme_enqueue_tuner_assets();
 $assert( isset( $GLOBALS['dzn_tuner_enqueued']['delnavazan-tuner-pilot'] ), 'flag on enqueues route assets' );
 $assert( isset( $GLOBALS['dzn_tuner_localized']['delnavazan-tuner-pilot'] ), 'flag on localizes config' );
@@ -123,6 +125,19 @@ $assert( $localized['object_name'] === 'dznTunerPilot', 'localized object name' 
 $assert( $localized['data']['mode'] === 'pilot', 'pilot config mode' );
 $assert( $localized['data']['windowSize'] === 4096 && $localized['data']['frameCadenceMs'] === 50, 'pilot buffer and cadence' );
 $assert( $localized['data']['catalogue'] === null, 'absent approved catalogue projects null' );
+$GLOBALS['dzn_tuner_catalogue_path_override'] = '';
+TunerCatalogue::clearCache();
+$GLOBALS['dzn_tuner_enqueued'] = array();
+$GLOBALS['dzn_tuner_localized'] = array();
+dzn_theme_enqueue_tuner_assets();
+$localizedApproved = $GLOBALS['dzn_tuner_localized']['delnavazan-tuner-pilot'] ?? array();
+$activeCatalogue = $localizedApproved['data']['catalogue'] ?? null;
+$assert( is_array( $activeCatalogue ) && ( $activeCatalogue['teacher_approved'] ?? false ) === true, 'shipped unlisted pilot catalogue projects approved payload' );
+$assert( ( $activeCatalogue['modes'][0]['presets'][0]['preset_id'] ?? '' ) === 'shur-doo-sol-doo-doo', 'shipped unlisted pilot catalogue selects Shur preset' );
+$activeEncoded = json_encode( $activeCatalogue, JSON_UNESCAPED_UNICODE );
+foreach ( array( 'Hamed', 'owner_pilot_approval', 'owner_confirmation', 'teacher_verification_pending', '"teacher_review"' ) as $privateKey ) {
+	$assert( ! str_contains( (string) $activeEncoded, $privateKey ), 'shipped pilot browser payload omits private metadata: ' . $privateKey );
+}
 $assert( dzn_theme_tuner_script_module_tag( '<script src="x.js" id="a"></script>', 'other', 'x.js' ) === '<script src="x.js" id="a"></script>', 'other script tags unchanged' );
 $moduleTag = dzn_theme_tuner_script_module_tag( '<script src="x.js" id="a"></script>', 'delnavazan-tuner-pilot', 'x.js' );
 $assert( str_contains( $moduleTag, '<script type="module" ' ), 'tuner script is a module' );
@@ -153,6 +168,10 @@ $render = static function ( ?array $catalogue ): string {
 	include dirname( __DIR__, 2 ) . '/theme/template-parts/tuner/pilot.php';
 	return (string) ob_get_clean();
 };
+$shippedHtml = $render( $activeCatalogue );
+$assert( str_contains( $shippedHtml, 'data-tuner-state="approved"' ) && str_contains( $shippedHtml, 'data-tuner-listen' ), 'shipped catalogue renders working signed-out pilot controls' );
+$assert( str_contains( $shippedHtml, 'شور ـ دو، سل، دو، دو' ), 'shipped catalogue renders exact preset name' );
+$assert( str_contains( $shippedHtml, 'سیم ۱ — سیم سفید' ) && str_contains( $shippedHtml, 'سیم ۴ — سیم بم' ), 'shipped catalogue renders numbered string choices' );
 $html = $render( $projection );
 $assert( str_contains( $html, 'data-tuner-state="approved"' ), 'approved state attribute' );
 $assert( substr_count( $html, 'data-tuner-string' ) === 4, 'four string SVG groups' );

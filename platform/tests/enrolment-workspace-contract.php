@@ -118,6 +118,17 @@ $contains($overview, array(
     'Find classes',
     'Open Class admin',
 ), 'The snapshot and the class finder must live on the one Enrolment page, and the finder must keep its own filters.');
+$courseSettings = $read('src/Admin/View/CourseSettingsView.php');
+$contains($courseSettings, array(
+    'Public offer',
+    'Offered instruments',
+    'function instruments(',
+    'dzn-enrolment__section',
+), 'The offered instruments panel must live on the dedicated Settings → Courses tab.');
+$notContains($view . $overview . $deskView, array(
+    'EnrolmentOverviewView::instruments(',
+    'Offered instruments',
+), 'The offered instruments panel must not be rendered on the Enrolment surfaces.');
 $contains($deskView, array(
     'dzn-desk-table',
     'dzn-enrolment__hero-actions',

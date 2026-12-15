@@ -333,13 +333,16 @@ $assert(
     'Rows without an identity must never be merged'
 );
 
-// 9. The public offer is judged, not just listed. An instrument row must carry how many
-//    Teachers the coverage atlas would offer it, how many Students hold a current term on it,
-//    how much of the week is actually bookable, and how often an intro on it became a term.
-//    Every number reuses the one existing definition: the coverage clock for bookable slots and
-//    Teacher eligibility, activeTerms() for a live term, conversionReport() for conversion.
+// 9. The public offer is judged, not just listed, on its own Settings → Courses tab. An
+//    instrument row must carry how many Teachers the coverage atlas would offer it, how many
+//    Students hold a current term on it, how much of the week is actually bookable, and how
+//    often an intro on it became a term. Every number reuses the one existing definition: the
+//    coverage clock for bookable slots and Teacher eligibility, activeTerms() for a live term,
+//    conversionReport() for conversion. The Enrolment desk no longer renders or reads it.
 $deskView = $read('src/Admin/View/EnrolmentDeskView.php');
 $overview = $read('src/Admin/View/EnrolmentOverviewView.php');
+$courseView = $read('src/Admin/View/CourseSettingsView.php');
+$courseController = $read('src/Admin/Controller/CourseSettingsController.php');
 $contains($service, array(
     'function instrumentStats(',
     'function share(',
@@ -351,21 +354,30 @@ $contains($service, array(
 $contains($service, array(
     "t.lifecycle_state='current'",
 ), 'Active Students must mean a current term, the same definition the Desk list uses');
-$contains($overview, array(
+$contains($courseView, array(
+    'function instruments(',
+    'Public offer',
+    'Offered instruments',
     'function offerStats(',
     'Active Teachers',
     'Active Students',
     'Bookable hours',
     'Intro → term',
     'dzn-offer-row__stats',
-), 'The offer panel must show the four operator facts per instrument');
-$contains($deskView, array(
-    "\$panels['instruments'] ?? array()",
-), 'The Desk must forward the instrument facts it read');
-$contains($controller, array(
+    'dzn_return_page',
+), 'The Courses tab offer panel must show the four operator facts per instrument and return to Courses after an update');
+$contains($courseController, array(
+    "public const MENU_SLUG = 'dzn-courses';",
+    "public const CAPABILITY = 'dzn_manage_courses';",
+    'current_user_can(self::CAPABILITY)',
     '$read->instrumentStats()',
-    "current_user_can( 'dzn_manage_courses' )",
-), 'Instrument facts must only be read for the operators who can see the offer panel');
+), 'The Courses tab must read instrument facts only for the operators who can see the offer panel');
+$notContains($deskView, array(
+    "\$panels['instruments']",
+    'EnrolmentOverviewView::instruments(',
+), 'The Enrolment desk must not render the offered instruments panel');
+$notContains($controller, array('instrumentStats'), 'The Enrolment desk must not read the offered instruments panel facts');
+$notContains($overview, array('function instruments(', 'function offerStats(', 'Offered instruments'), 'The Enrolment overview must not carry the offered instruments panel');
 // A percentage is a fraction of a real denominator, rounded once, and never a guess.
 $assert( $deskClass::share( 7, 12 ) === 58, 'Seven of twelve must read as 58 percent' );
 $assert( $deskClass::share( 0, 0 ) === null, 'Nothing to divide by must read as no number, not zero percent' );

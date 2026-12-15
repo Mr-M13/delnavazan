@@ -104,6 +104,7 @@ add_action( 'plugins_loaded', static function () {
 	Delnavazan\Platform\Admin\Controller\DelegatedAccessController::register();
 	Delnavazan\Platform\Admin\Controller\GeneralSettingsController::register();
 	Delnavazan\Platform\Admin\Controller\PwaSettingsController::register();
+	Delnavazan\Platform\Admin\Controller\CourseSettingsController::register();
 	Delnavazan\Platform\Admin\Controller\DiagnosticsController::register();
 	Delnavazan\Platform\Admin\Controller\RecordDiagnosticsController::register();
 	Delnavazan\Platform\Admin\Controller\LegalPagesController::register();
@@ -178,6 +179,7 @@ add_action( 'plugins_loaded', static function () {
 	Delnavazan\Platform\Core\Application\LessonLifecycleNotificationService::register();
 	Delnavazan\Platform\Integrations\LessonReminderWorker::register();
 	Delnavazan\Platform\Integrations\IntroReminderWorker::register();
+	Delnavazan\Platform\Integrations\BookingNoMatchWhatsAppWorker::register();
 	Delnavazan\Platform\Integrations\RenewalReminderWorker::register();
 	Delnavazan\Platform\Integrations\PostIntroSurveyWorker::register();
 	Delnavazan\Platform\Integrations\TeacherStatementEmailWorker::register();

@@ -219,6 +219,7 @@ final class Menu {
             ['Stripe setup', PaymentExecutionController::CAPABILITY, 'dzn-stripe-settings', [IntegrationControlPlaneController::class, 'stripeSettings'], null],
             ['General', GeneralSettingsController::CAPABILITY, GeneralSettingsController::MENU_SLUG, [GeneralSettingsController::class, 'render'], null],
             ['App', PwaSettingsController::CAPABILITY, PwaSettingsController::MENU_SLUG, [PwaSettingsController::class, 'render'], null],
+            ['Courses', CourseSettingsController::CAPABILITY, CourseSettingsController::MENU_SLUG, [CourseSettingsController::class, 'render'], null],
             ['Roles', DelegatedAccessController::CAPABILITY, DelegatedAccessController::MENU_SLUG, [DelegatedAccessController::class, 'screen'], null],
             ['Integrations', self::INTEGRATIONS_OVERVIEW_CAP, 'dzn-integrations', [IntegrationControlPlaneController::class, 'screen'], null],
             ['Email', self::INTEGRATION_SETTINGS_CAP, 'dzn-integration-email', [IntegrationControlPlaneController::class, 'emailSettings'], null],

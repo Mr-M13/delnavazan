@@ -34,6 +34,7 @@ final class AdminShellController {
         'settings' => ['Settings', [
             ['General', 'dzn-general', 'manage_options'],
             ['App', 'dzn-app', 'manage_options'],
+            ['Courses', 'dzn-courses', 'dzn_manage_courses'],
             ['Policy', 'dzn-policies', Menu::POLICY_ACCESS_CAP],
             ['Integrations', 'dzn-integrations', 'dzn_access_integrations_overview'],
             ['Roles', 'dzn-delegated-access', 'manage_options'],
@@ -42,7 +43,7 @@ final class AdminShellController {
     ];
 
     /**
-     * The visible Settings navigation is exactly seven sections. Legacy protected routes that still
+     * The visible Settings navigation is exactly eight sections. Legacy protected routes that still
      * belong to a section (staff access, recording notices, provider details, recovery controls)
      * remain resolvable and highlight their canonical section. Retired recording-operations and
      * account-removal routes are no longer registered.
@@ -56,6 +57,7 @@ final class AdminShellController {
     private const SETTINGS_SECTIONS = [
         'general' => ['General', ['dzn-general']],
         'app' => ['App', ['dzn-app']],
+        'courses' => ['Courses', ['dzn-courses']],
         'policy' => ['Policy', ['dzn-policies', 'dzn-recording-notices']],
         // Notifications is a primary workspace. These routes remain protected aliases.
         'integrations' => ['Integrations', [
@@ -68,13 +70,14 @@ final class AdminShellController {
         'godmode' => ['God Mode', ['dzn-god-mode']],
     ];
 
-    /** Alias retained for older source contracts; the visible shape is the seven sections above. */
+    /** Alias retained for older source contracts; the visible shape is the eight sections above. */
     private const SETTINGS_GROUPS = self::SETTINGS_SECTIONS;
 
     /** Capability for every registered Settings route, including protected legacy routes. */
     private const SETTINGS_ROUTE_CAPABILITIES = [
         'dzn-general' => 'manage_options',
         'dzn-app' => 'manage_options',
+        'dzn-courses' => 'dzn_manage_courses',
         'dzn-delegated-access' => 'manage_options',
         'dzn-policies' => Menu::POLICY_ACCESS_CAP,
         'dzn-staff-access' => 'manage_options',
@@ -111,7 +114,7 @@ final class AdminShellController {
         'dzn-commercial-catalogue' => 'finance', 'dzn-payment-execution' => 'finance', 'dzn-finance-cashbook' => 'finance',
         'dzn-finance' => 'finance', 'dzn-finance-reconciliation' => 'finance', 'dzn-finance-policies' => 'finance',
         'dzn-finance-rates' => 'finance', 'dzn-finance-statements' => 'finance', 'dzn-finance-payability' => 'finance',
-        'dzn-general' => 'settings', 'dzn-app' => 'settings', 'dzn-integration-email' => 'settings', 'dzn-integration-whatsapp' => 'settings',
+        'dzn-general' => 'settings', 'dzn-app' => 'settings', 'dzn-courses' => 'settings', 'dzn-integration-email' => 'settings', 'dzn-integration-whatsapp' => 'settings',
         'dzn-policies' => 'settings', 'dzn-delegated-access' => 'settings',
         'dzn-integration-sms' => 'settings', 'dzn-notifications' => 'notifications', 'dzn-communications' => 'notifications', 'dzn-communications-templates' => 'notifications',
         'dzn-integrations' => 'settings', 'dzn-integration-google' => 'settings', 'dzn-integration-meta-pixel' => 'settings',

@@ -107,6 +107,7 @@ $contains($shell, array(
     'SETTINGS_SECTIONS',
     "'general' => ['General'",
     "'app' => ['App'",
+    "'courses' => ['Courses'",
     "'notifications' => ['Notifications'",
     "'integrations' => ['Integrations'",
     "'diagnostics' => ['Diagnostics'",
@@ -120,7 +121,7 @@ $tabsBlock = substr($shell, (int) $tabsStart, (int) $tabsEnd - (int) $tabsStart)
 $expect(!str_contains($tabsBlock, "'godmode' =>"), 'God Mode must live in Settings, not in the primary navigation.');
 $contains($shell, array("'dzn-god-mode' => 'settings'", "'dzn-god-mode' => 'dzn_access_god_mode'"), 'God Mode must resolve as a protected Settings section.');
 foreach (array(
-    "'dzn-general'", "'dzn-integration-email'", "'dzn-integration-whatsapp'", "'dzn-integration-sms'",
+    "'dzn-general'", "'dzn-courses'", "'dzn-integration-email'", "'dzn-integration-whatsapp'", "'dzn-integration-sms'",
     "'dzn-communications'", "'dzn-communications-templates'", "'dzn-integrations'", "'dzn-integration-google'",
     "'dzn-staff-access'", "'dzn-system-health'", "'dzn-portal-capabilities'", "'dzn-core-dataset-readiness'",
 ) as $route) {

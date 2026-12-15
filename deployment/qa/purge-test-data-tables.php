@@ -78,6 +78,7 @@ return array(
         'booking_request_teacher_commands',
         'booking_request_teacher_declines',
         'booking_request_teacher_deliveries',
+        'booking_request_waiting_entries',
         'booking_requests',
         'canonical_academy_obligations',
         'canonical_attendance_case_anomalies',

@@ -72,10 +72,16 @@ final class AcademyTabReadService {
     public function intros(int $limit = 300, string $sort = '', string $direction = 'asc', string $coordinationSort = '', string $coordinationDirection = 'asc'): array {
         if (!$this->canReadIntros()) throw new \RuntimeException('Unauthorized');
         $this->readHealth = array();
-        $rows = $this->enrichRows(array_merge($this->introRows($limit), $this->awaitingRows($limit)));
+        $rows = $this->enrichRows(array_merge($this->introRows($limit), $this->awaitingRows($limit), $this->waitingRows($limit)));
         $now = gmdate('Y-m-d H:i:s');
-        $sections = array('coordination' => array(), 'booked' => array(), 'completed' => array(), 'past' => array());
+        $sections = array('coordination' => array(), 'waiting_list' => array(), 'booked' => array(), 'completed' => array(), 'past' => array());
         foreach ($rows as $row) {
+            $waiting = (string) ($row['waiting_state'] ?? '');
+            if ($waiting !== '') {
+                $row['stage'] = array('key' => 'waiting', 'label' => 'Waiting list');
+                $sections['waiting_list'][] = $row;
+                continue;
+            }
             $awaiting = (string) ($row['awaiting_state'] ?? '');
             if ($awaiting !== '') {
                 $row['stage'] = self::awaitingStage($awaiting);
@@ -91,6 +97,8 @@ final class AcademyTabReadService {
             if ($key === 'coordination') {
                 if ($coordinationSort !== '') $section = AcademyTableSort::sort($section, $coordinationSort, $coordinationDirection, 'coordination');
                 else self::sortCoordination($section);
+            } elseif ($key === 'waiting_list') {
+                self::sortNewestFirst($section);
             } elseif ($sort !== '' && in_array($sort, AcademyTableSort::INTRO_COLUMNS, true)) {
                 $section = AcademyTableSort::sort($section, $sort, $direction, 'intro');
             } elseif ($key === 'booked') {
@@ -102,6 +110,7 @@ final class AcademyTabReadService {
         unset($section);
         return $sections + array('counts' => array(
             'coordination' => count($sections['coordination']),
+            'waiting_list' => count($sections['waiting_list']),
             'booked' => count($sections['booked']),
             'completed' => count($sections['completed']),
             'past' => count($sections['past']),
@@ -657,6 +666,123 @@ final class AcademyTabReadService {
                 'request_created_at' => (string) ($row->request_created_at ?? ''),
                 'reopen_eligible' => false,
                 'awaiting_state' => self::awaitingState($row),
+            );
+        }
+        return $items;
+    }
+
+    /**
+     * Retired requests resting in the waiting list. They keep a submitted lifecycle but carry
+     * `resolution_state='waiting_list'`, so they appear in no allocation, matching or
+     * coordination surface. The original weekday/time facts are read from the waiting entry so
+     * the operator can reactivate at the same weekly slot.
+     *
+     * @return list<array<string,mixed>>
+     */
+    private function waitingRows(int $limit): array {
+        global $wpdb;
+        $p = $wpdb->prefix . 'dzn_';
+        $limit = max(1, min(1000, $limit));
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT r.id request_id,r.reference_code request_reference,r.student_id,r.created_at request_created_at,
+                    st.display_name student_display_name,st.first_name student_first_name,
+                    st.last_name student_last_name,st.reference_code student_reference,
+                    st.timezone student_timezone,
+                    st.email student_email,st.phone student_phone,st.country_code student_country,
+                    cs.full_name contact_name,cs.email contact_email,
+                    cs.mobile contact_mobile,cs.country contact_country,
+                    COALESCE(NULLIF(i.name_en,''),i.name_fa,'Instrument') instrument_name,
+                    i.reference_code instrument_reference,
+                    co.id course_id,COALESCE(NULLIF(co.name_en,''),NULLIF(co.name_fa,''),'') course_name,
+                    co.reference_code course_reference,
+                    we.retired_reason_code retired_reason_code,we.retired_at retired_at,
+                    we.original_local_date original_local_date,we.original_local_start_time original_local_start_time,
+                    we.original_timezone original_timezone,we.no_match_notified_at no_match_notified_at,
+                    COALESCE(rt.starts_at_utc,'') starts_at_utc,
+                    COALESCE(rt.instructional_ends_at_utc,'') ends_at_utc
+               FROM {$p}booking_requests r
+               INNER JOIN {$p}booking_request_waiting_entries we ON we.booking_request_id=r.id AND we.state='waiting'
+               LEFT JOIN {$p}booking_request_contact_snapshots cs
+                      ON cs.booking_request_id=r.id AND cs.snapshot_sequence=1
+               LEFT JOIN {$p}students st ON st.id=r.student_id
+               LEFT JOIN {$p}instruments i ON i.id=r.requested_instrument_id
+               LEFT JOIN {$p}courses co ON co.id=r.selected_intro_course_id
+               LEFT JOIN {$p}booking_request_requested_times rt
+                      ON rt.id=(SELECT rt2.id FROM {$p}booking_request_requested_times rt2
+                                 WHERE rt2.booking_request_id=r.id
+                                 ORDER BY rt2.sequence_number,rt2.id LIMIT 1)
+              WHERE r.privacy_erased_at IS NULL
+                AND r.lifecycle_status='submitted' AND r.resolution_state='waiting_list'
+              ORDER BY we.retired_at DESC,r.id DESC
+              LIMIT %d",
+            $limit
+        ));
+        if ($wpdb->last_error !== '' || !is_array($rows)) {
+            $this->readHealth['waiting_list_ledger'] = 'unavailable';
+            return array();
+        }
+
+        $items = array();
+        foreach ($rows as $row) {
+            $items[] = array(
+                'request_id' => (int) $row->request_id,
+                'request_reference' => (string) ($row->request_reference ?? ''),
+                'student_id' => (int) ($row->student_id ?? 0),
+                'student_name' => self::personName(
+                    (string) ($row->student_display_name ?? ''),
+                    (string) ($row->student_first_name ?? ''),
+                    (string) ($row->student_last_name ?? ''),
+                    (string) ($row->contact_name ?? '')
+                ),
+                'student_reference' => (string) ($row->student_reference ?? ''),
+                'student_timezone' => (string) ($row->student_timezone ?? ''),
+                'student_email' => self::recorded((string) ($row->student_email ?? ''), (string) ($row->contact_email ?? '')),
+                'student_mobile' => self::recorded((string) ($row->student_phone ?? ''), (string) ($row->contact_mobile ?? '')),
+                'student_country' => strtoupper(self::recorded((string) ($row->student_country ?? ''), (string) ($row->contact_country ?? ''))),
+                'instrument_name' => (string) $row->instrument_name,
+                'instrument_reference' => (string) ($row->instrument_reference ?? ''),
+                'course_id' => (int) ($row->course_id ?? 0),
+                'course_name' => (string) ($row->course_name ?? ''),
+                'course_reference' => (string) ($row->course_reference ?? ''),
+                'teacher_name' => '',
+                'teacher_reference' => '',
+                'teacher_id' => 0,
+                'teacher_timezone' => '',
+                'confirmation_id' => 0,
+                'confirmation_state' => '',
+                'confirmation_version' => 0,
+                'starts_at_utc' => (string) ($row->starts_at_utc ?? ''),
+                'ends_at_utc' => (string) ($row->ends_at_utc ?? ''),
+                'intro_outcome' => '',
+                'preparation_uid' => '',
+                'preparation_state' => '',
+                'intro_lesson_id' => 0,
+                'preparation_enrolment_id' => 0,
+                'continuation_enrolment_id' => 0,
+                'continuation_decision' => '',
+                'continuation_expires_at' => '',
+                'offer_id' => 0,
+                'offer_state' => '',
+                'offer_expires_at' => '',
+                'offer_plan_kind' => '',
+                'offer_amount_due_minor' => 0,
+                'offer_currency' => '',
+                'settlement_count' => 0,
+                'settlement_amount_minor' => 0,
+                'meet_classroom_state' => '',
+                'meet_failure_code' => '',
+                'cancellation_reason' => '',
+                'converted' => false,
+                'request_created_at' => (string) ($row->request_created_at ?? ''),
+                'reopen_eligible' => false,
+                'awaiting_state' => '',
+                'waiting_state' => 'waiting',
+                'retired_reason_code' => (string) ($row->retired_reason_code ?? ''),
+                'retired_at' => (string) ($row->retired_at ?? ''),
+                'original_local_date' => (string) ($row->original_local_date ?? ''),
+                'original_local_start_time' => (string) ($row->original_local_start_time ?? ''),
+                'original_timezone' => (string) ($row->original_timezone ?? ''),
+                'no_match_notified_at' => (string) ($row->no_match_notified_at ?? ''),
             );
         }
         return $items;

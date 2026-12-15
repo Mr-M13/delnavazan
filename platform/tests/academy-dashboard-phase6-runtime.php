@@ -111,7 +111,7 @@ PostIntroSystemActor::provision();
 // ---------------------------------------------------------------------------
 $read = new AcademyTabReadService();
 $emptyIntros = $read->intros(50);
-dzn_p6_assert(($emptyIntros['counts'] ?? null) === array('coordination' => 0, 'booked' => 0, 'completed' => 0, 'past' => 0), 'An empty Academy must report zero introduction buckets');
+dzn_p6_assert(($emptyIntros['counts'] ?? null) === array('coordination' => 0, 'waiting_list' => 0, 'booked' => 0, 'completed' => 0, 'past' => 0), 'An empty Academy must report zero introduction buckets');
 dzn_p6_assert(($emptyIntros['read_health']['status'] ?? '') === 'ok', 'An empty introduction ledger must be a healthy read');
 $emptyEnrolments = $read->enrolments(50);
 dzn_p6_assert($emptyEnrolments === array() && ($read->lastReadHealth()['status'] ?? '') === 'ok', 'An empty enrolment ledger must be a healthy empty read');
@@ -364,7 +364,7 @@ dzn_p6_assert(dzn_p6_count('enrolments', 'id=%d', $enrolmentId) === 1, 'Activati
 // ---------------------------------------------------------------------------
 $afterConversion = new AcademyTabReadService();
 $introsAfter = $afterConversion->intros(50);
-dzn_p6_assert(($introsAfter['counts'] ?? null) === array('coordination' => 0, 'booked' => 0, 'completed' => 0, 'past' => 0), 'A converted introduction must leave the introduction ledger entirely');
+dzn_p6_assert(($introsAfter['counts'] ?? null) === array('coordination' => 0, 'waiting_list' => 0, 'booked' => 0, 'completed' => 0, 'past' => 0), 'A converted introduction must leave the introduction ledger entirely');
 $enrolmentRows = $afterConversion->enrolments(50);
 dzn_p6_assert(count($enrolmentRows) === 1 && (int) $enrolmentRows[0]['enrolment_id'] === $enrolmentId, 'The paid Enrolment must appear exactly once in Academy Enrolments');
 dzn_p6_assert((int) $enrolmentRows[0]['term_id'] === $termId && count((array) $enrolmentRows[0]['classes']) === 12, 'The enrolment row must carry the current Term and twelve classes');

@@ -1228,6 +1228,43 @@ dzn_snapshot_assert(is_object($retrySecond), 'the same conference must publish o
 $retryStamp = $wpdb->get_var($wpdb->prepare("SELECT confirmation_version FROM {$p}meet_conference_records WHERE conference_record_name=%s", $retryName));
 dzn_snapshot_assert((int) $retryStamp === 2, 'the recovered retry conference must bind to the current confirmation version');
 
+// The canonical confirmation can advance while the Meet classroom row stays unchanged.
+// Publication must lock and validate it inside the transaction for both new and existing rows.
+$wpdb->query($wpdb->prepare("UPDATE {$p}booking_request_confirmations SET version=version+1 WHERE id=%d", (int) $staleRow->booking_confirmation_id));
+$confirmPointerBefore = (string) $wpdb->get_var($wpdb->prepare("SELECT conference_record_name FROM {$p}meet_classrooms WHERE id=%d", (int) $staleRow->id));
+$confirmName = 'conferenceRecords/confirm-race-' . bin2hex(random_bytes(6));
+$confirmProvider = array(
+    'name' => $confirmName,
+    'startTime' => gmdate('c', $staleStart - 60),
+    'endTime' => gmdate('c', $staleStart + 2100),
+);
+$confirmService = new \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetRecordingService();
+$confirmNew = $confirmService->upsertConferenceRecord($staleSnapshot, $confirmProvider, 2);
+$confirmExisting = $confirmService->upsertConferenceRecord($staleSnapshot, $retryProvider, 2);
+$confirmRows = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}meet_conference_records WHERE conference_record_name=%s", $confirmName));
+$confirmPointerAfter = (string) $wpdb->get_var($wpdb->prepare("SELECT conference_record_name FROM {$p}meet_classrooms WHERE id=%d", (int) $staleRow->id));
+dzn_snapshot_assert($confirmNew === null, 'a confirmation version advance must refuse a new publication');
+dzn_snapshot_assert($confirmExisting === null, 'a confirmation version advance must refuse an existing conference return');
+dzn_snapshot_assert($confirmRows === 0, 'a refused confirmation race must leave no new conference row');
+dzn_snapshot_assert($confirmPointerAfter === $confirmPointerBefore, 'a refused confirmation race must leave the pointer untouched');
+
+// A failed transaction start must occur before any insert or pointer write.
+class DznSnapshotStartFailureRecordingService extends \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetRecordingService {
+    protected function beginPublication(): void { throw new \RuntimeException('meet_txn_start_failed'); }
+}
+$startFailureName = 'conferenceRecords/start-failure-' . bin2hex(random_bytes(6));
+$startPointerBefore = (string) $wpdb->get_var($wpdb->prepare("SELECT conference_record_name FROM {$p}meet_classrooms WHERE id=%d", (int) $staleRow->id));
+$startFailureResult = (new DznSnapshotStartFailureRecordingService())->upsertConferenceRecord($staleSnapshot, array(
+    'name' => $startFailureName,
+    'startTime' => gmdate('c', $staleStart - 60),
+    'endTime' => gmdate('c', $staleStart + 2100),
+), 3);
+$startFailureRows = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}meet_conference_records WHERE conference_record_name=%s", $startFailureName));
+$startPointerAfter = (string) $wpdb->get_var($wpdb->prepare("SELECT conference_record_name FROM {$p}meet_classrooms WHERE id=%d", (int) $staleRow->id));
+dzn_snapshot_assert($startFailureResult === null, 'a failed transaction start must refuse publication');
+dzn_snapshot_assert($startFailureRows === 0, 'a failed transaction start must leave no conference row');
+dzn_snapshot_assert($startPointerAfter === $startPointerBefore, 'a failed transaction start must leave the pointer untouched');
+
 // Migration 094 rehearsal: an existing schema-61 install must add the nullable stamp
 // without losing retained conference rows, and a repeat activation must stay idempotent.
 $migrationConferenceId = (int) $wpdb->get_var("SELECT id FROM {$p}meet_conference_records ORDER BY id LIMIT 1");

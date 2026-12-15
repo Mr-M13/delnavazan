@@ -100,40 +100,44 @@ class MeetRecordingService {
     }
 
     public function upsertConferenceRecord(object $classroom,array $record,int $expectedConfirmationVersion=0):?object{
-        // Publication must use the same occurrence that selection saw. A reschedule that
-        // committed in between invalidates the selection rather than repointing the classroom.
-        $current=$this->repository->classroom((int)$classroom->id);
-        if(!$current
-            ||(int)$current->version!==(int)$classroom->version
-            ||(string)$current->starts_at_utc!==(string)$classroom->starts_at_utc
-            ||(string)$current->ends_at_utc!==(string)$classroom->ends_at_utc){
-            return null;
-        }
-        $classroom=$current;
-        $name=GoogleWorkspaceClassroomRule::conferenceRecordName((string)($record['name']??''));
-        $existing=$this->repository->conferenceRecordByName($name);
-        if($existing)return $existing;
-        $start=GoogleWorkspaceClassroomRule::fromRfc3339((string)($record['startTime']??''));
-        $end=GoogleWorkspaceClassroomRule::fromRfc3339((string)($record['endTime']??''));
-        $confirmationId=(int)($classroom->booking_confirmation_id??0);
-        $confirmation=$confirmationId>0?$this->repository->bookingConfirmation($confirmationId):null;
-        if($confirmationId>0&&!$confirmation)return null;
-        $confirmationVersion=$confirmationId>0?$this->repository->confirmationVersion($confirmationId):0;
-        if($expectedConfirmationVersion>0&&$confirmationVersion!==$expectedConfirmationVersion)return null;
-        $history=$confirmation?$this->repository->introRescheduleHistory((int)($confirmation->booking_request_id??0)):array('recorded'=>false,'complete'=>true,'starts'=>array());
-        $recorded=(bool)($history['recorded']??false);
-        $complete=(bool)($history['complete']??true);
-        // An unreadable binding check must defer publication before any row is written; a
-        // retry after the audit store recovers can then bind the same conference correctly.
-        if($recorded&&!$complete)return null;
-        $previousStarts=(array)($history['starts']??array());
-        $occurrenceVersion=0;
-        if($start!==null){
-            $occurrenceVersion=IntroAttendanceEvidenceService::stampOccurrenceVersion($classroom,$start,$previousStarts,$confirmationVersion,$recorded,$complete);
-        }
-        global $wpdb;
-        $wpdb->query('START TRANSACTION');
+        // Publication owns one transaction: it locks the classroom and the canonical booking
+        // confirmation, validates them against the selection snapshot, and only then returns an
+        // existing row or writes the new row plus the guarded classroom pointer.
+        try{$this->beginPublication();}catch(\Throwable $error){return null;}
         try{
+            $current=$this->repository->classroom((int)$classroom->id,true);
+            if(!$current
+                ||(int)$current->version!==(int)$classroom->version
+                ||(string)$current->starts_at_utc!==(string)$classroom->starts_at_utc
+                ||(string)$current->ends_at_utc!==(string)$classroom->ends_at_utc){
+                $this->repository->rollback();
+                return null;
+            }
+            $classroom=$current;
+            $confirmationId=(int)($classroom->booking_confirmation_id??0);
+            $confirmation=$confirmationId>0?$this->repository->bookingConfirmation($confirmationId,true):null;
+            if($confirmationId>0&&!$confirmation){$this->repository->rollback();return null;}
+            $confirmationVersion=$confirmation?(int)($confirmation->version??0):0;
+            if($expectedConfirmationVersion>0&&$confirmationVersion!==$expectedConfirmationVersion){
+                $this->repository->rollback();
+                return null;
+            }
+            $name=GoogleWorkspaceClassroomRule::conferenceRecordName((string)($record['name']??''));
+            $existing=$this->repository->conferenceRecordByName($name);
+            if($existing){$this->repository->commit();return $existing;}
+            $start=GoogleWorkspaceClassroomRule::fromRfc3339((string)($record['startTime']??''));
+            $end=GoogleWorkspaceClassroomRule::fromRfc3339((string)($record['endTime']??''));
+            $history=$confirmation?$this->repository->introRescheduleHistory((int)($confirmation->booking_request_id??0)):array('recorded'=>false,'complete'=>true,'starts'=>array());
+            $recorded=(bool)($history['recorded']??false);
+            $complete=(bool)($history['complete']??true);
+            // An unreadable binding check must defer publication before any row is written; a
+            // retry after the audit store recovers can then bind the same conference correctly.
+            if($recorded&&!$complete){$this->repository->rollback();return null;}
+            $previousStarts=(array)($history['starts']??array());
+            $occurrenceVersion=0;
+            if($start!==null){
+                $occurrenceVersion=IntroAttendanceEvidenceService::stampOccurrenceVersion($classroom,$start,$previousStarts,$confirmationVersion,$recorded,$complete);
+            }
             $id=$this->repository->insertConferenceRecord(array(
                 'uid'=>Identifier::uid(),'classroom_id'=>(int)$classroom->id,'conference_record_name'=>$name,
                 'space_name'=>$record['space']??null,'start_time'=>$start,'end_time'=>$end,
@@ -143,14 +147,17 @@ class MeetRecordingService {
             ));
             $this->beforePointerUpdate($classroom);
             $updated=$this->repository->updateClassroom((int)$classroom->id,array('conference_record_name'=>$name,'updated_at'=>gmdate('Y-m-d H:i:s')),array('version'=>(int)$classroom->version));
-            if($updated!==1){$wpdb->query('ROLLBACK');return null;}
-            if($wpdb->query('COMMIT')===false){$wpdb->query('ROLLBACK');return null;}
+            if($updated!==1){$this->repository->rollback();return null;}
+            $this->repository->commit();
         }catch(\Throwable $error){
-            $wpdb->query('ROLLBACK');
+            $this->repository->rollback();
             throw $error;
         }
         return $this->repository->conferenceRecordByName($name)?:(object)array('id'=>$id,'conference_record_name'=>$name);
     }
+
+    /** Checked transaction start; a failed start throws before any publication write. */
+    protected function beginPublication():void{$this->repository->begin();}
 
     /** Test seam for the interleaving between the conference insert and the classroom pointer update. */
     protected function beforePointerUpdate(object $classroom):void{}

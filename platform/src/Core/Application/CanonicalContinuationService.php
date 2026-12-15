@@ -663,13 +663,23 @@ final class CanonicalContinuationService {
         $this->schedules->ensureAndLockTeacherRoot((int)$case->teacher_id,$now,$actor);
         do_action('dzn_phase_2a2q_teacher_root_held','hold_first_regular_slot',(int)$case->teacher_id);
         $occupancy=$this->occupancy->overlapping((int)$case->teacher_id,$slot['starts_at_utc'],$slot['occupied_ends_at_utc']);
-        if($occupancy)throw $this->slotConflict((int)$case->teacher_id,$slot,$occupancy,array(),array());
         $reservations=$this->repository->overlappingEffectiveReservations((int)$case->teacher_id,$slot['starts_at_utc'],$slot['occupied_ends_at_utc'],$now);
-        if($reservations)throw $this->slotConflict((int)$case->teacher_id,$slot,array(),$reservations,array());
         // An interval already protected by a paid commercial commitment is not available to a new hold.
         $claims=CommercialCapacityAuthority::conflictingClaims((int)$case->teacher_id,$slot['starts_at_utc'],$slot['occupied_ends_at_utc']);
-        if($claims)throw $this->slotConflict((int)$case->teacher_id,$slot,array(),array(),$claims);
+        $conflictDetail=null;
         $state=CanonicalContinuationRule::capacityEffective('active',$expires,$now)?'active':'expired';
+        if($occupancy||$reservations||$claims){
+            // A deliberately attested slot fails closed on a genuine occupant: the operator names a
+            // specific slot now and must see the clash. Only the automatically-derived post-intro
+            // recurrence holds the promised anchor in `conflicted` (no capacity) so the offer and
+            // payment link can still proceed while the slot is surfaced for rescheduling.
+            if((string)$slotAuthority->authority_basis==='confirmed_booking_recurrence'){
+                $conflictDetail=$this->conflictDetail((int)$case->teacher_id,$slot,$occupancy,$reservations,$claims);
+                $state='conflicted';
+            }else{
+                throw $this->slotConflict((int)$case->teacher_id,$slot,$occupancy,$reservations,$claims);
+            }
+        }
         $id=$this->repository->insertReservation(array(
             'uid'=>Identifier::uid(),'continuation_case_id'=>(int)$case->id,'decision_id'=>$decisionId,
             'slot_authority_id'=>(int)$slotAuthority->id,
@@ -678,11 +688,38 @@ final class CanonicalContinuationService {
             'starts_at_utc'=>$slot['starts_at_utc'],'ends_at_utc'=>$slot['ends_at_utc'],'occupied_ends_at_utc'=>$slot['occupied_ends_at_utc'],
             'duration_minutes'=>(int)$slot['duration_minutes'],'buffer_minutes'=>(int)$slot['buffer_minutes'],
             'schedule_timezone'=>$slot['schedule_timezone'],'local_wall_date'=>$slot['local_wall_date'],'local_wall_time'=>$slot['local_wall_time'],
-            'reserved_at'=>$now,'expires_at'=>$expires,'state'=>$state,'rule_version'=>CanonicalContinuationRule::RULE_VERSION,
+            'reserved_at'=>$now,'expires_at'=>$expires,'state'=>$state,'conflict_detail'=>$conflictDetail,'rule_version'=>CanonicalContinuationRule::RULE_VERSION,
             'reservation_version'=>1,'created_at'=>$now,'created_by'=>$actor,'updated_at'=>$now,'updated_by'=>$actor,
         ));
         do_action('dzn_phase_2a2q_after_reservation_insert',(int)$case->id,$id);
         return array('reservation_id'=>$id,'state'=>$state,'expires_at'=>$expires,'starts_at_utc'=>$slot['starts_at_utc'],'ends_at_utc'=>$slot['ends_at_utc'],'capacity_effective'=>CanonicalContinuationRule::capacityEffective($state,$expires,$now),'reused'=>false);
+    }
+
+    /**
+     * Resolve a `conflicted` reservation into `active` once its slot is genuinely free.
+     *
+     * Re-checks occupancy, effective reservations and paid claims under the same teacher root lock;
+     * if any occupant remains the operator keeps the descriptive refusal rather than a silent no-op.
+     * Returns `resolved=false` when the reservation is no longer conflicted (idempotent).
+     */
+    public function resolveConflictedReservation(int $caseId,string $now,int $actor):array{
+        $reservation=$this->repository->reservationForCase($caseId,true);
+        if(!$reservation)throw new \InvalidArgumentException('continuation_reservation_required');
+        if((string)$reservation->state!=='conflicted')return array('resolved'=>false,'state'=>(string)$reservation->state);
+        $this->schedules->ensureAndLockTeacherRoot((int)$reservation->teacher_id,$now,$actor);
+        $occupancy=$this->occupancy->overlapping((int)$reservation->teacher_id,(string)$reservation->starts_at_utc,(string)$reservation->occupied_ends_at_utc);
+        $reservations=$this->repository->overlappingEffectiveReservations((int)$reservation->teacher_id,(string)$reservation->starts_at_utc,(string)$reservation->occupied_ends_at_utc,$now);
+        $claims=CommercialCapacityAuthority::conflictingClaims((int)$reservation->teacher_id,(string)$reservation->starts_at_utc,(string)$reservation->occupied_ends_at_utc);
+        if($occupancy||$reservations||$claims){
+            $slot=array(
+                'starts_at_utc'=>(string)$reservation->starts_at_utc,'ends_at_utc'=>(string)$reservation->ends_at_utc,'occupied_ends_at_utc'=>(string)$reservation->occupied_ends_at_utc,
+                'duration_minutes'=>(int)$reservation->duration_minutes,'buffer_minutes'=>(int)$reservation->buffer_minutes,
+                'schedule_timezone'=>(string)$reservation->schedule_timezone,'local_wall_date'=>(string)$reservation->local_wall_date,'local_wall_time'=>(string)$reservation->local_wall_time,
+            );
+            throw $this->slotConflict((int)$reservation->teacher_id,$slot,$occupancy,$reservations,$claims);
+        }
+        $this->repository->resolveReservation((int)$reservation->id,(int)$reservation->reservation_version,$now,$actor);
+        return array('resolved'=>true,'state'=>'active');
     }
 
     /**
@@ -903,6 +940,11 @@ final class CanonicalContinuationService {
      * @param list<object> $claims
      */
     private function slotConflict(int $teacherId,array $slot,array $occupancy,array $reservations,array $claims):ContinuationCapacityConflictException{
+        return new ContinuationCapacityConflictException('teacher_slot_conflict',$this->conflictDetail($teacherId,$slot,$occupancy,$reservations,$claims));
+    }
+
+    /** Build the single-line operator detail naming each occupant of a conflicted weekly slot. */
+    private function conflictDetail(int $teacherId,array $slot,array $occupancy,array $reservations,array $claims):string{
         $parts=array();
         foreach($occupancy as $row){
             $kind=(($row['kind']??'')==='booking_confirmation')?'confirmed intro booking #':'lesson #';
@@ -914,8 +956,7 @@ final class CanonicalContinuationService {
         foreach($claims as $interval){
             $parts[]='paid claim #'.(int)$interval->claim_id.' interval #'.(int)$interval->id.' ('.self::utcShort((string)$interval->starts_at_utc).'–'.self::utcShort((string)$interval->occupied_ends_at_utc).' UTC)';
         }
-        $detail='Teacher #'.$teacherId.' '.$this->slotLabel($slot).' conflicts with: '.implode('; ',array_slice($parts,0,4));
-        return new ContinuationCapacityConflictException('teacher_slot_conflict',$detail);
+        return 'Teacher #'.$teacherId.' '.$this->slotLabel($slot).' conflicts with: '.implode('; ',array_slice($parts,0,4));
     }
 
     /** Single-line weekly-slot label preferring the local wall clock, falling back to the UTC anchor. */

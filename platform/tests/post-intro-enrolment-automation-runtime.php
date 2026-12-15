@@ -768,7 +768,8 @@ foreach ((new \Delnavazan\Platform\Core\Application\ConfirmedIntroBookingReadSer
 dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}lessons WHERE booking_request_id=%d", (int) $main['request'])) === 1, 'the canonical intro Lesson must be the single schedule record');
 
 
-// B. Availability is a real precondition: a delivered intro with no published slot is an admin exception.
+// B. A delivered intro outside published availability is auto-accepted: the system records a
+// recurring-slot override and still invites payment instead of failing closed.
 // Fixed minutes keep every fixture band reproducible: the expiry hold ends 07:20, so 07:25
 // opens with a real margin instead of a random overlap.
 $noAvailWall = '07:25:00';
@@ -804,21 +805,51 @@ $wpdb->update($p . 'booking_request_confirmations', array(
 $wpdb->query($wpdb->prepare("DELETE FROM {$p}teacher_availability_rules WHERE teacher_id=%d", $teacherId));
 wp_set_current_user($teacherUser);
 $preparations->recordTeacherOutcome($noAvailBooking['confirmation'], $teacherId, 'delivered', 'Synthetic no availability');
-$noAvailPrep = $repository->preparationByBooking($noAvailBooking['request']);
-dzn_pia_assert($noAvailPrep !== null && (string) $noAvailPrep->state === 'exception', 'missing availability must become an explicit exception');
-dzn_pia_assert((string) $noAvailPrep->exception_code === 'teacher_unavailable', 'missing availability must be teacher_unavailable, got ' . (string) $noAvailPrep->exception_code);
-dzn_pia_assert(str_contains((string) $noAvailPrep->exception_detail, 'weekly slot') && str_contains((string) $noAvailPrep->exception_detail, 'Teacher #' . $teacherId) && str_contains((string) $noAvailPrep->exception_detail, 'outside published availability'), 'teacher_unavailable must name the weekly slot, the Teacher and the availability gap, got ' . (string) $noAvailPrep->exception_detail);
-dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_student_notifications WHERE delivery_id=%d AND notification_kind='post_intro_invitation'", (int) $noAvailBooking['delivery'])) === 0, 'missing availability must not invite payment');
-wp_set_current_user($teacherUser);
-$matchCaught = null;
-try {
-    $match = (new \Delnavazan\Platform\Core\Application\CanonicalContinuationService())->markMatchNeedsAdmin((int) $noAvailPrep->intro_lesson_id, array('evidence_channel' => 'authenticated_platform', 'evidence_reference' => 'post-intro-match:' . $suffix, 'evidence_at' => gmdate('Y-m-d H:i:s')), dzn_pia_key('match'));
-} catch (Throwable $e) { $matchCaught = $e; }
-dzn_pia_assert($matchCaught === null && isset($match['case_id']) && (int) $match['case_id'] > 0, 'Teacher match-exception must open a continuation case on the no-case path: ' . ($matchCaught?->getMessage() ?? 'no case'));
+$noAvailPrep = $awaitPreparation(static fn () => $repository->preparationByBooking($noAvailBooking['request']));
+dzn_pia_assert($noAvailPrep !== null && (string) $noAvailPrep->state === 'prepared', 'a delivered intro outside published availability must auto-accept the weekly slot and prepare, got ' . (string) $noAvailPrep->state);
+$noAvailConfirmationId = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}booking_request_confirmations WHERE uid=%s", $noAvailBooking['confirmation']));
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_recurring_slot_overrides WHERE confirmation_id=%d AND actor_type='system'", $noAvailConfirmationId)) === 1, 'the system must record a recurring-slot override for the accepted outside-availability slot');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_student_notifications WHERE delivery_id=%d AND notification_kind='post_intro_invitation'", (int) $noAvailBooking['delivery'])) === 1, 'an auto-accepted outside-availability slot must still invite payment');
 wp_set_current_user($actor);
 foreach (array(1, 2, 3, 4, 5, 6, 7) as $weekday) {
     $availability->setRecurringRule(array('teacher_id' => $teacherId, 'timezone' => $teacherTimezone, 'weekday' => $weekday, 'local_start_time' => '00:00:00', 'local_end_time' => '23:59:59', 'state' => 'requestable', 'status' => 'active', 'reason_code' => 'synthetic_post_intro'));
 }
+
+// B2. A genuine occupant holds the promised anchor instead of aborting: the continuation still
+// prepares and invites payment, but its reservation is held `conflicted` (holding no capacity) and
+// surfaced for rescheduling until the weekly slot is free.
+$conflictWall = '09:30:00';
+$conflictABooking = $booking('conflict-a', 2, $conflictWall);
+wp_set_current_user($teacherUser);
+$preparations->recordTeacherOutcome($conflictABooking['confirmation'], $teacherId, 'delivered', 'Synthetic conflict A');
+$conflictAPrep = $awaitPreparation(static fn () => $repository->preparationByBooking($conflictABooking['request']));
+dzn_pia_assert($conflictAPrep !== null && (string) $conflictAPrep->state === 'prepared', 'the first occupant continuation must prepare');
+$conflictBBooking = $booking('conflict-b', 2, $conflictWall);
+$preparations->recordTeacherOutcome($conflictBBooking['confirmation'], $teacherId, 'delivered', 'Synthetic conflict B');
+$conflictBPrep = $awaitPreparation(static fn () => $repository->preparationByBooking($conflictBBooking['request']));
+dzn_pia_assert($conflictBPrep !== null && (string) $conflictBPrep->state === 'prepared', 'a genuine slot clash must still prepare and hold the anchor, got ' . (string) $conflictBPrep->state);
+// A continues first and holds the shared weekly slot; B then collides with A's active reservation.
+$continuePrepared((string) $conflictAPrep->uid, (int) $conflictABooking['principal']);
+$continuePrepared((string) $conflictBPrep->uid, (int) $conflictBBooking['principal']);
+$conflictBPrep = $repository->preparationByBooking($conflictBBooking['request']);
+$conflictBReservation = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_continuation_reservations WHERE continuation_case_id=%d", (int) $conflictBPrep->continuation_case_id));
+dzn_pia_assert($conflictBReservation !== null && (string) $conflictBReservation->state === 'conflicted', 'the second continuation must hold a conflicted reservation, got ' . ($conflictBReservation->state ?? 'none'));
+dzn_pia_assert(!empty((string) $conflictBReservation->conflict_detail) && str_contains((string) $conflictBReservation->conflict_detail, 'conflicts with'), 'the conflicted reservation must name the occupant, got ' . (string) $conflictBReservation->conflict_detail);
+wp_set_current_user($actor);
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_continuation_reservations res INNER JOIN {$p}post_intro_preparations p ON p.continuation_case_id=res.continuation_case_id WHERE res.state='conflicted' AND p.id=%d", (int) $conflictBPrep->id)) === 1, 'Needs attention must surface the conflicted continuation');
+$resolveWhileOccupied = null;
+try {
+    (new \Delnavazan\Platform\Core\Application\CanonicalContinuationService())->resolveConflictedReservation((int) $conflictBPrep->continuation_case_id, gmdate('Y-m-d H:i:s'), (int) $actor);
+} catch (Throwable $e) { $resolveWhileOccupied = $e; }
+dzn_pia_assert($resolveWhileOccupied !== null && $resolveWhileOccupied->getMessage() === 'teacher_slot_conflict', 'resolving a still-occupied slot must fail closed with teacher_slot_conflict');
+// Free A's hold, then B's anchor resolves to active.
+$conflictAPrep = $repository->preparationByBooking($conflictABooking['request']);
+$wpdb->update($p . 'canonical_continuation_reservations', array('state' => 'released'), array('id' => (int) $conflictAPrep->reservation_id));
+$resolved = (new \Delnavazan\Platform\Core\Application\CanonicalContinuationService())->resolveConflictedReservation((int) $conflictBPrep->continuation_case_id, gmdate('Y-m-d H:i:s'), (int) $actor);
+dzn_pia_assert(($resolved['resolved'] ?? false) === true && ($resolved['state'] ?? '') === 'active', 'a freed slot must resolve the conflicted hold to active');
+$conflictBReservation = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_continuation_reservations WHERE continuation_case_id=%d", (int) $conflictBPrep->continuation_case_id));
+dzn_pia_assert($conflictBReservation !== null && (string) $conflictBReservation->state === 'active' && (string) $conflictBReservation->conflict_detail === '', 'the resolved hold must be active with no conflict detail');
+wp_set_current_user($actor);
 
 // C. Historical outcomes are outside the automation window.
 $cutoffBooking = $booking('cutoff', 2, '08:45:00');

@@ -530,7 +530,24 @@ final class PostIntroPreparationService {
         if (!$slot) throw new \RuntimeException('continuation_slot_unavailable');
         $override = $repository->recurringSlotOverrideForConfirmation((int) $confirmation->id);
         $authorisedTeacherOverride = $override && IntroRecurringSlotOverridePolicy::matches((array) $override, (array) $confirmation);
-        if (! $authorisedTeacherOverride) $this->assertSlotAvailable($teacherId, (string) $slot->starts_at_utc, (string) $slot->ends_at_utc, (int) $course->id, $slot);
+        if (! $authorisedTeacherOverride) {
+            try {
+                $this->assertSlotAvailable($teacherId, (string) $slot->starts_at_utc, (string) $slot->ends_at_utc, (int) $course->id, $slot);
+            } catch (ContinuationCapacityConflictException $e) {
+                if ($e->getMessage() !== 'teacher_unavailable') throw $e;
+                (new IntroLessonLifecycleService())->recordSystemAvailabilityOverride(
+                    (int) $confirmation->id,
+                    (int) $confirmation->booking_request_id,
+                    $teacherId,
+                    (int) PostIntroSystemActor::ensure(),
+                    (string) $confirmation->starts_at_utc,
+                    (string) $confirmation->ends_at_utc,
+                    (string) $confirmation->schedule_timezone,
+                    (string) $confirmation->local_wall_date,
+                    (string) $confirmation->local_wall_time
+                );
+            }
+        }
         if (CanonicalContinuationRule::expiresAt((string) $confirmation->ends_at_utc) <= gmdate('Y-m-d H:i:s')) {
             throw new \RuntimeException('continuation_window_expired');
         }

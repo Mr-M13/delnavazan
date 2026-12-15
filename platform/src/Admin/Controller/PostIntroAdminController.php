@@ -1,7 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Admin\Controller;
 
-use Delnavazan\Platform\Core\Application\{IntroLessonLifecycleService,PostIntroAttentionReadService,PostIntroFeedbackRule,PostIntroFulfilmentReadService,PostIntroPreparationService,PostIntroRecoveryService,PostIntroSystemActor};
+use Delnavazan\Platform\Core\Application\{CanonicalContinuationService,IntroLessonLifecycleService,PostIntroAttentionReadService,PostIntroFeedbackRule,PostIntroFulfilmentReadService,PostIntroPreparationService,PostIntroRecoveryService,PostIntroSystemActor};
 use Delnavazan\Platform\Core\Infrastructure\Repository\{ConfirmedIntroBookingCancellationRepository,PostIntroFeedbackRepository,PostIntroRepository};
 use Delnavazan\Platform\Integrations\PostIntroActivationWorker;
 
@@ -31,7 +31,8 @@ final class PostIntroAdminController {
         $preparations = $repository->exceptionPreparations();
         $jobs = $repository->failedJobs();
         $paidWithoutJob = $repository->paidPreparationsWithoutActivationJob();
-        $attention = PostIntroAttentionReadService::compose($preparations, $jobs, $paidWithoutJob);
+        $conflicted = $repository->conflictedPreparations();
+        $attention = PostIntroAttentionReadService::compose($preparations, $jobs, $paidWithoutJob, $conflicted);
         $pending = $repository->pendingOutcomeConfirmations();
         $recentOutcomes = $repository->recentRecordedOutcomes(20);
         $focusPreparation = absint($_GET['preparation_id'] ?? 0);
@@ -126,6 +127,14 @@ final class PostIntroAdminController {
                                     <input type="hidden" name="preparation_id" value="<?php echo esc_attr((string) $rowId); ?>">
                                     <?php wp_nonce_field(self::ACTION); ?>
                                     <button class="button">Queue activation</button>
+                                </form>
+                            <?php elseif ((string) $row['action'] === 'resolve_slot') : ?>
+                                <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" onsubmit="return confirm('Re-check the weekly slot now? If the occupant has cleared, the hold becomes active and activation can proceed.')">
+                                    <input type="hidden" name="action" value="<?php echo esc_attr(self::ACTION); ?>">
+                                    <input type="hidden" name="operation" value="resolve_slot">
+                                    <input type="hidden" name="preparation_id" value="<?php echo esc_attr((string) $rowId); ?>">
+                                    <?php wp_nonce_field(self::ACTION); ?>
+                                    <button class="button button-primary">Resolve slot</button>
                                 </form>
                             <?php endif; ?>
                             <?php if ((int) $row['enrolment_id'] > 0) : ?>
@@ -532,6 +541,17 @@ final class PostIntroAdminController {
                     'follow_up_notes' => $notes !== '' ? $notes : null,
                     'outcome' => $outcome !== '' ? $outcome : null,
                 ), (int) get_current_user_id());
+            } elseif ($operation === 'resolve_slot') {
+                // A conflicted weekly slot keeps the promised anchor and the payment link, but
+                // activation waits until the slot is free. Re-check the real occupancy now; if the
+                // occupant has cleared, the hold becomes active and activation can proceed.
+                if (!current_user_can('dzn_manage_booking_request_coordination')) throw new \RuntimeException('Unauthorized');
+                $preparationId = absint($_POST['preparation_id'] ?? 0);
+                $preparation = (new PostIntroRepository())->preparation($preparationId);
+                if (!$preparation) throw new \InvalidArgumentException('post_intro_preparation_not_found');
+                if ((int) $preparation->continuation_case_id < 1) throw new \InvalidArgumentException('continuation_case_required');
+                $result = (new CanonicalContinuationService())->resolveConflictedReservation((int) $preparation->continuation_case_id, gmdate('Y-m-d H:i:s'), (int) get_current_user_id());
+                self::redirect(empty($result['resolved']) ? 'slot_already_active' : 'slot_resolved');
             } else {
                 throw new \InvalidArgumentException('unsupported_operation');
             }
@@ -573,6 +593,10 @@ final class PostIntroAdminController {
             'activation_failed' => 'Activation failed again. Its reason is listed under Needs attention now.',
             'outcome_corrected' => 'The outcome was corrected, the Lesson it created was withdrawn and the preparation was re-run.',
             'continuation_override_recorded' => 'The attested weekly-slot override was recorded and preparation was retried. Review the preparation state below.',
+            'slot_resolved' => 'The weekly slot is free, so the hold is now active and activation can proceed.',
+            'slot_already_active' => 'That continuation slot is not waiting on a conflict, so there was nothing to resolve.',
+            'continuation_case_required' => 'That preparation has no continuation case, so its slot cannot be resolved.',
+            'continuation_reservation_resolution_conflict' => 'The weekly slot is still occupied. The current occupant is shown under Needs attention now.',
             'intro_override_not_applicable' => 'That preparation is not stopped on Teacher availability, so no override applies.',
             'intro_override_note_required' => 'Enter an attestation note between 3 and 500 characters.',
             'intro_correction_note_required' => 'Enter a reason between 3 and 500 characters for the correction.',

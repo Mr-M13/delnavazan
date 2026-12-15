@@ -62,6 +62,14 @@ final class CanonicalContinuationRepository {
         ),array('id'=>$id,'reservation_version'=>$expectedVersion));
         if($changed!==1)throw new \RuntimeException('Stale continuation reservation');
     }
+    /** Resolve a `conflicted` hold into an active one once its slot is genuinely free. */
+    public function resolveReservation(int $id,int $expectedVersion,string $now,int $actor):void{
+        global $wpdb;
+        $changed=$wpdb->update($this->p.'canonical_continuation_reservations',array(
+            'state'=>'active','conflict_detail'=>null,'reservation_version'=>$expectedVersion+1,'updated_at'=>$now,'updated_by'=>$actor,
+        ),array('id'=>$id,'reservation_version'=>$expectedVersion));
+        if($changed!==1)throw new \RuntimeException('Stale continuation reservation');
+    }
     /**
      * Re-open the case's single reservation in place under a fresh operator-attested window.
      *

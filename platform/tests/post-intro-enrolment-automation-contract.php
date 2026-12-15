@@ -561,5 +561,6 @@ $assert(str_contains($overridePolicy, 'SYSTEM_BASIS') && str_contains($overrideP
 $assert(str_contains($lifecycle, 'recordSystemAvailabilityOverride') && str_contains($lifecycle, "\$actorType === 'system' ? IntroRecurringSlotOverridePolicy::SYSTEM_BASIS"), 'the lifecycle must record a system-attested availability override');
 $assert(str_contains($preparation, 'recordSystemAvailabilityOverride') && str_contains($preparation, "getMessage() !== 'teacher_unavailable'"), 'preparation must auto-accept a published-availability gap and only that gap');
 $assert(str_contains($migrator, '098_post_intro_slot_conflict') && str_contains($migrator, 'conflict_detail varchar(500) NULL'), 'the conflicted hold must have an additive schema migration');
+$assert(!str_contains($migrator, "'state','conflict_detail','rule_version'"), 'conflict_detail must be owned by migration 098, not the Phase-Q reservation whitelist (which runs before 098 on an upgrade)');
 
 echo "Post-intro enrolment automation contract passed.\n";

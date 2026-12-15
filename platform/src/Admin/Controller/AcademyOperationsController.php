@@ -75,6 +75,7 @@ final class AcademyOperationsController {
         echo '<section class="dzn-panel dzn-attention" id="dzn-pending-work"><div class="dzn-panel__head"><div><h2>Needs Attention</h2><p>Every open administrator task, bundled by the nature of the work. Each card opens the existing authority that resolves it; nothing is repeated from Enrolment or Finance.</p></div>';
         if ($total > 0) echo '<span class="dzn-badge dzn-badge--red">' . esc_html(number_format_i18n($total)) . ' open</span>';
         echo '</div>';
+        self::snapshotBand($summary);
         if ($total < 1) {
             echo '<p class="dzn-all-clear"><span aria-hidden="true">✓</span> No administrator task is waiting in your work areas.</p></section>';
             return;
@@ -121,6 +122,34 @@ final class AcademyOperationsController {
             echo '</div></details>';
         }
         echo '</section>';
+    }
+
+    /**
+     * The academy-status glance that opens the Overview: six headline counts an
+     * operator reads before any task. They are the same capability-gated aggregates
+     * the read service already computes, so a count the operator cannot open renders
+     * as a restricted state — never an invented zero. The four core facts describe the
+     * academy's shape; the two operations figures carry the attention accent only when
+     * there is actually open work.
+     */
+    private static function snapshotBand(array $summary): void {
+        $counts = (array) ($summary['counts'] ?? array());
+        $facts = array(
+            array('label' => 'Students', 'key' => 'students', 'hint' => 'Active students'),
+            array('label' => 'Teachers', 'key' => 'teachers', 'hint' => 'Active teachers'),
+            array('label' => 'Open booking requests', 'key' => 'bookings', 'hint' => 'Unresolved requests'),
+            array('label' => 'Active enrolments', 'key' => 'enrolments', 'hint' => 'Current or authorised'),
+            array('label' => 'Open exceptions', 'key' => 'exceptions', 'hint' => 'Needing resolution', 'attention' => true),
+            array('label' => 'Teacher onboarding', 'key' => 'onboarding', 'hint' => 'Pending review', 'attention' => true),
+        );
+        echo '<div class="dzn-snapshot-band"><p class="dzn-eyebrow">Academy at a glance</p><div class="dzn-kpi-grid">';
+        foreach ($facts as $fact) {
+            $value = $counts[$fact['key']] ?? null;
+            $restricted = $value === null;
+            $modifier = $restricted ? ' dzn-kpi--restricted' : (!empty($fact['attention']) && (int) $value > 0 ? ' dzn-kpi--attention' : '');
+            echo '<div class="dzn-kpi' . $modifier . '"><span class="dzn-kpi__label">' . esc_html($fact['label']) . '</span><strong class="dzn-kpi__value">' . ($restricted ? '—' : esc_html(number_format_i18n((int) $value))) . '</strong><small class="dzn-kpi__hint">' . esc_html($restricted ? 'No access' : $fact['hint']) . '</small></div>';
+        }
+        echo '</div></div>';
     }
 
     /** One headline number for the attention summary. */

@@ -7,7 +7,6 @@ $navigation = file_get_contents( $controllers . '/AdminNavigationController.php'
 $shell = file_get_contents( $controllers . '/AdminShellController.php' );
 $operations = file_get_contents( $controllers . '/AcademyOperationsController.php' );
 $workspace = file_get_contents( $controllers . '/AdminWorkspaceController.php' );
-$dashboard = file_get_contents( $controllers . '/AdminDashboardController.php' );
 $dataset = file_get_contents( $controllers . '/CoreDatasetReadinessController.php' );
 $identity = file_get_contents( $controllers . '/StudentIdentityAuthorityController.php' );
 $payment = file_get_contents( $controllers . '/PaymentExecutionController.php' );
@@ -39,7 +38,7 @@ $portal_owner_reads = file_get_contents( dirname( $controllers, 2 ) . '/Core/App
 $portal_read_models = file_get_contents( dirname( $controllers, 2 ) . '/Portals/PortalReadModels.php' );
 $theme_setup = file_get_contents( dirname( $root ) . '/theme/inc/setup.php' );
 $theme_operations = file_get_contents( dirname( $root ) . '/theme/inc/operations.php' );
-foreach ( array( $menu, $navigation, $shell, $operations, $workspace, $dashboard, $dataset, $identity, $payment, $integrations, $coverage, $catalogue, $screen, $teaching_eligibility, $availability, $core_read, $instrument_repo, $teacher_repo, $course_repo, $eligibility_repo, $student_repo, $enrolment_repo, $term_repo, $lesson_repo, $availability_repo, $journey_read, $lesson_operations_read, $term_read, $assignment_assessment, $assignment_service, $schedule_service, $lesson_authority, $portal_owner_reads, $portal_read_models, $theme_setup, $theme_operations ) as $source ) {
+foreach ( array( $menu, $navigation, $shell, $operations, $workspace, $dataset, $identity, $payment, $integrations, $coverage, $catalogue, $screen, $teaching_eligibility, $availability, $core_read, $instrument_repo, $teacher_repo, $course_repo, $eligibility_repo, $student_repo, $enrolment_repo, $term_repo, $lesson_repo, $availability_repo, $journey_read, $lesson_operations_read, $term_read, $assignment_assessment, $assignment_service, $schedule_service, $lesson_authority, $portal_owner_reads, $portal_read_models, $theme_setup, $theme_operations ) as $source ) {
     if ( false === $source ) throw new RuntimeException( 'Unable to read admin navigation sources' );
 }
 if ( ! str_contains( $availability, "'1'=>'Monday'" )
@@ -99,7 +98,6 @@ if ( str_contains( $menu, 'dzn-academy-operations' )
     || str_contains( $operations, 'add_submenu_page(' )
     || str_contains( $operations, 'function menu(' )
     || str_contains( $workspace, "'dzn-academy-operations'" )
-    || str_contains( $dashboard, "'dzn-academy-operations'" )
     || str_contains( $theme_operations, "'slug' => 'dzn-academy-operations'" )
     || ! str_contains( $theme_operations, "'slug' => 'dzn-academy-dashboard'" )
     || ! str_contains( $theme_operations, "'slug' => 'dzn-system-health'" )

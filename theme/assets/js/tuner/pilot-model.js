@@ -107,7 +107,7 @@ export function validateCatalogueProjection(catalogue) {
       requireModel(!revisionIds.has(validated.revisionId), 'duplicate_revision_id');
       presetIds.add(validated.presetId);
       revisionIds.add(validated.revisionId);
-      const mapping = validated.units.map((unit) => `${unit.unitId}=>${unit.pegId}`).sort().join('|');
+      const mapping = validated.units.map((unit) => `${unit.unitId}=>${unit.pegId}`).join('|');
       if (variantMapping === null) {
         variantMapping = mapping;
       } else {

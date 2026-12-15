@@ -21,9 +21,9 @@ function dzn_theme_tuner_pilot_enabled(): bool {
 function dzn_theme_tuner_approved_catalogue_path(): string {
 	$path = '';
 	if ( defined( 'DZN_PLATFORM_DIR' ) ) {
-		$path = rtrim( (string) DZN_PLATFORM_DIR, '/' ) . '/content/tuner/setar-approved.json';
+		$path = rtrim( (string) DZN_PLATFORM_DIR, '/' ) . '/content/tuner/setar-approved.php';
 	} else {
-		$path = dirname( get_template_directory() ) . '/platform/content/tuner/setar-approved.json';
+		$path = dirname( get_template_directory() ) . '/platform/content/tuner/setar-approved.php';
 	}
 	return (string) apply_filters( 'dzn_tuner_catalogue_path', $path );
 }
@@ -78,7 +78,10 @@ function dzn_theme_tuner_messages(): array {
 		'micInsecure'         => 'برای شنیدن، صفحه باید با HTTPS باز شود.',
 		'micInterrupted'      => 'شنیدن قطع شد؛ دوباره شروع شنیدن را بزنید.',
 		'micUnavailable'      => 'شنیدن صدای میکروفون در این مرورگر ممکن نیست.',
-		'referenceUnavailable' => 'پخش نت مرجع در این مرورگر ممکن نیست.',
+		'referenceUnavailable' => 'پخش نت مرجع ممکن نشد؛ دوباره تلاش کنید یا سیم را با نت مرجع دیگری بررسی کنید.',
+		'outOfRange'          => 'صدای شنیده‌شده خارج از محدودهٔ قابل‌اعتماد این سیم است؛ سیم انتخاب‌شده را دوباره و به‌تنهایی به صدا درآورید.',
+		'freshOnsetRequired'  => 'برای شروع دوباره، پس از سکوت سیم انتخاب‌شده را تازه به صدا درآورید.',
+		'allTuned'            => 'هر چهار سیم کوک شد.',
 		'advancedToggle'      => 'نمای پیشرفته',
 	);
 }
@@ -127,10 +130,11 @@ function dzn_theme_enqueue_tuner_assets(): void {
 		file_exists( $js_path ) ? (string) filemtime( $js_path ) : $version,
 		array( 'strategy' => 'defer', 'in_footer' => true )
 	);
+	$catalogue = dzn_theme_tuner_pilot_catalogue();
 	wp_localize_script(
 		'delnavazan-tuner-pilot',
 		'dznTunerPilot',
-		dzn_theme_tuner_scripts_config( dzn_theme_tuner_pilot_catalogue() )
+		dzn_theme_tuner_scripts_config( $catalogue )
 	);
 }
 add_action( 'wp_enqueue_scripts', 'dzn_theme_enqueue_tuner_assets', 22 );

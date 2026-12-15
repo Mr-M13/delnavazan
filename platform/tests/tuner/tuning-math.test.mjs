@@ -106,3 +106,27 @@ test('invalid revisions fail closed before exposure', () => {
   delete missingPeg.units[0].peg_id;
   assert.throws(() => validatePresetRevision(missingPeg), (error) => error.code === 'unit_missing_peg_id');
 });
+
+test('optional tighter unit frequency bounds are validated inside the approved range', () => {
+  const base = () => JSON.parse(JSON.stringify(fixtures.validRevision));
+  const bounded = base();
+  bounded.units[3].min_hz = 400;
+  bounded.units[3].max_hz = 450;
+  const resolved = validatePresetRevision(bounded);
+  assert.equal(resolved['fixture.string.4'], 440);
+  const badRange = base();
+  badRange.units[3].min_hz = 450;
+  badRange.units[3].max_hz = 400;
+  assert.throws(() => validatePresetRevision(badRange), (error) => error.code === 'invalid_unit_frequency_range');
+  const zeroRange = base();
+  zeroRange.units[3].min_hz = 0;
+  assert.throws(() => validatePresetRevision(zeroRange), (error) => error.code === 'invalid_unit_frequency_range');
+  const outside = base();
+  outside.units[3].min_hz = 50;
+  outside.units[3].max_hz = 450;
+  assert.throws(() => validatePresetRevision(outside), (error) => error.code === 'unit_range_outside_approved_range');
+  const excludesTarget = base();
+  excludesTarget.units[3].min_hz = 500;
+  excludesTarget.units[3].max_hz = 600;
+  assert.throws(() => validatePresetRevision(excludesTarget), (error) => error.code === 'target_outside_approved_range');
+});

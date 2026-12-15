@@ -14,13 +14,13 @@ $messages  = function_exists( 'dzn_theme_tuner_messages' ) ? dzn_theme_tuner_mes
 <main id="main-content" class="site-main dzn-container dzn-tuner" tabindex="-1" aria-labelledby="dzn-tuner-title" data-dzn-tuner data-tuner-state="<?php echo $catalogue ? 'approved' : 'unavailable'; ?>">
 	<header class="dzn-tuner__header">
 		<p class="dzn-eyebrow">دلنوازان · ابزار کوک</p>
-		<h1 id="dzn-tuner-title">کوک‌سنج ستار</h1>
+		<h1 id="dzn-tuner-title">کوک‌سنج سه‌تار</h1>
 		<p class="dzn-tuner__pilot-note">نسخهٔ آزمایشی داخلی؛ این صفحه برای استفادهٔ عمومی منتشر نشده است.</p>
 	</header>
 	<?php if ( ! $catalogue ) : ?>
 		<section class="dzn-tuner__state dzn-tuner__state--unavailable" aria-labelledby="dzn-tuner-unavailable-title">
-			<h2 id="dzn-tuner-unavailable-title">کوک‌سنج ستار در دسترس نیست</h2>
-			<p>دادهٔ تأییدشدهٔ کوک ستار هنوز برای این پایلوت منتشر نشده است. هیچ صدایی از میکروفون درخواست نمی‌شود.</p>
+			<h2 id="dzn-tuner-unavailable-title">کوک‌سنج سه‌تار در دسترس نیست</h2>
+			<p>دادهٔ تأییدشدهٔ کوک سه‌تار هنوز برای این پایلوت منتشر نشده است. هیچ صدایی از میکروفون درخواست نمی‌شود.</p>
 		</section>
 	<?php else : ?>
 		<?php
@@ -95,7 +95,7 @@ $messages  = function_exists( 'dzn_theme_tuner_messages' ) ? dzn_theme_tuner_mes
 						<?php endforeach; ?>
 					</svg>
 				</div>
-				<ol class="dzn-tuner__unit-list" aria-label="سیم‌های ستار">
+				<ol class="dzn-tuner__unit-list" aria-label="سیم‌های سه‌تار">
 					<?php foreach ( $units as $index => $unit ) : ?>
 						<li>
 							<button type="button" class="dzn-tuner__unit-button" data-tuner-select="<?php echo esc_attr( $unit['unit_id'] ); ?>" data-tuner-unit-button data-unit-id="<?php echo esc_attr( $unit['unit_id'] ); ?>" data-peg-id="<?php echo esc_attr( $unit['peg_id'] ); ?>" aria-pressed="false">
@@ -126,6 +126,7 @@ $messages  = function_exists( 'dzn_theme_tuner_messages' ) ? dzn_theme_tuner_mes
 				<div class="dzn-tuner__progress">
 					<h3>پیشرفت کوک</h3>
 					<p class="dzn-tuner__progress-text" data-tuner-progress>۰ از ۴ سیم کوک شده</p>
+					<p class="dzn-tuner__completion" data-tuner-completion role="status" aria-live="polite" hidden></p>
 					<button type="button" class="dzn-tuner__button dzn-tuner__button--secondary" data-tuner-recheck>بازبینی همهٔ سیم‌ها</button>
 				</div>
 				<div class="dzn-tuner__advanced">

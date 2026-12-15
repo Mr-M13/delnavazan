@@ -35,6 +35,20 @@ $contains($dashboard, array(
     "AcademyDashboardScreen::shows('coverage')",
     'AcademyCoverageController::renderAtlas',
 ), 'The Overview must expose only its attention inbox and the coverage clock.');
+// The attention inbox opens with the consolidated academy-status glance drawn from the read service.
+$contains($dashboard, array(
+    'snapshotBand',
+    'Academy at a glance',
+    'dzn-snapshot-band',
+    'dzn-kpi-grid',
+    'dzn-kpi__value',
+    'dzn-kpi--restricted',
+    "'key' => 'exceptions'",
+    "'key' => 'onboarding'",
+    "\$summary['counts']",
+), 'The attention inbox must open with the academy-status glance drawn from the read service.');
+$contains($css, array('.dzn-snapshot-band', '.dzn-kpi-grid', '.dzn-kpi', '.dzn-kpi--restricted'), 'The academy-status glance needs its KPI band styling.');
+$expect(!str_contains($dashboard, 'wp_add_dashboard_widget'), 'The Overview must not register a WordPress dashboard widget.');
 $overviewRender = substr($dashboard, strpos($dashboard, 'public static function screen()'), strpos($dashboard, 'private static function pendingActions') - strpos($dashboard, 'public static function screen()'));
 foreach (array(
     'self::hero()', 'self::overviewCategories()', 'self::quickActions()', 'self::kpiCards(', 'self::pipelinePanel(',

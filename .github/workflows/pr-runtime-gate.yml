@@ -54,6 +54,11 @@ jobs:
           php-version: '8.3'
           coverage: none
 
+      - name: Set up Node 24 for direct JavaScript tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
       - name: Report PHP version
         run: php --version
 
@@ -460,6 +465,15 @@ jobs:
 
       - name: Run Academy timezone conversion unit
         run: node platform/tests/academy-timezone-unit.js
+
+      - name: Run DelKook tuner audio proof unit and contract checks
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          node --test platform/tests/tuner/*.test.mjs
+          node platform/tests/tuner/phase1-benchmark.mjs
+          php platform/tests/tuner-tuning-math-unit.php
+          php platform/tests/tuner-phase1-contract.php
 
       - name: Run homepage footer/pricing background contract
         run: php platform/tests/homepage-footer-pricing-background-contract.php

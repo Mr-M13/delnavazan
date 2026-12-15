@@ -237,8 +237,21 @@ final class TuningMath {
 			if ( ( $unit['target']['teacher_approved'] ?? false ) !== true ) {
 				throw new \InvalidArgumentException( 'target_not_teacher_approved' );
 			}
+			$unitMinHz = array_key_exists( 'min_hz', $unit ) && $unit['min_hz'] !== null ? $unit['min_hz'] : $minHz;
+			$unitMaxHz = array_key_exists( 'max_hz', $unit ) && $unit['max_hz'] !== null ? $unit['max_hz'] : $maxHz;
+			if ( ( ! is_int( $unitMinHz ) && ! is_float( $unitMinHz ) ) || ( ! is_int( $unitMaxHz ) && ! is_float( $unitMaxHz ) ) ) {
+				throw new \InvalidArgumentException( 'invalid_unit_frequency_range' );
+			}
+			$unitMinHz = (float) $unitMinHz;
+			$unitMaxHz = (float) $unitMaxHz;
+			if ( ! is_finite( $unitMinHz ) || ! is_finite( $unitMaxHz ) || $unitMinHz <= 0.0 || $unitMaxHz <= $unitMinHz ) {
+				throw new \InvalidArgumentException( 'invalid_unit_frequency_range' );
+			}
+			if ( $unitMinHz < $minHz || $unitMaxHz > $maxHz ) {
+				throw new \InvalidArgumentException( 'unit_range_outside_approved_range' );
+			}
 			$hz = self::targetHz( $unit['target'] );
-			if ( ! is_finite( $hz ) || $hz < $minHz || $hz > $maxHz ) {
+			if ( ! is_finite( $hz ) || $hz < $unitMinHz || $hz > $unitMaxHz ) {
 				throw new \InvalidArgumentException( 'target_outside_approved_range' );
 			}
 			$resolved[ $unit['unit_id'] ] = $hz;

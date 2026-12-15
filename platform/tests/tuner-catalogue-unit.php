@@ -71,12 +71,55 @@ $assert( str_contains( (string) $koron['revision']['units'][3]['note_label_fa'],
 $mahur = $projection['modes'][1]['presets'][0];
 $assert( str_contains( (string) $mahur['revision']['units'][2]['note_label_fa'], 'دیز' ), 'sharp written label' );
 
-$assert( TunerCatalogue::defaultPath() === dirname( __DIR__ ) . '/content/tuner/setar-approved.json', 'default approved path' );
+$assert( TunerCatalogue::defaultPath() === dirname( __DIR__ ) . '/content/tuner/setar-approved.php', 'default approved path is server-only PHP wrapper' );
+$assert( ! is_file( TunerCatalogue::defaultPath() ), 'no production-approved catalogue is shipped in repository' );
+$assert( is_file( dirname( __DIR__ ) . '/content/tuner/.htaccess' ), 'tuner content directory has deny-all guard' );
+$assert( str_contains( (string) file_get_contents( dirname( __DIR__ ) . '/content/tuner/.htaccess' ), 'Require all denied' ), 'deny-all guard active' );
 $assert( TunerCatalogue::load( sys_get_temp_dir() . '/dzn-missing-tuner-catalogue-' . bin2hex( random_bytes( 4 ) ) . '.json' ) === null, 'missing file fails closed' );
 $badFile = sys_get_temp_dir() . '/dzn-invalid-tuner-catalogue-' . bin2hex( random_bytes( 4 ) ) . '.json';
 file_put_contents( $badFile, '{not json' );
 $assert( TunerCatalogue::load( $badFile ) === null, 'invalid JSON fails closed' );
 unlink( $badFile );
+
+// A PHP wrapper file is supported for server-only production data; direct
+// HTTP requests execute it rather than disclosing source, and .htaccess denies
+// access. Loading caches one validated snapshot until the file changes/clears.
+$wrapper = sys_get_temp_dir() . '/dzn-approved-tuner-catalogue-' . bin2hex( random_bytes( 4 ) ) . '.php';
+$wrapperSource = "<?php\n\$GLOBALS['dzn_tuner_catalogue_requires'] = ( \$GLOBALS['dzn_tuner_catalogue_requires'] ?? 0 ) + 1;\nreturn json_decode( (string) file_get_contents( " . var_export( $fixturePath, true ) . " ), true, 512, JSON_THROW_ON_ERROR );\n";
+file_put_contents( $wrapper, $wrapperSource );
+TunerCatalogue::clearCache();
+$GLOBALS['dzn_tuner_catalogue_requires'] = 0;
+$wrappedFirst = TunerCatalogue::load( $wrapper );
+$wrappedSecond = TunerCatalogue::load( $wrapper );
+$assert( $wrappedFirst === $projection && $wrappedSecond === $projection, 'PHP wrapper projects the validated catalogue' );
+$assert( $GLOBALS['dzn_tuner_catalogue_requires'] === 1, 'validated catalogue snapshot is cached per request' );
+TunerCatalogue::clearCache();
+TunerCatalogue::load( $wrapper );
+$assert( $GLOBALS['dzn_tuner_catalogue_requires'] === 2, 'clearing cache reloads the wrapper' );
+unlink( $wrapper );
+
+// Extra target fields are never forwarded to the browser projection.
+$withExtra = $clone( static function ( array &$d ): void {
+	$d['modes'][0]['presets'][0]['units'][0]['target']['harmless_extra'] = 'PRESENT';
+	$d['modes'][0]['presets'][0]['units'][0]['target']['reviewer_identity'] = 'private';
+} );
+$filteredProjection = TunerCatalogue::project( $withExtra );
+$filteredTarget = $filteredProjection['modes'][0]['presets'][0]['revision']['units'][0]['target'];
+$assert( ! array_key_exists( 'harmless_extra', $filteredTarget ), 'extra target field stripped' );
+$assert( ! array_key_exists( 'reviewer_identity', $filteredTarget ), 'private target field stripped' );
+$assert( array_keys( $filteredTarget ) === array( 'base_note', 'octave', 'accidental', 'teacher_approved' ), 'explicit target allowlist keys' );
+$assert( json_decode( (string) file_get_contents( __DIR__ . '/fixtures/tuner-setar-pilot-projection.json' ), true, 512, JSON_THROW_ON_ERROR ) === $filteredProjection, 'allowlisted projection matches committed fixture' );
+
+// Optional tighter per-unit frequency bounds are exposed and validated.
+$boundedDoc = $clone( static function ( array &$d ): void {
+	$d['modes'][0]['presets'][0]['units'][3]['min_hz'] = 400;
+	$d['modes'][0]['presets'][0]['units'][3]['max_hz'] = 450;
+} );
+$boundedProjection = TunerCatalogue::project( $boundedDoc );
+$boundedUnit = $boundedProjection['modes'][0]['presets'][0]['revision']['units'][3];
+$assert( $boundedUnit['min_hz'] === 400 && $boundedUnit['max_hz'] === 450, 'unit bounds projected' );
+$expectCode( static fn () => TunerCatalogue::project( $clone( static function ( array &$d ): void { $d['modes'][0]['presets'][0]['units'][3]['min_hz'] = 50; } ) ), 'unit_range_outside_approved_range', 'unit bounds outside approved range rejected' );
+$expectCode( static fn () => TunerCatalogue::project( $clone( static function ( array &$d ): void { $d['modes'][0]['presets'][0]['units'][3]['min_hz'] = 500; $d['modes'][0]['presets'][0]['units'][3]['max_hz'] = 600; } ) ), 'target_outside_approved_range', 'unit bounds excluding target rejected' );
 
 $assert( json_decode( (string) file_get_contents( __DIR__ . '/fixtures/tuner-setar-pilot-projection.json' ), true, 512, JSON_THROW_ON_ERROR ) === $projection, 'committed projection fixture matches server projection' );
 
@@ -103,6 +146,24 @@ $expectCode(
 	),
 	'unstable_unit_peg_mapping',
 	'unstable variant mapping rejected'
+);
+$expectCode(
+	static fn () => TunerCatalogue::project(
+		$clone(
+			static function ( array &$d ): void {
+				// Same unit->peg pairs but a different physical order in the
+				// second preset is not a stable variant presentation order.
+				$d['modes'][0]['presets'][1]['units'] = array(
+					$d['modes'][0]['presets'][1]['units'][1],
+					$d['modes'][0]['presets'][1]['units'][0],
+					$d['modes'][0]['presets'][1]['units'][2],
+					$d['modes'][0]['presets'][1]['units'][3],
+				);
+			}
+		)
+	),
+	'unstable_unit_peg_mapping',
+	'reordered unit presentation across presets rejected'
 );
 
 if ( $failures ) {

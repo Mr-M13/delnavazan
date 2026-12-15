@@ -103,6 +103,14 @@ $expectCode( static fn () => TuningMath::validatePresetRevision( $clone( static 
 $expectCode( static fn () => TuningMath::validatePresetRevision( $clone( static function ( array &$r ): void { $r['allowed_tolerances_cents'] = array(); } ) ), 'missing_allowed_tolerances', 'missing tolerances' );
 $expectCode( static fn () => TuningMath::validatePresetRevision( $clone( static function ( array &$r ): void { $r['approved_min_hz'] = 2000; $r['approved_max_hz'] = 100; } ) ), 'invalid_frequency_range', 'inverted range' );
 
+$bounded = $clone( static function ( array &$r ): void { $r['units'][3]['min_hz'] = 400; $r['units'][3]['max_hz'] = 450; } );
+$boundedResolved = TuningMath::validatePresetRevision( $bounded );
+$assert( abs( $boundedResolved['fixture.string.4'] - 440.0 ) < 1e-9, 'tighter unit bounds accept target inside range' );
+$expectCode( static fn () => TuningMath::validatePresetRevision( $clone( static function ( array &$r ): void { $r['units'][3]['min_hz'] = 450; $r['units'][3]['max_hz'] = 400; } ) ), 'invalid_unit_frequency_range', 'inverted unit range' );
+$expectCode( static fn () => TuningMath::validatePresetRevision( $clone( static function ( array &$r ): void { $r['units'][3]['min_hz'] = 0; } ) ), 'invalid_unit_frequency_range', 'zero unit range' );
+$expectCode( static fn () => TuningMath::validatePresetRevision( $clone( static function ( array &$r ): void { $r['units'][3]['min_hz'] = 50; $r['units'][3]['max_hz'] = 450; } ) ), 'unit_range_outside_approved_range', 'unit range outside approved bounds' );
+$expectCode( static fn () => TuningMath::validatePresetRevision( $clone( static function ( array &$r ): void { $r['units'][3]['min_hz'] = 500; $r['units'][3]['max_hz'] = 600; } ) ), 'target_outside_approved_range', 'unit range excludes target' );
+
 if ( $failures ) {
 	fwrite( STDERR, "tuner-tuning-math-unit failures:\n - " . implode( "\n - ", $failures ) . "\n" );
 	exit( 1 );

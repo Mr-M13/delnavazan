@@ -93,7 +93,7 @@ $assert( dzn_theme_tuner_pilot_enabled() === true, 'filter can enable pilot for 
 $assert( dzn_theme_route() === 'tuner', 'flag on resolves tuner route' );
 $assert( dzn_theme_is_route( 'tuner' ) === true, 'flag on is route' );
 $assert( dzn_theme_virtual_route_canonical() === '', 'pilot route is non-indexable and owns no canonical' );
-$assert( dzn_theme_virtual_route_document_title( 'Base' ) === 'کوک‌سنج ستار – دلنوازان', 'pilot document title' );
+$assert( dzn_theme_virtual_route_document_title( 'Base' ) === 'کوک‌سنج سه‌تار – دلنوازان', 'pilot document title' );
 
 $request( '/enrol/' );
 $assert( dzn_theme_route() === 'booking', 'existing booking alias unchanged' );

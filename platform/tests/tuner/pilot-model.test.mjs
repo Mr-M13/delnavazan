@@ -116,3 +116,21 @@ test('variant keeps one stable string-to-peg mapping across all presets', () => 
   units[1].peg_id = firstPeg;
   assert.throws(() => validateCatalogueProjection(swapped), (error) => error.code === 'unstable_unit_peg_mapping');
 });
+
+test('reordered unit presentation across presets is rejected as unstable mapping', () => {
+  const reordered = clone();
+  const units = reordered.modes[0].presets[1].revision.units;
+  reordered.modes[0].presets[1].revision.units = [units[1], units[0], units[2], units[3]];
+  assert.throws(() => validateCatalogueProjection(reordered), (error) => error.code === 'unstable_unit_peg_mapping');
+});
+
+test('preset change preserves the selected unit when it exists in the next revision', () => {
+  const model = createPilotModel(projection);
+  model.selectUnit('setar-string-1');
+  const next = model.selectPreset('fixture-shur-koron');
+  assert.equal(next.selectedPresetId, 'fixture-shur-koron');
+  assert.equal(next.selectedUnitId, 'setar-string-1');
+  assert.equal(next.selectedUnit.pegId, 'setar-peg-1');
+  assert.equal(next.selectedUnit.noteLabelFa, 'لا کرن');
+  assert.ok(next.selectedUnit.targetHz < 440);
+});

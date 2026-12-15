@@ -1,6 +1,5 @@
-import { analyzeSignal } from '../../../theme/assets/js/tuner/signal-quality.js';
-import { analyzeSpectralPeaks } from '../../../theme/assets/js/tuner/spectral-check.js';
 import { createDetectorAdapter } from '../../../theme/assets/js/tuner/detector-adapter.js';
+import { createFrameAnalyzer } from '../../../theme/assets/js/tuner/frame-analyzer.js';
 import { TuningSession, LISTENING_STATES } from '../../../theme/assets/js/tuner/tuning-session.js';
 import { deltaCents, targetHz } from '../../../theme/assets/js/tuner/tuning-math.js';
 import { CaptureController } from '../../../theme/assets/js/tuner/capture-controller.js';
@@ -54,7 +53,13 @@ for (const unit of revision.units) {
   unitSelect.appendChild(option);
 }
 const session = new TuningSession({ revision, config: SESSION_CONFIG });
-let adapter = createDetectorAdapter({ windowSize: WINDOW_SIZE });
+const adapter = createDetectorAdapter({ windowSize: WINDOW_SIZE });
+const liveAnalyzer = createFrameAnalyzer({
+  detector: adapter,
+  windowSize: WINDOW_SIZE,
+  signalOptions: SIGNAL_OPTIONS,
+  minClarity: SESSION_CONFIG.minClarity,
+});
 let liveFrames = 0;
 let liveCompleted = 0;
 let liveFirstReadingMs = null;
@@ -70,16 +75,10 @@ const controller = new CaptureController({
   },
   onError: ({ code }) => { liveErrors.push(code); },
   onFrame: (frame) => {
-    const signal = analyzeSignal(frame.samples, SIGNAL_OPTIONS);
-    let detection = { hz: null, clarity: 0 };
-    let effectiveSignal = signal;
-    if (signal.ok) {
-      detection = adapter.detect(frame.samples, frame.sampleRate);
-      if (detection.hz !== null) {
-        const spectral = analyzeSpectralPeaks(frame.samples, frame.sampleRate, detection.hz);
-        if (spectral.mixed) effectiveSignal = { ...signal, ok: false, reason: 'mixed' };
-      }
-    }
+    const analysis = liveAnalyzer.analyze(frame.samples, frame.sampleRate);
+    const signal = analysis.signal;
+    const detection = { hz: analysis.detectedHz, clarity: analysis.clarity };
+    const effectiveSignal = signal;
     const result = session.handleFrame({
       detectedHz: detection.hz,
       clarity: detection.clarity,
@@ -104,6 +103,8 @@ const controller = new CaptureController({
       progress: `${snap.progress.tunedCount} of ${snap.progress.total}`,
       statuses: snap.progress.units.map((u) => ({ unit: u.unitId, status: u.status })),
       signal: effectiveSignal,
+      quality: analysis.quality,
+      mixed: analysis.mixed,
       hz: detection.hz,
       clarity: detection.clarity,
       deltaCents: delta,
@@ -179,6 +180,12 @@ $('wav-file').addEventListener('change', async (event) => {
     await ctx.close();
     const samples = decoded.getChannelData(0);
     const localAdapter = createDetectorAdapter({ windowSize: WINDOW_SIZE });
+    const localAnalyzer = createFrameAnalyzer({
+      detector: localAdapter,
+      windowSize: WINDOW_SIZE,
+      signalOptions: SIGNAL_OPTIONS,
+      minClarity: SESSION_CONFIG.minClarity,
+    });
     const localSession = new TuningSession({ revision, config: SESSION_CONFIG });
     localSession.startListening(0);
     localSession.selectUnit(unitSelect.value);
@@ -202,20 +209,16 @@ $('wav-file').addEventListener('change', async (event) => {
         const idx = start + i;
         reusable[i] = idx >= 0 && idx < samples.length ? samples[idx] : 0;
       }
-      let signal = analyzeSignal(reusable, SIGNAL_OPTIONS);
-      let detection = { hz: null, clarity: 0 };
+      const began = performance.now();
+      const analysis = localAnalyzer.analyze(reusable, sampleRate);
+      const elapsed = performance.now() - began;
+      detectCalls += 1;
+      totalDetectMs += elapsed;
+      const signal = analysis.signal;
+      const detection = { hz: analysis.detectedHz, clarity: analysis.clarity };
       if (signal.ok) {
         signalFrames += 1;
-        const began = performance.now();
-        detection = localAdapter.detect(reusable, sampleRate);
-        const elapsed = performance.now() - began;
-        detectCalls += 1;
-        totalDetectMs += elapsed;
-        if (detection.hz !== null) {
-          const spectral = analyzeSpectralPeaks(reusable, sampleRate, detection.hz);
-          if (spectral.mixed) signal = { ...signal, ok: false, reason: 'mixed' };
-        }
-        if (signal.ok && detection.hz !== null && detection.clarity >= SESSION_CONFIG.minClarity) {
+        if (detection.hz !== null && detection.clarity >= SESSION_CONFIG.minClarity) {
           detectedFrames += 1;
           if (firstReadingMs === null) firstReadingMs = timestampMs;
           if (detectedHzSamples.length < 200) detectedHzSamples.push(detection.hz);

@@ -6,9 +6,8 @@
  * real-recording or device proof.
  */
 
-import { analyzeSignal } from '../../../theme/assets/js/tuner/signal-quality.js';
-import { analyzeSpectralPeaks } from '../../../theme/assets/js/tuner/spectral-check.js';
 import { createDetectorAdapter } from '../../../theme/assets/js/tuner/detector-adapter.js';
+import { createFrameAnalyzer } from '../../../theme/assets/js/tuner/frame-analyzer.js';
 import { TuningSession, LISTENING_STATES } from '../../../theme/assets/js/tuner/tuning-session.js';
 import { deltaCents, targetHz } from '../../../theme/assets/js/tuner/tuning-math.js';
 
@@ -188,6 +187,12 @@ function runCase(testCase, revision, dataset, options) {
   const durationSamples = Math.round((dataset.sample_duration_ms / 1000) * sampleRate);
   const samples = buildWaveform(testCase, dataset, durationSamples);
   const adapter = createDetectorAdapter({ windowSize });
+  const analyzer = createFrameAnalyzer({
+    detector: adapter,
+    windowSize,
+    signalOptions: dataset.signal_options || {},
+    minClarity: dataset.session_config.minClarity,
+  });
   const session = new TuningSession({ revision, config: dataset.session_config });
   session.startListening(0);
   session.selectUnit(testCase.unitId);
@@ -226,23 +231,17 @@ function runCase(testCase, revision, dataset, options) {
       const sourceIndex = startSample + i;
       reusable[i] = sourceIndex >= 0 && sourceIndex < durationSamples ? samples[sourceIndex] : 0;
     }
-    let signal = analyzeSignal(reusable, dataset.signal_options || {});
-    let detection = { hz: null, clarity: 0 };
+    const began = performance.now();
+    const analysis = analyzer.analyze(reusable, sampleRate);
+    const elapsed = performance.now() - began;
+    detectCalls += 1;
+    detectMsTotal += elapsed;
+    if (elapsed > detectMsMax) detectMsMax = elapsed;
+    const signal = analysis.signal;
+    const detection = { hz: analysis.detectedHz, clarity: analysis.clarity };
     if (signal.ok) {
       signalFrames += 1;
-      const began = performance.now();
-      detection = adapter.detect(reusable, sampleRate);
-      const elapsed = performance.now() - began;
-      detectCalls += 1;
-      detectMsTotal += elapsed;
-      if (elapsed > detectMsMax) detectMsMax = elapsed;
-      if (detection.hz !== null && signal.ok) {
-        const spectral = analyzeSpectralPeaks(reusable, sampleRate, detection.hz);
-        if (spectral.mixed) {
-          signal = { ...signal, ok: false, reason: 'mixed', unrelatedPeaks: spectral.unrelatedPeaks };
-        }
-      }
-      if (signal.ok && detection.hz !== null && Number.isFinite(detection.hz) && detection.hz > 0 && detection.clarity >= validDetectMinClarity) {
+      if (detection.hz !== null && Number.isFinite(detection.hz) && detection.hz > 0 && detection.clarity >= validDetectMinClarity) {
         validDetectedFrames += 1;
         if (firstValidReadingMs === null) firstValidReadingMs = timestampMs;
         const deltaToTrue = Number.isFinite(testCase.trueFrequencyHz) && testCase.trueFrequencyHz > 0
@@ -314,6 +313,8 @@ function runCase(testCase, revision, dataset, options) {
     detectCalls,
     detectMeanMs: detectCalls > 0 ? detectMsTotal / detectCalls : null,
     detectMaxMs: detectCalls > 0 ? detectMsMax : null,
+    analyzeMeanMs: detectCalls > 0 ? detectMsTotal / detectCalls : null,
+    analyzeMaxMs: detectCalls > 0 ? detectMsMax : null,
     sampleRateHz: sampleRate,
     windowMs,
     frameCadenceMs: cadenceMs,

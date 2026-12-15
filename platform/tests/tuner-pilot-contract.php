@@ -60,7 +60,7 @@ $assert( false !== $tunerPos && false !== $routesPos && $tunerPos < $routesPos, 
 $routes = $read( 'theme/inc/routes.php' );
 $assert( str_contains( $routes, "function_exists( 'dzn_theme_tuner_pilot_enabled' ) && dzn_theme_tuner_pilot_enabled()" ), 'tuner route only registered behind flag with standalone-test guard' );
 $assert( str_contains( $routes, "\$routes[] = 'tuner';" ), 'tuner route appended conditionally' );
-$assert( str_contains( $routes, "if ( 'tuner' === \$route ) { return 'کوک‌سنج ستار – دلنوازان'; }" ), 'tuner pilot title' );
+$assert( str_contains( $routes, "if ( 'tuner' === \$route ) { return 'کوک‌سنج سه‌تار – دلنوازان'; }" ), 'tuner pilot title' );
 $assert( str_contains( $routes, "elseif ( 'tuner' === \$route && function_exists( 'dzn_theme_send_tuner_pilot_headers' ) )" ), 'tuner pilot headers branch' );
 $assert( str_contains( $routes, "case 'tuner':" ) && str_contains( $routes, 'dzn_theme_render_tuner_route();' ), 'tuner renderer switch case' );
 $assert( ! preg_match( "/'tuner'\s*=>/", $routes ), 'pilot route has no canonical entry' );
@@ -88,7 +88,7 @@ foreach ( array( 'catalogue_not_teacher_approved', 'teacher_review_incomplete', 
 	$assert( str_contains( $catalogue, $code ), 'catalogue fail-closed code ' . $code );
 }
 $assert( str_contains( $catalogue, 'expected_unit_count' ) && str_contains( $catalogue, 'TuningMath::validatePresetRevision' ), 'catalogue reuses single authoritative revision validation' );
-$assert( str_contains( $catalogue, "'/content/tuner/setar-approved.json'" ), 'approved data path is separate from tests' );
+$assert( str_contains( $catalogue, "'/content/tuner/setar-approved.php'" ), 'approved data path is separate from tests' );
 $assert( ! preg_match( '/INSERT\s+INTO|UPDATE\s+|DELETE\s+FROM|CREATE\s+TABLE/i', $catalogue ), 'no database writes in read-only catalogue' );
 
 $draftPath = $root . '/platform/tests/fixtures/tuner-setar-pilot-draft.json';
@@ -170,11 +170,11 @@ $entryExec = $stripComments( $entry );
 foreach ( array( 'fetch(', 'XMLHttpRequest', 'sendBeacon', 'WebSocket', 'EventSource', 'localStorage', 'sessionStorage', 'indexedDB', 'document.cookie', 'MediaRecorder', 'AudioWorkletNode', 'getUserMedia' ) as $needle ) {
 	$assert( ! str_contains( $entryExec, $needle ), 'pilot entry must not use network/persistence/capture API directly: ' . $needle );
 }
-foreach ( array( 'createPilotModel', 'TuningSession', 'CaptureController', 'ReferenceTonePlayer', 'analyzeSignal', 'analyzeSpectralPeaks', 'createDetectorAdapter' ) as $needle ) {
+foreach ( array( 'createPilotModel', 'TuningSession', 'CaptureController', 'ReferenceTonePlayer', 'createFrameAnalyzer', 'createDetectorAdapter' ) as $needle ) {
 	$assert( str_contains( $entry, $needle ), 'pilot entry uses ' . $needle );
 }
 $referenceStart = strpos( $entry, 'function handleReferenceClick()' );
-$referenceEnd = strpos( $entry, 'function stopCaptureForChange()' );
+$referenceEnd = strpos( $entry, 'function stopCaptureForChange(' , $referenceStart ?: 0 );
 $referenceBody = ( false !== $referenceStart && false !== $referenceEnd ) ? substr( $entry, $referenceStart, $referenceEnd - $referenceStart ) : '';
 $assert( $referenceBody !== '' && str_contains( $referenceBody, 'referencePlayer.play(' ) && ! str_contains( $referenceBody, 'ensureCapture' ) && ! str_contains( $referenceBody, 'controller.start' ), 'reference tone path never requests microphone' );
 $assert( str_contains( $entry, 'handleModeChange' ) && str_contains( $entry, 'handlePresetChange' ), 'mode and preset controls are separate handlers' );
@@ -182,7 +182,7 @@ $assert( str_contains( $entry, 'handleUnitSelect' ) && str_contains( $entry, 'se
 $assert( str_contains( $entry, 'session.recheckAll()' ), 'recheck all action drives session' );
 $assert( str_contains( $entry, "addEventListener('pagehide'" ), 'entry stops audio on pagehide' );
 $assert( str_contains( $entry, 'setPlaybackActive(true' ) && str_contains( $entry, 'setPlaybackActive(false' ), 'reference playback suppresses and settles tuning evidence' );
-$assert( str_contains( $entry, "referencePlayer.isPlaying()" ) && str_contains( $entry, "haltReferenceForChange(" ), 'target changes stop overlapping reference playback' );
+$assert( str_contains( $entry, "referencePlayer.isPlaying()" ) && str_contains( $entry, "stopReferenceForChange(" ), 'target changes stop overlapping reference playback' );
 $assert( str_contains( $entry, "el.advancedPanel.hidden = expanded;" ), 'advanced view toggle is read-only and does not restart audio' );
 foreach ( array( 'clockwise', 'counterclockwise', 'tighten', 'loosen', 'turn the peg', 'بچرخان', 'سفت کن', 'شل کن' ) as $needle ) {
 	$assert( stripos( $entryExec, $needle ) === false, 'pilot entry must not emit mechanical instruction: ' . $needle );

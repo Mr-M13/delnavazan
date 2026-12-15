@@ -137,28 +137,38 @@ $cases = array(
 	array( 'outside lesson future is removable', array( 'outside_lessons' => array( array(
 		'id' => 7, 'reference_code' => 'L7', 'status' => 'scheduled', 'record_model' => 'legacy_phase1', 'lesson_type' => 'standard',
 		'booking_request_id' => 101, 'term_id' => 0, 'starts_at_utc' => '2026-12-20 10:00:00', 'ends_at_utc' => '2026-12-20 11:00:00',
-		'archived_at_present' => 0, 'reference_count' => 0, 'updated_at' => '2026-12-10 10:00:00',
+		'archived_at_present' => 0, 'reference_count' => 0, 'references' => array(), 'updated_at' => '2026-12-10 10:00:00',
 	) ) ), array() ),
 	array( 'outside lesson already archived only clears link', array( 'outside_lessons' => array( array(
 		'id' => 7, 'reference_code' => 'L7', 'status' => 'archived', 'record_model' => 'legacy_phase1', 'lesson_type' => 'standard',
 		'booking_request_id' => 101, 'term_id' => 0, 'starts_at_utc' => '2026-12-01 10:00:00', 'ends_at_utc' => '2026-12-01 11:00:00',
-		'archived_at_present' => 1, 'reference_count' => 0, 'updated_at' => '2026-12-10 10:00:00',
+		'archived_at_present' => 1, 'reference_count' => 0, 'references' => array(), 'updated_at' => '2026-12-10 10:00:00',
 	) ) ), array() ),
 	array( 'outside lesson started', array( 'outside_lessons' => array( array(
 		'id' => 7, 'reference_code' => 'L7', 'status' => 'scheduled', 'record_model' => 'legacy_phase1', 'lesson_type' => 'standard',
 		'booking_request_id' => 101, 'term_id' => 0, 'starts_at_utc' => '2026-12-01 10:00:00', 'ends_at_utc' => '2026-12-01 11:00:00',
-		'archived_at_present' => 0, 'reference_count' => 0, 'updated_at' => '2026-12-10 10:00:00',
+		'archived_at_present' => 0, 'reference_count' => 0, 'references' => array(), 'updated_at' => '2026-12-10 10:00:00',
 	) ) ), array( 'lesson_already_started' ) ),
 	array( 'outside lesson without start', array( 'outside_lessons' => array( array(
 		'id' => 7, 'reference_code' => 'L7', 'status' => 'scheduled', 'record_model' => 'legacy_phase1', 'lesson_type' => 'standard',
 		'booking_request_id' => 101, 'term_id' => 0, 'starts_at_utc' => '', 'ends_at_utc' => '',
-		'archived_at_present' => 0, 'reference_count' => 0, 'updated_at' => '2026-12-10 10:00:00',
+		'archived_at_present' => 0, 'reference_count' => 0, 'references' => array(), 'updated_at' => '2026-12-10 10:00:00',
 	) ) ), array( 'lesson_already_started' ) ),
 	array( 'outside lesson referenced', array( 'outside_lessons' => array( array(
 		'id' => 7, 'reference_code' => 'L7', 'status' => 'scheduled', 'record_model' => 'legacy_phase1', 'lesson_type' => 'standard',
 		'booking_request_id' => 101, 'term_id' => 0, 'starts_at_utc' => '2026-12-20 10:00:00', 'ends_at_utc' => '2026-12-20 11:00:00',
-		'archived_at_present' => 0, 'reference_count' => 2, 'updated_at' => '2026-12-10 10:00:00',
+		'archived_at_present' => 0, 'reference_count' => 2, 'references' => array( 'recordings' => array( 3, 4 ) ), 'updated_at' => '2026-12-10 10:00:00',
 	) ) ), array( 'lesson_reference_exists' ) ),
+	array( 'outside draft lesson without start is removable', array( 'outside_lessons' => array( array(
+		'id' => 7, 'reference_code' => 'L7', 'status' => 'draft', 'record_model' => 'canonical_term_lesson_v1', 'lesson_type' => 'standard',
+		'booking_request_id' => 101, 'term_id' => 0, 'starts_at_utc' => '', 'ends_at_utc' => '',
+		'archived_at_present' => 0, 'reference_count' => 0, 'references' => array(), 'updated_at' => '2026-12-10 10:00:00',
+	) ) ), array() ),
+	array( 'outside draft lesson with past start is started', array( 'outside_lessons' => array( array(
+		'id' => 7, 'reference_code' => 'L7', 'status' => 'draft', 'record_model' => 'canonical_term_lesson_v1', 'lesson_type' => 'standard',
+		'booking_request_id' => 101, 'term_id' => 0, 'starts_at_utc' => '2026-12-01 10:00:00', 'ends_at_utc' => '2026-12-01 11:00:00',
+		'archived_at_present' => 0, 'reference_count' => 0, 'references' => array(), 'updated_at' => '2026-12-10 10:00:00',
+	) ) ), array( 'lesson_already_started' ) ),
 	array( 'terminal preparation is removable', array( 'preparations' => array( array(
 		'id' => 9, 'uid' => 'U9', 'booking_request_id' => 101, 'enrolment_id' => 91, 'state' => 'expired',
 		'exception_code' => '', 'arrangement_id' => 0, 'offer_id' => 0, 'outcome_id' => 0, 'reference_count' => 0, 'updated_at' => '2026-12-10 10:00:00',

@@ -1428,8 +1428,12 @@ function dzn_remove_execute( string $enrolment_ref, array $request_refs, string 
 }
 
 /** Rows still present for the exact collected ids or direct graph conditions. */
-function dzn_remove_residual_count( array $plan, array $sets ): int {
+function dzn_remove_residual_count( array $plan, array $sets, array $exclude_audit_keys = array() ): int {
 	global $wpdb;
+	$exclude_audit_keys = array_values( array_unique( array_filter(
+		array_map( 'strval', $exclude_audit_keys ),
+		static fn( string $key ): bool => '' !== $key
+	) ) );
 	$total = 0;
 	foreach ( dzn_remove_scope( $plan ) as $short ) {
 		$short = (string) $short;
@@ -1454,7 +1458,15 @@ function dzn_remove_residual_count( array $plan, array $sets ): int {
 		if ( ! $parts ) {
 			continue;
 		}
-		$sql = 'SELECT COUNT(*) FROM ' . dzn_remove_ident( $physical ) . ' WHERE ' . implode( ' OR ', $parts );
+		$exclude = '';
+		if ( 'platform_audit_events' === $short && $exclude_audit_keys && isset( $columns['idempotency_key'] ) ) {
+			// The command's own audit events are written inside the same
+			// transaction and match the aggregate conditions; they are the
+			// proof of removal, never residual target rows.
+			$exclude = ' AND idempotency_key NOT IN (' . implode( ',', array_fill( 0, count( $exclude_audit_keys ), '%s' ) ) . ')';
+			$args = array_merge( $args, $exclude_audit_keys );
+		}
+		$sql = 'SELECT COUNT(*) FROM ' . dzn_remove_ident( $physical ) . ' WHERE (' . implode( ' OR ', $parts ) . ')' . $exclude;
 		$total += (int) $wpdb->get_var( $wpdb->prepare( $sql, ...$args ) );
 	}
 	return $total;
@@ -1490,7 +1502,7 @@ function dzn_remove_verify( array $plan, array $result ): array {
 		}
 	}
 
-	$residual_rows = dzn_remove_residual_count( $plan, (array) $result['sets'] );
+	$residual_rows = dzn_remove_residual_count( $plan, (array) $result['sets'], (array) ( $result['audit_digests'] ?? array() ) );
 
 	$terms_archived = true;
 	foreach ( (array) $result['term_ids'] as $term_id ) {

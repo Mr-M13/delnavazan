@@ -56,8 +56,10 @@ $cancelledRow = $wpdb->get_row($wpdb->prepare("SELECT state FROM {$p}booking_req
 $assert($cancelledRow !== null && (string) $cancelledRow->state === 'cancelled', 'Cancelled confirmation state was not persisted');
 $requestState = $wpdb->get_row($wpdb->prepare("SELECT lifecycle_status,resolution_state FROM {$p}booking_requests WHERE id=%d", (int) $first['request_id']));
 $assert($requestState !== null && (string) $requestState->lifecycle_status === 'closed' && (string) $requestState->resolution_state === 'cancelled', 'Cancelled request was not closed');
-$cancelledNotifications = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_student_notifications n INNER JOIN {$p}booking_request_teacher_deliveries d ON d.id=n.delivery_id WHERE d.booking_request_id=%d AND n.notification_kind IN ('cancelled','cancelled_teacher')", (int) $first['request_id']));
-$assert($cancelledNotifications === 2, 'Cancellation must queue Student and Teacher notifications');
+$cancelledNotifications = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_student_notifications n INNER JOIN {$p}booking_request_teacher_deliveries d ON d.id=n.delivery_id WHERE d.booking_request_id=%d AND n.notification_kind='cancelled_teacher'", (int) $first['request_id']));
+$assert($cancelledNotifications === 1, 'Cancellation must queue the Teacher notification only');
+$retiredStudentCancellation = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_student_notifications n INNER JOIN {$p}booking_request_teacher_deliveries d ON d.id=n.delivery_id WHERE d.booking_request_id=%d AND n.notification_kind='cancelled'", (int) $first['request_id']));
+$assert($retiredStudentCancellation === 0, 'Cancellation must not queue the retired Student notification');
 $cancelAudit = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE aggregate_type='booking_request' AND aggregate_id=%d AND event_type='booking_request.intro_cancelled'", (int) $first['request_id']));
 $assert($cancelAudit === 1, 'Cancellation audit evidence missing');
 

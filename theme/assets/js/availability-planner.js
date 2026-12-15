@@ -409,7 +409,7 @@
 			if (!schedule.length) {
 				var empty = document.createElement('p');
 				empty.className = 'dzn-ap__empty';
-				empty.textContent = 'برای این روز بازه‌ای انتخاب نشده است.';
+				empty.textContent = 'هنوز بازه‌ای برای این روز ثبت نشده است. برای شروع، روی «افزودن بازهٔ زمانی» کلیک کنید.';
 				rangesBox.appendChild(empty);
 				return;
 			}
@@ -463,6 +463,11 @@
 				row.append(fromLabel, toLabel, remove);
 				rangesBox.appendChild(row);
 			});
+			if (state.pendingFocus) {
+				state.pendingFocus = false;
+				var firstInput = rangesBox.querySelector('input[type="time"]');
+				if (firstInput) firstInput.focus();
+			}
 		}
 
 		function commitChange() {
@@ -557,7 +562,7 @@
 			var candidate = 540;
 			while (candidate < 1380) {
 				var clash = schedule.some(function (interval) { return candidate < interval.end && candidate + 60 > interval.start; });
-				if (!clash) { addRange(candidate, candidate + 60); return; }
+				if (!clash) { state.pendingFocus = true; addRange(candidate, candidate + 60); return; }
 				candidate += 60;
 			}
 			setStatus('برای افزودن بازهٔ تازه، نخست یک بازه را حذف کنید.', true);

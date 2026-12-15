@@ -60,6 +60,30 @@
 	margin-top: 0;
 }
 
+.dzn-ap__howto {
+	margin: 0 0 .25rem;
+	padding: .85rem 1rem .85rem 1.25rem;
+	border: 1px solid var(--dzn-ap-line);
+	border-radius: 1rem;
+	background: var(--dzn-ap-surface);
+}
+
+.dzn-ap__howto-title {
+	margin: 0 0 .35rem;
+	font-weight: 600;
+	color: var(--dzn-ap-ink);
+}
+
+.dzn-ap__steps {
+	display: grid;
+	gap: .25rem;
+	margin: 0;
+	padding: 0 1.1rem;
+	color: var(--dzn-ap-muted);
+	font-size: .85rem;
+	line-height: 1.6;
+}
+
 .dzn-ap__instrument-tabs,
 .dzn-ap__week {
 	display: flex;

@@ -39,10 +39,12 @@ use Delnavazan\Platform\Integrations\WhatsAppGroups\WhatsAppBookingGroupWorker;
  * Evidence is stored per hook in a non-autoloaded option and every read-modify-write is serialized
  * with a database advisory lock, so overlapping requests cannot overwrite one another. Each run is
  * bound to its own token; completion and shutdown finalization update only that token's active run
- * and keep the run's own start time for duration. Callback completion is recorded separately from
- * worker outcome: controlled failure signals emitted during the callback fail the attempt even when
- * the callback returns normally. Pending reads fetch at most a bounded number of index-ordered rows
- * and report whether the queue sample was truncated.
+ * and keep the run's own start time for duration. Abandoned tokens are reconciled into durable
+ * failure evidence and active run records are capped. Callback completion is recorded separately
+ * from worker outcome: controlled failure, skipped and explicit success signals determine the
+ * worker outcome, and optional workers that require explicit outcome cannot become success by a
+ * plain callback return. Pending reads scan at most a bounded number of rows per indexed state and
+ * label truncated samples as sample-only.
  */
 final class WorkerHealthService {
     public const OPTION_PREFIX = 'dzn_worker_health_';
@@ -51,6 +53,7 @@ final class WorkerHealthService {
     public const MIN_FRESHNESS_SECONDS = 900;
     public const MIN_SCHEDULE_GRACE_SECONDS = 300;
     public const PENDING_ROW_LIMIT = 500;
+    public const MAX_ACTIVE_RUNS = 32;
     private static bool $registered = false;
     /** @var array<string,array<int,string>> */
     private static array $activeStacks = array();
@@ -89,15 +92,15 @@ final class WorkerHealthService {
             'renewal.reminder' => array('label' => 'Renewal reminders', 'domain' => 'Notifications', 'hook' => RenewalReminderWorker::HOOK, 'interval' => 86400, 'pending' => null, 'failure_actions' => array('dzn_renewal_reminder_failed')),
             'post_intro.survey' => array('label' => 'Post-intro surveys', 'domain' => 'Notifications', 'hook' => PostIntroSurveyWorker::HOOK, 'interval' => 86400, 'pending' => null, 'failure_actions' => array('dzn_post_intro_survey_enqueue_failed')),
             'portal.notification_retention' => array('label' => 'Portal notification retention', 'domain' => 'Notifications', 'hook' => PortalNotificationRecorder::RETENTION_HOOK, 'interval' => 86400, 'pending' => null, 'failure_actions' => array('dzn_portal_notification_retention_failed')),
-            'teacher_statement.email' => array('label' => 'Teacher statement email', 'domain' => 'Finance', 'hook' => TeacherStatementEmailWorker::HOOK, 'interval' => 3600, 'pending' => null, 'failure_actions' => array()),
-            'teacher_statement.schedule' => array('label' => 'Teacher statement schedule', 'domain' => 'Finance', 'hook' => TeacherStatementScheduleService::HOOK, 'interval' => 86400, 'pending' => null, 'failure_actions' => array(), 'optional' => true, 'enabled' => array(self::class, 'statementDraftEnabled'), 'disabled_reason' => 'Statement draft scheduling is disabled by its option.'),
-            'finance.notification' => array('label' => 'Finance notifications', 'domain' => 'Finance', 'hook' => FinanceNotificationService::HOOK, 'interval' => 3600, 'pending' => null, 'failure_actions' => array()),
-            'finance.outbox_intent' => array('label' => 'Finance outbox intent disposition', 'domain' => 'Finance', 'hook' => FinanceOutboxIntentDispositionService::HOOK, 'interval' => 3600, 'pending' => array(self::class, 'pendingOutbox'), 'failure_actions' => array()),
+            'teacher_statement.email' => array('label' => 'Teacher statement email', 'domain' => 'Finance', 'hook' => TeacherStatementEmailWorker::HOOK, 'interval' => 3600, 'pending' => null, 'failure_actions' => array('dzn_teacher_statement_email_failed')),
+            'teacher_statement.schedule' => array('label' => 'Teacher statement schedule', 'domain' => 'Finance', 'hook' => TeacherStatementScheduleService::HOOK, 'interval' => 86400, 'pending' => null, 'failure_actions' => array('dzn_monthly_statement_draft_failed'), 'skipped_actions' => array('dzn_monthly_statement_draft_skipped'), 'success_actions' => array('dzn_monthly_statement_draft_completed'), 'require_outcome' => true, 'optional' => true, 'enabled' => array(self::class, 'statementDraftEnabled'), 'disabled_reason' => 'Statement draft scheduling is disabled by its option.'),
+            'finance.notification' => array('label' => 'Finance notifications', 'domain' => 'Finance', 'hook' => FinanceNotificationService::HOOK, 'interval' => 3600, 'pending' => null, 'failure_actions' => array('dzn_finance_notification_failed')),
+            'finance.outbox_intent' => array('label' => 'Finance outbox intent disposition', 'domain' => 'Finance', 'hook' => FinanceOutboxIntentDispositionService::HOOK, 'interval' => 3600, 'pending' => array(self::class, 'pendingOutbox'), 'failure_actions' => array('dzn_finance_outbox_intent_failed')),
             'renewal.automation' => array('label' => 'Renewal automation', 'domain' => 'Enrolment', 'hook' => RenewalAutomationWorker::HOOK, 'interval' => 120, 'pending' => null, 'failure_actions' => array('dzn_renewal_automation_failed')),
         );
     }
 
-    /** Attach start/completion wrappers and controlled failure-signal listeners. */
+    /** Attach start/completion wrappers and controlled outcome-signal listeners. */
     public static function register(): void {
         if (self::$registered) return;
         self::$registered = true;
@@ -110,7 +113,10 @@ final class WorkerHealthService {
             $hook = (string) $definition['hook'];
             add_action($hook, static function () use ($hook): void {
                 $token = self::begin($hook);
-                self::$activeStacks[$hook][] = $token;
+                $stack = self::$activeStacks[$hook] ?? array();
+                $stack[] = $token;
+                if (count($stack) > self::MAX_ACTIVE_RUNS) $stack = array_slice($stack, -self::MAX_ACTIVE_RUNS);
+                self::$activeStacks[$hook] = $stack;
             }, PHP_INT_MIN);
             add_action($hook, static function () use ($hook): void {
                 $stack = self::$activeStacks[$hook] ?? array();
@@ -119,10 +125,13 @@ final class WorkerHealthService {
                 else self::$activeStacks[$hook] = $stack;
                 if (is_string($token) && $token !== '') self::complete($hook, $token);
             }, PHP_INT_MAX);
-            foreach ((array) ($definition['failure_actions'] ?? array()) as $failureAction) {
-                $failureAction = (string) $failureAction;
-                add_action($failureAction, static function () use ($hook, $failureAction): void {
-                    self::recordFailureSignal($hook, $failureAction);
+            $signals = array();
+            foreach ((array) ($definition['failure_actions'] ?? array()) as $action) $signals[] = array((string) $action, 'failed');
+            foreach ((array) ($definition['skipped_actions'] ?? array()) as $action) $signals[] = array((string) $action, 'skipped');
+            foreach ((array) ($definition['success_actions'] ?? array()) as $action) $signals[] = array((string) $action, 'success');
+            foreach ($signals as [$action, $kind]) {
+                add_action($action, static function ($detail = '') use ($hook, $action, $kind): void {
+                    self::recordSignal($hook, $action, $kind, is_scalar($detail) ? (string) $detail : '');
                 }, 10, 1);
             }
         }
@@ -133,9 +142,23 @@ final class WorkerHealthService {
         $token = bin2hex(random_bytes(12));
         self::withHookLock($hook, static function () use ($hook, $token, $now): void {
             $read = self::readRecord($hook);
-            $record = $read['record'];
+            $record = self::reconcileAbandoned($read['record'], $now);
+            while (count($record['active_runs']) >= self::MAX_ACTIVE_RUNS) {
+                $oldestToken = null;
+                $oldestStart = null;
+                foreach ($record['active_runs'] as $activeToken => $run) {
+                    $started = (int) $run['started_at'];
+                    if ($oldestStart === null || $started < $oldestStart || ($started === $oldestStart && strcmp($activeToken, $oldestToken) < 0)) {
+                        $oldestToken = (string) $activeToken;
+                        $oldestStart = $started;
+                    }
+                }
+                if ($oldestToken === null) break;
+                unset($record['active_runs'][$oldestToken]);
+                self::recordFailure($record, $now, 'worker_active_run_bound');
+            }
             $record['last_started_at'] = $now;
-            $record['active_runs'][$token] = array('started_at' => $now, 'failure_code' => '', 'failure_at' => 0);
+            $record['active_runs'][$token] = array('started_at' => $now, 'failure_code' => '', 'failure_at' => 0, 'skip_code' => '', 'success_seen' => false);
             self::writeRecord($hook, $record);
         });
         if (function_exists('register_shutdown_function')) {
@@ -151,12 +174,14 @@ final class WorkerHealthService {
         self::withHookLock($hook, static function () use ($hook, $token, $now): void {
             $read = self::readRecord($hook);
             if ($read['corrupt']) return;
-            $record = $read['record'];
+            $record = self::reconcileAbandoned($read['record'], $now, $token);
             if (!isset($record['active_runs'][$token])) return;
             $run = $record['active_runs'][$token];
             unset($record['active_runs'][$token]);
             $duration = max(0, ($now - (int) $run['started_at']) * 1000);
             $failureCode = (string) ($run['failure_code'] ?? '');
+            $skipCode = (string) ($run['skip_code'] ?? '');
+            $successSeen = !empty($run['success_seen']);
             $record['last_callback_completed_at'] = $now;
             $record['callback_completions']++;
             $record['last_duration_ms'] = $duration;
@@ -167,6 +192,14 @@ final class WorkerHealthService {
                 $record['last_failure_error_code'] = $failureCode;
                 $record['last_error_code'] = $failureCode;
                 $record['consecutive_failures']++;
+            } elseif ($skipCode !== '') {
+                $record['last_outcome'] = 'skipped';
+                $record['last_worker_outcome'] = 'skipped';
+                $record['last_error_code'] = $skipCode;
+            } elseif (self::requiresExplicitOutcome($hook) && !$successSeen) {
+                $record['last_outcome'] = 'unknown';
+                $record['last_worker_outcome'] = 'unknown';
+                $record['last_error_code'] = 'worker_outcome_unknown';
             } else {
                 $record['last_outcome'] = 'success';
                 $record['last_worker_outcome'] = 'success';
@@ -185,7 +218,7 @@ final class WorkerHealthService {
         self::withHookLock($hook, static function () use ($hook, $token, $now): void {
             $read = self::readRecord($hook);
             if ($read['corrupt']) return;
-            $record = $read['record'];
+            $record = self::reconcileAbandoned($read['record'], $now, $token);
             if (!isset($record['active_runs'][$token])) return;
             unset($record['active_runs'][$token]);
             $record['last_failure_at'] = $now;
@@ -208,7 +241,7 @@ final class WorkerHealthService {
             $hook = (string) $definition['hook'];
             $interval = max(60, (int) $definition['interval']);
             $read = self::readRecord($hook);
-            $record = $read['record'];
+            $record = $read['corrupt'] ? $read['record'] : self::reconcileAbandoned($read['record'], $now);
             $scheduledNext = null;
             if (function_exists('wp_next_scheduled')) {
                 $scheduled = wp_next_scheduled($hook);
@@ -286,12 +319,12 @@ final class WorkerHealthService {
     }
 
     /**
-     * @return array{total:int,healthy:int,running:int,disabled:int,awaiting_first_run:int,overdue:int,stale:int,failed:int,stalled:int,missing_schedule:int,unknown:int,attention:int,attention_ids:array<int,string>,stalled_ids:array<int,string>,failed_ids:array<int,string>,pending_unreadable:int,pending_unreadable_ids:array<int,string>,pending_truncated:int,pending_truncated_ids:array<int,string>,total_pending:int,oldest_pending_at:?string}
+     * @return array{total:int,healthy:int,running:int,disabled:int,awaiting_first_run:int,overdue:int,stale:int,failed:int,stalled:int,skipped:int,unknown_outcome:int,missing_schedule:int,unknown:int,attention:int,attention_ids:array<int,string>,stalled_ids:array<int,string>,failed_ids:array<int,string>,pending_unreadable:int,pending_unreadable_ids:array<int,string>,pending_truncated:int,pending_truncated_ids:array<int,string>,total_pending:int,oldest_pending_at:?string,oldest_pending_sample_only:bool}
      */
     public function summary(?int $now = null): array {
         $rows = $this->inventory($now);
-        $states = array('healthy', 'running', 'disabled', 'awaiting_first_run', 'overdue', 'stale', 'failed', 'stalled', 'missing_schedule', 'unknown');
-        $summary = array('total' => count($rows), 'attention' => 0, 'attention_ids' => array(), 'stalled_ids' => array(), 'failed_ids' => array(), 'pending_unreadable' => 0, 'pending_unreadable_ids' => array(), 'pending_truncated' => 0, 'pending_truncated_ids' => array(), 'total_pending' => 0, 'oldest_pending_at' => null);
+        $states = array('healthy', 'running', 'disabled', 'awaiting_first_run', 'overdue', 'stale', 'failed', 'stalled', 'skipped', 'unknown_outcome', 'missing_schedule', 'unknown');
+        $summary = array('total' => count($rows), 'attention' => 0, 'attention_ids' => array(), 'stalled_ids' => array(), 'failed_ids' => array(), 'pending_unreadable' => 0, 'pending_unreadable_ids' => array(), 'pending_truncated' => 0, 'pending_truncated_ids' => array(), 'total_pending' => 0, 'oldest_pending_at' => null, 'oldest_pending_sample_only' => false);
         foreach ($states as $state) $summary[$state] = 0;
         foreach ($rows as $row) {
             $state = (string) $row['state'];
@@ -307,10 +340,15 @@ final class WorkerHealthService {
                 $summary['pending_truncated']++;
                 $summary['pending_truncated_ids'][] = (string) $row['id'];
             }
-            if ($row['oldest_pending_at'] !== null && ($summary['oldest_pending_at'] === null || strcmp((string) $row['oldest_pending_at'], (string) $summary['oldest_pending_at']) < 0)) {
-                $summary['oldest_pending_at'] = (string) $row['oldest_pending_at'];
+            if ($row['oldest_pending_at'] !== null) {
+                if ($summary['oldest_pending_at'] === null || strcmp((string) $row['oldest_pending_at'], (string) $summary['oldest_pending_at']) < 0) {
+                    $summary['oldest_pending_at'] = (string) $row['oldest_pending_at'];
+                    $summary['oldest_pending_sample_only'] = !empty($row['pending_truncated']);
+                } elseif ((string) $row['oldest_pending_at'] === (string) $summary['oldest_pending_at'] && !empty($row['pending_truncated'])) {
+                    $summary['oldest_pending_sample_only'] = true;
+                }
             }
-            if (in_array($state, array('overdue', 'stale', 'failed', 'stalled', 'missing_schedule', 'unknown'), true)) {
+            if (in_array($state, array('overdue', 'stale', 'failed', 'stalled', 'skipped', 'unknown_outcome', 'missing_schedule', 'unknown'), true)) {
                 $summary['attention']++;
                 $summary['attention_ids'][] = (string) $row['id'];
             }
@@ -328,6 +366,13 @@ final class WorkerHealthService {
 
     public static function statementDraftEnabled(): bool {
         return function_exists('get_option') && (string) get_option(TeacherStatementScheduleService::OPTION_ENABLED, '0') === '1';
+    }
+
+    private static function requiresExplicitOutcome(string $hook): bool {
+        foreach (self::definitions() as $definition) {
+            if ((string) $definition['hook'] === $hook) return !empty($definition['require_outcome']);
+        }
+        return false;
     }
 
     /** @return array{corrupt:bool,record:array<string,mixed>} */
@@ -362,16 +407,19 @@ final class WorkerHealthService {
                 'started_at' => $started,
                 'failure_code' => self::safeCode((string) ($run['failure_code'] ?? '')),
                 'failure_at' => max(0, (int) ($run['failure_at'] ?? 0)),
+                'skip_code' => self::safeCode((string) ($run['skip_code'] ?? '')),
+                'success_seen' => !empty($run['success_seen']),
             );
         }
         if ($activeRuns === array() && (int) ($raw['running_since'] ?? 0) > 0) {
             $legacyToken = (string) ($raw['running_token'] ?? '');
             if (preg_match('/^[a-f0-9]{16,64}$/D', $legacyToken) === 1) {
-                $activeRuns[$legacyToken] = array('started_at' => (int) $raw['running_since'], 'failure_code' => '', 'failure_at' => 0);
+                $activeRuns[$legacyToken] = array('started_at' => (int) $raw['running_since'], 'failure_code' => '', 'failure_at' => 0, 'skip_code' => '', 'success_seen' => false);
             }
         }
-        $outcome = in_array((string) ($raw['last_outcome'] ?? ''), array('success', 'failed', 'interrupted'), true) ? (string) $raw['last_outcome'] : '';
-        $workerOutcome = in_array((string) ($raw['last_worker_outcome'] ?? ''), array('success', 'failed', 'interrupted'), true) ? (string) $raw['last_worker_outcome'] : $outcome;
+        $validOutcomes = array('success', 'failed', 'interrupted', 'skipped', 'unknown');
+        $outcome = in_array((string) ($raw['last_outcome'] ?? ''), $validOutcomes, true) ? (string) $raw['last_outcome'] : '';
+        $workerOutcome = in_array((string) ($raw['last_worker_outcome'] ?? ''), $validOutcomes, true) ? (string) $raw['last_worker_outcome'] : $outcome;
         return array(
             'corrupt' => false,
             'record' => array(
@@ -399,19 +447,56 @@ final class WorkerHealthService {
         update_option(self::optionKey($hook), $record, false);
     }
 
-    private static function recordFailureSignal(string $hook, string $action): void {
+    /** @param array<string,mixed> $record */
+    private static function recordFailure(array &$record, int $at, string $code): void {
+        $record['last_failure_at'] = max((int) $record['last_failure_at'], $at);
+        $record['last_outcome'] = 'interrupted';
+        $record['last_worker_outcome'] = 'interrupted';
+        $record['last_failure_error_code'] = $code;
+        $record['last_error_code'] = $code;
+        $record['consecutive_failures'] = (int) $record['consecutive_failures'] + 1;
+    }
+
+    /** @param array<string,mixed> $record
+     *  @return array<string,mixed>
+     */
+    private static function reconcileAbandoned(array $record, int $now, ?string $keepToken = null): array {
+        if ($record['active_runs'] === array()) return $record;
+        foreach ($record['active_runs'] as $token => $run) {
+            if ($keepToken !== null && (string) $token === $keepToken) continue;
+            $started = (int) $run['started_at'];
+            if ($started <= 0 || $now - $started <= self::STALL_AFTER_SECONDS) continue;
+            unset($record['active_runs'][$token]);
+            self::recordFailure($record, $started + self::STALL_AFTER_SECONDS, 'worker_abandoned');
+        }
+        return $record;
+    }
+
+    private static function recordSignal(string $hook, string $action, string $kind, string $detail): void {
         $stack = self::$activeStacks[$hook] ?? array();
         $token = $stack === array() ? '' : (string) $stack[count($stack) - 1];
         if ($token === '') return;
-        $code = self::safeCode($action);
-        if ($code === '') $code = 'worker_failure_signal';
-        self::withHookLock($hook, static function () use ($hook, $token, $code): void {
+        $now = time();
+        self::withHookLock($hook, static function () use ($hook, $token, $action, $kind, $detail, $now): void {
             $read = self::readRecord($hook);
             if ($read['corrupt']) return;
-            $record = $read['record'];
+            $record = self::reconcileAbandoned($read['record'], $now, $token);
             if (!isset($record['active_runs'][$token])) return;
-            if ($record['active_runs'][$token]['failure_code'] === '') $record['active_runs'][$token]['failure_code'] = $code;
-            $record['active_runs'][$token]['failure_at'] = time();
+            if ($kind === 'failed') {
+                if ($record['active_runs'][$token]['failure_code'] === '') {
+                    $code = self::safeCode($action);
+                    $record['active_runs'][$token]['failure_code'] = $code === '' ? 'worker_failure_signal' : $code;
+                }
+                $record['active_runs'][$token]['failure_at'] = $now;
+            } elseif ($kind === 'skipped') {
+                if ($record['active_runs'][$token]['skip_code'] === '') {
+                    $code = self::safeCode($detail);
+                    if ($code === '') $code = self::safeCode($action);
+                    $record['active_runs'][$token]['skip_code'] = $code === '' ? 'worker_skipped' : $code;
+                }
+            } elseif ($kind === 'success') {
+                $record['active_runs'][$token]['success_seen'] = true;
+            }
             self::writeRecord($hook, $record);
         });
     }
@@ -467,13 +552,8 @@ final class WorkerHealthService {
             }
             return array('running', count($record['active_runs']) . ' execution(s) in progress; oldest started at ' . self::date($oldest) . ' UTC.');
         }
-        if ($scheduledNext === null) {
-            if ($disabled) return array('disabled', 'Intentionally disabled: ' . $disabledReason);
-            return array('missing_schedule', 'Required worker has no next scheduled run.');
-        }
-        $grace = max(self::MIN_SCHEDULE_GRACE_SECONDS, min($interval, 3600));
-        if ($scheduledNext < $now - $grace) {
-            return array('overdue', 'Next scheduled run was due ' . self::date($scheduledNext) . ' UTC and is overdue.');
+        if ($disabled) {
+            return array('disabled', 'Intentionally disabled: ' . $disabledReason . ($scheduledNext !== null ? ' Recurring event remains scheduled.' : ''));
         }
         if ((string) $record['last_outcome'] === 'interrupted') {
             return array('failed', 'Last attempt ended without completion at ' . self::date($record['last_failure_at']) . ' UTC (' . $record['last_error_code'] . ').');
@@ -481,6 +561,19 @@ final class WorkerHealthService {
         if ((string) $record['last_outcome'] === 'failed') {
             $callback = $record['last_callback_completed_at'] > 0 ? '; callback returned at ' . self::date($record['last_callback_completed_at']) . ' UTC' : '';
             return array('failed', 'Last callback recorded worker failure at ' . self::date($record['last_failure_at']) . ' UTC (' . $record['last_error_code'] . ')' . $callback . '.');
+        }
+        if ((string) $record['last_outcome'] === 'skipped') {
+            return array('skipped', 'Last callback reported skipped (' . $record['last_error_code'] . ') at ' . self::date($record['last_callback_completed_at']) . ' UTC; no worker success was recorded.');
+        }
+        if ((string) $record['last_outcome'] === 'unknown') {
+            return array('unknown_outcome', 'Last callback returned at ' . self::date($record['last_callback_completed_at']) . ' UTC without explicit worker success evidence.');
+        }
+        if ($scheduledNext === null) {
+            return array('missing_schedule', 'Required worker has no next scheduled run.');
+        }
+        $grace = max(self::MIN_SCHEDULE_GRACE_SECONDS, min($interval, 3600));
+        if ($scheduledNext < $now - $grace) {
+            return array('overdue', 'Next scheduled run was due ' . self::date($scheduledNext) . ' UTC and is overdue.');
         }
         if ($record['last_success_at'] === 0 && $record['last_failure_at'] === 0) {
             if ($installedAt > 0 && $now - $installedAt > max(2 * $interval, self::MIN_FRESHNESS_SECONDS)) {
@@ -510,23 +603,53 @@ final class WorkerHealthService {
         return 'Every ' . $seconds . ' seconds';
     }
 
-    /** @return array{0:int,1:?string,2:bool} */
-    private static function pendingQuery(string $table, string $where, string $orderBy): array {
+    private static function pendingValue($row, string $key): string {
+        if (is_object($row)) return (string) ($row->{$key} ?? '');
+        if (is_array($row)) return (string) ($row[$key] ?? '');
+        return '';
+    }
+
+    /** @return array{0:array<int,object|array>,1:bool} */
+    private static function boundedStateRows(string $table, string $stateColumn, string $state, string $orderColumn, array $extraColumns = array()): array {
         global $wpdb;
         if (!is_object($wpdb) || !isset($wpdb->prefix) || !method_exists($wpdb, 'get_results')) {
             throw new \RuntimeException('pending database unavailable');
         }
+        foreach (array_merge(array($table, $stateColumn, $state, $orderColumn), $extraColumns) as $identifier) {
+            if (preg_match('/^[a-z0-9_]+$/D', $identifier) !== 1) throw new \RuntimeException('pending query failed');
+        }
         $from = $wpdb->prefix . 'dzn_' . $table;
+        $columns = array_values(array_unique(array_merge(array('created_at'), $extraColumns)));
         $limit = self::PENDING_ROW_LIMIT + 1;
-        $rows = $wpdb->get_results("SELECT created_at FROM {$from} WHERE {$where} ORDER BY {$orderBy} LIMIT {$limit}");
+        $sql = "SELECT " . implode(', ', $columns) . " FROM {$from} WHERE {$stateColumn}='{$state}' ORDER BY {$orderColumn}, id LIMIT {$limit}";
+        $rows = $wpdb->get_results($sql);
         if (($wpdb->last_error ?? '') !== '') throw new \RuntimeException('pending query failed');
         if (!is_array($rows)) throw new \RuntimeException('pending query failed');
         $truncated = count($rows) > self::PENDING_ROW_LIMIT;
         if ($truncated) $rows = array_slice($rows, 0, self::PENDING_ROW_LIMIT);
+        return array($rows, $truncated);
+    }
+
+    /** @return array{0:int,1:?string,2:bool} */
+    private static function pendingByState(string $table, string $stateColumn, array $states, string $orderColumn, array $extraColumns = array()): array {
+        $rows = array();
+        $truncated = false;
+        $nowUtc = gmdate('Y-m-d H:i:s');
+        foreach ($states as $state => $filter) {
+            [$stateRows, $stateTruncated] = self::boundedStateRows($table, $stateColumn, (string) $state, $orderColumn, $extraColumns);
+            if ($stateTruncated) $truncated = true;
+            foreach ($stateRows as $row) {
+                $values = array();
+                foreach (array_merge(array('created_at', 'state', 'lease_expires_at', 'event_type'), $extraColumns) as $column) {
+                    $values[$column] = self::pendingValue($row, $column);
+                }
+                if (is_callable($filter) && !$filter($values, $nowUtc)) continue;
+                $rows[] = $values['created_at'];
+            }
+        }
         $count = 0;
         $oldest = null;
-        foreach ($rows as $row) {
-            $created = is_object($row) ? (string) ($row->created_at ?? '') : (string) (is_array($row) ? ($row['created_at'] ?? '') : '');
+        foreach ($rows as $created) {
             if ($created === '') continue;
             $count++;
             if ($oldest === null || strcmp($created, $oldest) < 0) $oldest = $created;
@@ -536,46 +659,53 @@ final class WorkerHealthService {
 
     /** @return array{0:int,1:?string,2:bool} */
     public static function pendingConsentJobs(): array {
-        return self::pendingQuery('consent_processing_jobs', "state='pending' OR (state='running' AND lease_expires_at IS NOT NULL AND lease_expires_at<=UTC_TIMESTAMP())", 'state, available_at, id');
+        $expired = static fn(array $row, string $now): bool => $row['lease_expires_at'] !== '' && strcmp($row['lease_expires_at'], $now) <= 0;
+        return self::pendingByState('consent_processing_jobs', 'state', array('pending' => null, 'running' => $expired), 'available_at', array('lease_expires_at'));
     }
 
     /** @return array{0:int,1:?string,2:bool} */
     public static function pendingTeacherInvitations(): array {
-        return self::pendingQuery('platform_outbox', "event_type='teacher_invitation.delivery_requested' AND status='pending'", 'status, available_at, id');
+        $match = static fn(array $row, string $now): bool => $row['event_type'] === 'teacher_invitation.delivery_requested';
+        return self::pendingByState('platform_outbox', 'status', array('pending' => $match), 'available_at', array('event_type'));
     }
 
     /** @return array{0:int,1:?string,2:bool} */
     public static function pendingNotifications(): array {
-        return self::pendingQuery('notifications', "state IN ('scheduled','queued','retryable')", 'state, scheduled_for, id');
+        return self::pendingByState('notifications', 'state', array('scheduled' => null, 'queued' => null, 'retryable' => null), 'scheduled_for');
     }
 
     /** @return array{0:int,1:?string,2:bool} */
     public static function pendingLessonReschedule(): array {
-        return self::pendingQuery('lesson_reschedule_notifications', "state IN ('queued','retry')", 'state, next_attempt_at, id');
+        return self::pendingByState('lesson_reschedule_notifications', 'state', array('queued' => null, 'retry' => null), 'next_attempt_at');
     }
 
     /** @return array{0:int,1:?string,2:bool} */
     public static function pendingStudentNotifications(): array {
-        return self::pendingQuery('booking_request_student_notifications', "(state IN ('queued','retryable') OR (state='sending' AND lease_expires_at IS NOT NULL AND lease_expires_at<=UTC_TIMESTAMP()))", 'state, next_attempt_at, id');
+        $expired = static fn(array $row, string $now): bool => $row['lease_expires_at'] !== '' && strcmp($row['lease_expires_at'], $now) <= 0;
+        return self::pendingByState('booking_request_student_notifications', 'state', array('queued' => null, 'retryable' => null, 'sending' => $expired), 'next_attempt_at', array('lease_expires_at'));
     }
 
     /** @return array{0:int,1:?string,2:bool} */
     public static function pendingAllocationNotifications(): array {
-        return self::pendingQuery('booking_allocation_notifications', "(state IN ('queued','retryable') OR (state='sending' AND lease_expires_at IS NOT NULL AND lease_expires_at<=UTC_TIMESTAMP()))", 'state, next_attempt_at, id');
+        $expired = static fn(array $row, string $now): bool => $row['lease_expires_at'] !== '' && strcmp($row['lease_expires_at'], $now) <= 0;
+        return self::pendingByState('booking_allocation_notifications', 'state', array('queued' => null, 'retryable' => null, 'sending' => $expired), 'next_attempt_at', array('lease_expires_at'));
     }
 
     /** @return array{0:int,1:?string,2:bool} */
     public static function pendingPostIntroJobs(): array {
-        return self::pendingQuery('post_intro_activation_jobs', "(state IN ('queued','retryable') OR (state='running' AND lease_expires_at IS NOT NULL AND lease_expires_at<=UTC_TIMESTAMP()))", 'state, next_attempt_at, id');
+        $expired = static fn(array $row, string $now): bool => $row['lease_expires_at'] !== '' && strcmp($row['lease_expires_at'], $now) <= 0;
+        return self::pendingByState('post_intro_activation_jobs', 'state', array('queued' => null, 'retryable' => null, 'running' => $expired), 'next_attempt_at', array('lease_expires_at'));
     }
 
     /** @return array{0:int,1:?string,2:bool} */
     public static function pendingDirectTermJobs(): array {
-        return self::pendingQuery('direct_term_activation_jobs', "(state IN ('queued','retryable') OR (state='running' AND lease_expires_at IS NOT NULL AND lease_expires_at<=UTC_TIMESTAMP()))", 'state, next_attempt_at, id');
+        $expired = static fn(array $row, string $now): bool => $row['lease_expires_at'] !== '' && strcmp($row['lease_expires_at'], $now) <= 0;
+        return self::pendingByState('direct_term_activation_jobs', 'state', array('queued' => null, 'retryable' => null, 'running' => $expired), 'next_attempt_at', array('lease_expires_at'));
     }
 
     /** @return array{0:int,1:?string,2:bool} */
     public static function pendingOutbox(): array {
-        return self::pendingQuery('platform_outbox', "status='pending' AND event_type IN ('TEACHER_STATEMENT_ISSUED','TEACHER_STATEMENT_SUPERSEDED','FINANCE_RECONCILIATION_EXCEPTION_RAISED')", 'status, available_at, id');
+        $match = static fn(array $row, string $now): bool => in_array($row['event_type'], array('TEACHER_STATEMENT_ISSUED', 'TEACHER_STATEMENT_SUPERSEDED', 'FINANCE_RECONCILIATION_EXCEPTION_RAISED'), true);
+        return self::pendingByState('platform_outbox', 'status', array('pending' => $match), 'available_at', array('event_type'));
     }
 }

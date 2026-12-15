@@ -9,12 +9,16 @@ $registryFile = $root . '/src/Core/Application/Diagnostics/DiagnosticRegistry.ph
 $pluginFile = $root . '/delnavazan-platform.php';
 $migratorFile = $root . '/src/Core/Infrastructure/Migration/Migrator.php';
 $portalFile = $root . '/src/Core/Application/PortalNotificationRecorder.php';
+$statementWorkerFile = $root . '/src/Core/Application/Finance/Statements/TeacherStatementScheduleService.php';
+$lessonWorkerFile = $root . '/src/Integrations/LessonRescheduleWorker.php';
 $fail(is_file($serviceFile), 'WorkerHealthService must exist');
 $service = (string) file_get_contents($serviceFile);
 $registry = (string) file_get_contents($registryFile);
 $plugin = (string) file_get_contents($pluginFile);
 $migrator = (string) file_get_contents($migratorFile);
 $portal = (string) file_get_contents($portalFile);
+$statementWorker = (string) file_get_contents($statementWorkerFile);
+$lessonWorker = (string) file_get_contents($lessonWorkerFile);
 
 $fail(str_contains($plugin, 'WorkerHealthService::register()'), 'Plugin bootstrap must register worker health instrumentation');
 $lastWorker = strpos($plugin, 'RenewalAutomationWorker::register()');
@@ -25,7 +29,7 @@ $fail(str_contains($portal, "RETENTION_HOOK = 'dzn_portal_notification_retention
 $fail(str_contains($registry, "'jobs.workers'"), 'Diagnostics registry must expose jobs.workers');
 $fail(str_contains($registry, 'checkWorkers'), 'Diagnostics registry must define checkWorkers');
 $fail(str_contains($registry, 'missing_schedule'), 'Diagnostics check must include missing required schedules in attention');
-$fail(str_contains($registry, 'pending_truncated'), 'Diagnostics check must expose bounded pending queue truncation');
+$fail(str_contains($registry, 'pending_truncated') && str_contains($registry, 'sample-only oldest'), 'Diagnostics check must label truncated queue ages as sample-only');
 $fail(!str_contains($registry, "post_intro_activation_jobs WHERE state IN ('pending','scheduled','retry')"), 'Post-intro queue check must not use the retired legacy states');
 $fail(str_contains($registry, "'Scheduled workers report recent execution and bounded pending work.'"), 'Worker check must carry its operator description');
 
@@ -77,14 +81,17 @@ foreach ($definitions as $definition) {
 }
 
 /* Overlap/finalization, failure signals, locking and bounded pending probes are required. */
-foreach (array('active_runs', 'last_callback_completed_at', 'last_worker_outcome', 'recordFailureSignal', 'GET_LOCK', 'RELEASE_LOCK') as $needle) {
-    $fail(str_contains($service, $needle), 'Worker health must implement concurrency/stage evidence: ' . $needle);
+foreach (array('active_runs', 'last_callback_completed_at', 'last_worker_outcome', 'recordSignal', 'GET_LOCK', 'RELEASE_LOCK', 'reconcileAbandoned', 'worker_abandoned', 'MAX_ACTIVE_RUNS', 'worker_active_run_bound', 'worker_outcome_unknown') as $needle) {
+    $fail(str_contains($service, $needle), 'Worker health must implement concurrency/outcome evidence: ' . $needle);
 }
 $fail(str_contains($service, 'dzn_lesson_reschedule_notification_failed') && str_contains($service, 'dzn_lesson_reschedule_calendar_failed'), 'Lesson reschedule failure signals must be wired');
-$fail(str_contains($service, 'missing_schedule') && str_contains($service, 'disabled'), 'Missing schedules must differ from intentionally disabled workers');
-$fail(str_contains($service, "state IN ('queued','retryable')") && str_contains($service, "state='running'") && str_contains($service, 'lease_expires_at<=UTC_TIMESTAMP()'), 'Activation probes must align with repository claim lifecycle');
-$fail(str_contains($service, 'PENDING_ROW_LIMIT') && str_contains($service, 'get_results') && str_contains($service, 'LIMIT {$limit}'), 'Pending probes must use bounded row fetches');
-$fail(!str_contains($service, 'SELECT COUNT(*)') && !str_contains($service, 'SELECT MIN(created_at)'), 'Pending probes must not run unbounded aggregate scans');
+$fail(str_contains($service, "failure_actions' => array('dzn_monthly_statement_draft_failed')") && str_contains($service, "skipped_actions' => array('dzn_monthly_statement_draft_skipped')") && str_contains($service, "success_actions' => array('dzn_monthly_statement_draft_completed')") && str_contains($service, "'require_outcome' => true"), 'Monthly statement worker must use explicit failure/skipped/success outcome signals');
+$fail(str_contains($statementWorker, 'FAILED_ACTION') && str_contains($statementWorker, 'SKIPPED_ACTION') && str_contains($statementWorker, 'COMPLETED_ACTION') && str_contains($statementWorker, "SKIPPED_ACTION, 'disabled'") && str_contains($statementWorker, 'FAILED_ACTION, get_class($error)'), 'Monthly statement worker must emit explicit disabled/skipped/failure outcomes');
+$fail(str_contains($lessonWorker, "if((int)(\$result['failed']??0)>0)do_action('dzn_lesson_reschedule_notification_failed'") && str_contains($lessonWorker, "if((int)(\$result['failed']??0)>0)do_action('dzn_lesson_reschedule_calendar_failed'"), 'Lesson reschedule worker must signal caught dispatch failures too');
+$fail(str_contains($service, 'missing_schedule') && str_contains($service, 'disabled') && str_contains($service, 'skipped') && str_contains($service, 'unknown_outcome'), 'Missing schedules, disabled, skipped and unknown outcomes must be distinguished');
+$fail(str_contains($service, 'array(\'queued\' => null, \'retryable\' => null, \'running\' => $expired)') && str_contains($service, "lease_expires_at") && str_contains($service, "'next_attempt_at'"), 'Activation probes must align with repository claim lifecycle');
+$fail(str_contains($service, 'pendingByState') && str_contains($service, 'boundedStateRows') && str_contains($service, 'PENDING_ROW_LIMIT') && str_contains($service, 'get_results') && str_contains($service, "WHERE {\$stateColumn}='{\$state}' ORDER BY {\$orderColumn}, id LIMIT {\$limit}"), 'Pending probes must use bounded per-state index-ordered row fetches');
+$fail(!str_contains($service, 'SELECT COUNT(*)') && !str_contains($service, 'SELECT MIN(created_at)') && !str_contains($service, 'state IN ('), 'Pending probes must not run unbounded aggregate or cross-state scans');
 $fail(!str_contains($service, 'wp_schedule_event') && !str_contains($service, 'wp_schedule_single_event'), 'Worker health must not add schedules or event hooks');
 $fail(!str_contains($migrator, 'WorkerHealth') && !str_contains($migrator, 'worker_health'), 'Worker health must not add a schema table or migration');
 $fail(!str_contains($service, 'SELECT *'), 'Worker health must use bounded reads only');

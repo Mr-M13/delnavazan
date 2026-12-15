@@ -1002,6 +1002,39 @@ $jobsCategory = (new \Delnavazan\Platform\Core\Application\Diagnostics\Diagnosti
 $jobChecks = array_column($jobsCategory['checks'], null, 'id');
 dzn_enrolment_assert(str_contains((string) ($jobChecks['jobs.post_intro']['detail'] ?? ''), '3 pending post-intro activation job(s)') && str_contains((string) ($jobChecks['jobs.post_intro']['detail'] ?? ''), $oldestPost), 'Post-intro diagnostic check must report the seeded lifecycle-based pending count and oldest timestamp');
 
+// Mixed-state MariaDB fixture: the older retryable row sits behind 500 newer queued rows;
+// per-state bounded probes still find it and label the truncated age as sample-only.
+$wpdb->query("DELETE FROM {$p}post_intro_activation_jobs");
+$olderHidden = gmdate('Y-m-d H:i:s', $nowTs - 20000);
+$wpdb->query('START TRANSACTION');
+try {
+    for ($i = 0; $i < WorkerHealthService::PENDING_ROW_LIMIT + 1; $i++) {
+        $seedActivation('post_intro_activation_jobs', array(
+            'state' => 'queued',
+            'created_at' => gmdate('Y-m-d H:i:s', $nowTs - 1000 + $i),
+            'lease_expires_at' => null,
+            'purchase_id' => 950000 + $i,
+            'offer_id' => 960000 + $i,
+        ));
+    }
+    $seedActivation('post_intro_activation_jobs', array(
+        'state' => 'retryable',
+        'created_at' => $olderHidden,
+        'lease_expires_at' => null,
+        'purchase_id' => 970000,
+        'offer_id' => 980000,
+    ));
+    $wpdb->query('COMMIT');
+} catch (Throwable $error) {
+    $wpdb->query('ROLLBACK');
+    throw $error;
+}
+$mixedProbe = WorkerHealthService::pendingPostIntroJobs();
+dzn_enrolment_assert($mixedProbe === array(501, $olderHidden, true), 'Mixed-state MariaDB fixture must expose the older retryable row and mark the bounded sample truncated');
+$mixedJobs = array_column((new \Delnavazan\Platform\Core\Application\Diagnostics\DiagnosticRegistry())->category('jobs')['checks'], null, 'id');
+$mixedDetail = (string) ($mixedJobs['jobs.post_intro']['detail'] ?? '');
+dzn_enrolment_assert(str_contains($mixedDetail, '501+ pending post-intro activation job(s)') && str_contains($mixedDetail, 'sample-only oldest ' . $olderHidden), 'jobs.post_intro must label a truncated age as sample-only and not claim it is the proven oldest');
+
 $cron = function_exists('_get_cron_array') ? _get_cron_array() : array();
 $scheduledRecurring = array();
 foreach ((array) $cron as $events) {

@@ -663,7 +663,8 @@ final class DiagnosticRegistry {
 
     private function checkPostIntroQueue(): array {
         [$pending, $oldest, $truncated] = WorkerHealthService::pendingPostIntroJobs();
-        return array('state' => 'healthy', 'detail' => $pending . ($truncated ? '+' : '') . ' pending post-intro activation job(s)' . ($oldest ? '; oldest ' . $oldest . ' UTC' : '') . '.', 'technical_code' => 'post_intro_queue_readable');
+        $age = $oldest ? ($truncated ? '; sample-only oldest ' : '; oldest ') . $oldest . ' UTC' : '';
+        return array('state' => 'healthy', 'detail' => $pending . ($truncated ? '+' : '') . ' pending post-intro activation job(s)' . $age . '.', 'technical_code' => 'post_intro_queue_readable');
     }
 
     private function checkWorkers(): array {
@@ -684,6 +685,8 @@ final class DiagnosticRegistry {
         $problems = array();
         $reasons = array(
             'failed' => 'worker failure recorded',
+            'skipped' => 'worker reported skipped',
+            'unknown_outcome' => 'worker outcome unknown',
             'missing_schedule' => 'required worker has no schedule',
             'overdue' => 'overdue',
             'stale' => 'stale',
@@ -711,7 +714,7 @@ final class DiagnosticRegistry {
             $detail = $healthy . ' healthy, ' . $running . ' running, ' . (int) ($summary['awaiting_first_run'] ?? 0)
                 . ' awaiting first run, ' . (int) ($summary['disabled'] ?? 0) . ' intentionally disabled; '
                 . (int) ($summary['total_pending'] ?? 0) . ' pending queue item(s)';
-            if (!empty($summary['oldest_pending_at'])) $detail .= '; oldest ' . $summary['oldest_pending_at'] . ' UTC';
+            if (!empty($summary['oldest_pending_at'])) $detail .= (!empty($summary['oldest_pending_sample_only']) ? '; sample-only oldest ' : '; oldest ') . $summary['oldest_pending_at'] . ' UTC';
             return array('state' => 'healthy', 'detail' => $detail . '.', 'technical_code' => 'worker_health_recorded');
         }
         return array(

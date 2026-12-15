@@ -27,7 +27,7 @@ final class FinanceNotificationService {
     public static function schedule(): void {
         if (function_exists('wp_next_scheduled') && function_exists('wp_schedule_event') && !wp_next_scheduled(self::HOOK)) wp_schedule_event(time()+300,'hourly',self::HOOK);
     }
-    public static function runDue(): void { try { (new self())->processDue(20); } catch (\Throwable) { /* durable row keeps the failure visible */ } }
+    public static function runDue(): void { try { (new self())->processDue(20); } catch (\Throwable $error) { do_action('dzn_finance_notification_failed', get_class($error)); } }
     public static function onSettlement(int $purchaseId): void { try { (new self())->enqueueSettlement($purchaseId); } catch (\Throwable) { /* never reverse a committed payment */ } }
     public static function onRefundEvent(string $operation,int $caseId): void { try { (new self())->enqueueRefund($operation,$caseId); } catch (\Throwable) { /* never reverse a committed review */ } }
 

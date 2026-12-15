@@ -183,6 +183,7 @@ final class AcademyTabReadService {
         $details = (new AcademyClassDetailReadService())->details(self::flattenClasses($classes));
         $now = gmdate('Y-m-d H:i:s');
 
+        $fundingKnown = !isset($this->readHealth['term_funding']);
         $enrolments = array();
         foreach ($rows as $row) {
             $id = (int) $row->id;
@@ -194,7 +195,8 @@ final class AcademyTabReadService {
                     $term,
                     $termLessons[$termId] ?? array(),
                     $funding[$termId] ?? null,
-                    $now
+                    $now,
+                    $fundingKnown
                 );
             $completed = $termId > 0 ? max((int) $progress['completed_lessons'], (int) ($imports[$id] ?? 0)) : (int) ($imports[$id] ?? 0);
             $renewal = AcademyTermProgress::renewalCaption(
@@ -237,7 +239,7 @@ final class AcademyTabReadService {
                 'replacement_total' => $term === null ? 0 : (int) ($term['replacement_allowance'] ?? 0),
                 'replacement_used' => (int) ($progress['integrity']['replacement_lessons'] ?? 0),
                 'term_progress' => $progress,
-                'term_funded_sessions' => (int) $progress['funded_sessions'],
+                'term_funded_sessions' => $progress['funded_sessions'] === null ? null : (int) $progress['funded_sessions'],
                 'renewal_count' => $term === null ? 0 : (int) $renewal['renewal_count'],
                 'renewal_caption' => $term === null ? '' : (string) $renewal['caption'],
                 'term_history' => $term === null ? array() : (array) $renewal['history'],

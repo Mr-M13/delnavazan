@@ -31,9 +31,9 @@
     converted = convertWallClock('2026-10-04', '03:30', 'Australia/Sydney', 'Australia/Brisbane');
     assert(converted && converted.date === '2026-10-04' && converted.time === '02:30', 'Sydney AEDT must be one hour ahead of Brisbane AEST during DST');
     converted = convertWallClock('2026-04-05', '02:30', 'Australia/Sydney', 'UTC');
-    assert(converted && converted.date === '2026-04-04' && converted.time === '16:30', 'A Sydney repeated autumn hour must resolve to its first instantaneous occurrence');
+    assert(converted && converted.date === '2026-04-04' && converted.time === '15:30', 'A Sydney repeated autumn hour must resolve to its first instantaneous occurrence (AEDT, 15:30 UTC)');
     converted = convertWallClock('2026-04-05', '02:30', 'Australia/Sydney', 'Australia/Brisbane');
-    assert(converted && converted.date === '2026-04-05' && converted.time === '02:30', 'The Sydney autumn fold must not shift the Brisbane representation');
+    assert(converted && converted.date === '2026-04-05' && converted.time === '01:30', 'The Sydney first autumn occurrence (AEDT) must appear as 01:30 AEST in Brisbane');
 
     converted = convertWallClock('2026-11-01', '01:30', 'America/New_York', 'UTC');
     assert(converted && converted.date === '2026-11-01' && converted.time === '05:30', 'A New York repeated autumn hour must resolve to EDT (the first occurrence)');

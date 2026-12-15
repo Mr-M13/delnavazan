@@ -1586,11 +1586,11 @@ TXT;
                 $parts[] = $statusLabel . ' ' . (int) ($counts[$key] ?? 0);
             }
             echo '<p class="dzn-academy-progress__legend">' . esc_html(implode(' · ', $parts)) . '</p>';
-            $funded = (int) ($progress['funded_sessions'] ?? 0);
+            $funded = $progress['funded_sessions'] ?? null;
             $allocation = (int) ($progress['allocation'] ?? 0);
-            if (!$fundingAvailable) {
+            if (!$fundingAvailable || $funded === null) {
                 echo '<span class="dzn-academy-sub">Funding unavailable</span>';
-            } elseif ($funded < $allocation) {
+            } elseif ((int) $funded < $allocation) {
                 echo '<span class="dzn-academy-sub">' . esc_html($funded . ' of ' . $allocation . ' sessions funded') . '</span>';
             }
         }

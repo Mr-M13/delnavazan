@@ -50,6 +50,7 @@ use Delnavazan\Platform\Core\Application\AcademyIntroCommandService;
 use Delnavazan\Platform\Core\Application\AcademyQuickActionService;
 use Delnavazan\Platform\Core\Application\AcademySnapshotReadService;
 use Delnavazan\Platform\Core\Application\AcademyTabReadService;
+use Delnavazan\Platform\Core\Application\AcademyTermProgress;
 use Delnavazan\Platform\Core\Application\AdminAttendanceConfirmationService;
 use Delnavazan\Platform\Core\Application\AccessRoleService;
 use Delnavazan\Platform\Core\Application\Diagnostics\RecordDiagnosticsContext;
@@ -437,6 +438,8 @@ final class DznPhase6EnrolmentWpdb {
     public string $mode = 'empty';
     public int $baseCalls = 0;
     public function prepare(string $sql, ...$args): string { return $sql; }
+    public function get_var(string $sql): mixed { throw new RuntimeException('funding read failed'); }
+    public function get_row(string $sql): mixed { throw new RuntimeException('funding read failed'); }
     public function get_results(string $sql): array|false {
         $this->last_error = '';
         if (str_contains($sql, 'FROM wp_dzn_enrolments e')) {
@@ -456,12 +459,28 @@ final class DznPhase6EnrolmentWpdb {
         }
         if (str_contains($sql, 'FROM wp_dzn_terms t') && str_contains($sql, 'INNER JOIN (')) {
             if ($this->mode === 'terms_fail') { $this->last_error = 'terms read failed'; return false; }
+            if ($this->mode === 'funding_fail') return array((object) array(
+                'id' => 66, 'enrolment_id' => 55, 'reference_code' => 'DZN-TRM-66',
+                'sequence_number' => 1, 'status' => 'current', 'lesson_allocation' => 12, 'replacement_allowance' => 2,
+            ));
             return array();
         }
         if (str_contains($sql, 'SELECT enrolment_id,sequence_number,status')) return array();
         if (str_contains($sql, 'FROM wp_dzn_platform_audit_events')) return array();
         if (str_contains($sql, 'UNION ALL')) {
             if ($this->mode === 'helpers_fail') { $this->last_error = 'next class read failed'; return false; }
+            return array();
+        }
+        if (str_contains($sql, 'FROM wp_dzn_lessons l') && str_contains($sql, 'l.term_id IN')) {
+            if ($this->mode === 'funding_fail') return array((object) array(
+                'lesson_id' => 61, 'term_id' => 66, 'lesson_type' => 'standard', 'lifecycle_state' => 'authorised',
+                'status' => 'canonical', 'sequence' => 1, 'outcome_code' => '', 'attendance_state' => '',
+                'delivery_state' => '', 'starts_at_utc' => '2099-12-20 10:00:00', 'ends_at_utc' => '2099-12-20 10:45:00',
+                'local_wall_date' => '2099-12-20', 'local_wall_time' => '10:00:00', 'schedule_timezone' => 'UTC',
+                'duration_minutes' => 45, 'legacy_starts_at_utc' => '', 'legacy_ends_at_utc' => '',
+                'legacy_local_wall_date' => '', 'legacy_local_wall_time' => '', 'legacy_schedule_timezone' => '',
+                'canonical_version_count' => 1, 'legacy_version_count' => 0,
+            ));
             return array();
         }
         if (str_contains($sql, 'FROM wp_dzn_lessons l') && str_contains($sql, 'l.enrolment_id IN')) {
@@ -490,6 +509,29 @@ $fake->mode = 'helpers_fail';
 $rows = $ledger->enrolments(50);
 $expect(count($rows) === 1 && ($rows[0]['next_class_available'] ?? true) === false && ($rows[0]['classes_available'] ?? true) === false, 'Failed helper reads must mark next class and classes unavailable');
 $expect(($ledger->lastReadHealth()['sources']['next_classes'] ?? '') === 'unavailable' && ($ledger->lastReadHealth()['sources']['enrolment_classes'] ?? '') === 'unavailable', 'Failed helper reads must be recorded in read_health');
+$fake->mode = 'funding_fail';
+$rows = $ledger->enrolments(50);
+$expect(count($rows) === 1 && ($rows[0]['term_funding_available'] ?? true) === false, 'A failed funding read must mark the row funding unavailable');
+$expect(array_key_exists('term_funded_sessions', $rows[0]) && $rows[0]['term_funded_sessions'] === null, 'A failed funding read must not infer the full allocation as funded');
+$expect(array_key_exists('funded_sessions', $rows[0]['term_progress']) && $rows[0]['term_progress']['funded_sessions'] === null, 'A failed funding read must publish an unknown funded session count');
+$expect(($ledger->lastReadHealth()['sources']['term_funding'] ?? '') === 'unavailable', 'A failed funding read must be recorded in read_health');
+foreach ((array) ($rows[0]['term_progress']['slots'] ?? array()) as $slot) {
+    $expect(array_key_exists('funded', $slot) && $slot['funded'] === null && $slot['status'] !== 'not_funded', 'A slot under unknown funding must carry unknown funded state, never funded or not funded');
+}
+$unknownProgress = AcademyTermProgress::compose(
+    array('lesson_allocation' => 12, 'replacement_allowance' => 2),
+    array(array(
+        'lesson_id' => 61, 'lesson_type' => 'standard', 'sequence' => 1, 'state' => 'authorised',
+        'outcome_code' => '', 'starts_at_utc' => '2099-12-20 10:00:00', 'ends_at_utc' => '2099-12-20 10:45:00',
+        'local_date' => '2099-12-20', 'local_time' => '10:00:00', 'timezone' => 'UTC', 'version_count' => 1,
+    )),
+    null,
+    '2026-12-12 00:00:00',
+    false
+);
+$expect($unknownProgress['funded_sessions'] === null, 'Unknown funding must not report a funded session count');
+$expect($unknownProgress['slots'][0]['status'] === 'scheduled' && $unknownProgress['slots'][0]['funded'] === null, 'A scheduled class under unknown funding keeps its schedule status with unknown funding');
+$expect($unknownProgress['slots'][1]['status'] === 'not_scheduled' && $unknownProgress['slots'][1]['funded'] === null && $unknownProgress['counts']['not_funded'] === 0, 'Unknown funding must never label empty sessions as not funded');
 
 final class DznPhase6DetailWpdb {
     public string $prefix = 'wp_';

@@ -81,6 +81,8 @@ must_contain "$PAYLOAD" "'expired'"
 must_contain "$PAYLOAD" "'exception'"
 must_contain "$PAYLOAD" 'post_intro_preparations'
 must_contain "$PAYLOAD" "'lesson_already_started'"
+must_contain "$PAYLOAD" "'draft'"
+must_contain "$PAYLOAD" "'references'"
 
 # The walk may never collect a principal, class or money row: the discovery
 # map must not route a student/teacher/wordpress-user column into a set, and

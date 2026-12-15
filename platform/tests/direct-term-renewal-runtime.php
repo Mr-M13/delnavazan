@@ -153,9 +153,16 @@ $releaseIntent = static function () use ($firstLessonId, $firstVersion, $now): v
         'expected_schedule_version_id' => (int) $firstVersion->id,
     ), dzn_dt_key('release-while-open'));
 };
+$cancelIntent = static function () use ($firstLessonId): void {
+    (new CanonicalLessonAuthorityService())->cancel($firstLessonId, 'authorised', dzn_dt_evidence('runtime-cancel'), dzn_dt_key('cancel-lesson'));
+};
 $caught = null;
 try { $releaseIntent(); } catch (\InvalidArgumentException $error) { $caught = $error; }
 dzn_dt_assert($caught !== null && $caught->getMessage() === 'direct_term_checkout_open', 'schedule release must be refused while checkout can collect payment');
+// Cancelling a lesson shrinks the fundable count, so it must respect the same payment window.
+$caught = null;
+try { $cancelIntent(); } catch (\InvalidArgumentException $error) { $caught = $error; }
+dzn_dt_assert($caught !== null && $caught->getMessage() === 'direct_term_checkout_open', 'lesson cancellation must be refused while checkout can collect payment');
 // Completed-but-unsettled window: reconciliation marks the session completed before settlement lands;
 // the guard must still refuse release until funding is secured.
 $sessions->close((int) $openSession->id, 'completed', 'provider_payment_confirmed', $now);
@@ -199,6 +206,9 @@ dzn_dt_assert($jobId > 0, 'the settlement hook must enqueue an activation job');
 $caught = null;
 try { $releaseIntent(); } catch (\InvalidArgumentException $error) { $caught = $error; }
 dzn_dt_assert($caught !== null && $caught->getMessage() === 'direct_term_checkout_open', 'schedule release must be refused while settled but not yet funded');
+$caught = null;
+try { $cancelIntent(); } catch (\InvalidArgumentException $error) { $caught = $error; }
+dzn_dt_assert($caught !== null && $caught->getMessage() === 'direct_term_checkout_open', 'lesson cancellation must be refused while settled but not yet funded');
 DirectTermActivationWorker::run();
 dzn_dt_assert((int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}commercial_capacity_claims WHERE entitlement_id=%d AND source_kind='direct_term'", $entitlementId)) > 0, 'a direct capacity claim must be established');
 dzn_dt_assert((int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}commercial_term_funding_plans WHERE entitlement_id=%d", $entitlementId)) > 0, 'the funding plan must bind to the existing Term');

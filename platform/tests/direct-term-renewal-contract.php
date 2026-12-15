@@ -21,6 +21,7 @@ $provision=file_get_contents($root.'/src/Core/Application/DirectTermProvisioning
 $import=file_get_contents($root.'/src/Core/Application/HistoricalEnrolmentImportService.php');
 $checkout=file_get_contents($root.'/src/Core/Application/Checkout/StudentCheckoutInitiationService.php');
 $schedulesRepo=file_get_contents($root.'/src/Core/Infrastructure/Repository/CanonicalLessonScheduleRepository.php');
+$lessonAuthority=file_get_contents($root.'/src/Core/Application/CanonicalLessonAuthorityService.php');
 
 // The direct-Term surface is operator-triggered, not an automatic continuation: it issues a
 // direct_term offer against an already-created canonical Term and lets the Student settle it.
@@ -156,5 +157,11 @@ if(!str_contains($checkout,'checkout_payment_awaiting_settlement')||!str_contain
 // P1-cancelled-lesson: the fundable session count excludes cancelled lessons, so checkout and the
 // capacity claim cannot sell a cancelled session.
 if(!str_contains($schedulesRepo,"lifecycle_state IN ('authorised','completed')"))throw new RuntimeException('The applicable-session count must exclude cancelled lessons');
+
+// P1-cancel-guard: cancelling a lesson shrinks the fundable count, so the lesson cancellation
+// authority must respect the same direct-term payment window a schedule release does, under the
+// commercial account root (held before the enrolment-chain lock).
+if(!str_contains($lessonAuthority,'assertDirectTermCancellationClosed')||!str_contains($lessonAuthority,'lockAccountRoot'))throw new RuntimeException('The lesson cancellation authority must serialize its payment-window guard on the commercial account root');
+if(!str_contains($lessonAuthority,'direct_term_checkout_open'))throw new RuntimeException('The lesson cancellation authority must refuse cancellation with the same controlled code while payment is in flight');
 
 echo "Direct no-intro Term renewal contract static test passed\n";

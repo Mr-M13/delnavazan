@@ -10,7 +10,9 @@ import {
 } from '../../../theme/assets/js/tuner/tuning-session.js';
 
 const fixtures = JSON.parse(readFileSync(fileURLToPath(new URL('../fixtures/tuner-tuning-cases.json', import.meta.url)), 'utf8'));
+const shurProjection = JSON.parse(readFileSync(fileURLToPath(new URL('../fixtures/tuner-setar-shur-doo-sol-doo-doo-projection.json', import.meta.url)), 'utf8'));
 const revision = () => JSON.parse(JSON.stringify(fixtures.validRevision));
+const shurRevision = () => JSON.parse(JSON.stringify(shurProjection.modes[0].presets[0].revision));
 const TARGETS = {
   'fixture.string.1': 261.6255653005986,
   'fixture.string.2': 195.9977179908746,
@@ -648,6 +650,57 @@ test('interrupt pauses acceptance until listening restarts with fresh evidence',
     ts += 50;
   }
   assert.equal(result.completed, true);
+});
+
+test('unison C3 strings 3 and 4 stay separately selectable with independent progress by learner selection', () => {
+  const c3 = 130.8127826502993;
+  const session = new TuningSession({ revision: shurRevision() });
+  session.startListening(0);
+  const first = tuneWithPluck(session, 'setar-string-3', c3, 0);
+  assert.ok(first.completedAt > 0);
+  assert.equal(first.result.unitId, 'setar-string-3');
+  let snap = session.snapshot();
+  assert.equal(snap.progress.tunedCount, 1);
+  assert.equal(snap.progress.units.find((unit) => unit.unitId === 'setar-string-3').status, UNIT_STATUS.TUNED);
+  assert.equal(snap.progress.units.find((unit) => unit.unitId === 'setar-string-4').status, UNIT_STATUS.NOT_STARTED);
+
+  // Selecting the other unison string changes the target revision token and
+  // uses that selection, not pitch identity, for progress.
+  const beforeSelect = session.targetRevisionToken;
+  session.selectUnit('setar-string-4');
+  assert.ok(session.targetRevisionToken > beforeSelect);
+  const t0 = first.completedAt + 100;
+  const steady = feed(session, c3, t0);
+  assert.equal(steady.discarded, 'fresh_onset_required');
+  assert.equal(session.snapshot().progress.units.find((unit) => unit.unitId === 'setar-string-4').status, UNIT_STATUS.NOT_STARTED);
+  quiet(session, t0 + 50);
+  let ts = t0 + 100;
+  let result = null;
+  for (let i = 0; i < 20; i += 1) {
+    result = feed(session, c3, ts);
+    if (result.completed) break;
+    ts += 50;
+  }
+  assert.equal(result.completed, true);
+  assert.equal(result.unitId, 'setar-string-4');
+  snap = session.snapshot();
+  assert.equal(snap.progress.tunedCount, 2);
+  assert.equal(snap.progress.units.find((unit) => unit.unitId === 'setar-string-3').status, UNIT_STATUS.TUNED);
+  assert.equal(snap.progress.units.find((unit) => unit.unitId === 'setar-string-4').status, UNIT_STATUS.TUNED);
+  assert.equal(snap.progress.units.find((unit) => unit.unitId === 'setar-string-1').status, UNIT_STATUS.NOT_STARTED);
+  assert.equal(snap.progress.units.find((unit) => unit.unitId === 'setar-string-2').status, UNIT_STATUS.NOT_STARTED);
+
+  // Rechecking one unison string leaves the other tuned and requires fresh
+  // evidence for the selected one only.
+  session.recheckUnit('setar-string-3');
+  snap = session.snapshot();
+  assert.equal(snap.progress.units.find((unit) => unit.unitId === 'setar-string-3').status, UNIT_STATUS.RECHECK);
+  assert.equal(snap.progress.units.find((unit) => unit.unitId === 'setar-string-4').status, UNIT_STATUS.TUNED);
+  assert.equal(snap.progress.tunedCount, 1);
+  const retuned = tuneWithPluck(session, 'setar-string-3', c3, ts + 200);
+  assert.ok(retuned.completedAt > 0);
+  assert.equal(retuned.result.unitId, 'setar-string-3');
+  assert.equal(session.snapshot().progress.units.find((unit) => unit.unitId === 'setar-string-4').status, UNIT_STATUS.TUNED);
 });
 
 test('idle session discards frames and unknown units fail closed', () => {

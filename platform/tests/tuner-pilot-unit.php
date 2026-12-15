@@ -214,6 +214,47 @@ $withCatalogue( $unapprovedPath, static function ( ?array $loaded, string $html 
 } );
 unlink( $unapprovedPath );
 
+/* Shur preset candidate: pending source fails closed; after teacher approval
+ * it renders four distinct physical strings/pegs, including separate
+ * selectable C3 units for سیم مشتاق and سیم بم, without private metadata. */
+$shurPendingPath = dirname( __DIR__ ) . '/content/tuner/setar-shur-doo-sol-doo-doo-pending.php';
+$withCatalogue( $shurPendingPath, static function ( ?array $loaded, string $html ) use ( &$failures ): void {
+	if ( $loaded !== null ) { $failures[] = 'pending Shur preset fails closed through theme loader'; }
+	if ( ! str_contains( $html, 'data-tuner-state="unavailable"' ) || str_contains( $html, 'data-tuner-listen' ) || str_contains( $html, 'data-tuner-string' ) ) { $failures[] = 'pending Shur preset renders unavailable without audio controls'; }
+} );
+$shurDoc = require $shurPendingPath;
+$shurDoc['status'] = 'teacher_approved';
+$shurDoc['teacher_review'] = array(
+	'teacher_approved' => true,
+	'copy_reviewed' => true,
+	'illustration_reviewed' => true,
+	'reviewed_by' => 'pending-shur-teacher',
+	'reviewed_at' => '2026-12-15',
+);
+$shurDoc['illustration']['reviewed'] = true;
+$shurDoc['copy']['teacher_reviewed'] = true;
+$shurApprovedTemp = sys_get_temp_dir() . '/dzn-shur-approved-' . bin2hex( random_bytes( 4 ) ) . '.php';
+file_put_contents( $shurApprovedTemp, "<?php\nreturn " . var_export( $shurDoc, true ) . ";\n" );
+$withCatalogue( $shurApprovedTemp, static function ( ?array $loaded, string $html ) use ( &$failures ): void {
+	if ( ! is_array( $loaded ) || ( $loaded['teacher_approved'] ?? false ) !== true ) { $failures[] = 'approved-shape Shur preset loads through theme loader'; return; }
+	$encoded = json_encode( $loaded, JSON_UNESCAPED_UNICODE );
+	if ( str_contains( $html, 'data-tuner-state="approved"' ) !== true || ! str_contains( $html, 'شور ـ دو، سل، دو، دو' ) ) { $failures[] = 'Shur template shows exact preset name in approved state'; }
+	foreach ( array( 'سیم سفید', 'سیم زرد', 'سیم مشتاق', 'سیم بم' ) as $label ) {
+		if ( ! str_contains( $html, $label ) ) { $failures[] = 'Shur template shows string label ' . $label; }
+	}
+	foreach ( array( 'setar-string-1', 'setar-string-2', 'setar-string-3', 'setar-string-4' ) as $unitId ) {
+		if ( substr_count( $html, 'data-tuner-select="' . $unitId . '"' ) !== 3 ) { $failures[] = 'Shur template renders peg, string and list controls for ' . $unitId; }
+		if ( substr_count( $html, 'data-unit-id="' . $unitId . '"' ) !== 3 ) { $failures[] = 'Shur template renders peg/string/list controls for ' . $unitId; }
+	}
+	foreach ( array( 'setar-peg-1', 'setar-peg-2', 'setar-peg-3', 'setar-peg-4' ) as $pegId ) {
+		if ( ! str_contains( $html, 'data-peg-id="' . $pegId . '"' ) ) { $failures[] = 'Shur template renders peg id ' . $pegId; }
+	}
+	if ( substr_count( $html, 'data-tuner-peg' ) !== 4 || substr_count( $html, 'data-tuner-string' ) !== 4 || substr_count( $html, 'data-tuner-unit-button' ) !== 4 ) { $failures[] = 'Shur template keeps four separate pegs, SVG strings and buttons'; }
+	if ( ! str_contains( $html, '261.63' ) ) { $failures[] = 'Shur template advanced target shows rounded C4 display Hz'; }
+	if ( str_contains( (string) $encoded, 'Hamed' ) || str_contains( (string) $encoded, 'owner_confirmation' ) || str_contains( (string) $encoded, 'pending-shur-teacher' ) || str_contains( (string) $encoded, 'teacher_verification_pending' ) ) { $failures[] = 'Shur browser payload omits owner/reviewer/pending metadata'; }
+} );
+unlink( $shurApprovedTemp );
+
 if ( $failures ) {
 	fwrite( STDERR, "tuner-pilot-unit failures:\n - " . implode( "\n - ", $failures ) . "\n" );
 	exit( 1 );

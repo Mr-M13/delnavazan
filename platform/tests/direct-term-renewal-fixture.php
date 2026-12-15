@@ -47,7 +47,7 @@ $submission = (new BookingRequestSubmissionService())->submitPublic(array(
     'whatsapp_number' => '',
     'privacy_notice_accepted' => true,
     'privacy_notice_version' => '2026-09-05',
-    'requested_times' => array(array('local_date' => gmdate('Y-m-d', strtotime('+14 days')), 'local_start_time' => '09:00', 'timezone' => 'UTC')),
+    'requested_times' => array(array('local_date' => gmdate('Y-m-d', time() + 14 * 86400), 'local_start_time' => '09:00', 'timezone' => 'UTC')),
 ), dzn_dt_fixture_key('request'));
 $requestId = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}booking_requests WHERE reference_code=%s", (string) $submission['request_reference']));
 dzn_dt_fixture_assert($requestId > 0, 'booking request persistence');

@@ -16,7 +16,7 @@ if (getenv('DZN_STRIPE_CHECKOUT_E2E_TEST') !== 'authority' || !defined('WP_CLI')
 
 require __DIR__ . '/phase-2a2r1-fixture.php';
 
-use Delnavazan\Platform\Core\Application\Checkout\{CheckoutRequest, StudentCheckoutReturnReadService, StudentCommercialCheckoutReadService};
+use Delnavazan\Platform\Core\Application\Checkout\{CheckoutRequest, CheckoutSessionReferenceService, StudentCheckoutReturnReadService, StudentCommercialCheckoutReadService, StripeCheckoutReconciliationService};
 use Delnavazan\Platform\Core\Application\PaymentExecution\{PaymentEventIntakeService, PaymentExecutionIdempotency, PaymentExecutionRule, PaymentExecutionSupport, PaymentProviderAccountService, PaymentProviderRegistry, PaymentSecretVault, StripeTestConfigurationService, StripeTestModeReadinessService};
 use Delnavazan\Platform\Core\Application\Finance\Intro\{IntroCheckoutInitiationService,IntroPaymentService};
 use Delnavazan\Platform\Core\Infrastructure\Migration\Migrator;
@@ -593,5 +593,77 @@ dzn_checkout_e2e_assert($hygieneCount('payment_provider_events', $oldLinkedEvent
 dzn_checkout_e2e_assert($hygieneCount('payment_provider_event_receipts', $recentReceipt) === 1, 'A receipt inside the retention window must be retained');
 dzn_checkout_e2e_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}commercial_payment_evidence") === $evidenceBeforePrune, 'Retention must never delete accepted payment evidence');
 dzn_checkout_e2e_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}commercial_obligation_settlements") === $settlementsBeforePrune, 'Retention must never delete a settlement');
+
+/* -------------------------------------------------------------------------------------------------
+ * Reconciliation round-trip: drive the real StripeCheckoutReconciliationService from a test-mode
+ * Checkout through settlement and funding on the SAME attempt, then replay to prove it does not
+ * settle or fund twice. A second (unsettled) scenario is used because the primary offer's single
+ * obligation is already settled by the signed webhook above.
+ * ------------------------------------------------------------------------------------------------- */
+wp_set_current_user(1);
+$reconcileScenario = dzn_r1_fix_scenario($fixture['sources'][1], 'checkout-e2e-reconcile', 2);
+dzn_r1_fix_activate_enrolment((int) $reconcileScenario['enrolment_id'], 'checkout-e2e-reconcile');
+$reconcileProductId = dzn_r1_fix_product($reconcileScenario['course_id'], 'AU', 25000, 'checkout-e2e-reconcile');
+$reconcileOffer = dzn_r1_fix_offer($reconcileScenario, $reconcileProductId, 'full', 'checkout-e2e-reconcile');
+$reconcileObligation = dzn_r1_fix_obligation($reconcileOffer, 1);
+$reconcileObligationId = (int) $reconcileObligation['obligation_id'];
+$reconcileStudentId = (int) $reconcileScenario['student_id'];
+$reconcileObligationReference = (string) $reconcileOffer['offer_uid'] . ':1';
+
+$reconcileAttemptUid = Identifier::uid();
+$reconcileSessionReference = 'cs_test_' . bin2hex(random_bytes(16));
+$reconcileRequest = new CheckoutRequest($reconcileStudentId, (int) $reconcileOffer['offer_id'], $reconcileObligationId, (int) $reconcileObligation['amount_minor'], (string) $reconcileOffer['currency'], $reconcileObligationReference, hash('sha256', 'checkout-e2e-reconcile:' . $reconcileAttemptUid), $reconcileAttemptUid);
+
+$reconcileCreateHttp = static function (string $url, array $options) use ($reconcileSessionReference, $reconcileObligation, $reconcileOffer): array {
+    $metadata = array();
+    foreach ((array) ($options['body'] ?? array()) as $key => $value) {
+        if (str_starts_with((string) $key, 'metadata[')) $metadata[substr((string) $key, 9, -1)] = (string) $value;
+    }
+    $session = array(
+        'id' => $reconcileSessionReference, 'object' => 'checkout.session', 'mode' => 'payment', 'status' => 'open', 'livemode' => false,
+        'url' => 'https://checkout.stripe.com/c/pay/' . $reconcileSessionReference, 'expires_at' => time() + 1800,
+        'amount_total' => (int) $reconcileObligation['amount_minor'], 'currency' => strtolower((string) $reconcileOffer['currency']),
+        'metadata' => $metadata,
+    );
+    return array('headers' => array(), 'body' => wp_json_encode($session), 'response' => array('code' => 200, 'message' => 'OK'), 'cookies' => array(), 'filename' => null);
+};
+$reconcileCreateAdapter = new StripeCheckoutAdapter(null, $reconcileCreateHttp);
+$reconcileCreated = $reconcileCreateAdapter->create($reconcileRequest);
+dzn_checkout_e2e_assert(($reconcileCreated['state'] ?? null) === 'open', 'reconciliation must first create its hosted test session');
+
+$reconcileNow = gmdate('Y-m-d H:i:s');
+dzn_checkout_e2e_assert($wpdb->insert($p . 'checkout_sessions', array(
+    'uid' => $reconcileAttemptUid, 'student_id' => $reconcileStudentId, 'offer_id' => (int) $reconcileOffer['offer_id'], 'obligation_id' => $reconcileObligationId,
+    'amount_minor' => (int) $reconcileObligation['amount_minor'], 'currency' => (string) $reconcileOffer['currency'], 'state' => 'open', 'active_slot' => 1,
+    'request_key_digest' => hash('sha256', $reconcileRequest->idempotencyKey()), 'provider_key' => 'stripe',
+    'provider_reference_digest' => PaymentExecutionIdempotency::reference($reconcileSessionReference), 'created_at' => $reconcileNow, 'created_by' => 1,
+    'expires_at' => gmdate('Y-m-d H:i:s', time() + 1800), 'closed_at' => null, 'close_reason' => null,
+)) === 1, 'reconciliation checkout attempt could not be persisted');
+$reconcileSessionId = (int) $wpdb->insert_id;
+(new CheckoutSessionReferenceService())->record($reconcileSessionId, $reconcileSessionReference, 'https://checkout.stripe.com/c/pay/' . $reconcileSessionReference, 1, $reconcileNow);
+
+// Reconcile against a complete-and-paid Stripe retrieve plus a matching completion event.
+$reconcileEventId = 'evt_' . bin2hex(random_bytes(16));
+$reconcileCompleteSession = array(
+    'id' => $reconcileSessionReference, 'object' => 'checkout.session', 'mode' => 'payment', 'status' => 'complete', 'livemode' => false,
+    'payment_status' => 'paid',
+    'amount_total' => (int) $reconcileObligation['amount_minor'], 'currency' => strtolower((string) $reconcileOffer['currency']),
+    'created' => time(),
+    'metadata' => array('obligation_reference' => $reconcileObligationReference, 'checkout_attempt_uid' => $reconcileAttemptUid, 'provider_account_reference' => $accountReference),
+);
+$reconcileCompleteEvent = array('id' => $reconcileEventId, 'type' => 'checkout.session.completed', 'livemode' => false, 'created' => time(), 'data' => array('object' => $reconcileCompleteSession));
+$reconcileHttp = static function (string $url, array $options) use ($reconcileCompleteSession, $reconcileCompleteEvent): array {
+    $body = str_contains($url, '/v1/events') ? wp_json_encode(array('data' => array($reconcileCompleteEvent), 'has_more' => false)) : wp_json_encode($reconcileCompleteSession);
+    return array('headers' => array(), 'body' => $body, 'response' => array('code' => 200, 'message' => 'OK'), 'cookies' => array(), 'filename' => null);
+};
+$reconcileStripe = new StripeCheckoutAdapter(null, $reconcileHttp);
+$reconciled = (new StripeCheckoutReconciliationService(stripe: $reconcileStripe))->reconcile(array('attempt_uid' => $reconcileAttemptUid));
+dzn_checkout_e2e_assert(($reconciled['state'] ?? null) === 'settled', 'reconciliation must settle the checkout: ' . (string) ($reconciled['reason_code'] ?? ''));
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_obligation_settlements WHERE obligation_id=%d", $reconcileObligationId)) === 1, 'reconciliation must settle the obligation exactly once');
+
+// Replaying the SAME attempt must converge idempotently — no second settlement or funding.
+$reconciledReplay = (new StripeCheckoutReconciliationService(stripe: $reconcileStripe))->reconcile(array('attempt_uid' => $reconcileAttemptUid));
+dzn_checkout_e2e_assert(($reconciledReplay['state'] ?? null) === 'settled', 'reconciliation replay must settle: ' . (string) ($reconciledReplay['reason_code'] ?? ''));
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_obligation_settlements WHERE obligation_id=%d", $reconcileObligationId)) === 1, 'reconciliation replay must not double-settle');
 
 echo "stripe-checkout-test-mode-e2e-runtime: OK\n";

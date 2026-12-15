@@ -57,10 +57,13 @@ final class TeacherInvitationController {
             $user = get_userdata( $userId ); if ( $user && get_role( 'dzn_teacher' ) ) $user->add_role( 'dzn_teacher' );
             if ( ! is_user_logged_in() ) { wp_set_current_user( $userId ); wp_set_auth_cookie( $userId, true, is_ssl() ); }
             unset( $secret, $password, $confirmation );
-            wp_safe_redirect( add_query_arg( 'teacher-view', 'onboarding', home_url( '/teacher-portal/' ) ) ); exit;
+            wp_safe_redirect( add_query_arg( array( 'teacher-view' => 'onboarding', 'welcome' => 'created' ), home_url( '/teacher-portal/' ) ) ); exit;
         } catch ( TeacherInvitationAccountMismatch $e ) {
             unset( $secret, $password, $confirmation );
             self::redirectState( 'account_mismatch' );
+        } catch ( \InvalidArgumentException $e ) {
+            unset( $secret, $password, $confirmation );
+            self::redirectState( 'invitation_invalid' );
         } catch ( \Throwable $e ) {
             unset( $secret, $password, $confirmation );
             $message = is_user_logged_in() ? 'اتصال حساب انجام نشد. کد را بررسی کنید یا با مدیر تماس بگیرید.' : 'ساخت یا اتصال حساب انجام نشد. اگر قبلاً حساب دارید، ابتدا وارد شوید و دوباره کد را ثبت کنید.';

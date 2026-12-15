@@ -189,6 +189,8 @@ jobs:
           jq -e '.post_verification.residual_rows == 0' "$RUNNER_TEMP/remove-introductory-enrolment-execute.json" >/dev/null
           jq -e '.post_verification.terms_archived == true' "$RUNNER_TEMP/remove-introductory-enrolment-execute.json" >/dev/null
           jq -e '.post_verification.lessons_archived == true' "$RUNNER_TEMP/remove-introductory-enrolment-execute.json" >/dev/null
+          jq -e '.post_verification.outside_lessons_archived == true' "$RUNNER_TEMP/remove-introductory-enrolment-execute.json" >/dev/null
+          jq -e '.post_verification.preparations_removed == true' "$RUNNER_TEMP/remove-introductory-enrolment-execute.json" >/dev/null
           jq -e '.post_verification.student_intact == true' "$RUNNER_TEMP/remove-introductory-enrolment-execute.json" >/dev/null
           jq -e '.post_verification.catalogue_unchanged == true' "$RUNNER_TEMP/remove-introductory-enrolment-execute.json" >/dev/null
           jq -e '.post_verification.admin_intact == true' "$RUNNER_TEMP/remove-introductory-enrolment-execute.json" >/dev/null

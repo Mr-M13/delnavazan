@@ -300,7 +300,13 @@ is optional strict parity. Docker is required only for the runtime suites.
   `php platform/tests/admin-dashboard-screen-unit.php` and the navigation contracts: classes,
   introductory bookings and money stay in their own workspaces instead of being repeated, and the
   introductory requests still inside a Teacher acceptance window are bundled into Needs Attention
-  with the authoritative remaining time and the number of Teachers already offered. The Academy tab
+  with the authoritative remaining time and the number of Teachers already offered. The attention
+  inbox opens with a consolidated academy-status glance — Students, Teachers, open booking requests,
+  active enrolments, open exceptions and pending Teacher onboarding — each drawn from the
+  capability-gated `AcademyDashboardReadService::counts()` and rendered as a restricted state when
+  the operator cannot open it. The retired generic WordPress dashboard widgets
+  (`AdminDashboardController`) are deleted, so the academy's status no longer duplicates the
+  console. The Academy tab
   is its own primary area immediately after Overview and the joined introduction and enrolment
   ledger: it places every introduction in exactly one section, and removes a converted introduction
   from the introduction ledger so the Enrolments section owns it. Booked introductions expose three

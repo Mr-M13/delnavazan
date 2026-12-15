@@ -560,6 +560,17 @@ body.dzn-admin-page .nav-tab-active:hover {
   color: var(--dzn-muted);
 }
 
+/* Academy-status glance band that opens the attention inbox. */
+.dzn-snapshot-band {
+  margin-block-end: 16px;
+  padding-block-end: 6px;
+  border-block-end: 1px solid var(--dzn-border);
+}
+
+.dzn-snapshot-band .dzn-kpi-grid {
+  margin-block-start: 10px;
+}
+
 .dzn-panel {
   margin-block-start: 18px;
   padding: 18px;

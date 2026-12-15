@@ -332,7 +332,7 @@ $fail($afterB['duration_ms'] === 90000, 'B interruption must not rewrite A durat
 $fail($afterB['last_success_at'] !== null, 'A historical success must remain visible with the B failure');
 $fail($afterB['active_run_count'] === 0 && $afterB['consecutive_failures'] === 1, 'All overlapping runs must finalize cleanly');
 
-/* Overlap completion order 1: B completes first, then A; final duration belongs to A. */
+/* Overlap completion order 1: B (newer) completes first, then A (older) finishes late. */
 $reset($now - 1000);
 $scheduleRequired($now);
 $tokenA = WorkerHealthService::begin($postHook, $now - 100);
@@ -343,7 +343,8 @@ $fail($afterB['state'] === 'running' && $afterB['active_run_count'] === 1 && $af
 WorkerHealthService::complete($postHook, $tokenA, $now);
 $afterBoth = $rowFor($postHook, $now);
 $fail($afterBoth['state'] === 'healthy' && $afterBoth['active_run_count'] === 0, 'After both completions the worker must be healthy');
-$fail($afterBoth['duration_ms'] === 100000, 'Last completion duration must use the finalizing invocation start');
+$fail($afterBoth['duration_ms'] === 30000 && $afterBoth['last_success_at'] === gmdate('Y-m-d H:i:s', $now - 20), 'Newer invocation B must remain current health and duration');
+$fail($afterBoth['late_completions'] === 1 && $afterBoth['last_late_completion_outcome'] === 'success' && $afterBoth['last_late_completion_duration_ms'] === 100000, 'Older late completion must be retained separately as late evidence');
 
 /* Overlap completion order 2: A completes first, then B; final duration belongs to B. */
 $reset($now - 1000);
@@ -357,7 +358,7 @@ WorkerHealthService::complete($postHook, $tokenB, $now);
 $afterBoth = $rowFor($postHook, $now);
 $fail($afterBoth['state'] === 'healthy' && $afterBoth['duration_ms'] === 50000 && $afterBoth['last_success_at'] === gmdate('Y-m-d H:i:s', $now), 'B completion must leave healthy state with B duration');
 
-/* Overlap interruption while A remains active: state stays running, B failure retained, then A recovers. */
+/* Overlap interruption by newer B determines current health; older A success is late evidence only. */
 $reset($now - 1000);
 $scheduleRequired($now);
 $tokenA = WorkerHealthService::begin($postHook, $now - 100);
@@ -367,7 +368,32 @@ $whileRunning = $rowFor($postHook, $now - 30);
 $fail($whileRunning['state'] === 'running' && $whileRunning['active_run_count'] === 1 && $whileRunning['last_failure_at'] !== null, 'Interrupting one overlapping run must keep the other running with failure retained');
 WorkerHealthService::complete($postHook, $tokenA, $now);
 $afterRecovery = $rowFor($postHook, $now);
-$fail($afterRecovery['state'] === 'healthy' && $afterRecovery['last_failure_at'] !== null && $afterRecovery['last_failure_error_code'] === 'worker_interrupted', 'Later success must retain historical failure evidence');
+$fail($afterRecovery['state'] === 'failed' && $afterRecovery['last_failure_error_code'] === 'worker_interrupted' && $afterRecovery['last_error_code'] === 'worker_interrupted', 'Newer interrupted invocation must remain current health');
+$fail($afterRecovery['last_success_at'] === null && $afterRecovery['consecutive_failures'] === 1 && $afterRecovery['late_completions'] === 1 && $afterRecovery['last_late_completion_outcome'] === 'success', 'Older success must be retained as late evidence without clearing newer failure');
+
+/* A starts, B starts and fails, then A succeeds before timeout: newer B failure remains current. */
+$reset($now - 1000);
+$scheduleRequired($now);
+$tokenA = WorkerHealthService::begin($postHook, $now - 100);
+add_action($postHook, static function (): void { do_action('dzn_post_intro_activation_failed', 'RuntimeException'); }, 10, 0);
+do_action($postHook);
+unset($GLOBALS['dzn_w_health_actions'][$postHook][10]);
+WorkerHealthService::complete($postHook, $tokenA, $now + 5);
+$beforeTimeout = $rowFor($postHook, $now + 5);
+$fail($beforeTimeout['state'] === 'failed' && $beforeTimeout['consecutive_failures'] === 1 && $beforeTimeout['last_error_code'] === 'dzn_post_intro_activation_failed' && $beforeTimeout['last_success_at'] === null, 'Older success before timeout must not clear newer failure or reset the streak');
+$fail($beforeTimeout['late_completions'] === 1 && $beforeTimeout['last_late_completion_outcome'] === 'success' && $beforeTimeout['last_late_completion_at'] === gmdate('Y-m-d H:i:s', $now + 5) && $beforeTimeout['last_late_completion_duration_ms'] > 0, 'Older pre-timeout success must be preserved separately as late completion evidence');
+
+/* A times out, B succeeds, then A shutdown callback runs: newer B success remains current. */
+$reset($now - 1000);
+$scheduleRequired($now);
+$tokenA = WorkerHealthService::begin($postHook, $now - 1000);
+do_action($postHook);
+$afterB = $rowFor($postHook, $now + 1);
+$fail($afterB['state'] === 'healthy' && $afterB['active_run_count'] === 0 && $afterB['timed_out_run_count'] === 1 && $afterB['last_failure_error_code'] === 'worker_abandoned', 'Newer successful run must recover health while retaining timed-out evidence');
+WorkerHealthService::interrupted($postHook, $tokenA, $now + 5);
+$afterOlderShutdown = $rowFor($postHook, $now + 5);
+$fail($afterOlderShutdown['state'] === 'healthy' && $afterOlderShutdown['last_success_at'] === $afterB['last_success_at'] && $afterOlderShutdown['consecutive_failures'] === 0 && $afterOlderShutdown['last_error_code'] === '', 'Older shutdown callback must not flip newer recovered worker to failed');
+$fail($afterOlderShutdown['timed_out_run_count'] === 0 && $afterOlderShutdown['late_interruptions'] === 1 && $afterOlderShutdown['last_late_interruption_at'] === gmdate('Y-m-d H:i:s', $now + 5) && $afterOlderShutdown['last_late_interruption_error_code'] === 'worker_interrupted', 'Older interruption must be preserved separately as late interruption evidence');
 
 /* Controlled failure signals: the real LessonRescheduleWorker catches both dispatch failures and returns normally. */
 $reset($now - 1000);

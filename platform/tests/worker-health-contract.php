@@ -85,7 +85,7 @@ foreach ($definitions as $definition) {
 }
 
 /* Overlap/finalization, failure signals, locking and bounded pending probes are required. */
-foreach (array('active_runs', 'last_callback_completed_at', 'last_worker_outcome', 'recordSignal', 'GET_LOCK', 'RELEASE_LOCK', 'reconcileAbandoned', 'worker_abandoned', 'MAX_ACTIVE_RUNS', 'worker_active_run_bound', 'worker_outcome_unknown', 'timed_out_runs', 'MAX_TIMED_OUT_RUNS', 'noop_code', 'dzn_monthly_statement_draft_noop', 'last_outcome_started_at', 'late_completions', 'notoptions') as $needle) {
+foreach (array('active_runs', 'last_callback_completed_at', 'last_worker_outcome', 'recordSignal', 'GET_LOCK', 'RELEASE_LOCK', 'reconcileAbandoned', 'worker_abandoned', 'MAX_ACTIVE_RUNS', 'worker_active_run_bound', 'worker_outcome_unknown', 'timed_out_runs', 'MAX_TIMED_OUT_RUNS', 'noop_code', 'dzn_monthly_statement_draft_noop', 'last_outcome_started_at', 'late_completions', 'late_interruptions', 'notoptions') as $needle) {
     $fail(str_contains($service, $needle), 'Worker health must implement concurrency/outcome evidence: ' . $needle);
 }
 $fail(str_contains($service, 'dzn_lesson_reschedule_notification_failed') && str_contains($service, 'dzn_lesson_reschedule_calendar_failed'), 'Lesson reschedule failure signals must be wired');

@@ -179,14 +179,12 @@ final class WorkerHealthService {
             if ($read['corrupt']) return;
             $record = self::reconcileAbandoned($read['record'], $now, $token);
             $run = null;
-            $fromTimedOut = false;
             if (isset($record['active_runs'][$token])) {
                 $run = $record['active_runs'][$token];
                 unset($record['active_runs'][$token]);
             } elseif (isset($record['timed_out_runs'][$token])) {
                 $run = $record['timed_out_runs'][$token];
                 unset($record['timed_out_runs'][$token]);
-                $fromTimedOut = true;
             }
             if (!is_array($run)) return;
             $startedAt = (int) $run['started_at'];
@@ -201,11 +199,7 @@ final class WorkerHealthService {
             elseif (self::requiresExplicitOutcome($hook) && !$successSeen) { $outcome = 'unknown'; $code = 'worker_outcome_unknown'; }
             else { $outcome = 'success'; $code = ''; }
             $record['callback_completions']++;
-            $currentOutcome = (string) ($record['last_outcome'] ?? '');
-            $lateOlderRun = $fromTimedOut
-                && $startedAt < (int) ($record['last_outcome_started_at'] ?? 0)
-                && in_array($currentOutcome, array('failed', 'interrupted', 'skipped', 'unknown'), true);
-            if ($lateOlderRun) {
+            if ($startedAt < (int) ($record['last_outcome_started_at'] ?? 0)) {
                 $record['late_completions'] = (int) ($record['late_completions'] ?? 0) + 1;
                 $record['last_late_completion_at'] = $now;
                 $record['last_late_completion_outcome'] = $outcome;
@@ -268,7 +262,10 @@ final class WorkerHealthService {
             } else {
                 return;
             }
-            if ($timedOut && $startedAt < (int) ($record['last_outcome_started_at'] ?? 0) && in_array((string) ($record['last_outcome'] ?? ''), array('failed', 'interrupted', 'skipped', 'unknown'), true)) {
+            if ($startedAt < (int) ($record['last_outcome_started_at'] ?? 0)) {
+                $record['late_interruptions'] = (int) ($record['late_interruptions'] ?? 0) + 1;
+                $record['last_late_interruption_at'] = $now;
+                $record['last_late_interruption_error_code'] = 'worker_interrupted';
                 self::writeRecord($hook, $record);
                 return;
             }
@@ -364,6 +361,9 @@ final class WorkerHealthService {
                 'last_late_completion_outcome' => (string) ($record['last_late_completion_outcome'] ?? ''),
                 'last_late_completion_duration_ms' => (int) ($record['last_late_completion_duration_ms'] ?? 0),
                 'last_late_completion_error_code' => (string) ($record['last_late_completion_error_code'] ?? ''),
+                'late_interruptions' => (int) ($record['late_interruptions'] ?? 0),
+                'last_late_interruption_at' => self::date((int) ($record['last_late_interruption_at'] ?? 0)),
+                'last_late_interruption_error_code' => (string) ($record['last_late_interruption_error_code'] ?? ''),
                 'state' => $evaluated[0],
                 'detail' => $evaluated[1],
                 'pending_applicable' => $pendingApplicable,
@@ -476,6 +476,9 @@ final class WorkerHealthService {
             'last_late_completion_outcome' => '',
             'last_late_completion_duration_ms' => 0,
             'last_late_completion_error_code' => '',
+            'late_interruptions' => 0,
+            'last_late_interruption_at' => 0,
+            'last_late_interruption_error_code' => '',
             'active_runs' => array(),
             'timed_out_runs' => array(),
         );
@@ -517,6 +520,9 @@ final class WorkerHealthService {
                 'last_late_completion_outcome' => in_array((string) ($raw['last_late_completion_outcome'] ?? ''), $validOutcomes, true) ? (string) $raw['last_late_completion_outcome'] : '',
                 'last_late_completion_duration_ms' => max(0, (int) ($raw['last_late_completion_duration_ms'] ?? 0)),
                 'last_late_completion_error_code' => self::safeCode((string) ($raw['last_late_completion_error_code'] ?? '')),
+                'late_interruptions' => max(0, (int) ($raw['late_interruptions'] ?? 0)),
+                'last_late_interruption_at' => max(0, (int) ($raw['last_late_interruption_at'] ?? 0)),
+                'last_late_interruption_error_code' => self::safeCode((string) ($raw['last_late_interruption_error_code'] ?? '')),
                 'active_runs' => $activeRuns,
                 'timed_out_runs' => $timedOutRuns,
             ),

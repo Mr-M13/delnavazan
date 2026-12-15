@@ -1171,8 +1171,9 @@ dzn_snapshot_assert(!empty($failedBulk[$r29]['recorded']) && empty($failedBulk[$
 
 class DznSnapshotInterleavingRecordingService extends \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetRecordingService {
     protected function beforePointerUpdate(object $classroom): void {
-        global $wpdb, $p;
-        $wpdb->query($wpdb->prepare("UPDATE {$p}meet_classrooms SET version=version+1 WHERE id=%d", (int) $classroom->id));
+        global $wpdb;
+        $table = $wpdb->prefix . 'dzn_meet_classrooms';
+        $wpdb->query($wpdb->prepare("UPDATE {$table} SET version=version+1 WHERE id=%d", (int) $classroom->id));
     }
 }
 // A reschedule that commits during publication must leave neither a conference row nor a pointer.

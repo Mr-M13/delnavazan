@@ -11,16 +11,16 @@ the live site before any delivery channel is switched on.
 
 | Measure | Value |
 |---|---|
-| Notification events | 25 |
-| Supported event/channel combinations | 66 |
-| Required event/channel/language templates | 132 |
-| Templates present and valid | 132 |
+| Notification events | 27 |
+| Supported event/channel combinations | 72 |
+| Required event/channel/language templates | 144 |
+| Templates present and valid | 144 |
 | Templates missing | 0 |
 | Templates invalid | 0 |
 | Missing translations | 0 |
 | Unpublished canonical templates | live check |
 | Events offering WhatsApp without a registry mapping | 0 |
-| Unsupported event/channel routes | 34 |
+| Unsupported event/channel routes | 36 |
 | Events with no registered producer class | 0 |
 
 ## 2. Distribution
@@ -28,16 +28,16 @@ the live site before any delivery channel is switched on.
 | Dimension | Value | Events |
 |---|---|---|
 | Category | lesson | 7 |
-| Category | booking | 10 |
+| Category | booking | 12 |
 | Category | payment | 8 |
 | Recipient | admin | 4 |
 | Recipient | teacher | 6 |
-| Recipient | student | 15 |
-| Channel | website | 25 |
-| Channel | email | 25 |
+| Recipient | student | 17 |
+| Channel | website | 27 |
+| Channel | email | 27 |
 | Channel | sms | 6 |
-| Channel | whatsapp | 10 |
-| Implementation | implemented | 25 |
+| Channel | whatsapp | 12 |
+| Implementation | implemented | 27 |
 | Implementation | partial | 0 |
 | Implementation | declared | 0 |
 
@@ -51,10 +51,12 @@ the live site before any delivery channel is switched on.
 | `booking.confirmed.student` | Intro Lesson Confirmed | student | booking | queue | implemented | website, email, whatsapp | complete (fa + en) | WhatsApp: registry entry, approval unverified; Email: shell provider | — |
 | `booking.intro_reminder.student` | Intro Class Reminder | student | booking | queue | implemented | website, email, whatsapp | complete (fa + en) | WhatsApp: registry entry, approval unverified; Email: shell provider | — |
 | `booking.new.teacher` | New Booking for Teacher | teacher | booking | queue | implemented | website, email, sms | complete (fa + en) | SMS: Teacher · new booking request (approved SMS.ir template); Email: shell provider | — |
+| `booking.no_match.student` | No Teacher Match | student | booking | queue | implemented | website, email, whatsapp | complete (fa + en) | WhatsApp: registry entry, approval unverified; Email: shell provider | — |
 | `booking.payment_unreconciled.admin` | Intro Payment Captured After Closure | admin | booking | queue | implemented | website, email | complete (fa + en) | Email: shell provider | — |
 | `booking.referral.admin` | Intro Booking Needs Coordination | admin | booking | queue | implemented | website, email | complete (fa + en) | Email: shell provider | — |
 | `booking.rescheduled.student` | Intro Lesson Rescheduled | student | booking | queue | implemented | website, email | complete (fa + en) | Email: shell provider | — |
 | `booking.submitted.admin` | New Intro Booking Received | admin | booking | queue | implemented | website, email, whatsapp | complete (fa + en) | WhatsApp: registry entry, approval unverified; Email: shell provider | — |
+| `booking.waiting_list_match_found.student` | Waiting List Match Found | student | booking | queue | implemented | website, email, whatsapp | complete (fa + en) | WhatsApp: registry entry, approval unverified; Email: shell provider | — |
 | `direct_term.payment_link.student` | Direct-Term Payment Link | student | payment | queue | implemented | website, email | complete (fa + en) | Email: shell provider | — |
 | `lesson.cancelled.student` | Class Cancelled | student | lesson | queue | implemented | website, email | complete (fa + en) | Email: shell provider | — |
 | `lesson.cancelled.teacher` | Class Cancelled | teacher | lesson | queue | implemented | website, email, sms | complete (fa + en) | SMS: Teacher · class cancelled (approved SMS.ir template); Email: shell provider | — |
@@ -99,6 +101,10 @@ exactly one APPROVED Utility row whose variable order matches the local contract
 | `dzn_term_expired_v1` | `renewal.term_lapsed.student` | student | name, course, portal_url |
 | `dzn_admin_new_intro_v1` | `booking.submitted.admin` | admin | learner_name, course, requested_time, booking_reference, queue_url |
 | `dzn_admin_new_intro_v1` | `booking.submitted.admin` | admin | learner_name, course, requested_time, booking_reference, queue_url |
+| `dzn_no_teacher_match_v1` | `booking.no_match.student` | student | name, course, when, portal_url |
+| `dzn_no_teacher_match_v1` | `booking.no_match.student` | student | name, course, when, portal_url |
+| `dzn_teacher_match_found_v1` | `booking.waiting_list_match_found.student` | student | name, course, teacher, when, portal_url |
+| `dzn_teacher_match_found_v1` | `booking.waiting_list_match_found.student` | student | name, course, teacher, when, portal_url |
 
 Events offering WhatsApp with no registry entry (0): none.
 

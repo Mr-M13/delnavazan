@@ -502,6 +502,106 @@
       "review_state": "reviewed",
       "reviewed_at": "2026-12-10",
       "audience": "admin"
+    },
+    {
+      "name": "dzn_no_teacher_match_v1",
+      "event_key": "booking.no_match.student",
+      "locale": "fa-IR",
+      "language": "fa",
+      "category": "UTILITY",
+      "variable_order": [
+        "name",
+        "course",
+        "when",
+        "portal_url"
+      ],
+      "body": "درود {{1}}، برای کلاس آشنایی «{{2}}» در {{3}} هنوز مدرس مناسبی پیدا نشده است.\nدرخواست شما حفظ شده و به محض پیدا شدن مدرس با شما هماهنگ می‌کنیم.\nجزئیات در حساب کاربری: {{4}}\nدلنوازان",
+      "samples": {
+        "name": "باران",
+        "course": "تار",
+        "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰ به وقت تهران",
+        "portal_url": "https://delnavazan.com/student-portal/"
+      },
+      "copy_owner": "Delnavazan Academy",
+      "review_state": "reviewed",
+      "reviewed_at": "2026-12-10",
+      "audience": "student"
+    },
+    {
+      "name": "dzn_no_teacher_match_v1",
+      "event_key": "booking.no_match.student",
+      "locale": "en",
+      "language": "en",
+      "category": "UTILITY",
+      "variable_order": [
+        "name",
+        "course",
+        "when",
+        "portal_url"
+      ],
+      "body": "Hello {{1}}, we could not find a teacher matching your {{2}} introduction request for {{3}} yet. Your request is kept, and we will contact you as soon as a teacher is available. Details: {{4}} — Delnavazan",
+      "samples": {
+        "name": "Baran",
+        "course": "Setar",
+        "when": "Saturday 1 November 2026 at 17:00 Tehran time",
+        "portal_url": "https://delnavazan.com/student-portal/"
+      },
+      "copy_owner": "Delnavazan Academy",
+      "review_state": "reviewed",
+      "reviewed_at": "2026-12-10",
+      "audience": "student"
+    },
+    {
+      "name": "dzn_teacher_match_found_v1",
+      "event_key": "booking.waiting_list_match_found.student",
+      "locale": "fa-IR",
+      "language": "fa",
+      "category": "UTILITY",
+      "variable_order": [
+        "name",
+        "course",
+        "teacher",
+        "when",
+        "portal_url"
+      ],
+      "body": "درود {{1}}، مدرس مناسبی برای کلاس آشنایی «{{2}}» شما پیدا شد.\nپیشنهاد ما: {{4}} با {{3}}.\nاگر زمان دیگری را ترجیح می‌دهید، به ما اطلاع دهید تا هماهنگ کنیم.\nجزئیات: {{5}}\nدلنوازان",
+      "samples": {
+        "name": "باران",
+        "course": "تار",
+        "teacher": "ندا",
+        "when": "شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰ به وقت تهران",
+        "portal_url": "https://delnavazan.com/student-portal/"
+      },
+      "copy_owner": "Delnavazan Academy",
+      "review_state": "reviewed",
+      "reviewed_at": "2026-12-10",
+      "audience": "student"
+    },
+    {
+      "name": "dzn_teacher_match_found_v1",
+      "event_key": "booking.waiting_list_match_found.student",
+      "locale": "en",
+      "language": "en",
+      "category": "UTILITY",
+      "variable_order": [
+        "name",
+        "course",
+        "teacher",
+        "when",
+        "portal_url"
+      ],
+      "body": "Hello {{1}}, we found a teacher for your {{2}} introduction class. Proposed: {{4}} with {{3}}. If you prefer a different time, let us know and we will arrange it. Account: {{5}} — Delnavazan",
+      "samples": {
+        "name": "Baran",
+        "course": "Setar",
+        "teacher": "Neda",
+        "when": "Saturday 1 November 2026 at 17:00 Tehran time",
+        "portal_url": "https://delnavazan.com/student-portal/"
+      },
+      "copy_owner": "Delnavazan Academy",
+      "review_state": "reviewed",
+      "reviewed_at": "2026-12-10",
+      "audience": "student"
     }
   ]
 }

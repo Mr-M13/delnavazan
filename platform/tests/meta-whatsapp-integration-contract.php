@@ -37,7 +37,7 @@ $fail('the canonical router resolves SMS default to SMS.ir',str_contains($router
 $fail('SMS routing is SMS.ir or Off only',str_contains($routing,"'iran'=>'sms_ir'")&&str_contains($routing,"'international'=>'sms_ir'")&&!str_contains($routing,"'telnyx'=>")&&str_contains($routing,"array('sms_ir','off')"));
 $fail('the catalogue owns a closed WhatsApp allowlist',str_contains($catalogue,'function whatsappAllowed')&&str_contains($catalogue,'MetaWhatsAppTemplateRegistry::allowlisted'));
 $fail('channel policy refuses WhatsApp outside the allowlist',str_contains($policy,'whatsappAllowed')&&str_contains($policy,"'whatsapp'"));
-$fail('the Meta registry is exactly the reviewed ten events',str_contains($registry,'private const EVENTS=array(')&&substr_count($registry,".student'=>array(")>=9&&str_contains($registry,"'booking.submitted.admin'=>array("));
+$fail('the Meta registry is exactly the reviewed twelve events',str_contains($registry,'private const EVENTS=array(')&&substr_count($registry,".student'=>array(")>=11&&str_contains($registry,"'booking.submitted.admin'=>array("));
 $fail('the Meta registry has positional variable orders',str_contains($registry,'variable_order')&&str_contains($registry,'function definitions'));
 $fail('Meta approval is external evidence, not a local mapping',str_contains($authority,'OPTION=')&&str_contains($authority,'MAPPED')&&str_contains($authority,"'APPROVED'")&&str_contains($authority,'CONTRACT_MISMATCH'));
 $fail('Meta configuration is Meta-only and version-safe',str_contains($configuration,'graph_api_version')&&str_contains($configuration,'preg_match')&&!str_contains($configuration,'telnyx')&&!str_contains($configuration,'TELNYX'));
@@ -79,8 +79,8 @@ $fail('the webhook challenge accepts a provider numeric token',MetaWebhookChalle
 $fail('the webhook challenge accepts a token at the byte cap',MetaWebhookChallenge::valid(str_repeat('a',256)));
 $fail('the webhook challenge rejects empty, overlong, control, invalid UTF-8 and non-string values',!MetaWebhookChallenge::valid('')&&!MetaWebhookChallenge::valid(str_repeat('a',257))&&!MetaWebhookChallenge::valid("a\nb")&&!MetaWebhookChallenge::valid("\xC3\x28")&&!MetaWebhookChallenge::valid(null)&&!MetaWebhookChallenge::valid(array('x')));
 $allow=MetaWhatsAppTemplateRegistry::allowlist();
-if(count($allow)!==10)throw new RuntimeException('Meta WhatsApp integration contract failed: the allowlist must contain exactly ten events');
-foreach(array('booking.confirmed.student','booking.intro_reminder.student','post_intro.invitation.student','post_intro.survey.student','lesson.reminder.student','renewal.reminder_14d.student','renewal.reminder_7d.student','renewal.reminder_due.student','renewal.term_lapsed.student','booking.submitted.admin') as $eventKey){
+if(count($allow)!==12)throw new RuntimeException('Meta WhatsApp integration contract failed: the allowlist must contain exactly twelve events');
+foreach(array('booking.confirmed.student','booking.intro_reminder.student','post_intro.invitation.student','post_intro.survey.student','lesson.reminder.student','renewal.reminder_14d.student','renewal.reminder_7d.student','renewal.reminder_due.student','renewal.term_lapsed.student','booking.submitted.admin','booking.no_match.student','booking.waiting_list_match_found.student') as $eventKey){
     if(!in_array($eventKey,$allow,true))throw new RuntimeException('Meta WhatsApp integration contract failed: missing allowlisted event '.$eventKey);
     $declared=NotificationCatalogue::variables($eventKey);
     $order=MetaWhatsAppTemplateRegistry::variableOrder($eventKey);
@@ -102,7 +102,7 @@ $manifest=json_decode((string)file_get_contents($repo.'/deployment/notifications
 $fail('the reviewed Meta template manifest exists',is_array($manifest)&&is_array($manifest['templates']??null));
 $fail('manifest provider is Meta Cloud API',(string)($manifest['provider']??'')==='meta_whatsapp_cloud');
 $fail('manifest graph version is pinned',(string)($manifest['graph_api_version']??'')==='v23.0');
-$fail('manifest contains every reviewed locale contract',count((array)$manifest['templates'])===20);
+$fail('manifest contains every reviewed locale contract',count((array)$manifest['templates'])===24);
 $seen=array();
 foreach((array)$manifest['templates'] as $template){
     $name=(string)($template['name']??'');$eventKey=(string)($template['event_key']??'');$locale=(string)($template['locale']??'');$language=(string)($template['language']??'');

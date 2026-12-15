@@ -135,6 +135,8 @@ final class AcademyTabController {
         $canCancel = AcademyIntroCommandService::canCancel();
         $canOverride = AcademyIntroCommandService::canOverride();
         $canManualMatch = AcademyIntroCommandService::canManualMatch();
+        $canRetire = AcademyIntroCommandService::canRetire();
+        $canReactivate = AcademyIntroCommandService::canReactivate();
         $introSort = AcademyTableSort::normalise($_GET['intro_sort'] ?? '', $_GET['intro_dir'] ?? '', AcademyTableSort::INTRO_COLUMNS);
         $coordinationSort = AcademyTableSort::normalise($_GET['coordination_sort'] ?? '', $_GET['coordination_dir'] ?? '', AcademyTableSort::COORDINATION_COLUMNS);
         $enrolmentSort = AcademyTableSort::normalise($_GET['enrolment_sort'] ?? '', $_GET['enrolment_dir'] ?? '', AcademyTableSort::ENROLMENT_COLUMNS);
@@ -198,7 +200,9 @@ final class AcademyTabController {
             $quickActions,
             array('intro' => $introSort, 'coordination' => $coordinationSort, 'enrolment' => $enrolmentSort),
             $canManualMatch,
-            $enrolmentHealth
+            $enrolmentHealth,
+            $canRetire,
+            $canReactivate
         );
     }
 
@@ -342,6 +346,27 @@ final class AcademyTabController {
                     sanitize_textarea_field((string) ($_POST['staff_reason'] ?? '')),
                     sanitize_key((string) ($_POST['override_reason'] ?? ''))
                 );
+            } elseif (in_array($operation, array('retire_intro', 'reactivate_intro', 'confirm_booking_intro'), true)) {
+                if ($requestId < 1) {
+                    self::redirect('Choose a coordination or waiting-list request first.');
+                }
+                if ($operation === 'retire_intro') {
+                    $result = $commands->retire($requestId, 'admin_retired', wp_generate_uuid4());
+                } elseif ($operation === 'reactivate_intro') {
+                    $result = $commands->reactivate($requestId, wp_generate_uuid4());
+                } else {
+                    $result = $commands->confirmBooking(
+                        $requestId,
+                        absint($_POST['teacher_id'] ?? 0),
+                        sanitize_key((string) ($_POST['agreement_channel'] ?? '')),
+                        sanitize_text_field((string) ($_POST['agreement_reference'] ?? '')),
+                        sanitize_text_field((string) ($_POST['agreement_at'] ?? '')),
+                        sanitize_textarea_field((string) ($_POST['staff_reason'] ?? '')),
+                        sanitize_key((string) ($_POST['override_reason'] ?? '')),
+                        sanitize_text_field((string) ($_POST['local_date'] ?? '')),
+                        sanitize_text_field((string) ($_POST['local_time'] ?? ''))
+                    );
+                }
             } else {
                 if ($requestId < 1) {
                     self::redirect('Choose a booked introduction first.');

@@ -1,39 +1,39 @@
 {
-    "generated_at": "2026-12-15T07:30:52+00:00",
+    "generated_at": "2026-12-15T17:44:06+00:00",
     "catalogue_version": "2026-12-15",
     "source": "platform/src/Integrations/Notifications/NotificationCatalogue.php + MetaWhatsAppTemplateRegistry.php",
     "scope": "Repository source of truth. Published versions, prepared drafts and Meta approval rows are live WordPress data and are listed under live_checks_outstanding.",
     "totals": {
-        "events": 25,
-        "supported_event_channel_combinations": 66,
-        "required_templates": 132,
-        "existing_valid_templates": 132,
+        "events": 27,
+        "supported_event_channel_combinations": 72,
+        "required_templates": 144,
+        "existing_valid_templates": 144,
         "missing_templates": 0,
         "invalid_templates": 0,
         "missing_translations": 0,
         "unpublished_canonical_templates": "live_check_required",
         "missing_provider_mappings": 0,
-        "unsupported_routes": 34,
+        "unsupported_routes": 36,
         "events_without_registered_producer": 0
     },
     "by_category": {
         "lesson": 7,
-        "booking": 10,
+        "booking": 12,
         "payment": 8
     },
     "by_recipient": {
         "admin": 4,
         "teacher": 6,
-        "student": 15
+        "student": 17
     },
     "events_per_channel": {
-        "website": 25,
-        "email": 25,
+        "website": 27,
+        "email": 27,
         "sms": 6,
-        "whatsapp": 10
+        "whatsapp": 12
     },
     "implementation": {
-        "implemented": 25,
+        "implemented": 27,
         "partial": 0,
         "declared": 0
     },
@@ -265,6 +265,52 @@
                 "booking_reference",
                 "queue_url"
             ]
+        },
+        {
+            "provider_template": "dzn_no_teacher_match_v1",
+            "event_key": "booking.no_match.student",
+            "audience": "student",
+            "variable_order": [
+                "name",
+                "course",
+                "when",
+                "portal_url"
+            ]
+        },
+        {
+            "provider_template": "dzn_no_teacher_match_v1",
+            "event_key": "booking.no_match.student",
+            "audience": "student",
+            "variable_order": [
+                "name",
+                "course",
+                "when",
+                "portal_url"
+            ]
+        },
+        {
+            "provider_template": "dzn_teacher_match_found_v1",
+            "event_key": "booking.waiting_list_match_found.student",
+            "audience": "student",
+            "variable_order": [
+                "name",
+                "course",
+                "teacher",
+                "when",
+                "portal_url"
+            ]
+        },
+        {
+            "provider_template": "dzn_teacher_match_found_v1",
+            "event_key": "booking.waiting_list_match_found.student",
+            "audience": "student",
+            "variable_order": [
+                "name",
+                "course",
+                "teacher",
+                "when",
+                "portal_url"
+            ]
         }
     ],
     "sms_registry": [
@@ -362,6 +408,7 @@
         "booking.confirmed.student.sms",
         "booking.intro_reminder.student.sms",
         "booking.new.teacher.whatsapp",
+        "booking.no_match.student.sms",
         "booking.payment_unreconciled.admin.whatsapp",
         "booking.payment_unreconciled.admin.sms",
         "booking.referral.admin.whatsapp",
@@ -369,6 +416,7 @@
         "booking.rescheduled.student.whatsapp",
         "booking.rescheduled.student.sms",
         "booking.submitted.admin.sms",
+        "booking.waiting_list_match_found.student.sms",
         "direct_term.payment_link.student.whatsapp",
         "direct_term.payment_link.student.sms",
         "lesson.cancelled.student.whatsapp",
@@ -718,6 +766,62 @@
             }
         },
         {
+            "event_key": "booking.no_match.student",
+            "notification": "No Teacher Match",
+            "category": "booking",
+            "task": "enrolment_booking",
+            "recipient": "student",
+            "producer": "BookingNoMatchWhatsAppWorker",
+            "producer_registered": true,
+            "producer_class_found": true,
+            "implementation": "implemented",
+            "delivery_authority": "queue",
+            "channels": [
+                "website",
+                "email",
+                "whatsapp"
+            ],
+            "review_outstanding": [],
+            "templates": {
+                "website.fa-IR": {
+                    "template_key": "booking.no_match.student.website.fa-IR",
+                    "status": "present",
+                    "errors": []
+                },
+                "website.en": {
+                    "template_key": "booking.no_match.student.website.en",
+                    "status": "present",
+                    "errors": []
+                },
+                "email.fa-IR": {
+                    "template_key": "booking.no_match.student.email.fa-IR",
+                    "status": "present",
+                    "errors": []
+                },
+                "email.en": {
+                    "template_key": "booking.no_match.student.email.en",
+                    "status": "present",
+                    "errors": []
+                },
+                "whatsapp.fa-IR": {
+                    "template_key": "booking.no_match.student.whatsapp.fa-IR",
+                    "status": "present",
+                    "errors": []
+                },
+                "whatsapp.en": {
+                    "template_key": "booking.no_match.student.whatsapp.en",
+                    "status": "present",
+                    "errors": []
+                }
+            },
+            "provider": {
+                "whatsapp_registry_name": "dzn_no_teacher_match_v1",
+                "whatsapp_state": "registry_present_discovery_unverified",
+                "sms_registry_key": null,
+                "sms_state": "unsupported"
+            }
+        },
+        {
             "event_key": "booking.payment_unreconciled.admin",
             "notification": "Intro Payment Captured After Closure",
             "category": "booking",
@@ -903,6 +1007,62 @@
             },
             "provider": {
                 "whatsapp_registry_name": "dzn_admin_new_intro_v1",
+                "whatsapp_state": "registry_present_discovery_unverified",
+                "sms_registry_key": null,
+                "sms_state": "unsupported"
+            }
+        },
+        {
+            "event_key": "booking.waiting_list_match_found.student",
+            "notification": "Waiting List Match Found",
+            "category": "booking",
+            "task": "enrolment_booking",
+            "recipient": "student",
+            "producer": "AcademyTabView",
+            "producer_registered": true,
+            "producer_class_found": true,
+            "implementation": "implemented",
+            "delivery_authority": "queue",
+            "channels": [
+                "website",
+                "email",
+                "whatsapp"
+            ],
+            "review_outstanding": [],
+            "templates": {
+                "website.fa-IR": {
+                    "template_key": "booking.waiting_list_match_found.student.website.fa-IR",
+                    "status": "present",
+                    "errors": []
+                },
+                "website.en": {
+                    "template_key": "booking.waiting_list_match_found.student.website.en",
+                    "status": "present",
+                    "errors": []
+                },
+                "email.fa-IR": {
+                    "template_key": "booking.waiting_list_match_found.student.email.fa-IR",
+                    "status": "present",
+                    "errors": []
+                },
+                "email.en": {
+                    "template_key": "booking.waiting_list_match_found.student.email.en",
+                    "status": "present",
+                    "errors": []
+                },
+                "whatsapp.fa-IR": {
+                    "template_key": "booking.waiting_list_match_found.student.whatsapp.fa-IR",
+                    "status": "present",
+                    "errors": []
+                },
+                "whatsapp.en": {
+                    "template_key": "booking.waiting_list_match_found.student.whatsapp.en",
+                    "status": "present",
+                    "errors": []
+                }
+            },
+            "provider": {
+                "whatsapp_registry_name": "dzn_teacher_match_found_v1",
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": null,
                 "sms_state": "unsupported"

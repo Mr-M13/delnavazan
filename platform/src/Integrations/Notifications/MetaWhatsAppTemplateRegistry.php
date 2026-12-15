@@ -4,7 +4,7 @@ namespace Delnavazan\Platform\Integrations\Notifications;
 /**
  * The closed Meta WhatsApp Cloud API template contract.
  *
- * Only the ten reviewed notification events below may ever be sent over WhatsApp. Teacher notices and
+ * Only the twelve reviewed notification events below may ever be sent over WhatsApp. Teacher notices and
  * every payment/refund event are deliberately absent: WhatsApp is a student/admin reminder channel,
  * never a fallback for SMS or email. The provider template name, locale and positional body order are
  * part of the contract; the adapter fails closed when any of them is missing.
@@ -34,6 +34,8 @@ final class MetaWhatsAppTemplateRegistry {
         'renewal.reminder_due.student'=>array('category'=>'UTILITY','accepted_categories'=>array('UTILITY','MARKETING'),'audience'=>'student','name'=>'dzn_term_renewal_today_v1','variable_order'=>array('name','course','payment_url')),
         'renewal.term_lapsed.student'=>array('category'=>'UTILITY','audience'=>'student','name'=>'dzn_term_expired_v1','variable_order'=>array('name','course','portal_url')),
         'booking.submitted.admin'=>array('category'=>'UTILITY','audience'=>'admin','name'=>'dzn_admin_new_intro_v1','variable_order'=>array('learner_name','course','requested_time','booking_reference','queue_url')),
+        'booking.no_match.student'=>array('category'=>'UTILITY','audience'=>'student','name'=>'dzn_no_teacher_match_v1','variable_order'=>array('name','course','when','portal_url')),
+        'booking.waiting_list_match_found.student'=>array('category'=>'UTILITY','audience'=>'student','name'=>'dzn_teacher_match_found_v1','variable_order'=>array('name','course','teacher','when','portal_url')),
     );
 
     /** @return string[] */

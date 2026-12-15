@@ -168,6 +168,35 @@
         }
     };
 
+    const waitingMessage = (dialog, opener) => {
+        const template = document.getElementById('dzn-academy-waiting-whatsapp-template');
+        let text = template ? (template.content ? template.content.textContent : template.textContent) : '';
+        text = String(text || '').trim();
+        const value = (name) => String(opener.getAttribute(name) || '');
+        const teacherSelect = dialog.querySelector('[data-dzn-academy-confirm-teacher]');
+        let teacherName = '';
+        if (teacherSelect && teacherSelect.selectedIndex >= 0) {
+            teacherName = String(teacherSelect.options[teacherSelect.selectedIndex].textContent || '').split(' · ')[0].trim();
+        }
+        const dateField = dialog.querySelector('input[name="local_date"]');
+        const timeField = dialog.querySelector('input[name="local_time"]');
+        const date = dateField ? String(dateField.value || '') : '';
+        const time = timeField ? String(timeField.value || '').slice(0, 5) : '';
+        const zone = value('data-original-zone');
+        const when = [date, time, zone].filter(Boolean).join(' · ');
+        return text
+            .split('{{name}}').join(value('data-student'))
+            .split('{{teacher}}').join(teacherName)
+            .split('{{course}}').join(value('data-course'))
+            .split('{{when}}').join(when)
+            .split('{{portal_url}}').join(value('data-portal'));
+    };
+
+    const fillWaitingMessage = (dialog, opener) => {
+        const area = dialog.querySelector('[data-dzn-academy-waiting-message]');
+        if (area) area.value = waitingMessage(dialog, opener);
+    };
+
     const fillDialog = (dialog, opener) => {
         const operation = opener.getAttribute('data-dzn-academy-open') || '';
         setHidden(dialog, 'request_id', opener.getAttribute('data-request-id') || '');
@@ -197,6 +226,8 @@
                 target.textContent = `Compose the reviewed continuation message for ${student}.`;
             } else if (operation === 'match') {
                 target.textContent = `Match the unconfirmed request for ${student} to a Teacher.`;
+            } else if (operation === 'confirm-booking') {
+                target.textContent = `Book ${student} from the waiting list for a Teacher at the agreed day and time.`;
             } else if (operation === 'class-reschedule') {
                 target.textContent = `Choose the new date, time and timezone for ${classLabel}.`;
             } else if (operation === 'class-cancel') {
@@ -236,6 +267,21 @@
             }
             const agreement = dialog.querySelector('input[name="agreement_at"]');
             if (agreement) agreement.value = new Date().toISOString().slice(0, 19).replace('T', ' ');
+            return;
+        }
+        if (operation === 'confirm-booking') {
+            const dateField = dialog.querySelector('input[name="local_date"]');
+            const timeField = dialog.querySelector('input[name="local_time"]');
+            const zoneHint = dialog.querySelector('[data-dzn-academy-confirm-zone]');
+            const date = opener.getAttribute('data-original-date') || '';
+            const time = opener.getAttribute('data-original-time') || '';
+            const zone = opener.getAttribute('data-original-zone') || '';
+            if (dateField && date) dateField.value = date;
+            if (timeField && time) timeField.value = time;
+            if (zoneHint) zoneHint.textContent = zone ? `The introduction keeps the Student's timezone: ${zone}.` : '';
+            const agreement = dialog.querySelector('input[name="agreement_at"]');
+            if (agreement) agreement.value = new Date().toISOString().slice(0, 19).replace('T', ' ');
+            fillWaitingMessage(dialog, opener);
             return;
         }
         if (operation === 'whatsapp') {
@@ -341,7 +387,7 @@
         const copier = event.target.closest('[data-dzn-academy-copy]');
         if (copier) {
             const dialog = copier.closest('dialog');
-            const area = dialog ? dialog.querySelector('[data-dzn-academy-message-text]') : null;
+            const area = dialog ? (dialog.querySelector('[data-dzn-academy-message-text]') || dialog.querySelector('[data-dzn-academy-waiting-message]')) : null;
             if (area) {
                 const done = () => {
                     const label = copier.textContent;
@@ -375,6 +421,7 @@
         const dialog = document.getElementById('dzn-academy-' + opener.getAttribute('data-dzn-academy-open'));
         if (!dialog || typeof dialog.showModal !== 'function') return;
         fillDialog(dialog, opener);
+        dialog._dznOpener = opener;
         dialog.showModal();
         const first = dialog.querySelector('input:not([type="hidden"]), select');
         if (first) window.setTimeout(() => first.focus(), 0);
@@ -402,6 +449,16 @@
         }
         if (field && zone) field.value = zone;
     });
+
+    const refreshWaitingMessage = (event) => {
+        const dialog = event.target.closest('dialog#dzn-academy-confirm-booking');
+        if (!dialog || !dialog._dznOpener) return;
+        if (event.target.matches('select[name="teacher_id"], input[name="local_date"], input[name="local_time"]')) {
+            fillWaitingMessage(dialog, dialog._dznOpener);
+        }
+    };
+    document.addEventListener('input', refreshWaitingMessage);
+    document.addEventListener('change', refreshWaitingMessage);
 
     const resetSubmitState = (form) => {
         form.removeAttribute('data-dzn-academy-submitting');

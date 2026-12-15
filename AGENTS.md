@@ -407,7 +407,23 @@ is optional strict parity. Docker is required only for the runtime suites.
   blocked by a proposal-funnel step it never used, and a preferred time that has already passed
   stops warning once the lesson is booked) and
   `php platform/tests/coordination-command-centre-contract.php` (the case read stays read-only and
-  reuses the canonical occupancy and reschedule repositories).
+  reuses the canonical occupancy and reschedule repositories). The waiting-list surface is covered
+  by `php platform/tests/waiting-list-contract.php` and `php platform/tests/waiting-list-unit.php`:
+  a coordination request retires to `resolution_state='waiting_list'` (keeping
+  `lifecycle_status='submitted'`, so it leaves every allocation/matching/coordination surface
+  without a guard edit) either manually by an Administrator or automatically on the terminal
+  no-match referral (`terminal_offer_window_closed` — the other referrals
+  (`no_viable_teacher`, `candidates_exhausted`, `teacher_became_unavailable`,
+  `requested_time_inside_lead_time`, `legacy_delivery_requires_review`) keep the existing
+  manual-coordination intake path and can still be retired manually), the
+  `booking_request_waiting_entries` ledger (migration 099) records the retirement reason and the
+  stable original weekday/time facts, a `booking.no_match.student` WhatsApp notice (template
+  `dzn_no_teacher_match_v1`) is sent automatically three hours before the originally requested
+  time (or immediately when retirement is later), reactivation writes a fresh requested time
+  defaulting to the next occurrence of the original weekday and time and returns the request to
+  `resolution_state='unresolved'`, and the confirm-booking action runs the same reactivation then
+  hands off to `AdministratorBookingMatchService::confirm()` so the normal booking path takes over
+  without any Teacher notification.
 - **Runtime suites:** `platform/runtime/bin/run-<suite>-runtime.sh`. These already drive Docker
   with the CI images `mariadb:11.4`, `wordpress:php8.3-apache` and `wordpress:cli-php8.3`.
   The booking slot conflict suite also proves that two valid reschedules send Calendar revisions

@@ -98,6 +98,8 @@ must_contain "$WRAPPER" 'gzip -t'
 must_contain "$WRAPPER" 'main-${sha:0:12}'
 must_contain "$WRAPPER" 'purge-test-data-tables.php'
 must_contain "$WRAPPER" 'base64'
+must_contain "$WRAPPER" '${fingerprint:-none}'
+must_contain "$WRAPPER" '${attestation:-none}'
 
 # --- unit harness --------------------------------------------------------------
 must_contain "$UNIT" 'DZN_REMOVE_PAYLOAD_LIBRARY'

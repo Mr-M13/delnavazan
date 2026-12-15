@@ -152,6 +152,15 @@
     { "name": "-5 cents", "detected_hz": 438.73106346721926, "target_hz": 440, "expected_cents": -5 },
     { "name": "equal but different frequency", "detected_hz": 261.6255653005986, "target_hz": 261.6255653005986, "expected_cents": 0 }
   ],
+  "noteLabelCases": [
+    { "name": "C4 natural writes بکار", "target": { "base_note": "C", "octave": 4, "accidental": "natural" }, "expected_label": "دو بکار" },
+    { "name": "D4 sharp", "target": { "base_note": "D", "octave": 4, "accidental": "sharp" }, "expected_label": "ر دیز" },
+    { "name": "E4 flat", "target": { "base_note": "E", "octave": 4, "accidental": "flat" }, "expected_label": "می بمل" },
+    { "name": "F4 koron", "target": { "base_note": "F", "octave": 4, "accidental": "koron", "offset_cents": -30 }, "expected_label": "فا کرن" },
+    { "name": "G3 sori", "target": { "base_note": "G", "octave": 3, "accidental": "sori", "offset_cents": 25 }, "expected_label": "سل سری" },
+    { "name": "A4 natural", "target": { "base_note": "A", "octave": 4, "accidental": "natural" }, "expected_label": "لا بکار" },
+    { "name": "B4 natural", "target": { "base_note": "B", "octave": 4, "accidental": "natural" }, "expected_label": "سی بکار" }
+  ],
   "validRevision": {
     "instrument_variant": "fixture-setar-4string-v1",
     "mode_id": "fixture-mode",

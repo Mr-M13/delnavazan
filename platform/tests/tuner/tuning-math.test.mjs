@@ -7,6 +7,7 @@ import {
   semitoneIndex,
   targetHz,
   validatePresetRevision,
+  persianNoteLabel,
   TuningValidationError,
 } from '../../../theme/assets/js/tuner/tuning-math.js';
 
@@ -51,6 +52,12 @@ test('delta cents sign, octave and precision match shared fixtures', () => {
   assert.ok(deltaCents(441, 440) > 0);
   assert.throws(() => deltaCents(0, 440), (error) => error.code === 'invalid_frequency');
   assert.throws(() => deltaCents(440, NaN), (error) => error.code === 'invalid_frequency');
+});
+
+test('Persian fixed-do note labels match shared fixtures', () => {
+  for (const item of fixtures.noteLabelCases) {
+    assert.equal(persianNoteLabel(item.target), item.expected_label, item.name);
+  }
 });
 
 test('explicit target Hz takes precedence over note and accidental validation remains active', () => {

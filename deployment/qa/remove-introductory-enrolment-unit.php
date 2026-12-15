@@ -66,6 +66,7 @@ function dzn_remove_unit_state( array $overrides = array() ): array {
 		'terms'                        => array(),
 		'lessons'                      => array(),
 		'outside_lessons'              => array(),
+		'preparations'                 => array(),
 		'downstream_reference_count'   => 0,
 		'downstream_references'        => array(),
 		'lesson_reference_count'       => 0,
@@ -73,7 +74,7 @@ function dzn_remove_unit_state( array $overrides = array() ): array {
 			'enrolments'      => array( 91 ),
 			'booking_requests' => array( 101, 102 ),
 		),
-		'arrangement'                  => array( 'id' => 0, 'reference_code' => '', 'missing' => 0, 'shared_count' => 0, 'removable' => false ),
+		'arrangement'                  => array( 'id' => 0, 'reference_code' => '', 'missing' => 0, 'shared_count' => 0, 'removable' => false, 'reference_count' => 0, 'references' => array() ),
 		'preserve_counts'              => array(),
 	);
 	$merged = array_replace_recursive( $state, $overrides );
@@ -129,9 +130,61 @@ $cases = array(
 		'booking_request_id' => 101, 'starts_at_utc' => '2026-12-20 10:00:00', 'ends_at_utc' => '2026-12-20 11:00:00',
 		'archived_at_present' => 0, 'updated_at' => '2026-12-10 10:00:00',
 	) ) ), array() ),
-	array( 'lesson outside enrolment linked', array( 'outside_lessons' => array( 7 ) ), array( 'lesson_outside_enrolment_linked' ) ),
+	array( 'term payment not applicable is removable', array( 'terms' => array( array(
+		'id' => 55, 'reference_code' => 'DZN-TRM-000005', 'status' => 'scheduled', 'record_model' => 'canonical_enrolment_term_v1',
+		'payment_state' => 'not_applicable', 'archived_at_present' => 0, 'updated_at' => '2026-12-10 10:00:00',
+	) ) ), array() ),
+	array( 'outside lesson future is removable', array( 'outside_lessons' => array( array(
+		'id' => 7, 'reference_code' => 'L7', 'status' => 'scheduled', 'record_model' => 'legacy_phase1', 'lesson_type' => 'standard',
+		'booking_request_id' => 101, 'term_id' => 0, 'starts_at_utc' => '2026-12-20 10:00:00', 'ends_at_utc' => '2026-12-20 11:00:00',
+		'archived_at_present' => 0, 'reference_count' => 0, 'updated_at' => '2026-12-10 10:00:00',
+	) ) ), array() ),
+	array( 'outside lesson already archived only clears link', array( 'outside_lessons' => array( array(
+		'id' => 7, 'reference_code' => 'L7', 'status' => 'archived', 'record_model' => 'legacy_phase1', 'lesson_type' => 'standard',
+		'booking_request_id' => 101, 'term_id' => 0, 'starts_at_utc' => '2026-12-01 10:00:00', 'ends_at_utc' => '2026-12-01 11:00:00',
+		'archived_at_present' => 1, 'reference_count' => 0, 'updated_at' => '2026-12-10 10:00:00',
+	) ) ), array() ),
+	array( 'outside lesson started', array( 'outside_lessons' => array( array(
+		'id' => 7, 'reference_code' => 'L7', 'status' => 'scheduled', 'record_model' => 'legacy_phase1', 'lesson_type' => 'standard',
+		'booking_request_id' => 101, 'term_id' => 0, 'starts_at_utc' => '2026-12-01 10:00:00', 'ends_at_utc' => '2026-12-01 11:00:00',
+		'archived_at_present' => 0, 'reference_count' => 0, 'updated_at' => '2026-12-10 10:00:00',
+	) ) ), array( 'lesson_already_started' ) ),
+	array( 'outside lesson without start', array( 'outside_lessons' => array( array(
+		'id' => 7, 'reference_code' => 'L7', 'status' => 'scheduled', 'record_model' => 'legacy_phase1', 'lesson_type' => 'standard',
+		'booking_request_id' => 101, 'term_id' => 0, 'starts_at_utc' => '', 'ends_at_utc' => '',
+		'archived_at_present' => 0, 'reference_count' => 0, 'updated_at' => '2026-12-10 10:00:00',
+	) ) ), array( 'lesson_already_started' ) ),
+	array( 'outside lesson referenced', array( 'outside_lessons' => array( array(
+		'id' => 7, 'reference_code' => 'L7', 'status' => 'scheduled', 'record_model' => 'legacy_phase1', 'lesson_type' => 'standard',
+		'booking_request_id' => 101, 'term_id' => 0, 'starts_at_utc' => '2026-12-20 10:00:00', 'ends_at_utc' => '2026-12-20 11:00:00',
+		'archived_at_present' => 0, 'reference_count' => 2, 'updated_at' => '2026-12-10 10:00:00',
+	) ) ), array( 'lesson_reference_exists' ) ),
+	array( 'terminal preparation is removable', array( 'preparations' => array( array(
+		'id' => 9, 'uid' => 'U9', 'booking_request_id' => 101, 'enrolment_id' => 91, 'state' => 'expired',
+		'exception_code' => '', 'arrangement_id' => 0, 'offer_id' => 0, 'outcome_id' => 0, 'reference_count' => 0, 'updated_at' => '2026-12-10 10:00:00',
+	) ) ), array() ),
+	array( 'exception preparation is removable', array( 'preparations' => array( array(
+		'id' => 9, 'uid' => 'U9', 'booking_request_id' => 101, 'enrolment_id' => 91, 'state' => 'exception',
+		'exception_code' => 'teacher_unavailable', 'arrangement_id' => 0, 'offer_id' => 0, 'outcome_id' => 0, 'reference_count' => 0, 'updated_at' => '2026-12-10 10:00:00',
+	) ) ), array() ),
+	array( 'preparation not terminal', array( 'preparations' => array( array(
+		'id' => 9, 'uid' => 'U9', 'booking_request_id' => 101, 'enrolment_id' => 91, 'state' => 'prepared',
+		'exception_code' => '', 'arrangement_id' => 0, 'offer_id' => 0, 'outcome_id' => 0, 'reference_count' => 0, 'updated_at' => '2026-12-10 10:00:00',
+	) ) ), array( 'preparation_not_terminal' ) ),
+	array( 'preparation outside request scope', array( 'preparations' => array( array(
+		'id' => 9, 'uid' => 'U9', 'booking_request_id' => 999, 'enrolment_id' => 91, 'state' => 'expired',
+		'exception_code' => '', 'arrangement_id' => 0, 'offer_id' => 0, 'outcome_id' => 0, 'reference_count' => 0, 'updated_at' => '2026-12-10 10:00:00',
+	) ) ), array( 'preparation_request_outside_scope' ) ),
+	array( 'preparation referenced', array( 'preparations' => array( array(
+		'id' => 9, 'uid' => 'U9', 'booking_request_id' => 101, 'enrolment_id' => 91, 'state' => 'expired',
+		'exception_code' => '', 'arrangement_id' => 0, 'offer_id' => 0, 'outcome_id' => 0, 'reference_count' => 1, 'updated_at' => '2026-12-10 10:00:00',
+	) ) ), array( 'preparation_referenced' ) ),
+	array( 'arrangement referenced', array(
+		'enrolment' => array( 'accepted_service_arrangement_id' => 77 ),
+		'arrangement' => array( 'id' => 77, 'reference_code' => 'ASA-77', 'missing' => 0, 'shared_count' => 0, 'removable' => true, 'reference_count' => 1, 'references' => array( 'canonical_continuation_cases' => 1 ) ),
+	), array( 'arrangement_referenced' ) ),
 	array( 'lesson reference exists', array( 'lesson_reference_count' => 3 ), array( 'lesson_reference_exists' ) ),
-	array( 'downstream reference exists', array( 'downstream_reference_count' => 1, 'downstream_references' => array( 'post_intro_preparations' => 1 ) ), array( 'downstream_reference_exists' ) ),
+	array( 'downstream reference exists', array( 'downstream_reference_count' => 1, 'downstream_references' => array( 'canonical_academy_obligations' => 1 ) ), array( 'downstream_reference_exists' ) ),
 	array( 'arrangement missing', array(
 		'enrolment' => array( 'accepted_service_arrangement_id' => 77 ),
 		'arrangement' => array( 'id' => 77, 'missing' => 1, 'shared_count' => 0, 'removable' => false ),

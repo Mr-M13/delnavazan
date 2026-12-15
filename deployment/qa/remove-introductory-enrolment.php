@@ -476,11 +476,12 @@ function dzn_remove_state( string $enrolment_ref, array $request_refs, array $pl
 		'terms'                        => array(),
 		'lessons'                      => array(),
 		'outside_lessons'              => array(),
+		'preparations'                 => array(),
 		'downstream_reference_count'   => 0,
 		'downstream_references'        => array(),
 		'lesson_reference_count'       => 0,
 		'delete_sets'                  => array(),
-		'arrangement'                  => array( 'id' => 0, 'reference_code' => '', 'missing' => 0, 'shared_count' => 0, 'removable' => false ),
+		'arrangement'                  => array( 'id' => 0, 'reference_code' => '', 'missing' => 0, 'shared_count' => 0, 'removable' => false, 'reference_count' => 0, 'references' => array() ),
 		'preserve_counts'              => array(),
 	);
 
@@ -612,14 +613,71 @@ function dzn_remove_state( string $enrolment_ref, array $request_refs, array $pl
 		$in = implode( ',', array_map( 'intval', array_unique( $request_ids ) ) );
 		$term_ids_list = $term_ids ? implode( ',', array_map( 'intval', $term_ids ) ) : '';
 		$outside = $wpdb->get_results(
-			"SELECT id FROM {$lessons_table} WHERE booking_request_id IN ({$in}) AND archived_at IS NULL"
-				. ( '' !== $term_ids_list ? " AND (term_id IS NULL OR term_id NOT IN ({$term_ids_list}))" : ' AND term_id IS NULL' )
+			"SELECT l.*, v.starts_at_utc AS starts_at_utc, v.ends_at_utc AS ends_at_utc
+			 FROM {$lessons_table} l
+			 LEFT JOIN {$versions_table} v ON v.id = l.current_schedule_version_id AND v.superseded_at IS NULL
+			 WHERE l.booking_request_id IN ({$in})"
+				. ( '' !== $term_ids_list ? " AND (l.term_id IS NULL OR l.term_id NOT IN ({$term_ids_list}))" : ' AND l.term_id IS NULL' )
+				. ' ORDER BY l.id ASC'
 		);
 		foreach ( (array) $outside as $lesson ) {
-			$state['outside_lessons'][] = (int) $lesson->id;
+			$state['outside_lessons'][] = array(
+				'id'               => (int) $lesson->id,
+				'reference_code'   => (string) ( $lesson->reference_code ?? '' ),
+				'status'           => (string) ( $lesson->status ?? '' ),
+				'record_model'     => (string) ( $lesson->record_model ?? '' ),
+				'lesson_type'      => (string) ( $lesson->lesson_type ?? '' ),
+				'booking_request_id' => (int) ( $lesson->booking_request_id ?? 0 ),
+				'term_id'          => (int) ( $lesson->term_id ?? 0 ),
+				'starts_at_utc'    => (string) ( $lesson->starts_at_utc ?? '' ),
+				'ends_at_utc'      => (string) ( $lesson->ends_at_utc ?? '' ),
+				'archived_at_present' => null !== $lesson->archived_at ? 1 : 0,
+				'reference_count'  => 0,
+				'updated_at'       => (string) ( $lesson->updated_at ?? '' ),
+			);
 		}
-		$state['outside_lessons'] = array_values( array_unique( array_map( 'intval', $state['outside_lessons'] ) ) );
-		sort( $state['outside_lessons'], SORT_NUMERIC );
+		$outside_lesson_ids = array_values( array_unique( array_map( static fn( array $lesson ): int => (int) $lesson['id'], $state['outside_lessons'] ) ) );
+		if ( $outside_lesson_ids ) {
+			$lesson_referencing = dzn_remove_referencing_tables( 'lesson_id', DZN_REMOVE_LESSON_SELF );
+			$intro_referencing = dzn_remove_referencing_tables( 'intro_lesson_id', DZN_REMOVE_LESSON_SELF );
+			foreach ( $state['outside_lessons'] as $index => $lesson ) {
+				$state['outside_lessons'][ $index ]['reference_count'] =
+					dzn_remove_reference_count( $lesson_referencing, 'lesson_id', (int) $lesson['id'] )
+					+ dzn_remove_reference_count( $intro_referencing, 'intro_lesson_id', (int) $lesson['id'] );
+			}
+		}
+	}
+
+	// Post-intro preparations bound to the named requests or the enrolment are
+	// removed with the graph, but only when they are terminal and nothing
+	// else references them; every other preparation row refuses the removal.
+	$preparations_table = dzn_remove_table( 'post_intro_preparations' );
+	if ( $request_ids && dzn_remove_table_exists( $preparations_table ) ) {
+		$in = implode( ',', array_map( 'intval', array_unique( $request_ids ) ) );
+		$preparation_rows = $wpdb->get_results(
+			"SELECT * FROM {$preparations_table} WHERE booking_request_id IN ({$in}) OR enrolment_id=%d ORDER BY id ASC",
+			$enrolment_id
+		);
+		$preparation_ids = array();
+		foreach ( (array) $preparation_rows as $preparation ) {
+			$preparation_ids[] = (int) $preparation->id;
+		}
+		$preparation_referencing = $preparation_ids ? dzn_remove_referencing_tables( 'preparation_id', array() ) : array();
+		foreach ( (array) $preparation_rows as $preparation ) {
+			$state['preparations'][] = array(
+				'id'                 => (int) $preparation->id,
+				'uid'                => (string) ( $preparation->uid ?? '' ),
+				'booking_request_id' => (int) ( $preparation->booking_request_id ?? 0 ),
+				'enrolment_id'       => (int) ( $preparation->enrolment_id ?? 0 ),
+				'state'              => (string) ( $preparation->state ?? '' ),
+				'exception_code'     => (string) ( $preparation->exception_code ?? '' ),
+				'arrangement_id'     => (int) ( $preparation->arrangement_id ?? 0 ),
+				'offer_id'           => (int) ( $preparation->offer_id ?? 0 ),
+				'outcome_id'         => (int) ( $preparation->outcome_id ?? 0 ),
+				'reference_count'    => dzn_remove_reference_count( $preparation_referencing, 'preparation_id', (int) $preparation->id ),
+				'updated_at'         => (string) ( $preparation->updated_at ?? '' ),
+			);
+		}
 	}
 
 	// The removal graph: seeds are the enrolment and the named requests only.
@@ -632,10 +690,15 @@ function dzn_remove_state( string $enrolment_ref, array $request_refs, array $pl
 	}
 
 	// Downstream refusal: any excluded table still referencing the graph.
+	// post_intro_preparations is skipped here: its rows are handled by the
+	// dedicated preparation guards below the decision surface.
 	$downstream = array();
 	$total = 0;
 	foreach ( (array) $plan['purge'] as $short ) {
 		$short = (string) $short;
+		if ( 'post_intro_preparations' === $short ) {
+			continue;
+		}
 		if ( ! dzn_remove_excluded( $short ) ) {
 			continue;
 		}
@@ -654,7 +717,14 @@ function dzn_remove_state( string $enrolment_ref, array $request_refs, array $pl
 			...$where['args']
 		) );
 		if ( $count > 0 ) {
-			$downstream[ $short ] = $count;
+			$entry = array( 'count' => $count, 'row_ids' => array() );
+			if ( isset( $columns['id'] ) ) {
+				$entry['row_ids'] = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare(
+					'SELECT id FROM ' . dzn_remove_ident( $physical ) . ' WHERE ' . $where['sql'] . ' ORDER BY id ASC LIMIT 200',
+					...$where['args']
+				) ) );
+			}
+			$downstream[ $short ] = $entry;
 			$total += $count;
 		}
 	}
@@ -676,7 +746,7 @@ function dzn_remove_state( string $enrolment_ref, array $request_refs, array $pl
 	}
 
 	// The accepted service arrangement is removed only when no other enrolment
-	// shares it.
+	// shares it and no row outside the deleted graph references it.
 	$asa_id = (int) ( $state['enrolment']['accepted_service_arrangement_id'] ?? 0 );
 	if ( $asa_id > 0 ) {
 		$asa_table = dzn_remove_table( 'accepted_service_arrangements' );
@@ -691,6 +761,45 @@ function dzn_remove_state( string $enrolment_ref, array $request_refs, array $pl
 				$enrolment_id
 			) );
 			$state['arrangement']['removable'] = 0 === $state['arrangement']['shared_count'];
+			$asa_references = array();
+			foreach ( array( 'accepted_service_arrangement_id', 'arrangement_id' ) as $asa_column ) {
+				foreach ( dzn_remove_referencing_tables( $asa_column, array() ) as $asa_short ) {
+					if ( in_array( $asa_short, array( 'enrolments', 'post_intro_preparations' ), true ) ) {
+						continue;
+					}
+					$asa_physical = dzn_remove_table( $asa_short );
+					if ( ! dzn_remove_table_exists( $asa_physical ) ) {
+						continue;
+					}
+					if ( dzn_remove_excluded( $asa_short ) ) {
+						// Excluded tables are never walked: any reference refuses.
+						$count = (int) $wpdb->get_var( $wpdb->prepare(
+							'SELECT COUNT(*) FROM ' . dzn_remove_ident( $asa_physical ) . ' WHERE ' . dzn_remove_ident( $asa_column ) . '=%d',
+							$asa_id
+						) );
+						if ( $count > 0 ) {
+							$asa_references[ $asa_short ] = $count;
+						}
+						continue;
+					}
+					// Walked tables: only rows NOT in the delete graph refuse.
+					$columns = dzn_remove_columns( $asa_physical );
+					$ids = $sets[ $asa_short ] ?? array();
+					$sql = 'SELECT COUNT(*) FROM ' . dzn_remove_ident( $asa_physical ) . ' WHERE ' . dzn_remove_ident( $asa_column ) . '=%d';
+					$args = array( $asa_id );
+					if ( isset( $columns['id'] ) && $ids ) {
+						$ids = array_values( array_unique( array_map( 'intval', $ids ) ) );
+						$sql .= ' AND id NOT IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')';
+						$args = array_merge( $args, $ids );
+					}
+					$count = (int) $wpdb->get_var( $wpdb->prepare( $sql, ...$args ) );
+					if ( $count > 0 ) {
+						$asa_references[ $asa_short ] = $count;
+					}
+				}
+			}
+			$state['arrangement']['references'] = $asa_references;
+			$state['arrangement']['reference_count'] = array_sum( $asa_references );
 		}
 	}
 
@@ -759,7 +868,7 @@ function dzn_remove_decision( array $state ): array {
 	}
 	$request_ids = array_values( array_unique( array_map( 'intval', $request_ids ) ) );
 	foreach ( (array) ( $state['terms'] ?? array() ) as $term ) {
-		if ( ! in_array( (string) ( $term['payment_state'] ?? '' ), array( 'unknown', 'not_required', 'pending' ), true ) ) {
+		if ( ! in_array( (string) ( $term['payment_state'] ?? '' ), array( 'unknown', 'not_required', 'pending', 'not_applicable' ), true ) ) {
 			$problems[] = 'term_payment_recorded';
 			break;
 		}
@@ -774,8 +883,27 @@ function dzn_remove_decision( array $state ): array {
 			$problems[] = 'lesson_linked_to_external_request';
 		}
 	}
-	if ( count( (array) ( $state['outside_lessons'] ?? array() ) ) > 0 ) {
-		$problems[] = 'lesson_outside_enrolment_linked';
+	foreach ( (array) ( $state['outside_lessons'] ?? array() ) as $outside ) {
+		if ( 0 === (int) ( $outside['archived_at_present'] ?? 0 ) ) {
+			$starts = (string) ( $outside['starts_at_utc'] ?? '' );
+			if ( '' === $starts || strtotime( $starts ) <= strtotime( (string) ( $state['now'] ?? '' ) ) ) {
+				$problems[] = 'lesson_already_started';
+			}
+		}
+		if ( (int) ( $outside['reference_count'] ?? 0 ) > 0 ) {
+			$problems[] = 'lesson_reference_exists';
+		}
+	}
+	foreach ( (array) ( $state['preparations'] ?? array() ) as $preparation ) {
+		if ( ! in_array( (int) ( $preparation['booking_request_id'] ?? 0 ), $request_ids, true ) ) {
+			$problems[] = 'preparation_request_outside_scope';
+		}
+		if ( ! in_array( (string) ( $preparation['state'] ?? '' ), array( 'expired', 'exception' ), true ) ) {
+			$problems[] = 'preparation_not_terminal';
+		}
+		if ( (int) ( $preparation['reference_count'] ?? 0 ) > 0 ) {
+			$problems[] = 'preparation_referenced';
+		}
 	}
 	if ( (int) ( $state['lesson_reference_count'] ?? 0 ) > 0 ) {
 		$problems[] = 'lesson_reference_exists';
@@ -788,6 +916,8 @@ function dzn_remove_decision( array $state ): array {
 			$problems[] = 'arrangement_not_found';
 		} elseif ( (int) ( $state['arrangement']['shared_count'] ?? 0 ) > 0 ) {
 			$problems[] = 'arrangement_shared';
+		} elseif ( (int) ( $state['arrangement']['reference_count'] ?? 0 ) > 0 ) {
+			$problems[] = 'arrangement_referenced';
 		}
 	}
 	return array_values( array_unique( $problems ) );
@@ -836,7 +966,23 @@ function dzn_remove_fingerprint( array $state ): string {
 			'starts_at_utc'    => (string) ( $lesson['starts_at_utc'] ?? '' ),
 			'ends_at_utc'      => (string) ( $lesson['ends_at_utc'] ?? '' ),
 		), (array) ( $state['lessons'] ?? array() ) ),
-		'outside_lessons' => array_values( array_map( 'intval', (array) ( $state['outside_lessons'] ?? array() ) ) ),
+		'outside_lessons' => array_map( static fn( array $lesson ): array => array(
+			'id'               => (int) $lesson['id'],
+			'reference'        => (string) ( $lesson['reference_code'] ?? '' ),
+			'status'           => (string) ( $lesson['status'] ?? '' ),
+			'booking_request_id' => (int) ( $lesson['booking_request_id'] ?? 0 ),
+			'starts_at_utc'    => (string) ( $lesson['starts_at_utc'] ?? '' ),
+			'ends_at_utc'      => (string) ( $lesson['ends_at_utc'] ?? '' ),
+			'archived'         => (int) ( $lesson['archived_at_present'] ?? 0 ),
+		), (array) ( $state['outside_lessons'] ?? array() ) ),
+		'preparations'  => array_map( static fn( array $preparation ): array => array(
+			'id'               => (int) $preparation['id'],
+			'uid'              => (string) ( $preparation['uid'] ?? '' ),
+			'booking_request_id' => (int) ( $preparation['booking_request_id'] ?? 0 ),
+			'enrolment_id'     => (int) ( $preparation['enrolment_id'] ?? 0 ),
+			'state'            => (string) ( $preparation['state'] ?? '' ),
+			'updated_at'       => (string) ( $preparation['updated_at'] ?? '' ),
+		), (array) ( $state['preparations'] ?? array() ) ),
 		'arrangement' => array(
 			'id'           => (int) ( $state['arrangement']['id'] ?? 0 ),
 			'shared_count' => (int) ( $state['arrangement']['shared_count'] ?? 0 ),
@@ -904,7 +1050,24 @@ function dzn_remove_public_state( array $state, array $problems, string $fingerp
 			'booking_request_id' => (int) ( $lesson['booking_request_id'] ?? 0 ),
 			'starts_at_utc'    => (string) ( $lesson['starts_at_utc'] ?? '' ),
 		), (array) ( $state['lessons'] ?? array() ) ),
-		'outside_lessons'            => array_values( array_map( 'intval', (array) ( $state['outside_lessons'] ?? array() ) ) ),
+		'outside_lessons'            => array_map( static fn( array $lesson ): array => array(
+			'id'               => (int) $lesson['id'],
+			'reference_code'   => (string) ( $lesson['reference_code'] ?? '' ),
+			'status'           => (string) ( $lesson['status'] ?? '' ),
+			'booking_request_id' => (int) ( $lesson['booking_request_id'] ?? 0 ),
+			'starts_at_utc'    => (string) ( $lesson['starts_at_utc'] ?? '' ),
+			'archived'         => (int) ( $lesson['archived_at_present'] ?? 0 ),
+			'reference_count'  => (int) ( $lesson['reference_count'] ?? 0 ),
+		), (array) ( $state['outside_lessons'] ?? array() ) ),
+		'preparations'               => array_map( static fn( array $preparation ): array => array(
+			'id'               => (int) $preparation['id'],
+			'uid'              => (string) ( $preparation['uid'] ?? '' ),
+			'booking_request_id' => (int) ( $preparation['booking_request_id'] ?? 0 ),
+			'enrolment_id'     => (int) ( $preparation['enrolment_id'] ?? 0 ),
+			'state'            => (string) ( $preparation['state'] ?? '' ),
+			'exception_code'   => (string) ( $preparation['exception_code'] ?? '' ),
+			'reference_count'  => (int) ( $preparation['reference_count'] ?? 0 ),
+		), (array) ( $state['preparations'] ?? array() ) ),
 		'arrangement'                => $state['arrangement'],
 		'downstream_reference_count' => (int) $state['downstream_reference_count'],
 		'downstream_references'      => $state['downstream_references'],
@@ -981,6 +1144,7 @@ function dzn_remove_execute( string $enrolment_ref, array $request_refs, string 
 	$terms_table = dzn_remove_table( 'terms' );
 	$lessons_table = dzn_remove_table( 'lessons' );
 	$asa_table = dzn_remove_table( 'accepted_service_arrangements' );
+	$preparations_table = dzn_remove_table( 'post_intro_preparations' );
 	$audit = dzn_remove_table( 'platform_audit_events' );
 	$now = gmdate( 'Y-m-d H:i:s' );
 
@@ -1011,7 +1175,7 @@ function dzn_remove_execute( string $enrolment_ref, array $request_refs, string 
 			$term_id = (int) $term['id'];
 			$live = $wpdb->get_row( $wpdb->prepare( "SELECT id,archived_at,payment_state FROM {$terms_table} WHERE id=%d FOR UPDATE", $term_id ) );
 			if ( ! $live || null !== $live->archived_at
-				|| ! in_array( (string) $live->payment_state, array( 'unknown', 'not_required', 'pending' ), true ) ) {
+				|| ! in_array( (string) $live->payment_state, array( 'unknown', 'not_required', 'pending', 'not_applicable' ), true ) ) {
 				throw new RuntimeException( 'prestate_changed' );
 			}
 		}
@@ -1019,6 +1183,23 @@ function dzn_remove_execute( string $enrolment_ref, array $request_refs, string 
 			$lesson_id = (int) $lesson['id'];
 			$live = $wpdb->get_row( $wpdb->prepare( "SELECT id,archived_at FROM {$lessons_table} WHERE id=%d FOR UPDATE", $lesson_id ) );
 			if ( ! $live || null !== $live->archived_at ) {
+				throw new RuntimeException( 'prestate_changed' );
+			}
+		}
+		foreach ( (array) $state['outside_lessons'] as $outside ) {
+			$outside_id = (int) $outside['id'];
+			$live = $wpdb->get_row( $wpdb->prepare( "SELECT id,archived_at,booking_request_id FROM {$lessons_table} WHERE id=%d FOR UPDATE", $outside_id ) );
+			if ( ! $live
+				|| ( 0 === (int) $outside['archived_at_present'] && null !== $live->archived_at )
+				|| ( 1 === (int) $outside['archived_at_present'] && null === $live->archived_at )
+				|| (int) $live->booking_request_id !== (int) ( $outside['booking_request_id'] ?? 0 ) ) {
+				throw new RuntimeException( 'prestate_changed' );
+			}
+		}
+		foreach ( (array) $state['preparations'] as $preparation ) {
+			$preparation_id = (int) $preparation['id'];
+			$live = $wpdb->get_row( $wpdb->prepare( "SELECT id,state FROM {$preparations_table} WHERE id=%d FOR UPDATE", $preparation_id ) );
+			if ( ! $live || ! in_array( (string) $live->state, array( 'expired', 'exception' ), true ) ) {
 				throw new RuntimeException( 'prestate_changed' );
 			}
 		}
@@ -1036,6 +1217,34 @@ function dzn_remove_execute( string $enrolment_ref, array $request_refs, string 
 			$updated = $wpdb->query( $wpdb->prepare( $sql, 'archived', $now, $now, $lesson_id ) );
 			if ( 1 !== $updated ) {
 				throw new RuntimeException( 'lesson_archive_failed:' . $lesson_id );
+			}
+		}
+		// Outside lessons linked to a named request: archive when still live,
+		// otherwise only clear the link.
+		$outside_lesson_ids = array();
+		foreach ( (array) $state['outside_lessons'] as $outside ) {
+			$outside_id = (int) $outside['id'];
+			$outside_lesson_ids[] = $outside_id;
+			if ( 0 === (int) ( $outside['archived_at_present'] ?? 0 ) ) {
+				$updated = $wpdb->query( $wpdb->prepare(
+					'UPDATE ' . dzn_remove_ident( $lessons_table ) . ' SET status=%s, archived_at=%s, updated_at=%s, booking_request_id=NULL WHERE id=%d AND archived_at IS NULL',
+					'archived',
+					$now,
+					$now,
+					$outside_id
+				) );
+				if ( 1 !== $updated ) {
+					throw new RuntimeException( 'outside_lesson_archive_failed:' . $outside_id );
+				}
+			} else {
+				$updated = $wpdb->query( $wpdb->prepare(
+					'UPDATE ' . dzn_remove_ident( $lessons_table ) . ' SET booking_request_id=NULL, updated_at=%s WHERE id=%d AND booking_request_id IS NOT NULL',
+					$now,
+					$outside_id
+				) );
+				if ( 1 !== $updated ) {
+					throw new RuntimeException( 'outside_lesson_link_clear_failed:' . $outside_id );
+				}
 			}
 		}
 		foreach ( (array) $state['terms'] as $term ) {
@@ -1077,6 +1286,18 @@ function dzn_remove_execute( string $enrolment_ref, array $request_refs, string 
 			}
 		}
 
+		// Remove the terminal post-intro preparations bound to the named
+		// requests or this enrolment.
+		$preparation_ids = array();
+		foreach ( (array) $state['preparations'] as $preparation ) {
+			$preparation_id = (int) $preparation['id'];
+			$removed = $wpdb->query( $wpdb->prepare( "DELETE FROM {$preparations_table} WHERE id=%d", $preparation_id ) );
+			if ( 1 !== $removed ) {
+				throw new RuntimeException( 'preparation_delete_failed:' . $preparation_id );
+			}
+			$preparation_ids[] = $preparation_id;
+		}
+
 		// Remove the accepted service arrangement only while no other
 		// enrolment shares it.
 		$asa_removed = false;
@@ -1105,6 +1326,8 @@ function dzn_remove_execute( string $enrolment_ref, array $request_refs, string 
 			'fingerprint'          => $fingerprint,
 			'archived_term_ids'    => array_values( array_map( 'intval', $term_ids ) ),
 			'archived_lesson_ids'  => array_values( array_map( 'intval', $lesson_ids ) ),
+			'outside_lesson_ids'   => array_values( array_map( 'intval', $outside_lesson_ids ) ),
+			'preparation_ids'      => array_values( array_map( 'intval', $preparation_ids ) ),
 			'deleted_rows'         => $deleted,
 			'deleted_by_table'     => $deleted_by_table,
 			'asa_removed'          => $asa_removed,
@@ -1168,6 +1391,8 @@ function dzn_remove_execute( string $enrolment_ref, array $request_refs, string 
 		'term_ids'                => $term_ids,
 		'lesson_ids'              => $lesson_ids,
 		'target_linked_lesson_ids' => $target_linked_lesson_ids,
+		'outside_lesson_ids'      => $outside_lesson_ids,
+		'preparation_ids'         => $preparation_ids,
 		'sets'                    => $sets,
 		'preserve_counts'         => $preserve,
 		'audit_digests'           => $audit_digests,
@@ -1224,6 +1449,7 @@ function dzn_remove_verify( array $plan, array $result ): array {
 	$terms_table = dzn_remove_table( 'terms' );
 	$lessons_table = dzn_remove_table( 'lessons' );
 	$students_table = dzn_remove_table( 'students' );
+	$preparations_table = dzn_remove_table( 'post_intro_preparations' );
 	$audit = dzn_remove_table( 'platform_audit_events' );
 
 	$enrolment_removed = 0 === (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$enrolments_table} WHERE id=%d", (int) $result['enrolment_id'] ) );
@@ -1263,6 +1489,26 @@ function dzn_remove_verify( array $plan, array $result ): array {
 		}
 	}
 
+	$outside_lessons_archived = true;
+	foreach ( (array) $result['outside_lesson_ids'] as $outside_id ) {
+		$outside_id = (int) $outside_id;
+		$row = $wpdb->get_row( $wpdb->prepare( "SELECT id,booking_request_id FROM {$lessons_table} WHERE id=%d AND archived_at IS NOT NULL", $outside_id ) );
+		if ( ! $row || null !== $row->booking_request_id ) {
+			$outside_lessons_archived = false;
+			break;
+		}
+	}
+
+	$preparations_removed = true;
+	$preparations_remaining = array();
+	foreach ( (array) $result['preparation_ids'] as $preparation_id ) {
+		$count = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$preparations_table} WHERE id=%d", (int) $preparation_id ) );
+		if ( $count > 0 ) {
+			$preparations_removed = false;
+			$preparations_remaining[] = (int) $preparation_id;
+		}
+	}
+
 	$student_intact = (int) $wpdb->get_var( $wpdb->prepare(
 		"SELECT COUNT(*) FROM {$students_table} WHERE id=%d AND archived_at IS NULL",
 		(int) $result['student_id']
@@ -1297,6 +1543,9 @@ function dzn_remove_verify( array $plan, array $result ): array {
 		'residual_rows'     => $residual_rows,
 		'terms_archived'    => $terms_archived,
 		'lessons_archived'  => $lessons_archived,
+		'outside_lessons_archived' => $outside_lessons_archived,
+		'preparations_removed' => $preparations_removed,
+		'preparations_remaining' => $preparations_remaining,
 		'student_intact'    => $student_intact,
 		'catalogue_unchanged' => $catalogue_unchanged,
 		'admin_intact'      => $admin_intact,
@@ -1419,6 +1668,8 @@ $dzn_remove_verified = $dzn_remove_verification['enrolment_removed']
 	&& 0 === $dzn_remove_verification['residual_rows']
 	&& $dzn_remove_verification['terms_archived']
 	&& $dzn_remove_verification['lessons_archived']
+	&& $dzn_remove_verification['outside_lessons_archived']
+	&& $dzn_remove_verification['preparations_removed']
 	&& $dzn_remove_verification['student_intact']
 	&& $dzn_remove_verification['catalogue_unchanged']
 	&& $dzn_remove_verification['admin_intact']
@@ -1434,6 +1685,8 @@ dzn_remove_emit( array_merge(
 			'request_ids'    => array_values( array_map( 'intval', (array) $dzn_remove_result['request_ids'] ) ),
 			'archived_term_ids' => array_values( array_map( 'intval', (array) $dzn_remove_result['term_ids'] ) ),
 			'archived_lesson_ids' => array_values( array_map( 'intval', (array) $dzn_remove_result['lesson_ids'] ) ),
+			'outside_lesson_ids' => array_values( array_map( 'intval', (array) $dzn_remove_result['outside_lesson_ids'] ) ),
+			'preparation_ids'    => array_values( array_map( 'intval', (array) $dzn_remove_result['preparation_ids'] ) ),
 			'asa_removed'    => (bool) $dzn_remove_result['asa_removed'],
 			'deleted_by_table' => (array) $dzn_remove_result['deleted_by_table'],
 		),

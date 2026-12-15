@@ -71,6 +71,16 @@ must_contain "$PAYLOAD" "'term_payment_recorded'"
 must_contain "$PAYLOAD" "'downstream_reference_exists'"
 must_contain "$PAYLOAD" 'FOR UPDATE'
 must_contain "$PAYLOAD" 'SET status=%s, archived_at=%s'
+must_contain "$PAYLOAD" "'not_applicable'"
+must_contain "$PAYLOAD" "'preparation_not_terminal'"
+must_contain "$PAYLOAD" "'preparation_request_outside_scope'"
+must_contain "$PAYLOAD" "'preparation_referenced'"
+must_contain "$PAYLOAD" "'arrangement_referenced'"
+must_contain "$PAYLOAD" 'intro_lesson_id'
+must_contain "$PAYLOAD" "'expired'"
+must_contain "$PAYLOAD" "'exception'"
+must_contain "$PAYLOAD" 'post_intro_preparations'
+must_contain "$PAYLOAD" "'lesson_already_started'"
 
 # The walk may never collect a principal, class or money row: the discovery
 # map must not route a student/teacher/wordpress-user column into a set, and

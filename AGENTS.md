@@ -526,10 +526,15 @@ is optional strict parity. Docker is required only for the runtime suites.
   Student, their WordPress account, a Teacher, or money, provider, class and notification
   records, and it refuses anything not matching: an ambiguous or archived Enrolment, an
   unavailable Student, a request that is missing, ambiguous, already privacy-erased, not
-  `closed` or owned by another Student, a Term whose `payment_state` recorded money, a lesson
-  that already started or is linked to a request outside the named set, a lesson under another
-  Enrolment linked to a named request, any downstream reference from the excluded tables, and a
-  shared accepted service arrangement. It records `enrolment.introductory_removal` and
+  `closed` or owned by another Student, a Term whose `payment_state` recorded money (only
+  `unknown`, `not_required`, `pending` and `not_applicable` are accepted), a lesson that already
+  started or is linked to a request outside the named set, a lesson under another Enrolment
+  linked to a named request — unless it has not started and nothing references it through
+  `lesson_id` or `intro_lesson_id`, in which case it is archived and its request link cleared —
+  a post-intro preparation bound to the named requests or the Enrolment that is not in a
+  terminal state (`expired` or `exception`) or is referenced through `preparation_id` (otherwise
+  it is removed), any downstream reference from the excluded tables, and an accepted service
+  arrangement that is shared or still referenced. It records `enrolment.introductory_removal` and
   `booking_request.introductory_removal` audit events with the operator note. Execute mode is
   dispatched only through the protected, workflow-dispatch-only
   `remove-introductory-enrolment.yml` from `main`, with the pinned tool source SHA, the deployed

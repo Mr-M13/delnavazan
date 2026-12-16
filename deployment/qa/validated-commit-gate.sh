@@ -11,10 +11,13 @@ sha="$1"
 # Query the canonical workflow endpoint and require exact provenance: the
 # canonical gate workflow path, a main-branch run for the exact head SHA
 # completed and successful. Post-merge validation may arrive as a push event
-# or as a workflow_dispatch with a verified first-parent main base (used when
-# a trusted workflow merged with GITHUB_TOKEN, whose pushes do not trigger
-# push workflows). Matching only a display name, another event, a PR head or
-# a stale branch is spoofable and rejected.
+# or as a workflow_dispatch (used when a trusted workflow merged with
+# GITHUB_TOKEN, whose pushes do not trigger push workflows). This gate proves
+# the canonical main full-gate success for the exact SHA; the auto-deploy path
+# separately verifies the classification artifact base, the last successful
+# production deployment baseline and first-parent ancestry before dispatch.
+# Matching only a display name, another event, a PR head or a stale branch is
+# spoofable and rejected.
 runs_json="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/workflows/pr-runtime-gate.yml/runs?head_sha=$sha&per_page=100")" \
   || fail "workflow runs API unavailable for $sha"
 run="$(jq -r --arg sha "$sha" '

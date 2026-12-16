@@ -109,13 +109,20 @@ merges continue to use the normal `push` gate event.
 `rca-auto-deploy.yml` runs on the trusted default branch after a successful `PR runtime gate`
 run for `main` (a `push` run or a verified post-merge `workflow_dispatch` run). It verifies the
 triggering run's canonical workflow path, event, main branch, exact SHA and success, requires the
-merged commit to be current `origin/main`, validates the classification artifact and its base as
-a first-parent ancestor of the exact commit, independently re-classifies the full base..head
-range with the trusted classifier, requires `RCA-2`, runs
-`deployment/qa/validated-commit-gate.sh` for the exact SHA (which accepts only a canonical main
-`push` or `workflow_dispatch` `PR runtime gate` success), refuses if a production deployment is
-already queued or running, and dispatches the canonical `deploy-production.yml` workflow for the
-exact SHA. It never runs deploy scripts directly.
+merged commit to be current `origin/main` (a concurrent main advance fails closed rather than
+silently skipping post-merge validation), validates the classification artifact and its base as
+a first-parent ancestor of the exact commit, and establishes the last successfully deployed
+production baseline from canonical `deploy-production.yml` history. The latest completed
+production deployment must be successful, the artifact base must descend from that deployed
+baseline, and the trusted classifier must classify the complete range from the last deployed
+production commit to the exact head as `RCA-2`. This prevents a later low-risk merge from
+auto-deploying an earlier unvalidated core commit that happens to sit before its merge base
+(any core change since the last production deployment blocks fast-track until a reviewed
+deployment). It then runs `deployment/qa/validated-commit-gate.sh` for the exact SHA (which
+proves a canonical main `push` or `workflow_dispatch` `PR runtime gate` success for that SHA;
+baseline and artifact provenance are verified by auto-deploy), refuses if a production deployment
+is already queued or running, and dispatches the canonical `deploy-production.yml` workflow for
+the exact SHA. It never runs deploy scripts directly.
 
 `rca-guard.yml` uses `pull_request_target`, which GitHub restricts on public repositories by
 default. Repository Actions policy `RCA trusted guard pull_request_target only` (id 34093) allows

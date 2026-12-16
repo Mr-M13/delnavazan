@@ -108,8 +108,16 @@ jobs:
           # workflow_call and workflow_dispatch without a verified main
           # first-parent base have no trusted comparison range; never fall
           # back to HEAD^. full_regression still forces RCA-3.
-          echo "base=$base" >> "$GITHUB_OUTPUT"
-          echo "head=$head" >> "$GITHUB_OUTPUT"
+          base_out=""
+          head_out=""
+          if [[ "$base" =~ ^[0-9a-f]{40}$ ]] && [[ "$head" =~ ^[0-9a-f]{40}$ ]]; then
+            base_out="$base"
+            head_out="$head"
+          else
+            range_ok=false
+          fi
+          echo "base=$base_out" >> "$GITHUB_OUTPUT"
+          echo "head=$head_out" >> "$GITHUB_OUTPUT"
           echo "range_ok=$range_ok" >> "$GITHUB_OUTPUT"
 
       - name: Classify with trusted base-branch classifier

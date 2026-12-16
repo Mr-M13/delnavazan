@@ -199,8 +199,8 @@ jobs:
           git fetch --no-tags origin main
           current_main="$(git rev-parse origin/main)"
           if [[ "$current_main" != "$merged_sha" ]]; then
-            echo "origin/main is $current_main, not merged $merged_sha; not dispatching validation for a superseded commit."
-            exit 0
+            echo "origin/main is $current_main, not merged $merged_sha; post-merge validation cannot be bound to the merged commit. Fail closed so maintainers can validate the superseded merge explicitly." >&2
+            exit 1
           fi
           git cat-file -e "$merged_sha^{commit}" 2>/dev/null || { echo 'Merged commit unavailable locally; fail closed.'; exit 1; }
           git rev-list --first-parent "$merged_sha" > "$RUNNER_TEMP/merged-first-parent.txt"

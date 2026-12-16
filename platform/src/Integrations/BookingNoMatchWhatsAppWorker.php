@@ -28,12 +28,17 @@ final class BookingNoMatchWhatsAppWorker {
     private const LEAD_SECONDS=10800; // T-3h
 
     public static function register():void{
-        add_action(self::HOOK,array(__CLASS__,'run'));
+        add_action(self::HOOK,array(__CLASS__,'runScheduled'));
         add_action('init',array(__CLASS__,'ensureScheduled'));
     }
 
     public static function ensureScheduled():void{
         if(!wp_next_scheduled(self::HOOK))wp_schedule_event(time()+300,'dzn_two_minutes',self::HOOK);
+    }
+
+    /** Argument-free WordPress cron callback. */
+    public static function runScheduled():void{
+        self::run();
     }
 
     /** @return array{examined:int,sent:int,skipped:int,errors:int} */
@@ -80,6 +85,7 @@ final class BookingNoMatchWhatsAppWorker {
             }
             if($outcome['state']==='sent'){$result['sent']++;}
             elseif($outcome['state']==='retryable'){$result['errors']++;do_action('dzn_booking_no_match_failed',$requestId,'transport_retryable');}
+            elseif($outcome['state']==='lookup_failed'){$result['errors']++;do_action('dzn_booking_no_match_failed',$requestId,'request_lookup_failed');}
             else{$result['skipped']++;}
         }
         return $result;
@@ -92,8 +98,10 @@ final class BookingNoMatchWhatsAppWorker {
         if(!NotificationChannelPolicy::allows(self::EVENT_KEY,'whatsapp'))return array('mark'=>false,'state'=>'channel_disabled');
         $settings=new IntegrationSettingsService();
         if(!(new MetaWhatsAppConfiguration($settings))->ready())return array('mark'=>false,'state'=>'provider_not_configured');
-        $row=self::request($requestId);
-        if($row===null)return array('mark'=>true,'state'=>'request_unavailable');
+        $lookup=self::request($requestId);
+        if($lookup['state']==='failed')return array('mark'=>false,'state'=>'lookup_failed');
+        if($lookup['state']==='missing')return array('mark'=>true,'state'=>'request_unavailable');
+        $row=$lookup['row'];
         $to=PhoneNumberNormalizer::toE164(self::recipient($row));
         if($to==='')return array('mark'=>true,'state'=>'no_contact');
         $variables=self::variables($row);
@@ -118,11 +126,12 @@ final class BookingNoMatchWhatsAppWorker {
         return array('mark'=>false,'state'=>'retryable');
     }
 
-    /** @return array<string,mixed>|null */
-    private static function request(int $requestId):?array{
+    /** @return array{state:string,row:?array<string,mixed>} */
+    private static function request(int $requestId):array{
         global $wpdb;
-        if(!is_object($wpdb))return null;
+        if(!is_object($wpdb))return array('state'=>'failed','row'=>null);
         $p=$wpdb->prefix.'dzn_';
+        if(isset($wpdb->last_error))$wpdb->last_error='';
         $row=$wpdb->get_row($wpdb->prepare(
             "SELECT r.id,r.reference_code,r.privacy_erased_at,s.full_name,s.mobile,s.whatsapp_same_as_mobile,s.whatsapp_number,
                     COALESCE(NULLIF(c.name_fa,''),NULLIF(c.name_en,''),'') course,
@@ -134,7 +143,10 @@ final class BookingNoMatchWhatsAppWorker {
               WHERE r.id=%d AND r.privacy_erased_at IS NULL LIMIT 1",
             $requestId
         ),ARRAY_A);
-        return is_array($row)?$row:null;
+        if((string)($wpdb->last_error??'')!=='')return array('state'=>'failed','row'=>null);
+        if($row===null)return array('state'=>'missing','row'=>null);
+        if(!is_array($row))return array('state'=>'failed','row'=>null);
+        return array('state'=>'found','row'=>$row);
     }
 
     /** @param array<string,mixed> $row */

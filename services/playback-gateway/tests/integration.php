@@ -34,6 +34,26 @@ function dzn_gw_dir_order(string $dir, array $names): array {
     }
     return $order;
 }
+final class DznCountedDirectoryIterator implements Iterator {
+    public static int $reads = 0;
+    public static int $opens = 0;
+    private \FilesystemIterator $inner;
+    public function __construct(string $dir) {
+        self::$opens++;
+        self::$reads++; // constructing the directory handle reads the first entry
+        $this->inner = new \FilesystemIterator($dir, \FilesystemIterator::SKIP_DOTS);
+    }
+    public function current(): mixed { return $this->inner->current(); }
+    public function key(): mixed { return $this->inner->key(); }
+    public function next(): void { self::$reads++; $this->inner->next(); }
+    public function rewind(): void { self::$reads++; $this->inner->rewind(); }
+    public function valid(): bool { return $this->inner->valid(); }
+}
+function dzn_gw_active_log(string $root, string $category): string {
+    $state = json_decode((string) @file_get_contents($root . '/.cleanup-' . $category . '.state'), true);
+    $slot = is_array($state) && ($state['active'] ?? 'a') === 'b' ? 'b' : 'a';
+    return $root . '/.cleanup-' . $category . '-' . $slot . '.log';
+}
 function dzn_gw_curl(string $method, string $url, array $headers = [], ?string $body = null): array {
     $ch = curl_init($url);
     curl_setopt_array($ch, [CURLOPT_CUSTOMREQUEST => $method, CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_TIMEOUT => 10, CURLOPT_HTTPHEADER => $headers]);
@@ -64,8 +84,9 @@ function dzn_gw_wait(string $url, array $headers = []): bool {
 function dzn_gw_resource_bounds(): void {
     $sessionStoreSource = (string) file_get_contents(__DIR__ . '/../src/SessionStore.php');
     dzn_gw_assert(!str_contains($sessionStoreSource, 'glob('), 'SessionStore cleanup must not materialise a full-directory glob array');
-    dzn_gw_assert(!str_contains($sessionStoreSource, 'readdir(') && str_contains($sessionStoreSource, 'FilesystemIterator') && str_contains($sessionStoreSource, '->seek('), 'SessionStore cleanup must use a seek-positioned iterator bounded by sweep_scan_limit');
-    dzn_gw_assert(str_contains($sessionStoreSource, '-cleanup-cursor'), 'SessionStore cleanup must persist a numeric traversal cursor so bounded passes make progress');
+    dzn_gw_assert(!str_contains($sessionStoreSource, 'readdir(') && !str_contains($sessionStoreSource, '->seek('), 'SessionStore cleanup must not use readdir or positional iterator seek');
+    dzn_gw_assert(str_contains($sessionStoreSource, 'cleanupQueue') && str_contains($sessionStoreSource, 'fseek(') && str_contains($sessionStoreSource, 'cleanup-'), 'SessionStore cleanup must traverse an indexed log with a byte-offset fseek cursor');
+
     $root = dzn_gw_tmp();
     try {
         $logPath = $root . '/access.jsonl';
@@ -83,7 +104,6 @@ function dzn_gw_resource_bounds(): void {
         $summary = $log->summary(3600);
         dzn_gw_assert($summary['allow'] > 0 && $summary['refuse'] > 0 && $summary['unavailable'] > 0, 'summary must count the retained rotated window');
         dzn_gw_assert(substr(sprintf('%o', fileperms($logPath)), -4) === '0600', 'access log must stay private');
-
         $boundedPath = $root . '/bounded.jsonl';
         $bounded = new \Delnavazan\Gateway\AccessLog(new GatewayConfig([
             'access_log' => $boundedPath,
@@ -96,16 +116,15 @@ function dzn_gw_resource_bounds(): void {
         dzn_gw_cleanup($root);
     }
 
+    // Ticket cleanup removes at most sweep_limit expired tickets per pass via the log queue.
     $root = dzn_gw_tmp();
     try {
-        $config = new GatewayConfig(['runtime_dir' => $root, 'ticket_ttl_seconds' => 120, 'sweep_limit' => 2, 'maintenance_interval_seconds' => 60]);
+        $config = new GatewayConfig(['runtime_dir' => $root, 'ticket_ttl_seconds' => 120, 'sweep_limit' => 2, 'sweep_scan_limit' => 100, 'maintenance_interval_seconds' => 60]);
         $store = new \Delnavazan\Gateway\SessionStore($config);
         $dir = $root . '/sessions';
         $active = $store->create(['ok' => 1]);
-        for ($i = 1; $i <= 5; $i++) {
-            $id = str_pad(dechex($i), 48, '0', STR_PAD_LEFT);
-            file_put_contents($dir . '/' . $id . '.json', json_encode(['payload' => ['ok' => 1], 'expires_at' => time() - 10]));
-        }
+        $expiredStore = new \Delnavazan\Gateway\SessionStore(new GatewayConfig(['runtime_dir' => $root, 'ticket_ttl_seconds' => -10, 'sweep_limit' => 2, 'sweep_scan_limit' => 100, 'maintenance_interval_seconds' => 60]));
+        for ($i = 1; $i <= 5; $i++) $expiredStore->create(['expired' => $i]);
         $store->maintenance(time(), true);
         dzn_gw_assert(count(glob($dir . '/*.json') ?: []) === 4, 'maintenance must remove no more than the sweep limit');
         $store->maintenance(time(), true);
@@ -118,12 +137,79 @@ function dzn_gw_resource_bounds(): void {
         dzn_gw_cleanup($root);
     }
 
+    // Legacy flat directory: one-time bounded rotation/migration with counted directory reads.
     $root = dzn_gw_tmp();
     try {
-        $store = new \Delnavazan\Gateway\SessionStore(new GatewayConfig(['runtime_dir' => $root, 'sweep_limit' => 50, 'maintenance_interval_seconds' => 60]));
+        $factory = static fn(string $dir): Iterator => new DznCountedDirectoryIterator($dir);
+        $config = new GatewayConfig(['runtime_dir' => $root, 'ticket_ttl_seconds' => 120, 'sweep_limit' => 50, 'sweep_scan_limit' => 4, 'maintenance_interval_seconds' => 60, 'directory_iterator_factory' => $factory]);
+        $store = new \Delnavazan\Gateway\SessionStore($config);
+        $dir = $root . '/sessions';
+        $names = [];
+        for ($i = 1; $i <= 8; $i++) {
+            $name = str_pad(dechex($i), 48, '0', STR_PAD_LEFT) . '.json';
+            $names[] = $name;
+            file_put_contents($dir . '/' . $name, '{}');
+        }
+        $order = dzn_gw_dir_order($dir, $names);
+        dzn_gw_assert(count($order) === 8, 'legacy ticket fixture must contain all eight files');
+        $live = array_slice($order, 0, 4);
+        $expired = array_slice($order, 4);
+        foreach ($live as $name) file_put_contents($dir . '/' . $name, json_encode(['payload' => ['ok' => 1], 'expires_at' => time() + 300]));
+        foreach ($expired as $name) file_put_contents($dir . '/' . $name, json_encode(['payload' => ['ok' => 1], 'expires_at' => time() - 60]));
+        file_put_contents($root . '/.sessions-cleanup-cursor', '9999'); // retired positional cursor must be ignored
+        $passes = 0;
+        do {
+            DznCountedDirectoryIterator::$reads = 0;
+            $store->maintenance(time(), true);
+            $passes++;
+            dzn_gw_assert(DznCountedDirectoryIterator::$reads > 0 && DznCountedDirectoryIterator::$reads <= 5, 'one legacy migration pass must read at most scan_limit + iterator initialization entries, reads=' . DznCountedDirectoryIterator::$reads);
+        } while (is_dir($root . '/.legacy-tickets') && $passes < 6);
+        dzn_gw_assert(!is_dir($root . '/.legacy-tickets'), 'bounded legacy passes must drain the legacy directory');
+        foreach ($expired as $name) dzn_gw_assert(!is_file($dir . '/' . $name), 'legacy expired ticket must be removed');
+        foreach ($live as $name) dzn_gw_assert(is_file($dir . '/' . $name), 'legacy live ticket must be migrated back to the flat directory');
+        DznCountedDirectoryIterator::$reads = 0;
+        $store->maintenance(time(), true);
+        dzn_gw_assert(DznCountedDirectoryIterator::$reads === 0, 'indexed cleanup must not open the data directory at all');
+    } finally {
+        dzn_gw_cleanup($root);
+    }
+
+    // Mixed live/expired tickets via the indexed log: bounded passes progress with zero directory reads.
+    $root = dzn_gw_tmp();
+    try {
+        $factory = static fn(string $dir): Iterator => new DznCountedDirectoryIterator($dir);
+        $store = new \Delnavazan\Gateway\SessionStore(new GatewayConfig(['runtime_dir' => $root, 'ticket_ttl_seconds' => 120, 'sweep_limit' => 50, 'sweep_scan_limit' => 4, 'maintenance_interval_seconds' => 60, 'directory_iterator_factory' => $factory]));
+        $expiredStore = new \Delnavazan\Gateway\SessionStore(new GatewayConfig(['runtime_dir' => $root, 'ticket_ttl_seconds' => -10, 'sweep_limit' => 50, 'sweep_scan_limit' => 4, 'maintenance_interval_seconds' => 60, 'directory_iterator_factory' => $factory]));
+        $dir = $root . '/sessions';
+        $liveIds = [];
+        for ($i = 1; $i <= 4; $i++) $liveIds[] = $store->create(['live' => $i]);
+        $expiredIds = [];
+        for ($i = 1; $i <= 4; $i++) $expiredIds[] = $expiredStore->create(['expired' => $i]);
+        $passes = 0;
+        do {
+            DznCountedDirectoryIterator::$reads = 0;
+            $store->maintenance(time(), true);
+            $passes++;
+            dzn_gw_assert(DznCountedDirectoryIterator::$reads === 0, 'ticket log cleanup must not read directory entries');
+            $left = 0;
+            foreach ($expiredIds as $id) if (is_file($dir . '/' . $id . '.json')) $left++;
+        } while ($left > 0 && $passes < 20);
+        dzn_gw_assert($left === 0, 'bounded ticket log passes must eventually remove every expired ticket');
+        foreach ($liveIds as $id) dzn_gw_assert(is_file($dir . '/' . $id . '.json'), 'live ticket must remain after mixed cleanup');
+    } finally {
+        dzn_gw_cleanup($root);
+    }
+
+    // Replay markers sampled by the log queue, malformed/inconsistent metadata, temp safety, late/invalid byte cursor.
+    $root = dzn_gw_tmp();
+    try {
+        $factory = static fn(string $dir): Iterator => new DznCountedDirectoryIterator($dir);
+        $config = new GatewayConfig(['runtime_dir' => $root, 'sweep_limit' => 50, 'sweep_scan_limit' => 100, 'maintenance_interval_seconds' => 60, 'directory_iterator_factory' => $factory]);
+        $store = new \Delnavazan\Gateway\SessionStore($config);
+        $dir = $root . '/sessions/jti';
         $expiresAt = time() + 300;
         $store->recordJti('live-grant', $expiresAt);
-        $marker = $root . '/sessions/jti/' . hash('sha256', 'live-grant') . '.json';
+        $marker = $dir . '/' . hash('sha256', 'live-grant') . '.json';
         dzn_gw_assert(is_file($marker), 'grant replay marker must be durable');
         $store->maintenance($expiresAt + 30, true);
         dzn_gw_assert(is_file($marker), 'replay marker must survive while the grant can still validate');
@@ -135,129 +221,102 @@ function dzn_gw_resource_bounds(): void {
         $store->recordJti('live-grant', $expiresAt);
         dzn_gw_assert(is_file($marker), 'replay marker may be recreated after safe pruning');
 
-        file_put_contents($root . '/sessions/jti/legacy.json', json_encode(['created_at' => time() - 601]));
+        $legacyGrant = $dir . '/' . hash('sha256', 'legacy-grant') . '.json';
+        $store->recordJti('legacy-grant', $expiresAt);
+        file_put_contents($legacyGrant, json_encode(['created_at' => time() - 601]));
         $store->maintenance(time(), true);
-        dzn_gw_assert(!is_file($root . '/sessions/jti/legacy.json'), 'legacy replay markers must expire after the maximum grant lifetime');
+        dzn_gw_assert(!is_file($legacyGrant), 'legacy replay markers must expire after the maximum grant lifetime');
 
-        $partial = $root . '/sessions/jti/.pending-inflight.tmp';
-        $staleTemp = $root . '/sessions/jti/.pending-stale.tmp';
+        $partial = $dir . '/.pending-inflight.tmp';
+        $staleTemp = $dir . '/.pending-stale.tmp';
         file_put_contents($partial, '{"created_at":');
         file_put_contents($staleTemp, '{"created_at":');
         touch($staleTemp, time() - 400);
-        $malformedFresh = $root . '/sessions/jti/' . hash('sha256', 'fresh-malformed') . '.json';
-        $malformedStale = $root . '/sessions/jti/' . hash('sha256', 'stale-malformed') . '.json';
-        $inconsistentFresh = $root . '/sessions/jti/' . hash('sha256', 'inconsistent-malformed') . '.json';
-        file_put_contents($malformedFresh, '{}');
-        file_put_contents($malformedStale, '{}');
-        touch($malformedStale, time() - 400);
-        file_put_contents($inconsistentFresh, json_encode(['created_at' => time() - 30, 'expires_at' => time() - 60]));
+        file_put_contents(dzn_gw_active_log($root, 'jti'), ".pending-inflight.tmp\n.pending-stale.tmp\n", FILE_APPEND | LOCK_EX);
         $store->maintenance(time(), true);
         dzn_gw_assert(is_file($partial), 'maintenance must not delete an in-flight temporary replay marker');
         dzn_gw_assert(!is_file($staleTemp), 'maintenance must prune a stale temporary replay marker after the maximum grant lifetime');
+
+        $malformedFresh = $dir . '/' . hash('sha256', 'fresh-malformed') . '.json';
+        $malformedStale = $dir . '/' . hash('sha256', 'stale-malformed') . '.json';
+        $inconsistentFresh = $dir . '/' . hash('sha256', 'inconsistent-malformed') . '.json';
+        $store->recordJti('fresh-malformed', $expiresAt);
+        file_put_contents($malformedFresh, '{}');
+        $store->recordJti('stale-malformed', $expiresAt);
+        file_put_contents($malformedStale, '{}');
+        touch($malformedStale, time() - 400);
+        $store->recordJti('inconsistent-malformed', $expiresAt);
+        file_put_contents($inconsistentFresh, json_encode(['created_at' => time() - 30, 'expires_at' => time() - 60]));
+        $store->maintenance(time(), true);
         dzn_gw_assert(is_file($malformedFresh), 'a fresh replay marker with missing metadata must be retained conservatively');
         dzn_gw_assert(!is_file($malformedStale), 'a malformed replay marker must be pruned only after the conservative maximum lifetime');
         dzn_gw_assert(is_file($inconsistentFresh), 'a fresh marker whose positive expiry precedes creation must be retained conservatively');
         dzn_gw_assert(is_array(json_decode((string) file_get_contents($marker), true)), 'published replay marker must always contain complete JSON');
-        $store->maintenance(time() + 400, true);
+
+        for ($i = 0; $i < 10 && is_file($inconsistentFresh); $i++) $store->maintenance(time() + 400, true);
         dzn_gw_assert(!is_file($inconsistentFresh), 'an inconsistent marker must be pruned after the conservative maximum lifetime');
     } finally {
         dzn_gw_cleanup($root);
     }
 
-    // Cleanup work is bounded by the number of directory entries inspected per pass, not by
-    // materialising the entire directory with glob().
+    // Mixed live/expired markers via the log queue, plus late and invalid byte cursors.
     $root = dzn_gw_tmp();
     try {
-        $config = new GatewayConfig([
-            'runtime_dir' => $root,
-            'ticket_ttl_seconds' => 120,
-            'sweep_limit' => 50,
-            'sweep_scan_limit' => 4,
-            'maintenance_interval_seconds' => 60,
-        ]);
+        $factory = static fn(string $dir): Iterator => new DznCountedDirectoryIterator($dir);
+        $config = new GatewayConfig(['runtime_dir' => $root, 'sweep_limit' => 50, 'sweep_scan_limit' => 4, 'maintenance_interval_seconds' => 60, 'directory_iterator_factory' => $factory]);
         $store = new \Delnavazan\Gateway\SessionStore($config);
-        $dir = $root . '/sessions';
-        for ($i = 1; $i <= 12; $i++) {
-            $id = str_pad(dechex($i), 48, '0', STR_PAD_LEFT);
-            file_put_contents($dir . '/' . $id . '.json', json_encode(['payload' => ['ok' => 1], 'expires_at' => time() - 60]));
+        $dir = $root . '/sessions/jti';
+        $expiresAt = time() + 300;
+        $liveMarkers = [];
+        for ($i = 1; $i <= 4; $i++) {
+            $store->recordJti('mix-live-' . $i, $expiresAt);
+            $liveMarkers[] = $dir . '/' . hash('sha256', 'mix-live-' . $i) . '.json';
         }
-        $store->maintenance(time(), true);
-        $remaining = count(glob($dir . '/*.json') ?: []);
-        dzn_gw_assert($remaining >= 8, 'one bounded maintenance pass must inspect at most sweep_scan_limit ticket entries, remaining=' . $remaining);
-        for ($i = 0; $i < 12 && count(glob($dir . '/*.json') ?: []) > 0; $i++) $store->maintenance(time(), true);
-        dzn_gw_assert(count(glob($dir . '/*.json') ?: []) === 0, 'repeated bounded maintenance passes must eventually remove every expired ticket');
+        $expiredMarkers = [];
+        for ($i = 1; $i <= 4; $i++) {
+            $store->recordJti('mix-expired-' . $i, $expiresAt);
+            $path = $dir . '/' . hash('sha256', 'mix-expired-' . $i) . '.json';
+            file_put_contents($path, json_encode(['created_at' => time() - 1000, 'expires_at' => time() - 120]));
+            $expiredMarkers[] = $path;
+        }
+        $store->sweep(time()); // initialise the empty ticket queue once
+        $passes = 0;
+        do {
+            DznCountedDirectoryIterator::$reads = 0;
+            $store->maintenance(time(), true);
+            $passes++;
+            dzn_gw_assert(DznCountedDirectoryIterator::$reads === 0, 'marker log cleanup must not read directory entries');
+            $left = 0;
+            foreach ($expiredMarkers as $path) if (is_file($path)) $left++;
+        } while ($left > 0 && $passes < 30);
+        dzn_gw_assert($left === 0, 'bounded marker log passes must eventually remove every expired marker');
+        foreach ($liveMarkers as $path) dzn_gw_assert(is_file($path), 'live marker must remain after mixed cleanup');
 
-        mkdir($dir . '/jti', 0700, true);
-        for ($i = 1; $i <= 12; $i++) {
-            $name = hash('sha256', 'bounded-jti-' . $i) . '.json';
-            file_put_contents($dir . '/jti/' . $name, json_encode(['created_at' => time() - 1000, 'expires_at' => time() - 120]));
-        }
+        $statePath = $root . '/.cleanup-jti.state';
+        $lateGrant = $dir . '/' . hash('sha256', 'late-grant') . '.json';
+        $store->recordJti('late-grant', $expiresAt);
+        file_put_contents($lateGrant, json_encode(['created_at' => time() - 1000, 'expires_at' => time() - 120]));
+        $activeLog = dzn_gw_active_log($root, 'jti');
+        $state = json_decode((string) file_get_contents($statePath), true);
+        $logRaw = (string) file_get_contents($activeLog);
+        $lastLinePos = strrpos(rtrim($logRaw, "\n"), "\n");
+        $lateOffset = $lastLinePos === false ? 0 : $lastLinePos + 1;
+        file_put_contents($statePath, json_encode(['active' => $state['active'], 'offset' => $lateOffset]));
+        DznCountedDirectoryIterator::$reads = 0;
         $store->maintenance(time(), true);
-        $remainingMarkers = count(glob($dir . '/jti/*.json') ?: []);
-        dzn_gw_assert($remainingMarkers >= 8, 'one bounded maintenance pass must inspect at most sweep_scan_limit marker entries, remaining=' . $remainingMarkers);
-        for ($i = 0; $i < 12 && count(glob($dir . '/jti/*.json') ?: []) > 0; $i++) $store->maintenance(time(), true);
-        dzn_gw_assert(count(glob($dir . '/jti/*.json') ?: []) === 0, 'repeated bounded maintenance passes must eventually remove every expired replay marker');
-    } finally {
-        dzn_gw_cleanup($root);
-    }
+        dzn_gw_assert(DznCountedDirectoryIterator::$reads === 0, 'late log cursor cleanup must not read directory entries');
+        dzn_gw_assert(!is_file($lateGrant), 'late byte cursor pass must process the trailing expired marker');
 
-    // Mixed live/expired directories: bounded passes must traverse past a live prefix and
-    // eventually remove expired tickets and markers regardless of directory order.
-    $root = dzn_gw_tmp();
-    try {
-        $config = new GatewayConfig([
-            'runtime_dir' => $root,
-            'ticket_ttl_seconds' => 120,
-            'sweep_limit' => 50,
-            'sweep_scan_limit' => 4,
-            'maintenance_interval_seconds' => 60,
-        ]);
-        $store = new \Delnavazan\Gateway\SessionStore($config);
-        $dir = $root . '/sessions';
-        $ticketNames = [];
-        for ($i = 1; $i <= 8; $i++) {
-            $name = str_pad(dechex($i), 48, '0', STR_PAD_LEFT) . '.json';
-            $ticketNames[] = $name;
-            file_put_contents($dir . '/' . $name, '{}');
-        }
-        $ticketOrder = dzn_gw_dir_order($dir, $ticketNames);
-        dzn_gw_assert(count($ticketOrder) === 8, 'mixed ticket fixture must contain all eight files');
-        $liveTickets = array_slice($ticketOrder, 0, 4);
-        $expiredTickets = array_slice($ticketOrder, 4);
-        foreach ($liveTickets as $name) file_put_contents($dir . '/' . $name, json_encode(['payload' => ['ok' => 1], 'expires_at' => time() + 300]));
-        foreach ($expiredTickets as $name) file_put_contents($dir . '/' . $name, json_encode(['payload' => ['ok' => 1], 'expires_at' => time() - 60]));
-        // A missing/out-of-range cursor must reset to a bounded first pass, not traverse everything.
-        file_put_contents($root . '/.sessions-cleanup-cursor', '9999');
+        $invalidGrant = $dir . '/' . hash('sha256', 'invalid-grant') . '.json';
+        $store->recordJti('invalid-grant', $expiresAt);
+        file_put_contents($invalidGrant, json_encode(['created_at' => time() - 1000, 'expires_at' => time() - 120]));
+        $state = json_decode((string) file_get_contents($statePath), true);
+        file_put_contents($statePath, json_encode(['active' => $state['active'], 'offset' => 999999]));
+        DznCountedDirectoryIterator::$reads = 0;
         $store->maintenance(time(), true);
-        dzn_gw_assert(trim((string) file_get_contents($root . '/.sessions-cleanup-cursor')) === '4', 'missing/out-of-range cursor must resume as one bounded pass and store the next position');
-        foreach ($expiredTickets as $name) dzn_gw_assert(is_file($dir . '/' . $name), 'missing-cursor first pass must stop at the scan limit before expired tickets');
-        foreach ($liveTickets as $name) dzn_gw_assert(is_file($dir . '/' . $name), 'live ticket must remain after first pass');
-        $store->maintenance(time(), true);
-        foreach ($expiredTickets as $name) dzn_gw_assert(!is_file($dir . '/' . $name), 'bounded passes must progress past live tickets and remove expired ticket ' . $name);
-        foreach ($liveTickets as $name) dzn_gw_assert(is_file($dir . '/' . $name), 'live ticket must remain after mixed cleanup');
-
-        mkdir($dir . '/jti', 0700, true);
-        $markerNames = [];
-        for ($i = 1; $i <= 12; $i++) {
-            $name = hash('sha256', 'mixed-marker-' . $i) . '.json';
-            $markerNames[] = $name;
-            file_put_contents($dir . '/jti/' . $name, '{}');
-        }
-        $markerOrder = dzn_gw_dir_order($dir . '/jti', $markerNames);
-        dzn_gw_assert(count($markerOrder) === 12, 'mixed marker fixture must contain all twelve files');
-        $liveMarkers = array_slice($markerOrder, 0, 4);
-        $expiredMarkers = array_slice($markerOrder, 4);
-        foreach ($liveMarkers as $name) file_put_contents($dir . '/jti/' . $name, json_encode(['created_at' => time(), 'expires_at' => time() + 300]));
-        foreach ($expiredMarkers as $name) file_put_contents($dir . '/jti/' . $name, json_encode(['created_at' => time() - 1000, 'expires_at' => time() - 120]));
-        // A late cursor seeks directly to the remaining expired entries, then advances across passes.
-        file_put_contents($root . '/.jti-cleanup-cursor', '4');
-        $store->maintenance(time(), true);
-        foreach ($liveMarkers as $name) dzn_gw_assert(is_file($dir . '/jti/' . $name), 'late-cursor pass must keep live markers');
-        foreach (array_slice($expiredMarkers, 0, 4) as $name) dzn_gw_assert(!is_file($dir . '/jti/' . $name), 'late-cursor bounded pass must remove the next expired markers');
-        foreach (array_slice($expiredMarkers, 4) as $name) dzn_gw_assert(is_file($dir . '/jti/' . $name), 'late-cursor bounded pass must stop before the final expired markers');
-        $store->maintenance(time(), true);
-        foreach ($expiredMarkers as $name) dzn_gw_assert(!is_file($dir . '/jti/' . $name), 'bounded passes must progress past live markers and remove expired marker ' . $name);
-        foreach ($liveMarkers as $name) dzn_gw_assert(is_file($dir . '/jti/' . $name), 'live marker must remain after mixed cleanup');
+        dzn_gw_assert(DznCountedDirectoryIterator::$reads === 0, 'invalid log cursor reset must not read directory entries');
+        for ($i = 0; $i < 20 && is_file($invalidGrant); $i++) $store->maintenance(time(), true);
+        dzn_gw_assert(!is_file($invalidGrant), 'invalid cursor reset must resume bounded progress and remove the expired marker');
     } finally {
         dzn_gw_cleanup($root);
     }
@@ -354,7 +413,6 @@ function dzn_gw_resource_bounds(): void {
         dzn_gw_cleanup($root);
     }
 }
-
 
 echo "Playback gateway integration: start\n";
 dzn_gw_resource_bounds();

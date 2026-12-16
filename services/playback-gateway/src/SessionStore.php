@@ -15,12 +15,19 @@ final class SessionStore {
     }
     public function create(array $payload): string {
         $id = bin2hex(random_bytes(24));
+        $basename = $id . '.json';
         $record = ['payload' => $payload, 'expires_at' => time() + (int) $this->config->get('ticket_ttl_seconds')];
-        $path = $this->dir . '/' . $id . '.json';
-        $tmp = $this->pendingFile($this->dir, json_encode($record, JSON_THROW_ON_ERROR));
+        $path = $this->dir . '/' . $basename;
+        $tmp = $this->pendingFile($this->dir, json_encode($record, JSON_THROW_ON_ERROR), 'tickets');
+        $published = false;
         try {
             if (!@rename($tmp, $path)) throw new \RuntimeException('playback_session_store_unavailable');
             $tmp = '';
+            $published = true;
+            $this->enqueueCleanupEntry('tickets', $basename);
+        } catch (\Throwable $e) {
+            if ($published && is_file($path)) @unlink($path);
+            throw $e;
         } finally {
             if ($tmp !== '' && is_file($tmp)) @unlink($tmp);
         }
@@ -36,14 +43,21 @@ final class SessionStore {
      */
     public function recordJti(string $jti, int $expiresAt = 0): void {
         $dir = $this->jtiDirectory();
-        $path = $dir . '/' . hash('sha256', $jti) . '.json';
-        if (is_file($path)) throw new \RuntimeException('playback_grant_replayed');
-        $tmp = $this->pendingFile($dir, json_encode(['created_at' => time(), 'expires_at' => max(0, $expiresAt)], JSON_THROW_ON_ERROR));
+        $basename = hash('sha256', $jti) . '.json';
+        $path = $dir . '/' . $basename;
+        if (is_file($path) || is_file($this->legacyDir('jti') . '/' . $basename)) throw new \RuntimeException('playback_grant_replayed');
+        $tmp = $this->pendingFile($dir, json_encode(['created_at' => time(), 'expires_at' => max(0, $expiresAt)], JSON_THROW_ON_ERROR), 'jti');
+        $published = false;
         try {
             if (!@link($tmp, $path)) {
                 if (file_exists($path) || is_link($path)) throw new \RuntimeException('playback_grant_replayed');
                 throw new \RuntimeException('playback_session_store_unavailable');
             }
+            $published = true;
+            $this->enqueueCleanupEntry('jti', $basename);
+        } catch (\Throwable $e) {
+            if ($published && is_file($path)) @unlink($path);
+            throw $e;
         } finally {
             @unlink($tmp);
         }
@@ -52,7 +66,9 @@ final class SessionStore {
     public function get(string $id, ?int $now = null): array {
         if (preg_match('/^[a-f0-9]{48}$/D', $id) !== 1) throw new \RuntimeException('playback_ticket_invalid');
         $now ??= time();
-        $path = $this->dir . '/' . $id . '.json';
+        $basename = $id . '.json';
+        $path = $this->dir . '/' . $basename;
+        if (!is_file($path) && is_file($this->legacyDir('tickets') . '/' . $basename)) $path = $this->legacyDir('tickets') . '/' . $basename;
         if (!is_file($path)) throw new \RuntimeException('playback_ticket_invalid');
         $record = json_decode((string) @file_get_contents($path), true);
         if (!is_array($record) || (int) ($record['expires_at'] ?? 0) <= $now || !is_array($record['payload'] ?? null)) {
@@ -64,18 +80,20 @@ final class SessionStore {
     public function activeCount(?int $now = null): int {
         $now ??= time();
         $count = 0;
-        try {
-            $iterator = new \FilesystemIterator($this->dir, \FilesystemIterator::SKIP_DOTS);
-            foreach ($iterator as $file) {
-                $entry = $file->getFilename();
-                if (!str_ends_with($entry, '.json')) continue;
-                $path = $this->dir . '/' . $entry;
-                if (is_dir($path)) continue;
-                $record = json_decode((string) @file_get_contents($path), true);
-                if (is_array($record) && (int) ($record['expires_at'] ?? 0) > $now) $count++;
+        foreach (array($this->dir, $this->legacyDir('tickets')) as $dir) {
+            if (!is_dir($dir)) continue;
+            try {
+                foreach (new \FilesystemIterator($dir, \FilesystemIterator::SKIP_DOTS) as $file) {
+                    $entry = $file->getFilename();
+                    if (!str_ends_with($entry, '.json')) continue;
+                    $path = $dir . '/' . $entry;
+                    if (is_dir($path)) continue;
+                    $record = json_decode((string) @file_get_contents($path), true);
+                    if (is_array($record) && (int) ($record['expires_at'] ?? 0) > $now) $count++;
+                }
+            } catch (\Throwable) {
+                continue;
             }
-        } catch (\Throwable) {
-            return 0;
         }
         return $count;
     }
@@ -83,7 +101,7 @@ final class SessionStore {
     /** Remove at most sweep_limit expired or invalid tickets. */
     public function sweep(int $now = 0): void {
         $now = $now > 0 ? $now : time();
-        $this->cleanupDirectory($this->dir, static function (string $path) use ($now): bool {
+        $this->cleanupQueue('tickets', $this->dir, static function (string $path) use ($now): bool {
             $raw = @file_get_contents($path);
             if ($raw === false) return false;
             $record = json_decode($raw, true);
@@ -93,13 +111,10 @@ final class SessionStore {
             }
             $mtime = @filemtime($path);
             return is_int($mtime) && $mtime + GrantValidator::MAX_TTL + GrantValidator::CLOCK_SKEW <= $now;
-        }, $now, 'sessions');
+        }, $now);
     }
 
-    /**
-     * Opportunistic, concurrency-safe maintenance for a per-request PHP process. It is
-     * throttled and bounded so no request can scan or delete an unbounded directory.
-     */
+    /** Opportunistic, concurrency-safe maintenance for a per-request PHP process. */
     public function maintenance(int $now = 0, bool $force = false): void {
         $now = $now > 0 ? $now : time();
         $lock = @fopen($this->runtimeDir . '/.maintenance.lock', 'c');
@@ -124,7 +139,7 @@ final class SessionStore {
     private function pruneJti(int $now): void {
         $dir = $this->jtiDirectory(false);
         if ($dir === '') return;
-        $this->cleanupDirectory($dir, function (string $path) use ($now): bool {
+        $this->cleanupQueue('jti', $dir, function (string $path) use ($now): bool {
             $raw = @file_get_contents($path);
             if ($raw === false) return false;
             $record = json_decode($raw, true);
@@ -145,71 +160,208 @@ final class SessionStore {
             $keepUntil = $base > 0 ? $base + GrantValidator::MAX_TTL + GrantValidator::CLOCK_SKEW : PHP_INT_MAX;
             if ($expires !== null && $expires > 0) $keepUntil = max($keepUntil, $expires + GrantValidator::CLOCK_SKEW);
             return $keepUntil <= $now;
-        }, $now, 'jti');
+        }, $now);
     }
 
     /**
-     * Visit at most sweep_scan_limit directory entries and unlink at most sweep_limit expired
-     * files. A numeric cursor positions the iterator with FilesystemIterator::seek so the
-     * bounded pass neither scans the prefix in userland nor materialises a glob array, and
-     * advances across passes until the directory end is reached.
+     * Bounded cleanup over the append-only category log. The resume offset is a byte offset
+     * read with fseek(), so late or invalid cursor values cost O(1) and never walk directory
+     * entries. Each pass reads at most sweep_scan_limit log lines, requeues live entries into
+     * the alternate log, and swaps logs only at end-of-file. Legacy flat directories are rotated
+     * once into a migration directory whose head is processed and removed in bounded batches.
      */
-    private function cleanupDirectory(string $dir, callable $expired, int $now, string $cursorName): void {
-        $cursorPath = $this->runtimeDir . '/.' . $cursorName . '-cleanup-cursor';
-        $cursorRaw = @file_get_contents($cursorPath);
-        $start = is_string($cursorRaw) && preg_match('/^\d+$/D', trim($cursorRaw)) === 1 ? (int) trim($cursorRaw) : 0;
-        $scanLimit = $this->scanLimit();
-        $removeLimit = $this->limit();
+    private function cleanupQueue(string $category, string $dir, callable $expired, int $now): void {
+        $lock = @fopen($this->lockPath($category), 'c');
+        if (!is_resource($lock)) return;
+        @chmod($this->lockPath($category), 0600);
         try {
-            $iterator = new \FilesystemIterator($dir, \FilesystemIterator::SKIP_DOTS);
-            if ($start > 0) {
-                try {
-                    $iterator->seek($start);
-                } catch (\OutOfBoundsException) {
-                    $start = 0;
-                    $iterator->rewind();
+            if (!@flock($lock, LOCK_EX)) return;
+            $state = $this->readState($category);
+            if ($state === null) {
+                $legacy = $this->legacyDir($category);
+                $heldJti = null;
+                $subJti = $dir . '/jti';
+                if ($category === 'tickets' && is_dir($subJti)) {
+                    $candidate = $this->runtimeDir . '/.jti-preserve-' . bin2hex(random_bytes(6));
+                    if (@rename($subJti, $candidate)) $heldJti = $candidate;
                 }
-                if ($start > 0 && !$iterator->valid()) {
-                    $start = 0;
-                    $iterator->rewind();
+                if (is_dir($dir) && !is_dir($legacy) && @rename($dir, $legacy)) {
+                    if (!@mkdir($dir, 0700, true) && !is_dir($dir)) return;
+                    @chmod($dir, 0700);
+                    if ($heldJti !== null) @rename($heldJti, $subJti);
+                } elseif ($heldJti !== null) {
+                    @rename($heldJti, $subJti);
+                }
+                if (!is_dir($dir)) {
+                    if (!@mkdir($dir, 0700, true) && !is_dir($dir)) return;
+                    @chmod($dir, 0700);
+                }
+                $state = ['active' => 'a', 'offset' => 0];
+                $this->writeState($category, $state);
+                if (!is_file($this->logPath($category, 'a'))) {
+                    @file_put_contents($this->logPath($category, 'a'), '');
+                    @chmod($this->logPath($category, 'a'), 0600);
                 }
             }
-        } catch (\Throwable) {
-            return;
+            $legacy = $this->legacyDir($category);
+            if (is_dir($legacy)) $this->migrateLegacy($category, $legacy, $dir, $state, $expired, $now);
+            $active = $state['active'];
+            $other = $active === 'a' ? 'b' : 'a';
+            $activePath = $this->logPath($category, $active);
+            $otherPath = $this->logPath($category, $other);
+            if (!is_file($activePath)) {
+                @file_put_contents($activePath, '');
+                @chmod($activePath, 0600);
+            }
+            $handle = @fopen($activePath, 'c+');
+            $nextHandle = @fopen($otherPath, 'ab');
+            if (!is_resource($handle) || !is_resource($nextHandle)) {
+                if (is_resource($handle)) fclose($handle);
+                if (is_resource($nextHandle)) fclose($nextHandle);
+                return;
+            }
+            $size = @filesize($activePath);
+            $size = is_int($size) ? $size : 0;
+            $offset = (int) $state['offset'];
+            if ($offset < 0 || $offset > $size) $offset = 0;
+            fseek($handle, $offset);
+            $scanLimit = $this->scanLimit();
+            $removeLimit = $this->limit();
+            $scanned = 0;
+            $removed = 0;
+            $eof = false;
+            while ($scanned < $scanLimit && $removed < $removeLimit) {
+                $line = fgets($handle);
+                if ($line === false) {
+                    $eof = true;
+                    break;
+                }
+                $scanned++;
+                $entry = trim($line);
+                if ($entry === '' || $entry !== basename($entry) || preg_match('/^[A-Za-z0-9._-]+$/D', $entry) !== 1) continue;
+                $path = $dir . '/' . $entry;
+                if (!is_file($path)) continue;
+                $removedNow = false;
+                if (str_starts_with($entry, '.pending-') && str_ends_with($entry, '.tmp')) {
+                    $mtime = @filemtime($path);
+                    if (is_int($mtime) && $mtime + GrantValidator::MAX_TTL + GrantValidator::CLOCK_SKEW <= $now && @unlink($path)) {
+                        $removed++;
+                        $removedNow = true;
+                    }
+                } elseif (str_ends_with($entry, '.json')) {
+                    if ($expired($path) && @unlink($path)) {
+                        $removed++;
+                        $removedNow = true;
+                    }
+                } else {
+                    continue;
+                }
+                if (!$removedNow && is_file($path)) @fwrite($nextHandle, $entry . "\n");
+            }
+            $newOffset = ftell($handle);
+            if ($newOffset === false) $newOffset = $offset;
+            fclose($handle);
+            fclose($nextHandle);
+            @chmod($otherPath, 0600);
+            if ($eof) {
+                @unlink($activePath);
+                $this->writeState($category, ['active' => $other, 'offset' => 0]);
+            } else {
+                $this->writeState($category, ['active' => $active, 'offset' => $newOffset]);
+            }
+        } finally {
+            @flock($lock, LOCK_UN);
+            fclose($lock);
         }
+    }
+
+    /**
+     * Move/delete at most sweep_scan_limit entries from the head of a legacy flat directory.
+     * Processed entries leave the directory, so repeated passes progress without a positional
+     * directory cursor.
+     */
+    private function migrateLegacy(string $category, string $legacyDir, string $currentDir, array &$state, callable $expired, int $now): void {
+        $scanLimit = $this->scanLimit();
+        $iterator = $this->directoryIterator($legacyDir);
         $scanned = 0;
-        $removeCandidates = array();
-        while ($scanned < $scanLimit && count($removeCandidates) < $removeLimit && $iterator->valid()) {
-            $entry = $iterator->getFilename();
+        while ($scanned < $scanLimit && $iterator->valid()) {
+            $current = $iterator->current();
+            $entry = $current instanceof \SplFileInfo ? $current->getFilename() : basename((string) $iterator->key());
             $iterator->next();
+            if ($entry === '.' || $entry === '..') continue;
+            if ($entry !== basename($entry) || preg_match('/^[A-Za-z0-9._-]+$/D', $entry) !== 1) continue;
             $scanned++;
-            $path = $dir . '/' . $entry;
+            $legacyPath = $legacyDir . '/' . $entry;
+            $currentPath = $currentDir . '/' . $entry;
+            if (!is_file($legacyPath)) continue;
             if (str_starts_with($entry, '.pending-') && str_ends_with($entry, '.tmp')) {
-                $mtime = @filemtime($path);
-                if (is_int($mtime) && $mtime + GrantValidator::MAX_TTL + GrantValidator::CLOCK_SKEW <= $now) $removeCandidates[] = $path;
-            } elseif (str_ends_with($entry, '.json') && is_file($path)) {
-                if ($expired($path)) $removeCandidates[] = $path;
+                $mtime = @filemtime($legacyPath);
+                if (is_int($mtime) && $mtime + GrantValidator::MAX_TTL + GrantValidator::CLOCK_SKEW <= $now) {
+                    @unlink($legacyPath);
+                } elseif (!file_exists($currentPath)) {
+                    @rename($legacyPath, $currentPath);
+                }
+                continue;
+            }
+            if (!str_ends_with($entry, '.json')) continue;
+            if ($expired($legacyPath)) {
+                @unlink($legacyPath);
+                continue;
+            }
+            if (file_exists($currentPath)) {
+                @unlink($legacyPath);
+                continue;
+            }
+            if (@rename($legacyPath, $currentPath)) {
+                $activePath = $this->logPath($category, $state['active']);
+                @file_put_contents($activePath, $entry . "\n", FILE_APPEND | LOCK_EX);
+                @chmod($activePath, 0600);
             }
         }
-        $removed = 0;
-        foreach ($removeCandidates as $path) {
-            if (@unlink($path)) $removed++;
+        @rmdir($legacyDir);
+    }
+
+    private function directoryIterator(string $dir): \Iterator {
+        $factory = $this->config->get('directory_iterator_factory');
+        if (is_callable($factory)) {
+            $iterator = $factory($dir);
+            if ($iterator instanceof \Iterator) return $iterator;
         }
-        $next = max(0, $start + $scanned - $removed);
-        @file_put_contents($cursorPath, (string) $next, LOCK_EX);
-        @chmod($cursorPath, 0600);
+        return new \FilesystemIterator($dir, \FilesystemIterator::SKIP_DOTS);
     }
 
-    private static function timestampValue(mixed $value): ?int {
-        if (is_int($value) && $value >= 0) return $value;
-        if (is_string($value) && preg_match('/^\d{1,12}$/D', $value) === 1) return (int) $value;
-        if (is_float($value) && $value >= 0 && floor($value) === $value) return (int) $value;
-        return null;
+    private function enqueueCleanupEntry(string $category, string $entry): void {
+        $lock = @fopen($this->lockPath($category), 'c');
+        if (!is_resource($lock)) throw new \RuntimeException('playback_session_store_unavailable');
+        @chmod($this->lockPath($category), 0600);
+        try {
+            if (!@flock($lock, LOCK_EX)) throw new \RuntimeException('playback_session_store_unavailable');
+            $state = $this->readState($category);
+            if ($state === null) {
+                $dir = $this->categoryDirectory($category);
+                if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) throw new \RuntimeException('playback_session_store_unavailable');
+                $state = ['active' => 'a', 'offset' => 0];
+                $this->writeState($category, $state);
+                if (!is_file($this->logPath($category, 'a'))) {
+                    @file_put_contents($this->logPath($category, 'a'), '');
+                    @chmod($this->logPath($category, 'a'), 0600);
+                }
+            }
+            $log = $this->logPath($category, $state['active']);
+            $written = @file_put_contents($log, $entry . "\n", FILE_APPEND | LOCK_EX);
+            if ($written === false || $written !== strlen($entry) + 1) throw new \RuntimeException('playback_session_store_unavailable');
+            @chmod($log, 0600);
+        } finally {
+            @flock($lock, LOCK_UN);
+            fclose($lock);
+        }
     }
 
-    private function pendingFile(string $dir, string $json): string {
+    private function pendingFile(string $dir, string $json, string $category): string {
         for ($attempt = 0; $attempt < 5; $attempt++) {
-            $tmp = $dir . '/.pending-' . bin2hex(random_bytes(12)) . '.tmp';
+            $entry = '.pending-' . bin2hex(random_bytes(12)) . '.tmp';
+            $this->enqueueCleanupEntry($category, $entry);
+            $tmp = $dir . '/' . $entry;
             $handle = @fopen($tmp, 'x');
             if (!is_resource($handle)) continue;
             $written = @fwrite($handle, $json);
@@ -225,8 +377,11 @@ final class SessionStore {
         throw new \RuntimeException('playback_session_store_unavailable');
     }
 
+    private function categoryDirectory(string $category): string {
+        return $category === 'jti' ? $this->runtimeDir . '/sessions/jti' : $this->dir;
+    }
     private function jtiDirectory(bool $create = true): string {
-        $dir = $this->dir . '/jti';
+        $dir = $this->categoryDirectory('jti');
         if (!is_dir($dir)) {
             if (!$create) return '';
             if (!@mkdir($dir, 0700, true) && !is_dir($dir)) throw new \RuntimeException('playback_session_store_unavailable');
@@ -234,11 +389,32 @@ final class SessionStore {
         }
         return $dir;
     }
-
+    private function legacyDir(string $category): string { return $this->runtimeDir . '/.legacy-' . $category; }
+    private function lockPath(string $category): string { return $this->runtimeDir . '/.cleanup-' . $category . '.lock'; }
+    private function statePath(string $category): string { return $this->runtimeDir . '/.cleanup-' . $category . '.state'; }
+    private function logPath(string $category, string $slot): string { return $this->runtimeDir . '/.cleanup-' . $category . '-' . $slot . '.log'; }
+    private function readState(string $category): ?array {
+        $raw = @file_get_contents($this->statePath($category));
+        if (!is_string($raw)) return null;
+        $data = json_decode($raw, true);
+        if (!is_array($data)) return null;
+        $active = ($data['active'] ?? 'a') === 'b' ? 'b' : 'a';
+        $offset = is_int($data['offset'] ?? null) ? $data['offset'] : (int) ($data['offset'] ?? 0);
+        return ['active' => $active, 'offset' => $offset];
+    }
+    private function writeState(string $category, array $state): void {
+        @file_put_contents($this->statePath($category), json_encode($state), LOCK_EX);
+        @chmod($this->statePath($category), 0600);
+    }
+    private static function timestampValue(mixed $value): ?int {
+        if (is_int($value) && $value >= 0) return $value;
+        if (is_string($value) && preg_match('/^\d{1,12}$/D', $value) === 1) return (int) $value;
+        if (is_float($value) && $value >= 0 && floor($value) === $value) return (int) $value;
+        return null;
+    }
     private function limit(): int {
         return min(5000, max(1, (int) $this->config->get('sweep_limit', 200)));
     }
-
     private function scanLimit(): int {
         $limit = $this->limit();
         return min(50000, max(1, (int) $this->config->get('sweep_scan_limit', max(100, $limit * 10))));

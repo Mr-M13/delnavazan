@@ -736,7 +736,7 @@ final class AcademyIntroCommandService {
         if (!$outcome) throw new \InvalidArgumentException('intro_occurrence_attestation_outcome_required');
         $confirmation = $repository->confirmationByBooking($requestId);
         if (!$confirmation) throw new \InvalidArgumentException('confirmed_intro_booking_required');
-        $timezone = \Delnavazan\Platform\Core\Support\Normalizer::timezone($timezone);
+        $timezone = \Delnavazan\Platform\Core\Application\Normalizer::timezone($timezone);
         $localTime = strlen($localStartTime) === 5 ? $localStartTime . ':00' : $localStartTime;
         $startsAtUtc = $this->wallClockToUtc($timezone, $localDate, $localTime);
         $endsAtUtc = (string) $outcome->occurred_at;
@@ -791,7 +791,7 @@ final class AcademyIntroCommandService {
         $repository = new PostIntroRepository();
         $preparation = $repository->preparationByBooking($requestId);
         if (!$preparation) throw new \InvalidArgumentException('post_intro_invitation_not_found');
-        $timezone = \Delnavazan\Platform\Core\Support\Normalizer::timezone($timezone);
+        $timezone = \Delnavazan\Platform\Core\Application\Normalizer::timezone($timezone);
         $localTime = strlen($localStartTime) === 5 ? $localStartTime . ':00' : $localStartTime;
         $key = 'academy-move-first-class:' . $requestId . ':' . $actor . ':' . \Delnavazan\Platform\Core\Support\Identifier::uid();
         $input = array(

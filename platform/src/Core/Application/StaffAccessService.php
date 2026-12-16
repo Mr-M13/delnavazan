@@ -68,7 +68,8 @@ final class StaffAccessService {
             ),
             'effect' => 'View: read statements, payments and ledger evidence. Manage: use the listed finance configuration authorities, never payment execution.',
         ),
-        'settings' => array(
+'configuration' => array('label' => 'Configuration Centre', 'description' => 'Read, draft and publish validated Academy configuration.', 'view' => array('dzn_view_configuration'), 'manage' => array('dzn_manage_configuration'), 'effect' => 'View: read active configuration and history. Manage: create private drafts. Publishing and restoring versions are separate sensitive actions below.'),
+                'settings' => array(
             'label' => 'Settings',
             'description' => 'Read diagnostics and the settings surfaces.',
             'view' => array('dzn_view_diagnostics'),
@@ -122,6 +123,7 @@ final class StaffAccessService {
             'caps' => array('dzn_manage_portal_capabilities'),
             'warning' => 'Allows bounded portal join/absence capability commands. It does not grant public actions by itself.',
         ),
+        'configuration_publish' => array('label' => 'Publish configuration changes', 'caps' => array('dzn_publish_configuration'), 'warning' => 'Allows publishing validated configuration drafts and restoring versions through the audited Configuration Centre. It does not grant WordPress Administrator access.'),
         'exceptions' => array(
             'label' => 'Manage operational exceptions',
             'caps' => array('dzn_manage_exceptions'),

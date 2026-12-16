@@ -29,6 +29,8 @@ $support_active = null !== $support && 'teacher' === (string) ( $support['kind']
  <?php if ( function_exists( 'dzn_theme_pwa_install_banner' ) ) { dzn_theme_pwa_install_banner(); } ?>
  <div class="dzn-container dzn-tp-content">
  <?php if ( ! empty( $model['is_demo'] ) ) : ?><p class="dzn-tp-demo" role="status">پیش‌نمایش نمایشی — همهٔ اطلاعات ساختگی‌اند و هیچ اقدامی ذخیره نمی‌شود.</p><?php endif; ?>
+<?php $portal_help = ! empty( $model['available'] ) && function_exists( 'dzn_theme_configuration_portal_help' ) ? trim( (string) dzn_theme_configuration_portal_help( 'teacher' ) ) : ''; ?>
+<?php if ( '' !== $portal_help ) : ?><div class="dzn-tp-help dzn-portal__help" role="note"><p><?php echo nl2br( esc_html( $portal_help ) ); ?></p></div><?php endif; ?>
  <?php if ( ! empty( $model['available'] ) ) : foreach ( dzn_theme_teacher_portal_notices( $screen ) as $notice ) : ?><p class="dzn-tp-notice is-<?php echo esc_attr( $notice[0] ); ?>" role="<?php echo 'error' === $notice[0] ? 'alert' : 'status'; ?>"><?php echo esc_html( $notice[1] ); ?></p><?php endforeach; endif; ?>
  <?php
  $unavailable_sections = array();

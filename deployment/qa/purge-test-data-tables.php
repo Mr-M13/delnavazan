@@ -15,13 +15,17 @@
  * migration cannot silently leave user data behind or silently wipe config.
  */
 return array(
-    'schema_revision' => '2026-11-16',
+    'schema_revision' => '2026-12-16',
     'preserve' => array(
         'canonical_attendance_cutover_policies',
         'commercial_policies',
         'commercial_prices',
         'commercial_products',
         'commercial_promotions',
+        'configuration_commands',
+        'configuration_drafts',
+        'configuration_values',
+        'configuration_versions',
         'consent_purposes',
         'core_dataset_corrections',
         'core_dataset_operator_commands',

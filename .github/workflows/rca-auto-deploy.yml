@@ -23,7 +23,7 @@ jobs:
   auto-deploy:
     name: Auto-deploy verified RCA-2 main commit
     if: >-
-      github.event.workflow_run.event == 'push' &&
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_repository.full_name == github.repository
@@ -56,7 +56,7 @@ jobs:
             .id == ($run_id|tonumber) and
             .name == "PR runtime gate" and
             .path == ".github/workflows/pr-runtime-gate.yml" and
-            .event == "push" and
+            (.event == "push" or .event == "workflow_dispatch") and
             .head_branch == "main" and
             .status == "completed" and
             .conclusion == "success" and
@@ -73,9 +73,10 @@ jobs:
             exit 0
           fi
           git cat-file -e "$SHA^{commit}" 2>/dev/null || { echo 'Validated commit unavailable locally; fail closed.'; exit 1; }
-          # Consume the trusted push-run classification artifact (full
-          # before..after range), never a single merge parent. Validate its
-          # exact head and base provenance before independent reclassification.
+          # Consume the trusted main-branch classification artifact (full
+          # base..head range from a push or trusted post-merge dispatch),
+          # never a single merge parent. Validate its exact head and base
+          # provenance before independent reclassification.
           artifact_name="rca-classification-${RUN_ID}-${RUN_ATTEMPT}"
           rm -rf "$RUNNER_TEMP/rca-classification"
           gh run download "$RUN_ID" --repo "$REPO" --name "$artifact_name" --dir "$RUNNER_TEMP/rca-classification" || {
@@ -102,6 +103,11 @@ jobs:
           fi
           if [[ "$artifact_base" == "$SHA" ]]; then
             echo 'Classification artifact base equals head; fail closed.'
+            exit 1
+          fi
+          git rev-list --first-parent "$SHA" > "$RUNNER_TEMP/auto-deploy-first-parent.txt"
+          if ! grep -Fqx "$artifact_base" "$RUNNER_TEMP/auto-deploy-first-parent.txt"; then
+            echo 'Classification artifact base is not on the first-parent main history of the pushed SHA; fail closed.'
             exit 1
           fi
           # Independently re-classify the complete pushed range with the
@@ -152,7 +158,7 @@ jobs:
             echo '## RCA auto-deploy dispatched'
             echo ''
             echo "- Commit: \`$SHA\` (current origin/main)"
-            echo "- Classification: RCA-2 (trusted push classification artifact + trusted default-branch classifier)"
+            echo "- Classification: RCA-2 (trusted main-branch classification artifact + trusted default-branch classifier)"
             echo "- Validated gate: passed"
             echo "- Prior queued/running production deployment: none"
             echo "- Gate run: $RUN_URL"

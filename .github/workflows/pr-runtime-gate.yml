@@ -15,6 +15,11 @@ on:
         required: false
         type: boolean
         default: false
+      base_sha:
+        description: Verified pre-merge first-parent main base for trusted post-merge validation (optional, main-only)
+        required: false
+        type: string
+        default: ''
   push:
     branches: [main]
   pull_request:
@@ -55,6 +60,7 @@ jobs:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
+          DISPATCH_BASE_SHA: ${{ inputs.base_sha }}
         run: |
           set -Eeuo pipefail
           event="$EVENT_NAME"
@@ -79,12 +85,29 @@ jobs:
             if [[ "$base" =~ ^[0-9a-f]{40}$ && "$base" != 0000000000000000000000000000000000000000 ]]; then
               git fetch --no-tags origin "$base" >/dev/null 2>&1 || true
               if git cat-file -e "$base^{commit}" 2>/dev/null && git cat-file -e "$head^{commit}" 2>/dev/null; then
-                range_ok=true
+                if git merge-base --is-ancestor "$base" "$head" 2>/dev/null; then
+                  range_ok=true
+                fi
+              fi
+            fi
+          elif [[ "$event" == "workflow_dispatch" && "${GITHUB_REF:-}" == "refs/heads/main" ]]; then
+            # Trusted post-merge validation may pin a previous main commit as
+            # the comparison base. It must be a first-parent ancestor of the
+            # exact main SHA being validated, never a PR head or unrelated
+            # commit that could hide part of the merged change.
+            base="${DISPATCH_BASE_SHA:-}"
+            if [[ "$base" =~ ^[0-9a-f]{40}$ && "$base" != "$head" ]]; then
+              if git cat-file -e "$base^{commit}" 2>/dev/null && git cat-file -e "$head^{commit}" 2>/dev/null; then
+                git rev-list --first-parent "$head" > "$RUNNER_TEMP/main-first-parent.txt"
+                if grep -Fqx "$base" "$RUNNER_TEMP/main-first-parent.txt"; then
+                  range_ok=true
+                fi
               fi
             fi
           fi
-          # workflow_dispatch/workflow_call have no trusted comparison range
-          # unless full_regression forces RCA-3; never fall back to HEAD^.
+          # workflow_call and workflow_dispatch without a verified main
+          # first-parent base have no trusted comparison range; never fall
+          # back to HEAD^. full_regression still forces RCA-3.
           echo "base=$base" >> "$GITHUB_OUTPUT"
           echo "head=$head" >> "$GITHUB_OUTPUT"
           echo "range_ok=$range_ok" >> "$GITHUB_OUTPUT"

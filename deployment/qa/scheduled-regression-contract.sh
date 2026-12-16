@@ -31,6 +31,11 @@ need "$regression" 'if: always()'
 # caller-controlled risk downgrade.
 need "$gate" 'full_regression:'
 need "$gate" 'inputs.full_regression || false'
+need "$gate" 'base_sha:'
+need "$gate" 'DISPATCH_BASE_SHA'
+need "$gate" 'refs/heads/main'
+need "$gate" 'git rev-list --first-parent "$head"'
+need "$gate" 'grep -Fqx "$base"'
 need "$gate" 'Scheduled comprehensive regression forces full RCA-3 coverage'
 need "$gate" "needs.risk-classification.outputs.rca == '3'"
 need "$gate" "needs.risk-classification.outputs.rca != '3'"
@@ -41,8 +46,9 @@ need "$regression" "if: always() && needs.main-only.result == 'success'"
 
 # Trusted auto-merge: workflow_run on default branch, never checks out PR code,
 # reclassifies with default-branch classifier, verifies exact-head required
-# checks, blocks on unresolved scheduled regression, only enables GitHub
-# auto-merge for exact head SHA (never bypasses protections).
+# checks, blocks on unresolved scheduled regression, merges through normal
+# GitHub merge for exact head SHA (never bypasses protections), then dispatches
+# canonical post-merge PR runtime gate on main with verified pre-merge base.
 need "$auto_merge" 'workflow_run:'
 need "$auto_merge" "workflows: [\"PR runtime gate\"]"
 need "$auto_merge" "github.event.workflow_run.event == 'pull_request'"
@@ -64,8 +70,14 @@ need "$auto_merge" 'git merge-base "$base_sha" "$head_sha"'
 need "$auto_merge" "grep -c '^RCA='"
 need "$auto_merge" 'blocking fast-track merge'
 need "$auto_merge" 'gh pr merge'
-need "$auto_merge" '--auto --merge --match-head-commit'
+need "$auto_merge" '--merge --match-head-commit'
+need "$auto_merge" 'actions: write'
+need "$auto_merge" 'gh workflow run pr-runtime-gate.yml'
+need "$auto_merge" 'base_sha="$BASE_SHA"'
+need "$auto_merge" 'git rev-list --first-parent "$merged_sha"'
 need "$auto_merge" 'RCA=RCA-2'
+if grep -Fq -- '--admin' "$auto_merge"; then fail 'auto-merge must never use administrator bypass'; fi
+if grep -Fq -- '--auto' "$auto_merge"; then fail 'auto-merge performs the normal merge directly and dispatches post-merge validation'; fi
 if grep -Fq 'awk -F' "$auto_merge"; then fail 'auto-merge must not accept spoofed check app ids via awk fallback'; fi
 if grep -Fq 'tail -n1' "$auto_merge"; then fail 'auto-merge must require exactly one RCA= line'; fi
 if grep -Eq 'scheduled-regression\.yml/runs[^"`]*\|\| true' "$auto_merge"; then fail 'auto-merge must fail closed on scheduled regression API errors'; fi
@@ -77,8 +89,11 @@ fi
 # second queued/running deploy, canonical workflow_dispatch only.
 need "$auto_deploy" 'workflow_run:'
 need "$auto_deploy" "github.event.workflow_run.event == 'push'"
+need "$auto_deploy" "github.event.workflow_run.event == 'workflow_dispatch'"
 need "$auto_deploy" "head_branch == 'main'"
 need "$auto_deploy" 'bash deployment/qa/rca-classifier.sh'
+need "$auto_deploy" 'git rev-list --first-parent "$SHA"'
+need "$auto_deploy" 'grep -Fqx "$artifact_base"'
 need "$auto_deploy" 'validated-commit-gate.sh'
 need "$auto_deploy" 'RCA=RCA-2'
 need "$auto_deploy" 'in_progress'
@@ -112,4 +127,16 @@ need "$guard" 'exit 1'
 need "$guard" 'Fetched PR head does not match'
 if grep -Fq 'persist-credentials: true' "$guard"; then fail 'guard must not persist credentials'; fi
 if grep -Eq 'github.event.pull_request.head.sha *$' "$guard"; then fail 'guard must not check out PR head ref'; fi
+
+# Validated commit gate accepts canonical main-branch gate runs only: push or
+# verified post-merge workflow_dispatch on main exact SHA success.
+validator="$ROOT/deployment/qa/validated-commit-gate.sh"
+[[ -f "$validator" ]] || fail 'missing validated-commit-gate.sh'
+need "$validator" '(.event == "push" or .event == "workflow_dispatch")'
+need "$validator" '.head_branch == "main"'
+need "$validator" '.path == ".github/workflows/pr-runtime-gate.yml"'
+need "$validator" '.name == "PR runtime gate"'
+need "$validator" '.status == "completed"'
+need "$validator" '.conclusion == "success"'
+if grep -Eq '\.event == "(pull_request|workflow_run|schedule)"' "$validator"; then fail 'validated gate must reject non-main events'; fi
 echo 'PASS scheduled regression and trusted auto-merge/deploy contract'

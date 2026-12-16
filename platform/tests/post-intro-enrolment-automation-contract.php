@@ -54,7 +54,7 @@ $commercialPattern = $read('platform/src/Core/Application/CommercialPatternServi
 $commercialCapacity = $read('platform/src/Core/Infrastructure/Repository/CommercialCapacityRepository.php');
 
 // 1. Additive migration and existing-data compatibility.
-$assert(str_contains($plugin, "DZN_PLATFORM_SCHEMA_VERSION', '63'"), 'The current additive schema must be published');
+$assert(str_contains($plugin, "DZN_PLATFORM_SCHEMA_VERSION', '64'"), 'The current additive schema must be published');
 $contains($migrator, array(
     '048_post_intro_enrolment_automation',
     "'adult_self_attested'",

@@ -770,7 +770,7 @@ final class CanonicalContinuationService {
             $buffer=(int)$slot->buffer_minutes;
             $clock=CanonicalContinuationRule::resolveWallClock($timezone,$date,$time,$duration,$buffer);
             $now=gmdate('Y-m-d H:i:s');
-            if($clock['starts_at_utc']<=(string)$intro['occurrence']->ends_at_utc)throw new \InvalidArgumentException('first_regular_slot_not_after_introduction');
+            if($clock['starts_at_utc']<=(string)$intro->occurrence->ends_at_utc)throw new \InvalidArgumentException('first_regular_slot_not_after_introduction');
             if($clock['starts_at_utc']<=$now)throw new \InvalidArgumentException('first_regular_slot_not_future');
             $teacherId=(int)$case->teacher_id;
             $this->schedules->ensureAndLockTeacherRoot($teacherId,$now,$actor);

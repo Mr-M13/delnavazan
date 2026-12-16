@@ -124,14 +124,17 @@ final class BookingRequestSubmissionService {
             $queueUrl = admin_url('admin.php?page=dzn-booking-requests&request_id=' . $id);
             $instrumentName = trim((string) ($instrument->name_fa ?? '')) !== '' ? (string) $instrument->name_fa : (string) ($instrument->name_en ?? '');
             $courseName = $course ? (trim((string) ($course->name_fa ?? '')) !== '' ? (string) $course->name_fa : (string) ($course->name_en ?? '')) : '';
-            PortalNotificationRecorder::admin('booking.submitted.admin', 'booking_request', $id, array(
-                'booking_reference' => $reference,
-                'learner_name' => (string) ($data['contact']['full_name'] ?? ''),
-                'instrument' => $instrumentName,
-                'course' => $courseName,
-                'requested_time' => $requestedTime,
-                'queue_url' => $queueUrl,
-            ), $queueUrl);
+            if(!(class_exists('\Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleCutoverService')
+                &&\Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleCutoverService::legacyGuard('booking.submitted.admin'))){
+                PortalNotificationRecorder::admin('booking.submitted.admin', 'booking_request', $id, array(
+                    'booking_reference' => $reference,
+                    'learner_name' => (string) ($data['contact']['full_name'] ?? ''),
+                    'instrument' => $instrumentName,
+                    'course' => $courseName,
+                    'requested_time' => $requestedTime,
+                    'queue_url' => $queueUrl,
+                ), $queueUrl);
+            }
             return array( 'success' => true, 'request_reference' => $reference, 'request_id' => $id, 'replayed' => false );
     }
 }

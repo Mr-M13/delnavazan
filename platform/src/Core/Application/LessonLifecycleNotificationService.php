@@ -165,6 +165,11 @@ final class LessonLifecycleNotificationService {
         if($lessonId<1)return self::skipped('invalid_lesson');
         $audience=self::audienceFor($eventKey);
         if($audience===null)return self::skipped('unknown_event');
+        // Cutover guard sits before the receipt claim so a return to legacy can resume the notice.
+        if(class_exists('Delnavazan\\Platform\\Integrations\\Notifications\\Rules\\NotificationRuleCutoverService')
+            && \Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleCutoverService::legacyGuard($eventKey)){
+            return self::skipped('engine_cutover',$audience);
+        }
         $row=($this->resolve)($lessonId);
         if(!is_array($row))return self::skipped('recipient_unresolved',$audience);
         $recipientId=$audience==='student'?(int)($row['student_id']??0):(int)($row['teacher_id']??0);

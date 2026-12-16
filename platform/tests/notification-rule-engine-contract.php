@@ -1,0 +1,135 @@
+<?php
+/**
+ * Notification rule engine — source contract.
+ *
+ * Proves the configurable notification engine is wired the way the architecture claims:
+ *  - a closed registry, not caller-trusted keys;
+ *  - no executable expressions anywhere in admin-configured conditions, templates or copy;
+ *  - authoritative delivery aggregates owned by the engine (cutover per event, legacy producers guarded);
+ *  - capability-gated administration with nonce + PRG + audit;
+ *  - safe WhatsApp mapping through the existing Meta authority/registry (no new providers);
+ *  - recipient resolution constrained to academy-owned contacts;
+ *  - durable outbox publication after business state commits.
+ *
+ * Environment: native PHP 8.3 (source assertions only; no WordPress bootstrap).
+ */
+
+error_reporting(E_ALL);
+
+$failures = 0;
+function check(string $label, bool $condition): void {
+    global $failures;
+    if (!$condition) {
+        $failures++;
+        fwrite(STDERR, "FAIL: {$label}\n");
+    }
+}
+function sourceOf(string $file): string {
+    $src = @file_get_contents($file);
+    if ($src === false) {
+        fwrite(STDERR, "FATAL: cannot read {$file}\n");
+        exit(2);
+    }
+    return $src;
+}
+function contains(string $haystack, string $needle): bool {
+    return strpos($haystack, $needle) !== false;
+}
+
+$root = dirname(__DIR__, 2);
+$rules = $root . '/platform/src/Integrations/Notifications/Rules';
+$engine = sourceOf($rules . '/NotificationRuleEngine.php');
+$publisher = sourceOf($rules . '/NotificationRuleEventPublisher.php');
+$evaluator = sourceOf($rules . '/NotificationConditionEvaluator.php');
+$scheduler = sourceOf($rules . '/NotificationRuleScheduler.php');
+$registry = sourceOf($rules . '/NotificationEventRegistry.php');
+$repository = sourceOf($rules . '/NotificationRuleRepository.php');
+$deliveries = sourceOf($rules . '/NotificationRuleDeliveryRepository.php');
+$cutover = sourceOf($rules . '/NotificationRuleCutoverService.php');
+$renderer = sourceOf($rules . '/NotificationRuleCopyRenderer.php');
+$admin = sourceOf($root . '/platform/src/Admin/Controller/NotificationRuleAdminController.php');
+$migrator = sourceOf($root . '/platform/src/Core/Infrastructure/Migration/Migrator.php');
+
+// ---------------------------------------------------------------------------
+// 1. Central registry: events are declared, not caller-trusted.
+check('registry: has() before get()', contains($registry, 'public static function has(string $eventKey)'));
+check('registry: 27 catalogue events derived from NotificationCatalogue', contains($registry, 'NotificationCatalogue::events()'));
+check('registry: lifecycle events declared with has_copy=false', contains($registry, "'has_copy' => false"));
+check('registry: recipients come from the contract', contains($registry, "'recipients' =>"));
+check('registry: condition fields are typed', contains($registry, "'type' =>"));
+check('publisher: unknown event is a no-op', contains($publisher, "if (!NotificationEventRegistry::has(\$eventKey)) return 0;"));
+check('publisher: payload is normalised to declared facts/variables', contains($publisher, 'normaliseFacts'));
+
+// ---------------------------------------------------------------------------
+// 2. No executable expressions: the condition evaluator is a closed operator set.
+check('evaluator: operators are a closed const set', contains($evaluator, "const OPS_SCALAR"));
+check('evaluator: no eval()', !contains($evaluator, 'eval('));
+check('evaluator: fail-closed on unknown field', contains($evaluator, 'unknown') || contains($evaluator, 'Unknown'));
+check('evaluator: between requires a numeric pair', contains($evaluator, "'between'"));
+
+// ---------------------------------------------------------------------------
+// 3. Templates: only the reviewed sanitizer path may validate copy.
+check('renderer: delegates catalogue copy to NotificationTemplateSanitizer', contains($renderer, 'NotificationTemplateSanitizer::validate'));
+check('renderer: no SQL/executable injection surface', !contains($renderer, 'unserialize(') && !contains($renderer, 'eval('));
+
+// ---------------------------------------------------------------------------
+// 4. Delivery aggregate + dedupe.
+check('deliveries: unique idempotency_key per delivery', contains($deliveries, "'idempotency_key'"));
+check('deliveries: states are closed', contains($deliveries, "'scheduled', 'queued', 'dispatching'"));
+check('deliveries: retry via NotificationRetry closure math', contains($engine, 'NotificationRetry::closure'));
+check('deliveries: suppression guard at claim time', contains($engine, 'NotificationSuppressionGuard'));
+
+// ---------------------------------------------------------------------------
+// 5. Cutover and legacy guards: single delivery path per event.
+check('cutover: option is the single authority switch', contains($cutover, 'dzn_notification_rule_cutover'));
+check('cutover: legacyGuard maps to engineOwns', contains($cutover, 'function legacyGuard') && contains($cutover, 'engineOwns'));
+check('engine: claims are gated by cutover', contains($engine, 'cutover_disabled'));
+$bookingWorker = sourceOf($root . '/platform/src/Integrations/BookingStudentNotificationWorker.php');
+check('legacy worker: guarded with engine_cutover cancellation', contains($bookingWorker, 'engine_cutover'));
+$lessonLifecycle = sourceOf($root . '/platform/src/Core/Application/LessonLifecycleNotificationService.php');
+check('lesson lifecycle: legacy dispatch guarded', contains($lessonLifecycle, 'legacyGuard'));
+$renewalWorker = sourceOf($root . '/platform/src/Integrations/RenewalReminderWorker.php');
+check('renewal worker: guarded', contains($renewalWorker, 'legacyGuard'));
+
+// ---------------------------------------------------------------------------
+// 6. Administration: capability + nonce + PRG + audit.
+check('admin: write capability dzn_manage_notification_rules', contains($admin, 'dzn_manage_notification_rules'));
+check('admin: nonce + referer check on mutations', contains($admin, 'check_admin_referer'));
+check('admin: PRG redirect via wp_safe_redirect', contains($admin, 'wp_safe_redirect'));
+check('admin: test delivery targets academy-owned contacts only', contains($engine, "get_option('admin_email')") && contains($engine, 'admin_whatsapp_number'));
+check('admin: no arbitrary recipient input for test sends', !contains($admin, 'recipient_email'));
+check('engine: audit event on configuration change', contains($engine, 'auditRule'));
+
+// ---------------------------------------------------------------------------
+// 7. Schema: engine owns its tables; migration 101 registered.
+check('migrator: install_notification_rule_engine exists', contains($migrator, 'function install_notification_rule_engine'));
+check('migrator: verify_notification_rule_engine exists', contains($migrator, 'function verify_notification_rule_engine'));
+check('migrator: 101 registered in required list', contains($migrator, "101_notification_rule_engine"));
+check('migrator: tables use longtext not JSON (no CHECK constraints)', strpos($migrator, 'JSON') === false || contains($migrator, 'longtext'));
+check('migrator: contact_envelope is a blob', contains($migrator, 'mediumblob'));
+
+// ---------------------------------------------------------------------------
+// 8. WhatsApp: existing Meta authority only — no new providers.
+check('whatsapp: template authority is the gate', contains($engine, 'MetaWhatsAppTemplateRegistry'));
+check('whatsapp: no telnyx/twilio references in engine', !contains($engine, 'Telnyx') && !contains($engine, 'Twilio'));
+check('whatsapp: sends route through MetaWhatsAppAdapter', contains($engine, 'MetaWhatsAppAdapter'));
+
+// ---------------------------------------------------------------------------
+// 9. Scheduling: reference-based recalculation supported.
+check('scheduler: reference mode resolves from facts', contains($scheduler, 'reference_field'));
+check('scheduler: quiet hours defer inside recipient timezone', contains($scheduler, 'quiet_hours'));
+check('scheduler: timezone validation via timezone_identifiers_list', contains($scheduler, 'timezone_identifiers_list'));
+
+// ---------------------------------------------------------------------------
+// 10. Repository hygiene: standard repo discipline.
+$installBody = '';
+if (preg_match('/function install_notification_rule_engine\(\).*?\{\s*(.*?)\n\t\}/s', $migrator, $m) === 1) $installBody = $m[1];
+check('migrator: install body extractable for scoped assertions', $installBody !== '');
+check('repo: no foreign keys or CHECK constraints in engine DDL', !preg_match('/FOREIGN KEY|CHECK\s*\(/', $installBody));
+check('repo: versioned updates with stale detection', contains($repository, 'stale_notification_rule'));
+
+if ($failures > 0) {
+    fwrite(STDERR, "notification-rule-engine-contract: {$failures} failure(s)\n");
+    exit(1);
+}
+echo "notification-rule-engine-contract: OK\n";

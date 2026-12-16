@@ -3,6 +3,8 @@ namespace Delnavazan\Platform\Integrations;
 
 use Delnavazan\Platform\Core\Application\CanonicalContinuationRule;
 use Delnavazan\Platform\Core\Infrastructure\Repository\{PostIntroFeedbackRepository,PostIntroRepository};
+use Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleCutoverService;
+use Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleEventPublisher;
 
 /**
  * Last-day post-intro follow-up enqueue.
@@ -51,6 +53,9 @@ final class PostIntroSurveyWorker {
                     continue;
                 }
                 $repository->insertNotificationIfMissing((int) $row->delivery_id, (int) $row->confirmation_id, self::NOTIFICATION_KIND, $stamp);
+                if (class_exists(NotificationRuleCutoverService::class) && NotificationRuleCutoverService::legacyGuard(self::EVENT_KEY)) {
+                    self::publishRuleEvent($row, $repository);
+                }
                 $result['enqueued']++;
             } catch (\Throwable $error) {
                 $result['errors']++;
@@ -58,6 +63,48 @@ final class PostIntroSurveyWorker {
             }
         }
         return $result;
+    }
+
+    /** Rule-engine publication when the engine owns the survey; the engine dedupes by outbox key. */
+    private static function publishRuleEvent(object $row, PostIntroRepository $repository): void {
+        try {
+            $preparation = $repository->preparation((int) $row->id);
+            if (!$preparation || (int) ($preparation->student_id ?? 0) < 1) return;
+            global $wpdb;
+            $info = $wpdb->get_row($wpdb->prepare(
+                "SELECT s.display_name AS student_name, t.display_name AS teacher_name,
+                        cr.name_fa AS course_name, cr.name_en AS course_name_en
+                   FROM {$wpdb->prefix}dzn_booking_request_confirmations c
+                   JOIN {$wpdb->prefix}dzn_students s ON s.id = c.student_id
+                   JOIN {$wpdb->prefix}dzn_teachers t ON t.id = c.teacher_id
+                   LEFT JOIN {$wpdb->prefix}dzn_courses cr ON cr.id = c.course_id
+                  WHERE c.id = %d LIMIT 1",
+                (int) $row->confirmation_id
+            ));
+            $portal = home_url('/student-portal/');
+            $survey = add_query_arg('post_intro_survey', '1', $portal) . '#dzn-post-intro-survey';
+            $holdNote = 'مهلت نگه‌داشتن این جایگاه در حال پایان است.';
+            try {
+                if (strtotime(CanonicalContinuationRule::expiresAt((string) $row->intro_end_utc) . ' UTC') <= time()) {
+                    $holdNote = 'مهلت نگه‌داشتن این جایگاه به پایان رسیده است.';
+                }
+            } catch (\Throwable) {
+            }
+            $course = trim((string) ($info->course_name ?? ''));
+            if ($course === '') $course = trim((string) ($info->course_name_en ?? ''));
+            NotificationRuleEventPublisher::dispatch(self::EVENT_KEY, 'post_intro_preparation', (int) $row->id, array(
+                'student_id' => (int) $preparation->student_id,
+                'hold_status' => (string) ($preparation->state ?? 'prepared'),
+                'name' => trim((string) ($info->student_name ?? '')),
+                'teacher' => trim((string) ($info->teacher_name ?? '')),
+                'course' => $course,
+                'hold_status_note' => $holdNote,
+                'survey_url' => $survey,
+                'portal_url' => $portal,
+            ), 'post_intro_survey:' . (int) $row->id);
+        } catch (\Throwable $error) {
+            do_action('dzn_post_intro_survey_enqueue_failed', (int) ($row->id ?? 0), get_class($error), (string) $error->getMessage());
+        }
     }
 
     /**
@@ -109,6 +156,7 @@ final class PostIntroSurveyWorker {
     private static function candidates(object $wpdb, string $prefix): array {
         $rows = $wpdb->get_results($wpdb->prepare(
             "SELECT preparation.id,preparation.uid,preparation.state,
+                    preparation.student_id,
                     confirmation.id confirmation_id,confirmation.delivery_id,
                     confirmation.ends_at_utc intro_end_utc,slot.starts_at_utc slot_start_utc
              FROM {$prefix}post_intro_preparations preparation

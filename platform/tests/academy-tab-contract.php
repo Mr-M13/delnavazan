@@ -170,7 +170,11 @@ $require(substr_count($view, '<details class="dzn-academy-section') === 1, 'Past
 $require(str_contains($view, "array('Teacher'") && str_contains($view, "array('Student'") && str_contains($view, "array('Academy'"), 'Every time must render Teacher, Student and Academy clocks');
 $require(str_contains($view, '<dialog id="dzn-academy-reschedule"') && str_contains($view, '<dialog id="dzn-academy-allocate"'), 'Reschedule and Allocate must open in-page dialogs');
 $require(!str_contains($view, 'window.open'), 'Commands must not open a new window');
-$require(substr_count($view, 'target="_blank"') === 1 && str_contains($view, 'target="_blank" rel="noopener noreferrer"'), 'Only the WhatsApp message link may leave the page, and it must be isolated from the opener');
+$require(substr_count($view, 'target="_blank"') === 2 && substr_count($view, 'target="_blank" rel="noopener noreferrer"') === 2, 'Only the WhatsApp dialog and direct Student WhatsApp link may leave the page, and both must be isolated from the opener');
+$require(str_contains($view, 'dzn-academy-recording-icon--recorded') && str_contains($view, 'aria-label="Recording choice recorded"') && !str_contains($view, '>Recording choice recorded<'), 'A recorded recording choice must render as a compact camera icon without repeating the text label');
+$require(str_contains($view, 'studentWhatsApp') && str_contains($view, 'https://wa.me/') && str_contains($view, 'dzn-academy-whatsapp'), 'The Student field must offer a direct WhatsApp link');
+$require(str_contains($service, 'student_whatsapp') && str_contains($service, 'contact_whatsapp'), 'Student rows must carry the recorded WhatsApp number with the intake snapshot fallback');
+$require(str_contains($css, '.dzn-academy-recording-icon--recorded') && str_contains($css, '.dzn-academy-whatsapp'), 'The camera icon and WhatsApp button need compact Academy styles');
 $require(str_contains($view, 'name="local_date"') && str_contains($view, 'name="local_time"') && str_contains($view, 'name="timezone"'), 'Reschedule must collect a new date, time and timezone');
 $require(str_contains($view, '<dialog id="dzn-academy-enrol"') && str_contains($view, '<dialog id="dzn-academy-decline"') && str_contains($view, '<dialog id="dzn-academy-whatsapp"'), 'The completed-introduction commands must open in-page dialogs');
 $require(str_contains($view, 'name="plan_kind"') && str_contains($view, 'name="note"'), 'Starting an enrolment and closing the continuation must collect their attestation');

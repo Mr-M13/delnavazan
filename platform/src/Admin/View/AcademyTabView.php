@@ -864,13 +864,35 @@ TXT;
         $html .= '<span class="dzn-academy-sub">' . esc_html((string) ($row['prior_intro_label'] ?? 'First introduction')) . '</span>';
         $accountLabel = (string) ($row['account_state_label'] ?? 'No account yet');
         $accountKey = (string) ($row['account_state'] ?? 'none');
-        $html .= '<span class="dzn-academy-badge dzn-academy-badge--account-' . esc_attr($accountKey) . '">' . esc_html($accountLabel) . '</span>';
+        if ($accountKey !== 'active') {
+            $html .= '<span class="dzn-academy-badge dzn-academy-badge--account-' . esc_attr($accountKey) . '">' . esc_html($accountLabel) . '</span>';
+        }
         $consentLabel = (string) ($row['recording_consent_label'] ?? 'Recording choice unavailable');
-        $consentKey = !empty($row['recording_consent']) ? 'recorded' : 'default';
-        $html .= '<span class="dzn-academy-badge dzn-academy-badge--consent-' . esc_attr($consentKey) . '" title="Recording is on by default; this reports whether the Student has an explicit choice on record.">' . esc_html($consentLabel) . '</span>';
+        if (!empty($row['recording_consent'])) {
+            $html .= '<span class="dzn-academy-recording-icon dzn-academy-recording-icon--recorded" role="img" aria-label="Recording choice recorded" title="Recording choice recorded">'
+                . '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'
+                . '<rect x="3" y="6" width="18" height="14" rx="2"/><path d="M8 6l2-3h4l2 3"/><circle cx="12" cy="13" r="4"/></svg></span>';
+        } else {
+            $html .= '<span class="dzn-academy-badge dzn-academy-badge--consent-default" title="Recording is on by default; this reports whether the Student has an explicit choice on record.">' . esc_html($consentLabel) . '</span>';
+        }
         $email = (string) ($row['student_email'] ?? '');
         if ($email !== '') $html .= '<span class="dzn-academy-sub"><a href="mailto:' . esc_attr($email) . '">' . esc_html($email) . '</a></span>';
+        $html .= self::studentWhatsApp($row);
         return $html;
+    }
+
+    /** @param array<string,mixed> $row */
+    private static function studentWhatsApp(array $row): string {
+        $digits = (string) preg_replace('/\D+/', '', (string) ($row['student_whatsapp'] ?? ''));
+        if ($digits === '') {
+            $digits = (string) preg_replace('/\D+/', '', (string) ($row['student_mobile'] ?? ''));
+        }
+        if ($digits === '') return '';
+        $name = (string) ($row['student_name'] ?? 'Student');
+        $label = 'Message ' . $name . ' on WhatsApp';
+        return '<a class="dzn-academy-whatsapp" href="' . esc_url('https://wa.me/' . $digits) . '" target="_blank" rel="noopener noreferrer" aria-label="' . esc_attr($label) . '" title="' . esc_attr($label) . '">'
+            . '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 8.8 8.8 0 0 1-3.8-.8L3 21l1.9-5a8.4 8.4 0 1 1 16.1-4.5z"/></svg>'
+            . 'WhatsApp</a>';
     }
 
     /** @param array<string,mixed> $row */
@@ -988,6 +1010,7 @@ TXT;
         if ($studentReference !== '') echo '<span class="dzn-academy-sub">' . esc_html($studentReference) . '</span>';
         if ($contact) echo '<span class="dzn-academy-sub">' . esc_html(implode(' · ', $contact)) . '</span>';
         if ($email !== '') echo '<span class="dzn-academy-sub"><a href="mailto:' . esc_attr($email) . '">' . esc_html($email) . '</a></span>';
+        echo self::studentWhatsApp($row);
         echo '</td>';
         echo '<td data-label="Intake date">' . self::intake((string) ($row['request_created_at'] ?? ''), $academyZone) . '</td>';
         echo '<td data-label="Instrument"><strong>' . esc_html((string) ($row['instrument_name'] ?? 'Instrument')) . '</strong>';
@@ -1655,6 +1678,7 @@ TXT;
         echo '<tr>';
         echo '<td data-label="Student"><strong>' . esc_html((string) ($row['student_name'] ?? 'Student')) . '</strong>';
         if ((string) ($row['student_reference'] ?? '') !== '') echo '<span class="dzn-academy-sub">' . esc_html((string) $row['student_reference']) . '</span>';
+        echo self::studentWhatsApp($row);
         echo '</td>';
         echo '<td data-label="Instrument"><strong>' . esc_html((string) ($row['instrument_name'] ?? 'Instrument')) . '</strong>';
         if ((string) ($row['instrument_reference'] ?? '') !== '') echo '<span class="dzn-academy-sub">' . esc_html((string) $row['instrument_reference']) . '</span>';

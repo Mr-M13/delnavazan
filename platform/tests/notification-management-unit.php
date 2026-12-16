@@ -280,6 +280,7 @@ namespace {
     require_once dirname(__DIR__) . '/src/Integrations/Notifications/MetaWhatsAppTemplateAuthority.php';
     require_once dirname(__DIR__) . '/src/Integrations/Notifications/NotificationCatalogue.php';
     require_once dirname(__DIR__) . '/src/Integrations/Notifications/NotificationTemplateSanitizer.php';
+    require_once dirname(__DIR__) . '/src/Integrations/Notifications/NotificationButtons.php';
     require_once dirname(__DIR__) . '/src/Integrations/Notifications/NotificationTemplateValidationException.php';
     require_once dirname(__DIR__) . '/src/Integrations/Notifications/NotificationTemplateLibrary.php';
     require_once dirname(__DIR__) . '/src/Integrations/Notifications/NotificationChannelPolicy.php';
@@ -296,6 +297,7 @@ namespace {
     use Delnavazan\Platform\Integrations\Notifications\NotificationCopyResolver;
     use Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary;
     use Delnavazan\Platform\Integrations\Notifications\NotificationTemplateSanitizer;
+    use Delnavazan\Platform\Integrations\Notifications\NotificationButtons;
     use Delnavazan\Platform\Integrations\Notifications\NotificationTemplateValidationException;
     use Delnavazan\Platform\Core\Infrastructure\Repository\NotificationProviderRepository;
     use Delnavazan\Platform\Portals\PortalNotificationInbox;
@@ -421,6 +423,17 @@ namespace {
     $library = new NotificationTemplateLibrary();
     $event = 'booking.confirmed.student';
     $default = NotificationCatalogue::defaultCopy($event, 'email', 'fa-IR');
+    $pilot = $library->preview($event, 'email', $default['subject'], $default['body'], 'fa-IR');
+    $portal = 'https://example.invalid/student-portal/';
+    $cancel = 'https://wa.me/61413413004?text=%D9%84%D8%BA%D9%88%20%DA%A9%D9%84%D8%A7%D8%B3%20%D8%A2%D8%B4%D9%86%D8%A7%DB%8C%DB%8C';
+    $fail('pilot renders two ordered CTA anchors, with no duplicate portal footer CTA',
+        substr_count($pilot['html'], 'href="'.$portal.'"') === 1
+        && strpos($pilot['html'], $portal) < strpos($pilot['html'], $cancel)
+        && str_contains($pilot['html'], 'href="'.$cancel.'"'));
+    $fail('pilot text preserves Persian labels, exact destinations and no shortcode',
+        str_contains($pilot['text'], "ورود به حساب کاربری\n".$portal)
+        && str_contains($pilot['text'], "درخواست لغو کلاس آشنایی\n".$cancel)
+        && !str_contains($pilot['text'], '[button'));
     $first = $library->publish($event, 'email', 'fa-IR', (string) $default['subject'], (string) $default['body']);
     $fail('first publish creates version 1', $first['version_number'] === 1 && $first['state'] === 'active');
     $active = $library->activeCopy($event, 'email', 'fa-IR');
@@ -925,6 +938,82 @@ namespace {
     $fail('an acknowledgement is dispatched, not delivered', str_contains($outbox, 'public function markAcknowledged(') && str_contains($outbox, "'status'=>'dispatched'"));
     $fail('the generic manual-send surface is removed from notifications', !str_contains($management, 'dzn_notification_manual_send') && !str_contains($management, 'Send a notification'));
     $fail('retry accepts every state the service accepts', str_contains($diagnostics, "array('failed', 'expired')"));
+
+    /* 13. Reusable notification buttons: parsing, rejection, resolution and rendering. */
+    $buttonsError = static fn(callable $attempt): string => (static function () use ($attempt): string {
+        try { $attempt(); } catch (NotificationTemplateValidationException $e) { return implode(' ', $e->reasons()); }
+        return '';
+    })();
+    $okUrl = 'https://wa.me/61413413004?text=%D9%84%D8%BA%D9%88%20%DA%A9%D9%84%D8%A7%D8%B3%20%D8%A2%D8%B4%D9%86%D8%A7%DB%8C%DB%8C';
+    $fail('the encoded WhatsApp cancel destination is a valid static HTTPS URL', NotificationButtons::validUrl($okUrl));
+    $fail('validUrl preserves percent-encoded query text', NotificationButtons::validUrl('https://example.invalid/a%20b?x=%D9%84%DB%8C') && NotificationButtons::validUrl('HTTPS://EXAMPLE.INVALID/Path'));
+    $fail('validUrl rejects non-HTTPS, script, userinfo, braces and oversized URLs',
+        !NotificationButtons::validUrl('http://example.invalid/') && !NotificationButtons::validUrl('javascript:alert(1)')
+        && !NotificationButtons::validUrl('https://user:pass@example.invalid/') && !NotificationButtons::validUrl('https://example.invalid/{x}')
+        && !NotificationButtons::validUrl('https://example.invalid/<x>') && !NotificationButtons::validUrl('https://example.invalid/a b')
+        && !NotificationButtons::validUrl(str_repeat('a', 2049)) && !NotificationButtons::validUrl(''));
+    $fail('hasButtons detects only button markers', NotificationButtons::hasButtons("[button url=\"https://a.invalid\"]L[/button]") && !NotificationButtons::hasButtons('plain text'));
+    $variables = NotificationButtons::urlVariables('booking.confirmed.student', 'email');
+    $fail('catalogue URL placeholders for email include the portal and never expose join/claim codes', in_array('portal_url', $variables, true) && !in_array('claim_url', $variables, true) && !in_array('join_url', $variables, true));
+
+    $parsed = NotificationButtons::parse("درود\n[button url=\"{{portal_url}}\" style=\"primary\" align=\"right\"]ورود به حساب\nکاربری[/button]\nپایان", array('portal_url'));
+    $fail('parse splits prose and buttons in order', is_array($parsed) && count($parsed) === 3 && $parsed[0] === "درود\n" && $parsed[2] === "\nپایان");
+    $fail('parse normalises the label and keeps validated attributes',
+        $parsed[1] === array('label' => 'ورود به حساب کاربری', 'url' => '{{portal_url}}', 'style' => 'primary', 'align' => 'right'));
+    $fail('parse accepts a static HTTPS URL with no placeholders',
+        NotificationButtons::parse('[button url="https://example.invalid/x?y=1" style="whatsapp"]لغو[/button]', array()) !== null);
+    $fail('parse returns null without buttons', NotificationButtons::parse('plain body', array()) === null);
+
+    $rejects = static function (string $body, array $vars = array()) use (&$buttonsError): string {
+        return $buttonsError(static fn() => NotificationButtons::parse($body, $vars));
+    };
+    $fail('parse rejects nested buttons', str_contains($rejects('[button url="https://a.invalid" style="primary"][button url="https://b.invalid" style="primary"]x[/button][/button]'), 'cannot be nested'));
+    $fail('parse rejects unknown attributes', str_contains($rejects('[button url="https://a.invalid" style="primary" onclick="x"]L[/button]'), 'url, style and align, once each'));
+    $fail('parse rejects duplicate attributes', str_contains($rejects('[button url="https://a.invalid" url="https://b.invalid" style="primary"]L[/button]'), 'once each'));
+    $fail('parse rejects unknown styles', str_contains($rejects('[button url="https://a.invalid" style="fancy"]L[/button]'), 'supported style'));
+    $fail('parse rejects unknown alignment', str_contains($rejects('[button url="https://a.invalid" style="primary" align="middle"]L[/button]'), 'right, center or left'));
+    $fail('parse rejects non-HTTPS and script destinations', str_contains($rejects('[button url="http://a.invalid" style="primary"]L[/button]'), 'complete HTTPS URL') && str_contains($rejects('[button url="javascript:alert(1)" style="primary"]L[/button]'), 'complete HTTPS URL'));
+    $fail('parse rejects a missing destination', str_contains($rejects('[button style="primary"]L[/button]'), 'complete HTTPS URL'));
+    $fail('parse rejects HTML inside labels', str_contains($rejects('[button url="https://a.invalid" style="primary"]<b>Hi</b>[/button]'), 'plain-text label'));
+    $fail('parse rejects placeholders outside the channel contract', str_contains($rejects('[button url="{{portal_url}}" style="primary"]L[/button]', array()), 'available URL placeholder'));
+    $fail('parse rejects a stray unclosed marker', str_contains($rejects('[button url="https://a.invalid" style="primary"]L'), 'Malformed button'));
+
+    $replace = static fn(string $value): string => strtr($value, array('{{name}}' => 'Ali', '{{portal_url}}' => 'https://example.invalid/p/', '{{label}}' => 'ورود'));
+    $resolved = NotificationButtons::resolve('Hi {{name}} [button url="{{portal_url}}" style="primary"]{{label}}[/button]', array('portal_url'), $replace);
+    $fail('resolve substitutes prose and placeholder destinations and labels',
+        is_array($resolved) && $resolved[0] === 'Hi Ali ' && $resolved[1] === array('label' => 'ورود', 'url' => 'https://example.invalid/p/', 'style' => 'primary', 'align' => null));
+    $fail('resolve strips tags injected through label variables', str_contains($buttonsError(static fn() => NotificationButtons::resolve('[button url="https://a.invalid" style="primary"]{{label}}[/button]', array(), static fn(string $v): string => $v === '{{label}}' ? '<img src=x onerror=alert(1)>' : $v)), 'invalid after resolving'));
+    $fail('resolve rejects destinations that become invalid after substitution', str_contains($buttonsError(static fn() => NotificationButtons::resolve('[button url="{{portal_url}}" style="primary"]L[/button]', array('portal_url'), static fn(string $v): string => 'javascript:alert(1)')), 'invalid after resolving'));
+
+    $rendered = NotificationButtons::render('', 'email', '[button url="https://example.invalid/p" style="primary"]ورود[/button]', static fn(string $v): string => $v);
+    $fail('render emits button_parts only for authored buttons and keeps a plain fallback body',
+        isset($rendered['button_parts'], $rendered['body']) && str_contains($rendered['body'], 'ورود')
+        && !isset(NotificationButtons::render('', 'email', 'plain', static fn(string $v): string => $v)['button_parts']));
+    $fail('render rejects unknown placeholders on frozen copies without an event key', str_contains($buttonsError(static fn() => NotificationButtons::render('', 'email', '[button url="{{portal_url}}" style="primary"]L[/button]', static fn(string $v): string => $v)), 'available URL placeholder'));
+
+    $text = NotificationButtons::text(array('A', array('label' => 'ورود', 'url' => 'https://example.invalid/p', 'style' => 'primary', 'align' => null)));
+    $fail('text renders each button as its label followed by its URL', str_contains($text, "ورود\nhttps://example.invalid/p") && !str_contains($text, '[button'));
+
+    $palette = NotificationButtons::palette();
+    $emailButton = NotificationButtons::html(array('label' => 'A&B <b>', 'url' => 'https://example.invalid/p?x=1&y=2', 'style' => 'primary', 'align' => 'right'), 'email', true);
+    $fail('email buttons are tables with escaped labels, URLs and brand colours',
+        str_contains($emailButton, '<table role="presentation"') && str_contains($emailButton, 'A&amp;B &lt;b&gt;')
+        && str_contains($emailButton, 'href="https://example.invalid/p?x=1&amp;y=2"') && str_contains($emailButton, 'align="right"')
+        && str_contains($emailButton, $palette['primary'][0]));
+    $fail('email buttons fall back to primary style and channel alignment for malformed persisted parts',
+        str_contains(NotificationButtons::html(array('label' => 'L', 'url' => 'https://example.invalid/', 'style' => 'not-a-style', 'align' => 'sideways'), 'email', false), 'align="left"')
+        && str_contains(NotificationButtons::html(array('label' => 'L', 'url' => 'https://example.invalid/', 'style' => 'not-a-style', 'align' => 'sideways'), 'email', false), $palette['primary'][0]));
+    $websiteButton = NotificationButtons::html(array('label' => 'ورود', 'url' => 'https://example.invalid/p', 'style' => 'secondary', 'align' => null), 'website', true);
+    $fail('website buttons use the native dzn-button control with a 44px target and RTL alignment',
+        str_contains($websiteButton, 'class="dzn-button"') && str_contains($websiteButton, 'min-height:44px') && str_contains($websiteButton, 'text-align:right'));
+    $fail('html refuses to render invalid or incomplete persisted parts',
+        NotificationButtons::html(array('label' => 'L', 'url' => 'javascript:alert(1)', 'style' => 'primary', 'align' => null), 'email', true) === ''
+        && NotificationButtons::html(array('label' => '', 'url' => 'https://example.invalid/', 'style' => 'primary', 'align' => null), 'email', true) === ''
+        && NotificationButtons::html(array(), 'email', true) === '');
+
+    $portal = NotificationButtons::portalHtml(array('Hi <b>', '', 'line1' . "\n" . 'line2', array('label' => 'ورود', 'url' => 'https://example.invalid/p', 'style' => 'primary', 'align' => null), array('url' => 'javascript:x')), true);
+    $fail('portalHtml escapes prose, skips empty parts and drops invalid persisted buttons',
+        str_contains($portal, 'Hi &lt;b&gt;') && str_contains($portal, "line1<br>\nline2") && str_contains($portal, 'class="dzn-button"') && substr_count($portal, 'class="dzn-button"') === 1);
 
     echo "Notification management unit passed\n";
 }

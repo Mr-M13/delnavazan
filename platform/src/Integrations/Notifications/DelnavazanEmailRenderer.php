@@ -23,7 +23,18 @@ final class DelnavazanEmailRenderer {
      */
     public static function render(string $subject, string $body, array $options = array()): array {
         $text = self::text($body);
-        $content = '<div style="font-size:16px;line-height:1.8;color:' . Tokens::color('text_primary') . ';">' . self::paragraphs($text) . '</div>';
+        $parts = $options['button_parts'] ?? null;
+        if (is_array($parts)) {
+            $rtl = NotificationCatalogue::normaliseLocale((string) ($options['locale'] ?? NotificationCatalogue::PRIMARY_LOCALE)) !== 'en';
+            $html = '';
+            foreach ($parts as $part) {
+                $html .= is_string($part) ? self::paragraphs(self::text($part)) : NotificationButtons::html($part, 'email', $rtl);
+            }
+            unset($options['cta']);
+        } else {
+            $html = self::paragraphs($text);
+        }
+        $content = '<div style="font-size:16px;line-height:1.8;color:' . Tokens::color('text_primary') . ';">' . $html . '</div>';
         return self::renderTrustedHtml($subject, $content, $text, $options);
     }
 

@@ -11,6 +11,7 @@ use Delnavazan\Platform\Core\Application\NotificationDispatchService;
 use Delnavazan\Platform\Core\Application\NotificationSupport;
 use Delnavazan\Platform\Core\Application\SmsProviderRoutingPolicy;
 use Delnavazan\Platform\Integrations\Notifications\NotificationCatalogue;
+use Delnavazan\Platform\Integrations\Notifications\NotificationButtons;
 use Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary;
 use Delnavazan\Platform\Integrations\Notifications\NotificationTemplateSanitizer;
 use Delnavazan\Platform\Integrations\Notifications\NotificationTemplateValidationException;
@@ -601,11 +602,28 @@ HTML;
         if($channel==='sms')echo '<p class="dzn-notif-meta"><strong>SMS.ir preview.</strong> Every SMS destination, inside or outside Iran, uses SMS.ir; there is no provider fallback.</p>';
         $preview=$library->preview($eventKey,$channel,$editorSubject,$editorBody,$locale);
         echo '<p class="dzn-notif-note">Preview uses synthetic data — no message is sent and no one-time secret is shown.</p>';
-        if($channel==='email'){
-            echo '<div class="dzn-notif-preview"><iframe title="Email preview" sandbox="" srcdoc="'.esc_attr((string)$preview['html']).'" style="width:100%;min-height:520px;border:1px solid #dccfc0;border-radius:8px;background:#fff;"></iframe></div>';
-        }else{
-            echo '<div class="dzn-notif-preview dzn-notif-preview--text" dir="rtl" lang="fa"><strong>'.esc_html((string)($preview['subject']??'')).'</strong><pre>'.esc_html((string)($preview['text']??'')).'</pre>';
+        if (!empty($preview['errors'])) {
+            echo '<ul class="dzn-notif-list">';
+            foreach ($preview['errors'] as $error) echo '<li>'.esc_html($error).'</li>';
+            echo '</ul>';
+        } else {
+            $dir=$locale==='en'?'ltr':'rtl';
+            if($channel==='email'){
+                self::renderPreviewFrame('Desktop email', $preview['html'], '660px');
+                self::renderPreviewFrame('Mobile email', $preview['html'], '360px');
+            } elseif ($channel==='website' && $preview['html']!=='') {
+                $portal='<meta name="viewport" content="width=device-width"><div dir="'.$dir.'">'.$preview['html'].'</div>';
+                self::renderPreviewFrame('Website inbox', $portal, '660px');
+            }
+            if($dir==='rtl'){
+                echo '<div class="dzn-notif-preview dzn-notif-preview--text" dir="rtl" lang="fa"><strong>'.esc_html($channel==='email'?'Plain-text alternative':(string)($preview['subject']??'')).'</strong><pre dir="rtl" style="direction:rtl;overflow-wrap:anywhere">'.esc_html((string)($preview['text']??'')).'</pre>';
+            } else {
+                echo '<div class="dzn-notif-preview dzn-notif-preview--text" dir="ltr" lang="en"><strong>'.esc_html($channel==='email'?'Plain-text alternative':(string)($preview['subject']??'')).'</strong><pre dir="ltr" style="direction:ltr;overflow-wrap:anywhere">'.esc_html((string)($preview['text']??'')).'</pre>';
+            }
             if(is_array($preview['segments']??null))echo '<p class="dzn-notif-meta">'.esc_html('Length: '.$preview['segments']['length'].' · Segments: '.$preview['segments']['segments'].' · Encoding: '.$preview['segments']['encoding']).'</p>';
+            if ($channel==='email' && NotificationButtons::hasButtons($editorBody)) {
+                echo '<p class="dzn-notif-meta">Text-only channels show each button as its label followed by its URL. Meta uses the buttons in its approved template.</p>';
+            }
             echo '</div>';
         }
         echo '</div>';
@@ -631,6 +649,8 @@ HTML;
         else echo '<input type="hidden" name="subject" value="'.esc_attr($subject).'">';
         echo '<p><label for="dzn-notif-body"><strong>Message body</strong></label><br><textarea id="dzn-notif-body" class="large-text" dir="rtl" lang="fa" rows="14" maxlength="5000" name="body"'.($editable?'':' readonly').'>'.esc_textarea($body).'</textarea></p>';
         if($editable){
+            if($channel!=='whatsapp')self::renderButtonEditor($eventKey,$channel,$locale);
+            else echo '<p class="dzn-notif-meta">WhatsApp call-to-action buttons are set by the approved Meta template.</p>';
             echo '<p class="dzn-notif-actions">';
             echo '<button class="button" name="action" value="dzn_notification_copy_save_draft">Save Draft</button> ';
             echo '<button class="button button-primary" name="action" value="dzn_notification_copy_publish">Publish New Version</button> ';
@@ -642,6 +662,120 @@ HTML;
         self::renderDraftApproval($library,$eventKey,$channel,$locale,$status);
         self::renderHistory($library,$eventKey,$channel,$locale,$status);
         echo '</section>';
+    }
+
+    private static function renderPreviewFrame(string $title,string $html,string $width):void{
+        // Retain the real renderer markup and URL for inspection without navigating from preview.
+        $html=preg_replace('/(<a\b[^>]*?)\shref="/i','$1 data-preview-href="',$html)??'';
+        echo '<h4>'.esc_html($title).'</h4><div class="dzn-notif-preview"><iframe title="'.esc_attr($title).'" sandbox="" srcdoc="'.esc_attr($html).'" style="width:100%;max-width:'.$width.';height:620px;border:1px solid #dccfc0;border-radius:8px;background:#fff;"></iframe></div>';
+    }
+
+    private static function renderButtonEditor(string $eventKey,string $channel,string $locale):void{
+        echo '<div data-notification-buttons dir="ltr"><p><button type="button" class="button" data-insert>Insert Button</button> '
+            .'<label>Existing button <select data-existing></select></label> <button type="button" class="button" data-edit>Edit Button</button></p>'
+            .'<fieldset hidden style="padding:12px;border:1px solid #dcdcde"><legend>Button details</legend>'
+            .'<p><label>Label <input type="text" dir="auto" data-label></label></p>'
+            .'<p><label>Destination <select data-destination><option value="">Static HTTPS URL</option>';
+        foreach(NotificationButtons::urlVariables($eventKey,$channel) as $code){
+            $variable='{{'.$code.'}}';
+            echo '<option value="'.esc_attr($variable).'">'.esc_html($variable).'</option>';
+        }
+        echo '</select></label> <label data-static-label>HTTPS URL <input type="url" dir="ltr" size="42" data-static></label></p>'
+            .'<p><label>Style <select data-style>';
+        foreach(NotificationButtons::palette() as $style=>[$background,$foreground]){
+            echo '<option value="'.esc_attr($style).'" data-bg="'.esc_attr($background).'" data-fg="'.esc_attr($foreground).'">'.esc_html(ucfirst($style)).'</option>';
+        }
+        echo '</select></label> <label>Alignment <select data-align><option value="">Automatic</option><option value="right">Right</option><option value="center">Centre</option><option value="left">Left</option></select></label></p>'
+            .'<div data-example style="padding:10px;background:#fbf8f2" data-default-align="'.($locale==='en'?'left':'right').'"><span dir="auto" style="display:inline-block;padding:11px 20px;border-radius:8px;font-weight:bold"></span></div>'
+            .'<p><button type="button" class="button button-primary" data-apply>Insert Button</button> <button type="button" class="button" data-close>Cancel</button> <span role="status" data-error></span></p></fieldset></div>';
+        echo <<<'JS'
+<script>
+(() => {
+    const root = document.currentScript.previousElementSibling;
+    const body = root.closest('form').querySelector('textarea[name="body"]');
+    const find = name => root.querySelector('[data-' + name + ']');
+    const [insert, existing, edit, label, destination, url, style, align, example, apply, close, error] =
+        ['insert', 'existing', 'edit', 'label', 'destination', 'static', 'style', 'align', 'example', 'apply', 'close', 'error'].map(find);
+    const fields = root.querySelector('fieldset');
+    const buttons = () => [...body.value.matchAll(/\[button((?:[ \t]+[a-z]+="[^"\r\n]*")+)[ \t]*\]([^\[]*)\[\/button\]/g)];
+    let editing = null;
+    let selection = [0, 0];
+
+    const refresh = () => {
+        existing.replaceChildren(...buttons().map((block, index) => new Option(block[2].trim(), index)));
+        edit.disabled = existing.options.length === 0;
+        existing.disabled = edit.disabled;
+    };
+    const showExample = () => {
+        find('static-label').hidden = destination.value !== '';
+        const swatch = style.selectedOptions[0] || style.options[0];
+        const preview = example.firstElementChild;
+        preview.style.backgroundColor = swatch.dataset.bg;
+        preview.style.color = swatch.dataset.fg;
+        preview.textContent = label.value.trim() || 'Button preview';
+        example.style.textAlign = align.value || example.dataset.defaultAlign;
+    };
+    const open = block => {
+        editing = block;
+        selection = [body.selectionStart, body.selectionEnd];
+        const attributes = block ? Object.fromEntries([...block[1].matchAll(/([a-z]+)="([^"]*)"/g)].map(pair => pair.slice(1))) : {};
+        label.value = block ? block[2].trim().replace(/\s+/g, ' ') : '';
+        const storedUrl = attributes.url || '';
+        destination.value = [...destination.options].some(option => option.value === storedUrl) ? storedUrl : '';
+        url.value = destination.value ? '' : storedUrl;
+        style.value = attributes.style || 'primary';
+        align.value = attributes.align || '';
+        if (!style.value) style.value = 'primary';
+        apply.textContent = block ? 'Update Button' : 'Insert Button';
+        error.textContent = '';
+        fields.hidden = false;
+        showExample();
+        label.focus();
+    };
+
+    insert.addEventListener('click', () => open(null));
+    edit.addEventListener('click', () => open(buttons()[Number(existing.value)] || null));
+    close.addEventListener('click', () => {
+        fields.hidden = true;
+        (editing ? edit : insert).focus();
+    });
+    apply.addEventListener('click', () => {
+        const caption = label.value.trim();
+        const target = destination.value || url.value.trim();
+        if (!caption || /[\[\]<>]/.test(caption)) {
+            error.textContent = 'Enter a plain-text label.';
+            label.focus();
+            return;
+        }
+        if (!destination.value && (!/^https:\/\//i.test(target) || /[\s<>"{}\\]/.test(target) || !url.checkValidity())) {
+            error.textContent = 'Enter a complete HTTPS URL or select an available placeholder.';
+            url.focus();
+            return;
+        }
+        if (editing && body.value.slice(editing.index, editing.index + editing[0].length) !== editing[0]) {
+            error.textContent = 'The message changed. Open the button again to edit it.';
+            return;
+        }
+        const [start, end] = editing ? [editing.index, editing.index + editing[0].length] : selection;
+        const alignment = align.value ? ' align="' + align.value + '"' : '';
+        const block = '[button url="' + target + '" style="' + style.value + '"' + alignment + ']\n' + caption + '\n[/button]';
+        body.setRangeText(editing ? block : '\n\n' + block + '\n\n', start, end, 'end');
+        fields.hidden = true;
+        refresh();
+        body.focus();
+    });
+    fields.addEventListener('input', showExample);
+    fields.addEventListener('keydown', event => {
+        if (event.key === 'Enter' && event.target.tagName === 'INPUT') {
+            event.preventDefault();
+            apply.click();
+        }
+    });
+    body.addEventListener('input', refresh);
+    refresh();
+})();
+</script>
+JS;
     }
 
     /** One tab per delivery method; the dot is the same green/red truth as the catalogue card. */

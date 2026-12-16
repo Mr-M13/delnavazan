@@ -48,10 +48,11 @@ final class NotificationCopyResolver {
                 },$text);
             };
             $renderedSubject=$channel==='sms'?'':$replace($subject);
-            $renderedBody=$replace($body);
+            $rendered=NotificationButtons::render($eventKey,$channel,$body,$replace);
+            $renderedBody=$rendered['body'];
             if(trim($renderedBody)==='')return self::fallback($fallback);
             $cta=trim((string)($variables['portal_url']??($variables['teacher_portal_url']??($variables['payment_url']??''))));
-            return array('subject'=>$renderedSubject,'body'=>$renderedBody,'source'=>(string)($copy['source']??'default'),'cta_url'=>$cta);
+            return $rendered+array('subject'=>$renderedSubject,'source'=>(string)($copy['source']??'default'),'cta_url'=>$cta);
         }catch(\Throwable $error){
             if(function_exists('do_action'))do_action('dzn_notification_copy_resolution_failed',$eventKey,$channel,$error->getMessage());
             return self::fallback($fallback);

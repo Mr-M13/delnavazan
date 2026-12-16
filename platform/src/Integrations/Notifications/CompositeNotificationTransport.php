@@ -32,7 +32,7 @@ final class CompositeNotificationTransport implements NotificationTransportPort 
    if($rendered===null){$results[$channel]=array('acknowledged'=>false,'permanent_failure'=>'send_refused');$failure='send_refused';continue;}
    // These fields are transport-bound facts. Array union would retain an accidentally supplied
    // command value, allowing an upstream caller to redirect a resolved recipient or replace copy.
-   $transportCommand=array_merge($command,array('channel'=>$channel,'to'=>(string)($contact[$channel]??''),'subject'=>(string)($rendered['subject']??''),'body'=>(string)$rendered['body'],'locale'=>(string)($contact['locale']??'')));
+   $transportCommand=array_merge($command,array('channel'=>$channel,'to'=>(string)($contact[$channel]??''),'subject'=>(string)($rendered['subject']??''),'body'=>(string)$rendered['body'],'locale'=>(string)($contact['locale']??''),'button_parts'=>$rendered['button_parts']??null));
    $result=(array)$binding['port']->handoff($transportCommand);
    $results[$channel]=$result;
    if(!empty($result['acknowledged']))$acknowledged=true;

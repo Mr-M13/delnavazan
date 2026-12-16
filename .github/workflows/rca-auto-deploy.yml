@@ -1,0 +1,91 @@
+name: RCA auto-deploy
+
+# Trusted default-branch workflow. After a successful main-branch PR runtime
+# gate run for an RCA-2 merged commit, it re-verifies the merge diff with the
+# default-branch classifier, runs the validated-commit gate, checks that no
+# production deployment is queued/running, and dispatches the canonical
+# deploy-production workflow for that exact main SHA.
+on:
+  workflow_run:
+    workflows: ["PR runtime gate"]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: write
+  checks: read
+
+concurrency:
+  group: rca-auto-deploy-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  auto-deploy:
+    name: Auto-deploy verified RCA-2 main commit
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out trusted default branch
+        uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify RCA-2 merge and dispatch canonical production deployment
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Auto-deploy requires a full 40-character SHA.'; exit 0; }
+          git fetch --no-tags origin main
+          current_main="$(git rev-parse origin/main)"
+          if [[ "$current_main" != "$SHA" ]]; then
+            echo "origin/main is $current_main, not the validated $SHA; a newer push will be evaluated separately. Not dispatching."
+            exit 0
+          fi
+          git cat-file -e "$SHA^{commit}" 2>/dev/null || { echo 'Validated commit unavailable locally; fail closed.'; exit 0; }
+          parent="$(git rev-parse "$SHA^1" 2>/dev/null || git rev-parse "$SHA^" 2>/dev/null || true)"
+          [[ -n "$parent" ]] || { echo 'Merge parent unavailable; fail closed.'; exit 0; }
+          classifier_out="$(bash deployment/qa/rca-classifier.sh "$parent" "$SHA" 2>&1)" || {
+            echo 'Trusted classifier failed; refusing auto-deploy (fail closed).'
+            exit 0
+          }
+          printf '%s\n' "$classifier_out"
+          rca="$(sed -n 's/^RCA=//p' <<<"$classifier_out" | tail -n1)"
+          if [[ "$rca" != RCA-2 ]]; then
+            echo "Merged commit classification is ${rca:-unknown} (RCA=RCA-2 is required for auto-deploy); no automatic dispatch."
+            exit 0
+          fi
+          regression_conclusion="$(gh api "repos/$REPO/actions/workflows/scheduled-regression.yml/runs?status=completed&per_page=1" --jq '.workflow_runs[0].conclusion // empty' 2>/dev/null || true)"
+          if [[ -n "$regression_conclusion" && "$regression_conclusion" != success ]]; then
+            echo "Latest completed scheduled comprehensive regression is ${regression_conclusion}; blocking auto-deploy."
+            exit 0
+          fi
+          bash deployment/qa/validated-commit-gate.sh "$SHA"
+          # Never dispatch a second production deployment while one is queued
+          # or running. The deploy workflow also has a non-cancelling
+          # concurrency group as a second layer.
+          active="$(gh api "repos/$REPO/actions/workflows/deploy-production.yml/runs?per_page=30" --jq '.workflow_runs[] | select(.status == "queued" or .status == "in_progress") | .id' | head -n1)"
+          if [[ -n "$active" ]]; then
+            echo "A production deployment is already queued or running (run $active); not dispatching another."
+            exit 0
+          fi
+          gh workflow run deploy-production.yml --repo "$REPO" --ref main -f target=production -f commit_sha="$SHA"
+          {
+            echo '## RCA auto-deploy dispatched'
+            echo ''
+            echo "- Commit: \`$SHA\` (current origin/main)"
+            echo "- Classification: RCA-2 (trusted default-branch classifier)"
+            echo "- Validated gate: passed"
+            echo "- Prior queued/running production deployment: none"
+            echo "- Gate run: $RUN_URL"
+          } >> "$GITHUB_STEP_SUMMARY"

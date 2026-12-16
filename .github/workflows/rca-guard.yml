@@ -1,0 +1,50 @@
+name: RCA trusted guard
+
+# Trusted default-branch pull_request_target workflow: it runs the base-branch
+# classifier against the PR diff without checking out or executing PR code.
+# It is the independent evidence that protects against a PR editing its own
+# required workflow or classifier; add its check to the Protect main ruleset
+# when the repository owner enables the trusted guard gate.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  guard:
+    name: RCA trusted guard
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out trusted base branch only
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Classify PR diff with trusted base-branch classifier
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_REPO: ${{ github.event.pull_request.base.repo.full_name }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          set -Eeuo pipefail
+          git fetch --no-tags origin "$HEAD_SHA" 2>/dev/null || {
+            echo 'PR head is not fetchable from the base repository; fail closed as RCA-3.'
+            echo 'RCA=RCA-3' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+          if [[ ! -f deployment/qa/rca-classifier.sh ]]; then
+            echo 'Trusted classifier is not present on the base branch; fail closed as RCA-3 (RCA_CLASSIFIER_UNAVAILABLE).'
+            exit 0
+          fi
+          bash deployment/qa/rca-classifier.sh "$BASE_SHA" "$HEAD_SHA" | tee "$RUNNER_TEMP/rca-guard.txt"
+          cat "$RUNNER_TEMP/rca-guard.txt" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$PR_BASE_REPO" != "$PR_HEAD_REPO" ]]; then
+            echo 'Fork PR: trusted classifier result recorded; no write token is available to the PR.'
+          fi

@@ -16,6 +16,7 @@ on:
 permissions:
   contents: read
   actions: read
+  issues: write
 
 concurrency:
   group: delnavazan-production-deploy
@@ -120,12 +121,37 @@ jobs:
           PRODUCTION_BACKUP_DIR: ${{ secrets.PRODUCTION_BACKUP_DIR }}
           COMMIT_SHA: ${{ inputs.commit_sha }}
           TARGET: ${{ inputs.target }}
+          DZN_RELEASE_ARTIFACT_DIR: ${{ github.workspace }}/release-artifacts
         run: |
           set -Eeuo pipefail
           [[ -n "$PRODUCTION_SSH_USER" && -n "$PRODUCTION_BACKUP_DIR" ]] || { echo 'Production SSH user/backup path are not configured.' >&2; exit 1; }
           [[ "$PRODUCTION_SSH_USER" =~ ^[A-Za-z0-9._-]+$ ]] || { echo 'Production SSH username contains unsupported characters.' >&2; exit 1; }
-          deployment/production-deploy.sh "$TARGET" "$COMMIT_SHA" | tee "$RUNNER_TEMP/production-deployment.json"
+          deployment/production-deploy.sh "$TARGET" "$COMMIT_SHA" | tee "$RUNNER_TEMP/production-deploy.log"
+          python3 - "$RUNNER_TEMP/production-deploy.log" "$RUNNER_TEMP/production-deployment.json" <<'PY'
+          import json, pathlib, sys
+          lines = pathlib.Path(sys.argv[1]).read_text(errors="replace").splitlines()
+          record = None
+          for line in reversed(lines):
+              line = line.strip()
+              if not (line.startswith("{") and line.endswith("}")):
+                  continue
+              try:
+                  obj = json.loads(line)
+              except Exception:
+                  continue
+              if isinstance(obj, dict) and "status" in obj:
+                  record = obj
+                  break
+          if record is None:
+              raise SystemExit("FAIL deployment did not emit a machine-readable record")
+          pathlib.Path(sys.argv[2]).write_text(json.dumps(record, sort_keys=True) + "\n")
+          PY
           cp "$RUNNER_TEMP/production-deployment.json" "$GITHUB_WORKSPACE/production-deployment.json"
+          backup="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("backup",""))' "$RUNNER_TEMP/production-deployment.json")"
+          db_compat="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("db_compatibility","unknown"))' "$RUNNER_TEMP/production-deployment.json")"
+          echo "backup=$backup" >> "$GITHUB_OUTPUT"
+          echo "db_compatibility=$db_compat" >> "$GITHUB_OUTPUT"
+          echo "committed=yes" >> "$GITHUB_OUTPUT"
 
       - name: Run read-only production smoke checks
         id: smoke
@@ -174,6 +200,65 @@ jobs:
           ssh -T "${PRODUCTION_SSH_USER}@cp119.hosting-cloud.net" 'wp --path="$HOME/domains/delnavazan.com/public_html" maintenance-mode activate'
           printf '%s\n' '{"status":"smoke_failed","primary_smoke":"${{ steps.smoke.outcome }}","confirmation_smoke":"${{ steps.confirmation.outcome }}","maintenance_mode":"enabled"}' > "$GITHUB_WORKSPACE/production-verification.json"
 
+      - name: Attempt guarded automatic application rollback
+        id: rollback
+        if: steps.decision.outputs.maintenance == 'yes'
+        continue-on-error: true
+        shell: bash
+        env:
+          PRODUCTION_SSH_USER: ${{ secrets.PRODUCTION_SSH_USER }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          BACKUP_PATH: ${{ steps.deploy.outputs.backup }}
+          DB_COMPAT: ${{ steps.deploy.outputs.db_compatibility }}
+          DEPLOY_COMMITTED: ${{ steps.deploy.outputs.committed }}
+          PRIMARY_SMOKE: ${{ steps.smoke.outcome }}
+          CONFIRMATION_SMOKE: ${{ steps.confirmation.outcome }}
+        run: |
+          set -Eeuo pipefail
+          confirmation="${CONFIRMATION_SMOKE:-skipped}"
+          if ! decision="$(bash deployment/qa/production-rollback-decision.sh "$PRIMARY_SMOKE" "$confirmation" "$DB_COMPAT" "$DEPLOY_COMMITTED")"; then
+            printf '%s\n' '{"status":"decision_failed","auto_rollback":"refused","database_restore":"not_performed","maintenance_mode":"enabled"}' > "$GITHUB_WORKSPACE/auto-rollback.json"
+            exit 1
+          fi
+          rollback="$(sed -n 's/^ROLLBACK=//p' <<<"$decision")"
+          reason="$(sed -n 's/^REASON=//p' <<<"$decision")"
+          update_verification() {
+            local auto_status="$1" mode="$2"
+            python3 - "$GITHUB_WORKSPACE/production-verification.json" "$auto_status" "$mode" "$reason" <<'PY'
+          import json, pathlib, sys
+          path = pathlib.Path(sys.argv[1])
+          try:
+              data = json.loads(path.read_text()) if path.exists() else {}
+          except Exception:
+              data = {}
+          data["auto_rollback"] = sys.argv[2]
+          data["maintenance_mode"] = sys.argv[3]
+          data["auto_rollback_reason"] = sys.argv[4]
+          path.write_text(json.dumps(data, sort_keys=True) + "\n")
+          PY
+          }
+          if [[ "$rollback" != app ]]; then
+            printf '{"status":"skipped","reason":"%s","auto_rollback":"none","database_restore":"not_performed","maintenance_mode":"enabled"}\n' "$reason" > "$GITHUB_WORKSPACE/auto-rollback.json"
+            update_verification skipped enabled
+            exit 0
+          fi
+          if [[ -z "$BACKUP_PATH" || -z "$PRODUCTION_SSH_USER" ]]; then
+            printf '{"status":"failed","reason":"missing_backup_or_ssh","auto_rollback":"failed","database_restore":"not_performed","maintenance_mode":"enabled"}\n' > "$GITHUB_WORKSPACE/auto-rollback.json"
+            update_verification failed enabled
+            exit 1
+          fi
+          rc=0
+          bash deployment/qa/production-auto-rollback.sh "$COMMIT_SHA" "$BACKUP_PATH" > "$GITHUB_WORKSPACE/auto-rollback.json" || rc=$?
+          if [[ "$rc" == 0 ]]; then
+            update_verification completed deactivated
+          else
+            if [[ ! -s "$GITHUB_WORKSPACE/auto-rollback.json" ]]; then
+              printf '{"status":"failed","reason":"rollback_script_failed","auto_rollback":"failed","database_restore":"not_performed","maintenance_mode":"enabled"}\n' > "$GITHUB_WORKSPACE/auto-rollback.json"
+            fi
+            update_verification failed enabled
+          fi
+          exit "$rc"
+
       - name: Fail release after confirmed smoke failure
         if: steps.decision.outputs.maintenance == 'yes'
         shell: bash
@@ -201,4 +286,40 @@ jobs:
           path: |
             ${{ runner.temp }}/production-deployment.json
             production-verification.json
+            auto-rollback.json
+            ${{ runner.temp }}/production-deploy.log
           if-no-files-found: warn
+
+      - name: Preserve immutable release package
+        if: always() && hashFiles('release-artifacts/**') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-release-${{ inputs.commit_sha }}
+          path: release-artifacts
+          if-no-files-found: warn
+          retention-days: 90
+
+      - name: Notify maintainers of deployment failure
+        if: failure()
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ inputs.commit_sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -Eeuo pipefail
+          rollback_note='not_recorded'
+          if [[ -f "$GITHUB_WORKSPACE/auto-rollback.json" ]]; then
+            rollback_note="$(cat "$GITHUB_WORKSPACE/auto-rollback.json")"
+          fi
+          body="Production deployment failed for \`$SHA\` (${{ github.run_id }}).
+
+          Run: $RUN_URL
+          Deployment record artifact: production-deployment-$SHA
+          Release package artifact: production-release-$SHA
+          Automatic rollback record: $rollback_note
+
+          If maintenance mode is enabled and automatic rollback did not complete, follow docs/BACKUP-ROLLBACK-RUNBOOK.md; never restore a database blindly across schema-changing migrations."
+          gh issue create --repo "$REPO" --title "Production deployment failed for ${SHA:0:12} (${{ github.run_id }})" --body "$body" --assignee "${{ github.repository_owner }}" || echo '::warning::Could not create failure issue; deployment artifacts and run URL remain accessible.'

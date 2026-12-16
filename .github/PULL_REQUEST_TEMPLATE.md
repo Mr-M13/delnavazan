@@ -26,6 +26,15 @@ Session:
 - Diff read in full: yes/no
 - Deliberately not verified, and why:
 
+## RCA classification and controls
+
+<!-- Trusted classifier record: artifact rca-classification-<run>-<attempt> and PR comment. Do not add labels/agent opinion as authority. -->
+
+- Classification (RCA-1/RCA-2/RCA-3):
+- Justification / blockers:
+- Controls changed (required for workflows, deployment, AGENTS.md, classifier, ruleset, or feature flags):
+- Scheduled comprehensive regression health checked before fast-track merge/deploy: yes/no/not applicable
+
 ## Risk and rollback
 
 <!-- User-visible, data, payment, identity, calendar or deployment risk. How to undo. -->

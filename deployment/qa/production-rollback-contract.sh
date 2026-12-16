@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Source contract for reliable production deployment, guarded automatic app
+# rollback, lock/caching/history/artifact retention, and failure notification.
+set -Eeuo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+deploy="$ROOT/deployment/production-deploy.sh"
+rollback="$ROOT/deployment/qa/production-auto-rollback.sh"
+decision="$ROOT/deployment/qa/production-rollback-decision.sh"
+workflow="$ROOT/.github/workflows/deploy-production.yml"
+fail(){ echo "FAIL $1" >&2; exit 1; }
+need(){ grep -Fq -- "$2" "$1" || fail "$(basename "$1") missing required boundary: $2"; }
+forbid(){ if grep -Fq -- "$2" "$1"; then fail "$(basename "$1") must not contain: $2"; fi; }
+
+for f in "$deploy" "$rollback" "$decision" "$workflow"; do
+  [[ -f "$f" ]] || fail "missing $f"
+done
+bash -n "$deploy" || fail 'production-deploy.sh syntax'
+bash -n "$rollback" || fail 'production-auto-rollback.sh syntax'
+bash -n "$decision" || fail 'production-rollback-decision.sh syntax'
+php "$ROOT/deployment/qa/production-rollback-decision-unit.php" || fail 'rollback decision unit'
+
+# Reliable deployment controls.
+need "$deploy" 'deployment_lock="$backup_root/.deployment.lock"'
+need "$deploy" 'if ! mkdir -m 700 "$deployment_lock" 2>/dev/null'
+need "$deploy" 'another production deployment holds the host lock'
+need "$deploy" 'trap on_exit EXIT'
+need "$deploy" 'dzn_platform_completed_migrations'
+need "$deploy" 'db_compatibility'
+need "$deploy" 'echo $unchanged ? "unchanged" : "migrated"'
+need "$deploy" 'cache flush'
+need "$deploy" 'deployment-history.jsonl'
+need "$deploy" 'previous_release_backup'
+need "$deploy" 'DZN_RELEASE_ARTIFACT_DIR'
+need "$deploy" 'delnavazan-release-$2.tar.gz'
+need "$deploy" 'release-manifest.json'
+need "$deploy" 'local keep=1'
+need "$deploy" 'prune_deploy_backups'
+# Existing safety invariants remain: atomic moves, maintenance, rollback trap,
+# preflight DB export, and identity verification before commit.
+for text in 'backup/database.sql' 'Migrator::maybe_upgrade()' 'deployment_committed=1' 'main-${2:0:12}' 'trap on_exit EXIT' 'restore_files'; do
+  need "$deploy" "$text"
+done
+
+# Guarded rollback must never restore a database, never migrate, and must
+# refuse when database compatibility is not proven unchanged.
+need "$rollback" 'db_compatibility'
+need "$rollback" '"unchanged"'
+need "$rollback" 'dzn_platform_completed_migrations'
+need "$rollback" 'schema/migrations changed since pre-deploy snapshot'
+need "$rollback" '.deployment.lock'
+need "$rollback" 'maintenance-mode activate'
+need "$rollback" 'maintenance-mode deactivate'
+need "$rollback" 'cache flush'
+need "$rollback" 'application-files.tar.gz'
+need "$rollback" 'auto_rolled_back'
+need "$rollback" 'database_restore":"not_performed_database_unchanged"'
+for forbidden in 'db import' 'wp db' 'Migrator' 'migrate' 'database.sql'; do
+  forbid "$rollback" "$forbidden"
+done
+forbid "$rollback" 'DROP DATABASE'
+forbid "$rollback" 'TRUNCATE'
+# Previous release swap is guarded: backup is verified before live mutation and
+# failed live directories are restored if the swap does not complete.
+need "$rollback" 'plugin_failed'
+need "$rollback" 'staged_build'
+need "$rollback" 'restored_build'
+need "$rollback" 'trap cleanup EXIT'
+
+# Workflow wires the guarded rollback only after a confirmed smoke failure and
+# preserves readable deployment/rollback records; failure creates a notification.
+need "$workflow" 'environment: production'
+need "$workflow" 'refs/heads/main'
+need "$workflow" 'issues: write'
+need "$workflow" 'deployment/production-deploy.sh "$TARGET" "$COMMIT_SHA"'
+need "$workflow" 'production-rollback-decision.sh'
+need "$workflow" 'production-auto-rollback.sh'
+need "$workflow" 'Attempt guarded automatic application rollback'
+need "$workflow" 'Notify maintainers of deployment failure'
+need "$workflow" 'gh issue create'
+need "$workflow" 'production-release-'
+need "$workflow" 'auto-rollback.json'
+need "$workflow" 'DZN_RELEASE_ARTIFACT_DIR'
+need "$workflow" 'production-smoke-decision.sh'
+# No direct database restore or migration command in the deploy workflow.
+for forbidden in 'db import' 'restore-point.sh' 'DROP DATABASE'; do
+  forbid "$workflow" "$forbidden"
+done
+echo 'PASS production reload/rollback reliability contract'

@@ -81,6 +81,7 @@ $notContains($dashboard, array(
     "shows('schedule')", "shows('finance')",
 ), 'Removed Overview sections must not render or survive as dead renderers.');
 $contains($dashboard, array('Needs Attention', 'id="dzn-pending-work"', 'Intro class outcomes due', 'Post-intro enrolments needing attention', 'Payment webhooks refused'), 'The attention inbox must retain every administrator task it collects.');
+$notContains($dashboard, array('Introductions booked', "'intro_booked'"), 'The Overview must not present the Introductions booked card; booked introductions stay in Enrolments.');
 // The Overview opens with the live Academy snapshot inside the attention inbox: the Introductions
 // and Terms and classes metrics moved from the Academy tab, drawn from AcademySnapshotReadService
 // (never a second write path or a duplicated WordPress dashboard widget) and rendered as honest
@@ -130,7 +131,7 @@ $contains($dashboard, array(
     'offered_teacher_count',
 ), 'The attention inbox must carry the introductory requests still inside a Teacher acceptance window, with the remaining time and how many Teachers were offered.');
 $attentionStart = strpos($dashboard, 'private static function pendingActions');
-$attentionEnd = strpos($dashboard, 'private static function attentionStat', $attentionStart);
+$attentionEnd = strpos($dashboard, 'private static function snapshotBand', $attentionStart);
 $expect(str_contains(substr($dashboard, (int) $attentionStart, (int) $attentionEnd - (int) $attentionStart), 'self::introResponseQueue()'), 'Introductory requests awaiting a Teacher must render inside the attention inbox, not as a separate panel.');
 $expect(str_contains(substr($dashboard, (int) $attentionStart, (int) $attentionEnd - (int) $attentionStart), 'self::snapshotBand($snapshot)'), 'The academy snapshot must render inside the attention inbox, not as a separate panel.');
 $contains($dashboard, array(
@@ -145,7 +146,6 @@ $contains($dashboard, array(
     'Bookings awaiting coordination',
     'Identities awaiting review',
     'Service arrangements awaiting acceptance',
-    'Introductions booked',
     'Accepted arrangements awaiting enrolment',
     'Enrolments awaiting a Teacher assignment',
     'Checkout payments awaiting an outcome',
@@ -158,15 +158,20 @@ $contains($dashboard, array(
     'Notification delivery failures',
 ), 'Needs Attention must collect every administrator task and group it by operational area.');
 $contains($css, array('.dzn-attention-group', '.dzn-attention-group__title'), 'The attention inbox needs grouped-area styling.');
-$contains($dashboard, array(
+$notContains($dashboard, array(
     'dzn-attention-summary',
     'dzn-attention-chip',
+    'attentionStat',
+    'Needs attention now',
+), 'The Needs Attention summary section and its Open, Needs attention now and Waiting counters must be removed.');
+$notContains($css, array('.dzn-attention-summary', '.dzn-attention-chip', '.dzn-attention-stat'), 'The removed attention summary must not keep styling.');
+$contains($dashboard, array(
     'id="dzn-attention-',
     'dzn-attention-group__urgent',
     'dzn-action-card__more',
     'array_slice($details, 0, 3)',
-), 'The attention inbox must stay compact: a glanceable summary, collapsible area groups and at most three record rows per card.');
-$contains($css, array('.dzn-attention-summary', '.dzn-attention-chip', '.dzn-attention-group > summary', '.dzn-action-card__more', '.dzn-attention-stat', '.dzn-attention-group__description', '.dzn-attention-intro', '.dzn-intro-response'), 'The compact attention inbox needs its summary statistics, chips, disclosure, category description and introductory-request styling.');
+), 'The attention inbox must stay compact: collapsible area groups and at most three record rows per card.');
+$contains($css, array('.dzn-attention-group > summary', '.dzn-action-card__more', '.dzn-attention-group__description', '.dzn-attention-intro', '.dzn-intro-response'), 'The compact attention inbox needs its disclosure, category description and introductory-request styling.');
 $contains($dashboard, array('dzn-action-card__details', "'learner_name'", "'requested_time'", "'source'", 'Open intro bookings', 'stageQueue((string) $stage, 5)', "'action' => 'Review acceptance'"), 'Every learner card must list the records it counts and open the section that resolves the missing link.');
 $contains($journey, array('public function stageQueue', 'ELIGIBLE_SQL', 'stageSql($stage)', 'contact.full_name', 'booking_request_requested_times', 'Ready for final acceptance', 'active_candidates'), 'The stage queue must reuse the canonical eligible/stage predicates, the current contact snapshot and the acceptance readiness facts.');
 $contains($dashboard, array('notificationAttention(', 'dzn-system-health', "'component' => 'notifications'", 'dzn-notifications', "'retry_exhausted'", "'stuck_lease'", "'orphan_outbox_row'", "'unregistered_intent'", 'Open notification diagnostics'), 'Notification failures must land on the diagnostics surface with one resolving path per failure class.');
@@ -228,6 +233,6 @@ $contains($dashboard, array(
 ), 'Finance attention cards must open the Finance workspace that records the outcome.');
 
 // Responsive visual layer retained and extended.
-$contains($css, array('.dzn-attention-stat', '.dzn-attention-group', '@media (max-width: 782px)', '.dzn-intro-response'), 'The attention inbox and the intro bundle must remain responsive.');
+$contains($css, array('.dzn-attention-group', '@media (max-width: 782px)', '.dzn-intro-response'), 'The attention inbox and the intro bundle must remain responsive.');
 
 echo "Admin Overview completion contract passed\n";

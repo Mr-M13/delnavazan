@@ -44,7 +44,7 @@ $placeholders = static function (string $text): array {
 
 /* 1. Coverage: every supported pair has its own copy in both languages. */
 $coverage = NotificationCatalogue::coverage();
-$fail('the catalogue declares exactly the retained 27 notifications', $coverage['events'] === 27 && $coverage['channel_pairs'] > 0);
+$fail('the catalogue declares exactly the retained 28 notifications', $coverage['events'] === 28 && $coverage['channel_pairs'] > 0);
 $fail('every required template is defined', $coverage['required'] === $coverage['present'] && $coverage['missing'] === array());
 $derivedRequired = 0;
 foreach (NotificationCatalogue::events() as $event) $derivedRequired += count((array) $event['channels']) * count(NotificationCatalogue::SUPPORTED_LOCALES);
@@ -212,7 +212,7 @@ foreach (MetaWhatsAppTemplateRegistry::allowlist() as $eventKey) {
 foreach (array('payment.failed.student', 'payment.recovered.student', 'refund.review_required.student', 'refund.resolved.student') as $eventKey) {
     $fail('retired finance events are absent and never WhatsApp-eligible: ' . $eventKey, NotificationCatalogue::get($eventKey) === null && !NotificationCatalogue::whatsappAllowed($eventKey));
 }
-foreach (array('booking.new.teacher', 'lesson.cancelled.teacher', 'booking.cancelled.teacher', 'reschedule.change.rejected.teacher', 'reschedule.replacement.rejected.teacher') as $eventKey) {
+foreach (array('booking.new.teacher', 'booking.coordination.teacher', 'lesson.cancelled.teacher', 'booking.cancelled.teacher', 'reschedule.change.rejected.teacher', 'reschedule.replacement.rejected.teacher') as $eventKey) {
     $retainedTeacherEvent = NotificationCatalogue::get($eventKey);
     $fail('retained Teacher events are never WhatsApp-eligible: ' . $eventKey, is_array($retainedTeacherEvent) && !NotificationCatalogue::whatsappAllowed($eventKey) && !in_array('whatsapp', (array) $retainedTeacherEvent['channels'], true));
 }
@@ -271,6 +271,7 @@ $fail('the cancellation template route is registered by the plugin', str_contain
  *    Every registry body must equal the catalogue SMS copy after converting `{{code}}` to `#CODE#`. */
 $teacherSmsTemplates = array(
     'booking.new.teacher' => 'teacher_new_booking',
+    'booking.coordination.teacher' => 'teacher_coord_request',
     'booking.cancelled.teacher' => 'teacher_intro_cancelled',
     'lesson.cancelled.teacher' => 'teacher_class_cancelled',
     'attendance.absence_reported.teacher' => 'teacher_absence_notice',
@@ -296,6 +297,9 @@ $fail('the generated inventory records every SMS.ir template', is_array($invento
 $smsByEvent = array();
 foreach ((array) ($inventory['events'] ?? array()) as $inventoryEvent) if (isset($inventoryEvent['event_key'])) $smsByEvent[(string) $inventoryEvent['event_key']] = (array) ($inventoryEvent['provider'] ?? array());
 $fail('the inventory maps the new booking to its own template', (string) ($smsByEvent['booking.new.teacher']['sms_registry_key'] ?? '') === 'teacher_new_booking');
+$fail('the inventory maps the coordination Teacher event to its own template', (string) ($smsByEvent['booking.coordination.teacher']['sms_registry_key'] ?? '') === 'teacher_coord_request');
+$coordSms = SmsIrTemplateRegistry::renderForEvent('booking.coordination.teacher', array('instrument' => 'تار', 'when' => '2026-12-21 11:30 Asia/Tehran', 'teacher_portal_url' => 'https://example.invalid/teacher-portal/'));
+$fail('the coordination SMS renders every declared variable', str_contains($coordSms, 'تار') && str_contains($coordSms, '2026-12-21 11:30 Asia/Tehran') && str_contains($coordSms, 'https://example.invalid/teacher-portal/') && !str_contains($coordSms, '#'));
 $fail('student reminder events are WhatsApp-only and never route to SMS', !in_array('sms', (array) NotificationCatalogue::get('lesson.reminder.student')['channels'], true) && ($smsByEvent['lesson.reminder.student']['sms_registry_key'] ?? null) === null);
 $invitationSmsDefinitions = array_filter(SmsIrTemplateRegistry::definitions(), static fn(array $definition): bool => (string) ($definition['event_key'] ?? '') === 'teacher.invitation_issued.teacher');
 $fail('the retired invitation SMS mapping is absent from the inventory and SMS registry', !isset($smsByEvent['teacher.invitation_issued.teacher']) && NotificationCatalogue::get('teacher.invitation_issued.teacher') === null && $invitationSmsDefinitions === array());

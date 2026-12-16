@@ -1,39 +1,39 @@
 {
-    "generated_at": "2026-12-15T17:44:06+00:00",
-    "catalogue_version": "2026-12-15",
+    "generated_at": "2026-12-16T03:54:23+00:00",
+    "catalogue_version": "2026-12-16",
     "source": "platform/src/Integrations/Notifications/NotificationCatalogue.php + MetaWhatsAppTemplateRegistry.php",
     "scope": "Repository source of truth. Published versions, prepared drafts and Meta approval rows are live WordPress data and are listed under live_checks_outstanding.",
     "totals": {
-        "events": 27,
-        "supported_event_channel_combinations": 72,
-        "required_templates": 144,
-        "existing_valid_templates": 144,
+        "events": 28,
+        "supported_event_channel_combinations": 75,
+        "required_templates": 150,
+        "existing_valid_templates": 150,
         "missing_templates": 0,
         "invalid_templates": 0,
         "missing_translations": 0,
         "unpublished_canonical_templates": "live_check_required",
         "missing_provider_mappings": 0,
-        "unsupported_routes": 36,
+        "unsupported_routes": 37,
         "events_without_registered_producer": 0
     },
     "by_category": {
         "lesson": 7,
-        "booking": 12,
+        "booking": 13,
         "payment": 8
     },
     "by_recipient": {
         "admin": 4,
-        "teacher": 6,
+        "teacher": 7,
         "student": 17
     },
     "events_per_channel": {
-        "website": 27,
-        "email": 27,
-        "sms": 6,
+        "website": 28,
+        "email": 28,
+        "sms": 7,
         "whatsapp": 12
     },
     "implementation": {
-        "implemented": 27,
+        "implemented": 28,
         "partial": 0,
         "declared": 0
     },
@@ -339,6 +339,19 @@
             ]
         },
         {
+            "template_key": "teacher_coord_request",
+            "label": "Teacher · intro request needs a Teacher",
+            "body": "دلنوازان: #INSTRUMENT# بدون مدرس؛ #WHEN#. پرتال مدرس را ببینید و در صورت امکان بپذیرید؛ اولین پذیرش می‌برد. #TEACHER_PORTAL_URL#",
+            "variables": [
+                "instrument",
+                "when",
+                "teacher_portal_url"
+            ],
+            "events": [
+                "booking.coordination.teacher"
+            ]
+        },
+        {
             "template_key": "teacher_intro_cancelled",
             "label": "Teacher · introductory lesson cancelled",
             "body": "دلنوازان: کلاس آشنایی #COURSE# با #STUDENT# در #WHEN# لغو شد.",
@@ -406,6 +419,7 @@
         "attendance.absence_reported.teacher.whatsapp",
         "booking.cancelled.teacher.whatsapp",
         "booking.confirmed.student.sms",
+        "booking.coordination.teacher.whatsapp",
         "booking.intro_reminder.student.sms",
         "booking.new.teacher.whatsapp",
         "booking.no_match.student.sms",
@@ -651,6 +665,62 @@
                 "whatsapp_state": "registry_present_discovery_unverified",
                 "sms_registry_key": null,
                 "sms_state": "unsupported"
+            }
+        },
+        {
+            "event_key": "booking.coordination.teacher",
+            "notification": "Intro Request Needs a Teacher",
+            "category": "booking",
+            "task": "enrolment_booking",
+            "recipient": "teacher",
+            "producer": "BookingCoordinationNotificationService",
+            "producer_registered": true,
+            "producer_class_found": true,
+            "implementation": "implemented",
+            "delivery_authority": "queue",
+            "channels": [
+                "website",
+                "email",
+                "sms"
+            ],
+            "review_outstanding": [],
+            "templates": {
+                "website.fa-IR": {
+                    "template_key": "booking.coordination.teacher.website.fa-IR",
+                    "status": "present",
+                    "errors": []
+                },
+                "website.en": {
+                    "template_key": "booking.coordination.teacher.website.en",
+                    "status": "present",
+                    "errors": []
+                },
+                "email.fa-IR": {
+                    "template_key": "booking.coordination.teacher.email.fa-IR",
+                    "status": "present",
+                    "errors": []
+                },
+                "email.en": {
+                    "template_key": "booking.coordination.teacher.email.en",
+                    "status": "present",
+                    "errors": []
+                },
+                "sms.fa-IR": {
+                    "template_key": "booking.coordination.teacher.sms.fa-IR",
+                    "status": "present",
+                    "errors": []
+                },
+                "sms.en": {
+                    "template_key": "booking.coordination.teacher.sms.en",
+                    "status": "present",
+                    "errors": []
+                }
+            },
+            "provider": {
+                "whatsapp_registry_name": null,
+                "whatsapp_state": "unsupported",
+                "sms_registry_key": "teacher_coord_request",
+                "sms_state": "approved_template_mapped"
             }
         },
         {

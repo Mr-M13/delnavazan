@@ -70,6 +70,10 @@ final class BookingAllocationService {
         if(in_array($reason,self::AUTO_RETIRE_REFERRAL_REASONS,true) && class_exists(WaitingListService::class)){
             (new WaitingListService())->retireAutomatically($requestId,$reason,$now);
         }
+        // Notify every Teacher who teaches the requested instrument's introductory Course. The
+        // scheduled dispatch re-verifies the committed request state, so a rolled-back referral or
+        // an automatic waiting-list retirement never sends a Teacher notice.
+        if(class_exists(BookingCoordinationNotificationService::class))BookingCoordinationNotificationService::schedule($requestId);
     }
 
     /** Called inside the submission transaction, which already owns the new request. */

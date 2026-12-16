@@ -125,6 +125,8 @@ $fail('removed student intro cancellation has no catalogue event or WhatsApp pro
 $fail('the retired session-count renewal reminder has no WhatsApp producer', !$catalogueClass::producesMobileChannel('renewal.reminder.student', 'whatsapp'));
 $fail('the feedback survey has a WhatsApp producer', $catalogueClass::producesMobileChannel('post_intro.survey.student', 'whatsapp'));
 $fail('teacher new intro uses SMS', $catalogueClass::producesMobileChannel('booking.new.teacher', 'sms'));
+$fail('coordination Teacher broadcast uses SMS and never WhatsApp', $catalogueClass::producesMobileChannel('booking.coordination.teacher', 'sms') && !$catalogueClass::producesMobileChannel('booking.coordination.teacher', 'whatsapp'));
+$fail('coordination Teacher broadcast is declared in the catalogue', $catalogueClass::get('booking.coordination.teacher') !== null);
 $fail('the remaining teacher lifecycle notices use SMS', $catalogueClass::producesMobileChannel('reschedule.change.rejected.teacher', 'sms') && $catalogueClass::producesMobileChannel('reschedule.replacement.rejected.teacher', 'sms') && $catalogueClass::producesMobileChannel('attendance.absence_reported.teacher', 'sms'));
 $fail('teacher lifecycle notices never use WhatsApp', !$catalogueClass::producesMobileChannel('attendance.absence_reported.teacher', 'whatsapp') && !$catalogueClass::producesMobileChannel('reschedule.change.rejected.teacher', 'whatsapp') && !$catalogueClass::producesMobileChannel('reschedule.replacement.rejected.teacher', 'whatsapp'));
 $fail('the intro class reminder is a student WhatsApp event', $catalogueClass::producesMobileChannel('booking.intro_reminder.student', 'whatsapp') && !$catalogueClass::producesMobileChannel('booking.intro_reminder.student', 'sms'));

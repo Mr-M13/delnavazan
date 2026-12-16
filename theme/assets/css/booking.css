@@ -9,7 +9,7 @@
 .dzn-booking { padding-block: clamp(2rem, 5vw, 4.5rem); }
 .dzn-booking__container { max-width: 58rem; }
 .dzn-booking__heading { position: relative; max-width: 46rem; margin: 0 auto 2rem; padding-block: 1rem 1.5rem; text-align: center; }
-.dzn-booking__heading h1 { margin-bottom: .6rem; font-size: clamp(1.8rem, 4vw, 2.8rem); }
+.dzn-booking__heading h1 { margin-bottom: .6rem; font-size: clamp(1.8rem, 4vw, 2.8rem); text-wrap: balance; }
 .dzn-booking__heading p { font-size: 1.05rem; }
 .dzn-booking__heading-note { max-width: 42rem; margin: .9rem auto 0; color: var(--dzn-color-text-secondary); line-height: 1.9; }
 .dzn-booking__heading-note strong { color: var(--dzn-color-text-primary); }

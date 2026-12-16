@@ -4,6 +4,8 @@ namespace Delnavazan\Platform\Portals;
 use Delnavazan\Platform\Integrations\Notifications\NotificationCatalogue;
 use Delnavazan\Platform\Integrations\Notifications\NotificationChannelPolicy;
 use Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary;
+use Delnavazan\Platform\Integrations\Notifications\NotificationButtons;
+use Delnavazan\Platform\Integrations\Notifications\NotificationTemplateValidationException;
 
 /**
  * Persistent website inbox for students and teachers.
@@ -45,7 +47,12 @@ final class PortalNotificationInbox {
             },$text);
         };
         $title=trim($replace((string)($copy['subject']??'')));
-        $body=trim($replace((string)($copy['body']??'')));
+        try {
+            $rendered=NotificationButtons::render($eventKey,'website',(string)($copy['body']??''),$replace);
+        } catch (NotificationTemplateValidationException $error) {
+            return null;
+        }
+        $body=trim($rendered['body']);
         if($title===''||$body==='')return null;
         $link=$this->safeLink($linkUrl??($variables['portal_url']??$variables['teacher_portal_url']??''));
         $dedupe=$this->dedupeKey($eventKey,$audience,$recipientId,$sourceKind,$sourceId);
@@ -60,7 +67,7 @@ final class PortalNotificationInbox {
             'title'=>mb_substr($title,0,191),'body'=>mb_substr($body,0,4000),'link_url'=>$link,
             'source_kind'=>substr($sourceKind,0,32),'source_id'=>$sourceId,'dedupe_key'=>$dedupe,
             'read_at'=>null,'created_at'=>$now,'expires_at'=>gmdate('Y-m-d H:i:s',time()+self::RETENTION_DAYS*86400),
-        ));
+        )+(isset($rendered['button_parts'])?array('button_parts'=>json_encode($rendered['button_parts'],JSON_INVALID_UTF8_SUBSTITUTE)):array()));
         if($ok===false){
             // A concurrent producer won the unique dedupe key; its row is the one to show.
             $existing=$wpdb->get_var($wpdb->prepare("SELECT id FROM {$table} WHERE dedupe_key=%s LIMIT 1",$dedupe));
@@ -86,7 +93,7 @@ final class PortalNotificationInbox {
         global $wpdb;
         $table=$this->prefix.'portal_notifications';
         $limit=max(1,min(100,$limit));
-        $sql="SELECT id,uid,event_key,category,title,body,link_url,read_at,created_at FROM {$table} WHERE wp_user_id=%d AND (expires_at IS NULL OR expires_at>%s)";
+        $sql="SELECT id,uid,event_key,category,title,body,button_parts,link_url,read_at,created_at FROM {$table} WHERE wp_user_id=%d AND (expires_at IS NULL OR expires_at>%s)";
         $args=array($userId,gmdate('Y-m-d H:i:s'));
         if($unreadOnly)$sql.=" AND read_at IS NULL";
         $sql.=' ORDER BY created_at DESC,id DESC LIMIT %d';
@@ -97,6 +104,7 @@ final class PortalNotificationInbox {
             return array(
                 'id'=>(int)$row->id,'uid'=>(string)$row->uid,'event_key'=>(string)$row->event_key,
                 'category'=>(string)$row->category,'title'=>(string)$row->title,'body'=>(string)$row->body,
+                'button_parts'=>json_decode((string)($row->button_parts??''),true),
                 'link_url'=>(string)($row->link_url??''),'read'=>(bool)($row->read_at!==null),
                 'read_at'=>$row->read_at,'created_at'=>(string)$row->created_at,
                 'is_unread'=>($row->read_at===null),

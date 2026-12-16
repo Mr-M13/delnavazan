@@ -57,12 +57,16 @@ final class BookingAllocationNotificationWorker {
         if($user&&is_email((string)$user->user_email)){
             $fallback=array('subject'=>'دلنوازان · درخواست تازهٔ کلاس آشنایی','body'=>"درود {$row->teacher_name}،\n\nدرخواست تازه‌ای برای کلاس «{$row->course_name}» با هنرجو {$row->full_name} در {$when} ثبت شد.\nمهلت پاسخ {$responseWindow} است (تا {$deadlineLocal}). اگر در این بازه پاسخی ثبت نشود، درخواست به مدرس در دسترس بعدی ارجاع می‌شود.\n\n{$portal}\n\nدلنوازان");
             $copy=NotificationCopyResolver::email('booking.new.teacher',NotificationCatalogue::PRIMARY_LOCALE,$variables,$fallback);
-            if(!str_contains((string)$copy['body'],'مهلت پاسخ'))$copy['body']=rtrim((string)$copy['body'])."\n\n".'لطفاً حداکثر تا '.$variables['response_window'].' ('.$variables['response_deadline'].') پاسخ دهید. اگر در این بازه پاسخی ثبت نشود، درخواست به مدرس در دسترس بعدی ارجاع می‌شود.';
+            if(!str_contains((string)$copy['body'],'مهلت پاسخ')){
+                $deadline="\n\n".'لطفاً حداکثر تا '.$variables['response_window'].' ('.$variables['response_deadline'].') پاسخ دهید. اگر در این بازه پاسخی ثبت نشود، درخواست به مدرس در دسترس بعدی ارجاع می‌شود.';
+                $copy['body']=rtrim((string)$copy['body']).$deadline;
+                if(isset($copy['button_parts']))$copy['button_parts'][]=$deadline;
+            }
             $host=strtolower((string)wp_parse_url(home_url('/'),PHP_URL_HOST));
             if(!preg_match('/^[a-z0-9.-]+$/D',$host))$host='delnavazan.invalid';
             $headers=array('Message-ID: <booking-offer-'.(int)$row->offer_id.'@'.$host.'>','X-Delnavazan-Offer-ID: '.(int)$row->offer_id);
             if(!(new NotificationTemplateLibrary())->eventChannelEnabled('booking.new.teacher','email')){$suppressed=true;}
-            else{$emailAttempted=true;try{$accepted=DelnavazanEmailRenderer::send((string)$user->user_email,$copy['subject'],$copy['body'],array('locale'=>NotificationCatalogue::PRIMARY_LOCALE,'audience'=>'teacher','cta'=>array('url'=>$portal,'label'=>'پرتال مدرس')),$headers);}
+            else{$emailAttempted=true;try{$accepted=DelnavazanEmailRenderer::send((string)$user->user_email,$copy['subject'],$copy['body'],array('locale'=>NotificationCatalogue::PRIMARY_LOCALE,'audience'=>'teacher','button_parts'=>$copy['button_parts']??null,'cta'=>array('url'=>$portal,'label'=>'پرتال مدرس')),$headers);}
             catch(\Throwable){$accepted=false;}}
         }
         $sms=self::sms($row,$variables);

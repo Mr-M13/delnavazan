@@ -70,7 +70,9 @@ final class BookingStudentNotificationWorker {
                 $copy=NotificationCopyResolver::email($eventKey,NotificationCatalogue::PRIMARY_LOCALE,$variables,$copy);
             }
             if($eventKey==='booking.new.teacher'&&!str_contains((string)$copy['body'],'مهلت پاسخ')){
-                $copy['body']=rtrim((string)$copy['body'])."\n\n".'لطفاً حداکثر تا '.$variables['response_window'].' ('.$variables['response_deadline'].') پاسخ دهید. اگر در این بازه پاسخی ثبت نشود، درخواست به مدرس در دسترس بعدی ارجاع می‌شود.';
+                $deadline="\n\n".'لطفاً حداکثر تا '.$variables['response_window'].' ('.$variables['response_deadline'].') پاسخ دهید. اگر در این بازه پاسخی ثبت نشود، درخواست به مدرس در دسترس بعدی ارجاع می‌شود.';
+                $copy['body']=rtrim((string)$copy['body']).$deadline;
+                if (isset($copy['button_parts'])) $copy['button_parts'][]=$deadline;
             }
             // The portal is an independent first-party notice.  A missing or invalid editable
             // email template must not hide the operational booking alert from the Teacher.
@@ -83,7 +85,7 @@ final class BookingStudentNotificationWorker {
                 $audience=str_ends_with((string)$eventKey,'.teacher')?'teacher':'student';
                 try{
                     $accepted=class_exists(DelnavazanEmailRenderer::class)
-                        ?DelnavazanEmailRenderer::send(self::recipientEmail($row),$copy['subject'],$copy['body'],array('locale'=>NotificationCatalogue::PRIMARY_LOCALE,'audience'=>$audience,'cta'=>array('url'=>(string)($copy['cta_url']??''),'label'=>self::portalLabel($row))),self::headers($row))
+                        ?DelnavazanEmailRenderer::send(self::recipientEmail($row),$copy['subject'],$copy['body'],array('locale'=>NotificationCatalogue::PRIMARY_LOCALE,'audience'=>$audience,'button_parts'=>$copy['button_parts']??null,'cta'=>array('url'=>(string)($copy['cta_url']??''),'label'=>self::portalLabel($row))),self::headers($row))
                         :wp_mail(self::recipientEmail($row),$copy['subject'],$copy['body'],self::headers($row));
                 }catch(\Throwable){$accepted=false;}
             }

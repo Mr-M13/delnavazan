@@ -91,7 +91,7 @@ final class NotificationTemplateLibrary {
             $parts=explode('.',(string)$row->template_key);
             if(count($parts)<3)continue;
             $locale=array_pop($parts);$channel=array_pop($parts);
-            $definitions[$versionId.':'.$channel.':'.$locale]=array('subject'=>(string)$bodies[$versionId]['subject'],'body'=>(string)$bodies[$versionId]['body']);
+            $definitions[$versionId.':'.$channel.':'.$locale]=array('subject'=>(string)$bodies[$versionId]['subject'],'body'=>(string)$bodies[$versionId]['body'],'event_key'=>implode('.',$parts));
         }
         return $definitions;
     }
@@ -772,18 +772,26 @@ final class NotificationTemplateLibrary {
                 return array_key_exists($m[1],$variables)?(string)$variables[$m[1]]:'['.$m[1].']';
             },$text);
         };
-        $renderedSubject=$replace($subject);$renderedBody=$replace($body);
+        $renderedSubject=$replace($subject);
+        try {
+            $copy=NotificationButtons::render($eventKey,$channel,$body,$replace);
+        } catch (NotificationTemplateValidationException $error) {
+            return array('subject'=>$renderedSubject,'text'=>'','html'=>'','segments'=>null,'errors'=>$error->reasons());
+        }
+        $renderedBody=$copy['body'];
         if($channel==='sms'){
             $segments=NotificationTemplateSanitizer::smsSegmentation($renderedBody);
             return array('subject'=>'','text'=>$renderedBody,'html'=>'','segments'=>$segments);
         }
         if($channel!=='email'){
-            return array('subject'=>$renderedSubject,'text'=>$renderedBody,'html'=>'','segments'=>null);
+            $portal=$channel==='website'&&isset($copy['button_parts'])
+                ?NotificationButtons::portalHtml($copy['button_parts'],NotificationCatalogue::normaliseLocale($locale)!=='en'):'';
+            return array('subject'=>$renderedSubject,'text'=>$renderedBody,'html'=>$portal,'segments'=>null);
         }
         $cta=$this->ctaFor($eventKey,$body,$variables,(string)(NotificationCatalogue::get($eventKey)['audience']??'student'),$locale);
         $rendered=DelnavazanEmailRenderer::render($renderedSubject,$renderedBody,array(
             'locale'=>$locale,'audience'=>(string)(NotificationCatalogue::get($eventKey)['audience']??''),
-            'cta'=>$cta,'preheader'=>$renderedSubject,
+            'cta'=>$cta,'preheader'=>$renderedSubject,'button_parts'=>$copy['button_parts']??null,
             'footer_note'=>NotificationCatalogue::previewNotice($locale),
         ));
         return array('subject'=>$rendered['subject'],'text'=>$rendered['text'],'html'=>$rendered['html'],'segments'=>null);

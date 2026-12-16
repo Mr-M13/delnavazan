@@ -75,8 +75,8 @@ final class RenewalAutomationNotificationService {
         ?callable $whatsappAllowed=null,
         ?callable $whatsappProviderReady=null
     ){
-        $this->transport=$transport??static function(string $email,string $subject,string $body,string $audience='student'):bool{
-            if(class_exists(DelnavazanEmailRenderer::class))return DelnavazanEmailRenderer::send($email,$subject,$body,array('locale'=>NotificationCatalogue::PRIMARY_LOCALE,'audience'=>$audience));
+        $this->transport=$transport??static function(string $email,string $subject,string $body,string $audience='student',?array $buttonParts=null):bool{
+            if(class_exists(DelnavazanEmailRenderer::class))return DelnavazanEmailRenderer::send($email,$subject,$body,array('locale'=>NotificationCatalogue::PRIMARY_LOCALE,'audience'=>$audience,'button_parts'=>$buttonParts));
             return function_exists('wp_mail')?(bool)wp_mail($email,$subject,$body):false;
         };
         $this->resolve=$resolve??array(__CLASS__,'resolveSubject');
@@ -228,7 +228,7 @@ final class RenewalAutomationNotificationService {
         if(class_exists(NotificationTemplateLibrary::class)&&!(new NotificationTemplateLibrary())->eventChannelEnabled($eventKey,'email'))return array('state'=>'suppressed','reason'=>'email_disabled_by_administrator');
         $copy=$this->renderedCopy($eventKey,'email',$variables);
         if(class_exists(NotificationCopyResolver::class))$copy=NotificationCopyResolver::email($eventKey,NotificationCatalogue::PRIMARY_LOCALE,$variables,$copy);
-        try{$sent=(bool)($this->transport)($email,(string)($copy['subject']??''),(string)($copy['body']??''),self::AUDIENCE);}
+        try{$sent=(bool)($this->transport)($email,(string)($copy['subject']??''),(string)($copy['body']??''),self::AUDIENCE,$copy['button_parts']??null);}
         catch(\Throwable){$sent=false;}
         return $sent?array('state'=>'sent'):array('state'=>'failed','reason'=>'transport_refused');
     }

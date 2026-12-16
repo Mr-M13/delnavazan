@@ -26,6 +26,11 @@ final class ConfiguredNotificationCopy implements NotificationCopyPort {
                 return (string)$parameters[$m[1]];
             },$text);
         };
-        return array('subject'=>$render($subject),'body'=>$render($body));
+        try {
+            return NotificationButtons::render((string)($definition['event_key']??''),$channel,$body,$render)
+                +array('subject'=>$render($subject));
+        } catch (NotificationTemplateValidationException $error) {
+            return null;
+        }
     }
 }

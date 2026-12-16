@@ -493,15 +493,15 @@ final class PostIntroPreparationService {
         }
         $preparation = $this->save($prepId, array('intro_lesson_id' => (int) $lesson->id, 'updated_at' => $now));
 
+        // Bind the delivery outcome and the completed lesson to the EXACT occurrence that took
+        // place. The outcome row froze the delivered end time when it was recorded; if the
+        // confirmation row was edited afterwards, a naive copy would silently repurpose the
+        // introductory history (the request #56 seam). Recover the historical occurrence from
+        // the attested or audited evidence, or refuse with the missing evidence named.
+        $outcome = $repository->outcomeByBooking($bookingId);
+        $occurrence = $this->historicalOccurrence($preparation, $confirmation, $outcome);
         $schedule = $repository->currentScheduleVersion((int) $lesson->id);
         if (!$schedule) {
-            // Bind the delivery outcome and the completed lesson to the EXACT occurrence that took
-            // place. The outcome row froze the delivered end time when it was recorded; if the
-            // confirmation row was edited afterwards, a naive copy would silently repurpose the
-            // introductory history (the request #56 seam). Recover the historical occurrence from
-            // the attested or audited evidence, or refuse with the missing evidence named.
-            $outcome = $repository->outcomeByBooking($bookingId);
-            $occurrence = $this->historicalOccurrence($preparation, $confirmation, $outcome);
             (new LessonScheduleService())->recordConfirmedBookingOccurrence((int) $lesson->id, array(
                 'administrative_completion' => $administrative,
                 'booking_request_id' => $bookingId,

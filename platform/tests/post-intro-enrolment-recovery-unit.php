@@ -102,7 +102,7 @@ namespace {
         $method->setAccessible(true);
         return $method->invoke($preparation, $date, $time, $timezone);
     };
-    $anchor = new DateTimeImmutable('+30 days', new DateTimeZone('UTC'));
+    $anchor = new DateTimeImmutable('2027-06-07 10:00:00', new DateTimeZone('UTC'));
     $next = $nextWeekly($anchor->format('Y-m-d'), '10:00:00', 'UTC');
     $assert($next['date'] === $anchor->modify('+7 days')->format('Y-m-d') && $next['time'] === '10:00:00', 'The first regular slot must anchor on the next weekly occurrence');
     try {

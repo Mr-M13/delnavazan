@@ -157,7 +157,7 @@ $require(substr_count($view, 'name="idempotency_key"') >= 4, 'Every quick action
 $require(str_contains($view, 'dzn-academy-required'), 'Required fields must be visibly marked');
 $require(str_contains($view, 'wp_nonce_field(AcademyTabController::ACTION'), 'Every quick-action form must carry the controller nonce');
 $require(!str_contains($view, 'window.open') && !str_contains($js, 'window.open'), 'Quick actions must never open a new window');
-$require(substr_count($view, 'target="_blank"') === 1, 'Only the WhatsApp link may leave the page');
+$require(substr_count($view, 'target="_blank"') === 2 && substr_count($view, 'target="_blank" rel="noopener noreferrer"') === 2, 'Only the WhatsApp dialog and direct Student WhatsApp link may leave the page, and both must be isolated from the opener');
 $require(!str_contains($quick, 'LessonService'), 'Create class must not fall back to the legacy LessonService alone');
 $require(str_contains($quick, 'CanonicalStandardClassCreationService') && str_contains($quick, 'CanonicalTermAuthorityService') && str_contains($quick, 'CatalogueService'), 'The quick actions must reuse the existing authorities');
 $require(str_contains($standard, 'CanonicalLessonAuthorityService') && str_contains($standard, 'CanonicalLessonScheduleService'), 'Create class must go through the canonical Lesson and schedule authorities');

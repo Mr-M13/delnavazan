@@ -865,41 +865,62 @@ TXT;
         $accountKey = (string) ($row['account_state'] ?? 'none');
         $accountLabel = (string) ($row['account_state_label'] ?? 'No account yet');
         $account = match ($accountKey) {
-            'active' => array('positive', '✓', 'Account active — the Student has an active portal account.'),
-            'invited' => array('warning', '✉', 'Invitation active — an account invitation is waiting for the Student to claim it.'),
-            'claimed' => array('info', '●', 'Account claimed — the Student claimed the invitation; portal activation is not confirmed here.'),
-            'revoked' => array('danger', '⊘', 'Invitation revoked — the Student’s account invitation was revoked.'),
-            'unavailable' => array('danger', '?', 'Account state unavailable — the account record could not be read.'),
-            default => array('danger', '○', 'No account yet — the Student has no portal account or active invitation.'),
+            'active' => array('positive', '✓', 'Active portal account', 'Portal account active — the Student has an active portal account.'),
+            'invited' => array('warning', '✉', 'Invitation active', 'Invitation active — an account invitation is waiting for the Student to claim it.'),
+            'claimed' => array('info', '●', 'Account claimed', 'Account claimed — the Student claimed the invitation; portal activation is not confirmed here.'),
+            'revoked' => array('danger', '⊘', 'Invitation revoked', 'Invitation revoked — the Student’s account invitation was revoked.'),
+            'unavailable' => array('danger', '?', 'Account state unavailable', 'Account state unavailable — the account record could not be read.'),
+            default => array('danger', '○', 'No account yet', 'No account yet — the Student has no portal account or active invitation.'),
         };
         $consentValue = array_key_exists('recording_consent', $row) ? $row['recording_consent'] : null;
         if ($consentValue === true) {
             $consentKey = 'recorded';
             $consentLabel = (string) ($row['recording_consent_label'] ?? 'Recording choice recorded');
-            $consent = array('positive', '✓', 'Recording choice recorded — an explicit recording choice is on record for this Student.');
+            $consent = array('positive', '✓', 'Recording consent recorded', 'Recording choice recorded — an explicit recording choice is on record for this Student.', 'Recording choice recorded');
         } elseif ($consentValue === false) {
             $consentKey = 'default';
             $consentLabel = (string) ($row['recording_consent_label'] ?? 'Default recording · no explicit choice');
-            $consent = array('warning', '–', 'Default recording · no explicit choice — recording is on by default and no explicit Student choice is recorded.');
+            $consent = array('warning', '–', $consentLabel, 'Default recording · no explicit choice — recording is on by default and no explicit Student choice is recorded.');
         } else {
             $consentKey = 'unavailable';
             $consentLabel = (string) ($row['recording_consent_label'] ?? 'Recording choice unavailable');
-            $consent = array('danger', '!', 'Recording choice unavailable — the recording-consent authority could not be read, so the Student’s choice is unknown.');
+            $consent = array('danger', '!', $consentLabel, 'Recording choice unavailable — the recording-consent authority could not be read, so the Student’s choice is unknown.');
         }
         $html .= '<span class="dzn-academy-status-icons">'
-            . self::statusIcon('account', $accountKey, $account[0], $accountLabel, $account[2], $account[1])
-            . self::statusIcon('consent', $consentKey, $consent[0], $consentLabel, $consent[2], $consent[1])
+            . self::statusIcon('account', $accountKey, $account[0], $account[2], $account[3], $account[1])
+            . self::statusIcon('consent', $consentKey, $consent[0], $consent[2], $consent[3], $consent[1], (string) ($consent[4] ?? ''))
             . '</span>';
         $email = (string) ($row['student_email'] ?? '');
         if ($email !== '') $html .= '<span class="dzn-academy-sub"><a href="mailto:' . esc_attr($email) . '">' . esc_html($email) . '</a></span>';
+        $html .= self::studentWhatsApp($row);
         return $html;
     }
 
-    private static function statusIcon(string $kind, string $key, string $tone, string $label, string $tooltip, string $glyph): string {
+    private static function statusIcon(string $kind, string $key, string $tone, string $label, string $tooltip, string $glyph, string $ariaLabel = ''): string {
         $classes = 'dzn-academy-status-icon dzn-academy-status-icon--' . $kind . '-' . $key . ' dzn-academy-status-icon--' . $tone;
-        return '<span class="' . esc_attr($classes) . '" tabindex="0" role="img" aria-label="' . esc_attr($tooltip) . '" title="' . esc_attr($tooltip) . '" data-dzn-tip="' . esc_attr($tooltip) . '">'
+        if ($kind === 'consent' && $key === 'recorded') {
+            $classes = 'dzn-academy-recording-icon dzn-academy-recording-icon--recorded ' . $classes;
+        }
+        $aria = $ariaLabel === 'Recording choice recorded'
+            ? ' aria-label="Recording choice recorded"'
+            : ' aria-label="' . esc_attr($tooltip) . '"';
+        return '<span class="' . esc_attr($classes) . '" tabindex="0" role="img"' . $aria . ' title="' . esc_attr($tooltip) . '" data-dzn-tip="' . esc_attr($tooltip) . '">'
             . '<span aria-hidden="true">' . esc_html($glyph) . '</span>'
             . '<span class="screen-reader-text">' . esc_html($label) . '</span></span>';
+    }
+
+    /** @param array<string,mixed> $row */
+    private static function studentWhatsApp(array $row): string {
+        $digits = (string) preg_replace('/\D+/', '', (string) ($row['student_whatsapp'] ?? ''));
+        if ($digits === '') {
+            $digits = (string) preg_replace('/\D+/', '', (string) ($row['student_mobile'] ?? ''));
+        }
+        if ($digits === '') return '';
+        $name = (string) ($row['student_name'] ?? 'Student');
+        $label = 'Message ' . $name . ' on WhatsApp';
+        return '<a class="dzn-academy-whatsapp" href="' . esc_url('https://wa.me/' . $digits) . '" target="_blank" rel="noopener noreferrer" aria-label="' . esc_attr($label) . '" title="' . esc_attr($label) . '">'
+            . '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 8.8 8.8 0 0 1-3.8-.8L3 21l1.9-5a8.4 8.4 0 1 1 16.1-4.5z"/></svg>'
+            . 'WhatsApp</a>';
     }
 
     /** @param array<string,mixed> $row */
@@ -1017,6 +1038,7 @@ TXT;
         if ($studentReference !== '') echo '<span class="dzn-academy-sub">' . esc_html($studentReference) . '</span>';
         if ($contact) echo '<span class="dzn-academy-sub">' . esc_html(implode(' · ', $contact)) . '</span>';
         if ($email !== '') echo '<span class="dzn-academy-sub"><a href="mailto:' . esc_attr($email) . '">' . esc_html($email) . '</a></span>';
+        echo self::studentWhatsApp($row);
         echo '</td>';
         echo '<td data-label="Intake date">' . self::intake((string) ($row['request_created_at'] ?? ''), $academyZone) . '</td>';
         echo '<td data-label="Instrument"><strong>' . esc_html((string) ($row['instrument_name'] ?? 'Instrument')) . '</strong>';
@@ -1684,6 +1706,7 @@ TXT;
         echo '<tr>';
         echo '<td data-label="Student"><strong>' . esc_html((string) ($row['student_name'] ?? 'Student')) . '</strong>';
         if ((string) ($row['student_reference'] ?? '') !== '') echo '<span class="dzn-academy-sub">' . esc_html((string) $row['student_reference']) . '</span>';
+        echo self::studentWhatsApp($row);
         echo '</td>';
         echo '<td data-label="Instrument"><strong>' . esc_html((string) ($row['instrument_name'] ?? 'Instrument')) . '</strong>';
         if ((string) ($row['instrument_reference'] ?? '') !== '') echo '<span class="dzn-academy-sub">' . esc_html((string) $row['instrument_reference']) . '</span>';

@@ -5884,7 +5884,7 @@ body.dzn-admin-page .dzn-coordination a.button-primary:focus-visible {
 .dzn-academy-badge--expiring { background: var(--dzn-gold-soft); color: #74520f; border-color: #ead6a5; }
 .dzn-academy-badge--open { background: #ecfdf5; color: #065f46; border-color: #a7f3d0; }
 .dzn-academy-status-icons { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-block-start: 4px; }
-.dzn-academy-status-icon { position: relative; display: inline-grid; place-items: center; inline-size: 22px; block-size: 22px; border: 1px solid transparent; border-radius: 999px; font-size: 12px; font-weight: 700; line-height: 1; cursor: help; }
+.dzn-academy-status-icon { position: relative; display: inline-grid; place-items: center; inline-size: 22px; block-size: 22px; border: 1px solid transparent; border-radius: 999px; font-size: 12px; font-weight: 700; line-height: 1; cursor: help; vertical-align: middle; }
 .dzn-academy-status-icon--positive { background: #ecfdf5; color: #065f46; border-color: #a7f3d0; }
 .dzn-academy-status-icon--warning { background: var(--dzn-gold-soft); color: #74520f; border-color: #ead6a5; }
 .dzn-academy-status-icon--info { background: #e8f2fb; color: var(--dzn-blue); border-color: #c6dcef; }
@@ -5893,6 +5893,12 @@ body.dzn-admin-page .dzn-coordination a.button-primary:focus-visible {
 .dzn-academy-status-icon:focus-visible { outline: 2px solid var(--dzn-teal); outline-offset: 2px; }
 .dzn-academy-status-icon[data-dzn-tip]:hover::after,
 .dzn-academy-status-icon[data-dzn-tip]:focus-visible::after { content: attr(data-dzn-tip); position: absolute; inset-block-start: calc(100% + 6px); inset-inline-start: 0; z-index: 20; inline-size: max-content; max-inline-size: min(280px, 70vw); padding: 7px 9px; border-radius: 8px; background: #102f2d; color: #fff; font-size: 11px; font-weight: 400; line-height: 1.45; white-space: normal; text-align: start; box-shadow: 0 8px 22px rgba(0, 0, 0, .16); pointer-events: none; }
+.dzn-academy-recording-icon { display: inline-grid; place-items: center; width: 24px; height: 24px; margin-block-start: 4px; border: 1px solid var(--dzn-border); border-radius: 999px; background: var(--dzn-surface-alt); color: var(--dzn-muted); vertical-align: middle; }
+.dzn-academy-recording-icon--recorded { background: #ecfdf5; border-color: #a7f3d0; color: #065f46; }
+.dzn-academy-recording-icon svg { display: block; width: 14px; height: 14px; }
+.dzn-academy-whatsapp { display: inline-flex; align-items: center; gap: 4px; margin-block-start: 4px; padding: 2px 8px; border: 1px solid #a7f3d0; border-radius: 999px; background: #ecfdf5; color: #065f46; font-size: 11px; font-weight: 650; line-height: 1.5; text-decoration: none; white-space: nowrap; }
+.dzn-academy-whatsapp:hover { background: #d1fae5; color: #065f46; }
+.dzn-academy-whatsapp svg { width: 12px; height: 12px; flex: none; }
 .dzn-academy-empty--unavailable { color: #7a2a32; border-color: #eecdd0; background: var(--dzn-accent-soft); }
 .dzn-academy-requested { display: grid; gap: 4px; }
 .dzn-academy-requested__time { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }

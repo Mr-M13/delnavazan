@@ -616,6 +616,25 @@ $teacherHtml = $teacherMethod->invoke(null, $row);
 $expect(str_contains($teacherHtml, 'page=dzn-teachers-menu&amp;id=72'), 'A permitted Teacher link must render the exact Teacher route');
 $awaiting = $teacherMethod->invoke(null, array('awaiting_state' => 'needs_teacher'));
 $expect(str_contains($awaiting, 'Needs Teacher') && !str_contains($awaiting, 'page=dzn-teachers-menu'), 'A row needing a Teacher must say so without inventing a profile link');
+$studentDisplayRow = array(
+    'student_id' => 71,
+    'student_name' => 'Synthetic Student',
+    'student_reference' => 'DZN-STU-71',
+    'student_email' => 'student@example.test',
+    'account_state' => 'active',
+    'account_state_label' => 'Account active',
+    'recording_consent' => true,
+    'recording_consent_label' => 'Recording choice recorded',
+    'student_whatsapp' => '+61 412 345 678',
+    'student_mobile' => '+61 400 000 000',
+);
+$withCaps(array('dzn_manage_students'));
+$studentDisplay = $studentMethod->invoke(null, $studentDisplayRow);
+$expect(!str_contains($studentDisplay, 'Account active') && !str_contains($studentDisplay, 'dzn-academy-badge--account-active'), 'An active account must not render the Account active badge');
+$expect(str_contains($studentDisplay, 'dzn-academy-recording-icon--recorded') && str_contains($studentDisplay, 'aria-label="Recording choice recorded"') && !str_contains($studentDisplay, '>Recording choice recorded<'), 'A recorded recording choice must render as a compact camera icon');
+$expect(str_contains($studentDisplay, 'href="https://wa.me/61412345678"') && str_contains($studentDisplay, 'target="_blank" rel="noopener noreferrer"') && str_contains($studentDisplay, 'aria-label="Message Synthetic Student on WhatsApp"'), 'The Student field must link directly to WhatsApp Web');
+$invited = $studentMethod->invoke(null, array('student_id' => 73, 'student_name' => 'Invited Student', 'account_state' => 'invited', 'account_state_label' => 'Invitation active', 'recording_consent' => false, 'recording_consent_label' => 'Default recording · no explicit choice'));
+$expect(str_contains($invited, 'Invitation active') && str_contains($invited, 'dzn-academy-status-icon--account-invited') && str_contains($invited, 'dzn-academy-status-icon--warning') && str_contains($invited, 'dzn-academy-status-icon--consent-default') && str_contains($invited, 'data-dzn-tip=') && !str_contains($invited, 'wa.me/'), 'Other account states and unrecorded consent render as distinct tooltipped status icons and absence of a WhatsApp number removes the button');
 
 $evidenceMethod = $viewClass->getMethod('classEvidence');
 $evidenceMethod->setAccessible(true);

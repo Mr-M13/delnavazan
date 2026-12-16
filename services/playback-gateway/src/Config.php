@@ -11,6 +11,8 @@ final class Config {
         $kid = (string) ($env['DZN_PLAYBACK_KEY_ID'] ?? 'dzn-playback-v1');
         $keysJson = (string) ($env['DZN_PLAYBACK_KEYS'] ?? '');
         if ($keysJson === '' && $secret !== '') $keysJson = json_encode([$kid => $secret], JSON_THROW_ON_ERROR);
+        $sweepLimit = min(5000, max(1, (int) ($env['DZN_PLAYBACK_SWEEP_LIMIT'] ?? 200)));
+        $sweepScanLimit = min(50000, max(1, (int) ($env['DZN_PLAYBACK_SWEEP_SCAN_LIMIT'] ?? max(100, $sweepLimit * 10))));
         return new self([
             'keys_json' => $keysJson,
             'issuer' => (string) ($env['DZN_PLAYBACK_ISSUER'] ?? ''),
@@ -20,7 +22,8 @@ final class Config {
             'access_log' => (string) ($env['DZN_PLAYBACK_ACCESS_LOG'] ?? '/var/log/delnavazan/playback-access.jsonl'),
             'access_log_max_bytes' => max(65536, (int) ($env['DZN_PLAYBACK_ACCESS_LOG_MAX_BYTES'] ?? 10485760)),
             'access_log_summary_bytes' => max(4096, (int) ($env['DZN_PLAYBACK_ACCESS_LOG_SUMMARY_BYTES'] ?? 1048576)),
-            'sweep_limit' => min(5000, max(1, (int) ($env['DZN_PLAYBACK_SWEEP_LIMIT'] ?? 200))),
+            'sweep_limit' => $sweepLimit,
+            'sweep_scan_limit' => $sweepScanLimit,
             'maintenance_interval_seconds' => max(5, (int) ($env['DZN_PLAYBACK_MAINTENANCE_INTERVAL'] ?? 60)),
             'bind' => (string) ($env['DZN_PLAYBACK_BIND'] ?? '127.0.0.1:8092'),
             'admin_token' => (string) ($env['DZN_PLAYBACK_ADMIN_TOKEN'] ?? ''),

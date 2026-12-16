@@ -15,23 +15,36 @@ final class SessionStore {
         $id = bin2hex(random_bytes(24));
         $record = ['payload' => $payload, 'expires_at' => time() + (int) $this->config->get('ticket_ttl_seconds')];
         $path = $this->dir . '/' . $id . '.json';
-        if (@file_put_contents($path, json_encode($record, JSON_THROW_ON_ERROR), LOCK_EX) === false) throw new \RuntimeException('playback_session_store_unavailable');
-        chmod($path, 0600);
+        $tmp = $this->pendingFile($this->dir, json_encode($record, JSON_THROW_ON_ERROR));
+        try {
+            if (!@rename($tmp, $path)) throw new \RuntimeException('playback_session_store_unavailable');
+            $tmp = '';
+        } finally {
+            if ($tmp !== '' && is_file($tmp)) @unlink($tmp);
+        }
         return $id;
     }
     /**
      * Reject replay of the same signed grant jti. The marker keeps the grant expiry so
      * maintenance can remove it only after the grant itself can no longer validate.
+     *
+     * The complete marker is written to a private temporary file and published with an
+     * exclusive hard link, so a concurrent sweep never observes a partial `.json` marker and
+     * duplicate publishers still race on one atomic create.
      */
     public function recordJti(string $jti, int $expiresAt = 0): void {
-        $dir = $this->dir . '/jti';
-        if (!is_dir($dir) && !mkdir($dir, 0700, true) && !is_dir($dir)) throw new \RuntimeException('playback_session_store_unavailable');
+        $dir = $this->jtiDirectory();
         $path = $dir . '/' . hash('sha256', $jti) . '.json';
-        $handle = @fopen($path, 'x');
-        if (!is_resource($handle)) throw new \RuntimeException('playback_grant_replayed');
-        fwrite($handle, json_encode(['created_at' => time(), 'expires_at' => max(0, $expiresAt)], JSON_THROW_ON_ERROR));
-        fclose($handle);
-        chmod($path, 0600);
+        if (is_file($path)) throw new \RuntimeException('playback_grant_replayed');
+        $tmp = $this->pendingFile($dir, json_encode(['created_at' => time(), 'expires_at' => max(0, $expiresAt)], JSON_THROW_ON_ERROR));
+        try {
+            if (!@link($tmp, $path)) {
+                if (file_exists($path) || is_link($path)) throw new \RuntimeException('playback_grant_replayed');
+                throw new \RuntimeException('playback_session_store_unavailable');
+            }
+        } finally {
+            @unlink($tmp);
+        }
     }
 
     public function get(string $id, ?int $now = null): array {
@@ -49,9 +62,18 @@ final class SessionStore {
     public function activeCount(?int $now = null): int {
         $now ??= time();
         $count = 0;
-        foreach (@glob($this->dir . '/*.json') ?: [] as $path) {
-            $record = json_decode((string) @file_get_contents($path), true);
-            if (is_array($record) && (int) ($record['expires_at'] ?? 0) > $now) $count++;
+        $handle = @opendir($this->dir);
+        if (!is_resource($handle)) return 0;
+        try {
+            while (($entry = @readdir($handle)) !== false) {
+                if (!str_ends_with($entry, '.json')) continue;
+                $path = $this->dir . '/' . $entry;
+                if (is_dir($path)) continue;
+                $record = json_decode((string) @file_get_contents($path), true);
+                if (is_array($record) && (int) ($record['expires_at'] ?? 0) > $now) $count++;
+            }
+        } finally {
+            @closedir($handle);
         }
         return $count;
     }
@@ -59,15 +81,16 @@ final class SessionStore {
     /** Remove at most sweep_limit expired or invalid tickets. */
     public function sweep(int $now = 0): void {
         $now = $now > 0 ? $now : time();
-        $limit = $this->limit();
-        $removed = 0;
-        foreach (@glob($this->dir . '/*.json') ?: [] as $path) {
-            if ($removed >= $limit) break;
-            $record = json_decode((string) @file_get_contents($path), true);
-            if (!is_array($record) || (int) ($record['expires_at'] ?? 0) <= $now) {
-                if (@unlink($path)) $removed++;
+        $this->cleanupDirectory($this->dir, static function (string $path) use ($now): bool {
+            $raw = @file_get_contents($path);
+            if ($raw === false) return false;
+            $record = json_decode($raw, true);
+            if (!is_array($record)) {
+                $mtime = @filemtime($path);
+                return is_int($mtime) && $mtime + GrantValidator::MAX_TTL + GrantValidator::CLOCK_SKEW <= $now;
             }
-        }
+            return (int) ($record['expires_at'] ?? 0) <= $now;
+        }, $now);
     }
 
     /**
@@ -96,26 +119,89 @@ final class SessionStore {
 
     /** Replay markers may only be removed once the grant expiry plus clock skew has passed. */
     private function pruneJti(int $now): void {
-        $dir = $this->dir . '/jti';
-        if (!is_dir($dir)) return;
-        $limit = $this->limit();
-        $removed = 0;
-        foreach (@glob($dir . '/*.json') ?: [] as $path) {
-            if ($removed >= $limit) break;
-            $record = json_decode((string) @file_get_contents($path), true);
+        $dir = $this->jtiDirectory(false);
+        if ($dir === '') return;
+        $this->cleanupDirectory($dir, static function (string $path) use ($now): bool {
+            $raw = @file_get_contents($path);
+            if ($raw === false) return false;
+            $record = json_decode($raw, true);
             if (!is_array($record)) {
-                if (@unlink($path)) $removed++;
-                continue;
+                $mtime = @filemtime($path);
+                return is_int($mtime) && $mtime + GrantValidator::MAX_TTL + GrantValidator::CLOCK_SKEW <= $now;
             }
             $expiresAt = (int) ($record['expires_at'] ?? 0);
             $removeAfter = $expiresAt > 0
                 ? $expiresAt + GrantValidator::CLOCK_SKEW
                 : (int) ($record['created_at'] ?? 0) + GrantValidator::MAX_TTL + GrantValidator::CLOCK_SKEW;
-            if ($removeAfter <= $now && @unlink($path)) $removed++;
+            return $removeAfter <= $now;
+        }, $now);
+    }
+
+    /**
+     * Visit at most sweep_scan_limit directory entries and unlink at most sweep_limit expired
+     * files. No full-directory glob array is materialised.
+     */
+    private function cleanupDirectory(string $dir, callable $expired, int $now): void {
+        $handle = @opendir($dir);
+        if (!is_resource($handle)) return;
+        $scanLimit = $this->scanLimit();
+        $removeLimit = $this->limit();
+        $scanned = 0;
+        $removed = 0;
+        try {
+            while ($removed < $removeLimit && $scanned < $scanLimit) {
+                $entry = @readdir($handle);
+                if ($entry === false) break;
+                if ($entry === '.' || $entry === '..') continue;
+                $scanned++;
+                $path = $dir . '/' . $entry;
+                if (str_starts_with($entry, '.pending-') && str_ends_with($entry, '.tmp')) {
+                    $mtime = @filemtime($path);
+                    if (is_int($mtime) && $mtime + GrantValidator::MAX_TTL + GrantValidator::CLOCK_SKEW <= $now && @unlink($path)) $removed++;
+                    continue;
+                }
+                if (!str_ends_with($entry, '.json') || is_dir($path)) continue;
+                if ($expired($path) && @unlink($path)) $removed++;
+            }
+        } finally {
+            @closedir($handle);
         }
+    }
+
+    private function pendingFile(string $dir, string $json): string {
+        for ($attempt = 0; $attempt < 5; $attempt++) {
+            $tmp = $dir . '/.pending-' . bin2hex(random_bytes(12)) . '.tmp';
+            $handle = @fopen($tmp, 'x');
+            if (!is_resource($handle)) continue;
+            $written = @fwrite($handle, $json);
+            $flushed = @fflush($handle);
+            if (function_exists('fsync')) @fsync($handle);
+            fclose($handle);
+            if ($written !== strlen($json) || !$flushed || !@chmod($tmp, 0600)) {
+                @unlink($tmp);
+                throw new \RuntimeException('playback_session_store_unavailable');
+            }
+            return $tmp;
+        }
+        throw new \RuntimeException('playback_session_store_unavailable');
+    }
+
+    private function jtiDirectory(bool $create = true): string {
+        $dir = $this->dir . '/jti';
+        if (!is_dir($dir)) {
+            if (!$create) return '';
+            if (!@mkdir($dir, 0700, true) && !is_dir($dir)) throw new \RuntimeException('playback_session_store_unavailable');
+            @chmod($dir, 0700);
+        }
+        return $dir;
     }
 
     private function limit(): int {
         return min(5000, max(1, (int) $this->config->get('sweep_limit', 200)));
+    }
+
+    private function scanLimit(): int {
+        $limit = $this->limit();
+        return min(50000, max(1, (int) $this->config->get('sweep_scan_limit', max(100, $limit * 10))));
     }
 }

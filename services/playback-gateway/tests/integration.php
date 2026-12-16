@@ -50,6 +50,9 @@ function dzn_gw_wait(string $url, array $headers = []): bool {
  * exercise rotation, pruning and replay-marker retention deterministically.
  */
 function dzn_gw_resource_bounds(): void {
+    $sessionStoreSource = (string) file_get_contents(__DIR__ . '/../src/SessionStore.php');
+    dzn_gw_assert(!str_contains($sessionStoreSource, 'glob('), 'SessionStore cleanup must not materialise a full-directory glob array');
+    dzn_gw_assert(str_contains($sessionStoreSource, 'sweep_scan_limit') && str_contains($sessionStoreSource, '@readdir('), 'SessionStore cleanup must bound directory entries inspected per pass');
     $root = dzn_gw_tmp();
     try {
         $logPath = $root . '/access.jsonl';
@@ -122,6 +125,145 @@ function dzn_gw_resource_bounds(): void {
         file_put_contents($root . '/sessions/jti/legacy.json', json_encode(['created_at' => time() - 601]));
         $store->maintenance(time(), true);
         dzn_gw_assert(!is_file($root . '/sessions/jti/legacy.json'), 'legacy replay markers must expire after the maximum grant lifetime');
+
+        $partial = $root . '/sessions/jti/.pending-inflight.tmp';
+        $staleTemp = $root . '/sessions/jti/.pending-stale.tmp';
+        file_put_contents($partial, '{"created_at":');
+        file_put_contents($staleTemp, '{"created_at":');
+        touch($staleTemp, time() - 400);
+        $store->maintenance(time(), true);
+        dzn_gw_assert(is_file($partial), 'maintenance must not delete an in-flight temporary replay marker');
+        dzn_gw_assert(!is_file($staleTemp), 'maintenance must prune a stale temporary replay marker after the maximum grant lifetime');
+        dzn_gw_assert(is_array(json_decode((string) file_get_contents($marker), true)), 'published replay marker must always contain complete JSON');
+    } finally {
+        dzn_gw_cleanup($root);
+    }
+
+    // Cleanup work is bounded by the number of directory entries inspected per pass, not by
+    // materialising the entire directory with glob().
+    $root = dzn_gw_tmp();
+    try {
+        $config = new GatewayConfig([
+            'runtime_dir' => $root,
+            'ticket_ttl_seconds' => 120,
+            'sweep_limit' => 50,
+            'sweep_scan_limit' => 4,
+            'maintenance_interval_seconds' => 60,
+        ]);
+        $store = new \Delnavazan\Gateway\SessionStore($config);
+        $dir = $root . '/sessions';
+        for ($i = 1; $i <= 12; $i++) {
+            $id = str_pad(dechex($i), 48, '0', STR_PAD_LEFT);
+            file_put_contents($dir . '/' . $id . '.json', json_encode(['payload' => ['ok' => 1], 'expires_at' => time() - 60]));
+        }
+        $store->maintenance(time(), true);
+        $remaining = count(glob($dir . '/*.json') ?: []);
+        dzn_gw_assert($remaining >= 8, 'one bounded maintenance pass must inspect at most sweep_scan_limit ticket entries, remaining=' . $remaining);
+        for ($i = 0; $i < 12 && count(glob($dir . '/*.json') ?: []) > 0; $i++) $store->maintenance(time(), true);
+        dzn_gw_assert(count(glob($dir . '/*.json') ?: []) === 0, 'repeated bounded maintenance passes must eventually remove every expired ticket');
+
+        mkdir($dir . '/jti', 0700, true);
+        for ($i = 1; $i <= 12; $i++) {
+            $name = hash('sha256', 'bounded-jti-' . $i) . '.json';
+            file_put_contents($dir . '/jti/' . $name, json_encode(['created_at' => time() - 1000, 'expires_at' => time() - 120]));
+        }
+        $store->maintenance(time(), true);
+        $remainingMarkers = count(glob($dir . '/jti/*.json') ?: []);
+        dzn_gw_assert($remainingMarkers >= 8, 'one bounded maintenance pass must inspect at most sweep_scan_limit marker entries, remaining=' . $remainingMarkers);
+        for ($i = 0; $i < 12 && count(glob($dir . '/jti/*.json') ?: []) > 0; $i++) $store->maintenance(time(), true);
+        dzn_gw_assert(count(glob($dir . '/jti/*.json') ?: []) === 0, 'repeated bounded maintenance passes must eventually remove every expired replay marker');
+    } finally {
+        dzn_gw_cleanup($root);
+    }
+
+    // Two connections racing the same jti: exactly one publisher wins; all others are refused.
+    $root = dzn_gw_tmp();
+    try {
+        $barrier = $root . '/go';
+        $children = [];
+        $pipes = [];
+        $outputs = [];
+        for ($i = 0; $i < 6; $i++) {
+            $out = $root . '/race-' . $i . '.out';
+            $outputs[] = $out;
+            $env = array_merge(getenv(), [
+                'DZN_GW_MODE' => 'race',
+                'DZN_GW_ROOT' => $root,
+                'DZN_GW_BARRIER' => $barrier,
+                'DZN_GW_OUTPUT' => $out,
+                'DZN_GW_JTI' => 'simultaneous-grant',
+                'DZN_GW_EXPIRES' => (string) (time() + 300),
+            ]);
+            $child = proc_open([PHP_BINARY, __DIR__ . '/jti-worker.php'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $p, $root, $env);
+            dzn_gw_assert(is_resource($child), 'replay race worker must start');
+            $children[] = $child;
+            $pipes[] = $p;
+        }
+        usleep(100000);
+        file_put_contents($barrier, 'go');
+        foreach ($children as $i => $child) {
+            $childStdout = stream_get_contents($pipes[$i][1]);
+            $childStderr = stream_get_contents($pipes[$i][2]);
+            fclose($pipes[$i][1]);
+            fclose($pipes[$i][2]);
+            $code = proc_close($child);
+            dzn_gw_assert($code === 0, 'replay race worker ' . $i . ' must exit cleanly, code=' . $code . ' result=' . (is_file($outputs[$i]) ? (string) file_get_contents($outputs[$i]) : 'none') . ' stderr=' . trim((string) $childStderr));
+        }
+        $results = array_map(static fn(string $path): string => is_file($path) ? trim((string) file_get_contents($path)) : '', $outputs);
+        dzn_gw_assert(count(array_filter($results, static fn(string $value): bool => $value === 'ok')) === 1, 'exactly one concurrent publisher may create the replay marker');
+        dzn_gw_assert(count(array_filter($results, static fn(string $value): bool => $value === 'playback_grant_replayed')) === 5, 'all losing concurrent publishers must be refused as replay');
+        $marker = $root . '/sessions/jti/' . hash('sha256', 'simultaneous-grant') . '.json';
+        dzn_gw_assert(is_array(json_decode((string) file_get_contents($marker), true)), 'racing publishers must leave one complete replay marker');
+    } finally {
+        dzn_gw_cleanup($root);
+    }
+
+    // Concurrent maintenance while a producer publishes markers: no unexpired marker disappears.
+    $root = dzn_gw_tmp();
+    try {
+        $barrier = $root . '/go';
+        $stop = $root . '/stop';
+        $producerOut = $root . '/producer.out';
+        $maintainerOut = $root . '/maintainer.out';
+        $expires = time() + 300;
+        $baseEnv = array_merge(getenv(), [
+            'DZN_GW_ROOT' => $root,
+            'DZN_GW_BARRIER' => $barrier,
+            'DZN_GW_EXPIRES' => (string) $expires,
+        ]);
+        $producer = proc_open([PHP_BINARY, __DIR__ . '/jti-worker.php'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $producerPipes, $root, array_merge($baseEnv, [
+            'DZN_GW_MODE' => 'produce',
+            'DZN_GW_OUTPUT' => $producerOut,
+            'DZN_GW_COUNT' => '120',
+        ]));
+        $maintainer = proc_open([PHP_BINARY, __DIR__ . '/jti-worker.php'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $maintainerPipes, $root, array_merge($baseEnv, [
+            'DZN_GW_MODE' => 'maintain',
+            'DZN_GW_OUTPUT' => $maintainerOut,
+            'DZN_GW_STOP' => $stop,
+        ]));
+        dzn_gw_assert(is_resource($producer) && is_resource($maintainer), 'concurrent producer and maintenance workers must start');
+        usleep(100000);
+        file_put_contents($barrier, 'go');
+        $producerStdout = stream_get_contents($producerPipes[1]);
+        $producerStderr = stream_get_contents($producerPipes[2]);
+        fclose($producerPipes[1]);
+        fclose($producerPipes[2]);
+        $producerExit = proc_close($producer);
+        file_put_contents($stop, 'stop');
+        $maintainerStdout = stream_get_contents($maintainerPipes[1]);
+        $maintainerStderr = stream_get_contents($maintainerPipes[2]);
+        fclose($maintainerPipes[1]);
+        fclose($maintainerPipes[2]);
+        $maintainerExit = proc_close($maintainer);
+        dzn_gw_assert($producerExit === 0 && trim((string) file_get_contents($producerOut)) === 'ok', 'producer must publish all replay markers cleanly, code=' . $producerExit . ' out=' . (is_file($producerOut) ? trim((string) file_get_contents($producerOut)) : 'none') . ' stderr=' . trim((string) $producerStderr));
+        dzn_gw_assert($maintainerExit === 0 && trim((string) file_get_contents($maintainerOut)) === 'ok', 'maintenance worker must finish cleanly, code=' . $maintainerExit . ' out=' . (is_file($maintainerOut) ? trim((string) file_get_contents($maintainerOut)) : 'none') . ' stderr=' . trim((string) $maintainerStderr));
+        $markers = glob($root . '/sessions/jti/*.json') ?: [];
+        $complete = 0;
+        foreach ($markers as $path) {
+            $record = json_decode((string) file_get_contents($path), true);
+            if (is_array($record) && (int) ($record['expires_at'] ?? 0) === $expires) $complete++;
+        }
+        dzn_gw_assert($complete === 120, 'concurrent maintenance must not remove any unexpired replay marker, complete=' . $complete);
     } finally {
         dzn_gw_cleanup($root);
     }

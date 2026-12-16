@@ -127,8 +127,36 @@ foreach((array)$manifest['templates'] as $template){
     if(preg_match('/^\s*\{\{[0-9]+\}\}/',$body)===1||preg_match('/\{\{[0-9]+\}\}\s*$/',$body)===1)throw new RuntimeException('Meta WhatsApp integration contract failed: manifest body must begin and end with static text for '.$name);
     $category=strtoupper((string)($template['category']??''));
     if(!in_array($category,array('UTILITY','MARKETING'),true))throw new RuntimeException('Meta WhatsApp integration contract failed: invalid category for '.$name);
+    $expectedCopy=$body;
+    foreach($variables as $index=>$variable)$expectedCopy=str_replace('{{'.($index+1).'}}','{{'.$variable.'}}',$expectedCopy);
+    $copy=NotificationCatalogue::exactCopy($eventKey,'whatsapp',$locale);
+    if(!is_array($copy)||(string)($copy['body']??'')!==$expectedCopy)throw new RuntimeException('Meta WhatsApp integration contract failed: website catalogue copy differs from reviewed manifest for '.$name);
 }
 foreach(MetaWhatsAppTemplateRegistry::definitions() as $definition){
     if(!isset($seen[$definition['name'].'|'.$definition['language']]))throw new RuntimeException('Meta WhatsApp integration contract failed: registry contract missing from manifest: '.$definition['name'].' '.$definition['language']);
+}
+foreach(array(
+    'Core/Application/AdminIntroWhatsAppNotifier.php',
+    'Integrations/BookingNoMatchWhatsAppWorker.php',
+    'Integrations/BookingNotificationMobileDispatcher.php',
+    'Core/Application/LessonLifecycleNotificationService.php',
+    'Core/Application/RenewalAutomationNotificationService.php',
+    'Integrations/RenewalReminderWorker.php',
+    'Integrations/IntegrationTestRunner.php',
+    'Admin/Controller/NotificationManagementController.php',
+) as $sourceFile){
+    $source=$read($root.'/src/'.$sourceFile);
+    $fail('outbound WhatsApp path uses send-ready configuration: '.$sourceFile,str_contains($source,'->sendReady()')&&!str_contains($source,'MetaWhatsAppConfiguration($settings))->ready()')&&!str_contains($source,'MetaWhatsAppConfiguration(new IntegrationSettingsService()))->ready()'));
+}
+foreach(array(
+    'Core/Application/AdminIntroWhatsAppNotifier.php',
+    'Integrations/BookingNoMatchWhatsAppWorker.php',
+    'Integrations/BookingNotificationMobileDispatcher.php',
+    'Core/Application/LessonLifecycleNotificationService.php',
+    'Core/Application/RenewalAutomationNotificationService.php',
+    'Integrations/RenewalReminderWorker.php',
+) as $parameterFile){
+    $source=$read($root.'/src/'.$parameterFile);
+    $fail('WhatsApp parameters follow the approved Meta variable order: '.$parameterFile,str_contains($source,'MetaWhatsAppTemplateRegistry::variableOrder('));
 }
 echo "Meta WhatsApp Cloud API integration contract passed\n";

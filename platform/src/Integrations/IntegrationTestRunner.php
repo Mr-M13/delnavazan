@@ -16,7 +16,7 @@ final class IntegrationTestRunner {
         try {
             if($provider==='google')return $this->google($settings->ready('google'));
             if($provider==='whatsapp'){
-                if(!(new MetaWhatsAppConfiguration($settings))->ready())return array('state'=>'failed','code'=>'meta_whatsapp_configuration_incomplete');
+                if(!(new MetaWhatsAppConfiguration($settings))->sendReady())return array('state'=>'failed','code'=>'meta_whatsapp_configuration_incomplete');
             } elseif(!$settings->ready($provider))return array('state'=>'failed','code'=>'local_configuration_incomplete');
             return match($provider){
                 'email'=>$this->email($input),

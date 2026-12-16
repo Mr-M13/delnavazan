@@ -8,6 +8,7 @@ use Delnavazan\Platform\Integrations\Notifications\NotificationCopyResolver;
 use Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary;
 use Delnavazan\Platform\Integrations\Notifications\PhoneNumberNormalizer;
 use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppConfiguration;
+use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateRegistry;
 use Delnavazan\Platform\Integrations\MetaWhatsAppAdapter;
 use Delnavazan\Platform\Integrations\SmsIrAdapter;
 use Delnavazan\Platform\Portals\PortalCapabilityService;
@@ -105,7 +106,7 @@ final class LessonLifecycleNotificationService {
             return class_exists(NotificationChannelPolicy::class)&&NotificationChannelPolicy::allows($eventKey,'whatsapp');
         };
         $this->whatsappProviderReady=$whatsappProviderReady??static function():bool{
-            return (new MetaWhatsAppConfiguration(new IntegrationSettingsService()))->ready();
+            return (new MetaWhatsAppConfiguration(new IntegrationSettingsService()))->sendReady();
         };
     }
 
@@ -354,10 +355,10 @@ final class LessonLifecycleNotificationService {
         if(!($this->whatsappAllowed)($eventKey))return array('state'=>'skipped','reason'=>'channel_disabled');
         if(!($this->whatsappProviderReady)())return array('state'=>'skipped','reason'=>'provider_not_configured');
         if($notificationId===null)return array('state'=>'skipped','reason'=>'notification_not_recorded');
-        // Only the catalogue-declared variables are handed to the adapter, which maps them onto the
-        // approved template's variable order. A missing or non-scalar variable refuses the send.
+        // Only the approved Meta template's variables are handed to the adapter, in its reviewed
+        // variable order. A missing or non-scalar variable refuses the send.
         $parameters=array();
-        foreach(NotificationCatalogue::variables($eventKey) as $code){
+        foreach(MetaWhatsAppTemplateRegistry::variableOrder($eventKey) as $code){
             if(!array_key_exists($code,$variables))return array('state'=>'skipped','reason'=>'variable_contract_mismatch');
             $value=$variables[$code];
             if(is_array($value)||is_object($value))return array('state'=>'skipped','reason'=>'variable_contract_mismatch');

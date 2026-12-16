@@ -173,7 +173,7 @@ $fail('the card renders only offered methods', str_contains($controller, "foreac
 $fail('the editor hides an unoffered method', str_contains($controller, 'if(!$library->channelOffered($eventKey,$channel))continue;'));
 $fail('blocked-mobile cleanup is registered and gated', str_contains($controller, 'disableBlockedMobile') && str_contains($controller, 'dzn_notification_disable_blocked_mobile') && str_contains($controller, 'check_admin_referer(\'dzn_notification_disable_blocked_mobile\')'));
 $fail('blocked-mobile cleanup only disables what cannot send', str_contains($controller, 'producesMobileChannel($eventKey,$channel)&&self::channelBlocker($library,$eventKey,$channel)===null') && str_contains($controller, 'saveEventChannel($eventKey,$channel,false)'));
-$fail('WhatsApp readiness uses the Meta event transport', str_contains($controller, 'new MetaWhatsAppConfiguration($settings)') && str_contains($controller, '->ready()'));
+$fail('WhatsApp readiness uses the Meta event transport', str_contains($controller, 'new MetaWhatsAppConfiguration($settings)') && str_contains($controller, '->sendReady()'));
 $testRunner = (string) file_get_contents($root . '/src/Integrations/IntegrationTestRunner.php');
 $fail('the WhatsApp test requires Meta event readiness', str_contains($testRunner, 'meta_whatsapp_configuration_incomplete') && str_contains($testRunner, 'test_template_not_approved'));
 $fail('the WhatsApp test uses the approved Meta transport only', str_contains($testRunner, 'MetaWhatsAppTemplateAuthority') && !str_contains($testRunner, 'Telnyx'));

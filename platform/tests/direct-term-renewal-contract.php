@@ -22,6 +22,14 @@ $import=file_get_contents($root.'/src/Core/Application/HistoricalEnrolmentImport
 $checkout=file_get_contents($root.'/src/Core/Application/Checkout/StudentCheckoutInitiationService.php');
 $schedulesRepo=file_get_contents($root.'/src/Core/Infrastructure/Repository/CanonicalLessonScheduleRepository.php');
 $lessonAuthority=file_get_contents($root.'/src/Core/Application/CanonicalLessonAuthorityService.php');
+$portalOwner=file_get_contents($root.'/src/Core/Application/PortalOwnerReadPorts.php');
+$studentPortal=file_get_contents($root.'/src/Core/Application/CanonicalStudentEnrolmentPortalReadPort.php');
+$fulfilment=file_get_contents($root.'/src/Core/Application/PostIntroFulfilmentReadService.php');
+$quick=file_get_contents($root.'/src/Core/Application/AcademyQuickActionService.php');
+$academyController=file_get_contents($root.'/src/Admin/Controller/AcademyTabController.php');
+$academyView=file_get_contents($root.'/src/Admin/View/AcademyTabView.php');
+$academyRead=file_get_contents($root.'/src/Core/Application/AcademyTabReadService.php');
+$workspaceController=file_get_contents($root.'/src/Admin/Controller/EnrolmentWorkspaceController.php');
 
 // The direct-Term surface is operator-triggered, not an automatic continuation: it issues a
 // direct_term offer against an already-created canonical Term and lets the Student settle it.
@@ -163,5 +171,24 @@ if(!str_contains($schedulesRepo,"lifecycle_state IN ('authorised','completed')")
 // commercial account root (held before the enrolment-chain lock).
 if(!str_contains($lessonAuthority,'assertDirectTermCancellationClosed')||!str_contains($lessonAuthority,'lockAccountRoot'))throw new RuntimeException('The lesson cancellation authority must serialize its payment-window guard on the commercial account root');
 if(!str_contains($lessonAuthority,'direct_term_checkout_open'))throw new RuntimeException('The lesson cancellation authority must refuse cancellation with the same controlled code while payment is in flight');
+
+// Direct enrolment portal visibility: the assignment projection must not require an accepted
+// Service Arrangement for a direct (no-intro) enrolment; it derives the scheduling summary from
+// the direct recurring pattern, so the Student schedule and term timeline show the 12 classes.
+if(!str_contains($portalOwner,'isDirect($enrolment)')||!str_contains($portalOwner,'patternForAnchorTerm')||!str_contains($portalOwner,'(!$direct&&!$source)'))throw new RuntimeException('The assignment portal projection must support direct enrolments without an accepted arrangement');
+if(!str_contains($studentPortal,'isDirect($enrolment)')||!str_contains($studentPortal,'patternForAnchorTerm'))throw new RuntimeException('The student enrolment portal projection must read the direct recurring pattern');
+
+// Direct renewal creation issues and delivers the payment link through the existing continuation
+// authority, records an agreement note, and exposes the same guarded action on existing direct rows.
+if(!str_contains($quick,"'dzn_issue_commercial_offers'")||!str_contains($quick,'DirectTermContinuationService')||!str_contains($quick,'sendPaymentLink('))throw new RuntimeException('Create direct renewal must issue the offer and send the payment link');
+if(!str_contains($academyController,"'note' => sanitize_textarea_field")||!str_contains($academyController,"'send_direct_payment_link'")||!str_contains($academyController,'sendPaymentLink('))throw new RuntimeException('The Academy controller must carry the note and dispatch the direct payment-link action');
+if(!str_contains($academyView,'name="operation" value="send_direct_payment_link"')||!str_contains($academyView,'name="note"'))throw new RuntimeException('The Academy views must collect the agreement note and post the direct payment-link action');
+if(!str_contains($academyRead,'e.direct_source')||!str_contains($academyRead,"'direct_source'"))throw new RuntimeException('The Academy enrolment row must expose the direct_source marker');
+if(!str_contains($workspaceController,'sendPaymentLink(')||!str_contains($workspaceController,'dzn_issue_commercial_offers'))throw new RuntimeException('The workspace direct renewal must also issue and send the payment link');
+
+// Direct-aware fulfilment diagnosis: a direct Term resolves its offer, pattern and funding from
+// the Term instead of reporting a missing post-intro preparation and schedule blocker.
+if(!str_contains($fulfilment,'offersForTerm')||!str_contains($fulfilment,'patternForAnchorTerm')||!str_contains($fulfilment,'fundingPlanForTerm'))throw new RuntimeException('Fulfilment diagnosis must resolve direct-Term offers, pattern and funding');
+if(!str_contains($fulfilment,'$preparation === null && !$direct')||!str_contains($fulfilment,'$funded'))throw new RuntimeException('Fulfilment diagnosis must recognise a direct Term without a post-intro preparation');
 
 echo "Direct no-intro Term renewal contract static test passed\n";

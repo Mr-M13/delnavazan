@@ -1,7 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Core\Application;
 
-use Delnavazan\Platform\Core\Infrastructure\Repository\{CheckoutSessionRepository,CommercialPaymentRepository,PaymentProviderRepository,PostIntroRepository,TeacherAssignmentRepository};
+use Delnavazan\Platform\Core\Infrastructure\Repository\{CheckoutSessionRepository,CommercialAuthorityRepository,CommercialCapacityRepository,CommercialPaymentRepository,PaymentProviderRepository,PostIntroRepository,TeacherAssignmentRepository};
 
 /**
  * Read-only fulfilment projection for one post-intro Enrolment.
@@ -70,6 +70,40 @@ final class PostIntroFulfilmentReadService {
         }
         $assignment = $this->assignments->currentForEnrolment($enrolmentId);
 
+        // A direct (no-intro) Term renewal has no post-intro preparation. It owns its own
+        // direct_term offer anchored on the Term, with the same purchase/entitlement/activation
+        // ledger once a payment link is issued and paid. Resolve those facts from the Term so the
+        // diagnosis reports the truth instead of treating the enrolment as "not applicable".
+        $direct = $preparation === null && CanonicalEnrolmentLifecycleValidator::isDirect($enrolment);
+        $funded = false;
+        if ($direct && $term) {
+            $authority = new CommercialAuthorityRepository();
+            $offers = $authority->offersForTerm((int) $term->id);
+            $latestLive = null;
+            $latestAny = null;
+            foreach ($offers as $candidate) {
+                $latestAny = $candidate;
+                if (in_array((string) ($candidate->state ?? ''), array('issued', 'accepted'), true)) {
+                    $latestLive = $candidate;
+                }
+            }
+            $offer = $latestLive ?? $latestAny;
+            if ($offer) {
+                $obligations = $this->postIntro->obligationsForOffer((int) $offer->id);
+                $obligation = $obligations[0] ?? null;
+                $purchase = $this->postIntro->purchaseForOffer((int) $offer->id);
+                if ($obligation) {
+                    $settlement = $this->payments->settlementForObligation((int) $obligation->id);
+                    $checkout = $this->checkouts->latestForObligation((int) $obligation->id);
+                }
+                if ($purchase) {
+                    $entitlement = $this->postIntro->entitlementForPurchase((int) $purchase->id);
+                    $job = $this->postIntro->activeJobForPurchase((int) $purchase->id);
+                }
+            }
+            $funded = $authority->fundingPlanForTerm((int) $term->id) !== null;
+        }
+
         global $wpdb;
         $p = $wpdb->prefix . 'dzn_';
         $lessonCount = $term
@@ -89,6 +123,11 @@ final class PostIntroFulfilmentReadService {
         if (!$pattern && $preparation && (int) ($preparation->slot_authority_id ?? 0) > 0) {
             $pattern = $this->postIntro->patternForSlotAuthority((int) $preparation->slot_authority_id);
         }
+        if (!$pattern && $direct && $term) {
+            $capacity = new CommercialCapacityRepository();
+            $pattern = $capacity->patternForAnchorTerm((int) $term->id);
+            if (!$pattern) $pattern = $this->postIntro->activePatternForAnyTeacher((int) $enrolment->student_id, (int) $enrolment->course_id);
+        }
         $scheduleReady = $pattern !== null
             && trim((string) ($pattern->schedule_timezone ?? '')) !== ''
             && trim((string) ($pattern->local_wall_time ?? '')) !== ''
@@ -107,7 +146,8 @@ final class PostIntroFulfilmentReadService {
         $jobState = $job ? (string) $job->state : 'missing';
         $checkoutOpen = $checkout !== null && in_array((string) $checkout->state, array('creating', 'open'), true);
 
-        if ($preparation === null) {
+        $offerLive = $offer !== null && in_array((string) ($offer->state ?? ''), array('issued', 'accepted'), true);
+        if ($preparation === null && !$direct) {
             $state = 'not_applicable';
         } elseif ($preparationState === 'exception') {
             $state = 'failed';
@@ -125,10 +165,12 @@ final class PostIntroFulfilmentReadService {
                 $state = 'payment_received';
             } elseif ($expectedLessons > 0 && $lessonCount < $expectedLessons) {
                 $state = 'partial';
+            } elseif ($direct && $funded) {
+                $state = 'completed';
             } else {
                 $state = 'provisioning';
             }
-        } elseif ($checkoutOpen || $preparationState === 'checkout_pending') {
+        } elseif ($checkoutOpen || $offerLive || $preparationState === 'checkout_pending') {
             // An issued, unpaid invitation awaits payment whether or not a hosted session exists
             // right now: a provider-configuration refusal must not downgrade the Student's truthful
             // awaiting-payment state to an opaque "processing" one.

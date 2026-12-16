@@ -13,6 +13,7 @@ $statementWorkerFile = $root . '/src/Core/Application/Finance/Statements/Teacher
 $lessonWorkerFile = $root . '/src/Integrations/LessonRescheduleWorker.php';
 $statementEmailWorkerFile = $root . '/src/Integrations/TeacherStatementEmailWorker.php';
 $financeNotificationFile = $root . '/src/Core/Application/Finance/FinanceNotificationService.php';
+$noMatchWorkerFile = $root . '/src/Integrations/BookingNoMatchWhatsAppWorker.php';
 $fail(is_file($serviceFile), 'WorkerHealthService must exist');
 $service = (string) file_get_contents($serviceFile);
 $registry = (string) file_get_contents($registryFile);
@@ -23,6 +24,7 @@ $statementWorker = (string) file_get_contents($statementWorkerFile);
 $lessonWorker = (string) file_get_contents($lessonWorkerFile);
 $statementEmailWorker = (string) file_get_contents($statementEmailWorkerFile);
 $financeNotification = (string) file_get_contents($financeNotificationFile);
+$noMatchWorker = (string) file_get_contents($noMatchWorkerFile);
 
 $fail(str_contains($plugin, 'WorkerHealthService::register()'), 'Plugin bootstrap must register worker health instrumentation');
 $lastWorker = strpos($plugin, 'RenewalAutomationWorker::register()');
@@ -95,6 +97,8 @@ $fail(str_contains($service, "array('dzn_teacher_statement_email_failed', 'dzn_t
 $fail(str_contains($statementEmailWorker, "result['failed']") && str_contains($statementEmailWorker, "result['retryable']") && str_contains($statementEmailWorker, 'dzn_teacher_statement_email_retryable'), 'Statement email worker must map failed/retryable batch counts to health signals');
 $fail(str_contains($financeNotification, "result['failed']") && str_contains($financeNotification, "result['retryable']") && str_contains($financeNotification, 'dzn_finance_notification_retryable'), 'Finance notification worker must map failed/retryable batch counts to health signals');
 $fail(str_contains($lessonWorker, "if((int)(\$result['failed']??0)>0)do_action('dzn_lesson_reschedule_notification_failed'") && str_contains($lessonWorker, "if((int)(\$result['failed']??0)>0)do_action('dzn_lesson_reschedule_calendar_failed'"), 'Lesson reschedule worker must signal caught dispatch failures too');
+$fail(str_contains($service, "'booking.no_match_whatsapp'") && str_contains($service, "'dzn_booking_no_match_failed'"), 'No-match WhatsApp worker must map its failure action into health evidence');
+$fail(str_contains($noMatchWorker, 'waiting_query_failed') && str_contains($noMatchWorker, 'marker_write_failed') && str_contains($noMatchWorker, 'dzn_booking_no_match_failed') && str_contains($noMatchWorker, "last_error"), 'No-match WhatsApp worker must signal waiting-query and marker-write DB failures');
 $fail(str_contains($service, 'missing_schedule') && str_contains($service, 'disabled') && str_contains($service, 'skipped') && str_contains($service, 'unknown_outcome'), 'Missing schedules, disabled, skipped and unknown outcomes must be distinguished');
 $fail(str_contains($service, 'array(\'queued\' => null, \'retryable\' => null, \'running\' => $expired)') && str_contains($service, "lease_expires_at") && str_contains($service, "'next_attempt_at'"), 'Activation probes must align with repository claim lifecycle');
 $fail(str_contains($service, 'pendingByState') && str_contains($service, 'boundedStateRows') && str_contains($service, 'PENDING_ROW_LIMIT') && str_contains($service, 'get_results') && str_contains($service, "WHERE {\$stateColumn}='{\$state}' ORDER BY {\$orderColumn}, id LIMIT {\$limit}") && str_contains($service, "'next_attempt_at, lease_expires_at'") && str_contains($service, "'dispatch');"), 'Pending probes must use bounded per-state index-compatible row fetches');

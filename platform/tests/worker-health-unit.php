@@ -96,6 +96,10 @@ final class DznWorkerHealthWpdb {
     public array $throwTables = array();
     public array $lockLog = array();
     public bool $lockAvailable = true;
+    public array $waitingRows = array();
+    public bool $waitingQueryFail = false;
+    public bool $markerUpdateFail = false;
+    public array $updates = array();
     public function prepare(string $sql, ...$args): string {
         foreach ($args as $arg) {
             $replacement = is_int($arg) ? (string) $arg : "'" . str_replace("'", "''", (string) $arg) . "'";
@@ -146,6 +150,20 @@ final class DznWorkerHealthWpdb {
     public function get_results(string $sql): array {
         $this->last_error = '';
         $table = $this->tableName($sql);
+        if ($table === 'wp_dzn_booking_request_waiting_entries') {
+            if ($this->waitingQueryFail) {
+                $this->last_error = 'query_failed';
+                return array();
+            }
+            return array_map(static function (array $row): object {
+                return (object) array(
+                    'id' => (string) ($row['id'] ?? ''),
+                    'booking_request_id' => (string) ($row['booking_request_id'] ?? ''),
+                    'retired_reason_code' => (string) ($row['retired_reason_code'] ?? ''),
+                    'no_match_notify_at' => (string) ($row['no_match_notify_at'] ?? ''),
+                );
+            }, $this->waitingRows);
+        }
         if ($table !== '' && isset($this->throwTables[$table])) throw new RuntimeException('simulated read failure for ' . $table);
         if (!preg_match('/SELECT\s+(.+?)\s+FROM\s+([A-Za-z0-9_]+)(?:\s+FORCE\s+INDEX\s*\([^)]+\))?\s+WHERE\s+(.+?)\s+ORDER\s+BY\s+.+?\s+LIMIT\s+(\d+)\s*$/is', $sql, $match)) {
             $this->last_error = 'query_failed';
@@ -164,6 +182,35 @@ final class DznWorkerHealthWpdb {
             foreach ($columns as $column) $projected[$column] = (string) ($row[$column] ?? '');
             return (object) $projected;
         }, $rows);
+    }
+    public function update(string $table, array $data, array $where): int|false {
+        $this->last_error = '';
+        $this->updates[] = array('table' => $table, 'data' => $data, 'where' => $where);
+        if ($table !== 'wp_dzn_booking_request_waiting_entries') {
+            $this->last_error = 'unexpected_update';
+            return false;
+        }
+        if ($this->markerUpdateFail) {
+            $this->last_error = 'marker_write_failed';
+            return false;
+        }
+        $changed = 0;
+        foreach ($this->waitingRows as $index => $row) {
+            $matches = true;
+            foreach ($where as $column => $value) {
+                if ($value === null) {
+                    if (array_key_exists($column, $row) && $row[$column] !== null && $row[$column] !== '') { $matches = false; break; }
+                    if (!array_key_exists($column, $row)) continue;
+                } elseif ((string) ($row[$column] ?? '') !== (string) $value) {
+                    $matches = false;
+                    break;
+                }
+            }
+            if (!$matches) continue;
+            foreach ($data as $column => $value) $this->waitingRows[$index][$column] = $value;
+            $changed++;
+        }
+        return $changed;
     }
 }
 $GLOBALS['wpdb'] = new DznWorkerHealthWpdb();
@@ -236,6 +283,10 @@ $reset = static function (?int $installedAt = null) use ($now): void {
     $GLOBALS['wpdb']->throwTables = array();
     $GLOBALS['wpdb']->lockLog = array();
     $GLOBALS['wpdb']->lockAvailable = true;
+    $GLOBALS['wpdb']->waitingRows = array();
+    $GLOBALS['wpdb']->waitingQueryFail = false;
+    $GLOBALS['wpdb']->markerUpdateFail = false;
+    $GLOBALS['wpdb']->updates = array();
 };
 $scheduleRequired = static function (int $at) use ($now): void {
     foreach (WorkerHealthService::definitions() as $definition) {
@@ -459,6 +510,50 @@ $cleanToken = WorkerHealthService::begin($lessonHook, time());
 WorkerHealthService::complete($lessonHook, $cleanToken, time() + 1);
 $recoveredLesson = $rowFor($lessonHook, time() + 2);
 $fail($recoveredLesson['state'] === 'healthy' && $recoveredLesson['last_failure_at'] !== null, 'A clean later run must recover while retaining failure history');
+
+/* Real no-match WhatsApp worker: an empty queue is healthy, but query and marker DB failures are not. */
+$noMatchHook = \Delnavazan\Platform\Integrations\BookingNoMatchWhatsAppWorker::HOOK;
+$reset($now - 1000);
+$scheduleRequired($now);
+$GLOBALS['wpdb']->waitingRows = array();
+$noMatchResult = null;
+add_action($noMatchHook, static function () use (&$noMatchResult): void {
+    $noMatchResult = \Delnavazan\Platform\Integrations\BookingNoMatchWhatsAppWorker::run();
+}, 10, 0);
+do_action($noMatchHook);
+unset($GLOBALS['dzn_w_health_actions'][$noMatchHook][10]);
+$noMatchEmpty = $rowFor($noMatchHook, time());
+$fail(is_array($noMatchResult) && $noMatchResult['errors'] === 0 && $noMatchResult['examined'] === 0, 'Empty no-match queue must return clean counts');
+$fail($noMatchEmpty['state'] === 'healthy' && $noMatchEmpty['last_worker_outcome'] === 'success' && $noMatchEmpty['last_error_code'] === '', 'Empty no-match queue must leave the worker healthy');
+
+$reset($now - 1000);
+$scheduleRequired($now);
+$GLOBALS['wpdb']->waitingQueryFail = true;
+$noMatchResult = null;
+add_action($noMatchHook, static function () use (&$noMatchResult): void {
+    $noMatchResult = \Delnavazan\Platform\Integrations\BookingNoMatchWhatsAppWorker::run();
+}, 10, 0);
+do_action($noMatchHook);
+unset($GLOBALS['dzn_w_health_actions'][$noMatchHook][10]);
+$noMatchQueryFailed = $rowFor($noMatchHook, time());
+$fail(is_array($noMatchResult) && $noMatchResult['errors'] === 1 && $noMatchResult['examined'] === 0, 'Failed no-match waiting query must increment errors and examine nothing');
+$fail($noMatchQueryFailed['state'] === 'failed' && $noMatchQueryFailed['last_worker_outcome'] === 'failed' && $noMatchQueryFailed['last_error_code'] === 'dzn_booking_no_match_failed' && $noMatchQueryFailed['last_success_at'] === null, 'Failed no-match waiting query must fail the worker instead of reporting green');
+
+$reset($now - 1000);
+$scheduleRequired($now);
+$GLOBALS['wpdb']->waitingRows = array(array('id' => 901, 'booking_request_id' => 9101, 'retired_reason_code' => 'terminal_offer_window_closed', 'no_match_notify_at' => gmdate('Y-m-d H:i:s', $now - 100)));
+$GLOBALS['wpdb']->markerUpdateFail = true;
+$noMatchResult = null;
+$noMatchSender = static function (int $requestId): array { return array('mark' => true, 'state' => 'sent'); };
+add_action($noMatchHook, static function () use (&$noMatchResult, $noMatchSender): void {
+    $noMatchResult = \Delnavazan\Platform\Integrations\BookingNoMatchWhatsAppWorker::run($noMatchSender);
+}, 10, 0);
+do_action($noMatchHook);
+unset($GLOBALS['dzn_w_health_actions'][$noMatchHook][10]);
+$noMatchMarkerFailed = $rowFor($noMatchHook, time());
+$fail(is_array($noMatchResult) && $noMatchResult['errors'] === 1 && $noMatchResult['examined'] === 1 && $noMatchResult['sent'] === 0, 'Failed no-match marker write must count as an error and not a send');
+$fail(count($GLOBALS['wpdb']->updates) === 1, 'No-match marker failure regression must exercise the marker update');
+$fail($noMatchMarkerFailed['state'] === 'failed' && $noMatchMarkerFailed['last_worker_outcome'] === 'failed' && $noMatchMarkerFailed['last_error_code'] === 'dzn_booking_no_match_failed' && $noMatchMarkerFailed['last_success_at'] === null, 'Failed no-match marker write must leave the worker failed, never green');
 
 /* Missing schedule is attention for required workers; optional disabled workers are neutral. */
 $reset($now - 1000);

@@ -37,10 +37,14 @@ final class BookingNoMatchWhatsAppWorker {
     }
 
     /** @return array{examined:int,sent:int,skipped:int,errors:int} */
-    public static function run():array{
+    public static function run(?callable $sender=null):array{
         $result=array('examined'=>0,'sent'=>0,'skipped'=>0,'errors'=>0);
         global $wpdb;
-        if(!is_object($wpdb))return $result;
+        if(!is_object($wpdb)){
+            $result['errors']++;
+            do_action('dzn_booking_no_match_failed',0,'database_unavailable');
+            return $result;
+        }
         $p=$wpdb->prefix.'dzn_';
         $rows=$wpdb->get_results($wpdb->prepare(
             "SELECT id,booking_request_id,retired_reason_code,no_match_notify_at
@@ -52,19 +56,27 @@ final class BookingNoMatchWhatsAppWorker {
               ORDER BY no_match_notify_at ASC,id ASC LIMIT %d",
             self::BATCH
         ));
-        if(!is_array($rows))return $result;
+        if(!is_array($rows)||($wpdb->last_error??'')!==''){
+            $result['errors']++;
+            do_action('dzn_booking_no_match_failed',0,'waiting_query_failed');
+            return $result;
+        }
         $now=gmdate('Y-m-d H:i:s');
         foreach($rows as $row){
             $result['examined']++;
             $requestId=(int)$row->booking_request_id;
-            $outcome=self::sendForRequest($requestId);
+            $outcome=$sender!==null?$sender($requestId):self::sendForRequest($requestId);
             if($outcome['mark']){
                 $updated=$wpdb->update(
                     $p.'booking_request_waiting_entries',
                     array('no_match_notified_at'=>$now,'updated_at'=>$now),
                     array('id'=>(int)$row->id,'state'=>'waiting','no_match_notified_at'=>null)
                 );
-                if($updated===false){$result['errors']++;continue;}
+                if($updated===false||($wpdb->last_error??'')!==''){
+                    $result['errors']++;
+                    do_action('dzn_booking_no_match_failed',$requestId,'marker_write_failed');
+                    continue;
+                }
             }
             if($outcome['state']==='sent'){$result['sent']++;}
             elseif($outcome['state']==='retryable'){$result['errors']++;do_action('dzn_booking_no_match_failed',$requestId,'transport_retryable');}

@@ -5806,7 +5806,7 @@ body.dzn-admin-page .dzn-coordination a.button-primary:focus-visible {
 .dzn-academy-section__head { display: flex; justify-content: space-between; gap: 16px; padding: 18px 20px 14px; border-block-end: 1px solid var(--dzn-border); background: linear-gradient(180deg, var(--dzn-surface) 0%, var(--dzn-surface-soft) 100%); }
 .dzn-academy-section__head h2 { margin: 0 0 4px; color: var(--dzn-teal-deep); font-size: 1.2rem; }
 .dzn-academy-section__head p { margin: 0; color: var(--dzn-muted); }
-.dzn-academy-section__actions { flex: none; display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
+.dzn-academy-section__actions { flex: none; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .dzn-academy-section__actions .button { margin: 0; }
 .dzn-academy-count { display: inline-grid; place-items: center; min-width: 26px; height: 24px; margin-inline-start: 6px; padding-inline: 8px; border-radius: 999px; background: var(--dzn-teal-soft); color: var(--dzn-teal-deep); font-size: 12px; vertical-align: middle; }
 .dzn-academy-tablewrap { overflow-x: auto; }
@@ -5883,6 +5883,16 @@ body.dzn-admin-page .dzn-coordination a.button-primary:focus-visible {
 .dzn-academy-badge--due,
 .dzn-academy-badge--expiring { background: var(--dzn-gold-soft); color: #74520f; border-color: #ead6a5; }
 .dzn-academy-badge--open { background: #ecfdf5; color: #065f46; border-color: #a7f3d0; }
+.dzn-academy-status-icons { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-block-start: 4px; }
+.dzn-academy-status-icon { position: relative; display: inline-grid; place-items: center; inline-size: 22px; block-size: 22px; border: 1px solid transparent; border-radius: 999px; font-size: 12px; font-weight: 700; line-height: 1; cursor: help; }
+.dzn-academy-status-icon--positive { background: #ecfdf5; color: #065f46; border-color: #a7f3d0; }
+.dzn-academy-status-icon--warning { background: var(--dzn-gold-soft); color: #74520f; border-color: #ead6a5; }
+.dzn-academy-status-icon--info { background: #e8f2fb; color: var(--dzn-blue); border-color: #c6dcef; }
+.dzn-academy-status-icon--danger { background: var(--dzn-accent-soft); color: #7a2a32; border-color: #eecdd0; }
+.dzn-academy-status-icon--neutral { background: var(--dzn-surface-alt); color: #5a4b33; border-color: var(--dzn-border); }
+.dzn-academy-status-icon:focus-visible { outline: 2px solid var(--dzn-teal); outline-offset: 2px; }
+.dzn-academy-status-icon[data-dzn-tip]:hover::after,
+.dzn-academy-status-icon[data-dzn-tip]:focus-visible::after { content: attr(data-dzn-tip); position: absolute; inset-block-start: calc(100% + 6px); inset-inline-start: 0; z-index: 20; inline-size: max-content; max-inline-size: min(280px, 70vw); padding: 7px 9px; border-radius: 8px; background: #102f2d; color: #fff; font-size: 11px; font-weight: 400; line-height: 1.45; white-space: normal; text-align: start; box-shadow: 0 8px 22px rgba(0, 0, 0, .16); pointer-events: none; }
 .dzn-academy-empty--unavailable { color: #7a2a32; border-color: #eecdd0; background: var(--dzn-accent-soft); }
 .dzn-academy-requested { display: grid; gap: 4px; }
 .dzn-academy-requested__time { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
@@ -5931,9 +5941,51 @@ body.dzn-admin-page .dzn-coordination a.button-primary:focus-visible {
 .dzn-academy-empty { margin: 0; padding: 20px; color: var(--dzn-muted); }
 .dzn-academy-action-cell { width: 1%; white-space: nowrap; }
 .dzn-academy-action { margin: 0; }
-.dzn-academy-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.dzn-academy-actions { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 8px; align-items: center; }
+.dzn-academy-actions form,
+.dzn-academy-actions .dzn-support-view-start { margin: 0; }
 .dzn-academy-actions .button { margin: 0; }
-.dzn-academy-button--danger { color: #b32d2e !important; border-color: #e6b8bb !important; }
+body.dzn-admin-page .dzn-enrolment__hero-actions { align-items: center; gap: 8px; }
+body.dzn-admin-page .dzn-academy .button,
+body.dzn-admin-page .dzn-enrolment__hero-actions .button,
+body.dzn-admin-page #dzn-create-direct-renewal .button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; box-sizing: border-box; min-block-size: 36px; margin: 0; padding: 7px 14px; border: 1px solid var(--dzn-border-strong); border-radius: 8px; background: var(--dzn-surface); color: var(--dzn-teal-deep); font-size: 13px; font-weight: 650; line-height: 1.25; text-align: center; text-decoration: none; white-space: nowrap; vertical-align: middle; box-shadow: none; cursor: pointer; transition: background-color .15s ease, border-color .15s ease, color .15s ease; }
+body.dzn-admin-page .dzn-academy .button.button-small { min-block-size: 32px; padding: 4px 10px; font-size: 12px; }
+body.dzn-admin-page .dzn-academy .button:hover,
+body.dzn-admin-page .dzn-enrolment__hero-actions .button:hover,
+body.dzn-admin-page #dzn-create-direct-renewal .button:hover { background: var(--dzn-teal-soft); border-color: var(--dzn-teal); color: var(--dzn-teal-deep); }
+body.dzn-admin-page .dzn-academy .button:focus-visible,
+body.dzn-admin-page .dzn-enrolment__hero-actions .button:focus-visible,
+body.dzn-admin-page #dzn-create-direct-renewal .button:focus-visible { outline: 2px solid var(--dzn-teal); outline-offset: 2px; }
+body.dzn-admin-page .dzn-academy .button:disabled,
+body.dzn-admin-page .dzn-academy .button[aria-disabled="true"] { opacity: .55; cursor: not-allowed; box-shadow: none; }
+body.dzn-admin-page .dzn-academy .button.dzn-academy-button--positive,
+body.dzn-admin-page .dzn-enrolment__hero-actions .button.dzn-academy-button--positive,
+body.dzn-admin-page #dzn-create-direct-renewal .button.dzn-academy-button--positive { background: #2f6b4f; border-color: #275c43; color: #fff; }
+body.dzn-admin-page .dzn-academy .button.dzn-academy-button--positive:hover,
+body.dzn-admin-page .dzn-enrolment__hero-actions .button.dzn-academy-button--positive:hover,
+body.dzn-admin-page #dzn-create-direct-renewal .button.dzn-academy-button--positive:hover { background: #24543d; border-color: #1e4632; color: #fff; }
+body.dzn-admin-page .dzn-academy .button.dzn-academy-button--danger { background: #a33a3a; border-color: #8f3030; color: #fff; }
+body.dzn-admin-page .dzn-academy .button.dzn-academy-button--danger:hover { background: #8a2f2f; border-color: #772727; color: #fff; }
+body.dzn-admin-page .dzn-academy .button.dzn-academy-button--warning,
+body.dzn-admin-page .dzn-enrolment__hero-actions .button.dzn-academy-button--warning,
+body.dzn-admin-page #dzn-create-direct-renewal .button.dzn-academy-button--warning { background: #fdf3d7; border-color: #e3c06a; color: #6f4a0d; }
+body.dzn-admin-page .dzn-academy .button.dzn-academy-button--warning:hover,
+body.dzn-admin-page .dzn-enrolment__hero-actions .button.dzn-academy-button--warning:hover,
+body.dzn-admin-page #dzn-create-direct-renewal .button.dzn-academy-button--warning:hover { background: #f9e9bd; border-color: #d4ab4f; color: #5f3f0a; }
+body.dzn-admin-page .dzn-academy .button.dzn-academy-button--info,
+body.dzn-admin-page .dzn-enrolment__hero-actions .button.dzn-academy-button--info,
+body.dzn-admin-page #dzn-create-direct-renewal .button.dzn-academy-button--info { background: #e8f2fb; border-color: #b6d2ec; color: #254c70; }
+body.dzn-admin-page .dzn-academy .button.dzn-academy-button--info:hover,
+body.dzn-admin-page .dzn-enrolment__hero-actions .button.dzn-academy-button--info:hover,
+body.dzn-admin-page #dzn-create-direct-renewal .button.dzn-academy-button--info:hover { background: #d9e8f7; border-color: #8fb8dc; color: #1d3f5e; }
+body.dzn-admin-page .dzn-academy .button.dzn-academy-button--neutral,
+body.dzn-admin-page .dzn-enrolment__hero-actions .button.dzn-academy-button--neutral,
+body.dzn-admin-page #dzn-create-direct-renewal .button.dzn-academy-button--neutral { background: var(--dzn-surface); border-color: var(--dzn-border-strong); color: var(--dzn-teal-deep); }
+body.dzn-admin-page .dzn-academy .button.dzn-academy-button--neutral:hover,
+body.dzn-admin-page .dzn-enrolment__hero-actions .button.dzn-academy-button--neutral:hover,
+body.dzn-admin-page #dzn-create-direct-renewal .button.dzn-academy-button--neutral:hover { background: var(--dzn-teal-soft); border-color: var(--dzn-teal); color: var(--dzn-teal-deep); }
+body.dzn-admin-page .dzn-academy .dzn-academy-actions .dzn-support-view-start__button { min-block-size: 32px; padding: 4px 10px; font-size: 12px; background: #e8f2fb; border-color: #b6d2ec; color: #254c70; }
+body.dzn-admin-page .dzn-academy .dzn-academy-actions .dzn-support-view-start__button:hover { background: #d9e8f7; border-color: #8fb8dc; color: #1d3f5e; }
 .dzn-academy-dialog { width: min(540px, calc(100vw - 40px)); padding: 0; border: 1px solid var(--dzn-border); border-radius: var(--dzn-radius); background: var(--dzn-surface); box-shadow: 0 24px 70px rgba(20, 50, 45, .28); }
 .dzn-academy-dialog--wide { width: min(720px, calc(100vw - 40px)); }
 .dzn-academy-dialog__grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
@@ -5947,7 +5999,8 @@ body.dzn-admin-page .dzn-coordination a.button-primary:focus-visible {
 .dzn-academy-field select { width: 100%; max-width: none; }
 .dzn-academy-field__hint { color: var(--dzn-muted); font-size: 11px; }
 .dzn-academy-dialog__hint { margin: 0; padding: 10px 12px; border-inline-start: 3px solid var(--dzn-gold); background: var(--dzn-gold-soft); color: #5d471b; font-size: 12px; }
-.dzn-academy-dialog__actions { display: flex; justify-content: flex-end; gap: 8px; padding-block-start: 4px; }
+.dzn-academy-dialog__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; padding-block-start: 4px; }
+.dzn-academy-dialog__actions .button { min-inline-size: 104px; margin: 0; }
 .dzn-academy-past > summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 18px 20px; cursor: pointer; background: var(--dzn-surface-soft); }
 .dzn-academy-past > summary::-webkit-details-marker { display: none; }
 .dzn-academy-past > summary::before { content: "▸"; margin-inline-end: 8px; color: var(--dzn-muted); }
@@ -5989,8 +6042,8 @@ body.dzn-admin-page .dzn-coordination a.button-primary:focus-visible {
 .dzn-academy-snapshot__health { margin: 12px 0 0; padding: 10px 12px; border-inline-start: 3px solid var(--dzn-accent); background: var(--dzn-accent-soft); color: #7a2a32; font-size: 12px; }
 .dzn-academy-quick { margin-block: 20px; padding: 18px; border: 1px solid var(--dzn-border); border-radius: var(--dzn-radius); background: var(--dzn-surface); box-shadow: var(--dzn-shadow); text-align: center; }
 .dzn-academy-quick h2 { margin: 0 0 4px; color: var(--dzn-teal-deep); font-size: 1.05rem; }
-.dzn-academy-quick__row { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-block-start: 10px; }
-.dzn-academy-quick__row .button { min-width: 150px; margin: 0; text-align: center; }
+.dzn-academy-quick__row { display: flex; flex-wrap: wrap; justify-content: center; align-items: stretch; gap: 8px; max-inline-size: 960px; margin: 12px auto 0; }
+body.dzn-admin-page .dzn-academy .dzn-academy-quick__row .button { flex: 1 1 150px; min-inline-size: 150px; max-inline-size: 220px; min-block-size: 40px; margin: 0; padding-inline: 14px; text-align: center; }
 .dzn-academy-quick__hint { margin: 10px 0 0; color: var(--dzn-muted); font-size: 11px; }
 .dzn-academy-required { color: #b32d2e; font-weight: 700; }
 .dzn-academy-sort { display: inline-flex; align-items: center; gap: 4px; color: inherit; text-decoration: none; }
@@ -6005,7 +6058,7 @@ body.dzn-admin-page .dzn-coordination a.button-primary:focus-visible {
   .dzn-academy-clock { width: 100%; min-width: 0; text-align: start; }
   .dzn-academy-clock__time { justify-content: flex-start; }
   .dzn-academy-snapshot { grid-template-columns: 1fr; }
-  .dzn-academy-quick__row .button { width: 100%; }
+  body.dzn-admin-page .dzn-academy .dzn-academy-quick__row .button { flex: 1 1 100%; inline-size: 100%; max-inline-size: none; }
   .dzn-academy-table thead { display: none; }
   .dzn-academy-table,
   .dzn-academy-table tbody,

@@ -604,6 +604,13 @@ $expect(!str_contains($teacherHtml, 'page=dzn-teachers-menu') && str_contains($t
 $withCaps(array('dzn_manage_students'));
 $studentHtml = $studentMethod->invoke(null, $row);
 $expect(str_contains($studentHtml, 'page=dzn-student&amp;id=71'), 'A permitted Student link must render the exact Student route');
+$accountActive = $studentMethod->invoke(null, $row + array('account_state' => 'active', 'account_state_label' => 'Account active', 'recording_consent' => true, 'recording_consent_label' => 'Recording choice recorded'));
+$expect(str_contains($accountActive, 'dzn-academy-status-icon--account-active') && str_contains($accountActive, 'dzn-academy-status-icon--consent-recorded') && str_contains($accountActive, 'dzn-academy-status-icon--positive') && str_contains($accountActive, 'data-dzn-tip='), 'Account active and recorded recording choice must render as compact green status icons with tooltips');
+$expect(!str_contains($accountActive, 'dzn-academy-badge--account-active') && !str_contains($accountActive, 'dzn-academy-badge--consent-recorded'), 'Account active and recording choice recorded must no longer render as visible text badges');
+$consentDefault = $studentMethod->invoke(null, $row + array('recording_consent' => false, 'recording_consent_label' => 'Default recording · no explicit choice'));
+$expect(str_contains($consentDefault, 'dzn-academy-status-icon--consent-default') && str_contains($consentDefault, 'dzn-academy-status-icon--warning') && !str_contains($consentDefault, 'dzn-academy-status-icon--consent-recorded'), 'Default recording must have its own distinct amber consent icon');
+$consentUnavailable = $studentMethod->invoke(null, $row + array('recording_consent' => null, 'recording_consent_label' => 'Recording choice unavailable'));
+$expect(str_contains($consentUnavailable, 'dzn-academy-status-icon--consent-unavailable') && str_contains($consentUnavailable, 'dzn-academy-status-icon--danger') && !str_contains($consentUnavailable, 'dzn-academy-status-icon--consent-default'), 'Unavailable recording consent must have its own distinct red icon, never the default state');
 $withCaps(array('dzn_access_teacher_operations'));
 $teacherHtml = $teacherMethod->invoke(null, $row);
 $expect(str_contains($teacherHtml, 'page=dzn-teachers-menu&amp;id=72'), 'A permitted Teacher link must render the exact Teacher route');

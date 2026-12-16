@@ -193,7 +193,7 @@ final class AcademyQuickActionService {
         if (strlen($time) === 5) $time .= ':00';
         $note = trim((string) ($input['note'] ?? ''));
         if ($note === '' || mb_strlen($note) > 1000) {
-            throw new \InvalidArgumentException('Record what was agreed (1 to 1000 characters) before creating the direct renewal.');
+            throw new \InvalidArgumentException('Record what was agreed (1 to 1000 characters) before creating the Enrolment.');
         }
         $planKind = (string) ($input['plan_kind'] ?? 'full');
         if (!in_array($planKind, CommercialRule::PLAN_KINDS, true)) {
@@ -221,8 +221,8 @@ final class AcademyQuickActionService {
         $result['offer_uid'] = (string) ($payment['offer_uid'] ?? '');
         $result['plan_kind'] = (string) ($payment['plan_kind'] ?? $planKind);
         $result['payment_link_delivered'] = !empty($payment['delivery']['recorded']);
-        $result['message'] = 'Direct renewal created: Enrolment ' . (int) ($result['enrolment_id'] ?? 0)
-            . ', Term ' . (int) ($result['term_id'] ?? 0)
+        $result['message'] = 'Enrolment created: #' . (int) ($result['enrolment_id'] ?? 0)
+            . ', Term #' . (int) ($result['term_id'] ?? 0)
             . ' with ' . (int) ($result['session_count'] ?? 0)
             . ' scheduled sessions. '
             . ($result['plan_kind'] === 'two_instalments' ? 'The two-instalment payment link was issued' : 'The payment link was issued')

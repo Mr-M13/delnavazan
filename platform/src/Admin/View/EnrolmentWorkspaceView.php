@@ -50,11 +50,11 @@ final class EnrolmentWorkspaceView {
         self::notices();
         echo '<header class="dzn-enrolment__page-head"><div><h1>Enrolment records</h1>';
         echo '<p>Create an introductory lesson, a standard class, a term or an instrument. Reading and acting on records happens on the Enrolments tab.</p></div><div class="dzn-enrolment__hero-actions">';
-        if ($canCreateIntro) echo '<button type="button" class="button button-primary" aria-haspopup="dialog" data-dzn-open-dialog="dzn-create-intro">Create intro</button>';
-        if ($canCreateStandard) echo '<button type="button" class="button" aria-haspopup="dialog" data-dzn-open-dialog="dzn-create-standard">Create standard class</button>';
-        if ($canDirectRenewal) echo '<button type="button" class="button" aria-haspopup="dialog" data-dzn-open-dialog="dzn-create-direct-renewal">Create direct renewal</button>';
-        if (self::canManageOffer()) echo '<button type="button" class="button" aria-haspopup="dialog" data-dzn-open-dialog="dzn-create-instrument">Create instrument</button>';
-        if (current_user_can('dzn_manage_booking_request_coordination')) echo '<a class="button" href="' . esc_url(admin_url('admin.php?page=dzn-booking-request-coordination')) . '">Open Class admin</a>';
+        if ($canCreateIntro) echo '<button type="button" class="button button-primary dzn-academy-button--positive" aria-haspopup="dialog" data-dzn-open-dialog="dzn-create-intro">Create intro</button>';
+        if ($canCreateStandard) echo '<button type="button" class="button dzn-academy-button--positive" aria-haspopup="dialog" data-dzn-open-dialog="dzn-create-standard">Create standard class</button>';
+        if ($canDirectRenewal) echo '<button type="button" class="button dzn-academy-button--positive" aria-haspopup="dialog" data-dzn-open-dialog="dzn-create-direct-renewal">Create Enrolment</button>';
+        if (self::canManageOffer()) echo '<button type="button" class="button dzn-academy-button--positive" aria-haspopup="dialog" data-dzn-open-dialog="dzn-create-instrument">Create instrument</button>';
+        if (current_user_can('dzn_manage_booking_request_coordination')) echo '<a class="button dzn-academy-button--neutral" href="' . esc_url(admin_url('admin.php?page=dzn-booking-request-coordination')) . '">Open Class admin</a>';
         echo '</div></header>';
 
         echo '<section class="dzn-enrolment__section dzn-enrolment__pointer" aria-labelledby="dzn-desk-pointer-title"><div class="dzn-enrolment__section-head"><div><p class="dzn-eyebrow">One Enrolment page</p><h2 id="dzn-desk-pointer-title">Day-to-day work is on the Enrolments tab</h2><p>One row per person or progression — from the first request to the running term — with the snapshot at the top and the class history collapsed below it.</p></div></div>';
@@ -154,8 +154,8 @@ final class EnrolmentWorkspaceView {
         $students = $read->studentOptions();
         $courses = $read->courseOptions();
         $teachers = $read->teacherOptions();
-        echo '<dialog class="dzn-workspace-dialog" id="dzn-create-direct-renewal" aria-labelledby="dzn-direct-renewal-title"' . (((string)($_GET['dzn_form']??'')==='direct-renewal'?' data-open-on-load="1"':'')) . '><div class="dzn-dialog-head"><h2 id="dzn-direct-renewal-title">Create direct renewal</h2><button type="button" class="button" onclick="this.closest(\'dialog\').close()">Close</button></div><p>Create a fresh no-intro Term renewal: a canonical Enrolment, a current Term, 12 scheduled sessions for the Teacher, and the recurring pattern, then issue the first offer and send the payment link to the Student.</p><div class="dzn-create-intro__body">';
-        if ((string)($_GET['dzn_form']??'')==='direct-renewal') echo '<div class="notice notice-error inline" role="alert"><p>' . esc_html(sanitize_text_field(wp_unslash((string)($_GET['dzn_workspace_notice']??'Direct renewal could not be created.')))) . '</p></div>';
+        echo '<dialog class="dzn-workspace-dialog" id="dzn-create-direct-renewal" aria-labelledby="dzn-direct-renewal-title"' . (((string)($_GET['dzn_form']??'')==='direct-renewal'?' data-open-on-load="1"':'')) . '><div class="dzn-dialog-head"><h2 id="dzn-direct-renewal-title">Create Enrolment</h2><button type="button" class="button" onclick="this.closest(\'dialog\').close()">Close</button></div><p>Create a fresh no-intro Enrolment: a canonical record, a current Term, 12 scheduled sessions for the Teacher, and the recurring pattern, then issue the first offer and send the payment link to the Student.</p><div class="dzn-create-intro__body">';
+        if ((string)($_GET['dzn_form']??'')==='direct-renewal') echo '<div class="notice notice-error inline" role="alert"><p>' . esc_html(sanitize_text_field(wp_unslash((string)($_GET['dzn_workspace_notice']??'Enrolment could not be created.')))) . '</p></div>';
         echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-create-intro__form">';
         wp_nonce_field(EnrolmentWorkspaceController::ACTION);
         echo '<input type="hidden" name="action" value="' . esc_attr(EnrolmentWorkspaceController::ACTION) . '"><input type="hidden" name="operation" value="create_direct_renewal"><input type="hidden" name="idempotency_key" value="' . esc_attr(wp_generate_uuid4()) . '">';
@@ -168,8 +168,8 @@ final class EnrolmentWorkspaceView {
         self::input('duration_minutes', 'Duration (minutes)', 'number', '30');
         echo '<p><label>Payment plan<select name="plan_kind"><option value="full">Full payment for the 12-class course</option><option value="two_instalments">Two instalments (6 + 6)</option></select></label></p>';
         echo '<label>What was agreed<textarea name="note" rows="2" required maxlength="1000" placeholder="Who confirmed the term and plan, how, and when"></textarea></label>';
-        echo '<button class="button button-primary">Create direct renewal</button></form>';
-        echo '<p class="description">The renewal is created only through the canonical enrolment, term, lesson and schedule authorities. If the Teacher is already booked, the time is refused and nothing is double-booked. The payment link is issued and sent after the Term is created; the Student pays in their own account.</p>';
+        echo '<button class="button button-primary dzn-academy-button--positive">Create Enrolment</button></form>';
+        echo '<p class="description">The Enrolment is created only through the canonical enrolment, term, lesson and schedule authorities. If the Teacher is already booked, the time is refused and nothing is double-booked. The payment link is issued and sent after the Term is created; the Student pays in their own account.</p>';
         echo '</div></dialog>';
     }
 

@@ -220,6 +220,15 @@ $require(str_contains($css, '.dzn-academy-snapshot__card--terms') && str_contain
 $require(str_contains($css, ':focus-visible'), 'The Academy shell must keep keyboard focus visible');
 $require(str_contains($css, '.dzn-academy-clock--academy') && str_contains($css, '.dzn-academy-clock--teacher'), 'Both clock cards need their own scoped style');
 $require(str_contains($css, '.dzn-academy-quick__row') && str_contains($css, '.dzn-academy-sort'), 'Quick actions and sortable headers need their scoped styles');
+$require(str_contains($view, 'Create Enrolment') && !str_contains($view, 'Create direct renewal'), 'The direct-renewal quick action must be labelled Create Enrolment without changing its operation');
+$require(str_contains($view, 'name="operation" value="create_direct_renewal"') && str_contains($view, 'id="dzn-academy-create-direct-renewal"'), 'Creating an Enrolment must keep the original operation, dialog and field contract');
+$require(str_contains($view, 'dzn-academy-status-icon') && str_contains($view, 'data-dzn-tip'), 'Account and recording-consent states must render as compact icons with explanatory tooltips');
+$require(str_contains($css, '.dzn-academy-status-icon') && str_contains($css, '[data-dzn-tip]:hover::after') && str_contains($css, '[data-dzn-tip]:focus-visible::after'), 'The Academy status icons need scoped styles and keyboard-visible tooltips');
+foreach (array('positive', 'danger', 'warning', 'info', 'neutral') as $tone) {
+    $require(str_contains($css, '.dzn-academy-button--' . $tone), 'Missing semantic Academy action-button tone: ' . $tone);
+}
+$require(str_contains($css, '.dzn-academy-quick__row .button') && str_contains($css, '.dzn-academy-dialog__actions .button') && str_contains($css, '.dzn-academy-actions'), 'Quick, row and dialog action buttons need consistent shared dimensions and spacing');
+$require(str_contains($view, 'aria-label="\' . esc_attr($tooltip)') && str_contains($view, 'screen-reader-text'), 'Compact status icons must keep accessible labels for assistive technology');
 
 // No schema and no view-level writes.
 $require(!preg_match('/\b(CREATE\s+TABLE|ALTER\s+TABLE|dropDelta|dbDelta)\b/i', $quick . $standard . $snapshot), 'The shell must not change the schema');

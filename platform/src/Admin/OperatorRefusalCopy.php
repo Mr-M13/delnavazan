@@ -205,6 +205,10 @@ final class OperatorRefusalCopy {
         'recording_archive_unavailable' => 'The recording archive is not available. Check the Mbox mount and retry.',
         'recording_instrument_missing' => 'The instrument is missing from the lesson, so the recording cannot be named or archived.',
         'recording_lesson_number_missing' => 'The term or lesson number is missing, so the recording cannot be named or archived.',
+        'test_channel_invalid'                         => 'That external channel is not supported for delivery tests. Choose Email, SMS or WhatsApp and try again.',
+        'test_delivery_not_found'                      => 'That test notification attempt no longer exists. Refresh the panel and send a new test.',
+        'test_email_invalid'                           => 'Enter a valid test email address before sending or saving.',
+        'test_phone_invalid'                           => 'Enter a valid E.164 test phone number, including the country code (for example +61481122452).',
     );
 
     /** The sentence for a refusal code, or null when this registry does not own it. */

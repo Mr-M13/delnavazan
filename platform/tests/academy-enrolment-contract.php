@@ -123,7 +123,16 @@ $require(str_contains($lessonAuthority, 'public function cancelWithinTransaction
 $require(str_contains($commands, 'if ($scheduleVersionId < 1) throw new \InvalidArgumentException(') && str_contains($commands, "'stale_schedule_version'"), 'A zero schedule version must be refused, never skipped');
 $require(str_contains($commands, 'releaseWithinTransaction(') && strpos($commands, 'releaseWithinTransaction(') < strpos($commands, 'cancelWithinTransaction('), 'The occurrence must be released before the Lesson is cancelled');
 $require(!str_contains($commands, 'if ($scheduleVersionId > 0) {'), 'The silent zero-version release skip must be gone');
+$transitionSource = (string) substr($lessonAuthority, (int) strpos($lessonAuthority, 'private function transition('));
+$replayCommandPos = strpos($transitionSource, 'if($winner=$this->repository->command($digest))return $this->replay(');
+$advanceGuardPos = strpos($transitionSource, 'assertAdvanceCancellationAllowed($lessonId)');
+$require($replayCommandPos !== false && $advanceGuardPos !== false && $replayCommandPos < $advanceGuardPos, 'A fully validated committed cancellation replay must return before the fresh-write advance guard');
+$require(str_contains($runtime, "'academy_unavailable', 'boundary-academy-retry'") && str_contains($runtime, "'attested_non_delivery', 'boundary-attested-retry'"), 'The runtime must cover both guarded advance-cancellation reasons across the scheduled start boundary');
+$require(substr_count($runtime, 'academy-enrolment-cancel-hold.php') >= 2 && str_contains($runtime, "'conflict-retry'"), 'The runtime must exercise the conflict retry with two connections before the first commits');
 $require(str_contains($commands, '$key . \':release\''), 'The release must keep its own idempotency key for retry replay');
+$require(str_contains($commands, "'academy-class-cancel:' . \$lessonId . ':' . \$scheduleVersionId . ':' . \$reason . ':' . hash('sha256', \$reference) . ':' . (int) get_current_user_id()"), 'Cancellation idempotency must include schedule version, reason, evidence reference digest and actor');
+$require(str_contains($commands, 'storedCancellationEvidenceAt') && str_contains($commands, "->evidence_at"), 'A cancellation retry must reuse the stored evidence instant instead of regenerating conflicting evidence');
+$require(str_contains($commands, 'IdempotencyConflictException') && str_contains($commands, 'continue;'), 'A concurrent identical cancellation conflict must re-resolve the stored evidence and replay');
 $require(str_contains($lessonAuthority, '},$ownTransaction);'), 'The lesson transition must honour the caller-owned transaction');
 $require(str_contains($commands, 'AdminAttendanceConfirmationService') && str_contains($commands, '->confirm('), 'Change attendance must reuse the attendance-review command');
 $require(str_contains($commands, 'CanonicalLessonScheduleService') && str_contains($commands, '->revise('), 'Change time must reuse the canonical schedule revision');

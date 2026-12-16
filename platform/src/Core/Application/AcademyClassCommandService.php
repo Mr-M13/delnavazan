@@ -101,7 +101,10 @@ final class AcademyClassCommandService {
      *
      * Both writes share one transaction: a failure in either half rolls back both, so a class is
      * never left released-but-authorised or cancelled with its capacity interval still open. A
-     * retry replays the committed release and cancel commands under the same keys.
+     * retry with the same schedule version, reason, evidence reference and actor replays the
+     * committed release and cancel commands, reusing the original evidence instant so a later
+     * retry cannot conflict with the stored command payload. Changed inputs use a different key
+     * and can never replay the first result.
      *
      * @return array<string,mixed>
      */
@@ -112,34 +115,53 @@ final class AcademyClassCommandService {
         $reason = in_array($reason, self::CANCEL_REASONS, true) ? $reason : 'academy_unavailable';
         $note = trim($note);
         $reference = $note !== '' ? $note : 'academy-class-cancel:' . $lessonId;
-        $at = gmdate('Y-m-d H:i:s');
-        $key = 'academy-class-cancel:' . $lessonId . ':' . (int) get_current_user_id();
-        $release = array(
-            'expected_schedule_version_id' => $scheduleVersionId,
-            'reason_code' => 'class_cancelled',
-            'evidence_channel' => 'staff_record',
-            'evidence_reference' => $reference,
-            'evidence_at' => $at,
-        );
-        $evidence = array(
-            'reason_code' => $reason,
-            'evidence_channel' => 'staff_record',
-            'evidence_reference' => $reference,
-            'evidence_at' => $at,
-        );
+        $key = 'academy-class-cancel:' . $lessonId . ':' . $scheduleVersionId . ':' . $reason . ':' . hash('sha256', $reference) . ':' . (int) get_current_user_id();
+        $releaseKey = $key . ':release';
+        $releaseDigest = CanonicalLessonScheduleIdempotency::key($releaseKey);
         $repository = new CanonicalLessonScheduleRepository();
-        $repository->begin();
-        try {
-            (new CanonicalLessonScheduleService())->releaseWithinTransaction($lessonId, $release, $key . ':release');
-            $result = (new CanonicalLessonAuthorityService())->cancelWithinTransaction($lessonId, 'authorised', $evidence, $key);
-            $repository->commit();
-        } catch (\Throwable $e) {
-            $repository->rollback();
-            throw $e;
+        $attempt = 0;
+        while (true) {
+            $attempt++;
+            $repository->begin();
+            try {
+                $at = $this->cancellationEvidenceAt($repository, $releaseDigest);
+                $release = array(
+                    'expected_schedule_version_id' => $scheduleVersionId,
+                    'reason_code' => 'class_cancelled',
+                    'evidence_channel' => 'staff_record',
+                    'evidence_reference' => $reference,
+                    'evidence_at' => $at,
+                );
+                $evidence = array(
+                    'reason_code' => $reason,
+                    'evidence_channel' => 'staff_record',
+                    'evidence_reference' => $reference,
+                    'evidence_at' => $at,
+                );
+                (new CanonicalLessonScheduleService())->releaseWithinTransaction($lessonId, $release, $releaseKey);
+                $result = (new CanonicalLessonAuthorityService())->cancelWithinTransaction($lessonId, 'authorised', $evidence, $key);
+                $repository->commit();
+                break;
+            } catch (\Throwable $e) {
+                $repository->rollback();
+                if ($attempt === 1 && $e instanceof IdempotencyConflictException && $this->storedCancellationEvidenceAt($repository, $releaseDigest) !== null) continue;
+                throw $e;
+            }
         }
         return $result + array(
             'message' => 'The class was cancelled. The schedule release, the audit, the attendance evidence, the replacement eligibility and the financial history are preserved.',
         );
+    }
+
+    /** Reuse the durable evidence instant of a committed command so an identical retry stays replay-stable. */
+    private function cancellationEvidenceAt(CanonicalLessonScheduleRepository $repository, string $releaseDigest): string {
+        return $this->storedCancellationEvidenceAt($repository, $releaseDigest) ?? gmdate('Y-m-d H:i:s');
+    }
+
+    private function storedCancellationEvidenceAt(CanonicalLessonScheduleRepository $repository, string $releaseDigest): ?string {
+        $command = $repository->command($releaseDigest);
+        $at = is_object($command) ? (string) ($command->evidence_at ?? '') : '';
+        return preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D', $at) === 1 ? $at : null;
     }
 
     /**

@@ -161,9 +161,9 @@ final class CommercialAuthorityRepository {
         return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}commercial_offers WHERE continuation_case_id=%d ORDER BY id",$caseId))?:array();
     }
     /** Direct (no-intro) offers anchor on the existing canonical Term instead of a continuation case. */
-    public function offersForTerm(int $termId):array{
+    public function offersForTerm(int $termId,bool $lock=false):array{
         global $wpdb;
-        return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}commercial_offers WHERE anchor_term_id=%d ORDER BY id",$termId))?:array();
+        return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}commercial_offers WHERE anchor_term_id=%d ORDER BY id".($lock?' FOR UPDATE':''),$termId))?:array();
     }
     /** Read-only Term/Enrolment facts needed to anchor a direct offer; Term writes stay with Phase L. */
     public function term(int $termId,bool $lock=false):?object{return $this->one("SELECT * FROM {$this->p}terms WHERE id=%d".($lock?' FOR UPDATE':''),$termId);}

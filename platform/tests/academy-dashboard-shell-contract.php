@@ -170,6 +170,7 @@ $require(str_contains($view, 'name="note"') && str_contains($view, 'required max
 $require(str_contains($quick, 'DirectTermContinuationService') && str_contains($quick, 'sendPaymentLink('), 'Create direct renewal must issue the offer and deliver the payment link');
 $require(str_contains($quick, "'dzn_issue_commercial_offers'"), 'Create direct renewal must require the offer capability before sending the payment link');
 $require(str_contains($view, 'name="operation" value="send_direct_payment_link"') && str_contains($controller, 'send_direct_payment_link') && str_contains($controller, 'sendPaymentLink('), 'The Academy enrolment row must offer a guarded Send payment link action');
+$require(str_contains($view, 'name="plan_kind"') && str_contains($view, 'value="two_instalments"'), 'Create direct renewal and the row payment-link action must offer the two-instalment payment plan');
 $require(str_contains($controller, 'idempotency_key') && str_contains($controller, 'wp_safe_redirect'), 'New POST operations must carry an idempotency key and a safe redirect');
 $require(str_contains($quick, 'dzn_manage_canonical_lessons') && str_contains($quick, 'dzn_manage_canonical_lesson_schedules') && str_contains($quick, 'dzn_manage_canonical_terms'), 'The quick actions must check their server-side capabilities');
 $require(str_contains($quick, 'dzn_manage_courses') && str_contains($quick, 'dzn_manage_teaching_eligibility') && str_contains($quick, 'dzn_manage_commercial_catalogue'), 'Create instrument must check its three capabilities');

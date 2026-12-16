@@ -156,7 +156,7 @@ final class EnrolmentDeskController {
                     $termId,
                     (int) get_current_user_id(),
                     array(
-                        'plan_kind' => 'full',
+                        'plan_kind' => sanitize_key( (string) ( $post['plan_kind'] ?? 'full' ) ),
                         'note'      => $note,
                     )
                 );

@@ -942,6 +942,111 @@ dzn_enrolment_assert((string) $wpdb->get_var($wpdb->prepare("SELECT lifecycle_st
 wp_set_current_user(1);
 
 // ---------------------------------------------------------------------------
+// Advance-cancellation reasons remain idempotent after the scheduled start passes.
+// ---------------------------------------------------------------------------
+$e8 = dzn_enrolment_enrolment(8, 8, 'canonical_student_course_v1', 'current', 1);
+$a8 = dzn_enrolment_assignment($e8);
+$t8 = dzn_enrolment_term($e8, 1, 'current', 1);
+$boundaryStart = time() + 5;
+$boundarySlot = dzn_enrolment_slot_from($boundaryStart);
+$boundaryRows = array();
+$boundarySequence = 1;
+foreach (array(
+    array('academy_unavailable', 'boundary-academy-retry'),
+    array('attested_non_delivery', 'boundary-attested-retry'),
+) as $boundaryCase) {
+    list($boundaryReason, $boundaryNote) = $boundaryCase;
+    $boundaryLesson = dzn_enrolment_lesson($t8, $e8, $a8, $boundarySequence++, 'authorised');
+    $boundarySchedule = dzn_enrolment_schedule($boundaryLesson, $e8, $t8, $a8, $boundarySlot, 1, 1, null, null);
+    dzn_enrolment_lifecycle($boundaryLesson, 'authorised', 'canonical_standard_issued', 1, $now);
+    dzn_enrolment_schedule_event($boundaryLesson, 1, 'scheduled', null, $boundarySchedule['id'], $boundarySchedule['created_at']);
+    $first = $commands->cancelClass($boundaryLesson, (int) $boundarySchedule['id'], $boundaryReason, $boundaryNote);
+    dzn_enrolment_assert(empty($first['idempotent']), 'The pre-start ' . $boundaryReason . ' cancellation must be a fresh write');
+    dzn_enrolment_assert((string) $wpdb->get_var($wpdb->prepare("SELECT lifecycle_state FROM {$p}lessons WHERE id=%d", $boundaryLesson)) === 'cancelled', 'The pre-start ' . $boundaryReason . ' cancellation must cancel the lesson');
+    $boundaryRows[] = array($boundaryLesson, (int) $boundarySchedule['id'], $boundaryReason, $boundaryNote);
+}
+while (time() < $boundaryStart) usleep(50000);
+foreach ($boundaryRows as $boundaryRow) {
+    list($boundaryLesson, $boundaryVersion, $boundaryReason, $boundaryNote) = $boundaryRow;
+    $boundaryReplay = $commands->cancelClass($boundaryLesson, $boundaryVersion, $boundaryReason, $boundaryNote);
+    dzn_enrolment_assert(!empty($boundaryReplay['idempotent']), 'A post-start identical retry of ' . $boundaryReason . ' must replay the committed cancellation');
+    dzn_enrolment_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_lifecycle_events WHERE lesson_id=%d AND to_state='cancelled'", $boundaryLesson)) === 1, 'A post-start ' . $boundaryReason . ' replay must not write another cancellation event');
+    dzn_enrolment_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_events WHERE lesson_id=%d AND event_type='released'", $boundaryLesson)) === 1, 'A post-start ' . $boundaryReason . ' replay must not write another release event');
+    dzn_enrolment_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_commands WHERE lesson_id=%d AND operation='schedule_release'", $boundaryLesson)) === 1, 'A post-start ' . $boundaryReason . ' replay must not persist another schedule release command');
+    dzn_enrolment_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_commands WHERE expected_lesson_id=%d AND operation='cancel'", $boundaryLesson)) === 1, 'A post-start ' . $boundaryReason . ' replay must not persist another cancellation command');
+}
+
+// ---------------------------------------------------------------------------
+// Two-connection conflict retry: the second caller reads before the first commits.
+// ---------------------------------------------------------------------------
+$e9 = dzn_enrolment_enrolment(9, 9, 'canonical_student_course_v1', 'current', 1);
+$a9 = dzn_enrolment_assignment($e9);
+$t9 = dzn_enrolment_term($e9, 1, 'current', 1);
+$lConflict = dzn_enrolment_lesson($t9, $e9, $a9, 1, 'authorised');
+$conflictSlot = dzn_enrolment_slot(26, '10:00:00');
+$sConflict = dzn_enrolment_schedule($lConflict, $e9, $t9, $a9, $conflictSlot, 1, 1, null, null);
+dzn_enrolment_lifecycle($lConflict, 'authorised', 'canonical_standard_issued', 1, $now);
+dzn_enrolment_schedule_event($lConflict, 1, 'scheduled', null, $sConflict['id'], $sConflict['created_at']);
+$conflictNote = 'conflict-retry';
+$conflictKey = 'academy-class-cancel:' . $lConflict . ':' . (int) $sConflict['id'] . ':teacher_cancelled:' . hash('sha256', $conflictNote) . ':1';
+$conflictDir = rtrim(sys_get_temp_dir(), '/') . '/dzn-academy-cancel-conflict-' . bin2hex(random_bytes(6));
+dzn_enrolment_assert(mkdir($conflictDir, 0700, true), 'The cancellation conflict directory must be creatable');
+$conflictLocked = $conflictDir . '/locked';
+$conflictStarted = $conflictDir . '/started';
+$conflictErrorFile = $conflictDir . '/child-error';
+$conflictEnv = getenv();
+if (!is_array($conflictEnv)) $conflictEnv = array();
+$conflictEnv = array_merge($conflictEnv, array(
+    'DZN_ACADEMY_CANCEL_HOLD' => 'authority',
+    'DZN_WP_ROOT' => ABSPATH,
+    'DZN_CHILD_LESSON' => (string) $lConflict,
+    'DZN_CHILD_VERSION' => (string) $sConflict['id'],
+    'DZN_CHILD_LOCKED' => $conflictLocked,
+    'DZN_CHILD_STARTED' => $conflictStarted,
+    'DZN_CHILD_ERROR' => $conflictErrorFile,
+    'DZN_CHILD_KEY' => $conflictKey,
+    'DZN_CHILD_REFERENCE' => $conflictNote,
+));
+$conflictChild = proc_open(array(PHP_BINARY, __DIR__ . '/academy-enrolment-cancel-hold.php'), array(
+    1 => array('pipe', 'w'),
+    2 => array('pipe', 'w'),
+), $conflictPipes, null, $conflictEnv);
+dzn_enrolment_assert(is_resource($conflictChild), 'The cancellation conflict child process must start');
+$conflictDeadline = microtime(true) + 20.0;
+while (!is_file($conflictLocked) && microtime(true) < $conflictDeadline) usleep(50000);
+dzn_enrolment_assert(is_file($conflictLocked), 'The cancellation conflict child must hold the canonical locks');
+$lockedSecond = (int) filemtime($conflictLocked);
+while (time() <= $lockedSecond) usleep(50000);
+file_put_contents($conflictStarted, 'started');
+$conflictStartedAt = microtime(true);
+$conflictReplay = null;
+$conflictException = null;
+try {
+    $conflictReplay = $commands->cancelClass($lConflict, (int) $sConflict['id'], 'teacher_cancelled', $conflictNote);
+} catch (Throwable $error) {
+    $conflictException = $error->getMessage();
+}
+$conflictElapsed = microtime(true) - $conflictStartedAt;
+$conflictStdout = stream_get_contents($conflictPipes[1]);
+$conflictStderr = stream_get_contents($conflictPipes[2]);
+fclose($conflictPipes[1]);
+fclose($conflictPipes[2]);
+$conflictExit = proc_close($conflictChild);
+$conflictChildError = is_file($conflictErrorFile) ? trim((string) file_get_contents($conflictErrorFile)) : '';
+@unlink($conflictLocked);
+@unlink($conflictStarted);
+@unlink($conflictErrorFile);
+@rmdir($conflictDir);
+dzn_enrolment_assert($conflictExit === 0 && $conflictChildError === '', 'The conflict child must commit cleanly: ' . $conflictChildError . ' ' . trim($conflictStderr));
+dzn_enrolment_assert($conflictException === null, 'The second caller must resolve the conflict and replay, not refuse: ' . var_export($conflictException, true));
+dzn_enrolment_assert(is_array($conflictReplay) && !empty($conflictReplay['idempotent']), 'The second caller must return an idempotent replay after the first commits');
+dzn_enrolment_assert($conflictElapsed >= 1.5, 'The second caller must reach the contested canonical locks before the first commits, elapsed=' . $conflictElapsed);
+dzn_enrolment_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_lifecycle_events WHERE lesson_id=%d AND to_state='cancelled'", $lConflict)) === 1, 'The two-connection conflict retry must not write another cancellation event');
+dzn_enrolment_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_events WHERE lesson_id=%d AND event_type='released'", $lConflict)) === 1, 'The two-connection conflict retry must not write another release event');
+dzn_enrolment_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_commands WHERE lesson_id=%d AND operation='schedule_release'", $lConflict)) === 1, 'The two-connection conflict retry must persist one schedule release command');
+dzn_enrolment_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_commands WHERE expected_lesson_id=%d AND operation='cancel'", $lConflict)) === 1, 'The two-connection conflict retry must persist one cancellation command');
+
+// ---------------------------------------------------------------------------
 // Reschedule safety: a refused replacement leaves the original occurrence intact.
 // ---------------------------------------------------------------------------
 $beforeVersions = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_versions WHERE lesson_id=%d", $l11));

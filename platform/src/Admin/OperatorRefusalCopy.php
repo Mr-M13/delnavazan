@@ -16,6 +16,7 @@ namespace Delnavazan\Platform\Admin;
 final class OperatorRefusalCopy {
     /** @var array<string,string> code => one sentence naming the control and the next step */
     public const COPY = array(
+        'sms_ir_template_unmapped'                     => 'This SMS event has no approved SMS.ir template, so the message was not sent. Map the event to a reviewed template in SMS.ir readiness before enabling SMS.',
         'reference_count_failed'                     => 'A related lesson count could not be read, so the reset stopped. Nothing was saved; reload the student profile and try again.',
         'request_already_erased'                        => 'This booking request was privacy-erased and cannot be part of a reset.',
         'request_not_closed'                            => 'Close the student\u2019s open booking request before resetting the account.',

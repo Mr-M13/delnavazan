@@ -15,6 +15,7 @@ $readRepo = static fn(string $path): string => (string) file_get_contents($repo 
 $require = static function (bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); };
 
 $view = $read('src/Admin/View/AcademyTabView.php');
+$overview = $read('src/Admin/Controller/AcademyOperationsController.php');
 $controller = $read('src/Admin/Controller/AcademyTabController.php');
 $ledger = $read('src/Core/Application/AcademyTabReadService.php');
 $snapshot = $read('src/Core/Application/AcademySnapshotReadService.php');
@@ -143,7 +144,7 @@ $require($snapshotClass::renewalState('2026-12-13 13:00:00', $now, new DateTimeZ
 $require($snapshotClass::renewalState('2026-12-12 17:00:00', $now, new DateTimeZone('Australia/Brisbane'))['key'] === 'closed', 'A Term past its exact end instant is Closed / overdue');
 $require(str_contains($timezoneUnit, 'Sydney spring-forward gap') && str_contains($timezoneUnit, 'Sydney repeated autumn hour') && str_contains($timezoneUnit, 'New York repeated autumn hour') && str_contains($timezoneUnit, 'March Tehran must stay on +03:30') && str_contains($timezoneUnit, 'September Tehran must keep the same +03:30 offset'), 'The timezone JS unit must cover Brisbane/Tehran and DST gap/fold boundaries');
 $require(str_contains($unit, 'DST calendar arithmetic') && str_contains($unit, 'Sydney DST-week calendar day count must be 8') && str_contains($unit, 'A saved DST zone policy must be honoured'), 'The PHP unit harness must cover DST calendar arithmetic and policy warnings');
-$require(!str_contains($view, "'Brisbane calendar day'") && str_contains($view, "\$academyClockZone . ' calendar day'"), 'The snapshot Today label must show the saved Academy zone, not a hardcoded Brisbane label when the policy differs');
+$require(!str_contains($overview, "'Brisbane calendar day'") && str_contains($overview, "\$academyClockZone . ' calendar day'"), 'The snapshot Today label must show the saved Academy zone, not a hardcoded Brisbane label when the policy differs');
 $require(str_contains($snapshot, 'The saved Academy timezone policy is missing or invalid') && str_contains($snapshot, "', not ' . self::EXPECTED_ACADEMY_ZONE"), 'An unrecorded or non-Brisbane policy must remain an explicit warning');
 
 // ---------------------------------------------------------------------------

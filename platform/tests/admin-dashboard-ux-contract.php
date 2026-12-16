@@ -35,19 +35,28 @@ $contains($dashboard, array(
     "AcademyDashboardScreen::shows('coverage')",
     'AcademyCoverageController::renderAtlas',
 ), 'The Overview must expose only its attention inbox and the coverage clock.');
-// The attention inbox opens with the consolidated academy-status glance drawn from the read service.
+// The attention inbox opens with the Academy snapshot moved from the Academy tab: live
+// introduction and term metrics drawn from the capability-gated snapshot read service.
 $contains($dashboard, array(
     'snapshotBand',
-    'Academy at a glance',
+    'Academy snapshot',
+    'AcademySnapshotReadService',
     'dzn-snapshot-band',
+    'dzn-academy-snapshot__card--intro',
+    'dzn-academy-snapshot__card--terms',
     'dzn-kpi-grid',
-    'dzn-kpi__value',
     'dzn-kpi--restricted',
-    "'key' => 'exceptions'",
-    "'key' => 'onboarding'",
-    "\$summary['counts']",
-), 'The attention inbox must open with the academy-status glance drawn from the read service.');
-$contains($css, array('.dzn-snapshot-band', '.dzn-kpi-grid', '.dzn-kpi', '.dzn-kpi--restricted'), 'The academy-status glance needs its KPI band styling.');
+    'dzn-academy-metric__unavailable',
+    'Unavailable',
+    'dzn-academy-snapshot__health',
+    'Active Intros',
+    'Active Terms',
+    'Scheduled Classes',
+    'Conversion rate',
+    "\$snapshot['intros']",
+    "\$snapshot['terms']",
+), 'The attention inbox must open with the Academy snapshot drawn from the snapshot read service.');
+$contains($css, array('.dzn-snapshot-band', '.dzn-kpi-grid', '.dzn-kpi', '.dzn-kpi--restricted', '.dzn-academy-snapshot'), 'The Academy snapshot needs its KPI band styling.');
 $expect(!str_contains($dashboard, 'wp_add_dashboard_widget'), 'The Overview must not register a WordPress dashboard widget.');
 $overviewRender = substr($dashboard, strpos($dashboard, 'public static function screen()'), strpos($dashboard, 'private static function pendingActions') - strpos($dashboard, 'public static function screen()'));
 foreach (array(

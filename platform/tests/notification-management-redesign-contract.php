@@ -15,7 +15,7 @@ $fail = static function (string $name, bool $ok): void {
 
 $fail('primary notification tab exists', str_contains($shell, "'notifications' => ['Notifications'"));
 $fail('notifications is not a Settings section', !str_contains($shell, "'notifications' => ['Notifications', ['dzn-notifications'"));
-$fail('a single workspace groups notifications by task into cards', str_contains($controller, 'dzn-notif-grid-cards') && str_contains($controller, "array('website','email','whatsapp','sms')") && str_contains($controller, 'NotificationCatalogue::TASKS'));
+$fail('a single workspace groups notifications by recipient into cards', str_contains($controller, 'dzn-notif-grid-cards') && str_contains($controller, "array('website','email','whatsapp','sms')") && str_contains($controller, 'grouped by recipient: Student, Teacher and Admin') && str_contains($controller, "'student'=>'Student','teacher'=>'Teacher','admin'=>'Admin'") && str_contains($controller, 'dzn-notif-recipient'));
 $fail('search includes copy', str_contains($controller, '$library->activeCopy') && str_contains($controller, 'name="search"'));
 $fail('compact filters', str_contains($controller, 'name="category"') && str_contains($controller, 'name="recipient"') && str_contains($controller, 'name="channel"') && str_contains($controller, 'name="status"'));
 $fail('effective state fails closed', str_contains($controller, 'effectiveChannelState') && str_contains($controller, 'missing_provider') && str_contains($controller, 'missing_template'));

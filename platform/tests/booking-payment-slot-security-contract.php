@@ -47,13 +47,11 @@ $contains($payment, array(
     'retireOverlappingOffers(',
     "'slot_taken_after_payment'",
     "'payment_slot_conflict'",
-    'notifyUnreconciledPayment(',
-    "'booking.payment_unreconciled.admin'",
     "'intro_payment_unreconciled'",
     "'intro_payment_state_conflict'",
 ), 'Payment settlement must recheck the slot, fail the confirmation on conflict and open coordination.');
-$expect(str_contains($payment, '$unreconciled = $obligation;'), 'A verified payment captured after the obligation closed must set the finance-alert path.');
-$expect(str_contains($payment, '$unreconciled !== null') && str_contains($payment, '(string) $existing->reason_code === \'intro_payment_state_conflict\''), 'The captured-payment alert must fire on first settlement and on an idempotent webhook retry.');
+$expect(!str_contains($payment, 'notifyUnreconciledPayment') && !str_contains($payment, 'booking.payment_unreconciled.admin'), 'The captured-payment path must not emit the removed notification-catalogue event.');
+$expect(str_contains($payment, "if ((string) \$existing->result_state === 'rejected')") && str_contains($payment, "if (\$resultState === 'rejected') \$this->recordRejectedProviderEvent"), 'The internal financial exception must be recorded on first settlement and on an idempotent webhook retry.');
 $expect(!preg_match('/slot_taken_after_payment.*STATE_REFUNDED/s', $payment), 'A lost payment race must keep the obligation paid as a credit, never refund it.');
 $contains($payment, array('public static function paymentDueAt', 'PAYMENT_DEADLINE_SECONDS', "'payment_due_at' => \$paymentDueAt"), 'Every obligation must be created with min(created_at + 7 days, class start).');
 $contains($repo, array('payment_due_at<=%s', 'state=\'pending\''), 'The expiry pass must select only past-due pending obligations.');
@@ -65,10 +63,10 @@ $contains($plugin, array('IntroPaymentExpiryWorker::register()'), 'The expiry wo
 $contains($migration, array('080_intro_payment_expiry', 'payment_due_at datetime NULL', 'verify_intro_payment_expiry_schema'), 'The deadline column must be migrated and verified.');
 $contains($migration, array("WHERE state='pending' AND payment_due_at IS NULL"), 'Pre-migration pending obligations must be backfilled, never left without a deadline.');
 
-// 5. The surviving finance event is wired. The retired slot-conflict and deadline-lapse
-//    notices must not be queued or advertised again.
-$expect(str_contains($catalogue, "self::event('booking.payment_unreconciled.admin'"), 'The catalogue must define booking.payment_unreconciled.admin.');
-$contains($catalogue, array('پس از بسته‌شدن تعهد', 'payment recorded after obligation closed'), 'The closure event must carry Persian and English copy.');
+// 5. Internal finance exception detection remains, while the retired catalogue notices must
+//    never be queued or advertised again.
+$expect(!str_contains($catalogue, "self::event('booking.payment_unreconciled.admin'"), 'The removed Intro Payment Captured After Closure event must not remain in the catalogue.');
+$expect(!str_contains($catalogue, 'Intro Payment Captured After Closure') && !str_contains($catalogue, 'payment recorded after obligation closed'), 'The removed closure event copy must not remain in the catalogue.');
 foreach (array('booking.payment_lapsed.student','booking.payment_lapsed.teacher','booking.payment_conflict.student','booking.payment_conflict.admin') as $retiredEvent) {
     $expect(!str_contains($catalogue, "self::event('" . $retiredEvent . "'"), 'The retired intro notice must not return: ' . $retiredEvent . '.');
 }

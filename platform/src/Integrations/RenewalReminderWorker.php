@@ -12,6 +12,8 @@ use Delnavazan\Platform\Integrations\Notifications\NotificationCatalogue;
 use Delnavazan\Platform\Integrations\Notifications\NotificationChannelPolicy;
 use Delnavazan\Platform\Integrations\Notifications\NotificationCopyResolver;
 use Delnavazan\Platform\Integrations\Notifications\PhoneNumberNormalizer;
+use Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleCutoverService;
+use Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleEventPublisher;
 
 /**
  * Date-authoritative Term renewal reminders at 14, 7 and 0 days before the Term end.
@@ -106,6 +108,11 @@ final class RenewalReminderWorker {
                 $interval=self::intervalForTerm((string)($row->term_end_utc??''),(string)($row->timezone??''));
                 if($interval===null){$result['skipped']++;continue;}
                 $eventKey=$interval['event_key'];
+                if(class_exists(NotificationRuleCutoverService::class)&&NotificationRuleCutoverService::legacyGuard($eventKey)){
+                    self::publishRuleEvent($eventKey,$row);
+                    $result['skipped']++;
+                    continue;
+                }
                 if(self::alreadyRecorded($eventKey,(int)$row->term_id)){$result['skipped']++;continue;}
                 if(!OperationalNotificationReceipt::claim($eventKey,(int)$row->term_id,'student','all')){$result['skipped']++;continue;}
                 $variables=self::variables($row,$interval['event_key']);
@@ -156,6 +163,24 @@ final class RenewalReminderWorker {
             $eventKey,self::SOURCE_KIND,$termId
         ));
         return $value!==null&&$value!==false;
+    }
+
+    /** Rule-engine publication when the engine owns this event; the engine dedupes by outbox key. */
+    private static function publishRuleEvent(string $eventKey, object $row): void {
+        try {
+            $variables = self::variables($row, $eventKey);
+            NotificationRuleEventPublisher::dispatch($eventKey, 'renewal_term', (int) $row->term_id, array(
+                'student_id' => (int) ($row->student_id ?? 0),
+                'term_end_at' => (string) ($row->term_end_utc ?? ''),
+                'course' => (string) $variables['course'],
+                'name' => (string) $variables['name'],
+                'term_end_date' => (string) $variables['term_end_date'],
+                'payment_url' => (string) $variables['payment_url'],
+                'portal_url' => home_url('/student-portal/'),
+            ), 'renewal_reminder:' . (int) $row->term_id . ':' . $eventKey);
+        } catch (\Throwable $error) {
+            do_action('dzn_renewal_reminder_failed', (int) ($row->term_id ?? 0), get_class($error), (string) $error->getMessage());
+        }
     }
 
     private static function variables(object $row,string $eventKey):array{

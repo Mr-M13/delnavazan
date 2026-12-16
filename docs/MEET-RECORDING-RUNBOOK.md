@@ -2,8 +2,46 @@
 
 This runbook covers Google Meet recordings for Delnavazan classrooms. Recordings are owned by the
 organizer account (`classroom@delnavazan.com` by default), are written to that account's Google
-Drive, and are verified read-only by the platform. Delnavazan never starts a second recorder and
-never moves or deletes recording files.
+Drive, and are verified by the platform. Delnavazan never starts a second recorder. The organizer
+OAuth grant includes `https://www.googleapis.com/auth/drive` solely so the background retention
+worker can rename, archive and delete the organizer's own recordings under the privacy and
+integrity rules below; after deploying this change, reconnect Settings → Integrations → Google
+Workspace once so the new scope is granted.
+
+## Recording retention, naming and Mbox archive
+
+The five-minute Google Meet worker runs `MeetRecordingRetentionService` after reconciliation:
+
+- **Short recordings (< 5 minutes)** are removed from the organizer's Drive only after the artifact
+  has ended, its duration is positively known to be under 300 seconds, its visibility is verified
+  private with the organizer as the only permission, no legal hold is active, and the Drive owner
+  and delete capability are confirmed. Every decision is written to the append-only processing
+  events before the delete call; failures keep the original and retry with bounded backoff.
+- **Processed lesson recordings (>= 5 minutes)** are named
+  `Instrument – Term Number – Lesson Number` (for example `Piano – 1 – 3.mp4`) from the canonical
+  instrument, term sequence and lesson sequence. Recordings without a complete canonical naming
+  context are marked for review and left untouched.
+- Meet spaces enable `artifactConfig.transcriptionConfig.autoTranscriptionGeneration` alongside
+  recording, so Google generates transcripts. The worker retrieves them through the official Meet
+  API (`conferenceRecords.transcripts` and transcript entries) within the existing Meet scopes.
+- Relevant metadata, tags and a searchable index (instrument, term, lesson, course, duration,
+  privacy, consent eligibility, research opt-in flag and transcript summary/text) are generated for
+  future processing. Research eligibility remains opt-in and false by default.
+- The processed video, transcript, metadata/index and a SHA-256 manifest are uploaded atomically to
+  the mounted Mbox under the relevant instrument folder:
+  `/mnt/mbox/DelnavazanRecordings/meet-recordings/<instrument>/term-<n>/lesson-<n>/<recording-uid>/`.
+  The mount marker `/mnt/mbox/.delnavazan-mount` must exist; unavailable or read-only storage fails
+  closed and the original Drive recording stays pending.
+- **Upload integrity is verified twice** (byte length and SHA-256 against the source download and
+  Drive metadata) and persisted in the append-only archive confirmation table before the original
+  Drive file is deleted. A failed verification, privacy/permission change, concurrent rename or
+  legal hold leaves the original untouched. After verified deletion, authorised playback streams
+  from the Mbox copy through the same access decision and range-safe media headers.
+- Student recording policy is unchanged (classes are recorded by default; historical declines stay
+  in the decision ledger) and research export stays closed. Student/Teacher playback still requires
+  ownership, current consent, verified-private privacy and verified playback; administrators see
+  metadata only; compliance access requires a capability and documented reason. Pipeline failures
+  and transcript delays raise administrator alerts and never widen access.
 
 ## How recording is configured
 
@@ -154,8 +192,10 @@ What can and cannot be done about it:
 ## Owner-side verification (Google admin)
 
 1. **Drive storage** — open Drive as the organizer account (`classroom@delnavazan.com`) and check
-   the storage page (Settings → Storage). Every class adds a recording; nothing deletes them
-   automatically. Move or export older files to free quota. Check the organization storage quota in
+   the storage page (Settings → Storage). Recordings shorter than five minutes are removed by the
+   retention policy, and processed recordings move to Mbox before the Drive original is deleted;
+   if the retention alerts show failures, check the Mbox mount and Drive permission scope first.
+   Check the organization storage quota in
    the Workspace Admin console (Storage) as well: a full organization quota blocks recordings even
    when the personal quota has room.
 2. **Workspace edition** — recording requires Business Standard/Plus, Enterprise, Essentials,

@@ -658,7 +658,7 @@ final class Migrator {
 		if ( in_array( '090_finance_cashbook_automation', $completed, true ) ) { self::verify_finance_cashbook_automation_schema(); }
 		if ( in_array( '091_whatsapp_booking_groups', $completed, true ) ) { self::verify_whatsapp_booking_groups_schema(); }
 		if ( in_array( '092_canonical_continuation_five_week_window', $completed, true ) ) { self::verify_canonical_continuation_five_week_window(); }
-		if ( (string) get_option( self::OPTION ) === (string) DZN_PLATFORM_SCHEMA_VERSION && in_array( '043_booking_teacher_response', $completed, true ) && in_array( '044_booking_notification_recovery', $completed, true ) && in_array( '045_renewal_cycle_automatic_charge_at', $completed, true ) && in_array( '046_google_oauth_openid_subject', $completed, true ) && in_array( '047_stripe_canonical_account_reference', $completed, true ) && in_array( '048_post_intro_enrolment_automation', $completed, true ) && in_array( '049_finance_administration', $completed, true ) && in_array( '050_intro_payment_authority', $completed, true ) && in_array( '051_teacher_rate_origin', $completed, true ) && in_array( '052_payment_plan_choice', $completed, true ) && in_array( '054_lesson_reschedule_authority', $completed, true ) && in_array( '055_recording_decision_authority', $completed, true ) && in_array( '056_notification_management', $completed, true ) && in_array( '057_telnyx_provider_events', $completed, true ) && in_array( '058_golden_hour_pay_snapshot_details', $completed, true ) && in_array( '059_golden_hour_iran_global', $completed, true ) && in_array( '060_manual_refund_reservations', $completed, true ) && in_array( '061_statement_email_outbox', $completed, true ) && in_array( '062_statement_batch_runs', $completed, true ) && in_array( '063_finance_notification_outbox', $completed, true ) && in_array( '064_teacher_induction_progress', $completed, true ) && in_array( '065_confirmed_intro_cancellation', $completed, true ) && in_array( '066_consent_lifecycle_authority', $completed, true ) && in_array( '067_recording_archive_authority', $completed, true ) && in_array( '068_google_meet_classroom_authority', $completed, true ) && in_array( '069_booking_allocation', $completed, true ) && in_array( '070_stripe_live_mode', $completed, true ) && in_array( '071_post_intro_feedback', $completed, true ) && in_array( '072_intro_recurring_slot_override', $completed, true ) && in_array( '073_teacher_lesson_notes', $completed, true ) && in_array( '074_god_mode_super_tester', $completed, true ) && in_array( '075_teacher_booking_declines', $completed, true ) && in_array( '076_instrument_aware_availability', $completed, true ) && in_array( '077_notification_manual_send', $completed, true ) && in_array( '078_people_directory_contacts', $completed, true ) && in_array( '079_telnyx_template_text', $completed, true ) && in_array( '080_intro_payment_expiry', $completed, true ) && in_array( '081_teacher_booking_priorities', $completed, true ) && in_array( '082_booking_reoffer_lift', $completed, true ) && in_array( '083_telnyx_receipt_evidence', $completed, true ) && in_array( '084_telnyx_correlation_scope', $completed, true ) && in_array( '085_teacher_statement_disbursements', $completed, true ) && in_array( '086_intro_payment_reconciliation', $completed, true ) && in_array( '087_finance_exception_dedupe', $completed, true ) && in_array( '088_golden_hour_window_definition_repair', $completed, true ) && in_array( '089_test_mode_settlement_marker', $completed, true ) && in_array( '090_finance_cashbook_automation', $completed, true ) && in_array( '091_whatsapp_booking_groups', $completed, true ) && in_array( '092_canonical_continuation_five_week_window', $completed, true ) && in_array( '093_teacher_principal_role_backfill', $completed, true ) && in_array( '094_direct_term_renewal_authority', $completed, true ) && in_array( '095_direct_enrolment_authority', $completed, true ) && in_array( '096_direct_term_activation', $completed, true ) && in_array( '097_meet_conference_occurrence_binding', $completed, true ) && in_array( '098_post_intro_slot_conflict', $completed, true ) && in_array( '099_booking_waiting_list', $completed, true ) && in_array( '099_post_intro_recovery_diagnostics', $completed, true ) && in_array( '100_portal_notification_buttons', $completed, true ) && in_array( '101_configuration_centre', $completed, true ) && ! self::booking_reoffer_lift_needs_repair() ) { self::verify_current_schema(); self::ensure_capabilities(); return; }
+		if ( (string) get_option( self::OPTION ) === (string) DZN_PLATFORM_SCHEMA_VERSION && in_array( '043_booking_teacher_response', $completed, true ) && in_array( '044_booking_notification_recovery', $completed, true ) && in_array( '045_renewal_cycle_automatic_charge_at', $completed, true ) && in_array( '046_google_oauth_openid_subject', $completed, true ) && in_array( '047_stripe_canonical_account_reference', $completed, true ) && in_array( '048_post_intro_enrolment_automation', $completed, true ) && in_array( '049_finance_administration', $completed, true ) && in_array( '050_intro_payment_authority', $completed, true ) && in_array( '051_teacher_rate_origin', $completed, true ) && in_array( '052_payment_plan_choice', $completed, true ) && in_array( '054_lesson_reschedule_authority', $completed, true ) && in_array( '055_recording_decision_authority', $completed, true ) && in_array( '056_notification_management', $completed, true ) && in_array( '057_telnyx_provider_events', $completed, true ) && in_array( '058_golden_hour_pay_snapshot_details', $completed, true ) && in_array( '059_golden_hour_iran_global', $completed, true ) && in_array( '060_manual_refund_reservations', $completed, true ) && in_array( '061_statement_email_outbox', $completed, true ) && in_array( '062_statement_batch_runs', $completed, true ) && in_array( '063_finance_notification_outbox', $completed, true ) && in_array( '064_teacher_induction_progress', $completed, true ) && in_array( '065_confirmed_intro_cancellation', $completed, true ) && in_array( '066_consent_lifecycle_authority', $completed, true ) && in_array( '067_recording_archive_authority', $completed, true ) && in_array( '068_google_meet_classroom_authority', $completed, true ) && in_array( '069_booking_allocation', $completed, true ) && in_array( '070_stripe_live_mode', $completed, true ) && in_array( '071_post_intro_feedback', $completed, true ) && in_array( '072_intro_recurring_slot_override', $completed, true ) && in_array( '073_teacher_lesson_notes', $completed, true ) && in_array( '074_god_mode_super_tester', $completed, true ) && in_array( '075_teacher_booking_declines', $completed, true ) && in_array( '076_instrument_aware_availability', $completed, true ) && in_array( '077_notification_manual_send', $completed, true ) && in_array( '078_people_directory_contacts', $completed, true ) && in_array( '079_telnyx_template_text', $completed, true ) && in_array( '080_intro_payment_expiry', $completed, true ) && in_array( '081_teacher_booking_priorities', $completed, true ) && in_array( '082_booking_reoffer_lift', $completed, true ) && in_array( '083_telnyx_receipt_evidence', $completed, true ) && in_array( '084_telnyx_correlation_scope', $completed, true ) && in_array( '085_teacher_statement_disbursements', $completed, true ) && in_array( '086_intro_payment_reconciliation', $completed, true ) && in_array( '087_finance_exception_dedupe', $completed, true ) && in_array( '088_golden_hour_window_definition_repair', $completed, true ) && in_array( '089_test_mode_settlement_marker', $completed, true ) && in_array( '090_finance_cashbook_automation', $completed, true ) && in_array( '091_whatsapp_booking_groups', $completed, true ) && in_array( '092_canonical_continuation_five_week_window', $completed, true ) && in_array( '093_teacher_principal_role_backfill', $completed, true ) && in_array( '094_direct_term_renewal_authority', $completed, true ) && in_array( '095_direct_enrolment_authority', $completed, true ) && in_array( '096_direct_term_activation', $completed, true ) && in_array( '097_meet_conference_occurrence_binding', $completed, true ) && in_array( '098_post_intro_slot_conflict', $completed, true ) && in_array( '099_booking_waiting_list', $completed, true ) && in_array( '099_post_intro_recovery_diagnostics', $completed, true ) && in_array( '100_portal_notification_buttons', $completed, true ) && in_array( '101_configuration_centre', $completed, true ) && in_array( '102_meet_recording_retention', $completed, true ) && in_array( '103_notification_rule_engine', $completed, true ) && ! self::booking_reoffer_lift_needs_repair() ) { self::verify_current_schema(); self::ensure_capabilities(); return; }
 		self::ensure_capabilities();
 		$token = wp_generate_uuid4(); $lock = get_option( self::LOCK );
 		if ( $lock && isset( $lock['at'] ) && time() - (int) $lock['at'] >= 900 ) { delete_option( self::LOCK ); }
@@ -927,7 +927,15 @@ final class Migrator {
 				self::install_configuration_centre();self::verify_configuration_centre_schema();
 				$done[]='101_configuration_centre';update_option(self::COMPLETED,$done,false);
 			}
-			self::verify_teacher_rate_origin_schema();self::verify_intro_payment_authority_schema();self::verify_finance_administration_schema();self::verify_post_intro_enrolment_automation_schema();self::verify_payment_plan_choice_schema();self::verify_stripe_canonical_account_reference();self::verify_booking_teacher_response_schema();self::verify_google_oauth_scope_policy();self::verify_renewal_recurring_enrolment_schema();self::verify_lesson_reschedule_authority_schema();self::verify_recording_decision_authority_schema();self::verify_notification_management_schema();self::verify_telnyx_provider_events_schema();self::verify_telnyx_template_text_schema();self::verify_golden_hour_pay_snapshot_details_schema();self::verify_golden_hour_iran_global_schema();self::verify_test_mode_settlement_marker_schema();self::verify_manual_refund_reservations_schema();self::verify_statement_email_outbox_schema();self::verify_statement_batch_runs_schema();self::verify_finance_notification_outbox_schema();self::verify_teacher_induction_progress_schema();self::verify_confirmed_intro_cancellation_schema();self::verify_recording_archive_authority_schema();self::verify_google_meet_classroom_authority_schema();self::verify_booking_allocation_schema();self::verify_stripe_live_mode_schema();self::verify_post_intro_feedback_schema();self::verify_intro_recurring_slot_override_schema();self::verify_teacher_lesson_notes_schema();self::verify_god_mode_super_tester_schema();self::verify_teacher_booking_declines_schema();self::verify_notification_manual_send_schema();self::verify_people_directory_contacts_schema();self::verify_booking_reoffer_lift_schema();self::verify_telnyx_receipt_evidence_schema();self::verify_telnyx_correlation_scope_schema();self::verify_teacher_statement_disbursements_schema();self::verify_intro_payment_reconciliation_schema();self::verify_finance_exception_dedupe_schema();self::verify_finance_cashbook_automation_schema();self::verify_whatsapp_booking_groups_schema();self::verify_direct_term_renewal_authority_schema();self::verify_direct_enrolment_authority_schema();self::verify_direct_term_activation_schema();self::verify_meet_conference_occurrence_binding();self::verify_post_intro_slot_conflict();self::verify_booking_waiting_list_schema();self::verify_post_intro_recovery_diagnostics();self::verify_configuration_centre_schema();update_option(self::OPTION,DZN_PLATFORM_SCHEMA_VERSION,false);
+			if(!in_array('102_meet_recording_retention',$done,true)){
+				self::install_meet_recording_retention();self::verify_meet_recording_retention_schema();
+				$done[]='102_meet_recording_retention';update_option(self::COMPLETED,$done,false);
+			}
+			if(!in_array('103_notification_rule_engine',$done,true)){
+				self::install_notification_rule_engine();self::verify_notification_rule_engine();
+				$done[]='103_notification_rule_engine';update_option(self::COMPLETED,$done,false);
+			}
+			self::verify_teacher_rate_origin_schema();self::verify_intro_payment_authority_schema();self::verify_finance_administration_schema();self::verify_post_intro_enrolment_automation_schema();self::verify_payment_plan_choice_schema();self::verify_stripe_canonical_account_reference();self::verify_booking_teacher_response_schema();self::verify_google_oauth_scope_policy();self::verify_renewal_recurring_enrolment_schema();self::verify_lesson_reschedule_authority_schema();self::verify_recording_decision_authority_schema();self::verify_notification_management_schema();self::verify_telnyx_provider_events_schema();self::verify_telnyx_template_text_schema();self::verify_golden_hour_pay_snapshot_details_schema();self::verify_golden_hour_iran_global_schema();self::verify_test_mode_settlement_marker_schema();self::verify_manual_refund_reservations_schema();self::verify_statement_email_outbox_schema();self::verify_statement_batch_runs_schema();self::verify_finance_notification_outbox_schema();self::verify_teacher_induction_progress_schema();self::verify_confirmed_intro_cancellation_schema();self::verify_recording_archive_authority_schema();self::verify_google_meet_classroom_authority_schema();self::verify_booking_allocation_schema();self::verify_stripe_live_mode_schema();self::verify_post_intro_feedback_schema();self::verify_intro_recurring_slot_override_schema();self::verify_teacher_lesson_notes_schema();self::verify_god_mode_super_tester_schema();self::verify_teacher_booking_declines_schema();self::verify_notification_manual_send_schema();self::verify_people_directory_contacts_schema();self::verify_booking_reoffer_lift_schema();self::verify_telnyx_receipt_evidence_schema();self::verify_telnyx_correlation_scope_schema();self::verify_teacher_statement_disbursements_schema();self::verify_intro_payment_reconciliation_schema();self::verify_finance_exception_dedupe_schema();self::verify_finance_cashbook_automation_schema();self::verify_whatsapp_booking_groups_schema();self::verify_direct_term_renewal_authority_schema();self::verify_direct_enrolment_authority_schema();self::verify_direct_term_activation_schema();self::verify_meet_conference_occurrence_binding();self::verify_post_intro_slot_conflict();self::verify_booking_waiting_list_schema();self::verify_post_intro_recovery_diagnostics();self::verify_configuration_centre_schema();self::verify_meet_recording_retention_schema();self::verify_notification_rule_engine();update_option(self::OPTION,DZN_PLATFORM_SCHEMA_VERSION,false);
 		} finally { $current = get_option( self::LOCK ); if ( is_array( $current ) && ( $current['token'] ?? '' ) === $token ) { delete_option( self::LOCK ); } }
 	}
 	/**
@@ -1732,11 +1740,13 @@ final class Migrator {
 		$required[] = '099_post_intro_recovery_diagnostics';
 		$required[] = '100_portal_notification_buttons';
 		$required[] = '101_configuration_centre';
+		$required[] = '102_meet_recording_retention';
+		$required[] = '103_notification_rule_engine';
 
 		$completed = (array) get_option( self::COMPLETED, array() );
 		foreach ( $required as $migration ) if ( ! in_array( $migration, $completed, true ) ) throw new \RuntimeException( 'Migration verification failed: completed migration ' . $migration );
 		self::verify_portal_notification_buttons();
-		self::verify_schema(); self::verify_instrument_aware_availability(); self::verify_principal_invitation_schema(); self::verify_delivery_preparation_schema(); self::verify_teaching_eligibility_schema(); self::verify_teacher_availability_schema(); self::verify_booking_request_schema(); self::verify_booking_request_intake_privacy_schema(); self::verify_coordination_candidate_schema(); self::verify_teacher_availability_assent_schema(); self::verify_proposal_schema(); self::verify_provisional_acceptance_schema(); self::verify_student_identity_acceptance_authority_schema(); self::verify_final_acceptance_arrangement_schema(); self::verify_canonical_enrolment_schema(); self::verify_enrolment_conversion_schema(); self::verify_teacher_assignment_schema(); self::verify_canonical_term_schema(); self::verify_canonical_term_authority_schema(); self::verify_canonical_enrolment_lifecycle_authority_schema(); self::verify_canonical_lesson_authority_schema(); self::verify_canonical_lesson_schedule_authority_schema(); self::verify_canonical_lesson_delivery_authority_schema(); self::verify_canonical_attendance_intake_schema(); self::verify_canonical_continuation_schema(); self::verify_commercial_purchase_schema(); self::verify_renewal_recurring_enrolment_schema(); self::verify_google_calendar_meet_provider_integration_schema(); self::verify_payment_execution_schema(); self::verify_payment_event_decision_claim_schema(); self::verify_finance_payability_rate_statement_schema(); self::verify_portal_facing_services_schema(); self::verify_notification_communications_schema(); self::verify_notification_manual_send_schema(); self::verify_core_dataset_technical_prerequisites_schema(); self::verify_teacher_onboarding_lifecycle_schema(); self::verify_provider_reference_vault_schema(); self::verify_checkout_session_authority_schema(); self::verify_student_account_claim_invitation_schema(); self::verify_operational_cashbook_schema(); self::verify_finance_administration_schema(); self::verify_intro_payment_authority_schema(); self::verify_teacher_rate_origin_schema(); self::verify_payment_secret_cipher_version_width(); self::verify_notification_cipher_version_width(); self::verify_teacher_principal_projection(); self::verify_booking_teacher_delivery_schema(); self::verify_booking_teacher_response_schema(); self::verify_google_oauth_scope_policy(); self::verify_stripe_canonical_account_reference(); self::verify_post_intro_enrolment_automation_schema(); self::verify_payment_plan_choice_schema(); self::verify_lesson_reschedule_authority_schema(); self::verify_notification_management_schema(); self::verify_telnyx_provider_events_schema(); self::verify_telnyx_template_text_schema(); self::verify_golden_hour_pay_snapshot_details_schema(); self::verify_golden_hour_iran_global_schema();self::verify_test_mode_settlement_marker_schema();self::verify_manual_refund_reservations_schema(); self::verify_statement_email_outbox_schema(); self::verify_statement_batch_runs_schema(); self::verify_finance_notification_outbox_schema(); self::verify_teacher_induction_progress_schema(); self::verify_consent_lifecycle_authority_schema(); self::verify_recording_archive_authority_schema(); self::verify_google_meet_classroom_authority_schema(); self::verify_stripe_live_mode_schema(); self::verify_post_intro_feedback_schema(); self::verify_intro_recurring_slot_override_schema(); self::verify_teacher_lesson_notes_schema(); self::verify_god_mode_super_tester_schema(); self::verify_teacher_booking_declines_schema();self::verify_people_directory_contacts_schema();self::verify_intro_payment_expiry_schema();self::verify_teacher_booking_priorities_schema();self::verify_booking_reoffer_lift_schema();self::verify_telnyx_receipt_evidence_schema();self::verify_telnyx_correlation_scope_schema();self::verify_teacher_statement_disbursements_schema();self::verify_intro_payment_reconciliation_schema();self::verify_finance_exception_dedupe_schema();self::verify_finance_cashbook_automation_schema();self::verify_whatsapp_booking_groups_schema();self::verify_canonical_continuation_five_week_window();self::verify_booking_waiting_list_schema();self::verify_post_intro_recovery_diagnostics();self::verify_configuration_centre_schema();	}
+		self::verify_schema(); self::verify_instrument_aware_availability(); self::verify_principal_invitation_schema(); self::verify_delivery_preparation_schema(); self::verify_teaching_eligibility_schema(); self::verify_teacher_availability_schema(); self::verify_booking_request_schema(); self::verify_booking_request_intake_privacy_schema(); self::verify_coordination_candidate_schema(); self::verify_teacher_availability_assent_schema(); self::verify_proposal_schema(); self::verify_provisional_acceptance_schema(); self::verify_student_identity_acceptance_authority_schema(); self::verify_final_acceptance_arrangement_schema(); self::verify_canonical_enrolment_schema(); self::verify_enrolment_conversion_schema(); self::verify_teacher_assignment_schema(); self::verify_canonical_term_schema(); self::verify_canonical_term_authority_schema(); self::verify_canonical_enrolment_lifecycle_authority_schema(); self::verify_canonical_lesson_authority_schema(); self::verify_canonical_lesson_schedule_authority_schema(); self::verify_canonical_lesson_delivery_authority_schema(); self::verify_canonical_attendance_intake_schema(); self::verify_canonical_continuation_schema(); self::verify_commercial_purchase_schema(); self::verify_renewal_recurring_enrolment_schema(); self::verify_google_calendar_meet_provider_integration_schema(); self::verify_payment_execution_schema(); self::verify_payment_event_decision_claim_schema(); self::verify_finance_payability_rate_statement_schema(); self::verify_portal_facing_services_schema(); self::verify_notification_communications_schema(); self::verify_notification_manual_send_schema(); self::verify_core_dataset_technical_prerequisites_schema(); self::verify_teacher_onboarding_lifecycle_schema(); self::verify_provider_reference_vault_schema(); self::verify_checkout_session_authority_schema(); self::verify_student_account_claim_invitation_schema(); self::verify_operational_cashbook_schema(); self::verify_finance_administration_schema(); self::verify_intro_payment_authority_schema(); self::verify_teacher_rate_origin_schema(); self::verify_payment_secret_cipher_version_width(); self::verify_notification_cipher_version_width(); self::verify_teacher_principal_projection(); self::verify_booking_teacher_delivery_schema(); self::verify_booking_teacher_response_schema(); self::verify_google_oauth_scope_policy(); self::verify_stripe_canonical_account_reference(); self::verify_post_intro_enrolment_automation_schema(); self::verify_payment_plan_choice_schema(); self::verify_lesson_reschedule_authority_schema(); self::verify_notification_management_schema(); self::verify_telnyx_provider_events_schema(); self::verify_telnyx_template_text_schema(); self::verify_golden_hour_pay_snapshot_details_schema(); self::verify_golden_hour_iran_global_schema();self::verify_test_mode_settlement_marker_schema();self::verify_manual_refund_reservations_schema(); self::verify_statement_email_outbox_schema(); self::verify_statement_batch_runs_schema(); self::verify_finance_notification_outbox_schema(); self::verify_teacher_induction_progress_schema(); self::verify_consent_lifecycle_authority_schema(); self::verify_recording_archive_authority_schema(); self::verify_google_meet_classroom_authority_schema(); self::verify_stripe_live_mode_schema(); self::verify_post_intro_feedback_schema(); self::verify_intro_recurring_slot_override_schema(); self::verify_teacher_lesson_notes_schema(); self::verify_god_mode_super_tester_schema(); self::verify_teacher_booking_declines_schema();self::verify_people_directory_contacts_schema();self::verify_intro_payment_expiry_schema();self::verify_teacher_booking_priorities_schema();self::verify_booking_reoffer_lift_schema();self::verify_telnyx_receipt_evidence_schema();self::verify_telnyx_correlation_scope_schema();self::verify_teacher_statement_disbursements_schema();self::verify_intro_payment_reconciliation_schema();self::verify_finance_exception_dedupe_schema();self::verify_finance_cashbook_automation_schema();self::verify_whatsapp_booking_groups_schema();self::verify_canonical_continuation_five_week_window();self::verify_booking_waiting_list_schema();self::verify_post_intro_recovery_diagnostics();self::verify_configuration_centre_schema();self::verify_meet_recording_retention_schema();self::verify_notification_rule_engine();	}
 	private static function verify_portal_notification_buttons(): void {
 		global $wpdb;
 		$table=$wpdb->prefix.'dzn_portal_notifications';
@@ -1767,6 +1777,38 @@ final class Migrator {
 		}
 		if(!self::has_index_columns($p.'configuration_versions','config_version',true,array('config_key','version'))) throw new \RuntimeException('Migration verification failed: configuration_versions.config_version');
 		foreach(array(array('configuration_values','batch_id',false,array('batch_id')),array('configuration_versions','batch_id',false,array('batch_id')),array('configuration_drafts','owner_status',false,array('owner_id','status')),array('configuration_commands','actor_id',false,array('actor_id'))) as $index){ if(!self::has_index_columns($p.$index[0],$index[1],$index[2],$index[3])) throw new \RuntimeException('Migration verification failed: configuration index '.$index[0].'.'.$index[1]); }
+	}
+	/**
+	 * Admin-configurable notification rule engine (Schema 66 / migration 102).
+	 *
+	 * The rule engine owns its delivery aggregate in six new tables and reuses the shared transport
+	 * composition for actual dispatch. No foreign keys and no CHECK constraints: JSON documents live
+	 * in LONGTEXT columns (MariaDB's JSON type carries a CHECK constraint the verification rejects).
+	 */
+	private static function install_notification_rule_engine():void{
+		global $wpdb; require_once ABSPATH.'wp-admin/includes/upgrade.php'; $p=$wpdb->prefix.'dzn_'; $c=$wpdb->get_charset_collate();
+		$tables=array(
+			"CREATE TABLE {$p}notification_rule_definitions (id bigint unsigned NOT NULL AUTO_INCREMENT,uid char(26) NOT NULL,reference_code varchar(32) NULL,event_key varchar(191) NOT NULL,name varchar(191) NOT NULL,category varchar(32) NOT NULL,state varchar(16) NOT NULL,active_version_id bigint unsigned NULL,rule_version int unsigned NOT NULL DEFAULT 1,created_at datetime NOT NULL,created_by bigint unsigned NULL,updated_at datetime NOT NULL,updated_by bigint unsigned NULL,PRIMARY KEY(id),UNIQUE KEY uid(uid),UNIQUE KEY reference_code(reference_code),KEY event_key(event_key),KEY state(state)) ENGINE=InnoDB $c",
+			"CREATE TABLE {$p}notification_rule_versions (id bigint unsigned NOT NULL AUTO_INCREMENT,uid char(26) NOT NULL,rule_id bigint unsigned NOT NULL,version_number int unsigned NOT NULL,condition_tree longtext NULL,recipient_config longtext NULL,channel_config longtext NULL,schedule_config longtext NULL,copy_overrides longtext NULL,retry_policy longtext NULL,state varchar(16) NOT NULL,created_at datetime NOT NULL,created_by bigint unsigned NULL,PRIMARY KEY(id),UNIQUE KEY uid(uid),UNIQUE KEY rule_version(rule_id,version_number),KEY state(state)) ENGINE=InnoDB $c",
+			"CREATE TABLE {$p}notification_rule_events (id bigint unsigned NOT NULL AUTO_INCREMENT,uid char(26) NOT NULL,event_key varchar(191) NOT NULL,subject_kind varchar(32) NOT NULL,subject_id bigint unsigned NOT NULL,payload longtext NULL,idempotency_key char(64) NOT NULL,state varchar(16) NOT NULL,observed_at datetime NOT NULL,processed_at datetime NULL,created_at datetime NOT NULL,updated_at datetime NOT NULL,PRIMARY KEY(id),UNIQUE KEY uid(uid),UNIQUE KEY idempotency_key(idempotency_key),KEY state(state),KEY event_key(event_key),KEY subject(subject_kind,subject_id)) ENGINE=InnoDB $c",
+			"CREATE TABLE {$p}notification_rule_deliveries (id bigint unsigned NOT NULL AUTO_INCREMENT,uid char(26) NOT NULL,rule_id bigint unsigned NOT NULL,version_id bigint unsigned NOT NULL,event_id bigint unsigned NOT NULL,event_key varchar(191) NOT NULL,recipient_kind varchar(16) NOT NULL,recipient_id bigint unsigned NOT NULL,recipient_digest char(64) NOT NULL,contact_digest char(64) NOT NULL,contact_envelope mediumblob NULL,contact_cipher_version varchar(32) NULL,contact_expires_at datetime NULL,locale varchar(16) NOT NULL,timezone varchar(64) NOT NULL,channels longtext NOT NULL,scheduled_for datetime NOT NULL,state varchar(16) NOT NULL,observed_at datetime NOT NULL,schedule_anchor_at datetime NULL,expires_at datetime NULL,facts_snapshot longtext NULL,idempotency_key char(64) NOT NULL,attempt_count int unsigned NOT NULL DEFAULT 0,next_attempt_at datetime NULL,last_error_code varchar(64) NULL,delivery_version int unsigned NOT NULL DEFAULT 1,created_at datetime NOT NULL,updated_at datetime NOT NULL,PRIMARY KEY(id),UNIQUE KEY uid(uid),UNIQUE KEY idempotency_key(idempotency_key),KEY dispatch(state,scheduled_for),KEY recipient(recipient_kind,recipient_id),KEY event_key(event_key),KEY rule_id(rule_id)) ENGINE=InnoDB $c",
+			"CREATE TABLE {$p}notification_rule_attempts (id bigint unsigned NOT NULL AUTO_INCREMENT,delivery_id bigint unsigned NOT NULL,attempt_sequence int unsigned NOT NULL,channel varchar(16) NOT NULL,state varchar(16) NOT NULL,outcome_code varchar(64) NULL,attempted_at datetime NOT NULL,finished_at datetime NULL,created_at datetime NOT NULL,updated_at datetime NOT NULL,PRIMARY KEY(id),UNIQUE KEY delivery_sequence(delivery_id,attempt_sequence,channel),KEY delivery_id(delivery_id)) ENGINE=InnoDB $c",
+			"CREATE TABLE {$p}notification_rule_logs (id bigint unsigned NOT NULL AUTO_INCREMENT,delivery_id bigint unsigned NULL,event_key varchar(191) NULL,rule_id bigint unsigned NULL,level varchar(16) NOT NULL,code varchar(64) NOT NULL,detail text NULL,created_at datetime NOT NULL,PRIMARY KEY(id),KEY delivery_id(delivery_id),KEY event_key(event_key),KEY created_at(created_at)) ENGINE=InnoDB $c"
+		);
+		foreach($tables as $sql){dbDelta($sql);if($wpdb->last_error!=='')throw new \RuntimeException('Migration operation failed: notification rule engine');}
+	}
+	private static function verify_notification_rule_engine():void{
+		global $wpdb; $p=$wpdb->prefix.'dzn_';
+		$tables=array(
+			'notification_rule_definitions'=>array('uid','reference_code','event_key','name','category','state','active_version_id','rule_version','created_at','created_by','updated_at','updated_by'),
+			'notification_rule_versions'=>array('uid','rule_id','version_number','condition_tree','recipient_config','channel_config','schedule_config','copy_overrides','retry_policy','state','created_at','created_by'),
+			'notification_rule_events'=>array('uid','event_key','subject_kind','subject_id','payload','idempotency_key','state','observed_at','processed_at','created_at','updated_at'),
+			'notification_rule_deliveries'=>array('uid','rule_id','version_id','event_id','event_key','recipient_kind','recipient_id','recipient_digest','contact_digest','contact_envelope','contact_cipher_version','contact_expires_at','locale','timezone','channels','scheduled_for','state','observed_at','schedule_anchor_at','expires_at','facts_snapshot','idempotency_key','attempt_count','next_attempt_at','last_error_code','delivery_version','created_at','updated_at'),
+			'notification_rule_attempts'=>array('delivery_id','attempt_sequence','channel','state','outcome_code','attempted_at','finished_at','created_at','updated_at'),
+			'notification_rule_logs'=>array('delivery_id','event_key','rule_id','level','code','detail','created_at')
+		);
+		foreach($tables as $table=>$columns){$physical=$p.$table;if($wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s',$physical))!==$physical)throw new \RuntimeException('Migration verification failed: missing '.$table);if(strcasecmp((string)$wpdb->get_var($wpdb->prepare('SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=%s',$physical)),'InnoDB')!==0)throw new \RuntimeException('Migration verification failed: '.$table.' must use InnoDB');foreach($columns as $column)if(!$wpdb->get_row("SHOW COLUMNS FROM {$physical} LIKE '{$column}'"))throw new \RuntimeException('Migration verification failed: missing '.$table.'.'.$column);}
+		foreach(array(array('notification_rule_definitions','reference_code',true,array('reference_code')),array('notification_rule_versions','rule_version',true,array('rule_id','version_number')),array('notification_rule_events','idempotency_key',true,array('idempotency_key')),array('notification_rule_deliveries','idempotency_key',true,array('idempotency_key')),array('notification_rule_deliveries','dispatch',false,array('state','scheduled_for')),array('notification_rule_deliveries','recipient',false,array('recipient_kind','recipient_id')),array('notification_rule_attempts','delivery_sequence',true,array('delivery_id','attempt_sequence','channel')))as$index)if(!self::has_index_columns($p.$index[0],$index[1],$index[2],$index[3]))throw new \RuntimeException('Migration verification failed: rule engine index '.$index[0].'.'.$index[1]);
 	}
 
 	private static function install(): void {
@@ -2215,6 +2257,10 @@ final class Migrator {
 		$configurationMarker=(string)get_option(self::CAPABILITY_OPTION_CONFIGURATION);
 		$configurationGrants=array('dzn_view_configuration','dzn_manage_configuration','dzn_publish_configuration');
 		$configurationRepair=false;
+		// Notification rule engine: administrator-only configuration authority. The narrow
+		// write capability is granted to administrators only; Teacher and Student never hold it.
+		foreach(array('dzn_manage_notification_rules') as $capability)if(!$role->has_cap($capability))$role->add_cap($capability);
+		foreach(array('dzn_teacher','dzn_student') as $ruleEngineRoleName){$ruleEngineRole=get_role($ruleEngineRoleName);if($ruleEngineRole&&$ruleEngineRole->has_cap('dzn_manage_notification_rules'))$ruleEngineRole->remove_cap('dzn_manage_notification_rules');}
 		foreach($configurationGrants as $capability)if(!$role->has_cap($capability)){$role->add_cap($capability);$configurationRepair=true;}
 		foreach(array('dzn_teacher','dzn_student') as $configurationRoleName){$configurationRole=get_role($configurationRoleName);if(!$configurationRole)continue;foreach($configurationGrants as $reserved)if($configurationRole->has_cap($reserved)){$configurationRole->remove_cap($reserved);$configurationRepair=true;}}
 		if($configurationRepair||$configurationMarker!==self::CAPABILITY_VERSION_CONFIGURATION)update_option(self::CAPABILITY_OPTION_CONFIGURATION,self::CAPABILITY_VERSION_CONFIGURATION,false);
@@ -2222,7 +2268,7 @@ final class Migrator {
 		if((string)get_option(self::CAPABILITY_OPTION_CONFIGURATION)!==self::CAPABILITY_VERSION_CONFIGURATION)throw new \RuntimeException('Configuration capability installation failed: version marker');
 		foreach(array('dzn_teacher','dzn_student') as $configurationRoleName){$configurationRole=get_role($configurationRoleName);if($configurationRole)foreach($configurationGrants as $reserved)if($configurationRole->has_cap($reserved))throw new \RuntimeException('Configuration capability installation failed: least privilege');}
 		$markerCurrent=(string)get_option(self::CAPABILITY_OPTION)===self::CAPABILITY_VERSION;
-		if($markerCurrent&&(string)get_option(self::CAPABILITY_OPTION_CONFIGURATION)===self::CAPABILITY_VERSION_CONFIGURATION&&$role->has_cap('dzn_view_configuration')&&$role->has_cap('dzn_manage_configuration')&&$role->has_cap('dzn_publish_configuration')&&$role->has_cap('dzn_issue_student_account_claims')&&$teacher&&$teacher->has_cap('dzn_record_own_availability_assent')&&$teacher->has_cap('dzn_accept_own_teacher_assignments')&&$role->has_cap('dzn_manage_terms')&&$role->has_cap('dzn_manage_canonical_terms')&&$role->has_cap('dzn_manage_canonical_enrolment_lifecycle')&&$role->has_cap('dzn_manage_canonical_lessons')&&$role->has_cap('dzn_manage_canonical_lesson_schedules')&&$role->has_cap('dzn_override_canonical_lesson_schedule_availability')&&$role->has_cap('dzn_prepare_booking_request_matches')&&$role->has_cap('dzn_manage_booking_request_coordination')&&$role->has_cap('dzn_manage_teacher_availability_assent')&&$role->has_cap('dzn_issue_booking_request_proposals')&&$role->has_cap('dzn_record_booking_request_provisional_acceptance')&&$role->has_cap('dzn_resolve_booking_request_student_identity')&&$role->has_cap('dzn_manage_student_acceptance_authority')&&$role->has_cap('dzn_view_student_acceptance_eligibility')&&$role->has_cap('dzn_finalize_service_arrangements')&&$role->has_cap('dzn_convert_service_arrangements_to_enrolments')&&$role->has_cap('dzn_manage_teacher_assignments')&&$role->has_cap('dzn_create_direct_enrolments'))return;
+		if($markerCurrent&&(string)get_option(self::CAPABILITY_OPTION_CONFIGURATION)===self::CAPABILITY_VERSION_CONFIGURATION&&$role->has_cap('dzn_view_configuration')&&$role->has_cap('dzn_manage_configuration')&&$role->has_cap('dzn_publish_configuration')&&$role->has_cap('dzn_issue_student_account_claims')&&$teacher&&$teacher->has_cap('dzn_record_own_availability_assent')&&$teacher->has_cap('dzn_accept_own_teacher_assignments')&&$role->has_cap('dzn_manage_terms')&&$role->has_cap('dzn_manage_canonical_terms')&&$role->has_cap('dzn_manage_canonical_enrolment_lifecycle')&&$role->has_cap('dzn_manage_canonical_lessons')&&$role->has_cap('dzn_manage_canonical_lesson_schedules')&&$role->has_cap('dzn_override_canonical_lesson_schedule_availability')&&$role->has_cap('dzn_prepare_booking_request_matches')&&$role->has_cap('dzn_manage_booking_request_coordination')&&$role->has_cap('dzn_manage_teacher_availability_assent')&&$role->has_cap('dzn_issue_booking_request_proposals')&&$role->has_cap('dzn_record_booking_request_provisional_acceptance')&&$role->has_cap('dzn_resolve_booking_request_student_identity')&&$role->has_cap('dzn_manage_student_acceptance_authority')&&$role->has_cap('dzn_view_student_acceptance_eligibility')&&$role->has_cap('dzn_finalize_service_arrangements')&&$role->has_cap('dzn_convert_service_arrangements_to_enrolments')&&$role->has_cap('dzn_manage_teacher_assignments')&&$role->has_cap('dzn_create_direct_enrolments')&&$role->has_cap('dzn_manage_notification_rules'))return;
 		foreach(array('dzn_manage_platform','dzn_issue_student_account_claims','dzn_manage_students','dzn_manage_teachers','dzn_manage_courses','dzn_manage_enrolments','dzn_manage_terms','dzn_manage_lessons','dzn_manage_exceptions','dzn_view_diagnostics','dzn_manage_onboarding','dzn_issue_teacher_invitations','dzn_revoke_teacher_invitations','dzn_view_onboarding_audit','dzn_relink_teacher_principal','dzn_manage_teaching_eligibility','dzn_manage_teacher_availability','dzn_view_booking_requests','dzn_review_booking_request_duplicates','dzn_erase_booking_request_pii','dzn_prepare_booking_request_matches','dzn_manage_booking_request_coordination','dzn_manage_teacher_availability_assent','dzn_issue_booking_request_proposals','dzn_record_booking_request_provisional_acceptance','dzn_resolve_booking_request_student_identity','dzn_manage_student_acceptance_authority','dzn_view_student_acceptance_eligibility','dzn_finalize_service_arrangements','dzn_convert_service_arrangements_to_enrolments','dzn_manage_teacher_assignments','dzn_create_direct_enrolments','dzn_manage_canonical_terms','dzn_manage_canonical_enrolment_lifecycle','dzn_manage_canonical_lessons','dzn_manage_canonical_lesson_schedules','dzn_override_canonical_lesson_schedule_availability')as$cap)$role->add_cap($cap);
 		if($teacher){$teacher->add_cap('dzn_record_own_availability_assent');$teacher->add_cap('dzn_accept_own_teacher_assignments');}
 		if(!$role->has_cap('dzn_issue_student_account_claims')||!$role->has_cap('dzn_manage_terms')||!$role->has_cap('dzn_prepare_booking_request_matches')||!$role->has_cap('dzn_manage_booking_request_coordination')||!$role->has_cap('dzn_manage_teacher_availability_assent')||!$role->has_cap('dzn_issue_booking_request_proposals')||!$role->has_cap('dzn_record_booking_request_provisional_acceptance')||!$role->has_cap('dzn_resolve_booking_request_student_identity')||!$role->has_cap('dzn_manage_student_acceptance_authority')||!$role->has_cap('dzn_view_student_acceptance_eligibility')||!$role->has_cap('dzn_finalize_service_arrangements')||!$role->has_cap('dzn_convert_service_arrangements_to_enrolments')||!$role->has_cap('dzn_manage_teacher_assignments')||!$role->has_cap('dzn_create_direct_enrolments')||!$role->has_cap('dzn_manage_canonical_terms')||!$role->has_cap('dzn_manage_canonical_enrolment_lifecycle')||!$role->has_cap('dzn_manage_canonical_lessons')||!$role->has_cap('dzn_manage_canonical_lesson_schedules')||!$role->has_cap('dzn_override_canonical_lesson_schedule_availability')||!$teacher||!$teacher->has_cap('dzn_record_own_availability_assent')||!$teacher->has_cap('dzn_accept_own_teacher_assignments'))throw new \RuntimeException('Canonical Lesson authority capability installation failed');
@@ -2684,9 +2730,16 @@ final class Migrator {
 		foreach ( array( array('workflow_active','workflow_id','active_slot'), array('intent_active','intent_key','intent_active_slot') ) as $slot ) if ( ! self::has_index_columns( $p.'notification_workflow_versions', $slot[0], true, array($slot[1],$slot[2]) ) ) throw new \RuntimeException('Migration verification failed: notification routing slot '.$slot[0]);
 		// The S-owned tables are exactly the eighteen declared ones; migration 077 additionally owns the
 		// two manual-send tables, whitelisted here so 032 never rejects them as unexpected storage.
+		// Migration 103 additionally owns the six rule-engine tables on the same terms.
 		$owned = array(); foreach ( array_keys( $spec ) as $declared ) $owned[ $p . $declared ] = true;
 		$owned[ $p . 'notification_manual_send_batches' ] = true;
 		$owned[ $p . 'notification_manual_send_recipients' ] = true;
+		$owned[ $p . 'notification_rule_definitions' ] = true;
+		$owned[ $p . 'notification_rule_versions' ] = true;
+		$owned[ $p . 'notification_rule_events' ] = true;
+		$owned[ $p . 'notification_rule_deliveries' ] = true;
+		$owned[ $p . 'notification_rule_attempts' ] = true;
+		$owned[ $p . 'notification_rule_logs' ] = true;
 		foreach ( (array) $wpdb->get_col( $wpdb->prepare( 'SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE %s', $p . 'notification%' ) ) as $existing ) {
 			$existing = (string) $existing;
 			if ( ! isset( $owned[ $existing ] ) ) throw new \RuntimeException('Migration verification failed: unexpected notification storage '.$existing);
@@ -5437,6 +5490,158 @@ final class Migrator {
 		foreach(array(array('god_mode_authorisations','email_digest'),array('god_mode_audit_events','request_fingerprint_digest'),array('god_mode_participant_mappings','participant_digest'))as$shape){$row=$wpdb->get_row("SHOW COLUMNS FROM {$p}{$shape[0]} LIKE '{$shape[1]}'");if(!$row||strtolower((string)$row->Type)!=='char(64)'||$row->Null!=='NO')throw new \RuntimeException('God Mode migration verification failed: digest shape '.$shape[0].'.'.$shape[1]);}
 		if($wpdb->get_row("SHOW COLUMNS FROM {$p}god_mode_session_events LIKE 'updated_at'"))throw new \RuntimeException('God Mode migration verification failed: session events must be append-only');
 		if($wpdb->get_row("SHOW COLUMNS FROM {$p}god_mode_audit_events LIKE 'updated_at'"))throw new \RuntimeException('God Mode migration verification failed: audit events must be append-only');
+	}
+
+	/**
+	 * Schema 102 (migration 102): Google Meet recording retention, transcription and Mbox archive.
+	 *
+	 * Additive only. One processing row per verified artifact, append-only evidence events and
+	 * append-only archive confirmations that must exist before an original Drive file is deleted.
+	 */
+	private static function install_meet_recording_retention(): void {
+		global $wpdb; require_once ABSPATH . 'wp-admin/includes/upgrade.php'; $p=$wpdb->prefix.'dzn_'; $c=$wpdb->get_charset_collate();
+		$tables=array(
+			"CREATE TABLE {$p}meet_recording_processing (
+				id bigint unsigned NOT NULL AUTO_INCREMENT,
+				uid char(26) NOT NULL,
+				artifact_id bigint unsigned NOT NULL,
+				classroom_id bigint unsigned NOT NULL,
+				lesson_id bigint unsigned NULL,
+				state varchar(32) NOT NULL DEFAULT 'pending',
+				attempt_count int unsigned NOT NULL DEFAULT 0,
+				next_attempt_at datetime NULL,
+				duration_ms bigint unsigned NULL,
+				short_recording tinyint NOT NULL DEFAULT 0,
+				privacy_verified_at datetime NULL,
+				consent_eligible tinyint NOT NULL DEFAULT 0,
+				consent_reason_code varchar(64) NULL,
+				consent_snapshot_digest char(64) NULL,
+				research_allowed tinyint NOT NULL DEFAULT 0,
+				legal_hold_state varchar(16) NOT NULL DEFAULT 'clear',
+				naming_state varchar(24) NOT NULL DEFAULT 'pending',
+				instrument_id bigint unsigned NULL,
+				instrument_uid char(26) NULL,
+				instrument_name varchar(191) NULL,
+				instrument_folder varchar(191) NULL,
+				term_number int unsigned NULL,
+				lesson_number int unsigned NULL,
+				lesson_uid char(26) NULL,
+				course_uid char(26) NULL,
+				lesson_type varchar(32) NULL,
+				canonical_title varchar(255) NULL,
+				file_name varchar(255) NULL,
+				rename_state varchar(24) NOT NULL DEFAULT 'pending',
+				renamed_at datetime NULL,
+				transcript_state varchar(24) NOT NULL DEFAULT 'pending',
+				transcript_name varchar(255) NULL,
+				transcript_json longtext NULL,
+				transcript_sha256 char(64) NULL,
+				transcript_object_key varchar(512) NULL,
+				transcript_languages varchar(255) NULL,
+				metadata_json longtext NULL,
+				metadata_sha256 char(64) NULL,
+				tags_json text NULL,
+				search_index longtext NULL,
+				metadata_object_key varchar(512) NULL,
+				archive_object_key varchar(512) NULL,
+				archive_manifest_key varchar(512) NULL,
+				archive_node_identity varchar(191) NULL,
+				source_bytes bigint unsigned NULL,
+				source_sha256 char(64) NULL,
+				destination_bytes bigint unsigned NULL,
+				destination_sha256 char(64) NULL,
+				upload_verified_at datetime NULL,
+				deletion_state varchar(24) NOT NULL DEFAULT 'pending',
+				deletion_reason_code varchar(64) NULL,
+				source_deleted_at datetime NULL,
+				failure_reason_code varchar(64) NULL,
+				failure_detail varchar(255) NULL,
+				created_at datetime NOT NULL,
+				updated_at datetime NOT NULL,
+				PRIMARY KEY  (id),
+				UNIQUE KEY uid (uid),
+				UNIQUE KEY artifact_processing (artifact_id),
+				KEY state_next (state,next_attempt_at),
+				KEY classroom_processing (classroom_id),
+				KEY instrument_processing (instrument_folder,id)
+			) ENGINE=InnoDB $c",
+			"CREATE TABLE {$p}meet_recording_processing_events (
+				id bigint unsigned NOT NULL AUTO_INCREMENT,
+				uid char(26) NOT NULL,
+				artifact_id bigint unsigned NOT NULL,
+				processing_id bigint unsigned NULL,
+				event_code varchar(64) NOT NULL,
+				state varchar(32) NOT NULL,
+				detail_code varchar(64) NULL,
+				detail_text varchar(255) NULL,
+				source_sha256 char(64) NULL,
+				destination_sha256 char(64) NULL,
+				source_bytes bigint unsigned NULL,
+				destination_bytes bigint unsigned NULL,
+				occurred_at datetime NOT NULL,
+				created_at datetime NOT NULL,
+				PRIMARY KEY  (id),
+				UNIQUE KEY uid (uid),
+				KEY artifact_event (artifact_id,id),
+				KEY event_time (event_code,occurred_at)
+			) ENGINE=InnoDB $c",
+			"CREATE TABLE {$p}meet_recording_archive_confirmations (
+				id bigint unsigned NOT NULL AUTO_INCREMENT,
+				uid char(26) NOT NULL,
+				processing_id bigint unsigned NOT NULL,
+				artifact_id bigint unsigned NOT NULL,
+				classroom_id bigint unsigned NOT NULL,
+				object_key varchar(512) NOT NULL,
+				manifest_key varchar(512) NULL,
+				manifest_sha256 char(64) NULL,
+				source_bytes bigint unsigned NOT NULL,
+				source_sha256 char(64) NOT NULL,
+				destination_bytes bigint unsigned NOT NULL,
+				destination_sha256 char(64) NOT NULL,
+				archive_node_identity varchar(191) NOT NULL,
+				verified_at datetime NOT NULL,
+				created_at datetime NOT NULL,
+				PRIMARY KEY  (id),
+				UNIQUE KEY uid (uid),
+				UNIQUE KEY processing_confirmation (processing_id),
+				KEY artifact_confirmation (artifact_id),
+				KEY object_confirmation (object_key(191))
+			) ENGINE=InnoDB $c",
+		);
+		foreach($tables as $sql) dbDelta(self::dbdelta_sql($sql));
+		if($wpdb->last_error!=='') throw new \RuntimeException('Migration operation failed: meet recording retention');
+	}
+
+	private static function verify_meet_recording_retention_schema(): void {
+		global $wpdb; $p=$wpdb->prefix.'dzn_';
+		$spec=array(
+			'meet_recording_processing'=>array('uid','artifact_id','classroom_id','lesson_id','state','attempt_count','next_attempt_at','duration_ms','short_recording','privacy_verified_at','consent_eligible','consent_reason_code','consent_snapshot_digest','research_allowed','legal_hold_state','naming_state','instrument_id','instrument_uid','instrument_name','instrument_folder','term_number','lesson_number','lesson_uid','course_uid','lesson_type','canonical_title','file_name','rename_state','renamed_at','transcript_state','transcript_name','transcript_json','transcript_sha256','transcript_object_key','transcript_languages','metadata_json','metadata_sha256','tags_json','search_index','metadata_object_key','archive_object_key','archive_manifest_key','archive_node_identity','source_bytes','source_sha256','destination_bytes','destination_sha256','upload_verified_at','deletion_state','deletion_reason_code','source_deleted_at','failure_reason_code','failure_detail','created_at','updated_at'),
+			'meet_recording_processing_events'=>array('uid','artifact_id','processing_id','event_code','state','detail_code','detail_text','source_sha256','destination_sha256','source_bytes','destination_bytes','occurred_at','created_at'),
+			'meet_recording_archive_confirmations'=>array('uid','processing_id','artifact_id','classroom_id','object_key','manifest_key','manifest_sha256','source_bytes','source_sha256','destination_bytes','destination_sha256','archive_node_identity','verified_at','created_at'),
+		);
+		foreach($spec as $table=>$columns){
+			$full=$p.$table;
+			if($wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s',$full))!==$full) throw new \RuntimeException('Migration verification failed: missing '.$table);
+			if(strcasecmp((string)$wpdb->get_var($wpdb->prepare('SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=%s',$full)),'InnoDB')!==0) throw new \RuntimeException('Migration verification failed: '.$table.' must use InnoDB');
+			foreach($columns as $column) if(!$wpdb->get_row("SHOW COLUMNS FROM {$full} LIKE '{$column}'")) throw new \RuntimeException('Migration verification failed: missing '.$table.'.'.$column);
+			foreach(array('access_token','refresh_token','client_secret','authorization_code','raw_payload','provider_payload') as $forbidden) if($wpdb->get_row("SHOW COLUMNS FROM {$full} LIKE '%{$forbidden}%'")) throw new \RuntimeException('Migration verification failed: Meet recording retention must not persist plaintext provider secrets: '.$table.'.'.$forbidden);
+		}
+		foreach(array('meet_recording_processing_events','meet_recording_archive_confirmations') as $table){
+			foreach(array('updated_at','updated_by') as $mutable) if($wpdb->get_row("SHOW COLUMNS FROM {$p}{$table} LIKE '{$mutable}'")) throw new \RuntimeException('Migration verification failed: Meet recording evidence must be append-only: '.$table.'.'.$mutable);
+		}
+		foreach(array(
+			array('meet_recording_processing','artifact_processing',true,array('artifact_id')),
+			array('meet_recording_processing_events','uid',true,array('uid')),
+			array('meet_recording_archive_confirmations','processing_confirmation',true,array('processing_id')),
+		) as $index) if(!self::has_index_columns($p.$index[0],$index[1],$index[2],$index[3])) throw new \RuntimeException('Migration verification failed: Meet recording retention index '.$index[1]);
+		foreach(array(
+			array('meet_recording_processing','consent_snapshot_digest'),array('meet_recording_processing','transcript_sha256'),array('meet_recording_processing','metadata_sha256'),array('meet_recording_processing','source_sha256'),array('meet_recording_processing','destination_sha256'),
+			array('meet_recording_processing_events','source_sha256'),array('meet_recording_processing_events','destination_sha256'),
+			array('meet_recording_archive_confirmations','manifest_sha256'),array('meet_recording_archive_confirmations','source_sha256'),array('meet_recording_archive_confirmations','destination_sha256'),
+		) as $digest){
+			$column=$wpdb->get_row("SHOW COLUMNS FROM {$p}{$digest[0]} LIKE '{$digest[1]}'");
+			if(!$column||strtolower((string)$column->Type)!=='char(64)') throw new \RuntimeException('Migration verification failed: digest column '.$digest[0].'.'.$digest[1]);
+		}
 	}
 
 }

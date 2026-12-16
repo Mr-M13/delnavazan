@@ -60,20 +60,16 @@ final class AcademyOperationsController {
         $items = array_values(array_filter(self::pendingActionItems($summary), static fn(array $item): bool => (int) $item['count'] > 0));
         $introCount = count(self::introResponseRequests());
         $total = 0;
-        $urgentTotal = 0;
         $grouped = array();
         foreach ($items as $item) {
             $total += (int) $item['count'];
-            if (!empty($item['urgent'])) $urgentTotal += (int) $item['count'];
             $grouped[(string) $item['area']][] = $item;
         }
         // An unanswered Teacher offer is administrator work until the Teacher answers it, so it
         // joins the learners bundle and the open totals.
         if ($introCount > 0) {
             $total += $introCount;
-            $urgentTotal += $introCount;
         }
-        $waitingTotal = max(0, $total - $urgentTotal);
         echo '<section class="dzn-panel dzn-attention" id="dzn-pending-work">';
         self::snapshotBand($snapshot);
         echo '<div class="dzn-panel__head"><div><h2>Needs Attention</h2><p>Every open administrator task, bundled by the nature of the work. Each card opens the existing authority that resolves it; nothing is repeated from Enrolment or Finance.</p></div>';
@@ -83,22 +79,6 @@ final class AcademyOperationsController {
             echo '<p class="dzn-all-clear"><span aria-hidden="true">✓</span> No administrator task is waiting in your work areas.</p></section>';
             return;
         }
-        echo '<div class="dzn-attention-summary"><div class="dzn-attention-summary__stats">';
-        self::attentionStat('Open', $total, 'across every work area');
-        self::attentionStat('Needs attention now', $urgentTotal, 'a decision or command is waiting', true);
-        self::attentionStat('Waiting', $waitingTotal, 'on a party or a later date');
-        echo '</div><nav class="dzn-attention-summary__chips" aria-label="Jump to an attention area">';
-        foreach (self::attentionAreas() as $areaKey => $areaLabel) {
-            $areaTotal = $areaKey === 'learners' ? $introCount : 0;
-            $areaUrgent = $areaKey === 'learners' ? $introCount : 0;
-            foreach ((array) ($grouped[$areaKey] ?? array()) as $item) {
-                $areaTotal += (int) $item['count'];
-                if (!empty($item['urgent'])) $areaUrgent += (int) $item['count'];
-            }
-            if ($areaTotal < 1) continue;
-            echo '<a class="dzn-attention-chip' . ($areaUrgent > 0 ? ' is-urgent' : '') . '" href="#dzn-attention-' . esc_attr($areaKey) . '">' . esc_html($areaLabel) . ' <strong>' . esc_html(number_format_i18n($areaTotal)) . '</strong></a>';
-        }
-        echo '</nav></div>';
         foreach (self::attentionAreas() as $areaKey => $areaLabel) {
             $areaItems = array_values((array) ($grouped[$areaKey] ?? array()));
             $hasIntroRequests = $areaKey === 'learners' && $introCount > 0;
@@ -194,11 +174,6 @@ final class AcademyOperationsController {
         return $html . '</div>';
     }
 
-    /** One headline number for the attention summary. */
-    private static function attentionStat(string $label, int $value, string $hint, bool $urgent = false): void {
-        echo '<div class="dzn-attention-stat' . ($urgent && $value > 0 ? ' is-urgent' : '') . '"><span>' . esc_html($label) . '</span><strong>' . esc_html(number_format_i18n($value)) . '</strong><small>' . esc_html($hint) . '</small></div>';
-    }
-
     /** @return array<string,string> Ordered operational areas for the attention inbox. */
     private static function attentionAreas(): array {
         return array(
@@ -285,14 +260,6 @@ final class AcademyOperationsController {
                     'urgent' => false,
                     'anchor' => 'acceptance',
                 ),
-                'intro_booked' => array(
-                    'label' => 'Introductions booked',
-                    'action' => 'Open Enrolments',
-                    'description' => 'A confirmed introductory lesson is booked and waiting to be delivered. Record the outcome afterwards; the payment step and the term follow from it. Nothing is missing now.',
-                    'urgent' => false,
-                    'anchor' => '',
-                    'page' => 'dzn-academy',
-                ),
                 'needs_enrolment' => array(
                     'label' => 'Accepted arrangements awaiting enrolment',
                     'action' => 'Convert to enrolment',
@@ -320,11 +287,7 @@ final class AcademyOperationsController {
                 $anchor = (string) $card['anchor'];
                 // A single record opens directly at the section that resolves it. A larger
                 // stage opens the command centre, and every detail row still deep-links.
-                if ($stage === 'intro_booked') {
-                    $page   = 'dzn-academy';
-                    $args   = array();
-                    $anchor = '';
-                } elseif ($count === 1 && count($details) === 1) {
+                if ($count === 1 && count($details) === 1) {
                     if ($canCoordinate) {
                         $caseId = (int) ($details[0]['case_id'] ?? 0);
                         $args = $stage === 'needs_coordination' || $caseId < 1
@@ -419,7 +382,7 @@ final class AcademyOperationsController {
             $paymentsPending = (int) ($finance['payments_pending'] ?? 0);
             $items[] = array('area' => 'finance', 'label' => 'Checkout payments awaiting an outcome', 'count' => $paymentsPending, 'page' => 'dzn-finance', 'action' => 'Review pending payments', 'args' => array('tab' => 'payments', 'state' => 'pending'), 'description' => 'A Checkout session is creating or open and has not produced a settled result. This usually needs no action: it resolves when the learner pays or the session expires.', 'urgent' => false, 'anchor' => '');
             $overdue = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}commercial_offer_obligations obligation INNER JOIN {$p}commercial_offers offer_row ON offer_row.id=obligation.offer_id LEFT JOIN {$p}commercial_obligation_settlements settlement ON settlement.obligation_id=obligation.id WHERE settlement.id IS NULL AND obligation.amount_minor>0 AND obligation.due_at IS NOT NULL AND obligation.due_at<UTC_TIMESTAMP() AND (offer_row.state='accepted' OR (offer_row.state='issued' AND (offer_row.expires_at IS NULL OR offer_row.expires_at>UTC_TIMESTAMP())))");
-            $items[] = array('area' => 'finance', 'label' => 'Overdue payment obligations', 'count' => $overdue, 'page' => 'dzn-finance', 'action' => 'Open outstanding payments', 'args' => array('tab' => 'payments'), 'description' => 'An accepted or issued offer has an instalment past its due date without a recorded settlement.', 'urgent' => $overdue > 0, 'anchor' => 'outstanding-payments');
+            $items[] = array('area' => 'finance', 'label' => 'Overdue payment obligations', 'count' => $overdue, 'page' => 'dzn-finance', 'action' => 'Open manual payments', 'args' => array('tab' => 'payments'), 'description' => 'An accepted or issued offer has an instalment past its due date without a recorded settlement.', 'urgent' => $overdue > 0, 'anchor' => 'outstanding-payments');
             $refunds = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE state IN ('open','review_required')");
             $items[] = array('area' => 'finance', 'label' => 'Refund reviews awaiting a decision', 'count' => $refunds, 'page' => 'dzn-finance', 'action' => 'Review refunds', 'args' => array('tab' => 'payments'), 'description' => 'A refund review case is open or requires a reviewer decision.', 'urgent' => $refunds > 0, 'anchor' => 'refund-reviews');
         }

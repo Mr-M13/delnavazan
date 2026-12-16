@@ -2,6 +2,9 @@
 namespace Delnavazan\Platform\Integrations;
 
 use Delnavazan\Platform\Core\Application\LessonLifecycleNotificationService;
+use Delnavazan\Platform\Core\Application\NotificationSupport;
+use Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleCutoverService;
+use Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleEventPublisher;
 
 /**
  * Lesson reminder scheduler.
@@ -55,15 +58,45 @@ final class LessonReminderWorker {
             $result['examined']++;
             $lessonId=(int)$row->lesson_id;
             try{
-                $student=$service->notifyStudentReminder($lessonId);
-                if(!empty($student['produced']))$result['queued']++;
-                else $result['skipped']++;
+                if(class_exists(NotificationRuleCutoverService::class)&&NotificationRuleCutoverService::legacyGuard('lesson.reminder.student')){
+                    self::publishRuleEvent($lessonId);
+                    $result['queued']++;
+                }else{
+                    $student=$service->notifyStudentReminder($lessonId);
+                    if(!empty($student['produced']))$result['queued']++;
+                    else $result['skipped']++;
+                }
             }catch(\Throwable $error){
                 $result['errors']++;
                 do_action('dzn_lesson_reminder_failed',$lessonId,get_class($error),(string)$error->getMessage());
             }
         }
         return $result;
+    }
+
+    /** Rule-engine publication when the engine owns the reminder; the engine dedupes by outbox key. */
+    private static function publishRuleEvent(int $lessonId): void {
+        $row = LessonLifecycleNotificationService::resolveLesson($lessonId);
+        if (!$row) return;
+        $studentId = (int) ($row['student_id'] ?? 0);
+        if ($studentId < 1) return;
+        $when = (string) ($row['starts_at_utc'] ?? '');
+        if ($when !== '' && class_exists(NotificationSupport::class)) {
+            $zone = (string) ($row['student_timezone'] ?? '');
+            if ($zone === '') $zone = (string) ($row['schedule_timezone'] ?? 'UTC');
+            $local = NotificationSupport::utcToLocal($zone, $when);
+            if ($local !== null) $when = $local['date'] . ' ' . $local['time'];
+        }
+        NotificationRuleEventPublisher::dispatch('lesson.reminder.student', 'lesson', $lessonId, array(
+            'student_id' => $studentId,
+            'lesson_id' => $lessonId,
+            'start_at' => (string) ($row['starts_at_utc'] ?? ''),
+            'course' => (string) ($row['course_name'] ?? ''),
+            'name' => (string) ($row['student_name'] ?? ''),
+            'teacher' => (string) ($row['teacher_name'] ?? ''),
+            'when' => $when,
+            'portal_url' => home_url('/student-portal/'),
+        ), 'lesson_reminder:' . $lessonId);
     }
 
     private static function schedulingEnabled():bool{

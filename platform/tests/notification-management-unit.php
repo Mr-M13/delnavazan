@@ -38,6 +38,9 @@ namespace {
     if (!function_exists('delete_option')) {
         function delete_option($key) { unset($GLOBALS['dzn_test_options'][$key]); return true; }
     }
+    if (!function_exists('is_email')) {
+        function is_email($value) { return filter_var((string) $value, FILTER_VALIDATE_EMAIL) !== false; }
+    }
     if (!function_exists('sanitize_text_field')) {
         function sanitize_text_field($value) { return trim(strip_tags((string) $value)); }
     }
@@ -289,6 +292,17 @@ namespace {
     require_once dirname(__DIR__) . '/src/Portals/PortalNotificationInbox.php';
     require_once dirname(__DIR__) . '/src/Core/Application/IntegrationSettingsService.php';
     require_once dirname(__DIR__) . '/src/Core/Application/SmsProviderRoutingPolicy.php';
+    require_once dirname(__DIR__) . '/src/Core/Application/NotificationTransportPort.php';
+    require_once dirname(__DIR__) . '/src/Integrations/Notifications/PhoneNumberNormalizer.php';
+    require_once dirname(__DIR__) . '/src/Integrations/Notifications/MetaWhatsAppConfiguration.php';
+    require_once dirname(__DIR__) . '/src/Integrations/Notifications/WordPressEmailTransport.php';
+    require_once dirname(__DIR__) . '/src/Integrations/Notifications/SmsTransport.php';
+    require_once dirname(__DIR__) . '/src/Integrations/Notifications/WhatsAppTransport.php';
+    require_once dirname(__DIR__) . '/src/Integrations/SmsIrAdapter.php';
+    require_once dirname(__DIR__) . '/src/Integrations/MetaWhatsAppAdapter.php';
+    require_once dirname(__DIR__) . '/src/Integrations/Notifications/NotificationProviderBindings.php';
+    require_once dirname(__DIR__) . '/src/Integrations/WordPressMailSettings.php';
+    require_once dirname(__DIR__) . '/src/Integrations/Notifications/NotificationTestDeliveryService.php';
     require_once dirname(__DIR__) . '/src/Admin/Controller/NotificationManagementController.php';
 
     use Delnavazan\Platform\Integrations\Notifications\DelnavazanEmailRenderer;
@@ -307,7 +321,7 @@ namespace {
 
     /* 1. The catalogue is closed, unique and editorially complete in both supported languages. */
     $events = NotificationCatalogue::events();
-    $fail('catalogue is exactly the retained 28 notifications', count($events) === 28);
+    $fail('catalogue is exactly the retained 27 notifications', count($events) === 27);
     $absenceAdmin = NotificationCatalogue::get('attendance.absence_reported.admin');
     $fail('the administrator absence notice is declared for the admin audience', is_array($absenceAdmin) && $absenceAdmin['audience'] === 'admin' && in_array('attendance_review_url', $absenceAdmin['variables'], true));
     $fail('the administrator absence notice claims no mobile producer', !NotificationCatalogue::producesMobileChannel('attendance.absence_reported.admin', 'sms') && !NotificationCatalogue::producesMobileChannel('attendance.absence_reported.admin', 'whatsapp'));
@@ -606,7 +620,7 @@ namespace {
     $fail('the toggle handler receives the same unavailable blocker', is_array($unmappedBlocker) && $unmappedBlocker['state'] === 'missing_provider');
     $fail('the retired dedicated invitation event is absent from the catalogue', NotificationCatalogue::get('teacher.invitation_issued.teacher') === null);
     $operationalFinanceBlocker = $blockerMethod->invoke(null, $library, 'renewal.manual_payment_required.student', 'email');
-    $fail('a wired finance event is never held for editorial approval', is_array($operationalFinanceBlocker) && $operationalFinanceBlocker['state'] !== 'awaiting_approval');
+    $fail('a wired finance event is never held for editorial approval', $operationalFinanceBlocker === null || (is_array($operationalFinanceBlocker) && $operationalFinanceBlocker['state'] !== 'awaiting_approval'));
     $fail('an unsupported channel is not described as a fault', (static function () use ($stateMethod, $library): bool {
         $unsupported = $stateMethod->invoke(null, $library, 'unknown.event', 'email');
         return $unsupported['state'] === 'unsupported' && $unsupported['label'] === 'Not offered';
@@ -1014,6 +1028,36 @@ namespace {
     $portal = NotificationButtons::portalHtml(array('Hi <b>', '', 'line1' . "\n" . 'line2', array('label' => 'ورود', 'url' => 'https://example.invalid/p', 'style' => 'primary', 'align' => null), array('url' => 'javascript:x')), true);
     $fail('portalHtml escapes prose, skips empty parts and drops invalid persisted buttons',
         str_contains($portal, 'Hi &lt;b&gt;') && str_contains($portal, "line1<br>\nline2") && str_contains($portal, 'class="dzn-button"') && substr_count($portal, 'class="dzn-button"') === 1);
+
+    /* 14. Production-routed external channel test panel: configurable destinations, status, failure and retry. */
+    $testService = new \Delnavazan\Platform\Integrations\Notifications\NotificationTestDeliveryService();
+    $defaults = $testService->destinations();
+    $fail('test destinations default to the configured operator contacts', $defaults['email'] === 'hamed.moqadasi@yahoo.com' && $defaults['phone'] === '+61481122452');
+    $savedDestinations = $testService->saveDestinations('owner@example.test', '+61400000000');
+    $fail('test destinations are configurable and persisted', $savedDestinations === array('email' => 'owner@example.test', 'phone' => '+61400000000') && $testService->destinations() === $savedDestinations);
+    $invalidEmailThrown = false;
+    try { $testService->saveDestinations('not-an-email', '+61400000000'); } catch (InvalidArgumentException $e) { $invalidEmailThrown = $e->getMessage() === 'test_email_invalid'; }
+    $invalidPhoneThrown = false;
+    try { $testService->saveDestinations('owner@example.test', '123'); } catch (InvalidArgumentException $e) { $invalidPhoneThrown = $e->getMessage() === 'test_phone_invalid'; }
+    $fail('test destination validation fails closed', $invalidEmailThrown && $invalidPhoneThrown);
+    $GLOBALS['dzn_test_mail'] = array();
+    $emailTest = $testService->send('email');
+    $mail = $GLOBALS['dzn_test_mail'][0] ?? array();
+    $fail('email test uses the production WordPress mail binding', $emailTest['status'] === 'handed_off' && $emailTest['acknowledged'] === true && count($GLOBALS['dzn_test_mail']) === 1 && ($mail['to'] ?? '') === 'owner@example.test');
+    $headerText = implode("\n", (array) ($mail['headers'] ?? array()));
+    $fail('production email carries deliverability headers', str_contains($headerText, 'Content-Type: text/html; charset=UTF-8') && str_contains($headerText, 'Reply-To: admin@delnavazan.com') && str_contains($headerText, 'Auto-Submitted: auto-generated') && str_contains($headerText, 'X-Auto-Response-Suppress: All'));
+    $fail('hand-off is not described as mailbox confirmation', str_contains($emailTest['message'], 'mailbox delivery is not confirmed'));
+    $fail('test history records the provider hand-off', $testService->history()[0]['id'] === $emailTest['id'] && $testService->history()[0]['status'] === 'handed_off');
+    $smsFailure = $testService->send('sms');
+    $fail('unconfigured SMS reports a controlled failure', $smsFailure['status'] === 'failed' && $smsFailure['reason'] === 'sms_provider_unavailable' && $smsFailure['destination'] === '+61400000000');
+    $retried = $testService->retry($smsFailure['id']);
+    $fail('retry creates a linked fresh attempt', $retried['id'] !== $smsFailure['id'] && $retried['retry_of'] === $smsFailure['id'] && $retried['channel'] === 'sms');
+    $whatsappFailure = $testService->send('whatsapp');
+    $fail('unconfigured WhatsApp reports a controlled failure ('.(string)$whatsappFailure['status'].':'.(string)$whatsappFailure['reason'].':'.(string)$whatsappFailure['message'].')', $whatsappFailure['status'] === 'failed' && $whatsappFailure['reason'] === 'whatsapp_provider_unavailable');
+    $missingRetryThrown = false;
+    try { $testService->retry('does-not-exist'); } catch (InvalidArgumentException $e) { $missingRetryThrown = $e->getMessage() === 'test_delivery_not_found'; }
+    $fail('retry refuses an unknown attempt', $missingRetryThrown);
+    $fail('host mail readiness enables the production email binding', \Delnavazan\Platform\Integrations\WordPressMailSettings::transportConfigured(false) === true);
 
     echo "Notification management unit passed\n";
 }

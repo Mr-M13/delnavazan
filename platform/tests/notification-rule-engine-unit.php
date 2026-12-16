@@ -1,0 +1,657 @@
+<?php
+/**
+ * Notification rule engine — unit harness.
+ *
+ * Exercises the pure decision classes (condition evaluator, scheduler, copy renderer, registry,
+ * seed service) and the full engine lifecycle end-to-end against an in-memory SQLite database
+ * behind the standard $wpdb API. Provider transports are stubbed at the WP boundary (wp_mail,
+ * portal inbox, adapter configuration), so no network or WordPress runtime is involved.
+ *
+ * Acceptance scenarios covered (per the notification-engine brief):
+ *  1. Intro completed with an unpaid enrolment triggers a delayed follow-up.
+ *  2. Payment before scheduled delivery suppresses the follow-up.
+ *  3. Lesson rescheduling recalculates pending reminders.
+ *  4. Lesson cancellation invalidates pending reminders.
+ *  5. Duplicate event publication does not produce duplicate delivery.
+ *  6. Disabled notification rules do not dispatch.
+ *  7. WhatsApp channels require an approved Meta template mapping.
+ *  8. Failed delivery is retried safely.
+ *  9. Configuration rollback restores the previous rule.
+ * 10. Existing notifications retain behavioural parity after seeding.
+ */
+
+error_reporting(E_ALL);
+ini_set('display_errors', '1');
+
+define('ARRAY_A', 'ARRAY_A');
+define('ARRAY_N', 'ARRAY_N');
+define('OBJECT', 'OBJECT');
+define('OBJECT_K', 'OBJECT_K');
+define('DAY_IN_SECONDS', 86400);
+define('HOUR_IN_SECONDS', 3600);
+define('MINUTE_IN_SECONDS', 60);
+
+$GLOBALS['dzn_filters'] = array();
+$GLOBALS['dzn_options'] = array('admin_email' => 'owner@academy.test');
+$GLOBALS['dzn_wp_mail_calls'] = array();
+$GLOBALS['dzn_wp_mail_result'] = true;
+
+function add_filter(string $hook, $callback, int $priority = 10, int $accepted = 1): bool { $GLOBALS['dzn_filters'][$hook][] = $callback; return true; }
+function apply_filters(string $hook, $value, ...$args) { foreach ((array) ($GLOBALS['dzn_filters'][$hook] ?? array()) as $cb) $value = $cb($value, ...$args); return $value; }
+function add_action(string $hook, $callback, int $priority = 10, int $accepted = 1): bool { return true; }
+function do_action(string $hook, ...$args): void {}
+function get_option(string $option, $default = false) { return array_key_exists($option, $GLOBALS['dzn_options']) ? $GLOBALS['dzn_options'][$option] : $default; }
+function update_option(string $option, $value, $autoload = null): bool { $GLOBALS['dzn_options'][$option] = $value; return true; }
+function delete_option(string $option): bool { unset($GLOBALS['dzn_options'][$option]); return true; }
+function get_current_user_id(): int { return 1; }
+function current_user_can(...$caps): bool { return true; }
+function wp_salt(string $scheme = 'auth'): string { return 'dzn-test-salt-' . $scheme; }
+function is_email($email) { return filter_var($email, FILTER_VALIDATE_EMAIL) !== false; }
+function home_url(string $path = ''): string { return 'https://academy.test' . $path; }
+function admin_url(string $path = ''): string { return 'https://academy.test/wp-admin/' . $path; }
+function wp_timezone_string(): string { return 'UTC'; }
+function sanitize_text_field($v) { return trim((string) $v); }
+function sanitize_key($v) { return preg_replace('/[^a-z0-9_\-]/', '', strtolower((string) $v)); }
+function sanitize_email($v) { return sanitize_text_field($v); }
+function wp_json_encode($v) { return json_encode($v, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); }
+function wp_unslash($v) { return $v; }
+function esc_html($v) { return htmlspecialchars((string) $v, ENT_QUOTES); }
+function esc_attr($v) { return htmlspecialchars((string) $v, ENT_QUOTES); }
+function esc_url($v) { return $v; }
+function wp_strip_all_tags($v) { return strip_tags((string) $v); }
+function add_query_arg($key, $value, $url = null) { $base = $url ?? home_url('/student-portal/'); return $base . (strpos($base, '?') === false ? '?' : '&') . rawurlencode((string) $key) . '=' . rawurlencode((string) $value); }
+function wp_next_scheduled(string $hook, $args = array()) { return false; }
+function wp_schedule_event($timestamp, string $recurrence, string $hook, $args = array()): bool { return true; }
+function wp_mail($to, string $subject, string $message, $headers = array()): bool {
+    $GLOBALS['dzn_wp_mail_calls'][] = array('to' => $to, 'subject' => $subject, 'body' => $message, 'headers' => $headers);
+    return (bool) $GLOBALS['dzn_wp_mail_result'];
+}
+function wp_die($message = '', $title = '', $args = array()): void { throw new \RuntimeException('wp_die: ' . (is_string($message) ? $message : json_encode($message))); }
+function is_wp_error($thing): bool { return false; }
+function wp_parse_url($url) { return parse_url($url); }
+function apply_filters_deprecated(...$a) { return null; }
+function get_locale(): string { return 'fa-IR'; }
+function get_userdata(int $id) { return null; }
+function wp_kses($content, $allowed, $protocols = array()) { return $content; }
+function wp_kses_post($content) { return $content; }
+function sanitize_title($v) { return sanitize_key($v); }
+function trailingslashit($v) { return rtrim((string) $v, '/') . '/'; }
+function is_admin(): bool { return true; }
+
+/**
+ * In-memory SQLite backed $wpdb implementing the exact subset the rule engine and its
+ * repositories use: prepare/query/get_row/get_var/get_results/insert/update/delete.
+ */
+final class SqliteWpdb {
+    public $prefix = 'wp_';
+    public $last_error = '';
+    public $rows_affected = 0;
+    public $insert_id = 0;
+    private $suppressedErrors = false;
+    public function suppress_errors($suppress = true) { $this->suppressedErrors = (bool) $suppress; return $this->suppressedErrors; }
+    private $pdo;
+    public function __construct() { $this->pdo = new PDO('sqlite::memory:'); $this->pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION); }
+    public function prepare($query, ...$args) {
+        if (count($args) === 1 && is_array($args[0])) $args = $args[0];
+        if ($args === array()) return $query;
+        $flat = array();
+        foreach ($args as $a) {
+            if (is_array($a)) $flat = array_merge($flat, array_values($a));
+            else $flat[] = $a;
+        }
+        $i = 0;
+        return preg_replace_callback('/%(s|d|f)/', function ($m) use (&$i, $flat) {
+            $v = $flat[$i++] ?? '';
+            if ($m[1] === 'd') return (string) (int) $v;
+            if ($m[1] === 'f') return (string) (float) $v;
+            return $this->pdo->quote((string) $v);
+        }, $query);
+    }
+    public function query($sql) {
+        $trim = trim((string) $sql);
+        if (preg_match('/^(SET TRANSACTION|START TRANSACTION|COMMIT|ROLLBACK)/i', $trim)) return 1;
+        $sql = str_replace(' FOR UPDATE', '', $sql);
+        try {
+            $stmt = $this->pdo->query($sql);
+            $this->last_error = '';
+            return $stmt;
+        } catch (PDOException $e) {
+            $this->last_error = $e->getMessage();
+            if (!$this->suppressedErrors) throw new RuntimeException($e->getMessage());
+            return false;
+        }
+    }
+    public function get_row($sql = null, $output = 'OBJECT', $y = 0) {
+        $stmt = $this->query($sql);
+        if ($stmt === false) return null;
+        if ($output === 'ARRAY_A') { $row = $stmt->fetch(PDO::FETCH_ASSOC); return $row === false ? null : $this->unwrapAll(array($row))[0]; }
+        $row = $stmt->fetchObject();
+        if ($row === false) return null;
+        $arr = $this->unwrapAll(array(get_object_vars($row)))[0];
+        return (object) $arr;
+    }
+    public function get_var($sql = null, $x = 0, $y = 0) {
+        $stmt = $this->query($sql);
+        if ($stmt === false) return null;
+        $row = $stmt->fetch(PDO::FETCH_NUM);
+        return $row === false ? null : $row[$x];
+    }
+    public function get_results($sql = null, $output = 'OBJECT') {
+        $stmt = $this->query($sql);
+        if ($stmt === false) return array();
+        $rows = $stmt->fetchAll($output === 'ARRAY_A' ? PDO::FETCH_ASSOC : PDO::FETCH_ASSOC);
+        $rows = $this->unwrapAll($rows);
+        if ($output === 'ARRAY_A') return $rows;
+        $objects = array();
+        foreach ($rows as $row) $objects[] = (object) $row;
+        return $objects;
+    }
+    private function bindAll(PDOStatement $stmt, array $params): void {
+        foreach ($params as $i => $v) {
+            if (is_string($v) && !mb_check_encoding($v, 'UTF-8')) {
+                // PDO SQLite can fail to materialise raw binary blobs on fetch; wrap them transparently.
+                $stmt->bindValue($i + 1, 'B64:' . base64_encode($v), PDO::PARAM_STR);
+            } else {
+                $stmt->bindValue($i + 1, $v, PDO::PARAM_STR);
+            }
+        }
+    }
+    private function unwrapAll(array $rows): array {
+        foreach ($rows as &$row) {
+            foreach ($row as $key => $value) {
+                if (is_string($value) && str_starts_with($value, 'B64:')) $row[$key] = base64_decode(substr($value, 4), true);
+            }
+        }
+        return $rows;
+    }
+    public function insert($table, $data, $format = null) {
+        $this->last_error = '';
+        $cols = array_keys($data);
+        $sql = 'INSERT INTO ' . $table . ' (' . implode(',', $cols) . ') VALUES (' . implode(',', array_fill(0, count($cols), '?')) . ')';
+        try {
+            $stmt = $this->pdo->prepare($sql);
+            $this->bindAll($stmt, array_values($data));
+            $stmt->execute();
+            $this->insert_id = (int) $this->pdo->lastInsertId();
+            $this->rows_affected = $stmt->rowCount();
+            return 1;
+        } catch (PDOException $e) {
+            $this->last_error = $e->getMessage();
+            if (preg_match('/UNIQUE constraint failed: [^.]+\.([a-z_]+)/', $e->getMessage(), $m)) {
+                throw new RuntimeException("Duplicate entry 'x' for key '" . $m[1] . "'");
+            }
+            throw new RuntimeException($e->getMessage());
+        }
+    }
+    public function update($table, $data, $where, $format = null, $where_format = null) {
+        $this->last_error = '';
+        $sets = implode(', ', array_map(fn($c) => $c . ' = ?', array_keys($data)));
+        $params = array_values($data);
+        if (is_array($where)) {
+            $whereSql = implode(' AND ', array_map(fn($c) => $c . ' = ?', array_keys($where)));
+            $params = array_merge($params, array_values($where));
+        } else {
+            $whereSql = (string) $where;
+        }
+        $sql = 'UPDATE ' . $table . ' SET ' . $sets . ' WHERE ' . $whereSql;
+        try {
+            $stmt = $this->pdo->prepare($sql);
+            $this->bindAll($stmt, $params);
+            $stmt->execute();
+            $this->rows_affected = $stmt->rowCount();
+            return $this->rows_affected;
+        } catch (PDOException $e) {
+            $this->last_error = $e->getMessage();
+            throw new RuntimeException($e->getMessage());
+        }
+    }
+    public function delete($table, $where, $where_format = null) {
+        if (is_array($where)) {
+            $whereSql = implode(' AND ', array_map(fn($c) => $c . ' = ?', array_keys($where)));
+            $params = array_values($where);
+        } else {
+            $whereSql = (string) $where;
+            $params = array();
+        }
+        try { $stmt = $this->pdo->prepare('DELETE FROM ' . $table . ' WHERE ' . $whereSql); $stmt->execute($params); $this->rows_affected = $stmt->rowCount(); return $this->rows_affected; }
+        catch (PDOException $e) { $this->last_error = $e->getMessage(); throw new RuntimeException($e->getMessage()); }
+    }
+}
+
+function dzn_sqlite(string $sql): void {
+    global $wpdb;
+    $sql = str_replace('ENGINE=InnoDB', '', $sql);
+    $sql = str_replace('DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci', '', $sql);
+    $sql = preg_replace('/\sCOLLATE\s+[a-z0-9_]+/i', '', $sql);
+    $wpdb->query($sql);
+}
+
+$GLOBALS['wpdb'] = new SqliteWpdb();
+$GLOBALS['dzn_wpdb'] = $GLOBALS['wpdb'];
+
+dzn_sqlite("CREATE TABLE wp_dzn_notification_rule_definitions (id INTEGER PRIMARY KEY AUTOINCREMENT,uid char(26) NOT NULL,reference_code varchar(32) NULL,event_key varchar(191) NOT NULL,name varchar(191) NOT NULL,category varchar(32) NOT NULL,state varchar(16) NOT NULL,active_version_id integer NULL,rule_version integer NOT NULL DEFAULT 1,created_at datetime NOT NULL,created_by integer NULL,updated_at datetime NOT NULL,updated_by integer NULL)");
+dzn_sqlite("CREATE UNIQUE INDEX definitions_uid ON wp_dzn_notification_rule_definitions(uid)");
+dzn_sqlite("CREATE UNIQUE INDEX definitions_reference ON wp_dzn_notification_rule_definitions(reference_code)");
+dzn_sqlite("CREATE TABLE wp_dzn_notification_rule_versions (id INTEGER PRIMARY KEY AUTOINCREMENT,uid char(26) NOT NULL,rule_id integer NOT NULL,version_number integer NOT NULL,condition_tree text NULL,recipient_config text NULL,channel_config text NULL,schedule_config text NULL,copy_overrides text NULL,retry_policy text NULL,state varchar(16) NOT NULL,created_at datetime NOT NULL,created_by integer NULL)");
+dzn_sqlite("CREATE UNIQUE INDEX versions_uid ON wp_dzn_notification_rule_versions(uid)");
+dzn_sqlite("CREATE UNIQUE INDEX versions_rule_version ON wp_dzn_notification_rule_versions(rule_id,version_number)");
+dzn_sqlite("CREATE TABLE wp_dzn_notification_rule_events (id INTEGER PRIMARY KEY AUTOINCREMENT,uid char(26) NOT NULL,event_key varchar(191) NOT NULL,subject_kind varchar(32) NOT NULL,subject_id integer NOT NULL,payload text NULL,idempotency_key char(64) NOT NULL,state varchar(16) NOT NULL,observed_at datetime NOT NULL,processed_at datetime NULL,created_at datetime NOT NULL,updated_at datetime NOT NULL)");
+dzn_sqlite("CREATE UNIQUE INDEX events_uid ON wp_dzn_notification_rule_events(uid)");
+dzn_sqlite("CREATE UNIQUE INDEX events_idem ON wp_dzn_notification_rule_events(idempotency_key)");
+dzn_sqlite("CREATE TABLE wp_dzn_notification_rule_deliveries (id INTEGER PRIMARY KEY AUTOINCREMENT,uid char(26) NOT NULL,rule_id integer NOT NULL,version_id integer NOT NULL,event_id integer NOT NULL,event_key varchar(191) NOT NULL,recipient_kind varchar(16) NOT NULL,recipient_id integer NOT NULL,recipient_digest char(64) NOT NULL,contact_digest char(64) NOT NULL,contact_envelope blob NULL,contact_cipher_version varchar(32) NULL,contact_expires_at datetime NULL,locale varchar(16) NOT NULL,timezone varchar(64) NOT NULL,channels text NOT NULL,scheduled_for datetime NOT NULL,state varchar(16) NOT NULL,observed_at datetime NOT NULL,schedule_anchor_at datetime NULL,expires_at datetime NULL,facts_snapshot text NULL,idempotency_key char(64) NOT NULL,attempt_count integer NOT NULL DEFAULT 0,next_attempt_at datetime NULL,last_error_code varchar(64) NULL,delivery_version integer NOT NULL DEFAULT 1,created_at datetime NOT NULL,updated_at datetime NOT NULL)");
+dzn_sqlite("CREATE UNIQUE INDEX deliveries_uid ON wp_dzn_notification_rule_deliveries(uid)");
+dzn_sqlite("CREATE UNIQUE INDEX deliveries_idem ON wp_dzn_notification_rule_deliveries(idempotency_key)");
+dzn_sqlite("CREATE TABLE wp_dzn_notification_rule_attempts (id INTEGER PRIMARY KEY AUTOINCREMENT,delivery_id integer NOT NULL,attempt_sequence integer NOT NULL,channel varchar(16) NOT NULL,state varchar(16) NOT NULL,outcome_code varchar(64) NULL,attempted_at datetime NOT NULL,finished_at datetime NULL,created_at datetime NOT NULL,updated_at datetime NOT NULL)");
+dzn_sqlite("CREATE UNIQUE INDEX attempts_sequence ON wp_dzn_notification_rule_attempts(delivery_id,attempt_sequence,channel)");
+dzn_sqlite("CREATE TABLE wp_dzn_notification_rule_logs (id INTEGER PRIMARY KEY AUTOINCREMENT,delivery_id integer NULL,event_key varchar(191) NULL,rule_id integer NULL,level varchar(16) NOT NULL,code varchar(64) NOT NULL,detail text NULL,created_at datetime NOT NULL)");
+dzn_sqlite("CREATE TABLE wp_dzn_students (id INTEGER PRIMARY KEY AUTOINCREMENT,uid char(26) NOT NULL,reference_code varchar(32) NULL,display_name varchar(191) NULL,email varchar(191) NULL,phone varchar(32) NULL,whatsapp_phone varchar(32) NULL,timezone varchar(64) NULL,locale varchar(16) NULL,status varchar(16) NULL,wordpress_user_id integer NULL,archived_at datetime NULL)");
+dzn_sqlite("CREATE TABLE wp_dzn_teachers (id INTEGER PRIMARY KEY AUTOINCREMENT,uid char(26) NOT NULL,reference_code varchar(32) NULL,persian_name varchar(191) NULL,english_name varchar(191) NULL,display_name varchar(191) NULL,email varchar(191) NULL,phone varchar(32) NULL,whatsapp_phone varchar(32) NULL,country_code varchar(8) NULL,city varchar(64) NULL,timezone varchar(64) NULL,timezone_source varchar(32) NULL,locale varchar(16) NULL,calendar_preference varchar(32) NULL,wordpress_user_id integer NULL,status varchar(16) NULL,archived_at datetime NULL,archived_by integer NULL,created_at datetime NULL,updated_at datetime NULL)");
+dzn_sqlite("CREATE TABLE wp_dzn_notification_student_route (student_id INTEGER PRIMARY KEY,channel varchar(16) NULL)");
+dzn_sqlite("CREATE TABLE wp_dzn_notification_student_opted_in (student_id INTEGER PRIMARY KEY,opted_in tinyint NULL)");
+dzn_sqlite("CREATE TABLE wp_dzn_notification_student_guardian_authority (student_id INTEGER PRIMARY KEY,authority varchar(64) NULL)");
+dzn_sqlite("CREATE TABLE wp_dzn_notification_student_sms_opted_in (student_id INTEGER PRIMARY KEY,sms_opted_in tinyint NULL)");
+dzn_sqlite("CREATE TABLE wp_dzn_notification_suppressions (id INTEGER PRIMARY KEY AUTOINCREMENT,uid char(26) NOT NULL,reference_code varchar(32) NULL,subject_kind varchar(32) NOT NULL,subject_digest char(64) NOT NULL,purpose varchar(64) NOT NULL,reason_code varchar(64) NULL,state varchar(16) NOT NULL,effective_from datetime NOT NULL,expires_at datetime NULL,released_at datetime NULL,released_by integer NULL,suppression_version integer NOT NULL DEFAULT 1,created_at datetime NOT NULL,updated_at datetime NOT NULL)");
+dzn_sqlite("CREATE TABLE wp_dzn_portal_notifications (id INTEGER PRIMARY KEY AUTOINCREMENT,uid char(26) NOT NULL,event_key varchar(64) NOT NULL,category varchar(24) NOT NULL,audience varchar(16) NOT NULL,recipient_id integer NOT NULL,wp_user_id integer NULL,title varchar(191) NOT NULL,body text NOT NULL,link_url varchar(255) NULL,source_kind varchar(32) NOT NULL,source_id integer NOT NULL,dedupe_key char(64) NOT NULL,read_at datetime NULL,created_at datetime NOT NULL,expires_at datetime NULL)");
+dzn_sqlite("CREATE UNIQUE INDEX portal_dedupe ON wp_dzn_portal_notifications(dedupe_key)");
+dzn_sqlite("CREATE TABLE wp_dzn_platform_audit_events (id INTEGER PRIMARY KEY AUTOINCREMENT,aggregate_type varchar(64) NOT NULL,aggregate_id varchar(64) NOT NULL,event_type varchar(96) NOT NULL,actor_type varchar(32) NOT NULL,actor_id integer NULL,reason_code varchar(64) NULL,safe_detail text NULL,idempotency_key char(64) NULL,occurred_at datetime NOT NULL)");
+
+$GLOBALS['wpdb']->query("INSERT INTO wp_dzn_students (id,uid,display_name,email,timezone,locale,status,archived_at) VALUES (7,'U07','Sara Testi','student7@example.com','Asia/Tehran','fa-IR','active',NULL)");
+$GLOBALS['wpdb']->query("INSERT INTO wp_dzn_teachers (id,uid,display_name,email,timezone,locale,status,archived_at) VALUES (3,'T03','Reza Asadi','teacher3@example.com','Asia/Tehran','fa-IR','active',NULL)");
+
+// The shipped student read model only resolves when the route/consent filters resolve.
+add_filter('dzn_notification_student_route', fn() => 'email');
+add_filter('dzn_notification_student_opted_in', fn() => true);
+
+require_once __DIR__ . '/../src/Core/Support/Identifier.php';
+require_once __DIR__ . '/../src/Core/Support/CommunicationDesignTokens.php';
+require_once __DIR__ . '/../src/Core/Support/BrandIdentity.php';
+require_once __DIR__ . '/../src/Core/Support/CalendarPreference.php';
+require_once __DIR__ . '/../src/Core/Application/NotificationSupport.php';
+require_once __DIR__ . '/../src/Core/Application/NotificationRetry.php';
+require_once __DIR__ . '/../src/Core/Application/NotificationRule.php';
+require_once __DIR__ . '/../src/Core/Application/NotificationSuppressionGuard.php';
+require_once __DIR__ . '/../src/Core/Application/NotificationSuppressionService.php';
+require_once __DIR__ . '/../src/Core/Infrastructure/Repository/NotificationSuppressionRepository.php';
+require_once __DIR__ . '/../src/Core/Application/IntegrationSettingsService.php';
+require_once __DIR__ . '/../src/Core/Application/NotificationRecipientReadPort.php';
+require_once __DIR__ . '/../src/Core/Application/NotificationBoundRecipientReadPort.php';
+require_once __DIR__ . '/../src/Core/Application/PortalNotificationRecorder.php';
+require_once __DIR__ . '/../src/Core/Infrastructure/ReadModel/StudentNotificationRecipientReadModel.php';
+require_once __DIR__ . '/../src/Integrations/Notifications/DelnavazanEmailRenderer.php';
+require_once __DIR__ . '/../src/Integrations/MetaWhatsAppAdapter.php';
+require_once __DIR__ . '/../src/Integrations/SmsIrAdapter.php';
+require_once __DIR__ . '/../src/Integrations/Notifications/MetaWhatsAppTemplateRegistry.php';
+require_once __DIR__ . '/../src/Integrations/Notifications/NotificationCatalogue.php';
+require_once __DIR__ . '/../src/Integrations/Notifications/SmsIrTemplateRegistry.php';
+require_once __DIR__ . '/../src/Integrations/Notifications/Rules/NotificationEventRegistry.php';
+require_once __DIR__ . '/../src/Integrations/Notifications/Rules/NotificationConditionEvaluator.php';
+require_once __DIR__ . '/../src/Integrations/Notifications/Rules/NotificationRuleScheduler.php';
+require_once __DIR__ . '/../src/Integrations/Notifications/Rules/NotificationRuleCopyRenderer.php';
+require_once __DIR__ . '/../src/Integrations/Notifications/Rules/NotificationRuleRepository.php';
+require_once __DIR__ . '/../src/Integrations/Notifications/Rules/NotificationRuleDeliveryRepository.php';
+require_once __DIR__ . '/../src/Integrations/Notifications/Rules/NotificationRuleReconciliationService.php';
+require_once __DIR__ . '/../src/Integrations/Notifications/Rules/NotificationRuleCutoverService.php';
+require_once __DIR__ . '/../src/Integrations/Notifications/Rules/TeacherNotificationContactReadModel.php';
+require_once __DIR__ . '/../src/Integrations/Notifications/Rules/NotificationRuleEngine.php';
+require_once __DIR__ . '/../src/Integrations/Notifications/Rules/NotificationRuleEventPublisher.php';
+require_once __DIR__ . '/../src/Integrations/Notifications/Rules/NotificationRuleSeedService.php';
+
+use Delnavazan\Platform\Integrations\Notifications\Rules\NotificationEventRegistry;
+use Delnavazan\Platform\Integrations\Notifications\Rules\NotificationConditionEvaluator;
+use Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleScheduler;
+use Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleCopyRenderer;
+use Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleRepository;
+use Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleDeliveryRepository;
+use Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleReconciliationService;
+use Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleCutoverService;
+use Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleEngine;
+use Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleEventPublisher;
+use Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleSeedService;
+use Delnavazan\Platform\Integrations\Notifications\NotificationCatalogue;
+use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateRegistry;
+use Delnavazan\Platform\Core\Application\NotificationSupport;
+
+$GLOBALS['dzn_failures'] = array();
+$GLOBALS['dzn_checks'] = 0;
+function check(string $label, bool $cond): void {
+    $GLOBALS['dzn_checks']++;
+    if (!$cond) {
+        $GLOBALS['dzn_failures'][] = $label;
+        fwrite(STDERR, "FAIL: {$label}\n");
+    }
+}
+function engine(): NotificationRuleEngine {
+    $rules = new NotificationRuleRepository();
+    $deliveries = new NotificationRuleDeliveryRepository();
+    return new NotificationRuleEngine(
+        $rules,
+        $deliveries,
+        new NotificationRuleReconciliationService($deliveries, $rules),
+        new NotificationRuleCutoverService()
+    );
+}
+
+/* ============================== 1. Pure decision classes ============================== */
+
+// 1.1 Condition evaluator
+$fields = array(
+    'payment_state' => array('type' => 'string', 'operators' => array('eq', 'neq', 'in', 'not_in', 'exists', 'not_exists')),
+    'student_id' => array('type' => 'number', 'operators' => array('eq', 'neq', 'gt', 'gte', 'lt', 'lte')),
+    'amount' => array('type' => 'number', 'operators' => array('eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'between')),
+    'start_at' => array('type' => 'instant', 'operators' => array('exists', 'not_exists', 'eq', 'neq')),
+    'course' => array('type' => 'string', 'operators' => array('eq', 'neq', 'in', 'not_in')),
+);
+$tree = array('op' => 'all', 'groups' => array(
+    array('op' => 'any', 'conditions' => array(
+        array('field' => 'payment_state', 'operator' => 'eq', 'value' => 'unpaid'),
+        array('field' => 'payment_state', 'operator' => 'not_exists'),
+    )),
+    array('op' => 'all', 'conditions' => array(
+        array('field' => 'student_id', 'operator' => 'gte', 'value' => 1),
+        array('field' => 'amount', 'operator' => 'between', 'value' => array(0, 1000000)),
+        array('field' => 'course', 'operator' => 'in', 'value' => array('Tar', 'Setar')),
+        array('field' => 'start_at', 'operator' => 'exists', 'value' => null),
+    )),
+));
+check('evaluator: unpaid match', NotificationConditionEvaluator::evaluate($tree, $fields, array('student_id' => 7, 'amount' => 500, 'course' => 'Setar', 'start_at' => '2026-12-20 10:00:00')));
+check('evaluator: paid breaks any-group', !NotificationConditionEvaluator::evaluate($tree, $fields, array('student_id' => 7, 'amount' => 500, 'course' => 'Setar', 'start_at' => '2026-12-20 10:00:00', 'payment_state' => 'paid')));
+check('evaluator: unknown field fails closed', !NotificationConditionEvaluator::evaluate($tree, array(), array('whatever' => 1)));
+check('evaluator: empty tree matches all', NotificationConditionEvaluator::evaluate(array(), $fields, array('student_id' => 7)));
+$v = NotificationConditionEvaluator::validate(array('op' => 'all', 'conditions' => array(array('field' => 'nope', 'operator' => 'eq', 'value' => 1))), $fields);
+check('evaluator: validate rejects unknown field', !$v['ok'] && count($v['errors']) > 0);
+$v2 = NotificationConditionEvaluator::validate(array('op' => 'all', 'conditions' => array(array('field' => 'amount', 'operator' => 'between', 'value' => array(1, 2)))), $fields);
+check('evaluator: validate accepts between pair', $v2['ok']);
+$v3 = NotificationConditionEvaluator::validate(array('op' => 'all', 'conditions' => array(array('field' => 'course', 'operator' => 'in', 'value' => array()))), $fields);
+check('evaluator: validate rejects empty in-list', !$v3['ok']);
+
+// 1.2 Scheduler
+$s = NotificationRuleScheduler::resolve(array('mode' => 'immediate'), array(), '2026-12-20 08:00:00', 'UTC');
+check('scheduler: immediate', $s['ok'] && $s['scheduled_for'] === '2026-12-20 08:00:00');
+$s = NotificationRuleScheduler::resolve(array('mode' => 'delayed', 'seconds' => 7200), array(), '2026-12-20 08:00:00', 'UTC');
+check('scheduler: delayed', $s['ok'] && $s['scheduled_for'] === '2026-12-20 10:00:00');
+$s = NotificationRuleScheduler::resolve(array('mode' => 'reference', 'reference_field' => 'start_at', 'offset_seconds' => -86400), array('start_at' => '2026-12-20 10:00:00'), '2026-12-01 08:00:00', 'UTC');
+check('scheduler: reference T-24h', $s['ok'] && $s['scheduled_for'] === '2026-12-19 10:00:00' && $s['reference_field'] === 'start_at');
+$s = NotificationRuleScheduler::resolve(array('mode' => 'reference', 'reference_field' => 'start_at'), array(), '2026-12-01 08:00:00', 'UTC');
+check('scheduler: missing reference field', !$s['ok'] && $s['error'] === 'reference_field_missing');
+$s = NotificationRuleScheduler::resolve(array('mode' => 'bogus'), array(), '2026-12-01 08:00:00', 'UTC');
+check('scheduler: invalid mode', !$s['ok'] && $s['error'] === 'schedule_mode_invalid');
+// Quiet hours: 22:00-08:00 Asia/Tehran; observed 2026-12-20 01:00 UTC = 04:30 local → defer to 08:00 local.
+$s = NotificationRuleScheduler::resolve(array('mode' => 'immediate', 'quiet_hours' => array('enabled' => true, 'start' => '22:00', 'end' => '08:00')), array(), '2026-12-20 01:00:00', 'Asia/Tehran');
+check('scheduler: quiet hours defer', $s['ok'] && $s['scheduled_for'] > '2026-12-20 01:00:00');
+$local = NotificationSupport::utcToLocal('Asia/Tehran', $s['scheduled_for']);
+check('scheduler: quiet hours defer to 08:00 local', $local !== null && $local['time'] === '08:00');
+
+// 1.3 Registry shape
+$events = NotificationEventRegistry::events();
+check('registry: 39 events (27 catalogue + 12 lifecycle)', count($events) === 39);
+$catalogueKeys = NotificationCatalogue::keys();
+$lifecycle = 0;
+foreach ($events as $key => $contract) {
+    if (!NotificationEventRegistry::isCatalogue($key)) $lifecycle++;
+    foreach (array('label', 'category', 'audience', 'channels', 'variables', 'condition_fields', 'reference_fields', 'recipients', 'has_copy', 'mandatory', 'purpose') as $member) {
+        if (!array_key_exists($member, $contract)) { check('registry: contract ' . $key . ' missing ' . $member, false); break; }
+    }
+    foreach ($contract['reference_fields'] as $rf) {
+        $type = $contract['condition_fields'][$rf]['type'] ?? null;
+        if ($type !== 'instant') check('registry: reference field ' . $key . '.' . $rf . ' is instant-typed', false);
+    }
+    if (!in_array($contract['audience'], array('student', 'teacher', 'admin'), true)) check('registry: ' . $key . ' audience valid', false);
+}
+check('registry: 12 lifecycle events', $lifecycle === 12);
+check('registry: has_copy matches catalogue membership', NotificationEventRegistry::hasCopy('booking.confirmed.student') && !NotificationEventRegistry::hasCopy('payment.completed'));
+check('registry: catalogue parity', count(array_filter($catalogueKeys, fn($k) => NotificationEventRegistry::has($k))) === 27);
+
+// 1.4 Copy renderer
+$invitationVars = array('name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'when' => 'شنبه ۱۰ آبان', 'portal_url' => 'https://academy.test/student-portal/');
+$r = NotificationRuleCopyRenderer::render('booking.confirmed.student', 'email', 'fa-IR', array(), $invitationVars);
+check('copy: catalogue render ok', $r['ok'] && $r['subject'] !== '' && strpos($r['body'], 'Sara') !== false);
+$r = NotificationRuleCopyRenderer::render('booking.confirmed.student', 'email', 'fa-IR', array(), array('name' => 'Sara'));
+check('copy: missing variable refused', !$r['ok']);
+$r = NotificationRuleCopyRenderer::render('payment.completed', 'email', 'fa-IR', array(), array('name' => 'Sara', 'amount' => 5, 'course' => 'Tar', 'portal_url' => 'https://x'));
+check('copy: lifecycle without overrides refused', !$r['ok'] && $r['error'] === 'copy_missing_for_lifecycle_event');
+$overrides = array('email' => array('fa-IR' => array('subject' => 'Payee!', 'body' => 'Salam {{name}} — {{course}} paid.')));
+$r = NotificationRuleCopyRenderer::render('payment.completed', 'email', 'fa-IR', $overrides, array('name' => 'Sara', 'amount' => 5, 'course' => 'Tar', 'portal_url' => 'https://x'));
+check('copy: lifecycle override renders', $r['ok'] && strpos($r['body'], 'Sara') !== false);
+
+/* ============================== 2. Engine end-to-end scenarios ============================== */
+
+function publish(string $eventKey, array $facts, string $idKey): int {
+    return NotificationRuleEventPublisher::dispatch($eventKey, 'test_subject', 7, $facts, $idKey, false);
+}
+function ruleInput(string $eventKey, array $over = array()): array {
+    $contract = NotificationEventRegistry::contract($eventKey);
+    return array_merge(array(
+        'event_key' => $eventKey,
+        'name' => 'Rule ' . $eventKey,
+        'category' => (string) $contract['category'],
+        'state' => 'active',
+        'condition_tree' => array(),
+        'recipients' => $contract['recipients'],
+        'channels' => array('email'),
+        'schedule' => array('mode' => 'immediate'),
+        'copy_overrides' => array(),
+        'retry_policy' => array(),
+    ), $over);
+}
+function deliveriesFor(string $eventKey, ?int $ruleId = null): array {
+    global $wpdb;
+    $sql = "SELECT * FROM wp_dzn_notification_rule_deliveries WHERE event_key = '" . $eventKey . "'";
+    if ($ruleId !== null) $sql .= " AND rule_id = " . (int) $ruleId;
+    return $wpdb->get_results($sql);
+}
+
+// 2.1 Happy path: immediate email dispatch.
+$eng = engine();
+NotificationRuleCutoverService::set('booking.confirmed.student', true, 1, 'test');
+$rid = $eng->createRule(ruleInput('booking.confirmed.student', array('name' => 'Confirmed follow-up')), 1);
+check('engine: rule created', $rid > 0);
+publish('booking.confirmed.student', array('student_id' => 7, 'name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'when' => '2026-12-21 10:00', 'portal_url' => home_url('/student-portal/')), 'confirmed:1');
+$processed = $eng->processPendingEvents(50);
+check('engine: event processed', $processed === 1);
+$rows = deliveriesFor('booking.confirmed.student', $rid);
+check('engine: one delivery created', count($rows) === 1 && (string) $rows[0]->state === 'scheduled');
+$GLOBALS['dzn_wp_mail_calls'] = array();
+$handed = $eng->dispatchDue(25);
+if ($handed !== 1) {
+    fwrite(STDERR, "DEBUG handoff rows: " . json_encode($GLOBALS['wpdb']->get_results("SELECT * FROM wp_dzn_notification_rule_deliveries")) . "\n");
+    fwrite(STDERR, "DEBUG handoff logs: " . json_encode($GLOBALS['wpdb']->get_results("SELECT * FROM wp_dzn_notification_rule_logs")) . "\n");
+    fwrite(STDERR, "DEBUG attempts: " . json_encode($GLOBALS['wpdb']->get_results("SELECT * FROM wp_dzn_notification_rule_attempts")) . "\n");
+}
+check('engine: hand-off dispatched', $handed === 1);
+$rows = deliveriesFor('booking.confirmed.student', $rid);
+check('engine: delivery dispatched state', (string) $rows[0]->state === 'dispatched' && (int) $rows[0]->attempt_count === 1);
+check('engine: email sent to student', count($GLOBALS['dzn_wp_mail_calls']) === 1 && $GLOBALS['dzn_wp_mail_calls'][0]['to'] === 'student7@example.com');
+
+// 2.2 Disabled rule does not dispatch.
+$eng = engine();
+NotificationRuleCutoverService::set('post_intro.invitation.student', true, 1, 'test');
+$rid = $eng->createRule(ruleInput('post_intro.invitation.student', array('state' => 'draft')), 1);
+publish('post_intro.invitation.student', array('student_id' => 7, 'name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'portal_url' => home_url('/student-portal/')), 'invitation:draft:1');
+$eng->processPendingEvents(50);
+check('engine: draft rule created no delivery', count(deliveriesFor('post_intro.invitation.student', $rid)) === 0);
+$eng->setState($rid, 'active', 1);
+publish('post_intro.invitation.student', array('student_id' => 7, 'name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'portal_url' => home_url('/student-portal/')), 'invitation:active:1');
+$eng->processPendingEvents(50);
+check('engine: activated rule dispatches', count(deliveriesFor('post_intro.invitation.student', $rid)) === 1);
+
+// 2.3 Acceptance 1+2: unpaid enrolment delayed follow-up, suppressed by payment.
+$eng = engine();
+NotificationRuleCutoverService::set('post_intro.invitation.student', true, 1, 'test');
+$rid = $eng->createRule(ruleInput('post_intro.invitation.student', array(
+    'name' => 'Unpaid follow-up',
+    'condition_tree' => array('op' => 'all', 'groups' => array(array('op' => 'all', 'conditions' => array(array('field' => 'payment_state', 'operator' => 'not_exists'))))),
+    'schedule' => array('mode' => 'delayed', 'seconds' => 3600),
+)), 1);
+publish('post_intro.invitation.student', array('student_id' => 7, 'name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'portal_url' => home_url('/student-portal/')), 'invitation:unpaid:1');
+$eng->processPendingEvents(50);
+$rows = deliveriesFor('post_intro.invitation.student', $rid);
+check('accept 1: delayed follow-up created', count($rows) === 1 && (string) $rows[0]->state === 'scheduled');
+check('accept 1: scheduled in the future', (string) $rows[0]->scheduled_for > gmdate('Y-m-d H:i:s'));
+publish('payment.completed', array('student_id' => 7, 'amount' => 150000, 'purpose' => 'term'), 'payment:1');
+$eng->processPendingEvents(50);
+$rows = deliveriesFor('post_intro.invitation.student', $rid);
+if (!(count($rows) === 1 && (string) $rows[0]->state === 'suppressed' && (string) $rows[0]->last_error_code === 'obsolete_after_payment.completed')) {
+    fwrite(STDERR, "DEBUG accept2 rows: " . json_encode($rows) . "\n");
+    fwrite(STDERR, "DEBUG accept2 all: " . json_encode($GLOBALS['wpdb']->get_results("SELECT id,rule_id,event_key,state,last_error_code FROM wp_dzn_notification_rule_deliveries")) . "\n");
+    fwrite(STDERR, "DEBUG accept2 logs: " . json_encode($GLOBALS['wpdb']->get_results("SELECT * FROM wp_dzn_notification_rule_logs")) . "\n");
+}
+check('accept 2: payment suppressed the follow-up', count($rows) === 1 && (string) $rows[0]->state === 'suppressed' && (string) $rows[0]->last_error_code === 'obsolete_after_payment.completed');
+
+// 2.4 Acceptance 3: reschedule recalculates pending reminder.
+$eng = engine();
+NotificationRuleCutoverService::set('lesson.reminder.student', true, 1, 'test');
+NotificationRuleCutoverService::set('lesson.rescheduled', true, 1, 'test');
+$rid = $eng->createRule(ruleInput('lesson.reminder.student', array(
+    'schedule' => array('mode' => 'reference', 'reference_field' => 'start_at', 'offset_seconds' => -86400),
+)), 1);
+publish('lesson.reminder.student', array('student_id' => 7, 'lesson_id' => 42, 'start_at' => '2026-12-20 10:00:00', 'name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'when' => '2026-12-20 10:00', 'portal_url' => home_url('/student-portal/'), 'absence_url' => home_url('/student-portal/')), 'reminder:42');
+$eng->processPendingEvents(50);
+$rows = deliveriesFor('lesson.reminder.student', $rid);
+check('accept 3a: reference reminder T-24h', count($rows) === 1 && (string) $rows[0]->scheduled_for === '2026-12-19 10:00:00');
+publish('lesson.rescheduled', array('student_id' => 7, 'lesson_id' => 42, 'start_at' => '2026-12-22 10:00:00', 'old_start_at' => '2026-12-20 10:00:00', 'course' => 'Tar'), 'rescheduled:42');
+$eng->processPendingEvents(50);
+$rows = deliveriesFor('lesson.reminder.student', $rid);
+check('accept 3b: reminder recalculated to new T-24h', count($rows) === 1 && (string) $rows[0]->scheduled_for === '2026-12-21 10:00:00' && (string) $rows[0]->state === 'scheduled');
+
+// 2.5 Acceptance 4: lesson cancellation invalidates pending reminders.
+$eng = engine();
+NotificationRuleCutoverService::set('lesson.reminder.student', true, 1, 'test');
+NotificationRuleCutoverService::set('lesson.cancelled.student', true, 1, 'test');
+$rid = $eng->createRule(ruleInput('lesson.reminder.student', array(
+    'schedule' => array('mode' => 'reference', 'reference_field' => 'start_at', 'offset_seconds' => -86400),
+)), 1);
+publish('lesson.reminder.student', array('student_id' => 7, 'lesson_id' => 42, 'start_at' => '2026-12-20 10:00:00', 'name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'when' => '2026-12-20 10:00', 'portal_url' => home_url('/student-portal/'), 'absence_url' => home_url('/student-portal/')), 'reminder:c:42');
+$eng->processPendingEvents(50);
+publish('lesson.cancelled.student', array('student_id' => 7, 'lesson_id' => 42, 'course' => 'Tar'), 'cancel:42');
+$eng->processPendingEvents(50);
+$rows = deliveriesFor('lesson.reminder.student', $rid);
+check('accept 4: cancellation invalidated reminder', count($rows) === 1 && (string) $rows[0]->state === 'cancelled' && (string) $rows[0]->last_error_code === 'lesson_cancelled');
+
+// 2.6 Acceptance 5: duplicate publication does not duplicate delivery.
+$eng = engine();
+NotificationRuleCutoverService::set('booking.confirmed.student', true, 1, 'test');
+$rid = $eng->createRule(ruleInput('booking.confirmed.student'), 1);
+$first = publish('booking.confirmed.student', array('student_id' => 7, 'name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'when' => '2026-12-21 10:00', 'portal_url' => home_url('/student-portal/')), 'dup:1');
+$second = publish('booking.confirmed.student', array('student_id' => 7, 'name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'when' => '2026-12-21 10:00', 'portal_url' => home_url('/student-portal/')), 'dup:1');
+check('accept 5a: duplicate publish is a no-op', $first > 0 && $second === 0);
+$eng->processPendingEvents(50);
+$eng->processPendingEvents(50);
+check('accept 5b: exactly one delivery', count(deliveriesFor('booking.confirmed.student', $rid)) === 1);
+
+// 2.7 Acceptance 7: WhatsApp channel requires approved Meta template mapping.
+$bad = NotificationRuleEngine::validateRuleConfig('booking.cancelled.teacher', ruleInput('booking.cancelled.teacher', array('channels' => array('whatsapp'), 'recipients' => array('teacher'))));
+check('accept 7a: non-mapped WhatsApp refused at validation', !$bad['ok'] && implode(' ', $bad['errors']) !== '' && strpos(implode(' ', $bad['errors']), 'Meta') !== false);
+$ok = NotificationRuleEngine::validateRuleConfig('booking.confirmed.student', ruleInput('booking.confirmed.student', array('channels' => array('email', 'whatsapp'))));
+check('accept 7b: allowlisted WhatsApp mapping validates', $ok['ok']);
+
+// 2.8 Acceptance 8: failed delivery retried safely.
+$eng = engine();
+NotificationRuleCutoverService::set('booking.confirmed.student', true, 1, 'test');
+$rid = $eng->createRule(ruleInput('booking.confirmed.student'), 1);
+publish('booking.confirmed.student', array('student_id' => 7, 'name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'when' => '2026-12-21 10:00', 'portal_url' => home_url('/student-portal/')), 'retry:1');
+$eng->processPendingEvents(50);
+$GLOBALS['dzn_wp_mail_result'] = false;
+$eng->dispatchDue(25);
+$rows = deliveriesFor('booking.confirmed.student', $rid);
+check('accept 8a: failed attempt re-armed with backoff', (string) $rows[0]->state === 'queued' && (int) $rows[0]->attempt_count === 1 && (string) $rows[0]->next_attempt_at > gmdate('Y-m-d H:i:s'));
+check('accept 8b: retry scheduled in the future', (string) $rows[0]->scheduled_for > gmdate('Y-m-d H:i:s'));
+// Force the backoff window closed, then the retry succeeds.
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_notification_rule_deliveries SET scheduled_for = '2000-01-01 00:00:00' WHERE id = " . (int) $rows[0]->id);
+$GLOBALS["dzn_wp_mail_result"] = true;
+$eng->dispatchDue(25);
+$rows = deliveriesFor('booking.confirmed.student', $rid);
+check('accept 8c: retry succeeded', (string) $rows[0]->state === 'dispatched' && (int) $rows[0]->attempt_count === 2 && $rows[0]->last_error_code === null);
+$GLOBALS["dzn_wp_mail_result"] = true;
+$GLOBALS['dzn_wp_mail_result'] = true;
+
+// 2.9 Acceptance 9: rollback restores the previous rule.
+$eng = engine();
+NotificationRuleCutoverService::set('booking.confirmed.student', true, 1, 'test');
+$rid = $eng->createRule(ruleInput('booking.confirmed.student', array('name' => 'Original', 'schedule' => array('mode' => 'immediate'))), 1);
+$v2 = $eng->updateRule($rid, ruleInput('booking.confirmed.student', array('name' => 'Changed', 'schedule' => array('mode' => 'delayed', 'seconds' => 600))), 1);
+$def = (new NotificationRuleRepository())->definition($rid);
+$active = (new NotificationRuleRepository())->version((int) $def->active_version_id);
+check('accept 9a: update created a new version', (int) $active->version_number === 2);
+$v3 = $eng->rollbackToVersion($rid, (int) $active->id - 1, 1);
+$def = (new NotificationRuleRepository())->definition($rid);
+$active = (new NotificationRuleRepository())->version((int) $def->active_version_id);
+$schedule = json_decode((string) $active->schedule_config, true);
+check('accept 9b: rollback restored the previous configuration', (int) $active->version_number === 3 && ($schedule['mode'] ?? null) === 'immediate');
+check('accept 9c: definition points at restored version', (int) $def->active_version_id === (int) $active->id);
+
+// 2.10 Acceptance 10: parity seeding produces drafts matching legacy timing.
+$seeded = (new NotificationRuleSeedService())->prepareParityRules(1);
+check('accept 10a: 27 parity rules seeded', $seeded === 27);
+$repo = new NotificationRuleRepository();
+$defs = $repo->definitions();
+$parityDefs = array_values(array_filter($defs, fn($d) => str_ends_with((string) $d->name, '— parity')));
+check('accept 10b: seeds are drafts (inactive)', count($parityDefs) === 27 && count(array_filter($parityDefs, fn($d) => (string) $d->state === 'draft')) === 27);
+$introReminder = $repo->definitionsForEvent('booking.intro_reminder.student');
+$ver = $repo->version((int) $introReminder[0]->active_version_id);
+$schedule = json_decode((string) $ver->schedule_config, true);
+check('accept 10c: intro reminder keeps T-24h legacy timing', ($schedule['mode'] ?? null) === 'reference' && ($schedule['reference_field'] ?? null) === 'start_at' && (int) ($schedule['offset_seconds'] ?? 0) === -86400);
+$secondSeed = (new NotificationRuleSeedService())->prepareParityRules(1);
+check('accept 10d: seeding is idempotent', $secondSeed === 0);
+
+// 2.11 Suppression guard at claim time.
+$eng = engine();
+NotificationRuleCutoverService::set('lesson.reminder.student', true, 1, 'test');
+$rid = $eng->createRule(ruleInput('lesson.reminder.student', array('schedule' => array('mode' => 'immediate'))), 1);
+publish('lesson.reminder.student', array('student_id' => 7, 'lesson_id' => 9, 'start_at' => gmdate('Y-m-d H:i:s'), 'name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'when' => 'x', 'portal_url' => home_url('/student-portal/'), 'absence_url' => home_url('/student-portal/')), 'optout:1');
+$eng->processPendingEvents(50);
+$digest = hash_hmac('sha256', 'recipient:student:7', wp_salt('dzn_notification'));
+$GLOBALS['wpdb']->query("INSERT INTO wp_dzn_notification_suppressions (uid,subject_kind,subject_digest,purpose,state,effective_from,suppression_version,created_at,updated_at) VALUES ('S1','student','" . $digest . "','lesson.reminder.student','active','2000-01-01 00:00:00',1,'2026-12-01 00:00:00','2026-12-01 00:00:00')");
+$eng->dispatchDue(25);
+$rows = deliveriesFor('lesson.reminder.student', $rid);
+check('engine: opted-out recipient suppressed at claim', count($rows) === 1 && (string) $rows[0]->state === 'suppressed' && (string) $rows[0]->last_error_code === 'recipient_opted_out');
+
+// 2.12 Admin test delivery goes only to academy-owned contacts.
+$eng = engine();
+NotificationRuleCutoverService::set('booking.confirmed.student', false, 1, 'test');
+$rid = $eng->createRule(ruleInput('booking.confirmed.student', array('state' => 'inactive')), 1);
+$GLOBALS['dzn_wp_mail_calls'] = array();
+$result = $eng->testDelivery($rid, 1);
+$rows = $GLOBALS['wpdb']->get_results("SELECT * FROM wp_dzn_notification_rule_deliveries WHERE event_id = 0");
+check('engine: test delivery ok', !empty($result['ok']));
+check('engine: test delivery targets admin contact only', count($rows) === 1 && (string) $rows[0]->recipient_kind === 'admin' && (int) $rows[0]->recipient_id === 0);
+check('engine: test email went to owner address', count($GLOBALS['dzn_wp_mail_calls']) > 0 && $GLOBALS['dzn_wp_mail_calls'][0]['to'] === 'owner@academy.test');
+
+// 2.13 Cutover gate: engine does not process events it does not own.
+$eng = engine();
+NotificationRuleCutoverService::set('booking.confirmed.student', false, 1, 'test');
+$rid = $eng->createRule(ruleInput('booking.confirmed.student'), 1);
+publish('booking.confirmed.student', array('student_id' => 7, 'name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'when' => '2026-12-21 10:00', 'portal_url' => home_url('/student-portal/')), 'cutover:1');
+$eng->processPendingEvents(50);
+check('engine: cutover-off event processed without delivery', count(deliveriesFor('booking.confirmed.student', $rid)) === 0);
+NotificationRuleCutoverService::set('booking.confirmed.student', true, 1, 'test');
+publish('booking.confirmed.student', array('student_id' => 7, 'name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'when' => '2026-12-21 10:00', 'portal_url' => home_url('/student-portal/')), 'cutover:2');
+$eng->processPendingEvents(50);
+check('engine: cutover-on event creates delivery', count(deliveriesFor('booking.confirmed.student', $rid)) === 1);
+
+// 2.14 Deactivating a rule cancels its pending deliveries.
+$eng = engine();
+NotificationRuleCutoverService::set('post_intro.invitation.student', true, 1, 'test');
+$rid = $eng->createRule(ruleInput('post_intro.invitation.student', array('schedule' => array('mode' => 'delayed', 'seconds' => 7200))), 1);
+publish('post_intro.invitation.student', array('student_id' => 7, 'name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'portal_url' => home_url('/student-portal/')), 'deactivate:1');
+$eng->processPendingEvents(50);
+$eng->setState($rid, 'inactive', 1);
+$rows = deliveriesFor('post_intro.invitation.student', $rid);
+check('engine: deactivation cancels pending deliveries', count($rows) === 1 && (string) $rows[0]->state === 'cancelled' && (string) $rows[0]->last_error_code === 'rule_deactivated');
+
+// 2.15 Dry run reports conditions and scheduling without writes.
+$before = count($GLOBALS['wpdb']->get_results("SELECT * FROM wp_dzn_notification_rule_deliveries"));
+$dry = NotificationRuleEngine::dryRun('booking.confirmed.student', ruleInput('booking.confirmed.student', array(
+    'condition_tree' => array('op' => 'all', 'groups' => array(array('op' => 'all', 'conditions' => array(array('field' => 'payment_state', 'operator' => 'not_exists'))))),
+)), array('student_id' => 7));
+check('engine: dry run matches conditions', $dry['ok'] && !empty($dry['conditions_match']));
+check('engine: dry run writes nothing', count($GLOBALS['wpdb']->get_results("SELECT * FROM wp_dzn_notification_rule_deliveries")) === $before);
+
+/* ============================== 3. Verdict ============================== */
+
+fwrite(STDOUT, "checks={$GLOBALS['dzn_checks']} failures=" . count($GLOBALS['dzn_failures']) . "\n");
+if ($GLOBALS['dzn_failures'] !== array()) {
+    fwrite(STDERR, "FAILED: " . implode(' | ', $GLOBALS['dzn_failures']) . "\n");
+    exit(1);
+}
+fwrite(STDOUT, "notification-rule-engine-unit: OK\n");
+exit(0);

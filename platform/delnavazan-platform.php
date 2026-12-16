@@ -8,7 +8,7 @@
  */
 defined( 'ABSPATH' ) || exit;
 define( 'DZN_PLATFORM_VERSION', '0.1.0' );
-define( 'DZN_PLATFORM_SCHEMA_VERSION', '65' );
+define( 'DZN_PLATFORM_SCHEMA_VERSION', '66' );
 // Package-stamped runtime-validation identity. This is deliberately explicit
 // because production packages do not include Git metadata.
 define( 'DZN_PLATFORM_BUILD_ID', 'stripe-live-mode-20261106.1' );
@@ -139,6 +139,8 @@ add_action( 'plugins_loaded', static function () {
 	Delnavazan\Platform\Portals\StudentAccountClaimController::register();
 	Delnavazan\Platform\Core\Application\TeacherInvitationDeliveryWorker::register();
 	Delnavazan\Platform\Integrations\Notifications\NotificationWorkerBootstrap::register();
+	Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleDispatchWorker::register();
+	Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleBootstrap::register();
 	Delnavazan\Platform\Portals\TeacherDeliveryClaimController::register();
 	Delnavazan\Platform\Portals\TeacherClassNoteController::register();
 	Delnavazan\Platform\Portals\StudentAbsenceController::register();

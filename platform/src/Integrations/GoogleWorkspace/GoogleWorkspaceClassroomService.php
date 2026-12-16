@@ -548,8 +548,11 @@ final class GoogleWorkspaceClassroomService {
         $response=$this->api->patchSpace($space,array('config'=>array(
             'accessType'=>GoogleWorkspaceClassroomRule::accessType(),
             'moderation'=>GoogleWorkspaceClassroomRule::moderation(),
-            'artifactConfig'=>array('recordingConfig'=>array('autoRecordingGeneration'=>!empty($eligibility['eligible'])?'ON':'OFF')),
-        )),'config.accessType,config.moderation,config.artifactConfig.recordingConfig.autoRecordingGeneration');
+            'artifactConfig'=>array(
+                'recordingConfig'=>array('autoRecordingGeneration'=>!empty($eligibility['eligible'])?'ON':'OFF'),
+                'transcriptionConfig'=>array('autoTranscriptionGeneration'=>!empty($eligibility['eligible'])?'ON':'OFF'),
+            ),
+        )),'config.accessType,config.moderation,config.artifactConfig.recordingConfig.autoRecordingGeneration,config.artifactConfig.transcriptionConfig.autoTranscriptionGeneration');
         $now=gmdate('Y-m-d H:i:s');
         if($response['status']<200||$response['status']>=300){
             $detail=$this->providerDetail($response);
@@ -823,8 +826,11 @@ final class GoogleWorkspaceClassroomService {
         $configResponse=$this->api->patchSpace($space,array('config'=>array(
             'accessType'=>GoogleWorkspaceClassroomRule::accessType(),
             'moderation'=>GoogleWorkspaceClassroomRule::moderation(),
-            'artifactConfig'=>array('recordingConfig'=>array('autoRecordingGeneration'=>$recordingOn?'ON':'OFF')),
-        )),'config.accessType,config.moderation,config.artifactConfig.recordingConfig.autoRecordingGeneration');
+            'artifactConfig'=>array(
+                'recordingConfig'=>array('autoRecordingGeneration'=>$recordingOn?'ON':'OFF'),
+                'transcriptionConfig'=>array('autoTranscriptionGeneration'=>$recordingOn?'ON':'OFF'),
+            ),
+        )),'config.accessType,config.moderation,config.artifactConfig.recordingConfig.autoRecordingGeneration,config.artifactConfig.transcriptionConfig.autoTranscriptionGeneration');
         if($configResponse['status']<200||$configResponse['status']>=300){
             $this->recordProviderFailure($classroom,$configResponse,'space_config','meeting_access_config_failed',MeetCoHostRule::PENDING);
             throw new \RuntimeException(MeetProvisioningRule::failureCode(

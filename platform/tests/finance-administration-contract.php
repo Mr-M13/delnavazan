@@ -57,7 +57,7 @@ $contains($finance, array(
 $assert(!str_contains($finance, "if (!current_user_can('dzn_view_finance_authority') && !current_user_can(RegionalPricingService::MANAGE_CAPABILITY))"), 'Catalogue-only access must not open every Finance settings section');
 
 // Additive migration and rollback-safe preservation.
-$assert(str_contains($platform, "DZN_PLATFORM_SCHEMA_VERSION', '65'"), 'Schema version must include all current additive migrations');
+$assert(str_contains($platform, "DZN_PLATFORM_SCHEMA_VERSION', '66'"), 'Schema version must include all current additive migrations');
 $contains($migration, array(
     "'049_finance_administration'", 'install_finance_administration', 'verify_finance_administration_schema',
     "'050_intro_payment_authority'", 'install_intro_payment_authority', 'verify_intro_payment_authority_schema',
@@ -228,8 +228,8 @@ $contains($finance, array('source_gross_minor', 'source_fee_minor', 'source_net_
 // Instalment schedule visibility stays read-only and uses stored obligations.
 $financeRead = $read('src/Core/Application/Finance/Read/FinanceAdminReadService.php');
 $contains($financeRead, array('instalmentSchedules', "plan_kind='two_instalments'", 'actionableOfferSql', "offer_row.state='accepted'", "offer_row.state='issued'", 'offer_row.expires_at>UTC_TIMESTAMP()', 'outstanding_minor', 'commercial_obligation_settlements'), 'Instalment schedules must read stored offers, obligations and settlements and exclude closed or time-lapsed offers from receivables');
-$contains($finance, array('offer_state', "'withdrawn'", "'expired'", '$closed', '$lapsed', 'Offer expired'), 'Closed and time-lapsed schedules must be labelled with their real offer state');
-$contains($finance, array('renderInstalmentSchedules', 'instalment-schedules', 'Instalment schedules', 'Outstanding', 'Before Lesson 7', 'inst_state', 'inst_paged', 'Offer outstanding'), 'Finance Payments must expose read-only instalment schedules and outstanding balances');
+$contains($finance, array('instalmentScheduleGroups', 'Only actual two-instalment arrangements', 'Paid', 'Scheduled', 'Instalment</th>', 'Status</th>', 'Applied discount:', 'dzn-finance-pill--soon', 'dzn-finance-pill--urgent'), 'Instalment schedules must show only actual arrangements grouped per student with Paid/Scheduled status and conditional discounts');
+$contains($finance, array('renderInstalmentSchedules', 'instalment-schedules', 'Instalment schedules', 'Outstanding', 'Before Lesson 7', 'inst_state', 'inst_paged', 'Enrolments and instalments', 'Status'), 'Finance Payments must expose read-only instalment schedules and outstanding balances');
 $readOnly = substr($financeRead, strpos($financeRead, 'public function instalmentSchedules'), strpos($financeRead, 'public function introPaymentCounts') - strpos($financeRead, 'public function instalmentSchedules'));
 $assert(preg_match('/\b(?:INSERT|UPDATE|DELETE|REPLACE)\b/i', $readOnly) !== 1, 'Instalment visibility must never write financial state');
 $assert(strpos($readOnly, 'FinanceSupport::requireCapability') !== false, 'Instalment visibility must retain the payment view capability');
@@ -410,7 +410,7 @@ $contains($migration, array(
     'merge_finance_exception_duplicates', 'exception_duplicate_merged', 'Duplicate merged into exception #',
 ), 'The exception dedupe migration must add a unique open-fingerprint slot and reconcile duplicates');
 $assert(substr_count($migration, 'finance_exception_dedupe') >= 5, 'The dedupe migration must be scheduled, required, verified and repeated before schema activation');
-$assert(str_contains($platform, "DZN_PLATFORM_SCHEMA_VERSION', '65'"), 'The dedupe migration is additive and keeps schema 61');
+$assert(str_contains($platform, "DZN_PLATFORM_SCHEMA_VERSION', '66'"), 'The dedupe migration is additive and keeps schema 61');
 $assert(!str_contains($migration, 'DELETE FROM {$p}finance_exceptions') && !str_contains($migration, 'TRUNCATE'), 'Duplicate reconciliation must never delete an exception row');
 $support = $read('src/Core/Application/Finance/FinanceSupport.php');
 $contains($support, array(
@@ -760,7 +760,7 @@ $export = $read('src/Core/Application/Finance/FinanceExportService.php');
 $intro = $read('src/Core/Application/Finance/Intro/IntroPaymentService.php');
 $contains($provenance, array("const TEST='test'", "const LIVE='live'", "const MANUAL='manual'", "const UNKNOWN='unknown'", 'LIVE_REVENUE_MODES', 'providerMode(', 'isLiveRevenue(', 'liveRevenueSql('), 'Payment provenance must be one controlled value with an explicit fail-closed unknown');
 $contains($migration, array("'089_test_mode_settlement_marker'", 'install_test_mode_settlement_marker', 'verify_test_mode_settlement_marker_schema', "provider_mode varchar(16) NOT NULL DEFAULT 'unknown'", "provider_mode NOT IN ('test','live','manual','platform','unknown')"), 'Migration 089 must add a controlled, non-null provenance column and verify it');
-$assert(str_contains($platform, "DZN_PLATFORM_SCHEMA_VERSION', '65'"), 'The provenance migration is additive and does not bump the package schema version');
+$assert(str_contains($platform, "DZN_PLATFORM_SCHEMA_VERSION', '66'"), 'The provenance migration is additive and does not bump the package schema version');
 $contains($commercial, array("PaymentProvenance::storedMode", "===PaymentProvenance::UNKNOWN", "'provider_mode'=>\$providerMode", "'provider_mode'=>PaymentProvenance::PLATFORM", 'insertSettlement', 'insertFact'), 'Commercial evidence, facts and settlements must record the proven mode at ingestion');
 $contains($intake, array('providerModeForEvent', "'provider_mode'=>\$providerMode"), 'Verified webhook intake must pass the account-proven mode into every evidence path');
 $contains($intro, array('PaymentProvenance::providerMode', "'provider_mode' => \$providerMode", 'PaymentProvenance::MANUAL', 'PaymentProvenance::UNKNOWN'), 'Intro payment obligations and events must record test, live or manual provenance');

@@ -14,6 +14,7 @@ $controller = (string) file_get_contents($root . '/src/Admin/Controller/Notifica
 $menu = (string) file_get_contents($root . '/src/Admin/Controller/Menu.php');
 $shell = (string) file_get_contents($root . '/src/Admin/Controller/AdminShellController.php');
 $catalogueSource = (string) file_get_contents($root . '/src/Integrations/Notifications/NotificationCatalogue.php');
+$ruleController = (string) file_get_contents($root . '/src/Admin/Controller/NotificationRuleAdminController.php');
 $studentInbox = (string) file_get_contents($repo . '/theme/template-parts/portal/notifications.php');
 $teacherInbox = (string) file_get_contents($repo . '/theme/template-parts/teacher-portal/notifications.php');
 $fail = static function (string $name, bool $ok): void { if (!$ok) throw new RuntimeException('Notification admin language contract failed: ' . $name); };
@@ -23,7 +24,8 @@ $persian = static fn(string $text): bool => preg_match('/[\x{0600}-\x{06FF}]/u',
 $fail('menu label is English', str_contains($menu, "'Notifications', self::NOTIFICATION_MANAGEMENT_CAP"));
 $fail('primary notifications tab is English', str_contains($shell, "'notifications' => ['Notifications'") && !str_contains($shell, "'notifications' => ['Notifications', ['dzn-notifications'"));
 $fail('page heading is English', str_contains($controller, '<h1>Notifications</h1>'));
-$fail('the notification catalogue is the only workspace', str_contains($controller, "if(\$tab!=='events')\$tab='events';") && str_contains($controller, 'private static function renderEvents'));
+$fail('the notification catalogue is the default workspace', str_contains($controller, "if(!in_array(\$tab,array('events','rule-builder','registry','logs'),true))\$tab='events';") && str_contains($controller, 'private static function renderEvents'));
+$fail('the rule-engine workspaces are English admin surfaces', str_contains($ruleController, "'rule-builder' => 'Rule builder'") && str_contains($ruleController, "'registry' => 'Event registry'") && str_contains($ruleController, "'logs' => 'Delivery logs'") && !$persian($ruleController));
 $fail('legacy tabs are aliases, not navigation entries', str_contains($controller, 'LEGACY_TABS') && str_contains($controller, "'templates'=>'events'"));
 
 /* 2. The admin surface is LTR and contains no Persian UI labels. */

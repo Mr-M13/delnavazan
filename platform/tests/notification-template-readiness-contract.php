@@ -44,7 +44,7 @@ $placeholders = static function (string $text): array {
 
 /* 1. Coverage: every supported pair has its own copy in both languages. */
 $coverage = NotificationCatalogue::coverage();
-$fail('the catalogue declares exactly the retained 28 notifications', $coverage['events'] === 28 && $coverage['channel_pairs'] > 0);
+$fail('the catalogue declares exactly the retained 27 notifications', $coverage['events'] === 27 && $coverage['channel_pairs'] > 0);
 $fail('every required template is defined', $coverage['required'] === $coverage['present'] && $coverage['missing'] === array());
 $derivedRequired = 0;
 foreach (NotificationCatalogue::events() as $event) $derivedRequired += count((array) $event['channels']) * count(NotificationCatalogue::SUPPORTED_LOCALES);

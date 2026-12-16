@@ -131,6 +131,8 @@ final class GoogleWorkspaceWorker {
                 try{(new MeetAttendanceService($repository))->reconcileClassroom((int)$classroom->id);}
                 catch(\Throwable $error){do_action('dzn_meet_attendance_reconciliation_failed',(int)$classroom->id,get_class($error));}
             }
+            try{(new MeetRecordingRetentionService($repository))->processDue(10);}
+            catch(\Throwable $error){do_action('dzn_meet_recording_retention_failed',get_class($error));}
         }finally{
             self::releaseLock();
         }

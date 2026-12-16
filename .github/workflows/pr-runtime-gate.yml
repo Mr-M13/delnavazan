@@ -492,6 +492,8 @@ jobs:
           php platform/tests/notification-management-navigation-unit.php
           php platform/tests/notification-management-unit.php
           php platform/tests/notification-template-readiness-contract.php
+          php platform/tests/notification-rule-engine-contract.php
+          php platform/tests/notification-rule-engine-unit.php
           php platform/tests/configuration-centre-unit.php
           php platform/tests/configuration-centre-contract.php
           php platform/tests/notification-admin-language-contract.php

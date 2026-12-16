@@ -11,16 +11,16 @@ the live site before any delivery channel is switched on.
 
 | Measure | Value |
 |---|---|
-| Notification events | 28 |
-| Supported event/channel combinations | 75 |
-| Required event/channel/language templates | 150 |
-| Templates present and valid | 150 |
+| Notification events | 27 |
+| Supported event/channel combinations | 73 |
+| Required event/channel/language templates | 146 |
+| Templates present and valid | 146 |
 | Templates missing | 0 |
 | Templates invalid | 0 |
 | Missing translations | 0 |
 | Unpublished canonical templates | live check |
 | Events offering WhatsApp without a registry mapping | 0 |
-| Unsupported event/channel routes | 37 |
+| Unsupported event/channel routes | 35 |
 | Events with no registered producer class | 0 |
 
 ## 2. Distribution
@@ -28,16 +28,16 @@ the live site before any delivery channel is switched on.
 | Dimension | Value | Events |
 |---|---|---|
 | Category | lesson | 7 |
-| Category | booking | 13 |
+| Category | booking | 12 |
 | Category | payment | 8 |
-| Recipient | admin | 4 |
+| Recipient | admin | 3 |
 | Recipient | teacher | 7 |
 | Recipient | student | 17 |
-| Channel | website | 28 |
-| Channel | email | 28 |
+| Channel | website | 27 |
+| Channel | email | 27 |
 | Channel | sms | 7 |
 | Channel | whatsapp | 12 |
-| Implementation | implemented | 28 |
+| Implementation | implemented | 27 |
 | Implementation | partial | 0 |
 | Implementation | declared | 0 |
 
@@ -53,7 +53,6 @@ the live site before any delivery channel is switched on.
 | `booking.intro_reminder.student` | Intro Class Reminder | student | booking | queue | implemented | website, email, whatsapp | complete (fa + en) | WhatsApp: registry entry, approval unverified; Email: shell provider | — |
 | `booking.new.teacher` | New Booking for Teacher | teacher | booking | queue | implemented | website, email, sms | complete (fa + en) | SMS: Teacher · new booking request (approved SMS.ir template); Email: shell provider | — |
 | `booking.no_match.student` | No Teacher Match | student | booking | queue | implemented | website, email, whatsapp | complete (fa + en) | WhatsApp: registry entry, approval unverified; Email: shell provider | — |
-| `booking.payment_unreconciled.admin` | Intro Payment Captured After Closure | admin | booking | queue | implemented | website, email | complete (fa + en) | Email: shell provider | — |
 | `booking.referral.admin` | Intro Booking Needs Coordination | admin | booking | queue | implemented | website, email | complete (fa + en) | Email: shell provider | — |
 | `booking.rescheduled.student` | Intro Lesson Rescheduled | student | booking | queue | implemented | website, email | complete (fa + en) | Email: shell provider | — |
 | `booking.submitted.admin` | New Intro Booking Received | admin | booking | queue | implemented | website, email, whatsapp | complete (fa + en) | WhatsApp: registry entry, approval unverified; Email: shell provider | — |

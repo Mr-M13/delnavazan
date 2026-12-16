@@ -27,6 +27,7 @@ use Delnavazan\Platform\Integrations\LessonReminderWorker;
 use Delnavazan\Platform\Integrations\LessonRescheduleWorker;
 use Delnavazan\Platform\Integrations\Notifications\NotificationRuntimeFactory;
 use Delnavazan\Platform\Integrations\Notifications\NotificationWorkerBootstrap;
+use Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleDispatchWorker;
 use Delnavazan\Platform\Integrations\PostIntroActivationWorker;
 use Delnavazan\Platform\Integrations\PostIntroSurveyWorker;
 use Delnavazan\Platform\Integrations\RenewalAutomationWorker;
@@ -80,6 +81,7 @@ final class WorkerHealthService {
             'whatsapp.booking_groups' => array('label' => 'WhatsApp booking groups', 'domain' => 'Integrations', 'hook' => WhatsAppBookingGroupWorker::HOOK, 'interval' => 120, 'pending' => null, 'failure_actions' => array('dzn_whatsapp_booking_group_failed')),
             'chatgpt.ads_conversions' => array('label' => 'ChatGPT Ads conversions', 'domain' => 'Integrations', 'hook' => ChatGptAdsConversionWorker::HOOK, 'interval' => 3600, 'pending' => null, 'failure_actions' => array()),
             'booking.student_notification' => array('label' => 'Booking student notifications', 'domain' => 'Notifications', 'hook' => BookingStudentNotificationWorker::HOOK, 'interval' => 120, 'pending' => array(self::class, 'pendingStudentNotifications'), 'failure_actions' => array('dzn_booking_student_notification_failed')),
+            'notifications.rule_dispatch' => array('label' => 'Notification rule dispatch', 'domain' => 'Notifications', 'hook' => NotificationRuleDispatchWorker::HOOK, 'interval' => 120, 'pending' => null, 'failure_actions' => array()),
             'booking.allocation' => array('label' => 'Booking allocation offers', 'domain' => 'Booking', 'hook' => BookingAllocationWorker::HOOK, 'interval' => 120, 'pending' => null, 'failure_actions' => array('dzn_booking_allocation_failed', 'dzn_booking_allocation_notification_failed')),
             'booking.allocation_notification' => array('label' => 'Booking allocation notifications', 'domain' => 'Notifications', 'hook' => BookingAllocationNotificationWorker::HOOK, 'interval' => 120, 'pending' => array(self::class, 'pendingAllocationNotifications'), 'failure_actions' => array('dzn_booking_allocation_notification_failed', 'dzn_booking_allocation_sms_failed')),
             'booking.no_match_whatsapp' => array('label' => 'Booking no-match WhatsApp notice', 'domain' => 'Notifications', 'hook' => BookingNoMatchWhatsAppWorker::HOOK, 'interval' => 120, 'pending' => null, 'failure_actions' => array('dzn_booking_no_match_failed')),

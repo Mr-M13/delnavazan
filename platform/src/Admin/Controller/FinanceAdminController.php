@@ -975,9 +975,6 @@ final class FinanceAdminController {
         echo '</div>';
         if ($summary !== array()) self::renderFinanceSummaryStrip($summary, 'This month at a glance');
         echo '<p class="dzn-finance-toolbar"><a class="button" href="#active-student-payments">Active student payments</a> <a class="button" href="#student-receipts-report">Student receipts report</a> <a class="button" href="#refund-reviews">Refunds</a> <a class="button" href="#intro-payments">Introductory lesson payments</a></p>';
-        $attention = array();
-        try { $attention = $redesign->attention(); } catch (\Throwable) { $attention = array(); }
-        self::renderAttention($attention);
         self::renderActiveStudentPayments($redesign);
         self::renderStudentPaymentDetail($redesign);
         self::renderRecentSettlements($read);
@@ -988,9 +985,6 @@ final class FinanceAdminController {
         self::renderStudentReceiptsReport();
         self::renderRefundWorkspace($read);
         self::renderIntroPayments($read);
-        if (current_user_can('dzn_manage_payment_providers') || current_user_can(PaymentExecutionController::CAPABILITY)) {
-            echo '<p><a class="button" href="' . esc_url(admin_url('admin.php?page=dzn-stripe-settings')) . '">Open Stripe integration</a></p>';
-        }
         echo '<p class="description">Failed or unmatched Stripe events are reconciled only through the existing guarded action in the payment execution service. No provider payload or secret is shown here.</p>';
         self::exportButton('payments', 'Export payments CSV');
         if (current_user_can(FinanceExportService::REFUNDS_CAPABILITY)) self::exportButton('refunds', 'Export refunds CSV');
@@ -1024,45 +1018,6 @@ final class FinanceAdminController {
         echo '</div>';
     }
 
-    /** Payments needing attention, including an urgent refund exception that is never hidden lower. */
-    private static function renderAttention(array $attention): void {
-        $counts = (array)($attention['counts'] ?? array());
-        $urgent = (int)($counts['refund_cases'] ?? 0) + (int)($counts['refund_reservations'] ?? 0);
-        echo '<section class="dzn-finance-attention" id="payments-needing-attention"><h3>Payments needing attention</h3>';
-        if ($urgent > 0) {
-            echo '<div class="notice notice-error inline"><p><strong>Urgent refund exception:</strong> ' . esc_html((string)$urgent) . ' refund case(s) or interrupted reservation(s) require an administrator decision. <a href="#refund-reviews">Open refunds</a>.</p></div>';
-        }
-        if ($counts === array() || array_sum(array_map('intval', $counts)) === 0) {
-            echo '<p class="dzn-finance-muted">No failed attempts, unsettled completions, overdue obligations or refund exceptions.</p></section>';
-            return;
-        }
-        echo '<div class="dzn-finance-cards dzn-finance-cards--attention">';
-        foreach (array(
-            'failed_checkout' => array('Failed checkout attempts', '#checkout-attempts'),
-            'unsettled_checkout' => array('Checkout complete, not settled', '#checkout-attempts'),
-            'overdue' => array('Overdue obligations', '#outstanding-payments'),
-            'refund_cases' => array('Open refund reviews', '#refund-reviews'),
-            'refund_reservations' => array('Interrupted refund reservations', '#refund-reviews'),
-            'payability_pending' => array('Pending teacher payability', '#teacher-payment-summary'),
-        ) as $key => $meta) {
-            $count = (int)($counts[$key] ?? 0);
-            if ($count < 1) continue;
-            echo '<a class="dzn-finance-card' . ($key === 'refund_cases' || $key === 'refund_reservations' ? ' dzn-finance-card--urgent' : '') . '" href="' . esc_url($meta[1]) . '"><span>' . esc_html($meta[0]) . '</span><strong>' . esc_html((string)$count) . '</strong></a>';
-        }
-        echo '</div>';
-        if (!empty($attention['failed'])) {
-            echo '<details class="dzn-finance-subsection"><summary>Latest failed checkout attempts</summary><table class="widefat striped dzn-finance-table"><thead><tr><th>Created</th><th>Student</th><th>Offer</th><th>Amount</th><th>Reason</th></tr></thead><tbody>';
-            foreach ((array)$attention['failed'] as $row) echo '<tr><td>' . esc_html((string)$row->created_at) . '</td><td>' . esc_html((string)($row->student_name ?: '—')) . '</td><td>' . esc_html((string)($row->offer_reference ?: '—')) . '</td><td>' . esc_html(PricingMoney::format((int)$row->amount_minor, (string)$row->currency)) . '</td><td>' . esc_html((string)($row->close_reason ?: 'Provider failure')) . '</td></tr>';
-            echo '</tbody></table></details>';
-        }
-        if (!empty($attention['unsettled'])) {
-            echo '<details class="dzn-finance-subsection"><summary>Checkout complete but settlement not accepted</summary><table class="widefat striped dzn-finance-table"><thead><tr><th>Created</th><th>Student</th><th>Offer</th><th>Amount</th></tr></thead><tbody>';
-            foreach ((array)$attention['unsettled'] as $row) echo '<tr><td>' . esc_html((string)$row->created_at) . '</td><td>' . esc_html((string)($row->student_name ?: '—')) . '</td><td>' . esc_html((string)($row->offer_reference ?: '—')) . '</td><td>' . esc_html(PricingMoney::format((int)$row->amount_minor, (string)$row->currency)) . '</td></tr>';
-            echo '</tbody></table></details>';
-        }
-        echo '</section>';
-    }
-
     /** Searchable, sortable active-student payment table. */
     private static function renderActiveStudentPayments(FinanceAdminRedesignReadService $service): void {
         $filters = array(
@@ -1078,8 +1033,8 @@ final class FinanceAdminController {
         echo '<label for="student-status">Payment state</label><select id="student-status" name="student_status"><option value="">All active students</option><option value="outstanding"' . selected($filters['status'], 'outstanding', false) . '>Outstanding</option><option value="overdue"' . selected($filters['status'], 'overdue', false) . '>Overdue</option><option value="instalments"' . selected($filters['status'], 'instalments', false) . '>Instalment plans</option></select>';
         echo '<label for="student-sort">Sort</label><select id="student-sort" name="student_sort"><option value="student"' . selected($filters['sort'], 'student', false) . '>Student</option><option value="course"' . selected($filters['sort'], 'course', false) . '>Course</option><option value="teacher"' . selected($filters['sort'], 'teacher', false) . '>Teacher</option><option value="paid"' . selected($filters['sort'], 'paid', false) . '>Confirmed paid</option><option value="outstanding"' . selected($filters['sort'], 'outstanding', false) . '>Outstanding</option><option value="due"' . selected($filters['sort'], 'due', false) . '>Next due</option><option value="renewals"' . selected($filters['sort'], 'renewals', false) . '>Renewals</option></select>';
         echo '<button class="button">Apply</button><a class="button-link" href="' . esc_url(self::tabUrl(self::TAB_PAYMENTS) . '#active-student-payments') . '">Reset</a></form>';
-        echo '<table class="widefat striped dzn-finance-table dzn-finance-table--students"><thead><tr><th>Student / enrolment</th><th>Course / teacher</th><th>Term / renewals</th><th>Plan / method</th><th>Confirmed paid</th><th>Outstanding</th><th>Next due</th><th>Days</th><th>Discounts</th><th>Replacements</th></tr></thead><tbody>';
-        if (!$data['rows']) echo '<tr><td colspan="10">No active student payment row matches these filters.</td></tr>';
+        echo '<table class="widefat striped dzn-finance-table dzn-finance-table--students"><thead><tr><th>Student / enrolment</th><th>Course / teacher</th><th>Term / renewals</th><th>Plan / method</th><th>Confirmed paid</th><th>Outstanding</th><th>Next due</th><th>Days</th><th>Replacements</th></tr></thead><tbody>';
+        if (!$data['rows']) echo '<tr><td colspan="9">No active student payment row matches these filters.</td></tr>';
         foreach ($data['rows'] as $row) {
             $url = add_query_arg(array('page' => self::MENU_SLUG, 'tab' => self::TAB_PAYMENTS, 'student_id' => (int)$row['student_id'], 'offer_uid' => $row['offer_uid']), admin_url('admin.php')) . '#student-payment-detail';
             $days = $row['days_until_due'];
@@ -1090,10 +1045,11 @@ final class FinanceAdminController {
             echo '<td>' . esc_html($row['term_reference'] ?: '—') . '<br><small>' . esc_html((string)$row['renewals']) . ' renewal(s)</small></td>';
             echo '<td>' . esc_html($row['plan_label']) . '<br><small>' . esc_html($row['payment_method']) . '</small></td>';
             echo '<td>' . esc_html($currency !== '' ? PricingMoney::format((int)$row['confirmed_paid_minor'], $currency) : '—') . ($row['refunded_minor'] > 0 ? '<br><small>Refunded ' . esc_html(PricingMoney::format((int)$row['refunded_minor'], $currency)) . '</small>' : '') . '</td>';
-            echo '<td><strong>' . esc_html($currency !== '' ? PricingMoney::format((int)$row['outstanding_minor'], $currency) : '—') . '</strong></td>';
+            echo '<td><strong>' . esc_html($currency !== '' ? PricingMoney::format((int)$row['outstanding_minor'], $currency) : '—') . '</strong>'
+                . ((int)$row['discount_minor'] > 0 ? '<br><small>Applied discount: ' . esc_html($row['discount_label']) . '</small>' : '')
+                . '</td>';
             echo '<td>' . esc_html($row['next_due_label']) . '</td>';
             echo '<td>' . ($row['due_state'] === 'overdue' ? '<span class="dzn-finance-pill dzn-finance-pill--danger">' : '<span class="dzn-finance-pill">') . esc_html($daysLabel) . '</span></td>';
-            echo '<td>' . esc_html($row['discount_label']) . '</td>';
             echo '<td>' . esc_html((string)$row['replacements_used']) . '</td></tr>';
         }
         echo '</tbody></table>';
@@ -1144,7 +1100,7 @@ final class FinanceAdminController {
         echo '<p class="description">Replacement lessons used: ' . (int)$detail['replacements_used'] . '. Manual refunds and ledger entries remain separate paths; this detail creates neither.</p></section>';
     }
 
-    /** Outstanding standard-course obligations and the guarded manual-settlement action. */
+    /** Manual Payment: collectable standard-course obligations and the guarded manual-settlement action. */
     private static function renderOutstandingObligations(FinanceAdminReadService $read): void {
         $filters = array(
             'q' => self::query('ob_q'), 'state' => self::query('ob_state'),
@@ -1153,16 +1109,16 @@ final class FinanceAdminController {
         $page = max(1, absint($_GET['ob_paged'] ?? 1));
         $data = $read->outstandingObligations($filters, $page);
         $canManage = ManualPaymentSettlementService::canSettleStandard();
-        echo '<h3 id="outstanding-payments">Outstanding payments</h3>';
+        echo '<details class="dzn-finance-settings-section" id="outstanding-payments"><summary><strong>Manual Payment</strong> · ' . esc_html((string) (int) $data['total']) . ' obligation(s)</summary>';
         echo '<p>Every collectable obligation with a positive amount. Recording a payment here uses the same canonical settlement and funding authority as Stripe: it creates the purchase, entitlement and academic funding exactly once. The amount is read from the stored obligation and is never entered by the browser.</p>';
         echo '<form method="get" class="dzn-finance-filter"><input type="hidden" name="page" value="' . esc_attr(self::MENU_SLUG) . '"><input type="hidden" name="tab" value="' . esc_attr(self::TAB_PAYMENTS) . '">';
         echo '<label for="ob-q">Search student, offer or obligation</label><input id="ob-q" type="search" name="ob_q" value="' . esc_attr($filters['q']) . '">';
         echo '<label for="ob-state">Status</label><select id="ob-state" name="ob_state"><option value="">All outstanding</option><option value="overdue"' . selected($filters['state'], 'overdue', false) . '>Overdue</option><option value="instalment"' . selected($filters['state'], 'instalment', false) . '>Two-instalment plans</option></select>';
         echo '<label for="ob-from">From</label><input id="ob-from" type="date" name="ob_from" value="' . esc_attr($filters['from']) . '">';
         echo '<label for="ob-through">Through</label><input id="ob-through" type="date" name="ob_through" value="' . esc_attr($filters['through']) . '">';
-        echo '<button class="button">Filter outstanding</button></form>';
+        echo '<button class="button">Filter manual payments</button></form>';
         echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>Student</th><th>Course / offer</th><th>Instalment</th><th>Amount</th><th>Due</th><th>State</th><th>Settlement</th></tr></thead><tbody>';
-        if (!$data['rows']) echo '<tr><td colspan="7">No outstanding standard-course obligation matches these filters.</td></tr>';
+        if (!$data['rows']) echo '<tr><td colspan="7">No manual payment obligation matches these filters.</td></tr>';
         foreach ($data['rows'] as $row) {
             $overdue = $row->due_at !== null && (string) $row->due_at < gmdate('Y-m-d H:i:s');
             $instalment = (int) $row->obligation_sequence;
@@ -1195,13 +1151,14 @@ final class FinanceAdminController {
         echo '</tbody></table>';
         if ((int) $data['pages'] > 1) {
             $base = array('page' => self::MENU_SLUG, 'tab' => self::TAB_PAYMENTS) + array_filter(array('ob_q' => $filters['q'], 'ob_state' => $filters['state'], 'ob_from' => $filters['from'], 'ob_through' => $filters['through']), static fn($value) => $value !== '');
-            echo '<p class="tablenav">Outstanding page ' . esc_html((string) $data['page']) . ' of ' . esc_html((string) $data['pages']);
+            echo '<p class="tablenav">Manual Payment page ' . esc_html((string) $data['page']) . ' of ' . esc_html((string) $data['pages']);
             if ((int) $data['page'] > 1) echo ' <a class="button" href="' . esc_url(add_query_arg($base + array('ob_paged' => (int) $data['page'] - 1), admin_url('admin.php'))) . '">Previous</a>';
             if ((int) $data['page'] < (int) $data['pages']) echo ' <a class="button" href="' . esc_url(add_query_arg($base + array('ob_paged' => (int) $data['page'] + 1), admin_url('admin.php'))) . '">Next</a>';
             echo '</p>';
         }
         echo '<p class="description">A manual payment is recorded as staff evidence with a required receipt/reference and the actual receipt date. It never rewrites a Stripe checkout, and an already-settled obligation cannot be settled again.</p>';
         if (!$canManage) echo '<p class="description">Recording an offline standard payment requires both the payment-execution and the payment-evidence ingestion authorities.</p>';
+        echo '</details>';
     }
 
     /** Authoritative recent settlements, including offline payments with no checkout attempt. */
@@ -1224,7 +1181,7 @@ final class FinanceAdminController {
         echo '</tbody></table>';
     }
 
-    /** Checkout attempts stay available for investigation but are clearly not settlements. */
+    /** Checkout attempts and their payment records, grouped one row per student. */
     private static function renderCheckoutAttempts(FinanceAdminReadService $read, array $counts): void {
         $filters = array('q' => self::query('q'), 'state' => self::query('state'), 'from' => self::query('from'), 'through' => self::query('through'));
         $page = max(1, absint($_GET['paged'] ?? 1));
@@ -1236,17 +1193,40 @@ final class FinanceAdminController {
             'state' => array('label' => 'Status', 'type' => 'select', 'options' => array('' => 'All statuses', 'pending' => 'Pending', 'checkout_completed' => 'Checkout complete (not yet settled)', 'settled' => 'Settled', 'failed' => 'Failed', 'refunded' => 'Refund evidence')),
             'from' => array('label' => 'From', 'type' => 'date'), 'through' => array('label' => 'Through', 'type' => 'date'),
         ), $filters);
-        echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>Date</th><th>Student</th><th>Course / offer</th><th>Amount</th><th>Checkout state</th><th>Settlement / reconciliation</th><th>Reference</th></tr></thead><tbody>';
-        if (!$data['rows']) echo '<tr><td colspan="7">No payments match these filters.</td></tr>';
+        $grouped = array();
         foreach ($data['rows'] as $row) {
-            $rowState = (string) $row->state;
-            $paid = (int) ($row->settled_evidence ?? 0) > 0;
-            $refund = (int) ($row->refund_evidence ?? 0) > 0;
-            $reconciliation = $refund ? 'Refund evidence recorded'
-                : ($paid ? 'Settlement recorded'
-                : ($rowState === 'completed' ? 'Checkout complete; settlement not accepted'
-                : ($rowState === 'failed' ? 'Failed / needs review' : 'Awaiting payment')));
-            echo '<tr><td>' . esc_html((string) $row->created_at) . '</td><td>' . esc_html((string) ($row->student_name ?: '—')) . '<br><small>' . esc_html((string) ($row->student_reference ?: '')) . '</small></td><td>' . esc_html((string) ($row->course_name ?: '—')) . '<br><small>' . esc_html((string) ($row->offer_reference ?: ('#' . (int) $row->id))) . '</small></td><td>' . esc_html(PricingMoney::format((int) $row->amount_minor, (string) $row->currency)) . '</td><td><span class="dzn-finance-pill">' . esc_html($rowState) . '</span>' . ($row->close_reason ? '<br><small>' . esc_html((string) $row->close_reason) . '</small>' : '') . '</td><td>' . esc_html($reconciliation) . '<br><small>' . esc_html((string) ($row->provider_key ?: 'provider')) . '</small></td><td><code>' . esc_html((string) $row->uid) . '</code>' . ($row->purchase_reference ? '<br><small>' . esc_html((string) $row->purchase_reference) . '</small>' : '') . '</td></tr>';
+            $key = trim((string) ($row->student_reference ?? ''));
+            if ($key === '') $key = trim((string) ($row->student_name ?? ''));
+            if ($key === '') $key = 'attempt-' . (int) ($row->id ?? 0);
+            if (!isset($grouped[$key])) {
+                $grouped[$key] = array('name' => (string) ($row->student_name ?: 'Unknown student'), 'reference' => (string) ($row->student_reference ?: ''), 'rows' => array());
+            }
+            $grouped[$key]['rows'][] = $row;
+        }
+        echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>Student</th><th>Attempts and payment records</th></tr></thead><tbody>';
+        if (!$grouped) echo '<tr><td colspan="2">No payments match these filters.</td></tr>';
+        foreach ($grouped as $student) {
+            echo '<tr><td><strong>' . esc_html($student['name']) . '</strong>' . ($student['reference'] !== '' ? '<br><small>' . esc_html($student['reference']) . '</small>' : '') . '</td><td><ul class="dzn-finance-line-list">';
+            foreach ($student['rows'] as $row) {
+                $rowState = (string) $row->state;
+                $paid = (int) ($row->settled_evidence ?? 0) > 0;
+                $refund = (int) ($row->refund_evidence ?? 0) > 0;
+                $reconciliation = $refund ? 'Refund evidence recorded'
+                    : ($paid ? 'Settlement recorded'
+                    : ($rowState === 'completed' ? 'Checkout complete; settlement not accepted'
+                    : ($rowState === 'failed' ? 'Failed / needs review' : 'Awaiting payment')));
+                $offer = (string) ($row->offer_reference ?: ('#' . (int) $row->id));
+                $instalment = $row->obligation_sequence !== null && $row->obligation_sequence !== '' ? ' · Instalment #' . (int) $row->obligation_sequence : '';
+                echo '<li><strong>' . esc_html((string) $row->created_at) . ' · ' . esc_html(PricingMoney::format((int) $row->amount_minor, (string) $row->currency)) . '</strong>'
+                    . ' · ' . esc_html((string) ($row->course_name ?: '—')) . ' · Offer ' . esc_html($offer) . esc_html($instalment)
+                    . '<br><span class="dzn-finance-pill">' . esc_html($rowState) . '</span>'
+                    . ($row->close_reason ? ' <small>' . esc_html((string) $row->close_reason) . '</small>' : '')
+                    . ' · ' . esc_html($reconciliation) . ' <small>(' . esc_html((string) ($row->provider_key ?: 'provider')) . ')</small>'
+                    . '<br><code>' . esc_html((string) $row->uid) . '</code>'
+                    . ($row->purchase_reference ? ' · <small>Purchase ' . esc_html((string) $row->purchase_reference) . ($row->purchase_state ? ' (' . esc_html((string) $row->purchase_state) . ')' : '') . '</small>' : '')
+                    . '</li>';
+            }
+            echo '</ul></td></tr>';
         }
         echo '</tbody></table>';
         self::pagination($data, self::TAB_PAYMENTS, $filters);
@@ -1358,7 +1338,6 @@ final class FinanceAdminController {
         // authority as well as the refund/recurring view authority; the two are not interchangeable.
         if (!current_user_can('dzn_view_recurring_authority') || !current_user_can(ManualPaymentSettlementService::VIEW_CAPABILITY)) return;
         $canManage = current_user_can('dzn_manage_refund_reviews');
-        $settlements = $read->recentSettlements(25);
         $reservations = $read->manualRefundReservations(50);
         $reviews = $read->refundReviews(50);
         echo '<section class="dzn-finance-settings-section" id="refund-reviews"><h3>Manual refunds</h3>';
@@ -1373,34 +1352,53 @@ final class FinanceAdminController {
             echo '</ul></details>';
         }
         echo '<h4>Refundable settlements</h4>';
-        echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>Settled</th><th>Student</th><th>Offer / instalment</th><th>Settled</th><th>Refunded</th><th>Remaining</th><th>Action</th></tr></thead><tbody>';
-        if (!$settlements) echo '<tr><td colspan="7">No settled obligation is available for a refund.</td></tr>';
-        foreach ($settlements as $row) {
-            $settledMinor = (int) $row->amount_minor;
-            $refundedMinor = (int) ($row->refunded_minor ?? 0);
-            $reservedMinor = (int) ($row->reserved_minor ?? 0);
-            $remaining = (int) ($row->remaining_minor ?? max(0, $settledMinor - $refundedMinor - $reservedMinor));
-            $action = $remaining > 0 ? 'Available' : 'Fully refunded';
-            if ($canManage && $remaining > 0) {
-                $action = '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-manual-pay">'
-                    . '<input type="hidden" name="action" value="dzn_finance_refund"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">'
-                    . '<input type="hidden" name="offer_uid" value="' . esc_attr((string) $row->offer_uid) . '"><input type="hidden" name="obligation_sequence" value="' . esc_attr((string) (int) $row->obligation_sequence) . '">'
-                    . wp_nonce_field('dzn_finance_refund', '_wpnonce', true, false)
-                    . '<label>Amount (' . esc_html((string) $row->currency) . ', blank = full remaining)<input type="text" name="refund_amount" inputmode="decimal" placeholder="' . esc_attr(PricingMoney::fromMinor($remaining, (string) $row->currency)) . '"></label>'
-                    . '<label>Refunded on<input type="date" name="refunded_on" value="' . esc_attr(gmdate('Y-m-d')) . '" max="' . esc_attr(gmdate('Y-m-d')) . '" required></label>'
-                    . '<label>Evidence reference<input type="text" name="evidence_reference" maxlength="191" required placeholder="Bank / refund reference"></label>'
-                    . '<label>Note<input type="text" name="refund_note" maxlength="500" placeholder="Optional decision note"></label>'
-                    . '<button class="button button-small" onclick="return confirm(\'Record this manual refund? It creates evidence and a review case but does not move money.\')">Record refund</button></form>';
+        $refundFilters = array(
+            'student' => self::query('refund_student'),
+            'term' => self::query('refund_term'),
+            'enrolment' => self::query('refund_enrolment'),
+        );
+        $hasRefundSearch = $refundFilters['student'] !== '' || $refundFilters['term'] !== '' || $refundFilters['enrolment'] !== '';
+        echo '<p>Search for an already-settled obligation by student, term or enrolment. Only matching settlements are shown, with their refundable balance and the guarded manual-refund action.</p>';
+        echo '<form method="get" class="dzn-finance-filter"><input type="hidden" name="page" value="' . esc_attr(self::MENU_SLUG) . '"><input type="hidden" name="tab" value="' . esc_attr(self::TAB_PAYMENTS) . '">';
+        echo '<label for="refund-student">Student</label><input id="refund-student" type="search" name="refund_student" value="' . esc_attr($refundFilters['student']) . '" placeholder="Name or DZN-STU reference">';
+        echo '<label for="refund-term">Term</label><input id="refund-term" type="search" name="refund_term" value="' . esc_attr($refundFilters['term']) . '" placeholder="DZN-TRM reference">';
+        echo '<label for="refund-enrolment">Enrolment</label><input id="refund-enrolment" type="search" name="refund_enrolment" value="' . esc_attr($refundFilters['enrolment']) . '" placeholder="ENR reference">';
+        echo '<button class="button">Search refunds</button><a class="button-link" href="' . esc_url(self::tabUrl(self::TAB_PAYMENTS) . '#refund-reviews') . '">Reset</a></form>';
+        if (!$hasRefundSearch) {
+            echo '<p class="dzn-finance-muted">Enter a student, term or enrolment to find refundable settlements.</p>';
+        } else {
+            $settlements = $read->searchableSettlements($refundFilters, 50);
+            echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>Payment date</th><th>Student</th><th>Offer / instalment</th><th>Term</th><th>Enrolment</th><th>Settled amount</th><th>Refunded</th><th>Remaining</th><th>Action</th></tr></thead><tbody>';
+            if (!$settlements) echo '<tr><td colspan="9">No settled obligation matches these search terms.</td></tr>';
+            foreach ($settlements as $row) {
+                $settledMinor = (int) $row->amount_minor;
+                $refundedMinor = (int) ($row->refunded_minor ?? 0);
+                $reservedMinor = (int) ($row->reserved_minor ?? 0);
+                $remaining = (int) ($row->remaining_minor ?? max(0, $settledMinor - $refundedMinor - $reservedMinor));
+                $action = $remaining > 0 ? 'Available' : 'Fully refunded';
+                if ($canManage && $remaining > 0) {
+                    $action = '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-manual-pay">'
+                        . '<input type="hidden" name="action" value="dzn_finance_refund"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">'
+                        . '<input type="hidden" name="offer_uid" value="' . esc_attr((string) $row->offer_uid) . '"><input type="hidden" name="obligation_sequence" value="' . esc_attr((string) (int) $row->obligation_sequence) . '">'
+                        . wp_nonce_field('dzn_finance_refund', '_wpnonce', true, false)
+                        . '<label>Amount (' . esc_html((string) $row->currency) . ', blank = full remaining)<input type="text" name="refund_amount" inputmode="decimal" placeholder="' . esc_attr(PricingMoney::fromMinor($remaining, (string) $row->currency)) . '"></label>'
+                        . '<label>Refunded on<input type="date" name="refunded_on" value="' . esc_attr(gmdate('Y-m-d')) . '" max="' . esc_attr(gmdate('Y-m-d')) . '" required></label>'
+                        . '<label>Evidence reference<input type="text" name="evidence_reference" maxlength="191" required placeholder="Bank / refund reference"></label>'
+                        . '<label>Note<input type="text" name="refund_note" maxlength="500" placeholder="Optional decision note"></label>'
+                        . '<button class="button button-small" onclick="return confirm(\'Record this manual refund? It creates evidence and a review case but does not move money.\')">Record refund</button></form>';
+                }
+                echo '<tr><td>' . esc_html((string) $row->settled_at) . '</td>'
+                    . '<td>' . esc_html((string) ($row->student_name ?: '—')) . '<br><small>' . esc_html((string) ($row->student_reference ?: '')) . '</small></td>'
+                    . '<td>' . esc_html((string) $row->offer_reference ?: (string) $row->offer_uid) . '<br><small>#' . esc_html((string) (int) $row->obligation_sequence) . ' · Lessons ' . esc_html((string) $row->sessions_from . '–' . (string) $row->sessions_to) . '</small></td>'
+                    . '<td>' . esc_html((string) ($row->term_reference ?: '—')) . '</td>'
+                    . '<td>' . esc_html((string) ($row->enrolment_reference ?: '—')) . '</td>'
+                    . '<td>' . esc_html(PricingMoney::format($settledMinor, (string) $row->currency)) . '</td>'
+                    . '<td>' . esc_html(PricingMoney::format($refundedMinor, (string) $row->currency)) . '</td>'
+                    . '<td><strong>' . esc_html(PricingMoney::format($remaining, (string) $row->currency)) . '</strong></td>'
+                    . '<td>' . $action . '</td></tr>';
             }
-            echo '<tr><td>' . esc_html((string) $row->settled_at) . '</td>'
-                . '<td>' . esc_html((string) ($row->student_name ?: '—')) . '<br><small>' . esc_html((string) ($row->student_reference ?: '')) . '</small></td>'
-                . '<td>' . esc_html((string) $row->offer_reference ?: (string) $row->offer_uid) . '<br><small>#' . esc_html((string) (int) $row->obligation_sequence) . ' · Lessons ' . esc_html((string) $row->sessions_from . '–' . (string) $row->sessions_to) . '</small></td>'
-                . '<td>' . esc_html(PricingMoney::format($settledMinor, (string) $row->currency)) . '</td>'
-                . '<td>' . esc_html(PricingMoney::format($refundedMinor, (string) $row->currency)) . '</td>'
-                . '<td><strong>' . esc_html(PricingMoney::format($remaining, (string) $row->currency)) . '</strong></td>'
-                . '<td>' . $action . '</td></tr>';
+            echo '</tbody></table>';
         }
-        echo '</tbody></table>';
         echo '<h4>Refund reservations</h4>';
         echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>Reservation</th><th>Student</th><th>Offer / instalment</th><th>Amount</th><th>State</th><th>Evidence / review</th><th>Action</th></tr></thead><tbody>';
         if (!$reservations) echo '<tr><td colspan="7">No manual refund reservation has been recorded.</td></tr>';
@@ -1499,38 +1497,56 @@ final class FinanceAdminController {
         } catch (\Throwable) {
             $promotions = array();
         }
-        echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>ID</th><th>Code</th><th>Discount</th><th>Status</th><th>Use limit</th><th>Per Student</th><th>Stackable</th><th>Valid from</th><th>Valid until</th><th>Action</th></tr></thead><tbody>';
-        if (!$promotions) echo '<tr><td colspan="10">No discount codes have been created yet.</td></tr>';
+        $nowUtc = gmdate('Y-m-d H:i:s');
+        $activePromotions = array();
+        $historicalPromotions = array();
         foreach ($promotions as $promotion) {
-            $id = (int) $promotion['promotion_id'];
-            $code = $promotion['code'] ?? null;
-            $discount = $promotion['kind'] === 'percentage' && $promotion['percentage_bp'] !== null
-                ? number_format(((int) $promotion['percentage_bp']) / 100, 2) . '%'
-                : ($promotion['fixed_amount_minor'] !== null ? PricingMoney::format((int) $promotion['fixed_amount_minor'], (string) $promotion['currency']) : '—');
-            $status = (string) $promotion['status'];
-            if ($promotion['archived_at'] !== null) $status .= ' · archived';
-            $statusLabel = $status;
-            $nowUtc = gmdate('Y-m-d H:i:s');
-            if ($status === 'active' && $promotion['valid_from'] !== null && (string) $promotion['valid_from'] > $nowUtc) {
-                $statusLabel .= ' · scheduled';
-            } elseif ($status === 'active' && $promotion['valid_until'] !== null && (string) $promotion['valid_until'] < $nowUtc) {
-                $statusLabel .= ' · expired';
-            }
-            $max = $promotion['max_redemptions'] === null ? 'Unlimited' : (string) $promotion['max_redemptions'];
-            $from = $promotion['valid_from'] !== null ? substr((string) $promotion['valid_from'], 0, 10) : '—';
-            $until = $promotion['valid_until'] !== null ? substr((string) $promotion['valid_until'], 0, 10) : '—';
-            echo '<tr><td>#' . $id . '</td><td>' . ($code !== null && $code !== '' ? '<code>' . esc_html((string) $code) . '</code>' : '<span class="dzn-finance-muted">Not stored (legacy)</span>') . '</td><td>' . esc_html($discount) . '</td><td><span class="dzn-finance-pill">' . esc_html($statusLabel) . '</span></td><td>' . esc_html($max) . '</td><td>' . esc_html((string) (int) $promotion['per_beneficiary_limit']) . '</td><td>' . (!empty($promotion['stackable']) ? 'Yes' : 'No') . '</td><td>' . esc_html($from) . '</td><td>' . esc_html($until) . '</td><td>';
-            if ($canManage && $status === 'active') {
-                echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" style="display:inline">';
-                echo '<input type="hidden" name="action" value="dzn_finance_promotion"><input type="hidden" name="promotion_operation" value="deactivate"><input type="hidden" name="promotion_id" value="' . $id . '">';
-                wp_nonce_field('dzn_finance_promotion');
-                echo '<button class="button button-small">Deactivate</button></form>';
-            } else {
-                echo '—';
-            }
-            echo '</td></tr>';
+            $rawStatus = (string) ($promotion['status'] ?? '');
+            $isCurrentlyActive = $rawStatus === 'active'
+                && $promotion['archived_at'] === null
+                && ($promotion['valid_from'] === null || (string) $promotion['valid_from'] <= $nowUtc)
+                && ($promotion['valid_until'] === null || (string) $promotion['valid_until'] >= $nowUtc);
+            if ($isCurrentlyActive) $activePromotions[] = $promotion;
+            else $historicalPromotions[] = $promotion;
         }
-        echo '</tbody></table>';
+        $renderPromotionRows = static function (array $rows, string $emptyMessage) use ($canManage, $nowUtc): void {
+            echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>ID</th><th>Code</th><th>Discount</th><th>Status</th><th>Use limit</th><th>Per Student</th><th>Stackable</th><th>Valid from</th><th>Valid until</th><th>Action</th></tr></thead><tbody>';
+            if (!$rows) echo '<tr><td colspan="10">' . esc_html($emptyMessage) . '</td></tr>';
+            foreach ($rows as $promotion) {
+                $id = (int) $promotion['promotion_id'];
+                $code = $promotion['code'] ?? null;
+                $discount = $promotion['kind'] === 'percentage' && $promotion['percentage_bp'] !== null
+                    ? number_format(((int) $promotion['percentage_bp']) / 100, 2) . '%'
+                    : ($promotion['fixed_amount_minor'] !== null ? PricingMoney::format((int) $promotion['fixed_amount_minor'], (string) $promotion['currency']) : '—');
+                $rawStatus = (string) $promotion['status'];
+                $statusLabel = $rawStatus;
+                if ($promotion['archived_at'] !== null) $statusLabel .= ' · archived';
+                if ($rawStatus === 'active' && $promotion['valid_from'] !== null && (string) $promotion['valid_from'] > $nowUtc) {
+                    $statusLabel .= ' · scheduled';
+                } elseif ($rawStatus === 'active' && $promotion['valid_until'] !== null && (string) $promotion['valid_until'] < $nowUtc) {
+                    $statusLabel .= ' · expired';
+                }
+                $max = $promotion['max_redemptions'] === null ? 'Unlimited' : (string) $promotion['max_redemptions'];
+                $from = $promotion['valid_from'] !== null ? substr((string) $promotion['valid_from'], 0, 10) : '—';
+                $until = $promotion['valid_until'] !== null ? substr((string) $promotion['valid_until'], 0, 10) : '—';
+                echo '<tr><td>#' . $id . '</td><td>' . ($code !== null && $code !== '' ? '<code>' . esc_html((string) $code) . '</code>' : '<span class="dzn-finance-muted">Not stored (legacy)</span>') . '</td><td>' . esc_html($discount) . '</td><td><span class="dzn-finance-pill">' . esc_html($statusLabel) . '</span></td><td>' . esc_html($max) . '</td><td>' . esc_html((string) (int) $promotion['per_beneficiary_limit']) . '</td><td>' . (!empty($promotion['stackable']) ? 'Yes' : 'No') . '</td><td>' . esc_html($from) . '</td><td>' . esc_html($until) . '</td><td>';
+                if ($canManage && $rawStatus === 'active' && $promotion['archived_at'] === null) {
+                    echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" style="display:inline">';
+                    echo '<input type="hidden" name="action" value="dzn_finance_promotion"><input type="hidden" name="promotion_operation" value="deactivate"><input type="hidden" name="promotion_id" value="' . $id . '">';
+                    wp_nonce_field('dzn_finance_promotion');
+                    echo '<button class="button button-small">Deactivate</button></form>';
+                } else {
+                    echo '—';
+                }
+                echo '</td></tr>';
+            }
+            echo '</tbody></table>';
+        };
+        echo '<h4>Active discount codes</h4>';
+        $renderPromotionRows($activePromotions, 'No active discount codes.');
+        echo '<details class="dzn-finance-subsection"><summary><strong>Historical discount codes · ' . esc_html((string) count($historicalPromotions)) . '</strong></summary>';
+        $renderPromotionRows($historicalPromotions, 'No historical discount codes.');
+        echo '</details>';
         echo '<p class="description">Codes are case-insensitive and are stored in uppercase for display; the lookup itself uses a salted digest. A code that has reached its total-use limit, its per-Student limit, or its validity window is rejected by the backend. The stackable flag is recorded but is not yet enforced for multi-code offers. Codes created before this change have no stored display value and appear as “Not stored (legacy)”.</p></section>';
     }
 
@@ -1542,28 +1558,69 @@ final class FinanceAdminController {
             'through' => self::query('inst_through'),
         );
         $page = max(1, absint($_GET['inst_paged'] ?? 1));
-        $data = $read->instalmentSchedules($filters, $page);
-        echo '<h3 id="instalment-schedules">Instalment schedules</h3><p>Every two-instalment commitment, its obligations and the stored outstanding balance. This view is read-only and never re-prices, settles or rewrites an offer.</p>';
+        $data = $read->instalmentScheduleGroups($filters, $page);
+        $nowUtc = gmdate('Y-m-d H:i:s');
+        $nowTs = strtotime($nowUtc . ' UTC');
+        echo '<h3 id="instalment-schedules">Instalment schedules</h3><p>Only actual two-instalment arrangements are shown: accepted offers and unexpired issued offers with stored obligations. Each student has one row with their individual enrolments and instalments inside it. This view is read-only and never re-prices, settles or rewrites an offer.</p>';
         echo '<form method="get" class="dzn-finance-filter"><input type="hidden" name="page" value="' . esc_attr(self::MENU_SLUG) . '"><input type="hidden" name="tab" value="' . esc_attr(self::TAB_PAYMENTS) . '">';
         echo '<label for="inst-q">Search student or offer</label><input id="inst-q" type="search" name="inst_q" value="' . esc_attr($filters['q']) . '">';
         echo '<label for="inst-state">Status</label><select id="inst-state" name="inst_state"><option value="">All schedules</option><option value="outstanding"' . selected($filters['state'], 'outstanding', false) . '>Outstanding</option><option value="overdue"' . selected($filters['state'], 'overdue', false) . '>Overdue</option><option value="paid"' . selected($filters['state'], 'paid', false) . '>Fully settled</option></select>';
         echo '<label for="inst-from">From</label><input id="inst-from" type="date" name="inst_from" value="' . esc_attr($filters['from']) . '">';
         echo '<label for="inst-through">Through</label><input id="inst-through" type="date" name="inst_through" value="' . esc_attr($filters['through']) . '">';
         echo '<button class="button">Filter instalments</button></form>';
-        echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>Issued</th><th>Student</th><th>Course / plan</th><th>Instalment</th><th>Lessons</th><th>Amount</th><th>Offer outstanding</th><th>Due</th><th>Status</th></tr></thead><tbody>';
-        if (!$data['rows']) echo '<tr><td colspan="9">No two-instalment schedules match these filters.</td></tr>';
-        $lastOfferUid = null;
-        foreach ($data['rows'] as $row) {
-            $settled = $row->settled_at !== null;
-            $overdue = !$settled && $row->due_at !== null && (string) $row->due_at < gmdate('Y-m-d H:i:s');
-            $closed = in_array((string) $row->offer_state, array('withdrawn', 'expired'), true);
-            $lapsed = !$settled && (string) $row->offer_state === 'issued'
-                && $row->expires_at !== null && (string) $row->expires_at <= gmdate('Y-m-d H:i:s');
-            $status = $settled ? 'Settled' : ($closed ? ucfirst((string) $row->offer_state) : ($lapsed ? 'Expired' : ($overdue ? 'Overdue' : 'Outstanding')));
-            $due = $row->due_at !== null ? (string) $row->due_at : ($lapsed ? 'Offer expired' : ((int) $row->obligation_sequence === 2 ? 'Before Lesson 7' : 'Not scheduled'));
-            $showOutstanding = (string) $row->offer_uid !== (string) $lastOfferUid;
-            $lastOfferUid = (string) $row->offer_uid;
-            echo '<tr><td>' . esc_html((string) $row->issued_at) . '</td><td>' . esc_html((string) ($row->student_name ?: '—')) . '<br><small>' . esc_html((string) ($row->student_reference ?: '')) . '</small></td><td>' . esc_html((string) ($row->course_name ?: '—')) . '<br><small>' . esc_html('Offer ' . (string) ($row->offer_reference ?: $row->offer_uid)) . ' · ' . esc_html((string) $row->committed_sessions) . ' lessons · ' . esc_html(PricingMoney::format((int) $row->amount_due_minor, (string) $row->currency)) . '</small></td><td>' . esc_html('#' . (string) $row->obligation_sequence) . '</td><td>' . esc_html('Lessons ' . (string) $row->sessions_from . '–' . (string) $row->sessions_to) . '</td><td>' . esc_html(PricingMoney::format((int) $row->obligation_amount_minor, (string) $row->currency)) . '</td><td>' . ($showOutstanding ? esc_html(PricingMoney::format((int) $row->outstanding_minor, (string) $row->currency)) : '—') . '</td><td>' . esc_html($due) . '</td><td><span class="dzn-finance-pill">' . esc_html($status) . '</span>' . ($settled ? '<br><small>' . esc_html((string) $row->settled_at) . '</small>' : '') . '</td></tr>';
+        echo '<table class="widefat striped dzn-finance-table dzn-finance-table--instalments"><thead><tr><th>Student</th><th>Enrolments and instalments</th></tr></thead><tbody>';
+        if (!$data['groups']) echo '<tr><td colspan="2">No actual two-instalment arrangement matches these filters.</td></tr>';
+        foreach ($data['groups'] as $group) {
+            echo '<tr><td><strong>' . esc_html((string) ($group['student_name'] ?: 'Student #' . (int) $group['student_id'])) . '</strong><br><small>' . esc_html((string) $group['student_reference']) . '</small></td><td>';
+            $offers = array();
+            foreach ((array) $group['rows'] as $row) {
+                $uid = (string) $row->offer_uid;
+                if (!isset($offers[$uid])) $offers[$uid] = array('first' => $row, 'rows' => array());
+                $offers[$uid]['rows'][] = $row;
+            }
+            foreach ($offers as $offer) {
+                $first = $offer['first'];
+                $currency = (string) $first->currency;
+                echo '<div class="dzn-finance-enrolment-block"><div class="dzn-finance-enrolment-head"><strong>' . esc_html((string) ($first->course_name ?: '—')) . '</strong> · Offer ' . esc_html((string) ($first->offer_reference ?: $first->offer_uid));
+                if (!empty($first->term_reference)) echo ' · Term ' . esc_html((string) $first->term_reference);
+                if (!empty($first->enrolment_reference)) echo ' · Enrolment ' . esc_html((string) $first->enrolment_reference);
+                echo '<br><small>Issued ' . esc_html((string) $first->issued_at) . ' · ' . esc_html((string) $first->committed_sessions) . ' lessons · ' . esc_html(PricingMoney::format((int) $first->amount_due_minor, $currency)) . ' · Outstanding ' . esc_html(PricingMoney::format((int) $first->outstanding_minor, $currency)) . '</small></div>';
+                echo '<table class="widefat striped dzn-finance-table dzn-finance-instalment-lines"><thead><tr><th>Instalment</th><th>Lessons</th><th>Amount</th><th>Outstanding</th><th>Status</th></tr></thead><tbody>';
+                $firstLine = true;
+                foreach ($offer['rows'] as $row) {
+                    $settled = $row->settled_at !== null;
+                    $outstandingCell = $firstLine ? esc_html(PricingMoney::format((int) $row->outstanding_minor, $currency)) : '—';
+                    if ($firstLine && (int) $row->discount_total_minor > 0) {
+                        $outstandingCell .= '<br><small>Applied discount: ' . esc_html(PricingMoney::format((int) $row->discount_total_minor, $currency)) . '</small>';
+                    }
+                    $firstLine = false;
+                    $urgency = '';
+                    if ($settled) {
+                        $pillClass = 'dzn-finance-pill';
+                        $statusLabel = 'Paid';
+                        $statusDetail = (string) $row->settled_at;
+                    } else {
+                        $pillClass = 'dzn-finance-pill';
+                        $statusLabel = 'Scheduled';
+                        if ($row->due_at !== null && $row->due_at !== '') {
+                            $statusDetail = (string) $row->due_at;
+                            $dueTs = strtotime((string) $row->due_at . ' UTC');
+                            if ($dueTs !== false) {
+                                if ($dueTs <= $nowTs + 7 * 86400) $urgency = 'urgent';
+                                elseif ($dueTs <= $nowTs + 14 * 86400) $urgency = 'soon';
+                            }
+                        } else {
+                            $statusDetail = (int) $row->obligation_sequence === 2 ? 'Before Lesson 7' : 'Not scheduled';
+                        }
+                        if ($urgency === 'urgent') { $pillClass .= ' dzn-finance-pill--urgent'; }
+                        elseif ($urgency === 'soon') { $pillClass .= ' dzn-finance-pill--soon'; }
+                    }
+                    $dueCellClass = $urgency === 'urgent' ? ' class="dzn-finance-due-cell--urgent"' : ($urgency === 'soon' ? ' class="dzn-finance-due-cell--soon"' : '');
+                    echo '<tr><td>#' . esc_html((string) (int) $row->obligation_sequence) . '</td><td>Lessons ' . esc_html((string) $row->sessions_from . '–' . (string) $row->sessions_to) . '</td><td>' . esc_html(PricingMoney::format((int) $row->obligation_amount_minor, $currency)) . '</td><td>' . $outstandingCell . '</td><td' . $dueCellClass . '><span class="' . esc_attr($pillClass) . '">' . esc_html($statusLabel) . '</span><br><small>' . esc_html($statusDetail) . '</small></td></tr>';
+                }
+                echo '</tbody></table></div>';
+            }
+            echo '</td></tr>';
         }
         echo '</tbody></table>';
         if ((int) $data['pages'] > 1) {
@@ -1573,7 +1630,7 @@ final class FinanceAdminController {
             if ((int) $data['page'] < (int) $data['pages']) echo ' <a class="button" href="' . esc_url(add_query_arg($base + array('inst_paged' => (int) $data['page'] + 1), admin_url('admin.php'))) . '">Next</a>';
             echo '</p>';
         }
-        echo '<p class="description">Offer outstanding is the offer total minus settled obligations, shown once per schedule. A second instalment with no recorded date remains outstanding and is blocked structurally before Lesson 7; this page does not invent a deadline. A time-lapsed issued offer is labelled Expired and is excluded from actionable receivables.</p>';
+        echo '<p class="description">Settled instalments show Paid with the payment date underneath; scheduled instalments show Scheduled with the due date underneath. A second instalment with no recorded date shows Before Lesson 7 (otherwise Not scheduled) and is blocked structurally before Lesson 7; this page does not invent a deadline. Instalments due within 14 days are highlighted yellow and within 7 days red, including overdue instalments. Applied discounts appear under Outstanding only when a discount exists. Historical withdrawn, expired and lapsed offers are not shown.</p>';
     }
 
     private static function renderLedger(FinanceAdminReadService $read): void {
@@ -3027,11 +3084,21 @@ final class FinanceAdminController {
         .dzn-finance-summary dl>div{display:flex;justify-content:space-between;gap:10px;border-block-end:1px solid #f0f0f1;padding-block-end:4px}
         .dzn-finance-summary dd{margin:0;font-weight:700}
         .dzn-finance-summary__heading{margin-block-start:18px}
-        .dzn-finance-attention{border:1px solid #dcdcde;border-radius:8px;padding:16px;background:#fff;margin-block:18px}
-        .dzn-finance-attention h3{margin-block-start:0}
-        .dzn-finance-cards--attention{grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}
-        .dzn-finance-card--urgent{border-color:#d63638;background:#fcf0f1}
         .dzn-finance-pill--danger{background:#fcf0f1;color:#b32d2e;border:1px solid #f0b7b9}
+        .dzn-finance-pill--soon{background:#fcf9e8;color:#7a5800;border:1px solid #f0c36d}
+        .dzn-finance-pill--urgent{background:#fcf0f1;color:#b32d2e;border:1px solid #f0b7b9}
+        .dzn-finance-due-cell--soon{background:#fcf9e8}
+        .dzn-finance-due-cell--urgent{background:#fcf0f1}
+        .dzn-finance-line-list{margin:0;padding:0;list-style:none}
+        .dzn-finance-line-list>li{padding-block:6px;border-block-end:1px solid #f0f0f1}
+        .dzn-finance-line-list>li:last-child{border-block-end:0}
+        .dzn-finance-enrolment-block{border:1px solid #dcdcde;border-radius:6px;padding:10px;margin-block-end:10px;background:#fff}
+        .dzn-finance-enrolment-block:last-child{margin-block-end:0}
+        .dzn-finance-enrolment-head{margin-block-end:8px}
+        .dzn-finance-enrolment-head small{display:block;color:#646970}
+        .dzn-finance-instalment-lines{width:100%;border-collapse:collapse}
+        .dzn-finance-instalment-lines th,.dzn-finance-instalment-lines td{border-block-start:1px solid #f0f0f1;padding:6px 8px;text-align:left;vertical-align:top;font-size:12px}
+        .dzn-finance-instalment-lines th{font-weight:600;color:#50575e}
         .dzn-finance-toolbar{display:flex;flex-wrap:wrap;gap:8px;margin-block:12px}
         .dzn-finance-subsection{border-block-start:1px solid #f0f0f1;margin-block-start:14px;padding-block-start:12px}
         .dzn-finance-table--students td{min-width:92px}.dzn-finance-table--students th,.dzn-finance-table--students td{font-size:12px}

@@ -18,6 +18,21 @@ final class OperationalNotificationReceipt {
      * not be written; callers must then skip the send rather than risk a duplicate.
      */
     public static function claim(string $eventKey,int $subjectId,string $audience,string $channel='all'):bool{
+        return self::claimFor($eventKey,$subjectId,$audience,0,$channel);
+    }
+
+    /**
+     * Claim one event/subject/audience/recipient once for a broadcast event.
+     *
+     * The business subject is the request or lesson id; the recipient id is part of the lock so one
+     * Teacher's notification can never suppress another Teacher's copy.
+     */
+    public static function claimForRecipient(string $eventKey,int $subjectId,string $audience,int $recipientId,string $channel='all'):bool{
+        if($recipientId<1)return false;
+        return self::claimFor($eventKey,$subjectId,$audience,$recipientId,$channel);
+    }
+
+    private static function claimFor(string $eventKey,int $subjectId,string $audience,int $recipientId,string $channel):bool{
         global $wpdb;
         if($subjectId<1)return false;
         // WordPress-free unit harnesses have no database; they exercise the send path, not the lock.
@@ -25,10 +40,11 @@ final class OperationalNotificationReceipt {
         $eventKey=trim($eventKey);
         if($eventKey==='')return false;
         $salt=function_exists('wp_salt')?wp_salt('dzn_operational_notification'):'dzn_operational_notification';
-        $key=hash_hmac('sha256','operational_notification:'.$eventKey.':'.$subjectId.':'.$audience.':'.$channel,$salt);
-        $detail=function_exists('wp_json_encode')
-            ?wp_json_encode(array('event_key'=>$eventKey,'audience'=>$audience,'channel'=>$channel))
-            :json_encode(array('event_key'=>$eventKey,'audience'=>$audience,'channel'=>$channel));
+        $scope=$recipientId>0?':recipient:'.$recipientId:'';
+        $key=hash_hmac('sha256','operational_notification:'.$eventKey.':'.$subjectId.':'.$audience.':'.$channel.$scope,$salt);
+        $payload=array('event_key'=>$eventKey,'audience'=>$audience,'channel'=>$channel);
+        if($recipientId>0)$payload['recipient_id']=$recipientId;
+        $detail=function_exists('wp_json_encode')?wp_json_encode($payload):json_encode($payload);
         $table=$wpdb->prefix.'dzn_platform_audit_events';
         $old=$wpdb->suppress_errors(true);
         $ok=$wpdb->insert($table,array(

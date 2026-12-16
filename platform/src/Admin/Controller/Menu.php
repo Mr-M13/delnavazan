@@ -216,6 +216,7 @@ final class Menu {
             ['Communications', NotificationRule::READ_CAPABILITY, 'dzn-communications', [NotificationDiagnosticsController::class, 'screen'], null],
             ['Notification templates', 'dzn_manage_provider_integrations', 'dzn-communications-templates', [CommunicationsTemplateController::class, 'screen'], null],
             ['Stripe setup', PaymentExecutionController::CAPABILITY, 'dzn-stripe-settings', [IntegrationControlPlaneController::class, 'stripeSettings'], null],
+            ['Configuration Centre', 'dzn_view_configuration', 'dzn-configuration', [ConfigurationCentreController::class, 'screen'], null],
             ['General', GeneralSettingsController::CAPABILITY, GeneralSettingsController::MENU_SLUG, [GeneralSettingsController::class, 'render'], null],
             ['App', PwaSettingsController::CAPABILITY, PwaSettingsController::MENU_SLUG, [PwaSettingsController::class, 'render'], null],
             ['Courses', CourseSettingsController::CAPABILITY, CourseSettingsController::MENU_SLUG, [CourseSettingsController::class, 'render'], null],

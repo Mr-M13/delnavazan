@@ -153,19 +153,45 @@ separate authorities, so they must not collide:
 
 The full operating model is in `docs/engineering/RCA-RAPID-CHANGE-ARCHITECTURE.md`.
 
-- **RCA-1 operational configuration:** a supported operational change (notification copy,
-  policy parameters, pricing, feature eligibility, visual tokens, announcements, translations,
-  reminder/payment intervals and similar values) is performed through the existing authorised
-  administrator interface or an approved configuration command with its validation, versioning
-  and audit path. It needs no branch, PR or deployment and must never be done by direct production
-  database editing. Phase 2 adds the unified Academy Configuration Centre and documented
-  authorised automation interface; until then use the existing admin screens or audited guarded
-  workflows. **Config-first:** when Hamed requests a supported operational change, execute the
-  authorised config operation instead of starting a development workflow.
+- **RCA-1 operational configuration:** a supported operational change (homepage/help text,
+  announcements, visual tokens/logo/icon, policy wording, translation terms, navigation labels,
+  dashboard density, reminder intervals, eligible feature flags, and the delegated notification
+  copy and regional-price authorities) is performed through the unified **Academy Configuration
+  Centre** inside the existing Delnavazan dashboard (`Delnavazan` → `Configuration Centre`,
+  slug `dzn-configuration`), or through the authorised automation interface with the same
+  validation, draft→preview→publish lifecycle, version history, concurrency checks and audit
+  path. It needs no branch, PR or deployment and must never be done by direct production
+  database editing. **Config-first:** when Hamed requests a supported operational change,
+  execute the authorised config operation instead of starting a development workflow.
+  - **Admin lifecycle:** only an Administrator with `dzn_view_configuration` may read, with
+    `dzn_manage_configuration` to save/discard drafts and `dzn_publish_configuration` to
+    publish/restore. Drafts are private and invisible to production; previews use proposed
+    values; publishing validates every value atomically, rejects stale/draft-version conflicts,
+    requires a reason, and requires explicit confirmation for sensitive values (pricing,
+    contact/logo, and other flagged keys). Version history is append-only; restoring an old
+    version creates a new audited version and never deletes history or changes completed
+    transactions, accepted arrangements, invoices, payment plans or enrolments.
+  - **Delegated authorities:** Notifications reuses `NotificationTemplateLibrary` and
+    `NotificationCatalogue` (local copy edits never imply Meta approval; provider mappings and
+    approval state stay in the existing notification centre), and Pricing reuses
+    `RegionalPricingService` append-only effective rows prospectively. The Configuration Centre
+    never creates a second notification or pricing store and never exposes secrets or
+    unrestricted CSS/JS/PHP editors.
+  - **Authorised automation:** authenticated REST routes under
+    `delnavazan-platform/v1/configuration/*` (capability + logged-in permission callbacks;
+    `dry_run`, `expected_versions`, `idempotency_key`, `confirm_sensitive`) and WP-CLI
+    `wp dzn-config <catalogue|get|validate|draft|publish|history|restore|pricing|notification> --user=<administrator>`
+    use the exact same service/delegates. Publishing requires a reason (and `--confirm-sensitive`
+    where flagged), supports `--dry-run`, `--idempotency-key` and `--expected-versions`, and
+    writes the central audit trail. Initial instructions: `docs/engineering/CONFIGURATION-CENTRE.md`.
+  - **Schema/data:** additive migration `101_configuration_centre` (Schema 65) creates the four
+    `dzn_configuration_{values,versions,drafts,commands}` tables and grants the three capabilities
+    only to the Administrator role. Existing hardcoded defaults remain fallback values until an
+    authorised value is published, so behaviour is unchanged by migration alone.
 - **RCA-2 low-risk presentation:** only the narrow presentation allowlist in
   `deployment/qa/rca-classifier.sh` (safe CSS in `theme/assets/css/` or `platform/assets/css/`,
   and verified raster images in `theme/assets/images/` or `platform/assets/images/`). It uses the
-  accelerated trusted pipeline: lightweight RCA-2 checks and targeted CSS contract, all five
+  accelerated trusted pipeline: lightweight RCA-2 checks and targeted CSS contract, all gate
   required check names completing successfully, trusted default-branch auto-merge and canonical
   auto-deploy. No full AI review conversation is required; the deterministic review record is the
   PR classification artifact/comment.
@@ -230,7 +256,12 @@ is optional strict parity. Docker is required only for the runtime suites.
   `php deployment/qa/production-rollback-decision-unit.php`,
   `bash deployment/qa/production-rollback-contract.sh` and
   `bash deployment/qa/scheduled-regression-contract.sh`. RCA-2 PRs run the trusted base copy of
-  `deployment/qa/rca-fast-checks.sh` in the required `PHP source contracts` job.
+  `deployment/qa/rca-fast-checks.sh` in the required `PHP source contracts` job. The Academy
+  Configuration Centre surface (draft→preview→publish lifecycle, validation, concurrency,
+  history/restore, UI nonces/capabilities, REST/CLI automation, theme/portal/worker hooks,
+  migration 101/Schema 65 and delegated notification/pricing authorities) is covered by
+  `php platform/tests/configuration-centre-unit.php` and
+  `php platform/tests/configuration-centre-contract.php` in the same job.
   `lint` covers worktree, index and committed whitespace; `all` is lint plus services and does
   not run platform contracts, which are targeted explicitly with `contracts`.
   For container parity, pass the same arguments to `tools/ci/run-in-container.sh`; its image tag
@@ -547,7 +578,24 @@ is optional strict parity. Docker is required only for the runtime suites.
   defaulting to the next occurrence of the original weekday and time and returns the request to
   `resolution_state='unresolved'`, and the confirm-booking action runs the same reactivation then
   hands off to `AdministratorBookingMatchService::confirm()` so the normal booking path takes over
-  without any Teacher notification.
+  without any Teacher notification. When a request still needs coordination (an open referral or
+  coordination case with no active offer, confirmation or accepted delivery, and at least one
+  preference outside the T−12h claim window), `BookingCoordinationNotificationService` broadcasts
+  `booking.coordination.teacher` once per request + Teacher to every active, ready, accepting/limited
+  Teacher with effective eligibility for the requested instrument's introductory Course who has not
+  declined that request. The notification opens through the Teacher portal inbox, email and the
+  reviewed SMS.ir template (registry key `teacher_coord_request`, mapped in the catalogue and
+  inventory), tells the Teacher a request is waiting without a matched
+  Teacher, and encourages checking the account and accepting if able on the existing first-come,
+  first-served Teacher claim authority. Broadcasts are scheduled from allocation referrals, opened
+  coordination cases and the referral alert worker; waiting-list/terminal-retired, resolved, erased,
+  offered or confirmed requests are skipped. Idempotency uses the portal dedupe row and the durable
+  per-recipient `OperationalNotificationReceipt::claimForRecipient` lock. That surface is covered by
+  `platform/tests/teacher-intro-opportunity-board-contract.php` (which runs
+  `platform/tests/booking-coordination-notification-unit.php`),
+  `platform/tests/notification-template-readiness-contract.php`,
+  `platform/tests/notification-management-contract.php` and the regenerated
+  `platform/docs/NOTIFICATION-TEMPLATE-INVENTORY.{json,md}`.
 - **Runtime suites:** `platform/runtime/bin/run-<suite>-runtime.sh`. These already drive Docker
   with the CI images `mariadb:11.4`, `wordpress:php8.3-apache` and `wordpress:cli-php8.3`.
   The booking slot conflict suite also proves that two valid reschedules send Calendar revisions

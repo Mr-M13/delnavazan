@@ -30,7 +30,9 @@ final class CoordinationCaseService {
                 $id = $this->repo->createCase( array( 'uid' => Identifier::uid(), 'reference_code' => null, 'booking_request_id' => (int) $request->id, 'state' => 'open', 'state_reason_code' => $reason, 'version' => 1, 'created_at' => $now, 'updated_at' => $now, 'created_by' => $actor, 'updated_by' => $actor, 'closed_at' => null, 'closed_by' => null ) );
                 $this->repo->assignCaseReference( $id, Identifier::reference( 'CCS', $id ) );
                 $this->repo->audit( 'coordination_case', $id, 'coordination_case.opened', $actor, $reason, 'state=open', $this->key( 'open:' . $id ), $now );
-                $this->repo->commit(); return array( 'case_id' => $id, 'version' => 1, 'created' => true );
+                $this->repo->commit();
+                if ( class_exists( BookingCoordinationNotificationService::class ) ) BookingCoordinationNotificationService::schedule( $requestId );
+                return array( 'case_id' => $id, 'version' => 1, 'created' => true );
             } catch ( \Throwable $e ) { $this->repo->rollback(); if ( ! $this->uidCollision( $e ) || $attempt === 2 ) throw $e; }
         }
         throw new \RuntimeException( 'Coordination Case UID collision retry limit reached' );

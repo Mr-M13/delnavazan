@@ -8,7 +8,7 @@
  */
 defined( 'ABSPATH' ) || exit;
 define( 'DZN_PLATFORM_VERSION', '0.1.0' );
-define( 'DZN_PLATFORM_SCHEMA_VERSION', '65' );
+define( 'DZN_PLATFORM_SCHEMA_VERSION', '66' );
 // Package-stamped runtime-validation identity. This is deliberately explicit
 // because production packages do not include Git metadata.
 define( 'DZN_PLATFORM_BUILD_ID', 'stripe-live-mode-20261106.1' );
@@ -109,6 +109,8 @@ add_action( 'plugins_loaded', static function () {
 	Delnavazan\Platform\Admin\Controller\LegalPagesController::register();
 	Delnavazan\Platform\Admin\Controller\RecordingNoticeAdminController::register();
 	Delnavazan\Platform\Admin\Controller\PoliciesController::register();
+	Delnavazan\Platform\Admin\Controller\ConfigurationCentreController::register();
+	Delnavazan\Platform\Core\Configuration\ConfigurationRuntime::register();
 	// Retired LiveKit recording operations no longer register an administration route. The
 	// control-plane service and RecordingOperationsReadService remain available to the existing
 	// archive/legal-hold authorities; no Settings tab or emergency-stop UI is exposed.
@@ -156,6 +158,7 @@ add_action( 'plugins_loaded', static function () {
 	Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::register();
 	Delnavazan\Platform\Integrations\BookingAllocationWorker::register();
 	Delnavazan\Platform\Integrations\BookingAllocationNotificationWorker::register();
+	Delnavazan\Platform\Core\Application\BookingCoordinationNotificationService::register();
 	Delnavazan\Platform\Integrations\IntroPaymentExpiryWorker::register();
 	Delnavazan\Platform\Integrations\BookingCancellationRetractionWorker::register();
 	Delnavazan\Platform\Integrations\TeacherClassJoinController::register();
@@ -196,12 +199,13 @@ add_action( 'plugins_loaded', static function () {
 	Delnavazan\Platform\Portals\PostIntroTeacherOutcomeController::register();
 	Delnavazan\Platform\Admin\Controller\PostIntroAdminController::register();
 	Delnavazan\Platform\Admin\Controller\PeopleDirectoryController::register();
-	if ( defined( 'WP_CLI' ) && WP_CLI ) { Delnavazan\Platform\Admin\Cli\PostIntroRecoveryCommand::register(); Delnavazan\Platform\Admin\Cli\LegalPagesCommand::register(); Delnavazan\Platform\Admin\Cli\MeetMigrationCommand::register(); Delnavazan\Platform\Admin\Cli\DirectTermCommand::register(); }
+	if ( defined( 'WP_CLI' ) && WP_CLI ) { Delnavazan\Platform\Admin\Cli\ConfigurationCommand::register(); Delnavazan\Platform\Admin\Cli\PostIntroRecoveryCommand::register(); Delnavazan\Platform\Admin\Cli\LegalPagesCommand::register(); Delnavazan\Platform\Admin\Cli\MeetMigrationCommand::register(); Delnavazan\Platform\Admin\Cli\DirectTermCommand::register(); }
 	Delnavazan\Platform\Core\Application\Diagnostics\WorkerHealthService::register();
 	Delnavazan\Platform\Portals\PortalOwnerPorts::configureCapability(new Delnavazan\Platform\Core\Application\CanonicalLessonPortalCapabilityOwner());
 	require_once DZN_PLATFORM_DIR . 'src/Core/Application/PortalOwnerReadPorts.php';
 	Delnavazan\Platform\Portals\PortalOwnerPorts::configureReadPorts(new Delnavazan\Platform\Core\Application\CanonicalTeacherAssignmentPortalReadPort(),new Delnavazan\Platform\Core\Application\CanonicalLessonSchedulePortalReadPortImpl(),new Delnavazan\Platform\Core\Application\CanonicalLessonDeliveryPortalReadPortImpl(),new Delnavazan\Platform\Core\Application\CanonicalAttendancePortalReadPortImpl());
 } );
+add_action( 'rest_api_init', array( 'Delnavazan\\Platform\\Integrations\\Configuration\\ConfigurationRestController', 'register' ) );
 add_action( 'rest_api_init', array( 'Delnavazan\\Platform\\Public\\BookingRequestRestController', 'register' ) );
 add_action( 'rest_api_init', array( 'Delnavazan\\Platform\\Public\\BookingOptionsRestController', 'register' ) );
 add_action( 'rest_api_init', array( 'Delnavazan\\Platform\\Public\\BookingAvailabilityPreviewRestController', 'register' ) );

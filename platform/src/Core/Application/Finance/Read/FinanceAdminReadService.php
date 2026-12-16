@@ -327,19 +327,103 @@ final class FinanceAdminReadService {
     public function instalmentSchedules(array $filters = array(), int $page = 1, int $perPage = 25): array {
         FinanceSupport::requireCapability('dzn_view_payment_execution_authority');
         global $wpdb;
-        $where = array("offer_row.plan_kind='two_instalments'");
+        list($whereSql, $args, $joins) = $this->instalmentScheduleSqlParts($filters);
+        $countSql = "SELECT COUNT(*) FROM {$this->p}commercial_offers offer_row {$joins} WHERE {$whereSql}";
+        $total = (int) ($args ? $wpdb->get_var($wpdb->prepare($countSql, ...$args)) : $wpdb->get_var($countSql));
+        $perPage = max(1, min(100, $perPage));
+        $pages = max(1, (int) ceil($total / $perPage));
+        $page = max(1, min($pages, $page));
+        $offset = ($page - 1) * $perPage;
+        $sql = "SELECT offer_row.id offer_id,offer_row.uid offer_uid,offer_row.reference_code offer_reference,offer_row.state offer_state,
+                       offer_row.beneficiary_student_id student_id,offer_row.amount_due_minor,offer_row.discount_total_minor,offer_row.currency,
+                       offer_row.committed_sessions,offer_row.issued_at,offer_row.expires_at,
+                       obligation.obligation_sequence,obligation.sessions_from,obligation.sessions_to,obligation.amount_minor obligation_amount_minor,
+                       obligation.due_at,settlement.settled_at,settlement.amount_minor settled_amount_minor,
+                       student.display_name student_name,student.reference_code student_reference,
+                       COALESCE(NULLIF(course.name_en,''),course.name_fa) course_name,
+                       purchase_row.reference_code purchase_reference,purchase_row.state purchase_state,
+                       (SELECT enrol.reference_code FROM {$this->p}commercial_term_funding_plans funding INNER JOIN {$this->p}enrolments enrol ON enrol.id=funding.enrolment_id WHERE funding.offer_id=offer_row.id ORDER BY funding.id DESC LIMIT 1) enrolment_reference,
+                       (SELECT term.reference_code FROM {$this->p}commercial_term_funding_plans funding INNER JOIN {$this->p}terms term ON term.id=funding.term_id WHERE funding.offer_id=offer_row.id ORDER BY funding.id DESC LIMIT 1) term_reference,
+                       (offer_row.amount_due_minor-COALESCE((SELECT SUM(settled.amount_minor) FROM {$this->p}commercial_obligation_settlements settled INNER JOIN {$this->p}commercial_offer_obligations settled_obligation ON settled_obligation.id=settled.obligation_id WHERE settled_obligation.offer_id=offer_row.id),0)) outstanding_minor
+                FROM {$this->p}commercial_offers offer_row {$joins}
+                WHERE {$whereSql}
+                ORDER BY offer_row.id DESC,obligation.obligation_sequence,obligation.id LIMIT {$perPage} OFFSET {$offset}";
+        $rows = $args ? $wpdb->get_results($wpdb->prepare($sql, ...$args)) : $wpdb->get_results($sql);
+        return array('rows' => $rows ?: array(), 'total' => $total, 'page' => $page, 'pages' => $pages);
+    }
+
+    /**
+     * Read-only instalment schedule rows grouped into one page entry per Student.
+     *
+     * Every amount is the stored obligation amount. The grouping and outstanding balance are
+     * presentation facts only and never create or change a financial record.
+     *
+     * @return array{groups:list<array{student_id:int,student_name:string,student_reference:string,rows:list<object>}>,total:int,page:int,pages:int}
+     */
+    public function instalmentScheduleGroups(array $filters = array(), int $page = 1, int $perPage = 25): array {
+        FinanceSupport::requireCapability('dzn_view_payment_execution_authority');
+        global $wpdb;
+        list($whereSql, $args, $joins) = $this->instalmentScheduleSqlParts($filters);
+        $countSql = "SELECT COUNT(DISTINCT offer_row.beneficiary_student_id) FROM {$this->p}commercial_offers offer_row {$joins} WHERE {$whereSql}";
+        $total = (int) ($args ? $wpdb->get_var($wpdb->prepare($countSql, ...$args)) : $wpdb->get_var($countSql));
+        $perPage = max(1, min(100, $perPage));
+        $pages = max(1, (int) ceil($total / $perPage));
+        $page = max(1, min($pages, $page));
+        $offset = ($page - 1) * $perPage;
+        if ($total === 0) return array('groups' => array(), 'total' => 0, 'page' => 1, 'pages' => 1);
+        $studentSql = "SELECT offer_row.beneficiary_student_id student_id,student.display_name student_name,student.reference_code student_reference
+                       FROM {$this->p}commercial_offers offer_row {$joins}
+                       WHERE {$whereSql}
+                       GROUP BY offer_row.beneficiary_student_id,student.display_name,student.reference_code
+                       ORDER BY student.display_name,student.reference_code,offer_row.beneficiary_student_id
+                       LIMIT {$perPage} OFFSET {$offset}";
+        $studentRows = $args ? $wpdb->get_results($wpdb->prepare($studentSql, ...$args)) : $wpdb->get_results($studentSql);
+        $studentRows = $studentRows ?: array();
+        if ($studentRows === array()) return array('groups' => array(), 'total' => $total, 'page' => $page, 'pages' => $pages);
+        $ids = array_map(static fn(object $row): int => (int) $row->student_id, $studentRows);
+        $placeholders = implode(',', array_fill(0, count($ids), '%d'));
+        $rowSql = "SELECT offer_row.id offer_id,offer_row.uid offer_uid,offer_row.reference_code offer_reference,offer_row.state offer_state,
+                          offer_row.beneficiary_student_id student_id,offer_row.amount_due_minor,offer_row.discount_total_minor,offer_row.currency,
+                          offer_row.committed_sessions,offer_row.issued_at,offer_row.expires_at,
+                          obligation.obligation_sequence,obligation.sessions_from,obligation.sessions_to,obligation.amount_minor obligation_amount_minor,
+                          obligation.due_at,settlement.settled_at,settlement.amount_minor settled_amount_minor,
+                          student.display_name student_name,student.reference_code student_reference,
+                          COALESCE(NULLIF(course.name_en,''),course.name_fa) course_name,
+                          purchase_row.reference_code purchase_reference,purchase_row.state purchase_state,
+                          (SELECT enrol.reference_code FROM {$this->p}commercial_term_funding_plans funding INNER JOIN {$this->p}enrolments enrol ON enrol.id=funding.enrolment_id WHERE funding.offer_id=offer_row.id ORDER BY funding.id DESC LIMIT 1) enrolment_reference,
+                          (SELECT term.reference_code FROM {$this->p}commercial_term_funding_plans funding INNER JOIN {$this->p}terms term ON term.id=funding.term_id WHERE funding.offer_id=offer_row.id ORDER BY funding.id DESC LIMIT 1) term_reference,
+                          (offer_row.amount_due_minor-COALESCE((SELECT SUM(settled.amount_minor) FROM {$this->p}commercial_obligation_settlements settled INNER JOIN {$this->p}commercial_offer_obligations settled_obligation ON settled_obligation.id=settled.obligation_id WHERE settled_obligation.offer_id=offer_row.id),0)) outstanding_minor
+                   FROM {$this->p}commercial_offers offer_row {$joins}
+                   WHERE {$whereSql} AND offer_row.beneficiary_student_id IN ({$placeholders})
+                   ORDER BY student.display_name,student.reference_code,offer_row.id DESC,obligation.obligation_sequence,obligation.id";
+        $rowArgs = array_merge($args, $ids);
+        $rows = $wpdb->get_results($wpdb->prepare($rowSql, ...$rowArgs)) ?: array();
+        $byStudent = array();
+        foreach ($rows as $row) $byStudent[(int) $row->student_id][] = $row;
+        $groups = array();
+        foreach ($studentRows as $studentRow) {
+            $studentId = (int) $studentRow->student_id;
+            $groups[] = array(
+                'student_id' => $studentId,
+                'student_name' => (string) ($studentRow->student_name ?? ''),
+                'student_reference' => (string) ($studentRow->student_reference ?? ''),
+                'rows' => $byStudent[$studentId] ?? array(),
+            );
+        }
+        return array('groups' => $groups, 'total' => $total, 'page' => $page, 'pages' => $pages);
+    }
+
+    /** Shared read-only filter/join builder for instalment schedules. */
+    private function instalmentScheduleSqlParts(array $filters): array {
+        global $wpdb;
+        $where = array("offer_row.plan_kind='two_instalments'", self::actionableOfferSql());
         $args = array();
         $state = (string) ($filters['state'] ?? '');
         if ($state === 'paid') {
             $where[] = "NOT EXISTS (SELECT 1 FROM {$this->p}commercial_offer_obligations unpaid LEFT JOIN {$this->p}commercial_obligation_settlements paid ON paid.obligation_id=unpaid.id WHERE unpaid.offer_id=offer_row.id AND paid.id IS NULL)";
         } elseif ($state === 'outstanding') {
-            // A withdrawn, expired or time-lapsed issued offer is no longer collectable. An
-            // accepted offer remains an actionable commitment even after its original checkout
-            // window, because later instalments are governed by their own obligations.
-            $where[] = self::actionableOfferSql();
             $where[] = "EXISTS (SELECT 1 FROM {$this->p}commercial_offer_obligations unpaid LEFT JOIN {$this->p}commercial_obligation_settlements paid ON paid.obligation_id=unpaid.id WHERE unpaid.offer_id=offer_row.id AND paid.id IS NULL)";
         } elseif ($state === 'overdue') {
-            $where[] = self::actionableOfferSql();
             $where[] = "EXISTS (SELECT 1 FROM {$this->p}commercial_offer_obligations unpaid LEFT JOIN {$this->p}commercial_obligation_settlements paid ON paid.obligation_id=unpaid.id WHERE unpaid.offer_id=offer_row.id AND paid.id IS NULL AND unpaid.due_at IS NOT NULL AND unpaid.due_at<UTC_TIMESTAMP())";
         }
         $query = trim((string) ($filters['q'] ?? ''));
@@ -357,26 +441,7 @@ final class FinanceAdminReadService {
                   LEFT JOIN {$this->p}students student ON student.id=offer_row.beneficiary_student_id
                   LEFT JOIN {$this->p}courses course ON course.id=offer_row.course_id
                   LEFT JOIN {$this->p}commercial_purchases purchase_row ON purchase_row.offer_id=offer_row.id";
-        $whereSql = implode(' AND ', $where);
-        $countSql = "SELECT COUNT(*) FROM {$this->p}commercial_offers offer_row {$joins} WHERE {$whereSql}";
-        $total = (int) ($args ? $wpdb->get_var($wpdb->prepare($countSql, ...$args)) : $wpdb->get_var($countSql));
-        $perPage = max(1, min(100, $perPage));
-        $pages = max(1, (int) ceil($total / $perPage));
-        $page = max(1, min($pages, $page));
-        $offset = ($page - 1) * $perPage;
-        $sql = "SELECT offer_row.uid offer_uid,offer_row.reference_code offer_reference,offer_row.state offer_state,
-                       offer_row.amount_due_minor,offer_row.currency,offer_row.committed_sessions,offer_row.issued_at,offer_row.expires_at,
-                       obligation.obligation_sequence,obligation.sessions_from,obligation.sessions_to,obligation.amount_minor obligation_amount_minor,
-                       obligation.due_at,settlement.settled_at,settlement.amount_minor settled_amount_minor,
-                       student.display_name student_name,student.reference_code student_reference,
-                       COALESCE(NULLIF(course.name_en,''),course.name_fa) course_name,
-                       purchase_row.reference_code purchase_reference,purchase_row.state purchase_state,
-                       (offer_row.amount_due_minor-COALESCE((SELECT SUM(settled.amount_minor) FROM {$this->p}commercial_obligation_settlements settled INNER JOIN {$this->p}commercial_offer_obligations settled_obligation ON settled_obligation.id=settled.obligation_id WHERE settled_obligation.offer_id=offer_row.id),0)) outstanding_minor
-                FROM {$this->p}commercial_offers offer_row {$joins}
-                WHERE {$whereSql}
-                ORDER BY offer_row.id DESC,obligation.obligation_sequence,obligation.id LIMIT {$perPage} OFFSET {$offset}";
-        $rows = $args ? $wpdb->get_results($wpdb->prepare($sql, ...$args)) : $wpdb->get_results($sql);
-        return array('rows' => $rows ?: array(), 'total' => $total, 'page' => $page, 'pages' => $pages);
+        return array(implode(' AND ', $where), $args, $joins);
     }
 
     /** The one SQL predicate for an offer that may still be collected. */
@@ -471,6 +536,57 @@ final class FinanceAdminReadService {
              LEFT JOIN {$this->p}courses course ON course.id=offer_row.course_id
              ORDER BY settlement.id DESC LIMIT {$limit}"
         );
+        return $rows ?: array();
+    }
+
+    /**
+     * Search already-settled obligations for the manual refund workspace.
+     *
+     * @return list<object>
+     */
+    public function searchableSettlements(array $filters = array(), int $limit = 50): array {
+        FinanceSupport::requireCapability('dzn_view_payment_execution_authority');
+        global $wpdb;
+        $limit = max(1, min(100, $limit));
+        $where = array('1=1');
+        $args = array();
+        $student = trim((string) ($filters['student'] ?? ''));
+        $term = trim((string) ($filters['term'] ?? ''));
+        $enrolment = trim((string) ($filters['enrolment'] ?? ''));
+        if ($student !== '') {
+            $like = '%' . $wpdb->esc_like($student) . '%';
+            $where[] = '(student.display_name LIKE %s OR student.reference_code LIKE %s)';
+            array_push($args, $like, $like);
+        }
+        if ($term !== '') {
+            $like = '%' . $wpdb->esc_like($term) . '%';
+            $where[] = "EXISTS (SELECT 1 FROM {$this->p}commercial_term_funding_plans funding INNER JOIN {$this->p}terms term ON term.id=funding.term_id WHERE funding.offer_id=offer_row.id AND term.reference_code LIKE %s)";
+            $args[] = $like;
+        }
+        if ($enrolment !== '') {
+            $like = '%' . $wpdb->esc_like($enrolment) . '%';
+            $where[] = "EXISTS (SELECT 1 FROM {$this->p}commercial_term_funding_plans funding INNER JOIN {$this->p}enrolments enrolment ON enrolment.id=funding.enrolment_id WHERE funding.offer_id=offer_row.id AND enrolment.reference_code LIKE %s)";
+            $args[] = $like;
+        }
+        $sql = "SELECT settlement.id,settlement.settled_at,settlement.amount_minor,settlement.currency,settlement.provider_mode,
+                       evidence.provider_key,evidence.evidence_kind,evidence.processing_state,evidence.reason_code,
+                       offer_row.uid offer_uid,offer_row.reference_code offer_reference,
+                       obligation.id obligation_id,obligation.obligation_sequence,obligation.sessions_from,obligation.sessions_to,
+                       student.display_name student_name,student.reference_code student_reference,
+                       COALESCE(NULLIF(course.name_en,''),course.name_fa) course_name,
+                       (SELECT term.reference_code FROM {$this->p}commercial_term_funding_plans funding INNER JOIN {$this->p}terms term ON term.id=funding.term_id WHERE funding.offer_id=offer_row.id ORDER BY funding.id DESC LIMIT 1) term_reference,
+                       (SELECT enrolment.reference_code FROM {$this->p}commercial_term_funding_plans funding INNER JOIN {$this->p}enrolments enrolment ON enrolment.id=funding.enrolment_id WHERE funding.offer_id=offer_row.id ORDER BY funding.id DESC LIMIT 1) enrolment_reference,
+                       COALESCE((SELECT SUM(refund.amount_minor) FROM {$this->p}commercial_payment_evidence refund WHERE refund.obligation_id=obligation.id AND refund.evidence_kind='refund' AND refund.processing_state='accepted'),0) refunded_minor,
+                       COALESCE((SELECT SUM(reservation.amount_minor) FROM {$this->p}finance_manual_refund_reservations reservation WHERE reservation.obligation_id=obligation.id AND reservation.state='reserved'),0) reserved_minor,
+                       GREATEST(0,settlement.amount_minor-COALESCE((SELECT SUM(refund.amount_minor) FROM {$this->p}commercial_payment_evidence refund WHERE refund.obligation_id=obligation.id AND refund.evidence_kind='refund' AND refund.processing_state='accepted'),0)-COALESCE((SELECT SUM(reservation.amount_minor) FROM {$this->p}finance_manual_refund_reservations reservation WHERE reservation.obligation_id=obligation.id AND reservation.state='reserved'),0)) remaining_minor
+                FROM {$this->p}commercial_obligation_settlements settlement
+                INNER JOIN {$this->p}commercial_offer_obligations obligation ON obligation.id=settlement.obligation_id
+                INNER JOIN {$this->p}commercial_offers offer_row ON offer_row.id=obligation.offer_id
+                INNER JOIN {$this->p}commercial_payment_evidence evidence ON evidence.id=settlement.evidence_id
+                LEFT JOIN {$this->p}students student ON student.id=offer_row.beneficiary_student_id
+                LEFT JOIN {$this->p}courses course ON course.id=offer_row.course_id
+                WHERE " . implode(' AND ', $where) . " ORDER BY settlement.id DESC LIMIT {$limit}";
+        $rows = $args ? $wpdb->get_results($wpdb->prepare($sql, ...$args)) : $wpdb->get_results($sql);
         return $rows ?: array();
     }
 

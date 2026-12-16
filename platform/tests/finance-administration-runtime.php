@@ -29,8 +29,8 @@ wp_set_current_user(1);
 function dzn_fin_runtime_assert(bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); }
 function dzn_fin_runtime_count(string $table): int { global $wpdb; return (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->prefix}dzn_{$table}"); }
 
-dzn_fin_runtime_assert((string) DZN_PLATFORM_SCHEMA_VERSION === '64', 'Finance runtime requires the current package schema');
-dzn_fin_runtime_assert((string) get_option('dzn_platform_schema_version') === '64', 'The current schema must be installed');
+dzn_fin_runtime_assert((string) DZN_PLATFORM_SCHEMA_VERSION === '65', 'Finance runtime requires the current package schema');
+dzn_fin_runtime_assert((string) get_option('dzn_platform_schema_version') === '65', 'The current schema must be installed');
 dzn_fin_runtime_assert(in_array('060_manual_refund_reservations', (array) get_option('dzn_platform_completed_migrations', array()), true), 'Migration 060 must be recorded');
 dzn_fin_runtime_assert(in_array('061_statement_email_outbox', (array) get_option('dzn_platform_completed_migrations', array()), true), 'Migration 061 must be recorded');
 dzn_fin_runtime_assert(in_array('062_statement_batch_runs', (array) get_option('dzn_platform_completed_migrations', array()), true), 'Migration 062 must be recorded');
@@ -159,7 +159,7 @@ Migrator::maybe_upgrade();
 Migrator::maybe_upgrade();
 $after = array('regional' => dzn_fin_runtime_count('finance_regional_prices'), 'settings' => dzn_fin_runtime_count('finance_settings'), 'intro' => dzn_fin_runtime_count('intro_payment_obligations'));
 dzn_fin_runtime_assert($before === $after, 'Repeated migration must not duplicate regional/settings/intro rows');
-dzn_fin_runtime_assert((string) get_option('dzn_platform_schema_version') === '64', 'Repeated migration must retain the current schema');
+dzn_fin_runtime_assert((string) get_option('dzn_platform_schema_version') === '65', 'Repeated migration must retain the current schema');
 
 /* ---------------------------------------------------------------- duplicate finance exceptions (087)
    §13.2: one open exception per fingerprint is a database invariant. The writer used to read an open
@@ -228,7 +228,7 @@ $completedMigrations = array_values(array_filter((array) get_option('dzn_platfor
 update_option('dzn_platform_completed_migrations', $completedMigrations, false);
 update_option('dzn_platform_schema_version', '86', false);
 Migrator::maybe_upgrade();
-dzn_fin_runtime_assert((string) get_option('dzn_platform_schema_version') === '64', 'The dedupe migration must keep schema 61');
+dzn_fin_runtime_assert((string) get_option('dzn_platform_schema_version') === '65', 'The dedupe migration must keep schema 61');
 dzn_fin_runtime_assert(in_array('087_finance_exception_dedupe', (array) get_option('dzn_platform_completed_migrations', array()), true), 'The dedupe migration must join the completed ledger');
 $survivor = $wpdb->get_row($wpdb->prepare("SELECT id,state,occurrence_count,last_seen_at,open_fingerprint FROM {$p}finance_exceptions WHERE id=%d", $earliestOpenId));
 $mergedRow = $wpdb->get_row($wpdb->prepare("SELECT state,resolved_by,resolution_note,open_fingerprint FROM {$p}finance_exceptions WHERE id=%d", $mergedOpenId));
@@ -368,7 +368,7 @@ $classifiedLegacy = (string) $wpdb->get_var($wpdb->prepare("SELECT rate_origin F
 $unknownOrigin = $wpdb->get_var($wpdb->prepare("SELECT rate_origin FROM {$p}finance_teacher_rates WHERE id=%d", $unknownRateId));
 dzn_fin_runtime_assert($classifiedLegacy === 'global_inherited', 'Schema 052 must classify only evidence-proven historical inherited rates');
 dzn_fin_runtime_assert($unknownOrigin === null, 'Schema 052 must not reinterpret historical explicit/unknown rates');
-dzn_fin_runtime_assert((string) get_option('dzn_platform_schema_version') === '64', 'Schema 052 classification must retain the current schema');
+dzn_fin_runtime_assert((string) get_option('dzn_platform_schema_version') === '65', 'Schema 052 classification must retain the current schema');
 $unknownResult = (new TeacherRateInheritanceService())->applyForTeacher($unknownTeacher);
 dzn_fin_runtime_assert(empty($unknownResult['applied']) && ($unknownResult['reason'] ?? '') === 'existing_rate_preserved' && in_array($unknownTeacher, $settings->overrides(), true), 'An unknown historical rate must be preserved as an explicit/unknown override');
 dzn_fin_runtime_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_teacher_rates WHERE teacher_id=%d", $unknownTeacher)) === 1, 'An unknown historical rate must not be duplicated');
@@ -506,7 +506,7 @@ $lapsed = array_values(array_filter($lapsed, static fn(object $row): bool => (st
 dzn_fin_runtime_assert($lapsed === array(), 'A time-lapsed issued offer must not inflate actionable receivables');
 $lapsedAll = (new FinanceAdminReadService())->instalmentSchedules(array())['rows'];
 $lapsedAll = array_values(array_filter($lapsedAll, static fn(object $row): bool => (string) $row->offer_uid === (string) $offerSuffix));
-dzn_fin_runtime_assert(count($lapsedAll) === 2 && (string) $lapsedAll[0]->offer_state === 'issued', 'A lapsed schedule must remain visible with its real offer state');
+dzn_fin_runtime_assert($lapsedAll === array(), 'A lapsed issued schedule is not an actual arrangement and is excluded');
 $wpdb->update($p . 'commercial_offers', array('state' => 'accepted'), array('id' => $offerId));
 $acceptedLapsed = (new FinanceAdminReadService())->instalmentSchedules(array('state' => 'outstanding'))['rows'];
 $acceptedLapsed = array_values(array_filter($acceptedLapsed, static fn(object $row): bool => (string) $row->offer_uid === (string) $offerSuffix));
@@ -589,8 +589,8 @@ $wpdb->update($p . 'commercial_offers', array('state' => 'withdrawn'), array('id
 dzn_fin_runtime_assert($scheduleRows(array('state' => 'outstanding')) === array(), 'A withdrawn offer must not be counted as outstanding receivables');
 dzn_fin_runtime_assert($scheduleRows(array('state' => 'overdue')) === array(), 'A withdrawn offer must not be counted as overdue receivables');
 $allSchedules = $scheduleRows(array());
-dzn_fin_runtime_assert(count($allSchedules) === 2 && (string) $allSchedules[0]->offer_state === 'withdrawn', 'A closed schedule must remain visible with its real offer state');
-dzn_fin_runtime_assert(count($scheduleRows(array('state' => 'paid'))) === 2, 'Recorded settlements must survive offer closure');
+dzn_fin_runtime_assert($allSchedules === array(), 'A withdrawn offer is historical and excluded from actual instalment arrangements');
+dzn_fin_runtime_assert($scheduleRows(array('state' => 'paid')) === array(), 'A withdrawn offer is excluded from the actual instalment table even when its settlements remain stored');
 $wpdb->update($p . 'commercial_offers', array('state' => 'issued'), array('id' => $offerId));
 $wpdb->update($p . 'commercial_offer_obligations', array('due_at' => null), array('offer_id' => $offerId));
 
@@ -628,7 +628,7 @@ $_GET = array('page' => 'dzn-finance', 'tab' => 'payments');
 ob_start();
 FinanceAdminController::screen();
 $paymentsHtml = (string) ob_get_clean();
-dzn_fin_runtime_assert(str_contains($paymentsHtml, 'Instalment schedules') && str_contains($paymentsHtml, 'Before Lesson 7') && str_contains($paymentsHtml, 'Offer outstanding') && str_contains($paymentsHtml, 'dzn-finance-pill">Settled'), 'Payments must render the instalment schedule and its real status cell');
+dzn_fin_runtime_assert(str_contains($paymentsHtml, 'Instalment schedules') && str_contains($paymentsHtml, 'Instalment</th>') && str_contains($paymentsHtml, 'Status</th>') && str_contains($paymentsHtml, 'dzn-finance-pill">Paid') && !str_contains($paymentsHtml, 'dzn-finance-pill">Settled') && !str_contains($paymentsHtml, 'Offer outstanding') && !str_contains($paymentsHtml, 'Open Stripe integration') && !str_contains($paymentsHtml, 'payments-needing-attention'), 'Payments must render the actual grouped instalment schedule with Paid status and no removed surfaces');
 dzn_fin_runtime_assert(str_contains($paymentsHtml, 'Manual refunds') && str_contains($paymentsHtml, 'Refund review cases'), 'Payments must render the administrator-only refund workspace');
 $_GET = array('page' => 'dzn-finance', 'tab' => 'settings');
 ob_start();

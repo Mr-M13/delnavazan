@@ -19,7 +19,11 @@
 	<div class="dzn-container site-header__inner">
 		<div class="site-branding">
 			<div class="site-branding__identity">
-				<?php if ( has_custom_logo() && ! dzn_theme_seasonal_logo_active() ) : ?>
+				<?php if ( dzn_theme_configuration_logo_uri() !== '' ) : ?>
+					<a class="custom-logo-link" href="<?php echo esc_url( home_url( '/' ) ); ?>" rel="home" aria-label="<?php esc_attr_e( 'خانهٔ دلنوازان', 'delnavazan-theme' ); ?>">
+						<img class="custom-logo" src="<?php echo esc_url( dzn_theme_configuration_logo_uri() ); ?>" alt="<?php esc_attr_e( 'دلنوازان', 'delnavazan-theme' ); ?>">
+					</a>
+				<?php elseif ( has_custom_logo() && ! dzn_theme_seasonal_logo_active() ) : ?>
 					<?php
 					$custom_logo = get_custom_logo();
 					if ( false === strpos( $custom_logo, 'aria-label=' ) ) {

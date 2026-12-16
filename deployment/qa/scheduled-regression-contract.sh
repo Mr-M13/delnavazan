@@ -34,6 +34,10 @@ need "$gate" 'inputs.full_regression || false'
 need "$gate" 'Scheduled comprehensive regression forces full RCA-3 coverage'
 need "$gate" "needs.risk-classification.outputs.rca == '3'"
 need "$gate" "needs.risk-classification.outputs.rca != '3'"
+need "$regression" 'main-only'
+need "$regression" 'refs/heads/main'
+need "$regression" 'actions: write'
+need "$regression" "if: always() && needs.main-only.result == 'success'"
 
 # Trusted auto-merge: workflow_run on default branch, never checks out PR code,
 # reclassifies with default-branch classifier, verifies exact-head required
@@ -51,11 +55,20 @@ need "$auto_merge" "'Post-intro runtime lifecycle'"
 need "$auto_merge" "'OAuth scope MariaDB regression'"
 need "$auto_merge" "'Booking stress runtime and fairness'"
 need "$auto_merge" "'RCA trusted guard'"
-need "$auto_merge" 'scheduled-regression.yml/runs?status=completed'
+need "$auto_merge" 'scheduled-regression.yml/runs?branch=main&status=completed'
+need "$auto_merge" 'repos/$REPO/actions/runs/$RUN_ID'
+need "$auto_merge" '.path == ".github/workflows/pr-runtime-gate.yml"'
+need "$auto_merge" '(.app.id // 0)'
+need "$auto_merge" '15368'
+need "$auto_merge" 'git merge-base "$base_sha" "$head_sha"'
+need "$auto_merge" "grep -c '^RCA='"
 need "$auto_merge" 'blocking fast-track merge'
 need "$auto_merge" 'gh pr merge'
 need "$auto_merge" '--auto --merge --match-head-commit'
 need "$auto_merge" 'RCA=RCA-2'
+if grep -Fq 'awk -F' "$auto_merge"; then fail 'auto-merge must not accept spoofed check app ids via awk fallback'; fi
+if grep -Fq 'tail -n1' "$auto_merge"; then fail 'auto-merge must require exactly one RCA= line'; fi
+if grep -Eq 'scheduled-regression\.yml/runs[^"`]*\|\| true' "$auto_merge"; then fail 'auto-merge must fail closed on scheduled regression API errors'; fi
 if grep -Eiq 'git (checkout|merge|reset) .*pull|bash .*platform/runtime|bash .*pr-' "$auto_merge"; then
   fail 'auto-merge must not execute PR code'
 fi
@@ -73,6 +86,16 @@ need "$auto_deploy" 'queued'
 need "$auto_deploy" 'gh workflow run deploy-production.yml'
 need "$auto_deploy" 'gh api "repos/$REPO/actions/workflows/deploy-production.yml/runs'
 need "$auto_deploy" 'actions: write'
+need "$auto_deploy" 'gh run download'
+need "$auto_deploy" 'rca-classification-${RUN_ID}-${RUN_ATTEMPT}'
+need "$auto_deploy" 'rca-classification.json'
+need "$auto_deploy" '.rca == "RCA-2"'
+need "$auto_deploy" 'git merge-base --is-ancestor "$artifact_base" "$SHA"'
+need "$auto_deploy" 'scheduled-regression.yml/runs?branch=main&status=completed'
+need "$auto_deploy" '.path == ".github/workflows/pr-runtime-gate.yml"'
+if grep -Fq 'rev-parse "$SHA^1"' "$auto_deploy" || grep -Fq 'rev-parse "$SHA^"' "$auto_deploy"; then fail 'auto-deploy must not classify only a single merge parent'; fi
+if grep -Fq 'tail -n1' "$auto_deploy"; then fail 'auto-deploy must require exactly one RCA= line'; fi
+if grep -Eq 'scheduled-regression\.yml/runs[^"`]*\|\| true' "$auto_deploy"; then fail 'auto-deploy must fail closed on scheduled regression API errors'; fi
 for forbidden in 'production-deploy.sh' 'PRODUCTION_SSH' 'scp ' 'ssh '; do
   if grep -Fq -- "$forbidden" "$auto_deploy"; then fail "auto-deploy must not bypass canonical deploy workflow: $forbidden"; fi
 done
@@ -84,6 +107,9 @@ need "$guard" 'name: RCA trusted guard'
 need "$guard" 'ref: ${{ github.event.pull_request.base.sha }}'
 need "$guard" 'deployment/qa/rca-classifier.sh'
 need "$guard" 'contents: read'
+need "$guard" 'git merge-base'
+need "$guard" 'exit 1'
+need "$guard" 'Fetched PR head does not match'
 if grep -Fq 'persist-credentials: true' "$guard"; then fail 'guard must not persist credentials'; fi
 if grep -Eq 'github.event.pull_request.head.sha *$' "$guard"; then fail 'guard must not check out PR head ref'; fi
 echo 'PASS scheduled regression and trusted auto-merge/deploy contract'

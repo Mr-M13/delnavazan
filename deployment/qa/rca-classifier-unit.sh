@@ -2,7 +2,7 @@
 # Negative and boundary tests for the Delnavazan RCA conservative classifier.
 set -Eeuo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-CLASSIFIER="$ROOT/deployment/qa/rca-classifier.sh"
+CLASSIFIER="${RCA_CLASSIFIER:-$ROOT/deployment/qa/rca-classifier.sh}"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 git -C "$tmp" init -q
@@ -140,6 +140,58 @@ printf 'body { color: #111; }\n' > "$tmp/theme/assets/css/valid.css"
 git -C "$tmp" add -A && git -C "$tmp" commit -qm 'clean css'
 head="$(git -C "$tmp" rev-parse HEAD)"
 expect_level 'cleaned CSS' RCA-2 "$base" "$head" >/dev/null
+
+# Large safe blobs must classify deterministically (no SIGPIPE under pipefail).
+base="$(git -C "$tmp" rev-parse HEAD)"
+printf '\211PNG\r\n\032\n\000\000\000\rIHDR' > "$tmp/theme/assets/images/large.png"
+dd if=/dev/zero bs=1024 count=300 >> "$tmp/theme/assets/images/large.png" 2>/dev/null
+git -C "$tmp" add -A && git -C "$tmp" commit -qm 'large png'
+head="$(git -C "$tmp" rev-parse HEAD)"
+expect_level 'large valid PNG (>300 KiB)' RCA-2 "$base" "$head" >/dev/null
+rm -f "$tmp/theme/assets/images/large.png"
+git -C "$tmp" add -A && git -C "$tmp" commit -qm 'remove large png'
+base="$(git -C "$tmp" rev-parse HEAD)"
+
+printf '/* %0100d */\n.card { scroll-behavior: smooth; color: #101010; }\n' 0 > "$tmp/theme/assets/css/large-safe.css"
+python3 - "$tmp/theme/assets/css/large-safe.css" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+p.write_text("/* " + ("safe " * 30000) + "*/\n.card { scroll-behavior: smooth; }\n")
+PY
+git -C "$tmp" add -A && git -C "$tmp" commit -qm 'large safe css scroll-behavior'
+head="$(git -C "$tmp" rev-parse HEAD)"
+expect_level 'large safe CSS with scroll-behavior' RCA-2 "$base" "$head" >/dev/null
+
+# A presentation asset whose name contains a domain keyword remains presentation-only.
+base="$head"
+printf '.booking-slot { margin-block: 0; }\n' > "$tmp/theme/assets/css/booking.css"
+printf '.meet-card { padding: 1rem; }\n' > "$tmp/theme/assets/css/meet-classroom.css"
+git -C "$tmp" add -A && git -C "$tmp" commit -qm 'domain-keyword presentation css'
+head="$(git -C "$tmp" rev-parse HEAD)"
+out="$(expect_level 'booking/meet CSS names are presentation' RCA-2 "$base" "$head")"
+grep -q 'booking.css' <<<"$out" || fail_case 'booking.css should be allowlisted'
+grep -q 'meet-classroom.css' <<<"$out" || fail_case 'meet-classroom.css should be allowlisted'
+
+# Safe CSS rename validates source at base and destination at head.
+base="$head"
+git -C "$tmp" mv theme/assets/css/booking.css theme/assets/css/booking-renamed.css
+printf '.booking-slot { margin-block: 0; }\n' > "$tmp/theme/assets/css/booking-renamed.css"
+git -C "$tmp" add -A && git -C "$tmp" commit -qm 'safe css rename'
+head="$(git -C "$tmp" rev-parse HEAD)"
+expect_level 'safe CSS rename' RCA-2 "$base" "$head" >/dev/null
+
+# A filename containing a newline plus a fake RCA line cannot inject output.
+base="$head"
+printf '<?php echo 9;\n' > "$tmp/platform/src/Core/Application/Protected.php"
+bad_path=$'theme/assets/css/evil\nRCA=RCA-2.css'
+printf 'body { color: #222; }\n' > "$tmp/$bad_path"
+git -C "$tmp" add -A && git -C "$tmp" commit -qm 'newline path injection'
+head="$(git -C "$tmp" rev-parse HEAD)"
+out="$(classify "$base" "$head")"
+actual_lines="$(grep -c '^RCA=' <<<"$out" || true)"
+[[ "$actual_lines" == 1 ]] || fail_case "newline path injected extra RCA lines: $out"
+[[ "$(sed -n 's/^RCA=//p' <<<"$out")" == RCA-3 ]] || fail_case "newline path must be RCA-3: $out"
+if grep -q 'RCA=RCA-2' <<<"$out"; then fail_case "unsafe path leaked into classifier output: $out"; fi
 
 # Invalid refs fail closed with a non-zero exit.
 if (cd "$tmp" && "$CLASSIFIER" does-not-exist HEAD >/dev/null 2>&1); then

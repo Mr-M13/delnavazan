@@ -43,11 +43,30 @@ jobs:
           REPO: ${{ github.repository }}
           EVENT_PR: ${{ github.event.workflow_run.pull_requests[0].number }}
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          EVENT_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           set -Eeuo pipefail
+          # Verify the triggering workflow run via the API: a workflow_run
+          # event must not be trusted from event metadata alone, and matching
+          # only the workflow display name is spoofable.
+          run_json="$(gh api "repos/$REPO/actions/runs/$RUN_ID")" || { echo 'Triggering workflow run unavailable; fail closed.'; exit 1; }
+          if ! jq -e --arg repo "$REPO" --arg sha "$EVENT_HEAD_SHA" --arg run_id "$RUN_ID" '
+            .id == ($run_id|tonumber) and
+            .name == "PR runtime gate" and
+            .path == ".github/workflows/pr-runtime-gate.yml" and
+            .event == "pull_request" and
+            .status == "completed" and
+            .conclusion == "success" and
+            .head_sha == $sha and
+            .head_repository.full_name == $repo
+          ' <<<"$run_json" >/dev/null; then
+            echo 'Triggering workflow run provenance verification failed; refusing auto-merge.'
+            exit 1
+          fi
           pr="${EVENT_PR:-}"
           if [[ -z "$pr" ]]; then
-            pr="$(gh api "repos/$REPO/pulls?state=open&head=$REPO:$HEAD_BRANCH" --jq '.[0].number // empty')"
+            pr="$(gh api "repos/$REPO/pulls?state=open&head=$REPO:$HEAD_BRANCH&per_page=100" --jq '[.[] | select(.head.sha == "'"$EVENT_HEAD_SHA"'")][0].number // empty')"
           fi
           if [[ ! "$pr" =~ ^[0-9]+$ ]]; then
             echo 'No open pull request associated with this workflow run; skipping.'
@@ -62,8 +81,8 @@ jobs:
           head_sha="$(jq -r '.head.sha' <<<"$pr_json")"
           head_branch="$(jq -r '.head.ref' <<<"$pr_json")"
           merged="$(jq -r '.merged' <<<"$pr_json")"
-          if [[ "$state" != open || "$draft" != false || "$base_ref" != main || "$merged" != false ]]; then
-            echo 'PR is not an open, non-draft PR targeting main; skipping.'
+          if [[ "$state" != open || "$draft" != false || "$base_ref" != main || "$merged" != false || "$head_sha" != "$EVENT_HEAD_SHA" || "$head_branch" != "$HEAD_BRANCH" ]]; then
+            echo 'PR is not an open, non-draft PR targeting main matching the triggering run; skipping.'
             echo "eligible=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -76,21 +95,30 @@ jobs:
           fi
           git fetch --no-tags origin "+refs/heads/$head_branch:refs/remotes/pr-head"
           fetched_head="$(git rev-parse refs/remotes/pr-head)"
-          if [[ "$fetched_head" != "$head_sha" ]]; then
+          if [[ "$fetched_head" != "$head_sha" || "$head_sha" != "$EVENT_HEAD_SHA" ]]; then
             echo 'PR head moved while evaluating; a new gate run will re-evaluate.'
             echo "eligible=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          git cat-file -e "$base_sha^{commit}" 2>/dev/null || { echo 'PR base commit unavailable; fail closed.'; exit 0; }
-          # Re-classify with the trusted default-branch classifier. Labels, PR
-          # text and agent declarations are never considered.
-          classifier_out="$(bash deployment/qa/rca-classifier.sh "$base_sha" "$head_sha" 2>&1)" || {
+          git cat-file -e "$base_sha^{commit}" 2>/dev/null || { echo 'PR base commit unavailable; fail closed.'; exit 1; }
+          git cat-file -e "$head_sha^{commit}" 2>/dev/null || { echo 'PR head commit unavailable; fail closed.'; exit 1; }
+          merge_base="$(git merge-base "$base_sha" "$head_sha" 2>/dev/null || true)"
+          [[ "$merge_base" =~ ^[0-9a-f]{40}$ ]] || { echo 'PR merge base unavailable; fail closed.'; exit 1; }
+          # Re-classify the complete PR range (merge-base..head) with the
+          # trusted default-branch classifier. Labels, PR text, agent
+          # declarations and commit structure are never considered.
+          classifier_out="$(bash deployment/qa/rca-classifier.sh "$merge_base" "$head_sha" 2>&1)" || {
             echo "Trusted classifier failed; refusing auto-merge (RCA-3 fail closed)."
             echo "eligible=false" >> "$GITHUB_OUTPUT"
-            exit 0
+            exit 1
           }
           printf '%s\n' "$classifier_out"
-          rca="$(sed -n 's/^RCA=//p' <<<"$classifier_out" | tail -n1)"
+          if [[ "$(grep -c '^RCA=' <<<"$classifier_out" || true)" != 1 ]]; then
+            echo 'Classifier emitted an ambiguous RCA result; refusing auto-merge.'
+            echo "eligible=false" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          rca="$(sed -n 's/^RCA=//p' <<<"$classifier_out")"
           if [[ "$rca" != RCA-2 ]]; then
             echo "Classification is ${rca:-unknown}; auto-merge is only permitted for RCA-2 (RCA=RCA-2)."
             echo "eligible=false" >> "$GITHUB_OUTPUT"
@@ -106,27 +134,37 @@ jobs:
             'Booking stress runtime and fairness'
             'RCA trusted guard'
           )
-          checks="$(gh api --paginate "repos/$REPO/commits/$head_sha/check-runs?per_page=100" --jq '.check_runs[] | [.name,.status,(.conclusion // ""),(.app.id // 0)] | @tsv')"
+          checks="$(gh api --paginate "repos/$REPO/commits/$head_sha/check-runs?per_page=100" --jq '.check_runs[] | [.name,.status,(.conclusion // ""),(.app.id // 0)] | @tsv')" || { echo 'Check runs API unavailable; fail closed.'; exit 1; }
           for required in "${required_status_checks[@]}"; do
+            # Require the GitHub Actions app id 15368; no other app may spoof a
+            # required check status.
             if ! grep -Fqx "${required}"$'\tcompleted'$'\tsuccess'$'\t15368' <<<"$checks"; then
-              # The app id is normally 15368 (GitHub Actions); accept any app
-              # only when the exact check is completed/success and app id is
-              # GitHub Actions, otherwise record the requirement miss.
-              if ! awk -F '\t' -v n="$required" '$1==n && $2=="completed" && $3=="success" {found=1} END{exit found?0:1}' <<<"$checks"; then
-                echo "Required check not green for $head_sha: $required"
-                echo "eligible=false" >> "$GITHUB_OUTPUT"
-                exit 0
-              fi
+              echo "Required check not green for $head_sha: $required"
+              echo "eligible=false" >> "$GITHUB_OUTPUT"
+              exit 0
             fi
           done
           # Block fast-track merges while the latest completed scheduled
-          # comprehensive regression is not successful.
-          regression_conclusion="$(gh api "repos/$REPO/actions/workflows/scheduled-regression.yml/runs?status=completed&per_page=1" --jq '.workflow_runs[0].conclusion // empty' 2>/dev/null || true)"
-          if [[ -n "$regression_conclusion" && "$regression_conclusion" != success ]]; then
-            echo "Latest completed scheduled comprehensive regression is ${regression_conclusion}; blocking fast-track merge."
-            gh pr comment "$pr" --body "RCA auto-merge paused: the latest completed scheduled comprehensive regression has status \`${regression_conclusion}\`. Resolve the regression failure before fast-track merging." || true
-            echo "eligible=false" >> "$GITHUB_OUTPUT"
-            exit 0
+          # comprehensive regression on main is not successful. An API error
+          # or unexpected workflow metadata fails closed, never treated as
+          # "no runs yet".
+          reg_json="$(gh api "repos/$REPO/actions/workflows/scheduled-regression.yml/runs?branch=main&status=completed&per_page=1")" || { echo 'Scheduled regression API unavailable; fail closed.'; exit 1; }
+          reg_count="$(jq -r '.workflow_runs | length' <<<"$reg_json")"
+          regression_conclusion=""
+          if [[ "$reg_count" != 0 ]]; then
+            reg_path="$(jq -r '.workflow_runs[0].path // ""' <<<"$reg_json")"
+            reg_branch="$(jq -r '.workflow_runs[0].head_branch // ""' <<<"$reg_json")"
+            regression_conclusion="$(jq -r '.workflow_runs[0].conclusion // ""' <<<"$reg_json")"
+            if [[ "$reg_path" != ".github/workflows/scheduled-regression.yml" || "$reg_branch" != main ]]; then
+              echo 'Scheduled regression run metadata mismatch; fail closed.'
+              exit 1
+            fi
+            if [[ -z "$regression_conclusion" || "$regression_conclusion" != success ]]; then
+              echo "Latest completed scheduled comprehensive regression is ${regression_conclusion:-unknown}; blocking fast-track merge."
+              gh pr comment "$pr" --body "RCA auto-merge paused: the latest completed scheduled comprehensive regression has status \`${regression_conclusion:-unknown}\`. Resolve the regression failure before fast-track merging." || true
+              echo "eligible=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
           fi
           echo "PR number: $pr"
           echo "Head SHA: $head_sha"

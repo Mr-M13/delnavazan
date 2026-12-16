@@ -14,6 +14,7 @@ classifier="$script_dir/rca-classifier.sh"
 [[ -f "$classifier" ]] || fail 'trusted RCA classifier is unavailable'
 
 out="$(bash "$classifier" "$base_ref" "$head_ref")" || fail 'classifier failed (fail closed)'
+[[ "$(grep -c '^RCA=' <<<"$out" || true)" == 1 ]] || fail 'classifier must emit exactly one RCA line'
 rca="$(sed -n 's/^RCA=//p' <<<"$out")"
 justification="$(sed -n 's/^JUSTIFICATION=//p' <<<"$out")"
 [[ "$rca" == 'RCA-2' ]] || fail "classification is ${rca:-unknown}; lightweight fast path only accepts RCA-2"
@@ -40,7 +41,7 @@ for path in "${changed[@]}"; do
   if grep -Eq '^(<<<<<<<|=======|>>>>>>>)' "$path"; then fail "conflict marker in $path"; fi
   case "$path" in
     *.css)
-      if LC_ALL=C grep -Eiq '(^|[^[:alnum:]_])(@import|@font-face|expression[[:space:]]*\(|url[[:space:]]*\(|javascript:|<script|</style|<\?|<!|<%|</)' "$path"; then
+      if LC_ALL=C grep -Eiq '(^|[^[:alnum:]_])(@import|@font-face|expression[[:space:]]*\(|url[[:space:]]*\(|javascript:|(^|[^-[:alnum:]_])behavior[[:space:]]*:|-moz-binding|-o-link|<script|</style|<\?|<!|<%|</)' "$path"; then
         fail "unsafe CSS construct in $path"
       fi
       ;;

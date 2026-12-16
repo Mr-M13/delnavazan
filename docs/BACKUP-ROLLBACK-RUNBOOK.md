@@ -12,8 +12,13 @@ Owner decision recorded for 2026-11-16 (no staging environment exists):
   `deployment/qa/backup-point.sh` and in `deployment/qa/restore-point.sh`, easy to raise later.
 - Off-site copies are optional, encrypted, and pushed with rclone only when
   `DZN_BACKUP_REMOTE` is set.
-- Rollback is one operator command with an exact confirmation token; it is never automatic and
-  never runs from CI.
+- Full database restore is one operator command with an exact confirmation token; CI never
+  restores a database. The release workflow has a narrowly guarded **application-only** automatic
+  rollback for a post-deploy smoke failure: it runs only when the deployment committed, the smoke
+  failure was confirmed, and the database schema/completed-migrations snapshot proves the database
+  is completely unchanged. It restores only the previous plugin/theme files, never a database and
+  never a migration; schema-changing or unknown compatibility leaves maintenance enabled for the
+  operator procedure below. See §2.1.
 
 Agents prepare and review this tooling. The guarded install is a release-coordinator dispatch, never
 an agent-side production write, and no agent restores a point or runs the drill against production
@@ -69,6 +74,31 @@ changes constantly. Uploads and everything else are inside the archive.
    If any step fails it leaves or re-enables maintenance mode; do not disable it by hand.
 6. **One restore at a time, and no deploy at the same time.** Both share the same site.
 7. A point is only worth what its last verification proved: run the monthly verification in §7.
+
+### 2.1 Guarded automatic application rollback and deployment lock
+
+Every production deploy takes a host lock at `$PRODUCTION_BACKUP_DIR/.deployment.lock` (atomic
+`mkdir`, mode 0700) after the backup root is present, and releases it on success or failure. If the
+lock exists, a deploy refuses to start; this is a second layer behind the workflow's non-cancelling
+concurrency group. A stale lock can remain only after an abrupt host/runner termination. An
+operator may recover it only after proving no deployment workflow is queued/running
+(`gh run list --workflow deploy-production.yml`) and no deploy process is alive on the host; then
+remove the empty lock directory with `rmdir "$PRODUCTION_BACKUP_DIR/.deployment.lock"`. Never remove
+it during an active deploy.
+
+On a confirmed post-deploy smoke failure, `.github/workflows/deploy-production.yml` runs
+`deployment/qa/production-rollback-decision.sh`. Only when the deployment committed, the primary
+smoke failed, the independent confirmation did not pass, and recorded database compatibility is
+`unchanged` does it invoke `deployment/qa/production-auto-rollback.sh`. That script verifies the
+backup's build identity and the live database schema/completed-migrations snapshot still equal the
+pre-deploy snapshot, acquires the host lock, leaves maintenance enabled, atomically restores only
+the previous plugin/theme directories, verifies the restored build, flushes cache and appends an
+`auto_rolled_back` record to `$PRODUCTION_BACKUP_DIR/deployment-history.jsonl`. It never reads
+`database.sql`, never runs migrations, and never deactivates maintenance if verification fails.
+For any migrated/unknown database state, or if automatic application rollback fails, follow the
+operator restore procedure in this runbook; never restore a database blindly across schema-changing
+migrations. Every deploy and rollback appends a record to `deployment-history.jsonl` (mode 0600)
+and the workflow uploads the deployment record, automatic-rollback record and logs as artifacts.
 
 ## 3. Install on the host
 

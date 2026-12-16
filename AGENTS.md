@@ -107,9 +107,10 @@ pointed at the repository to plan, review or audit, and may comment on pull requ
 These controls live in repository settings, so they hold even when a session misbehaves:
 
 - **Ruleset `Protect main`** (active): blocks deletion and non-fast-forward pushes, requires a pull
-  request, requires the six mandatory status checks (`PHP source contracts`, `Stripe runtime E2E`,
+  request, requires the mandatory status checks (`PHP source contracts`, `Stripe runtime E2E`,
   `Post-intro runtime lifecycle`, `OAuth scope MariaDB regression`, `Booking stress runtime and
-  fairness`, and `RCA trusted guard`) on a strict up-to-date head, and requires review threads to be
+  fairness`, and, once the trusted guard workflow exists on main and the owner has enabled it in the
+  ruleset, `RCA trusted guard`) on a strict up-to-date head, and requires review threads to be
   resolved. `RCA trusted guard` is emitted by the trusted `pull_request_target` workflow
   `.github/workflows/rca-guard.yml`, which checks out only the base commit and classifies the PR diff
   with the base-branch classifier; it prevents a PR from downgrading its own risk by editing the

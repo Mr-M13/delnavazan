@@ -81,6 +81,17 @@ need "$workflow" 'production-release-'
 need "$workflow" 'auto-rollback.json'
 need "$workflow" 'DZN_RELEASE_ARTIFACT_DIR'
 need "$workflow" 'production-smoke-decision.sh'
+need "$workflow" 'deployment_script_failed_or_no_record'
+need "$workflow" 'if: always() && steps.decision.outputs.maintenance == '\''yes'\'''
+need "$workflow" '--skip-plugins --skip-themes'
+need "$workflow" 'production-auto-rollback.log'
+need "$workflow" 'rollback_script_failed_or_invalid_record'
+# Deployment record artifact must upload unconditionally even when deploy
+# failed before emitting a record, so failure diagnostics are never lost.
+if grep -Fq "hashFiles('production-deployment.json')" "$workflow"; then
+  echo 'FAIL deployment record artifact must not be conditionally skipped on failure' >&2
+  exit 1
+fi
 # No direct database restore or migration command in the deploy workflow.
 for forbidden in 'db import' 'restore-point.sh' 'DROP DATABASE'; do
   forbid "$workflow" "$forbidden"

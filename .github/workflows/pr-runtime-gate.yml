@@ -50,22 +50,53 @@ jobs:
       - name: Resolve trusted comparison range
         id: context
         shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
         run: |
           set -Eeuo pipefail
-          base="${{ github.event.pull_request.base.sha || github.event.before }}"
-          if [[ -z "$base" || "$base" == 0000000000000000000000000000000000000000 ]]; then
-            base="$(git rev-parse HEAD^)"
+          event="$EVENT_NAME"
+          base=""
+          head="$GITHUB_SHA"
+          range_ok=false
+          if [[ "$event" == "pull_request" ]]; then
+            head="${PR_HEAD_SHA:-$GITHUB_SHA}"
+            base="$PR_BASE_SHA"
+            if [[ "$base" =~ ^[0-9a-f]{40}$ && "$head" =~ ^[0-9a-f]{40}$ ]]; then
+              git fetch --no-tags origin "$base" "$head" >/dev/null 2>&1 || true
+              if git cat-file -e "$base^{commit}" 2>/dev/null && git cat-file -e "$head^{commit}" 2>/dev/null; then
+                mb="$(git merge-base "$base" "$head" 2>/dev/null || true)"
+                if [[ "$mb" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$mb^{commit}" 2>/dev/null; then
+                  base="$mb"
+                  range_ok=true
+                fi
+              fi
+            fi
+          elif [[ "$event" == "push" ]]; then
+            base="$PUSH_BEFORE"
+            if [[ "$base" =~ ^[0-9a-f]{40}$ && "$base" != 0000000000000000000000000000000000000000 ]]; then
+              git fetch --no-tags origin "$base" >/dev/null 2>&1 || true
+              if git cat-file -e "$base^{commit}" 2>/dev/null && git cat-file -e "$head^{commit}" 2>/dev/null; then
+                range_ok=true
+              fi
+            fi
           fi
-          git cat-file -e "$base^{commit}" 2>/dev/null || git fetch --no-tags origin "$base"
+          # workflow_dispatch/workflow_call have no trusted comparison range
+          # unless full_regression forces RCA-3; never fall back to HEAD^.
           echo "base=$base" >> "$GITHUB_OUTPUT"
-          echo "head=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+          echo "range_ok=$range_ok" >> "$GITHUB_OUTPUT"
 
       - name: Classify with trusted base-branch classifier
         id: classify
         shell: bash
         env:
+          EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ steps.context.outputs.base }}
           HEAD_SHA: ${{ steps.context.outputs.head }}
+          RANGE_OK: ${{ steps.context.outputs.range_ok }}
           FULL_REGRESSION: ${{ inputs.full_regression || false }}
         run: |
           set -Eeuo pipefail
@@ -80,6 +111,11 @@ jobs:
             justification="Scheduled comprehensive regression forces full RCA-3 coverage"
             blockers="forced full regression"
             changed="all"
+          elif [[ "${RANGE_OK:-false}" != "true" ]]; then
+            rca="RCA-3"
+            justification="No trusted comparison range for ${EVENT_NAME:-unknown} event; fail closed as RCA-3"
+            blockers="trusted comparison range unavailable"
+            changed="unknown"
           else
             trusted="$RUNNER_TEMP/trusted-rca-classifier.sh"
             if git cat-file -e "$BASE_SHA:deployment/qa/rca-classifier.sh" 2>/dev/null; then
@@ -93,11 +129,18 @@ jobs:
                 changed="unknown"
               }
               if [[ -z "$rca" ]]; then
-                rca="$(sed -n 's/^RCA=//p' <<<"$out" | tail -n1)"
-                justification="$(sed -n 's/^JUSTIFICATION=//p' <<<"$out" | tail -n1)"
-                blockers="$(sed -n 's/^BLOCKERS=//p' <<<"$out" | tail -n1)"
-                changed="$(sed -n 's/^CHANGED_FILES=//p' <<<"$out" | tail -n1)"
                 printf '%s\n' "$out" >> "$report"
+                if [[ "$(grep -c '^RCA=' <<<"$out" || true)" == 1 ]]; then
+                  rca="$(sed -n 's/^RCA=//p' <<<"$out")"
+                  justification="$(sed -n 's/^JUSTIFICATION=//p' <<<"$out")"
+                  blockers="$(sed -n 's/^BLOCKERS=//p' <<<"$out")"
+                  changed="$(sed -n 's/^CHANGED_FILES=//p' <<<"$out")"
+                else
+                  rca="RCA-3"
+                  justification="Classifier emitted an ambiguous RCA result; fail closed as RCA-3"
+                  blockers="invalid classifier output"
+                  changed="unknown"
+                fi
                 case "$rca" in
                   RCA-1|RCA-2|RCA-3) ;;
                   *) rca="RCA-3"; justification="Unrecognized classifier output; fail closed as RCA-3"; blockers="invalid classifier output"; changed="unknown" ;;
@@ -116,36 +159,45 @@ jobs:
             RCA-2) level=2 ;;
             *) rca="RCA-3"; level=3 ;;
           esac
+          justification="${justification:-classification justification unavailable}"
+          blockers="${blockers:-none}"
+          changed="${changed:-unknown}"
           {
             echo "RCA=$rca"
             echo "RCA_LEVEL=$level"
-            echo "JUSTIFICATION=${justification:-classification justification unavailable}"
-            echo "BLOCKERS=${blockers:-none}"
-            echo "CHANGED_FILES=${changed:-unknown}"
+            echo "JUSTIFICATION=$justification"
+            echo "BLOCKERS=$blockers"
+            echo "CHANGED_FILES=$changed"
           } >> "$report"
           cat "$report"
           echo "rca=$level" >> "$GITHUB_OUTPUT"
           echo "rca_label=$rca" >> "$GITHUB_OUTPUT"
-          echo "justification=${justification:-classification justification unavailable}" >> "$GITHUB_OUTPUT"
+          echo "justification=$justification" >> "$GITHUB_OUTPUT"
           {
             echo '## RCA classification'
             echo ''
             echo "- Classification: **$rca**"
-            echo "- Base: \`$BASE_SHA\`"
+            echo "- Base: \`${BASE_SHA:-unavailable}\`"
             echo "- Head: \`$HEAD_SHA\`"
-            echo "- Justification: ${justification:-classification justification unavailable}"
-            echo "- Blockers: ${blockers:-none}"
-            echo "- Changed files: ${changed:-unknown}"
+            echo "- Justification: $justification"
+            echo "- Blockers: $blockers"
+            echo "- Changed files: $changed"
             echo ''
             echo 'Classification is deterministic from changed files and content; labels, PR text and agent declarations are ignored; RCA-3 is the fail-closed default.'
           } >> "$GITHUB_STEP_SUMMARY"
-          JUSTIFICATION="${justification:-classification justification unavailable}"
-          JUSTIFICATION="${JUSTIFICATION//\"/\\\"}"
-          BLOCKERS="${blockers:-none}"
-          BLOCKERS="${BLOCKERS//\"/\\\"}"
-          CHANGED="${changed:-unknown}"
-          CHANGED="${CHANGED//\"/\\\"}"
-          printf '{"rca":"%s","level":%s,"base":"%s","head":"%s","justification":"%s","blockers":"%s","changed_files":"%s"}\n' "$rca" "$level" "$BASE_SHA" "$HEAD_SHA" "$JUSTIFICATION" "$BLOCKERS" "$CHANGED" > "$RUNNER_TEMP/rca-classification.json"
+          python3 - "$RUNNER_TEMP/rca-classification.json" "$rca" "$level" "${BASE_SHA:-}" "$HEAD_SHA" "$justification" "$blockers" "$changed" <<'PY'
+          import json, pathlib, sys
+          path, rca, level, base, head, justification, blockers, changed = sys.argv[1:]
+          pathlib.Path(path).write_text(json.dumps({
+              "rca": rca,
+              "level": int(level),
+              "base": base,
+              "head": head,
+              "justification": justification,
+              "blockers": blockers,
+              "changed_files": changed,
+          }, sort_keys=True) + "\n")
+          PY
 
       - name: Upload RCA classification record
         if: always()
@@ -177,8 +229,23 @@ jobs:
             gh pr comment "$PR_URL" --body-file "$RUNNER_TEMP/rca-comment.md"
           fi
 
-      - name: Test classifier safety boundaries
-        run: bash deployment/qa/rca-classifier-unit.sh
+      - name: Test classifier safety boundaries with trusted base copy
+        shell: bash
+        env:
+          BASE_SHA: ${{ steps.context.outputs.base }}
+        run: |
+          set -Eeuo pipefail
+          # This job has pull-requests: write; never execute PR-controlled
+          # test scripts. On the bootstrap PR where the base branch does not
+          # yet carry the classifier tests, skip rather than run PR code.
+          if [[ ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$BASE_SHA:deployment/qa/rca-classifier-unit.sh" 2>/dev/null; then
+            echo 'Trusted base classifier unit is not present yet (bootstrap); skipping without executing PR code.'
+            exit 0
+          fi
+          git show "$BASE_SHA:deployment/qa/rca-classifier-unit.sh" > "$RUNNER_TEMP/trusted-rca-classifier-unit.sh"
+          git show "$BASE_SHA:deployment/qa/rca-classifier.sh" > "$RUNNER_TEMP/trusted-rca-classifier.sh"
+          chmod +x "$RUNNER_TEMP/trusted-rca-classifier-unit.sh" "$RUNNER_TEMP/trusted-rca-classifier.sh"
+          RCA_CLASSIFIER="$RUNNER_TEMP/trusted-rca-classifier.sh" bash "$RUNNER_TEMP/trusted-rca-classifier-unit.sh"
 
   source-contracts:
     name: PHP source contracts

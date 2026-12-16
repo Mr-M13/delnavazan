@@ -11,7 +11,7 @@ on:
 
 permissions:
   contents: read
-  actions: read
+  actions: write
   issues: write
   pull-requests: write
 
@@ -20,16 +20,31 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  main-only:
+    name: Require canonical main branch
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Refuse manual dispatch from non-main refs
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "Scheduled comprehensive regression only runs on refs/heads/main (got $GITHUB_REF); refusing to execute." >&2
+            exit 1
+          fi
+          echo "Canonical main branch confirmed; proceeding with full regression."
+
   comprehensive:
     name: Comprehensive regression (full RCA-3)
+    needs: main-only
     uses: ./.github/workflows/pr-runtime-gate.yml
     with:
       full_regression: true
 
   record:
     name: Record outcome and notify maintainers
-    needs: comprehensive
-    if: always()
+    needs: [main-only, comprehensive]
+    if: always() && needs.main-only.result == 'success'
     runs-on: ubuntu-24.04
     steps:
       - name: Preserve scheduled regression report

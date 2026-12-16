@@ -618,7 +618,39 @@ final class PostIntroPreparationService {
         ));
 
         $repository->insertNotificationIfMissing((int) $confirmation->delivery_id, (int) $confirmation->id, 'post_intro_invitation', $now);
+        self::publishInvitationEvent((int) $confirmation->id, (int) $confirmation->student_id, (int) $course->id);
         return $preparation;
+    }
+
+    /** Rule-engine publication for the invitation event; fail-soft so legacy delivery is never blocked. */
+    private static function publishInvitationEvent(int $confirmationId, int $studentId, int $courseId): void {
+        try {
+            global $wpdb;
+            $row = $wpdb->get_row($wpdb->prepare(
+                "SELECT s.display_name AS student_name, t.display_name AS teacher_name,
+                        cr.name_fa AS course_name, cr.name_en AS course_name_en
+                   FROM {$wpdb->prefix}dzn_booking_request_confirmations c
+                   JOIN {$wpdb->prefix}dzn_booking_requests r ON r.id = c.booking_request_id
+                   JOIN {$wpdb->prefix}dzn_students s ON s.id = r.student_id
+                   JOIN {$wpdb->prefix}dzn_teachers t ON t.id = c.teacher_id
+                   LEFT JOIN {$wpdb->prefix}dzn_courses cr ON cr.id = COALESCE(NULLIF(r.selected_intro_course_id, 0), %d)
+                  WHERE c.id = %d LIMIT 1",
+                $courseId, $confirmationId
+            ));
+            $facts = array(
+                'student_id' => $studentId,
+                'course' => !empty($row->course_name) ? (string) $row->course_name : (string) ($row->course_name_en ?? ''),
+                'name' => (string) ($row->student_name ?? ''),
+                'teacher' => (string) ($row->teacher_name ?? ''),
+                'portal_url' => home_url('/student-portal/'),
+            );
+            \Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleEventPublisher::dispatch(
+                'post_intro.invitation.student', 'post_intro_preparation', $confirmationId, $facts,
+                'post_intro_invitation:' . $confirmationId
+            );
+        } catch (\Throwable $error) {
+            if (function_exists('do_action')) do_action('dzn_notification_rule_publish_failed', 'post_intro.invitation.student', (string) $error->getMessage());
+        }
     }
 
     private function preparationFor(object $outcome, object $confirmation): ?object {

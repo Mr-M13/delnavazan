@@ -201,6 +201,34 @@ final class IntroLessonLifecycleService {
             // operator action for both the Student and the Teacher.
             if (!$noShow) {
                 $this->queueNotification((int) $confirmation->delivery_id, (int) $confirmation->id, 'cancelled_teacher', $now, false);
+                if (class_exists('Delnavazan\\Platform\\Integrations\\Notifications\\Rules\\NotificationRuleEventPublisher')) {
+                    try {
+                        global $wpdb;
+                        $row = $wpdb->get_row($wpdb->prepare(
+                            "SELECT t.display_name AS teacher_name, s.display_name AS student_name, cr.name_fa AS course_name, cr.name_en AS course_name_en
+                               FROM {$wpdb->prefix}dzn_teachers t
+                               JOIN {$wpdb->prefix}dzn_students s ON s.id = %d
+                               LEFT JOIN {$wpdb->prefix}dzn_courses cr ON cr.id = %d
+                              WHERE t.id = %d LIMIT 1",
+                            (int) $confirmation->student_id, (int) ($confirmation->course_id ?? 0), (int) $confirmation->teacher_id
+                        ));
+                        \Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleEventPublisher::dispatch(
+                            'booking.cancelled.teacher', 'booking', (int) $confirmation->id,
+                            array(
+                                'teacher_id' => (int) $confirmation->teacher_id,
+                                'start_at' => (string) ($confirmation->starts_at_utc ?? ''),
+                                'course' => !empty($row->course_name) ? (string) $row->course_name : (string) ($row->course_name_en ?? ''),
+                                'teacher' => (string) ($row->teacher_name ?? ''),
+                                'student' => (string) ($row->student_name ?? ''),
+                                'when' => (string) ($confirmation->starts_at_utc ?? ''),
+                                'teacher_portal_url' => home_url('/teacher-portal/'),
+                            ),
+                            'intro_cancel:' . (int) $confirmation->id, true
+                        );
+                    } catch (\Throwable $error) {
+                        // Fail-soft: the durable legacy queue already owns the notice.
+                    }
+                }
             }
             $secret = $repository->projectionSecret((int) $confirmation->id);
             $centralClassroom = null;

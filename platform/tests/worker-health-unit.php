@@ -329,7 +329,7 @@ $stmtHook = \Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStat
 $GLOBALS['dzn_w_health_actions'] = array();
 WorkerHealthService::register();
 $definitions = WorkerHealthService::definitions();
-$fail(count($definitions) === 31, 'Expected all 31 recurring plugin worker hooks in the inventory');
+$fail(count($definitions) === 32, 'Expected all 32 recurring plugin worker hooks in the inventory');
 $hooks = array_column($definitions, 'hook');
 $fail(in_array(\Delnavazan\Platform\Core\Application\PortalNotificationRecorder::RETENTION_HOOK, $hooks, true), 'Portal notification retention hook must be covered');
 foreach ($definitions as $definition) {

@@ -111,6 +111,37 @@ final class PostIntroActivationWorker {
         }
     }
 
+    /** Rule-engine publication for activation; fail-soft so worker convergence is never blocked. */
+    private static function publishEnrolmentActivated(PostIntroRepository $repository, int $preparationId, int $offerId, object $job): void {
+        try {
+            $preparation = $repository->preparation($preparationId);
+            if (!$preparation || (int) ($preparation->student_id ?? 0) < 1) return;
+            global $wpdb;
+            $row = $wpdb->get_row($wpdb->prepare(
+                "SELECT s.display_name AS student_name, cr.name_fa AS course_name, cr.name_en AS course_name_en,
+                        o.course_id
+                   FROM {$wpdb->prefix}dzn_commercial_offers o
+                   JOIN {$wpdb->prefix}dzn_students s ON s.id = o.beneficiary_student_id
+                   LEFT JOIN {$wpdb->prefix}dzn_courses cr ON cr.id = o.course_id
+                  WHERE o.id = %d LIMIT 1",
+                $offerId
+            ));
+            \Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleEventPublisher::dispatch(
+                'enrolment.activated', 'enrolment', (int) $job->id,
+                array(
+                    'student_id' => (int) $preparation->student_id,
+                    'course' => !empty($row->course_name) ? (string) $row->course_name : (string) ($row->course_name_en ?? ''),
+                    'activated_at' => gmdate('Y-m-d H:i:s'),
+                    'name' => (string) ($row->student_name ?? ''),
+                    'portal_url' => home_url('/student-portal/'),
+                ),
+                'enrolment_activated:' . (int) $job->id
+            );
+        } catch (\Throwable $error) {
+            if (function_exists('do_action')) do_action('dzn_notification_rule_publish_failed', 'enrolment.activated', (string) $error->getMessage());
+        }
+    }
+
     private static function execute(PostIntroRepository $repository, object $job, string $now, string $leaseDigest): void {
         try {
             $result = (new PostIntroActivationService($repository))->activate((int) $job->id);
@@ -153,6 +184,7 @@ final class PostIntroActivationWorker {
                     ), $leaseDigest);
                 }
                 $repository->commit();
+                self::publishEnrolmentActivated($repository, (int) $job->preparation_id, (int) $fresh->offer_id, $job);
             } catch (\Throwable $convergenceError) {
                 $repository->rollback();
                 throw $convergenceError;

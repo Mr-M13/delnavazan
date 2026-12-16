@@ -21,6 +21,20 @@ final class BookingAllocationNotificationWorker {
     public static function run():void{$repo=new BookingAllocationRepository();foreach($repo->dueNotifications(gmdate('Y-m-d H:i:s')) as $id)try{self::dispatch((int)$id,$repo);}catch(\Throwable $error){do_action('dzn_booking_allocation_notification_failed',(int)$id,get_class($error));}}
     public static function dispatch(int $id,?BookingAllocationRepository $repo=null):void{
         $repo??=new BookingAllocationRepository();$now=gmdate('Y-m-d H:i:s');
+        if(class_exists('\Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleCutoverService')
+            &&\Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleCutoverService::legacyGuard('booking.new.teacher')){
+            // The rule engine owns this event. Retire the legacy row the same way the
+            // not-active path does, so it can never be retried by a legacy process.
+            $repo->begin();
+            try{
+                $row=$repo->notification($id,true);
+                if($row&&in_array($row->state,array('queued','retryable','sending'),true)){
+                    $repo->updateNotification($id,(string)$row->state,array('state'=>'cancelled','next_attempt_at'=>null,'last_error_code'=>'engine_cutover','updated_at'=>$now));
+                }
+                $repo->commit();
+            }catch(\Throwable $error){$repo->rollback();}
+            return;
+        }
         $repo->begin();
         try{
             $row=$repo->notification($id,true);

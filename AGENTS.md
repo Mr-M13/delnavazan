@@ -272,7 +272,22 @@ is optional strict parity. Docker is required only for the runtime suites.
   CI installs when a test needs them (`pdo_sqlite`, `sqlite3`, `curl`, `mbstring`). The contract
   list in `.github/workflows/pr-runtime-gate.yml` is the authoritative set. The notification
   remediation gate includes `php platform/tests/notification-template-readiness-contract.php`
-  beside the notification management contracts. The Meta WhatsApp booking-group surface is covered
+  beside the notification management contracts. The admin-configurable notification rule engine
+  surface is covered by `php platform/tests/notification-rule-engine-contract.php` and
+  `php platform/tests/notification-rule-engine-unit.php`: persistent, versioned rules are built
+  entirely from the Notifications page (rule builder, event registry viewer, delivery logs),
+  conditions are a typed AND/OR tree with an allowlisted field/operator set (no PHP/SQL/JS is ever
+  evaluated), scheduling supports immediate/delayed/reference-time modes with recipient-timezone
+  quiet hours, delivery goes through the existing composite transport (portal, email, WhatsApp via
+  the approved Meta template registry, SMS), duplicate publication is a no-op through the unique
+  event outbox idempotency key, delivery re-evaluates conditions at claim time and suppresses
+  obsolete deliveries when payments complete or bookings/lessons are cancelled, pending deliveries
+  are recalculated when reference timestamps change (reschedule), retries use the shared
+  NotificationRetry closure math, every configuration change is audited, and test delivery targets
+  only the academy's own administrator contacts. Per-event cutover from the legacy producers is an
+  admin-toggled, audited flag; the legacy producers skip their send when the engine owns the event
+  (`engine_cutover`), so the two paths never double-deliver and rollback is removing the flag.
+  The Meta WhatsApp booking-group surface is covered
   by `php platform/tests/whatsapp-booking-groups-contract.php` and
   `php platform/tests/whatsapp-booking-groups-unit.php`: the confirmed-intro action is emitted only
   after the booking transaction commits, the per-confirmation ledger is unique, retries are bounded,

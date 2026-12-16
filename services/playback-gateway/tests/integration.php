@@ -54,6 +54,11 @@ function dzn_gw_active_log(string $root, string $category): string {
     $slot = is_array($state) && ($state['active'] ?? 'a') === 'b' ? 'b' : 'a';
     return $root . '/.cleanup-' . $category . '-' . $slot . '.log';
 }
+function dzn_gw_feed_log(string $root, string $category): string {
+    $state = json_decode((string) @file_get_contents($root . '/.cleanup-' . $category . '.state'), true);
+    $slot = is_array($state) && ($state['active'] ?? 'a') === 'b' ? 'a' : 'b';
+    return $root . '/.cleanup-' . $category . '-' . $slot . '.log';
+}
 function dzn_gw_curl(string $method, string $url, array $headers = [], ?string $body = null): array {
     $ch = curl_init($url);
     curl_setopt_array($ch, [CURLOPT_CUSTOMREQUEST => $method, CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_TIMEOUT => 10, CURLOPT_HTTPHEADER => $headers]);
@@ -121,6 +126,7 @@ function dzn_gw_resource_bounds(): void {
     try {
         $config = new GatewayConfig(['runtime_dir' => $root, 'ticket_ttl_seconds' => 120, 'sweep_limit' => 2, 'sweep_scan_limit' => 100, 'maintenance_interval_seconds' => 60]);
         $store = new \Delnavazan\Gateway\SessionStore($config);
+        $store->maintenance(time(), true);
         $dir = $root . '/sessions';
         $active = $store->create(['ok' => 1]);
         $expiredStore = new \Delnavazan\Gateway\SessionStore(new GatewayConfig(['runtime_dir' => $root, 'ticket_ttl_seconds' => -10, 'sweep_limit' => 2, 'sweep_scan_limit' => 100, 'maintenance_interval_seconds' => 60]));
@@ -174,12 +180,112 @@ function dzn_gw_resource_bounds(): void {
         dzn_gw_cleanup($root);
     }
 
+    // Publishing before the first sweep must still migrate a pre-upgrade legacy file.
+    $root = dzn_gw_tmp();
+    try {
+        $config = new GatewayConfig(['runtime_dir' => $root, 'ticket_ttl_seconds' => 120, 'sweep_limit' => 50, 'sweep_scan_limit' => 4, 'maintenance_interval_seconds' => 60]);
+        $store = new \Delnavazan\Gateway\SessionStore($config);
+        $oldName = str_pad('abcdef', 48, '0', STR_PAD_LEFT) . '.json';
+        file_put_contents($root . '/sessions/' . $oldName, json_encode(['payload' => ['old' => 1], 'expires_at' => time() - 60]));
+        $newId = $store->create(['new' => 1]);
+        for ($i = 0; $i < 12 && (is_file($root . '/sessions/' . $oldName) || is_dir($root . '/.legacy-tickets') || is_file($root . '/.legacy-tickets/' . $oldName)); $i++) {
+            $store->maintenance(time(), true);
+        }
+        dzn_gw_assert(!is_file($root . '/sessions/' . $oldName) && !is_file($root . '/.legacy-tickets/' . $oldName), 'a pre-upgrade ticket must migrate and expire even when published before the first sweep');
+        dzn_gw_assert(is_file($root . '/sessions/' . $newId . '.json'), 'a ticket published before the first sweep must return to the flat directory');
+        dzn_gw_assert(is_file($root . '/.migration-tickets.done'), 'legacy ticket migration must be tracked separately from publishing state');
+    } finally {
+        dzn_gw_cleanup($root);
+    }
+
+    // Legacy migration shares the sweep_limit removal budget with indexed cleanup.
+    $root = dzn_gw_tmp();
+    try {
+        $config = new GatewayConfig(['runtime_dir' => $root, 'ticket_ttl_seconds' => 120, 'sweep_limit' => 1, 'sweep_scan_limit' => 4, 'maintenance_interval_seconds' => 60]);
+        $store = new \Delnavazan\Gateway\SessionStore($config);
+        $names = [];
+        for ($i = 1; $i <= 4; $i++) {
+            $name = str_pad(dechex($i), 48, '0', STR_PAD_LEFT) . '.json';
+            $names[] = $name;
+            file_put_contents($root . '/sessions/' . $name, json_encode(['payload' => ['ok' => 1], 'expires_at' => time() - 60]));
+        }
+        $store->maintenance(time(), true);
+        $remaining = 0;
+        foreach ($names as $name) if (is_file($root . '/sessions/' . $name) || is_file($root . '/.legacy-tickets/' . $name)) $remaining++;
+        dzn_gw_assert($remaining === 3, 'one legacy migration pass must delete no more than sweep_limit (1), remaining=' . $remaining);
+    } finally {
+        dzn_gw_cleanup($root);
+    }
+
+    // Continuous publishing cannot postpone rotation of a requeued live ticket past its expiry.
+    $root = dzn_gw_tmp();
+    try {
+        $config = new GatewayConfig(['runtime_dir' => $root, 'ticket_ttl_seconds' => 300, 'sweep_limit' => 50, 'sweep_scan_limit' => 1, 'maintenance_interval_seconds' => 60]);
+        $store = new \Delnavazan\Gateway\SessionStore($config);
+        $store->maintenance(time(), true);
+        $earlierId = $store->create(['earlier' => 1]);
+        $earlierPath = $root . '/sessions/' . $earlierId . '.json';
+        file_put_contents($earlierPath, json_encode(['payload' => ['earlier' => 1], 'expires_at' => time() + 5]));
+        for ($i = 1; $i <= 50; $i++) {
+            $store->create(['new' => $i]);
+            $store->maintenance(time() + $i, true);
+        }
+        dzn_gw_assert(!is_file($earlierPath), 'continuous publishing must not starve a requeued ticket past expiry and 50 passes');
+    } finally {
+        dzn_gw_cleanup($root);
+    }
+
+    // Failed requeue writes and interrupted rotation keep the old index/log recoverable.
+    $root = dzn_gw_tmp();
+    try {
+        $factory = static fn(string $dir): Iterator => new DznCountedDirectoryIterator($dir);
+        $config = new GatewayConfig(['runtime_dir' => $root, 'ticket_ttl_seconds' => -10, 'sweep_limit' => 50, 'sweep_scan_limit' => 10, 'maintenance_interval_seconds' => 60, 'directory_iterator_factory' => $factory]);
+        $store = new \Delnavazan\Gateway\SessionStore($config);
+        $store->maintenance(time(), true);
+        $id = $store->create(['expired' => 1]);
+        $path = $root . '/sessions/' . $id . '.json';
+        // Interrupted rotation: read-only runtime dir blocks atomic state save, so the old active log must survive.
+        chmod($root, 0555);
+        try { $store->maintenance(time(), true); } finally { chmod($root, 0700); }
+        dzn_gw_assert(is_file($path), 'failed state save during rotation must not delete the ticket');
+        for ($i = 0; $i < 5 && is_file($path); $i++) $store->maintenance(time(), true);
+        dzn_gw_assert(!is_file($path), 'cleanup must recover and expire the ticket after the failed rotation state save');
+
+        // Failed requeue log write: make the inactive log path unwritable as a directory so opening it fails;
+        // the state offset and active log must remain intact and recover when the obstruction is removed.
+        $id2 = $store->create(['expired' => 2]);
+        $path2 = $root . '/sessions/' . $id2 . '.json';
+        $statePath = $root . '/.cleanup-tickets.state';
+        $state = json_decode((string) file_get_contents($statePath), true);
+        $activeSlot = $state['active']; $otherSlot = $activeSlot === 'a' ? 'b' : 'a';
+        $activeLog = $root . '/.cleanup-tickets-' . $activeSlot . '.log';
+        $otherLog = $root . '/.cleanup-tickets-' . $otherSlot . '.log';
+        file_put_contents($activeLog, $id2 . ".json\n");
+        file_put_contents($statePath, json_encode(['active' => $activeSlot, 'offset' => 0]));
+        @unlink($otherLog);
+        mkdir($otherLog, 0700, true);
+        try {
+            $store->maintenance(time(), true);
+            dzn_gw_assert(is_file($path2), 'failed requeue log open must leave the live entry scheduled');
+            $after = json_decode((string) file_get_contents($statePath), true);
+            dzn_gw_assert((int) ($after['offset'] ?? -1) === 0 && ($after['active'] ?? '') === $activeSlot, 'failed requeue log open must not advance the cleanup cursor or swap logs');
+        } finally {
+            rmdir($otherLog);
+        }
+        for ($i = 0; $i < 5 && is_file($path2); $i++) $store->maintenance(time(), true);
+        dzn_gw_assert(!is_file($path2), 'expired entry must be processed after the failed requeue write is repaired');
+    } finally {
+        @chmod($root, 0700);
+        dzn_gw_cleanup($root);
+    }
+
     // Mixed live/expired tickets via the indexed log: bounded passes progress with zero directory reads.
     $root = dzn_gw_tmp();
     try {
         $factory = static fn(string $dir): Iterator => new DznCountedDirectoryIterator($dir);
         $store = new \Delnavazan\Gateway\SessionStore(new GatewayConfig(['runtime_dir' => $root, 'ticket_ttl_seconds' => 120, 'sweep_limit' => 50, 'sweep_scan_limit' => 4, 'maintenance_interval_seconds' => 60, 'directory_iterator_factory' => $factory]));
         $expiredStore = new \Delnavazan\Gateway\SessionStore(new GatewayConfig(['runtime_dir' => $root, 'ticket_ttl_seconds' => -10, 'sweep_limit' => 50, 'sweep_scan_limit' => 4, 'maintenance_interval_seconds' => 60, 'directory_iterator_factory' => $factory]));
+        $store->maintenance(time(), true);
         $dir = $root . '/sessions';
         $liveIds = [];
         for ($i = 1; $i <= 4; $i++) $liveIds[] = $store->create(['live' => $i]);
@@ -206,6 +312,7 @@ function dzn_gw_resource_bounds(): void {
         $factory = static fn(string $dir): Iterator => new DznCountedDirectoryIterator($dir);
         $config = new GatewayConfig(['runtime_dir' => $root, 'sweep_limit' => 50, 'sweep_scan_limit' => 100, 'maintenance_interval_seconds' => 60, 'directory_iterator_factory' => $factory]);
         $store = new \Delnavazan\Gateway\SessionStore($config);
+        $store->maintenance(time(), true);
         $dir = $root . '/sessions/jti';
         $expiresAt = time() + 300;
         $store->recordJti('live-grant', $expiresAt);
@@ -232,8 +339,8 @@ function dzn_gw_resource_bounds(): void {
         file_put_contents($partial, '{"created_at":');
         file_put_contents($staleTemp, '{"created_at":');
         touch($staleTemp, time() - 400);
-        file_put_contents(dzn_gw_active_log($root, 'jti'), ".pending-inflight.tmp\n.pending-stale.tmp\n", FILE_APPEND | LOCK_EX);
-        $store->maintenance(time(), true);
+        file_put_contents(dzn_gw_feed_log($root, 'jti'), ".pending-inflight.tmp\n.pending-stale.tmp\n", FILE_APPEND | LOCK_EX);
+        for ($i = 0; $i < 8 && is_file($staleTemp); $i++) $store->maintenance(time(), true);
         dzn_gw_assert(is_file($partial), 'maintenance must not delete an in-flight temporary replay marker');
         dzn_gw_assert(!is_file($staleTemp), 'maintenance must prune a stale temporary replay marker after the maximum grant lifetime');
 
@@ -247,7 +354,7 @@ function dzn_gw_resource_bounds(): void {
         touch($malformedStale, time() - 400);
         $store->recordJti('inconsistent-malformed', $expiresAt);
         file_put_contents($inconsistentFresh, json_encode(['created_at' => time() - 30, 'expires_at' => time() - 60]));
-        $store->maintenance(time(), true);
+        for ($i = 0; $i < 10 && is_file($malformedStale); $i++) $store->maintenance(time(), true);
         dzn_gw_assert(is_file($malformedFresh), 'a fresh replay marker with missing metadata must be retained conservatively');
         dzn_gw_assert(!is_file($malformedStale), 'a malformed replay marker must be pruned only after the conservative maximum lifetime');
         dzn_gw_assert(is_file($inconsistentFresh), 'a fresh marker whose positive expiry precedes creation must be retained conservatively');
@@ -265,6 +372,7 @@ function dzn_gw_resource_bounds(): void {
         $factory = static fn(string $dir): Iterator => new DznCountedDirectoryIterator($dir);
         $config = new GatewayConfig(['runtime_dir' => $root, 'sweep_limit' => 50, 'sweep_scan_limit' => 4, 'maintenance_interval_seconds' => 60, 'directory_iterator_factory' => $factory]);
         $store = new \Delnavazan\Gateway\SessionStore($config);
+        $store->maintenance(time(), true);
         $dir = $root . '/sessions/jti';
         $expiresAt = time() + 300;
         $liveMarkers = [];
@@ -279,7 +387,6 @@ function dzn_gw_resource_bounds(): void {
             file_put_contents($path, json_encode(['created_at' => time() - 1000, 'expires_at' => time() - 120]));
             $expiredMarkers[] = $path;
         }
-        $store->sweep(time()); // initialise the empty ticket queue once
         $passes = 0;
         do {
             DznCountedDirectoryIterator::$reads = 0;
@@ -296,12 +403,13 @@ function dzn_gw_resource_bounds(): void {
         $lateGrant = $dir . '/' . hash('sha256', 'late-grant') . '.json';
         $store->recordJti('late-grant', $expiresAt);
         file_put_contents($lateGrant, json_encode(['created_at' => time() - 1000, 'expires_at' => time() - 120]));
-        $activeLog = dzn_gw_active_log($root, 'jti');
         $state = json_decode((string) file_get_contents($statePath), true);
-        $logRaw = (string) file_get_contents($activeLog);
+        $feedSlot = ($state['active'] ?? 'a') === 'b' ? 'a' : 'b';
+        $feedLog = dzn_gw_feed_log($root, 'jti');
+        $logRaw = (string) file_get_contents($feedLog);
         $lastLinePos = strrpos(rtrim($logRaw, "\n"), "\n");
         $lateOffset = $lastLinePos === false ? 0 : $lastLinePos + 1;
-        file_put_contents($statePath, json_encode(['active' => $state['active'], 'offset' => $lateOffset]));
+        file_put_contents($statePath, json_encode(['active' => $feedSlot, 'offset' => $lateOffset]));
         DznCountedDirectoryIterator::$reads = 0;
         $store->maintenance(time(), true);
         dzn_gw_assert(DznCountedDirectoryIterator::$reads === 0, 'late log cursor cleanup must not read directory entries');
@@ -324,6 +432,7 @@ function dzn_gw_resource_bounds(): void {
     // Two connections racing the same jti: exactly one publisher wins; all others are refused.
     $root = dzn_gw_tmp();
     try {
+        (new \Delnavazan\Gateway\SessionStore(new GatewayConfig(['runtime_dir' => $root, 'sweep_limit' => 50, 'sweep_scan_limit' => 50])))->maintenance(time(), true);
         $barrier = $root . '/go';
         $children = [];
         $pipes = [];
@@ -366,6 +475,7 @@ function dzn_gw_resource_bounds(): void {
     // Concurrent maintenance while a producer publishes markers: no unexpired marker disappears.
     $root = dzn_gw_tmp();
     try {
+        (new \Delnavazan\Gateway\SessionStore(new GatewayConfig(['runtime_dir' => $root, 'sweep_limit' => 50, 'sweep_scan_limit' => 50])))->maintenance(time(), true);
         $barrier = $root . '/go';
         $stop = $root . '/stop';
         $producerOut = $root . '/producer.out';

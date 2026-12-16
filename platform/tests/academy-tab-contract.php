@@ -386,4 +386,12 @@ $mismatchedReservation = $reservationRow(\Delnavazan\Platform\Core\Application\C
 $mismatchedReservation->starts_at_utc = '2026-05-08 11:00:00';
 $require(!$validAggregate($mismatchedReservation), 'A re-open must keep the case\'s authorised slot interval');
 
+// The three recovery commands on a completed introduction: resume, attest the historical
+// occurrence and move the first regular class.
+$require(str_contains($controller, 'resume_enrolment') && str_contains($controller, 'attest_intro_occurrence') && str_contains($controller, 'move_first_class'), 'The Academy controller must own the three recovery commands');
+$require(str_contains($view, 'dzn-academy-resume') && str_contains($view, 'dzn-academy-move-first-class') && str_contains($view, 'dzn-academy-attest-occurrence'), 'The three recovery dialogs must render in place');
+$require(str_contains($view, 'attemptHistory') && str_contains($view, 'dzn-academy-attempts'), 'The row must render the recovery attempt history');
+$require(str_contains($service, 'resumeEligible') && str_contains($service, 'recentAttempts'), 'The read model must expose resume eligibility and the recent attempts');
+$require(str_contains($commands, 'resumeEnrolment') && str_contains($commands, 'moveFirstClass') && str_contains($commands, 'attestIntroOccurrence'), 'The three recovery commands must own their command bodies');
+
 echo "Academy tab contract passed\n";

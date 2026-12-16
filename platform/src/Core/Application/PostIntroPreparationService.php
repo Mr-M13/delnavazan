@@ -493,16 +493,23 @@ final class PostIntroPreparationService {
         }
         $preparation = $this->save($prepId, array('intro_lesson_id' => (int) $lesson->id, 'updated_at' => $now));
 
+        // Bind the delivery outcome and the completed lesson to the EXACT occurrence that took
+        // place. The outcome row froze the delivered end time when it was recorded; if the
+        // confirmation row was edited afterwards, a naive copy would silently repurpose the
+        // introductory history (the request #56 seam). Recover the historical occurrence from
+        // the attested or audited evidence, or refuse with the missing evidence named.
+        $outcome = $repository->outcomeByBooking($bookingId);
+        $occurrence = $this->historicalOccurrence($preparation, $confirmation, $outcome);
         $schedule = $repository->currentScheduleVersion((int) $lesson->id);
         if (!$schedule) {
             (new LessonScheduleService())->recordConfirmedBookingOccurrence((int) $lesson->id, array(
                 'administrative_completion' => $administrative,
                 'booking_request_id' => $bookingId,
-                'starts_at_utc' => (string) $confirmation->starts_at_utc,
-                'ends_at_utc' => (string) $confirmation->ends_at_utc,
-                'schedule_timezone' => (string) $confirmation->schedule_timezone,
-                'local_wall_date' => (string) $confirmation->local_wall_date,
-                'local_wall_time' => (string) $confirmation->local_wall_time,
+                'starts_at_utc' => $occurrence['starts_at_utc'],
+                'ends_at_utc' => $occurrence['ends_at_utc'],
+                'schedule_timezone' => $occurrence['schedule_timezone'],
+                'local_wall_date' => $occurrence['local_wall_date'],
+                'local_wall_time' => $occurrence['local_wall_time'],
             ));
             $schedule = $repository->currentScheduleVersion((int) $lesson->id);
         }
@@ -511,9 +518,9 @@ final class PostIntroPreparationService {
 
         $slot = $repository->slotAuthorityForIntro((int) $lesson->id);
         if (!$slot) {
-            $next = $this->nextWeeklyWallClock((string) $confirmation->local_wall_date, (string) $confirmation->local_wall_time, (string) $confirmation->schedule_timezone);
+            $next = $this->nextWeeklyWallClock($occurrence['local_wall_date'], $occurrence['local_wall_time'], $occurrence['schedule_timezone']);
             (new CanonicalContinuationService())->recordFirstRegularSlot((int) $lesson->id, array(
-                'schedule_timezone' => (string) $confirmation->schedule_timezone,
+                'schedule_timezone' => $occurrence['schedule_timezone'],
                 'local_wall_date' => $next['date'],
                 'local_wall_time' => $next['time'],
                 'authority_basis' => 'confirmed_booking_recurrence',
@@ -540,15 +547,15 @@ final class PostIntroPreparationService {
                     (int) $confirmation->booking_request_id,
                     $teacherId,
                     (int) PostIntroSystemActor::ensure(),
-                    (string) $confirmation->starts_at_utc,
-                    (string) $confirmation->ends_at_utc,
-                    (string) $confirmation->schedule_timezone,
-                    (string) $confirmation->local_wall_date,
-                    (string) $confirmation->local_wall_time
+                    $occurrence['starts_at_utc'],
+                    $occurrence['ends_at_utc'],
+                    $occurrence['schedule_timezone'],
+                    $occurrence['local_wall_date'],
+                    $occurrence['local_wall_time']
                 );
             }
         }
-        if (CanonicalContinuationRule::expiresAt((string) $confirmation->ends_at_utc) <= gmdate('Y-m-d H:i:s')) {
+        if (CanonicalContinuationRule::expiresAt($occurrence['ends_at_utc']) <= gmdate('Y-m-d H:i:s')) {
             throw new \RuntimeException('continuation_window_expired');
         }
         $preparation = $this->save($prepId, array('slot_authority_id' => (int) $slot->id, 'updated_at' => $now));
@@ -574,7 +581,7 @@ final class PostIntroPreparationService {
                     'expected_duration_minutes' => (int) $course->default_duration_minutes,
                     'commencement_window_start' => (string) $slot->starts_at_utc,
                     'commencement_window_end' => gmdate('Y-m-d H:i:s', strtotime((string) $slot->starts_at_utc . ' UTC +7 days')),
-                    'timezone' => (string) $confirmation->schedule_timezone,
+                    'timezone' => $occurrence['schedule_timezone'],
                     'conditions_code' => 'none',
                     'attribution_basis' => 'confirmed_booking_teacher_acceptance',
                     'evidence_channel' => 'authenticated_platform',
@@ -708,6 +715,68 @@ final class PostIntroPreparationService {
         }
         if ($attempts >= 520) throw new \RuntimeException('continuation_slot_wall_clock_invalid');
         return array('date' => $targetDate, 'time' => $time);
+    }
+
+    /**
+     * The exact occurrence the delivery outcome was recorded for.
+     *
+     * The confirmation row is authoritative while it still matches the frozen outcome time. When
+     * a later reschedule edited the confirmation, the original occurrence is recovered from the
+     * administrator attestation or the reschedule audit trail; if neither exists, the refusal
+     * names the missing evidence and the operator must attest the historical occurrence.
+     *
+     * @return array{starts_at_utc:string,ends_at_utc:string,schedule_timezone:string,local_wall_date:string,local_wall_time:string}
+     */
+    private function historicalOccurrence(object $preparation, object $confirmation, ?object $outcome): array {
+        $timezone = (string) $confirmation->schedule_timezone;
+        $confirmationFacts = array(
+            'starts_at_utc' => (string) $confirmation->starts_at_utc,
+            'ends_at_utc' => (string) $confirmation->ends_at_utc,
+            'schedule_timezone' => $timezone,
+            'local_wall_date' => (string) $confirmation->local_wall_date,
+            'local_wall_time' => (string) $confirmation->local_wall_time,
+        );
+        if ($outcome === null || $outcome->occurred_at === $confirmation->ends_at_utc) return $confirmationFacts;
+        $outcomeEnds = (string) $outcome->occurred_at;
+        $missing = fn (string $piece) => new ContinuationCapacityConflictException('historical_occurrence_evidence_missing',
+            'The recorded outcome ends at ' . $outcomeEnds . ' UTC but the confirmation was later edited to ' . (string) $confirmation->ends_at_utc . ' UTC. The original occurrence cannot be reconstructed: ' . $piece . '. Attest the historical occurrence from the Academy case to proceed.'
+        );
+        $attestation = $this->repository->occurrenceAttestationForRequest((int) $preparation->booking_request_id);
+        if ($attestation) {
+            return array(
+                'starts_at_utc' => (string) $attestation->starts_at_utc,
+                'ends_at_utc' => (string) $attestation->ends_at_utc,
+                'schedule_timezone' => (string) $attestation->schedule_timezone,
+                'local_wall_date' => (string) $attestation->local_wall_date,
+                'local_wall_time' => (string) $attestation->local_wall_time,
+            );
+        }
+        $audit = $this->repository->firstRescheduleAuditForRequest((int) $preparation->booking_request_id);
+        if (!$audit) throw $missing('no intro reschedule audit record exists');
+        $detail = json_decode((string) $audit->safe_detail, true);
+        $previousStarts = (string) (is_array($detail) ? ($detail['previous_starts_at_utc'] ?? '') : '');
+        if ($previousStarts === '' || strtotime($previousStarts . ' UTC') === false) throw $missing('the reschedule audit names no previous start');
+        if (strtotime($previousStarts . ' UTC') >= strtotime($outcomeEnds . ' UTC')) throw $missing('the reschedule audit contradicts the recorded outcome');
+        return $this->wallFactsFor($previousStarts, $outcomeEnds, $timezone);
+    }
+
+    /** @return array{starts_at_utc:string,ends_at_utc:string,schedule_timezone:string,local_wall_date:string,local_wall_time:string} */
+    private function wallFactsFor(string $startsAtUtc, string $endsAtUtc, string $timezone): array {
+        try {
+            $start = new \DateTime($startsAtUtc . ' UTC');
+            $start->setTimezone(new \DateTimeZone($timezone));
+        } catch (\Throwable) {
+            throw new ContinuationCapacityConflictException('historical_occurrence_evidence_missing',
+                'The historical occurrence cannot be projected into the recorded timezone; attest the historical occurrence from the Academy case to proceed.'
+            );
+        }
+        return array(
+            'starts_at_utc' => $startsAtUtc,
+            'ends_at_utc' => $endsAtUtc,
+            'schedule_timezone' => $timezone,
+            'local_wall_date' => $start->format('Y-m-d'),
+            'local_wall_time' => $start->format('H:i:s'),
+        );
     }
 
     /** The published Teacher availability must cover the committed weekly slot. */

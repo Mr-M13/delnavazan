@@ -34,6 +34,25 @@ final class CommercialCapacityRepository {
         return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}commercial_recurring_patterns WHERE student_id=%d ORDER BY id",$studentId))?:array();
     }
     public function insertPattern(array $data):int{return $this->insert('commercial_recurring_patterns',$data,'Recurring pattern persistence failed');}
+    /**
+     * Move the active pattern's weekly anchor in place. Only anchor wall-clock fields, evidence and
+     * the pattern version change; the owner, course, source and frozen interval sizes never move.
+     */
+    public function updatePattern(int $patternId,int $expectedVersion,array $changes,string $now,int $actor):void{
+        global $wpdb;
+        $changes=array_merge($changes,array('pattern_version'=>$expectedVersion+1,'updated_at'=>$now,'updated_by'=>$actor));
+        $old=$wpdb->suppress_errors(true);
+        $changed=$wpdb->update($this->p.'commercial_recurring_patterns',$changes,array('id'=>$patternId,'pattern_version'=>$expectedVersion));
+        $error=$wpdb->last_error;
+        $wpdb->suppress_errors($old);
+        if($changed!==1)throw new \RuntimeException('Stale recurring pattern: '.$error);
+    }
+    /** Committed capacity claims that reference this pattern; their intervals are protected history. */
+    public function claimsForPattern(int $patternId,bool $lock=false):array{
+        global $wpdb;
+        $rows=$wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}commercial_capacity_claims WHERE pattern_id=%d".($lock?' FOR UPDATE':''),$patternId));
+        return is_array($rows)?$rows:array();
+    }
     public function supersedePattern(int $patternId,int $expectedVersion,?int $successorId,string $state,string $now,int $actor):void{
         global $wpdb;
         $changed=$wpdb->update($this->p.'commercial_recurring_patterns',array(

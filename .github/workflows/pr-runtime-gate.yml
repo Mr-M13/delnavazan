@@ -583,6 +583,8 @@ jobs:
           php platform/tests/instalment-deadline-policy-contract.php
           php platform/tests/post-intro-system-actor-unit.php
           php platform/tests/post-intro-attention-unit.php
+          php platform/tests/post-intro-enrolment-recovery-unit.php
+          php platform/tests/post-intro-enrolment-recovery-contract.php
           php platform/tests/intro-default-completion-contract.php
           php platform/tests/catalogue-auto-naming-reconciliation-contract.php
           php platform/tests/booking-admin-class-visibility-contract.php

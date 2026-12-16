@@ -3582,7 +3582,7 @@ function dzn_theme_platform_teacher_model( $screen ) {
 			$post_intro_recorded[] = array(
 				'student' => (string) $recorded_row->student_name,
 				'course' => (string) $recorded_row->course_name,
-				'when' => dzn_theme_platform_calendar_time( (string) $recorded_row->starts_at_utc, (string) $recorded_row->schedule_timezone, $teacher_calendar, $teacher_locale, 'datetime' ) . '–' . dzn_theme_platform_calendar_time( (string) $recorded_row->ends_at_utc, (string) $recorded_row->schedule_timezone, $teacher_calendar, $teacher_locale, 'time' ),
+				'when' => dzn_theme_platform_calendar_time( (string) $recorded_row->starts_at_utc, $teacher_timezone, $teacher_calendar, $teacher_locale, 'datetime' ) . '–' . dzn_theme_platform_calendar_time( (string) $recorded_row->ends_at_utc, $teacher_timezone, $teacher_calendar, $teacher_locale, 'time' ),
 				'outcome' => (string) ( $outcome_labels[ (string) $recorded_row->outcome ] ?? 'ثبت شد' ),
 				'source' => (string) ( $source_labels[ (string) $recorded_row->source ] ?? (string) $recorded_row->source ),
 				'source_key' => (string) $recorded_row->source,

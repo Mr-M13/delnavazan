@@ -88,6 +88,25 @@ final class CanonicalContinuationRepository {
         ),array('id'=>$id,'reservation_version'=>$expectedVersion));
         if($changed!==1)throw new \RuntimeException('Stale continuation reservation');
     }
+    /**
+     * Move the case's single reservation to an agreed replacement weekly slot, in place.
+     *
+     * Only the interval fields, state, conflict detail and rule version change; the owning decision,
+     * provenance and frozen expiry never move. A released hold fails the conditional update, so a
+     * concurrent decline can never be revived by a stale move.
+     */
+    public function moveReservation(int $id,int $expectedVersion,array $changes,string $now,int $actor):void{
+        global $wpdb;
+        $changes=array_merge($changes,array('reservation_version'=>$expectedVersion+1,'updated_at'=>$now,'updated_by'=>$actor));
+        $changed=$wpdb->update($this->p.'canonical_continuation_reservations',$changes,array('id'=>$id,'reservation_version'=>$expectedVersion));
+        if($changed!==1)throw new \RuntimeException('Stale continuation reservation');
+    }
+    /** Rewrite the slot authority's agreed weekly wall clock in place; the intro occurrence is never touched. */
+    public function updateSlotAuthority(int $id,array $changes):void{
+        global $wpdb;
+        $changed=$wpdb->update($this->p.'canonical_continuation_slot_authorities',$changes,array('id'=>$id));
+        if($changed===false)throw new \RuntimeException('Continuation slot authority update failed');
+    }
     /** Capacity arbitration: active Phase-Q holds overlapping the exact Teacher interval. */
     public function overlappingEffectiveReservations(int $teacherId,string $startsAt,string $occupiedEnd,string $now):array{
         return $this->effectiveReservationsInRange($teacherId,$startsAt,$occupiedEnd,$now);

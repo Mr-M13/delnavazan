@@ -155,6 +155,19 @@ final class PostIntroEnrolmentResumeService
                     'updated_at' => gmdate('Y-m-d H:i:s'),
                 ));
             }
+            $reservation = $this->reservationForCase($caseId);
+            if ($reservation !== null
+                && (string) $reservation->state !== 'released'
+                && ((string) $reservation->state !== 'active' || (string) $reservation->expires_at <= gmdate('Y-m-d H:i:s'))) {
+                // A verified payment whose continuation reservation has lapsed cannot hand its
+                // protected capacity over to the enrolment claim (the capacity authority requires
+                // an active predecessor hold). Reopen the reservation first so the verified
+                // payment funds the enrolment instead of dying at activation.
+                return $this->dispatch($requestId, (int) $preparation->id, (int) ($preparation->enrolment_id ?? 0), $actorUserId, self::STEP_RESERVATION, 'continuation_reservation_expired', 'The payment is verified but its continuation reservation has lapsed; reopening the reservation so the verified payment can fund the enrolment.', sprintf('continuation case #%d reservation #%d', (int) $caseId, (int) $reservation->id), 'reopen_payment_window', 'dispatched', $correlationId, function () use ($caseId, $actorUserId): array {
+                    $result = $this->continuations->reopenReservation($caseId, 7, $actorUserId);
+                    return array($result, 'active');
+                });
+            }
             return $this->resumeActivation($requestId, $this->repository->preparation((int) $preparation->id) ?? $preparation, $actorUserId, $correlationId);
         }
         if ($caseId > 0) {

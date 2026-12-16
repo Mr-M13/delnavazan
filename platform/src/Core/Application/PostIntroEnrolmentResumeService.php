@@ -130,11 +130,10 @@ final class PostIntroEnrolmentResumeService
         }
         $invitation = $this->invitationRow((int) $confirmation->delivery_id);
         if (!$invitation) {
-            $this->dispatch($requestId, $preparationId, null, $actorUserId, self::STEP_INVITATION, 'post_intro_invitation_queue_missing', 'The prepared case has no invitation queue record; restoring it.', 'delivery:' . (int) $confirmation->delivery_id, 'repair_invitation', 'dispatched', $correlationId, function () use ($confirmation): array {
+            return $this->dispatch($requestId, $preparationId, null, $actorUserId, self::STEP_INVITATION, 'post_intro_invitation_queue_missing', 'The prepared case has no invitation queue record; restoring it.', 'delivery:' . (int) $confirmation->delivery_id, 'repair_invitation', 'dispatched', $correlationId, function () use ($confirmation): array {
                 $this->repository->insertNotificationIfMissing((int) $confirmation->delivery_id, (int) $confirmation->id, 'post_intro_invitation', gmdate('Y-m-d H:i:s'));
                 return array(array('queued' => true), 'queued');
             });
-            $invitation = $this->invitationRow((int) $confirmation->delivery_id);
         }
         $invitationState = $invitation ? (string) $invitation->state : 'missing';
         if (in_array($invitationState, array('failed', 'retryable'), true)) {
@@ -160,7 +159,10 @@ final class PostIntroEnrolmentResumeService
         }
         if ($caseId > 0) {
             $reservation = $this->reservationForCase($caseId);
-            if (!$reservation) {
+            $studentActed = (int) ($preparation->offer_id ?? 0) > 0
+                || in_array($state, array('checkout_pending', 'payment_received'), true)
+                || !empty($preparation->student_action_at);
+            if (!$reservation && $studentActed) {
                 $this->attempt($requestId, $preparationId, null, $actorUserId, self::STEP_RESERVATION, 'continuation_reservation_required', 'The continuation case owns no reservation row; the preparation must be retried to rebuild it.', 'case:' . $caseId, 'retry_preparation', 'dispatched', $correlationId);
                 $this->preparations->retry($preparationId);
                 $rebuilt = $this->reservationForCase($caseId);
@@ -171,17 +173,19 @@ final class PostIntroEnrolmentResumeService
                 $preparation = $this->repository->preparation((int) $preparation->id);
                 return $this->resumeUnderLock($requestId, $actorUserId, $note, $correlationId);
             }
-            if ((string) $reservation->state === 'released') {
+            if ($reservation && (string) $reservation->state === 'released') {
                 $this->attempt($requestId, $preparationId, null, $actorUserId, self::STEP_RESERVATION, 'continuation_closed', 'The continuation hold was released and the case is closed; resume cannot reopen it.', 'case:' . $caseId . ',reservation:' . (int) $reservation->id, null, 'refused', $correlationId);
                 throw new \InvalidArgumentException('continuation_closed');
             }
-            if ((string) $reservation->state === 'conflicted') {
+            if ($reservation && (string) $reservation->state === 'conflicted') {
                 return $this->resolveSlot($requestId, $preparation, $caseId, $reservation, $actorUserId, $note, $correlationId);
             }
-            $now = gmdate('Y-m-d H:i:s');
-            $lapsed = (string) $reservation->expires_at <= $now;
-            if ($lapsed) {
-                return $this->reopenWindow($requestId, $preparation, $caseId, $actorUserId, $note, $correlationId);
+            if ($reservation) {
+                $now = gmdate('Y-m-d H:i:s');
+                $lapsed = (string) $reservation->expires_at <= $now;
+                if ($lapsed) {
+                    return $this->reopenWindow($requestId, $preparation, $caseId, $actorUserId, $note, $correlationId);
+                }
             }
         }
 

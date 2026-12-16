@@ -22,6 +22,8 @@
  */
 namespace Delnavazan\Platform\Core\Application;
 
+use Delnavazan\Platform\Core\Infrastructure\Repository\PostIntroRepository;
+
 final class PostIntroEnrolmentResumeService
 {
     public const STEP_INSPECT = 'inspect';

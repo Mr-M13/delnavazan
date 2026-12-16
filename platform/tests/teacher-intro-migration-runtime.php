@@ -20,14 +20,14 @@ $counts = static function () use ( $wpdb, $p ): array {
 $before = $counts();
 $completedBefore = (array) get_option( 'dzn_platform_completed_migrations', array() );
 $assert( in_array( '075_teacher_booking_declines', $completedBefore, true ), 'The fresh install did not record migration 075.' );
-$assert( (string) get_option( 'dzn_platform_schema_version' ) === '63', 'The fresh install did not reach Schema 61.' );
+$assert( (string) get_option( 'dzn_platform_schema_version' ) === '64', 'The fresh install did not reach Schema 61.' );
 
 // Rehearse an existing Schema 60 install that has not seen this feature.
 $completed = array_values( array_filter( $completedBefore, static fn( $id ) => $id !== '075_teacher_booking_declines' ) );
 update_option( 'dzn_platform_completed_migrations', $completed, false );
 update_option( 'dzn_platform_schema_version', '60', false );
 Migrator::maybe_upgrade();
-$assert( (string) get_option( 'dzn_platform_schema_version' ) === '63', 'Schema 60 -> 61 rehearsal failed.' );
+$assert( (string) get_option( 'dzn_platform_schema_version' ) === '64', 'Schema 60 -> 61 rehearsal failed.' );
 $assert( in_array( '075_teacher_booking_declines', (array) get_option( 'dzn_platform_completed_migrations', array() ), true ), 'The 60 -> 61 rehearsal did not record migration 075.' );
 $after = $counts();
 $assert( $before === $after, 'The additive migration changed existing booking rows.' );
@@ -44,7 +44,7 @@ Migrator::maybe_upgrade();
 $ledger = (array) get_option( 'dzn_platform_completed_migrations', array() );
 $assert( in_array( '074_god_mode_super_tester', $ledger, true ), 'The PR #588 ledger entry was removed.' );
 $assert( in_array( '075_teacher_booking_declines', $ledger, true ), 'The independent 075 migration was not recorded beside 074.' );
-$assert( (string) get_option( 'dzn_platform_schema_version' ) === '63', 'The mixed ledger rehearsal did not reach Schema 61.' );
+$assert( (string) get_option( 'dzn_platform_schema_version' ) === '64', 'The mixed ledger rehearsal did not reach Schema 61.' );
 
 // Repeat the same upgrade; no row or ledger duplication is allowed.
 $ledgerBefore = (array) get_option( 'dzn_platform_completed_migrations', array() );

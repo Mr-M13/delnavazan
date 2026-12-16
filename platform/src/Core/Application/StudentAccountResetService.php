@@ -399,7 +399,7 @@ private static function reference_count( array $tables, string $column, int $id 
         if ( null === $plan ) {
             $plan = array (
   'schema_revision' => '2026-11-16',
-  'preserve' => 
+  'preserve' =>
   array (
     0 => 'canonical_attendance_cutover_policies',
     1 => 'commercial_policies',
@@ -438,7 +438,7 @@ private static function reference_count( array $tables, string $column, int $id 
     34 => 'stripe_live_activation_events',
     35 => 'telnyx_templates',
   ),
-  'purge' => 
+  'purge' =>
   array (
     0 => 'academy_directory_contacts',
     1 => 'accepted_service_arrangements',

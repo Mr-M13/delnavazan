@@ -18,6 +18,7 @@ declare(strict_types=1);
 
 $root = dirname(__DIR__, 2);
 require_once $root . '/platform/src/Integrations/Notifications/NotificationTemplateValidationException.php';
+require_once $root . '/platform/src/Integrations/Notifications/NotificationButtons.php';
 require_once $root . '/platform/src/Integrations/Notifications/NotificationCatalogue.php';
 require_once $root . '/platform/src/Integrations/Notifications/NotificationTemplateSanitizer.php';
 require_once $root . '/platform/src/Integrations/Notifications/MetaWhatsAppTemplateRegistry.php';

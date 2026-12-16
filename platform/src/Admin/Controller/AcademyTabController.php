@@ -13,7 +13,7 @@ use Delnavazan\Platform\Core\Application\DirectTermContinuationService;
 use Delnavazan\Platform\Core\Application\EnrolmentWorkspaceReadService;
 
 /**
- * The Academy tab: the joined introduction and enrolment ledger.
+ * The Enrolments tab: the joined introduction and enrolment ledger.
  *
  * The Academy's introduction commands are total-override operator decisions:
  * Create, Cancel, Reschedule and Allocate. Each command re-reads and locks its
@@ -32,17 +32,17 @@ final class AcademyTabController {
         'intro_rebook_payment_exists' => 'That introduction already holds a payment, so it cannot be rebooked. Resolve the payment first, then book a new introduction.',
         'intro_rebook_checkout_active' => 'The original introductory payment page is still open and could still take money, so the introduction was not rebooked. Close or let that payment page expire first.',
         'intro_rebook_checkout_unverified' => 'The original payment page could not be proved closed, so the introduction was not rebooked. Reconcile the payment first, then retry.',
-        'intro_rebook_checkout_history_changed' => 'The original payment attempt history changed while the introduction was being rebooked. Reload the Academy tab; nothing was changed.',
-        'intro_rebook_original_changed' => 'The original introduction changed while it was being rebooked. Reload the Academy tab; nothing was changed.',
+        'intro_rebook_checkout_history_changed' => 'The original payment attempt history changed while the introduction was being rebooked. Reload the Enrolments tab; nothing was changed.',
+        'intro_rebook_original_changed' => 'The original introduction changed while it was being rebooked. Reload the Enrolments tab; nothing was changed.',
         'intro_rebook_read_failed' => 'The original introduction could not be read safely, so nothing was changed. Retry in a moment.',
         'intro_rebook_audit_write_failed' => 'The rebooking evidence could not be saved, so the introduction was not replaced.',
-        'intro_rebook_not_eligible' => 'This introduction is no longer waiting for a rebooking decision. Reload the Academy tab.',
-        'intro_rebook_in_progress' => 'Another rebooking of this introduction is already running. Wait for it to finish, then reload the Academy tab.',
+        'intro_rebook_not_eligible' => 'This introduction is no longer waiting for a rebooking decision. Reload the Enrolments tab.',
+        'intro_rebook_in_progress' => 'Another rebooking of this introduction is already running. Wait for it to finish, then reload the Enrolments tab.',
         'intro_rebook_transaction_start_failed' => 'The rebooking could not start safely, so nothing was changed. Retry in a moment.',
         'intro_rebook_commit_failed' => 'The rebooking could not be committed, so nothing was changed. Retry in a moment.',
         'intro_rebook_replay_unavailable' => 'This introduction was already rebooked, but its replacement can no longer be read. Review the ledger before trying again.',
         'intro_rebook_replacement_missing' => 'The replacement introduction was not created, so nothing was changed.',
-        'intro_rebook_already_replaced' => 'This introduction was already replaced by a different rebook. Reload the Academy tab; no second replacement was created.',
+        'intro_rebook_already_replaced' => 'This introduction was already replaced by a different rebook. Reload the Enrolments tab; no second replacement was created.',
         'intro_rebook_original_closure_failed' => 'The original introduction could not be verified as closed, so the replacement was rolled back.',
         'intro_rebook_continuation_required' => 'The completed introduction has no verifiable continuation to close, so it cannot be rebooked here.',
         'intro_rebook_hold_still_active' => 'The original continuation hold is still active, so the replacement was rolled back.',
@@ -77,7 +77,7 @@ final class AcademyTabController {
         'intro_decline_audit_write_failed' => 'The decline evidence could not be saved, so the introduction was not closed.',
         'canonical_lesson_required' => 'Only a class in a running enrolment can be changed from here.',
         'lesson_not_delivery_recordable' => 'This class cannot take an attendance outcome in its current state.',
-        'stale_lesson_state' => 'The class changed while you were looking at it. Reload the Academy tab and try again.',
+        'stale_lesson_state' => 'The class changed while you were looking at it. Reload the Enrolments tab and try again.',
         'delivery_outcome_exists' => 'This class already has a recorded attendance outcome.',
         'schedule_required_for_delivery_outcome' => 'This class has no scheduled occurrence to record attendance against.',
         'occurrence_not_started' => 'The class has not started yet, so attendance cannot be recorded.',
@@ -87,16 +87,16 @@ final class AcademyTabController {
         'attendance_evidence_reference_required' => 'Record the evidence reference for this attendance confirmation.',
         'attendance_observed_at_invalid' => 'The attendance observation time is not a valid UTC instant.',
         'attendance_evidence_channel_invalid' => 'That attendance evidence channel is not allowed.',
-        'attendance_command_key_required' => 'The attendance form expired. Reload the Academy tab and try again.',
+        'attendance_command_key_required' => 'The attendance form expired. Reload the Enrolments tab and try again.',
         'canonical_attendance_case_required' => 'No attendance case exists for this class yet, so attendance cannot be confirmed from here.',
         'canonical_attendance_integrity_conflict' => 'The attendance evidence for this class is incomplete or inconsistent, so it was not confirmed.',
         'canonical_lesson_cancelled' => 'The class was cancelled, so attendance cannot be confirmed.',
         'lesson_completed_reconciliation_required' => 'The class is already completed; a delivered outcome needs the reconciliation path.',
-        'stale_schedule_version' => 'The class schedule changed while you were looking at it. Reload the Academy tab and try again.',
+        'stale_schedule_version' => 'The class schedule changed while you were looking at it. Reload the Enrolments tab and try again.',
         'lesson_not_schedulable' => 'This class cannot be rescheduled in its current state.',
         'schedule_start_not_future' => 'The new class time must be in the future.',
         'schedule_unchanged' => 'The new class time is the same as the current time.',
-        'stale_teacher_assignment' => 'The Teacher assignment changed while you were looking at it. Reload the Academy tab.',
+        'stale_teacher_assignment' => 'The Teacher assignment changed while you were looking at it. Reload the Enrolments tab.',
         'teacher_not_available' => 'The Teacher is not available at that time.',
         'teacher_unavailable' => 'The Teacher is not available at that time.',
         'enrolment_not_schedulable' => 'This enrolment cannot be rescheduled in its current state.',
@@ -105,6 +105,11 @@ final class AcademyTabController {
         'applicable_term_exists' => 'A current or authorised Term already exists for that enrolment. Close it before creating the next Term.',
         'active_legacy_enrolment_exists' => 'An active imported or legacy Enrolment already exists for this Student, Course and Teacher. Reconcile or retire the legacy Enrolment before creating a direct renewal.',
         'direct_term_required' => 'The selected enrolment is not a direct renewal enrolment.',
+        'canonical_source_term_required' => 'The term is not a live canonical term, or it has been archived.',
+        'manual_payment_ingest_authority_required' => 'Recording an offline payment needs both the payment-execution and the payment-evidence ingestion authorities.',
+        'manual_payment_received_on_required' => 'Record the date the payment was received, as YYYY-MM-DD.',
+        'manual_payment_offer_required' => 'The offer could not be found. Send the payment link first.',
+        'manual_payment_obligation_required' => 'There is no unpaid obligation on this offer.',
         'direct_term_identity_conflict' => 'This Student, Course or Teacher does not match the direct enrolment that already exists. Review the enrolment before retrying.',
         'direct_term_integrity_conflict' => 'The existing enrolment state could not be verified, so no Term or class was created.',
         'direct_term_enrolment_not_activatable' => 'The direct enrolment is not in a state that can be activated.',
@@ -116,13 +121,13 @@ final class AcademyTabController {
         'direct_term_checkout_open' => 'A payment is already being collected for this Term, so its schedule or classes cannot be changed. Wait for checkout to complete or expire.',
         'commercial_product_unresolved' => 'This Course has no single active standard product, so it cannot be priced. Fix the Course catalogue first.',
         'commercial_price_required' => 'This Student\'s country has no standard price configured for the Course product. Set the regional price in Finance settings first.',
-        'commercial_offer_exists' => 'A live payment offer already exists for this Term. Reload the Academy tab; the existing offer is kept.',
+        'commercial_offer_exists' => 'A live payment offer already exists for this Term. Reload the Enrolments tab; the existing offer is kept.',
         'commercial_course_continuity_conflict' => 'The Course of the Term does not match the Course product, so no payment link was issued.',
         'commercial_pattern_exists' => 'Another active recurring pattern already exists for this Student and Course, so no second pattern was created.',
         'anchor_schedule_required' => 'Schedule the first class before creating the recurring pattern.',
         'plan_unavailable' => 'That payment plan is not available.',
         'plan_change_unavailable' => 'The payment plan cannot be changed because the offer is already being paid or its payment page could not be closed. Review the payment state before retrying.',
-        'stale_term_state' => 'The Term changed while you were looking at it. Reload the Academy tab and try again.',
+        'stale_term_state' => 'The Term changed while you were looking at it. Reload the Enrolments tab and try again.',
         'canonical_term_required' => 'Only a canonical Term can be created or changed from here.',
         'canonical_enrolment_required' => 'The selected enrolment is no longer a canonical enrolment.',
         'enrolment_not_applicable' => 'That enrolment is not in a state where a Term can be created.',
@@ -130,10 +135,10 @@ final class AcademyTabController {
         'standard_funding_exhausted' => 'The funded standard-class allowance for this Term is exhausted.',
         'continuation_case_missing' => 'The continuation record no longer exists, so the introduction cannot be closed from here.',
         'continuation_case_lesson_missing' => 'The introductory lesson bound to this continuation no longer exists, so the introduction cannot be closed from here.',
-        'continuation_case_occurrence_changed' => 'This introduction was rescheduled after its continuation record was created, so the continuation can no longer be closed from the Academy tab. Review it on the Post-intro automation page.',
-        'continuation_case_source_changed' => 'This introduction was reallocated to a different Teacher after its continuation record was created, so the continuation can no longer be closed from the Academy tab. Review it on the Post-intro automation page.',
+        'continuation_case_occurrence_changed' => 'This introduction was rescheduled after its continuation record was created, so the continuation can no longer be closed from the Enrolments tab. Review it on the Post-intro automation page.',
+        'continuation_case_source_changed' => 'This introduction was reallocated to a different Teacher after its continuation record was created, so the continuation can no longer be closed from the Enrolments tab. Review it on the Post-intro automation page.',
         'continuation_case_decision_missing' => 'The continuation record is incomplete: its decision history does not match its current state. Review it on the Post-intro automation page.',
-        'continuation_case_lineage_changed' => 'The enrolment or Teacher assignment behind this continuation changed after the record was created, so the continuation can no longer be closed from the Academy tab. Review it on the Post-intro automation page.',
+        'continuation_case_lineage_changed' => 'The enrolment or Teacher assignment behind this continuation changed after the record was created, so the continuation can no longer be closed from the Enrolments tab. Review it on the Post-intro automation page.',
     );
 
     public static function register(): void {
@@ -250,7 +255,7 @@ final class AcademyTabController {
                 );
             } elseif (in_array($operation, array('create_class', 'create_direct_renewal', 'create_instrument'), true)) {
                 $idempotency = sanitize_text_field((string) ($_POST['idempotency_key'] ?? ''));
-                if ($idempotency === '') throw new \InvalidArgumentException('The form expired. Reload the Academy tab and try again.');
+                if ($idempotency === '') throw new \InvalidArgumentException('The form expired. Reload the Enrolments tab and try again.');
                 $actions = new AcademyQuickActionService();
                 if ($operation === 'create_class') {
                     $result = $actions->createClass(array(

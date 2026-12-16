@@ -29,7 +29,7 @@ $contains($controller, array(
     'Delnavazan\\Platform\\Admin\\View\\CoordinationWorkspaceView',
 ), 'The coordination controller must use the new command-centre read model and view');
 $contains($menu, array("'dzn-booking-request-coordination'"), 'The protected coordination route must remain registered');
-$contains($shell, array("'dzn-booking-request-coordination' => 'enrolment'"), 'Coordination must remain inside the updated Enrolment navigation area');
+$contains($shell, array("'dzn-booking-request-coordination' => 'enrolments'"), 'Coordination must remain inside the updated Enrolments navigation area');
 
 // Every section requested by the operating model.
 $contains($view, array(

@@ -88,11 +88,12 @@ if ($removed !== array()) {
 // The registry is the one place a sentence is added; the admin mappers must consult it, or the
 // registry is decorative and the operator still reads the generic sentence.
 $workspaceMapper = (string) file_get_contents($root . '/src/Admin/Controller/EnrolmentWorkspaceController.php');
-$deskMapper = (string) file_get_contents($root . '/src/Admin/Controller/EnrolmentDeskController.php');
-foreach (array('workspace' => $workspaceMapper, 'desk' => $deskMapper) as $name => $source) {
-    if (!str_contains($source, 'OperatorRefusalCopy::sentence')) {
-        throw new RuntimeException('The ' . $name . ' refusal mapper must consult OperatorRefusalCopy before its generic sentence.');
-    }
+if (!str_contains($workspaceMapper, 'OperatorRefusalCopy::sentence')) {
+    throw new RuntimeException('The workspace refusal mapper must consult OperatorRefusalCopy before its generic sentence.');
+}
+$academyMapper = (string) file_get_contents($root . '/src/Admin/Controller/AcademyTabController.php');
+if (!str_contains($academyMapper, "'canonical_source_term_required'")) {
+    throw new RuntimeException('The Enrolments refusal mapper must own the direct-term refusal sentence the retired Enrolment desk used to map.');
 }
 if (!class_exists('Delnavazan\Platform\Admin\OperatorRefusalCopy')) {
     require_once $root . '/src/Admin/OperatorRefusalCopy.php';

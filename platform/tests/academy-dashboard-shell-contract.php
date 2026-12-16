@@ -36,8 +36,8 @@ $workflow = (string) file_get_contents(dirname(__DIR__, 2) . '/.github/workflows
 $agents = (string) file_get_contents(dirname(__DIR__, 2) . '/AGENTS.md');
 
 // The shell header: eyebrow, h1, lede and exactly two live clock cards, Brisbane first.
-$require(str_contains($view, 'dzn-academy__eyebrow') && str_contains($view, 'Academy operations'), 'The shell must keep its eyebrow');
-$require(str_contains($view, '<h1>Academy</h1>'), 'The shell must keep its Academy heading');
+$require(str_contains($view, 'dzn-academy__eyebrow') && str_contains($view, 'Enrolment operations'), 'The shell must keep its eyebrow');
+$require(str_contains($view, '<h1>Enrolments</h1>'), 'The shell must keep its Enrolments heading');
 $require(str_contains($view, 'dzn-academy__lede'), 'The shell must keep its lede');
 $require(str_contains($snapshot, 'public const TEACHER_ZONE = \'Asia/Tehran\''), 'The Teacher clock must be an IANA zone, not an offset');
 $require(str_contains($snapshot, 'public const EXPECTED_ACADEMY_ZONE = \'Australia/Brisbane\''), 'Brisbane must be the named expected Academy policy');
@@ -176,7 +176,7 @@ $require(str_contains($quick, 'dzn_manage_canonical_lessons') && str_contains($q
 $require(str_contains($quick, 'dzn_manage_courses') && str_contains($quick, 'dzn_manage_teaching_eligibility') && str_contains($quick, 'dzn_manage_commercial_catalogue'), 'Create instrument must check its three capabilities');
 $require(str_contains($view, 'The eligible enrolment list could not be read'), 'A failed option read must not look like an empty eligible list');
 $require(str_contains($quick, 'applicable_term_exists') || str_contains($controller, "'applicable_term_exists'"), 'Create Term must refuse an already-applicable Term with an operator sentence');
-$require(str_contains($controller, "The form expired. Reload the Academy tab and try again."), 'A missing idempotency key must be refused safely');
+$require(str_contains($controller, "The form expired. Reload the Enrolments tab and try again."), 'A missing idempotency key must be refused safely');
 $require(str_contains($workspace, 'create_standard_class') && str_contains($workspace, 'CanonicalStandardClassCreationService'), 'The Enrolment workspace must reuse the shared canonical class flow');
 $require(str_contains($quick, 'ORDER BY sequence_number DESC,id DESC LIMIT 1'), 'Create Term must derive the latest Term server-side');
 $require(str_contains($quick, "in_array(\$expectedState, array('closed', 'cancelled'), true)"), 'Create Term must refuse an applicable latest Term');

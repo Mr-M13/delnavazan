@@ -26,15 +26,15 @@ $view = $read('src/Admin/View/AcademyTabView.php');
 $css = $read('src/Admin/Assets/admin.css');
 $js = $read('src/Admin/Assets/academy-tab.js');
 
-// Academy is a primary area in its own right, immediately after Overview.
-$require(str_contains($shell, "'academy' => ['Academy'"), 'Academy must be its own primary area');
-$require(str_contains($shell, "['Academy', 'dzn-academy', Menu::ENROLMENT_WORKSPACE_CAP]"), 'Academy must be the primary area destination');
-$require(str_contains($shell, "'dzn-academy' => 'academy'"), 'Academy must resolve to the Academy area');
-$require(9 === preg_match_all("/\\n        '([a-z]+)' => \\['(?:Overview|Academy|Enrolment|Students|Teachers|Notifications|Finance|CRM|Settings)'/", $shell), 'Exactly nine primary areas must exist');
-$require(strpos($shell, "'academy' => ['Academy'") > strpos($shell, "'overview' => ['Overview'"), 'Academy must follow Overview');
-$require(strpos($shell, "'enrolment' => ['Enrolment'") > strpos($shell, "'academy' => ['Academy'"), 'Academy must precede Enrolment');
-$require(str_contains($shell, "wp_enqueue_script('dzn-academy-tab'"), 'The Academy interaction script must load only on this page');
-$require(str_contains($menu, "['Academy', self::ENROLMENT_WORKSPACE_CAP, 'dzn-academy'"), 'Academy must be a registered, capability-checked page');
+// Enrolments is a primary area in its own right, immediately after Overview.
+$require(str_contains($shell, "'enrolments' => ['Enrolments'"), 'Enrolments must be its own primary area');
+$require(str_contains($shell, "['Enrolments', 'dzn-academy', Menu::ENROLMENT_WORKSPACE_CAP]"), 'Enrolments must be the primary area destination');
+$require(str_contains($shell, "'dzn-academy' => 'enrolments'"), 'dzn-academy must resolve to the Enrolments area');
+$require(8 === preg_match_all("/\\n        '([a-z]+)' => \\['(?:Overview|Enrolments|Students|Teachers|Notifications|Finance|CRM|Settings)'/", $shell), 'Exactly eight primary areas must exist');
+$require(strpos($shell, "'enrolments' => ['Enrolments'") > strpos($shell, "'overview' => ['Overview'"), 'Enrolments must follow Overview');
+$require(strpos($shell, "'students' => ['Students'") > strpos($shell, "'enrolments' => ['Enrolments'"), 'Enrolments must precede Students');
+$require(str_contains($shell, "wp_enqueue_script('dzn-academy-tab'"), 'The Enrolments interaction script must load only on this page');
+$require(str_contains($menu, "['Enrolments', self::ENROLMENT_WORKSPACE_CAP, 'dzn-academy'"), 'Enrolments must be a registered, capability-checked page');
 $require(str_contains($bootstrap, 'AcademyTabController::register()'), 'The plugin bootstrap must register the Academy controller');
 $require(str_contains($controller, "public const PAGE = 'dzn-academy'"), 'The canonical page slug must be dzn-academy');
 $require(str_contains($controller, 'check_admin_referer'), 'Commands must verify a nonce');
@@ -160,7 +160,8 @@ $require(str_contains($service, 'contact_email') && str_contains($service, 'cont
 $require(str_contains($view, 'request_created_at'), 'The intake date must come from the booking request creation instant');
 $require(str_contains($view, 'wp_nonce_field(AcademyTabController::ACTION'), 'Every command form must carry the controller nonce');
 $require(str_contains($view, 'AcademyClock::identifier()'), 'The Academy clock must be the single Academy timezone resolver');
-$require(!str_contains($view, 'EnrolmentDeskView') && !str_contains($view, 'AcademyDashboardScreen'), 'The Academy tab must not reuse an older screen design');
+$require(!str_contains($view, 'EnrolmentDeskView') && !str_contains($view, 'AcademyDashboardScreen'), 'The Enrolments tab must not reuse an older screen design');
+$require(!is_file($root . '/src/Admin/Controller/EnrolmentDeskController.php') && !is_file($root . '/src/Admin/View/EnrolmentDeskView.php') && !is_file($root . '/src/Admin/View/EnrolmentOverviewView.php'), 'The retired Enrolment desk files must be deleted');
 $require(str_contains($view, '<details class="dzn-academy-section dzn-academy-past">'), 'Past introductions must be collapsed');
 // Only the Past introduction section collapses. A class-evidence <details> inside the
 // enrolment expansion is a different, per-class disclosure and must not be mistaken for a
@@ -184,6 +185,18 @@ $require(str_contains($view, 'Completed introductions <span'), 'Completed introd
 $require(!str_contains($view, 'Booked introductions'), 'The retired Booked introductions title must be gone');
 $require(str_contains($view, 'Not converted introductions') && !str_contains($view, 'Past introductions'), 'The history section must be called Not converted introductions');
 $require(strpos($view, 'self::enrolmentSection(') < strpos($view, 'self::pastSection('), 'Not converted introductions must be rendered after the Enrolments section');
+$require(strpos($view, 'self::pastSection(') < strpos($view, 'self::waitingSection('), 'The waiting list must be rendered as the last ledger table after Not converted introductions');
+foreach (array(
+    "dzn-academy:ui-state",
+    'sessionStorage',
+    'saveInterfaceState',
+    'restoreInterfaceState',
+    'scrollTo',
+    'details',
+    'aria-expanded',
+) as $jsNeedle) {
+    $require(str_contains($js, $jsNeedle), 'Applying an Enrolments change must restore the scroll position and the open disclosures: ' . $jsNeedle);
+}
 $require(str_contains($view, 'data-dzn-academy-toggle=') && str_contains($view, 'dzn-academy-classes-row'), 'An enrolment must expand to its classes');
 $require(str_contains($view, 'dzn-academy-class-table') && str_contains($view, 'dzn-academy-intake__date') && str_contains($view, 'dzn-academy-intake__time'), 'The classes must list their status and the intake time must sit under the date');
 foreach (array('class_absent', 'class_cancel_lesson', 'class_reschedule') as $operation) {

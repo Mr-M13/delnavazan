@@ -29,11 +29,10 @@ $enrolmentWorkspace = $read('src/Admin/Controller/EnrolmentWorkspaceController.p
 $css = $read('src/Admin/Assets/admin.css');
 $bootstrap = $read('delnavazan-platform.php');
 
-// Nine primary areas in the agreed order, and the approved brand asset.
+// Eight primary areas in the agreed order, and the approved brand asset.
 foreach (array(
     "'overview' => ['Overview'",
-    "'academy' => ['Academy'",
-    "'enrolment' => ['Enrolment'",
+    "'enrolments' => ['Enrolments'",
     "'students' => ['Students'",
     "'teachers' => ['Teachers'",
     "'notifications' => ['Notifications'",
@@ -41,9 +40,9 @@ foreach (array(
     "'crm' => ['CRM'",
     "'settings' => ['Settings'",
 ) as $tab) $expect(str_contains($shell, $tab), 'Missing primary area: ' . $tab);
-$expect(9 === preg_match_all("/\\n        '([a-z]+)' => \\['(?:Overview|Academy|Enrolment|Students|Teachers|Notifications|Finance|CRM|Settings)'/", $shell), 'Exactly nine primary areas must be declared.');
+$expect(8 === preg_match_all("/\\n        '([a-z]+)' => \\['(?:Overview|Enrolments|Students|Teachers|Notifications|Finance|CRM|Settings)'/", $shell), 'Exactly eight primary areas must be declared.');
 $previousPosition = -1;
-foreach (array("'overview' => ['Overview'", "'academy' => ['Academy'", "'enrolment' => ['Enrolment'", "'students' => ['Students'", "'teachers' => ['Teachers'", "'notifications' => ['Notifications'", "'finance' => ['Finance'", "'crm' => ['CRM'", "'settings' => ['Settings'") as $entry) {
+foreach (array("'overview' => ['Overview'", "'enrolments' => ['Enrolments'", "'students' => ['Students'", "'teachers' => ['Teachers'", "'notifications' => ['Notifications'", "'finance' => ['Finance'", "'crm' => ['CRM'", "'settings' => ['Settings'") as $entry) {
     $position = strpos($shell, $entry);
     $expect($position !== false && $position > $previousPosition, 'Primary navigation order is wrong at: ' . $entry);
     $previousPosition = $position;
@@ -51,11 +50,11 @@ foreach (array("'overview' => ['Overview'", "'academy' => ['Academy'", "'enrolme
 $expect(!str_contains($shell, "'godmode' => ['God Mode', [\n"), 'God Mode must not be a primary destination.');
 $contains($shell, array(
     "['Overview', 'dzn-academy-dashboard', 'dzn_view_booking_requests']",
-    "['Academy', 'dzn-academy', Menu::ENROLMENT_WORKSPACE_CAP]",
-    "['Enrolment', 'dzn-enrolment-desk', Menu::ENROLMENT_WORKSPACE_CAP]",
-    "'dzn-catalogue-workspace' => 'enrolment'",
+    "['Enrolments', 'dzn-academy', Menu::ENROLMENT_WORKSPACE_CAP]",
+    "'dzn-catalogue-workspace' => 'enrolments'",
     "get_theme_file_uri('assets/images/delnavazan-logo.png')",
-), 'Enrolment must be one operational surface and Overview must use the approved logo.');
+), 'Enrolments must be one operational surface and Overview must use the approved logo.');
+$expect(!str_contains($shell, 'dzn-enrolment-desk'), 'The retired Enrolment desk destination must be gone.');
 $expect(!str_contains($shell, '<svg viewBox="0 0 24 24"'), 'The improvised dashboard SVG mark must be replaced by the approved logo.');
 $contains($menu, array("['Overview', 'dzn_view_booking_requests', 'dzn-academy-dashboard'"), 'The registered Overview route must keep its page slug and capability.');
 $contains($dashboard, array('<h1>Overview</h1>'), 'The visible page title must be Overview.');
@@ -206,8 +205,9 @@ $contains($attendance, array(
 ), 'Attendance confirmation must use the existing canonical attendance authority.');
 $contains($classController, array('dzn_academy_mark_attended', 'dzn_academy_reschedule_class', 'CanonicalLessonScheduleService', 'AdminAttendanceConfirmationService'), 'Overview class actions need authenticated canonical HTTP boundaries.');
 $contains($enrolmentWorkspace, array('EnrolmentWorkspaceView', 'AdministratorBookingMatchService', 'HistoricalEnrolmentImportService', 'CanonicalLessonScheduleService'), 'Enrolment must deliver the unified surface, guided match/import actions and manual standard class creation.');
-$contains((string) file_get_contents($root . '/src/Admin/View/EnrolmentWorkspaceView.php'), array('conversion', 'Shared class action component', 'Create standard class', 'dzn-enrolment__pointer'), 'The Enrolment workspace must keep the create surface and the shared class actions, and must point at the desk instead of repeating the queue.');
-$contains((string) file_get_contents($root . '/src/Admin/View/EnrolmentDeskView.php'), array('Open Class admin', 'Create intro', 'Create standard class', 'Create term', 'Create instrument'), 'The Enrolment desk must expose the five operator entry points without reimplementing their commands.');
+$contains((string) file_get_contents($root . '/src/Admin/View/EnrolmentWorkspaceView.php'), array('conversion', 'Shared class action component', 'Create standard class', 'dzn-enrolment__pointer', 'Open Enrolments'), 'The Enrolment workspace must keep the create surface and the shared class actions, and must point at the Enrolments tab instead of repeating the queue.');
+$expect(!file_exists($root . '/src/Admin/Controller/EnrolmentDeskController.php') && !file_exists($root . '/src/Admin/View/EnrolmentDeskView.php') && !file_exists($root . '/src/Admin/View/EnrolmentOverviewView.php'), 'The retired Enrolment desk screen must be deleted, not merely hidden.');
+$contains((string) file_get_contents($root . '/src/Admin/View/AcademyTabView.php'), array('Create intro', 'Create class', 'Create direct renewal', 'Create instrument', 'Enrolments'), 'The Enrolments tab must expose the consolidated entry points without reimplementing their commands.');
 $expect(str_contains($bootstrap, 'AcademyClassOperationsController::register()'), 'Class action controllers must be registered by the plugin bootstrap.');
 
 // Finance work is owned by the Finance workspace; the Overview only opens it.

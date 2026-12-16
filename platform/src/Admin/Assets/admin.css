@@ -5791,7 +5791,7 @@ body.dzn-admin-page .dzn-coordination a.button-primary:focus-visible {
   .dzn-diagnostics-category__status { justify-items: start; text-align: start; }
 }
 
-/* Academy tab: one ledger for introductions and running enrolments. */
+/* Enrolments tab: one ledger for introductions and running enrolments. */
 .dzn-academy { max-width: 1500px; margin-block: 20px 40px; }
 .dzn-academy__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; margin-block-end: 20px; }
 .dzn-academy__intro { max-width: 760px; }

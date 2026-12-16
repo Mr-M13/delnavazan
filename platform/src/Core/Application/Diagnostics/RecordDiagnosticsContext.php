@@ -16,7 +16,7 @@ final class RecordDiagnosticsContext {
     public const TTL_SECONDS = 86400;
 
     private const RETURNS = array(
-        'academy' => array('label' => 'Back to the Academy tab', 'page' => 'dzn-academy'),
+        'academy' => array('label' => 'Back to the Enrolments tab', 'page' => 'dzn-academy'),
         'lesson' => array('label' => 'Back to the class record', 'page' => 'dzn-lesson'),
         'term' => array('label' => 'Back to the Term record', 'page' => 'dzn-term'),
     );

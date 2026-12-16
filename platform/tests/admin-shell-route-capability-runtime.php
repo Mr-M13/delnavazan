@@ -75,8 +75,8 @@ $_GET['page'] = 'dzn-catalogue-workspace';
 ob_start();
 \Delnavazan\Platform\Admin\Controller\AdminShellController::renderNavigation();
 $catalogueHtml = ob_get_clean();
-if ( ! str_contains( $catalogueHtml, '>Enrolment<' ) || str_contains( $catalogueHtml, 'page=dzn-catalogue-workspace' ) ) {
-    throw new RuntimeException( 'Catalogue-only staff must use the consolidated Enrolment destination.' );
+if ( ! str_contains( $catalogueHtml, '>Enrolments<' ) || str_contains( $catalogueHtml, 'page=dzn-catalogue-workspace' ) ) {
+    throw new RuntimeException( 'Catalogue-only staff must use the consolidated Enrolments destination.' );
 }
 
 // A restricted operator with only student authority sees that route and cannot

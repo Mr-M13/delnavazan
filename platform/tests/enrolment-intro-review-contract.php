@@ -43,7 +43,7 @@ $banner = $read('theme/template-parts/components/notification-banner.php');
 $themeCss = $read('theme/assets/css/theme.css');
 
 // 1–2. Enrolment is one surface; intro review and conversion live inside it.
-$contains($view, array('public static function dashboard(', '<h1>Enrolment</h1>', 'Overview snapshot'), 'Enrolment must be a single overview surface');
+$contains($view, array('public static function dashboard(', '<h1>Enrolment records</h1>', 'One Enrolment page', 'Open Enrolments'), 'Enrolment must be a single create surface pointing at the one Enrolments ledger');
 $notContains($view, array('Enrolment administration</p>', '<p class="dzn-eyebrow">Enrolment administration'), 'The old Enrolment administration card text must not remain');
 
 // 3. Conversion overview carries student, course, teacher, date and elapsed time.

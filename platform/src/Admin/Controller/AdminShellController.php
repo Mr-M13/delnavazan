@@ -10,11 +10,8 @@ final class AdminShellController {
         'overview' => ['Overview', [
             ['Overview', 'dzn-academy-dashboard', 'dzn_view_booking_requests'],
         ]],
-        'academy' => ['Academy', [
-            ['Academy', 'dzn-academy', Menu::ENROLMENT_WORKSPACE_CAP],
-        ]],
-        'enrolment' => ['Enrolment', [
-            ['Enrolment', 'dzn-enrolment-desk', Menu::ENROLMENT_WORKSPACE_CAP],
+        'enrolments' => ['Enrolments', [
+            ['Enrolments', 'dzn-academy', Menu::ENROLMENT_WORKSPACE_CAP],
         ]],
         'students' => ['Students', [
             ['Directory', 'dzn-student', 'dzn_manage_students'],
@@ -101,16 +98,16 @@ final class AdminShellController {
 
     /** Pages share their tab while retaining their original, protected callback. */
     private const PAGE_TABS = [
-        'dzn-platform' => 'overview', 'dzn-academy-dashboard' => 'overview', 'dzn-academy' => 'academy',
+        'dzn-platform' => 'overview', 'dzn-academy-dashboard' => 'overview', 'dzn-academy' => 'enrolments',
         'dzn-teachers-menu' => 'teachers',
         'dzn-student' => 'students', 'dzn-student-identity-authority' => 'students',
         'dzn-people' => 'crm',
-        'dzn-lesson' => 'enrolment', 'dzn-attendance-workspace' => 'enrolment',
-        'dzn-attendance-review' => 'enrolment', 'dzn-post-intro' => 'enrolment',
-        'dzn-enrolment-desk' => 'enrolment', 'dzn-enrolment-workspace' => 'enrolment', 'dzn-catalogue-workspace' => 'enrolment',
-        'dzn-booking-requests' => 'enrolment', 'dzn-booking-request-coordination' => 'enrolment',
-        'dzn-enrolment' => 'enrolment', 'dzn-term' => 'enrolment', 'dzn-course' => 'enrolment', 'dzn-instrument' => 'enrolment',
-        'dzn-exception' => 'enrolment',
+        'dzn-lesson' => 'enrolments', 'dzn-attendance-workspace' => 'enrolments',
+        'dzn-attendance-review' => 'enrolments', 'dzn-post-intro' => 'enrolments',
+        'dzn-enrolment-workspace' => 'enrolments', 'dzn-catalogue-workspace' => 'enrolments',
+        'dzn-booking-requests' => 'enrolments', 'dzn-booking-request-coordination' => 'enrolments',
+        'dzn-enrolment' => 'enrolments', 'dzn-term' => 'enrolments', 'dzn-course' => 'enrolments', 'dzn-instrument' => 'enrolments',
+        'dzn-exception' => 'enrolments',
         'dzn-commercial-catalogue' => 'finance', 'dzn-payment-execution' => 'finance', 'dzn-finance-cashbook' => 'finance',
         'dzn-finance' => 'finance', 'dzn-finance-reconciliation' => 'finance', 'dzn-finance-policies' => 'finance',
         'dzn-finance-rates' => 'finance', 'dzn-finance-statements' => 'finance', 'dzn-finance-payability' => 'finance',

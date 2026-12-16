@@ -76,7 +76,7 @@ final class ConfigurationCentreController {
                 self::requirePost($action, ConfigurationService::PUBLISH_CAPABILITY);
                 $rawVersion = sanitize_text_field((string) wp_unslash($_POST['version'] ?? ''));
                 $result = self::service()->restore(
-                    sanitize_key((string) wp_unslash($_POST['config_key'] ?? '')),
+                    sanitize_text_field((string) wp_unslash($_POST['config_key'] ?? '')),
                     $rawVersion === '' ? null : (int) $rawVersion,
                     get_current_user_id(),
                     sanitize_text_field((string) wp_unslash($_POST['reason'] ?? '')),

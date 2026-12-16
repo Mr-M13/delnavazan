@@ -2019,6 +2019,7 @@ $q2Prep = $repository->preparationByBooking((int) $q2Booking['request']);
 dzn_pia_assert($q2Prep !== null && (string) $q2Prep->state === 'exception' && (string) $q2Prep->exception_code === 'historical_occurrence_evidence_missing', 'the re-run must name the missing historical evidence');
 $q2ResumeCaught = null;
 try {
+    wp_set_current_user($actor);
     $qResume->resume((int) $q2Booking['request'], $actor, 'Synthetic historical resume');
 } catch (Throwable $q2ResumeError) {
     $q2ResumeCaught = $q2ResumeError;
@@ -2039,7 +2040,7 @@ dzn_pia_assert(($q2Attested['starts_at_utc'] ?? '') === $q2OriginalStarts, 'the 
 dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_intro_occurrence_attestations WHERE booking_request_id=%d", (int) $q2Booking['request'])) === 1, 'exactly one attestation row');
 $q2Prep = $repository->preparationByBooking((int) $q2Booking['request']);
 dzn_pia_assert($q2Prep !== null && (string) $q2Prep->state === 'prepared', 'the attested occurrence must prepare the continuation');
-$q2ReboundSchedule = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_lesson_schedule_versions WHERE lesson_id=%d AND superseded_at IS NULL", (int) $q2Prep->intro_lesson_id));
+$q2ReboundSchedule = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}lesson_schedule_versions WHERE lesson_id=%d AND superseded_at IS NULL", (int) $q2Prep->intro_lesson_id));
 dzn_pia_assert($q2ReboundSchedule !== null && (string) $q2ReboundSchedule->starts_at_utc === $q2OriginalStarts && (string) $q2ReboundSchedule->ends_at_utc === $q2OriginalEnds, 'the rebound occurrence must be the attested original, never the edited confirmation');
 // The two failure modes record DIFFERENT steps.
 $qSteps = array_values(array_unique(array_map(static fn (object $row): string => (string) $row->step, $repository->recoveryAttemptsForRequest((int) $qBooking['request']))));

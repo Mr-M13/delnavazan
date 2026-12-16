@@ -6,6 +6,7 @@ use Delnavazan\Platform\Integrations\Notifications\NotificationCatalogue;
 use Delnavazan\Platform\Integrations\Notifications\NotificationChannelPolicy;
 use Delnavazan\Platform\Integrations\Notifications\PhoneNumberNormalizer;
 use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppConfiguration;
+use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateRegistry;
 
 /**
  * Automatic WhatsApp notice when no Teacher could be matched for an introductory request.
@@ -117,7 +118,7 @@ final class BookingNoMatchWhatsAppWorker {
         }
         if(!NotificationChannelPolicy::allows(self::EVENT_KEY,'whatsapp'))return array('mark'=>false,'state'=>'channel_disabled');
         $settings=new IntegrationSettingsService();
-        if(!(new MetaWhatsAppConfiguration($settings))->ready())return array('mark'=>false,'state'=>'provider_not_configured');
+        if(!(new MetaWhatsAppConfiguration($settings))->sendReady())return array('mark'=>false,'state'=>'provider_not_configured');
         $lookup=self::request($requestId);
         if($lookup['state']==='failed')return array('mark'=>false,'state'=>'lookup_failed');
         if($lookup['state']==='missing')return array('mark'=>true,'state'=>'request_unavailable');
@@ -126,7 +127,7 @@ final class BookingNoMatchWhatsAppWorker {
         if($to==='')return array('mark'=>true,'state'=>'no_contact');
         $variables=self::variables($row);
         $parameters=array();
-        foreach(NotificationCatalogue::variables(self::EVENT_KEY) as $code){
+        foreach(MetaWhatsAppTemplateRegistry::variableOrder(self::EVENT_KEY) as $code){
             if(!array_key_exists($code,$variables))return array('mark'=>false,'state'=>'variable_contract_mismatch');
             $parameters[$code]=trim((string)$variables[$code]);
         }

@@ -11,6 +11,7 @@ use Delnavazan\Platform\Integrations\Notifications\NotificationCopyResolver;
 use Delnavazan\Platform\Integrations\Notifications\PhoneNumberNormalizer;
 use Delnavazan\Platform\Integrations\Notifications\StudentNotificationContactLookup;
 use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppConfiguration;
+use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateRegistry;
 use Delnavazan\Platform\Integrations\SmsIrAdapter;
 
 /**
@@ -54,7 +55,7 @@ final class BookingNotificationMobileDispatcher {
         $results = array();
         $whatsappEligible = NotificationCatalogue::producesMobileChannel($eventKey, 'whatsapp')
             && $this->allowed($eventKey, 'whatsapp')
-            && $this->configuration->ready()
+            && $this->configuration->sendReady()
             && (string) $contact['whatsapp'] !== '';
         $studentWhatsAppPreferred = $audience === 'student' && $whatsappEligible;
         $whatsappAttempted = false;
@@ -108,7 +109,7 @@ final class BookingNotificationMobileDispatcher {
     /** @return array<string,string>|null */
     private function parameters(string $eventKey, array $variables): ?array {
         $parameters = array();
-        foreach (NotificationCatalogue::variables($eventKey) as $code) {
+        foreach (MetaWhatsAppTemplateRegistry::variableOrder($eventKey) as $code) {
             if (!array_key_exists($code, $variables)) return null;
             $value = $variables[$code];
             if (is_array($value) || is_object($value)) return null;

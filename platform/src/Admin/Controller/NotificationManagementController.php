@@ -1538,7 +1538,7 @@ CSS;
         if(!in_array($channel,array('email','whatsapp','sms','sms_ir'),true))return null;
         try{
             $settings=new IntegrationSettingsService();
-            if($channel==='whatsapp')return (new MetaWhatsAppConfiguration($settings))->ready();
+            if($channel==='whatsapp')return (new MetaWhatsAppConfiguration($settings))->sendReady();
             if($channel==='sms'||$channel==='sms_ir')return $settings->verified('sms_ir');
             return $settings->ready($channel);
         }catch(\Throwable){return false;}

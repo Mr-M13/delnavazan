@@ -5,6 +5,7 @@ use Delnavazan\Platform\Integrations\Notifications\NotificationCatalogue;
 use Delnavazan\Platform\Integrations\Notifications\NotificationChannelPolicy;
 use Delnavazan\Platform\Integrations\Notifications\PhoneNumberNormalizer;
 use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppConfiguration;
+use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateRegistry;
 use Delnavazan\Platform\Integrations\MetaWhatsAppAdapter;
 
 /**
@@ -40,7 +41,7 @@ final class AdminIntroWhatsAppNotifier {
         if(!NotificationCatalogue::producesMobileChannel(self::EVENT_KEY,'whatsapp'))return self::skipped('no_producer');
         if(!NotificationChannelPolicy::allows(self::EVENT_KEY,'whatsapp'))return self::skipped('channel_disabled');
         $settings=new IntegrationSettingsService();
-        if(!(new MetaWhatsAppConfiguration($settings))->ready())return self::skipped('provider_not_configured');
+        if(!(new MetaWhatsAppConfiguration($settings))->sendReady())return self::skipped('provider_not_configured');
         $to=PhoneNumberNormalizer::toE164((string)$settings->value('whatsapp','admin_whatsapp_number'));
         if(function_exists('apply_filters'))$to=PhoneNumberNormalizer::toE164((string)apply_filters('dzn_admin_intro_whatsapp_recipient',$to,$requestId));
         if($to==='')return self::skipped('admin_number_missing');
@@ -48,7 +49,7 @@ final class AdminIntroWhatsAppNotifier {
         if($row===null)return self::skipped('request_unavailable');
         $variables=self::variables($row);
         $parameters=array();
-        foreach(NotificationCatalogue::variables(self::EVENT_KEY) as $code){
+        foreach(MetaWhatsAppTemplateRegistry::variableOrder(self::EVENT_KEY) as $code){
             if(!array_key_exists($code,$variables))return self::skipped('variable_contract_mismatch');
             $parameters[$code]=trim((string)$variables[$code]);
         }

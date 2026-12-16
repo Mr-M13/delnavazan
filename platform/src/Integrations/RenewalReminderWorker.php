@@ -8,6 +8,7 @@ use Delnavazan\Platform\Core\Application\PortalNotificationRecorder;
 use Delnavazan\Platform\Core\Support\CalendarPreference;
 use Delnavazan\Platform\Integrations\Notifications\DelnavazanEmailRenderer;
 use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppConfiguration;
+use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateRegistry;
 use Delnavazan\Platform\Integrations\Notifications\NotificationCatalogue;
 use Delnavazan\Platform\Integrations\Notifications\NotificationChannelPolicy;
 use Delnavazan\Platform\Integrations\Notifications\NotificationCopyResolver;
@@ -203,13 +204,13 @@ final class RenewalReminderWorker {
     private static function sendWhatsApp(object $row,array $variables,string $eventKey,int $notificationId):void{
         if(!class_exists(NotificationChannelPolicy::class)||!NotificationChannelPolicy::allows($eventKey,'whatsapp'))return;
         $settings=new IntegrationSettingsService();
-        if(!(new MetaWhatsAppConfiguration($settings))->ready())return;
+        if(!(new MetaWhatsAppConfiguration($settings))->sendReady())return;
         $contact=PhoneNumberNormalizer::pair((string)($row->student_phone??''),(string)($row->student_whatsapp??''));
         $to=PhoneNumberNormalizer::toE164($contact['whatsapp'],(string)($row->student_country_code?:'IR'));
         if($to==='')return;
         if((new NotificationSuppressionGuard())->suppressed('student',(int)$row->student_id,$eventKey))return;
         $parameters=array();
-        foreach(NotificationCatalogue::variables($eventKey) as $code){
+        foreach(MetaWhatsAppTemplateRegistry::variableOrder($eventKey) as $code){
             if(!array_key_exists($code,$variables))return;
             $parameters[$code]=(string)$variables[$code];
         }

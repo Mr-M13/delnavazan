@@ -615,7 +615,11 @@ HTML;
                 $portal='<meta name="viewport" content="width=device-width"><div dir="'.$dir.'">'.$preview['html'].'</div>';
                 self::renderPreviewFrame('Website inbox', $portal, '660px');
             }
-            echo '<div class="dzn-notif-preview dzn-notif-preview--text" dir="'.$dir.'"><strong>'.esc_html($channel==='email'?'Plain-text alternative':(string)($preview['subject']??'')).'</strong><pre dir="'.$dir.'" style="direction:'.$dir.';overflow-wrap:anywhere">'.esc_html((string)($preview['text']??'')).'</pre>';
+            if($dir==='rtl'){
+                echo '<div class="dzn-notif-preview dzn-notif-preview--text" dir="rtl" lang="fa"><strong>'.esc_html($channel==='email'?'Plain-text alternative':(string)($preview['subject']??'')).'</strong><pre dir="rtl" style="direction:rtl;overflow-wrap:anywhere">'.esc_html((string)($preview['text']??'')).'</pre>';
+            } else {
+                echo '<div class="dzn-notif-preview dzn-notif-preview--text" dir="ltr" lang="en"><strong>'.esc_html($channel==='email'?'Plain-text alternative':(string)($preview['subject']??'')).'</strong><pre dir="ltr" style="direction:ltr;overflow-wrap:anywhere">'.esc_html((string)($preview['text']??'')).'</pre>';
+            }
             if(is_array($preview['segments']??null))echo '<p class="dzn-notif-meta">'.esc_html('Length: '.$preview['segments']['length'].' · Segments: '.$preview['segments']['segments'].' · Encoding: '.$preview['segments']['encoding']).'</p>';
             if ($channel==='email' && NotificationButtons::hasButtons($editorBody)) {
                 echo '<p class="dzn-notif-meta">Text-only channels show each button as its label followed by its URL. Meta uses the buttons in its approved template.</p>';

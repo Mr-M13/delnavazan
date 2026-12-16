@@ -120,6 +120,8 @@ final class AcademyTabController {
         'commercial_course_continuity_conflict' => 'The Course of the Term does not match the Course product, so no payment link was issued.',
         'commercial_pattern_exists' => 'Another active recurring pattern already exists for this Student and Course, so no second pattern was created.',
         'anchor_schedule_required' => 'Schedule the first class before creating the recurring pattern.',
+        'plan_unavailable' => 'That payment plan is not available.',
+        'plan_change_unavailable' => 'The payment plan cannot be changed because the offer is already being paid or its payment page could not be closed. Review the payment state before retrying.',
         'stale_term_state' => 'The Term changed while you were looking at it. Reload the Academy tab and try again.',
         'canonical_term_required' => 'Only a canonical Term can be created or changed from here.',
         'canonical_enrolment_required' => 'The selected enrolment is no longer a canonical enrolment.',
@@ -274,6 +276,7 @@ final class AcademyTabController {
                         'local_wall_time' => sanitize_text_field((string) ($_POST['local_wall_time'] ?? '')),
                         'schedule_timezone' => sanitize_text_field((string) ($_POST['schedule_timezone'] ?? '')),
                         'duration_minutes' => absint($_POST['duration_minutes'] ?? 0),
+                        'plan_kind' => sanitize_key((string) ($_POST['plan_kind'] ?? 'full')),
                         'note' => sanitize_textarea_field((string) ($_POST['note'] ?? '')),
                     ), $idempotency);
                 } else {
@@ -289,17 +292,19 @@ final class AcademyTabController {
                 if ($termId < 1) {
                     self::redirect('Choose a direct renewal Term first.');
                 }
+                $planKind = sanitize_key((string) ($_POST['plan_kind'] ?? 'full'));
                 $payment = (new DirectTermContinuationService())->sendPaymentLink(
                     $termId,
                     (int) get_current_user_id(),
                     array(
-                        'plan_kind' => 'full',
+                        'plan_kind' => $planKind,
                         'note' => sanitize_textarea_field((string) ($_POST['note'] ?? '')),
                     )
                 );
                 $delivered = !empty($payment['delivery']['recorded']);
                 $result = array(
-                    'message' => 'Payment step opened (' . (string) ($payment['state'] ?? 'checkout_pending') . '). '
+                    'message' => 'Payment step opened (' . (string) ($payment['state'] ?? 'checkout_pending') . ') with '
+                        . ($planKind === 'two_instalments' ? 'two instalments' : 'full payment') . '. '
                         . ($delivered
                             ? 'The offer is issued and the payment link was delivered to the Student.'
                             : 'The offer is issued, but the payment-link notification could not be recorded. Sending again re-attempts delivery.'),

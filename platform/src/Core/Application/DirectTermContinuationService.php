@@ -117,21 +117,77 @@ final class DirectTermContinuationService {
                 ),
                 $keySeed . '-pattern'
             );
+            $patternRow = $capacityRepository->patternForAnchorTerm($termId);
+            if (!$patternRow) {
+                $patternRow = $capacityRepository->activePatternFor($studentId, $courseId, false);
+            }
         }
 
-        // Issue the direct offer + obligations; the Student then completes the payment-link checkout.
-        $offer = (new CommercialOfferService())->issueDirect(
-            array(
-                'anchor_term_id' => $termId,
-                'product_id' => $productId,
-                'region_code' => $regionCode,
-                'plan_kind' => $planKind,
-                'evidence_channel' => $evidence['evidence_channel'],
-                'evidence_reference' => $evidence['evidence_reference'],
-                'evidence_at' => $evidence['evidence_at'],
-            ),
-            $keySeed . '-offer'
-        );
+        // The two-instalment plan carries the approved second-instalment deadline (one week
+        // before Lesson 7) derived from the direct pattern, exactly like the post-intro flow.
+        $instalmentDueAt = null;
+        $instalmentPolicyVersion = null;
+        if ($planKind === 'two_instalments' && $patternRow) {
+            $deadline = (new InstalmentDeadlinePolicy())->forPattern($patternRow, $now);
+            if (!empty($deadline['configured'])) {
+                $instalmentDueAt = (string) $deadline['due_at'];
+                $instalmentPolicyVersion = (int) $deadline['policy_version'];
+            }
+        }
+
+        // Converge the offer on the requested plan. A repeat send with the same plan reuses the
+        // live offer; a different plan supersedes an unpaid issued offer through the canonical
+        // change-plan authority (never a second parallel offer on the same Term). A Term that has
+        // never had an offer keeps the original deterministic issue key.
+        $commercial = new CommercialOfferService();
+        $existingOffers = $authority->offersForTerm($termId);
+        $liveOffer = null;
+        foreach ($existingOffers as $candidate) {
+            if (in_array((string) $candidate->state, array('issued', 'accepted'), true)) {
+                $liveOffer = $candidate;
+            }
+        }
+        if ($liveOffer !== null) {
+            if ((string) $liveOffer->plan_kind !== $planKind) {
+                if ((string) $liveOffer->state !== 'issued') {
+                    throw new \InvalidArgumentException('plan_change_unavailable');
+                }
+                $offer = $commercial->changePlan(
+                    (int) $liveOffer->id,
+                    $planKind,
+                    $studentId,
+                    $instalmentDueAt,
+                    $instalmentPolicyVersion
+                );
+            } else {
+                $offer = array(
+                    'offer_uid' => (string) $liveOffer->uid,
+                    'offer_id' => (int) $liveOffer->id,
+                    'amount_due_minor' => (int) $liveOffer->amount_due_minor,
+                    'currency' => (string) $liveOffer->currency,
+                    'plan_kind' => (string) $liveOffer->plan_kind,
+                    'state' => (string) $liveOffer->state,
+                );
+            }
+        } else {
+            $offerKey = $existingOffers === array()
+                ? $keySeed . '-offer'
+                : $keySeed . '-offer-' . count($existingOffers);
+            $offer = $commercial->issueDirect(
+                array(
+                    'anchor_term_id' => $termId,
+                    'product_id' => $productId,
+                    'region_code' => $regionCode,
+                    'plan_kind' => $planKind,
+                    'instalment_due_at' => $instalmentDueAt,
+                    'instalment_due_date_policy_version' => $instalmentPolicyVersion,
+                    'evidence_channel' => $evidence['evidence_channel'],
+                    'evidence_reference' => $evidence['evidence_reference'],
+                    'evidence_at' => $evidence['evidence_at'],
+                ),
+                $offerKey
+            );
+        }
 
         // Retain the operator's note as durable audit evidence, then deliver the payment link through
         // the student portal notification; the Student completes the payment via the existing checkout
@@ -144,6 +200,7 @@ final class DirectTermContinuationService {
             'message' => 'Payment link issued for direct term ' . (string) $term->reference_code,
             'offer_uid' => $offer['offer_uid'],
             'offer_id' => $offer['offer_id'],
+            'plan_kind' => (string) ($offer['plan_kind'] ?? $planKind),
             'term_id' => $termId,
             'enrolment_id' => $enrolmentId,
             'delivery' => $delivery,
@@ -199,7 +256,8 @@ final class DirectTermContinuationService {
      */
     private function recordPaymentLinkAudit(object $term, int $enrolmentId, array $offer, string $note, int $administratorUserId, string $now): void {
         global $wpdb;
-        $digest = hash_hmac('sha256', 'direct-term-payment-link:' . (string) $term->uid, wp_salt('dzn_platform_audit'));
+        $planKind = (string) ($offer['plan_kind'] ?? 'full');
+        $digest = hash_hmac('sha256', 'direct-term-payment-link:' . (string) $term->uid . ($planKind === 'full' ? '' : ':' . $planKind), wp_salt('dzn_platform_audit'));
         // A repeat send must not re-insert the same unique audit key and throw before notification
         // delivery: if the event is already recorded, the retry is a no-op and proceeds to notify.
         $existing = $wpdb->get_var($wpdb->prepare(
@@ -220,6 +278,7 @@ final class DirectTermContinuationService {
                 'term_id' => (int) $term->id,
                 'offer_uid' => (string) ($offer['offer_uid'] ?? ''),
                 'offer_id' => (int) ($offer['offer_id'] ?? 0),
+                'plan_kind' => $planKind,
                 'note' => $note,
             )),
             'idempotency_key' => $digest,

@@ -82,7 +82,7 @@ $expect(
 // A recorded outcome (delivery, no-show or cancellation) closes the booking stage. The
 // confirmation row keeps its confirmed state after the lesson, so the outcome row is the only
 // honest "this introduction already happened" signal; without it an attended introduction stayed
-// on the Overview "Introductions booked" card forever.
+// in the "Introduction booked" stage forever.
 $expect(
     str_contains($serviceClass::stageSql('intro_booked'), 'booking_request_intro_outcomes')
     && str_contains($serviceClass::stageSql('intro_booked'), 'NOT EXISTS'),

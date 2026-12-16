@@ -157,7 +157,6 @@ $contains($css, array(
     '--dzn-bg: #fbf8f2',
     '.dzn-admin-shell',
     '.dzn-attention',
-    '.dzn-attention-stat',
     '.dzn-action-card',
     '.dzn-intro-response',
     '@media (max-width: 782px)',

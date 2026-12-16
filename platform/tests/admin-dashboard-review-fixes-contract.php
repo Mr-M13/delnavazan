@@ -81,15 +81,21 @@ $contains($statementAdmin, array(
 ), 'Reconciliation differences must use a class label/link and currency formatting.');
 $expect(!str_contains($statementAdmin, "(string)\$difference['lesson_id']"), 'Reconciliation must not print the raw lesson ID.');
 
-// 4. The Overview counts are attention totals, and the live Academy snapshot that opens the inbox
-// is the Introductions/Terms snapshot moved from the Academy tab — never a duplicated or invented
-// number. The inbox still owns its open/urgent/waiting totals, and a figure the operator cannot
+// 4. The Overview keeps its administrator task groups, and the live Academy snapshot that opens the
+// inbox is the Introductions/Terms snapshot moved from the Academy tab — never a duplicated or
+// invented number. The Needs Attention summary counters are gone, and a figure the operator cannot
 // read renders as the honest "Unavailable" state rather than a misleading zero.
+$expect(
+    !str_contains($dashboard, 'dzn-attention-stat')
+    && !str_contains($dashboard, 'dzn-attention-summary')
+    && !str_contains($dashboard, "'Open', \$total"),
+    'The removed Needs Attention summary must not render Open/Needs attention now/Waiting counters.'
+);
 $contains($dashboard, array(
-    'dzn-attention-stat',
-    "'Open', \$total",
     'dzn-badge dzn-badge--red',
-), 'The attention inbox must show its own open/urgent/waiting totals.');
+    'No administrator task is waiting',
+    'dzn-attention-group',
+), 'The attention inbox must keep its administrator task groups.');
 $contains($dashboard, array(
     'self::snapshotBand($snapshot)',
     'AcademySnapshotReadService',

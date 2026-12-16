@@ -188,6 +188,56 @@ final class CommercialPatternService {
     }
 
     /**
+     * Move the agreed weekly anchor to a replacement wall clock chosen by the administrator,
+     * without touching history. Committed capacity claims keep their protected intervals, so a
+     * pattern that already funds classes refuses: the post-activation path moves individual
+     * lessons through the canonical lesson schedule authority instead.
+     *
+     * @param array{schedule_timezone:string,local_wall_date:string,local_wall_time:string,evidence_channel?:string,evidence_reference?:string,evidence_at?:string} $input
+     * @return array{pattern_id:int,state:string,schedule_timezone:string,local_wall_date:string,local_wall_time:string,rescheduled:bool}
+     */
+    public function reschedule(int $patternId,array $input,string $key):array{
+        CommercialSupport::requireCapability(self::CAPABILITY);
+        $actor=CommercialSupport::actor();
+        $timezone=Normalizer::timezone((string)($input['schedule_timezone']??''));
+        $date=(string)($input['local_wall_date']??'');
+        $time=(string)($input['local_wall_time']??'');
+        if(preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/',$date)!==1)throw new \InvalidArgumentException('commercial_pattern_wall_date_required');
+        if(preg_match('/^[0-9]{2}:[0-9]{2}:[0-9]{2}$/',$time)!==1)throw new \InvalidArgumentException('commercial_pattern_wall_time_required');
+        $evidence=CommercialSupport::evidence($input);
+        $digest=CommercialSupport::keyString($key);
+        $payload=CommercialIdempotency::payload(array('operation'=>'reschedule_pattern','pattern_id'=>$patternId,'schedule_timezone'=>$timezone,'local_wall_date'=>$date,'local_wall_time'=>$time,'evidence_reference_digest'=>$evidence['digest']));
+        $this->repository->begin();
+        try{
+            if($winner=$this->repository->command($digest)){$result=$this->replay($winner,$payload);$this->repository->commit();return $result;}
+            $pattern=$this->repository->pattern($patternId,true);
+            if(!$pattern)throw new \InvalidArgumentException('commercial_pattern_required');
+            if((string)$pattern->state!=='active')throw new \InvalidArgumentException('commercial_pattern_not_active');
+            if($this->repository->claimsForPattern($patternId,true))throw new \InvalidArgumentException('commercial_pattern_claims_exist');
+            $resolved=CanonicalContinuationRule::resolveWallClock($timezone,$date,$time,(int)$pattern->duration_minutes,(int)$pattern->buffer_minutes);
+            $now=CommercialSupport::now();
+            $this->repository->updatePattern($patternId,(int)$pattern->pattern_version,array(
+                'weekday'=>(int)gmdate('N',strtotime($date.' UTC')),
+                'local_wall_time'=>$time,'schedule_timezone'=>$timezone,
+                'anchor_starts_at_utc'=>(string)$resolved['starts_at_utc'],'anchor_local_wall_date'=>$date,
+                'evidence_channel'=>$evidence['channel'],'evidence_reference_digest'=>$evidence['digest'],'evidence_at'=>$evidence['at'],
+                'recorded_at'=>$now,'recorded_by'=>$actor,
+            ),$now,$actor);
+            $this->repository->insertCommand(array(
+                'uid'=>Identifier::uid(),'command_domain'=>CommercialRule::DOMAIN,'operation'=>'reschedule_pattern',
+                'command_key_digest'=>$digest,'command_payload_digest'=>$payload,'student_id'=>(int)$pattern->student_id,
+                'teacher_id'=>(int)$pattern->teacher_id,'result_state'=>'active','result_id'=>$patternId,'created_at'=>$now,'created_by'=>$actor,
+            ));
+            $this->repository->commit();
+            return array('pattern_id'=>$patternId,'state'=>'active','schedule_timezone'=>$timezone,'local_wall_date'=>$date,'local_wall_time'=>$time,'rescheduled'=>true);
+        }catch(\Throwable$e){
+            $this->repository->rollback();
+            if($this->repository->duplicate($e)==='command_key_digest'&&($winner=$this->repository->command($digest)))return $this->replay($winner,$payload);
+            throw $e;
+        }
+    }
+
+    /**
      * Resolve the committed occurrence intervals for a pattern.
      *
      * Each occurrence is the same local wall clock stepped by whole weeks and independently resolved
@@ -260,7 +310,7 @@ final class CommercialPatternService {
     }
     private function replay(object $command,string $payload):array{
         if(!hash_equals((string)$command->command_payload_digest,$payload))throw new \RuntimeException('Idempotency conflict');
-        if((string)$command->command_domain!==CommercialRule::DOMAIN||!in_array((string)$command->operation,array('establish_pattern','establish_direct_pattern','retire_pattern'),true))throw new \RuntimeException('Contaminated commercial pattern command');
+        if((string)$command->command_domain!==CommercialRule::DOMAIN||!in_array((string)$command->operation,array('establish_pattern','establish_direct_pattern','retire_pattern','reschedule_pattern'),true))throw new \RuntimeException('Contaminated commercial pattern command');
         $pattern=$this->repository->pattern((int)$command->result_id);
         if(!$pattern)throw new \RuntimeException('Contaminated commercial pattern result');
         if((string)$command->operation==='retire_pattern')return array('pattern_id'=>(int)$pattern->id,'state'=>(string)$pattern->state,'created'=>false,'idempotent'=>true);

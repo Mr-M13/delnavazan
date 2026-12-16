@@ -1001,4 +1001,54 @@ final class PostIntroRepository {
     public function studentPortalUrl(): string {
         return home_url('/student-portal/');
     }
+
+    /** Append-only recovery attempt history; attempts are never updated or deleted. */
+    public function insertRecoveryAttempt(array $data): void {
+        global $wpdb;
+        if ($wpdb->insert($this->p . 'post_intro_recovery_attempts', $data) === false) throw new \RuntimeException('post_intro_recovery_attempt_persistence_failed');
+    }
+
+    /** @return list<object> */
+    public function recoveryAttemptsForRequest(int $requestId, int $limit = 20): array {
+        global $wpdb;
+        $rows = $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}post_intro_recovery_attempts WHERE booking_request_id=%d ORDER BY id DESC LIMIT %d", $requestId, $limit));
+        return is_array($rows) ? $rows : array();
+    }
+
+    /** @return list<object> */
+    public function recoveryAttemptsForPreparation(int $preparationId, int $limit = 20): array {
+        global $wpdb;
+        $rows = $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}post_intro_recovery_attempts WHERE preparation_id=%d ORDER BY id DESC LIMIT %d", $preparationId, $limit));
+        return is_array($rows) ? $rows : array();
+    }
+
+    /** @return list<object> */
+    public function recoveryAttemptsByCorrelation(string $correlationId, int $limit = 50): array {
+        global $wpdb;
+        $rows = $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}post_intro_recovery_attempts WHERE correlation_id=%s ORDER BY id ASC LIMIT %d", $correlationId, $limit));
+        return is_array($rows) ? $rows : array();
+    }
+
+    /** The administrator-attested historical occurrence for this booking request, when one exists. */
+    public function occurrenceAttestationForRequest(int $requestId): ?object {
+        global $wpdb;
+        return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}booking_request_intro_occurrence_attestations WHERE booking_request_id=%d LIMIT 1", $requestId));
+    }
+
+    /** Append-only occurrence attestation; the unique booking_request_id key makes re-attestation a no-op. */
+    public function insertOccurrenceAttestation(array $data): void {
+        global $wpdb;
+        $inserted = $wpdb->insert($this->p . 'booking_request_intro_occurrence_attestations', $data);
+        if ($inserted === false) {
+            $existing = $this->occurrenceAttestationForRequest((int) $data['booking_request_id']);
+            if ($existing !== null) return;
+            throw new \RuntimeException('intro_occurrence_attestation_persistence_failed');
+        }
+    }
+
+    /** The first recorded intro reschedule for this request, for historical-occurrence reconstruction. */
+    public function firstRescheduleAuditForRequest(int $requestId): ?object {
+        global $wpdb;
+        return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}platform_audit_events WHERE aggregate_type='booking_request' AND aggregate_id=%d AND event_type='booking_request.intro_rescheduled' ORDER BY id ASC LIMIT 1", $requestId));
+    }
 }

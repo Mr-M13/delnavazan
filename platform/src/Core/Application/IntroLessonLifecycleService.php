@@ -343,6 +343,10 @@ final class IntroLessonLifecycleService {
         if (!$request) throw new \InvalidArgumentException('Introductory booking not found');
         $confirmation = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}booking_request_confirmations WHERE booking_request_id=%d ORDER BY id DESC LIMIT 1", $requestId));
         if (!$confirmation) throw new \InvalidArgumentException('intro_booking_confirmation_required');
+        // A recorded outcome freezes the introductory occurrence as history. Repurposing a
+        // delivered introduction by rescheduling it (the request #56 seam) is refused here;
+        // the first regular class is moved through its own action instead.
+        if ($wpdb->get_var($wpdb->prepare("SELECT id FROM {$this->p}booking_request_intro_outcomes WHERE booking_request_id=%d LIMIT 1", $requestId))) throw new \InvalidArgumentException('intro_occurrence_history_locked');
         if (!in_array((string) $confirmation->state, array('confirmed', 'awaiting_payment', 'pending_projection', 'retryable', 'awaiting_conference'), true)) throw new \InvalidArgumentException('intro_lesson_not_reschedulable');
         [$actorId, $actorType] = $this->authorise($actorRole, $request, $confirmation);
         if ($expectedId > 0 && (int) $confirmation->id !== $expectedId) throw new \RuntimeException('Booking confirmation changed concurrently');
@@ -386,6 +390,8 @@ final class IntroLessonLifecycleService {
             $schedules->ensureAndLockTeacherRoot($teacherId, $now, $actorId);
             $locked = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}booking_request_confirmations WHERE id=%d FOR UPDATE", (int) $confirmation->id));
             if (!$locked) throw new \RuntimeException('Booking confirmation changed concurrently');
+            // Re-check under the row lock: a recorded outcome freezes the occurrence forever.
+            if ($wpdb->get_var($wpdb->prepare("SELECT id FROM {$this->p}booking_request_intro_outcomes WHERE booking_request_id=%d LIMIT 1", $requestId))) throw new \InvalidArgumentException('intro_occurrence_history_locked');
             if (!in_array((string) $locked->state, array('confirmed', 'awaiting_payment', 'pending_projection', 'retryable', 'awaiting_conference'), true)) throw new \InvalidArgumentException('intro_lesson_not_reschedulable');
             if ($expectedId > 0 && (int) $locked->id !== $expectedId) throw new \RuntimeException('Booking confirmation changed concurrently');
             if ($expectedVersion > 0 && (int) $locked->version !== $expectedVersion) throw new \RuntimeException('Booking confirmation changed concurrently');

@@ -259,7 +259,27 @@ is optional strict parity. Docker is required only for the runtime suites.
   `php platform/tests/post-intro-attention-unit.php`: the Overview card and the
   protected diagnostics page render one actionable list, and a non-delivered
   introduction or a preparation that already owns a canonical Term and Teacher
-  Assignment is closed history rather than lingering work. The delivered-by-default
+  Assignment is closed history rather than lingering work. The post-intro enrolment
+  recovery surface is covered by
+  `php platform/tests/post-intro-enrolment-recovery-contract.php` and
+  `php platform/tests/post-intro-enrolment-recovery-unit.php`: the Academy case exposes one
+  "Resume enrolment" action that inspects the delivered intro, slot and reservation, arrangement
+  and enrolment, offer and checkout, notification, verified payment and activation, resumes from
+  the first incomplete step (prepare/repair the continuation, resend a valid invitation, reopen an
+  unpaid payment window, or resume activation), reuses every valid record, and reports which action
+  was taken and what the Student can do next. Every attempt is appended to an immutable
+  `post_intro_recovery_attempts` history (actor, time, step, stable reason code, safe explanation,
+  affected references, recovery action and correlation id) shown on the Academy case and on the
+  protected diagnostics page. A delivered introduction is history: intro-reschedule commands refuse
+  it with `intro_occurrence_history_locked`, the first regular class moves through its own
+  "Move first class" action (explicit date, time and timezone; pre-activation it relocates the
+  continuation hold with the agreed conflict policy, post-activation it revises the first canonical
+  lesson — the introductory occurrence is never touched), and when legacy evidence cannot
+  reconstruct the original occurrence the preparation refuses with
+  `historical_occurrence_evidence_missing` and requires the controlled
+  "Attest historical occurrence" administrator correction before it proceeds. The teacher portal
+  keeps the recorded introductory results visible even when no outcome is awaiting confirmation.
+  The delivered-by-default
   introductory completion is covered by
   `php platform/tests/intro-default-completion-contract.php`: an ended introduction
   is completed automatically ten minutes after its scheduled end when the Google

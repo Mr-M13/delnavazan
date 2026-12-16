@@ -48,6 +48,10 @@ $teacherCard = $read('theme/template-parts/teacher-portal/post-intro-outcomes.ph
 $teacherHome = $read('theme/template-parts/teacher-portal/home.php');
 $notificationWorker = $read('platform/src/Integrations/BookingStudentNotificationWorker.php');
 $executionRule = $read('platform/src/Core/Application/PaymentExecution/PaymentExecutionRule.php');
+$resume = $read('platform/src/Core/Application/PostIntroEnrolmentResumeService.php');
+$academyCommands = $read('platform/src/Core/Application/AcademyIntroCommandService.php');
+$commercialPattern = $read('platform/src/Core/Application/CommercialPatternService.php');
+$commercialCapacity = $read('platform/src/Core/Infrastructure/Repository/CommercialCapacityRepository.php');
 
 // 1. Additive migration and existing-data compatibility.
 $assert(str_contains($plugin, "DZN_PLATFORM_SCHEMA_VERSION', '64'"), 'The current additive schema must be published');
@@ -68,6 +72,21 @@ $contains($migrator, array(
 $assert(str_contains($migrator, "get_row(\"SHOW COLUMNS FROM {\$lessons} LIKE 'booking_request_id'\")"), 'Lesson provenance must be added only when absent');
 $assert(str_contains($migrator, 'dbDelta(self::dbdelta_sql($sql))'), 'Schema 48 table creation must be idempotent');
 $assert(str_contains($migrator, "ADD COLUMN adult_self_attested tinyint(1) NOT NULL DEFAULT 0"), 'adult attestation must be additive with a safe default');
+
+// 1b. Recovery diagnostics migration 099: append-only attempts and the one-per-request occurrence
+// attestation, both additive, alongside the 098 conflicted-hold column.
+$contains($migrator, array(
+    '099_post_intro_recovery_diagnostics',
+    'install_post_intro_recovery_diagnostics',
+    'verify_post_intro_recovery_diagnostics',
+    'CREATE TABLE {$p}post_intro_recovery_attempts',
+    'CREATE TABLE {$p}booking_request_intro_occurrence_attestations',
+    'KEY request_time(booking_request_id,attempted_at)',
+    'UNIQUE KEY booking_request_id(booking_request_id)',
+    'correlation_id char(26) NOT NULL',
+    'evidence_reference_digest char(64) NOT NULL',
+    'conflict_detail varchar(500)',
+), 'recovery diagnostics migration invariant missing');
 
 // 2. Booking intake self-attestation is explicit, backward compatible, and never inferred.
 $contains($bookingForm, array('data-adult-attested', 'required'), 'booking form must require the adult self-attestation');
@@ -567,5 +586,132 @@ $assert(!str_contains($migrator, "'state','conflict_detail','rule_version'"), 'c
 // record the exception class and message rather than collapsing every non-code failure into the
 // opaque generic sentence that hid the real blocker on the post-intro automation page.
 $assert(str_contains($preparation, 'get_class($error)') && str_contains($preparation, 'mb_substr($detail, 0, 480)'), 'a non-code preparation failure must surface the exception class and message, not a generic redaction');
+
+// 21. The recovery attempt history is append-only and read through one repository.
+$contains($repository, array(
+    'public function insertRecoveryAttempt(array $data): void',
+    'post_intro_recovery_attempt_persistence_failed',
+    'public function recoveryAttemptsForRequest(int $requestId, int $limit = 20): array',
+    'public function recoveryAttemptsForPreparation(int $preparationId, int $limit = 20): array',
+    'public function recoveryAttemptsByCorrelation(string $correlationId, int $limit = 50): array',
+    'Append-only recovery attempt history; attempts are never updated or deleted.',
+    'public function occurrenceAttestationForRequest(int $requestId): ?object',
+    'public function insertOccurrenceAttestation(array $data): void',
+    'intro_occurrence_attestation_persistence_failed',
+    'public function firstRescheduleAuditForRequest(int $requestId): ?object',
+    "aggregate_type='booking_request'",
+    'booking_request.intro_rescheduled',
+    'ORDER BY id ASC LIMIT 1',
+), 'the recovery history and the occurrence evidence must live behind one repository');
+$assert(substr_count($repository, 'post_intro_recovery_attempts') === 4, 'the attempts table must be touched exactly once per repository method (one insert, three reads)');
+$assert(!str_contains($resume, 'post_intro_recovery_attempts') && !str_contains($admin, 'post_intro_recovery_attempts'), 'the resume engine and the admin surface must record attempts only through the repository');
+$assert(str_contains($migrator, "'post_intro_recovery_attempts'=>array('uid','preparation_id'"), 'the verified attempt columns must stay enumerated in the migration');
+
+// 22. The resume engine: six named steps, a closed action vocabulary, one connection-scoped lock
+// and the settlement guard that never reopens a paid case.
+$contains($resume, array(
+    "public const STEP_INSPECT = 'inspect';",
+    "public const STEP_PREPARATION = 'preparation';",
+    "public const STEP_INVITATION = 'invitation';",
+    "public const STEP_RESERVATION = 'reservation';",
+    "public const STEP_CHECKOUT = 'checkout';",
+    "public const STEP_ACTIVATION = 'activation';",
+    'GET_LOCK',
+    'dzn_post_intro_resume_',
+    'post_intro_resume_lock_unavailable',
+    'post_intro_resume_in_progress',
+    'prepare_continuation',
+    'retry_preparation',
+    'repair_invitation',
+    'resend_invitation',
+    'resolve_slot',
+    'reopen_payment_window',
+    'close_stale_checkout',
+    'resume_activation',
+    "'actor_type' => 'administrator'",
+    "'correlation_id' => \$correlationId",
+    '$this->repository->insertRecoveryAttempt(array(',
+), 'the resume engine must own its steps, actions, lock and audit append');
+$assert(str_contains($resume, 'settlementsForCase') && str_contains($resume, 'dzn_commercial_obligation_settlements') && str_contains($resume, 'f.continuation_case_id=%d'), 'a verified settlement must always win over every window repair');
+$assert(str_contains($resume, 'mb_substr($explanation, 0, 500)') && str_contains($resume, 'mb_substr($affected, 0, 1000)'), 'attempt explanations and references must stay inside their column bounds');
+
+// 23. A delivered introduction locks its occurrence history; only the first regular class moves.
+$assert(substr_count($lifecycle, 'intro_occurrence_history_locked') >= 2, 'the history lock must hold at the early guard and inside the reschedule transaction');
+$assert(substr_count($lifecycle, 'booking_request_intro_outcomes') >= 2, 'both lock sites must check the recorded outcome table');
+$contains($academyCommands, array(
+    'public function moveFirstClass(',
+    'moveFirstRegularSlot(',
+    'post_intro.first_class_moved',
+    'CanonicalLessonScheduleService',
+    'agreed_replacement_slot',
+    'CommercialPatternService())->reschedule(',
+), 'move-first-class must reuse the continuation, schedule and pattern authorities');
+$contains($commercialPattern, array(
+    'public function reschedule(',
+    "'operation'=>'reschedule_pattern'",
+    'commercial_pattern_required',
+    'commercial_pattern_claims_exist',
+), 'pattern rescheduling must be an idempotent, claim-guarded in-place move');
+$contains($continuationRepository, array(
+    'public function moveReservation(',
+    'Stale continuation reservation',
+    'public function updateSlotAuthority(',
+    "'reservation_version'=>\$expectedVersion+1",
+), 'the reservation move must be version-guarded and in place');
+$contains($commercialCapacity, array(
+    'public function updatePattern(',
+    'public function claimsForPattern(',
+    "'pattern_version'=>\$expectedVersion+1",
+), 'the pattern update must be version-guarded and in place');
+$moveStart = (int) strpos($continuationService, 'public function moveFirstRegularSlot(');
+$moveEnd = (int) strpos($continuationService, 'private function convergeExistingCase');
+$assert($moveStart > 0 && $moveEnd > $moveStart, 'the in-place slot move must be a bounded command body');
+$moveRegion = substr($continuationService, $moveStart, $moveEnd - $moveStart);
+$contains($moveRegion, array(
+    "'domain'=>'canonical_continuation_v1','operation'=>'move_first_regular_slot'",
+    'continuation_case_missing',
+    'continuation_not_active',
+    'first_regular_slot_authority_required',
+    'continuation_reservation_required',
+    'continuation_reopen_not_eligible',
+    'first_regular_slot_not_after_introduction',
+    'first_regular_slot_not_future',
+    'continuation_slot_wall_date_required',
+    'continuation_slot_wall_time_required',
+    'confirmed_booking_recurrence',
+    'conflict_detail',
+    'conflictingClaims(',
+    'overlappingEffectiveReservations',
+    'ensureAndLockTeacherRoot',
+    'slotConflict(',
+    'moveReservation(',
+    'updateSlotAuthority(',
+    'rescheduled_agreement',
+), 'the in-place slot move must keep every guard and the capacity re-check inside its own command');
+
+// 24. The historical occurrence is reconstructed from attested or audited evidence, never guessed.
+$contains($academyCommands, array(
+    'public function attestIntroOccurrence(',
+    'intro_occurrence_attestation_date_required',
+    'intro_occurrence_attestation_time_required',
+    'intro_occurrence_attestation_outcome_required',
+    'intro_occurrence_attestation_out_of_order',
+    'intro_occurrence_attestation_time_invalid',
+    'intro_occurrence_attestation_audit_failed',
+    'post_intro.occurrence_attested',
+    '(new PostIntroPreparationService())->prepare((int) $outcome->id);',
+    '$endsAtUtc = (string) $outcome->occurred_at;',
+), 'attestation must freeze the recorded outcome end and restart preparation');
+$assert(str_contains($repository, 'booking_request_intro_occurrence_attestations'), 'the attestation must be persisted through the repository');
+$contains($preparation, array(
+    'private function historicalOccurrence(',
+    '$this->historicalOccurrence(',
+    'occurrenceAttestationForRequest(',
+    'firstRescheduleAuditForRequest(',
+    'historical_occurrence_evidence_missing',
+    '$outcome->occurred_at === $confirmation->ends_at_utc',
+    'previous_starts_at_utc',
+    'private function wallFactsFor(',
+), 'the historical occurrence must prefer confirmation facts, then the attestation, then the reschedule audit');
 
 echo "Post-intro enrolment automation contract passed.\n";

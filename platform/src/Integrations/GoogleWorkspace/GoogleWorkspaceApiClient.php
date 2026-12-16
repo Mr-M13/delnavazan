@@ -13,16 +13,20 @@ use Delnavazan\Platform\Core\Application\IntegrationSecretService;
 final class GoogleWorkspaceApiClient {
     /** @var callable(string,string,array,?string):array{status:int,body:array,raw:string} */
     private $transport;
+    /** @var callable(string,string,string):array{status:int}|null */
+    private $downloader;
 
     public function __construct(
         private ?GoogleWorkspaceRepository $repository=null,
         private ?IntegrationSecretService $secrets=null,
         private ?GoogleWorkspaceOAuthService $oauth=null,
-        ?callable $transport=null
+        ?callable $transport=null,
+        ?callable $downloader=null
     ){
         $this->repository??=new GoogleWorkspaceRepository();
         $this->secrets??=new IntegrationSecretService();
         $this->oauth??=new GoogleWorkspaceOAuthService($this->repository,$this->secrets);
+        $this->downloader=$downloader;
         $this->transport=$transport??static function(string $method,string $uri,array $headers,?string $body):array{
             $args=array('method'=>$method,'timeout'=>30,'redirection'=>0,'headers'=>$headers);
             if($body!==null)$args['body']=$body;
@@ -131,16 +135,66 @@ final class GoogleWorkspaceApiClient {
         return $this->call('GET','/v2/'.$record.'/recordings?pageSize=100');
     }
 
+    public function listTranscripts(string $conferenceRecord):array{
+        $record=GoogleWorkspaceClassroomRule::conferenceRecordName($conferenceRecord);
+        return $this->call('GET','/v2/'.$record.'/transcripts?pageSize=100');
+    }
+
+    public function listTranscriptEntries(string $transcript,string $pageToken=''):array{
+        $name=trim($transcript);
+        if(!preg_match('/^conferenceRecords\/[A-Za-z0-9_-]{3,160}\/transcripts\/[A-Za-z0-9_-]{1,160}$/D',$name))throw new \InvalidArgumentException('meet_transcript_name_invalid');
+        $token=trim($pageToken);
+        $query='?pageSize=100';
+        if($token!=='')$query.='&pageToken='.rawurlencode($token);
+        return $this->call('GET','/v2/'.$name.'/entries'.$query);
+    }
+
     // ---- Drive ------------------------------------------------------------------------------
     public function driveFile(string $fileId):array{
         $id=GoogleWorkspaceClassroomRule::driveFileId($fileId);
-        $fields='id,name,mimeType,size,videoMediaMetadata,capabilities,webViewLink';
+        $fields='id,name,mimeType,size,videoMediaMetadata,capabilities,webViewLink,ownedByMe,owners(emailAddress),md5Checksum,sha256Checksum';
         return $this->call('GET','/drive/v3/files/'.rawurlencode($id).'?fields='.rawurlencode($fields).'&supportsAllDrives=true');
     }
 
     public function driveFilePermissions(string $fileId):array{
         $id=GoogleWorkspaceClassroomRule::driveFileId($fileId);
         return $this->call('GET','/drive/v3/files/'.rawurlencode($id).'/permissions?fields=permissions(id,type,role,emailAddress,domain,allowFileDiscovery)&supportsAllDrives=true');
+    }
+
+    /** Rename or update bounded metadata of a recording owned by the organizer account. */
+    public function renameDriveFile(string $fileId,string $name):array{
+        $id=GoogleWorkspaceClassroomRule::driveFileId($fileId);
+        $clean=trim($name);
+        if($clean===''||strlen($clean)>255||preg_match('/[\x00-\x1F\x7F]/',$clean))throw new \InvalidArgumentException('meet_drive_file_name_invalid');
+        return $this->call('PATCH','/drive/v3/files/'.rawurlencode($id).'?supportsAllDrives=true&fields='.rawurlencode('id,name,mimeType,size'),array('name'=>$clean));
+    }
+
+    /** Remove a recording only after the caller's retention and integrity evidence is durable. */
+    public function deleteDriveFile(string $fileId):array{
+        $id=GoogleWorkspaceClassroomRule::driveFileId($fileId);
+        return $this->call('DELETE','/drive/v3/files/'.rawurlencode($id).'?supportsAllDrives=true');
+    }
+
+    /**
+     * Stream a full Drive recording to a local temporary path without buffering it in PHP memory.
+     *
+     * @return array{status:int,error_class:?string,error_message:?string}
+     */
+    public function downloadDriveFile(string $fileId,string $destinationPath):array{
+        $id=GoogleWorkspaceClassroomRule::driveFileId($fileId);
+        $path=trim($destinationPath);
+        if($path===''||is_dir($path))throw new \InvalidArgumentException('meet_drive_download_path_invalid');
+        $url=GoogleWorkspaceClassroomRule::DRIVE_ORIGIN.'/drive/v3/files/'.rawurlencode($id).'?alt=media&supportsAllDrives=true';
+        $token=$this->token(false);
+        $attempt=0;
+        while(true){
+            $result=$this->downloader!==null
+                ? ($this->downloader)($fileId,$path,$token)
+                : $this->streamDownload($url,$token,$path);
+            $status=(int)($result['status']??0);
+            if($status===401&&$attempt===0){$attempt++;$token=$this->token(true);continue;}
+            return array('status'=>$status,'error_class'=>$status>=200&&$status<300?null:($status===0?'transport_unavailable':'http_'.$status),'error_message'=>$status>=200&&$status<300?null:('drive_download_failed_'.$status));
+        }
     }
 
     /** Verify that the first byte of the recording is readable without downloading the file. */
@@ -203,6 +257,44 @@ final class GoogleWorkspaceApiClient {
         $token=is_array($decoded)?trim((string)($decoded['access_token']??'')):'';
         if($token==='')throw new \RuntimeException('meet_organizer_credential_invalid');
         return $token;
+    }
+
+    /** @return array{status:int} */
+    private function streamDownload(string $url,string $token,string $path):array{
+        $out=fopen($path,'wb');
+        if($out===false)throw new \RuntimeException('meet_drive_download_open_failed');
+        try{
+            if(function_exists('curl_init')){
+                $curl=curl_init($url);
+                $headers=array('Authorization: Bearer '.$token,'Accept: video/mp4');
+                curl_setopt_array($curl,array(
+                    CURLOPT_HTTPHEADER=>$headers,
+                    CURLOPT_FOLLOWLOCATION=>false,
+                    CURLOPT_RETURNTRANSFER=>false,
+                    CURLOPT_HEADER=>false,
+                    CURLOPT_TIMEOUT=>0,
+                    CURLOPT_CONNECTTIMEOUT=>15,
+                    CURLOPT_WRITEFUNCTION=>static function($curl,string $chunk) use ($out):int{
+                        $written=fwrite($out,$chunk);
+                        return $written===false?0:$written;
+                    },
+                ));
+                $ok=curl_exec($curl);
+                $status=(int)curl_getinfo($curl,CURLINFO_RESPONSE_CODE);
+                curl_close($curl);
+                if(!$ok&&$status===0)return array('status'=>0);
+                return array('status'=>$status);
+            }
+            $args=array('timeout'=>300,'redirection'=>0,'headers'=>array('Authorization'=>'Bearer '.$token));
+            $response=wp_remote_get($url,$args);
+            if(is_wp_error($response))return array('status'=>0);
+            $status=(int)wp_remote_retrieve_response_code($response);
+            if($status>=200&&$status<300){
+                $body=(string)wp_remote_retrieve_body($response);
+                if(fwrite($out,$body)!==strlen($body))return array('status'=>0);
+            }
+            return array('status'=>$status);
+        }finally{fclose($out);}
     }
 
     private function errorClass(array $response):?string{

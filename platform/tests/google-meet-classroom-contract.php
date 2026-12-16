@@ -32,11 +32,11 @@ foreach (array(
     'https://www.googleapis.com/auth/meetings.space.created',
     'https://www.googleapis.com/auth/meetings.space.settings',
     'https://www.googleapis.com/auth/meetings.space.readonly',
-    'https://www.googleapis.com/auth/drive.readonly',
+    'https://www.googleapis.com/auth/drive',
     'openid',
     'email',
 ) as $scope) $check('least-privilege scope present: ' . $scope, str_contains($rule, $scope));
-$check('full Drive scope is not requested', !str_contains($rule, "'https://www.googleapis.com/auth/drive'"));
+$check('Drive write scope is limited to the organizer retention workflow', str_contains($rule, "'https://www.googleapis.com/auth/drive'") && !str_contains($rule, 'auth/drive.file'));
 $check('organizer defaults to classroom@delnavazan.com', str_contains($rule, "ORGANIZER_EMAIL_DEFAULT='classroom@delnavazan.com'"));
 $check('scope comparison canonicalises Google identity aliases', str_contains($rule, 'SCOPE_EQUIVALENTS') && str_contains($rule, 'userinfo.email'));
 

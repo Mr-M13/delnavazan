@@ -181,15 +181,17 @@ verification. Phase 1 adds:
 - **Failure notifications**: failed deployment runs create a maintainer issue containing the
   run URL, deployment/release artifacts and rollback record.
 
-## Baseline and expected timing
+## Baseline and measured timing
 
 Baseline before Phase 1 (2026-12-15/16): PR runtime gate 306–559 s total across 22 jobs
 (required runtime jobs individually 111–324 s; heavy Docker pulls repeated in 18 jobs);
-production deploy 141–144 s. Phase 1 eliminates heavy runtime and repeated Docker pulls for
-RCA-2 and removes duplicate source-contract commands for all runs; Phase 1 PR itself is RCA-3
-and therefore runs the full suite, so its timing is the first post-Phase-1 full-suite baseline.
-The representative RCA-2 change PR records the accelerated PR→merge→deploy timing in its PR
-self-review and the Phase 1 handoff.
+production deploy 141–144 s.
+
+Measured after Phase 1/2 (2026-12-16, same GitHub-hosted runner pool):
+- **Full RCA-3 coverage is preserved, not shortened.** The full PR gate on `b2522c16` (PR #1165) took 7 m 46 s (466 s) including the Finance runtime (7 m 14 s) and all required jobs; the Phase 2 Configuration Centre PR runs the same full gate. Removing duplicate source-contract commands and parallelising Docker pulls keeps full-suite wall time in the existing 5–9 minute range.
+- **RCA-2 fast PR gate:** 48 s on `f6dbd2fd` (PR #1164) and 83 s on `0e5096cc` (PR #1169), versus 306–559 s baseline; 16 non-required heavy runtime jobs are skipped and the five required checks complete through explicit fast-path verification steps, while `RCA trusted guard` independently classifies the base-branch diff.
+- **End-to-end accelerated path:** on PR #1169 the PR gate ran 03:58:12–03:59:35 UTC (83 s); trusted auto-merge ran 03:59:37–04:00:55 (merged 03:59:50); the post-merge `PR runtime gate` on main took 53 s (03:59:53–04:00:46); the canonical production deploy was dispatched at 04:00:52 and completed at 04:03:35 (163 s), including smoke and deployment record. Total from PR gate start to production success was about 5 m 23 s; the bot-driven merge plus post-merge gate plus deploy added about 3 m 45 s beyond the PR gate.
+- **Production deploy reliability overhead:** the Phase 1 deploy script deployed `df21ec9a` in 163 s (2 m 43 s) versus 141–144 s baseline, adding the host lock, migration-compatibility snapshot, cache flush, deployment history, immutable release artifact and smoke evidence record.
 
 ## Rollback of Phase 1 itself
 

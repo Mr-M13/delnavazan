@@ -105,12 +105,14 @@ $contains($finance, array(
     'payment-evidence ingestion authorities',
 ), 'The finance screen must gate the standard and introductory forms on both authorities and refuse by name');
 $contains($intro, array("current_user_can('dzn_manage_payment_execution')", "current_user_can('dzn_ingest_commercial_payment_evidence')"), 'An introductory manual settlement must require the same ingestion authority as the standard path');
-$desk = $read('src/Admin/Controller/EnrolmentDeskController.php');
-$deskView = $read('src/Admin/View/EnrolmentDeskView.php');
-$contains($desk, array(
-    'ManualPaymentSettlementService::canSettleStandard()',
+$assert(!is_file($root . '/src/Admin/Controller/EnrolmentDeskController.php') && !is_file($root . '/src/Admin/View/EnrolmentDeskView.php'), 'The retired Enrolment desk must be deleted; finance commands live on the Finance and Enrolments surfaces.');
+$contains($read('src/Admin/Controller/AcademyTabController.php'), array(
     'manual_payment_ingest_authority_required',
-), 'The Desk must refuse an offline payment without the ingestion authority, by name');
-$contains($deskView, array('ManualPaymentSettlementService::canSettleStandard()'), 'The Desk must not render the offline-payment form without both authorities');
+    'manual_payment_received_on_required',
+), 'The Enrolments controller must keep named refusal sentences for retired desk payment actions');
+$contains($finance, array(
+    'ManualPaymentSettlementService::canSettleStandard()',
+    'ManualPaymentSettlementService::canSettleIntro()',
+), 'The Finance surface must remain the one offline/standard and introductory settlement UI with both authorities enforced');
 
 echo "finance-payment-completion-contract: OK\n";

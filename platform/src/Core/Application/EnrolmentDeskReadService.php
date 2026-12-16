@@ -664,7 +664,7 @@ final class EnrolmentDeskReadService {
                 'desk_next'    => 'Open the enrolment',
                 'desk_tone'    => 'ok',
                 'desk_href'    => $requestId > 0
-                    ? admin_url( 'admin.php?page=dzn-enrolment-desk&request_id=' . $requestId )
+                    ? admin_url( 'admin.php?page=dzn-academy' )
                     : admin_url( 'admin.php?page=dzn-enrolment&id=' . $enrolmentId ),
                 'desk_teacher' => $teacher,
                 'desk_when'    => $slot,
@@ -849,7 +849,7 @@ final class EnrolmentDeskReadService {
 
     private function caseUrl( int $requestId, string $anchor ): string {
         if ( $requestId < 1 ) {
-            return admin_url( 'admin.php?page=dzn-enrolment-desk' );
+            return admin_url( 'admin.php?page=dzn-academy' );
         }
         return admin_url( 'admin.php?page=dzn-enrolment-workspace&request_id=' . $requestId ) . $anchor;
     }

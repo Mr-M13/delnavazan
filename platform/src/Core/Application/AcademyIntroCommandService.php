@@ -25,7 +25,7 @@ final class AcademyIntroCommandService {
         'dzn_manage_teacher_availability_assent',
         'dzn_override_canonical_lesson_schedule_availability',
     );
-    /** The administrator continuation the Enrolment desk already uses to open the payment step. */
+    /** The administrator continuation the Enrolments tab already uses to open the payment step. */
     public const ENROLMENT_CAPS = array(
         'dzn_manage_booking_request_coordination',
         'dzn_manage_post_intro_automation',
@@ -190,10 +190,10 @@ final class AcademyIntroCommandService {
             ));
             if (!$confirmation) throw new \InvalidArgumentException('intro_booking_confirmation_required');
             if ($confirmationId > 0 && (int) $confirmation->id !== $confirmationId) {
-                throw new \InvalidArgumentException('The booking changed. Reload the Academy tab and retry.');
+                throw new \InvalidArgumentException('The booking changed. Reload the Enrolments tab and retry.');
             }
             if ($expectedVersion > 0 && (int) $confirmation->version !== $expectedVersion) {
-                throw new \InvalidArgumentException('The booking changed. Reload the Academy tab and retry.');
+                throw new \InvalidArgumentException('The booking changed. Reload the Enrolments tab and retry.');
             }
             if (!in_array((string) $confirmation->state, array('confirmed', 'awaiting_payment', 'pending_projection', 'retryable', 'awaiting_conference'), true)) {
                 throw new \InvalidArgumentException('intro_lesson_not_allocatable');
@@ -528,7 +528,7 @@ final class AcademyIntroCommandService {
     /**
      * Open the post-intro enrolment and queue the payment link.
      *
-     * This is the same administrator continuation the Enrolment desk uses: it records the
+     * This is the same administrator continuation the Enrolments tab uses: it records the
      * agreement, the arrangement and the canonical continuation, then issues the offer and the
      * payment obligation. No class, no charge and no verified payment is created here.
      *
@@ -834,10 +834,10 @@ final class AcademyIntroCommandService {
                 if ($live) {
                     if ($confirmationVersion < 1) throw new \InvalidArgumentException('A current booking confirmation version is required');
                     if ($confirmationId > 0 && (int) $confirmation->id !== $confirmationId) {
-                        throw new \RuntimeException('The booking changed. Reload the Academy tab and retry.');
+                        throw new \RuntimeException('The booking changed. Reload the Enrolments tab and retry.');
                     }
                     if ((int) $confirmation->version !== $confirmationVersion) {
-                        throw new \RuntimeException('The booking changed. Reload the Academy tab and retry.');
+                        throw new \RuntimeException('The booking changed. Reload the Enrolments tab and retry.');
                     }
                 } else {
                     // The introduction already happened. Validate its continuation authority and

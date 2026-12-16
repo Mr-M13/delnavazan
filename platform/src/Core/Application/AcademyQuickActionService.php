@@ -112,7 +112,7 @@ final class AcademyQuickActionService {
             throw new \InvalidArgumentException('Record an audit reference of 3 to 191 characters for the new Term.');
         }
         if (trim($idempotencyKey) === '') {
-            throw new \InvalidArgumentException('The form expired. Reload the Academy tab and try again.');
+            throw new \InvalidArgumentException('The form expired. Reload the Enrolments tab and try again.');
         }
         $evidenceAt = $this->evidenceAt($input);
         // A retry after a lost response must return the original Term. The first attempt
@@ -200,7 +200,7 @@ final class AcademyQuickActionService {
             throw new \InvalidArgumentException('plan_unavailable');
         }
         if (trim($idempotencyKey) === '') {
-            throw new \InvalidArgumentException('The form expired. Reload the Academy tab and try again.');
+            throw new \InvalidArgumentException('The form expired. Reload the Enrolments tab and try again.');
         }
         $result = (new DirectTermProvisioningService())->provision(array(
             'student_id' => $studentId,
@@ -292,7 +292,7 @@ final class AcademyQuickActionService {
         if (!preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D', $value)
             || strtotime($value . ' UTC') === false
             || $value > gmdate('Y-m-d H:i:s')) {
-            throw new \InvalidArgumentException('The form expired. Reload the Academy tab and try again.');
+            throw new \InvalidArgumentException('The form expired. Reload the Enrolments tab and try again.');
         }
         return $value;
     }
@@ -309,7 +309,7 @@ final class AcademyQuickActionService {
     public function createInstrument(array $input, string $idempotencyKey): array {
         self::requireAll(self::INSTRUMENT_CAPABILITIES);
         if (trim($idempotencyKey) === '') {
-            throw new \InvalidArgumentException('The form expired. Reload the Academy tab and try again.');
+            throw new \InvalidArgumentException('The form expired. Reload the Enrolments tab and try again.');
         }
         $nameEn = trim((string) ($input['name_en'] ?? ''));
         $result = (new CatalogueService())->setupInstrument(array(

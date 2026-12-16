@@ -2,7 +2,6 @@
 namespace Delnavazan\Platform\Admin\View;
 
 use Delnavazan\Platform\Admin\Controller\CourseSettingsController;
-use Delnavazan\Platform\Admin\Controller\EnrolmentDeskController;
 use Delnavazan\Platform\Admin\Controller\EnrolmentWorkspaceController;
 use Delnavazan\Platform\Admin\Controller\Menu;
 use Delnavazan\Platform\Core\Application\BookingJourneyReadService;
@@ -28,12 +27,12 @@ final class EnrolmentWorkspaceView {
     }
 
     /**
-     * Creation surface and a pointer to the desk.
+     * Creation surface and a pointer to the Enrolments tab.
      *
      * The queue, the snapshot and the class history are one page now:
-     * the Enrolment desk. Repeating them here would recreate the second Enrolment page this
+     * the Enrolments tab. Repeating them here would recreate the second Enrolment page this
      * screen exists to retire, so the page keeps only what it uniquely owns — the create
-     * dialogs — and links to the desk for everything an operator reads or acts on.
+     * dialogs — and links to the Enrolments tab for everything an operator reads or acts on.
      */
     public static function dashboard(EnrolmentWorkspaceReadService $read, array $query): void {
         $canIntros = current_user_can(Menu::ENROLMENT_TRIALS_CAP);
@@ -50,7 +49,7 @@ final class EnrolmentWorkspaceView {
         echo '<div class="wrap dzn-enrolment dzn-enrolment--dashboard">';
         self::notices();
         echo '<header class="dzn-enrolment__page-head"><div><h1>Enrolment records</h1>';
-        echo '<p>Create an introductory lesson, a standard class, a term or an instrument. Reading and acting on records happens on the Enrolment desk.</p></div><div class="dzn-enrolment__hero-actions">';
+        echo '<p>Create an introductory lesson, a standard class, a term or an instrument. Reading and acting on records happens on the Enrolments tab.</p></div><div class="dzn-enrolment__hero-actions">';
         if ($canCreateIntro) echo '<button type="button" class="button button-primary" aria-haspopup="dialog" data-dzn-open-dialog="dzn-create-intro">Create intro</button>';
         if ($canCreateStandard) echo '<button type="button" class="button" aria-haspopup="dialog" data-dzn-open-dialog="dzn-create-standard">Create standard class</button>';
         if ($canDirectRenewal) echo '<button type="button" class="button" aria-haspopup="dialog" data-dzn-open-dialog="dzn-create-direct-renewal">Create direct renewal</button>';
@@ -58,8 +57,8 @@ final class EnrolmentWorkspaceView {
         if (current_user_can('dzn_manage_booking_request_coordination')) echo '<a class="button" href="' . esc_url(admin_url('admin.php?page=dzn-booking-request-coordination')) . '">Open Class admin</a>';
         echo '</div></header>';
 
-        echo '<section class="dzn-enrolment__section dzn-enrolment__pointer" aria-labelledby="dzn-desk-pointer-title"><div class="dzn-enrolment__section-head"><div><p class="dzn-eyebrow">One Enrolment page</p><h2 id="dzn-desk-pointer-title">Day-to-day work is on the Enrolment desk</h2><p>One row per person or progression — from the first request to the running term — with the snapshot at the top and the class history collapsed below it.</p></div></div>';
-        echo '<p><a class="button button-primary" href="' . esc_url(admin_url('admin.php?page=' . EnrolmentDeskController::PAGE)) . '">Open Enrolment desk</a>';
+        echo '<section class="dzn-enrolment__section dzn-enrolment__pointer" aria-labelledby="dzn-desk-pointer-title"><div class="dzn-enrolment__section-head"><div><p class="dzn-eyebrow">One Enrolment page</p><h2 id="dzn-desk-pointer-title">Day-to-day work is on the Enrolments tab</h2><p>One row per person or progression — from the first request to the running term — with the snapshot at the top and the class history collapsed below it.</p></div></div>';
+        echo '<p><a class="button button-primary" href="' . esc_url(admin_url('admin.php?page=dzn-academy')) . '">Open Enrolments</a>';
         if ($canIntros) echo ' <a class="button" href="' . esc_url(admin_url('admin.php?page=' . EnrolmentWorkspaceController::PAGE . '&view=insights')) . '">Conversion, survey and follow-up evidence</a>';
         echo ' <a class="button" href="' . esc_url(admin_url('admin.php?page=' . EnrolmentWorkspaceController::PAGE . '&view=reconciliation')) . '">Reconciliation report</a>';
         echo '</p></section>';
@@ -989,7 +988,7 @@ final class EnrolmentWorkspaceView {
         ));
         $state = self::introFormState();
         $values = (array) ($state['values'] ?? array());
-        // The Enrolment desk deep-links here to open this one dialog; the command stays here.
+        // The Enrolments ledger deep-links here to open this one dialog; the command stays here.
         $openFromUrl = (string) ( $_GET['dzn_open'] ?? '' ) === 'intro';
         echo '<dialog class="dzn-workspace-dialog" id="dzn-create-intro" aria-labelledby="dzn-intro-title"' . ( ! empty( $state['open'] ) || $openFromUrl ? ' data-open-on-load="1"' : '' ) . '><div class="dzn-dialog-head"><h2 id="dzn-intro-title">Create introductory class</h2><button type="button" class="button" onclick="this.closest(\'dialog\').close()">Close</button></div><p>Choose an existing Student and a Teacher who agreed. The slot and collisions are checked on save.</p><div class="dzn-create-intro__body">';
         if ((string) ($state['message'] ?? '') !== '') {

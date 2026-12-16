@@ -13,10 +13,10 @@ $policies = $read('PoliciesController.php');
 $teacher = (string) file_get_contents($root . '/src/Admin/View/TeacherWorkspaceView.php');
 $need($shell, array(
     "'overview' => ['Overview'", "'teachers' => ['Teachers'", "'students' => ['Students'",
-    "'enrolment' => ['Enrolment'", "'finance' => ['Finance'", "'settings' => ['Settings'",
+    "'enrolments' => ['Enrolments'", "'finance' => ['Finance'", "'settings' => ['Settings'",
     "['Teachers', 'dzn-teachers-menu', Menu::TEACHER_OPERATIONS_CAP]",
-    "['Enrolment', 'dzn-enrolment-desk'",
-    "'dzn-recording-notices' => 'settings'", "'dzn-catalogue-workspace' => 'enrolment'",
+    "['Enrolments', 'dzn-academy'",
+    "'dzn-recording-notices' => 'settings'", "'dzn-catalogue-workspace' => 'enrolments'",
     "'access' => ['Roles'", "'policy' => ['Policy'",
 ), 'Navigation must retain six work areas and protected routes');
 $need($menu, array('mappedCoreWorkflowCaps','TEACHER_OPERATIONS_CAP','ENROLMENT_TRIALS_CAP','ENROLLED_CLASSES_CAP','CATALOGUE_WORKSPACE_CAP','FINANCE_WORKSPACE_CAP'), 'Composite navigation must be capability-scoped');

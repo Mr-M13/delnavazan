@@ -167,6 +167,13 @@
     togglePanel.setAttribute('hidden', '');
     toggleButton.closest = (selector) => selector === '[data-dzn-academy-toggle]' ? toggleButton : null;
 
+    const academyRoot = makeElement();
+    const academyDetails = makeElement({ id: 'dzn-academy-open-detail' });
+    academyDetails.setAttribute('open', '');
+    academyDetails.open = true;
+    const inlineForm = makeElement();
+    inlineForm.closest = (selector) => (selector === 'form' || selector === '.dzn-academy') ? inlineForm : null;
+
     const timezoneField = makeElement({ name: 'schedule_timezone' });
     timezoneField.value = 'Australia/Brisbane';
     const dateField = makeElement({ name: 'local_wall_date' });
@@ -208,11 +215,20 @@
             if (!documentListeners.has(type)) documentListeners.set(type, []);
             documentListeners.get(type).push(callback);
         },
+        querySelector(selector) {
+            if (selector === '.dzn-academy') return academyRoot;
+            return null;
+        },
         querySelectorAll(selector) {
             if (selector === '[data-dzn-academy-clock]') return clocks;
             if (selector === 'dialog.dzn-academy-dialog') return dialogs;
             if (selector === 'dialog.dzn-academy-dialog form[data-dzn-academy-submitting]') {
                 return submitForm.hasAttribute('data-dzn-academy-submitting') ? [submitForm] : [];
+            }
+            if (selector === '.dzn-academy details') return [academyDetails];
+            if (selector === '[data-dzn-academy-toggle]') return [toggleButton];
+            if (selector === '[data-dzn-academy-toggle][aria-expanded="true"]') {
+                return toggleButton.getAttribute('aria-expanded') === 'true' ? [toggleButton] : [];
             }
             return [];
         },
@@ -228,8 +244,22 @@
         for (const callback of (documentListeners.get(type) || [])) callback(event);
     };
 
+    const sessionStore = new Map();
+    const sessionStorage = {
+        getItem(key) { return sessionStore.has(key) ? sessionStore.get(key) : null; },
+        setItem(key, value) { sessionStore.set(String(key), String(value)); },
+        removeItem(key) { sessionStore.delete(key); },
+    };
+    let lastScroll = null;
     const window = {
         crypto: { randomUUID: () => '11111111-1111-4111-8111-111111111111' },
+        location: { search: '?page=dzn-academy', pathname: '/wp-admin/admin.php' },
+        sessionStorage,
+        scrollY: 640,
+        scrollTo(...args) {
+            lastScroll = args.length > 1 ? Number(args[1]) : Number(args[0] && args[0].top);
+        },
+        requestAnimationFrame(callback) { callback(); return 1; },
         setTimeout(callback) { timeoutQueue.push(callback); return timeoutQueue.length; },
         setInterval(callback, delay) { intervalCalls.push({ callback, delay }); return intervalCalls.length; },
         addEventListener(type, callback) {
@@ -348,6 +378,25 @@
     const blocked = { target: blockedLink, prevented: false, preventDefault() { this.prevented = true; } };
     dispatchDocument('click', blocked);
     assert(blocked.prevented === true, 'A WhatsApp link without a mobile number must be blocked');
+
+    // 7. Applying an action preserves the open disclosure, open class list and scroll position.
+    dispatchDocument('click', { target: toggleButton, preventDefault() {} });
+    dispatchDocument('submit', { target: inlineForm, preventDefault() {} });
+    const saved = JSON.parse(sessionStorage.getItem('dzn-academy:ui-state'));
+    assert(saved.scrollY === 640, 'Submitting an Academy form must remember the scroll position');
+    assert(saved.details.some((entry) => entry.id === 'dzn-academy-open-detail'), 'Submitting must remember open details');
+    assert(saved.panels.includes('enrolment-panel'), 'Submitting must remember open class lists');
+
+    toggleButton.setAttribute('aria-expanded', 'false');
+    togglePanel.setAttribute('hidden', '');
+    academyDetails.removeAttribute('open');
+    academyDetails.open = false;
+    lastScroll = null;
+    vm.runInNewContext(source, sandbox, { filename: 'academy-tab.js' });
+    assert(academyDetails.hasAttribute('open') && academyDetails.open === true, 'Reload must reopen the same detail');
+    assert(toggleButton.getAttribute('aria-expanded') === 'true' && togglePanel.hasAttribute('hidden') === false, 'Reload must reopen the same class list');
+    assert(lastScroll === 640, 'Reload must restore the saved scroll position');
+    assert(sessionStorage.getItem('dzn-academy:ui-state') === null, 'Restored UI state must be cleared so stale scrolling never repeats');
 
     console.log('Academy dashboard Phase 6 UI unit passed');
 })();

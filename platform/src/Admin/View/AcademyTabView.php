@@ -168,7 +168,7 @@ TXT;
         $booked = $intros !== null ? (array) ($intros['booked'] ?? array()) : array();
         $completedRows = $intros !== null ? (array) ($intros['completed'] ?? array()) : array();
         $zones = self::timezones(array_merge($booked, $completedRows, $coordination, $waitingRows), $academyZone);
-        $hasCompletion = !empty($completion['start']) || !empty($completion['resend']) || !empty($completion['decline']) || !empty($completion['reopen']);
+        $hasCompletion = !empty($completion['start']) || !empty($completion['resend']) || !empty($completion['decline']) || !empty($completion['reopen']) || !empty($completion['resume']) || !empty($completion['move_first_class']) || !empty($completion['attest_occurrence']);
         $completion['message'] = $completedRows && ($canOverride || $canCancel || $hasCompletion);
         $quickActions = is_array($quickActions) ? $quickActions : array();
         $introSort = (array) ($sort['intro'] ?? array('key' => '', 'direction' => 'asc'));
@@ -258,7 +258,7 @@ TXT;
         }
 
         if ($intros !== null && ($canOverride || $canManualMatch || ($booked && $canCancel) || ($coordination && $canManualMatch) || ($waitingRows && $canReactivate) || !empty($completion['message']) || !empty($completion['reopen']) || ($canOverride && $completedRows))) {
-            self::modals($academyZone, $teachers, $zones, $canCancel, $canOverride, $students, $courses, ($completedRows || !empty($completion['reopen'])) ? $completion : array(), $canManualMatch, $canReactivate);
+            self::modals($academyZone, $teachers, $zones, $canCancel, $canOverride, $students, $courses, ($completedRows || !empty($completion['reopen']) || !empty($completion['resume'])) ? $completion : array(), $canManualMatch, $canReactivate);
         }
         if (!empty($quickActions['class']) || !empty($quickActions['term']) || !empty($quickActions['instrument'])) {
             self::quickActionModals($academyZone, $zones, $quickActions);
@@ -823,8 +823,31 @@ TXT;
         echo '<span class="dzn-academy-sub">Pending: ' . esc_html((string) ($row['pending_amount_label'] ?? 'No pending amount')) . '</span>';
         if ((string) ($row['offer_state'] ?? '') !== '') echo '<span class="dzn-academy-sub">Plan: ' . esc_html((string) $row['offer_state']) . '</span>';
         echo '</td>';
-        echo '<td data-label="Action" class="dzn-academy-action-cell">' . self::completedActions($row, $completion, $canRebook, $baseUrl) . '</td>';
+        echo '<td data-label="Action" class="dzn-academy-action-cell">' . self::completedActions($row, $completion, $canRebook, $baseUrl) . self::attemptHistory($row) . '</td>';
         echo '</tr>';
+    }
+
+    /** @param array<string,mixed> $row */
+    private static function attemptHistory(array $row): string {
+        $attempts = (array) ($row['recent_attempts'] ?? array());
+        if ($attempts === array()) {
+            return '';
+        }
+        $html = '<details class="dzn-academy-attempts"><summary>Recovery history (' . count($attempts) . ')</summary><ol class="dzn-academy-attempts__list">';
+        foreach ($attempts as $attempt) {
+            $label = trim(
+                esc_html((string) ($attempt['recovery_action'] ?? 'inspect'))
+                . ' (' . esc_html((string) ($attempt['step'] ?? '')) . ') — '
+                . esc_html((string) ($attempt['result'] ?? ''))
+            );
+            $code = (string) ($attempt['reason_code'] ?? '');
+            if ($code !== '') {
+                $label .= ' [' . esc_html($code) . ']';
+            }
+            $html .= '<li><span class="dzn-academy-attempts__label">' . $label . '</span>'
+                . '<span class="dzn-academy-sub">' . esc_html((string) ($attempt['attempted_at'] ?? '')) . ' UTC · correlation ' . esc_html((string) ($attempt['correlation_id'] ?? '')) . '</span></li>';
+        }
+        return $html . '</ol></details>';
     }
 
     /** @param array<string,mixed> $row */
@@ -1027,6 +1050,12 @@ TXT;
         if ($requestId < 1) return '<span class="dzn-academy-muted">Unavailable</span>';
         $student = (string) ($row['student_name'] ?? 'this Student');
         $html = '';
+        if (!empty($completion['resume'])) {
+            $html .= '<button type="button" class="button button-small button-primary" aria-haspopup="dialog" data-dzn-academy-open="resume"'
+                . ' data-request-id="' . esc_attr((string) $requestId) . '"'
+                . ' data-student="' . esc_attr($student) . '"'
+                . ' aria-label="' . esc_attr('Resume the enrolment for ' . $student) . '">Resume enrolment</button>';
+        }
         if (!empty($completion['start'])) {
             $html .= '<button type="button" class="button button-small button-primary" aria-haspopup="dialog" data-dzn-academy-open="enrol"'
                 . ' data-request-id="' . esc_attr((string) $requestId) . '"'
@@ -1349,6 +1378,57 @@ TXT;
             echo '<label class="dzn-academy-field"><span>Agreement note</span><textarea name="note" rows="3" required></textarea><small class="dzn-academy-field__hint">What was agreed, with whom and how. Recorded with the administrator attestation.</small></label>';
             echo '<p class="dzn-academy-dialog__hint">This records the accepted arrangement, converts it through the canonical continuation and issues the commercial offer with a pending payment obligation. No class, no charge and no verified payment is created; the Student completes the payment in their own account.</p>';
             echo '<div class="dzn-academy-dialog__actions"><button type="button" class="button" data-dzn-academy-close>Close</button><button type="submit" class="button button-primary">Start enrolment</button></div>';
+            echo '</form></dialog>';
+        }
+
+        if (!empty($completion['resume'])) {
+            echo '<dialog id="dzn-academy-resume" class="dzn-academy-dialog" aria-labelledby="dzn-academy-resume-title">';
+            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-academy-dialog__form">';
+            echo '<h2 id="dzn-academy-resume-title">Resume enrolment</h2>';
+            echo '<p class="dzn-academy-dialog__target" data-dzn-academy-target>Recover this enrolment from the step it is actually stuck at.</p>';
+            echo '<input type="hidden" name="action" value="' . esc_attr(AcademyTabController::ACTION) . '">';
+            echo '<input type="hidden" name="operation" value="resume_enrolment">';
+            echo '<input type="hidden" name="request_id" value="">';
+            echo wp_nonce_field(AcademyTabController::ACTION, '_wpnonce', true, false);
+            echo '<label class="dzn-academy-field"><span>Recovery note</span><textarea name="note" rows="3" required minlength="1" maxlength="1000"></textarea><small class="dzn-academy-field__hint">What you are repairing and why. Recorded with the recovery attempt.</small></label>';
+            echo '<p class="dzn-academy-dialog__hint">One action recovers the case: the engine inspects the delivered introduction, the slot and reservation, the offer and checkout, the invitation, the verified payment and the activation, resumes from the first incomplete step, and reuses every valid record. You will see exactly which action ran and what the Student can do next. No duplicate enrolment, offer, invitation or classes are created.</p>';
+            echo '<div class="dzn-academy-dialog__actions"><button type="button" class="button" data-dzn-academy-close>Close</button><button type="submit" class="button button-primary">Resume enrolment</button></div>';
+            echo '</form></dialog>';
+        }
+
+        if (!empty($completion['move_first_class'])) {
+            echo '<dialog id="dzn-academy-move-first-class" class="dzn-academy-dialog" aria-labelledby="dzn-academy-move-first-class-title">';
+            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-academy-dialog__form">';
+            echo '<h2 id="dzn-academy-move-first-class-title">Move the first regular class</h2>';
+            echo '<p class="dzn-academy-dialog__target" data-dzn-academy-target>Set or move the first regular class to an agreed time.</p>';
+            echo '<input type="hidden" name="action" value="' . esc_attr(AcademyTabController::ACTION) . '">';
+            echo '<input type="hidden" name="operation" value="move_first_class">';
+            echo '<input type="hidden" name="request_id" value="">';
+            echo wp_nonce_field(AcademyTabController::ACTION, '_wpnonce', true, false);
+            echo '<label class="dzn-academy-field"><span>Local date</span><input type="date" name="local_date" required value="' . esc_attr($academyNow->format('Y-m-d')) . '"></label>';
+            echo '<label class="dzn-academy-field"><span>Local start time</span><input type="time" name="local_start_time" step="60" required value="' . esc_attr($academyNow->format('H:i')) . '"></label>';
+            echo '<label class="dzn-academy-field"><span>Timezone</span><input type="text" name="timezone" list="dzn-academy-timezones" required autocomplete="off" value="' . esc_attr($academyZone) . '"></label>';
+            echo '<label class="dzn-academy-field"><span>Agreement note</span><textarea name="note" rows="3" required minlength="3" maxlength="500"></textarea><small class="dzn-academy-field__hint">3 to 500 characters. The agreement behind the replacement slot.</small></label>';
+            echo '<p class="dzn-academy-dialog__hint">This moves the first regular class (or the held weekly slot before payment) to the agreed date, time and timezone. The delivered introduction and its recorded history are never changed. If another occupant still blocks the slot, the hold is recorded as conflicted and the case asks for a reschedule instead of failing silently.</p>';
+            echo '<div class="dzn-academy-dialog__actions"><button type="button" class="button" data-dzn-academy-close>Close</button><button type="submit" class="button button-primary">Move first class</button></div>';
+            echo '</form></dialog>';
+        }
+
+        if (!empty($completion['attest_occurrence'])) {
+            echo '<dialog id="dzn-academy-attest-occurrence" class="dzn-academy-dialog" aria-labelledby="dzn-academy-attest-occurrence-title">';
+            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-academy-dialog__form">';
+            echo '<h2 id="dzn-academy-attest-occurrence-title">Attest the historical occurrence</h2>';
+            echo '<p class="dzn-academy-dialog__target" data-dzn-academy-target>Record the original delivered time so the continuation can resume.</p>';
+            echo '<input type="hidden" name="action" value="' . esc_attr(AcademyTabController::ACTION) . '">';
+            echo '<input type="hidden" name="operation" value="attest_intro_occurrence">';
+            echo '<input type="hidden" name="request_id" value="">';
+            echo wp_nonce_field(AcademyTabController::ACTION, '_wpnonce', true, false);
+            echo '<label class="dzn-academy-field"><span>Original local date</span><input type="date" name="local_date" required value="' . esc_attr($academyNow->format('Y-m-d')) . '"></label>';
+            echo '<label class="dzn-academy-field"><span>Original local start time</span><input type="time" name="local_start_time" step="60" required value="' . esc_attr($academyNow->format('H:i')) . '"></label>';
+            echo '<label class="dzn-academy-field"><span>Timezone</span><input type="text" name="timezone" list="dzn-academy-timezones" required autocomplete="off" value="' . esc_attr($academyZone) . '"></label>';
+            echo '<label class="dzn-academy-field"><span>Correction note</span><textarea name="note" rows="3" required minlength="3" maxlength="500"></textarea><small class="dzn-academy-field__hint">3 to 500 characters. Your attested evidence for the original time.</small></label>';
+            echo '<p class="dzn-academy-dialog__hint">The legacy records cannot prove the original delivered time because the confirmation was edited afterwards. Your attested occurrence restores the historical record exactly once; the delivery outcome keeps its original end time.</p>';
+            echo '<div class="dzn-academy-dialog__actions"><button type="button" class="button" data-dzn-academy-close>Close</button><button type="submit" class="button button-primary">Attest occurrence</button></div>';
             echo '</form></dialog>';
         }
 

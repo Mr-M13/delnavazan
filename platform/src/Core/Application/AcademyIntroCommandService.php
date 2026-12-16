@@ -108,6 +108,19 @@ final class AcademyIntroCommandService {
         return self::canManualMatch();
     }
 
+    /** The step-resume action needs the enrolment authority. */
+    public static function canResumeEnrolment(): bool {
+        return self::canStartEnrolment();
+    }
+
+    /** Moving the first regular class needs enrolment, continuation and commercial-capacity authority. */
+    public static function canMoveFirstClass(): bool {
+        foreach (array('dzn_manage_canonical_continuation', 'dzn_manage_commercial_capacity') as $capability) {
+            if (!current_user_can($capability)) return false;
+        }
+        return self::canStartEnrolment();
+    }
+
     /** @param list<string> $capabilities */
     private static function requireAll(array $capabilities): void {
         foreach ($capabilities as $capability) {
@@ -699,6 +712,212 @@ final class AcademyIntroCommandService {
             'reservation_id' => (int) $reopened['reservation_id'],
             'expires_at' => (string) $reopened['expires_at'],
         );
+    }
+
+    /**
+     * Controlled administrator correction for a legacy delivered introduction whose original
+     * occurrence can no longer be reconstructed from the records.
+     *
+     * The attested occurrence freezes the historical fact used by the continuation preparation;
+     * the attestation is append-only (one per booking request) and the delivery outcome's recorded
+     * end remains the occurrence end, so a later confirmation edit can never rewrite history.
+     */
+    public function attestIntroOccurrence(int $requestId, string $timezone, string $localDate, string $localStartTime, string $note): array {
+        self::requireAll(self::ENROLMENT_CAPS);
+        if ($requestId < 1) throw new \InvalidArgumentException('Choose a completed introduction first.');
+        $note = trim($note);
+        if (mb_strlen($note) < 3 || mb_strlen($note) > 500) throw new \InvalidArgumentException('Record the evidence for this historical occurrence (3 to 500 characters).');
+        if (preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/', $localDate) !== 1) throw new \InvalidArgumentException('intro_occurrence_attestation_date_required');
+        if (preg_match('/^[0-9]{2}:[0-9]{2}(:[0-9]{2})?$/', $localStartTime) !== 1) throw new \InvalidArgumentException('intro_occurrence_attestation_time_required');
+        $actor = (int) get_current_user_id();
+        if ($actor < 1) throw new \RuntimeException('Unauthorized');
+        $repository = new PostIntroRepository();
+        $outcome = $repository->outcomeByBooking($requestId);
+        if (!$outcome) throw new \InvalidArgumentException('intro_occurrence_attestation_outcome_required');
+        $confirmation = $repository->confirmationByBooking($requestId);
+        if (!$confirmation) throw new \InvalidArgumentException('confirmed_intro_booking_required');
+        $timezone = \Delnavazan\Platform\Core\Application\Normalizer::timezone($timezone);
+        $localTime = strlen($localStartTime) === 5 ? $localStartTime . ':00' : $localStartTime;
+        $startsAtUtc = $this->wallClockToUtc($timezone, $localDate, $localTime);
+        $endsAtUtc = (string) $outcome->occurred_at;
+        if ($startsAtUtc >= $endsAtUtc) throw new \InvalidArgumentException('intro_occurrence_attestation_out_of_order');
+        $preparation = $repository->preparationByBooking($requestId);
+        $now = gmdate('Y-m-d H:i:s');
+        $digest = hash_hmac('sha256', implode('|', array('intro-occurrence-attestation', $requestId, $startsAtUtc, $endsAtUtc, $timezone, $localDate, $localTime, $actor)), wp_salt('dzn_platform_audit'));
+        $repository->insertOccurrenceAttestation(array(
+            'uid' => \Delnavazan\Platform\Core\Support\Identifier::uid(),
+            'booking_request_id' => $requestId,
+            'confirmation_id' => (int) $confirmation->id,
+            'intro_lesson_id' => $preparation ? (int) ($preparation->intro_lesson_id ?? 0) : null,
+            'teacher_id' => (int) $confirmation->teacher_id,
+            'actor_type' => 'administrator',
+            'actor_id' => $actor,
+            'schedule_timezone' => $timezone,
+            'local_wall_date' => $localDate,
+            'local_wall_time' => $localTime,
+            'starts_at_utc' => $startsAtUtc,
+            'ends_at_utc' => $endsAtUtc,
+            'note' => $note,
+            'evidence_reference_digest' => $digest,
+            'recorded_at' => $now,
+            'created_at' => $now,
+        ));
+        $this->auditAttestedOccurrence($requestId, (int) $confirmation->id, $startsAtUtc, $endsAtUtc, $timezone, $note, $actor);
+        (new PostIntroPreparationService())->prepare((int) $outcome->id);
+        return array(
+            'message' => 'The historical occurrence was attested and the continuation preparation restarted from it.',
+            'starts_at_utc' => $startsAtUtc,
+            'ends_at_utc' => $endsAtUtc,
+        );
+    }
+
+    /**
+     * Set or move the first regular class to an explicit date, time and timezone.
+     *
+     * Before activation this moves the continuation hold and the recurring pattern in place
+     * (never the introductory occurrence); after activation it revises the first canonical
+     * lesson through the canonical schedule authority, which moves its satisfied capacity
+     * interval with it.
+     */
+    public function moveFirstClass(int $requestId, string $timezone, string $localDate, string $localStartTime, string $note): array {
+        self::requireAll(array_merge(self::ENROLMENT_CAPS, array('dzn_manage_canonical_continuation', 'dzn_manage_commercial_capacity')));
+        if ($requestId < 1) throw new \InvalidArgumentException('Choose a completed introduction first.');
+        $note = trim($note);
+        if (mb_strlen($note) < 3 || mb_strlen($note) > 500) throw new \InvalidArgumentException('Record why the first regular class is moving (3 to 500 characters).');
+        if (preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/', $localDate) !== 1) throw new \InvalidArgumentException('first_regular_class_date_required');
+        if (preg_match('/^[0-9]{2}:[0-9]{2}(:[0-9]{2})?$/', $localStartTime) !== 1) throw new \InvalidArgumentException('first_regular_class_time_required');
+        $actor = (int) get_current_user_id();
+        if ($actor < 1) throw new \RuntimeException('Unauthorized');
+        $repository = new PostIntroRepository();
+        $preparation = $repository->preparationByBooking($requestId);
+        if (!$preparation) throw new \InvalidArgumentException('post_intro_invitation_not_found');
+        $timezone = \Delnavazan\Platform\Core\Application\Normalizer::timezone($timezone);
+        $localTime = strlen($localStartTime) === 5 ? $localStartTime . ':00' : $localStartTime;
+        $key = 'academy-move-first-class:' . $requestId . ':' . $actor . ':' . \Delnavazan\Platform\Core\Support\Identifier::uid();
+        $input = array(
+            'schedule_timezone' => $timezone,
+            'local_wall_date' => $localDate,
+            'local_wall_time' => $localTime,
+            'evidence_channel' => 'staff_record',
+            'evidence_reference' => 'academy-move-first-class:' . $requestId . ':' . $note,
+            'evidence_at' => gmdate('Y-m-d H:i:s'),
+        );
+        $moved = null;
+        global $wpdb;
+        $enrolmentId = (int) ($preparation->enrolment_id ?? 0);
+        $firstLesson = null;
+        if ($enrolmentId > 0) {
+            $term = $wpdb->get_row($wpdb->prepare("SELECT id FROM {$this->p}terms WHERE enrolment_id=%d AND archived_at IS NULL ORDER BY sequence_number ASC LIMIT 1", $enrolmentId));
+            if ($term) {
+                $firstLesson = $wpdb->get_row($wpdb->prepare("SELECT id,teacher_assignment_id FROM {$this->p}lessons WHERE term_id=%d AND lesson_type='standard' AND canonical_sequence=1 AND archived_at IS NULL LIMIT 1", (int) $term->id));
+            }
+            if (!$firstLesson) throw new \InvalidArgumentException('first_regular_class_not_found');
+        }
+        if ($firstLesson !== null) {
+            $scheduleRepository = new CanonicalLessonScheduleRepository();
+            $applicable = $scheduleRepository->applicableVersion((int) $firstLesson->id);
+            if (!$applicable) throw new \InvalidArgumentException('first_regular_class_not_found');
+            $moved = (new CanonicalLessonScheduleService())->revise(
+                (int) $firstLesson->id,
+                (int) $firstLesson->teacher_assignment_id,
+                array(
+                    'schedule_timezone' => $timezone,
+                    'local_wall_date' => $localDate,
+                    'local_wall_time' => $localTime,
+                    'expected_schedule_version_id' => (int) $applicable->id,
+                    'reason_code' => 'agreed_replacement_slot',
+                    'evidence_channel' => 'staff_record',
+                    'evidence_reference' => 'academy-move-first-class:' . $requestId,
+                    'evidence_at' => gmdate('Y-m-d H:i:s'),
+                    'availability_override' => false,
+                ),
+                $key
+            );
+        } else {
+            $introLessonId = (int) ($preparation->intro_lesson_id ?? 0);
+            if ($introLessonId < 1) $introLessonId = $this->introLessonId($requestId);
+            if ($introLessonId < 1) throw new \InvalidArgumentException('introductory_lesson_required');
+            $continuation = new CanonicalContinuationService();
+            $moved = $continuation->moveFirstRegularSlot($introLessonId, $input, $key);
+            $patternId = (int) ($preparation->pattern_id ?? 0);
+            if ($patternId > 0) {
+                (new CommercialPatternService())->reschedule($patternId, $input, $key . ':pattern');
+            }
+        }
+        $this->auditFirstClassMoved($requestId, (int) ($preparation->intro_lesson_id ?? 0), $timezone, $localDate, $localTime, $note, $actor);
+        return $moved + array(
+            'message' => 'The first regular class was moved to ' . $localDate . ' ' . substr($localTime, 0, 5) . ' (' . $timezone . '). The introductory occurrence and its history were not changed.',
+        );
+    }
+
+    /**
+     * The single Academy recovery action: resume the enrolment from the first incomplete step.
+     *
+     * Delegates to the step-resume engine; every attempt is recorded in the append-only
+     * recovery history with a correlation id.
+     */
+    public function resumeEnrolment(int $requestId, string $note): array {
+        self::requireAll(self::ENROLMENT_CAPS);
+        if ($requestId < 1) throw new \InvalidArgumentException('Choose a completed introduction first.');
+        $note = trim($note);
+        if (mb_strlen($note) < 1 || mb_strlen($note) > 1000) throw new \InvalidArgumentException('Record a note for the resume (1 to 1000 characters).');
+        $actor = (int) get_current_user_id();
+        if ($actor < 1) throw new \RuntimeException('Unauthorized');
+        return (new PostIntroEnrolmentResumeService())->resume($requestId, $actor, $note);
+    }
+
+    /** @return array<string,mixed> */
+    private function auditAttestedOccurrence(int $requestId, int $confirmationId, string $startsAtUtc, string $endsAtUtc, string $timezone, string $note, int $actor): array {
+        $now = gmdate('Y-m-d H:i:s');
+        $key = hash_hmac('sha256', 'intro-attest-occurrence:' . $requestId . ':' . $startsAtUtc . ':' . $endsAtUtc, wp_salt('dzn_platform_audit'));
+        global $wpdb;
+        $inserted = $wpdb->insert($this->p . 'platform_audit_events', array(
+            'aggregate_type' => 'booking_request',
+            'aggregate_id' => $requestId,
+            'event_type' => 'post_intro.occurrence_attested',
+            'actor_type' => 'administrator',
+            'actor_id' => $actor,
+            'reason_code' => 'staff_record',
+            'safe_detail' => wp_json_encode(array('confirmation_id' => $confirmationId, 'starts_at_utc' => $startsAtUtc, 'ends_at_utc' => $endsAtUtc, 'timezone' => $timezone, 'note' => $note)),
+            'idempotency_key' => $key,
+            'occurred_at' => $now,
+        ));
+        if ($inserted === false) throw new \RuntimeException('intro_occurrence_attestation_audit_failed');
+        return array('audited' => true);
+    }
+
+    /** @return array<string,mixed> */
+    private function auditFirstClassMoved(int $requestId, int $introLessonId, string $timezone, string $localDate, string $localTime, string $note, int $actor): array {
+        $now = gmdate('Y-m-d H:i:s');
+        $key = hash_hmac('sha256', 'intro-move-first-class:' . $requestId . ':' . $timezone . ':' . $localDate . ':' . $localTime, wp_salt('dzn_platform_audit'));
+        global $wpdb;
+        $inserted = $wpdb->insert($this->p . 'platform_audit_events', array(
+            'aggregate_type' => 'booking_request',
+            'aggregate_id' => $requestId,
+            'event_type' => 'post_intro.first_class_moved',
+            'actor_type' => 'administrator',
+            'actor_id' => $actor,
+            'reason_code' => 'agreed_replacement_slot',
+            'safe_detail' => wp_json_encode(array('intro_lesson_id' => $introLessonId, 'timezone' => $timezone, 'local_wall_date' => $localDate, 'local_wall_time' => $localTime, 'note' => $note)),
+            'idempotency_key' => $key,
+            'occurred_at' => $now,
+        ));
+        if ($inserted === false) throw new \RuntimeException('intro_first_class_move_audit_failed');
+        return array('audited' => true);
+    }
+
+    /** Convert a wall date/time in an IANA timezone to a verified UTC instant. */
+    private function wallClockToUtc(string $timezone, string $date, string $time): string {
+        try {
+            $zone = new \DateTimeZone($timezone);
+            $local = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $date . ' ' . $time, $zone);
+            if ($local === false) throw new \Exception('Invalid wall clock');
+            $roundTrip = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $local->format('Y-m-d H:i:s'), $zone);
+            if ($roundTrip === false || $roundTrip->format('U') !== $local->format('U')) throw new \Exception('Ambiguous wall clock');
+            return $local->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+        } catch (\Throwable $exception) {
+            throw new \InvalidArgumentException('intro_occurrence_attestation_time_invalid');
+        }
     }
 
     /**
@@ -1424,7 +1643,7 @@ final class AcademyIntroCommandService {
         global $wpdb;
         $reservationId = (int) ($reopened['reservation_id'] ?? 0);
         $reservationExpiresAt = (string) ($reopened['expires_at'] ?? '');
-        $key = 'academy-reopen:' . $requestId . ':' . $caseId . ':' . $reservationId . ':' . $reservationExpiresAt;
+        $key = 'academy-reopen:' . $requestId . ':' . $caseId . ':' . $reservationId . ':' . $offerId . ':' . $reservationExpiresAt;
         $digest = hash_hmac('sha256', $key, function_exists('wp_salt') ? wp_salt('dzn_platform_audit') : 'dzn-platform-audit');
         $existing = $wpdb->get_var($wpdb->prepare(
             "SELECT id FROM {$this->p}platform_audit_events WHERE idempotency_key=%s",

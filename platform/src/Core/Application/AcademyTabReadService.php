@@ -2,6 +2,7 @@
 namespace Delnavazan\Platform\Core\Application;
 
 use Delnavazan\Platform\Core\Application\Finance\{GoldenHourCalculator,GoldenHourPolicyService,GoldenHourRule};
+use Delnavazan\Platform\Core\Infrastructure\Repository\PostIntroRepository;
 
 /**
  * Read-only projection for the Enrolments tab.
@@ -371,6 +372,35 @@ final class AcademyTabReadService {
         return (string) ($row['offer_state'] ?? '') === 'issued';
     }
 
+    /** Resume is available for every delivered, not-yet-converted introduction. */
+    public static function resumeEligible(array $row): bool {
+        if (!empty($row['converted'])) return false;
+        return (string) ($row['intro_outcome'] ?? '') === 'delivered';
+    }
+
+    /**
+     * @return list<array{step:string,recovery_action:string,result:string,reason_code:string,attempted_at:string,correlation_id:string}>
+     */
+    public static function recentAttempts(int $requestId, int $limit = 6): array {
+        try {
+            $rows = (new PostIntroRepository())->recoveryAttemptsForRequest($requestId, $limit);
+        } catch (\Throwable) {
+            return array();
+        }
+        $attempts = array();
+        foreach ($rows as $row) {
+            $attempts[] = array(
+                'step' => (string) ($row->step ?? ''),
+                'recovery_action' => (string) ($row->recovery_action ?? ''),
+                'result' => (string) ($row->result ?? ''),
+                'reason_code' => (string) ($row->reason_code ?? ''),
+                'attempted_at' => (string) ($row->attempted_at ?? ''),
+                'correlation_id' => (string) ($row->correlation_id ?? ''),
+            );
+        }
+        return $attempts;
+    }
+
     /**
      * @param array<string,mixed> $row
      * @return array{key:string,label:string}
@@ -546,6 +576,8 @@ final class AcademyTabReadService {
                 'request_created_at' => (string) ($row->request_created_at ?? ''),
             );
             $item['reopen_eligible'] = self::reopenEligible($item, $now);
+            $item['resume_eligible'] = self::resumeEligible($item);
+            $item['recent_attempts'] = self::recentAttempts((int) $item['request_id']);
             $normalised[] = $item;
         }
         return $normalised;

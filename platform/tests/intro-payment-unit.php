@@ -93,17 +93,16 @@ namespace {
     $duplicate = $service->recordProviderEvent(array('reference' => $reference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroFailed1', 'event_kind' => 'payment_failed', 'amount_minor' => 4000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live'));
     $assert($duplicate['idempotent'] === true && count($repository->events) === 2, 'A duplicate webhook event must not append another event.');
 
-    // A verified payment after the obligation closed is rejected, but finance must see it.
+    // A verified payment after the obligation closed is rejected, but finance must see the
+    // internal operational exception. The retired admin catalogue event must not be emitted.
     $repository->obligations[$created['obligation_id']]->state = 'expired';
     $afterExpiry = $service->recordProviderEvent(array('reference' => $reference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroAfterExpiry1', 'event_kind' => 'payment_succeeded', 'amount_minor' => 4000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live'));
     $assert($afterExpiry['accepted'] === false && $afterExpiry['reason'] === 'intro_payment_state_conflict', 'A payment after expiry must be rejected without moving the obligation.');
     $assert((string) $repository->obligations[$created['obligation_id']]->state === 'expired', 'The closed obligation must stay closed.');
-    $alerts = \Delnavazan\Platform\Core\Application\PortalNotificationRecorder::$alerts;
-    $assert(count($alerts) === 1, 'A captured payment after closure must alert finance once.');
-    $alert = reset($alerts);
-    $assert($alert['event_key'] === 'booking.payment_unreconciled.admin' && $alert['source_kind'] === 'intro_payment_unreconciled' && $alert['source_id'] === $created['obligation_id'] && $alert['variables']['reference'] === $reference, 'The alert must identify the obligation and its reference.');
+    $assert(\Delnavazan\Platform\Core\Application\PortalNotificationRecorder::$alerts === array(), 'A captured payment after closure must not emit the removed notification-catalogue event.');
+    $assert(end($operatorRecords)['reason'] === 'intro_payment_state_conflict' && end($operatorRecords)['request_id'] === 11 && end($operatorRecords)['obligation_id'] === $created['obligation_id'], 'The rejected captured payment must leave an internal finance exception identifying the request and obligation.');
     $replay = $service->recordProviderEvent(array('reference' => $reference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroAfterExpiry1', 'event_kind' => 'payment_succeeded', 'amount_minor' => 4000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live'));
-    $assert($replay['idempotent'] === true && count(\Delnavazan\Platform\Core\Application\PortalNotificationRecorder::$alerts) === 1, 'A webhook retry must not duplicate the finance alert.');
+    $assert($replay['idempotent'] === true && \Delnavazan\Platform\Core\Application\PortalNotificationRecorder::$alerts === array(), 'A webhook retry must remain idempotent and must not emit a catalogue notification.');
     $assert(end($operatorRecords)['reason'] === 'intro_payment_state_conflict', 'The rejected captured payment must also leave an operator exception, on the retry as on the first delivery.');
 
     // ---------------------------------------------------------------- cumulative refunds

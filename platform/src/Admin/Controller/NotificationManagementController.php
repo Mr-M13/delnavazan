@@ -15,6 +15,7 @@ use Delnavazan\Platform\Integrations\Notifications\NotificationButtons;
 use Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary;
 use Delnavazan\Platform\Integrations\Notifications\NotificationTemplateSanitizer;
 use Delnavazan\Platform\Integrations\Notifications\NotificationTemplateValidationException;
+use Delnavazan\Platform\Integrations\Notifications\NotificationTestDeliveryService;
 use Delnavazan\Platform\Integrations\Notifications\SmsIrTemplateRegistry;
 use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateAuthority;
 use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppConfiguration;
@@ -58,6 +59,9 @@ final class NotificationManagementController {
         add_action('admin_post_dzn_notification_disable_blocked_mobile',array(__CLASS__,'disableBlockedMobile'));
         add_action('admin_post_dzn_notification_inbox_prune',array(__CLASS__,'pruneInbox'));
         add_action('admin_post_dzn_notification_recover_leases',array(__CLASS__,'recoverLeases'));
+        add_action('admin_post_dzn_notification_test_save',array(__CLASS__,'saveTestDestinations'));
+        add_action('admin_post_dzn_notification_test',array(__CLASS__,'sendTestNotification'));
+        add_action('admin_post_dzn_notification_test_retry',array(__CLASS__,'retryTestNotification'));
         NotificationRuleAdminController::register();
     }
 
@@ -181,8 +185,9 @@ HTML;
         $search=(string)($filters['search']??'');$categoryFilter=(string)($filters['category']??'');$recipientFilter=(string)($filters['recipient']??'');$channelFilter=(string)($filters['channel']??'');$statusFilter=(string)($filters['status']??'');
         echo '<h2>Notification catalogue</h2>';
         echo '<p id="dzn-notif-live-status" class="dzn-notif-meta" role="status" aria-live="polite"></p>';
-        echo '<p>Every business notification is managed here, grouped by task. Open one to toggle its channels and edit its copy in a panel that keeps your place. A channel is never described as ready unless its copy and provider are both satisfied; switching delivery off never changes accounts, payments, lessons or consent records.</p>';
+        echo '<p>Every business notification is managed here, grouped by recipient: Student, Teacher and Admin. Open one to toggle its channels and edit its copy in a panel that keeps your place. A channel is never described as ready unless its copy and provider are both satisfied; switching delivery off never changes accounts, payments, lessons or consent records.</p>';
         self::renderChannelHealth();
+        self::renderTestPanel();
         self::renderToolbar($search,$categoryFilter,$recipientFilter,$channelFilter,$statusFilter);
 
         $rows=array();
@@ -200,15 +205,19 @@ HTML;
         if($rows===array()){echo '<p>No notification event matches these filters.</p>';return;}
         echo '<p class="dzn-notif-meta">'.esc_html((string)count($rows)).' notification(s) match.</p>';
 
-        // Group by business task, in the catalogue's declared task order.
-        $byTask=array();
-        foreach($rows as $row)$byTask[NotificationCatalogue::taskKey($row['key'])][]=$row;
-        foreach(array_keys(NotificationCatalogue::TASKS) as $taskKey){
-            if(!isset($byTask[$taskKey]))continue;
-            $task=NotificationCatalogue::TASKS[$taskKey];
-            echo '<section class="dzn-notif-task" aria-label="'.esc_attr((string)$task['label']).'"><h3>'.esc_html((string)$task['label']).' <span class="dzn-notif-meta">'.esc_html((string)count($byTask[$taskKey])).'</span></h3>';
+        // Group by recipient in the fixed Student, Teacher, Admin order.
+        $recipients=array('student'=>'Student','teacher'=>'Teacher','admin'=>'Admin');
+        $byRecipient=array();
+        foreach($rows as $row){
+            $audience=(string)($row['event']['audience']??'');
+            $group=isset($recipients[$audience])?$audience:'admin';
+            $byRecipient[$group][]=$row;
+        }
+        foreach($recipients as $recipientKey=>$recipientLabel){
+            if(!isset($byRecipient[$recipientKey]))continue;
+            echo '<section class="dzn-notif-recipient" aria-label="'.esc_attr($recipientLabel).'"><h3>'.esc_html($recipientLabel).' <span class="dzn-notif-meta">'.esc_html((string)count($byRecipient[$recipientKey])).' '.(count($byRecipient[$recipientKey])===1?'notification':'notifications').'</span></h3>';
             echo '<div class="dzn-notif-grid-cards">';
-            foreach($byTask[$taskKey] as $row)self::renderEventCard($row,$library);
+            foreach($byRecipient[$recipientKey] as $row)self::renderEventCard($row,$library);
             echo '</div></section>';
         }
     }
@@ -221,7 +230,7 @@ HTML;
         echo '<label>Category <select name="category"><option value="">All</option>';
         foreach(NotificationCatalogue::CATEGORIES as $value=>$category)echo '<option value="'.esc_attr($value).'"'.($categoryFilter===$value?' selected':'').'>'.esc_html((string)$category['label']).'</option>';
         echo '</select></label><label>Recipient <select name="recipient"><option value="">All</option>';
-        foreach(array('student'=>'Student','teacher'=>'Teacher','guardian'=>'Guardian','admin'=>'Admin') as $value=>$label)echo '<option value="'.esc_attr($value).'"'.($recipientFilter===$value?' selected':'').'>'.esc_html($label).'</option>';
+        foreach(array('student'=>'Student','teacher'=>'Teacher','admin'=>'Admin') as $value=>$label)echo '<option value="'.esc_attr($value).'"'.($recipientFilter===$value?' selected':'').'>'.esc_html($label).'</option>';
         echo '</select></label><label>Channel <select name="channel"><option value="">All</option>';
         foreach(array('email'=>'Email','whatsapp'=>'WhatsApp','sms'=>'SMS','website'=>'Portal') as $value=>$label)echo '<option value="'.esc_attr($value).'"'.($channelFilter===$value?' selected':'').'>'.esc_html($label).'</option>';
         echo '</select></label><label>Status <select name="status"><option value="">All</option><option value="enabled"'.($statusFilter==='enabled'?' selected':'').'>Enabled</option><option value="partial"'.($statusFilter==='partial'?' selected':'').'>Partially available</option><option value="disabled"'.($statusFilter==='disabled'?' selected':'').'>Disabled</option><option value="policy_disabled"'.($statusFilter==='policy_disabled'?' selected':'').'>Disabled by SMS policy</option><option value="missing_template"'.($statusFilter==='missing_template'?' selected':'').'>Missing template</option><option value="awaiting_approval"'.($statusFilter==='awaiting_approval'?' selected':'').'>Awaiting approval</option><option value="missing_provider"'.($statusFilter==='missing_provider'?' selected':'').'>Missing provider</option><option value="draft"'.($statusFilter==='draft'?' selected':'').'>Draft awaiting review</option><option value="ready"'.($statusFilter==='ready'?' selected':'').'>Ready</option><option value="no_producer"'.($statusFilter==='no_producer'?' selected':'').'>No producer yet</option></select></label><button class="button">Filter</button> <a class="button-link" href="'.esc_url(self::url(array('tab'=>'events'))).'">Reset</a></form>';
@@ -425,6 +434,56 @@ HTML;
         }
         echo '<a href="'.esc_url(admin_url('admin.php?page=dzn-system-health&component=portal')).'"><span class="dzn-badge is-ok">Portal: Healthy</span></a> ';
         echo '<span class="dzn-notif-meta">Local readiness only; provider working state is verified in Integrations.</span></div>';
+    }
+
+    /** Test external channels through the production notification transport path. */
+    private static function renderTestPanel():void{
+        $service=new NotificationTestDeliveryService();
+        $destinations=$service->destinations();
+        $history=$service->history();
+        $settings=new IntegrationSettingsService();
+        echo '<section class="dzn-notif-card" id="event-test-panel" aria-label="Test external channels" style="margin-block:18px">';
+        echo '<h3>Test external channels</h3>';
+        echo '<p class="dzn-notif-meta">Send a test through the production notification pipeline for Email, SMS and WhatsApp. A successful hand-off records provider acceptance, not mailbox or device delivery confirmation. Delivery evidence and failures appear below, and a failed or uncertain attempt can be retried.</p>';
+        if(self::canEdit()){
+            echo '<form method="post" action="'.esc_url(admin_url('admin-post.php')).'" class="dzn-notif-inline-form" style="margin-block:10px">';
+            echo '<input type="hidden" name="action" value="dzn_notification_test_save">';
+            wp_nonce_field('dzn_notification_test_save');
+            echo '<label>Test email <input type="email" name="test_email" required value="'.esc_attr((string)$destinations['email']).'"></label> ';
+            echo '<label>Test phone <input type="tel" name="test_phone" required value="'.esc_attr((string)$destinations['phone']).'"></label> ';
+            echo '<button class="button" type="submit">Save test destinations</button></form>';
+            echo '<form method="post" action="'.esc_url(admin_url('admin-post.php')).'" class="dzn-notif-actions" style="margin-block:10px">';
+            echo '<input type="hidden" name="action" value="dzn_notification_test"><input type="hidden" name="test_email" value="'.esc_attr((string)$destinations['email']).'"><input type="hidden" name="test_phone" value="'.esc_attr((string)$destinations['phone']).'">';
+            wp_nonce_field('dzn_notification_test');
+            foreach(array('email'=>'Email','sms'=>'SMS','whatsapp'=>'WhatsApp') as $channel=>$label){
+                echo '<button class="button button-primary" type="submit" name="channel" value="'.esc_attr($channel).'">Send test '.esc_html($label).'</button> ';
+            }
+            echo '</form>';
+        }else{
+            echo '<p><strong>Test email:</strong> '.esc_html((string)$destinations['email']).' · <strong>Test phone:</strong> '.esc_html((string)$destinations['phone']).'</p>';
+        }
+        $mode=(string)$settings->value('email','mode');
+        echo '<p class="dzn-notif-meta">Email sender: <code>'.esc_html((string)$settings->value('email','from_email')).'</code> · transport mode: <code>'.esc_html($mode).'</code> · <strong>Deliverability:</strong> the sending domain must publish SPF, DKIM and DMARC aligned with the From domain; SMTP gives the most control, while host mail depends on the hosting provider. Check the recipient spam folder and allowlist the sender when testing mailbox placement.</p>';
+        if($history!==array()){
+            echo '<table class="widefat striped dzn-notif-table"><thead><tr><th>Channel</th><th>Destination</th><th>Status</th><th>Attempted</th><th>Failure / evidence</th><th>Action</th></tr></thead><tbody>';
+            foreach($history as $row){
+                $status=(string)($row['status']??'failed');
+                $class=$status==='handed_off'?'is-ok':($status==='uncertain'?'is-warn':'is-locked');
+                echo '<tr><td>'.esc_html(self::channelLabel((string)($row['channel']??''))).'</td><td><code>'.esc_html((string)($row['destination']??'')).'</code></td>';
+                echo '<td><span class="dzn-badge '.esc_attr($class).'">'.esc_html(str_replace('_',' ',$status)).'</span></td>';
+                echo '<td>'.esc_html((string)($row['attempted_at']??'')).'</td><td>'.esc_html(trim((string)($row['message']??'').(($row['reason']??'')!==''?' ['.(string)$row['reason'].']':''))).'</td><td>';
+                if(self::canEdit()){
+                    echo '<form method="post" action="'.esc_url(admin_url('admin-post.php')).'" class="dzn-notif-inline-form"><input type="hidden" name="action" value="dzn_notification_test_retry"><input type="hidden" name="delivery_id" value="'.esc_attr((string)($row['id']??'')).'">';
+                    wp_nonce_field('dzn_notification_test_retry');
+                    echo '<button class="button button-small" type="submit">Retry</button></form>';
+                }
+                echo '</td></tr>';
+            }
+            echo '</tbody></table>';
+        }else{
+            echo '<p class="dzn-notif-meta">No test notifications have been sent yet.</p>';
+        }
+        echo '</section>';
     }
 
     // Legacy list renderer retained only for backwards-compatible source contracts. The visible
@@ -1295,6 +1354,52 @@ JS;
             self::flash('success','Recovery complete: '.$result['recovered'].' re-armed, '.$result['closed'].' closed.');
         }catch(\Throwable $error){self::flash('error','Recovery failed: '.$error->getMessage());}
         self::redirectBack('diagnostics');
+    }
+
+    public static function saveTestDestinations():never{
+        self::authorizeEdit();
+        check_admin_referer('dzn_notification_test_save');
+        $email=isset($_POST['test_email'])?sanitize_email(wp_unslash((string)$_POST['test_email'])):'';
+        $phone=isset($_POST['test_phone'])?sanitize_text_field(wp_unslash((string)$_POST['test_phone'])):'';
+        try{
+            $saved=(new NotificationTestDeliveryService())->saveDestinations($email,$phone);
+            self::flash('success','Test destinations saved: '.$saved['email'].' · '.$saved['phone'].'.');
+        }catch(\Throwable $error){
+            self::flash('error','Could not save test destinations: '.$error->getMessage());
+        }
+        self::redirectBack('events',array(),'test-panel');
+    }
+
+    public static function sendTestNotification():never{
+        self::authorizeEdit();
+        check_admin_referer('dzn_notification_test');
+        $channel=isset($_POST['channel'])?sanitize_key(wp_unslash((string)$_POST['channel'])):'';
+        $email=isset($_POST['test_email'])?sanitize_email(wp_unslash((string)$_POST['test_email'])):'';
+        $phone=isset($_POST['test_phone'])?sanitize_text_field(wp_unslash((string)$_POST['test_phone'])):'';
+        try{
+            $result=(new NotificationTestDeliveryService())->send($channel,$email!==''?$email:null,$phone!==''?$phone:null);
+            $status=(string)($result['status']??'failed');
+            $message=(string)($result['message']??'Test notification processed.');
+            self::flash($status==='handed_off'?'success':($status==='uncertain'?'warning':'error'),$message);
+        }catch(\Throwable $error){
+            self::flash('error','Test notification failed: '.$error->getMessage());
+        }
+        self::redirectBack('events',array(),'test-panel');
+    }
+
+    public static function retryTestNotification():never{
+        self::authorizeEdit();
+        check_admin_referer('dzn_notification_test_retry');
+        $deliveryId=isset($_POST['delivery_id'])?sanitize_key(wp_unslash((string)$_POST['delivery_id'])):'';
+        try{
+            $result=(new NotificationTestDeliveryService())->retry($deliveryId);
+            $status=(string)($result['status']??'failed');
+            $message=(string)($result['message']??'Test notification retried.');
+            self::flash($status==='handed_off'?'success':($status==='uncertain'?'warning':'error'),'Retry: '.$message);
+        }catch(\Throwable $error){
+            self::flash('error','Retry failed: '.$error->getMessage());
+        }
+        self::redirectBack('events',array(),'test-panel');
     }
 
     /** @param callable(NotificationTemplateLibrary,array):array $operation */

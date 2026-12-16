@@ -1,0 +1,198 @@
+name: RCA auto-merge
+
+# Trusted default-branch workflow. It never checks out or executes PR code;
+# it re-classifies the PR diff with the default-branch classifier and only
+# enables GitHub auto-merge for valid RCA-2 presentation-only PRs after every
+# required check is green for the exact head SHA.
+on:
+  workflow_run:
+    workflows: ["PR runtime gate"]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: read
+  checks: read
+
+concurrency:
+  group: rca-auto-merge-${{ github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  auto-merge:
+    name: Auto-merge verified RCA-2 PR
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out trusted default branch
+        uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify RCA-2, required checks and regression state
+        id: evaluate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT_PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          EVENT_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -Eeuo pipefail
+          # Verify the triggering workflow run via the API: a workflow_run
+          # event must not be trusted from event metadata alone, and matching
+          # only the workflow display name is spoofable.
+          run_json="$(gh api "repos/$REPO/actions/runs/$RUN_ID")" || { echo 'Triggering workflow run unavailable; fail closed.'; exit 1; }
+          if ! jq -e --arg repo "$REPO" --arg sha "$EVENT_HEAD_SHA" --arg run_id "$RUN_ID" '
+            .id == ($run_id|tonumber) and
+            .name == "PR runtime gate" and
+            .path == ".github/workflows/pr-runtime-gate.yml" and
+            .event == "pull_request" and
+            .status == "completed" and
+            .conclusion == "success" and
+            .head_sha == $sha and
+            .head_repository.full_name == $repo
+          ' <<<"$run_json" >/dev/null; then
+            echo 'Triggering workflow run provenance verification failed; refusing auto-merge.'
+            exit 1
+          fi
+          pr="${EVENT_PR:-}"
+          if [[ -z "$pr" ]]; then
+            pr="$(gh api "repos/$REPO/pulls?state=open&head=$REPO:$HEAD_BRANCH&per_page=100" --jq '[.[] | select(.head.sha == "'"$EVENT_HEAD_SHA"'")][0].number // empty')"
+          fi
+          if [[ ! "$pr" =~ ^[0-9]+$ ]]; then
+            echo 'No open pull request associated with this workflow run; skipping.'
+            echo "eligible=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          pr_json="$(gh api "repos/$REPO/pulls/$pr")"
+          state="$(jq -r '.state' <<<"$pr_json")"
+          draft="$(jq -r '.draft' <<<"$pr_json")"
+          base_ref="$(jq -r '.base.ref' <<<"$pr_json")"
+          base_sha="$(jq -r '.base.sha' <<<"$pr_json")"
+          head_sha="$(jq -r '.head.sha' <<<"$pr_json")"
+          head_branch="$(jq -r '.head.ref' <<<"$pr_json")"
+          merged="$(jq -r '.merged' <<<"$pr_json")"
+          if [[ "$state" != open || "$draft" != false || "$base_ref" != main || "$merged" != false || "$head_sha" != "$EVENT_HEAD_SHA" || "$head_branch" != "$HEAD_BRANCH" ]]; then
+            echo 'PR is not an open, non-draft PR targeting main matching the triggering run; skipping.'
+            echo "eligible=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch --no-tags origin main
+          current_main="$(git rev-parse origin/main)"
+          if [[ "$base_sha" != "$current_main" ]]; then
+            echo "Main advanced past the PR base ($base_sha != $current_main); not enabling auto-merge."
+            echo "eligible=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch --no-tags origin "+refs/heads/$head_branch:refs/remotes/pr-head"
+          fetched_head="$(git rev-parse refs/remotes/pr-head)"
+          if [[ "$fetched_head" != "$head_sha" || "$head_sha" != "$EVENT_HEAD_SHA" ]]; then
+            echo 'PR head moved while evaluating; a new gate run will re-evaluate.'
+            echo "eligible=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git cat-file -e "$base_sha^{commit}" 2>/dev/null || { echo 'PR base commit unavailable; fail closed.'; exit 1; }
+          git cat-file -e "$head_sha^{commit}" 2>/dev/null || { echo 'PR head commit unavailable; fail closed.'; exit 1; }
+          merge_base="$(git merge-base "$base_sha" "$head_sha" 2>/dev/null || true)"
+          [[ "$merge_base" =~ ^[0-9a-f]{40}$ ]] || { echo 'PR merge base unavailable; fail closed.'; exit 1; }
+          # Re-classify the complete PR range (merge-base..head) with the
+          # trusted default-branch classifier. Labels, PR text, agent
+          # declarations and commit structure are never considered.
+          classifier_out="$(bash deployment/qa/rca-classifier.sh "$merge_base" "$head_sha" 2>&1)" || {
+            echo "Trusted classifier failed; refusing auto-merge (RCA-3 fail closed)."
+            echo "eligible=false" >> "$GITHUB_OUTPUT"
+            exit 1
+          }
+          printf '%s\n' "$classifier_out"
+          if [[ "$(grep -c '^RCA=' <<<"$classifier_out" || true)" != 1 ]]; then
+            echo 'Classifier emitted an ambiguous RCA result; refusing auto-merge.'
+            echo "eligible=false" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          rca="$(sed -n 's/^RCA=//p' <<<"$classifier_out")"
+          if [[ "$rca" != RCA-2 ]]; then
+            echo "Classification is ${rca:-unknown}; auto-merge is only permitted for RCA-2 (RCA=RCA-2)."
+            echo "eligible=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Every ruleset required status check must be green for the exact PR
+          # head SHA. Skipped, pending, neutral or failed checks are not a pass.
+          required_status_checks=(
+            'PHP source contracts'
+            'Stripe runtime E2E'
+            'Post-intro runtime lifecycle'
+            'OAuth scope MariaDB regression'
+            'Booking stress runtime and fairness'
+            'RCA trusted guard'
+          )
+          checks="$(gh api --paginate "repos/$REPO/commits/$head_sha/check-runs?per_page=100" --jq '.check_runs[] | [.name,.status,(.conclusion // ""),(.app.id // 0)] | @tsv')" || { echo 'Check runs API unavailable; fail closed.'; exit 1; }
+          for required in "${required_status_checks[@]}"; do
+            # Require the GitHub Actions app id 15368; no other app may spoof a
+            # required check status.
+            if ! grep -Fqx "${required}"$'\tcompleted'$'\tsuccess'$'\t15368' <<<"$checks"; then
+              echo "Required check not green for $head_sha: $required"
+              echo "eligible=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          # Block fast-track merges while the latest completed scheduled
+          # comprehensive regression on main is not successful. An API error
+          # or unexpected workflow metadata fails closed, never treated as
+          # "no runs yet".
+          reg_json="$(gh api "repos/$REPO/actions/workflows/scheduled-regression.yml/runs?branch=main&status=completed&per_page=1")" || { echo 'Scheduled regression API unavailable; fail closed.'; exit 1; }
+          reg_count="$(jq -r '.workflow_runs | length' <<<"$reg_json")"
+          regression_conclusion=""
+          if [[ "$reg_count" != 0 ]]; then
+            reg_path="$(jq -r '.workflow_runs[0].path // ""' <<<"$reg_json")"
+            reg_branch="$(jq -r '.workflow_runs[0].head_branch // ""' <<<"$reg_json")"
+            regression_conclusion="$(jq -r '.workflow_runs[0].conclusion // ""' <<<"$reg_json")"
+            if [[ "$reg_path" != ".github/workflows/scheduled-regression.yml" || "$reg_branch" != main ]]; then
+              echo 'Scheduled regression run metadata mismatch; fail closed.'
+              exit 1
+            fi
+            if [[ -z "$regression_conclusion" || "$regression_conclusion" != success ]]; then
+              echo "Latest completed scheduled comprehensive regression is ${regression_conclusion:-unknown}; blocking fast-track merge."
+              gh pr comment "$pr" --body "RCA auto-merge paused: the latest completed scheduled comprehensive regression has status \`${regression_conclusion:-unknown}\`. Resolve the regression failure before fast-track merging." || true
+              echo "eligible=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "PR number: $pr"
+          echo "Head SHA: $head_sha"
+          echo "Classification: RCA-2"
+          echo "Required checks: green for exact head SHA"
+          echo "Scheduled regression state: ${regression_conclusion:-no completed run yet}"
+          echo "eligible=true" >> "$GITHUB_OUTPUT"
+          echo "pr=$pr" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
+
+      - name: Enable GitHub auto-merge for exact head SHA
+        if: steps.evaluate.outputs.eligible == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ steps.evaluate.outputs.pr }}
+          HEAD_SHA: ${{ steps.evaluate.outputs.head_sha }}
+        run: |
+          set -Eeuo pipefail
+          # GitHub will merge only after all branch-protection requirements are
+          # satisfied for this exact head SHA; never force or bypass checks.
+          gh pr merge "$PR" --repo "$REPO" --auto --merge --match-head-commit "$HEAD_SHA"
+          {
+            echo '## RCA auto-merge enabled'
+            echo ''
+            echo "- PR: #$PR"
+            echo "- Head SHA: \`$HEAD_SHA\`"
+            echo "- Classification: RCA-2 (trusted default-branch classifier)"
+            echo "- Required checks verified green for exact head SHA; GitHub will enforce strict up-to-date and all protections before merge."
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -107,6 +107,17 @@ booking_js_sha="$(sha256sum "$scratch/wp-content/themes/delnavazan-theme/assets/
 git fetch --no-tags origin main
 [[ "$(git rev-parse origin/main)" == "$2" ]] || fail 'origin/main moved while the deployment package was being prepared'
 
+# Optional immutable release artifact directory (used by the guarded deploy
+# workflow): preserve the exact verified bytes, checksum, and manifest so a
+# release is reproducible and auditable independently of the host backup.
+if [[ -n "${DZN_RELEASE_ARTIFACT_DIR:-}" ]]; then
+  [[ "$DZN_RELEASE_ARTIFACT_DIR" =~ ^/[A-Za-z0-9._/-]+$ ]] || fail 'release artifact directory must be an absolute safe path'
+  install -d -m 700 "$DZN_RELEASE_ARTIFACT_DIR"
+  cp "$scratch/deploy.tar.gz" "$DZN_RELEASE_ARTIFACT_DIR/delnavazan-release-$2.tar.gz"
+  printf '%s  delnavazan-release-%s.tar.gz\n' "$archive_sha" "$2" > "$DZN_RELEASE_ARTIFACT_DIR/SHA256SUMS"
+  printf '{"sha":"%s","build":"%s","schema":"%s","version":"%s","archive_sha256":"%s","theme_style_sha256":"%s"}\n' "$2" "$build" "$schema" "$version" "$archive_sha" "$theme_sha" > "$DZN_RELEASE_ARTIFACT_DIR/release-manifest.json"
+fi
+
 readonly ssh_target="${PRODUCTION_SSH_USER}@${PRODUCTION_HOST}"
 readonly upload=".dzn-production-deploy-${2}.tar.gz"
 scp "$scratch/deploy.tar.gz" "$ssh_target:$upload"
@@ -193,7 +204,7 @@ live_plugin="$(cat "$plugin/delnavazan-platform.php")"
 live_version="$(sed -n "s/.*DZN_PLATFORM_VERSION', '\([^']*\)'.*/\1/p" <<<"$live_plugin")"
 live_build="$(sed -n "s/.*DZN_PLATFORM_BUILD_ID', '\([^']*\)'.*/\1/p" <<<"$live_plugin")"
 [[ -n "$live_version" && -n "$live_build" ]] || { echo 'FAIL current Platform identity is unavailable' >&2; exit 1; }
-before="$(wp --path="$root" --skip-plugins --skip-themes eval 'echo json_encode(["schema" => (string) get_option("dzn_platform_schema_version", "not-installed"), "plugin_active" => in_array("delnavazan-platform/delnavazan-platform.php", (array) get_option("active_plugins", []), true), "stylesheet" => get_option("stylesheet")]);')"
+before="$(wp --path="$root" --skip-plugins --skip-themes eval 'echo json_encode(["schema" => (string) get_option("dzn_platform_schema_version", "not-installed"), "migrations" => array_values((array) get_option("dzn_platform_completed_migrations", [])), "plugin_active" => in_array("delnavazan-platform/delnavazan-platform.php", (array) get_option("active_plugins", []), true), "stylesheet" => get_option("stylesheet")]);')"
 [[ "$(php -r '$s=json_decode($argv[1],true); echo ($s["plugin_active"]??false)?"active":"inactive";' "$before")" == active ]] || { echo 'FAIL Platform plugin is not active' >&2; exit 1; }
 [[ "$(php -r '$s=json_decode($argv[1],true); echo $s["stylesheet"]??"";' "$before")" == delnavazan-theme ]] || { echo 'FAIL active theme is not delnavazan-theme' >&2; exit 1; }
 [[ -f "$upload" && "$(sha256sum "$upload" | awk '{print $1}')" == "$expected_archive_sha" ]] || { echo 'FAIL uploaded package checksum mismatch' >&2; exit 1; }
@@ -216,6 +227,14 @@ theme_device="$(stat -c '%d' "$(dirname "$theme")")"
 stage_device="$(stat -c '%d' "$staged")"
 [[ "$plugin_device" == "$theme_device" && "$plugin_device" == "$stage_device" ]] || { rm -rf "$staged"; echo 'FAIL staged package and live app paths must share a filesystem for atomic installation' >&2; exit 1; }
 install -d -m 700 "$backup_root"
+# Host-level deployment lock: fail closed rather than allowing two overlapping
+# deployments to replace the live directories or write backups concurrently.
+deployment_lock="$backup_root/.deployment.lock"
+if ! mkdir -m 700 "$deployment_lock" 2>/dev/null; then
+  echo "FAIL another production deployment holds the host lock: $deployment_lock" >&2
+  exit 1
+fi
+trap 'rmdir "$deployment_lock" 2>/dev/null || true' EXIT
 # Free the oldest preflight application archive before creating this run's
 # backup, so a nearly-full disk does not turn a routine deploy into a failure.
 prune_deploy_backups || echo 'WARN pre-deploy backup retention pass failed; continuing' >&2
@@ -258,6 +277,7 @@ on_exit(){
     fi
   fi
   rm -rf "$staged" || echo 'WARN could not remove staged package directory' >&2
+  rmdir "$deployment_lock" 2>/dev/null || true
   exit "$result"
 }
 trap on_exit EXIT
@@ -293,12 +313,13 @@ done
 # Force WordPress through the Platform's canonical Migrator. This call is
 # idempotent and fails the deployment if migration or its verifier throws.
 if ! wp --path="$root" eval '\Delnavazan\Platform\Core\Infrastructure\Migration\Migrator::maybe_upgrade();'; then
-  printf '%s\n' "{\"status\":\"migration_failed\",\"sha\":\"$sha\",\"backup\":\"$backup\",\"database_restore\":\"manual operator decision required\"}" > "$backup/failure.json"
+  printf '%s\n' "{\"status\":\"migration_failed\",\"sha\":\"$sha\",\"backup\":\"$backup\",\"db_compatibility\":\"unknown\",\"database_restore\":\"manual operator decision required\"}" > "$backup/failure.json"
   echo "FAIL migration failed; maintenance mode remains on; application-file rollback will run; DB backup and state: $backup" >&2
   exit 1
 fi
 
-after="$(wp --path="$root" eval 'echo json_encode(["schema" => (string) get_option("dzn_platform_schema_version", "not-installed"), "version" => DZN_PLATFORM_VERSION, "build" => DZN_PLATFORM_BUILD_ID, "plugin_active" => in_array("delnavazan-platform/delnavazan-platform.php", (array) get_option("active_plugins", []), true), "stylesheet" => get_option("stylesheet")]);')"
+after="$(wp --path="$root" eval 'echo json_encode(["schema" => (string) get_option("dzn_platform_schema_version", "not-installed"), "migrations" => array_values((array) get_option("dzn_platform_completed_migrations", [])), "version" => DZN_PLATFORM_VERSION, "build" => DZN_PLATFORM_BUILD_ID, "plugin_active" => in_array("delnavazan-platform/delnavazan-platform.php", (array) get_option("active_plugins", []), true), "stylesheet" => get_option("stylesheet")]);')"
+db_compatibility="$(php -r '$b=json_decode($argv[1],true); $a=json_decode($argv[2],true); $unchanged=(($b["schema"]??"")===($a["schema"]??"")) && (($b["migrations"]??[])==($a["migrations"]??[])); echo $unchanged ? "unchanged" : "migrated";' "$before" "$after")"
 installed_theme_sha="$(sha256sum "$theme/style.css" | awk '{print $1}')"
 installed_theme_css_sha="$(sha256sum "$theme/assets/css/theme.css" | awk '{print $1}')"
 installed_booking_css_sha="$(sha256sum "$theme/assets/css/booking.css" | awk '{print $1}')"
@@ -309,10 +330,19 @@ if ! php -r '$s=json_decode($argv[1],true); exit(($s["schema"]??"")===$argv[2]&&
   echo "FAIL post-deploy identity/schema verification failed; maintenance mode remains on; application-file rollback will run; file backup: $backup" >&2
   exit 1
 fi
-printf '%s\n' "{\"target\":\"https://delnavazan.com\",\"sha\":\"$sha\",\"archive_sha256\":\"$expected_archive_sha\",\"theme_style_sha256\":\"$expected_theme_sha\",\"declared_source_build\":\"$declared_build\",\"before\":$before,\"after\":$after,\"backup\":\"$backup\",\"status\":\"deployed\"}" > "$backup/deployment.json"
+# Invalidate WordPress caches now that the new build and schema are verified.
+wp --path="$root" --skip-plugins --skip-themes cache flush >/dev/null 2>&1 || echo 'WARN WordPress cache flush failed after deploy; versioned build identity still invalidates application caches' >&2
+printf '%s\n' "{\"target\":\"https://delnavazan.com\",\"sha\":\"$sha\",\"build\":\"$build\",\"archive_sha256\":\"$expected_archive_sha\",\"theme_style_sha256\":\"$expected_theme_sha\",\"declared_source_build\":\"$declared_build\",\"before\":$before,\"after\":$after,\"backup\":\"$backup\",\"db_compatibility\":\"$db_compatibility\",\"previous_release_backup\":\"$backup/application-files.tar.gz\",\"status\":\"deployed\"}" > "$backup/deployment.json"
 deployment_committed=1
+# Deployment audit history: append-only JSONL outside public_html. The newest
+# complete backup remains the previous release rollback point; the immutable
+# release package artifact is retained by the deployment workflow.
+history_record="$(printf '{\"recorded_at\":\"%s\",\"sha\":\"%s\",\"build\":\"%s\",\"schema\":\"%s\",\"status\":\"deployed\",\"db_compatibility\":\"%s\",\"backup\":\"%s\"}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$sha" "$build" "$expected_schema" "$db_compatibility" "$backup")"
+printf '%s\n' "$history_record" >> "$backup_root/deployment-history.jsonl"
+chmod 600 "$backup_root/deployment-history.jsonl" 2>/dev/null || true
 prune_deploy_backups || echo 'WARN post-deploy backup retention pass failed; inspect the backup directory' >&2
 wp --path="$root" maintenance-mode deactivate >/dev/null; maintenance=0
 rm -rf "$plugin_previous" "$theme_previous" || echo 'WARN prior app directories remain beside the live paths' >&2
+rmdir "$deployment_lock" 2>/dev/null || true
 cat "$backup/deployment.json"
 REMOTE

@@ -587,6 +587,25 @@ $assert(!str_contains($migrator, "'state','conflict_detail','rule_version'"), 'c
 // opaque generic sentence that hid the real blocker on the post-intro automation page.
 $assert(str_contains($preparation, 'get_class($error)') && str_contains($preparation, 'mb_substr($detail, 0, 480)'), 'a non-code preparation failure must surface the exception class and message, not a generic redaction');
 
+// 20b. A residual preparation whose booking request or outcome was deleted is orphan storage,
+// never an actionable exception. Every attention/recent read resolves both source rows so the
+// UI can never label it with a synthetic "Request N / Learner" row.
+$assert(
+    str_contains($repository, 'private function livePreparationJoinSql')
+    && str_contains($repository, 'INNER JOIN {$this->p}booking_requests r ON r.id={$alias}.booking_request_id')
+    && str_contains($repository, 'INNER JOIN {$this->p}booking_request_intro_outcomes o ON o.id={$alias}.outcome_id'),
+    'attention reads must require a live booking request and intro outcome'
+);
+foreach (array('recentPreparations', 'exceptionPreparations', 'conflictedPreparations', 'failedJobs', 'paidPreparationsWithoutActivationJob') as $liveMethod) {
+    $liveStart = strpos($repository, 'public function ' . $liveMethod . '(');
+    $liveNext = is_int($liveStart) ? strpos($repository, 'public function ', $liveStart + 1) : false;
+    $liveBody = is_int($liveStart) ? substr($repository, $liveStart, is_int($liveNext) ? $liveNext - $liveStart : strlen($repository)) : '';
+    $assert(
+        $liveBody !== '' && str_contains($liveBody, "livePreparationJoinSql('p')"),
+        'the live preparation source guard must remain in ' . $liveMethod
+    );
+}
+
 // 21. The recovery attempt history is append-only and read through one repository.
 $contains($repository, array(
     'public function insertRecoveryAttempt(array $data): void',

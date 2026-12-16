@@ -155,11 +155,25 @@ final class PostIntroRepository {
         return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}post_intro_preparations WHERE enrolment_id=%d ORDER BY id DESC LIMIT 1", $enrolmentId));
     }
 
+    /**
+     * A preparation must still resolve to its booking request and recorded outcome.
+     * Deletion of that source graph leaves a historical automation row with no
+     * reference or learner; it is residual storage, never operator work.
+     */
+    private function livePreparationJoinSql(string $alias = 'p'): string {
+        return "INNER JOIN {$this->p}booking_requests r ON r.id={$alias}.booking_request_id
+               INNER JOIN {$this->p}booking_request_intro_outcomes o ON o.id={$alias}.outcome_id";
+    }
+
     /** @return list<object> */
     public function recentPreparations(int $limit = 25): array {
         global $wpdb;
         $limit = max(1, min(100, $limit));
-        return $wpdb->get_results("SELECT * FROM {$this->p}post_intro_preparations ORDER BY id DESC LIMIT {$limit}") ?: array();
+        return $wpdb->get_results(
+            "SELECT p.* FROM {$this->p}post_intro_preparations p
+             {$this->livePreparationJoinSql('p')}
+             ORDER BY p.id DESC LIMIT {$limit}"
+        ) ?: array();
     }
 
     public function purchaseForOffer(int $offerId): ?object {
@@ -251,7 +265,7 @@ final class PostIntroRepository {
                     COALESCE(NULLIF(s.full_name,''),'Learner') learner_name,
                     e.reference_code enrolment_reference
                FROM {$this->p}post_intro_preparations p
-               LEFT JOIN {$this->p}booking_requests r ON r.id=p.booking_request_id
+               {$this->livePreparationJoinSql('p')}
                LEFT JOIN {$this->p}booking_request_contact_snapshots s ON s.booking_request_id=r.id AND s.snapshot_sequence=1
                LEFT JOIN {$this->p}enrolments e ON e.id=p.enrolment_id
               WHERE p.state='exception'
@@ -282,7 +296,7 @@ final class PostIntroRepository {
                FROM {$this->p}post_intro_preparations p
                INNER JOIN {$this->p}canonical_continuation_reservations res
                  ON res.continuation_case_id=p.continuation_case_id AND res.state='conflicted'
-               LEFT JOIN {$this->p}booking_requests r ON r.id=p.booking_request_id
+               {$this->livePreparationJoinSql('p')}
                LEFT JOIN {$this->p}booking_request_contact_snapshots s ON s.booking_request_id=r.id AND s.snapshot_sequence=1
                LEFT JOIN {$this->p}enrolments e ON e.id=p.enrolment_id
               WHERE p.state IN ('prepared','checkout_pending','payment_received')
@@ -406,7 +420,7 @@ final class PostIntroRepository {
                     e.reference_code enrolment_reference
                FROM {$this->p}post_intro_activation_jobs j
                INNER JOIN {$this->p}post_intro_preparations p ON p.id=j.preparation_id
-               LEFT JOIN {$this->p}booking_requests r ON r.id=p.booking_request_id
+               {$this->livePreparationJoinSql('p')}
                LEFT JOIN {$this->p}booking_request_contact_snapshots s ON s.booking_request_id=r.id AND s.snapshot_sequence=1
                LEFT JOIN {$this->p}enrolments e ON e.id=p.enrolment_id
               WHERE j.id=(SELECT MAX(latest.id) FROM {$this->p}post_intro_activation_jobs latest WHERE latest.preparation_id=j.preparation_id)
@@ -436,7 +450,7 @@ final class PostIntroRepository {
                     COALESCE(NULLIF(s.full_name,''),'Learner') learner_name,
                     e.reference_code enrolment_reference
                FROM {$this->p}post_intro_preparations p
-               LEFT JOIN {$this->p}booking_requests r ON r.id=p.booking_request_id
+               {$this->livePreparationJoinSql('p')}
                LEFT JOIN {$this->p}booking_request_contact_snapshots s ON s.booking_request_id=r.id AND s.snapshot_sequence=1
                LEFT JOIN {$this->p}enrolments e ON e.id=p.enrolment_id
               WHERE p.state='payment_received'

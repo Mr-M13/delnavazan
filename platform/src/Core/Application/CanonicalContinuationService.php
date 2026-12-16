@@ -758,7 +758,7 @@ final class CanonicalContinuationService {
             $command=$this->repository->command($digest);
             if($command!==null)return $this->replay($command,$payload,'move_first_regular_slot');
             $intro=$this->hydrateIntro($introLessonId,true);
-            $case=$this->existingCase($introLessonId);
+            $case=$this->existingCase($introLessonId,true);
             if(!$case)throw new \InvalidArgumentException('continuation_case_missing');
             if((string)$case->current_decision!==CanonicalContinuationRule::DECISION_CONTINUE)throw new \InvalidArgumentException('continuation_not_active');
             $slot=$this->repository->slotAuthorityForIntro($introLessonId,true);

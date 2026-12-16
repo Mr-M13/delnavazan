@@ -2730,9 +2730,16 @@ final class Migrator {
 		foreach ( array( array('workflow_active','workflow_id','active_slot'), array('intent_active','intent_key','intent_active_slot') ) as $slot ) if ( ! self::has_index_columns( $p.'notification_workflow_versions', $slot[0], true, array($slot[1],$slot[2]) ) ) throw new \RuntimeException('Migration verification failed: notification routing slot '.$slot[0]);
 		// The S-owned tables are exactly the eighteen declared ones; migration 077 additionally owns the
 		// two manual-send tables, whitelisted here so 032 never rejects them as unexpected storage.
+		// Migration 103 additionally owns the six rule-engine tables on the same terms.
 		$owned = array(); foreach ( array_keys( $spec ) as $declared ) $owned[ $p . $declared ] = true;
 		$owned[ $p . 'notification_manual_send_batches' ] = true;
 		$owned[ $p . 'notification_manual_send_recipients' ] = true;
+		$owned[ $p . 'notification_rule_definitions' ] = true;
+		$owned[ $p . 'notification_rule_versions' ] = true;
+		$owned[ $p . 'notification_rule_events' ] = true;
+		$owned[ $p . 'notification_rule_deliveries' ] = true;
+		$owned[ $p . 'notification_rule_attempts' ] = true;
+		$owned[ $p . 'notification_rule_logs' ] = true;
 		foreach ( (array) $wpdb->get_col( $wpdb->prepare( 'SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE %s', $p . 'notification%' ) ) as $existing ) {
 			$existing = (string) $existing;
 			if ( ! isset( $owned[ $existing ] ) ) throw new \RuntimeException('Migration verification failed: unexpected notification storage '.$existing);

@@ -39,6 +39,7 @@ if ($lessonId < 1 || $versionId < 1 || $lockedFile === '' || $startedFile === ''
 }
 
 wp_set_current_user(1);
+$at = gmdate('Y-m-d H:i:s');
 $repository = new CanonicalLessonScheduleRepository();
 $repository->begin();
 try {
@@ -47,13 +48,13 @@ try {
         'reason_code' => 'class_cancelled',
         'evidence_channel' => 'staff_record',
         'evidence_reference' => $reference,
-        'evidence_at' => gmdate('Y-m-d H:i:s'),
+        'evidence_at' => $at,
     ), $key . ':release');
     (new CanonicalLessonAuthorityService())->cancelWithinTransaction($lessonId, 'authorised', array(
         'reason_code' => 'teacher_cancelled',
         'evidence_channel' => 'staff_record',
         'evidence_reference' => $reference,
-        'evidence_at' => gmdate('Y-m-d H:i:s'),
+        'evidence_at' => $at,
     ), $key);
 
     // The locks are held and the cancellation writes are in the open transaction. The parent now

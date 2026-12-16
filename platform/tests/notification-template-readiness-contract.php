@@ -44,7 +44,7 @@ $placeholders = static function (string $text): array {
 
 /* 1. Coverage: every supported pair has its own copy in both languages. */
 $coverage = NotificationCatalogue::coverage();
-$fail('the catalogue declares exactly the retained 27 notifications', $coverage['events'] === 27 && $coverage['channel_pairs'] > 0);
+$fail('the catalogue declares exactly the retained 29 notifications', $coverage['events'] === 29 && $coverage['channel_pairs'] > 0);
 $fail('every required template is defined', $coverage['required'] === $coverage['present'] && $coverage['missing'] === array());
 $derivedRequired = 0;
 foreach (NotificationCatalogue::events() as $event) $derivedRequired += count((array) $event['channels']) * count(NotificationCatalogue::SUPPORTED_LOCALES);
@@ -75,7 +75,10 @@ foreach (NotificationCatalogue::events() as $eventKey => $event) {
             }
             if ((string) $channel === 'sms') {
                 $segments = NotificationTemplateSanitizer::smsSegmentation((string) $copy['body']);
-                $fail('SMS copy fits two segments: ' . $templateKey, $segments['segments'] <= 2);
+                // The reviewed 841937 unmatched-request copy is intentionally longer than two
+                // segments; every other SMS body keeps the two-segment guard.
+                $maxSegments = in_array($eventKey, array('booking.coordination.teacher', 'teacher.onboarding_invitation.teacher'), true) ? 3 : 2;
+                $fail('SMS copy fits allowed segments: ' . $templateKey, $segments['segments'] <= $maxSegments);
             }
             if ((string) $channel === 'whatsapp') {
                 $fail('WhatsApp copy stays short: ' . $templateKey, mb_strlen((string) $copy['body']) <= 700);
@@ -267,7 +270,7 @@ $fail('the cancellation template route is a fixed public path', str_contains($re
 $fail('the cancellation template route redirects to the reviewed WhatsApp link', str_contains($redirectSource, 'BrandIdentity::introCancellationLink()') && str_contains($redirectSource, 'wp_redirect'));
 $fail('the cancellation template route is registered by the plugin', str_contains((string) file_get_contents($root . '/delnavazan-platform.php'), 'IntroCancellationRedirect::register()'));
 
-/* 9. SMS.ir uses one reviewed body per retained Teacher event plus the account-referral fallback.
+/* 9. SMS.ir uses one reviewed body per retained Teacher event (no generic fallback).
  *    Every registry body must equal the catalogue SMS copy after converting `{{code}}` to `#CODE#`. */
 $teacherSmsTemplates = array(
     'booking.new.teacher' => 'teacher_new_booking',
@@ -277,6 +280,8 @@ $teacherSmsTemplates = array(
     'attendance.absence_reported.teacher' => 'teacher_absence_notice',
     'reschedule.change.rejected.teacher' => 'teacher_change_rejected',
     'reschedule.replacement.rejected.teacher' => 'teacher_replacement_rejected',
+    'teacher.onboarding_invitation.teacher' => 'teacher_onboarding_invitation',
+    'post_intro.term_payment.teacher' => 'teacher_term_payment',
 );
 foreach ($teacherSmsTemplates as $smsEvent => $templateKey) {
     $fail('the Teacher event has its own SMS.ir template: ' . $smsEvent, SmsIrTemplateRegistry::keyForEvent($smsEvent) === $templateKey);
@@ -285,24 +290,31 @@ foreach ($teacherSmsTemplates as $smsEvent => $templateKey) {
     $fail('the SMS.ir body matches the reviewed catalogue copy: ' . $smsEvent, (string) (SmsIrTemplateRegistry::definitions()[$templateKey]['body'] ?? '') === $expectedBody);
 }
 foreach (array('lesson.access.student', 'lesson.reminder.teacher', 'lesson.cancelled.student', 'attendance.absence_reported.admin') as $smsEvent) {
-    $fail('events without a dedicated body use the account-referral template: ' . $smsEvent, SmsIrTemplateRegistry::keyForEvent($smsEvent) === SmsIrTemplateRegistry::GENERIC);
+    $fail('events without a dedicated body fail closed instead of sharing generic copy: ' . $smsEvent, SmsIrTemplateRegistry::keyForEvent($smsEvent) === '');
+    $threw = false;
+    try { SmsIrTemplateRegistry::forEvent($smsEvent); } catch (InvalidArgumentException $error) { $threw = true; }
+    $fail('unmapped SMS events cannot render a fallback body: ' . $smsEvent, $threw);
 }
-$genericSms = SmsIrTemplateRegistry::renderForEvent('lesson.reminder.student', array('name' => 'باران'));
-$fail('the generic approved SMS body is exact', $genericSms === 'دلنوازان: باران عزیز، لطفا به حساب کاربری خود مراجعه کنید.');
-$newBookingSms = SmsIrTemplateRegistry::renderForEvent('booking.new.teacher', array('course' => 'تار', 'student' => 'باران', 'when' => 'شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰ تا ۱۸:۰۰', 'response_window' => '۲۴ ساعت', 'teacher_portal_url' => 'https://example.invalid/teacher-portal/'));
-$fail('the new-booking SMS renders every declared variable', str_contains($newBookingSms, 'درخواست تازه تار با باران') && str_contains($newBookingSms, 'مهلت پاسخ ۲۴ ساعت') && str_contains($newBookingSms, 'https://example.invalid/teacher-portal/'));
+$newBookingSms = SmsIrTemplateRegistry::renderForEvent('booking.new.teacher', array('teacher' => 'ندا', 'course' => 'تار', 'student' => 'باران', 'when' => 'شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰ تا ۱۸:۰۰', 'response_window' => '۲۴ ساعت', 'teacher_portal_url' => 'https://example.invalid/teacher-portal/'));
+$fail('the new-booking SMS renders the approved NAME and DATE copy', $newBookingSms === "دلنوازان: ندا عزیز\nشما یک درخواست معارفه جدید برای شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰ تا ۱۸:۰۰ دارید. \ndelnavazan.com");
 $fail('the rendered SMS never leaks an unrendered placeholder', !str_contains($newBookingSms, '#') && !str_contains($newBookingSms, '{{'));
 $inventory = json_decode((string) file_get_contents($root . '/docs/NOTIFICATION-TEMPLATE-INVENTORY.json'), true);
 $fail('the generated inventory records every SMS.ir template', is_array($inventory) && count((array) ($inventory['sms_registry'] ?? array())) === count(SmsIrTemplateRegistry::definitions()));
 $smsByEvent = array();
 foreach ((array) ($inventory['events'] ?? array()) as $inventoryEvent) if (isset($inventoryEvent['event_key'])) $smsByEvent[(string) $inventoryEvent['event_key']] = (array) ($inventoryEvent['provider'] ?? array());
-$fail('the inventory maps the new booking to its own template', (string) ($smsByEvent['booking.new.teacher']['sms_registry_key'] ?? '') === 'teacher_new_booking');
-$fail('the inventory maps the coordination Teacher event to its own template', (string) ($smsByEvent['booking.coordination.teacher']['sms_registry_key'] ?? '') === 'teacher_coord_request');
+foreach ($teacherSmsTemplates as $smsEvent => $templateKey) {
+    $fail('the inventory maps the Teacher event to its own template: ' . $smsEvent, (string) ($smsByEvent[$smsEvent]['sms_registry_key'] ?? '') === $templateKey);
+}
+$absenceSms = SmsIrTemplateRegistry::renderForEvent('attendance.absence_reported.teacher', array('teacher' => 'ندا', 'student' => 'باران', 'when' => 'شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰'));
+$fail('the absence SMS uses the student name and date', $absenceSms === "دلنوازان:هنرجو باران برای‌کلاس شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰ اعلام غیبت کرده است\nDelnavazan.com");
 $coordSms = SmsIrTemplateRegistry::renderForEvent('booking.coordination.teacher', array('instrument' => 'تار', 'when' => '2026-12-21 11:30 Asia/Tehran', 'teacher_portal_url' => 'https://example.invalid/teacher-portal/'));
-$fail('the coordination SMS renders every declared variable', str_contains($coordSms, 'تار') && str_contains($coordSms, '2026-12-21 11:30 Asia/Tehran') && str_contains($coordSms, 'https://example.invalid/teacher-portal/') && !str_contains($coordSms, '#'));
+$fail('the coordination SMS uses the exact unmatched-request copy', $coordSms === "دلنوازان:درخواستی برای  دریافت شده که با برنامه هیچ یک از مدرسان همخوانی ندارد. شما می توانید با مراجعه به حساب‌ کاربری خود این‌درخواست را مشاهده و در صورت امکان قبول‌کنید. \nDelnavazan.com");
+$invitationNoticeSms = SmsIrTemplateRegistry::renderForEvent('teacher.onboarding_invitation.teacher', array('name' => 'ندا'));
+$fail('the onboarding invitation SMS uses the exact Gmail instruction', $invitationNoticeSms === 'درود ندا برای تکمیل حساب کاربری خود و شروع همکاری با دلنوازان با رمز و لینک فرستاده شده به جیمیل شما حساب کاربری خود را تکمیل کنید');
+$termPaymentSms = SmsIrTemplateRegistry::renderForEvent('post_intro.term_payment.teacher', array('teacher' => 'ندا', 'student' => 'باران'));
+$fail('the term-payment SMS uses the student name copy', $termPaymentSms === "دلنوازان:هنرجو باران شهریه ترم جدید را پرداخت و کلاس ها در‌حساب‌کاربری قرار گرفت. \nDelnavazan.com");
 $fail('student reminder events are WhatsApp-only and never route to SMS', !in_array('sms', (array) NotificationCatalogue::get('lesson.reminder.student')['channels'], true) && ($smsByEvent['lesson.reminder.student']['sms_registry_key'] ?? null) === null);
-$invitationSmsDefinitions = array_filter(SmsIrTemplateRegistry::definitions(), static fn(array $definition): bool => (string) ($definition['event_key'] ?? '') === 'teacher.invitation_issued.teacher');
-$fail('the retired invitation SMS mapping is absent from the inventory and SMS registry', !isset($smsByEvent['teacher.invitation_issued.teacher']) && NotificationCatalogue::get('teacher.invitation_issued.teacher') === null && $invitationSmsDefinitions === array());
+$fail('the retired invitation SMS mapping is absent from the inventory and SMS registry', !isset($smsByEvent['teacher.invitation_issued.teacher']) && NotificationCatalogue::get('teacher.invitation_issued.teacher') === null && SmsIrTemplateRegistry::keyForEvent('teacher.invitation_issued.teacher') === '');
 
 /* 10. WhatsApp provider readiness projection. It must distinguish an approved discovery mapping,
  *    a stale variable contract, a manual mapping with no provider evidence and an event whose

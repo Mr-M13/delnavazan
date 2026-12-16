@@ -40,10 +40,10 @@ foreach (array('email', 'website', 'sms') as $channel) {
 }
 $faSms = (string) NotificationCatalogue::exactCopy($eventKey, 'sms', 'fa-IR')['body'];
 $enSms = (string) NotificationCatalogue::exactCopy($eventKey, 'sms', 'en')['body'];
-$fail('SMS fits two Persian segments', NotificationTemplateSanitizer::smsSegmentation($faSms)['segments'] <= 2);
-$fail('English SMS fits two segments', NotificationTemplateSanitizer::smsSegmentation($enSms)['segments'] <= 2);
+$fail('Persian SMS fits the approved three-segment copy', NotificationTemplateSanitizer::smsSegmentation($faSms)['segments'] <= 3);
+$fail('English SMS fits three segments', NotificationTemplateSanitizer::smsSegmentation($enSms)['segments'] <= 3);
 $fail('Persian and English SMS keep the same placeholders', preg_match_all('/\{\{([a-z0-9_]+)\}\}/', $faSms, $faVars) === preg_match_all('/\{\{([a-z0-9_]+)\}\}/', $enSms, $enVars) && array_values(array_unique($faVars[1])) === array_values(array_unique($enVars[1])));
-$expectedBody = strtr($faSms, array('{{instrument}}' => '#INSTRUMENT#', '{{when}}' => '#WHEN#', '{{teacher_portal_url}}' => '#TEACHER_PORTAL_URL#'));
+$expectedBody = $faSms;
 $fail('SMS.ir registry owns the reviewed body', SmsIrTemplateRegistry::keyForEvent($eventKey) === 'teacher_coord_request' && (string) (SmsIrTemplateRegistry::definitions()['teacher_coord_request']['body'] ?? '') === $expectedBody);
 $fail('Persian email and portal copy encourage checking the account and first come first served', str_contains((string) NotificationCatalogue::exactCopy($eventKey, 'email', 'fa-IR')['body'], 'حساب کاربری خود را بررسی کنید') && str_contains((string) NotificationCatalogue::exactCopy($eventKey, 'email', 'fa-IR')['body'], 'اولین پاسخ، اولین پذیرش') && str_contains((string) NotificationCatalogue::exactCopy($eventKey, 'website', 'fa-IR')['body'], 'اولین پاسخ، اولین پذیرش'));
 $fail('English copy encourages checking the account and first come first served', str_contains((string) NotificationCatalogue::exactCopy($eventKey, 'email', 'en')['body'], 'check your account') && str_contains((string) NotificationCatalogue::exactCopy($eventKey, 'email', 'en')['body'], 'first come, first served'));
@@ -102,7 +102,7 @@ $fail('portal, email and SMS are produced for both Teachers', count($state->port
 $fail('variables include Teacher, instrument, course, localized time and portal', ($state->portalRecords[0]['vars']['teacher'] ?? '') === 'استاد ندا' && ($state->portalRecords[0]['vars']['instrument'] ?? '') === 'تار' && ($state->portalRecords[0]['vars']['course'] ?? '') === 'کلاس آشنایی تار' && ($state->portalRecords[0]['vars']['when'] ?? '') === '2026-12-21 11:30 Asia/Tehran' && ($state->portalRecords[0]['vars']['teacher_portal_url'] ?? '') === 'https://example.invalid/teacher-portal/?teacher-view=classes');
 $fail('each Teacher gets their own timezone', ($state->portalRecords[1]['vars']['when'] ?? '') === '2026-12-21 18:00 Australia/Brisbane');
 $fail('email subject and body carry the event context', str_contains($state->email[0]['body'], 'کلاس آشنایی تار') && str_contains($state->email[0]['body'], 'استاد ندا') && str_contains($state->email[1]['body'], 'Teacher Two'));
-$fail('SMS uses the mapped event and variables', ($state->sms[0]['eventKey'] ?? '') === $eventKey && ($state->sms[0]['provider'] ?? '') === 'sms_ir' && str_contains($state->sms[0]['body'], 'تار'));
+$fail('SMS uses the mapped event and exact unmatched-request copy', ($state->sms[0]['eventKey'] ?? '') === $eventKey && ($state->sms[0]['provider'] ?? '') === 'sms_ir' && ($state->sms[0]['body'] ?? '') === $faSms);
 
 $second = $service->dispatch(9);
 $fail('a repeated dispatch is idempotent per Teacher', $second['produced'] === false && $second['notified'] === 0 && count($state->email) === 2 && count($state->sms) === 2);

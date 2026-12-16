@@ -211,6 +211,7 @@ final class PostIntroActivationService {
                     'updated_at' => $now,
                 ));
             }
+            $this->queueTermPaymentNotice($repository, $preparation, $now);
 
             // Provider projection is a projection only. All canonical Lessons and schedules are
             // already durable before this loop, so a missing Google connection or transient Google
@@ -254,6 +255,17 @@ final class PostIntroActivationService {
         // so a retry cannot switch to a different idempotency payload.
         sort($candidates, SORT_STRING);
         return $candidates[0];
+    }
+
+    private function queueTermPaymentNotice(PostIntroRepository $repository, object $preparation, string $now): void {
+        $confirmation = $repository->confirmationByBooking((int) $preparation->booking_request_id);
+        if (!$confirmation) return;
+        $repository->insertNotificationIfMissing(
+            (int) $confirmation->delivery_id,
+            (int) $confirmation->id,
+            'term_payment_teacher',
+            $now
+        );
     }
 
     private function projectCalendar(int $lessonId, int $scheduleVersionId, string $uid, int $sequence, string $evidenceAt): void {

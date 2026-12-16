@@ -2,7 +2,11 @@
 namespace Delnavazan\Platform\Core\Application;
 
 use Delnavazan\Platform\Core\Infrastructure\Repository\PrincipalInvitationRepository;
+use Delnavazan\Platform\Core\Application\IntegrationSettingsService;
+use Delnavazan\Platform\Integrations\SmsIrAdapter;
 use Delnavazan\Platform\Integrations\Notifications\DelnavazanEmailRenderer;
+use Delnavazan\Platform\Integrations\Notifications\NotificationCatalogue;
+use Delnavazan\Platform\Integrations\Notifications\PhoneNumberNormalizer;
 use Delnavazan\Platform\Integrations\Notifications\TeacherInvitationPresentation;
 
 /**
@@ -10,10 +14,11 @@ use Delnavazan\Platform\Integrations\Notifications\TeacherInvitationPresentation
  * NotificationService: the one-time secret is created only at this transport boundary.
  *
  * The email leg is primary and terminal for the invitation outbox and is the only leg that carries the
- * one-time code or the claim URL.
+ * one-time code or the claim URL. The separate SMS leg is notification-only and never contains a secret.
  */
 final class TeacherInvitationDeliveryWorker {
     public const HOOK='dzn_teacher_invitation_delivery_dispatch';
+    public const SMS_EVENT='teacher.onboarding_invitation.teacher';
 
     public static function register():void{
         add_filter('cron_schedules',array(__CLASS__,'schedules'));
@@ -58,6 +63,7 @@ final class TeacherInvitationDeliveryWorker {
             ));
             unset($message);
             $repository->finishPreparedDelivery($generationId,$sent?'delivered':'failed',$sent?null:'mail_transport_rejected');
+            self::attemptSms((int)$payload['teacher_id'],(int)$payload['invitation_id'],$generationId,$repository);
             unset($payload['secret']);
             return $sent?'accepted_by_transport':'failed';
         }catch(\Throwable $e){
@@ -65,6 +71,63 @@ final class TeacherInvitationDeliveryWorker {
             // retried, and no transport context is logged because it can be sensitive.
             try{$repository->failPreparedDelivery($generationId,'mail_transport_exception');}catch(\Throwable){try{$repository->failPendingDelivery($generationId,'delivery_preparation_failed');}catch(\Throwable){}}
             return 'failed';
+        }
+    }
+
+    private static function smsSkipReason(?string $phone,?string $countryCode,bool $smsIrConfigured):?string{
+        $phone=trim((string)$phone);
+        if($phone==='')return 'no_phone';
+        $countryCode=strtoupper(trim((string)$countryCode));
+        try{$e164=PhoneNumberNormalizer::toE164($phone,$countryCode);}catch(\Throwable){return 'invalid_number';}
+        if(!preg_match('/^\+[1-9][0-9]{7,14}$/',$e164))return 'invalid_number';
+        if(!str_starts_with($e164,'+98')&&$countryCode!=='IR')return 'non_iranian';
+        if(!$smsIrConfigured)return 'sms_ir_not_configured';
+        return null;
+    }
+
+    private static function smsBody():string{
+        try{
+            $copy=NotificationCatalogue::exactCopy(self::SMS_EVENT,'sms',NotificationCatalogue::PRIMARY_LOCALE);
+            return trim((string)($copy['body']??''));
+        }catch(\Throwable){return '';}
+    }
+
+    private static function attemptSms(int $teacherId,int $invitationId,int $generationId,PrincipalInvitationRepository $repository):void{
+        try{
+            $settings=new IntegrationSettingsService();
+            $configured=$settings->verified('sms_ir');
+            $contact=$repository->teacherContactForId($teacherId);
+            $phone=trim((string)($contact->phone??''));
+            $country=trim((string)($contact->country_code??''));
+            $skip=self::smsSkipReason($phone,$country,$configured);
+            if($skip!==null){
+                $repository->recordSmsDelivery($invitationId,$generationId,'skipped',$skip);
+                return;
+            }
+            $body=self::smsBody();
+            if($body===''){
+                $repository->recordSmsDelivery($invitationId,$generationId,'skipped','notification_copy_missing');
+                return;
+            }
+            $to=PhoneNumberNormalizer::toE164($phone,$country);
+            $result=(new SmsIrAdapter($settings))->sendBookingNotification(
+                $to,
+                $generationId,
+                '',
+                self::SMS_EVENT,
+                array('name'=>(string)($contact->teacher_name??''))
+            );
+            if(!empty($result['acknowledged'])){
+                $repository->recordSmsDelivery($invitationId,$generationId,'accepted');
+            }elseif(!empty($result['permanent_failure'])){
+                $repository->recordSmsDelivery($invitationId,$generationId,'refused',(string)$result['permanent_failure']);
+            }elseif((string)($result['reason']??'')==='sms_ir_not_configured'){
+                $repository->recordSmsDelivery($invitationId,$generationId,'skipped','sms_ir_not_configured');
+            }else{
+                $repository->recordSmsDelivery($invitationId,$generationId,'failed',(string)($result['reason']??'sms_send_failed'));
+            }
+        }catch(\Throwable){
+            try{$repository->recordSmsDelivery($invitationId,$generationId,'failed','sms_transport_exception');}catch(\Throwable){}
         }
     }
 }

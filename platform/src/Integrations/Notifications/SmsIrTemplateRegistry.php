@@ -7,7 +7,8 @@ namespace Delnavazan\Platform\Integrations\Notifications;
  * SMS.ir is used for Iranian destinations only. It is never a fallback for another provider, and the
  * catalogue copy is never silently sent as free text: every event-owned SMS hand-off is mapped to one
  * of these exact reviewed bodies. Each Teacher notification has its own template so a cancellation,
- * an absence notice and a reschedule proposal never share the generic "check your account" wording.
+ * an absence notice, an onboarding invitation and a new-term payment notice never share generic
+ * "check your account" wording.
  *
  * The body here is the reviewed default; the matching catalogue SMS copy must stay byte-equal after
  * converting `{{code}}` to `#CODE#`. The provider approval is external: when the template id is
@@ -15,30 +16,22 @@ namespace Delnavazan\Platform\Integrations\Notifications;
  * the bulk endpoint. This registry never sends a message by itself.
  */
 final class SmsIrTemplateRegistry {
-    /** Fallback template for events that have no dedicated provider body. */
-    public const GENERIC='account_referral';
-
     /**
-     * @return array<string,array{label:string,body:string,variables:string[],events:string[]|string}>
+     * @return array<string,array{label:string,body:string,variables:string[],sources?:array<string,string>,events:string[]}>
      */
     public static function definitions():array{
         return array(
-            self::GENERIC=>array(
-                'label'=>'Account referral',
-                'body'=>'دلنوازان: #NAME# عزیز، لطفا به حساب کاربری خود مراجعه کنید.',
-                'variables'=>array('name'),
-                'events'=>'*',
-            ),
             'teacher_new_booking'=>array(
                 'label'=>'Teacher · new booking request',
-                'body'=>'دلنوازان: درخواست تازه #COURSE# با #STUDENT# در #WHEN#. مهلت پاسخ #RESPONSE_WINDOW#. پرتال مدرس: #TEACHER_PORTAL_URL#',
-                'variables'=>array('course','student','when','response_window','teacher_portal_url'),
+                'body'=>"دلنوازان: #NAME# عزیز\nشما یک درخواست معارفه جدید برای #DATE# دارید. \ndelnavazan.com",
+                'variables'=>array('name','date'),
+                'sources'=>array('name'=>'teacher','date'=>'when'),
                 'events'=>array('booking.new.teacher'),
             ),
             'teacher_coord_request'=>array(
                 'label'=>'Teacher · intro request needs a Teacher',
-                'body'=>'دلنوازان: #INSTRUMENT# بدون مدرس؛ #WHEN#. پرتال مدرس را ببینید و در صورت امکان بپذیرید؛ اولین پذیرش می‌برد. #TEACHER_PORTAL_URL#',
-                'variables'=>array('instrument','when','teacher_portal_url'),
+                'body'=>"دلنوازان:درخواستی برای  دریافت شده که با برنامه هیچ یک از مدرسان همخوانی ندارد. شما می توانید با مراجعه به حساب‌ کاربری خود این‌درخواست را مشاهده و در صورت امکان قبول‌کنید. \nDelnavazan.com",
+                'variables'=>array(),
                 'events'=>array('booking.coordination.teacher'),
             ),
             'teacher_intro_cancelled'=>array(
@@ -55,8 +48,9 @@ final class SmsIrTemplateRegistry {
             ),
             'teacher_absence_notice'=>array(
                 'label'=>'Teacher · student absence notice',
-                'body'=>'دلنوازان: #STUDENT# برای کلاس «#COURSE#» در #WHEN# اطلاع غیبت فرستاده است.',
-                'variables'=>array('student','course','when'),
+                'body'=>"دلنوازان:هنرجو #NAME# برای‌کلاس #DATE# اعلام غیبت کرده است\nDelnavazan.com",
+                'variables'=>array('name','date'),
+                'sources'=>array('name'=>'student','date'=>'when'),
                 'events'=>array('attendance.absence_reported.teacher'),
             ),
             'teacher_change_rejected'=>array(
@@ -71,17 +65,32 @@ final class SmsIrTemplateRegistry {
                 'variables'=>array('when'),
                 'events'=>array('reschedule.replacement.rejected.teacher'),
             ),
+            'teacher_onboarding_invitation'=>array(
+                'label'=>'Teacher · onboarding invitation',
+                'body'=>'درود #NAME# برای تکمیل حساب کاربری خود و شروع همکاری با دلنوازان با رمز و لینک فرستاده شده به جیمیل شما حساب کاربری خود را تکمیل کنید',
+                'variables'=>array('name'),
+                'events'=>array('teacher.onboarding_invitation.teacher'),
+            ),
+            'teacher_term_payment'=>array(
+                'label'=>'Teacher · new term payment completed',
+                'body'=>"دلنوازان:هنرجو #NAME# شهریه ترم جدید را پرداخت و کلاس ها در‌حساب‌کاربری قرار گرفت. \nDelnavazan.com",
+                'variables'=>array('name'),
+                'sources'=>array('name'=>'student'),
+                'events'=>array('post_intro.term_payment.teacher'),
+            ),
         );
     }
 
-    /** The approved template a local event must use. */
+    /**
+     * The approved template key for an event, or an empty string when the event has no template.
+     * Unmapped event-owned SMS fails closed; it never falls back to generic free text.
+     */
     public static function keyForEvent(string $eventKey):string{
         $eventKey=trim($eventKey);
         foreach(self::definitions() as $key=>$definition){
-            if($definition['events']==='*')continue;
             if(in_array($eventKey,(array)$definition['events'],true))return $key;
         }
-        return self::GENERIC;
+        return '';
     }
 
     /** The IntegrationSettingsService field that stores this template's provider id. */
@@ -89,17 +98,25 @@ final class SmsIrTemplateRegistry {
         return 'template_'.trim($key).'_id';
     }
 
-    /** @return array{key:string,label:string,body:string,variables:string[],events:string[]|string} */
+    /** @return array{key:string,label:string,body:string,variables:string[],sources:array<string,string>,events:string[]} */
     public static function forEvent(string $eventKey):array{
         $key=self::keyForEvent($eventKey);
+        if($key==='')throw new \InvalidArgumentException('sms_ir_template_unmapped');
         $definition=self::definitions()[$key];
-        return array('key'=>$key,'label'=>$definition['label'],'body'=>$definition['body'],'variables'=>$definition['variables'],'events'=>$definition['events']);
+        return array(
+            'key'=>$key,
+            'label'=>$definition['label'],
+            'body'=>$definition['body'],
+            'variables'=>$definition['variables'],
+            'sources'=>(array)($definition['sources']??array()),
+            'events'=>$definition['events'],
+        );
     }
 
     /** The approved body with the event's variables rendered. */
     public static function renderForEvent(string $eventKey,array $variables):string{
         $definition=self::forEvent($eventKey);
-        $values=self::values($variables);
+        $values=self::values($variables,$definition);
         $replace=array();
         foreach($definition['variables'] as $code)$replace['#'.strtoupper($code).'#']=(string)($values[$code]??'');
         return trim(strtr($definition['body'],$replace));
@@ -112,17 +129,20 @@ final class SmsIrTemplateRegistry {
      */
     public static function parametersForEvent(string $eventKey,array $variables):array{
         $definition=self::forEvent($eventKey);
-        $values=self::values($variables);
+        $values=self::values($variables,$definition);
         $out=array();
         foreach($definition['variables'] as $code)$out[]=array('name'=>strtoupper($code),'value'=>(string)($values[$code]??''));
         return $out;
     }
 
     /** @return array<string,string> */
-    private static function values(array $variables):array{
+    private static function values(array $variables,array $definition=array()):array{
         $out=array();
         foreach($variables as $code=>$value)if(is_scalar($value))$out[(string)$code]=trim((string)$value);
         $out['name']=self::name($variables);
+        foreach((array)($definition['sources']??array()) as $code=>$source){
+            if(isset($variables[$source])&&is_scalar($variables[$source]))$out[(string)$code]=trim((string)$variables[$source]);
+        }
         return $out;
     }
 

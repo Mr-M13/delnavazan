@@ -16,22 +16,26 @@ binding leaves the route unavailable; it never substitutes WhatsApp or email.
 
 ## SMS.ir approved templates
 
-SMS.ir carries the Iranian (`+98`) route. The account has two approved templates, and every
-event-owned SMS in the booking, lesson and renewal queues is mapped to one of them:
+SMS.ir carries event-owned SMS for Teacher notifications. The mapping is closed and tested in
+`SmsIrTemplateRegistry` and shown in the notification editor's SMS tab. Every event-owned SMS uses
+one reviewed template; there is no generic account-referral fallback, and an event without a mapped
+template fails closed without sending free text or calling the provider.
 
-| Template | Body | Used for |
-|---|---|---|
-| Account referral | `دلنوازان: #NAME# عزیز، لطفا به حساب کاربری خود مراجعه کنید.` | Every event except a Teacher's new introductory booking |
-| New intro booking request | `دلنوازان : درود #NAME# عزیز` / `هنرجویی برای کلاس آشنایی #INSTRUMENT# در تاریخ #DATE# ساعت #TIME# از شما درخواست کرده.` / `لطفا برای تأیید یا رد به حساب کاربری سر بزنید.` / `با تشکر،` | `booking.new.teacher` only |
+| Registry key | Event | Body | Parameters |
+|---|---|---|---|
+| `teacher_new_booking` | `booking.new.teacher` | `دلنوازان: #NAME# عزیز`<br>`شما یک درخواست معارفه جدید برای #DATE# دارید. `<br>`delnavazan.com` | `NAME`, `DATE` |
+| `teacher_coord_request` | `booking.coordination.teacher` | `دلنوازان:درخواستی برای  دریافت شده که با برنامه هیچ یک از مدرسان همخوانی ندارد. شما می توانید با مراجعه به حساب‌ کاربری خود این‌درخواست را مشاهده و در صورت امکان قبول‌کنید. `<br>`Delnavazan.com` | none |
+| `teacher_intro_cancelled` | `booking.cancelled.teacher` | `دلنوازان: کلاس آشنایی #COURSE# با #STUDENT# در #WHEN# لغو شد.` | `COURSE`, `STUDENT`, `WHEN` |
+| `teacher_class_cancelled` | `lesson.cancelled.teacher` | `دلنوازان: کلاس «#COURSE#» شما با #STUDENT# در #WHEN# لغو شد.` | `COURSE`, `STUDENT`, `WHEN` |
+| `teacher_absence_notice` | `attendance.absence_reported.teacher` | `دلنوازان:هنرجو #NAME# برای‌کلاس #DATE# اعلام غیبت کرده است`<br>`Delnavazan.com` | `NAME`, `DATE` |
+| `teacher_change_rejected` | `reschedule.change.rejected.teacher` | `دلنوازان: هنرجو زمان #WHEN# را رد کرد و تغییر زمان کلاس لغو شد.` | `WHEN` |
+| `teacher_replacement_rejected` | `reschedule.replacement.rejected.teacher` | `دلنوازان: هنرجو زمان #WHEN# را رد کرد و جلسهٔ جبرانی لغو شد.` | `WHEN` |
+| `teacher_onboarding_invitation` | `teacher.onboarding_invitation.teacher` | `درود #NAME# برای تکمیل حساب کاربری خود و شروع همکاری با دلنوازان با رمز و لینک فرستاده شده به جیمیل شما حساب کاربری خود را تکمیل کنید` | `NAME` |
+| `teacher_term_payment` | `post_intro.term_payment.teacher` | `دلنوازان:هنرجو #NAME# شهریه ترم جدید را پرداخت و کلاس ها در‌حساب‌کاربری قرار گرفت. `<br>`Delnavazan.com` | `NAME` |
 
-The mapping is closed and tested in `SmsIrTemplateRegistry` and is shown in the notification
-editor's SMS tab. Dedicated one-time-secret messages, such as the Teacher invitation SMS, keep
-their own secure body and are not routed through the generic template.
-
-Every Teacher event owns a template: new booking request, introductory cancellation, class
-cancellation, student absence, lesson change proposed and declined, and replacement session
-proposed, accepted, declined and cancelled. Events without a dedicated body keep the generic
-account-referral template.
+The Teacher onboarding invitation SMS is notification-only. The one-time invitation code and claim
+link are delivered only in the fixed invitation email and never appear in any SMS body. The
+Teacher term-payment notice is queued once after the paid term's canonical lessons are persisted.
 
 ## SMS.ir readiness
 
@@ -39,14 +43,13 @@ account-referral template.
    against current provider documentation.
 2. Save the write-only API key, sender and endpoint under Integrations → SMS.ir.
 3. Create each reviewed body in SMS.ir, then optionally save its provider template ID and a
-   template endpoint. The fields are `template_account_referral_id` plus one
-   `template_<key>_id` per Teacher template (`teacher_new_booking`,
-   `teacher_intro_cancelled`, `teacher_class_cancelled`, `teacher_absence_notice`,
-   `teacher_change_proposed`, `teacher_change_rejected`, `teacher_replacement_proposed`,
-   `teacher_replacement_accepted`, `teacher_replacement_rejected`,
-   `teacher_replacement_cancelled`). When an ID is present, that event's SMS uses the SMS.ir
-   template endpoint with the uppercase parameters named in the body (for example `COURSE`,
-   `STUDENT`, `WHEN`, `RESPONSE_WINDOW`, `TEACHER_PORTAL_URL`); when it is blank, the adapter
+   template endpoint. The settings fields are `template_<key>_id` for the nine keys above:
+   `template_teacher_new_booking_id`, `template_teacher_coord_request_id`,
+   `template_teacher_intro_cancelled_id`, `template_teacher_class_cancelled_id`,
+   `template_teacher_absence_notice_id`, `template_teacher_change_rejected_id`,
+   `template_teacher_replacement_rejected_id`, `template_teacher_onboarding_invitation_id` and
+   `template_teacher_term_payment_id`. When an ID is present, that event's SMS uses the SMS.ir
+   template endpoint with the uppercase parameters named in the body; when it is blank, the adapter
    sends the exact approved body through the bulk endpoint.
 4. Run the explicit provider test and confirm a received message on an Iranian number.
 5. Test overseas destinations through SMS.ir, provider unavailability, consent, suppression,

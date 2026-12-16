@@ -11,16 +11,16 @@ the live site before any delivery channel is switched on.
 
 | Measure | Value |
 |---|---|
-| Notification events | 27 |
-| Supported event/channel combinations | 73 |
-| Required event/channel/language templates | 146 |
-| Templates present and valid | 146 |
+| Notification events | 29 |
+| Supported event/channel combinations | 79 |
+| Required event/channel/language templates | 158 |
+| Templates present and valid | 158 |
 | Templates missing | 0 |
 | Templates invalid | 0 |
 | Missing translations | 0 |
 | Unpublished canonical templates | live check |
 | Events offering WhatsApp without a registry mapping | 0 |
-| Unsupported event/channel routes | 35 |
+| Unsupported event/channel routes | 37 |
 | Events with no registered producer class | 0 |
 
 ## 2. Distribution
@@ -28,16 +28,17 @@ the live site before any delivery channel is switched on.
 | Dimension | Value | Events |
 |---|---|---|
 | Category | lesson | 7 |
-| Category | booking | 12 |
+| Category | booking | 13 |
 | Category | payment | 8 |
+| Category | account | 1 |
 | Recipient | admin | 3 |
-| Recipient | teacher | 7 |
+| Recipient | teacher | 9 |
 | Recipient | student | 17 |
-| Channel | website | 27 |
-| Channel | email | 27 |
-| Channel | sms | 7 |
+| Channel | website | 29 |
+| Channel | email | 29 |
+| Channel | sms | 9 |
 | Channel | whatsapp | 12 |
-| Implementation | implemented | 27 |
+| Implementation | implemented | 29 |
 | Implementation | partial | 0 |
 | Implementation | declared | 0 |
 
@@ -63,6 +64,7 @@ the live site before any delivery channel is switched on.
 | `lesson.reminder.student` | Class Reminder | student | lesson | queue | implemented | website, email, whatsapp | complete (fa + en) | WhatsApp: registry entry, approval unverified; Email: shell provider | — |
 | `post_intro.invitation.student` | Enrolment Ready | student | booking | queue | implemented | website, email, whatsapp | complete (fa + en) | WhatsApp: registry entry, approval unverified; Email: shell provider | — |
 | `post_intro.survey.student` | Enrolment Follow-up | student | booking | queue | implemented | website, email, whatsapp | complete (fa + en) | WhatsApp: registry entry, approval unverified; Email: shell provider | — |
+| `post_intro.term_payment.teacher` | New Term Payment Completed · Teacher | teacher | booking | queue | implemented | website, email, sms | complete (fa + en) | SMS: Teacher · new term payment completed (approved SMS.ir template); Email: shell provider | — |
 | `renewal.guarantee_deadline_approaching.student` | Renewal Deadline Approaching | student | payment | queue | implemented | website, email | complete (fa + en) | Email: shell provider | — |
 | `renewal.manual_payment_required.student` | Renewal Payment Required | student | payment | queue | implemented | website, email | complete (fa + en) | Email: shell provider | — |
 | `renewal.reminder.student` | Term Renewal Reminder | student | payment | queue | implemented | website, email | complete (fa + en) | Email: shell provider | — |
@@ -72,6 +74,7 @@ the live site before any delivery channel is switched on.
 | `renewal.term_lapsed.student` | Term Lapsed | student | payment | queue | implemented | website, email, whatsapp | complete (fa + en) | WhatsApp: registry entry, approval unverified; Email: shell provider | — |
 | `reschedule.change.rejected.teacher` | Lesson Change · Rejected · Teacher | teacher | lesson | queue | implemented | website, email, sms | complete (fa + en) | SMS: Teacher · lesson change declined (approved SMS.ir template); Email: shell provider | — |
 | `reschedule.replacement.rejected.teacher` | Replacement Session · Rejected · Teacher | teacher | lesson | queue | implemented | website, email, sms | complete (fa + en) | SMS: Teacher · replacement session declined (approved SMS.ir template); Email: shell provider | — |
+| `teacher.onboarding_invitation.teacher` | Teacher Onboarding Invitation | teacher | account | queue | implemented | website, email, sms | complete (fa + en) | SMS: Teacher · onboarding invitation (approved SMS.ir template); Email: shell provider | — |
 
 ## 4. WhatsApp provider registry
 
@@ -121,30 +124,33 @@ the exact approved body through the bulk endpoint.
 
 | Template key | Label | Variables | Events |
 |---|---|---|---|
-| `account_referral` | Account referral | name | every SMS event |
-| `teacher_new_booking` | Teacher · new booking request | course, student, when, response_window, teacher_portal_url | `booking.new.teacher` |
-| `teacher_coord_request` | Teacher · intro request needs a Teacher | instrument, when, teacher_portal_url | `booking.coordination.teacher` |
+| `teacher_new_booking` | Teacher · new booking request | name, date | `booking.new.teacher` |
+| `teacher_coord_request` | Teacher · intro request needs a Teacher |  | `booking.coordination.teacher` |
 | `teacher_intro_cancelled` | Teacher · introductory lesson cancelled | course, student, when | `booking.cancelled.teacher` |
 | `teacher_class_cancelled` | Teacher · class cancelled | course, student, when | `lesson.cancelled.teacher` |
-| `teacher_absence_notice` | Teacher · student absence notice | student, course, when | `attendance.absence_reported.teacher` |
+| `teacher_absence_notice` | Teacher · student absence notice | name, date | `attendance.absence_reported.teacher` |
 | `teacher_change_rejected` | Teacher · lesson change declined | when | `reschedule.change.rejected.teacher` |
 | `teacher_replacement_rejected` | Teacher · replacement session declined | when | `reschedule.replacement.rejected.teacher` |
+| `teacher_onboarding_invitation` | Teacher · onboarding invitation | name | `teacher.onboarding_invitation.teacher` |
+| `teacher_term_payment` | Teacher · new term payment completed | name | `post_intro.term_payment.teacher` |
 
-`account_referral`: دلنوازان: #NAME# عزیز، لطفا به حساب کاربری خود مراجعه کنید.
+`teacher_new_booking`: دلنوازان: #NAME# عزیز / شما یک درخواست معارفه جدید برای #DATE# دارید.  / delnavazan.com
 
-`teacher_new_booking`: دلنوازان: درخواست تازه #COURSE# با #STUDENT# در #WHEN#. مهلت پاسخ #RESPONSE_WINDOW#. پرتال مدرس: #TEACHER_PORTAL_URL#
-
-`teacher_coord_request`: دلنوازان: #INSTRUMENT# بدون مدرس؛ #WHEN#. پرتال مدرس را ببینید و در صورت امکان بپذیرید؛ اولین پذیرش می‌برد. #TEACHER_PORTAL_URL#
+`teacher_coord_request`: دلنوازان:درخواستی برای  دریافت شده که با برنامه هیچ یک از مدرسان همخوانی ندارد. شما می توانید با مراجعه به حساب‌ کاربری خود این‌درخواست را مشاهده و در صورت امکان قبول‌کنید.  / Delnavazan.com
 
 `teacher_intro_cancelled`: دلنوازان: کلاس آشنایی #COURSE# با #STUDENT# در #WHEN# لغو شد.
 
 `teacher_class_cancelled`: دلنوازان: کلاس «#COURSE#» شما با #STUDENT# در #WHEN# لغو شد.
 
-`teacher_absence_notice`: دلنوازان: #STUDENT# برای کلاس «#COURSE#» در #WHEN# اطلاع غیبت فرستاده است.
+`teacher_absence_notice`: دلنوازان:هنرجو #NAME# برای‌کلاس #DATE# اعلام غیبت کرده است / Delnavazan.com
 
 `teacher_change_rejected`: دلنوازان: هنرجو زمان #WHEN# را رد کرد و تغییر زمان کلاس لغو شد.
 
 `teacher_replacement_rejected`: دلنوازان: هنرجو زمان #WHEN# را رد کرد و جلسهٔ جبرانی لغو شد.
+
+`teacher_onboarding_invitation`: درود #NAME# برای تکمیل حساب کاربری خود و شروع همکاری با دلنوازان با رمز و لینک فرستاده شده به جیمیل شما حساب کاربری خود را تکمیل کنید
+
+`teacher_term_payment`: دلنوازان:هنرجو #NAME# شهریه ترم جدید را پرداخت و کلاس ها در‌حساب‌کاربری قرار گرفت.  / Delnavazan.com
 
 ## 5. Outstanding review
 

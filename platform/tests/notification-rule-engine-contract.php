@@ -53,7 +53,7 @@ $migrator = sourceOf($root . '/platform/src/Core/Infrastructure/Migration/Migrat
 // ---------------------------------------------------------------------------
 // 1. Central registry: events are declared, not caller-trusted.
 check('registry: has() before get()', contains($registry, 'public static function has(string $eventKey)'));
-check('registry: 27 catalogue events derived from NotificationCatalogue', contains($registry, 'NotificationCatalogue::events()'));
+check('registry: 29 catalogue events derived from NotificationCatalogue', contains($registry, 'NotificationCatalogue::events()'));
 check('registry: lifecycle events declared with has_copy=false', contains($registry, "'has_copy' => false"));
 check('registry: recipients come from the contract', contains($registry, "'recipients' =>"));
 check('registry: condition fields are typed', contains($registry, "'type' =>"));

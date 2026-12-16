@@ -31,6 +31,7 @@ final class BookingStudentNotificationWorker {
         if($kind==='intro_reminder')$eventKey='booking.intro_reminder.student';
         if($kind==='post_intro_invitation'||$kind==='post_intro_reminder')$eventKey='post_intro.invitation.student';
         if($kind===PostIntroSurveyWorker::NOTIFICATION_KIND)$eventKey=PostIntroSurveyWorker::EVENT_KEY;
+        if($kind==='term_payment_teacher')$eventKey='post_intro.term_payment.teacher';
         return $eventKey;
     }
     public static function register():void{add_action(self::HOOK,array(__CLASS__,'run'));add_action('init',array(__CLASS__,'ensureScheduled'));}
@@ -69,7 +70,8 @@ final class BookingStudentNotificationWorker {
                 $repository->commit();
                 return array('notification_id'=>$notificationId,'state'=>'cancelled','recipient_delivery_confirmed'=>false);
             }
-            if(!is_email(self::recipientEmail($row))){$repository->updateNotification($notificationId,$state,array('state'=>'failed','attempt_count'=>(int)$row->attempt_count+1,'next_attempt_at'=>null,'lease_token_digest'=>null,'lease_expires_at'=>null,'last_error_code'=>'contact_unusable','updated_at'=>$now));$repository->commit();return array('notification_id'=>$notificationId,'state'=>'failed','recipient_delivery_confirmed'=>false);}
+            $smsOnly=(string)$row->notification_kind==='term_payment_teacher';
+            if(!$smsOnly&&!is_email(self::recipientEmail($row))){$repository->updateNotification($notificationId,$state,array('state'=>'failed','attempt_count'=>(int)$row->attempt_count+1,'next_attempt_at'=>null,'lease_token_digest'=>null,'lease_expires_at'=>null,'last_error_code'=>'contact_unusable','updated_at'=>$now));$repository->commit();return array('notification_id'=>$notificationId,'state'=>'failed','recipient_delivery_confirmed'=>false);}
             if($stale&&(int)$row->attempt_count>=self::MAX_ATTEMPTS){$repository->updateNotification($notificationId,'sending',array('state'=>'failed','next_attempt_at'=>null,'lease_token_digest'=>null,'lease_expires_at'=>null,'last_error_code'=>'handoff_outcome_unknown','updated_at'=>$now),(string)$row->lease_token_digest);$repository->commit();return array('notification_id'=>$notificationId,'state'=>'failed','recipient_delivery_confirmed'=>false);}
             $lease=bin2hex(random_bytes(32));$leaseDigest=hash('sha256',$lease);$attempt=(int)$row->attempt_count+1;
             $repository->updateNotification($notificationId,$state,array('state'=>'sending','attempt_count'=>$attempt,'next_attempt_at'=>null,'lease_token_digest'=>$leaseDigest,'lease_expires_at'=>gmdate('Y-m-d H:i:s',time()+self::LEASE_SECONDS),'last_error_code'=>$stale?'previous_handoff_outcome_unknown':null,'updated_at'=>$now),$stale?(string)$row->lease_token_digest:null);$repository->commit();
@@ -80,32 +82,34 @@ final class BookingStudentNotificationWorker {
         try{
             [$subject,$body,$variables]=self::message($row);
             $eventKey=self::eventKeyFor($row);
-            $copy=array('subject'=>$subject,'body'=>$body);
-            if(class_exists(NotificationCopyResolver::class)){
-                $copy=NotificationCopyResolver::email($eventKey,NotificationCatalogue::PRIMARY_LOCALE,$variables,$copy);
+            if(!$smsOnly){
+                $copy=array('subject'=>$subject,'body'=>$body);
+                if(class_exists(NotificationCopyResolver::class)){
+                    $copy=NotificationCopyResolver::email($eventKey,NotificationCatalogue::PRIMARY_LOCALE,$variables,$copy);
+                }
+                if($eventKey==='booking.new.teacher'&&!str_contains((string)$copy['body'],'مهلت پاسخ')){
+                    $deadline="\n\n".'لطفاً حداکثر تا '.$variables['response_window'].' ('.$variables['response_deadline'].') پاسخ دهید. اگر در این بازه پاسخی ثبت نشود، درخواست به مدرس در دسترس بعدی ارجاع می‌شود.';
+                    $copy['body']=rtrim((string)$copy['body']).$deadline;
+                    if (isset($copy['button_parts'])) $copy['button_parts'][]=$deadline;
+                }
+                // The portal is an independent first-party notice.  A missing or invalid editable
+                // email template must not hide the operational booking alert from the Teacher.
+                self::recordInbox($row,$eventKey,$variables);
+                // The admin switch is an event/channel authority, not presentation state. Portal and
+                // mobile delivery remain independent, but a disabled email must never reach wp_mail.
+                if(!(new NotificationTemplateLibrary())->eventChannelEnabled($eventKey,'email')){
+                    $emailSuppressed=true;
+                }else{
+                    $audience=str_ends_with((string)$eventKey,'.teacher')?'teacher':'student';
+                    try{
+                        $accepted=class_exists(DelnavazanEmailRenderer::class)
+                            ?DelnavazanEmailRenderer::send(self::recipientEmail($row),$copy['subject'],$copy['body'],array('locale'=>NotificationCatalogue::PRIMARY_LOCALE,'audience'=>$audience,'button_parts'=>$copy['button_parts']??null,'cta'=>array('url'=>(string)($copy['cta_url']??''),'label'=>self::portalLabel($row))),self::headers($row))
+                            :wp_mail(self::recipientEmail($row),$copy['subject'],$copy['body'],self::headers($row));
+                    }catch(\Throwable){$accepted=false;}
+                }
             }
-            if($eventKey==='booking.new.teacher'&&!str_contains((string)$copy['body'],'مهلت پاسخ')){
-                $deadline="\n\n".'لطفاً حداکثر تا '.$variables['response_window'].' ('.$variables['response_deadline'].') پاسخ دهید. اگر در این بازه پاسخی ثبت نشود، درخواست به مدرس در دسترس بعدی ارجاع می‌شود.';
-                $copy['body']=rtrim((string)$copy['body']).$deadline;
-                if (isset($copy['button_parts'])) $copy['button_parts'][]=$deadline;
-            }
-            // The portal is an independent first-party notice.  A missing or invalid editable
-            // email template must not hide the operational booking alert from the Teacher.
-            self::recordInbox($row,$eventKey,$variables);
-            // The admin switch is an event/channel authority, not presentation state. Portal and
-            // mobile delivery remain independent, but a disabled email must never reach wp_mail.
-            if(!(new NotificationTemplateLibrary())->eventChannelEnabled($eventKey,'email')){
-                $emailSuppressed=true;
-            }else{
-                $audience=str_ends_with((string)$eventKey,'.teacher')?'teacher':'student';
-                try{
-                    $accepted=class_exists(DelnavazanEmailRenderer::class)
-                        ?DelnavazanEmailRenderer::send(self::recipientEmail($row),$copy['subject'],$copy['body'],array('locale'=>NotificationCatalogue::PRIMARY_LOCALE,'audience'=>$audience,'button_parts'=>$copy['button_parts']??null,'cta'=>array('url'=>(string)($copy['cta_url']??''),'label'=>self::portalLabel($row))),self::headers($row))
-                        :wp_mail(self::recipientEmail($row),$copy['subject'],$copy['body'],self::headers($row));
-                }catch(\Throwable){$accepted=false;}
-            }
-            // WhatsApp is the mobile primary.  It is coordinated with the same leased booking
-            // notification so an email retry cannot duplicate an accepted provider hand-off.
+            // The sms-only term-payment notice has no email or portal leg; every other row keeps
+            // the existing email plus mobile hand-off.
             $mobile=self::mobile($row,$eventKey,$variables);
         }catch(\Throwable){$accepted=false;}
         $repository->begin();
@@ -122,6 +126,13 @@ final class BookingStudentNotificationWorker {
             // as cancelled because email is disabled, and it must not be retried because email
             // was refused.
             $mobileAccepted=(string)($mobile['state']??'')==='accepted';
+            if($smsOnly){
+                if($mobileAccepted){$state='handed_off';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'handed_off_at'=>$now,'last_error_code'=>$mobileDiagnostic),$leaseDigest);}
+                elseif((string)($mobile['state']??'')==='skipped'){$state='cancelled';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>$mobileDiagnostic?:'mobile_skipped'),$leaseDigest);}
+                elseif((string)($mobile['state']??'')==='retryable'&&(int)$locked->attempt_count<self::MAX_ATTEMPTS){$state='retryable';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>gmdate('Y-m-d H:i:s',time()+300),'last_error_code'=>$mobileDiagnostic),$leaseDigest);}
+                else{$state='failed';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>$mobileDiagnostic?:'send_refused'),$leaseDigest);}
+                $repository->commit();return array('notification_id'=>$notificationId,'state'=>$state,'transport_accepted'=>$mobileAccepted,'recipient_delivery_confirmed'=>false,'mobile'=>$mobile);
+            }
             if($emailSuppressed&&!$mobileAccepted){$state='cancelled';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>'email_disabled_by_administrator'),$leaseDigest);}
             elseif($accepted||$mobileAccepted){$state='handed_off';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'handed_off_at'=>$now,'last_error_code'=>$mobileDiagnostic),$leaseDigest);}
             elseif((int)$locked->attempt_count>=self::MAX_ATTEMPTS){$state='failed';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>'send_refused'),$leaseDigest);}
@@ -249,6 +260,7 @@ final class BookingStudentNotificationWorker {
 
 با احترام، دلنوازان",$variables);
         }
+        if((string)$row->notification_kind==='term_payment_teacher')return array('دلنوازان · پرداخت شهریه ترم جدید',"درود،\n\nهنرجو {$name} شهریه ترم جدید را پرداخت و کلاس‌ها در حساب کاربری قرار گرفت.\n\nدلنوازان",$base);
         if((string)$row->notification_kind==='post_intro_invitation')return array('Your Delnavazan enrolment is ready',"Hello {$name},\n\n{$teacher} confirmed that your introductory {$course} lesson was delivered. You can now complete payment and confirm your enrolment with the same Teacher.\n\nOpen your account: {$portal}\n\nYour enrolment, weekly schedule and future lessons are activated automatically after the payment is verified. No further Teacher approval is required.\n\nDelnavazan",$base);
         if((string)$row->notification_kind==='post_intro_reminder')return array('Reminder: complete your Delnavazan enrolment',"Hello {$name},\n\nThis is a reminder that your introductory {$course} lesson with {$teacher} is complete and your continuation decision and payment are still outstanding. The available reservation expires at the deadline shown in your account.\n\nOpen your account: {$portal}\n\nIf you have already paid, no further action is required and the payment evidence will be reviewed.\n\nDelnavazan",$base);
         if((string)$row->notification_kind!=='confirmed'||(int)$row->confirmation_record_id<1)throw new \RuntimeException('Booking confirmation notification incomplete');

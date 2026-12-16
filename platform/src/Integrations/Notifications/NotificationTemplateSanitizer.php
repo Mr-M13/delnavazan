@@ -98,6 +98,7 @@ final class NotificationTemplateSanitizer {
     private static function missingReason(string $code):string{
         return match($code){
             'when'=>'The message must still state when the class or deadline is: keep {{when}}.',
+            'date'=>'The message must still state the class date or time: keep {{date}}.',
             'claim_code'=>'The one-time account code must not be removed: keep {{claim_code}}.',
             'invitation_code'=>'The one-time invitation code must not be removed: keep {{invitation_code}}.',
             'claim_url'=>'The invitation link must not be removed: keep {{claim_url}}.',
@@ -138,6 +139,9 @@ final class NotificationTemplateSanitizer {
         $required=array();
         foreach(array('when','claim_code','claim_url','invitation_code','join_url') as $code){
             if($code==='join_url'&&$channel==='sms')continue;
+            // SMS is a short notification and may use {{date}} or omit the full time. The full email and
+            // portal copy still requires the class time.
+            if($code==='when'&&$channel==='sms')continue;
             // A dedicated one-time invitation carries its secret only in the email. Its portal,
             // WhatsApp and SMS copies are notification-only, so they are never forced to re-add it.
             if($dedicated&&in_array($channel,array('sms','whatsapp'),true)&&in_array($code,array('claim_url','invitation_code','claim_code'),true))continue;
@@ -146,6 +150,7 @@ final class NotificationTemplateSanitizer {
             if($channel==='sms'&&in_array($code,array('claim_url','invitation_code'),true))continue;
             if(in_array($code,$variables,true))$required[]=$code;
         }
+        if($channel==='sms'&&in_array('date',$variables,true))$required[]='date';
         return array_values(array_unique($required));
     }
 

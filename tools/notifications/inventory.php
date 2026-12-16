@@ -161,7 +161,7 @@ foreach (SmsIrTemplateRegistry::definitions() as $key => $definition) {
         'label' => (string) $definition['label'],
         'body' => (string) $definition['body'],
         'variables' => array_values((array) $definition['variables']),
-        'events' => $definition['events'] === '*' ? 'every SMS event' : array_values((array) $definition['events']),
+        'events' => array_values((array) $definition['events']),
     );
 }
 

@@ -1,10 +1,10 @@
 <?php
 /**
  * Source contract for the completed Overview: exactly two sections — the attention inbox, which
- * opens with a consolidated six-figure academy-status glance (Students, Teachers, open booking
- * requests, active enrolments, open exceptions and pending Teacher onboarding) before the grouped,
- * record-level administrator work (including intro requests inside a Teacher acceptance window),
- * and the coverage clock — plus the workspaces those tasks open.
+ * opens with the live Academy snapshot (Introductions and Terms and classes, moved from the
+ * Academy tab) rendered as KPI tiles with honest Unavailable/read-health states before the
+ * grouped, record-level administrator work (including intro requests inside a Teacher acceptance
+ * window), and the coverage clock — plus the workspaces those tasks open.
  */
 $root = dirname(__DIR__);
 $read = static fn(string $path): string => (string) file_get_contents($root . '/' . $path);
@@ -66,10 +66,10 @@ $renderEnd = strpos($dashboard, 'private static function pendingActions', $rende
 $render = substr($dashboard, $renderStart, $renderEnd - $renderStart);
 $contains($render, array(
     "AcademyDashboardScreen::shows('actions')",
-    'self::pendingActions($summary)',
+    'self::pendingActions($summary, $snapshot)',
     'self::coveragePanel()',
 ), 'Overview must render the attention inbox and the coverage clock.');
-$expect(strpos($render, 'self::pendingActions($summary)') < strpos($render, 'self::coveragePanel()'), 'Needs Attention must render above the coverage clock.');
+$expect(strpos($render, 'self::pendingActions($summary, $snapshot)') < strpos($render, 'self::coveragePanel()'), 'Needs Attention must render above the coverage clock.');
 // The retired Overview renderers are gone, not merely unreferenced: no hero, KPI, pipeline,
 // activity, journey, timetable or finance render path may remain in this controller.
 $notContains($dashboard, array(
@@ -82,32 +82,42 @@ $notContains($dashboard, array(
     "shows('schedule')", "shows('finance')",
 ), 'Removed Overview sections must not render or survive as dead renderers.');
 $contains($dashboard, array('Needs Attention', 'id="dzn-pending-work"', 'Intro class outcomes due', 'Post-intro enrolments needing attention', 'Payment webhooks refused'), 'The attention inbox must retain every administrator task it collects.');
-// The Overview opens with a consolidated academy-status glance inside the attention inbox: six
-// capability-gated counts — the four core facts plus open exceptions and pending onboarding —
-// reused from the read service, never a second write path or a duplicated WordPress dashboard widget.
+// The Overview opens with the live Academy snapshot inside the attention inbox: the Introductions
+// and Terms and classes metrics moved from the Academy tab, drawn from AcademySnapshotReadService
+// (never a second write path or a duplicated WordPress dashboard widget) and rendered as honest
+// Unavailable/read-health states when a figure cannot be read.
 $contains($dashboard, array(
     'private static function snapshotBand',
-    'self::snapshotBand($summary)',
-    'Academy at a glance',
+    'self::snapshotBand($snapshot)',
+    'Academy snapshot',
+    'AcademySnapshotReadService',
     'dzn-snapshot-band',
+    'dzn-academy-snapshot',
+    'dzn-academy-snapshot__card--intro',
+    'dzn-academy-snapshot__card--terms',
     'dzn-kpi-grid',
     'dzn-kpi--restricted',
-    'dzn-kpi--attention',
-    "'key' => 'students'",
-    "'key' => 'teachers'",
-    "'key' => 'bookings'",
-    "'key' => 'enrolments'",
-    "'key' => 'exceptions'",
-    "'key' => 'onboarding'",
-    "'label' => 'Students'",
-    "'label' => 'Teachers'",
-    "'label' => 'Open booking requests'",
-    "'label' => 'Active enrolments'",
-    "'label' => 'Open exceptions'",
-    "'label' => 'Teacher onboarding'",
-    "\$summary['counts']",
-), 'The Overview must open with the academy-status glance: the four core counts plus open exceptions and pending onboarding, capability-gated from the read service.');
-$contains($css, array('.dzn-snapshot-band', '.dzn-kpi-grid', '.dzn-kpi'), 'The academy-status glance needs its KPI band styling.');
+    'dzn-academy-metric__unavailable',
+    'Unavailable',
+    'dzn-academy-snapshot__health',
+    'Active Intros',
+    'Coordination needed',
+    "Today's Intros",
+    'Completed Intros',
+    'Enrolled',
+    'Not converted',
+    'Conversion rate',
+    'Active Terms',
+    'Scheduled Classes',
+    'Needs renewal (ending)',
+    'Almost ending',
+    'Closed / overdue',
+    'Today: ',
+    'Next 7 days: ',
+    "\$snapshot['intros']",
+    "\$snapshot['terms']",
+), 'The Overview must open with the live Academy snapshot (Introductions and Terms and classes) moved from the Academy tab.');
+$contains($css, array('.dzn-snapshot-band', '.dzn-kpi-grid', '.dzn-kpi', '.dzn-academy-snapshot'), 'The Academy snapshot needs its KPI band styling.');
 $expect(!file_exists($root . '/src/Admin/Controller/AdminDashboardController.php'), 'The dead WordPress dashboard widget controller must be deleted, not merely unreferenced.');
 $expect(!str_contains($dashboard, 'wp_add_dashboard_widget'), 'The Overview must not re-add a WordPress dashboard widget.');
 $contains($dashboard, array(
@@ -123,7 +133,7 @@ $contains($dashboard, array(
 $attentionStart = strpos($dashboard, 'private static function pendingActions');
 $attentionEnd = strpos($dashboard, 'private static function attentionStat', $attentionStart);
 $expect(str_contains(substr($dashboard, (int) $attentionStart, (int) $attentionEnd - (int) $attentionStart), 'self::introResponseQueue()'), 'Introductory requests awaiting a Teacher must render inside the attention inbox, not as a separate panel.');
-$expect(str_contains(substr($dashboard, (int) $attentionStart, (int) $attentionEnd - (int) $attentionStart), 'self::snapshotBand($summary)'), 'The academy-status glance must render inside the attention inbox, not as a separate panel.');
+$expect(str_contains(substr($dashboard, (int) $attentionStart, (int) $attentionEnd - (int) $attentionStart), 'self::snapshotBand($snapshot)'), 'The academy snapshot must render inside the attention inbox, not as a separate panel.');
 $contains($dashboard, array(
     'private static function attentionAreas',
     "'learners' => 'Learners & bookings'",

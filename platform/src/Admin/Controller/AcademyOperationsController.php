@@ -6,6 +6,7 @@ use Delnavazan\Platform\Admin\View\EnrolmentWorkspaceView;
 use Delnavazan\Platform\Core\Application\AcademyClock;
 use Delnavazan\Platform\Core\Application\AcademyDashboardReadService;
 use Delnavazan\Platform\Core\Application\AcademyJourneyReadService;
+use Delnavazan\Platform\Core\Application\AcademySnapshotReadService;
 use Delnavazan\Platform\Core\Application\CoreReadService;
 use Delnavazan\Platform\Core\Application\EnrolmentWorkspaceReadService;
 use Delnavazan\Platform\Core\Application\NotificationDiagnosticsReadService;
@@ -31,6 +32,7 @@ final class AcademyOperationsController {
     public static function screen(): void {
         if (!current_user_can(self::CAP)) wp_die('Forbidden', 403);
         $summary = (new AcademyDashboardReadService())->summary();
+        $snapshot = (new AcademySnapshotReadService())->snapshot();
         echo '<div class="wrap dzn-academy-dashboard"><h1>Overview</h1>';
         // Every clock on this page reads the Academy time zone. When no Academy zone is recorded
         // the resolver falls back to the WordPress site timezone, so name that inheritance here
@@ -40,7 +42,7 @@ final class AcademyOperationsController {
         // introductory bookings are worked in Enrolment, and money is worked in Finance, so
         // those panels are no longer repeated here. The introductory requests that are still
         // inside a Teacher acceptance window are part of the attention inbox instead.
-        if (AcademyDashboardScreen::shows('actions')) self::pendingActions($summary);
+        if (AcademyDashboardScreen::shows('actions')) self::pendingActions($summary, $snapshot);
         if (AcademyDashboardScreen::shows('coverage')) self::coveragePanel();
         if (current_user_can(Menu::ENROLMENT_WORKSPACE_CAP)) EnrolmentWorkspaceView::modal();
         echo '</div>';
@@ -54,7 +56,7 @@ final class AcademyOperationsController {
      * reads as an instruction. Records are only summarised here; the card, the row and the
      * button all open the existing authority that completes the work.
      */
-    private static function pendingActions(array $summary): void {
+    private static function pendingActions(array $summary, array $snapshot): void {
         $items = array_values(array_filter(self::pendingActionItems($summary), static fn(array $item): bool => (int) $item['count'] > 0));
         $introCount = count(self::introResponseRequests());
         $total = 0;
@@ -72,10 +74,11 @@ final class AcademyOperationsController {
             $urgentTotal += $introCount;
         }
         $waitingTotal = max(0, $total - $urgentTotal);
-        echo '<section class="dzn-panel dzn-attention" id="dzn-pending-work"><div class="dzn-panel__head"><div><h2>Needs Attention</h2><p>Every open administrator task, bundled by the nature of the work. Each card opens the existing authority that resolves it; nothing is repeated from Enrolment or Finance.</p></div>';
+        echo '<section class="dzn-panel dzn-attention" id="dzn-pending-work">';
+        self::snapshotBand($snapshot);
+        echo '<div class="dzn-panel__head"><div><h2>Needs Attention</h2><p>Every open administrator task, bundled by the nature of the work. Each card opens the existing authority that resolves it; nothing is repeated from Enrolment or Finance.</p></div>';
         if ($total > 0) echo '<span class="dzn-badge dzn-badge--red">' . esc_html(number_format_i18n($total)) . ' open</span>';
         echo '</div>';
-        self::snapshotBand($summary);
         if ($total < 1) {
             echo '<p class="dzn-all-clear"><span aria-hidden="true">✓</span> No administrator task is waiting in your work areas.</p></section>';
             return;
@@ -125,31 +128,70 @@ final class AcademyOperationsController {
     }
 
     /**
-     * The academy-status glance that opens the Overview: six headline counts an
-     * operator reads before any task. They are the same capability-gated aggregates
-     * the read service already computes, so a count the operator cannot open renders
-     * as a restricted state — never an invented zero. The four core facts describe the
-     * academy's shape; the two operations figures carry the attention accent only when
-     * there is actually open work.
+     * The consolidated academy-status glance: the live introduction and term figures
+     * that used to sit on the Academy tab, rendered as compact dashboard tiles at the
+     * top of the Overview. Every figure comes from the capability-gated snapshot read
+     * service, so a value the operator cannot read stays visibly Unavailable instead of
+     * becoming an invented zero.
      */
-    private static function snapshotBand(array $summary): void {
-        $counts = (array) ($summary['counts'] ?? array());
-        $facts = array(
-            array('label' => 'Students', 'key' => 'students', 'hint' => 'Active students'),
-            array('label' => 'Teachers', 'key' => 'teachers', 'hint' => 'Active teachers'),
-            array('label' => 'Open booking requests', 'key' => 'bookings', 'hint' => 'Unresolved requests'),
-            array('label' => 'Active enrolments', 'key' => 'enrolments', 'hint' => 'Current or authorised'),
-            array('label' => 'Open exceptions', 'key' => 'exceptions', 'hint' => 'Needing resolution', 'attention' => true),
-            array('label' => 'Teacher onboarding', 'key' => 'onboarding', 'hint' => 'Pending review', 'attention' => true),
-        );
-        echo '<div class="dzn-snapshot-band"><p class="dzn-eyebrow">Academy at a glance</p><div class="dzn-kpi-grid">';
-        foreach ($facts as $fact) {
-            $value = $counts[$fact['key']] ?? null;
-            $restricted = $value === null;
-            $modifier = $restricted ? ' dzn-kpi--restricted' : (!empty($fact['attention']) && (int) $value > 0 ? ' dzn-kpi--attention' : '');
-            echo '<div class="dzn-kpi' . $modifier . '"><span class="dzn-kpi__label">' . esc_html($fact['label']) . '</span><strong class="dzn-kpi__value">' . ($restricted ? '—' : esc_html(number_format_i18n((int) $value))) . '</strong><small class="dzn-kpi__hint">' . esc_html($restricted ? 'No access' : $fact['hint']) . '</small></div>';
+    private static function snapshotBand(array $snapshot): void {
+        $intros = (array) ($snapshot['intros'] ?? array());
+        $terms = (array) ($snapshot['terms'] ?? array());
+        $conversion = (array) ($intros['conversion'] ?? array());
+        $numerator = $conversion['numerator'] ?? null;
+        $denominator = $conversion['denominator'] ?? null;
+        $conversionSub = $numerator === null || $denominator === null
+            ? 'All-time · numerator and denominator unavailable'
+            : 'All-time · ' . (int) $numerator . ' / ' . (int) $denominator . ' attended intros';
+        $notConverted = $intros['not_converted'] ?? null;
+        $enrolledSub = $notConverted === null
+            ? 'All-time · not converted unavailable'
+            : 'All-time · Not converted: ' . (int) $notConverted . ($denominator === null ? '' : ' of ' . (int) $denominator . ' attended intros');
+        $scheduledToday = $terms['scheduled_today'] ?? null;
+        $scheduledNext = $terms['scheduled_next_7'] ?? null;
+        $scheduledTotal = $scheduledToday === null || $scheduledNext === null ? null : (int) $scheduledToday + (int) $scheduledNext;
+        $scheduledSub = $scheduledToday === null || $scheduledNext === null
+            ? 'Today and next 7 days unavailable'
+            : 'Today: ' . (int) $scheduledToday . ' · Next 7 days: ' . (int) $scheduledNext;
+        $almost = $terms['almost_ending'] ?? null;
+        $academyClockZone = (string) ($snapshot['clocks']['academy']['zone'] ?? AcademyClock::identifier());
+
+        echo '<div class="dzn-snapshot-band"><div class="dzn-snapshot-band__head"><div><p class="dzn-eyebrow">Academy status</p><h2 id="dzn-academy-snapshot-title" class="dzn-snapshot-band__title">Academy snapshot</h2><p class="dzn-snapshot-band__note">Live introduction work, conversion and term capacity at a glance.</p></div></div>';
+        echo '<div class="dzn-academy-snapshot" aria-labelledby="dzn-academy-snapshot-title">';
+        echo '<section class="dzn-academy-snapshot__card dzn-academy-snapshot__card--intro" aria-labelledby="dzn-academy-snapshot-intro-title"><header class="dzn-academy-snapshot__card-head"><h3 id="dzn-academy-snapshot-intro-title">Introductions</h3><p>Live introduction work and the all-time conversion rate.</p></header><div class="dzn-kpi-grid dzn-academy-snapshot__grid">';
+        echo self::snapshotTile('Active Intros', $intros['active'] ?? null, 'Booked and pre-booking introductions');
+        echo self::snapshotTile('Coordination needed', $intros['coordination'] ?? null, 'Awaits a Teacher or an accepted arrangement');
+        echo self::snapshotTile("Today's Intros", $intros['today'] ?? null, $academyClockZone . ' calendar day');
+        echo self::snapshotTile('Completed Intros', $intros['completed'] ?? null, 'Open 35-day or frozen continuation window');
+        echo self::snapshotTile('Enrolled', $intros['enrolled'] ?? null, $enrolledSub);
+        echo self::snapshotTile('Conversion rate', !empty($conversion['available']) ? (string) ($conversion['label'] ?? '') : null, $conversionSub);
+        echo '</div></section>';
+        echo '<section class="dzn-academy-snapshot__card dzn-academy-snapshot__card--terms" aria-labelledby="dzn-academy-snapshot-terms-title"><header class="dzn-academy-snapshot__card-head"><h3 id="dzn-academy-snapshot-terms-title">Terms and classes</h3><p>Active Terms, scheduled standard classes and the renewal band.</p></header><div class="dzn-kpi-grid dzn-academy-snapshot__grid">';
+        echo self::snapshotTile('Active Terms', $terms['active'] ?? null, 'Current or authorised, not archived');
+        echo self::snapshotTile('Scheduled Classes', $scheduledTotal, $scheduledSub);
+        echo self::snapshotTile('Needs renewal (ending)', $terms['ending'] ?? null, $almost === null ? 'Almost ending unavailable' : 'Almost ending: ' . (int) $almost);
+        echo self::snapshotTile('Closed / overdue', $terms['closed_overdue'] ?? null, 'Ended Terms, shown separately');
+        echo '</div></section>';
+        echo '</div>';
+        $health = (array) ($snapshot['read_health'] ?? array());
+        $status = (string) ($health['status'] ?? 'ok');
+        if ($status !== 'ok') {
+            $message = $status === 'restricted'
+                ? 'Some snapshot figures are unavailable for your role.'
+                : 'Some snapshot figures could not be read. They are shown as Unavailable, never as zero.';
+            echo '<p class="dzn-academy-snapshot__health" role="status">' . esc_html($message) . '</p>';
         }
-        echo '</div></div>';
+        echo '</div>';
+    }
+
+    /** One academy-status dashboard tile; a null figure renders Unavailable, never zero. */
+    private static function snapshotTile(string $label, mixed $value, string $sub = ''): string {
+        $unavailable = $value === null;
+        $html = '<div class="dzn-kpi dzn-snapshot-tile' . ($unavailable ? ' dzn-kpi--restricted' : '') . '">';
+        $html .= '<span class="dzn-kpi__label">' . esc_html($label) . '</span>';
+        $html .= '<strong class="dzn-kpi__value">' . ($unavailable ? '<span class="dzn-academy-metric__unavailable">Unavailable</span>' : esc_html((string) $value)) . '</strong>';
+        if ($sub !== '') $html .= '<small class="dzn-kpi__hint">' . esc_html($sub) . '</small>';
+        return $html . '</div>';
     }
 
     /** One headline number for the attention summary. */

@@ -38,7 +38,7 @@ operation without a source branch, pull request or deployment.
    booking hold, introductory arrangement, term duration and instalments. Executable rules remain
    in their canonical policy services/database rows; wording edits never change executable logic.
 5. **Pricing**: regional standard/introductory price bundles edited through the canonical
-   append-only `RegionalPricingService` (`previewBundle`/`saveBundle`). Changes apply prospectively
+   append-only `RegionalPricingService` (`previewBundle` filtered to the affected region, and single-region `saveRegion` so other regions are preserved). Changes apply prospectively
    to new offers; accepted arrangements, invoices, payment plans, enrolments and completed
    transactions keep their frozen records. Promotions and course catalogue remain in Finance.
 6. **Business parameters**: editable, bounded reminder lead times used by the canonical reminder
@@ -102,7 +102,7 @@ All routes require an authenticated user with the declared capability (`permissi
 - `POST /configuration/publish` (supports `dry_run`, `draft_id` or `values`,
   `expected_versions`, `idempotency_key`, `confirm_sensitive`, `reason`)
 - `POST /configuration/restore` (supports `dry_run`, `version` or default)
-- `POST /configuration/pricing` (delegates `previewBundle`/`saveBundle`; supports `dry_run`,
+- `POST /configuration/pricing` (delegates filtered `previewBundle` / canonical single-region `saveRegion`; supports `dry_run`,
   `confirm_sensitive`, `reason`, region rows and idempotency)
 - `POST /configuration/notification` (delegates `NotificationTemplateLibrary` preview/publish;
   supports `dry_run`, `confirm_sensitive`, `reason`; publish requires notification capability)
@@ -118,7 +118,7 @@ wp dzn-config publish --values='{…}' --reason='…' --idempotency-key=<64hex> 
 wp dzn-config history <key> --user=<administrator>
 wp dzn-config restore <key> [--version=<n>] --reason='…' [--dry-run] [--confirm-sensitive] --user=<administrator>
 wp dzn-config pricing --region=US --standard-price='45.00' --introductory-mode=free --reason='…' [--idempotency-key=<64hex>] [--dry-run] [--confirm-sensitive] --user=<administrator>
-wp dzn-config notification --event=<key> --locale=fa-IR --subject='…' --body='…' --reason='…' [--dry-run] [--confirm-sensitive] --user=<administrator>
+wp dzn-config notification --event=<key> --locale=fa-IR --subject='…' --body='…' --reason='…' [--idempotency-key=<64hex>] [--dry-run] [--confirm-sensitive] --user=<administrator>
 ```
 
 Every command requires `--user` and checks capability with `user_can` before acting; output is

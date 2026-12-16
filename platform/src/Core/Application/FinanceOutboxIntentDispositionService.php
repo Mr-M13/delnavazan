@@ -61,7 +61,7 @@ final class FinanceOutboxIntentDispositionService {
 
     /** The bounded cron pass. A failure leaves the pending row visible instead of hiding it. */
     public static function runDue():void{
-        try{(new self())->settleDue(50);}catch(\Throwable){ /* the pending intent row stays visible to diagnostics */ }
+        try{(new self())->settleDue(50);}catch(\Throwable $error){ /* the pending intent row stays visible to diagnostics */ do_action('dzn_finance_outbox_intent_failed',get_class($error)); }
     }
 
     /** The recorded reason of one declared intent, or `null` when the intent is not declared. */

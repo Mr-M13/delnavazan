@@ -17,6 +17,10 @@ use Delnavazan\Platform\Core\Support\PersianCalendar;
  */
 final class TeacherStatementScheduleService {
     public const HOOK = 'dzn_monthly_statement_draft';
+    public const FAILED_ACTION = 'dzn_monthly_statement_draft_failed';
+    public const SKIPPED_ACTION = 'dzn_monthly_statement_draft_skipped';
+    public const COMPLETED_ACTION = 'dzn_monthly_statement_draft_completed';
+    public const NOOP_ACTION = 'dzn_monthly_statement_draft_noop';
     public const OPTION_ENABLED = 'dzn_monthly_statement_draft_enabled';
     public const ACTOR_OPTION = 'dzn_monthly_statement_draft_actor';
     public const MANAGE_CAPABILITY = 'dzn_manage_finance_statements';
@@ -40,11 +44,24 @@ final class TeacherStatementScheduleService {
         if (!wp_next_scheduled(self::HOOK)) wp_schedule_event(time() + 300, 'daily', self::HOOK);
     }
     public static function runDue(): void {
+        if ((string) get_option(self::OPTION_ENABLED, '0') !== '1') { do_action(self::SKIPPED_ACTION, 'disabled'); return; }
         $actor = (int) get_option(self::ACTOR_OPTION, 0);
-        if ($actor < 1) return;
+        if ($actor < 1) { do_action(self::SKIPPED_ACTION, 'actor_unconfigured'); return; }
         $previous = (int) get_current_user_id();
         wp_set_current_user($actor);
-        try { (new self())->runPreviousMonth(false); } catch (\Throwable) { /* the durable run row keeps the failure visible */ } finally { wp_set_current_user($previous > 0 ? $previous : 0); }
+        try {
+            $result = (new self())->runPreviousMonth(false);
+            $state = (string) ($result['state'] ?? 'unknown');
+            if ($state === 'failed') do_action(self::FAILED_ACTION, 'statement_batch_failed');
+            elseif ($state === 'completed') do_action(self::COMPLETED_ACTION, $state);
+            elseif (in_array($state, array('already_completed', 'already_running'), true)) do_action(self::NOOP_ACTION, $state);
+            else do_action(self::SKIPPED_ACTION, $state !== '' ? $state : 'unknown');
+        } catch (\Throwable $error) {
+            /* the durable run row keeps the failure visible; health also receives the controlled failure */
+            do_action(self::FAILED_ACTION, get_class($error));
+        } finally {
+            wp_set_current_user($previous > 0 ? $previous : 0);
+        }
     }
     public function enabled(): bool { return (string) get_option(self::OPTION_ENABLED, '0') === '1'; }
     public function setEnabled(bool $enabled): void {

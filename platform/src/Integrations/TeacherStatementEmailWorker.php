@@ -16,6 +16,12 @@ final class TeacherStatementEmailWorker {
         }
     }
     public static function run(): void {
-        try { (new TeacherStatementEmailService())->processDue(20); } catch (\Throwable) { /* the next cron run retries; no financial fact is reversed */ }
+        try {
+            $result = (new TeacherStatementEmailService())->processDue(20);
+            if ((int) ($result['failed'] ?? 0) > 0) do_action('dzn_teacher_statement_email_failed', 'delivery_failed');
+            elseif ((int) ($result['retryable'] ?? 0) > 0) do_action('dzn_teacher_statement_email_retryable', 'delivery_retryable');
+        } catch (\Throwable $error) {
+            do_action('dzn_teacher_statement_email_failed', get_class($error));
+        }
     }
 }

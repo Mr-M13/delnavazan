@@ -15,7 +15,7 @@ final class LessonRescheduleWorker {
         if(!wp_next_scheduled(self::HOOK))wp_schedule_event(time()+120,'dzn_five_minutes',self::HOOK);
     }
     public static function run():void{
-        try{(new LessonRescheduleNotificationService())->dispatchPending(20);}catch(\Throwable $e){do_action('dzn_lesson_reschedule_notification_failed',get_class($e));}
-        try{(new LessonRescheduleCalendarService())->dispatchPending(10);}catch(\Throwable $e){do_action('dzn_lesson_reschedule_calendar_failed',get_class($e));}
+        try{ $result=(new LessonRescheduleNotificationService())->dispatchPending(20); if((int)($result['failed']??0)>0)do_action('dzn_lesson_reschedule_notification_failed','dispatch_failed'); }catch(\Throwable $e){do_action('dzn_lesson_reschedule_notification_failed',get_class($e));}
+        try{ $result=(new LessonRescheduleCalendarService())->dispatchPending(10); if((int)($result['failed']??0)>0)do_action('dzn_lesson_reschedule_calendar_failed','dispatch_failed'); }catch(\Throwable $e){do_action('dzn_lesson_reschedule_calendar_failed',get_class($e));}
     }
 }

@@ -4,6 +4,7 @@ if (getenv('DZN_FINANCE_NOTIFICATION_TEST') !== 'authority' || !defined('WP_CLI'
 use Delnavazan\Platform\Core\Application\Finance\FinanceNotificationService;
 use Delnavazan\Platform\Core\Application\FinanceOutboxIntentDispositionService;
 use Delnavazan\Platform\Core\Application\Diagnostics\DiagnosticRegistry;
+use Delnavazan\Platform\Core\Application\Diagnostics\WorkerHealthService;
 use Delnavazan\Platform\Core\Application\Finance\FinanceRule;
 function dzn_fin_notify_assert(bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); }
 global $wpdb; $p = $wpdb->prefix . 'dzn_';
@@ -32,6 +33,31 @@ $retry = $service->processDue(5);
 remove_filter('pre_wp_mail', $ok, 10);
 $row = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_notification_intents WHERE event_key=%s", 'runtime:payment:1'));
 dzn_fin_notify_assert((int)($retry['transport_accepted'] ?? 0) === 1 && (string)$row->state === 'transport_accepted' && (int)$row->attempt_count === 3, 'A retry must converge on transport acceptance and retain the attempt count');
+
+// ---- Actual worker callbacks map retryable and failed batch results to failed health evidence. ----
+$workerRetryKey = 'runtime:payment:worker-retryable';
+$service->enqueue($workerRetryKey, 'payment_received', 1, 'finance-runtime@example.com', 'fa', 'پرداخت ثبت شد', 'متن آزمایشی');
+$wpdb->update($p.'finance_notification_intents', array('state' => 'pending', 'next_attempt_at' => gmdate('Y-m-d H:i:s'), 'lease_token_digest' => null, 'lease_expires_at' => null), array('event_key' => $workerRetryKey));
+add_filter('pre_wp_mail', $fail, 10, 1);
+do_action(FinanceNotificationService::HOOK);
+remove_filter('pre_wp_mail', $fail, 10);
+$workerRetryRow = $wpdb->get_row($wpdb->prepare("SELECT state FROM {$p}finance_notification_intents WHERE event_key=%s", $workerRetryKey));
+$workerHealth = null;
+foreach ((new WorkerHealthService())->inventory() as $workerRow) if ($workerRow['hook'] === FinanceNotificationService::HOOK) $workerHealth = $workerRow;
+dzn_fin_notify_assert($workerRetryRow !== null && (string) $workerRetryRow->state === 'retryable', 'The finance worker failure fixture must remain retryable');
+dzn_fin_notify_assert($workerHealth !== null && $workerHealth['state'] === 'failed' && $workerHealth['last_worker_outcome'] === 'failed' && $workerHealth['last_error_code'] === 'dzn_finance_notification_retryable' && $workerHealth['last_success_at'] === null, 'Finance worker callback must record a retryable batch result as failed health evidence');
+
+$workerFailKey = 'runtime:payment:worker-failed';
+$service->enqueue($workerFailKey, 'payment_received', 1, 'finance-runtime@example.com', 'fa', 'پرداخت ثبت شد', 'متن آزمایشی');
+$wpdb->update($p.'finance_notification_intents', array('state' => 'pending', 'attempt_count' => 0, 'max_attempts' => 1, 'next_attempt_at' => gmdate('Y-m-d H:i:s'), 'lease_token_digest' => null, 'lease_expires_at' => null), array('event_key' => $workerFailKey));
+add_filter('pre_wp_mail', $fail, 10, 1);
+do_action(FinanceNotificationService::HOOK);
+remove_filter('pre_wp_mail', $fail, 10);
+$workerFailedRow = $wpdb->get_row($wpdb->prepare("SELECT state FROM {$p}finance_notification_intents WHERE event_key=%s", $workerFailKey));
+$workerHealth = null;
+foreach ((new WorkerHealthService())->inventory() as $workerRow) if ($workerRow['hook'] === FinanceNotificationService::HOOK) $workerHealth = $workerRow;
+dzn_fin_notify_assert($workerFailedRow !== null && (string) $workerFailedRow->state === 'failed', 'The finance worker failed-batch fixture must reach terminal failed state');
+dzn_fin_notify_assert($workerHealth !== null && $workerHealth['state'] === 'failed' && $workerHealth['last_worker_outcome'] === 'failed' && $workerHealth['last_error_code'] === 'dzn_finance_notification_failed' && $workerHealth['last_success_at'] === null, 'Finance worker callback must record a failed batch result as failed health evidence');
 
 // ---- The three Finance intents reach their explicit terminal state and never linger pending. ----
 $disposition = new FinanceOutboxIntentDispositionService();

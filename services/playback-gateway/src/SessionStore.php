@@ -206,8 +206,16 @@ final class SessionStore {
             if (is_dir($legacy)) {
                 $this->migrateLegacy($category, $legacy, $dir, $state, $expired, $now, $removed, $removeLimit);
             }
-            if (!is_dir($legacy)) {
-                @file_put_contents($migrationMarker, '1', LOCK_EX);
+            if (is_dir($legacy)) @rmdir($legacy);
+            if (!is_dir($legacy) && !is_file($migrationMarker)) {
+                $written = @file_put_contents($migrationMarker, '1', LOCK_EX);
+                if ($written === false || $written !== 1 || !@chmod($migrationMarker, 0600)) {
+                    // Keep an empty legacy sentinel so the next pass retries the marker write
+                    // instead of rotating the live session directory again.
+                    @mkdir($legacy, 0700, true);
+                    @chmod($legacy, 0700);
+                    return;
+                }
                 @chmod($migrationMarker, 0600);
             }
             if ($removed >= $removeLimit) return;
@@ -383,7 +391,6 @@ final class SessionStore {
             @chmod($log, 0600);
             if (!@rename($legacyPath, $currentPath)) continue;
         }
-        @rmdir($legacyDir);
     }
 
     private function directoryIterator(string $dir): \Iterator {

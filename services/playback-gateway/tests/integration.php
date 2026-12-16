@@ -197,6 +197,28 @@ function dzn_gw_resource_bounds(): void {
         dzn_gw_cleanup($root);
     }
 
+    // Failed migration-marker write must not cause live-session directory rotation to repeat.
+    $root = dzn_gw_tmp();
+    try {
+        $config = new GatewayConfig(['runtime_dir' => $root, 'ticket_ttl_seconds' => 120, 'sweep_limit' => 50, 'sweep_scan_limit' => 4, 'maintenance_interval_seconds' => 60]);
+        $store = new \Delnavazan\Gateway\SessionStore($config);
+        $liveName = str_pad('beef', 48, '0', STR_PAD_LEFT) . '.json';
+        file_put_contents($root . '/sessions/' . $liveName, json_encode(['payload' => ['live' => 1], 'expires_at' => time() + 300]));
+        mkdir($root . '/.migration-tickets.done', 0700, true); // force file_put_contents/marker failure
+        $store->maintenance(time(), true);
+        dzn_gw_assert(is_file($root . '/sessions/' . $liveName) && is_dir($root . '/.legacy-tickets'), 'failed marker write must leave a migration sentinel and keep the live ticket in sessions');
+        $sessionsInode = fileinode($root . '/sessions');
+        $store->maintenance(time(), true);
+        dzn_gw_assert(fileinode($root . '/sessions') === $sessionsInode, 'failed marker write must not rotate the live session directory on the next maintenance pass');
+        dzn_gw_assert(is_file($root . '/sessions/' . $liveName), 'live ticket must stay in the original sessions directory while marker retry is pending');
+        rmdir($root . '/.migration-tickets.done');
+        $store->maintenance(time(), true);
+        dzn_gw_assert(!is_dir($root . '/.legacy-tickets') && is_file($root . '/.migration-tickets.done'), 'retrying the marker write must complete migration without another directory rotation');
+        dzn_gw_assert(is_file($root . '/sessions/' . $liveName), 'live ticket must remain after migration marker recovery');
+    } finally {
+        dzn_gw_cleanup($root);
+    }
+
     // Publishing before the first sweep must still migrate a pre-upgrade legacy file.
     $root = dzn_gw_tmp();
     try {

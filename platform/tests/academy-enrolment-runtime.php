@@ -899,9 +899,35 @@ dzn_enrolment_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {
 $retry = $commands->cancelClass($l9, (int) $s9['id'], 'teacher_cancelled', 'atomic-failure');
 dzn_enrolment_assert((string) $wpdb->get_var($wpdb->prepare("SELECT lifecycle_state FROM {$p}lessons WHERE id=%d", $l9)) === 'cancelled', 'The retry must cancel the lesson');
 dzn_enrolment_assert((string) $wpdb->get_var($wpdb->prepare("SELECT applicable_slot FROM {$p}canonical_lesson_schedule_versions WHERE id=%d", (int) $s9['id'])) !== '1', 'The retry must release the occurrence');
+$cancelEvidenceBefore = (string) $wpdb->get_var($wpdb->prepare("SELECT evidence_at FROM {$p}canonical_lesson_schedule_commands WHERE lesson_id=%d AND operation='schedule_release'", $l9));
+// An identical retry in a later second must reuse the durable evidence instant and replay, not conflict.
+$beforeSecond = gmdate('Y-m-d H:i:s');
+while (gmdate('Y-m-d H:i:s') === $beforeSecond) usleep(100000);
 $retryAgain = $commands->cancelClass($l9, (int) $s9['id'], 'teacher_cancelled', 'atomic-failure');
-dzn_enrolment_assert(!empty($retryAgain['idempotent']), 'A repeated cancellation must converge idempotently');
+dzn_enrolment_assert(!empty($retryAgain['idempotent']), 'A later-second identical cancellation retry must converge idempotently');
 dzn_enrolment_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_lifecycle_events WHERE lesson_id=%d AND to_state='cancelled'", $l9)) === 1, 'A retry must never write a second cancellation event');
+dzn_enrolment_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_events WHERE lesson_id=%d AND event_type='released'", $l9)) === 1, 'A later-second identical retry must never write a second release event');
+$cancelEvidenceAfter = (string) $wpdb->get_var($wpdb->prepare("SELECT evidence_at FROM {$p}canonical_lesson_schedule_commands WHERE lesson_id=%d AND operation='schedule_release'", $l9));
+dzn_enrolment_assert($cancelEvidenceAfter === $cancelEvidenceBefore, 'A later-second identical retry must reuse the stored evidence instant');
+
+// Changed cancellation inputs must never replay the first cancellation result.
+foreach (array(
+    'changed reason' => array('student_cancelled', 'atomic-failure', (int) $s9['id']),
+    'changed note' => array('teacher_cancelled', 'changed-evidence-reference', (int) $s9['id']),
+    'changed schedule version' => array('teacher_cancelled', 'atomic-failure', (int) $s9['id'] + 999),
+) as $label => $changedInput) {
+    $changedRefusal = null;
+    try {
+        $commands->cancelClass($l9, $changedInput[2], $changedInput[0], $changedInput[1]);
+    } catch (Throwable $error) {
+        $changedRefusal = $error->getMessage();
+    }
+    dzn_enrolment_assert($changedRefusal === 'stale_schedule_version', 'A cancellation retry with ' . $label . ' must be refused as stale, never replay the first result; got ' . var_export($changedRefusal, true));
+}
+dzn_enrolment_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_events WHERE lesson_id=%d AND event_type='released'", $l9)) === 1, 'Changed-input retries must not write another release event');
+dzn_enrolment_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_lifecycle_events WHERE lesson_id=%d AND to_state='cancelled'", $l9)) === 1, 'Changed-input retries must not write another cancellation event');
+dzn_enrolment_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_commands WHERE lesson_id=%d AND operation='schedule_release'", $l9)) === 1, 'Changed-input retries must not persist another schedule release command');
+dzn_enrolment_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_commands WHERE expected_lesson_id=%d AND operation='cancel'", $l9)) === 1, 'Changed-input retries must not persist another cancellation command');
 
 // A lesson-only operator must be refused before the transaction starts.
 wp_set_current_user((int) $plain);

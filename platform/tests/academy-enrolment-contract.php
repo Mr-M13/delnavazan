@@ -124,6 +124,9 @@ $require(str_contains($commands, 'if ($scheduleVersionId < 1) throw new \Invalid
 $require(str_contains($commands, 'releaseWithinTransaction(') && strpos($commands, 'releaseWithinTransaction(') < strpos($commands, 'cancelWithinTransaction('), 'The occurrence must be released before the Lesson is cancelled');
 $require(!str_contains($commands, 'if ($scheduleVersionId > 0) {'), 'The silent zero-version release skip must be gone');
 $require(str_contains($commands, '$key . \':release\''), 'The release must keep its own idempotency key for retry replay');
+$require(str_contains($commands, "'academy-class-cancel:' . \$lessonId . ':' . \$scheduleVersionId . ':' . \$reason . ':' . hash('sha256', \$reference) . ':' . (int) get_current_user_id()"), 'Cancellation idempotency must include schedule version, reason, evidence reference digest and actor');
+$require(str_contains($commands, 'storedCancellationEvidenceAt') && str_contains($commands, "->evidence_at"), 'A cancellation retry must reuse the stored evidence instant instead of regenerating conflicting evidence');
+$require(str_contains($commands, 'IdempotencyConflictException') && str_contains($commands, 'continue;'), 'A concurrent identical cancellation conflict must re-resolve the stored evidence and replay');
 $require(str_contains($lessonAuthority, '},$ownTransaction);'), 'The lesson transition must honour the caller-owned transaction');
 $require(str_contains($commands, 'AdminAttendanceConfirmationService') && str_contains($commands, '->confirm('), 'Change attendance must reuse the attendance-review command');
 $require(str_contains($commands, 'CanonicalLessonScheduleService') && str_contains($commands, '->revise('), 'Change time must reuse the canonical schedule revision');

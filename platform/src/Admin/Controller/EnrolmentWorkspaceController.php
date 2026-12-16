@@ -729,7 +729,7 @@ final class EnrolmentWorkspaceController {
                 if (preg_match('/^\d{2}:\d{2}(:\d{2})?$/D', $renewalTime) !== 1) throw new \InvalidArgumentException('Choose the first class time.');
                 if (strlen($renewalTime) === 5) $renewalTime .= ':00';
                 $renewalNote = trim(sanitize_textarea_field((string) ($post['note'] ?? '')));
-                if ($renewalNote === '' || mb_strlen($renewalNote) > 1000) throw new \InvalidArgumentException('Record what was agreed (1 to 1000 characters) before creating the direct renewal.');
+                if ($renewalNote === '' || mb_strlen($renewalNote) > 1000) throw new \InvalidArgumentException('Record what was agreed (1 to 1000 characters) before creating the Enrolment.');
                 $renewalResult = (new DirectTermProvisioningService())->provision(array(
                     'student_id' => $renewalStudentId,
                     'course_id' => $renewalCourseId,
@@ -747,7 +747,7 @@ final class EnrolmentWorkspaceController {
                 );
                 $renewalDelivered = !empty($renewalPayment['delivery']['recorded']);
                 $renewalPlanLabel = $renewalPlan === 'two_instalments' ? 'The two-instalment payment link' : 'The payment link';
-                return 'Direct renewal created: Enrolment ' . (int) $renewalResult['enrolment_id'] . ', Term ' . (int) $renewalResult['term_id'] . ' with ' . (int) $renewalResult['session_count'] . ' scheduled sessions. '
+                return 'Enrolment created: #' . (int) $renewalResult['enrolment_id'] . ', Term #' . (int) $renewalResult['term_id'] . ' with ' . (int) $renewalResult['session_count'] . ' scheduled sessions. '
                     . ($renewalDelivered
                         ? $renewalPlanLabel . ' was issued and delivered to the Student.'
                         : $renewalPlanLabel . ' was issued, but the notification could not be recorded; send it again from the Term record.');

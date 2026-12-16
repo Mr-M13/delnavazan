@@ -215,7 +215,7 @@
             } else if (operation === 'create-class') {
                 target.textContent = 'Create a standard class for an active canonical enrolment. The Lesson and schedule authorities check capacity and Teacher occupancy.';
             } else if (operation === 'create-direct-renewal') {
-                target.textContent = 'Create a no-intro renewal: a canonical Enrolment, current Term, 12 scheduled sessions and the recurring pattern.';
+                target.textContent = 'Create a no-intro Enrolment: a canonical record, current Term, 12 scheduled sessions and the recurring pattern.';
             } else if (operation === 'create-instrument') {
                 target.textContent = 'Create an instrument and its introductory and standard catalogue rows through the catalogue authority.';
             } else if (operation === 'enrol') {

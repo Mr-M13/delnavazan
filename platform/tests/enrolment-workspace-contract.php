@@ -127,7 +127,7 @@ $academyView = $read('src/Admin/View/AcademyTabView.php');
 $contains($academyView, array(
     'Create intro',
     'Create class',
-    'Create direct renewal',
+    'Create Enrolment',
     'Create instrument',
     'Enrolments',
 ), 'The Enrolments tab must expose the consolidated operator entry points without reimplementing their commands.');

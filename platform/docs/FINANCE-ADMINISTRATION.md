@@ -10,7 +10,7 @@ One **Finance** destination has exactly four tabs:
 
 | Tab | Purpose |
 | --- | --- |
-| **Student payments** | Sourced monthly summary, payments needing attention, searchable/sortable active-student payments with exact student/obligation detail, recent settlements, outstanding obligations, instalment schedules, discounts, an auditable student receipts report, administrator-only manual refunds/reviews, a Stripe-refund implementation assessment, and collapsed introductory payments. Checkout attempts are never presented as received money; an authorised administrator can record an offline payment against one exact stored obligation. |
+| **Student payments** | Sourced monthly summary, searchable/sortable active-student payments (applied discounts shown under Outstanding only when present) with exact student/obligation detail, recent settlements, collapsed Manual Payment obligations, grouped actual instalment schedules, active discount codes with a collapsed historical section, an auditable student receipts report, administrator-only manual refunds/reviews with student/term/enrolment refund search, a Stripe-refund implementation assessment, and collapsed introductory payments. Checkout attempts and payment records are grouped per student and checkout attempts are never presented as received money; an authorised administrator can record an offline payment against one exact stored obligation. |
 | **Teacher payments** | Searchable current/previous Persian-month teacher summary, Preview → Generate drafts → Review → Issue/publish → Send, separate teacher send and administrative staff summary, collapsible batch history, individual statement review, Persian-month draft-only scheduling, statement history, recorded preview, print/download and collapsed template/sample settings. |
 | **Academy ledger** | One append-only operational cashbook across the Australia (AUD) and Iran (TOM) accounts. Source-linked Stripe and introductory payments, Teacher statement payments and manual invoice/cash entries share the same history. Search, filters, pagination, source badges, gross/fee/net breakdown, invoice/vendor metadata, running balance and statement reconciliation status. Automatic rows are posted by their source event; manual rows remain available for cash, bank and invoice payments. |
 | **Settings** | Regional student pricing and a read-only course product list, followed by teacher compensation (global/per-Teacher rates, introductory payability and golden-hour rules) and finance/commercial policies. Stripe Live and Test settings live under Settings → Integrations, collapsed and in that order. The coverage clock is no longer shown in Finance Settings; booking horizon remains under Settings → Policy. |
@@ -99,7 +99,7 @@ Booking request → Teacher accepts
 ### 3.1 Administrator-recorded offline payments
 
 A bank transfer, cash receipt or another off-platform payment is recorded from **Finance → Payments →
-Outstanding payments**. The administrator chooses the stored obligation and supplies a receipt/bank
+Manual Payment** (collapsed by default). The administrator chooses the stored obligation and supplies a receipt/bank
 reference and the actual received date; the browser never supplies an amount. The service reads the
 exact obligation amount and currency and submits provider-neutral `manual` evidence through the same
 `CommercialPaymentService` used by the Stripe webhook. The purchase, entitlement, funding plan,
@@ -237,8 +237,7 @@ a Persian label.
 
 ### 5.4 Administrator-only manual refunds and Stripe assessment
 
-A refund is recorded from Student payments → Manual refunds. The form selects an already-settled
-obligation, takes the amount (blank = full remaining), the actual refund date, an evidence reference
+A refund is recorded from Student payments → Manual refunds. The workspace provides a search interface for student, term and enrolment references; matching already-settled obligations can then be selected and the form takes the amount (blank = full remaining), the actual refund date, an evidence reference
 and an optional note. `ManualRefundService`:
 
 - requires `dzn_manage_refund_reviews`; this capability is deliberately not part of the Finance staff
@@ -410,12 +409,17 @@ No production deployment or production price change is part of this change.
 
 ### Instalment schedule visibility
 
-Payments includes a read-only **Instalment schedules** table for every offer whose canonical
-`plan_kind` is `two_instalments`. Each row shows the stored instalment amount, its exact Lesson range,
-the recorded due instant (or `Before Lesson 7` when no explicit deadline exists), settlement state and
-the offer's outstanding balance. The balance is presentation only: `offer.amount_due_minor` minus the
-sum of already-settled obligations. The table creates no offer, settlement, ledger entry or statement,
-and its filters and pagination read only offers, obligations and settlements that already exist.
+Payments includes a read-only **Instalment schedules** table for actual two-instalment arrangements:
+accepted offers and unexpired issued offers that have stored obligations. Withdrawn, expired and
+time-lapsed issued offers are excluded. The table groups arrangements into one row per Student, with
+that Student's individual enrolments and instalments nested inside the row. The single Status column
+shows **Paid** with the payment date underneath for a settled instalment, and **Scheduled** with the due
+date underneath for an unsettled instalment (or `Before Lesson 7` when no explicit deadline exists).
+Instalments due within 14 days are highlighted yellow, and within 7 days (including overdue) red.
+Applied discounts are shown underneath Outstanding only when a discount exists. The outstanding
+balance is presentation only: `offer.amount_due_minor` minus the sum of already-settled obligations.
+The table creates no offer, settlement, ledger entry or statement, and its filters and pagination read
+only offers, obligations and settlements that already exist.
 
 The Student Portal payment section now groups obligations by their canonical offer and shows the
 plan kind, full committed total, number of Lessons, each instalment's amount and Lesson range, and its

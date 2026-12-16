@@ -460,6 +460,133 @@
     document.addEventListener('input', refreshWaitingMessage);
     document.addEventListener('change', refreshWaitingMessage);
 
+    const STORAGE_KEY = 'dzn-academy:ui-state';
+
+    const uiStorage = () => {
+        try {
+            return window.sessionStorage || null;
+        } catch (error) {
+            return null;
+        }
+    };
+
+    const currentPage = () => {
+        try {
+            const search = String(window.location.search || '');
+            const match = /[?&]page=([^&]+)/.exec(search);
+            return match ? decodeURIComponent(match[1]) : String(window.location.pathname || '');
+        } catch (error) {
+            return '';
+        }
+    };
+
+    /**
+     * Applying an Academy action submits a form and reloads the page. Remember the
+     * operator's scroll position and every disclosure they had opened so the fresh
+     * page comes back to the same work instead of the top of the ledger.
+     */
+    const elementId = (element) => String(
+        (element && typeof element.getAttribute === 'function' && element.getAttribute('id'))
+        || (element && element.id)
+        || ''
+    );
+
+    const saveInterfaceState = () => {
+        const storage = uiStorage();
+        if (!storage) return;
+        const details = [];
+        if (typeof document.querySelectorAll === 'function') {
+            document.querySelectorAll('.dzn-academy details').forEach((element, index) => {
+                if (!element.hasAttribute('open')) return;
+                const id = elementId(element);
+                details.push(id ? { id } : { index });
+            });
+        }
+        const panels = [];
+        if (typeof document.querySelectorAll === 'function') {
+            document.querySelectorAll('[data-dzn-academy-toggle][aria-expanded="true"]').forEach((button) => {
+                const panelId = button.getAttribute('data-dzn-academy-toggle') || '';
+                if (panelId) panels.push(panelId);
+            });
+        }
+        const state = {
+            page: currentPage(),
+            scrollY: Number(window.scrollY ?? window.pageYOffset ?? 0) || 0,
+            details,
+            panels,
+        };
+        try {
+            storage.setItem(STORAGE_KEY, JSON.stringify(state));
+        } catch (error) {
+            // Storage can be unavailable or full; applying the action still proceeds.
+        }
+    };
+
+    const restoreInterfaceState = () => {
+        const storage = uiStorage();
+        if (!storage) return;
+        let state = null;
+        try {
+            const raw = storage.getItem(STORAGE_KEY);
+            if (!raw) return;
+            storage.removeItem(STORAGE_KEY);
+            state = JSON.parse(raw);
+        } catch (error) {
+            return;
+        }
+        if (!state || typeof state !== 'object') return;
+        if (typeof document.querySelector !== 'function' || !document.querySelector('.dzn-academy')) return;
+        if (typeof state.page === 'string' && state.page !== currentPage()) return;
+
+        if (Array.isArray(state.details) && typeof document.querySelectorAll === 'function') {
+            const details = document.querySelectorAll('.dzn-academy details');
+            state.details.forEach((entry) => {
+                let target = null;
+                if (entry && typeof entry.id === 'string' && entry.id !== '') {
+                    for (const element of details) {
+                        if (element && elementId(element) === entry.id) {
+                            target = element;
+                            break;
+                        }
+                    }
+                } else if (entry && Number.isInteger(entry.index)) {
+                    target = details[entry.index] || null;
+                }
+                if (!target) return;
+                target.setAttribute('open', '');
+                target.open = true;
+            });
+        }
+
+        if (Array.isArray(state.panels) && typeof document.querySelectorAll === 'function') {
+            const buttons = document.querySelectorAll('[data-dzn-academy-toggle]');
+            state.panels.forEach((panelId) => {
+                for (const button of buttons) {
+                    if (!button || button.getAttribute('data-dzn-academy-toggle') !== panelId) continue;
+                    button.setAttribute('aria-expanded', 'true');
+                }
+                const panel = typeof document.getElementById === 'function' ? document.getElementById(panelId) : null;
+                if (panel) panel.removeAttribute('hidden');
+            });
+        }
+
+        const scrollY = Number(state.scrollY) || 0;
+        const applyScroll = () => {
+            if (typeof window.scrollTo === 'function') {
+                try {
+                    window.scrollTo({ top: scrollY, left: 0, behavior: 'instant' });
+                } catch (error) {
+                    window.scrollTo(0, scrollY);
+                }
+            }
+        };
+        if (typeof window.requestAnimationFrame === 'function') {
+            window.requestAnimationFrame(() => window.requestAnimationFrame(applyScroll));
+        } else if (typeof window.setTimeout === 'function') {
+            window.setTimeout(applyScroll, 0);
+        }
+    };
+
     const resetSubmitState = (form) => {
         form.removeAttribute('data-dzn-academy-submitting');
         form.querySelectorAll('button[type="submit"]').forEach((button) => {
@@ -472,6 +599,10 @@
     };
 
     document.addEventListener('submit', (event) => {
+        const ownerForm = event.target.closest('form');
+        if (ownerForm && typeof ownerForm.closest === 'function' && ownerForm.closest('.dzn-academy')) {
+            saveInterfaceState();
+        }
         const form = event.target.closest('dialog.dzn-academy-dialog form');
         if (!form) return;
         if (form.getAttribute('data-dzn-academy-submitting') === '1') {
@@ -496,6 +627,7 @@
         });
     });
 
+    restoreInterfaceState();
     tickClocks();
     window.setInterval(tickClocks, 1000);
     document.addEventListener('visibilitychange', () => {

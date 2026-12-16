@@ -81,8 +81,9 @@ if ( ! str_contains( $shell, 'current_user_can($capability)' )
     || str_contains( $shell, "\$submenu[Menu::ROOT_SLUG] = [];" )
     || ! str_contains( $shell, 'Keep it intact; CSS hides only the legacy sidebar links.' )
     || ! str_contains( $shell, '#adminmenu #toplevel_page_dzn-platform .wp-submenu{display:none}' )
-    || ! str_contains( $shell, "'enrolment' => ['Enrolment'" )
-    || ! str_contains( $shell, "['Enrolment', 'dzn-enrolment-desk'" )
+    || ! str_contains( $shell, "'enrolments' => ['Enrolments'" )
+    || ! str_contains( $shell, "['Enrolments', 'dzn-academy'" )
+    || str_contains( $shell, 'dzn-enrolment-desk' )
     || ! str_contains( $shell, "'finance' => ['Finance'" ) ) {
     throw new RuntimeException( 'Application tabs must preserve WordPress route registration while hiding the legacy sidebar visually.' );
 }
@@ -314,10 +315,9 @@ if ( ! str_contains( $theme_setup, "add_filter( 'show_admin_bar', 'dzn_theme_sho
 // capability-filtered tabs, and protected integrations/diagnostic destinations.
 foreach ( array(
     "'overview' => ['Overview'",
-    "'academy' => ['Academy'",
+    "'enrolments' => ['Enrolments'",
     "'teachers' => ['Teachers'",
     "'students' => ['Students'",
-    "'enrolment' => ['Enrolment'",
     "'finance' => ['Finance'",
     "'settings' => ['Settings'",
 ) as $required_tab ) {
@@ -341,7 +341,7 @@ foreach ( array(
 if ( 1 !== substr_count( $menu, "'dzn-academy-dashboard'" )
     || str_contains( $menu, "['dzn-platform', 'Booking requests'")
     || str_contains( $menu, "['dzn-platform', 'Request coordination'")
-    || ! str_contains( $shell, "'dzn-exception' => 'enrolment'")
+    || ! str_contains( $shell, "'dzn-exception' => 'enrolments'")
     || ! str_contains( $shell, "'dzn-system-health' => 'settings'") ) {
     throw new RuntimeException( 'Overview must use one dashboard entry and Settings must retain protected diagnostics destinations.' );
 }

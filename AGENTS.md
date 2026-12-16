@@ -312,20 +312,26 @@ is optional strict parity. Docker is required only for the runtime suites.
   introductory bookings and money stay in their own workspaces instead of being repeated, and the
   introductory requests still inside a Teacher acceptance window are bundled into Needs Attention
   with the authoritative remaining time and the number of Teachers already offered. The attention
-  inbox opens with the Academy snapshot moved from the Academy tab: live introduction metrics
+  inbox opens with the Academy snapshot moved from the former Academy tab: live introduction metrics
   (active, coordination needed, today's, completed, enrolled, conversion rate) and term metrics
   (active Terms, scheduled classes, renewals, closed/overdue) drawn from `AcademySnapshotReadService`
   as compact KPI tiles, with the service's honest `Unavailable` and read-health states rather than
-  invented zeros. The Academy tab keeps its clocks and quick actions but no longer renders the
-  snapshot. The retired generic WordPress dashboard widgets (`AdminDashboardController`) are
-  deleted, so the academy's status no longer duplicates the console. The Academy tab
-  is its own primary area immediately after Overview and the joined introduction and enrolment
-  ledger: it places every introduction in exactly one section, and removes a converted introduction
-  from the introduction ledger so the Enrolments section owns it. Booked introductions expose three
+  invented zeros. The retired generic WordPress dashboard widgets (`AdminDashboardController`) are
+  deleted, so the academy's status no longer duplicates the console. The former Academy tab is now
+  the **Enrolments** primary area, immediately after Overview, and is the one joined introduction
+  and enrolment ledger: it places every introduction in exactly one section, removes a converted
+  introduction from the introduction ledger so the Enrolments section owns it, and renders the
+  Waiting list as the last ledger table on the page. The separate Enrolment tab and its
+  `EnrolmentDeskController`, `EnrolmentDeskView` and `EnrolmentOverviewView` code are deleted; the
+  Enrolment Workspace pointer and retired-route notices open the Enrolments tab instead, and the
+  shared `EnrolmentDeskReadService` remains for Courses public-offer facts and compatibility. Applying
+  an Enrolments change restores the scroll position and open disclosures from session state so the
+  operator continues in the same option. Booked introductions expose three
   total-override commands — Cancel, Reschedule and Allocate — which write the normal cancellation,
   reschedule notification and Teacher-allocation records in the background and never hand the
   operator to another screen. That surface is covered by
-  `php platform/tests/academy-tab-contract.php`. The Phase 3 introduction tables
+  `php platform/tests/academy-tab-contract.php` and the retirement contract
+  `php platform/tests/enrolment-desk-contract.php`. The Phase 3 introduction tables
   (Coordination, New introductions, Completed introductions) are covered by
   `php platform/tests/academy-intro-management-contract.php` and
   `php platform/tests/academy-intro-management-unit.php`; the atomic rebook is
@@ -335,9 +341,10 @@ is optional strict parity. Docker is required only for the runtime suites.
   Academy/Teacher clocks, the aggregate snapshot, the four quick-action dialogs and allowlisted
   sorting — is covered by `php platform/tests/academy-dashboard-shell-contract.php` and
   `php platform/tests/academy-dashboard-shell-unit.php`. The timezone conversion is covered by
-  `node platform/tests/academy-timezone-unit.js`; the snapshot SQL and the Create Term/Class replay
-  paths run against MariaDB through `platform/runtime/bin/run-academy-snapshot-runtime.sh` in the
-  `Academy snapshot runtime` job. The DelKook tuner Phase 1 audio proof runs in the
+  `node platform/tests/academy-timezone-unit.js`; the scroll/open-state restore is covered by
+  `node platform/tests/academy-dashboard-phase6-ui-unit.js`; the snapshot SQL and the Create
+  Term/Class replay paths run against MariaDB through
+  `platform/runtime/bin/run-academy-snapshot-runtime.sh` in the `Academy snapshot runtime` job. The DelKook tuner Phase 1 audio proof runs in the
   `PHP source contracts` job with Node 24: `node --test platform/tests/tuner/*.test.mjs`,
   `node platform/tests/tuner/phase1-benchmark.mjs`, `php platform/tests/tuner-tuning-math-unit.php`,
   `php platform/tests/tuner-phase1-contract.php`, `php platform/tests/tuner-feature-flags-unit.php`,

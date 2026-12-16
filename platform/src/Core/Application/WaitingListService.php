@@ -25,7 +25,7 @@ final class WaitingListService {
     private const NO_MATCH_LEAD_SECONDS = 10800; // T-3h
 
     /**
-     * Manual retirement, invoked by an Administrator from the Academy tab.
+     * Manual retirement, invoked by an Administrator from the Enrolments tab.
      *
      * @return array<string,mixed>
      */

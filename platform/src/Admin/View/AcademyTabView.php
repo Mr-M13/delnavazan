@@ -9,12 +9,12 @@ use Delnavazan\Platform\Integrations\Notifications\NotificationCatalogue;
 use Delnavazan\Platform\Integrations\Notifications\NotificationCopyResolver;
 
 /**
- * Presentation for the Academy tab.
+ * Presentation for the Enrolments tab.
  *
- * This is a new, single-page ledger. It does not borrow the layout of the Enrolment
- * desk or the Overview: one shared table shape carries the three introduction
- * sections, and a second shape carries running enrolments. Booked introduction rows
- * carry their own total-override commands and in-page dialogs.
+ * This is a single-page ledger. It does not borrow the layout of the Overview:
+ * one shared table shape carries the three introduction sections, and a second
+ * shape carries running enrolments. Booked introduction rows carry their own
+ * total-override commands and in-page dialogs.
  */
 final class AcademyTabView {
     /**
@@ -185,7 +185,7 @@ TXT;
         }
 
         if ($intros === null && $enrolments === null) {
-            echo '<p class="dzn-academy-empty">Your role has no Academy ledger authority.</p></div>';
+            echo '<p class="dzn-academy-empty">Your role has no Enrolments ledger authority.</p></div>';
             return;
         }
 
@@ -211,14 +211,6 @@ TXT;
                 $coordinationSort,
                 $baseUrl,
                 $coordinationUnavailable
-            );
-            self::waitingSection(
-                $waitingRows,
-                (int) ($counts['waiting_list'] ?? 0),
-                $academyZone,
-                $canReactivate,
-                $baseUrl,
-                $waitingUnavailable
             );
             self::newIntroSection(
                 $booked,
@@ -254,6 +246,15 @@ TXT;
 
         if ($intros !== null) {
             self::pastSection((array) ($intros['past'] ?? array()), (int) ($counts['past'] ?? 0), $academyZone, !empty($completion['reopen']), $introSort, $baseUrl, $introLedgerUnavailable);
+            // Waiting list is deliberately the last ledger table on the page.
+            self::waitingSection(
+                $waitingRows,
+                (int) ($counts['waiting_list'] ?? 0),
+                $academyZone,
+                $canReactivate,
+                $baseUrl,
+                $waitingUnavailable
+            );
         }
 
         if ($intros !== null && ($canOverride || $canManualMatch || ($booked && $canCancel) || ($coordination && $canManualMatch) || ($waitingRows && $canReactivate) || !empty($completion['message']) || !empty($completion['reopen']) || ($canOverride && $completedRows))) {
@@ -273,8 +274,8 @@ TXT;
     private static function shellHeader(array $snapshot): void {
         $clocks = (array) ($snapshot['clocks'] ?? array());
         echo '<header class="dzn-academy__head"><div class="dzn-academy__intro">';
-        echo '<p class="dzn-academy__eyebrow">Academy operations</p>';
-        echo '<h1>Academy</h1>';
+        echo '<p class="dzn-academy__eyebrow">Enrolment operations</p>';
+        echo '<h1>Enrolments</h1>';
         echo '<p class="dzn-academy__lede">Every introduction and running enrolment in one ledger, with the two clocks the Academy runs on. Introduction rows move out of this page once they become an enrolment, so the same person is never counted twice.</p>';
         echo '</div><div class="dzn-academy-clocks" role="group" aria-label="Academy clocks">';
         foreach (array('academy', 'teacher') as $key) {
@@ -318,7 +319,7 @@ TXT;
             $primary = $open === 'create' ? ' button-primary' : '';
             echo '<button type="button" class="button' . $primary . '" aria-haspopup="dialog" data-dzn-academy-open="' . esc_attr($open) . '">' . esc_html($label) . '</button>';
         }
-        echo '</div><p class="dzn-academy-quick__hint">Each action opens an in-page dialog. Nothing leaves the Academy tab.</p></section>';
+        echo '</div><p class="dzn-academy-quick__hint">Each action opens an in-page dialog. Nothing leaves the Enrolments tab.</p></section>';
     }
 
     /**
@@ -373,7 +374,7 @@ TXT;
             echo '<label class="dzn-academy-field"><span>Duration (minutes)</span><input type="number" name="duration_minutes" min="5" max="480" step="5" value="30"><small class="dzn-academy-field__hint">Optional. The Course default applies when empty.</small></label>';
             echo '<label class="dzn-academy-field"><span>Allocation reference <span class="dzn-academy-required" aria-hidden="true">*</span></span><input type="text" name="evidence_reference" required value="manual-standard-class"></label>';
             if ($optionsFailed) {
-                echo '<p class="dzn-academy-dialog__hint" role="alert">The eligible enrolment list could not be read. Reload the Academy tab; nothing was changed.</p>';
+                echo '<p class="dzn-academy-dialog__hint" role="alert">The eligible enrolment list could not be read. Reload the Enrolments tab; nothing was changed.</p>';
             } elseif (!$options) {
                 echo '<p class="dzn-academy-dialog__hint">No canonical enrolment currently has a current Term, an assigned Teacher and remaining allocation.</p>';
             }
@@ -438,7 +439,7 @@ TXT;
             echo '<label class="dzn-academy-field"><span>Payment plan</span><select name="plan_kind"><option value="full">Full payment for the 12-class course</option><option value="two_instalments">Two instalments (6 + 6)</option></select><small class="dzn-academy-field__hint">The Student pays the first obligation now and, for two instalments, the second before Lesson 7.</small></label>';
             echo '<label class="dzn-academy-field"><span>Agreement note <span class="dzn-academy-required" aria-hidden="true">*</span></span><textarea name="note" rows="2" required maxlength="1000" placeholder="Who confirmed the term and plan, how, and when"></textarea><small class="dzn-academy-field__hint">1 to 1000 characters. Recorded in the audit trail with your account.</small></label>';
             if ($optionsFailed) {
-                echo '<p class="dzn-academy-dialog__hint" role="alert">The Student, Course and Teacher lists could not be read. Reload the Academy tab; nothing was changed.</p>';
+                echo '<p class="dzn-academy-dialog__hint" role="alert">The Student, Course and Teacher lists could not be read. Reload the Enrolments tab; nothing was changed.</p>';
             }
             echo '<p class="dzn-academy-dialog__hint">Creates the direct canonical Enrolment, the current Term, the Teacher assignment, 12 scheduled sessions and the recurring pattern through the canonical authorities, then issues the first offer and sends the payment link to the Student. The Student completes the payment in their own account.</p>';
             echo '<div class="dzn-academy-dialog__actions"><button type="button" class="button" data-dzn-academy-close>Close</button><button type="submit" class="button button-primary">Create direct renewal</button></div>';
@@ -480,7 +481,7 @@ TXT;
         echo '<p>Submitted requests that are not booked yet. A request with no accepted Service Arrangement needs a Teacher; one with a live offer is waiting for that Teacher to answer. A manual match is the matching authority, not a Teacher reallocation.</p></div></div>';
         if (!$rows) {
             echo $readUnavailable
-                ? '<p class="dzn-academy-empty dzn-academy-empty--unavailable" role="status">The coordination source could not be read. This is not a valid empty result; reload the Academy tab and retry.</p></section>'
+                ? '<p class="dzn-academy-empty dzn-academy-empty--unavailable" role="status">The coordination source could not be read. This is not a valid empty result; reload the Enrolments tab and retry.</p></section>'
                 : '<p class="dzn-academy-empty">No requests are waiting for coordination.</p></section>';
             return;
         }
@@ -515,7 +516,7 @@ TXT;
         echo '</div>';
         if (!$rows) {
             echo $readUnavailable
-                ? '<p class="dzn-academy-empty dzn-academy-empty--unavailable" role="status">The introduction source could not be read. This is not a valid empty result; reload the Academy tab and retry.</p></section>'
+                ? '<p class="dzn-academy-empty dzn-academy-empty--unavailable" role="status">The introduction source could not be read. This is not a valid empty result; reload the Enrolments tab and retry.</p></section>'
                 : '<p class="dzn-academy-empty">No upcoming introductions.</p></section>';
             return;
         }
@@ -549,7 +550,7 @@ TXT;
         echo '<p>The introduction was delivered and the continuation still needs a payment or activation decision. Expiry is the frozen or current five-week window; a payment link is confirmed only by delivery evidence. Extend expiry is not offered because no authorised command exists.</p></div></div>';
         if (!$rows) {
             echo $readUnavailable
-                ? '<p class="dzn-academy-empty dzn-academy-empty--unavailable" role="status">The completed-introduction source could not be read. This is not a valid empty result; reload the Academy tab and retry.</p></section>'
+                ? '<p class="dzn-academy-empty dzn-academy-empty--unavailable" role="status">The completed-introduction source could not be read. This is not a valid empty result; reload the Enrolments tab and retry.</p></section>'
                 : '<p class="dzn-academy-empty">No completed introductions are waiting for payment or activation.</p></section>';
             return;
         }
@@ -682,7 +683,7 @@ TXT;
         echo '<p>Requests retired because no Teacher could be matched. The Student is told automatically when no match is found. Reactivate to coordinate again, or book a Teacher directly at the agreed day and time.</p></div></div>';
         if (!$rows) {
             echo $readUnavailable
-                ? '<p class="dzn-academy-empty dzn-academy-empty--unavailable" role="status">The waiting-list source could not be read. This is not a valid empty result; reload the Academy tab and retry.</p></section>'
+                ? '<p class="dzn-academy-empty dzn-academy-empty--unavailable" role="status">The waiting-list source could not be read. This is not a valid empty result; reload the Enrolments tab and retry.</p></section>'
                 : '<p class="dzn-academy-empty">No requests are waiting.</p></section>';
             return;
         }
@@ -1543,7 +1544,7 @@ TXT;
         echo '<div class="dzn-academy-section__head"><div><h2 id="dzn-academy-enrolments-title">Enrolments <span class="dzn-academy-count">' . esc_html((string) count($rows)) . '</span></h2><p>Paid and running enrolments with their current Term. Twelve session indicators show the Term progress with text for every status; expand an enrolment for its current-Term classes and the attendance, absence, notification, Meet and recording evidence each one holds. A payment pending introduction stays in Completed introductions; once payment activates the Term, it appears here and nowhere else.</p></div></div>';
         if (!$rows) {
             echo $readUnavailable
-                ? '<p class="dzn-academy-empty dzn-academy-empty--unavailable" role="status">The enrolment source could not be read. This is not a valid empty result; reload the Academy tab and retry.</p></section>'
+                ? '<p class="dzn-academy-empty dzn-academy-empty--unavailable" role="status">The enrolment source could not be read. This is not a valid empty result; reload the Enrolments tab and retry.</p></section>'
                 : '<p class="dzn-academy-empty">No running enrolments.</p></section>';
             return;
         }

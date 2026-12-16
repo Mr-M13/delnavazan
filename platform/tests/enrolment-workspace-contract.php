@@ -33,12 +33,13 @@ $worker = $read('src/Integrations/BookingStudentNotificationWorker.php');
 $allocationRepo = $read('src/Core/Infrastructure/Repository/BookingAllocationRepository.php');
 $adminJs = $read('src/Admin/Assets/admin.js');
 
-$expect(1 === preg_match_all("/\\['Enrolment', 'dzn-enrolment-desk'/", $shell), 'Enrolment must expose the Enrolment desk as its one primary destination.');
+$expect(1 === preg_match_all("/\\['Enrolments', 'dzn-academy'/", $shell), 'Enrolments must expose the consolidated Enrolments tab as its one primary destination.');
+$expect(!str_contains($shell, 'dzn-enrolment-desk'), 'The retired Enrolment desk destination must be gone.');
 $expect(!str_contains($shell, "['Courses & instruments', 'dzn-catalogue-workspace'"), 'The visible catalogue subtab must be removed.');
 $contains($shell, array(
-    "['Enrolment', 'dzn-enrolment-desk', Menu::ENROLMENT_WORKSPACE_CAP]",
-    "'dzn-catalogue-workspace' => 'enrolment'",
-), 'Catalogue management must remain under Enrolment, not Settings → General.');
+    "['Enrolments', 'dzn-academy', Menu::ENROLMENT_WORKSPACE_CAP]",
+    "'dzn-catalogue-workspace' => 'enrolments'",
+), 'Catalogue management must remain under Enrolments, not Settings → General.');
 $general = $read('src/Admin/Controller/GeneralSettingsController.php');
 $notContains($general, array('dzn-catalogue-workspace', 'Open courses and instruments'), 'General must not own catalogue management.');
 $notContains($shell, array("['Classes & Schedules'", "['Attendance & Post-intro'", "['Bookings & Enrolments'"), 'The former Enrolment sub-tabs must be gone.');
@@ -58,13 +59,14 @@ $contains($menu, array(
     'add_submenu_page(null, $label, $label, $capability, $slug, $callback)',
 ), 'A retired screen keeps its route but leaves the menu.');
 $contains($retired, array(
-    "'dzn-enrolment'", "'dzn-enrolment-desk'",
+    "'dzn-enrolment'",
     "'dzn-term'", "'dzn-enrolment-workspace'",
     "'dzn-course'", "'dzn-instrument'", "'dzn-catalogue-workspace'",
     "'dzn-exception'", "'dzn-academy-dashboard'",
     'public static function retires(',
     'public static function notice(',
 ), 'Retired screens must name the workspace that owns their work.');
+$notContains($retired, array("'dzn-enrolment-desk'"), 'The retired Enrolment desk must not remain as a redirect target.');
 $notContains($retired, array("'dzn-lesson'", "'dzn-student'"), 'The classes screen and the student directory are not retired.');
 $contains($bootstrap, array('EnrolmentWorkspaceController::register()', 'MeetAdministratorJoinController::register()'), 'The workspace and administrator classroom boundaries must be registered.');
 
@@ -109,15 +111,7 @@ $contains($view, array(
 ), 'A case must show its single next action and a jump list above the record, and collapse history.');
 $notContains($view, array('A clicked link proves attendance', 'outbox proves delivery'), 'The workspace must not imply delivery or attendance from weak evidence.');
 $notContains($view, array('nav-tab-wrapper', 'dzn-enrolment__tabs', "\$tabs['new']", "\$tabs['review']", "\$tabs['enrolled']"), 'Enrolment must not render or keep sub-tabs.');
-$overview = $read('src/Admin/View/EnrolmentOverviewView.php');
-$deskView = $read('src/Admin/View/EnrolmentDeskView.php');
-$contains($overview, array(
-    'dzn-unified-table',
-    "'dzn-unified-row', 'dzn-unified-row--'",
-    'dzn-enrolment-snapshot',
-    'Find classes',
-    'Open Class admin',
-), 'The snapshot and the class finder must live on the one Enrolment page, and the finder must keep its own filters.');
+$expect(!is_file($root . '/src/Admin/View/EnrolmentDeskView.php') && !is_file($root . '/src/Admin/View/EnrolmentOverviewView.php') && !is_file($root . '/src/Admin/Controller/EnrolmentDeskController.php'), 'The retired Enrolment desk and overview screens must be deleted.');
 $courseSettings = $read('src/Admin/View/CourseSettingsView.php');
 $contains($courseSettings, array(
     'Public offer',
@@ -125,19 +119,24 @@ $contains($courseSettings, array(
     'function instruments(',
     'dzn-enrolment__section',
 ), 'The offered instruments panel must live on the dedicated Settings → Courses tab.');
-$notContains($view . $overview . $deskView, array(
+$notContains($view, array(
     'EnrolmentOverviewView::instruments(',
     'Offered instruments',
 ), 'The offered instruments panel must not be rendered on the Enrolment surfaces.');
-$contains($deskView, array(
-    'dzn-desk-table',
-    'dzn-enrolment__hero-actions',
+$academyView = $read('src/Admin/View/AcademyTabView.php');
+$contains($academyView, array(
     'Create intro',
-    'Create standard class',
-    'Create term',
+    'Create class',
+    'Create direct renewal',
     'Create instrument',
-    'Open Class admin',
-), 'The Enrolment desk must expose the five operator entry points and the one queue.');
+    'Enrolments',
+), 'The Enrolments tab must expose the consolidated operator entry points without reimplementing their commands.');
+$contains($view, array('Open Class admin'), 'The Enrolment workspace must retain the Class admin entry point.');
+$contains($view, array(
+    'Open Enrolments',
+    "admin_url('admin.php?page=dzn-academy')",
+    'dzn-enrolment__pointer',
+), 'The workspace pointer must open the consolidated Enrolments tab.');
 $contains($controller, array('create_standard_class', 'term_assignment', 'legacy_phase1', 'LessonService', 'LessonScheduleService', "requireCap('dzn_manage_canonical_lesson_schedules')"), 'Manual standard class creation must support canonical and historical Enrolments through their owning authorities.');
 $contains($readService, array("'legacy_phase1' record_model", 'record_model', 'assignment_id'), 'Enrolment options must expose both canonical and historical Enrolments for manual class allocation.');
 $contains($css, array(
@@ -271,12 +270,7 @@ $contains($readService, array(
     'first_start',
     'NOT EXISTS (SELECT 1 FROM {$this->p}coordination_cases',
 ), 'The Enrolment snapshot must count new requests and classify their age/priority.');
-$contains($overview, array(
-    "self::stat('New requests'",
-    '$newTone = $newUrgent > 0 ? \'danger\' : ($newAging > 0 ? \'warn\' : \'ok\')',
-    '$displayTone = $value > 0 ? $tone : \'neutral\'',
-    'is-zero',
-), 'Snapshot highlights must be conditional on pending work and the new-request stat must move green → yellow → red with priority.');
+$expect(!str_contains($academyView, 'dzn-enrolment-snapshot'), 'The deleted Enrolment overview snapshot must not be silently resurrected inside the Enrolments tab.');
 $contains($allocationRepo, array('public function offerSummaries(', 'offered_teacher_count', 'COUNT(DISTINCT teacher_id)', 'response_deadline_at'), 'Offer summaries must expose the authoritative deadline and distinct Teachers already offered.');
 $contains($readService, array('offerSummaryUnavailable', "catch (\\Throwable \$error)", 'Delnavazan offer summary', 'Delnavazan intro teacher responses', 'Delnavazan enrolment snapshot'), 'Optional offer evidence must fail closed without taking the Enrolment or Overview screen down.');
 $expect(!str_contains($readService, "static fn(int \$id): bool => \$id > 0 && !array_key_exists(\$id, \$this->offerSummaryCache)"), 'The offer-summary cache filter must not be a static closure using $this.');

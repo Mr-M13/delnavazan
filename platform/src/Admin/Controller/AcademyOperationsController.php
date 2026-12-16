@@ -287,11 +287,11 @@ final class AcademyOperationsController {
                 ),
                 'intro_booked' => array(
                     'label' => 'Introductions booked',
-                    'action' => 'Open the Enrolment desk',
+                    'action' => 'Open Enrolments',
                     'description' => 'A confirmed introductory lesson is booked and waiting to be delivered. Record the outcome afterwards; the payment step and the term follow from it. Nothing is missing now.',
                     'urgent' => false,
                     'anchor' => '',
-                    'page' => 'dzn-enrolment-desk',
+                    'page' => 'dzn-academy',
                 ),
                 'needs_enrolment' => array(
                     'label' => 'Accepted arrangements awaiting enrolment',
@@ -321,7 +321,7 @@ final class AcademyOperationsController {
                 // A single record opens directly at the section that resolves it. A larger
                 // stage opens the command centre, and every detail row still deep-links.
                 if ($stage === 'intro_booked') {
-                    $page   = 'dzn-enrolment-desk';
+                    $page   = 'dzn-academy';
                     $args   = array();
                     $anchor = '';
                 } elseif ($count === 1 && count($details) === 1) {

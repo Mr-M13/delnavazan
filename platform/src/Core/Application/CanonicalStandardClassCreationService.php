@@ -25,7 +25,7 @@ final class CanonicalStandardClassCreationService {
             if (!current_user_can($capability)) throw new \RuntimeException('Unauthorized');
         }
         $idempotencyKey = trim($idempotencyKey);
-        if ($idempotencyKey === '') throw new \InvalidArgumentException('The form expired. Reload the Academy tab and try again.');
+        if ($idempotencyKey === '') throw new \InvalidArgumentException('The form expired. Reload the Enrolments tab and try again.');
         if ($termId < 1 || $assignmentId < 1) {
             throw new \InvalidArgumentException('Choose an active Enrolment with a current Term and assigned Teacher');
         }

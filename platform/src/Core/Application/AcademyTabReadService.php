@@ -4,7 +4,7 @@ namespace Delnavazan\Platform\Core\Application;
 use Delnavazan\Platform\Core\Application\Finance\{GoldenHourCalculator,GoldenHourPolicyService,GoldenHourRule};
 
 /**
- * Read-only projection for the Academy tab.
+ * Read-only projection for the Enrolments tab.
  *
  * The tab answers two questions from one place: which introductory lessons are in
  * flight, and which enrolments are running. It reads the current tables directly and

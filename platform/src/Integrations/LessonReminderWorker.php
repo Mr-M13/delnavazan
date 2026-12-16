@@ -34,7 +34,8 @@ final class LessonReminderWorker {
         if(!is_object($wpdb))return $result;
         $p=$wpdb->prefix.'dzn_';
         $now=gmdate('Y-m-d H:i:s');
-        $upper=gmdate('Y-m-d H:i:s',time()+self::LEAD_SECONDS);
+        $leadSeconds=\Delnavazan\Platform\Core\Configuration\ConfigurationRuntime::reminderLeadSeconds('lesson',self::LEAD_SECONDS);
+        $upper=gmdate('Y-m-d H:i:s',time()+$leadSeconds);
         $rows=$wpdb->get_results($wpdb->prepare(
             "SELECT l.id lesson_id
                FROM {$p}lessons l

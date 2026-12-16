@@ -264,9 +264,12 @@ is optional strict parity. Docker is required only for the runtime suites.
   `direct_term_sessions_incomplete`, `direct_term_teacher_mismatch`), records the operator's note as
   audit evidence (`direct_term.payment_link_sent`), and delivers the link through the student
   notification + checkout flow (event key `direct_term.payment_link.student`) with the standard
-  price for the Student's country, reporting the actual delivery state. Promotion preview/apply and
-  plan change return a controlled refusal for `direct_term` offers
-  (`promotion_unavailable_for_direct_term`, `plan_change_unavailable_for_direct_term`).
+  price for the Student's country, reporting the actual delivery state. Promotion preview/apply
+  return a controlled refusal for `direct_term` offers (`promotion_unavailable_for_direct_term`).
+  The operator chooses the payment plan (`full` or `two_instalments`) when creating the direct
+  renewal or sending the link; the instalment deadline comes from `InstalmentDeadlinePolicy` over
+  the direct pattern, and resending with a different plan supersedes an unpaid issued offer through
+  the canonical `changePlan` authority instead of creating a second offer.
   The WordPress/MariaDB runtime suite `platform/runtime/bin/run-direct-term-runtime.sh` (a required
   check for this surface) drives `direct-term-renewal-fixture.php` then
   `direct-term-renewal-runtime.php` over a fresh disposable stack: operator creation, send and repeat

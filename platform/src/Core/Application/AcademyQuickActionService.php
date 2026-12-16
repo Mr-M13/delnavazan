@@ -195,6 +195,10 @@ final class AcademyQuickActionService {
         if ($note === '' || mb_strlen($note) > 1000) {
             throw new \InvalidArgumentException('Record what was agreed (1 to 1000 characters) before creating the direct renewal.');
         }
+        $planKind = (string) ($input['plan_kind'] ?? 'full');
+        if (!in_array($planKind, CommercialRule::PLAN_KINDS, true)) {
+            throw new \InvalidArgumentException('plan_unavailable');
+        }
         if (trim($idempotencyKey) === '') {
             throw new \InvalidArgumentException('The form expired. Reload the Academy tab and try again.');
         }
@@ -210,19 +214,21 @@ final class AcademyQuickActionService {
         $payment = (new DirectTermContinuationService())->sendPaymentLink(
             (int) ($result['term_id'] ?? 0),
             (int) get_current_user_id(),
-            array('plan_kind' => 'full', 'note' => $note)
+            array('plan_kind' => $planKind, 'note' => $note)
         );
         $result['payment_link'] = $payment;
         $result['offer_id'] = (int) ($payment['offer_id'] ?? 0);
         $result['offer_uid'] = (string) ($payment['offer_uid'] ?? '');
+        $result['plan_kind'] = (string) ($payment['plan_kind'] ?? $planKind);
         $result['payment_link_delivered'] = !empty($payment['delivery']['recorded']);
         $result['message'] = 'Direct renewal created: Enrolment ' . (int) ($result['enrolment_id'] ?? 0)
             . ', Term ' . (int) ($result['term_id'] ?? 0)
             . ' with ' . (int) ($result['session_count'] ?? 0)
             . ' scheduled sessions. '
+            . ($result['plan_kind'] === 'two_instalments' ? 'The two-instalment payment link was issued' : 'The payment link was issued')
             . ($result['payment_link_delivered']
-                ? 'The payment link was issued and delivered to the Student.'
-                : 'The payment link was issued, but the notification could not be recorded; send it again from the Term record.');
+                ? ' and delivered to the Student.'
+                : ', but the notification could not be recorded; send it again from the Term record.');
         return $result;
     }
 

@@ -177,7 +177,6 @@ final class OperatorRefusalCopy {
         'direct_term_sessions_incomplete'              => 'This Term does not have all 12 scheduled sessions for the Teacher. Complete the schedule before offering checkout.',
         'direct_term_teacher_mismatch'                 => 'The scheduled sessions name a different Teacher than the enrolment. Correct the assignment before offering checkout.',
         'direct_term_term_not_activatable'             => 'This direct Term is not in the authorised state, so it cannot be activated. Review the Term.',
-        'plan_change_unavailable_for_direct_term'      => 'Payment plans cannot be changed on a direct-renewal offer. Contact the academy to change the arrangement.',
         'promotion_unavailable_for_direct_term'        => 'Promotions do not apply to direct-renewal offers. Contact the academy to adjust the price.',
     );
 

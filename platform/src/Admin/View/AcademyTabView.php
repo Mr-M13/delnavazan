@@ -502,6 +502,7 @@ TXT;
             echo '<label class="dzn-academy-field"><span>Timezone <span class="dzn-academy-required" aria-hidden="true">*</span></span><input type="text" name="schedule_timezone" list="dzn-academy-direct-renewal-timezones" required autocomplete="off" value="' . esc_attr($academyZone) . '"></label>';
             echo self::timezoneList($zones, 'dzn-academy-direct-renewal-timezones');
             echo '<label class="dzn-academy-field"><span>Duration (minutes)</span><input type="number" name="duration_minutes" min="5" max="480" step="5" value="30"><small class="dzn-academy-field__hint">Optional. The Course default applies when empty.</small></label>';
+            echo '<label class="dzn-academy-field"><span>Payment plan</span><select name="plan_kind"><option value="full">Full payment for the 12-class course</option><option value="two_instalments">Two instalments (6 + 6)</option></select><small class="dzn-academy-field__hint">The Student pays the first obligation now and, for two instalments, the second before Lesson 7.</small></label>';
             echo '<label class="dzn-academy-field"><span>Agreement note <span class="dzn-academy-required" aria-hidden="true">*</span></span><textarea name="note" rows="2" required maxlength="1000" placeholder="Who confirmed the term and plan, how, and when"></textarea><small class="dzn-academy-field__hint">1 to 1000 characters. Recorded in the audit trail with your account.</small></label>';
             if ($optionsFailed) {
                 echo '<p class="dzn-academy-dialog__hint" role="alert">The Student, Course and Teacher lists could not be read. Reload the Academy tab; nothing was changed.</p>';
@@ -1698,6 +1699,7 @@ TXT;
             echo '<input type="hidden" name="operation" value="send_direct_payment_link">';
             echo '<input type="hidden" name="term_id" value="' . esc_attr((string) $termId) . '">';
             echo wp_nonce_field(AcademyTabController::ACTION, '_wpnonce', true, false);
+            echo '<label class="dzn-academy-field"><span>Payment plan</span><select name="plan_kind"><option value="full">Full payment for the 12-class course</option><option value="two_instalments">Two instalments (6 + 6)</option></select></label>';
             echo '<label class="dzn-academy-field"><span>Agreement note</span><textarea name="note" rows="2" required maxlength="1000"></textarea><small class="dzn-academy-field__hint">1 to 1000 characters. Recorded in the audit trail with your account.</small></label>';
             echo '<button type="submit" class="button button-small button-primary">Send payment link</button>';
             echo '</form></details>';

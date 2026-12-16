@@ -5,9 +5,11 @@ namespace Delnavazan\Gateway;
 
 /** Short-lived, one-grant stream ticket. The raw playback grant never appears in a URL. */
 final class SessionStore {
+    private string $runtimeDir;
     private string $dir;
     public function __construct(private Config $config) {
-        $this->dir = rtrim((string) $config->get('runtime_dir'), '/') . '/sessions';
+        $this->runtimeDir = rtrim((string) $config->get('runtime_dir'), '/');
+        $this->dir = $this->runtimeDir . '/sessions';
         if (!is_dir($this->dir) && !mkdir($this->dir, 0700, true) && !is_dir($this->dir)) throw new \RuntimeException('playback_session_store_unavailable');
         chmod($this->dir, 0700);
     }
@@ -62,18 +64,18 @@ final class SessionStore {
     public function activeCount(?int $now = null): int {
         $now ??= time();
         $count = 0;
-        $handle = @opendir($this->dir);
-        if (!is_resource($handle)) return 0;
         try {
-            while (($entry = @readdir($handle)) !== false) {
+            $iterator = new \FilesystemIterator($this->dir, \FilesystemIterator::SKIP_DOTS);
+            foreach ($iterator as $file) {
+                $entry = $file->getFilename();
                 if (!str_ends_with($entry, '.json')) continue;
                 $path = $this->dir . '/' . $entry;
                 if (is_dir($path)) continue;
                 $record = json_decode((string) @file_get_contents($path), true);
                 if (is_array($record) && (int) ($record['expires_at'] ?? 0) > $now) $count++;
             }
-        } finally {
-            @closedir($handle);
+        } catch (\Throwable) {
+            return 0;
         }
         return $count;
     }
@@ -91,7 +93,7 @@ final class SessionStore {
             }
             $mtime = @filemtime($path);
             return is_int($mtime) && $mtime + GrantValidator::MAX_TTL + GrantValidator::CLOCK_SKEW <= $now;
-        }, $now);
+        }, $now, 'sessions');
     }
 
     /**
@@ -100,11 +102,11 @@ final class SessionStore {
      */
     public function maintenance(int $now = 0, bool $force = false): void {
         $now = $now > 0 ? $now : time();
-        $lock = @fopen($this->dir . '/.maintenance.lock', 'c');
+        $lock = @fopen($this->runtimeDir . '/.maintenance.lock', 'c');
         if (!is_resource($lock)) return;
         try {
             if (!@flock($lock, LOCK_EX | LOCK_NB)) return;
-            $marker = $this->dir . '/.maintenance-at';
+            $marker = $this->runtimeDir . '/.maintenance-at';
             $interval = max(5, (int) $this->config->get('maintenance_interval_seconds', 60));
             if (!$force && is_file($marker) && $now - (int) @filemtime($marker) < $interval) return;
             @file_put_contents($marker, (string) $now);
@@ -114,7 +116,7 @@ final class SessionStore {
         } finally {
             @flock($lock, LOCK_UN);
             fclose($lock);
-            @chmod($this->dir . '/.maintenance.lock', 0600);
+            @chmod($this->runtimeDir . '/.maintenance.lock', 0600);
         }
     }
 
@@ -129,87 +131,73 @@ final class SessionStore {
             $created = is_array($record) ? self::timestampValue($record['created_at'] ?? null) : null;
             $expiresPresent = is_array($record) && array_key_exists('expires_at', $record);
             $expires = $expiresPresent ? self::timestampValue($record['expires_at']) : null;
-            if ($created !== null && $created > 0 && (!$expiresPresent || $expires !== null)) {
+            $validCreated = $created !== null && $created > 0 && $created <= $now + GrantValidator::CLOCK_SKEW;
+            $validExpires = !$expiresPresent || ($expires !== null && ($expires === 0 || ($validCreated && $expires > $created)));
+            if ($validCreated && $validExpires) {
                 if ($expiresPresent && $expires > 0) return $expires + GrantValidator::CLOCK_SKEW <= $now;
                 return $created + GrantValidator::MAX_TTL + GrantValidator::CLOCK_SKEW <= $now;
             }
-            // Malformed or partial metadata: retain conservatively at least the maximum grant
-            // lifetime after the newest trusted timestamp (or the file mtime when none exists).
+            // Malformed or inconsistent metadata: retain conservatively at least the maximum
+            // grant lifetime after the newest trusted timestamp (or the file mtime when none exists).
             $mtime = @filemtime($path);
             $mtime = is_int($mtime) ? $mtime : 0;
             $base = max($mtime, $created ?? 0);
             $keepUntil = $base > 0 ? $base + GrantValidator::MAX_TTL + GrantValidator::CLOCK_SKEW : PHP_INT_MAX;
             if ($expires !== null && $expires > 0) $keepUntil = max($keepUntil, $expires + GrantValidator::CLOCK_SKEW);
             return $keepUntil <= $now;
-        }, $now);
+        }, $now, 'jti');
     }
 
     /**
      * Visit at most sweep_scan_limit directory entries and unlink at most sweep_limit expired
-     * files. Traversal resumes after a persisted cursor and wraps once, so live entries at the
-     * beginning cannot starve expired entries later in the directory. No full-directory glob
-     * array is materialised.
+     * files. A numeric cursor positions the iterator with FilesystemIterator::seek so the
+     * bounded pass neither scans the prefix in userland nor materialises a glob array, and
+     * advances across passes until the directory end is reached.
      */
-    private function cleanupDirectory(string $dir, callable $expired, int $now): void {
-        $handle = @opendir($dir);
-        if (!is_resource($handle)) return;
-        $cursorPath = $dir . '/.sweep-cursor';
+    private function cleanupDirectory(string $dir, callable $expired, int $now, string $cursorName): void {
+        $cursorPath = $this->runtimeDir . '/.' . $cursorName . '-cleanup-cursor';
         $cursorRaw = @file_get_contents($cursorPath);
-        $cursor = is_string($cursorRaw) ? trim($cursorRaw) : '';
-        if ($cursor !== '' && (str_contains($cursor, "\n") || in_array($cursor, array('.', '..', '.sweep-cursor'), true))) $cursor = '';
+        $start = is_string($cursorRaw) && preg_match('/^\d+$/D', trim($cursorRaw)) === 1 ? (int) trim($cursorRaw) : 0;
         $scanLimit = $this->scanLimit();
         $removeLimit = $this->limit();
-        $scanned = 0;
-        $removed = 0;
-        $passed = $cursor === '';
-        $wrapped = $cursor === '';
-        $lastSurviving = $cursor;
         try {
-            while ($removed < $removeLimit && $scanned < $scanLimit) {
-                $entry = @readdir($handle);
-                if ($entry === false) {
-                    if (!$passed) {
-                        rewinddir($handle);
-                        $passed = true;
-                        $wrapped = true;
-                        continue;
-                    }
-                    if (!$wrapped) {
-                        rewinddir($handle);
-                        $wrapped = true;
-                        continue;
-                    }
-                    break;
+            $iterator = new \FilesystemIterator($dir, \FilesystemIterator::SKIP_DOTS);
+            if ($start > 0) {
+                try {
+                    $iterator->seek($start);
+                } catch (\OutOfBoundsException) {
+                    $start = 0;
+                    $iterator->rewind();
                 }
-                if (in_array($entry, array('.', '..', '.maintenance.lock', '.maintenance-at', '.sweep-cursor'), true)) continue;
-                if (!$passed) {
-                    if ($entry === $cursor) $passed = true;
-                    continue;
+                if ($start > 0 && !$iterator->valid()) {
+                    $start = 0;
+                    $iterator->rewind();
                 }
-                $scanned++;
-                $path = $dir . '/' . $entry;
-                $removedNow = false;
-                if (str_starts_with($entry, '.pending-') && str_ends_with($entry, '.tmp')) {
-                    $mtime = @filemtime($path);
-                    if (is_int($mtime) && $mtime + GrantValidator::MAX_TTL + GrantValidator::CLOCK_SKEW <= $now && @unlink($path)) {
-                        $removed++;
-                        $removedNow = true;
-                    }
-                } elseif (str_ends_with($entry, '.json') && !is_dir($path)) {
-                    if ($expired($path) && @unlink($path)) {
-                        $removed++;
-                        $removedNow = true;
-                    }
-                }
-                if (!$removedNow) $lastSurviving = $entry;
             }
-        } finally {
-            @closedir($handle);
+        } catch (\Throwable) {
+            return;
         }
-        if ($lastSurviving !== '' && $lastSurviving !== $cursor) {
-            @file_put_contents($cursorPath, $lastSurviving, LOCK_EX);
-            @chmod($cursorPath, 0600);
+        $scanned = 0;
+        $removeCandidates = array();
+        while ($scanned < $scanLimit && count($removeCandidates) < $removeLimit && $iterator->valid()) {
+            $entry = $iterator->getFilename();
+            $iterator->next();
+            $scanned++;
+            $path = $dir . '/' . $entry;
+            if (str_starts_with($entry, '.pending-') && str_ends_with($entry, '.tmp')) {
+                $mtime = @filemtime($path);
+                if (is_int($mtime) && $mtime + GrantValidator::MAX_TTL + GrantValidator::CLOCK_SKEW <= $now) $removeCandidates[] = $path;
+            } elseif (str_ends_with($entry, '.json') && is_file($path)) {
+                if ($expired($path)) $removeCandidates[] = $path;
+            }
         }
+        $removed = 0;
+        foreach ($removeCandidates as $path) {
+            if (@unlink($path)) $removed++;
+        }
+        $next = max(0, $start + $scanned - $removed);
+        @file_put_contents($cursorPath, (string) $next, LOCK_EX);
+        @chmod($cursorPath, 0600);
     }
 
     private static function timestampValue(mixed $value): ?int {

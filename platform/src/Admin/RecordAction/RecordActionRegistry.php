@@ -5,6 +5,7 @@ use Delnavazan\Platform\Core\Application\ArchiveService;
 use Delnavazan\Platform\Core\Application\CoreReadService;
 use Delnavazan\Platform\Core\Application\PrincipalInvitationService;
 use Delnavazan\Platform\Core\Application\StudentAdministrationService;
+use Delnavazan\Platform\Core\Application\StudentAccountResetService;
 use Delnavazan\Platform\Core\Application\StudentWorkspaceReadService;
 use Delnavazan\Platform\Core\Application\TeacherAcceptingStateService;
 use Delnavazan\Platform\Core\Application\TeacherAvailabilityService;
@@ -59,6 +60,21 @@ final class RecordActionRegistry {
                 'consequence' => 'The student becomes active for administrative and enrolment work. A portal account must still be verified and linked separately.',
                 'fields' => array(),
                 'visible' => static fn(object $record): bool => ($record->archived_at ?? null) === null && (string) ($record->status ?? '') === 'inactive',
+            ),
+            'student-reset' => array(
+                'label' => 'Reset student account',
+                'description' => 'Remove this student\'s enrolment, term, lesson, booking-request and related operational history while keeping the student profile, WordPress account and preferences.',
+                'record_type' => 'student',
+                'record_capability' => 'dzn_manage_students',
+                'capability' => 'dzn_manage_students',
+                'submit_label' => 'Reset student account',
+                'require_confirmation' => true,
+                'confirmation' => 'I understand that every enrolment, term, lesson and request for this student is removed or archived, while the account and preferences stay.',
+                'consequence' => 'Enrolments, requests, proposals, coordination cases, assignments and terminal preparations are deleted; Terms and lessons are archived; one student.account_reset audit event records the note. The student profile, linked WordPress account, guardian grants and consent choices are preserved. Refused while any Term recorded money, a lesson started, or a record still references the enrolment or request.',
+                'fields' => static fn(object $record): array => array(
+                    self::field('note', 'Reset note', '', true, 'textarea', 'Explain why this student account is being reset (3\u2013500 characters). The note is recorded in the audit event.'),
+                ),
+                'visible' => static fn(object $record): bool => ($record->archived_at ?? null) === null && (string) ($record->status ?? '') !== 'archived',
             ),
             'student-archive' => array(
                 'label' => 'Archive student',
@@ -587,6 +603,9 @@ final class RecordActionRegistry {
             'student-reactivate' => self::run(static function () use ($context): void {
                 (new StudentAdministrationService())->reactivate($context->recordId());
             }, 'Student reactivated.'),
+            'student-reset' => self::run(static function () use ($context, $input): void {
+                (new StudentAccountResetService())->reset($context->recordId(), (string) ($input['note'] ?? ''));
+            }, 'Student account reset.'),
             'student-archive' => self::run(static function () use ($archive, $context): void {
                 $archive->archive('student', $context->recordId());
             }, 'Student archived.'),

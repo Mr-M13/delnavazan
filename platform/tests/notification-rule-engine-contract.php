@@ -101,10 +101,10 @@ check('admin: no arbitrary recipient input for test sends', !contains($admin, 'r
 check('engine: audit event on configuration change', contains($engine, 'auditRule'));
 
 // ---------------------------------------------------------------------------
-// 7. Schema: engine owns its tables; migration 102 registered.
+// 7. Schema: engine owns its tables; migration 103 registered.
 check('migrator: install_notification_rule_engine exists', contains($migrator, 'function install_notification_rule_engine'));
 check('migrator: verify_notification_rule_engine exists', contains($migrator, 'function verify_notification_rule_engine'));
-check('migrator: 101 registered in required list', contains($migrator, "102_notification_rule_engine"));
+check('migrator: 101 registered in required list', contains($migrator, "103_notification_rule_engine"));
 check('migrator: tables use longtext not JSON (no CHECK constraints)', strpos($migrator, 'JSON') === false || contains($migrator, 'longtext'));
 check('migrator: contact_envelope is a blob', contains($migrator, 'mediumblob'));
 

@@ -334,6 +334,41 @@ final class GoogleWorkspaceRepository {
         return $this->row("SELECT r.* FROM {$this->p}meet_recording_artifacts r INNER JOIN {$this->p}meet_classrooms c ON c.id=r.classroom_id WHERE c.lesson_id=%d AND c.active_slot=1 AND r.drive_file_id IS NOT NULL ORDER BY r.id DESC LIMIT 1",$lessonId);
     }
 
+    /** Verified private artifacts due for retention processing, oldest first. */
+    public function dueRecordingRetentionArtifacts(int $limit=20):array{
+        $limit=max(1,min(100,$limit));
+        $now=gmdate('Y-m-d H:i:s');
+        return $this->rows("SELECT a.*,c.lesson_id,c.booking_confirmation_id,c.student_id,c.teacher_id,c.organizer_email,c.classroom_kind,r.conference_record_name FROM {$this->p}meet_recording_artifacts a INNER JOIN {$this->p}meet_classrooms c ON c.id=a.classroom_id LEFT JOIN {$this->p}meet_conference_records r ON r.id=a.conference_record_id LEFT JOIN {$this->p}meet_recording_processing p ON p.artifact_id=a.id WHERE a.state IN ('ENDED','FILE_GENERATED') AND a.drive_file_id IS NOT NULL AND a.file_verified_at IS NOT NULL AND a.playback_verified_at IS NOT NULL AND a.privacy_state='verified_private' AND (p.id IS NULL OR (p.state NOT IN ('completed','deleted_short','needs_review','failed') AND (p.next_attempt_at IS NULL OR p.next_attempt_at<=%s))) ORDER BY a.end_time ASC,a.id ASC LIMIT ".$limit,$now);
+    }
+    public function recordingArtifact(int $id,bool $lock=false):?object{
+        return $this->row("SELECT a.*,c.lesson_id,c.booking_confirmation_id,c.student_id,c.teacher_id,c.organizer_email,c.classroom_kind,r.conference_record_name FROM {$this->p}meet_recording_artifacts a INNER JOIN {$this->p}meet_classrooms c ON c.id=a.classroom_id LEFT JOIN {$this->p}meet_conference_records r ON r.id=a.conference_record_id WHERE a.id=%d".($lock?' FOR UPDATE':''),$id);
+    }
+    public function recordingNamingContext(int $lessonId):?object{
+        return $this->row("SELECT l.id,l.uid,l.lesson_type,l.student_id,l.teacher_id,l.course_id,l.term_id,c.uid course_uid,c.name_fa course_name_fa,c.name_en course_name_en,i.id instrument_id,i.uid instrument_uid,i.slug instrument_slug,i.name_fa instrument_name_fa,i.name_en instrument_name_en,t.sequence_number term_sequence_number,COALESCE(l.canonical_sequence,l.sequence_number) lesson_sequence_number FROM {$this->p}lessons l LEFT JOIN {$this->p}courses c ON c.id=l.course_id LEFT JOIN {$this->p}instruments i ON i.id=c.instrument_id LEFT JOIN {$this->p}terms t ON t.id=l.term_id WHERE l.id=%d",$lessonId);
+    }
+    public function recordingProcessing(int $artifactId,bool $lock=false):?object{
+        return $this->row("SELECT * FROM {$this->p}meet_recording_processing WHERE artifact_id=%d".($lock?' FOR UPDATE':''),$artifactId);
+    }
+    public function recordingProcessingForArtifact(int $artifactId):?object{
+        return $this->row("SELECT * FROM {$this->p}meet_recording_processing WHERE artifact_id=%d",$artifactId);
+    }
+    public function recordingProcessingByUid(string $uid):?object{
+        return $this->row("SELECT * FROM {$this->p}meet_recording_processing WHERE uid=%s",$uid);
+    }
+    public function insertRecordingProcessing(array $data):int{return $this->insert('meet_recording_processing',$data);}
+    public function updateRecordingProcessing(int $id,array $data,array $where=array()):int{return $this->update('meet_recording_processing',$data,array_merge(array('id'=>$id),$where));}
+    public function recordingArchiveConfirmation(int $processingId):?object{
+        return $this->row("SELECT * FROM {$this->p}meet_recording_archive_confirmations WHERE processing_id=%d",$processingId);
+    }
+    public function insertRecordingArchiveConfirmation(array $data):int{return $this->insert('meet_recording_archive_confirmations',$data);}
+    public function insertRecordingProcessingEvent(array $data):int{return $this->insert('meet_recording_processing_events',$data);}
+    public function recordingProcessingEvents(int $artifactId):array{
+        return $this->rows("SELECT * FROM {$this->p}meet_recording_processing_events WHERE artifact_id=%d ORDER BY id",$artifactId);
+    }
+    public function recordingProcessingForLesson(int $lessonId):?object{
+        return $this->row("SELECT p.* FROM {$this->p}meet_recording_processing p INNER JOIN {$this->p}meet_recording_artifacts r ON r.id=p.artifact_id INNER JOIN {$this->p}meet_classrooms c ON c.id=r.classroom_id WHERE c.lesson_id=%d AND c.active_slot=1 ORDER BY p.id DESC LIMIT 1",$lessonId);
+    }
+
     /** Classrooms blocked, failed or awaiting co-host recovery, for Settings → Integrations. */
     public function blockedClassrooms(int $limit=25):array{
         $limit=max(1,min(500,$limit));

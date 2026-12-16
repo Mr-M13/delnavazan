@@ -11,7 +11,7 @@ The rule engine is a database-driven, event-based notification configuration lay
 8-intent `NotificationRule::INTENTS` matrix is bound to payment/renewal aggregates and must not
 change behaviour.
 
-The new engine owns its own delivery aggregate (migration 101, six `dzn_notification_rule_*`
+The new engine owns its own delivery aggregate (migration 103, six `dzn_notification_rule_*`
 tables) and reuses the existing transport composition end to end:
 
 - **Delivery handoff** goes through `CompositeNotificationTransport`'s channel primitives:

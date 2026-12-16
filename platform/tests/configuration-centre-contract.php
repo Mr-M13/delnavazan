@@ -157,6 +157,10 @@ foreach ($foreachTheme as $label => $pair) {
 }
 $contains($homepage, '>چرا دلنوازان؟<', 'default homepage copy preserved literally');
 $contains($runtime, 'renderThemeStyles', 'appearance tokens emitted as validated CSS variables');
+$rootClose = strpos($runtime, "\$css .= '}';");
+$buttonOverride = strpos($runtime, '.dzn-btn--primary');
+$assert($rootClose !== false && $buttonOverride !== false && $rootClose < $buttonOverride, 'root token block closes before button style overrides');
+$assert(!str_contains($runtime, "return \$css . '}'"), 'button overrides are not nested inside :root');
 $contains($runtime, 'renderPublicAnnouncements', 'public announcements hooked via wp_body_open');
 $contains($runtime, 'approvedIconSvg', 'approved icon allowlist only');
 $contains($runtime, 'function translation(', 'central translation lookup with fallback');

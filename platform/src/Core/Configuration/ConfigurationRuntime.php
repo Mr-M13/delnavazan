@@ -52,9 +52,10 @@ final class ConfigurationRuntime {
         $space = $spacing[self::text('appearance.spacing')] ?? $spacing['default'];
         foreach ($space as $index => $value) $css .= '--dzn-space-' . ($index + 1) . ':' . $value . ';';
         if (self::text('appearance.layout.container') === 'wide') $css .= '--dzn-container-max:86rem;';
+        $css .= '}';
         if (self::text('appearance.button.style') === 'outline') $css .= '.dzn-btn--primary,.dzn-button--primary{background:transparent!important;color:var(--dzn-color-action-primary)!important;border:2px solid var(--dzn-color-action-primary)!important;}';
         if (self::text('appearance.button.style') === 'soft') $css .= '.dzn-btn--primary,.dzn-button--primary{box-shadow:none!important;filter:saturate(.85);}';
-        return $css . '}';
+        return $css;
     }
     public static function renderThemeStyles(): void {
         $css = self::themeTokenCss();

@@ -85,11 +85,12 @@ final class SessionStore {
             $raw = @file_get_contents($path);
             if ($raw === false) return false;
             $record = json_decode($raw, true);
-            if (!is_array($record)) {
-                $mtime = @filemtime($path);
-                return is_int($mtime) && $mtime + GrantValidator::MAX_TTL + GrantValidator::CLOCK_SKEW <= $now;
+            if (is_array($record)) {
+                $expires = self::timestampValue($record['expires_at'] ?? null);
+                if ($expires !== null) return $expires <= $now;
             }
-            return (int) ($record['expires_at'] ?? 0) <= $now;
+            $mtime = @filemtime($path);
+            return is_int($mtime) && $mtime + GrantValidator::MAX_TTL + GrantValidator::CLOCK_SKEW <= $now;
         }, $now);
     }
 
@@ -121,51 +122,101 @@ final class SessionStore {
     private function pruneJti(int $now): void {
         $dir = $this->jtiDirectory(false);
         if ($dir === '') return;
-        $this->cleanupDirectory($dir, static function (string $path) use ($now): bool {
+        $this->cleanupDirectory($dir, function (string $path) use ($now): bool {
             $raw = @file_get_contents($path);
             if ($raw === false) return false;
             $record = json_decode($raw, true);
-            if (!is_array($record)) {
-                $mtime = @filemtime($path);
-                return is_int($mtime) && $mtime + GrantValidator::MAX_TTL + GrantValidator::CLOCK_SKEW <= $now;
+            $created = is_array($record) ? self::timestampValue($record['created_at'] ?? null) : null;
+            $expiresPresent = is_array($record) && array_key_exists('expires_at', $record);
+            $expires = $expiresPresent ? self::timestampValue($record['expires_at']) : null;
+            if ($created !== null && $created > 0 && (!$expiresPresent || $expires !== null)) {
+                if ($expiresPresent && $expires > 0) return $expires + GrantValidator::CLOCK_SKEW <= $now;
+                return $created + GrantValidator::MAX_TTL + GrantValidator::CLOCK_SKEW <= $now;
             }
-            $expiresAt = (int) ($record['expires_at'] ?? 0);
-            $removeAfter = $expiresAt > 0
-                ? $expiresAt + GrantValidator::CLOCK_SKEW
-                : (int) ($record['created_at'] ?? 0) + GrantValidator::MAX_TTL + GrantValidator::CLOCK_SKEW;
-            return $removeAfter <= $now;
+            // Malformed or partial metadata: retain conservatively at least the maximum grant
+            // lifetime after the newest trusted timestamp (or the file mtime when none exists).
+            $mtime = @filemtime($path);
+            $mtime = is_int($mtime) ? $mtime : 0;
+            $base = max($mtime, $created ?? 0);
+            $keepUntil = $base > 0 ? $base + GrantValidator::MAX_TTL + GrantValidator::CLOCK_SKEW : PHP_INT_MAX;
+            if ($expires !== null && $expires > 0) $keepUntil = max($keepUntil, $expires + GrantValidator::CLOCK_SKEW);
+            return $keepUntil <= $now;
         }, $now);
     }
 
     /**
      * Visit at most sweep_scan_limit directory entries and unlink at most sweep_limit expired
-     * files. No full-directory glob array is materialised.
+     * files. Traversal resumes after a persisted cursor and wraps once, so live entries at the
+     * beginning cannot starve expired entries later in the directory. No full-directory glob
+     * array is materialised.
      */
     private function cleanupDirectory(string $dir, callable $expired, int $now): void {
         $handle = @opendir($dir);
         if (!is_resource($handle)) return;
+        $cursorPath = $dir . '/.sweep-cursor';
+        $cursorRaw = @file_get_contents($cursorPath);
+        $cursor = is_string($cursorRaw) ? trim($cursorRaw) : '';
+        if ($cursor !== '' && (str_contains($cursor, "\n") || in_array($cursor, array('.', '..', '.sweep-cursor'), true))) $cursor = '';
         $scanLimit = $this->scanLimit();
         $removeLimit = $this->limit();
         $scanned = 0;
         $removed = 0;
+        $passed = $cursor === '';
+        $wrapped = $cursor === '';
+        $lastSurviving = $cursor;
         try {
             while ($removed < $removeLimit && $scanned < $scanLimit) {
                 $entry = @readdir($handle);
-                if ($entry === false) break;
-                if ($entry === '.' || $entry === '..') continue;
-                $scanned++;
-                $path = $dir . '/' . $entry;
-                if (str_starts_with($entry, '.pending-') && str_ends_with($entry, '.tmp')) {
-                    $mtime = @filemtime($path);
-                    if (is_int($mtime) && $mtime + GrantValidator::MAX_TTL + GrantValidator::CLOCK_SKEW <= $now && @unlink($path)) $removed++;
+                if ($entry === false) {
+                    if (!$passed) {
+                        rewinddir($handle);
+                        $passed = true;
+                        $wrapped = true;
+                        continue;
+                    }
+                    if (!$wrapped) {
+                        rewinddir($handle);
+                        $wrapped = true;
+                        continue;
+                    }
+                    break;
+                }
+                if (in_array($entry, array('.', '..', '.maintenance.lock', '.maintenance-at', '.sweep-cursor'), true)) continue;
+                if (!$passed) {
+                    if ($entry === $cursor) $passed = true;
                     continue;
                 }
-                if (!str_ends_with($entry, '.json') || is_dir($path)) continue;
-                if ($expired($path) && @unlink($path)) $removed++;
+                $scanned++;
+                $path = $dir . '/' . $entry;
+                $removedNow = false;
+                if (str_starts_with($entry, '.pending-') && str_ends_with($entry, '.tmp')) {
+                    $mtime = @filemtime($path);
+                    if (is_int($mtime) && $mtime + GrantValidator::MAX_TTL + GrantValidator::CLOCK_SKEW <= $now && @unlink($path)) {
+                        $removed++;
+                        $removedNow = true;
+                    }
+                } elseif (str_ends_with($entry, '.json') && !is_dir($path)) {
+                    if ($expired($path) && @unlink($path)) {
+                        $removed++;
+                        $removedNow = true;
+                    }
+                }
+                if (!$removedNow) $lastSurviving = $entry;
             }
         } finally {
             @closedir($handle);
         }
+        if ($lastSurviving !== '' && $lastSurviving !== $cursor) {
+            @file_put_contents($cursorPath, $lastSurviving, LOCK_EX);
+            @chmod($cursorPath, 0600);
+        }
+    }
+
+    private static function timestampValue(mixed $value): ?int {
+        if (is_int($value) && $value >= 0) return $value;
+        if (is_string($value) && preg_match('/^\d{1,12}$/D', $value) === 1) return (int) $value;
+        if (is_float($value) && $value >= 0 && floor($value) === $value) return (int) $value;
+        return null;
     }
 
     private function pendingFile(string $dir, string $json): string {

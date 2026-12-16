@@ -29,6 +29,10 @@ final class SmsIrAdapter {
      */
     public function sendBookingNotification(string $to, int $notificationId, string $text, string $eventKey='', array $variables=array()): array {
         if ($eventKey !== '' && class_exists(SmsIrTemplateRegistry::class)) {
+            $templateKey = SmsIrTemplateRegistry::keyForEvent($eventKey);
+            if ($templateKey === '') {
+                return array('acknowledged'=>false,'permanent_failure'=>'send_refused','reason'=>'sms_template_not_mapped');
+            }
             $template = SmsIrTemplateRegistry::forEvent($eventKey);
             $text = SmsIrTemplateRegistry::renderForEvent($eventKey, $variables);
             $templateId = $this->templateId((string)$template['key']);

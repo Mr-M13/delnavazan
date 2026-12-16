@@ -384,7 +384,7 @@ final class NotificationRuleEngine {
         $rendered = NotificationRuleCopyRenderer::render($eventKey, 'sms', $locale, $copyOverrides, $variables);
         if ($rendered['ok']) return (string) $rendered['body'];
         // Parity fallback for teacher events without rule copy: the shipped SmsIr dedicated body.
-        if (NotificationCatalogue::get($eventKey) !== null) {
+        if (NotificationCatalogue::get($eventKey) !== null && SmsIrTemplateRegistry::keyForEvent($eventKey) !== '') {
             $definition = SmsIrTemplateRegistry::forEvent($eventKey);
             if (!empty($definition['body'])) return SmsIrTemplateRegistry::renderForEvent($eventKey, $this->smsVariables($eventKey, $variables, $facts));
         }
@@ -392,6 +392,7 @@ final class NotificationRuleEngine {
     }
 
     private function smsVariables(string $eventKey, array $variables, array $facts): array {
+        if (SmsIrTemplateRegistry::keyForEvent($eventKey) === '') return array();
         $definition = SmsIrTemplateRegistry::forEvent($eventKey);
         $out = array();
         foreach ((array) ($definition['variables'] ?? array()) as $code) {

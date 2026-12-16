@@ -1,39 +1,40 @@
 {
-    "generated_at": "2026-12-16T04:55:51+00:00",
+    "generated_at": "2026-12-16T13:54:34+00:00",
     "catalogue_version": "2026-12-16",
     "source": "platform/src/Integrations/Notifications/NotificationCatalogue.php + MetaWhatsAppTemplateRegistry.php",
     "scope": "Repository source of truth. Published versions, prepared drafts and Meta approval rows are live WordPress data and are listed under live_checks_outstanding.",
     "totals": {
-        "events": 27,
-        "supported_event_channel_combinations": 73,
-        "required_templates": 146,
-        "existing_valid_templates": 146,
+        "events": 29,
+        "supported_event_channel_combinations": 79,
+        "required_templates": 158,
+        "existing_valid_templates": 158,
         "missing_templates": 0,
         "invalid_templates": 0,
         "missing_translations": 0,
         "unpublished_canonical_templates": "live_check_required",
         "missing_provider_mappings": 0,
-        "unsupported_routes": 35,
+        "unsupported_routes": 37,
         "events_without_registered_producer": 0
     },
     "by_category": {
         "lesson": 7,
-        "booking": 12,
-        "payment": 8
+        "booking": 13,
+        "payment": 8,
+        "account": 1
     },
     "by_recipient": {
         "admin": 3,
-        "teacher": 7,
+        "teacher": 9,
         "student": 17
     },
     "events_per_channel": {
-        "website": 27,
-        "email": 27,
-        "sms": 7,
+        "website": 29,
+        "email": 29,
+        "sms": 9,
         "whatsapp": 12
     },
     "implementation": {
-        "implemented": 27,
+        "implemented": 29,
         "partial": 0,
         "declared": 0
     },
@@ -315,24 +316,12 @@
     ],
     "sms_registry": [
         {
-            "template_key": "account_referral",
-            "label": "Account referral",
-            "body": "دلنوازان: #NAME# عزیز، لطفا به حساب کاربری خود مراجعه کنید.",
-            "variables": [
-                "name"
-            ],
-            "events": "every SMS event"
-        },
-        {
             "template_key": "teacher_new_booking",
             "label": "Teacher · new booking request",
-            "body": "دلنوازان: درخواست تازه #COURSE# با #STUDENT# در #WHEN#. مهلت پاسخ #RESPONSE_WINDOW#. پرتال مدرس: #TEACHER_PORTAL_URL#",
+            "body": "دلنوازان: #NAME# عزیز\nشما یک درخواست معارفه جدید برای #DATE# دارید. \ndelnavazan.com",
             "variables": [
-                "course",
-                "student",
-                "when",
-                "response_window",
-                "teacher_portal_url"
+                "name",
+                "date"
             ],
             "events": [
                 "booking.new.teacher"
@@ -341,12 +330,8 @@
         {
             "template_key": "teacher_coord_request",
             "label": "Teacher · intro request needs a Teacher",
-            "body": "دلنوازان: #INSTRUMENT# بدون مدرس؛ #WHEN#. پرتال مدرس را ببینید و در صورت امکان بپذیرید؛ اولین پذیرش می‌برد. #TEACHER_PORTAL_URL#",
-            "variables": [
-                "instrument",
-                "when",
-                "teacher_portal_url"
-            ],
+            "body": "دلنوازان:درخواستی برای  دریافت شده که با برنامه هیچ یک از مدرسان همخوانی ندارد. شما می توانید با مراجعه به حساب‌ کاربری خود این‌درخواست را مشاهده و در صورت امکان قبول‌کنید. \nDelnavazan.com",
+            "variables": [],
             "events": [
                 "booking.coordination.teacher"
             ]
@@ -380,11 +365,10 @@
         {
             "template_key": "teacher_absence_notice",
             "label": "Teacher · student absence notice",
-            "body": "دلنوازان: #STUDENT# برای کلاس «#COURSE#» در #WHEN# اطلاع غیبت فرستاده است.",
+            "body": "دلنوازان:هنرجو #NAME# برای‌کلاس #DATE# اعلام غیبت کرده است\nDelnavazan.com",
             "variables": [
-                "student",
-                "course",
-                "when"
+                "name",
+                "date"
             ],
             "events": [
                 "attendance.absence_reported.teacher"
@@ -410,6 +394,28 @@
             ],
             "events": [
                 "reschedule.replacement.rejected.teacher"
+            ]
+        },
+        {
+            "template_key": "teacher_onboarding_invitation",
+            "label": "Teacher · onboarding invitation",
+            "body": "درود #NAME# برای تکمیل حساب کاربری خود و شروع همکاری با دلنوازان با رمز و لینک فرستاده شده به جیمیل شما حساب کاربری خود را تکمیل کنید",
+            "variables": [
+                "name"
+            ],
+            "events": [
+                "teacher.onboarding_invitation.teacher"
+            ]
+        },
+        {
+            "template_key": "teacher_term_payment",
+            "label": "Teacher · new term payment completed",
+            "body": "دلنوازان:هنرجو #NAME# شهریه ترم جدید را پرداخت و کلاس ها در‌حساب‌کاربری قرار گرفت. \nDelnavazan.com",
+            "variables": [
+                "name"
+            ],
+            "events": [
+                "post_intro.term_payment.teacher"
             ]
         }
     ],
@@ -437,6 +443,7 @@
         "lesson.reminder.student.sms",
         "post_intro.invitation.student.sms",
         "post_intro.survey.student.sms",
+        "post_intro.term_payment.teacher.whatsapp",
         "renewal.guarantee_deadline_approaching.student.whatsapp",
         "renewal.guarantee_deadline_approaching.student.sms",
         "renewal.manual_payment_required.student.whatsapp",
@@ -448,7 +455,8 @@
         "renewal.reminder_due.student.sms",
         "renewal.term_lapsed.student.sms",
         "reschedule.change.rejected.teacher.whatsapp",
-        "reschedule.replacement.rejected.teacher.whatsapp"
+        "reschedule.replacement.rejected.teacher.whatsapp",
+        "teacher.onboarding_invitation.teacher.whatsapp"
     ],
     "invalid_templates": [],
     "events": [
@@ -1406,6 +1414,62 @@
             }
         },
         {
+            "event_key": "post_intro.term_payment.teacher",
+            "notification": "New Term Payment Completed · Teacher",
+            "category": "booking",
+            "task": "enrolment_booking",
+            "recipient": "teacher",
+            "producer": "PostIntroActivationService",
+            "producer_registered": true,
+            "producer_class_found": true,
+            "implementation": "implemented",
+            "delivery_authority": "queue",
+            "channels": [
+                "website",
+                "email",
+                "sms"
+            ],
+            "review_outstanding": [],
+            "templates": {
+                "website.fa-IR": {
+                    "template_key": "post_intro.term_payment.teacher.website.fa-IR",
+                    "status": "present",
+                    "errors": []
+                },
+                "website.en": {
+                    "template_key": "post_intro.term_payment.teacher.website.en",
+                    "status": "present",
+                    "errors": []
+                },
+                "email.fa-IR": {
+                    "template_key": "post_intro.term_payment.teacher.email.fa-IR",
+                    "status": "present",
+                    "errors": []
+                },
+                "email.en": {
+                    "template_key": "post_intro.term_payment.teacher.email.en",
+                    "status": "present",
+                    "errors": []
+                },
+                "sms.fa-IR": {
+                    "template_key": "post_intro.term_payment.teacher.sms.fa-IR",
+                    "status": "present",
+                    "errors": []
+                },
+                "sms.en": {
+                    "template_key": "post_intro.term_payment.teacher.sms.en",
+                    "status": "present",
+                    "errors": []
+                }
+            },
+            "provider": {
+                "whatsapp_registry_name": null,
+                "whatsapp_state": "unsupported",
+                "sms_registry_key": "teacher_term_payment",
+                "sms_state": "approved_template_mapped"
+            }
+        },
+        {
             "event_key": "renewal.guarantee_deadline_approaching.student",
             "notification": "Renewal Deadline Approaching",
             "category": "payment",
@@ -1873,6 +1937,62 @@
                 "whatsapp_registry_name": null,
                 "whatsapp_state": "unsupported",
                 "sms_registry_key": "teacher_replacement_rejected",
+                "sms_state": "approved_template_mapped"
+            }
+        },
+        {
+            "event_key": "teacher.onboarding_invitation.teacher",
+            "notification": "Teacher Onboarding Invitation",
+            "category": "account",
+            "task": "accounts_onboarding",
+            "recipient": "teacher",
+            "producer": "TeacherInvitationDeliveryWorker",
+            "producer_registered": true,
+            "producer_class_found": true,
+            "implementation": "implemented",
+            "delivery_authority": "queue",
+            "channels": [
+                "website",
+                "email",
+                "sms"
+            ],
+            "review_outstanding": [],
+            "templates": {
+                "website.fa-IR": {
+                    "template_key": "teacher.onboarding_invitation.teacher.website.fa-IR",
+                    "status": "present",
+                    "errors": []
+                },
+                "website.en": {
+                    "template_key": "teacher.onboarding_invitation.teacher.website.en",
+                    "status": "present",
+                    "errors": []
+                },
+                "email.fa-IR": {
+                    "template_key": "teacher.onboarding_invitation.teacher.email.fa-IR",
+                    "status": "present",
+                    "errors": []
+                },
+                "email.en": {
+                    "template_key": "teacher.onboarding_invitation.teacher.email.en",
+                    "status": "present",
+                    "errors": []
+                },
+                "sms.fa-IR": {
+                    "template_key": "teacher.onboarding_invitation.teacher.sms.fa-IR",
+                    "status": "present",
+                    "errors": []
+                },
+                "sms.en": {
+                    "template_key": "teacher.onboarding_invitation.teacher.sms.en",
+                    "status": "present",
+                    "errors": []
+                }
+            },
+            "provider": {
+                "whatsapp_registry_name": null,
+                "whatsapp_state": "unsupported",
+                "sms_registry_key": "teacher_onboarding_invitation",
                 "sms_state": "approved_template_mapped"
             }
         }

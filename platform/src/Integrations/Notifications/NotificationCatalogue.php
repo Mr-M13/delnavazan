@@ -70,6 +70,8 @@ final class NotificationCatalogue {
         'reschedule.replacement.rejected.teacher'=>array('sms'),
         'attendance.absence_reported.teacher'=>array('sms'),
         'lesson.cancelled.teacher'=>array('sms'),
+        'teacher.onboarding_invitation.teacher'=>array('sms'),
+        'post_intro.term_payment.teacher'=>array('sms'),
     );
 
     /** @return string[] The mobile channels a real producer can send for this event. */
@@ -162,6 +164,7 @@ final class NotificationCatalogue {
         if(str_starts_with($eventKey,'lesson.')||str_starts_with($eventKey,'attendance.')||str_starts_with($eventKey,'reschedule.'))return 'classes_scheduling';
         if(str_starts_with($eventKey,'renewal.'))return 'renewals';
         if(str_starts_with($eventKey,'payment.'))return 'finance_payments';
+        if(str_starts_with($eventKey,'teacher.'))return 'accounts_onboarding';
         return 'support';
     }
     public static function taskForEvent(string $eventKey):?array{return self::task(self::taskKey($eventKey));}
@@ -352,7 +355,7 @@ final class NotificationCatalogue {
         $event=self::get($eventKey);
         $examples=array(
             'name'=>'باران','student'=>'باران','teacher'=>'استاد ندا','instrument'=>'تار','course'=>'تار','when'=>'شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰',
-            'timezone'=>'Asia/Tehran','join_url'=>'https://meet.example.invalid/abc-defg-hij','portal_url'=>'https://example.invalid/student-portal/',
+            'timezone'=>'Asia/Tehran','date'=>'شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰','join_url'=>'https://meet.example.invalid/abc-defg-hij','portal_url'=>'https://example.invalid/student-portal/',
             'teacher_portal_url'=>'https://example.invalid/teacher-portal/','claim_url'=>'https://example.invalid/claim/','claim_code'=>'[one-time code]',
             'invitation_code'=>'[one-time code]','payment_url'=>'https://example.invalid/pay/','amount'=>'۲٬۵۰۰٬۰۰۰ تومان','due_date'=>'۱۵ آبان ۱۴۰۵',
             'survey_url'=>'https://example.invalid/student-portal/?post_intro_survey=1#dzn-post-intro-survey',
@@ -581,42 +584,42 @@ COPY
 
     private static function teacherEvents():array{
         $out=array();
-        $out[]=self::event('attendance.absence_reported.teacher','Student Absence Notice','lesson','teacher','CanonicalAttendanceNotificationService','queue',array('email','website','sms'),'operational',true,array('teacher','student','course','when','timezone','teacher_portal_url'),'attendance.absence_reported.teacher',array(
+        $out[]=self::event('attendance.absence_reported.teacher','Student Absence Notice','lesson','teacher','CanonicalAttendanceNotificationService','queue',array('email','website','sms'),'operational',true,array('teacher','student','course','when','timezone','teacher_portal_url','name','date'),'attendance.absence_reported.teacher',array(
             self::PRIMARY_LOCALE=>array(
                 'email'=>array('subject'=>'دلنوازان · اطلاع غیبت هنرجو','body'=>"درود {{teacher}}،\n\n{{student}} برای جلسهٔ «{{course}}» در {{when}} ({{timezone}}) اطلاع غیبت فرستاده است.\n\nلطفاً با هنرجو هماهنگ کنید و در صورت توافق، زمان جایگزین همین جلسه را در پرتال مدرس ثبت کنید:\n{{teacher_portal_url}}\n\nاین درخواست در «کارهای مهم» پرتال مدرس نیز نمایش داده می‌شود.\n\nبا احترام، دلنوازان"),
                 'website'=>array('subject'=>'اطلاع غیبت هنرجو','body'=>'{{student}} برای جلسهٔ «{{course}}» در {{when}} اطلاع غیبت فرستاده است.'),
-                'sms'=>array('body'=>"دلنوازان: {{student}} برای کلاس «{{course}}» در {{when}} اطلاع غیبت فرستاده است."),
+                'sms'=>array('body'=>"دلنوازان:هنرجو {{name}} برای‌کلاس {{date}} اعلام غیبت کرده است\nDelnavazan.com"),
             ),
             'en'=>array(
                 'email'=>array('subject'=>'Delnavazan · student absence notice','body'=>"Hello {{teacher}},\n\n{{student}} reported an absence for the {{course}} session on {{when}} ({{timezone}}).\n\nPlease coordinate with the student and, if you both agree, record the replacement time for this session in the Teacher Portal:\n{{teacher_portal_url}}\n\nThis request also appears under priority tasks in the Teacher Portal.\n\nDelnavazan"),
                 'website'=>array('subject'=>'Student absence notice','body'=>'{{student}} reported an absence for the {{course}} session on {{when}}.'),
-                'sms'=>array('body'=>'Delnavazan: {{student}} reported an absence for {{course}} on {{when}}. Coordinate in the Teacher Portal.'),
+                'sms'=>array('body'=>"Delnavazan: student {{name}} reported an absence for the {{date}} class\nDelnavazan.com"),
             ),
         ));
         $out[]=self::event('booking.coordination.teacher','Intro Request Needs a Teacher','booking','teacher','BookingCoordinationNotificationService','queue',array('email','website','sms'),'operational',true,array('teacher','instrument','course','when','teacher_portal_url'),'booking.coordination.teacher',array(
             self::PRIMARY_LOCALE=>array(
                 'email'=>array('subject'=>'دلنوازان · درخواست بدون مدرس برای {{instrument}}','body'=>"درود {{teacher}}،\n\nدرخواست کلاس آشنایی «{{course}}» برای ساز {{instrument}} هنوز مدرس ندارد و در صف هماهنگی است.\n\nاگر تدریس {{instrument}} را بر عهده دارید، لطفاً حساب کاربری خود را بررسی کنید و در صورت امکان یکی از زمان‌های پیشنهادی هنرجو را بپذیرید. پذیرش به‌صورت «اولین پاسخ، اولین پذیرش» است؛ هر مدرسی که زودتر تأیید کند، کلاس را بر عهده می‌گیرد.\n\nنخستین زمان پیشنهادی هنرجو: {{when}}\n\nبرای بررسی و پذیرش به پرتال مدرس بروید:\n{{teacher_portal_url}}\n\nبا احترام، دلنوازان"),
                 'website'=>array('subject'=>'درخواست بدون مدرس برای کلاس آشنایی','body'=>'درخواست کلاس آشنایی «{{course}}» برای ساز {{instrument}} هنوز مدرس ندارد. اگر می‌توانید تدریس کنید، حساب کاربری خود را بررسی کنید و در صورت امکان بپذیرید؛ پذیرش به‌صورت اولین پاسخ، اولین پذیرش است. نخستین زمان پیشنهادی: {{when}}'),
-                'sms'=>array('body'=>'دلنوازان: {{instrument}} بدون مدرس؛ {{when}}. پرتال مدرس را ببینید و در صورت امکان بپذیرید؛ اولین پذیرش می‌برد. {{teacher_portal_url}}'),
+                'sms'=>array('body'=>"دلنوازان:درخواستی برای  دریافت شده که با برنامه هیچ یک از مدرسان همخوانی ندارد. شما می توانید با مراجعه به حساب‌ کاربری خود این‌درخواست را مشاهده و در صورت امکان قبول‌کنید. \nDelnavazan.com"),
             ),
             'en'=>array(
                 'email'=>array('subject'=>'Delnavazan · intro request needs a Teacher','body'=>"Hello {{teacher}},\n\nAn introductory {{course}} request for {{instrument}} still has no Teacher and needs coordination.\n\nIf you teach {{instrument}}, please check your account and accept one of the student requested times if you are able. Acceptance is first come, first served: the first Teacher who accepts takes the class.\n\nThe student first requested time: {{when}}\n\nReview and accept in the Teacher Portal:\n{{teacher_portal_url}}\n\nDelnavazan"),
                 'website'=>array('subject'=>'Intro request needs a Teacher','body'=>'An introductory {{course}} request for {{instrument}} still has no Teacher. If you can teach it, check your account and accept if you are able; acceptance is first come, first served. First requested time: {{when}}'),
-                'sms'=>array('body'=>'Delnavazan: {{instrument}} has no Teacher; {{when}}. Check portal and accept if able; first acceptance wins. {{teacher_portal_url}}'),
+                'sms'=>array('body'=>"Delnavazan: A request was received that does not match any Teacher's schedule. You can view this request in your account and accept it if you are able. \nDelnavazan.com"),
             ),
         ));
-        $out[]=self::event('booking.new.teacher','New Booking for Teacher','booking','teacher','BookingTeacherDeliveryService','queue',array('email','website','whatsapp','sms'),'operational',true,array('teacher','course','student','when','teacher_portal_url','response_window','response_deadline'),'booking.new.teacher',array(
+        $out[]=self::event('booking.new.teacher','New Booking for Teacher','booking','teacher','BookingTeacherDeliveryService','queue',array('email','website','whatsapp','sms'),'operational',true,array('teacher','course','student','when','teacher_portal_url','response_window','response_deadline','name','date'),'booking.new.teacher',array(
             self::PRIMARY_LOCALE=>array(
                 'email'=>array('subject'=>'دلنوازان · رزرو تازه برای کلاس شما','body'=>"درود {{teacher}}،\n\nرزرو تازه‌ای برای کلاس «{{course}}» با هنرجو {{student}} ثبت شد.\n\nزمان کلاس: {{when}}\n\nلطفاً حداکثر تا {{response_window}} (تا {{response_deadline}}) پاسخ دهید. اگر در این بازه پاسخی ثبت نشود، درخواست به مدرس در دسترس بعدی ارجاع می‌شود.\n\nبرای بررسی جزئیات به پرتال مدرس بروید:\n{{teacher_portal_url}}\n\nبا احترام، دلنوازان"),
                 'website'=>array('subject'=>'رزرو تازه برای کلاس شما','body'=>'رزرو تازه‌ای برای کلاس «{{course}}» با هنرجو {{student}} در {{when}} ثبت شد. لطفاً تا {{response_window}} ({{response_deadline}}) پاسخ دهید؛ در غیر این صورت درخواست به مدرس در دسترس بعدی ارجاع می‌شود.'),
                 'whatsapp'=>array('body'=>'درود {{teacher}} عزیز، رزرو تازه‌ای برای کلاس {{course}} با هنرجو {{student}} در {{when}} ثبت شد. مهلت پاسخ {{response_window}} است؛ در غیر این صورت درخواست به مدرس بعدی ارجاع می‌شود. پرتال مدرس: {{teacher_portal_url}} — دلنوازان'),
-                'sms'=>array('body'=>"دلنوازان: درخواست تازه {{course}} با {{student}} در {{when}}. مهلت پاسخ {{response_window}}. پرتال مدرس: {{teacher_portal_url}}"),
+                'sms'=>array('body'=>"دلنوازان: {{name}} عزیز\nشما یک درخواست معارفه جدید برای {{date}} دارید. \ndelnavazan.com"),
             ),
             'en'=>array(
                 'email'=>array('subject'=>'Delnavazan · new booking for your class','body'=>"Hello {{teacher}},\n\nA new booking for your {{course}} class with the student {{student}} has been received.\n\nClass time: {{when}}\n\nPlease respond within {{response_window}} (by {{response_deadline}}). If no response is recorded in that window, the request is offered to the next available Teacher.\n\nReview the details in the Teacher Portal:\n{{teacher_portal_url}}\n\nDelnavazan"),
                 'website'=>array('subject'=>'New booking for your class','body'=>'A new booking for your {{course}} class with the student {{student}} was received for {{when}}. Please respond within {{response_window}} ({{response_deadline}}); otherwise the request is offered to the next available Teacher.'),
                 'whatsapp'=>array('body'=>'Hello {{teacher}}, a new booking for your {{course}} class with the student {{student}} was received for {{when}}. Please respond within {{response_window}}; otherwise the request is offered to the next Teacher. Teacher Portal: {{teacher_portal_url}} — Delnavazan'),
-                'sms'=>array('body'=>'Delnavazan: new {{course}} booking with {{student}}, {{when}}. Reply in {{response_window}}. Portal: {{teacher_portal_url}}'),
+                'sms'=>array('body'=>"Delnavazan: Dear {{name}}, you have a new introductory request for {{date}}. \ndelnavazan.com"),
             ),
         ));
         $out[]=self::event('booking.cancelled.teacher','Intro Cancelled','booking','teacher','IntroLessonLifecycleService','queue',array('email','website'),'operational',true,array('teacher','student','course','when','teacher_portal_url'),'booking.cancelled.teacher',array(
@@ -641,6 +644,30 @@ COPY
                 'email'=>array('subject'=>'Delnavazan · class cancelled','body'=>"Hello {{teacher}},\n\nYour {{course}} class with the student {{student}} on {{when}} has been cancelled.\n\nIf you need help arranging a replacement session, act from the Teacher Portal:\n{{teacher_portal_url}}\n\nDelnavazan"),
                 'website'=>array('subject'=>'Class cancelled','body'=>'Your {{course}} class with {{student}} on {{when}} was cancelled.'),
                 'sms'=>array('body'=>'Delnavazan: your {{course}} class with {{student}} on {{when}} was cancelled.'),
+            ),
+        ));
+        $out[]=self::event('post_intro.term_payment.teacher','New Term Payment Completed · Teacher','booking','teacher','PostIntroActivationService','queue',array('sms'),'operational',true,array('name'),'post_intro.term_payment.teacher',array(
+            self::PRIMARY_LOCALE=>array(
+                'email'=>array('subject'=>'دلنوازان · پرداخت شهریه ترم جدید','body'=>"درود،\n\nهنرجو {{name}} شهریه ترم جدید را پرداخت و کلاس‌ها در حساب کاربری قرار گرفت.\n\nبا احترام، دلنوازان"),
+                'website'=>array('subject'=>'پرداخت شهریه ترم جدید','body'=>'هنرجو {{name}} شهریه ترم جدید را پرداخت و کلاس‌ها در حساب کاربری قرار گرفت.'),
+                'sms'=>array('body'=>"دلنوازان:هنرجو {{name}} شهریه ترم جدید را پرداخت و کلاس ها در‌حساب‌کاربری قرار گرفت. \nDelnavazan.com"),
+            ),
+            'en'=>array(
+                'email'=>array('subject'=>'Delnavazan · new term payment completed','body'=>"Hello,\n\nThe student {{name}} paid the new term tuition and the classes are now in the account.\n\nDelnavazan"),
+                'website'=>array('subject'=>'New term payment completed','body'=>'The student {{name}} paid the new term tuition and the classes are now in the account.'),
+                'sms'=>array('body'=>"Delnavazan: student {{name}} paid the new term tuition and the classes are in the account. \nDelnavazan.com"),
+            ),
+        ));
+        $out[]=self::event('teacher.onboarding_invitation.teacher','Teacher Onboarding Invitation','account','teacher','TeacherInvitationDeliveryWorker','queue',array('sms'),'operational',true,array('name'),'teacher.onboarding_invitation.teacher',array(
+            self::PRIMARY_LOCALE=>array(
+                'email'=>array('subject'=>'دلنوازان · تکمیل حساب کاربری مدرس','body'=>"درود {{name}}،\n\nبرای تکمیل حساب کاربری خود و شروع همکاری با دلنوازان، رمز و لینک فرستاده‌شده به جیمیل خود را بررسی کنید و حساب کاربری خود را تکمیل کنید.\n\nبا احترام، دلنوازان"),
+                'website'=>array('subject'=>'تکمیل حساب کاربری مدرس','body'=>'{{name}} برای تکمیل حساب کاربری خود و شروع همکاری با دلنوازان، رمز و لینک فرستاده‌شده به جیمیل خود را بررسی کنید.'),
+                'sms'=>array('body'=>'درود {{name}} برای تکمیل حساب کاربری خود و شروع همکاری با دلنوازان با رمز و لینک فرستاده شده به جیمیل شما حساب کاربری خود را تکمیل کنید'),
+            ),
+            'en'=>array(
+                'email'=>array('subject'=>'Delnavazan · complete your Teacher account','body'=>"Hello {{name}},\n\nTo complete your account and start working with Delnavazan, check the password and link sent to your Gmail and finish setting up your account.\n\nDelnavazan"),
+                'website'=>array('subject'=>'Complete your Teacher account','body'=>'Hello {{name}}, to complete your account and start working with Delnavazan, check the password and link sent to your Gmail.'),
+                'sms'=>array('body'=>'Hello {{name}}, to complete your account and start working with Delnavazan, use the password and link sent to your Gmail to finish your account.'),
             ),
         ));
         self::appendRescheduleTeacher($out);

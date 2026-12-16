@@ -968,13 +968,12 @@ JS;
 
     /**
      * The SMS.ir approved templates are fixed outside this platform. This panel makes the mapping
-     * explicit and read-only: the generic account-referral template for every event without its
-     * own body, and dedicated reviewed bodies for Teacher booking, coordination-request, absence,
-     * cancellation and reschedule events. Editing the catalogue copy cannot silently change the
-     * approved provider wording.
+     * explicit and read-only: every Teacher SMS event has its own reviewed body and there is no
+     * generic fallback. Editing the catalogue copy cannot silently change the approved provider wording.
      */
     private static function renderSmsProviderMapping(string $eventKey):void{
         if(!class_exists(SmsIrTemplateRegistry::class))return;
+        if(SmsIrTemplateRegistry::keyForEvent($eventKey)==='')return;
         $template=SmsIrTemplateRegistry::forEvent($eventKey);
         $field=SmsIrTemplateRegistry::settingsField((string)$template['key']);
         $templateId=0;

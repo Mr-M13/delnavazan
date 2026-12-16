@@ -10,7 +10,7 @@ final class PrincipalInvitationRepository {
     public function rollback():void{global $wpdb;$wpdb->query('ROLLBACK');}
     public function teacherForUpdate(int $id):?object{global $wpdb;return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->prefix}teachers WHERE id=%d FOR UPDATE",$id));}
     /** The teacher's SMS contact, read outside the delivery transaction for the post-email SMS leg. */
-    public function teacherContactForId(int $id):?object{global $wpdb;return $wpdb->get_row($wpdb->prepare("SELECT phone,country_code FROM {$this->prefix}teachers WHERE id=%d",$id));}
+    public function teacherContactForId(int $id):?object{global $wpdb;return $wpdb->get_row($wpdb->prepare("SELECT phone,country_code,COALESCE(NULLIF(display_name,''),NULLIF(english_name,''),persian_name,'') teacher_name FROM {$this->prefix}teachers WHERE id=%d",$id));}
     public function invitationForTeacher(int $teacherId):?object{global $wpdb;return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->prefix}teacher_invitations WHERE teacher_id=%d FOR UPDATE",$teacherId));}
     public function invitationForIdForUpdate(int $id):?object{global $wpdb;return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->prefix}teacher_invitations WHERE id=%d FOR UPDATE",$id));}
     public function generationForUpdate(int $id):?object{global $wpdb;return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->prefix}teacher_invitation_generations WHERE id=%d FOR UPDATE",$id));}

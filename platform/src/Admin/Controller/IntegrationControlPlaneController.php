@@ -514,11 +514,11 @@ final class IntegrationControlPlaneController {
         }
         if($provider==='sms_ir')echo '<h2>SMS.ir connection</h2><p>SMS.ir is an independent provider. Credentials are write-only, readiness is provider-specific, and a failed or unavailable SMS.ir connection never switches a destination to another provider or channel.</p><p>Each optional template ID maps one approved event body. When an ID is set, the SMS for that event uses the SMS.ir template endpoint with named parameters; when it is blank, the exact approved body is sent through the bulk endpoint. Manual sends and tests always use the body entered in the form.</p>';
         if($provider==='sms_ir'){
-            echo '<p><strong>The approved SMS.ir templates:</strong> the account-referral template (<em>please check your account</em>) covers events without a dedicated body. Teacher events each have their own reviewed body: new booking, introductory cancellation, class cancellation, absence notice, and lesson-change and replacement-session declined. Enter a template ID beside each body you have created in SMS.ir; the adapter uses the template endpoint when an ID is present and the exact approved body otherwise.</p>';
+            echo '<p><strong>The approved SMS.ir templates:</strong> every Teacher SMS event has its own reviewed body: new booking, coordination request needing a Teacher, introductory cancellation, class cancellation, absence notice, lesson-change and replacement-session declined, Teacher onboarding invitation, and new-term payment notice. There is no generic fallback; an event without a mapped template fails closed. Enter a template ID beside each body you have created in SMS.ir; the adapter uses the template endpoint when an ID is present and the exact approved body otherwise.</p>';
             if(class_exists(SmsIrTemplateRegistry::class)){
                 echo '<table class="widefat striped"><thead><tr><th>Template</th><th>Events</th><th>Approved body</th><th>Provider ID</th></tr></thead><tbody>';
                 foreach(SmsIrTemplateRegistry::definitions() as $key=>$definition){
-                    $events=$definition['events']==='*'?'Every other event':implode(', ',(array)$definition['events']);
+                    $events=implode(', ',(array)$definition['events']);
                     echo '<tr><td><code dir="ltr">'.esc_html((string)$key).'</code><br>'.esc_html((string)$definition['label']).'</td><td><code dir="ltr">'.esc_html($events).'</code></td><td><pre dir="rtl" lang="fa" style="white-space:pre-wrap;margin:0">'.esc_html((string)$definition['body']).'</pre></td><td><code dir="ltr">'.esc_html(SmsIrTemplateRegistry::settingsField((string)$key)).'</code></td></tr>';
                 }
                 echo '</tbody></table>';

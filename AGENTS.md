@@ -1,6 +1,6 @@
 # AGENTS.md — Delnavazan agent contract
 
-Version 3.0 · effective 2026-11-16
+Version 3.0 · effective 2026-11-16 · RCA Phase 1 addendum 2026-12-16
 
 This file is the single, shared contract for AI work in this repository. **OpenCode (DeepSeek) is
 the sole execution agent**: it develops, reviews, merges and releases, and may run several sessions
@@ -37,7 +37,8 @@ how OpenCode must use them.
 - One concern per PR. Keep diffs reviewable and inside the stated scope.
 - Run the checks in §2 that apply to the diff before pushing.
 - Open the pull request with the template: scope, checks and the environment that ran them, risk,
-  rollback, and the session that executed it.
+  rollback, the trusted RCA classification and justification (workflow artifact/comment), any
+  controls changed, and the session that executed it.
 
 **Review**
 
@@ -106,12 +107,16 @@ pointed at the repository to plan, review or audit, and may comment on pull requ
 These controls live in repository settings, so they hold even when a session misbehaves:
 
 - **Ruleset `Protect main`** (active): blocks deletion and non-fast-forward pushes, requires a pull
-  request, requires the five mandatory status checks (`PHP source contracts`, `Stripe runtime E2E`,
+  request, requires the mandatory status checks (`PHP source contracts`, `Stripe runtime E2E`,
   `Post-intro runtime lifecycle`, `OAuth scope MariaDB regression`, `Booking stress runtime and
-  fairness`) on a strict up-to-date head, and requires review threads to be resolved. Approval and
-  code-owner requirements are off: the repository has one write identity, so an approval gate could
-  only be satisfied through an administrator bypass, which enforces nothing. The review record is
-  the PR self-review instead.
+  fairness`, and, once the trusted guard workflow exists on main and the owner has enabled it in the
+  ruleset, `RCA trusted guard`) on a strict up-to-date head, and requires review threads to be
+  resolved. `RCA trusted guard` is emitted by the trusted `pull_request_target` workflow
+  `.github/workflows/rca-guard.yml`, which checks out only the base commit and classifies the PR diff
+  with the base-branch classifier; it prevents a PR from downgrading its own risk by editing the
+  classifier or required workflow. Approval and code-owner requirements are off: the repository has
+  one write identity, so an approval gate could only be satisfied through an administrator bypass,
+  which enforces nothing. The review record is the PR self-review instead.
 - **`production` environment**: deploys are restricted to `main` by an explicit branch policy, and
   administrators cannot bypass the environment. Required reviewers are off for the same reason as
   above; the dispatched SHA and the deployment record are the release evidence.
@@ -142,6 +147,53 @@ separate authorities, so they must not collide:
 - Merge order follows readiness — green checks and a complete self-review — not the order branches
   were opened.
 
+### 1.5 Rapid Change Architecture (RCA) and configuration-first operation
+
+The full operating model is in `docs/engineering/RCA-RAPID-CHANGE-ARCHITECTURE.md`.
+
+- **RCA-1 operational configuration:** a supported operational change (notification copy,
+  policy parameters, pricing, feature eligibility, visual tokens, announcements, translations,
+  reminder/payment intervals and similar values) is performed through the existing authorised
+  administrator interface or an approved configuration command with its validation, versioning
+  and audit path. It needs no branch, PR or deployment and must never be done by direct production
+  database editing. Phase 2 adds the unified Academy Configuration Centre and documented
+  authorised automation interface; until then use the existing admin screens or audited guarded
+  workflows. **Config-first:** when Hamed requests a supported operational change, execute the
+  authorised config operation instead of starting a development workflow.
+- **RCA-2 low-risk presentation:** only the narrow presentation allowlist in
+  `deployment/qa/rca-classifier.sh` (safe CSS in `theme/assets/css/` or `platform/assets/css/`,
+  and verified raster images in `theme/assets/images/` or `platform/assets/images/`). It uses the
+  accelerated trusted pipeline: lightweight RCA-2 checks and targeted CSS contract, all five
+  required check names completing successfully, trusted default-branch auto-merge and canonical
+  auto-deploy. No full AI review conversation is required; the deterministic review record is the
+  PR classification artifact/comment.
+- **RCA-3 core and protected changes:** everything outside the narrow allowlist, including
+  business logic, booking, enrolment, payments, schemas/migrations, auth, permissions, financial
+  calculation, attendance, APIs, notification delivery infrastructure, timezones, CI/CD,
+  classifier rules, security, config publishing/validation, JavaScript, PHP, theme.json, tests,
+  docs and governance files. It keeps the complete full PR runtime gate and safeguards.
+- **Classification authority:** classification is deterministic in
+  `deployment/qa/rca-classifier.sh`, reads changed files/content (including deletions, renames
+  and mode/type changes), ignores PR labels/titles/agent declarations, applies mixed-highest, and
+  fails closed to RCA-3 when uncertain or when the trusted base-branch classifier is unavailable.
+  An RCA-2 may be escalated to RCA-3; there is no downgrade or agent override. Changes to
+  `.github/workflows/**`, `deployment/**`, `platform/runtime/**`, `services/**`, `tools/**`,
+  `docs/**`, `AGENTS.md`, tests, classifier rules, or required checks are always RCA-3.
+- **Trusted acceleration workflows:** `.github/workflows/rca-guard.yml` (trusted
+  `pull_request_target` base-only classifier guard), `.github/workflows/rca-auto-merge.yml`
+  (default-branch `workflow_run` verification of exact-head required checks + scheduled regression
+  health, then GitHub auto-merge only for RCA-2), `.github/workflows/rca-auto-deploy.yml`
+  (default-branch `workflow_run` verified-commit gate + RCA-2 reclassification + no concurrent
+  deploy check, then dispatch of canonical `deploy-production.yml`), and
+  `.github/workflows/scheduled-regression.yml` (weekly Monday 03:00 UTC full RCA-3 regression with
+  durable report artifact and maintainer failure issue; blocks fast-track while unresolved).
+- **Deployment reliability:** production deploys use the host lock, database-compatibility
+  snapshot, cache flush, append-only deployment history, immutable release artifact, previous
+  release backup, guarded automatic application rollback only when the database is proven
+  unchanged, and failure notifications. Automatic rollback never restores a database or reverses
+  a migration; schema-changing or unknown migrations remain in maintenance for operator restore per
+  `docs/BACKUP-ROLLBACK-RUNBOOK.md`.
+
 ## 2. Build and test rules
 
 The repository is a PHP 8.3 WordPress plugin (`platform/`) and theme (`theme/`). CI runs on
@@ -161,6 +213,12 @@ is optional strict parity. Docker is required only for the runtime suites.
   - `tools/ci/check.sh contracts platform/tests/<area>-contract.php` — affected contracts
     (and the matching `-unit.php`).
   - `tools/ci/check.sh doctor` — prove PHP version and extensions before claiming parity.
+  RCA-specific executable checks wired into the `PHP source contracts` job (RCA-3/full path):
+  `bash deployment/qa/rca-classifier-unit.sh`, `bash deployment/qa/rca-guard-unit.sh`,
+  `php deployment/qa/production-rollback-decision-unit.php`,
+  `bash deployment/qa/production-rollback-contract.sh` and
+  `bash deployment/qa/scheduled-regression-contract.sh`. RCA-2 PRs run the trusted base copy of
+  `deployment/qa/rca-fast-checks.sh` in the required `PHP source contracts` job.
   `lint` covers worktree, index and committed whitespace; `all` is lint plus services and does
   not run platform contracts, which are targeted explicitly with `contracts`.
   For container parity, pass the same arguments to `tools/ci/run-in-container.sh`; its image tag
@@ -750,7 +808,11 @@ Rules:
   container parity you did not verify.
 - **Never** weaken, skip or delete a contract test to make a change pass. Fix the code or stop.
 - The **PR runtime gate is authoritative**. A green local run never substitutes for green CI,
-  and a pending or skipped required check is never treated as passing.
+  and a pending or skipped required check is never treated as passing. On RCA-2 the five gate
+  required checks still complete successfully through their explicit fast-path steps (never
+  job-level skipped) and the trusted guard emits its independent classification; full heavy
+  runtime jobs are skipped only when not required and the scheduled comprehensive regression proves
+  them weekly.
 - Tests and acceptance data use synthetic identities only. Never use real academy data,
   real student/teacher identities, or live payment details. Follow the pre-launch acceptance
   rules in `README.md`.

@@ -1,0 +1,131 @@
+name: Scheduled comprehensive regression
+
+# Weekly low-activity comprehensive regression over the whole platform. It is
+# not a substitute for pre-deploy checks: it runs the complete PR runtime gate
+# in forced RCA-3 mode, records the last successful run, and notifies
+# maintainers with accessible failure details.
+on:
+  schedule:
+    - cron: '0 3 * * 1' # Monday 03:00 UTC, low-activity window
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: scheduled-comprehensive-regression
+  cancel-in-progress: false
+
+jobs:
+  main-only:
+    name: Require canonical main branch
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Refuse manual dispatch from non-main refs
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "Scheduled comprehensive regression only runs on refs/heads/main (got $GITHUB_REF); refusing to execute." >&2
+            exit 1
+          fi
+          echo "Canonical main branch confirmed; proceeding with full regression."
+
+  comprehensive:
+    name: Comprehensive regression (full RCA-3)
+    needs: main-only
+    uses: ./.github/workflows/pr-runtime-gate.yml
+    with:
+      full_regression: true
+
+  record:
+    name: Record outcome and notify maintainers
+    needs: [main-only, comprehensive]
+    if: always() && needs.main-only.result == 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Preserve scheduled regression report
+        shell: bash
+        env:
+          RESULT: ${{ needs.comprehensive.result }}
+          SHA: ${{ github.sha }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -Eeuo pipefail
+          status="failed"
+          if [[ "$RESULT" == success ]]; then status="passed"; fi
+          REPORT="$RUNNER_TEMP/scheduled-regression-report.json"
+          python3 - "$REPORT" "$status" "$RESULT" "$SHA" "$REF_NAME" "$RUN_URL" <<'PY'
+          import json, pathlib, sys
+          path, status, result, sha, ref, run_url = sys.argv[1:]
+          payload = {
+              "workflow": "scheduled-comprehensive-regression",
+              "status": status,
+              "result": result,
+              "sha": sha,
+              "ref": ref,
+              "run_url": run_url,
+              "recorded_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+          }
+          pathlib.Path(path).write_text(json.dumps(payload, sort_keys=True) + "\n")
+          PY
+          cp "$REPORT" "$GITHUB_WORKSPACE/scheduled-regression-report.json"
+          cat "$REPORT" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Scheduled comprehensive regression: %s (%s)\n' "$status" "$RUN_URL"
+
+      - name: Record last successful run
+        if: needs.comprehensive.result == 'success'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -Eeuo pipefail
+          timestamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          payload="$(python3 -c 'import json,sys; print(json.dumps({"status":"passed","sha":sys.argv[1],"run_url":sys.argv[2],"recorded_at":sys.argv[3]}, sort_keys=True))' "$SHA" "$RUN_URL" "$timestamp")"
+          # Durable record: workflow run history, uploaded artifact, and this
+          # repository variable when the token permits writing variables.
+          gh variable set RCA_LAST_SUCCESSFUL_REGRESSION --repo "$REPO" --body "$payload" || echo '::warning::Could not write repository variable; workflow history and artifact remain the durable record.'
+          # Close older open failure notifications once a full regression passes.
+          gh issue list --repo "$REPO" --state open --search 'Scheduled comprehensive regression failed in:title' --json number --jq '.[].number' 2>/dev/null | while read -r issue; do
+            [[ -n "$issue" ]] || continue
+            gh issue comment "$issue" --repo "$REPO" --body "Resolved by successful scheduled comprehensive regression: $RUN_URL" || true
+            gh issue close "$issue" --repo "$REPO" || true
+          done
+
+      - name: Notify maintainers on failure
+        if: needs.comprehensive.result != 'success'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RESULT: ${{ needs.comprehensive.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -Eeuo pipefail
+          body="Scheduled comprehensive regression failed for \`$SHA\` (result: $RESULT).
+
+          Full failure details and job logs: $RUN_URL
+          Machine-readable report artifact: scheduled-regression-report
+          Runbook: docs/engineering/RCA-RAPID-CHANGE-ARCHITECTURE.md
+
+          Fast-track auto-merge is paused while the latest completed scheduled regression is not successful."
+          gh issue create --repo "$REPO" --title "Scheduled comprehensive regression failed (${{ github.run_id }})" --body "$body" --assignee "${{ github.repository_owner }}" || echo '::warning::Could not create failure issue; run URL and artifact remain accessible.'
+
+      - name: Upload scheduled regression report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scheduled-regression-report
+          path: |
+            ${{ runner.temp }}/scheduled-regression-report.json
+            scheduled-regression-report.json
+          if-no-files-found: warn
+          retention-days: 90

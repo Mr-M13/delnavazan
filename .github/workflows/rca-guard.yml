@@ -1,0 +1,66 @@
+name: RCA trusted guard
+
+# Trusted default-branch pull_request_target workflow: it runs the base-branch
+# classifier against the PR diff without checking out or executing PR code.
+# It is the independent evidence that protects against a PR editing its own
+# required workflow or classifier. Its check must be enabled as the sixth
+# required check on Protect main (owner settings action after the workflow
+# first exists on main); unavailable classification fails the check closed.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  guard:
+    name: RCA trusted guard
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out trusted base branch only
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Classify PR diff with trusted base-branch classifier
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BASE_REPO: ${{ github.event.pull_request.base.repo.full_name }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          set -Eeuo pipefail
+          if [[ ! -f deployment/qa/rca-classifier.sh ]]; then
+            echo 'Trusted classifier is not present on the base branch; failing closed (RCA_CLASSIFIER_UNAVAILABLE).' >&2
+            exit 1
+          fi
+          if ! git cat-file -e "$HEAD_SHA^{commit}" 2>/dev/null; then
+            git fetch --no-tags origin "$HEAD_SHA" >/dev/null 2>&1 || git fetch --no-tags origin "+refs/pull/$PR_NUMBER/head:refs/remotes/pr-head" >/dev/null 2>&1 || true
+            if git cat-file -e refs/remotes/pr-head^{commit} 2>/dev/null; then
+              fetched_head="$(git rev-parse refs/remotes/pr-head)"
+              if [[ "$fetched_head" != "$HEAD_SHA" ]]; then
+                echo 'Fetched PR head does not match the event head SHA; failing closed.' >&2
+                exit 1
+              fi
+            fi
+          fi
+          if ! git cat-file -e "$HEAD_SHA^{commit}" 2>/dev/null; then
+            echo 'PR head is not fetchable from the base repository; failing closed (cannot classify).' >&2
+            exit 1
+          fi
+          merge_base="$(git merge-base "$BASE_SHA" "$HEAD_SHA" 2>/dev/null || true)"
+          if [[ ! "$merge_base" =~ ^[0-9a-f]{40}$ ]]; then
+            echo 'PR merge base unavailable; failing closed (cannot classify).' >&2
+            exit 1
+          fi
+          bash deployment/qa/rca-classifier.sh "$merge_base" "$HEAD_SHA" | tee "$RUNNER_TEMP/rca-guard.txt"
+          cat "$RUNNER_TEMP/rca-guard.txt" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$PR_BASE_REPO" != "$PR_HEAD_REPO" ]]; then
+            echo 'Fork PR: trusted classifier result recorded; no write token is available to the PR.'
+          fi

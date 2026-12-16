@@ -285,7 +285,7 @@ function dzn_theme_student_portal_demo_model( $screen, $preview_url ) {
 	return array_merge(
 		$base,
 		array(
-			'announcement' => array(
+			'announcement' => dzn_theme_configuration_announcement( 'student' ) ?? array(
 				'id'      => 'demo-mehr-1405',
 				'eyebrow' => 'پیام دلنوازان',
 				'title'   => 'برنامهٔ آموزشی ماه مهر',

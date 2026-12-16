@@ -77,6 +77,7 @@ final class RegionalPricingService {
         foreach ($this->activeAll() as $row) $active[$row['region_code']] = $row;
         $regions = array();
         foreach (RegionalPricingRule::REGIONS as $code => $currency) {
+            if ($onlyRegions !== null && !in_array($code, $onlyRegions, true)) continue;
             $row = $active[$code] ?? null;
             $label = RegionalPricingRule::REGION_LABELS[$code] ?? array('fa' => $code, 'en' => $code);
             // The two-instalment plan splits the standard term price exactly, using the same
@@ -183,7 +184,7 @@ final class RegionalPricingService {
      * @param array{introductory_mode?:string,effective_from?:string,regions?:array<string,array{standard_price?:string,introductory_price?:string}>} $input
      * @return array{effective_from:string,introductory_mode:string,rows:list<array<string,mixed>>,changed:int}
      */
-    public function previewBundle(array $input): array {
+    public function previewBundle(array $input, ?array $onlyRegions = null): array {
         if (!current_user_can(self::MANAGE_CAPABILITY) && !current_user_can('manage_options')) throw new \RuntimeException('Unauthorized');
         $mode = (string)($input['introductory_mode'] ?? RegionalPricingRule::INTRO_FREE);
         if (!in_array($mode, array(RegionalPricingRule::INTRO_FREE, RegionalPricingRule::INTRO_PAID), true)) {

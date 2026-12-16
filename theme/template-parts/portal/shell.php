@@ -30,7 +30,7 @@ $show_provisioning = 'ok' === $state && $provisioning
 	<?php if ( $support_active ) { dzn_theme_support_view_banner( $support, 'student' ); } ?>
 	<header class="dzn-appbar">
 		<div class="dzn-appbar__inner">
-			<p class="dzn-appbar__title"><?php echo esc_html( $screen_title ); ?></p>
+			<p class="dzn-appbar__title"><?php echo function_exists( 'dzn_theme_configuration_icon' ) ? dzn_theme_configuration_icon() : ''; // Allowlisted static SVG from ConfigurationRuntime. ?><?php echo esc_html( $screen_title ); ?></p>
 			<?php if ( is_user_logged_in() ) : ?>
 				<a class="dzn-appbar__action" href="<?php echo esc_url( wp_logout_url( home_url( '/' ) ) ); ?>"><?php esc_html_e( 'خروج', 'delnavazan-theme' ); ?></a>
 			<?php endif; ?>
@@ -70,6 +70,10 @@ $show_provisioning = 'ok' === $state && $provisioning
 				<p><?php echo esc_html( (string) ( $provisioning['message'] ?? '' ) ); ?></p>
 				<?php if ( ! empty( $provisioning['course_reference'] ) || ! empty( $provisioning['course_name'] ) ) : ?><p class="dzn-portal__provisioning-course"><?php echo esc_html( (string) ( ! empty( $provisioning['course_name'] ) ? $provisioning['course_name'] : $provisioning['course_reference'] ) ); ?></p><?php endif; ?>
 			</div>
+		<?php endif; ?>
+		<?php $portal_help = 'ok' === $state && function_exists( 'dzn_theme_configuration_portal_help' ) ? trim( (string) dzn_theme_configuration_portal_help( 'student' ) ) : ''; ?>
+		<?php if ( '' !== $portal_help ) : ?>
+			<div class="dzn-portal__help" role="note" dir="rtl"><p><?php echo nl2br( esc_html( $portal_help ) ); ?></p></div>
 		<?php endif; ?>
 		<?php if ( ! empty( $model['is_demo'] ) ) : ?>
 			<p class="dzn-portal__demo-label" role="status"><?php esc_html_e( 'پیش‌نمایش نمایشی — اطلاعات ساختگی و غیرقابل ذخیره', 'delnavazan-theme' ); ?></p>

@@ -28,6 +28,9 @@ final class AdminShellController {
         'crm' => ['CRM', [
             ['CRM', 'dzn-people', Menu::PEOPLE_DIRECTORY_CAP],
         ]],
+        'configuration' => ['Configuration Centre', [
+            ['Configuration Centre', 'dzn-configuration', 'dzn_view_configuration'],
+        ]],
         'settings' => ['Settings', [
             ['General', 'dzn-general', 'manage_options'],
             ['App', 'dzn-app', 'manage_options'],
@@ -112,7 +115,7 @@ final class AdminShellController {
         'dzn-finance' => 'finance', 'dzn-finance-reconciliation' => 'finance', 'dzn-finance-policies' => 'finance',
         'dzn-finance-rates' => 'finance', 'dzn-finance-statements' => 'finance', 'dzn-finance-payability' => 'finance',
         'dzn-general' => 'settings', 'dzn-app' => 'settings', 'dzn-courses' => 'settings', 'dzn-integration-email' => 'settings', 'dzn-integration-whatsapp' => 'settings',
-        'dzn-policies' => 'settings', 'dzn-delegated-access' => 'settings',
+        'dzn-policies' => 'settings', 'dzn-delegated-access' => 'settings', 'dzn-configuration' => 'configuration',
         'dzn-integration-sms' => 'settings', 'dzn-notifications' => 'notifications', 'dzn-communications' => 'notifications', 'dzn-communications-templates' => 'notifications',
         'dzn-integrations' => 'settings', 'dzn-integration-google' => 'settings', 'dzn-integration-meta-pixel' => 'settings',
         'dzn-stripe-settings' => 'settings', 'dzn-staff-access' => 'settings',
@@ -194,6 +197,7 @@ final class AdminShellController {
 
     public static function bodyClass($classes): string {
         if (str_starts_with(self::currentPage(), 'dzn-')) $classes .= ' dzn-admin-page';
+        if (str_starts_with(self::currentPage(), 'dzn-') && self::configurationValue('appearance.dashboard.density', 'string') === 'compact') $classes .= ' dzn-admin-compact';
         if (self::currentPage() === EnrolmentWorkspaceController::PAGE && (string) ($_GET['dzn_modal'] ?? '') === '1') $classes .= ' dzn-class-admin-frame';
         return $classes;
     }
@@ -212,10 +216,21 @@ final class AdminShellController {
         $siteUrl = function_exists('home_url') ? home_url('/') : '#';
         echo '<span class="dzn-admin-shell__context"><span>' . esc_html($today) . '</span><a href="' . esc_url($siteUrl) . '">View site</a></span></div>';
         self::renderReturnBar($page);
+        $instructionHtml = self::configurationDashboardInstructions();
+        if ($instructionHtml !== '') echo $instructionHtml; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- fixed markup around escaped text
         echo '<nav class="dzn-admin-shell__tabs" aria-label="Delnavazan primary navigation">';
+        $entries = [];
+        $position = 0;
         foreach (self::TABS as $key => [$label, $destinations]) {
+            $position += 10;
+            $meta = self::navigationEntry($key, $label, $position);
+            if (!$meta['visible']) continue;
             $url = self::firstAvailableDestinationUrl($destinations);
             if ($url === null) continue;
+            $entries[] = [$meta['order'], $position, $key, $meta['label'], $url];
+        }
+        usort($entries, static fn($a, $b) => $a[0] <=> $b[0] ?: $a[1] <=> $b[1]);
+        foreach ($entries as [$order, $fallback, $key, $label, $url]) {
             $class = $key === $active ? ' is-active' : '';
             echo '<a class="dzn-admin-shell__tab' . esc_attr($class) . '" href="' . esc_url($url) . '"' . ($key === $active ? ' aria-current="page"' : '') . '>' . esc_html($label) . '</a>';
         }
@@ -333,6 +348,33 @@ final class AdminShellController {
             return admin_url('admin.php?' . http_build_query(array_merge(array('page' => $slug), $args)));
         }
         return null;
+    }
+
+    private static function navigationEntry(string $id, string $defaultLabel, int $defaultOrder): array {
+        if (class_exists('\\Delnavazan\\Platform\\Core\\Configuration\\ConfigurationRuntime')) {
+            try {
+                return \Delnavazan\Platform\Core\Configuration\ConfigurationRuntime::navigationEntry($id, $defaultLabel, $defaultOrder);
+            } catch (\Throwable $error) {
+            }
+        }
+        return ['label' => $defaultLabel, 'order' => $defaultOrder, 'visible' => true, 'audience' => 'all'];
+    }
+    private static function configurationValue(string $key, string $type): string {
+        if (!class_exists('\\Delnavazan\\Platform\\Core\\Configuration\\ConfigurationRuntime')) return '';
+        try {
+            $value = \Delnavazan\Platform\Core\Configuration\ConfigurationRuntime::value($key);
+            return is_scalar($value) ? (string) $value : '';
+        } catch (\Throwable $error) {
+            return '';
+        }
+    }
+    private static function configurationDashboardInstructions(): string {
+        if (!class_exists('\\Delnavazan\\Platform\\Core\\Configuration\\ConfigurationRuntime')) return '';
+        try {
+            return \Delnavazan\Platform\Core\Configuration\ConfigurationRuntime::dashboardInstructionsHtml();
+        } catch (\Throwable $error) {
+            return '';
+        }
     }
 
     private static function hasRequiredCapabilities($requiredCapabilities): bool {

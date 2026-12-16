@@ -8,7 +8,14 @@
  */
 
 $footer_brand         = dzn_theme_brand_identity();
+$footer_contact_email = function_exists( 'dzn_theme_config_text' ) ? trim( dzn_theme_config_text( 'content.footer.contact_email' ) ) : '';
+$footer_instagram     = function_exists( 'dzn_theme_config_text' ) ? trim( dzn_theme_config_text( 'content.footer.instagram_url' ) ) : '';
+$footer_note          = function_exists( 'dzn_theme_config_text' ) ? trim( dzn_theme_config_text( 'content.footer.note' ) ) : '';
+if ( '' !== $footer_contact_email ) { $footer_brand['support_mailto'] = 'mailto:' . $footer_contact_email; }
+if ( '' !== $footer_instagram ) { $footer_brand['instagram_url'] = $footer_instagram; }
 $footer_logo_uri      = dzn_theme_logo_uri();
+$footer_configured_logo = dzn_theme_configuration_logo_uri();
+if ( '' !== $footer_configured_logo ) { $footer_logo_uri = $footer_configured_logo; }
 $footer_instagram_uri = get_theme_file_uri( 'assets/images/Insta-gold.webp' );
 $footer_whatsapp_uri  = get_theme_file_uri( 'assets/images/WhatsApp-gold.webp' );
 $footer_email_uri     = get_theme_file_uri( 'assets/images/Mail-gold.webp' );
@@ -47,6 +54,7 @@ $footer_email_uri     = get_theme_file_uri( 'assets/images/Mail-gold.webp' );
 	?>
 </nav>
 		<?php dzn_theme_footer_policy_links(); ?>
+		<?php $dzn_footer_note = function_exists( 'dzn_theme_config_text' ) ? dzn_theme_config_text( 'content.footer.note' ) : ''; if ( $dzn_footer_note !== '' ) : ?><p class="site-footer__note"><?php echo esc_html( $dzn_footer_note ); ?></p><?php endif; ?>
 		<div class="site-footer__legal">
 			<p><?php echo esc_html( sprintf( __( '© %1$s %2$s. همهٔ حقوق محفوظ است.', 'delnavazan-theme' ), wp_date( 'Y' ), get_bloginfo( 'name' ) ) ); ?></p>
 			<?php dzn_theme_enamad_seal(); ?>

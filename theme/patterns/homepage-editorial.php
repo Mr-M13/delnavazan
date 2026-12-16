@@ -11,20 +11,20 @@
 <section class="wp-block-group alignfull dzn-home-section dzn-home-hero"><!-- wp:group {"align":"wide","className":"dzn-home-hero__grid","layout":{"type":"default"}} -->
 <div class="wp-block-group alignwide dzn-home-hero__grid"><!-- wp:group {"className":"dzn-home-hero__copy","layout":{"type":"default"}} -->
 <div class="wp-block-group dzn-home-hero__copy"><!-- wp:paragraph {"className":"dzn-eyebrow"} -->
-<p class="dzn-eyebrow">دلنوازان</p>
+<p class="dzn-eyebrow"><?php echo esc_html( dzn_theme_config_text( 'content.home.hero_eyebrow', 'دلنوازان' ) ); ?></p>
 <!-- /wp:paragraph -->
 
 <!-- wp:heading {"level":1,"className":"dzn-home-hero__title"} -->
-<h1 class="wp-block-heading dzn-home-hero__title">موسیقی ایرانی؛<br>برای ایرانیان دور از وطن</h1>
+<h1 class="wp-block-heading dzn-home-hero__title"><?php echo dzn_theme_config_rich_text( 'content.home.hero_title', "موسیقی ایرانی؛\nبرای ایرانیان دور از وطن" ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped lines with approved line breaks ?></h1>
 <!-- /wp:heading -->
 
 <!-- wp:paragraph {"className":"dzn-home-hero__lead"} -->
-<p class="dzn-home-hero__lead">یادگیری آنلاین موسیقی ایرانی و کلاسیک برای فارسی‌زبانانِ خارج از ایران</p>
+<p class="dzn-home-hero__lead"><?php echo esc_html( dzn_theme_config_text( 'content.home.hero_lead', 'یادگیری آنلاین موسیقی ایرانی و کلاسیک برای فارسی‌زبانانِ خارج از ایران' ) ); ?></p>
 <!-- /wp:paragraph -->
 
 <!-- wp:buttons {"className":"dzn-home-hero__actions"} -->
 <div class="wp-block-buttons dzn-home-hero__actions"><!-- wp:button -->
-<div class="wp-block-button"><a class="wp-block-button__link wp-element-button" href="<?php echo esc_url( home_url( '/enrol/' ) ); ?>">ثبت‌نام</a></div>
+<div class="wp-block-button"><a class="wp-block-button__link wp-element-button" href="<?php echo esc_url( home_url( '/enrol/' ) ); ?>"><?php echo esc_html( dzn_theme_config_text( 'content.home.cta_label', 'ثبت‌نام' ) ); ?></a></div>
 <!-- /wp:button -->
 
 </div>
@@ -73,11 +73,12 @@
     <section class="dzn-story__act dzn-story__act--quick" aria-labelledby="dzn-story-offer-title">
       <div class="dzn-story__layout">
         <header class="dzn-story__chapter">
-          <h2 id="dzn-story-offer-title" class="dzn-story__chapter-title">چرا دلنوازان؟</h2>
+          <h2 id="dzn-story-offer-title" class="dzn-story__chapter-title"><?php if ( ! function_exists( 'dzn_theme_config_text' ) ) : ?>چرا دلنوازان؟<?php else : ?><?php echo esc_html( dzn_theme_config_text( 'content.home.story_heading', 'چرا دلنوازان؟' ) ); ?><?php endif; ?></h2>
         </header>
 
         <div class="dzn-story__stream">
           <article class="dzn-story__item">
+<?php $dzn_about_extra = function_exists( 'dzn_theme_config_text_if_custom' ) ? dzn_theme_config_text_if_custom( 'content.about.academy_description' ) : ''; if ( $dzn_about_extra !== '' ) : ?><p class="dzn-about__description"><?php echo esc_html( $dzn_about_extra ); ?></p><?php endif; ?>
             <div class="dzn-story__beat">
               <h3 class="dzn-story__title">پرداخت از طریق درگاه‌های رایج بین‌المللی
 </h3>
@@ -122,7 +123,7 @@
     <section class="dzn-story__act dzn-story__act--process" aria-labelledby="dzn-story-process-title">
       <div class="dzn-story__layout">
         <header class="dzn-story__chapter">
-          <h2 id="dzn-story-process-title" class="dzn-story__chapter-title">چطور ثبت‌نام کنم؟</h2>
+          <h2 id="dzn-story-process-title" class="dzn-story__chapter-title"><?php echo esc_html( dzn_theme_config_text( 'content.home.enrol_heading', 'چطور ثبت‌نام کنم؟' ) ); ?></h2>
         </header>
 
         <div class="dzn-story__stream">
@@ -171,7 +172,7 @@
         <div class="dzn-story__beat dzn-story__price">
           <div class="dzn-price-ledger" data-dzn-pricing="">
             <div class="dzn-price-ledger__feature">
-              <h2 id="dzn-story-price-title" class="dzn-story__title dzn-story__title--price">شهریهٔ یک ترم</h2>
+              <h2 id="dzn-story-price-title" class="dzn-story__title dzn-story__title--price"><?php echo esc_html( dzn_theme_config_text( 'content.home.pricing_heading', 'شهریهٔ یک ترم' ) ); ?></h2>
               <ul class="dzn-price-ledger__plans">
                 <li class="dzn-price-ledger__plan dzn-price-ledger__plan--instalment">
                   <span class="dzn-price-ledger__plan-label">پرداخت در دو قسط، هر قسط</span>
@@ -233,11 +234,12 @@
 <!-- /wp:paragraph -->
 
 <!-- wp:heading -->
-<h2 class="wp-block-heading">پرسش‌های متداول</h2>
+<h2 class="wp-block-heading"><?php echo esc_html( dzn_theme_config_text( 'content.home.faq_heading', 'پرسش‌های متداول' ) ); ?></h2>
 <!-- /wp:heading -->
 
 <!-- wp:paragraph -->
-<p>پاسخ کوتاه به سؤال‌هایی که بیشتر هنرجویان پیش از ثبت‌نام دارند.</p>
+<p><?php echo esc_html( dzn_theme_config_text( 'content.home.faq_intro', 'پاسخ کوتاه به سؤال‌هایی که بیشتر هنرجویان پیش از ثبت‌نام دارند.' ) ); ?></p>
+<?php $dzn_faq_help = function_exists( 'dzn_theme_config_text_if_custom' ) ? dzn_theme_config_text_if_custom( 'content.faq.help_text' ) : ''; if ( $dzn_faq_help !== '' ) : ?><p class="dzn-faq__help"><?php echo esc_html( $dzn_faq_help ); ?></p><?php endif; ?>
 <!-- /wp:paragraph --></div>
 <!-- /wp:group -->
 
@@ -323,7 +325,7 @@
 <!-- /wp:paragraph -->
 
 <!-- wp:heading -->
-<h2 class="wp-block-heading">مجلهٔ دلنوازان</h2>
+<h2 class="wp-block-heading"><?php echo esc_html( dzn_theme_config_text( 'content.home.journal_heading', 'مجلهٔ دلنوازان' ) ); ?></h2>
 <!-- /wp:heading --></div>
 <!-- /wp:group -->
 

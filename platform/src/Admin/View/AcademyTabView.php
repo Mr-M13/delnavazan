@@ -502,10 +502,11 @@ TXT;
             echo '<label class="dzn-academy-field"><span>Timezone <span class="dzn-academy-required" aria-hidden="true">*</span></span><input type="text" name="schedule_timezone" list="dzn-academy-direct-renewal-timezones" required autocomplete="off" value="' . esc_attr($academyZone) . '"></label>';
             echo self::timezoneList($zones, 'dzn-academy-direct-renewal-timezones');
             echo '<label class="dzn-academy-field"><span>Duration (minutes)</span><input type="number" name="duration_minutes" min="5" max="480" step="5" value="30"><small class="dzn-academy-field__hint">Optional. The Course default applies when empty.</small></label>';
+            echo '<label class="dzn-academy-field"><span>Agreement note <span class="dzn-academy-required" aria-hidden="true">*</span></span><textarea name="note" rows="2" required maxlength="1000" placeholder="Who confirmed the term and plan, how, and when"></textarea><small class="dzn-academy-field__hint">1 to 1000 characters. Recorded in the audit trail with your account.</small></label>';
             if ($optionsFailed) {
                 echo '<p class="dzn-academy-dialog__hint" role="alert">The Student, Course and Teacher lists could not be read. Reload the Academy tab; nothing was changed.</p>';
             }
-            echo '<p class="dzn-academy-dialog__hint">Creates the direct canonical Enrolment, the current Term, the Teacher assignment, 12 scheduled sessions and the recurring pattern through the canonical authorities. Send the payment link from the Term record when ready.</p>';
+            echo '<p class="dzn-academy-dialog__hint">Creates the direct canonical Enrolment, the current Term, the Teacher assignment, 12 scheduled sessions and the recurring pattern through the canonical authorities, then issues the first offer and sends the payment link to the Student. The Student completes the payment in their own account.</p>';
             echo '<div class="dzn-academy-dialog__actions"><button type="button" class="button" data-dzn-academy-close>Close</button><button type="submit" class="button button-primary">Create direct renewal</button></div>';
             echo '</form></dialog>';
         }
@@ -1689,6 +1690,17 @@ TXT;
             echo '<button type="button" class="button button-small" data-dzn-academy-toggle="' . esc_attr($panelId) . '" aria-expanded="false" aria-controls="' . esc_attr($panelId) . '">' . esc_html($toggleLabel) . ' <span class="dzn-academy-count">' . esc_html((string) count($classes)) . '</span></button>';
         } else {
             echo '<span class="dzn-academy-muted">No classes yet</span>';
+        }
+        if ($termId > 0 && (string) ($row['direct_source'] ?? '') !== '' && current_user_can('dzn_issue_commercial_offers')) {
+            echo '<details class="dzn-academy-inline-pay"><summary class="button button-small">Send payment link</summary>';
+            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-academy-inline-pay__form">';
+            echo '<input type="hidden" name="action" value="' . esc_attr(AcademyTabController::ACTION) . '">';
+            echo '<input type="hidden" name="operation" value="send_direct_payment_link">';
+            echo '<input type="hidden" name="term_id" value="' . esc_attr((string) $termId) . '">';
+            echo wp_nonce_field(AcademyTabController::ACTION, '_wpnonce', true, false);
+            echo '<label class="dzn-academy-field"><span>Agreement note</span><textarea name="note" rows="2" required maxlength="1000"></textarea><small class="dzn-academy-field__hint">1 to 1000 characters. Recorded in the audit trail with your account.</small></label>';
+            echo '<button type="submit" class="button button-small button-primary">Send payment link</button>';
+            echo '</form></details>';
         }
         if ($stray > 0 || $duplicates > 0) {
             echo '<span class="dzn-academy-integrity dzn-academy-integrity--inline" role="status"><strong>Integrity.</strong> ';

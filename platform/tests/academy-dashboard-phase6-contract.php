@@ -83,7 +83,7 @@ foreach (array(
     'create_intro', 'cancel_intro', 'reschedule_intro', 'allocate_intro', 'rebook_intro', 'match_intro',
     'start_enrolment', 'resend_payment_link', 'decline_continuation', 'reopen_continuation',
     'class_absent', 'class_cancel_lesson', 'class_reschedule', 'class_attendance',
-    'create_class', 'create_direct_renewal', 'create_instrument',
+    'create_class', 'create_direct_renewal', 'create_instrument', 'send_direct_payment_link',
 ) as $operation) {
     $require(str_contains($controller, $operation) || str_contains($controller, "'" . $operation . "'"), 'The controller must route the Academy operation: ' . $operation);
 }

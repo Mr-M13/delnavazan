@@ -2,7 +2,7 @@
 namespace Delnavazan\Platform\Core\Application;
 
 use Delnavazan\Platform\Portals\{AuthenticatedPortalReadSubject,PublicCapabilityReadSubject,TeacherAssignmentPortalReadPort,CanonicalLessonSchedulePortalReadPort,CanonicalLessonDeliveryPortalReadPort,CanonicalAttendancePortalReadPort,PortalReadQuery};
-use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalLessonAuthorityRepository,CanonicalLessonScheduleRepository,CanonicalLessonDeliveryRepository,CanonicalAttendanceRepository,CanonicalTermAuthorityRepository,LessonRescheduleRepository,TeacherAssignmentRepository,EnrolmentRepository,TeacherRepository,StudentRepository,CourseRepository,InstrumentRepository};
+use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalLessonAuthorityRepository,CanonicalLessonScheduleRepository,CanonicalLessonDeliveryRepository,CanonicalAttendanceRepository,CanonicalTermAuthorityRepository,LessonRescheduleRepository,TeacherAssignmentRepository,EnrolmentRepository,TeacherRepository,StudentRepository,CourseRepository,InstrumentRepository,CommercialCapacityRepository};
 
 /** Core-owned, read-only portal seams. They deliberately return projections, never repository rows. */
 final class CanonicalTeacherAssignmentPortalReadPort implements TeacherAssignmentPortalReadPort {
@@ -32,11 +32,16 @@ final class CanonicalTeacherAssignmentPortalReadPort implements TeacherAssignmen
         return $out;
     }
     private function projection(object $row,object $enrolment,TeacherAssignmentRepository $repository):array {
-        $source=PortalReadQuery::guard(static fn()=>$repository->initialSource((int)$enrolment->id));
+        // A direct (no-intro) Term renewal has no accepted Service Arrangement, so its assignment
+        // history is proved by TeacherAssignmentAssessment::validHistory from the direct_term
+        // origin. It therefore has no initialSource arrangement: the enrolment's own creation time
+        // and the direct recurring pattern supply the projection's scheduling summary.
+        $direct=CanonicalEnrolmentLifecycleValidator::isDirect($enrolment);
+        $source=$direct?null:PortalReadQuery::guard(static fn()=>$repository->initialSource((int)$enrolment->id));
         $termInspection=PortalReadQuery::guard(static fn()=>(new TermApplicabilityAssessment())->inspectForAuthority((int)$enrolment->id));
         $term=null;
         foreach((array)$termInspection['terms'] as $candidate)if((int)$candidate->applicable_slot===1)$term=$candidate;
-        if(!$source||$termInspection['classification']!==TermApplicabilityAssessment::CANONICAL_APPLICABLE||!$term)throw new \InvalidArgumentException('portal_upstream_aggregate_invalid');
+        if((!$direct&&!$source)||$termInspection['classification']!==TermApplicabilityAssessment::CANONICAL_APPLICABLE||!$term)throw new \InvalidArgumentException('portal_upstream_aggregate_invalid');
         $course=PortalReadQuery::guard(static fn()=>(new CourseRepository())->find((int)$enrolment->course_id));
         $teacher=PortalReadQuery::guard(static fn()=>(new TeacherRepository())->find((int)$row->teacher_id));
         $student=PortalReadQuery::guard(static fn()=>(new StudentRepository())->find((int)$enrolment->student_id));
@@ -47,7 +52,19 @@ final class CanonicalTeacherAssignmentPortalReadPort implements TeacherAssignmen
         if($teacherName==='')$teacherName=trim((string)($teacher->english_name??$teacher->persian_name??$teacher->reference_code));
         $studentName=trim((string)($student->display_name??''));
         if($studentName==='')$studentName=trim((string)$student->reference_code);
-        return array('assignment_uid'=>(string)$row->uid,'enrolment_uid'=>(string)$enrolment->uid,'course_reference'=>(string)$course->reference_code,'course_name'=>trim((string)($course->name_fa??''))!==''?(string)$course->name_fa:(string)($course->name_en??''),'instrument_name'=>$instrumentName,'teacher_name'=>$teacherName,'student_name'=>$studentName,'term_reference'=>(string)$term->reference_code,'assignment_state'=>(string)$row->state,'accepted_at'=>(string)$source['arrangement']->accepted_at,'student_display_reference'=>(string)$student->reference_code,'enrolment_reference'=>(string)$enrolment->reference_code,'enrolment_lifecycle_state'=>(string)$enrolment->lifecycle_state,'assigned_teacher_display_reference'=>(string)$teacher->reference_code,'schedule_summary'=>array('frequency_per_week'=>(int)$source['arrangement']->frequency_per_week,'timezone'=>(string)$source['arrangement']->timezone));
+        $acceptedAt=$direct?(string)($enrolment->created_at??''):(string)$source['arrangement']->accepted_at;
+        $frequency=$direct?0:(int)$source['arrangement']->frequency_per_week;
+        $timezone=$direct?'':(string)$source['arrangement']->timezone;
+        if($direct){
+            $capacity=new CommercialCapacityRepository();
+            $pattern=PortalReadQuery::guard(static fn()=>$capacity->patternForAnchorTerm((int)$term->id));
+            if(!$pattern)$pattern=PortalReadQuery::guard(static fn()=>$capacity->activePatternFor((int)$enrolment->student_id,(int)$enrolment->course_id));
+            if($pattern){
+                $frequency=1;
+                $timezone=trim((string)($pattern->schedule_timezone??''));
+            }
+        }
+        return array('assignment_uid'=>(string)$row->uid,'enrolment_uid'=>(string)$enrolment->uid,'course_reference'=>(string)$course->reference_code,'course_name'=>trim((string)($course->name_fa??''))!==''?(string)$course->name_fa:(string)($course->name_en??''),'instrument_name'=>$instrumentName,'teacher_name'=>$teacherName,'student_name'=>$studentName,'term_reference'=>(string)$term->reference_code,'assignment_state'=>(string)$row->state,'accepted_at'=>$acceptedAt,'student_display_reference'=>(string)$student->reference_code,'enrolment_reference'=>(string)$enrolment->reference_code,'enrolment_lifecycle_state'=>(string)$enrolment->lifecycle_state,'assigned_teacher_display_reference'=>(string)$teacher->reference_code,'schedule_summary'=>array('frequency_per_week'=>$frequency,'timezone'=>$timezone));
     }
     private function isTeacher($subject,object $row):bool{return $subject instanceof AuthenticatedPortalReadSubject&&$subject->kind==='teacher'&&$this->teacher($subject)===(int)$row->teacher_id;}
     private function isStudentOrGuardian($subject,object $enrolment):bool{

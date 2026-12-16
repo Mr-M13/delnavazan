@@ -155,7 +155,7 @@ final class EnrolmentWorkspaceView {
         $students = $read->studentOptions();
         $courses = $read->courseOptions();
         $teachers = $read->teacherOptions();
-        echo '<dialog class="dzn-workspace-dialog" id="dzn-create-direct-renewal" aria-labelledby="dzn-direct-renewal-title"' . (((string)($_GET['dzn_form']??'')==='direct-renewal'?' data-open-on-load="1"':'')) . '><div class="dzn-dialog-head"><h2 id="dzn-direct-renewal-title">Create direct renewal</h2><button type="button" class="button" onclick="this.closest(\'dialog\').close()">Close</button></div><p>Create a fresh no-intro Term renewal: a canonical Enrolment, a current Term, 12 scheduled sessions for the Teacher, and the recurring pattern. No booking request is needed; the payment link is sent later from the Term record.</p><div class="dzn-create-intro__body">';
+        echo '<dialog class="dzn-workspace-dialog" id="dzn-create-direct-renewal" aria-labelledby="dzn-direct-renewal-title"' . (((string)($_GET['dzn_form']??'')==='direct-renewal'?' data-open-on-load="1"':'')) . '><div class="dzn-dialog-head"><h2 id="dzn-direct-renewal-title">Create direct renewal</h2><button type="button" class="button" onclick="this.closest(\'dialog\').close()">Close</button></div><p>Create a fresh no-intro Term renewal: a canonical Enrolment, a current Term, 12 scheduled sessions for the Teacher, and the recurring pattern, then issue the first offer and send the payment link to the Student.</p><div class="dzn-create-intro__body">';
         if ((string)($_GET['dzn_form']??'')==='direct-renewal') echo '<div class="notice notice-error inline" role="alert"><p>' . esc_html(sanitize_text_field(wp_unslash((string)($_GET['dzn_workspace_notice']??'Direct renewal could not be created.')))) . '</p></div>';
         echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-create-intro__form">';
         wp_nonce_field(EnrolmentWorkspaceController::ACTION);
@@ -167,8 +167,9 @@ final class EnrolmentWorkspaceView {
         self::timeSelect('local_wall_time', 'First class start time');
         self::timezoneSelect('schedule_timezone', 'Service-area timezone');
         self::input('duration_minutes', 'Duration (minutes)', 'number', '30');
+        echo '<label>What was agreed<textarea name="note" rows="2" required maxlength="1000" placeholder="Who confirmed the term and plan, how, and when"></textarea></label>';
         echo '<button class="button button-primary">Create direct renewal</button></form>';
-        echo '<p class="description">The renewal is created only through the canonical enrolment, term, lesson and schedule authorities. If the Teacher is already booked, the time is refused and nothing is double-booked.</p>';
+        echo '<p class="description">The renewal is created only through the canonical enrolment, term, lesson and schedule authorities. If the Teacher is already booked, the time is refused and nothing is double-booked. The payment link is issued and sent after the Term is created; the Student pays in their own account.</p>';
         echo '</div></dialog>';
     }
 

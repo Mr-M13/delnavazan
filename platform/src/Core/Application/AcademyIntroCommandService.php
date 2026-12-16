@@ -1643,7 +1643,7 @@ final class AcademyIntroCommandService {
         global $wpdb;
         $reservationId = (int) ($reopened['reservation_id'] ?? 0);
         $reservationExpiresAt = (string) ($reopened['expires_at'] ?? '');
-        $key = 'academy-reopen:' . $requestId . ':' . $caseId . ':' . $reservationId . ':' . $reservationExpiresAt;
+        $key = 'academy-reopen:' . $requestId . ':' . $caseId . ':' . $reservationId . ':' . $offerId . ':' . $reservationExpiresAt;
         $digest = hash_hmac('sha256', $key, function_exists('wp_salt') ? wp_salt('dzn_platform_audit') : 'dzn-platform-audit');
         $existing = $wpdb->get_var($wpdb->prepare(
             "SELECT id FROM {$this->p}platform_audit_events WHERE idempotency_key=%s",

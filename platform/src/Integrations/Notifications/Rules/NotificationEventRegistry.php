@@ -126,9 +126,6 @@ final class NotificationEventRegistry {
             'instrument' => array('type' => self::TYPE_STRING, 'operators' => array('eq', 'neq', 'exists', 'not_exists')),
             'course' => array('type' => self::TYPE_STRING, 'operators' => array('eq', 'neq')),
         ),
-        'booking.payment_unreconciled.admin' => array(
-            'amount' => array('type' => self::TYPE_NUMBER, 'operators' => array('eq', 'neq', 'gt', 'gte', 'lt', 'lte')),
-        ),
         'booking.submitted.admin' => array(
             'requested_at' => array('type' => self::TYPE_INSTANT, 'operators' => array('exists', 'not_exists')),
             'instrument' => array('type' => self::TYPE_STRING, 'operators' => array('eq', 'neq', 'exists', 'not_exists')),

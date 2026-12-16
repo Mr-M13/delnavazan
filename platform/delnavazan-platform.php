@@ -139,6 +139,7 @@ add_action( 'plugins_loaded', static function () {
 	Delnavazan\Platform\Portals\StudentAccountClaimController::register();
 	Delnavazan\Platform\Core\Application\TeacherInvitationDeliveryWorker::register();
 	Delnavazan\Platform\Integrations\Notifications\NotificationWorkerBootstrap::register();
+	Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleDispatchWorker::register();
 	Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleBootstrap::register();
 	Delnavazan\Platform\Portals\TeacherDeliveryClaimController::register();
 	Delnavazan\Platform\Portals\TeacherClassNoteController::register();

@@ -75,9 +75,10 @@ final class PostIntroSurveyWorker {
                 "SELECT s.display_name AS student_name, t.display_name AS teacher_name,
                         cr.name_fa AS course_name, cr.name_en AS course_name_en
                    FROM {$wpdb->prefix}dzn_booking_request_confirmations c
-                   JOIN {$wpdb->prefix}dzn_students s ON s.id = c.student_id
+                   JOIN {$wpdb->prefix}dzn_booking_requests r ON r.id = c.booking_request_id
+                   JOIN {$wpdb->prefix}dzn_students s ON s.id = r.student_id
                    JOIN {$wpdb->prefix}dzn_teachers t ON t.id = c.teacher_id
-                   LEFT JOIN {$wpdb->prefix}dzn_courses cr ON cr.id = c.course_id
+                   LEFT JOIN {$wpdb->prefix}dzn_courses cr ON cr.id = r.selected_intro_course_id
                   WHERE c.id = %d LIMIT 1",
                 (int) $row->confirmation_id
             ));

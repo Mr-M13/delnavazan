@@ -36,6 +36,15 @@ final class NotificationRuleDispatchWorker {
     }
 
     public static function register(): void {
+        add_filter('cron_schedules', static function (array $schedules): array {
+            $schedules['dzn_two_minutes'] ??= array('interval' => 120, 'display' => 'Delnavazan every two minutes');
+            return $schedules;
+        });
+
+        if (!wp_next_scheduled(self::HOOK)) {
+            wp_schedule_event(time() + self::INTERVAL, 'dzn_two_minutes', self::HOOK);
+        }
+
         add_action(self::HOOK, function (): void {
             (new self())->runOnce();
         });

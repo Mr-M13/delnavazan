@@ -383,7 +383,7 @@ check('scheduler: quiet hours defer to 08:00 local', $local !== null && $local['
 
 // 1.3 Registry shape
 $events = NotificationEventRegistry::events();
-check('registry: 40 events (28 catalogue + 12 lifecycle)', count($events) === 40);
+check('registry: 39 events (27 catalogue + 12 lifecycle)', count($events) === 39);
 $catalogueKeys = NotificationCatalogue::keys();
 $lifecycle = 0;
 foreach ($events as $key => $contract) {
@@ -399,7 +399,7 @@ foreach ($events as $key => $contract) {
 }
 check('registry: 12 lifecycle events', $lifecycle === 12);
 check('registry: has_copy matches catalogue membership', NotificationEventRegistry::hasCopy('booking.confirmed.student') && !NotificationEventRegistry::hasCopy('payment.completed'));
-check('registry: catalogue parity', count(array_filter($catalogueKeys, fn($k) => NotificationEventRegistry::has($k))) === 28);
+check('registry: catalogue parity', count(array_filter($catalogueKeys, fn($k) => NotificationEventRegistry::has($k))) === 27);
 
 // 1.4 Copy renderer
 $invitationVars = array('name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'when' => 'شنبه ۱۰ آبان', 'portal_url' => 'https://academy.test/student-portal/');
@@ -581,11 +581,11 @@ check('accept 9c: definition points at restored version', (int) $def->active_ver
 
 // 2.10 Acceptance 10: parity seeding produces drafts matching legacy timing.
 $seeded = (new NotificationRuleSeedService())->prepareParityRules(1);
-check('accept 10a: 28 parity rules seeded', $seeded === 28);
+check('accept 10a: 27 parity rules seeded', $seeded === 27);
 $repo = new NotificationRuleRepository();
 $defs = $repo->definitions();
 $parityDefs = array_values(array_filter($defs, fn($d) => str_ends_with((string) $d->name, '— parity')));
-check('accept 10b: seeds are drafts (inactive)', count($parityDefs) === 28 && count(array_filter($parityDefs, fn($d) => (string) $d->state === 'draft')) === 28);
+check('accept 10b: seeds are drafts (inactive)', count($parityDefs) === 27 && count(array_filter($parityDefs, fn($d) => (string) $d->state === 'draft')) === 27);
 $introReminder = $repo->definitionsForEvent('booking.intro_reminder.student');
 $ver = $repo->version((int) $introReminder[0]->active_version_id);
 $schedule = json_decode((string) $ver->schedule_config, true);

@@ -16,17 +16,6 @@ require_once __DIR__ . '/NotificationRuleEngine.php';
  */
 final class NotificationRuleBootstrap {
     public static function register(): void {
-        NotificationRuleDispatchWorker::register();
-
-        add_filter('cron_schedules', static function (array $schedules): array {
-            $schedules['dzn_two_minutes'] ??= array('interval' => 120, 'display' => 'Delnavazan every two minutes');
-            return $schedules;
-        });
-
-        if (!wp_next_scheduled(NotificationRuleDispatchWorker::HOOK)) {
-            wp_schedule_event(time() + NotificationRuleDispatchWorker::INTERVAL, 'dzn_two_minutes', NotificationRuleDispatchWorker::HOOK);
-        }
-
         // Booking confirmation: publish the canonical student confirmation event for rule processing.
         add_action('dzn_booking_confirmed', function (int $studentId, int $bookingId, array $facts = array()): void {
             $payload = array_merge((array) $facts, array('student_id' => $studentId, 'booking_id' => $bookingId));

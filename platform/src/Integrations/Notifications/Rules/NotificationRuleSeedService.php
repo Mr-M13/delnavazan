@@ -40,7 +40,6 @@ final class NotificationRuleSeedService {
         'reschedule.change.rejected.teacher' => array('mode' => 'immediate'),
         'reschedule.replacement.rejected.teacher' => array('mode' => 'immediate'),
         'booking.referral.admin' => array('mode' => 'immediate'),
-        'booking.payment_unreconciled.admin' => array('mode' => 'immediate'),
         'booking.submitted.admin' => array('mode' => 'immediate'),
         'attendance.absence_reported.admin' => array('mode' => 'immediate'),
         'renewal.manual_payment_required.student' => array('mode' => 'reference', 'reference_field' => 'due_at', 'offset_seconds' => -259200),

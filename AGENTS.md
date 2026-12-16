@@ -245,7 +245,15 @@ is optional strict parity. Docker is required only for the runtime suites.
   The full operator-creation chain is `DirectTermProvisioningService::provision` (direct enrolment
   → canonical Term create/activate → teacher assignment → twelve canonical sessions → direct
   recurring pattern), and the historical-enrolment import routes a zero-completed, twelve-remaining
-  import through that same authority while keeping the legacy import path for audit history. The two
+  import through that same authority while keeping the legacy import path for audit history. The
+  Academy `Create direct renewal` quick action (and the Enrolment Workspace form) requires the offer
+  capability and an operator agreement note, runs provisioning, and then issues the first offer and
+  delivers the payment link through `DirectTermContinuationService::sendPaymentLink`; the Academy
+  Enrolments row also exposes a capability-gated `Send payment link` action for an existing direct
+  Term. The portal assignment projection supports a direct enrolment with no accepted arrangement
+  (using the direct recurring pattern for its scheduling summary), and the fulfilment diagnosis
+  resolves a direct Term's offer, pattern and funding from the Term rather than reporting a missing
+  post-intro preparation. The two
   legacy write paths — Workspace `create_standard_class`'s `legacy_phase1` branch and
   `ScreenController`'s `create_term` — are **intentionally retained** (approved scope decision, not a
   restriction): they remain ordinary legacy creation paths because the `retire-imported-enrolment`

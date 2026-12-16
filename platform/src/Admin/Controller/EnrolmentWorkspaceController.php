@@ -714,6 +714,7 @@ final class EnrolmentWorkspaceController {
                 self::requireCap('dzn_manage_canonical_terms');
                 self::requireCap('dzn_manage_teacher_assignments');
                 self::requireCap('dzn_manage_commercial_capacity');
+                self::requireCap('dzn_issue_commercial_offers');
                 $renewalStudentId = absint($post['student_id'] ?? 0);
                 $renewalCourseId = absint($post['course_id'] ?? 0);
                 $renewalTeacherId = absint($post['teacher_id'] ?? 0);
@@ -725,6 +726,8 @@ final class EnrolmentWorkspaceController {
                 if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $renewalDate) !== 1) throw new \InvalidArgumentException('Choose the first class date.');
                 if (preg_match('/^\d{2}:\d{2}(:\d{2})?$/D', $renewalTime) !== 1) throw new \InvalidArgumentException('Choose the first class time.');
                 if (strlen($renewalTime) === 5) $renewalTime .= ':00';
+                $renewalNote = trim(sanitize_textarea_field((string) ($post['note'] ?? '')));
+                if ($renewalNote === '' || mb_strlen($renewalNote) > 1000) throw new \InvalidArgumentException('Record what was agreed (1 to 1000 characters) before creating the direct renewal.');
                 $renewalResult = (new DirectTermProvisioningService())->provision(array(
                     'student_id' => $renewalStudentId,
                     'course_id' => $renewalCourseId,
@@ -734,7 +737,16 @@ final class EnrolmentWorkspaceController {
                     'first_local_wall_time' => $renewalTime,
                     'duration_minutes' => absint($post['duration_minutes'] ?? 0) ?: null,
                 ), $idempotency);
-                return 'Direct renewal created: Enrolment ' . (int) $renewalResult['enrolment_id'] . ', Term ' . (int) $renewalResult['term_id'] . ' with ' . (int) $renewalResult['session_count'] . ' scheduled sessions. Send the payment link from the Term record when ready.';
+                $renewalPayment = (new DirectTermContinuationService())->sendPaymentLink(
+                    (int) $renewalResult['term_id'],
+                    (int) get_current_user_id(),
+                    array('plan_kind' => 'full', 'note' => $renewalNote)
+                );
+                $renewalDelivered = !empty($renewalPayment['delivery']['recorded']);
+                return 'Direct renewal created: Enrolment ' . (int) $renewalResult['enrolment_id'] . ', Term ' . (int) $renewalResult['term_id'] . ' with ' . (int) $renewalResult['session_count'] . ' scheduled sessions. '
+                    . ($renewalDelivered
+                        ? 'The payment link was issued and delivered to the Student.'
+                        : 'The payment link was issued, but the notification could not be recorded; send it again from the Term record.');
             default:
                 throw new \InvalidArgumentException('Unsupported operation');
         }

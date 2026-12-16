@@ -578,6 +578,20 @@ is optional strict parity. Docker is required only for the runtime suites.
   `bash deployment/qa/remove-introductory-enrolment-contract.sh`, and the pure decision unit
   harness, `php deployment/qa/remove-introductory-enrolment-unit.php`, run in the PR gate's
   production-tooling step. A session never runs the execute mode directly.
+- **Administrator student-account reset:** the Students workspace profile exposes a
+  `Reset student account` record action (`student-reset`, capability `dzn_manage_students`) that
+  removes one Student's operational history inside the reviewed purge table classification:
+  closed introductory requests, enrolments, proposals, coordination cases, teacher assignments,
+  availability assents and terminal preparations are deleted, Terms and lessons are archived
+  (never deleted), and an unshared, unreferenced accepted service arrangement is removed. It
+  refuses anything outside that envelope (an open or privacy-erased request, a Term whose
+  `payment_state` recorded money, a started or referenced lesson, a non-terminal or referenced
+  post-intro preparation, a shared or referenced arrangement, or any downstream reference from
+  excluded money/provider/class/notification tables). It never touches the Student row, the
+  WordPress account, guardian grants, consents or profile preferences, runs in one transaction
+  with `FOR UPDATE` re-checks, and records a `student.account_reset` audit event with the
+  operator note. It is covered by `php platform/tests/student-account-reset-contract.php` and
+  `php platform/tests/student-account-reset-unit.php` in the PHP source contracts job.
 - **ENR11 wrong-Course repair:** the one-off correction for preparation
   `01M91W32C8G59SVZPXDH8813MT` (ENR11) is `deployment/qa/enr11-repair.sh` (report, then execute with
   a pre-state fingerprint and a verified full database export). It is pinned to that preparation,

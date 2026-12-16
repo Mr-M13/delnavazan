@@ -356,6 +356,8 @@ jobs:
           php platform/tests/attendance-runtime-midnight-guard-contract.php
           php platform/tests/student-workspace-filters-unit.php
           php platform/tests/student-admin-ux-contract.php
+          php platform/tests/student-account-reset-contract.php
+          php platform/tests/student-account-reset-unit.php
           php platform/tests/student-workspaces-contract.php
           php platform/tests/record-action-registry-unit.php
           php platform/tests/record-action-foundation-contract.php

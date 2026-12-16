@@ -175,7 +175,7 @@ final class StudentWorkspaceController {
 
     private static function toolbar(object $student): void {
         echo '<div class="dzn-student-toolbar" aria-label="Student lifecycle actions"><div class="dzn-student-toolbar__actions">';
-        RecordActionRenderer::renderSelected('student', $student, self::PAGE, array('student-deactivate', 'student-reactivate', 'student-archive', 'student-restore'));
+        RecordActionRenderer::renderSelected('student', $student, self::PAGE, array('student-deactivate', 'student-reactivate', 'student-archive', 'student-restore', 'student-reset'));
         if (current_user_can(Menu::ENROLMENT_WORKSPACE_CAP)) {
             echo '<a class="button button-primary" href="' . esc_url(self::centralUrl('dzn-enrolment', array('student_id' => (int) $student->id), 'student-enrolment')) . '">Start re-enrolment for this student</a>';
         }

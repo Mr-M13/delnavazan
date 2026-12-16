@@ -16,6 +16,7 @@ $read = static fn(string $path): string => (string) file_get_contents($root . '/
 $require = static function (bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); };
 
 $view = $read('src/Admin/View/AcademyTabView.php');
+$overview = $read('src/Admin/Controller/AcademyOperationsController.php');
 $controller = $read('src/Admin/Controller/AcademyTabController.php');
 $service = $read('src/Core/Application/AcademyTabReadService.php');
 $snapshot = $read('src/Core/Application/AcademySnapshotReadService.php');
@@ -107,7 +108,7 @@ $require(!str_contains($snapshot, 'ccc.booking_request_id'), 'The continuation c
 $require(str_contains($snapshot, "t.lifecycle_state IN ('current','authorised')") || str_contains($snapshot, "lifecycle_state IN ('current','authorised')"), 'Active Terms must be current or authorised');
 $require(str_contains($snapshot, "t.record_model='canonical_enrolment_term_v1'") && str_contains($snapshot, "t.status IN ('active','current')"), 'Active Terms must cover canonical and legacy rows');
 $require(str_contains($snapshot, 'COALESCE(t.ends_at,(') && str_contains($snapshot, 'MAX(csv.ends_at_utc)') && str_contains($snapshot, 'effective_ends_at'), 'Renewal must use the existing schedule-derived Term end fallback');
-$require(str_contains($view, 'Closed / overdue'), 'Closed/overdue Terms must be shown separately');
+$require(str_contains($overview, 'Closed / overdue'), 'Closed/overdue Terms must be shown separately');
 $require(str_contains($snapshot, "l.lesson_type='standard'"), 'Scheduled classes must exclude introductory lessons');
 $require(str_contains($snapshot, 'canonical_lesson_schedule_versions csv') && str_contains($snapshot, 'lesson_schedule_versions lsv'), 'Scheduled classes must count both canonical and legacy schedule truths');
 $require(str_contains($snapshot, 'csv.applicable_slot=1 AND csv.superseded_at IS NULL'), 'Canonical scheduled classes must use the non-superseded applicable version');
@@ -128,15 +129,17 @@ $require(str_contains($snapshot, 'function termEnrolmentOptions(') && str_contai
 $require(!str_contains($snapshot, '->query(') && !str_contains($snapshot, '->insert(') && !str_contains($snapshot, '->update('), 'The snapshot and its option reads must never write');
 $require(!preg_match('/\b(INSERT\s+INTO|UPDATE\s+\S+\s+SET|DELETE\s+FROM|CREATE\s+TABLE|ALTER\s+TABLE)\b/i', $snapshot), 'The snapshot service must contain no schema or mutation SQL');
 
-// View snapshot surface: two tinted cards, all requested labels and honest unavailable values.
-$require(str_contains($view, 'dzn-academy-snapshot__card--intro'), 'The intro snapshot needs its light maroon card');
-$require(str_contains($view, 'dzn-academy-snapshot__card--terms'), 'The Term snapshot needs its light teal card');
+// Overview snapshot surface (moved off the Academy tab): two tinted cards, all requested labels
+// and honest unavailable values.
+$require(str_contains($overview, 'dzn-academy-snapshot__card--intro'), 'The intro snapshot needs its light maroon card');
+$require(str_contains($overview, 'dzn-academy-snapshot__card--terms'), 'The Term snapshot needs its light teal card');
 foreach (array('Active Intros', 'Coordination needed', "Today's Intros", 'Completed Intros', 'Enrolled', 'Not converted', 'Conversion rate', 'Active Terms', 'Scheduled Classes', 'Needs renewal (ending)', 'Almost ending', 'Closed / overdue') as $label) {
-    $require(str_contains($view, $label), 'Missing snapshot label: ' . $label);
+    $require(str_contains($overview, $label), 'Missing snapshot label: ' . $label);
 }
-$require(str_contains($view, 'dzn-academy-metric__unavailable') && str_contains($view, 'Unavailable'), 'A null metric must render Unavailable, never zero');
-$require(str_contains($view, 'dzn-academy-snapshot__health'), 'A degraded snapshot must say so');
-$require(str_contains($view, 'Today: ') && str_contains($view, 'Next 7 days: '), 'Scheduled classes must show Today and Next 7 days separately');
+$require(str_contains($overview, 'dzn-academy-metric__unavailable') && str_contains($overview, 'Unavailable'), 'A null metric must render Unavailable, never zero');
+$require(str_contains($overview, 'dzn-academy-snapshot__health'), 'A degraded snapshot must say so');
+$require(str_contains($overview, 'Today: ') && str_contains($overview, 'Next 7 days: '), 'Scheduled classes must show Today and Next 7 days separately');
+$require(!str_contains($view, 'dzn-academy-snapshot__card--intro') && !str_contains($view, 'Academy snapshot'), 'The Academy tab must no longer render the Academy snapshot');
 
 // Four quick actions, each an in-page dialog over the existing authorities.
 foreach (array('create', 'create-class', 'create-direct-renewal', 'create-instrument') as $open) {
@@ -167,6 +170,7 @@ $require(str_contains($view, 'name="note"') && str_contains($view, 'required max
 $require(str_contains($quick, 'DirectTermContinuationService') && str_contains($quick, 'sendPaymentLink('), 'Create direct renewal must issue the offer and deliver the payment link');
 $require(str_contains($quick, "'dzn_issue_commercial_offers'"), 'Create direct renewal must require the offer capability before sending the payment link');
 $require(str_contains($view, 'name="operation" value="send_direct_payment_link"') && str_contains($controller, 'send_direct_payment_link') && str_contains($controller, 'sendPaymentLink('), 'The Academy enrolment row must offer a guarded Send payment link action');
+$require(str_contains($view, 'name="plan_kind"') && str_contains($view, 'value="two_instalments"'), 'Create direct renewal and the row payment-link action must offer the two-instalment payment plan');
 $require(str_contains($controller, 'idempotency_key') && str_contains($controller, 'wp_safe_redirect'), 'New POST operations must carry an idempotency key and a safe redirect');
 $require(str_contains($quick, 'dzn_manage_canonical_lessons') && str_contains($quick, 'dzn_manage_canonical_lesson_schedules') && str_contains($quick, 'dzn_manage_canonical_terms'), 'The quick actions must check their server-side capabilities');
 $require(str_contains($quick, 'dzn_manage_courses') && str_contains($quick, 'dzn_manage_teaching_eligibility') && str_contains($quick, 'dzn_manage_commercial_catalogue'), 'Create instrument must check its three capabilities');

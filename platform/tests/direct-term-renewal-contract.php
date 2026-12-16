@@ -30,6 +30,7 @@ $academyController=file_get_contents($root.'/src/Admin/Controller/AcademyTabCont
 $academyView=file_get_contents($root.'/src/Admin/View/AcademyTabView.php');
 $academyRead=file_get_contents($root.'/src/Core/Application/AcademyTabReadService.php');
 $workspaceController=file_get_contents($root.'/src/Admin/Controller/EnrolmentWorkspaceController.php');
+$workspaceView=file_get_contents($root.'/src/Admin/View/EnrolmentWorkspaceView.php');
 
 // The direct-Term surface is operator-triggered, not an automatic continuation: it issues a
 // direct_term offer against an already-created canonical Term and lets the Student settle it.
@@ -185,6 +186,17 @@ if(!str_contains($academyController,"'note' => sanitize_textarea_field")||!str_c
 if(!str_contains($academyView,'name="operation" value="send_direct_payment_link"')||!str_contains($academyView,'name="note"'))throw new RuntimeException('The Academy views must collect the agreement note and post the direct payment-link action');
 if(!str_contains($academyRead,'e.direct_source')||!str_contains($academyRead,"'direct_source'"))throw new RuntimeException('The Academy enrolment row must expose the direct_source marker');
 if(!str_contains($workspaceController,'sendPaymentLink(')||!str_contains($workspaceController,'dzn_issue_commercial_offers'))throw new RuntimeException('The workspace direct renewal must also issue and send the payment link');
+
+// Payment-plan choice: the direct renewal forms offer full / two instalments, the operator flow
+// passes plan_kind through, the service derives the instalment deadline from the direct pattern,
+// and resending with another plan changes the unpaid direct offer through changePlan.
+if(!str_contains($quick,'PLAN_KINDS')||!str_contains($quick,"'plan_kind'"))throw new RuntimeException('Create direct renewal must accept the direct payment plan');
+if(!str_contains($academyView,"name=\"plan_kind\"")||!str_contains($academyView,"value=\"two_instalments\""))throw new RuntimeException('The Academy direct renewal and payment-link forms must offer the instalment plan');
+if(!str_contains($workspaceView,'name="plan_kind"'))throw new RuntimeException('The Enrolment Workspace direct renewal forms must offer the instalment plan');
+if(!str_contains($academyController,"'plan_kind' => sanitize_key")||!str_contains($workspaceController,"'plan_kind' => sanitize_key"))throw new RuntimeException('The controllers must pass the selected payment plan');
+if(!str_contains($continuation,'InstalmentDeadlinePolicy')||!str_contains($continuation,'instalment_due_at')||!str_contains($continuation,'instalment_due_date_policy_version'))throw new RuntimeException('The direct payment-link flow must derive the instalment deadline from the direct pattern');
+if(!str_contains($continuation,'changePlan(')||!str_contains($continuation,'offersForTerm'))throw new RuntimeException('A different requested plan must change the live unpaid direct offer instead of issuing a second one');
+if(!str_contains($offer,'$direct=(string)$offer->source_kind===\'direct_term\'')||!str_contains($offer,"'anchor_term_id'=>\$offer->anchor_term_id===null?null:(int)\$offer->anchor_term_id"))throw new RuntimeException('The canonical change-plan authority must support a direct-term offer and preserve its anchor Term');
 
 // Direct-aware fulfilment diagnosis: a direct Term resolves its offer, pattern and funding from
 // the Term instead of reporting a missing post-intro preparation and schedule blocker.

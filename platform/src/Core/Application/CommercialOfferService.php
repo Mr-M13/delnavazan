@@ -581,11 +581,16 @@ final class CommercialOfferService {
             if(!$offer||(int)$offer->beneficiary_student_id!==$studentId||(int)$offer->student_id!==$studentId){
                 throw new \InvalidArgumentException('commercial_offer_required');
             }
-            if((string)$offer->source_kind==='direct_term'){
-                throw new \InvalidArgumentException('plan_change_unavailable_for_direct_term');
+            // A direct (no-intro) offer anchors on the Term instead of a continuation case; its
+            // successor revision is the latest offer for the same Term.
+            $direct=(string)$offer->source_kind==='direct_term';
+            if($direct){
+                $latest=null;
+                foreach($this->repository->offersForTerm((int)$offer->anchor_term_id,true) as $candidate)$latest=$candidate;
+            }else{
+                // A concurrent request may already have produced the successor revision.
+                $latest=$this->repository->latestOfferForContinuation((int)$offer->continuation_case_id,true);
             }
-            // A concurrent request may already have produced the successor revision.
-            $latest=$this->repository->latestOfferForContinuation((int)$offer->continuation_case_id,true);
             if(!$latest||(int)$latest->beneficiary_student_id!==$studentId||(int)$latest->student_id!==$studentId){
                 throw new \InvalidArgumentException('plan_change_unavailable');
             }
@@ -633,8 +638,10 @@ final class CommercialOfferService {
                 'uid'=>$newUid,'reference_code'=>null,'beneficiary_student_id'=>$studentId,
                 'authority_basis'=>(string)$offer->authority_basis,'principal_link_id'=>$offer->principal_link_id,
                 'guardian_grant_id'=>$offer->guardian_grant_id,'source_kind'=>(string)$offer->source_kind,
-                'continuation_case_id'=>(int)$offer->continuation_case_id,'intro_lesson_id'=>(int)$offer->intro_lesson_id,
+                'continuation_case_id'=>$direct?null:(int)$offer->continuation_case_id,
+                'intro_lesson_id'=>$direct?null:(int)$offer->intro_lesson_id,
                 'slot_authority_id'=>$offer->slot_authority_id,'reservation_id'=>$offer->reservation_id,
+                'anchor_term_id'=>$offer->anchor_term_id===null?null:(int)$offer->anchor_term_id,
                 'student_id'=>$studentId,'teacher_id'=>(int)$offer->teacher_id,'course_id'=>(int)$offer->course_id,
                 'product_id'=>(int)$offer->product_id,'course_price_id'=>(int)$offer->course_price_id,
                 'region_code'=>(string)$offer->region_code,'currency'=>(string)$offer->currency,
@@ -707,8 +714,10 @@ final class CommercialOfferService {
             $this->repository->updateOfferState((int)$offer->id,(int)$offer->offer_version,array(
                 'state'=>'superseded','updated_at'=>$now,'updated_by'=>$actor,
             ));
-            $this->repointPostIntroOffer((int)$offer->continuation_case_id,(int)$offer->id,$newOfferId,$newUid,$now);
-            $this->retargetPostIntroPlan((int)$offer->continuation_case_id,$newOfferId,$planKind,$instalmentDueAt,$instalmentPolicyVersion,$now,$actor);
+            if(!$direct){
+                $this->repointPostIntroOffer((int)$offer->continuation_case_id,(int)$offer->id,$newOfferId,$newUid,$now);
+                $this->retargetPostIntroPlan((int)$offer->continuation_case_id,$newOfferId,$planKind,$instalmentDueAt,$instalmentPolicyVersion,$now,$actor);
+            }
 
             $newOffer=$this->repository->offer($newOfferId,true);
             if(!$newOffer)throw new \RuntimeException('commercial_offer_integrity_conflict');

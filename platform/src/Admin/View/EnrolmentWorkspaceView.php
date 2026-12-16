@@ -167,6 +167,7 @@ final class EnrolmentWorkspaceView {
         self::timeSelect('local_wall_time', 'First class start time');
         self::timezoneSelect('schedule_timezone', 'Service-area timezone');
         self::input('duration_minutes', 'Duration (minutes)', 'number', '30');
+        echo '<p><label>Payment plan<select name="plan_kind"><option value="full">Full payment for the 12-class course</option><option value="two_instalments">Two instalments (6 + 6)</option></select></label></p>';
         echo '<label>What was agreed<textarea name="note" rows="2" required maxlength="1000" placeholder="Who confirmed the term and plan, how, and when"></textarea></label>';
         echo '<button class="button button-primary">Create direct renewal</button></form>';
         echo '<p class="description">The renewal is created only through the canonical enrolment, term, lesson and schedule authorities. If the Teacher is already booked, the time is refused and nothing is double-booked. The payment link is issued and sent after the Term is created; the Student pays in their own account.</p>';
@@ -1275,6 +1276,7 @@ final class EnrolmentWorkspaceView {
             echo '<input type="hidden" name="action" value="' . esc_attr(\Delnavazan\Platform\Admin\Controller\EnrolmentWorkspaceController::ACTION) . '">';
             echo '<input type="hidden" name="operation" value="send_direct_payment_link">';
             echo '<input type="hidden" name="term_id" value="' . esc_attr((string) $class['term_id']) . '">';
+            echo '<p><label>Payment plan<select name="plan_kind"><option value="full">Full payment for the 12-class course</option><option value="two_instalments">Two instalments (6 + 6)</option></select></label></p>';
             echo '<p><label>What was agreed<textarea name="note" rows="2" maxlength="1000" required placeholder="Who confirmed the term and plan, how, and when"></textarea></label></p>';
             echo '<p><button class="button button-primary">Send payment link</button> <span class="description">Issues the direct-Term offer and delivers the payment link to the Student. The existing Term is funded once the payment is verified; no new class is created here.</span></p>';
             echo '</form>';

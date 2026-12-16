@@ -189,7 +189,6 @@ TXT;
             return;
         }
 
-        self::snapshotSection($snapshot);
         self::quickActions($quickActions);
 
         $introHealth = $intros !== null ? (array) ($intros['read_health'] ?? array()) : array();
@@ -302,72 +301,6 @@ TXT;
         if ($warning !== '') {
             echo '<p class="dzn-academy-clock-warning" role="note">' . esc_html($warning) . '</p>';
         }
-    }
-
-    /** @param array<string,mixed> $snapshot */
-    private static function snapshotSection(array $snapshot): void {
-        $intros = (array) ($snapshot['intros'] ?? array());
-        $terms = (array) ($snapshot['terms'] ?? array());
-        $conversion = (array) ($intros['conversion'] ?? array());
-        $numerator = $conversion['numerator'] ?? null;
-        $denominator = $conversion['denominator'] ?? null;
-        $conversionSub = $numerator === null || $denominator === null
-            ? 'All-time · numerator and denominator unavailable'
-            : 'All-time · ' . (int) $numerator . ' / ' . (int) $denominator . ' attended intros';
-        $notConverted = $intros['not_converted'] ?? null;
-        $enrolledSub = $notConverted === null
-            ? 'All-time · not converted unavailable'
-            : 'All-time · Not converted: ' . (int) $notConverted
-                . ($denominator === null ? '' : ' of ' . (int) $denominator . ' attended intros');
-        $scheduledToday = $terms['scheduled_today'] ?? null;
-        $scheduledNext = $terms['scheduled_next_7'] ?? null;
-        $scheduledTotal = $scheduledToday === null || $scheduledNext === null
-            ? null
-            : (int) $scheduledToday + (int) $scheduledNext;
-        $scheduledSub = $scheduledToday === null || $scheduledNext === null
-            ? 'Today and next 7 days unavailable'
-            : 'Today: ' . (int) $scheduledToday . ' · Next 7 days: ' . (int) $scheduledNext;
-        $almost = $terms['almost_ending'] ?? null;
-        $academyClockZone = (string) ($snapshot['clocks']['academy']['zone'] ?? AcademyClock::identifier());
-
-        echo '<section class="dzn-academy-snapshot" aria-labelledby="dzn-academy-snapshot-title">';
-        echo '<h2 id="dzn-academy-snapshot-title" class="screen-reader-text">Academy snapshot</h2>';
-        echo '<div class="dzn-academy-snapshot__card dzn-academy-snapshot__card--intro">';
-        echo '<header><h3>Introductions</h3><p>Live introduction work and the all-time conversion rate.</p></header>';
-        echo '<dl class="dzn-academy-metrics">';
-        echo self::snapshotMetric('Active Intros', $intros['active'] ?? null, 'Booked and pre-booking introductions');
-        echo self::snapshotMetric('Coordination needed', $intros['coordination'] ?? null, 'Awaits a Teacher or an accepted arrangement', 'dzn-academy-metric--sub');
-        echo self::snapshotMetric("Today's Intros", $intros['today'] ?? null, $academyClockZone . ' calendar day');
-        echo self::snapshotMetric('Completed Intros', $intros['completed'] ?? null, 'Open 35-day or frozen continuation window');
-        echo self::snapshotMetric('Enrolled', $intros['enrolled'] ?? null, $enrolledSub);
-        echo self::snapshotMetric('Conversion rate', !empty($conversion['available']) ? (string) ($conversion['label'] ?? '') : null, $conversionSub);
-        echo '</dl></div>';
-        echo '<div class="dzn-academy-snapshot__card dzn-academy-snapshot__card--terms">';
-        echo '<header><h3>Terms and classes</h3><p>Active Terms, scheduled standard classes and the renewal band.</p></header>';
-        echo '<dl class="dzn-academy-metrics">';
-        echo self::snapshotMetric('Active Terms', $terms['active'] ?? null, 'Current or authorised, not archived');
-        echo self::snapshotMetric('Scheduled Classes', $scheduledTotal, $scheduledSub);
-        echo self::snapshotMetric('Needs renewal (ending)', $terms['ending'] ?? null, $almost === null ? 'Almost ending unavailable' : 'Almost ending: ' . (int) $almost);
-        echo self::snapshotMetric('Closed / overdue', $terms['closed_overdue'] ?? null, 'Ended Terms, shown separately');
-        echo '</dl></div></section>';
-
-        $health = (array) ($snapshot['read_health'] ?? array());
-        $status = (string) ($health['status'] ?? 'ok');
-        if ($status !== 'ok') {
-            $message = $status === 'restricted'
-                ? 'Some snapshot figures are unavailable for your role.'
-                : 'Some snapshot figures could not be read. They are shown as Unavailable, never as zero.';
-            echo '<p class="dzn-academy-snapshot__health" role="status">' . esc_html($message) . '</p>';
-        }
-    }
-
-    private static function snapshotMetric(string $label, mixed $value, string $sub = '', string $class = ''): string {
-        $html = '<div class="dzn-academy-metric' . ($class !== '' ? ' ' . esc_attr($class) : '') . '"><dt>' . esc_html($label) . '</dt><dd>';
-        $html .= $value === null
-            ? '<span class="dzn-academy-metric__unavailable">Unavailable</span>'
-            : '<span class="dzn-academy-metric__value">' . esc_html((string) $value) . '</span>';
-        if ($sub !== '') $html .= '<span class="dzn-academy-metric__sub">' . esc_html($sub) . '</span>';
-        return $html . '</dd></div>';
     }
 
     /** @param array<string,mixed> $quickActions */
@@ -502,6 +435,7 @@ TXT;
             echo '<label class="dzn-academy-field"><span>Timezone <span class="dzn-academy-required" aria-hidden="true">*</span></span><input type="text" name="schedule_timezone" list="dzn-academy-direct-renewal-timezones" required autocomplete="off" value="' . esc_attr($academyZone) . '"></label>';
             echo self::timezoneList($zones, 'dzn-academy-direct-renewal-timezones');
             echo '<label class="dzn-academy-field"><span>Duration (minutes)</span><input type="number" name="duration_minutes" min="5" max="480" step="5" value="30"><small class="dzn-academy-field__hint">Optional. The Course default applies when empty.</small></label>';
+            echo '<label class="dzn-academy-field"><span>Payment plan</span><select name="plan_kind"><option value="full">Full payment for the 12-class course</option><option value="two_instalments">Two instalments (6 + 6)</option></select><small class="dzn-academy-field__hint">The Student pays the first obligation now and, for two instalments, the second before Lesson 7.</small></label>';
             echo '<label class="dzn-academy-field"><span>Agreement note <span class="dzn-academy-required" aria-hidden="true">*</span></span><textarea name="note" rows="2" required maxlength="1000" placeholder="Who confirmed the term and plan, how, and when"></textarea><small class="dzn-academy-field__hint">1 to 1000 characters. Recorded in the audit trail with your account.</small></label>';
             if ($optionsFailed) {
                 echo '<p class="dzn-academy-dialog__hint" role="alert">The Student, Course and Teacher lists could not be read. Reload the Academy tab; nothing was changed.</p>';
@@ -1698,6 +1632,7 @@ TXT;
             echo '<input type="hidden" name="operation" value="send_direct_payment_link">';
             echo '<input type="hidden" name="term_id" value="' . esc_attr((string) $termId) . '">';
             echo wp_nonce_field(AcademyTabController::ACTION, '_wpnonce', true, false);
+            echo '<label class="dzn-academy-field"><span>Payment plan</span><select name="plan_kind"><option value="full">Full payment for the 12-class course</option><option value="two_instalments">Two instalments (6 + 6)</option></select></label>';
             echo '<label class="dzn-academy-field"><span>Agreement note</span><textarea name="note" rows="2" required maxlength="1000"></textarea><small class="dzn-academy-field__hint">1 to 1000 characters. Recorded in the audit trail with your account.</small></label>';
             echo '<button type="submit" class="button button-small button-primary">Send payment link</button>';
             echo '</form></details>';

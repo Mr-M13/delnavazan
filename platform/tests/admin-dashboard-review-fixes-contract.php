@@ -81,27 +81,29 @@ $contains($statementAdmin, array(
 ), 'Reconciliation differences must use a class label/link and currency formatting.');
 $expect(!str_contains($statementAdmin, "(string)\$difference['lesson_id']"), 'Reconciliation must not print the raw lesson ID.');
 
-// 4. The Overview counts are attention totals, and the academy-status glance that opens the inbox
-// draws the six capability-gated read-service counts — never a duplicated or invented number. The
-// inbox still owns its open/urgent/waiting totals, and a count the operator cannot open renders as
-// a restricted "No access" state rather than a misleading zero.
+// 4. The Overview counts are attention totals, and the live Academy snapshot that opens the inbox
+// is the Introductions/Terms snapshot moved from the Academy tab — never a duplicated or invented
+// number. The inbox still owns its open/urgent/waiting totals, and a figure the operator cannot
+// read renders as the honest "Unavailable" state rather than a misleading zero.
 $contains($dashboard, array(
     'dzn-attention-stat',
     "'Open', \$total",
     'dzn-badge dzn-badge--red',
 ), 'The attention inbox must show its own open/urgent/waiting totals.');
 $contains($dashboard, array(
-    'self::snapshotBand($summary)',
-    "\$summary['counts']",
+    'self::snapshotBand($snapshot)',
+    'AcademySnapshotReadService',
+    "\$snapshot['intros']",
+    "\$snapshot['terms']",
+    'Active Intros',
+    'Active Terms',
+    'Scheduled Classes',
+    'Conversion rate',
+    'dzn-academy-metric__unavailable',
+    'Unavailable',
+    'dzn-academy-snapshot__health',
     'dzn-kpi--restricted',
-    "'key' => 'students'",
-    "'key' => 'teachers'",
-    "'key' => 'bookings'",
-    "'key' => 'enrolments'",
-    "'key' => 'exceptions'",
-    "'key' => 'onboarding'",
-    'No access',
-), 'The academy-status glance must draw the six capability-gated counts and render unopenable counts as a restricted state.');
-$expect(!str_contains($dashboard, 'dzn-kpi--finance'), 'The Overview glance must not render a finance KPI tile.');
+), 'The academy snapshot must draw the live Introductions and Terms figures from AcademySnapshotReadService and render unreadable figures as Unavailable.');
+$expect(!str_contains($dashboard, 'dzn-kpi--finance'), 'The Overview snapshot must not render a finance KPI tile.');
 
 echo "Admin dashboard review fixes contract passed\n";

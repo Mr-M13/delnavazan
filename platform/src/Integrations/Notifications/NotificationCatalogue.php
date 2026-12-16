@@ -355,6 +355,9 @@ final class NotificationCatalogue {
             'teacher_portal_url'=>'https://example.invalid/teacher-portal/','claim_url'=>'https://example.invalid/claim/','claim_code'=>'[one-time code]',
             'invitation_code'=>'[one-time code]','payment_url'=>'https://example.invalid/pay/','amount'=>'۲٬۵۰۰٬۰۰۰ تومان','due_date'=>'۱۵ آبان ۱۴۰۵',
             'survey_url'=>'https://example.invalid/student-portal/?post_intro_survey=1#dzn-post-intro-survey',
+            'absence_url'=>'https://example.invalid/teacher-portal/absence/',
+            'attendance_review_url'=>'https://example.invalid/attendance-review/',
+            'queue_url'=>'https://example.invalid/booking-queue/',
             'hold_status_note'=>'مهلت نگه‌داشتن این جایگاه در حال پایان است.',
             'paid_date'=>'۱۲ آبان ۱۴۰۵','previous_when'=>'شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰','new_when'=>'یکشنبه ۱۱ آبان ۱۴۰۵، ساعت ۱۸:۰۰','current_when'=>'شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰',
             'term'=>'ترم پاییز ۱۴۰۵','reason'=>'پرداخت ناموفق بود',
@@ -393,7 +396,31 @@ final class NotificationCatalogue {
         $cancel=BrandIdentity::introCancellationLink();
         $out[]=self::event('booking.confirmed.student','Intro Lesson Confirmed','booking','student','BookingCalendarProjectionService','queue',array('email','website','whatsapp'),'operational',true,array('name','teacher','course','when','portal_url'),'booking.confirmed',array(
             self::PRIMARY_LOCALE=>array(
-                'email'=>array('subject'=>"دلنوازان · کلاس آشنایی شما تأیید شد",'body'=>"درود {{name}}،\n\nکلاس آشنایی «{{course}}» با {{teacher}} تأیید شد.\n\nزمان کلاس: {{when}}\n\nاین کلاس در محیط کلاس آنلاین دلنوازان برگزار می‌شود. کمی پیش از زمان کلاس وارد حساب کاربری خود شوید و کلاس را از همان‌جا آغاز کنید. دسترسی کلاس را در اختیار دیگران قرار ندهید.\n\nبرای دیدن برنامهٔ کلاس‌ها وارد حساب کاربری خود شوید:\n{{portal_url}}\n\nبرای لغو کلاس آشنایی، به واتساپ دلنوازان پیام دهید:\nhttps://wa.me/61413413004?text=%D9%84%D8%BA%D9%88%20%DA%A9%D9%84%D8%A7%D8%B3%20%D8%A2%D8%B4%D9%86%D8%A7%DB%8C%DB%8C\n\nبا احترام، دلنوازان"),
+                'email'=>array('subject'=>"دلنوازان · کلاس آشنایی شما تأیید شد",'body'=> <<<'COPY'
+درود {{name}}،
+
+کلاس آشنایی «{{course}}» با {{teacher}} تأیید شد.
+
+زمان کلاس: {{when}}
+
+این کلاس در محیط کلاس آنلاین دلنوازان برگزار می‌شود. لطفاً کمی پیش از زمان کلاس وارد حساب کاربری خود شوید و از همان‌جا به کلاس بپیوندید.
+
+برای مشاهده برنامه کلاس‌ها و ورود به کلاس، از دکمه زیر استفاده کنید.
+
+[button url="{{portal_url}}" style="primary"]
+ورود به حساب کاربری
+[/button]
+
+در صورت نیاز به لغو کلاس آشنایی، لطفاً از طریق واتساپ با ما در ارتباط باشید.
+
+[button url="https://wa.me/61413413004?text=%D9%84%D8%BA%D9%88%20%DA%A9%D9%84%D8%A7%D8%B3%20%D8%A2%D8%B4%D9%86%D8%A7%DB%8C%DB%8C" style="whatsapp"]
+درخواست لغو کلاس آشنایی
+[/button]
+
+با احترام،
+آکادمی موسیقی دلنوازان
+COPY
+                ),
                 'website'=>array('subject'=>"کلاس آشنایی تأیید شد",'body'=>"کلاس آشنایی «{{course}}» با {{teacher}} در {{when}} برگزار می‌شود. برای لغو کلاس آشنایی به واتساپ دلنوازان پیام دهید: https://wa.me/61413413004?text=%D9%84%D8%BA%D9%88%20%DA%A9%D9%84%D8%A7%D8%B3%20%D8%A2%D8%B4%D9%86%D8%A7%DB%8C%DB%8C"),
                 'sms'=>array('body'=>'دلنوازان: کلاس آشنایی {{course}} با {{teacher}} در {{when}} تأیید شد. حساب: {{portal_url}}'),
                 'whatsapp'=>array('body'=>"درود {{name}}،\n\nکلاس آشنایی «{{course}}» با {{teacher}} در {{when}} تأیید شد.\n\nاین کلاس در محیط کلاس آنلاین دلنوازان برگزار می‌شود.\nلینک حضور در کلاس ۳۰ دقیقه قبل از شروع کلاس در حساب کاریری شما در دسترس قرار خواهد گرفت.\nبعد از ورود منتظر استاد بمانید تا شما را به کلاس وارد کند.\n\nحساب کاربری شما  {{portal_url}}\n\nبرای لغو کلاس آشنایی، به واتساپ دلنوازان پیام دهید:\nhttps://wa.me/61413413004?text=%D9%84%D8%BA%D9%88%20%DA%A9%D9%84%D8%A7%D8%B3%20%D8%A2%D8%B4%D9%86%D8%A7%DB%8C%DB%8C"),

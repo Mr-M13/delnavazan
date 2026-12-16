@@ -50,7 +50,7 @@ final class CanonicalAttendanceNotificationService {
         if($emailValid){
             try{
                 $accepted=class_exists(DelnavazanEmailRenderer::class)
-                    ?DelnavazanEmailRenderer::send($email,$copy['subject'],$copy['body'],array('locale'=>NotificationCatalogue::PRIMARY_LOCALE,'audience'=>'teacher','cta'=>array('url'=>(string)($copy['cta_url']??$portal),'label'=>'رفتن به پرتال مدرس')))
+                    ?DelnavazanEmailRenderer::send($email,$copy['subject'],$copy['body'],array('locale'=>NotificationCatalogue::PRIMARY_LOCALE,'audience'=>'teacher','button_parts'=>$copy['button_parts']??null,'cta'=>array('url'=>(string)($copy['cta_url']??$portal),'label'=>'رفتن به پرتال مدرس')))
                     :(bool)wp_mail($email,$copy['subject'],$copy['body']);
             }catch(\Throwable){$accepted=false;}
         }
@@ -110,7 +110,7 @@ final class CanonicalAttendanceNotificationService {
         if(!is_email($email))return false;
         try{
             return class_exists(DelnavazanEmailRenderer::class)
-                ?DelnavazanEmailRenderer::send($email,$copy['subject'],$copy['body'],array('locale'=>NotificationCatalogue::PRIMARY_LOCALE,'audience'=>'admin','cta'=>array('url'=>(string)($copy['cta_url']??$reviewUrl),'label'=>'بازبینی حضور و غیاب')))
+                ?DelnavazanEmailRenderer::send($email,$copy['subject'],$copy['body'],array('locale'=>NotificationCatalogue::PRIMARY_LOCALE,'audience'=>'admin','button_parts'=>$copy['button_parts']??null,'cta'=>array('url'=>(string)($copy['cta_url']??$reviewUrl),'label'=>'بازبینی حضور و غیاب')))
                 :(bool)wp_mail($email,$copy['subject'],$copy['body']);
         }catch(\Throwable){
             return false;

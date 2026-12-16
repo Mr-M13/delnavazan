@@ -17,6 +17,7 @@ require_once $root . '/src/Integrations/Notifications/MetaWhatsAppTemplateRegist
 require_once $root . '/src/Integrations/Notifications/MetaWhatsAppTemplateAuthority.php';
 require_once $root . '/src/Integrations/Notifications/NotificationCatalogue.php';
 require_once $root . '/src/Integrations/Notifications/NotificationTemplateSanitizer.php';
+require_once $root . '/src/Integrations/Notifications/NotificationButtons.php';
 require_once $root . '/src/Core/Infrastructure/Repository/NotificationProviderRepository.php';
 require_once $root . '/src/Integrations/Notifications/SmsIrTemplateRegistry.php';
 require_once $root . '/src/Integrations/Notifications/WhatsAppProviderReadinessReadService.php';

@@ -43,8 +43,8 @@ final class LessonRescheduleNotificationService {
         ?callable $smsAllowed=null
     ){
         $this->store??=new LessonRescheduleRepository();
-        $this->transport=$transport??static function(string $email,string $subject,string $body,string $audience=''):bool{
-            if(class_exists(DelnavazanEmailRenderer::class))return DelnavazanEmailRenderer::send($email,$subject,$body,array('locale'=>NotificationCatalogue::PRIMARY_LOCALE,'audience'=>$audience));
+        $this->transport=$transport??static function(string $email,string $subject,string $body,string $audience='',?array $buttonParts=null):bool{
+            if(class_exists(DelnavazanEmailRenderer::class))return DelnavazanEmailRenderer::send($email,$subject,$body,array('locale'=>NotificationCatalogue::PRIMARY_LOCALE,'audience'=>$audience,'button_parts'=>$buttonParts));
             return (bool)wp_mail($email,$subject,$body);
         };
         $this->recipient=$recipient??array(__CLASS__,'defaultRecipient');
@@ -85,7 +85,7 @@ final class LessonRescheduleNotificationService {
                 $this->recordInbox($proposal,(string)$locked->event_type,(string)$locked->audience,$rendered['variables']);
                 $ok=match($channel){
                     'sms'=>$this->sendSms($locked,$proposal,$rendered,$recipient),
-                    default=>(bool)($this->transport)((string)$recipient['email'],$rendered['subject'],$rendered['body'],(string)$locked->audience),
+                    default=>(bool)($this->transport)((string)$recipient['email'],$rendered['subject'],$rendered['body'],(string)$locked->audience,$rendered['button_parts']??null),
                 };
                 $now=gmdate('Y-m-d H:i:s',(int)($this->clock)());
                 if($ok){
@@ -141,7 +141,7 @@ final class LessonRescheduleNotificationService {
         $eventKey=$this->eventKey($proposal,$eventType,$audience);
         $copy=array('subject'=>$subject,'body'=>$body,'source'=>'fallback');
         if(class_exists(NotificationCopyResolver::class))$copy=NotificationCopyResolver::email($eventKey,NotificationCatalogue::PRIMARY_LOCALE,$variables,$copy);
-        return array('subject'=>$copy['subject'],'body'=>$copy['body'],'variables'=>$variables,'event_key'=>$eventKey,'source'=>$copy['source']);
+        return $copy+array('variables'=>$variables,'event_key'=>$eventKey);
     }
 
     /**

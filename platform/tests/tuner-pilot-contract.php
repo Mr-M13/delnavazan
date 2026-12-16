@@ -206,8 +206,8 @@ $assert( str_contains( $css, 'min-height: 3.25rem;' ), 'large touch target for u
 $assert( str_contains( $css, '[data-unit-status="tuned"]' ) && str_contains( $css, '[data-unit-status="recheck"]' ), 'status text and visual treatment paired' );
 
 $assert( ! is_file( $root . '/package.json' ) && ! is_file( $root . '/composer.json' ), 'no package manager/build pipeline introduced' );
-// Schema 63 belongs to the unrelated migration 098 (post-intro slot conflict); Phase 2 adds no migration and must not bump it further.
-$assert( ! preg_match( '/DZN_PLATFORM_SCHEMA_VERSION.*6[4-9]/', $read( 'platform/delnavazan-platform.php' ) ), 'no schema version bump for Phase 2' );
+// Schema 64 belongs to the unrelated migrations 099/100 (waiting-list ledger and portal notification buttons); Phase 2 adds no migration and must not bump it further.
+$assert( ! preg_match( '/DZN_PLATFORM_SCHEMA_VERSION.*6[5-9]/', $read( 'platform/delnavazan-platform.php' ) ), 'no schema version bump for Phase 2' );
 
 echo $failures
 	? "tuner-pilot-contract failures:\n - " . implode( "\n - ", array_unique( $failures ) ) . "\n"

@@ -204,6 +204,7 @@ final class RenewalReminderWorker {
         }
         $arguments=array(
             'locale'=>NotificationCatalogue::normaliseLocale((string)($row->locale??'')),
+            'button_parts'=>$copy['button_parts']??null,
             'cta'=>array('url'=>(string)$variables['payment_url'],'label'=>'پرداخت و تمدید'),
         );
         try{

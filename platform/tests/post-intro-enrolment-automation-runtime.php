@@ -1623,7 +1623,7 @@ dzn_pia_assert($nPrep !== null && (string) $nPrep->state === 'prepared', 'N deli
 $nConfirmation = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}booking_request_confirmations WHERE uid=%s", $nBooking['confirmation']));
 dzn_pia_assert($nConfirmation !== null, 'N confirmation required');
 $nLessonId = (int) $nPrep->intro_lesson_id;
-$nSchedule = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_lesson_schedule_versions WHERE lesson_id=%d AND superseded_at IS NULL", $nLessonId));
+$nSchedule = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}lesson_schedule_versions WHERE lesson_id=%d AND superseded_at IS NULL", $nLessonId));
 dzn_pia_assert($nSchedule !== null && (string) $nSchedule->starts_at_utc === (string) $nConfirmation->starts_at_utc && (string) $nSchedule->ends_at_utc === (string) $nConfirmation->ends_at_utc, 'the original occurrence must be bound exactly to the confirmation');
 $nOrigStarts = (string) $nSchedule->starts_at_utc;
 $nOrigEnds = (string) $nSchedule->ends_at_utc;
@@ -1702,7 +1702,7 @@ try {
     $wpdb->update($p . 'post_intro_preparations', array('enrolment_id' => $nEnrolmentPointer), array('id' => (int) $nPrep->id));
 }
 dzn_pia_assert(is_array($nMoved) && ($nMoved['starts_at_utc'] ?? '') === gmdate('Y-m-d H:i:s', strtotime($nSlotBefore->starts_at_utc . ' UTC') + 3600), 'the pre-activation move must land one hour after the slot');
-$nScheduleAfter = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_lesson_schedule_versions WHERE lesson_id=%d AND superseded_at IS NULL", $nLessonId));
+$nScheduleAfter = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}lesson_schedule_versions WHERE lesson_id=%d AND superseded_at IS NULL", $nLessonId));
 dzn_pia_assert((string) $nScheduleAfter->starts_at_utc === $nOrigStarts && (string) $nScheduleAfter->ends_at_utc === $nOrigEnds, 'the introductory occurrence must stay untouched by the first-class move');
 $nSlotAfter = $repository->slotAuthorityForIntro($nLessonId);
 $nReservationAfter = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_continuation_reservations WHERE continuation_case_id=%d", (int) $nPrep->continuation_case_id));
@@ -1998,7 +1998,7 @@ $q2LessonId = (int) $q2Prep->intro_lesson_id;
 foreach (array(
     $wpdb->prepare("DELETE FROM {$p}post_intro_preparations WHERE booking_request_id=%d", (int) $q2Booking['request']),
     $wpdb->prepare("DELETE FROM {$p}canonical_continuation_slot_authorities WHERE intro_lesson_id=%d", $q2LessonId),
-    $wpdb->prepare("DELETE FROM {$p}canonical_lesson_schedule_versions WHERE lesson_id=%d", $q2LessonId),
+    $wpdb->prepare("DELETE FROM {$p}lesson_schedule_versions WHERE lesson_id=%d", $q2LessonId),
     $wpdb->prepare("DELETE FROM {$p}lessons WHERE id=%d", $q2LessonId),
 ) as $q2DeleteSql) {
     dzn_pia_assert($wpdb->query($q2DeleteSql) !== false, 'Q2 derived-record deletion failed: ' . $wpdb->last_error);

@@ -177,3 +177,14 @@ and regional pricing remain in their existing canonical tables/services.
 - Code/schema rollback: revert the Phase 2 PR via normal governance. Migration 101 is additive
   (new tables only, no destructive alteration), so previous code keeps working; do not drop
   configuration tables operationally without a guarded export/restore procedure.
+
+
+## Hardening and concurrency guarantees (RCA Phase 2 review)
+- Admin, REST and WP-CLI require an explicit strict confirmation (`true` or `1`), reason, and canonical delegated capability for notification/pricing publication; dry runs validate drafts, expected versions and confirmation requirements without writing.
+- Regional pricing edits use the canonical single-region `RegionalPricingService::saveRegion()` path so other regions' modes and prices are never rewritten; the region must exist in `RegionalPricingRule::REGIONS`.
+- Publication commands are idempotent per operation, actor and payload, serialized by a database advisory lock around the transaction; stale versions are refused.
+- Restoring an already-active value still appends a new immutable version and audit record.
+- Pricing and notification publications write a central `dzn_platform_audit_events` record carrying the operator reason and idempotency key in addition to their canonical authority ledgers.
+- Production student/teacher portals read published announcements; teacher announcements carry the canonical state shape; public notices render only on the front page and announcements inherit the banner style when no item style is set.
+- New capabilities `dzn_view_configuration`, `dzn_manage_configuration`, `dzn_publish_configuration` are registered in `PermissionRegistry` and `StaffAccessService` (publish is sensitive); administrator-only grants remain the default.
+- Migration 101 four configuration tables are classified as preserved configuration in the go-live purge table contract.

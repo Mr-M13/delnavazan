@@ -4,6 +4,7 @@ namespace Delnavazan\Platform\Core\Configuration;
 /** WordPress/MariaDB storage for configuration values, drafts, immutable versions, command replay and audit. */
 final class WordPressConfigurationRepository implements ConfigurationRepositoryInterface {
     private string $prefix;
+    private ?array $activeCache = null;
     public function __construct() {
         global $wpdb;
         $this->prefix = $wpdb->prefix . 'dzn_configuration_';
@@ -12,13 +13,14 @@ final class WordPressConfigurationRepository implements ConfigurationRepositoryI
         return array('values', 'versions', 'drafts', 'commands');
     }
     public function activeRows(): array {
+        if ($this->activeCache !== null) return $this->activeCache;
         global $wpdb;
         $rows = $wpdb->get_results("SELECT config_key,value_json,version FROM {$this->prefix}values WHERE 1=1", ARRAY_A);
         $out = array();
         foreach ((array) $rows as $row) {
             $out[(string) $row['config_key']] = array('value' => json_decode((string) $row['value_json'], true), 'version' => (int) $row['version']);
         }
-        return $out;
+        return $this->activeCache = $out;
     }
     public function draft(string $id): ?array {
         global $wpdb;
@@ -29,6 +31,11 @@ final class WordPressConfigurationRepository implements ConfigurationRepositoryI
         $row['base_versions'] = json_decode((string) $row['base_versions_json'], true) ?: array();
         $row['changes'] = json_decode((string) $row['changes_json'], true) ?: array();
         return $row;
+    }
+    public function ownerDraft(int $ownerId): ?array {
+        global $wpdb;
+        $id = $wpdb->get_var($wpdb->prepare("SELECT id FROM {$this->prefix}drafts WHERE owner_id=%d AND status='draft' ORDER BY updated_at_utc DESC LIMIT 1", $ownerId));
+        return $id === null ? null : $this->draft((string) $id);
     }
     public function saveDraft(string $id, int $ownerId, array $baseVersions, array $changes, string $reason, string $status, string $now): void {
         global $wpdb;
@@ -49,9 +56,11 @@ final class WordPressConfigurationRepository implements ConfigurationRepositoryI
         try {
             $result = $callback();
             if ($wpdb->query('COMMIT') === false) throw new \RuntimeException('configuration_commit_failed');
+            $this->activeCache = null;
             return $result;
         } catch (\Throwable $error) {
             $wpdb->query('ROLLBACK');
+            $this->activeCache = null;
             throw $error;
         }
     }
@@ -64,7 +73,7 @@ final class WordPressConfigurationRepository implements ConfigurationRepositoryI
         }
         return $out;
     }
-    public function writeValues(int $actorId, string $batchId, string $reason, string $now, array $values): array {
+    public function writeValues(int $actorId, string $batchId, string $reason, string $now, array $values, bool $force = false): array {
         global $wpdb;
         $catalogue = ConfigurationCatalogue::all();
         $locked = $this->lockKeys(array_keys($values));
@@ -73,7 +82,7 @@ final class WordPressConfigurationRepository implements ConfigurationRepositoryI
             $current = $locked[$key] ?? 0;
             $existing = $current > 0 ? $wpdb->get_var($wpdb->prepare("SELECT value_json FROM {$this->prefix}values WHERE config_key=%s FOR UPDATE", $key)) : null;
             $previous = $existing === null ? null : json_decode((string) $existing, true);
-            if ($current > 0 && $previous === $value) {
+            if (!$force && $current > 0 && $previous === $value) {
                 $written[$key] = array('previous' => $previous, 'value' => $value, 'version' => $current, 'previous_version' => $current, 'changed' => false);
                 continue;
             }
@@ -99,6 +108,7 @@ final class WordPressConfigurationRepository implements ConfigurationRepositoryI
                 $this->audit('configuration.sensitive_published', (string) $key, $actorId, $batchId, $reason, $now);
             }
         }
+        $this->activeCache = null;
         return $written;
     }
     public function command(string $idempotencyKey): ?array {
@@ -139,12 +149,13 @@ final class WordPressConfigurationRepository implements ConfigurationRepositoryI
     public function audit(string $event, string $key, int $actorId, ?string $batchId, string $reason, string $now): void {
         global $wpdb;
         $id = abs((int) crc32($key));
-        $detail = substr(wp_json_encode(array('key' => $key, 'batch' => $batchId, 'reason' => mb_substr($reason, 0, 300))), 0, 1500);
+        $detail = mb_strimwidth((string) wp_json_encode(array('key' => $key, 'batch' => $batchId, 'reason' => mb_substr($reason, 0, 300))), 0, 1500, '');
         $idem = hash('sha256', implode('|', array('configuration', $event, $key, (string) $batchId, $reason, $now)));
-        $wpdb->insert($wpdb->prefix . 'dzn_platform_audit_events', array(
+        $ok = $wpdb->insert($wpdb->prefix . 'dzn_platform_audit_events', array(
             'aggregate_type' => 'configuration', 'aggregate_id' => $id, 'event_type' => substr($event, 0, 64),
             'actor_type' => $actorId > 0 ? 'user' : 'system', 'actor_id' => $actorId > 0 ? $actorId : null,
             'reason_code' => 'configuration_change', 'safe_detail' => $detail, 'idempotency_key' => $idem, 'occurred_at' => $now,
         ));
+        if ($ok === false) throw new \RuntimeException('configuration_audit_persistence_failed');
     }
 }

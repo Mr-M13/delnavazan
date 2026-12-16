@@ -78,6 +78,7 @@
 
         <div class="dzn-story__stream">
           <article class="dzn-story__item">
+<?php $dzn_about_extra = function_exists( 'dzn_theme_config_text_if_custom' ) ? dzn_theme_config_text_if_custom( 'content.about.academy_description' ) : ''; if ( $dzn_about_extra !== '' ) : ?><p class="dzn-about__description"><?php echo esc_html( $dzn_about_extra ); ?></p><?php endif; ?>
             <div class="dzn-story__beat">
               <h3 class="dzn-story__title">پرداخت از طریق درگاه‌های رایج بین‌المللی
 </h3>
@@ -238,6 +239,7 @@
 
 <!-- wp:paragraph -->
 <p><?php echo esc_html( dzn_theme_config_text( 'content.home.faq_intro', 'پاسخ کوتاه به سؤال‌هایی که بیشتر هنرجویان پیش از ثبت‌نام دارند.' ) ); ?></p>
+<?php $dzn_faq_help = function_exists( 'dzn_theme_config_text_if_custom' ) ? dzn_theme_config_text_if_custom( 'content.faq.help_text' ) : ''; if ( $dzn_faq_help !== '' ) : ?><p class="dzn-faq__help"><?php echo esc_html( $dzn_faq_help ); ?></p><?php endif; ?>
 <!-- /wp:paragraph --></div>
 <!-- /wp:group -->
 

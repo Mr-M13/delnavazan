@@ -10,6 +10,8 @@ final class ConfigurationService {
     private ConfigurationRepositoryInterface $repository;
     private $logoValidator;
     private $clock;
+    /** @var array<string,array{value:mixed,version:int}>|null */
+    private ?array $rowsCache = null;
 
     public function __construct(ConfigurationRepositoryInterface $repository, ?callable $logoValidator = null, ?callable $clock = null) {
         $this->repository = $repository;
@@ -19,16 +21,22 @@ final class ConfigurationService {
     private function now(): string {
         return $this->clock ? (string) ($this->clock)() : gmdate('Y-m-d H:i:s');
     }
+    /** @return array<string,array{value:mixed,version:int}> */
+    private function rows(): array {
+        if ($this->rowsCache === null) $this->rowsCache = $this->repository->activeRows();
+        return $this->rowsCache;
+    }
+    private function resetRowsCache(): void { $this->rowsCache = null; }
     public function catalogue(): array { return ConfigurationCatalogue::all(); }
     public function sections(): array { return ConfigurationCatalogue::sections(); }
     public function current(string $key) {
         $defs = ConfigurationCatalogue::all();
         if (!isset($defs[$key])) throw new \InvalidArgumentException('configuration_key_unknown');
-        $rows = $this->repository->activeRows();
+        $rows = $this->rows();
         return array_key_exists($key, $rows) ? $rows[$key]['value'] : $defs[$key]['default'];
     }
     public function currentWithVersion(string $key): array {
-        $rows = $this->repository->activeRows();
+        $rows = $this->rows();
         $defs = ConfigurationCatalogue::all();
         if (!isset($defs[$key])) throw new \InvalidArgumentException('configuration_key_unknown');
         return array('value' => array_key_exists($key, $rows) ? $rows[$key]['value'] : $defs[$key]['default'], 'version' => $rows[$key]['version'] ?? 0);
@@ -36,12 +44,12 @@ final class ConfigurationService {
     public function allActive(): array {
         $out = array();
         foreach (ConfigurationCatalogue::all() as $key => $def) $out[$key] = $def['default'];
-        foreach ($this->repository->activeRows() as $key => $row) if (isset($out[$key])) $out[$key] = $row['value'];
+        foreach ($this->rows() as $key => $row) if (isset($out[$key])) $out[$key] = $row['value'];
         return $out;
     }
     public function activeVersions(): array {
         $out = array();
-        foreach ($this->repository->activeRows() as $key => $row) $out[$key] = $row['version'];
+        foreach ($this->rows() as $key => $row) $out[$key] = $row['version'];
         return $out;
     }
     public function search(string $query = '', string $section = ''): array {
@@ -68,7 +76,7 @@ final class ConfigurationService {
             if (!empty($def['managed_by'])) throw new \InvalidArgumentException('managed_by_external_authority');
             if (empty($def['editable'])) throw new \InvalidArgumentException('configuration_key_read_only');
             $checked = ConfigurationValidator::validate($key, $value);
-            if (!$checked['ok']) throw new \InvalidArgumentException((string) $checked['error']);
+            if (!$checked['ok']) throw new \InvalidArgumentException((string) ($checked['errors'][0] ?? 'configuration_invalid'));
             $normalised = $checked['value'];
             if ($key === 'appearance.logo_attachment_id' && (int) $normalised > 0 && $this->logoValidator && !($this->logoValidator)((int) $normalised)) {
                 throw new \InvalidArgumentException('invalid_logo_attachment');
@@ -116,11 +124,7 @@ final class ConfigurationService {
         $this->repository->saveDraft($draftId, (int) $draft['owner_id'], (array) $draft['base_versions'], (array) $draft['changes'], (string) $draft['reason'], 'discarded', $this->now());
     }
     public function draftForOwner(int $ownerId): ?array {
-        global $wpdb;
-        if (!isset($wpdb) || !is_object($wpdb)) return null;
-        $prefix = $wpdb->prefix . 'dzn_configuration_';
-        $id = $wpdb->get_var($wpdb->prepare("SELECT id FROM {$prefix}drafts WHERE owner_id=%d AND status='draft' ORDER BY updated_at_utc DESC LIMIT 1", $ownerId));
-        return $id ? $this->repository->draft((string) $id) : null;
+        return $this->repository->ownerDraft($ownerId);
     }
     public function previewDraft(array $draft): array {
         $active = $this->allActive();
@@ -139,32 +143,49 @@ final class ConfigurationService {
         $clean = $this->validateValues($values);
         return $this->previewDraft(array('id' => '', 'changes' => $clean, 'base_versions' => array(), 'reason' => ''));
     }
+    private function payloadDigest(array $values, array $extra = array()): string {
+        $canonical = $values;
+        ksort($canonical);
+        $payload = array('values' => $canonical, 'extra' => $extra);
+        return hash('sha256', (string) json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+    }
     public function publishDraft(string $draftId, int $actorId, string $reason, string $idempotencyKey = '', bool $confirmedSensitive = false): array {
         return $this->repository->transaction(function () use ($draftId, $actorId, $reason, $idempotencyKey, $confirmedSensitive) {
-            $key = $this->normaliseIdempotency($idempotencyKey);
+            $draft = $this->repository->draft($draftId);
+            if (!$draft) throw new \InvalidArgumentException('draft_unavailable');
+            if ((int) $draft['owner_id'] !== $actorId) throw new \InvalidArgumentException('draft_unavailable');
+            $clean = $this->validateValues((array) $draft['changes']);
+            $key = $this->normaliseIdempotency('publish_draft', $actorId, $idempotencyKey, $this->payloadDigest($clean, array('draft_id' => $draftId)));
             $prior = $this->repository->command($key);
             if ($prior !== null) return $prior;
-            $draft = $this->repository->draft($draftId);
-            if (!$draft || $draft['status'] !== 'draft' || (int) $draft['owner_id'] !== $actorId) throw new \InvalidArgumentException('draft_unavailable');
+            if ($draft['status'] !== 'draft') throw new \InvalidArgumentException('draft_unavailable');
             $reason = trim($reason) !== '' ? trim($reason) : (string) $draft['reason'];
-            $result = $this->publishWithinTransaction((array) $draft['changes'], (array) $draft['base_versions'], $actorId, $reason, $key, $confirmedSensitive, 'draft', $draftId);
+            $result = $this->publishWithinTransaction($clean, (array) $draft['base_versions'], $actorId, $reason, $key, $confirmedSensitive, 'draft', $draftId, false, true);
             $this->repository->saveDraft($draftId, (int) $draft['owner_id'], (array) $draft['base_versions'], (array) $draft['changes'], $reason, 'published', $this->now());
             $this->repository->saveCommand($key, 'publish_draft', $actorId, $result, $this->now(), $result['batch_id']);
+            $this->resetRowsCache();
             return $result;
         });
     }
     public function publish(array $values, int $actorId, string $reason, string $idempotencyKey = '', bool $confirmedSensitive = false, array $expectedVersions = []): array {
-        return $this->repository->transaction(function () use ($values, $actorId, $reason, $idempotencyKey, $confirmedSensitive, $expectedVersions) {
-            $key = $this->normaliseIdempotency($idempotencyKey);
+        return $this->publishInternal($values, $actorId, $reason, $idempotencyKey, $confirmedSensitive, $expectedVersions, 'publish', false);
+    }
+    private function publishInternal(array $values, int $actorId, string $reason, string $idempotencyKey, bool $confirmedSensitive, array $expectedVersions, string $operation, bool $force): array {
+        $result = $this->repository->transaction(function () use ($values, $actorId, $reason, $idempotencyKey, $confirmedSensitive, $expectedVersions, $operation, $force) {
+            $clean = $this->validateValues($values);
+            $key = $this->normaliseIdempotency($operation, $actorId, $idempotencyKey, $this->payloadDigest($clean));
             $prior = $this->repository->command($key);
             if ($prior !== null) return $prior;
-            $result = $this->publishWithinTransaction($values, $expectedVersions, $actorId, trim($reason), $key, $confirmedSensitive, 'direct', null);
-            $this->repository->saveCommand($key, 'publish', $actorId, $result, $this->now(), $result['batch_id']);
-            return $result;
+            $source = $operation === 'restore' ? 'restore' : 'direct';
+            $published = $this->publishWithinTransaction($clean, $expectedVersions, $actorId, trim($reason), $key, $confirmedSensitive, $source, null, $force, true);
+            $this->repository->saveCommand($key, $operation, $actorId, $published, $this->now(), $published['batch_id']);
+            return $published;
         });
+        $this->resetRowsCache();
+        return $result;
     }
-    private function publishWithinTransaction(array $values, array $expectedVersions, int $actorId, string $reason, string $commandKey, bool $confirmedSensitive, string $source, ?string $draftId): array {
-        $clean = $this->validateValues($values);
+    private function publishWithinTransaction(array $values, array $expectedVersions, int $actorId, string $reason, string $commandKey, bool $confirmedSensitive, string $source, ?string $draftId, bool $force = false, bool $validated = false): array {
+        $clean = $validated ? $values : $this->validateValues($values);
         if (trim($reason) === '') throw new \InvalidArgumentException('publish_reason_required');
         if (mb_strlen($reason) > 500) throw new \InvalidArgumentException('reason_too_long');
         $versions = $this->repository->lockKeys(array_keys($clean));
@@ -177,7 +198,8 @@ final class ConfigurationService {
         if (count($sensitive) > 0 && !$confirmedSensitive) throw new \InvalidArgumentException('sensitive_confirmation_required');
         $now = $this->now();
         $batch = bin2hex(random_bytes(16));
-        $written = $this->repository->writeValues($actorId, $batch, $reason, $now, $clean);
+        $written = $this->repository->writeValues($actorId, $batch, $reason, $now, $clean, $force);
+        $this->rowsCache = null;
         $result = array('batch_id' => $batch, 'published_at_utc' => $now, 'effective_at_utc' => $now, 'actor_id' => $actorId, 'reason' => $reason, 'source' => $source, 'draft_id' => $draftId, 'idempotency_key' => $commandKey, 'rows' => $written, 'sensitive_keys' => $sensitive, 'saved' => count(array_filter($written, static fn($row) => !empty($row['changed']))));
         foreach (array_keys($clean) as $key) $this->repository->audit('configuration.published', $key, $actorId, $batch, $reason, $now);
         return $result;
@@ -199,7 +221,7 @@ final class ConfigurationService {
     }
     public function restore(string $key, ?int $version, int $actorId, string $reason, string $idempotencyKey = '', bool $confirmedSensitive = false): array {
         $resolved = $this->resolveRestore($key, $version);
-        $result = $this->publish(array($key => $resolved['value']), $actorId, $reason, $idempotencyKey, $confirmedSensitive, array($key => $resolved['current_version']));
+        $result = $this->publishInternal(array($key => $resolved['value']), $actorId, $reason, $idempotencyKey, $confirmedSensitive, array($key => $resolved['current_version']), 'restore', true);
         $result['restored_to_version'] = $version;
         return $result;
     }
@@ -214,10 +236,9 @@ final class ConfigurationService {
         }
         return true;
     }
-    private function normaliseIdempotency(string $key): string {
+    private function normaliseIdempotency(string $operation, int $actorId, string $key, string $payloadDigest): string {
         $key = trim($key);
         if ($key === '') return bin2hex(random_bytes(32));
-        if (strlen($key) === 64 && ctype_xdigit($key)) return strtolower($key);
-        return hash('sha256', $key);
+        return hash('sha256', implode('|', array('configuration', $operation, (string) $actorId, $key, $payloadDigest)));
     }
 }

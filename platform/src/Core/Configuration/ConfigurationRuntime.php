@@ -22,7 +22,10 @@ final class ConfigurationRuntime {
     public static function register(): void {
         if (!function_exists('add_action')) return;
         add_action('wp_head', array(__CLASS__, 'renderThemeStyles'), 30);
+        add_action('admin_head', array(__CLASS__, 'renderAdminStyles'), 30);
         add_action('wp_body_open', array(__CLASS__, 'renderPublicAnnouncements'), 20);
+        add_filter('pre_get_document_title', array(__CLASS__, 'filterDocumentTitle'), 20);
+        add_action('wp_head', array(__CLASS__, 'renderSeoMeta'), 1);
     }
     public static function fontStack(string $key): string {
         $map = array(
@@ -51,9 +54,9 @@ final class ConfigurationRuntime {
         $spacing = array('default' => array('.25rem', '.5rem', '.75rem', '1rem', '1.5rem', '2rem', '3rem', '4.5rem'), 'compact' => array('.125rem', '.375rem', '.5rem', '.75rem', '1rem', '1.5rem', '2rem', '3rem'), 'spacious' => array('.375rem', '.75rem', '1rem', '1.375rem', '2rem', '2.75rem', '4rem', '6rem'));
         $space = $spacing[self::text('appearance.spacing')] ?? $spacing['default'];
         foreach ($space as $index => $value) $css .= '--dzn-space-' . ($index + 1) . ':' . $value . ';';
-        if (self::text('appearance.layout.container') === 'wide') $css .= '--dzn-container-max:86rem;';
+        if (self::text('appearance.layout.container') === 'wide') $css .= '--dzn-container-max:86rem;--dzn-wide:86rem;';
         $css .= '}';
-        if (self::text('appearance.button.style') === 'outline') $css .= '.dzn-btn--primary,.dzn-button--primary{background:transparent!important;color:var(--dzn-color-action-primary)!important;border:2px solid var(--dzn-color-action-primary)!important;}';
+        if (self::text('appearance.button.style') === 'outline') $css .= '.dzn-button,.wp-element-button,.wp-block-button__link{background:transparent!important;color:var(--dzn-color-action-primary)!important;border:2px solid var(--dzn-color-action-primary)!important;}';
         if (self::text('appearance.button.style') === 'soft') $css .= '.dzn-btn--primary,.dzn-button--primary{box-shadow:none!important;filter:saturate(.85);}';
         return $css;
     }
@@ -145,7 +148,7 @@ final class ConfigurationRuntime {
         $items = self::activeAnnouncements('public');
         if ($items) {
             $item = $items[0];
-            $style = (string) ($item['style'] ?? self::text('appearance.banner.style'));
+            $style = trim((string) ($item['style'] ?? '')); if ($style === '') $style = self::text('appearance.banner.style');
             $style = in_array($style, array('notice', 'info', 'warning', 'maintenance'), true) ? $style : 'notice';
             $label = self::translation('common.announcement_label', 'fa');
             echo '<div class="dzn-public-announcement dzn-public-announcement--' . esc_attr($style) . '" role="status">';
@@ -155,14 +158,17 @@ final class ConfigurationRuntime {
             echo '</div>';
         }
         $notice = self::publicNoticeHtml();
-        if ($notice !== '') echo '<div class="dzn-public-notice">' . $notice . '</div>';
+        if ($notice !== '' && (!function_exists('is_front_page') || is_front_page())) {
+            echo '<div class="dzn-public-notice">' . $notice . '</div>';
+        }
     }
     public static function portalAnnouncement(string $audience): ?array {
         $items = self::activeAnnouncements($audience);
         if (!$items) return null;
         $item = $items[0];
         $label = self::translation('common.announcement_label', 'fa');
-        return array('id' => (string) ($item['id'] ?? 'announcement'), 'eyebrow' => $label !== '' ? $label : 'اطلاعیه', 'title' => (string) $item['title'], 'message' => (string) $item['message'], 'style' => (string) ($item['style'] ?? 'notice'));
+        $style = trim((string) ($item['style'] ?? '')); if ($style === '') $style = self::text('appearance.banner.style'); if (!in_array($style, array('notice','info','warning','maintenance'), true)) $style = 'notice'; $state = $style === 'maintenance' ? 'technical' : ($style === 'warning' ? 'reminder' : 'general');
+            return array('id' => (string) ($item['id'] ?? 'announcement'), 'eyebrow' => $label !== '' ? $label : 'اطلاعیه', 'title' => (string) $item['title'], 'message' => (string) $item['message'], 'style' => $style, 'state' => $state);
     }
     public static function portalHelp(string $audience): string {
         $text = trim(self::text($audience === 'teacher' ? 'content.portal.teacher_help' : 'content.portal.student_help'));
@@ -170,5 +176,24 @@ final class ConfigurationRuntime {
     }
     public static function policyWording(string $slug): string {
         return trim(self::text('policy.' . $slug . '.wording'));
+    }
+
+    /** Compact density and token overrides for every administrator screen in the Academy shell. */
+    public static function renderAdminStyles(): void {
+        $density = self::text('appearance.dashboard.density');
+        $css = self::themeTokenCss();
+        echo '<style id="dzn-admin-config-tokens">' . wp_strip_all_tags($css) . '</style>';
+        if ($density === 'compact') echo '<style id="dzn-admin-compact-density">body.dzn-admin-compact .dzn-admin-shell__tabs a{padding-top:4px;padding-bottom:4px}body.dzn-admin-compact .wrap{margin-top:6px}body.dzn-admin-compact .dzn-settings-page h2{margin-top:8px}</style>';
+    }
+
+    public static function filterDocumentTitle($title) {
+        if (is_admin() || (function_exists('is_front_page') && !is_front_page())) return $title;
+        $custom = self::text('content.seo.home_title');
+        return $custom !== '' ? $custom : $title;
+    }
+    public static function renderSeoMeta(): void {
+        if (is_admin() || (function_exists('is_front_page') && !is_front_page())) return;
+        $description = self::text('content.seo.home_description');
+        if ($description !== '') echo '<meta name="description" content="' . esc_attr($description) . '">' . "\n";
     }
 }

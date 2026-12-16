@@ -38,6 +38,11 @@ final class ConfigurationCentreController {
         wp_safe_redirect(admin_url('admin.php?' . http_build_query($args)));
         exit;
     }
+    private static function confirmed(): bool {
+        $raw = $_POST['confirm_sensitive'] ?? '';
+        return $raw === true || $raw === '1' || $raw === 1;
+    }
+
     private static function requirePost(string $action, string $capability): void {
         if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? '')) !== 'POST') wp_die('Method not allowed.', 'Delnavazan', array('response' => 405));
         if (!current_user_can($capability)) wp_die('Forbidden', 'Delnavazan', array('response' => 403));
@@ -68,7 +73,7 @@ final class ConfigurationCentreController {
                     get_current_user_id(),
                     sanitize_text_field((string) wp_unslash($_POST['reason'] ?? '')),
                     sanitize_text_field((string) wp_unslash($_POST['idempotency_key'] ?? '')),
-                    !empty($_POST['confirm_sensitive'])
+                    self::confirmed()
                 );
                 self::redirect(array('section' => $section, 's' => $search, 'notice' => 'published', 'version' => (string) ($result['batch_id'] ?? '')));
             }
@@ -81,7 +86,7 @@ final class ConfigurationCentreController {
                     get_current_user_id(),
                     sanitize_text_field((string) wp_unslash($_POST['reason'] ?? '')),
                     sanitize_text_field((string) wp_unslash($_POST['idempotency_key'] ?? '')),
-                    !empty($_POST['confirm_sensitive'])
+                    self::confirmed()
                 );
                 self::redirect(array('section' => $section, 's' => $search, 'notice' => 'restored'));
             }
@@ -115,8 +120,9 @@ final class ConfigurationCentreController {
                     self::redirect(array('section' => 'notifications', 'event' => $eventKey, 'locale' => $locale, 'notice' => 'notification_preview'));
                 }
                 if ($reason === '') throw new \InvalidArgumentException('publish_reason_required');
-                if (empty($_POST['confirm_sensitive'])) throw new \InvalidArgumentException('sensitive_confirmation_required');
+                if (!self::confirmed()) throw new \InvalidArgumentException('sensitive_confirmation_required');
                 $result = $library->publish($eventKey, 'email', $locale, $subject, $body, 'authored', null, 'configuration-centre:' . mb_substr($reason, 0, 200));
+            (new \Delnavazan\Platform\Core\Configuration\WordPressConfigurationRepository())->audit('configuration.notification_published', 'notification:' . $eventKey . ':' . $locale, get_current_user_id(), sanitize_text_field((string) wp_unslash($_POST['idempotency_key'] ?? '')), $reason, gmdate('Y-m-d H:i:s'));
                 self::redirect(array('section' => 'notifications', 'event' => $eventKey, 'locale' => $locale, 'notice' => 'notification_published'));
             }
             if ($action === self::ACTION_PRICING_PREVIEW || $action === self::ACTION_PRICING_PUBLISH) {
@@ -128,6 +134,7 @@ final class ConfigurationCentreController {
                     throw new \RuntimeException('pricing_authority_required');
                 }
                 $region = strtoupper(sanitize_key((string) wp_unslash($_POST['region_code'] ?? '')));
+            if (!array_key_exists($region, \Delnavazan\Platform\Core\Application\Finance\Pricing\RegionalPricingRule::REGIONS)) throw new \InvalidArgumentException('pricing_region_invalid');
                 $input = array(
                     'command_key' => sanitize_text_field((string) wp_unslash($_POST['idempotency_key'] ?? '')),
                     'introductory_mode' => sanitize_key((string) wp_unslash($_POST['introductory_mode'] ?? 'free')),
@@ -138,13 +145,20 @@ final class ConfigurationCentreController {
                 );
                 $service = new RegionalPricingService();
                 if ($intent === 'preview') {
-                    $preview = $service->previewBundle($input);
+                    $preview = $service->previewBundle($input, array($region));
                     set_transient('dzn_config_pricing_preview_' . get_current_user_id(), array('region' => $region, 'preview' => $preview), 300);
                     self::redirect(array('section' => 'pricing', 'region' => $region, 'notice' => 'pricing_preview'));
                 }
-                if (empty($_POST['confirm_sensitive'])) throw new \InvalidArgumentException('sensitive_confirmation_required');
+                if (!self::confirmed()) throw new \InvalidArgumentException('sensitive_confirmation_required');
                 if (trim((string) wp_unslash($_POST['reason'] ?? '')) === '') throw new \InvalidArgumentException('publish_reason_required');
-                $service->saveBundle($input);
+                $saved = $service->saveRegion(array(
+                    'region_code' => $region,
+                    'standard_price' => (string) $input['regions'][$region]['standard_price'],
+                    'introductory_mode' => (string) $input['introductory_mode'],
+                    'introductory_price' => (string) $input['regions'][$region]['introductory_price'],
+                    'effective_from' => gmdate('Y-m-d H:i:s'),
+                ));
+                (new \Delnavazan\Platform\Core\Configuration\WordPressConfigurationRepository())->audit('configuration.pricing_published', 'pricing:' . $region, get_current_user_id(), sanitize_text_field((string) wp_unslash($_POST['idempotency_key'] ?? '')), trim((string) wp_unslash($_POST['reason'] ?? '')), gmdate('Y-m-d H:i:s'));
                 self::redirect(array('section' => 'pricing', 'region' => $region, 'notice' => 'pricing_published'));
             }
             throw new \RuntimeException('configuration_action_unknown');
@@ -161,7 +175,7 @@ final class ConfigurationCentreController {
             $def = ConfigurationCatalogue::all()[$key] ?? null;
             if (!$def || $def['section'] !== $section) continue;
             if ($def['type'] === 'boolean') $values[$key] = !empty($value);
-            elseif ($def['type'] === 'html') $values[$key] = wp_kses_post((string) $value);
+            elseif ($def['type'] === 'html') $values[$key] = is_scalar($value) ? (string) $value : '';
             else $values[$key] = is_scalar($value) ? (string) $value : '';
         }
         if ($section === 'announcements') {
@@ -192,7 +206,8 @@ final class ConfigurationCentreController {
         foreach ($sections as $key => $meta) {
             $url = admin_url('admin.php?' . http_build_query(array('page' => self::PAGE, 'section' => $key, 's' => $search)));
             $active = $key === $section ? ' is-active' : '';
-            echo '<a class="' . esc_attr(trim($active)) . '" href="' . esc_url($url) . '"><strong>' . esc_html($meta['label_en']) . '</strong><span dir="rtl" lang="fa">' . esc_html($meta['label_fa']) . '</span></a>';
+            $current = $key === $section ? ' aria-current="page"' : '';
+            echo '<a class="' . esc_attr(trim($active)) . '" href="' . esc_url($url) . '"' . $current . '><strong>' . esc_html($meta['label_en']) . '</strong><span dir="rtl" lang="fa">' . esc_html($meta['label_fa']) . '</span></a>';
         }
         echo '</nav>';
         echo '<form method="get" class="dzn-config-search"><input type="hidden" name="page" value="' . esc_attr(self::PAGE) . '"><input type="hidden" name="section" value="' . esc_attr($section) . '"><label>Search settings <input type="search" name="s" value="' . esc_attr($search) . '" placeholder="e.g. reminder, button, announcement"></label><button type="submit" class="button">Search</button></form>';
@@ -217,6 +232,7 @@ final class ConfigurationCentreController {
             'sensitive_confirmation_required' => 'Tick the confirmation box for sensitive changes such as pricing, contact details, logos or feature switches.',
             'stale_configuration_version' => 'This draft is stale because the published value changed after it was created. Discard it and create a fresh draft.',
             'publish_reason_required' => 'Enter a short reason for the audit record.',
+            'pricing_region_invalid' => 'Choose a supported regional pricing region.',
             'pricing_authority_required' => 'Your account cannot publish regional prices.',
             'notification_template_permission_required' => 'Your account cannot publish notification copy. Ask an administrator with notification template permission.',
             'invalid_effective_from' => 'The effective time must not be in the future or earlier than the current price history.',
@@ -286,7 +302,7 @@ final class ConfigurationCentreController {
             foreach ($entries as $key => $def) self::renderReadOnlyCard($key, $def, $active[$key] ?? $def['default'], $service);
             echo '</div>';
         }
-        if ($canManage) {
+        if (true) {
             echo '<section class="dzn-config-card"><h3>Version history</h3>';
             $shown = 0;
             foreach (array_keys($entries) as $key) {
@@ -312,7 +328,7 @@ final class ConfigurationCentreController {
     }
     private static function renderAnnouncementsFields(array $items): void {
         $rows = array_values(is_array($items) ? $items : array());
-        while (count($rows) < 2) $rows[] = array();
+        while (count($rows) < 20) $rows[] = array();
         echo '<fieldset class="dzn-config-announcements"><legend>Scheduled announcements</legend><p class="description">Plain text only. Leave title and message empty to ignore a row. Dates are UTC; enabled rows matching the audience and current time are displayed. Up to 20 rows.</p>';
         foreach (array_slice($rows, 0, 20) as $i => $item) {
             $id = (string) ($item['id'] ?? ''); $title = (string) ($item['title'] ?? ''); $message = (string) ($item['message'] ?? ''); $audience = (string) ($item['audience'] ?? 'public'); $style = (string) ($item['style'] ?? 'notice'); $enabled = !isset($item['enabled']) || !empty($item['enabled']);
@@ -337,7 +353,7 @@ final class ConfigurationCentreController {
         elseif ($type === 'color') echo '<input type="color" name="' . esc_attr($name) . '" value="' . esc_attr((string) $value) . '">';
         elseif ($type === 'integer' || $type === 'decimal') echo '<input type="number" name="' . esc_attr($name) . '" value="' . esc_attr((string) $value) . '" min="' . esc_attr((string) ($def['min'] ?? '')) . '" max="' . esc_attr((string) ($def['max'] ?? '')) . '">';
         else echo '<input type="' . ($type === 'email' ? 'email' : ($type === 'url' ? 'url' : 'text')) . '" name="' . esc_attr($name) . '" value="' . esc_attr((string) $value) . '" maxlength="' . esc_attr((string) ($def['max_length'] ?? 300)) . '" dir="auto">';
-        echo '</label><p class="description">' . $description . '</p><p class="dzn-config-meta">Type: ' . esc_html($type) . ($def['unit'] ? ' · Unit: ' . esc_html($def['unit']) : '') . ' · Default: <span class="dzn-config-default">' . self::formatValue($def['default']) . '</span> · Effective: ' . esc_html((string) $def['effective_behavior']) . ' · Scope: ' . esc_html((string) $def['scope']) . '</p>';
+        echo '</label><p class="description">' . $description . '</p><p class="dzn-config-meta">Type: ' . esc_html($type) . (($def['unit'] ?? '') ? ' · Unit: ' . esc_html(($def['unit'] ?? '')) : '') . ' · Default: <span class="dzn-config-default">' . self::formatValue($def['default']) . '</span> · Effective: ' . esc_html((string) $def['effective_behavior']) . ' · Scope: ' . esc_html((string) $def['scope']) . '</p>';
         if (!empty($def['dependencies'])) echo '<p class="description">Dependencies: ' . esc_html(implode(' ', (array) $def['dependencies'])) . '</p>';
         echo '</div>';
     }
@@ -357,6 +373,7 @@ final class ConfigurationCentreController {
         return esc_html(mb_strimwidth($text, 0, 180, '…'));
     }
     private static function renderNotifications(): void {
+        if (!current_user_can('dzn_view_notification_authority') && !current_user_can('manage_options')) { echo '<p>You do not have notification copy view permission.</p>'; return; }
         $library = new NotificationTemplateLibrary();
         $events = array();
         foreach (NotificationCatalogue::events() as $key => $event) {
@@ -387,7 +404,7 @@ final class ConfigurationCentreController {
         echo '<p class="description">Allowed placeholders for this event: ' . esc_html(implode(', ', array_map(static fn($v) => '{{' . $v . '}}', NotificationCatalogue::variables($eventKey)))) . '. Malformed placeholders, scripts or executable markup are rejected by the canonical sanitiser. Local publication does not update Meta template approval.</p>';
         echo '<label>Publication reason <input type="text" name="reason" maxlength="500" placeholder="Required to publish; recorded in version history/audit"></label>';
         echo '<label class="dzn-config-confirm"><input type="checkbox" name="confirm_sensitive" value="1"> I confirm this notification copy publication.</label>';
-        echo '<div class="dzn-config-actions"><button type="submit" class="button button-primary" name="intent" value="publish">Publish new email version</button><button type="submit" class="button" name="intent" value="preview">Preview with synthetic values</button>';
+        echo '<div class="dzn-config-actions">'; if (current_user_can(ConfigurationService::PUBLISH_CAPABILITY) && current_user_can('dzn_manage_notification_templates')) echo '<button type="submit" class="button button-primary" name="intent" value="publish">Publish new email version</button>'; echo '<button type="submit" class="button" name="intent" value="preview">Preview with synthetic values</button>';
         if (current_user_can('dzn_manage_notification_templates')) echo '<button type="submit" class="button" name="intent" value="draft">Save draft in notification authority</button>';
         echo '</div></form>';
         echo '<h4>Template version history</h4>';
@@ -421,7 +438,7 @@ final class ConfigurationCentreController {
         $intro = $current && (int) ($current['introductory_amount_minor'] ?? 0) > 0 ? number_format(((int) $current['introductory_amount_minor']) / 100, 2, '.', '') : '';
         echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-config-edit-form"><input type="hidden" name="action" value="' . esc_attr(self::ACTION_PRICING_PUBLISH) . '"><input type="hidden" name="section" value="pricing"><input type="hidden" name="idempotency_key" value="' . esc_attr(wp_generate_uuid4()) . '">';
         wp_nonce_field(self::ACTION_PRICING_PUBLISH);
-        echo '<label>Region <input type="text" name="region_code" required maxlength="2" value="' . esc_attr($region) . '"></label><label>Standard price (major units, e.g. 120.00) <input type="text" name="standard_price" required value="' . esc_attr($standard) . '"></label><label>Introductory mode <select name="introductory_mode"><option value="free"' . selected($introMode, 'free', false) . '>Free</option><option value="paid"' . selected($introMode, 'paid', false) . '>Paid</option></select></label><label>Introductory price <input type="text" name="introductory_price" value="' . esc_attr($intro) . '"></label><label>Publication reason <input type="text" name="reason" maxlength="500" placeholder="Required to publish"></label><label class="dzn-config-confirm"><input type="checkbox" name="confirm_sensitive" value="1"> I confirm this sensitive regional price change. It applies only prospectively.</label><div class="dzn-config-actions"><button type="submit" class="button" name="intent" value="preview">Preview</button><button type="submit" class="button button-primary" name="intent" value="publish">Publish price</button></div></form>';
+        echo '<label>Region <input type="text" name="region_code" required maxlength="2" value="' . esc_attr($region) . '"></label><label>Standard price (major units, e.g. 120.00) <input type="text" name="standard_price" required value="' . esc_attr($standard) . '"></label><label>Introductory mode <select name="introductory_mode"><option value="free"' . selected($introMode, 'free', false) . '>Free</option><option value="paid"' . selected($introMode, 'paid', false) . '>Paid</option></select></label><label>Introductory price <input type="text" name="introductory_price" value="' . esc_attr($intro) . '"></label><label>Publication reason <input type="text" name="reason" maxlength="500" placeholder="Required to publish"></label><label class="dzn-config-confirm"><input type="checkbox" name="confirm_sensitive" value="1"> I confirm this sensitive regional price change. It applies only prospectively.</label><div class="dzn-config-actions"><button type="submit" class="button" name="intent" value="preview">Preview</button>' . (current_user_can(ConfigurationService::PUBLISH_CAPABILITY) ? '<button type="submit" class="button button-primary" name="intent" value="publish">Publish price</button>' : '') . '</div></form>';
         $history = $service->history($region);
         echo '<h4>Price history for ' . esc_html($region) . '</h4><table class="widefat striped"><thead><tr><th>ID</th><th>Standard (minor)</th><th>Intro</th><th>Effective from</th><th>Status</th><th>Active slot</th></tr></thead><tbody>';
         foreach (array_slice($history, 0, 20) as $row) echo '<tr><td>' . esc_html((string) ($row->id ?? '')) . '</td><td>' . esc_html((string) ($row->standard_amount_minor ?? '')) . '</td><td>' . esc_html((string) ($row->introductory_mode ?? '')) . '</td><td>' . esc_html((string) ($row->effective_from ?? '')) . '</td><td>' . esc_html((string) ($row->status ?? '')) . '</td><td>' . esc_html((string) ($row->active_slot ?? '')) . '</td></tr>';

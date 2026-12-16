@@ -190,13 +190,16 @@ $notContains($controller, 'INSERT INTO', 'controller never writes storage direct
 /* 6. Pricing/commercial delegates to the canonical append-only authority. */
 $contains($controller, 'RegionalPricingService', 'reuses canonical regional pricing service');
 $contains($controller, '$service->previewBundle(', 'pricing preview uses canonical service');
-$contains($controller, '$service->saveBundle(', 'pricing publish uses canonical service');
+$contains($controller, '$service->saveRegion(', 'pricing publish uses canonical service');
 $contains($controller, '$service->activeAll(', 'pricing read uses canonical service');
 $contains($controller, '$service->history(', 'pricing history uses canonical service');
 $contains($controller, 'RegionalPricingService::MANAGE_CAPABILITY', 'commercial catalogue capability enforced');
 $contains($controller, 'prospectively', 'pricing changes documented as prospective');
 $notContains($controller, 'dzn_finance_regional_prices', 'no duplicate price storage');
-$notContains($controller, 'saveRegion(', 'bundle path preserves atomic prospective effective rows');
+$contains($controller, 'pricing_region_invalid', 'regional pricing rejects unknown region codes');
+$contains($controller, '$service->previewBundle($input, array($region))', 'single-region pricing preview preserves other regions');
+$contains($controller, 'private static function confirmed(): bool', 'strict confirmation parser');
+$contains($controller, 'previewBundle($input, array($region))', 'single-region preview is filtered to one region');
 
 /* 7. Business parameters wired into reminder workers with backward-compatible defaults. */
 $contains($introWorker, 'ConfigurationRuntime::reminderLeadSeconds', 'intro reminder reads configured lead');
@@ -269,5 +272,51 @@ foreach (array(
 $contains($catalogue, "translation.", 'translation keys generated for both locales');
 $contains($catalogue, "'pricing'", 'pricing section delegates to regional pricing authority');
 $contains($catalogue, "'notifications'", 'notification section delegates to notification authority');
+
+
+// Review hardening: strict confirmations, canonical single-region pricing, central audit reasons, portal/theme/permission wiring.
+$restSource = $read('platform/src/Integrations/Configuration/ConfigurationRestController.php');
+$controllerSource = $read('platform/src/Admin/Controller/ConfigurationCentreController.php');
+$cliSource = $read('platform/src/Admin/Cli/ConfigurationCommand.php');
+$runtimeSource = $read('platform/src/Core/Configuration/ConfigurationRuntime.php');
+$bridgeSource = $read('theme/inc/platform-bridge.php');
+$permissionRegistry = $read('platform/src/Core/Application/PermissionRegistry.php');
+$staffAccess = $read('platform/src/Core/Application/StaffAccessService.php');
+$footerSource = $read('theme/footer.php');
+$contains($controllerSource, 'function confirmed()', 'controller strict confirmation helper');
+$contains($restSource, 'function confirmed(array $body)', 'REST strict confirmation helper');
+$contains($cliSource, 'function confirmed(', 'CLI strict confirmation helper');
+$contains($controllerSource, 'confirmed()', 'controller uses strict confirmation');
+$contains($controllerSource, '$service->saveRegion(', 'controller publishes a single canonical region without rewriting others');
+$contains($controllerSource, 'previewBundle($input, array($region))', 'controller preview is scoped to one region');
+$contains($controllerSource, 'configuration.pricing_published', 'pricing central audit event');
+$contains($controllerSource, 'configuration.notification_published', 'notification central audit event');
+$contains($restSource, "RegionalPricingRule::REGIONS", 'REST validates region against canonical list');
+$contains($restSource, '$service->saveRegion(', 'REST uses canonical single-region pricing');
+$contains($restSource, 'configuration.pricing_published', 'REST pricing central audit');
+$contains($restSource, 'configuration.notification_published', 'REST notification central audit');
+$contains($cliSource, "RegionalPricingRule::REGIONS", 'CLI validates region against canonical list');
+$contains($cliSource, '->saveRegion(', 'CLI uses canonical single-region pricing');
+$contains($cliSource, 'configuration.pricing_published', 'CLI pricing central audit');
+$contains($cliSource, 'configuration.notification_published', 'CLI notification central audit');
+$contains($runtimeSource, 'renderAdminStyles', 'admin appearance density/tokens emitted globally');
+$contains($runtimeSource, "'admin_head'", 'admin_head hook registered');
+$contains($runtimeSource, '--dzn-wide', 'container token mapped to existing theme variable');
+$contains($runtimeSource, '.dzn-button', 'button style targets real theme selectors');
+$contains($runtimeSource, 'pre_get_document_title', 'SEO title hook');
+$contains($bridgeSource, "dzn_theme_configuration_announcement('student')", 'production student portal announcement reads configuration');
+$contains($bridgeSource, "dzn_theme_configuration_announcement('teacher')", 'production teacher portal announcement reads configuration');
+$assert(strpos($bridgeSource, "\$teacher_announcement = array('state' => 'none')") < strpos($bridgeSource, "'announcement' => \$teacher_announcement"), 'teacher announcement variable is in teacher model function scope');
+$contains($permissionRegistry, "'configuration' => self::module", 'PermissionRegistry registers configuration module');
+$contains($permissionRegistry, 'dzn_publish_configuration', 'PermissionRegistry publish capability');
+$contains($staffAccess, "'configuration' => array(", 'StaffAccessService configuration area');
+$contains($staffAccess, "'configuration_publish'", 'StaffAccessService sensitive publish capability');
+$contains($footerSource, 'content.footer.note', 'footer renders configured note');
+$contains($footerSource, 'content.footer.contact_email', 'footer uses configured contact email');
+$contains($footerSource, 'content.footer.instagram_url', 'footer uses configured instagram');
+$contains($catalogue, '+61 413 413 004', 'canonical phone default');
+$contains($catalogue, 'https://www.instagram.com/insta.delnavazan/', 'canonical instagram default');
+$contains($validator, "\$style !== ''", 'announcement style may remain empty to inherit banner style');
+$assert(is_file($root . '/docs/engineering/CONFIGURATION-CENTRE.md'), 'Configuration Centre documentation exists');
 
 echo "Configuration centre contract: PASS\n";

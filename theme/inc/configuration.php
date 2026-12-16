@@ -99,3 +99,30 @@ function dzn_theme_configuration_policy_wording( $slug ) {
 		return '';
 	}
 }
+
+
+if (!function_exists('dzn_theme_config_text_if_custom')) {
+    function dzn_theme_config_text_if_custom(string $key): string {
+        if (!function_exists('dzn_theme_config_text')) return '';
+        try {
+            $value = dzn_theme_config_text($key, '');
+            $definitions = \Delnavazan\Platform\Core\Configuration\ConfigurationCatalogue::all();
+            $default = isset($definitions[$key]['default']) && is_scalar($definitions[$key]['default']) ? (string) $definitions[$key]['default'] : '';
+            return $value !== $default ? $value : '';
+        } catch (\Throwable $error) { return ''; }
+    }
+}
+if (!function_exists('dzn_theme_config_translation_if_custom')) {
+    function dzn_theme_config_translation_if_custom(string $term, string $locale = 'fa', array $variables = array()): string {
+        if (!function_exists('dzn_theme_config_translation')) return '';
+        try {
+            $key = 'translation.' . $term . '.' . $locale;
+            $value = dzn_theme_config_translation($term, $locale, $variables);
+            $definitions = \Delnavazan\Platform\Core\Configuration\ConfigurationCatalogue::all();
+            $default = isset($definitions[$key]['default']) ? (string) $definitions[$key]['default'] : '';
+            $renderedDefault = $default;
+            foreach ($variables as $name => $replacement) $renderedDefault = str_replace('{' . $name . '}', (string) $replacement, $renderedDefault);
+            return $value !== $renderedDefault ? $value : '';
+        } catch (\Throwable $error) { return ''; }
+    }
+}

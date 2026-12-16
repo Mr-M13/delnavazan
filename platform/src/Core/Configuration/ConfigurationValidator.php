@@ -262,8 +262,8 @@ final class ConfigurationValidator {
             if (strip_tags($message) !== $message || preg_match('/<\?|<%|javascript\s*:|[\x00-\x08\x0B\x0C\x0E-\x1F]/i', $message)) return self::fail(array('announcement_message_invalid'));
             $audience = (string)($item['audience'] ?? 'public');
             if (!in_array($audience, self::ALLOWED_ANNOUNCEMENT_AUDIENCES, true)) return self::fail(array('announcement_audience_invalid'));
-            $style = (string)($item['style'] ?? 'notice');
-            if (!in_array($style, self::ALLOWED_ANNOUNCEMENT_STYLES, true)) return self::fail(array('announcement_style_invalid'));
+            $style = isset($item['style']) && is_scalar($item['style']) ? trim((string) $item['style']) : '';
+            if ($style !== '' && !in_array($style, self::ALLOWED_ANNOUNCEMENT_STYLES, true)) return self::fail(array('announcement_style_invalid'));
             $linkLabel = isset($item['link_label']) && is_scalar($item['link_label']) ? trim((string)$item['link_label']) : '';
             if (mb_strlen($linkLabel) > 80 || strip_tags($linkLabel) !== $linkLabel) return self::fail(array('announcement_link_label_invalid'));
             $linkUrl = isset($item['link_url']) && is_scalar($item['link_url']) ? trim((string)$item['link_url']) : '';

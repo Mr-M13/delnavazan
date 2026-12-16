@@ -18,6 +18,13 @@ final class PermissionRegistry {
      */
     public static function modules(): array {
         return array(
+            'configuration' => self::module('Configuration Centre', 'Academy configuration drafts, previews, publication and version restoration.', array(
+                'settings' => self::area('Academy configuration', 'Operational configuration values, navigation, announcements, appearance, translations and permitted business parameters.', array(
+                    'view' => self::action('View configuration', 'Read active configuration values, history and previews.', array('dzn_view_configuration')),
+                    'manage' => self::action('Draft configuration', 'Create and edit private configuration drafts.', array('dzn_manage_configuration')),
+                    'publish' => self::action('Publish configuration', 'Publish validated configuration changes and restore versions. Sensitive values require confirmation and are audited.', array('dzn_publish_configuration'), true),
+                )),
+            )),
             'overview' => self::module('Overview', 'Academy-wide overview, pipeline and attention queues.', array(
                 'academy' => self::area('Academy overview', 'Read pipeline health, upcoming classes and attention items.', array(
                     'view' => self::action('View overview', 'Read the academy dashboard and booking pipeline.', array('dzn_view_booking_requests')),

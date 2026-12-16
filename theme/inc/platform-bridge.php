@@ -1864,6 +1864,7 @@ function dzn_theme_platform_student_model( $screen ) {
 	// canonical profile timezone, never in the teacher's schedule timezone.
 	$display_timezone = $student_timezone;
 	$model['announcement'] = array();
+    if (function_exists('dzn_theme_configuration_announcement')) { $configured_announcement = dzn_theme_configuration_announcement('student'); if (is_array($configured_announcement)) $model['announcement'] = $configured_announcement; }
 	$model['booking_requests'] = array_values( array_filter( $booking_requests, static fn( $row ) => is_array( $row ) && 'student_booking_request_v1' === ( $row['version'] ?? '' ) ) );
 	$upcoming_livekit_available = $next ? dzn_theme_platform_livekit_available( 'student', $next, $is_booking, $within_join_window ) : false;
 	$upcoming_join_available = $next ? ( $upcoming_livekit_available || dzn_theme_platform_meet_available( $next, $is_booking, $within_join_window ) ) : false;
@@ -3594,6 +3595,8 @@ function dzn_theme_platform_teacher_model( $screen ) {
 	}
 	$teacher_inbox = dzn_theme_platform_notification_model( $teacher_timezone, $teacher_calendar, $teacher_locale, 'teacher' );
 	$induction_hub = dzn_theme_platform_teacher_induction_hub();
+	$teacher_announcement = array('state' => 'none');
+	if (function_exists('dzn_theme_configuration_announcement')) { $configured_teacher_announcement = dzn_theme_configuration_announcement('teacher'); if (is_array($configured_teacher_announcement)) $teacher_announcement = $configured_teacher_announcement; }
 	return array(
 		'available' => true,
 		'screen' => $screen,
@@ -3607,7 +3610,7 @@ function dzn_theme_platform_teacher_model( $screen ) {
 		'notifications_available' => $teacher_inbox['available'],
 		'notification_unread_count' => $teacher_inbox['unread'],
 		'notification_actions' => $teacher_inbox['actions'],
-		'announcement' => array( 'state' => 'none' ),
+		'announcement' => $teacher_announcement,
 		'attention' => $bookingAttention,
 		'owner_followups' => ( 'followups' === $screen && $is_followup_operator ) ? dzn_theme_platform_owner_followups_data() : array(),
 		'open_requests' => $openRequestAttention,

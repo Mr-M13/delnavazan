@@ -65,7 +65,13 @@ final class MemoryConfigurationRepository implements ConfigurationRepositoryInte
         foreach ($keys as $key) $out[(string) $key] = (int) ($this->values[$key]['version'] ?? 0);
         return $out;
     }
-    public function writeValues(int $actorId, string $batchId, string $reason, string $now, array $values): array {
+    public function ownerDraft(int $ownerId): ?array {
+        foreach (array_reverse($this->drafts, true) as $id => $draft) {
+            if ((int) ($draft['owner_id'] ?? 0) === $ownerId && ($draft['status'] ?? '') === 'draft') return $this->draft((string) $id);
+        }
+        return null;
+    }
+    public function writeValues(int $actorId, string $batchId, string $reason, string $now, array $values, bool $force = false): array {
         $written = array();
         foreach ($values as $key => $value) {
             if ($this->failOnWriteKey !== '' && $key === $this->failOnWriteKey) {
@@ -73,7 +79,7 @@ final class MemoryConfigurationRepository implements ConfigurationRepositoryInte
             }
             $current = (int) ($this->values[$key]['version'] ?? 0);
             $previous = $this->values[$key]['value'] ?? null;
-            if ($current > 0 && $previous === $value) {
+            if (!$force && $current > 0 && $previous === $value) {
                 $written[$key] = array('previous' => $previous, 'value' => $value, 'version' => $current, 'previous_version' => $current, 'changed' => false);
                 continue;
             }
@@ -315,5 +321,29 @@ check_true($service->validateDraftFreshness(array('base_versions' => array('feat
 check_true($service->current('business.reminder.intro_lead_minutes') === 1440 && $service->current('business.reminder.lesson_lead_minutes') === 1440, 'default reminder intervals preserve 24h');
 check_true($service->current('navigation.admin.configuration.label') === 'Configuration Centre', 'configuration navigation label editable with default');
 check_true($service->current('appearance.dashboard.density') === 'comfortable', 'default dashboard density preserved');
+
+
+// Review regression: invalid value preserves the validator error code.
+$validation_failed = false;
+try {
+    $service->validateValues(array('appearance.color.primary' => 'not-a-color'));
+} catch (Throwable $error) {
+    $validation_failed = $error->getMessage() !== '' && $error->getMessage() !== 'configuration_invalid';
+}
+check_true($validation_failed, 'invalid configuration value keeps a specific validation error');
+
+// Review regression: restoring an already-active value still appends a new audited version.
+$p1 = $service->publish(array('feature.dashboard_instructions' => false), 20, 'restore regression base', 'restore-reg-base');
+$before_history = count($service->history('feature.dashboard_instructions'));
+$r = $service->restore('feature.dashboard_instructions', $p1['rows']['feature.dashboard_instructions']['version'], 20, 'restore same active value', 'restore-reg-same');
+$after_history = count($service->history('feature.dashboard_instructions'));
+check_true($after_history === $before_history + 1, 'restore of an already-active value appends a new version');
+check_true(!empty($r['restored_to_version']), 'restore reports restored version');
+
+// Review regression: idempotency keys are scoped to operation/actor/payload, so a different payload is not silently replayed.
+$a1 = $service->publish(array('feature.public_announcements' => false), 20, 'scoped key first', 'same-raw-key');
+$a2 = $service->publish(array('feature.public_announcements' => true), 20, 'scoped key second payload', 'same-raw-key');
+check_true(($a2['rows']['feature.public_announcements']['value'] ?? null) === true, 'same raw key with different payload applies new payload');
+check_true(count($service->history('feature.public_announcements')) >= 2, 'scoped idempotency retains immutable history');
 
 echo "Configuration centre unit: PASS\n";

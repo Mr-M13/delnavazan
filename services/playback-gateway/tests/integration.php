@@ -180,6 +180,23 @@ function dzn_gw_resource_bounds(): void {
         dzn_gw_cleanup($root);
     }
 
+    // Real pre-upgrade directory: retired control files do not block the low-scan legacy migration.
+    $root = dzn_gw_tmp();
+    try {
+        $config = new GatewayConfig(['runtime_dir' => $root, 'ticket_ttl_seconds' => 120, 'sweep_limit' => 50, 'sweep_scan_limit' => 1, 'maintenance_interval_seconds' => 60]);
+        $store = new \Delnavazan\Gateway\SessionStore($config);
+        $legacyName = str_pad('dead', 48, '0', STR_PAD_LEFT) . '.json';
+        file_put_contents($root . '/sessions/.maintenance.lock', 'lock');
+        file_put_contents($root . '/sessions/.maintenance-at', (string) time());
+        file_put_contents($root . '/sessions/' . $legacyName, json_encode(['payload' => ['old' => 1], 'expires_at' => time() - 60]));
+        $store->maintenance(time(), true);
+        dzn_gw_assert(!is_dir($root . '/.legacy-tickets'), 'retired control files must not keep the legacy directory alive');
+        dzn_gw_assert(is_file($root . '/.migration-tickets.done'), 'legacy migration must complete after clearing retired control artifacts');
+        dzn_gw_assert(!is_file($root . '/sessions/' . $legacyName) && !is_file($root . '/.legacy-tickets/' . $legacyName), 'expired pre-upgrade ticket must be migrated and removed with scan_limit=1');
+    } finally {
+        dzn_gw_cleanup($root);
+    }
+
     // Publishing before the first sweep must still migrate a pre-upgrade legacy file.
     $root = dzn_gw_tmp();
     try {
@@ -274,6 +291,34 @@ function dzn_gw_resource_bounds(): void {
         }
         for ($i = 0; $i < 5 && is_file($path2); $i++) $store->maintenance(time(), true);
         dzn_gw_assert(!is_file($path2), 'expired entry must be processed after the failed requeue write is repaired');
+
+        // Short first requeue write must roll back only its own bytes and preserve pre-existing inactive-log entries.
+        $liveConfig = new GatewayConfig(['runtime_dir' => $root, 'ticket_ttl_seconds' => 120, 'sweep_limit' => 50, 'sweep_scan_limit' => 10, 'maintenance_interval_seconds' => 60]);
+        $liveStore = new \Delnavazan\Gateway\SessionStore($liveConfig);
+        $preId = $liveStore->create(['pre' => 1]);
+        $liveId = $liveStore->create(['live' => 1]);
+        $prePath = $root . '/sessions/' . $preId . '.json';
+        $livePath = $root . '/sessions/' . $liveId . '.json';
+        $statePath = $root . '/.cleanup-tickets.state';
+        $state = json_decode((string) file_get_contents($statePath), true);
+        $activeSlot = $state['active']; $otherSlot = $activeSlot === 'a' ? 'b' : 'a';
+        $activeLog = $root . '/.cleanup-tickets-' . $activeSlot . '.log';
+        $otherLog = $root . '/.cleanup-tickets-' . $otherSlot . '.log';
+        $otherBefore = (string) file_get_contents($otherLog);
+        file_put_contents($activeLog, $liveId . ".json\n");
+        file_put_contents($statePath, json_encode(['active' => $activeSlot, 'offset' => 0]));
+        $shortWriter = new \Delnavazan\Gateway\SessionStore(new GatewayConfig(['runtime_dir' => $root, 'ticket_ttl_seconds' => 120, 'sweep_limit' => 50, 'sweep_scan_limit' => 10, 'maintenance_interval_seconds' => 60, 'cleanup_log_writer' => static function ($handle, string $line): int {
+            @fwrite($handle, substr($line, 0, 3));
+            return 3;
+        }]));
+        $shortWriter->maintenance(time(), true);
+        dzn_gw_assert(is_file($prePath) && is_file($livePath), 'failed first requeue write must keep both published tickets');
+        dzn_gw_assert((string) file_get_contents($otherLog) === $otherBefore, 'failed first requeue write must not erase pre-existing inactive-log entries');
+        $afterShort = json_decode((string) file_get_contents($statePath), true);
+        dzn_gw_assert((int) ($afterShort['offset'] ?? -1) === 0 && ($afterShort['active'] ?? '') === $activeSlot, 'short requeue write must not advance the cursor');
+        file_put_contents($livePath, json_encode(['payload' => ['live' => 1], 'expires_at' => time() - 10]));
+        for ($i = 0; $i < 8 && is_file($livePath); $i++) $liveStore->maintenance(time(), true);
+        dzn_gw_assert(!is_file($livePath) && is_file($prePath), 'repaired cleanup must remove the expired ticket while preserving the pre-existing live entry');
     } finally {
         @chmod($root, 0700);
         dzn_gw_cleanup($root);

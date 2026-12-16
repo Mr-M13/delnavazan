@@ -230,11 +230,26 @@ final class SessionStore {
                 @file_put_contents($activePath, '');
                 @chmod($activePath, 0600);
             }
+            if (!is_file($otherPath)) {
+                @file_put_contents($otherPath, '');
+                @chmod($otherPath, 0600);
+            }
             $handle = @fopen($activePath, 'c+');
-            $nextHandle = @fopen($otherPath, 'ab');
+            $nextHandle = @fopen($otherPath, 'c+b');
             if (!is_resource($handle) || !is_resource($nextHandle)) {
                 if (is_resource($handle)) fclose($handle);
                 if (is_resource($nextHandle)) fclose($nextHandle);
+                return;
+            }
+            if (@fseek($nextHandle, 0, SEEK_END) !== 0) {
+                fclose($handle);
+                fclose($nextHandle);
+                return;
+            }
+            $nextSize = @ftell($nextHandle);
+            if (!is_int($nextSize)) {
+                fclose($handle);
+                fclose($nextHandle);
                 return;
             }
             $size = @filesize($activePath);
@@ -273,13 +288,15 @@ final class SessionStore {
                         }
                         if (is_file($path)) {
                             $lineOut = $entry . "\n";
-                            $before = ftell($nextHandle);
-                            $written = @fwrite($nextHandle, $lineOut);
-                            if ($written === false || $written !== strlen($lineOut)) {
-                                if ($before !== false) @ftruncate($nextHandle, $before);
+                            $writer = $this->config->get('cleanup_log_writer');
+                            $written = is_callable($writer) ? $writer($nextHandle, $lineOut) : @fwrite($nextHandle, $lineOut);
+                            if (!is_int($written) || $written !== strlen($lineOut)) {
+                                @ftruncate($nextHandle, $nextSize);
+                                @fseek($nextHandle, $nextSize, SEEK_SET);
                                 $writeOk = false;
                                 break;
                             }
+                            $nextSize += $written;
                         }
                     }
                 }
@@ -310,6 +327,9 @@ final class SessionStore {
      * inactive log. Processed entries leave the directory, so repeated passes progress.
      */
     private function migrateLegacy(string $category, string $legacyDir, string $currentDir, array &$state, callable $expired, int $now, int &$removed, int $removeLimit): void {
+        foreach (array('.maintenance.lock', '.maintenance-at', '.sweep-cursor') as $retired) {
+            @unlink($legacyDir . '/' . $retired);
+        }
         $scanLimit = $this->scanLimit();
         $iterator = $this->directoryIterator($legacyDir);
         $scanned = 0;
@@ -319,21 +339,35 @@ final class SessionStore {
             $entry = $current instanceof \SplFileInfo ? $current->getFilename() : basename((string) $iterator->key());
             $iterator->next();
             if ($entry === '.' || $entry === '..') continue;
-            if ($entry !== basename($entry) || preg_match('/^[A-Za-z0-9._-]+$/D', $entry) !== 1) continue;
             $scanned++;
             $legacyPath = $legacyDir . '/' . $entry;
             $currentPath = $currentDir . '/' . $entry;
+            if (in_array($entry, array('.maintenance.lock', '.maintenance-at', '.sweep-cursor'), true)) {
+                @unlink($legacyPath);
+                continue;
+            }
+            if ($entry !== basename($entry) || preg_match('/^[A-Za-z0-9._-]+$/D', $entry) !== 1) {
+                @unlink($legacyPath);
+                continue;
+            }
+            if (is_dir($legacyPath)) {
+                @rmdir($legacyPath);
+                continue;
+            }
             if (!is_file($legacyPath)) continue;
             if (str_starts_with($entry, '.pending-') && str_ends_with($entry, '.tmp')) {
                 $mtime = @filemtime($legacyPath);
                 if (is_int($mtime) && $mtime + GrantValidator::MAX_TTL + GrantValidator::CLOCK_SKEW <= $now) {
                     if (@unlink($legacyPath)) $removed++;
-                } elseif (!file_exists($currentPath)) {
-                    @rename($legacyPath, $currentPath);
+                } elseif (file_exists($currentPath) || !@rename($legacyPath, $currentPath)) {
+                    @unlink($legacyPath);
                 }
                 continue;
             }
-            if (!str_ends_with($entry, '.json')) continue;
+            if (!str_ends_with($entry, '.json')) {
+                if (file_exists($currentPath) || !@rename($legacyPath, $currentPath)) @unlink($legacyPath);
+                continue;
+            }
             if ($expired($legacyPath)) {
                 if (@unlink($legacyPath)) $removed++;
                 continue;

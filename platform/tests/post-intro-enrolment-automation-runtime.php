@@ -1909,8 +1909,12 @@ $pSettled = $payments->ingest(array(
 dzn_pia_assert(($pSettled['processing_state'] ?? '') === 'accepted', 'the verified payment must settle');
 $pPurchaseId = (int) $pSettled['purchase_id'];
 $pResumePaid = $pResume->resume((int) $pBooking['request'], $actor, 'Synthetic resume after payment');
-dzn_pia_assert(($pResumePaid['action_taken'] ?? '') === 'resume_activation', 'a verified settlement must win over the lapsed hold, got ' . ($pResumePaid['action_taken'] ?? 'none'));
+dzn_pia_assert(($pResumePaid['action_taken'] ?? '') === 'reopen_payment_window', 'a lapsed hold under a verified settlement must reopen first, got ' . ($pResumePaid['action_taken'] ?? 'none'));
+$pResumePaid2 = $pResume->resume((int) $pBooking['request'], $actor, 'Synthetic resume after payment window reopened');
+dzn_pia_assert(($pResumePaid2['action_taken'] ?? '') === 'resume_activation', 'a verified settlement must win over the lapsed hold, got ' . ($pResumePaid2['action_taken'] ?? 'none'));
 dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_obligation_settlements s INNER JOIN {$p}commercial_offer_obligations o ON o.id=s.obligation_id INNER JOIN {$p}commercial_offers f ON f.id=o.offer_id WHERE f.continuation_case_id=%d", $pCaseId)) === 1, 'exactly one settlement for the case');
+$pReopenAttempts = array_values(array_filter($repository->recoveryAttemptsForRequest((int) $pBooking['request']), static fn (object $row): bool => (string) $row->step === 'reservation' && (string) $row->recovery_action === 'reopen_payment_window'));
+dzn_pia_assert(count($pReopenAttempts) >= 1, 'the resume must record the reopened payment window');
 $pActivationAttempts = array_values(array_filter($repository->recoveryAttemptsForRequest((int) $pBooking['request']), static fn (object $row): bool => (string) $row->step === 'activation' && (string) $row->recovery_action === 'resume_activation'));
 dzn_pia_assert(count($pActivationAttempts) >= 1, 'the resume must record the activation step');
 \Delnavazan\Platform\Integrations\PostIntroActivationWorker::run();

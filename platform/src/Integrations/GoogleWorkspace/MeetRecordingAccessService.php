@@ -46,6 +46,7 @@ final class MeetRecordingAccessService {
             'capabilities'=>$capabilities,'reason'=>$reasonText,
         ));
         $auditId=$this->writeAudit($lessonId,$artifact,$actor,$role,$purpose,$capabilities,$reasonCode,$reasonText,$decision);
+        $processing=$artifact?$this->repository->recordingProcessingForArtifact((int)$artifact->id):null;
         return array(
             'allowed'=>(bool)$decision['allowed'],
             'media_allowed'=>(bool)$decision['media_allowed'],
@@ -54,6 +55,8 @@ final class MeetRecordingAccessService {
             'artifact_id'=>$artifact?(int)$artifact->id:null,
             'audit_id'=>$auditId,
             'recording_name'=>$artifact?(string)$artifact->recording_name:null,
+            'archive_object_key'=>($decision['media_allowed']&&$processing&&!empty($processing->source_deleted_at))?(string)$processing->archive_object_key:null,
+            'source_deleted_at'=>$processing?$processing->source_deleted_at:null,
         );
     }
 
@@ -104,6 +107,6 @@ final class MeetRecordingAccessService {
                 'denial_reason'=>substr($reason,0,64),'created_at'=>gmdate('Y-m-d H:i:s'),
             ));
         }catch(\Throwable){}
-        return array('allowed'=>false,'media_allowed'=>false,'reason'=>$reason,'drive_file_id'=>null,'artifact_id'=>null,'audit_id'=>0);
+        return array('allowed'=>false,'media_allowed'=>false,'reason'=>$reason,'drive_file_id'=>null,'artifact_id'=>null,'audit_id'=>0,'recording_name'=>null,'archive_object_key'=>null,'source_deleted_at'=>null);
     }
 }

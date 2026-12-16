@@ -13,7 +13,7 @@ import { createFrameAnalyzer } from './tuner/frame-analyzer.js';
 const root = document.querySelector('[data-dzn-tuner]');
 const config = globalThis.dznTunerPilot || null;
 const PERSIAN_INDEX_DIGITS = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
-const IDLE_STATUS = 'هنوز شنیدن آغاز نشده است.';
+const IDLE_STATUS = 'یک سیم انتخاب کنید و «شروع شنیدن» را بزنید.';
 
 if (root && root.getAttribute('data-tuner-state') === 'approved' && config && config.catalogue) {
   initPilot(root, config);
@@ -53,7 +53,7 @@ function initPilot(rootEl, cfg) {
     reference: rootEl.querySelector('[data-tuner-reference]'),
     listen: rootEl.querySelector('[data-tuner-listen]'),
     listeningStatus: rootEl.querySelector('[data-tuner-listening-status]'),
-    direction: rootEl.querySelector('[data-tuner-direction]'),
+    meter: rootEl.querySelector('[data-tuner-meter]'),
     progress: rootEl.querySelector('[data-tuner-progress]'),
     completion: rootEl.querySelector('[data-tuner-completion]'),
     recheck: rootEl.querySelector('[data-tuner-recheck]'),
@@ -119,8 +119,8 @@ function initPilot(rootEl, cfg) {
     }
   }
 
-  function setDirection(text) {
-    if (el.direction) el.direction.textContent = text || '';
+  function clearMeter() {
+    el.meter?.removeAttribute('data-reading');
   }
 
   function ensureCapture() {
@@ -158,7 +158,7 @@ function initPilot(rootEl, cfg) {
       session.setPlaybackActive(false, nowMs());
     }
     latestFrame = null;
-    setDirection('');
+    clearMeter();
   }
 
   function finishReferenceTone(generation, outcome) {
@@ -167,7 +167,7 @@ function initPilot(rootEl, cfg) {
     if (session.snapshot().playbackActive) session.setPlaybackActive(false, at);
     if (capture) capture.setTargetRevision(session.snapshot().targetRevisionToken);
     latestFrame = null;
-    setDirection('');
+    clearMeter();
     if (outcome.failed) {
       const text = message('referenceUnavailable', 'پخش نت مرجع ممکن نشد؛ دوباره تلاش کنید یا سیم را با نت مرجع دیگری بررسی کنید.');
       setStatusText(text, 'reference_unavailable');
@@ -196,7 +196,7 @@ function initPilot(rootEl, cfg) {
     const at = nowMs();
     session.setPlaybackActive(true, at);
     latestFrame = null;
-    setDirection('');
+    clearMeter();
     const playingText = message('referencePlaying', 'نت مرجع در حال پخش است؛ پس از پایان آن سیم را دوباره به صدا آورید.');
     setStatusText(playingText, 'reference_playing');
     announce(playingText, 'reference_playing', { force: true });
@@ -214,7 +214,7 @@ function initPilot(rootEl, cfg) {
       if (result && result.stopped === true && result.reason === 'background' && lastStatusKey === 'listening_background') {
         if (session.snapshot().playbackActive) session.setPlaybackActive(false, nowMs());
         latestFrame = null;
-        setDirection('');
+        clearMeter();
         render();
         return;
       }
@@ -231,7 +231,7 @@ function initPilot(rootEl, cfg) {
     if (capture) capture.stop(reason);
     if (session.snapshot().state !== LISTENING_STATES.IDLE) session.stopListening();
     latestFrame = null;
-    setDirection('');
+    clearMeter();
     syncListenButton();
   }
 
@@ -250,7 +250,7 @@ function initPilot(rootEl, cfg) {
       const cleared = message('presetCleared', 'کوک انتخاب‌شده با دستگاه یا آواز جدید سازگار نیست؛ لطفاً یک کوک تازه انتخاب کنید.');
       setPresetMessage(cleared);
       setStatusText(message('presetRequired', 'برای شروع، یک کوک انتخاب کنید.'), 'preset_required');
-      setDirection('');
+      clearMeter();
       announce(cleared, 'preset_cleared', { force: true });
     } else if (result.selectedRevisionId !== previous.selectedRevisionId) {
       const wasListening = listenIntent || (capture && capture.isActive());
@@ -271,7 +271,7 @@ function initPilot(rootEl, cfg) {
       } else {
         setPresetMessage(message('presetRequired', 'برای شروع، یک کوک انتخاب کنید.'));
       }
-      setDirection('');
+      clearMeter();
     } else if (result.requiresExplicitPreset) {
       const required = message('presetRequired', 'برای شروع، یک کوک انتخاب کنید.');
       setPresetMessage(required);
@@ -309,7 +309,7 @@ function initPilot(rootEl, cfg) {
     }
     if (capture) capture.setTargetRevision(session.snapshot().targetRevisionToken);
     latestFrame = null;
-    setDirection('');
+    clearMeter();
     setPresetMessage('');
     if (wasListening) {
       const stopped = message('listeningStopped', 'شنیدن متوقف شد.');
@@ -348,7 +348,7 @@ function initPilot(rootEl, cfg) {
     }
     if (capture) capture.setTargetRevision(session.snapshot().targetRevisionToken);
     latestFrame = null;
-    setDirection('');
+    clearMeter();
     if (session.snapshot().state === LISTENING_STATES.IDLE) {
       setStatusText(IDLE_STATUS, 'idle');
     } else {
@@ -372,7 +372,7 @@ function initPilot(rootEl, cfg) {
       controller.stop('user');
       session.stopListening();
       latestFrame = null;
-      setDirection('');
+      clearMeter();
       syncListenButton();
       const stopped = message('listeningStopped', 'شنیدن متوقف شد.');
       setStatusText(stopped, 'listening_stopped');
@@ -385,7 +385,7 @@ function initPilot(rootEl, cfg) {
       referencePlayer.stop('listen_started');
       if (session.snapshot().playbackActive) session.setPlaybackActive(false, nowMs());
       latestFrame = null;
-      setDirection('');
+      clearMeter();
     }
     if (controller.state !== CAPTURE_STATES.IDLE) {
       controller.stop('retry');
@@ -406,7 +406,7 @@ function initPilot(rootEl, cfg) {
       listenIntent = false;
       session.stopListening();
       latestFrame = null;
-      setDirection('');
+      clearMeter();
       syncListenButton();
       render();
       return;
@@ -418,7 +418,7 @@ function initPilot(rootEl, cfg) {
     session.startListening(nowMs());
     controller.setTargetRevision(session.snapshot().targetRevisionToken);
     latestFrame = null;
-    setDirection('');
+    clearMeter();
     if (!session.snapshot().playbackActive) {
       const started = message('listeningStarted', 'شنیدن آغاز شد.');
       setStatusText(started, 'listening_started');
@@ -434,7 +434,7 @@ function initPilot(rootEl, cfg) {
     session.recheckAll();
     if (capture) capture.setTargetRevision(session.snapshot().targetRevisionToken);
     latestFrame = null;
-    setDirection('');
+    clearMeter();
     const text = message('recheckAll', 'همهٔ سیم‌ها برای بازبینی علامت‌گذاری شدند. هر سیم باید با صدای تازه دوباره بررسی شود.');
     setStatusText(text, 'recheck_all');
     announce(text, 'recheck_all', { force: true });
@@ -446,7 +446,7 @@ function initPilot(rootEl, cfg) {
     listenIntent = false;
     session.stopListening();
     latestFrame = null;
-    setDirection('');
+    clearMeter();
     syncListenButton();
     const background = reason === 'background' || reason === 'pagehide' || reason === 'freeze';
     const text = background
@@ -494,7 +494,7 @@ function initPilot(rootEl, cfg) {
     listenIntent = false;
     session.stopListening();
     latestFrame = null;
-    setDirection('');
+    clearMeter();
     syncListenButton();
     setStatusText(text, key);
     announce(text, key, { force: true });
@@ -553,43 +553,43 @@ function initPilot(rootEl, cfg) {
     const state = result.state;
     if (discarded === 'stale_target' || discarded === 'not_listening' || discarded === 'playback_suppressed'
       || discarded === 'settling' || discarded === 'paused') {
-      if (state === LISTENING_STATES.PAUSED || discarded === 'playback_suppressed' || discarded === 'settling') setDirection('');
+      if (state === LISTENING_STATES.PAUSED || discarded === 'playback_suppressed' || discarded === 'settling') clearMeter();
       return;
     }
     if (discarded === 'repeated_timestamp' || discarded === 'non_monotonic_timestamp') {
-      setDirection('');
+      clearMeter();
       return;
     }
     if (discarded === 'silent' || discarded === 'empty' || discarded === 'weak') {
-      setDirection('');
+      clearMeter();
       const text = message('weakSignal', 'صدای کافی شنیده نمی‌شود؛ سیم را جداگانه و محکم‌تر به صدا آورید.');
       setStatusText(text, 'weak_signal');
       announce(text, 'weak_signal');
       return;
     }
     if (discarded === 'clipped') {
-      setDirection('');
+      clearMeter();
       const text = message('clippedSignal', 'صدا بیش از حد بلند است؛ کمی دورتر از ساز بنوازید.');
       setStatusText(text, 'clipped_signal');
       announce(text, 'clipped_signal');
       return;
     }
     if (discarded === 'mixed') {
-      setDirection('');
+      clearMeter();
       const text = message('mixedSignal', 'صدای بیش از یک سیم یا صدای نامشخص شنیده شد؛ فقط یک سیم را به صدا درآورید.');
       setStatusText(text, 'mixed_signal');
       announce(text, 'mixed_signal');
       return;
     }
     if (discarded === 'out_of_range' || state === LISTENING_STATES.OUT_OF_RANGE) {
-      setDirection('');
+      clearMeter();
       const text = message('outOfRange', 'صدای شنیده‌شده خارج از محدودهٔ قابل‌اعتماد این سیم است؛ سیم انتخاب‌شده را دوباره و به‌تنهایی به صدا درآورید.');
       setStatusText(text, 'out_of_range');
       announce(text, 'out_of_range');
       return;
     }
     if (discarded === 'fresh_onset_required') {
-      setDirection('');
+      clearMeter();
       const text = message('freshOnsetRequired', 'برای شروع دوباره، پس از سکوت سیم انتخاب‌شده را تازه به صدا درآورید.');
       setStatusText(text, 'fresh_onset_required');
       announce(text, 'fresh_onset_required');
@@ -597,19 +597,21 @@ function initPilot(rootEl, cfg) {
     }
     if (discarded === 'octave_ambiguity' || discarded === 'implausible_pitch' || discarded === 'unreliable_pitch'
       || discarded === 'ambiguous' || discarded === 'invalid_frame' || discarded === 'detector_error') {
-      setDirection('');
+      clearMeter();
       const text = message('ambiguousPitch', 'نت اندازه‌گیری‌شده با نت هدف هم‌خوان نیست؛ سیم و گوشی مشخص‌شده را بررسی کنید.');
       setStatusText(text, 'ambiguous_pitch');
       announce(text, 'ambiguous_pitch');
       return;
     }
     if (discarded === 'needs_quiet_reset' || discarded === 'quiet_reset' || discarded === 'stabilizing') {
-      if (discarded === 'stabilizing') setDirection('');
+      clearMeter();
+      if (discarded === 'stabilizing') setStatusText('در حال شنیدن نت…', 'stabilizing');
       return;
     }
     if (result.completed) {
       const progress = session.snapshot().progress;
-      setDirection('');
+      clearMeter();
+      el.meter?.setAttribute('data-reading', 'tuned');
       if (progress.total > 0 && progress.tunedCount === progress.total) {
         const text = message('allTuned', 'هر چهار سیم کوک شد.');
         setStatusText(text, 'all_tuned');
@@ -623,7 +625,8 @@ function initPilot(rootEl, cfg) {
       return;
     }
     if (result.alreadyTuned) {
-      setDirection('');
+      clearMeter();
+      el.meter?.setAttribute('data-reading', 'tuned');
       const progress = session.snapshot().progress;
       const text = `${message('tuned', 'سیم انتخاب‌شده کوک شد.')} ${formatProgressFa(progress.tunedCount, progress.total)}`.trim();
       setStatusText(text, 'tuned');
@@ -633,20 +636,23 @@ function initPilot(rootEl, cfg) {
       const text = state === LISTENING_STATES.BELOW
         ? message('belowTarget', 'صدا از نت هدف پایین‌تر است. سیم و گوشی مشخص‌شده را بررسی کنید.')
         : message('aboveTarget', 'صدا از نت هدف بالاتر است. سیم و گوشی مشخص‌شده را بررسی کنید.');
-      setDirection(text);
+      el.meter?.setAttribute('data-reading', state);
+      const offset = Math.min(46, Math.max(7, Math.abs(result.deltaCents) / 2));
+      el.meter?.style.setProperty('--position', `${50 + (state === LISTENING_STATES.BELOW ? -offset : offset)}%`);
       setStatusText(text, state);
       announce(text, state);
       return;
     }
     if (state === LISTENING_STATES.IN_TOLERANCE) {
-      setDirection('');
+      clearMeter();
+      el.meter?.setAttribute('data-reading', 'near');
       const text = message('inTolerance', 'صدا نزدیک نت هدف است؛ کمی پایدار نگه دارید.');
       setStatusText(text, 'in_tolerance');
       announce(text, 'in_tolerance');
       return;
     }
     if (state === LISTENING_STATES.UNRELIABLE) {
-      setDirection('');
+      clearMeter();
       const text = message('noStablePitch', 'نت پایدار و روشنی شنیده نشد؛ سیم انتخاب‌شده را دوباره به صدا درآورید.');
       setStatusText(text, 'unreliable');
       announce(text, 'unreliable');
@@ -774,7 +780,7 @@ function initPilot(rootEl, cfg) {
     const selectedUnit = snapshot.selectedUnit;
     if (el.selectedSummary) {
       el.selectedSummary.textContent = selectedUnit
-        ? `${selectedUnit.displayLabel} — ${selectedUnit.noteLabelFa}`
+        ? selectedUnit.displayLabel
         : 'کوکی انتخاب نشده است.';
     }
     if (el.targetNote) el.targetNote.textContent = selectedUnit ? selectedUnit.noteLabelFa : '—';
@@ -886,7 +892,7 @@ function initPilot(rootEl, cfg) {
     if (session.snapshot().playbackActive) session.setPlaybackActive(false, nowMs());
     session.stopListening();
     latestFrame = null;
-    setDirection('');
+    clearMeter();
     syncListenButton();
   });
 

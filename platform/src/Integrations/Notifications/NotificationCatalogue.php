@@ -655,20 +655,6 @@ COPY
             self::PRIMARY_LOCALE=>array('website'=>array('subject'=>'درخواست آشنایی نیازمند هماهنگی است','body'=>'مدرس مناسبی برای درخواست پیدا نشد یا نوبت همهٔ مدرس‌ها پایان یافت. درخواست را در صف هماهنگی بررسی کنید.')),
             'en'=>array('website'=>array('subject'=>'Intro booking needs coordination','body'=>'No suitable Teacher was found for the request, or every Teacher turn has ended. Review the request in the coordination queue.')),
         ));
-        $out[]=self::event('booking.payment_unreconciled.admin','Intro Payment Captured After Closure','booking','admin','IntroPaymentService','queue',array('website','email'),'operational',true,array('reference'),'booking.payment_unreconciled.admin',array(
-            self::PRIMARY_LOCALE=>array(
-                'email'=>array('subject'=>'دلنوازان · پرداخت پس از بسته‌شدن تعهد','body'=>"درود،\n\nیک پرداخت تأییدشده برای تعهد کلاس آشنایی {{reference}} در حالی ثبت شد که آن تعهد پیش‌تر بسته شده بود. مبلغ دریافت شده و نیاز به بازبینی مالی دارد. هیچ کلاس یا رویداد تقویمی با این پرداخت ساخته نشد.\n\nلطفاً پرونده را در میز مالی بررسی کنید.\n\nدلنوازان"),
-                'website'=>array('subject'=>'پرداخت پس از بسته‌شدن تعهد آشنایی','body'=>'یک پرداخت تأییدشده برای تعهد کلاس آشنایی {{reference}} پس از بسته‌شدن آن ثبت شد. مبلغ دریافت شده و نیاز به بازبینی مالی دارد؛ هیچ کلاسی با این رویداد تثبیت نشد.'),
-                'sms'=>array('body'=>'دلنوازان: پرداخت تعهد {{reference}} پس از بسته‌شدن ثبت شد؛ نیاز به بازبینی مالی.'),
-                'whatsapp'=>array('body'=>'درود، پرداخت تأییدشده برای تعهد کلاس آشنایی {{reference}} پس از بسته‌شدن آن ثبت شد. مبلغ دریافت شده و نیاز به بازبینی مالی دارد؛ هیچ کلاسی با این پرداخت تثبیت نشد. لطفاً میز مالی را بررسی کنید — دلنوازان'),
-            ),
-            'en'=>array(
-                'email'=>array('subject'=>'Delnavazan · payment recorded after obligation closed','body'=>"Hello,\n\nA verified payment for introductory obligation {{reference}} was recorded after the obligation had already closed. The amount was captured and needs finance reconciliation. No class or calendar event was created by this payment.\n\nPlease review the case in the finance workspace.\n\nDelnavazan"),
-                'website'=>array('subject'=>'Payment recorded after introductory obligation closed','body'=>'A verified payment for introductory obligation {{reference}} was recorded after the obligation had already closed. The amount was captured and needs finance reconciliation; no class was secured by this event.'),
-                'sms'=>array('body'=>'Delnavazan: payment for obligation {{reference}} recorded after closure; finance reconciliation required.'),
-                'whatsapp'=>array('body'=>'Hello, a verified payment for introductory obligation {{reference}} was recorded after the obligation had already closed. The amount was captured and needs finance reconciliation; no class was secured by this payment. Please review the finance workspace — Delnavazan'),
-            ),
-        ));
         $out[]=self::event('booking.submitted.admin','New Intro Booking Received','booking','admin','BookingRequestSubmissionService','queue',array('website'),'operational',true,array('booking_reference','learner_name','instrument','course','requested_time','queue_url'),'booking.submitted.admin',array(
             self::PRIMARY_LOCALE=>array(
                 'website'=>array('subject'=>'درخواست کلاس آشنایی جدید ثبت شد','body'=>'درخواست {{booking_reference}} از {{learner_name}} برای {{instrument}} ({{course}}) با زمان پیشنهادی {{requested_time}} ثبت شد و در انتظار هماهنگی است. صف هماهنگی: {{queue_url}}'),

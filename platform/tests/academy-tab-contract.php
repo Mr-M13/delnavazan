@@ -217,6 +217,8 @@ $require(str_contains($classCommands, 'releaseWithinTransaction(') && str_contai
 $require(strpos($classCommands, 'releaseWithinTransaction(') < strpos($classCommands, 'cancelWithinTransaction('), 'The occurrence must be released before the Lesson is cancelled');
 $require(1 === substr_count($classCommands, '->begin()') && 1 === substr_count($classCommands, '->commit()') && str_contains($classCommands, '->rollback()'), 'Release and cancellation must commit or roll back together');
 $require(str_contains($classCommands, 'current_user_can(self::CANCEL_CAP) && current_user_can(self::RESCHEDULE_CAP)'), 'Cancel visibility must require both the Lesson and schedule authorities');
+$require(str_contains($classCommands, "'academy-class-cancel:' . \$lessonId . ':' . \$scheduleVersionId . ':' . \$reason . ':' . hash('sha256', \$reference) . ':' . (int) get_current_user_id()"), 'Cancellation idempotency must cover the full request: version, reason, evidence reference and actor');
+$require(str_contains($classCommands, 'storedCancellationEvidenceAt') && str_contains($classCommands, "->evidence_at"), 'An identical retry must reuse durable evidence rather than regenerate conflicting evidence');
 $require(str_contains($scheduleAuthority, 'function releaseWithinTransaction(') && str_contains($lessonAuthority, 'function cancelWithinTransaction('), 'Both authorities must expose a caller-owned transaction variant');
 $require(str_contains($lessonAuthority, 'bool $ownTransaction=true') && str_contains($lessonAuthority, '},$ownTransaction);'), 'The Lesson transition must honour the caller-owned transaction');
 

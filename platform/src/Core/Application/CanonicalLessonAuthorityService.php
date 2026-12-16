@@ -64,11 +64,9 @@ final class CanonicalLessonAuthorityService {
         $reason=$operation==='cancel'
             ?(($evidence['reason_code']??'')==='attested_non_delivery'?'canonical_lesson_cancelled_replacement_eligible':(($evidence['reason_code']??'')==='academy_unavailable'?'canonical_lesson_cancelled_academy_unavailable':'canonical_lesson_cancelled'))
             :($reasonOverride??'canonical_lesson_completed');
-        if($operation==='complete')(new CanonicalLessonDeliveryGuard())->assertCompletable($lessonId);
-        if($operation==='cancel'&&in_array($reason,array('canonical_lesson_cancelled_replacement_eligible','canonical_lesson_cancelled_academy_unavailable'),true))(new CanonicalLessonDeliveryGuard())->assertAdvanceCancellationAllowed($lessonId);
         $proof=$this->evidence($reason,$evidence);
         $facts=array('lesson_id'=>$lessonId,'expected_state'=>$expected,'target_state'=>$operation==='complete'?'completed':'cancelled')+$proof;
-        return $this->execute($operation,(int)$hint->enrolment_id,(int)$hint->term_id,$facts,$key,function($digest,$payload)use($operation,$lessonId,$expected,$proof,$facts,$actor,$hint,$guard,$teacherId){
+        return $this->execute($operation,(int)$hint->enrolment_id,(int)$hint->term_id,$facts,$key,function($digest,$payload)use($operation,$lessonId,$expected,$proof,$facts,$actor,$hint,$guard,$teacherId,$reason){
             $enrolmentHint=$this->repository->enrolment((int)$hint->enrolment_id);
             if(!$enrolmentHint)throw new \InvalidArgumentException('canonical_enrolment_required');
             // Cancelling a lesson shrinks the fundable count, so it must respect the same direct-Term
@@ -81,6 +79,9 @@ final class CanonicalLessonAuthorityService {
             $l=$this->repository->lesson($lessonId,true);
             if(null!==$teacherId&&(!$l||(int)$l->teacher_id!==$teacherId))throw new \InvalidArgumentException('portal_object_not_owned');
             if($winner=$this->repository->command($digest))return $this->replay($winner,$payload,$operation,(int)$hint->enrolment_id,(int)$hint->term_id,$facts);
+            // A fully validated committed replay returns above before any fresh-write guard runs.
+            if($operation==='complete')(new CanonicalLessonDeliveryGuard())->assertCompletable($lessonId);
+            if($operation==='cancel'&&in_array($reason,array('canonical_lesson_cancelled_replacement_eligible','canonical_lesson_cancelled_academy_unavailable'),true))(new CanonicalLessonDeliveryGuard())->assertAdvanceCancellationAllowed($lessonId);
             $this->validTransitionContext($e,$t);
             if(!$l||(string)$l->lifecycle_state!==$expected)throw new \InvalidArgumentException('stale_lesson_state');
             $history=$this->repository->events($lessonId,true);

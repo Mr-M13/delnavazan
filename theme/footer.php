@@ -13,7 +13,9 @@ $footer_instagram     = function_exists( 'dzn_theme_config_text' ) ? trim( dzn_t
 $footer_note          = function_exists( 'dzn_theme_config_text' ) ? trim( dzn_theme_config_text( 'content.footer.note' ) ) : '';
 if ( '' !== $footer_contact_email ) { $footer_brand['support_mailto'] = 'mailto:' . $footer_contact_email; }
 if ( '' !== $footer_instagram ) { $footer_brand['instagram_url'] = $footer_instagram; }
-$footer_logo_uri      = dzn_theme_configuration_logo_uri() !== '' ? dzn_theme_configuration_logo_uri() : dzn_theme_logo_uri();
+$footer_logo_uri      = dzn_theme_logo_uri();
+$footer_configured_logo = dzn_theme_configuration_logo_uri();
+if ( '' !== $footer_configured_logo ) { $footer_logo_uri = $footer_configured_logo; }
 $footer_instagram_uri = get_theme_file_uri( 'assets/images/Insta-gold.webp' );
 $footer_whatsapp_uri  = get_theme_file_uri( 'assets/images/WhatsApp-gold.webp' );
 $footer_email_uri     = get_theme_file_uri( 'assets/images/Mail-gold.webp' );

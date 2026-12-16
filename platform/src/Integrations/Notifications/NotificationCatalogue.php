@@ -27,7 +27,7 @@ require_once __DIR__ . '/../../Core/Support/BrandIdentity.php';
  *   never rendered into a message.
  */
 final class NotificationCatalogue {
-    public const VERSION='2026-12-15';
+    public const VERSION='2026-12-16';
     public const PRIMARY_LOCALE='fa-IR';
     public const SUPPORTED_LOCALES=array('fa-IR','en');
 
@@ -64,6 +64,7 @@ final class NotificationCatalogue {
         'renewal.reminder_due.student'=>array('whatsapp'),
         'renewal.term_lapsed.student'=>array('whatsapp'),
         'booking.cancelled.teacher'=>array('sms'),
+        'booking.coordination.teacher'=>array('sms'),
         'booking.new.teacher'=>array('sms'),
         'reschedule.change.rejected.teacher'=>array('sms'),
         'reschedule.replacement.rejected.teacher'=>array('sms'),
@@ -350,7 +351,7 @@ final class NotificationCatalogue {
     public static function previewVariables(string $eventKey):array{
         $event=self::get($eventKey);
         $examples=array(
-            'name'=>'باران','student'=>'باران','teacher'=>'استاد ندا','course'=>'تار','when'=>'شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰',
+            'name'=>'باران','student'=>'باران','teacher'=>'استاد ندا','instrument'=>'تار','course'=>'تار','when'=>'شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰',
             'timezone'=>'Asia/Tehran','join_url'=>'https://meet.example.invalid/abc-defg-hij','portal_url'=>'https://example.invalid/student-portal/',
             'teacher_portal_url'=>'https://example.invalid/teacher-portal/','claim_url'=>'https://example.invalid/claim/','claim_code'=>'[one-time code]',
             'invitation_code'=>'[one-time code]','payment_url'=>'https://example.invalid/pay/','amount'=>'۲٬۵۰۰٬۰۰۰ تومان','due_date'=>'۱۵ آبان ۱۴۰۵',
@@ -590,6 +591,18 @@ COPY
                 'email'=>array('subject'=>'Delnavazan · student absence notice','body'=>"Hello {{teacher}},\n\n{{student}} reported an absence for the {{course}} session on {{when}} ({{timezone}}).\n\nPlease coordinate with the student and, if you both agree, record the replacement time for this session in the Teacher Portal:\n{{teacher_portal_url}}\n\nThis request also appears under priority tasks in the Teacher Portal.\n\nDelnavazan"),
                 'website'=>array('subject'=>'Student absence notice','body'=>'{{student}} reported an absence for the {{course}} session on {{when}}.'),
                 'sms'=>array('body'=>'Delnavazan: {{student}} reported an absence for {{course}} on {{when}}. Coordinate in the Teacher Portal.'),
+            ),
+        ));
+        $out[]=self::event('booking.coordination.teacher','Intro Request Needs a Teacher','booking','teacher','BookingCoordinationNotificationService','queue',array('email','website','sms'),'operational',true,array('teacher','instrument','course','when','teacher_portal_url'),'booking.coordination.teacher',array(
+            self::PRIMARY_LOCALE=>array(
+                'email'=>array('subject'=>'دلنوازان · درخواست بدون مدرس برای {{instrument}}','body'=>"درود {{teacher}}،\n\nدرخواست کلاس آشنایی «{{course}}» برای ساز {{instrument}} هنوز مدرس ندارد و در صف هماهنگی است.\n\nاگر تدریس {{instrument}} را بر عهده دارید، لطفاً حساب کاربری خود را بررسی کنید و در صورت امکان یکی از زمان‌های پیشنهادی هنرجو را بپذیرید. پذیرش به‌صورت «اولین پاسخ، اولین پذیرش» است؛ هر مدرسی که زودتر تأیید کند، کلاس را بر عهده می‌گیرد.\n\nنخستین زمان پیشنهادی هنرجو: {{when}}\n\nبرای بررسی و پذیرش به پرتال مدرس بروید:\n{{teacher_portal_url}}\n\nبا احترام، دلنوازان"),
+                'website'=>array('subject'=>'درخواست بدون مدرس برای کلاس آشنایی','body'=>'درخواست کلاس آشنایی «{{course}}» برای ساز {{instrument}} هنوز مدرس ندارد. اگر می‌توانید تدریس کنید، حساب کاربری خود را بررسی کنید و در صورت امکان بپذیرید؛ پذیرش به‌صورت اولین پاسخ، اولین پذیرش است. نخستین زمان پیشنهادی: {{when}}'),
+                'sms'=>array('body'=>'دلنوازان: {{instrument}} بدون مدرس؛ {{when}}. پرتال مدرس را ببینید و در صورت امکان بپذیرید؛ اولین پذیرش می‌برد. {{teacher_portal_url}}'),
+            ),
+            'en'=>array(
+                'email'=>array('subject'=>'Delnavazan · intro request needs a Teacher','body'=>"Hello {{teacher}},\n\nAn introductory {{course}} request for {{instrument}} still has no Teacher and needs coordination.\n\nIf you teach {{instrument}}, please check your account and accept one of the student requested times if you are able. Acceptance is first come, first served: the first Teacher who accepts takes the class.\n\nThe student first requested time: {{when}}\n\nReview and accept in the Teacher Portal:\n{{teacher_portal_url}}\n\nDelnavazan"),
+                'website'=>array('subject'=>'Intro request needs a Teacher','body'=>'An introductory {{course}} request for {{instrument}} still has no Teacher. If you can teach it, check your account and accept if you are able; acceptance is first come, first served. First requested time: {{when}}'),
+                'sms'=>array('body'=>'Delnavazan: {{instrument}} has no Teacher; {{when}}. Check portal and accept if able; first acceptance wins. {{teacher_portal_url}}'),
             ),
         ));
         $out[]=self::event('booking.new.teacher','New Booking for Teacher','booking','teacher','BookingTeacherDeliveryService','queue',array('email','website','whatsapp','sms'),'operational',true,array('teacher','course','student','when','teacher_portal_url','response_window','response_deadline'),'booking.new.teacher',array(
@@ -880,6 +893,7 @@ COPY
         if(str_starts_with($key,'booking.cancelled.'))return 'Explains that the introductory booking was cancelled or not accepted, and what the recipient should do next.';
         if(str_starts_with($key,'booking.rescheduled.'))return 'Confirms the new introductory lesson time and directs the recipient to the account for the latest details.';
         if(str_starts_with($key,'booking.referral.'))return 'Tells the operations team that a booking needs a human allocation decision.';
+        if(str_starts_with($key,'booking.coordination.'))return 'Alerts every eligible Teacher for the requested instrument to a request that still has no matched Teacher, so they can review it in their account and accept it first come, first served.';
         if(str_starts_with($key,'booking.escalation.'))return 'Escalates a booking that has stayed unconfirmed beyond the operating threshold.';
         if(str_starts_with($key,'lesson.access.'))return $audience==='teacher'?'Tells the Teacher that their class access is ready and where to join it.':'Provides the authorised class access link and the essential lesson details for joining.';
         if(str_starts_with($key,'lesson.reminder.'))return $audience==='teacher'?'Reminds the Teacher that the class is about to start and where to join it.':'Reminds the student that the class is about to start and where to join it.';

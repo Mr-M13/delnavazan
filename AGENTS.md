@@ -563,7 +563,24 @@ is optional strict parity. Docker is required only for the runtime suites.
   defaulting to the next occurrence of the original weekday and time and returns the request to
   `resolution_state='unresolved'`, and the confirm-booking action runs the same reactivation then
   hands off to `AdministratorBookingMatchService::confirm()` so the normal booking path takes over
-  without any Teacher notification.
+  without any Teacher notification. When a request still needs coordination (an open referral or
+  coordination case with no active offer, confirmation or accepted delivery, and at least one
+  preference outside the T−12h claim window), `BookingCoordinationNotificationService` broadcasts
+  `booking.coordination.teacher` once per request + Teacher to every active, ready, accepting/limited
+  Teacher with effective eligibility for the requested instrument's introductory Course who has not
+  declined that request. The notification opens through the Teacher portal inbox, email and the
+  reviewed SMS.ir template (registry key `teacher_coord_request`, mapped in the catalogue and
+  inventory), tells the Teacher a request is waiting without a matched
+  Teacher, and encourages checking the account and accepting if able on the existing first-come,
+  first-served Teacher claim authority. Broadcasts are scheduled from allocation referrals, opened
+  coordination cases and the referral alert worker; waiting-list/terminal-retired, resolved, erased,
+  offered or confirmed requests are skipped. Idempotency uses the portal dedupe row and the durable
+  per-recipient `OperationalNotificationReceipt::claimForRecipient` lock. That surface is covered by
+  `platform/tests/teacher-intro-opportunity-board-contract.php` (which runs
+  `platform/tests/booking-coordination-notification-unit.php`),
+  `platform/tests/notification-template-readiness-contract.php`,
+  `platform/tests/notification-management-contract.php` and the regenerated
+  `platform/docs/NOTIFICATION-TEMPLATE-INVENTORY.{json,md}`.
 - **Runtime suites:** `platform/runtime/bin/run-<suite>-runtime.sh`. These already drive Docker
   with the CI images `mariadb:11.4`, `wordpress:php8.3-apache` and `wordpress:cli-php8.3`.
   The booking slot conflict suite also proves that two valid reschedules send Calendar revisions

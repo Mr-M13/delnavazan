@@ -35,6 +35,8 @@ final class AdminIntroWhatsAppNotifier {
     /** @return array{state:string,reason?:string} */
     public static function dispatch(int $requestId):array{
         if($requestId<1)return self::skipped('invalid_request');
+        if(class_exists('\Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleCutoverService')
+            &&\Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleCutoverService::legacyGuard(self::EVENT_KEY))return self::skipped('engine_cutover');
         if(!NotificationCatalogue::producesMobileChannel(self::EVENT_KEY,'whatsapp'))return self::skipped('no_producer');
         if(!NotificationChannelPolicy::allows(self::EVENT_KEY,'whatsapp'))return self::skipped('channel_disabled');
         $settings=new IntegrationSettingsService();

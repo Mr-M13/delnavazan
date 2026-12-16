@@ -223,7 +223,7 @@ $contains($migrator, 'dzn_manage_configuration', 'manage capability granted to a
 $contains($migrator, 'dzn_publish_configuration', 'publish capability granted to administrators');
 $assert(str_contains($migrator, 'configurationGrants=array(\'dzn_view_configuration\',\'dzn_manage_configuration\',\'dzn_publish_configuration\')'), 'configuration capabilities declared');
 $assert(str_contains($migrator, "\$configurationRole->remove_cap(\$reserved)") && str_contains($migrator, "foreach(array('dzn_teacher','dzn_student') as \$configurationRoleName)"), 'configuration capabilities removed from teacher/student roles');
-$contains($bootstrap, "DZN_PLATFORM_SCHEMA_VERSION', '65'", 'schema version 65');
+$contains($bootstrap, "DZN_PLATFORM_SCHEMA_VERSION', '66'", 'schema version 65');
 $contains($bootstrap, 'ConfigurationCentreController::register()', 'controller registered');
 $contains($bootstrap, 'ConfigurationRuntime::register()', 'runtime registered');
 $contains($bootstrap, 'ConfigurationCommand::register()', 'WP-CLI registered');

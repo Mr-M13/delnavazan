@@ -21,6 +21,7 @@ $before = static function (string $source, string $first, string $second, string
 
 $finance = $read('src/Admin/Controller/FinanceAdminController.php');
 $studentRead = $read('src/Core/Application/Finance/Read/FinanceAdminRedesignReadService.php');
+$paymentRead = $read('src/Core/Application/Finance/Read/FinanceAdminReadService.php');
 $receipts = $read('src/Core/Application/Finance/Reporting/StudentReceiptsReportService.php');
 $stripeAssessment = $read('src/Core/Application/Finance/Reporting/StripeRefundAssessmentService.php');
 $batch = $read('src/Core/Application/Finance/Statements/TeacherStatementBatchService.php');
@@ -48,16 +49,21 @@ $before($finance, "self::TAB_STATEMENTS => 'Teacher payments'", "self::TAB_LEDGE
 $before($finance, "self::TAB_LEDGER => 'Academy ledger'", "self::TAB_SETTINGS => 'Settings'", 'The Academy ledger must precede Settings');
 
 // Student payments order and confirmed-settlement truth.
-$before($finance, 'renderFinanceSummaryStrip($summary', 'renderAttention($attention', 'Summary must precede payments needing attention');
-$before($finance, 'renderAttention($attention', 'renderActiveStudentPayments($redesign', 'Attention must precede the active-student table');
+$before($finance, 'renderFinanceSummaryStrip($summary', 'renderActiveStudentPayments($redesign', 'Summary must precede the active-student table');
+$assert(!str_contains($finance, 'renderAttention') && !str_contains($finance, 'payments-needing-attention'), 'Payments needing attention must be removed entirely');
 $before($finance, 'renderActiveStudentPayments($redesign', 'renderRecentSettlements($read', 'Active-student table must precede recent settlements');
 $before($finance, 'renderRecentSettlements($read', 'renderInstalmentSchedules($read', 'Recent settlements must precede instalment schedules');
 $before($finance, 'renderInstalmentSchedules($read', 'renderPromotionCodes()', 'Instalments must precede discounts');
 $before($finance, 'renderPromotionCodes()', 'renderRefundWorkspace($read', 'Discounts must precede refunds');
 $before($finance, 'renderRefundWorkspace($read', 'renderIntroPayments($read', 'Refunds must precede introductory payments');
-$contains($finance, array('id="active-student-payments"', 'name="student_q"', 'name="student_sort"', 'student_status', 'student_paged', 'Confirmed paid', 'Outstanding', 'Next due', 'Days', 'Discounts', 'Replacements'), 'Active-student table must be searchable, sortable and show the required columns');
+$contains($finance, array('id="active-student-payments"', 'name="student_q"', 'name="student_sort"', 'student_status', 'student_paged', 'Confirmed paid', 'Outstanding', 'Next due', 'Days', 'Replacements'), 'Active-student table must be searchable, sortable and show the required columns');
+$contains($finance, array('Applied discount:', 'discount_minor', 'discount_label'), 'Applied discounts must render underneath Outstanding only when present');
 $contains($studentRead, array('confirmed_paid_minor', 'commercial_obligation_settlements', 'next_due_at', 'days_until_due', 'replacements_used', 'discount_total_minor', 'offer_uid', 'student_id'), 'Active-student rows must use confirmed settlements and canonical obligation facts');
 $contains($finance, array('student_id', 'offer_uid', 'student-payment-detail', 'Open student profile'), 'A row must open the exact student and obligation context');
+$contains($finance, array('Applied discount:', '$row[\'discount_minor\']', 'discount_label'), 'Applied discounts must appear underneath Outstanding only when a discount exists');
+$contains($finance, array('Manual Payment', 'id="outstanding-payments"', 'Attempts and payment records', 'dzn-finance-line-list', 'refund_student', 'refund_term', 'refund_enrolment', 'Historical discount codes', 'Only actual two-instalment arrangements', 'dzn-finance-pill--soon', 'dzn-finance-pill--urgent', 'dzn-finance-enrolment-block'), 'Payments must render collapsed Manual Payment, grouped checkout records, refund search, active/historical discounts and grouped actual instalment schedules');
+$assert(!str_contains($finance, 'Open Stripe integration'), 'The Open Stripe integration button must be removed from Payments');
+$contains($paymentRead, array('searchableSettlements', 'commercial_term_funding_plans'), 'Manual refund search must resolve student, term and enrolment through canonical funding records');
 $assert(!str_contains($studentRead, 'checkout_sessions session') || !preg_match('/confirmed_paid_minor[^\n]*checkout_sessions/', $studentRead), 'A checkout attempt must never be the confirmed-paid source');
 
 // Receipts report.

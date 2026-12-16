@@ -70,7 +70,23 @@ final class BookingNoMatchWhatsAppWorker {
         foreach($rows as $row){
             $result['examined']++;
             $requestId=(int)$row->booking_request_id;
-            $outcome=$sender!==null?$sender($requestId):self::sendForRequest($requestId);
+            if(class_exists('Delnavazan\\Platform\\Integrations\\Notifications\\Rules\\NotificationRuleCutoverService')
+                && \Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleCutoverService::legacyGuard(self::EVENT_KEY)){
+                // The configurable engine owns this event: publish instead of the legacy WhatsApp leg.
+                try{
+                    $facts=self::requestFacts($requestId);
+                    if($facts!==null){
+                        \Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleEventPublisher::dispatch(
+                            self::EVENT_KEY,'booking_request',$requestId,$facts,'no_match:'.$requestId,false
+                        );
+                    }
+                }catch(\Throwable $error){
+                    do_action('dzn_booking_no_match_failed',$requestId,'publish_failed');
+                }
+                $outcome=array('mark'=>true,'state'=>'engine_cutover');
+            }else{
+                $outcome=$sender!==null?$sender($requestId):self::sendForRequest($requestId);
+            }
             if($outcome['mark']){
                 $updated=$wpdb->update(
                     $p.'booking_request_waiting_entries',
@@ -95,6 +111,10 @@ final class BookingNoMatchWhatsAppWorker {
     private static function sendForRequest(int $requestId):array{
         if($requestId<1)return array('mark'=>false,'state'=>'invalid_request');
         if(!NotificationCatalogue::producesMobileChannel(self::EVENT_KEY,'whatsapp'))return array('mark'=>false,'state'=>'no_producer');
+        if(class_exists('Delnavazan\\Platform\\Integrations\\Notifications\\Rules\\NotificationRuleCutoverService')
+            && \Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleCutoverService::legacyGuard(self::EVENT_KEY)){
+            return array('mark'=>false,'state'=>'engine_cutover');
+        }
         if(!NotificationChannelPolicy::allows(self::EVENT_KEY,'whatsapp'))return array('mark'=>false,'state'=>'channel_disabled');
         $settings=new IntegrationSettingsService();
         if(!(new MetaWhatsAppConfiguration($settings))->ready())return array('mark'=>false,'state'=>'provider_not_configured');
@@ -170,6 +190,42 @@ final class BookingNoMatchWhatsAppWorker {
             'course'=>(string)($row['course']??''),
             'when'=>$when,
             'portal_url'=>$portal,
+        );
+    }
+
+    /** Rule-engine facts for the waiting-list no-match event, or null when the request is gone. */
+    /** @return array<string,mixed>|null */
+    private static function requestFacts(int $requestId):?array{
+        global $wpdb;
+        if(!is_object($wpdb))return null;
+        $p=$wpdb->prefix.'dzn_';
+        if(isset($wpdb->last_error))$wpdb->last_error='';
+        $row=$wpdb->get_row($wpdb->prepare(
+            "SELECT r.student_id,s.full_name,COALESCE(NULLIF(c.name_fa,''),NULLIF(c.name_en,''),'') course,
+                    rt.local_date,rt.local_start_time,rt.timezone
+               FROM {$p}booking_requests r
+               INNER JOIN {$p}booking_request_contact_snapshots s ON s.booking_request_id=r.id AND s.snapshot_sequence=1
+               INNER JOIN {$p}booking_request_requested_times rt ON rt.booking_request_id=r.id AND rt.sequence_number=1
+               LEFT JOIN {$p}courses c ON c.id=r.selected_intro_course_id
+              WHERE r.id=%d AND r.privacy_erased_at IS NULL LIMIT 1",
+            $requestId
+        ),ARRAY_A);
+        if(!is_array($row))return null;
+        $when=trim((string)($row['local_date']??'').' '.substr(trim((string)($row['local_start_time']??'')),0,5));
+        $requestedAt='';
+        if(class_exists('Delnavazan\\Platform\\Core\\Application\\NotificationSupport')){
+            $requestedAt=(string)(\Delnavazan\Platform\Core\Application\NotificationSupport::localToUtc(
+                trim((string)($row['timezone']??''))===''?'UTC':(string)$row['timezone'],
+                (string)($row['local_date']??''),(string)($row['local_start_time']??'')
+            )??'');
+        }
+        return array(
+            'student_id'=>(int)$row['student_id'],
+            'requested_at'=>$requestedAt,
+            'course'=>(string)($row['course']??''),
+            'name'=>(string)($row['full_name']??''),
+            'when'=>$when,
+            'portal_url'=>function_exists('home_url')?home_url('/student-portal/'):'',
         );
     }
 }

@@ -77,6 +77,12 @@ final class RenewalAutomationWorker {
                 $result['examined']++;
                 $cycleId=(int)($row->cycle_id??0);
                 try{
+                    if(class_exists('\Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleCutoverService')
+                        &&\Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleCutoverService::legacyGuard($eventKey)){
+                        self::publishRuleEvent($eventKey,$cycleId);
+                        $result['queued']++;
+                        continue;
+                    }
                     $outcome=$service->dispatch($eventKey,$cycleId);
                     if(!empty($outcome['produced']))$result['queued']++;
                     else $result['skipped']++;
@@ -101,6 +107,26 @@ final class RenewalAutomationWorker {
         };
         if($sql===null)return null;
         return $wpdb->get_results($wpdb->prepare($sql,$lower,$upper,self::BATCH));
+    }
+
+    /** Rule-engine publication for one clock-driven renewal notice; fail-soft. */
+    private static function publishRuleEvent(string $eventKey,int $cycleId):void{
+        try{
+            $row=RenewalAutomationNotificationService::resolveSubject($eventKey,$cycleId);
+            if(!is_array($row)||(int)($row['student_id']??0)<1)return;
+            \Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleEventPublisher::dispatch(
+                $eventKey,'renewal_cycle',$cycleId,
+                array(
+                    'student_id'=>(int)$row['student_id'],
+                    'course'=>(string)($row['course_name']??''),
+                    'name'=>(string)($row['student_name']??''),
+                    'amount'=>(int)($row['amount_minor']??0),
+                    'due_at'=>(string)($row['guarantee_deadline_at']??''),
+                    'portal_url'=>function_exists('home_url')?home_url('/student-portal/'):'',
+                ),
+                'renewal_automation:'.$cycleId.':'.$eventKey
+            );
+        }catch(\Throwable $error){}
     }
 
     private static function schedulingEnabled():bool{

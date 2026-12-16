@@ -29,6 +29,7 @@ foreach (array(
     'dzn_notification_recover_leases', 'dzn_notification_disable_blocked_mobile',
     'dzn_notification_enable_ready_mobile',
     'dzn_notification_approve_draft', 'dzn_notification_revoke_approval',
+    'dzn_notification_test_save', 'dzn_notification_test', 'dzn_notification_test_retry',
 ) as $action) {
     $fail('registered action ' . $action, str_contains($controller, "admin_post_" . $action));}
 $fail('editing uses the canonical template capability', str_contains($controller, "CAP_EDIT='dzn_manage_notification_templates'"));
@@ -44,6 +45,18 @@ $fail('no eval or request superglobal', !str_contains($controller, 'eval(') && !
 $fail('no unfiltered HTML authority', !str_contains($controller, 'unfiltered_html'));
 $fail('output is escaped', str_contains($controller, 'esc_html(') && str_contains($controller, 'esc_attr(') && str_contains($controller, 'esc_url('));
 $fail('the retired safe inbox test is removed', !str_contains($controller, 'dzn_notification_inbox_test') && !str_contains($controller, 'system.inbox_check.admin') && !str_contains($controller, 'PortalNotificationRecorder'));
+$fail('notifications are grouped by recipient Student, Teacher and Admin', str_contains($controller, 'grouped by recipient: Student, Teacher and Admin') && str_contains($controller, "'student'=>'Student','teacher'=>'Teacher','admin'=>'Admin'") && str_contains($controller, 'dzn-notif-recipient') && !str_contains($controller, 'grouped by task'));
+$fail('external channel test controls are capability and nonce gated', str_contains($controller, 'private static function renderTestPanel') && str_contains($controller, "array('email'=>'Email','sms'=>'SMS','whatsapp'=>'WhatsApp')") && str_contains($controller, 'dzn_notification_test_save') && str_contains($controller, 'dzn_notification_test_retry') && str_contains($controller, "check_admin_referer('dzn_notification_test')") && str_contains($controller, "check_admin_referer('dzn_notification_test_save')") && str_contains($controller, "check_admin_referer('dzn_notification_test_retry')") && substr_count($controller, 'self::authorizeEdit();') >= 4);
+$testServicePath = $root . '/src/Integrations/Notifications/NotificationTestDeliveryService.php';
+$testService = is_file($testServicePath) ? (string) file_get_contents($testServicePath) : '';
+$fail('test destinations default to the approved operator contacts', str_contains($testService, "DEFAULT_EMAIL='hamed.moqadasi@yahoo.com'") && str_contains($testService, "DEFAULT_PHONE='+61481122452'") && str_contains($testService, 'saveDestinations(') && str_contains($testService, 'OPTION_DESTINATIONS'));
+$fail('test notifications use production provider composition, not test-only senders', $testService !== '' && str_contains($testService, 'NotificationProviderBindings::bindings') && str_contains($testService, 'WordPressEmailTransport') && str_contains($testService, 'MetaWhatsAppAdapter') && str_contains($testService, 'sendEventOnce') && str_contains($testService, 'NotificationCopyResolver') && !str_contains($testService, 'sendTest(') && !str_contains($testService, 'wp_mail('));
+$fail('test failures and retries are recorded explicitly', str_contains($testService, "status='handed_off'") && str_contains($testService, "status='uncertain'") && str_contains($testService, "status='failed'") && str_contains($testService, 'function retry(') && str_contains($testService, "'retry_of'=>") && str_contains($testService, "mailbox delivery is not confirmed"));
+$mailSettings = (string) file_get_contents($root . '/src/Integrations/WordPressMailSettings.php');
+$rendererSource = (string) file_get_contents($root . '/src/Integrations/Notifications/DelnavazanEmailRenderer.php');
+$fail('email transport binding is available when WordPress mail is ready', str_contains($mailSettings, "\$s->ready('email')"));
+$fail('production email carries standard deliverability headers', str_contains($rendererSource, "Reply-To: ") && str_contains($rendererSource, "Auto-Submitted: auto-generated") && str_contains($rendererSource, "X-Auto-Response-Suppress: All"));
+$fail('the retired Intro Payment Captured After Closure event is removed from the catalogue', !str_contains($catalogue, 'booking.payment_unreconciled.admin') && !str_contains($catalogue, 'Intro Payment Captured After Closure'));
 
 /* 1b. The preview regression is fixed at the call site, not hidden behind a suppression. */
 $fail('preview passes the locale into the primary action helper', str_contains($library, '$this->ctaFor($eventKey,$body,$variables,(string)(NotificationCatalogue::get($eventKey)[\'audience\']??\'student\'),$locale)'));

@@ -24,22 +24,24 @@ final class GoogleWorkspaceClassroomRule {
      *   those app-created spaces. It does not grant member management on Calendar-created spaces.
      * - meetings.space.settings: patch access/recording configuration on the created space.
      * - meetings.space.readonly: read conference records, participants and recordings.
-     * - drive.readonly: verify the generated recording and stream it to an authorized Delnavazan user.
+     * - drive: verify, rename and retain recordings, archive them to Mbox, and remove the original
+     *   only after verified archive integrity. The organizer account owns every recording.
      * - openid email: verify that the authorized account is exactly the configured organizer.
      *
-     * `drive.readonly` is deliberately read-only. Workspace sharing policy must prevent public
-     * Drive links; Delnavazan verifies and alerts, it never rewrites the recording's sharing.
+     * `drive` is required for the retention pipeline (rename, delete after verified Mbox archive).
+     * Workspace sharing policy must still prevent public Drive links; the platform verifies and alerts
+     * on sharing and never widens access.
      */
     public const SCOPES=array(
         'https://www.googleapis.com/auth/calendar.events',
         'https://www.googleapis.com/auth/meetings.space.created',
         'https://www.googleapis.com/auth/meetings.space.settings',
         'https://www.googleapis.com/auth/meetings.space.readonly',
-        'https://www.googleapis.com/auth/drive.readonly',
+        'https://www.googleapis.com/auth/drive',
         'openid',
         'email',
     );
-    public const SCOPE_SNAPSHOT='https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/meetings.space.created https://www.googleapis.com/auth/meetings.space.settings https://www.googleapis.com/auth/meetings.space.readonly https://www.googleapis.com/auth/drive.readonly openid email';
+    public const SCOPE_SNAPSHOT='https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/meetings.space.created https://www.googleapis.com/auth/meetings.space.settings https://www.googleapis.com/auth/meetings.space.readonly https://www.googleapis.com/auth/drive openid email';
 
     /**
      * Google normalises OpenID Connect shorthand scopes when it returns the grant.

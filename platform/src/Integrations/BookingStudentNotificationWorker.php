@@ -20,6 +20,19 @@ final class BookingStudentNotificationWorker {
     public const HOOK='dzn_booking_student_notification_dispatch';
     private const MAX_ATTEMPTS=3;
     private const LEASE_SECONDS=600;
+
+    /** The catalogue event key a durable row maps to, or null for retired kinds (callers handle those first). */
+    public static function eventKeyFor(object $row):string{
+        $kind=(string)$row->notification_kind;
+        $eventKey='booking.'.$kind.'.student';
+        if($kind==='requested_teacher')$eventKey='booking.new.teacher';
+        if($kind==='cancelled_teacher')$eventKey='booking.cancelled.teacher';
+        if($kind==='rescheduled')$eventKey='booking.rescheduled.student';
+        if($kind==='intro_reminder')$eventKey='booking.intro_reminder.student';
+        if($kind==='post_intro_invitation'||$kind==='post_intro_reminder')$eventKey='post_intro.invitation.student';
+        if($kind===PostIntroSurveyWorker::NOTIFICATION_KIND)$eventKey=PostIntroSurveyWorker::EVENT_KEY;
+        return $eventKey;
+    }
     public static function register():void{add_action(self::HOOK,array(__CLASS__,'run'));add_action('init',array(__CLASS__,'ensureScheduled'));}
     public static function ensureScheduled():void{if(!wp_next_scheduled(self::HOOK))wp_schedule_event(time()+90,'dzn_two_minutes',self::HOOK);}
     public static function run():void{$repository=new BookingTeacherResponseRepository();foreach($repository->queuedNotifications(10)as $row){try{self::dispatch((int)$row->id,$repository);}catch(\Throwable $error){do_action('dzn_booking_student_notification_failed',(int)$row->id,get_class($error));}}}
@@ -48,6 +61,14 @@ final class BookingStudentNotificationWorker {
                 $repository->commit();
                 return array('notification_id'=>$notificationId,'state'=>'failed','recipient_delivery_confirmed'=>false);
             }
+            // Cutover: when the configurable rule engine owns this event the legacy producer stands
+            // down without consuming the lease, so a later rollback can resume the same durable row.
+            if(class_exists('Delnavazan\\Platform\\Integrations\\Notifications\\Rules\\NotificationRuleCutoverService')
+                && \Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleCutoverService::legacyGuard(self::eventKeyFor($row))){
+                $repository->updateNotification($notificationId,$state,array('state'=>'cancelled','next_attempt_at'=>null,'lease_token_digest'=>null,'lease_expires_at'=>null,'last_error_code'=>'engine_cutover','updated_at'=>$now));
+                $repository->commit();
+                return array('notification_id'=>$notificationId,'state'=>'cancelled','recipient_delivery_confirmed'=>false);
+            }
             if(!is_email(self::recipientEmail($row))){$repository->updateNotification($notificationId,$state,array('state'=>'failed','attempt_count'=>(int)$row->attempt_count+1,'next_attempt_at'=>null,'lease_token_digest'=>null,'lease_expires_at'=>null,'last_error_code'=>'contact_unusable','updated_at'=>$now));$repository->commit();return array('notification_id'=>$notificationId,'state'=>'failed','recipient_delivery_confirmed'=>false);}
             if($stale&&(int)$row->attempt_count>=self::MAX_ATTEMPTS){$repository->updateNotification($notificationId,'sending',array('state'=>'failed','next_attempt_at'=>null,'lease_token_digest'=>null,'lease_expires_at'=>null,'last_error_code'=>'handoff_outcome_unknown','updated_at'=>$now),(string)$row->lease_token_digest);$repository->commit();return array('notification_id'=>$notificationId,'state'=>'failed','recipient_delivery_confirmed'=>false);}
             $lease=bin2hex(random_bytes(32));$leaseDigest=hash('sha256',$lease);$attempt=(int)$row->attempt_count+1;
@@ -58,13 +79,7 @@ final class BookingStudentNotificationWorker {
         $accepted=false;
         try{
             [$subject,$body,$variables]=self::message($row);
-            $eventKey='booking.'.(string)$row->notification_kind.'.student';
-            if((string)$row->notification_kind==='requested_teacher')$eventKey='booking.new.teacher';
-            if((string)$row->notification_kind==='cancelled_teacher')$eventKey='booking.cancelled.teacher';
-            if((string)$row->notification_kind==='rescheduled')$eventKey='booking.rescheduled.student';
-            if((string)$row->notification_kind==='intro_reminder')$eventKey='booking.intro_reminder.student';
-            if((string)$row->notification_kind==='post_intro_invitation'||(string)$row->notification_kind==='post_intro_reminder')$eventKey='post_intro.invitation.student';
-            if((string)$row->notification_kind===PostIntroSurveyWorker::NOTIFICATION_KIND)$eventKey=PostIntroSurveyWorker::EVENT_KEY;
+            $eventKey=self::eventKeyFor($row);
             $copy=array('subject'=>$subject,'body'=>$body);
             if(class_exists(NotificationCopyResolver::class)){
                 $copy=NotificationCopyResolver::email($eventKey,NotificationCatalogue::PRIMARY_LOCALE,$variables,$copy);

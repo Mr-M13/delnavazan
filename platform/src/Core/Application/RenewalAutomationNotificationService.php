@@ -146,6 +146,8 @@ final class RenewalAutomationNotificationService {
     public function dispatch(string $eventKey,int $subjectId):array{
         if($subjectId<1)return self::skipped('invalid_subject');
         if(!self::knownEvent($eventKey))return self::skipped('unknown_event');
+        if(class_exists('\Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleCutoverService')
+            &&\Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleCutoverService::legacyGuard($eventKey))return self::skipped('engine_cutover');
         $row=($this->resolve)($eventKey,$subjectId);
         if(!is_array($row))return self::skipped('recipient_unresolved');
         $recipientId=(int)($row['student_id']??0);

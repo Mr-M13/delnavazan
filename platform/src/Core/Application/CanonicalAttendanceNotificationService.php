@@ -20,6 +20,8 @@ final class CanonicalAttendanceNotificationService {
     public function notifyTeacher(int $lessonId,int $scheduleVersionId,string $claimKind):bool{
         if($lessonId<1||$scheduleVersionId<1)return false;
         if($claimKind==='attendance_claim')return true; // Missed Class Claim notice retired; portal task remains.
+        if(class_exists('\Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleCutoverService')
+            &&\Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleCutoverService::legacyGuard('attendance.absence_reported.teacher'))return true;
         $row=self::claimRow($lessonId,$scheduleVersionId);
         if(!$row)return false;
         $email=(string)apply_filters('dzn_attendance_notification_recipient',(string)($row->email??''),$lessonId,$scheduleVersionId);
@@ -68,6 +70,8 @@ final class CanonicalAttendanceNotificationService {
      */
     public function notifyAdministrator(int $lessonId,int $scheduleVersionId,string $claimKind,string $reasonCode,bool $excess=false):bool{
         if($lessonId<1||$scheduleVersionId<1)return false;
+        if(class_exists('\Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleCutoverService')
+            &&\Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleCutoverService::legacyGuard('attendance.absence_reported.admin'))return false;
         $row=self::claimRow($lessonId,$scheduleVersionId);
         if(!$row)return false;
         $reviewUrl=admin_url('admin.php?page=dzn-attendance-review');

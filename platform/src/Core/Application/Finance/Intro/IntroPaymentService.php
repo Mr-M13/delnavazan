@@ -5,7 +5,6 @@ use Delnavazan\Platform\Core\Application\BookingAllocationService;
 use Delnavazan\Platform\Core\Application\ExceptionService;
 use Delnavazan\Platform\Core\Application\PaymentProvenance;
 use Delnavazan\Platform\Core\Application\PaymentExecution\PaymentExecutionIdempotency;
-use Delnavazan\Platform\Core\Application\PortalNotificationRecorder;
 use Delnavazan\Platform\Core\Infrastructure\Repository\BookingAllocationRepository;
 use Delnavazan\Platform\Core\Infrastructure\Repository\IntroPaymentRepository;
 use Delnavazan\Platform\Core\Support\Identifier;
@@ -196,7 +195,6 @@ final class IntroPaymentService {
         $now = gmdate('Y-m-d H:i:s');
         $actor = max(0, (int) get_current_user_id());
         $dispatch = null;
-        $unreconciled = null;
         $this->repository->begin();
         try {
             $obligation = $this->repository->obligationByReference($digest, true);
@@ -208,12 +206,8 @@ final class IntroPaymentService {
                 $retryDispatch = ($kind === 'payment_succeeded' && (string) $existing->result_state === 'accepted' && (string) $obligation->state === self::STATE_PAID) ? (int) $obligation->confirmation_id : null;
                 $this->repository->commit();
                 if ($retryDispatch !== null) $this->confirmPaidBooking($retryDispatch);
-                // A webhook retry is the only recovery path for a rejected settlement.
-                // Re-emit the finance alert idempotently so a transient portal write
-                // failure does not hide the captured payment.
-                if ($kind === 'payment_succeeded' && (string) $existing->result_state === 'rejected' && (string) $existing->reason_code === 'intro_payment_state_conflict') {
-                    $this->notifyUnreconciledPayment($obligation);
-                }
+                // A webhook retry re-records the fingerprinted operational exception so a
+                // transient exception-write failure cannot hide the captured payment.
                 if ((string) $existing->result_state === 'rejected') {
                     $this->recordRejectedProviderEvent($obligation, $kind, (string) $existing->reason_code, $existing->amount_minor === null ? null : (int) $existing->amount_minor, $existing->currency === null ? null : (string) $existing->currency);
                 }
@@ -239,8 +233,8 @@ final class IntroPaymentService {
             if ($reason === null && $kind === 'payment_succeeded' && in_array((string) $obligation->state, array(self::STATE_REFUNDED, self::STATE_CANCELLED, self::STATE_EXPIRED), true)) {
                 $reason = 'intro_payment_state_conflict';
                 // The money is captured but the obligation is closed: the event is
-                // rejected, so no booking moves. Finance must reconcile it.
-                $unreconciled = $obligation;
+                // rejected, so no booking moves. The operational exception recorded
+                // below is the finance-visible authority for reconciliation.
             } elseif ($reason === null && $kind === 'refund_recorded' && !in_array((string) $obligation->state, array(self::STATE_PAID, self::STATE_REFUNDED), true)) {
                 $reason = 'intro_payment_state_conflict';
             } elseif ($reason === null && $kind === 'payment_failed' && in_array((string) $obligation->state, array(self::STATE_PAID, self::STATE_REFUNDED, self::STATE_CANCELLED, self::STATE_EXPIRED), true)) {
@@ -309,7 +303,6 @@ final class IntroPaymentService {
             throw $error;
         }
         if ($dispatch !== null) $this->confirmPaidBooking($dispatch);
-        if ($unreconciled !== null) $this->notifyUnreconciledPayment($unreconciled);
         // Every rejected event is preserved as an operational exception: an accepted-looking
         // webhook that moved nothing must never be invisible to finance.
         if ($resultState === 'rejected') $this->recordRejectedProviderEvent($obligation, $kind, (string) $reason, $amount, $currency);
@@ -699,21 +692,6 @@ final class IntroPaymentService {
         } catch (\Throwable $error) {
             // A concurrent worker may have written the same idempotent audit row.
             if (!$this->repository->auditByDigest($digest)) throw $error;
-        }
-    }
-
-    /**
-     * A verified payment landed after the obligation closed; the event is rejected
-     * and no booking moves. Record a durable admin inbox alert so finance can
-     * reconcile the captured amount instead of relying on the rejected event row.
-     */
-    private function notifyUnreconciledPayment(object $obligation): void {
-        if (!class_exists(PortalNotificationRecorder::class)) return;
-        $link = function_exists('admin_url') ? admin_url('admin.php?page=dzn-booking-requests&request_id=' . (int) $obligation->booking_request_id) : null;
-        try {
-            PortalNotificationRecorder::admin('booking.payment_unreconciled.admin', 'intro_payment_unreconciled', (int) $obligation->id, array('reference' => (string) $obligation->reference_code), $link);
-        } catch (\Throwable $error) {
-            if (function_exists('do_action')) do_action('dzn_intro_payment_unreconciled_notification_failed', (int) $obligation->id, get_class($error));
         }
     }
 

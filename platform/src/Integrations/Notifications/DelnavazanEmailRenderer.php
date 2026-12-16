@@ -136,6 +136,14 @@ final class DelnavazanEmailRenderer {
     public static function sendRendered(string $to, array $rendered, array $headers = array()): bool {
         if (!function_exists('wp_mail')) return false;
         $headers = array_values(array_filter($headers, static fn(string $header): bool => stripos($header, 'Content-Type:') !== 0));
+        $names = array();
+        foreach ($headers as $header) {
+            $name = strtolower(trim((string) strtok((string) $header, ':')));
+            if ($name !== '') $names[$name] = true;
+        }
+        if (!isset($names['reply-to'])) $headers[] = 'Reply-To: ' . BrandIdentity::SUPPORT_EMAIL;
+        if (!isset($names['auto-submitted'])) $headers[] = 'Auto-Submitted: auto-generated';
+        if (!isset($names['x-auto-response-suppress'])) $headers[] = 'X-Auto-Response-Suppress: All';
         $headers[] = 'Content-Type: text/html; charset=UTF-8';
         $alternative = (string) ($rendered['text'] ?? '');
         $hook = static function ($mailer) use ($alternative): void {

@@ -97,16 +97,37 @@ handoff and documentation.
 `PR runtime gate` PR run. It re-classifies the PR diff with the default-branch classifier,
 requires `RCA-2`, requires every required status check to be `completed/success` for the exact
 PR head SHA, requires the PR to be up-to-date against current `main`, and blocks while the
-latest completed scheduled comprehensive regression is not successful. It then enables GitHub
-auto-merge with `--auto --merge --match-head-commit <head>`; it never force-merges or bypasses
-branch protection.
+latest completed scheduled comprehensive regression is not successful. It then merges with the
+normal GitHub merge (`--merge --match-head-commit <head>`); it never force-merges, requests an
+administrator bypass, or bypasses branch protection. Because pushes created by `GITHUB_TOKEN`
+do not trigger `push` workflows, after verifying the merge commit and its first-parent history it
+dispatches the canonical `PR runtime gate` on `main` with the verified pre-merge first-parent
+`base_sha`. The gate accepts that input only on `refs/heads/main` and only when `base_sha` is a
+prior first-parent main ancestor; any other dispatch fails closed as RCA-3. Normal user-token
+merges continue to use the normal `push` gate event.
 
 `rca-auto-deploy.yml` runs on the trusted default branch after a successful `PR runtime gate`
-push run for `main`. It requires the merged commit to be current `origin/main`, re-classifies
-the merged diff with the trusted classifier, requires `RCA-2`, runs
-`deployment/qa/validated-commit-gate.sh` for the exact SHA, refuses if a production deployment
-is already queued or running, and dispatches the canonical `deploy-production.yml` workflow
-for the exact SHA. It never runs deploy scripts directly.
+run for `main` (a `push` run or a verified post-merge `workflow_dispatch` run). It verifies the
+triggering run's canonical workflow path, event, main branch, exact SHA and success, requires the
+merged commit to be current `origin/main` (a concurrent main advance fails closed rather than
+silently skipping post-merge validation), validates the classification artifact and its base as
+a first-parent ancestor of the exact commit, and establishes the last successfully deployed
+production baseline from canonical `deploy-production.yml` history. The latest completed
+production deployment must be successful, the artifact base must descend from that deployed
+baseline, and the trusted classifier must classify the complete range from the last deployed
+production commit to the exact head as `RCA-2`. This prevents a later low-risk merge from
+auto-deploying an earlier unvalidated core commit that happens to sit before its merge base
+(any core change since the last production deployment blocks fast-track until a reviewed
+deployment). It then runs `deployment/qa/validated-commit-gate.sh` for the exact SHA (which
+proves a canonical main `push` or `workflow_dispatch` `PR runtime gate` success for that SHA;
+baseline and artifact provenance are verified by auto-deploy), refuses if a production deployment
+is already queued or running, and dispatches the canonical `deploy-production.yml` workflow for
+the exact SHA. It never runs deploy scripts directly.
+
+`rca-guard.yml` uses `pull_request_target`, which GitHub restricts on public repositories by
+default. Repository Actions policy `RCA trusted guard pull_request_target only` (id 34093) allows
+that event only for `.github/workflows/rca-guard.yml`; it does not grant any extra workflow
+permissions.
 
 ## Scheduled comprehensive regression
 

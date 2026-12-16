@@ -109,14 +109,16 @@ These controls live in repository settings, so they hold even when a session mis
 - **Ruleset `Protect main`** (active): blocks deletion and non-fast-forward pushes, requires a pull
   request, requires the mandatory status checks (`PHP source contracts`, `Stripe runtime E2E`,
   `Post-intro runtime lifecycle`, `OAuth scope MariaDB regression`, `Booking stress runtime and
-  fairness`, and, once the trusted guard workflow exists on main and the owner has enabled it in the
-  ruleset, `RCA trusted guard`) on a strict up-to-date head, and requires review threads to be
+  fairness`, and `RCA trusted guard`) on a strict up-to-date head, and requires review threads to be
   resolved. `RCA trusted guard` is emitted by the trusted `pull_request_target` workflow
   `.github/workflows/rca-guard.yml`, which checks out only the base commit and classifies the PR diff
   with the base-branch classifier; it prevents a PR from downgrading its own risk by editing the
-  classifier or required workflow. Approval and code-owner requirements are off: the repository has
-  one write identity, so an approval gate could only be satisfied through an administrator bypass,
-  which enforces nothing. The review record is the PR self-review instead.
+  classifier or required workflow. GitHub restricts `pull_request_target` on public repositories by
+  default; repository Actions policy `RCA trusted guard pull_request_target only` (id 34093) allows
+  exactly that event only for `.github/workflows/rca-guard.yml`. Approval and code-owner
+  requirements are off: the repository has one write identity, so an approval gate could only be
+  satisfied through an administrator bypass, which enforces nothing. The review record is the PR
+  self-review instead.
 - **`production` environment**: deploys are restricted to `main` by an explicit branch policy, and
   administrators cannot bypass the environment. Required reviewers are off for the same reason as
   above; the dispatched SHA and the deployment record are the release evidence.
@@ -182,11 +184,17 @@ The full operating model is in `docs/engineering/RCA-RAPID-CHANGE-ARCHITECTURE.m
 - **Trusted acceleration workflows:** `.github/workflows/rca-guard.yml` (trusted
   `pull_request_target` base-only classifier guard), `.github/workflows/rca-auto-merge.yml`
   (default-branch `workflow_run` verification of exact-head required checks + scheduled regression
-  health, then GitHub auto-merge only for RCA-2), `.github/workflows/rca-auto-deploy.yml`
-  (default-branch `workflow_run` verified-commit gate + RCA-2 reclassification + no concurrent
-  deploy check, then dispatch of canonical `deploy-production.yml`), and
-  `.github/workflows/scheduled-regression.yml` (weekly Monday 03:00 UTC full RCA-3 regression with
-  durable report artifact and maintainer failure issue; blocks fast-track while unresolved).
+  health, normal GitHub merge for RCA-2 only, then dispatch of the canonical post-merge
+  `PR runtime gate` on `main` with the verified pre-merge first-parent `base_sha` because
+  `GITHUB_TOKEN` pushes do not trigger push workflows), `.github/workflows/rca-auto-deploy.yml`
+  (default-branch `workflow_run` for a main push or verified post-merge `workflow_dispatch` gate
+  run: full range artifact validation + first-parent provenance + RCA-2 reclassification +
+  validated-commit gate + no concurrent deploy check, then dispatch of canonical
+  `deploy-production.yml`), and `.github/workflows/scheduled-regression.yml` (weekly Monday 03:00
+  UTC full RCA-3 regression with durable report artifact and maintainer failure issue; blocks
+  fast-track while unresolved). A workflow_dispatch `base_sha` is accepted only on
+  `refs/heads/main` and only for a prior first-parent main commit; any other dispatch fails closed
+  as RCA-3.
 - **Deployment reliability:** production deploys use the host lock, database-compatibility
   snapshot, cache flush, append-only deployment history, immutable release artifact, previous
   release backup, guarded automatic application rollback only when the database is proven

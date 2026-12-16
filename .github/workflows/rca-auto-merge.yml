@@ -2,8 +2,11 @@ name: RCA auto-merge
 
 # Trusted default-branch workflow. It never checks out or executes PR code;
 # it re-classifies the PR diff with the default-branch classifier and only
-# enables GitHub auto-merge for valid RCA-2 presentation-only PRs after every
-# required check is green for the exact head SHA.
+# merges valid RCA-2 presentation-only PRs through the normal GitHub merge
+# after every required check is green for the exact head SHA. Pushes created
+# by GITHUB_TOKEN do not trigger push workflows, so after the merge it
+# dispatches the canonical post-merge PR runtime gate on main with the
+# verified pre-merge first-parent base for trusted classification.
 on:
   workflow_run:
     workflows: ["PR runtime gate"]
@@ -12,7 +15,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
-  actions: read
+  actions: write
   checks: read
 
 concurrency:
@@ -174,8 +177,9 @@ jobs:
           echo "eligible=true" >> "$GITHUB_OUTPUT"
           echo "pr=$pr" >> "$GITHUB_OUTPUT"
           echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
+          echo "base_sha=$base_sha" >> "$GITHUB_OUTPUT"
 
-      - name: Enable GitHub auto-merge for exact head SHA
+      - name: Merge RCA-2 PR through normal GitHub merge
         if: steps.evaluate.outputs.eligible == 'true'
         shell: bash
         env:
@@ -183,16 +187,40 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ steps.evaluate.outputs.pr }}
           HEAD_SHA: ${{ steps.evaluate.outputs.head_sha }}
+          BASE_SHA: ${{ steps.evaluate.outputs.base_sha }}
         run: |
           set -Eeuo pipefail
-          # GitHub will merge only after all branch-protection requirements are
-          # satisfied for this exact head SHA; never force or bypass checks.
-          gh pr merge "$PR" --repo "$REPO" --auto --merge --match-head-commit "$HEAD_SHA"
+          # Normal merge only; GitHub enforces every branch-protection
+          # requirement for this exact head SHA. Never force or bypass checks.
+          gh pr merge "$PR" --repo "$REPO" --merge --match-head-commit "$HEAD_SHA"
+          merged_sha="$(gh pr view "$PR" --repo "$REPO" --json state,mergeCommit \
+            --jq 'if .state == "MERGED" then (.mergeCommit.oid // "") else "" end')"
+          [[ "$merged_sha" =~ ^[0-9a-f]{40}$ ]] || { echo 'PR merge did not produce a full merge commit SHA; fail closed.'; exit 1; }
+          git fetch --no-tags origin main
+          current_main="$(git rev-parse origin/main)"
+          if [[ "$current_main" != "$merged_sha" ]]; then
+            echo "origin/main is $current_main, not merged $merged_sha; post-merge validation cannot be bound to the merged commit. Fail closed so maintainers can validate the superseded merge explicitly." >&2
+            exit 1
+          fi
+          git cat-file -e "$merged_sha^{commit}" 2>/dev/null || { echo 'Merged commit unavailable locally; fail closed.'; exit 1; }
+          git rev-list --first-parent "$merged_sha" > "$RUNNER_TEMP/merged-first-parent.txt"
+          if ! grep -Fqx "$BASE_SHA" "$RUNNER_TEMP/merged-first-parent.txt"; then
+            echo "Merged commit $merged_sha does not descend from verified pre-merge base $BASE_SHA on first-parent main history; fail closed."
+            exit 1
+          fi
+          # GITHUB_TOKEN-created pushes do not trigger push workflows, so
+          # explicitly dispatch the canonical post-merge validation gate on
+          # main for this exact merged commit. The gate verifies BASE_SHA is a
+          # first-parent ancestor before classifying the full base..head range.
+          gh workflow run pr-runtime-gate.yml --repo "$REPO" --ref main -f base_sha="$BASE_SHA"
           {
-            echo '## RCA auto-merge enabled'
+            echo '## RCA auto-merge completed with post-merge validation dispatched'
             echo ''
             echo "- PR: #$PR"
             echo "- Head SHA: \`$HEAD_SHA\`"
+            echo "- Merge commit: \`$merged_sha\`"
+            echo "- Pre-merge main base: \`$BASE_SHA\`"
             echo "- Classification: RCA-2 (trusted default-branch classifier)"
-            echo "- Required checks verified green for exact head SHA; GitHub will enforce strict up-to-date and all protections before merge."
+            echo "- Required checks verified green for exact head SHA; merged through normal GitHub merge protections."
+            echo '- Post-merge PR runtime gate dispatched on main for exact merged SHA.'
           } >> "$GITHUB_STEP_SUMMARY"

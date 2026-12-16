@@ -1,6 +1,8 @@
 <?php
 require_once dirname(__DIR__).'/src/Core/Application/NotificationCopyPort.php';
 require_once dirname(__DIR__).'/src/Core/Application/NotificationSupport.php';
+require_once dirname(__DIR__).'/src/Integrations/Notifications/NotificationTemplateValidationException.php';
+require_once dirname(__DIR__).'/src/Integrations/Notifications/NotificationButtons.php';
 require_once dirname(__DIR__).'/src/Integrations/Notifications/ConfiguredNotificationCopy.php';
 use Delnavazan\Platform\Integrations\Notifications\ConfiguredNotificationCopy;
 function wp_salt($scheme='auth'){return 'test-salt';}

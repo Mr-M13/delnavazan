@@ -40,6 +40,7 @@ namespace {
     require_once dirname(__DIR__) . '/src/Integrations/Notifications/MetaWhatsAppTemplateRegistry.php';
     require_once dirname(__DIR__) . '/src/Integrations/Notifications/NotificationCatalogue.php';
     require_once dirname(__DIR__) . '/src/Integrations/Notifications/NotificationTemplateSanitizer.php';
+    require_once dirname(__DIR__) . '/src/Integrations/Notifications/NotificationButtons.php';
     require_once dirname(__DIR__) . '/src/Integrations/Notifications/NotificationTemplateValidationException.php';
     require_once dirname(__DIR__) . '/src/Integrations/Notifications/NotificationTemplateLibrary.php';
     require_once dirname(__DIR__) . '/src/Integrations/Notifications/DelnavazanEmailRenderer.php';
@@ -75,11 +76,11 @@ namespace {
     $fail('WhatsApp preview was exercised', isset($channelsSeen['whatsapp']));
     $fail('SMS preview was exercised', isset($channelsSeen['sms']));
 
-    // The confirmation email has a portal URL, so it must render the locale-aware primary action.
+    // The confirmation pilot uses its authored Persian label and the synthetic portal destination.
     $confirmed = NotificationCatalogue::defaultCopy('booking.confirmed.student', 'email', 'fa-IR');
     $emailPreview = $library->preview('booking.confirmed.student', 'email', (string) $confirmed['subject'], (string) $confirmed['body'], 'fa-IR');
     $fail('email CTA uses the synthetic portal URL', str_contains((string) $emailPreview['html'], 'https://example.invalid/student-portal/'));
-    $fail('email CTA is localised', str_contains((string) $emailPreview['html'], 'رفتن به حساب کاربری'));
+    $fail('email CTA uses the authored Persian label', str_contains((string) $emailPreview['html'], 'ورود به حساب کاربری'));
 
     // No retained notification carries a one-time secret, and an arbitrary supplied secret is not rendered.
     $secret = 'REAL-ONE-TIME-SECRET-123';

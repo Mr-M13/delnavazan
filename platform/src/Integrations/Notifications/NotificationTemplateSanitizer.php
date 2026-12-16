@@ -68,6 +68,20 @@ final class NotificationTemplateSanitizer {
         // Bodies are authored as plain text. The branded HTML shell supplies the only markup, so an
         // administrator can never introduce a tag, style or handler into a delivered message.
         $cleanBody=self::plain($body);
+        if (NotificationButtons::hasButtons($cleanSubject)) $errors[]='Put buttons in the message body, not the subject.';
+        if (NotificationButtons::hasButtons($body) || NotificationButtons::hasButtons($cleanBody)) {
+            // Do not decode entities inside an authored URL or turn encoded text into a button.
+            $cleanBody=$body;
+            try {
+                NotificationButtons::parse($body, NotificationButtons::urlVariables($eventKey,$channel));
+                if ($channel==='whatsapp') $errors[]='WhatsApp buttons must be part of a Meta-approved template.';
+                if ($channel==='website' && preg_match('/\{\{(?:claim_url|claim_code|invitation_code|join_url)\}\}/',$subject."\n".$body)) {
+                    $errors[]='Private invitation and join details cannot be included in inbox buttons or their copy.';
+                }
+            } catch (NotificationTemplateValidationException $error) {
+                $errors=array_merge($errors,$error->reasons());
+            }
+        }
         return array('ok'=>$errors===array(),'errors'=>array_values(array_unique($errors)),'subject'=>$cleanSubject,'body'=>$cleanBody);
     }
 

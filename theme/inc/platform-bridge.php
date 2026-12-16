@@ -1540,6 +1540,9 @@ function dzn_theme_platform_notification_model( $timezone, $calendar, $locale, $
 				'id'        => (int) ( $row['id'] ?? 0 ),
 				'title'     => (string) ( $row['title'] ?? '' ),
 				'message'   => (string) ( $row['body'] ?? '' ),
+				'message_html' => is_array( $row['button_parts'] ?? null )
+					? \Delnavazan\Platform\Integrations\Notifications\NotificationButtons::portalHtml( $row['button_parts'], ! str_starts_with( $locale, 'en' ) )
+					: '',
 				'date'      => $when,
 				'created_at'=> (string) ( $row['created_at'] ?? '' ),
 				'is_unread' => ! empty( $row['is_unread'] ),

@@ -506,7 +506,7 @@ $lapsed = array_values(array_filter($lapsed, static fn(object $row): bool => (st
 dzn_fin_runtime_assert($lapsed === array(), 'A time-lapsed issued offer must not inflate actionable receivables');
 $lapsedAll = (new FinanceAdminReadService())->instalmentSchedules(array())['rows'];
 $lapsedAll = array_values(array_filter($lapsedAll, static fn(object $row): bool => (string) $row->offer_uid === (string) $offerSuffix));
-dzn_fin_runtime_assert(count($lapsedAll) === 2 && (string) $lapsedAll[0]->offer_state === 'issued', 'A lapsed schedule must remain visible with its real offer state');
+dzn_fin_runtime_assert($lapsedAll === array(), 'A lapsed issued schedule is not an actual arrangement and is excluded');
 $wpdb->update($p . 'commercial_offers', array('state' => 'accepted'), array('id' => $offerId));
 $acceptedLapsed = (new FinanceAdminReadService())->instalmentSchedules(array('state' => 'outstanding'))['rows'];
 $acceptedLapsed = array_values(array_filter($acceptedLapsed, static fn(object $row): bool => (string) $row->offer_uid === (string) $offerSuffix));
@@ -589,8 +589,8 @@ $wpdb->update($p . 'commercial_offers', array('state' => 'withdrawn'), array('id
 dzn_fin_runtime_assert($scheduleRows(array('state' => 'outstanding')) === array(), 'A withdrawn offer must not be counted as outstanding receivables');
 dzn_fin_runtime_assert($scheduleRows(array('state' => 'overdue')) === array(), 'A withdrawn offer must not be counted as overdue receivables');
 $allSchedules = $scheduleRows(array());
-dzn_fin_runtime_assert(count($allSchedules) === 2 && (string) $allSchedules[0]->offer_state === 'withdrawn', 'A closed schedule must remain visible with its real offer state');
-dzn_fin_runtime_assert(count($scheduleRows(array('state' => 'paid'))) === 2, 'Recorded settlements must survive offer closure');
+dzn_fin_runtime_assert($allSchedules === array(), 'A withdrawn offer is historical and excluded from actual instalment arrangements');
+dzn_fin_runtime_assert($scheduleRows(array('state' => 'paid')) === array(), 'A withdrawn offer is excluded from the actual instalment table even when its settlements remain stored');
 $wpdb->update($p . 'commercial_offers', array('state' => 'issued'), array('id' => $offerId));
 $wpdb->update($p . 'commercial_offer_obligations', array('due_at' => null), array('offer_id' => $offerId));
 
@@ -628,7 +628,7 @@ $_GET = array('page' => 'dzn-finance', 'tab' => 'payments');
 ob_start();
 FinanceAdminController::screen();
 $paymentsHtml = (string) ob_get_clean();
-dzn_fin_runtime_assert(str_contains($paymentsHtml, 'Instalment schedules') && str_contains($paymentsHtml, 'Before Lesson 7') && str_contains($paymentsHtml, 'Offer outstanding') && str_contains($paymentsHtml, 'dzn-finance-pill">Settled'), 'Payments must render the instalment schedule and its real status cell');
+dzn_fin_runtime_assert(str_contains($paymentsHtml, 'Instalment schedules') && str_contains($paymentsHtml, 'Instalment</th>') && str_contains($paymentsHtml, 'Status</th>') && str_contains($paymentsHtml, 'dzn-finance-pill">Paid') && !str_contains($paymentsHtml, 'dzn-finance-pill">Settled') && !str_contains($paymentsHtml, 'Offer outstanding') && !str_contains($paymentsHtml, 'Open Stripe integration') && !str_contains($paymentsHtml, 'payments-needing-attention'), 'Payments must render the actual grouped instalment schedule with Paid status and no removed surfaces');
 dzn_fin_runtime_assert(str_contains($paymentsHtml, 'Manual refunds') && str_contains($paymentsHtml, 'Refund review cases'), 'Payments must render the administrator-only refund workspace');
 $_GET = array('page' => 'dzn-finance', 'tab' => 'settings');
 ob_start();

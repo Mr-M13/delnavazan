@@ -771,6 +771,7 @@ jobs:
           bash -n deployment/qa/validated-commit-gate.sh
           bash deployment/qa/deployment-risk-classifier-unit.sh
           bash -n deployment/qa/rca-classifier.sh
+          bash -n deployment/qa/rca-auto-deploy-verify.sh
           bash -n deployment/qa/rca-fast-checks.sh
           bash deployment/qa/rca-classifier-unit.sh
           bash -n deployment/qa/rca-guard-unit.sh

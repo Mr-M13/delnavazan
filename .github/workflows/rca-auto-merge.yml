@@ -19,7 +19,7 @@ permissions:
   checks: read
 
 concurrency:
-  group: rca-auto-merge-${{ github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_sha }}
+  group: rca-auto-merge-main
   cancel-in-progress: false
 
 jobs:
@@ -30,6 +30,7 @@ jobs:
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - name: Check out trusted default branch
         uses: actions/checkout@v5
@@ -213,8 +214,45 @@ jobs:
           # main for this exact merged commit. The gate verifies BASE_SHA is a
           # first-parent ancestor before classifying the full base..head range.
           gh workflow run pr-runtime-gate.yml --repo "$REPO" --ref main -f base_sha="$BASE_SHA"
+          # A workflow_dispatch run created by GITHUB_TOKEN does not create a
+          # downstream workflow_run event on completion. Wait for this exact
+          # post-merge gate run in the same trusted job, then invoke the shared
+          # verified auto-deploy dispatcher only after it completes successfully.
+          gate_run_id=""
+          gate_status=""
+          gate_conclusion=""
+          for _ in $(seq 1 90); do
+            gate_runs="$(gh run list --repo "$REPO" --workflow pr-runtime-gate.yml --branch main --event workflow_dispatch --limit 30 --json databaseId,headSha,event,headBranch,status,conclusion)" || {
+              echo 'Post-merge gate run list API unavailable; fail closed.' >&2
+              exit 1
+            }
+            row="$(jq -r --arg sha "$merged_sha" '
+              [.[] | select(.headSha == $sha and .event == "workflow_dispatch" and .headBranch == "main")]
+              | sort_by(.databaseId) | reverse | .[0]
+              | if . == null then empty else [.databaseId,.status,(.conclusion // "")] | @tsv end
+            ' <<<"$gate_runs")"
+            if [[ -n "$row" ]]; then
+              IFS=$'\t' read -r gate_run_id gate_status gate_conclusion <<<"$row"
+              if [[ "$gate_status" == "completed" ]]; then break; fi
+            fi
+            sleep 10
+          done
+          [[ "$gate_run_id" =~ ^[0-9]+$ ]] || { echo 'Post-merge PR runtime gate run not found before timeout; fail closed.' >&2; exit 1; }
+          if [[ "$gate_conclusion" != "success" ]]; then
+            echo "Post-merge PR runtime gate for $merged_sha completed with ${gate_conclusion:-unknown}; refusing auto-deploy." >&2
+            exit 1
+          fi
+          gate_meta="$(gh run view "$gate_run_id" --repo "$REPO" --json attempt,url,headSha,event,headBranch,status,conclusion --jq '[.attempt,.url,.headSha,.event,.headBranch,.status,.conclusion] | @tsv')" || {
+            echo 'Post-merge gate metadata unavailable; fail closed.' >&2
+            exit 1
+          }
+          IFS=$'\t' read -r gate_attempt gate_url gate_head gate_event gate_branch gate_run_status gate_run_conclusion <<<"$gate_meta"
+          if [[ ! "$gate_attempt" =~ ^[0-9]+$ || "$gate_head" != "$merged_sha" || "$gate_event" != "workflow_dispatch" || "$gate_branch" != "main" || "$gate_run_status" != "completed" || "$gate_run_conclusion" != "success" ]]; then
+            echo 'Post-merge gate metadata verification failed; fail closed.' >&2
+            exit 1
+          fi
           {
-            echo '## RCA auto-merge completed with post-merge validation dispatched'
+            echo '## RCA auto-merge completed with post-merge validation'
             echo ''
             echo "- PR: #$PR"
             echo "- Head SHA: \`$HEAD_SHA\`"
@@ -222,5 +260,6 @@ jobs:
             echo "- Pre-merge main base: \`$BASE_SHA\`"
             echo "- Classification: RCA-2 (trusted default-branch classifier)"
             echo "- Required checks verified green for exact head SHA; merged through normal GitHub merge protections."
-            echo '- Post-merge PR runtime gate dispatched on main for exact merged SHA.'
+            echo "- Post-merge PR runtime gate run: $gate_run_id (success, exact merged SHA)"
           } >> "$GITHUB_STEP_SUMMARY"
+          SHA="$merged_sha" RUN_ID="$gate_run_id" RUN_ATTEMPT="$gate_attempt" RUN_URL="$gate_url" bash deployment/qa/rca-auto-deploy-verify.sh

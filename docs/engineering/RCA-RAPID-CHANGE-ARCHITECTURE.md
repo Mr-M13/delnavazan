@@ -107,11 +107,11 @@ prior first-parent main ancestor; any other dispatch fails closed as RCA-3. Norm
 merges continue to use the normal `push` gate event.
 
 `rca-auto-deploy.yml` runs on the trusted default branch after a successful `PR runtime gate`
-run for `main` (a `push` run or a verified post-merge `workflow_dispatch` run). It verifies the
-triggering run's canonical workflow path, event, main branch, exact SHA and success, requires the
-merged commit to be current `origin/main` (a concurrent main advance fails closed rather than
-silently skipping post-merge validation), validates the classification artifact and its base as
-a first-parent ancestor of the exact commit, and establishes the last successfully deployed
+run for `main`. It invokes `deployment/qa/rca-auto-deploy-verify.sh`, which verifies the triggering
+run's canonical workflow path, event, main branch, exact SHA and success, requires the merged
+commit to be current `origin/main` (a concurrent main advance fails closed rather than silently
+skipping post-merge validation), validates the classification artifact and its base as a
+first-parent ancestor of the exact commit, and establishes the last successfully deployed
 production baseline from canonical `deploy-production.yml` history. The latest completed
 production deployment must be successful, the artifact base must descend from that deployed
 baseline, and the trusted classifier must classify the complete range from the last deployed
@@ -123,6 +123,11 @@ proves a canonical main `push` or `workflow_dispatch` `PR runtime gate` success 
 baseline and artifact provenance are verified by auto-deploy), refuses if a production deployment
 is already queued or running, and dispatches the canonical `deploy-production.yml` workflow for
 the exact SHA. It never runs deploy scripts directly.
+Because a `workflow_dispatch` gate run created by `GITHUB_TOKEN` does not produce a downstream
+`workflow_run` event when it completes, the trusted auto-merge job itself waits for its exact
+post-merge gate run, requires success, and then invokes the same shared
+`deployment/qa/rca-auto-deploy-verify.sh` dispatcher. Auto-merge jobs are serialized through one
+non-cancelling `rca-auto-merge-main` concurrency group.
 
 `rca-guard.yml` uses `pull_request_target`, which GitHub restricts on public repositories by
 default. Repository Actions policy `RCA trusted guard pull_request_target only` (id 34093) allows

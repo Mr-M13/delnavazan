@@ -187,14 +187,18 @@ The full operating model is in `docs/engineering/RCA-RAPID-CHANGE-ARCHITECTURE.m
   health, normal GitHub merge for RCA-2 only, then dispatch of the canonical post-merge
   `PR runtime gate` on `main` with the verified pre-merge first-parent `base_sha` because
   `GITHUB_TOKEN` pushes do not trigger push workflows), `.github/workflows/rca-auto-deploy.yml`
-  (default-branch `workflow_run` for a main push or verified post-merge `workflow_dispatch` gate
-  run: full range artifact validation + first-parent provenance + RCA-2 reclassification +
-  validated-commit gate + no concurrent deploy check, then dispatch of canonical
-  `deploy-production.yml`), and `.github/workflows/scheduled-regression.yml` (weekly Monday 03:00
-  UTC full RCA-3 regression with durable report artifact and maintainer failure issue; blocks
-  fast-track while unresolved). A workflow_dispatch `base_sha` is accepted only on
-  `refs/heads/main` and only for a prior first-parent main commit; any other dispatch fails closed
-  as RCA-3.
+  and the shared `deployment/qa/rca-auto-deploy-verify.sh` (default-branch verification for a
+  main push or verified post-merge `workflow_dispatch` gate run: full classification artifact +
+  deployed production baseline + first-parent provenance + RCA-2 reclassification since the last
+  successful production deployment + validated-commit gate + no concurrent deploy check, then
+  dispatch of canonical `deploy-production.yml`). Because a `GITHUB_TOKEN`-created
+  `workflow_dispatch` gate run does not trigger a downstream `workflow_run` event, the trusted
+  auto-merge job waits for its exact post-merge gate run and then invokes the same shared
+  dispatcher under a global non-cancelling auto-merge concurrency group. Also
+  `.github/workflows/scheduled-regression.yml` (weekly Monday 03:00 UTC full RCA-3 regression with
+  durable report artifact and maintainer failure issue; blocks fast-track while unresolved). A
+  workflow_dispatch `base_sha` is accepted only on `refs/heads/main` and only for a prior
+  first-parent main commit; any other dispatch fails closed as RCA-3.
 - **Deployment reliability:** production deploys use the host lock, database-compatibility
   snapshot, cache flush, append-only deployment history, immutable release artifact, previous
   release backup, guarded automatic application rollback only when the database is proven

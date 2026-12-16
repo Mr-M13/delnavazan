@@ -8,9 +8,10 @@ gate="$ROOT/.github/workflows/pr-runtime-gate.yml"
 auto_merge="$ROOT/.github/workflows/rca-auto-merge.yml"
 guard="$ROOT/.github/workflows/rca-guard.yml"
 auto_deploy="$ROOT/.github/workflows/rca-auto-deploy.yml"
+verify="$ROOT/deployment/qa/rca-auto-deploy-verify.sh"
 regression="$ROOT/.github/workflows/scheduled-regression.yml"
 need() { grep -Fq -- "$2" "$1" || { echo "FAIL $1 missing: $2" >&2; exit 1; }; }
-for f in "$gate" "$auto_merge" "$auto_deploy" "$regression" "$guard" "$ROOT/deployment/qa/rca-classifier.sh" "$ROOT/deployment/qa/rca-fast-checks.sh"; do
+for f in "$gate" "$auto_merge" "$auto_deploy" "$verify" "$regression" "$guard" "$ROOT/deployment/qa/rca-classifier.sh" "$ROOT/deployment/qa/rca-fast-checks.sh"; do
   [[ -f "$f" ]] || { echo "FAIL missing $f" >&2; exit 1; }
 done
 
@@ -56,14 +57,16 @@ need "$auto_merge" 'required_status_checks'
 need "$auto_deploy" 'workflow_run:'
 need "$auto_deploy" 'head_branch == '"'"'main'"'"''
 need "$auto_deploy" "event == 'workflow_dispatch'"
-need "$auto_deploy" 'git rev-list --first-parent "$SHA"'
-need "$auto_deploy" 'deployed_sha='
-need "$auto_deploy" 'bash deployment/qa/rca-classifier.sh "$deployed_sha" "$SHA"'
-need "$auto_deploy" 'validated-commit-gate.sh'
-need "$auto_deploy" 'RCA=RCA-2'
-need "$auto_deploy" 'deploy-production.yml'
-need "$auto_deploy" 'in_progress'
-need "$auto_deploy" 'queued'
+need "$verify" 'git rev-list --first-parent "$SHA"'
+need "$verify" 'deployed_sha='
+need "$verify" 'bash deployment/qa/rca-classifier.sh "$deployed_sha" "$SHA"'
+need "$auto_merge" 'bash deployment/qa/rca-auto-deploy-verify.sh'
+need "$auto_deploy" 'bash deployment/qa/rca-auto-deploy-verify.sh'
+need "$verify" 'validated-commit-gate.sh'
+need "$verify" 'RCA=RCA-2'
+need "$verify" 'deploy-production.yml'
+need "$verify" 'in_progress'
+need "$verify" 'queued'
 need "$regression" 'schedule:'
 need "$regression" 'full_regression: true'
 need "$regression" 'scheduled-regression-report'

@@ -307,7 +307,7 @@ namespace {
 
     /* 1. The catalogue is closed, unique and editorially complete in both supported languages. */
     $events = NotificationCatalogue::events();
-    $fail('catalogue is exactly the retained 27 notifications', count($events) === 27);
+    $fail('catalogue is exactly the retained 28 notifications', count($events) === 28);
     $absenceAdmin = NotificationCatalogue::get('attendance.absence_reported.admin');
     $fail('the administrator absence notice is declared for the admin audience', is_array($absenceAdmin) && $absenceAdmin['audience'] === 'admin' && in_array('attendance_review_url', $absenceAdmin['variables'], true));
     $fail('the administrator absence notice claims no mobile producer', !NotificationCatalogue::producesMobileChannel('attendance.absence_reported.admin', 'sms') && !NotificationCatalogue::producesMobileChannel('attendance.absence_reported.admin', 'whatsapp'));

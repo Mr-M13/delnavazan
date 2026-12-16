@@ -35,6 +35,12 @@ final class SmsIrTemplateRegistry {
                 'variables'=>array('course','student','when','response_window','teacher_portal_url'),
                 'events'=>array('booking.new.teacher'),
             ),
+            'teacher_coord_request'=>array(
+                'label'=>'Teacher · intro request needs a Teacher',
+                'body'=>'دلنوازان: #INSTRUMENT# بدون مدرس؛ #WHEN#. پرتال مدرس را ببینید و در صورت امکان بپذیرید؛ اولین پذیرش می‌برد. #TEACHER_PORTAL_URL#',
+                'variables'=>array('instrument','when','teacher_portal_url'),
+                'events'=>array('booking.coordination.teacher'),
+            ),
             'teacher_intro_cancelled'=>array(
                 'label'=>'Teacher · introductory lesson cancelled',
                 'body'=>'دلنوازان: کلاس آشنایی #COURSE# با #STUDENT# در #WHEN# لغو شد.',

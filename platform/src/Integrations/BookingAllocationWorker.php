@@ -26,6 +26,9 @@ final class BookingAllocationWorker {
             // escalation remain operational alert rows for the queue, but no longer create an
             // Admin notification. Mark every row notified so the pass stays bounded.
             if((string)$alert->kind==='referral'){
+                if(class_exists(\Delnavazan\Platform\Core\Application\BookingCoordinationNotificationService::class)){
+                    \Delnavazan\Platform\Core\Application\BookingCoordinationNotificationService::schedule((int)$alert->booking_request_id);
+                }
                 $link=admin_url('admin.php?page=dzn-booking-requests&request_id='.(int)$alert->booking_request_id);
                 if(PortalNotificationRecorder::admin('booking.referral.admin','booking_allocation_alert',(int)$alert->id,array(),$link)===null)continue;
             }

@@ -15,13 +15,18 @@ within this sole execution authority, not one of the external advisory agents de
 
 ## 0. Session acknowledgement
 
-At the **start of every session**, before any edit:
+At the **start of every primary execution session** (`build`), before any edit:
 
 1. Read this file in full.
 2. State in your first reply that you are the sole execution agent, name the session and the branch:
    - `Acknowledged AGENTS.md v3.1 — OpenCode: sole execution agent, session <id>, branch <branch>`
 3. Confirm the branch you are on. If the branch does not match the rules below, stop and fix
    the branch before touching files.
+
+The read-only `reviewer` subagent (§1.6) is not an execution session: it reads this contract for
+the applicable review requirements, does not state execution acknowledgement, and never changes
+branches. If it detects a branch or contract mismatch, it reports the mismatch as a finding or
+`BLOCKED` in its review report.
 
 Working directory or execution environment does not change these rules. They apply on the host and in GitHub Actions.
 
@@ -260,17 +265,26 @@ application-code change.
   `/dual-review` entry point (using a unique name avoids the built-in `/review` command). Changes
   to these files are governance changes under §1.1.
 - **Enforced reviewer restrictions:** the reviewer's OpenCode permission array denies all actions by
-  default, then allows only worktree `read`/`glob`/`grep` and a read-only shell allowlist:
-  `pwd`, `ls`, read-only `git` inspection (`status`, `diff`, `log`, `show`, `rev-parse`, `ls-files`,
-  `merge-base`, `branch --show-current`, `remote -v`, `describe`, `cat-file`, `hash-object`) and
-  read-only `gh` queries (`pr view/diff/checks/list/status`, `run list/view`, `repo view`,
-  `issue view/list`). Specific final denies block environment-file reads, edits, external
-  directories, Code Mode, subagents, web access, MCP tools, skills, questions and dangerous git/gh
-  options (including `--output`, external diff/textconv, `--no-index`, `-c`, `--config-env`,
-  `--exec-path`, `--web` and `git hash-object -w`). Repository scripts (including
-  `tools/ci/check.sh`) are intentionally not executable by the reviewer so a branch cannot cause
-  the reviewer to run modified code; the reviewer inspects test results and can run safe git
-  checks such as `git diff --check`. It cannot modify source,
+  default, then allows only worktree `read`/`glob`/`grep` and exact-form shell commands with no
+  wildcard grants: `pwd`; `ls -la`; fixed read-only `git` forms for current-branch revision, log,
+  show, tracked-file listing, merge-base, remote display and committed/staged diff inspection only
+  (explicitly using `--no-optional-locks`, `--no-pager`, `--no-ext-diff` and `--no-textconv` so no
+  optional index writes, pagers, external diff helpers or textconv helpers can run); and fixed
+  `gh pr view`, `gh pr view --json <allowlisted fields>`, `gh pr diff --color=never`,
+  `gh pr checks` and `gh pr status` forms. Git working-tree commands (`git status`, bare `git diff`,
+  working-tree `git diff --check`) are deliberately not granted because a repository's Git
+  configuration or attributes can make them invoke configured clean/smudge filters or refresh the
+  index; only read-only index/tree forms such as `git diff --cached` and `git diff origin/main...HEAD`
+  are allowed. Any additional argument, path, revision, option, compound command or repository script
+  (including `tools/ci/check.sh`) is denied by the exact-form allowlist, and browser flags such as
+  `--web`/`-w` cannot be appended. `git cat-file`, `git hash-object` and arbitrary `git`/`gh`
+  wildcard forms are not granted. Final denies block environment-file reads, edits, external
+  directories, Code Mode, subagents, web access, MCP tools, skills and questions. Because the
+  reviewer cannot target arbitrary revisions, paths or CI runs through shell, it uses native
+  `read`/`glob`/`grep` on the worktree and the parent-supplied Git/CI evidence (including working-tree
+  diff, status, whitespace check and test results) where a bounded form is insufficient; it inspects
+  test results and can run exact safe checks such as committed/staged whitespace
+  `git diff --check --cached` and `git diff --check origin/main...HEAD`. It cannot modify source,
   configuration or governance files, commit, push, merge, deploy, query or mutate production data,
   or alter its own configuration. Prompt rules supplement but never replace permissions.
 - **Automatic review workflow:** after the implementer investigates the requirements and

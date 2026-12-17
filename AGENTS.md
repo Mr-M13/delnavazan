@@ -1,6 +1,6 @@
 # AGENTS.md — Delnavazan agent contract
 
-Version 3.0 · effective 2026-11-16 · RCA Phase 1 addendum 2026-12-16
+Version 3.2 · effective 2026-11-16 · RCA Phase 1 addendum 2026-12-16 · dual-model review addendum 2026-12-17
 
 This file is the single, shared contract for AI work in this repository. **OpenCode (DeepSeek) is
 the sole execution agent**: it develops, reviews, merges and releases, and may run several sessions
@@ -10,15 +10,23 @@ in parallel. External agents — Codex, ChatGPT, GitHub Copilot, Claude and any 
 The retired two-agent prompts ("Prompt 1" for OpenCode, "Prompt 2" for Codex) are superseded. If an
 old prompt, habit or default behaviour conflicts with this file, this file wins.
 
+The project-level OpenCode `reviewer` subagent (§1.6) is an internal read-only OpenCode agent
+within this sole execution authority, not one of the external advisory agents described above.
+
 ## 0. Session acknowledgement
 
-At the **start of every session**, before any edit:
+At the **start of every primary execution session** (`build`), before any edit:
 
 1. Read this file in full.
 2. State in your first reply that you are the sole execution agent, name the session and the branch:
-   - `Acknowledged AGENTS.md v3.0 — OpenCode: sole execution agent, session <id>, branch <branch>`
+   - `Acknowledged AGENTS.md v3.2 — OpenCode: sole execution agent, session <id>, branch <branch>`
 3. Confirm the branch you are on. If the branch does not match the rules below, stop and fix
    the branch before touching files.
+
+The read-only `reviewer` subagent (§1.6) is not an execution session: it reads this contract for
+the applicable review requirements, does not state execution acknowledgement, and never changes
+branches. If it detects a branch or contract mismatch, it reports the mismatch as a finding or
+`BLOCKED` in its review report.
 
 Working directory or execution environment does not change these rules. They apply on the host and in GitHub Actions.
 
@@ -48,6 +56,33 @@ how OpenCode must use them.
   and production-surface risk.
 - The self-review record lives in the PR body: what was verified, at which head SHA, and what was
   deliberately not verified and why.
+- Comprehensive changes and debugging tasks also receive the independent native `reviewer` subagent
+  verdict for the exact reviewed revision before merge (§1.6). The implementer addresses valid
+  blocking findings, reruns affected checks and records the verdict, reviewed revision and finding
+  disposition in the PR body beside the self-review record. Reviewer execution failures (model
+  unavailable, authentication/API/transport error, timeout, or an empty/malformed/missing-verdict
+  response) follow the bounded retry/fallback and completion threshold in §1.6; they are never
+  approval. Comprehensive/debugging work can merge without `APPROVED` only through one of the two
+  separate completion paths in §1.6, and the PR body must record the applicable evidence before
+  merge. Under the bounded fallback/unavailability threshold (no usable verdict), record the
+  attempted revision(s) for the exact candidate head SHA being completed (material revision changes
+  cannot inherit prior fallback exhaustion or a prior five-cycle exception), invocation/child
+  session identifiers or "no child ID received" with the native evidence resolving the original
+  invocation's terminal state and child state, any stalled-invocation operator observation/recovery
+  evidence, the bounded fallback outcome and error/unusable-output evidence, configuration and
+  availability verification and single retry or documented no-retry reason, exact-head green
+  required GitHub check evidence, resolved review threads, residual risk, and the explicit statement
+  **no usable verdict; not approval**. Under the five-cycle exception, record the final substantive
+  review attempt bound to the exact candidate head SHA, the five substantive cycles and their
+  usable verdicts (including the final non-approval verdict), the unresolved findings with
+  disposition, underlying cause and recommended follow-up, exact-head green required GitHub check
+  evidence, resolved review threads, residual risk, and that the cycle limit was reached and the
+  outcome is **not approval**; this path does not require fallback exhaustion or an unusable
+  verdict. The attempted review must never be presented as approval or as a reviewer verdict. The
+  handoff retains the same path-specific evidence (§4). Simple changes and minor
+  fixes do not trigger the native reviewer; their self-review and mandatory CI are sufficient, and
+  the PR records why the change is minor. The native review supplements the self-review and required
+  CI; it never replaces them or GitHub protections.
 - Advisory review from Codex, Copilot, ChatGPT or a human is welcome and should be recorded (§1.2),
   but it is evidence, not a gate. Do not block a release waiting on a reviewer that may not respond.
 
@@ -231,6 +266,282 @@ The full operating model is in `docs/engineering/RCA-RAPID-CHANGE-ARCHITECTURE.m
   unchanged, and failure notifications. Automatic rollback never restores a database or reverses
   a migration; schema-changing or unknown migrations remain in maintenance for operator restore per
   `docs/BACKUP-ROLLBACK-RUNBOOK.md`.
+
+### 1.6 Dual-model implementation and independent native review
+
+OpenCode uses one project-level persistent configuration for a two-model workflow built only from
+native OpenCode agents and subagents. There is no external orchestrator, daemon, server or
+application-code change.
+
+- **Implementer / sole execution authority:** the default primary OpenCode agent is `build`, using
+  `deepseek/deepseek-flash` (DeepSeek Flash). It owns investigation, requirement analysis, planning,
+  implementation, migrations, tests, debugging, git operations, PR preparation, CI monitoring and
+  authorised merges/releases. It must not treat its own self-review as the independent review.
+- **Independent reviewer:** project subagent `reviewer` (`.opencode/agents/reviewer.md`) uses
+  `openai/gpt-6.2-sol` (GPT-6.2 Sol) and runs with its own child session context via the native
+  `subagent` tool. It is internal to OpenCode and read-only; it is not an external advisory agent
+  under §1.2 and has no independent execution authority.
+- **Configuration:** root `opencode.jsonc` sets the default model and default primary agent and
+  approves delegation to `reviewer`; `.opencode/agents/reviewer.md` defines the reviewer model,
+  system prompt and permission rules; `.opencode/commands/dual-review.md` provides the manual
+  `/dual-review` entry point (using a unique name avoids the built-in `/review` command); versioned
+  verification evidence lives in
+  `docs/engineering/DUAL-MODEL-REVIEW-VERIFICATION-20261217.md`. Changes to these files are
+  governance changes under §1.1.
+- **Enforced reviewer restrictions:** the reviewer's OpenCode permission array denies all actions by
+  default, then allows only native `read`/`glob` with no shell commands at all. Native `read` is
+  narrowed to explicit project surface files/directories (`AGENTS.md`, `README.md`,
+  `opencode.jsonc`, `.tool-versions`, and files under `.github/`, `.opencode/`, `.devcontainer/`,
+  `acceptance/`, `deployment/`, `docs/`, `legacy-review/`, `platform/`, `services/`, `theme/` and
+  `tools/`); direct environment-file reads (`*.env`, `*.env.*`) are denied again by final denies and
+  glob returns paths only. Native `grep` content search is deliberately not granted because it
+  returns file contents across paths without enforceable exclusions. All shell commands — including
+  `git`, `gh`, `pwd`, `ls` and repository scripts such as `tools/ci/check.sh` — are denied: Git can
+  invoke configured clean/smudge filters, external diff/textconv helpers, an FSMonitor hook, a
+  signature verifier (`gpg.program`), lazy fetch/transport or index/object writes even with limiting
+  flags, and `gh` returns free-text bodies/commit messages or repository-discovery output that
+  cannot be sanitized by the reviewer; `pwd`/`ls` are withheld as unnecessary when native `glob`
+  lists allowed paths. Edits, external directories, Code Mode, subagents, web access, MCP tools,
+  skills and questions are denied. **Verified runtime limitation:** OpenCode read-permission matching
+  evaluates the requested lexical path and does not resolve symlink targets; a symlink inside an
+  allowed directory can therefore read its target even if the target path would be denied. The
+  reviewer must not be represented as a strict symlink/secret-exfiltration boundary. Before any
+  native read, the parent must supply actual filesystem preflight evidence tied to the exact
+  revision and config hashes: canonical worktree root path with no symlinked path components; a
+  no-follow filesystem scans of the whole worktree (excluding only `.git`) showing zero symlinks of
+  any kind and zero files/directories of other special types, including ignored and untracked
+  entries, with each scan's exit status 0 and empty stderr diagnostics recorded (empty stdout alone
+  is insufficient because a traversal error can produce empty stdout alongside stderr diagnostics);
+  complete separate working-tree/staged/untracked/index status; and confirmation that the
+  review scope contains no environment-file contents. An index-only Git mode `120000` check is
+  insufficient because it misses working-tree replacements, ignored/untracked symlinks and
+  symlinked directory components. The reviewed snapshot must remain stable during review. If this
+  actual-filesystem preflight or sanitized evidence is missing or unsafe, or either scan did not
+  complete with exit status 0 and empty stderr diagnostics, the reviewer performs no native reads
+  and returns `BLOCKED` with the missing/unsafe evidence recorded in remaining risks.
+  Because the reviewer has no shell, Git, GitHub CLI or content-search tool, it relies on native
+  `read`/`glob` on verified allowed worktree files and parent-supplied, sanitized Git/CI evidence — a
+  complete diff with environment-file contents excluded in readable chunks, complete
+  working-tree/staged/untracked/index status, full whitespace results tied to the exact revision,
+  commit-history/show metadata, PR/CI results and test results — and reports missing sanitization or
+  evidence in remaining risks or `BLOCKED`. This is a procedural safeguard, not OpenCode path
+  confinement. It cannot modify source, configuration or governance files, commit, push, merge,
+  deploy, query or mutate production data, or alter its own configuration. Prompt rules supplement
+  but never replace permissions.
+- **Review trigger scope:** automatically invoke the independent native `reviewer` only for
+  comprehensive changes and debugging tasks. Comprehensive changes include cross-cutting or
+  multi-file behavioral changes, schema/migrations, student enrolment/intro lifecycle/booking/
+  scheduling/teacher availability, payments/financial reconciliation/instalments, notifications,
+  classroom/attendance/recording/playback, account permissions/auth, background jobs/external
+  integrations, concurrency/transactions/idempotency/partial-failure recovery, and changes to CI,
+  workflows, deployment, security, governance or OpenCode configuration. Debugging is in scope when
+  investigating complex failures or incidents whose cause spans components or involves races, data
+  integrity, payments, production incidents or unclear system behavior. Do not trigger the reviewer
+  for simple changes or minor fixes: typo/spelling/copy-only corrections, comments,
+  formatting/whitespace, trivial isolated one-line changes with unambiguous behavior covered by
+  existing tests, or small documentation/config text edits that do not affect governance, security,
+  runtime behavior or CI. For changes where review is not triggered, the implementer records in the
+  PR that the change is simple/minor and relies on self-review plus mandatory CI. When uncertain
+  whether a change is comprehensive, prefer review for anything touching a protected or high-risk
+  domain.
+- **Automatic review workflow:** for a comprehensive change or debugging task, after the implementer
+  investigates the requirements and architecture, implements a meaningful unit of work and runs the
+  applicable checks, it automatically invokes the `reviewer` through the native `subagent` tool (the
+  operator can also invoke `/dual-review` manually). It provides the original requirements,
+  governance constraints that apply, implementation scope, branch, exact revision identifier, changed
+  files, a complete sanitized diff with environment-file contents excluded (in readable chunks when
+  large), actual filesystem preflight evidence tied to the revision and config hashes (canonical
+  root path with no symlinked components; no-follow whole-worktree scans excluding only `.git` with
+  zero symlinks and zero other special file types, including ignored/untracked entries, and with
+  captured exit status 0 and empty stderr diagnostics for each scan — empty stdout alone is
+  insufficient because a traversal error can omit stdout while reporting errors on stderr; no
+  environment-file contents in scope; stable snapshot during review), complete sanitized
+  working-tree/staged/untracked/index status, full whitespace check results tied to the exact
+  revision, sanitized commit-history/show metadata, PR/CI results, test/check results with
+  environment, known limitations, and any previous findings with their disposition. It waits for the
+  verdict within a bounded review window; it does not proceed to merge or the next phase on the
+  assumption of approval, unless the cycle-limit/unavailability completion threshold below is met
+  with green required GitHub checks. In later rounds it reuses the reviewer child session returned
+  by the native tool where supported to preserve review context and reduce tokens.
+- **Independent assessment:** the reviewer must inspect the actual repository implementation,
+  parent-supplied sanitized diff, complete sanitized status and whitespace evidence, worktree files,
+  tests and evidence rather than only the implementer's summary. It assesses (1) compliance with the
+  original requirements, (2) functional correctness, (3) architectural consistency, (4) security
+  vulnerabilities, (5) data integrity, (6) transaction boundaries/atomicity, (7) concurrency/races,
+  (8) idempotency, (9) error handling/recovery, (10) regression risk, (11) backward compatibility,
+  (12) test adequacy, (13) production readiness, (14) operational resilience and (15) unnecessary
+  complexity/technical debt. It pays special attention to Delnavazan domains: student enrolment,
+  introductory lesson lifecycle, booking/scheduling, teacher availability, payment/financial
+  reconciliation, instalment schedules, notification delivery, classroom access, attendance,
+  recording/playback, account permissions, background jobs, external integrations and recovery from
+  partial failures.
+- **Required reviewer response:** verdict (`APPROVED`, `CHANGES_REQUIRED` or `BLOCKED`); reviewed
+  branch; exact commit SHA or verifiable identifier for uncommitted changes; scope reviewed;
+  findings and severity (`P0` critical, `P1` high, `P2` medium, `P3` low, `ADVISORY` non-blocking);
+  relevant file/line references; supporting evidence; required corrective actions; recommended
+  implementation approach; required verification tests; remaining risks. `APPROVED` applies only to
+  the exact implementation and revision reviewed; material changes after approval invalidate it and
+  require another review. A missing/failed reviewer response is never approval.
+- **Correction loop:** address all valid blocking findings, rerun affected tests/checks, update the
+  review record and automatically resubmit the revised implementation to the reviewer; repeat until
+  `APPROVED` or the completion threshold below applies. Where the reviewer offers multiple
+  acceptable approaches, automatically use the reviewer's recommended approach unless it conflicts
+  with architecture, security or business policy. If the implementer disagrees, it must provide
+  technical evidence and request reconsideration; never silently dismiss, downgrade or bypass a
+  finding. Escalate unresolved disagreements only when no technically justified resolution exists,
+  preserving the work and findings for the administrator.
+- **Reviewer execution failures and fallback:** distinguish a reviewer execution failure from a
+  substantive `BLOCKED` verdict. An execution failure is a reviewer call that cannot start, reports
+  model unavailable or authentication/API/transport failure, times out or fails to return within the
+  bounded review window, or completes with an empty, malformed or missing-verdict/missing-required-
+  fields response. Before delegating, the primary records an attempt identifier, the exact revision,
+  the start time and the wait deadline/review window. The native `subagent` tool returns the child
+  session ID when it returns; record that child session ID then. If the call fails, errors or times
+  out before returning a child session ID, record "no child ID received" — this is **not** confirmed
+  non-start, because the service may have created the child before the response was lost. The tool
+  reports completion asynchronously, and the primary regains control as soon as it returns the child
+  session ID; the primary must not block indefinitely, may do only non-overlapping work while
+  waiting, and must not treat a pending call as approval. When no child ID was received, the primary
+  must first use available native session evidence (the local OpenCode service session list/status
+  API filtered by parent session, creation time and attempt title/prompt correlation, or any other
+  supported native service query) to determine whether a child was created and whether it is still
+  running. If such a child is found, apply the deadline/interrupt/confirm-stopped procedure below to
+  close it. If the primary cannot establish that the original invocation can no longer create or
+  start work, that no child was created, or that any created child has stopped, the child/attempt
+  state is unknown: the primary must stop and notify the administrator, must not
+  start a retry, must not continue to completion, and must not treat the attempt as closed. An empty
+  child-session query alone cannot establish that the original invocation can no longer create or
+  start work: after a transport failure a request can still be pending server-side. Closure requires
+  native evidence that the original invocation can no longer create or start work (a correlated
+  terminal response, confirmed cancellation/interruption or equivalent native evidence) together
+  with either proof that no child exists (confirmed terminal non-start) or accounting for every
+  plausible matching child and confirming it stopped/idle. Stopping one candidate while another
+  remains unresolved, or an empty child lookup while the original request may still create or start
+  a child, leaves the child/attempt state unknown and does not close the attempt.
+  The installed OpenCode runtime has no automatic timeout on native
+  subagent calls. If the native `subagent` invocation itself does not return control (no child
+  session ID is returned) before the deadline, the primary is blocked inside that call and cannot
+  invoke shell/API commands itself; the runtime does not automatically interrupt a blocked native
+  invocation at the deadline. This stalled-invocation state is distinct from a running child with a
+  known child ID. The operator/administrator must observe the stalled primary session through the
+  native service/session status and stop or recover it via the existing native service, CLI or
+  process interruption. Once control returns, the primary must use native session evidence to
+  determine whether a child was created and apply the child interrupt/confirm-stopped procedure
+  below to any child found. Until the invocation and any children are resolved as closed, the
+  attempt remains unknown: do not retry, do not complete, and notify the administrator. Any late
+  completion or verdict from a stalled, recovered, expired, interrupted or unknown-state attempt is
+  disregarded/rejected and can never supply approval; never claim automatic timeout recovery for a
+  blocked call. Record the observer/operator intervention and recovery evidence with the fallback
+  record. The local OpenCode service API exposes `POST /api/session/<child-id>/interrupt`
+  (`session.interrupt`, no request body, optional `resume` query) to stop a running session in the
+  server process; if the deadline passes, the primary records the timeout as an execution failure,
+  calls that existing API, records whether the response reported `interrupted: true` or `false`,
+  and confirms the child stopped/idle through the session status/GET and/or the experimental wait
+  endpoint, together with native evidence that the original invocation can no longer create or
+  start work, before closing the attempt. Any completion or verdict arriving from an expired,
+  interrupted or unknown-state attempt is disregarded/rejected and can never supply approval. If
+  the primary cannot invoke the API or cannot confirm the child stopped or the original invocation
+  can no longer create or start work, it records the limitation, treats the state as unknown, and
+  stops and notifies the administrator rather than claiming timeout recovery or continuing to
+  completion. Confirming an attempt closed clears only the
+  attempt-closure gate and permits the bounded fallback decision below; it does not by itself
+  authorize completion, which still requires the completion threshold below. After an execution
+  failure attempt has been confirmed closed (native evidence proves the original invocation can no
+  longer create or start work and either no child was created or every plausible matching child is
+  accounted for and confirmed stopped/idle), the primary must apply one bounded fallback decision:
+  after verifying configuration
+  and availability, perform at most one fresh retry within a fresh bounded review window. Start a
+  fresh child for an execution-failure retry unless native evidence can unambiguously correlate
+  the result to the new invocation; ordinary correction-round reuse of a child with an accepted
+  substantive verdict remains supported. Accept a reviewer verdict only when it is positively
+  attributed to the current, unexpired invocation and the exact revision reviewed; separately
+  matching child ID and revision across invocations is insufficient when the result could belong
+  to an expired attempt. Record the attempt identifier, invocation/child session identifier or
+  "no child ID received" with the native evidence resolving the original invocation's terminal
+  state and child state, error or unusable-output evidence, the configuration and availability
+  verification result, and either the single retry
+  result or the documented reason no retry is appropriate, together with the outcome. If the
+  single retry also yields no usable verdict, or no retry is appropriate for that documented
+  reason, treat the reviewer as unavailable under the completion threshold below. A first
+  execution error alone, or an unresolved unknown child state, without completing this bounded
+  fallback decision, is not a completion condition. Execution failures never count as approval or
+  as substantive review cycles in the five-cycle budget; do not retry indefinitely. A completed
+  reviewer call that returns `BLOCKED` because required evidence is
+  missing/unsafe or a decision is outside policy is a substantive verdict: it counts as a review
+  cycle, and the primary must remedy the missing/unsafe evidence or stop and notify the
+  administrator if required evidence cannot be obtained.
+- **Cycle limit, stop conditions and completion threshold:** default maximum five review cycles per
+  implementation phase. If five cycles pass without `APPROVED`, record the unresolved findings,
+  their disposition, the underlying cause and recommended follow-up in the PR; the cycle limit is
+  not approval. Completion and merge may nevertheless proceed only when the five-cycle exception is
+  bound to a final substantive review attempt on the exact candidate head SHA being completed, every
+  required GitHub check is green for that exact head SHA on a strict up-to-date head, and all review
+  threads are resolved, with the unresolved findings and residual risk recorded in the handoff. If a
+  material edit follows the fifth cycle, the cycle-limit exception cannot be carried forward to the
+  new candidate head SHA; a new review attempt on that exact candidate SHA is required. Record the
+  final attempted SHA and unresolved findings in the PR record before merge. If required GitHub checks
+  are failing, skipped, unavailable or cannot be satisfied, stop and notify the administrator
+  instead of proceeding. Likewise, only when the bounded fallback above establishes that the
+  reviewer is unavailable for the exact candidate head SHA being completed (the permitted
+  verification/retry ended without a usable verdict, or a documented reason explains why no retry
+  was appropriate) and every attempt/fallback record's revision matches that exact candidate head
+  SHA, record the failure honestly (never as approval) and complete only when every required GitHub
+  check is green for that exact head under the same conditions; otherwise stop and notify the
+  administrator. Bounded fallback exhaustion is revision-bound: a material revision change requires
+  a new reviewer attempt and fresh bounded fallback on the new revision and cannot inherit prior
+  fallback exhaustion or a prior no-verdict record. A first execution error alone without
+  completing that bounded fallback decision is not a completion condition. Stop and notify
+  the administrator instead of completing if there is a genuine architectural conflict,
+  required evidence cannot be obtained, a destructive/production/sensitive operation needs
+  approval, or a business decision is outside policy. Reviewer unavailability, an errored, empty,
+  malformed or timed-out response, or incomplete review cycles are never approval.
+- **Multi-phase work:** for an approved multi-phase plan, complete the current phase, run its
+  relevant tests, obtain the reviewer's `APPROVED` verdict for comprehensive/debugging phases (or
+  meet the cycle-limit/unavailability completion threshold above with green required GitHub checks),
+  run the applicable repository checks, then automatically continue to the next authorised phase
+  until the plan is complete. Do not stop between phases merely for confirmation and do not expand
+  scope. Existing destructive/production/sensitive-operation approvals still apply.
+- **Cost and review scope:** DeepSeek Flash remains the default for implementation and routine
+  development; GPT-6.2 Sol is used only for independent technical review and verification of
+  comprehensive changes and debugging. Do not trigger the reviewer for simple changes or minor
+  fixes (see Review trigger scope), general questions, read-only investigations, status reporting,
+  exploratory discussion or routine progress summaries. Batch related comprehensive changes into
+  meaningful review units instead of reviewing each file separately. Review remains required for
+  comprehensive application, security, domain, infrastructure or governance changes before
+  completion, subject to the cycle-limit/unavailability completion threshold above.
+- **Enforcement layers and limits:** native OpenCode behavior falls into three distinct layers, and
+  they must not be conflated:
+  1. **Configuration-selected:** project config `opencode.jsonc` selects the default primary agent
+     (`build`) and model (`deepseek/deepseek-flash`); `.opencode/agents/reviewer.md` selects the
+     reviewer subagent model (`openai/gpt-6.2-sol`), mode, system prompt and permission array;
+     `.opencode/commands/dual-review.md` defines the manual entry point. Config persists across new
+     sessions once merged to `main` and is loaded into new/child sessions. Model selection is not a
+     security boundary: a session can run a CLI/config-overridden model (as the controlled
+     unavailability test does), and governance edits can change future configuration.
+  2. **Permission-enforced by the OpenCode runtime:** the reviewer's deny-by-default permission array
+     enforces its read-only tool boundary — narrowed project-surface native `read`/`glob` only, no
+     shell commands, direct environment-file read denials, external-directory denial, and denial of
+     edits, Code Mode, subagents, web access, MCP tools, skills and questions. A configured denial is
+     enforced by the runtime even if the model or prompt attempts otherwise, and saved approvals
+     cannot override it. Runtime read matching is lexical and does not resolve symlink targets; that
+     limitation is documented above and mitigated only by parent-supplied actual-filesystem
+     preflight evidence (canonical root, no-follow whole-worktree symlink/special-type scans
+     including ignored/untracked entries with captured exit status 0 and empty stderr diagnostics,
+     no env contents, stable snapshot) and `BLOCKED` when missing or incomplete, not by permissions;
+     this is a procedural safeguard, not path confinement. Permission enforcement cannot make the
+     model obey review-quality, review-trigger, reviewer-failure-fallback or response-format rules.
+  3. **Process-governed and independently enforced GitHub controls:** OpenCode does not automatically
+     force the primary agent to decide the review scope, invoke the reviewer, provide any particular
+     context, wait for its verdict, enforce the five-cycle limit, verify that approval matches the
+     final revision, or block GitHub merge/deploy on the reviewer's verdict. Those remain mandatory
+     process rules recorded in the PR review record and checked by the executing agent and human/
+     audit review; under the completion threshold above, green required GitHub checks allow
+     completion when the reviewer is unavailable or cycles are exhausted, with the unresolved risk
+     recorded honestly. Separately, GitHub rulesets, required CI checks, the `production` environment
+     and GitHub Actions enforce branch protection, merge and release policy independently of
+     OpenCode.
+  The native reviewer supplements and never replaces the recorded self-review, required CI, branch
+  protections, the `production` environment or any other §1–§3 control.
 
 ## 2. Build and test rules
 
@@ -957,6 +1268,23 @@ suites — both need governance review and a workflow change.
   evidence that production serves the expected commit.
 - Never claim a merge, deploy, permission or Mac-level Docker audit without direct evidence.
 - Advisory review, when used, is reported with its source and the SHA it was given.
+- The handoff also records the native reviewer verdict and the exact revision reviewed for
+  comprehensive/debugging changes, or why independent review was not triggered because the change is
+  simple/minor (§1.6); how each blocking finding was disposed of; and whether production was
+  redeployed and which SHA it serves. When comprehensive/debugging work completes under the bounded
+  fallback/unavailability completion threshold with no usable reviewer verdict, the PR body must
+  record before merge — and the handoff must repeat — the attempted revision(s), invocation/child
+  session identifiers or "no child ID received" with the native evidence resolving the original
+  invocation's terminal state and child state, the bounded fallback outcome and error/unusable-output
+  evidence, configuration/availability verification and single retry or documented no-retry reason,
+  exact-head green required GitHub check evidence, resolved review threads and residual risk, and
+  must explicitly state **no usable verdict; not approval**. When it completes under the five-cycle
+  exception, the handoff records the final substantive review attempt on the exact candidate head
+  SHA, the usable non-approval verdict(s) and unresolved findings with disposition, exact-head green
+  required GitHub check evidence, resolved review threads, residual risk, and that the cycle limit
+  was reached; this separate path does not require fallback exhaustion or an unusable verdict and is
+  not approval. Neither the PR body nor the handoff may present the attempted review as a reviewer
+  verdict or present a usable non-approval verdict as no usable verdict.
 
 ## 5. Repository map
 
@@ -965,6 +1293,8 @@ suites — both need governance review and a workflow change.
 - `deployment/` — guarded production release and read-only QA tooling (protected release path).
 - `.devcontainer/` — PHP 8.3 CI-parity image for containerized agent sessions.
 - `tools/ci/` — `check.sh` plus the `run-in-container.sh` wrapper for lint and contracts.
+- `opencode.jsonc` — project-level OpenCode default model and primary agent configuration.
+- `.opencode/` — project-level OpenCode `reviewer` subagent, permissions and manual review command.
 - `legacy-review/` — migration notes; not active code.
 
 `README.md` and `deployment/README.md` remain authoritative for product background and release

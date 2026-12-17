@@ -70,17 +70,17 @@ error handling and tests. Categories to enumerate:
 `register_rest_route` calls across **17** files; **42** `wp_schedule_event`/`wp_schedule_single_event`
 calls; **5** WP-CLI roots (`dzn-config` 9 subcommands, `dzn-meet` 16, `dzn-legal` 2,
 `dzn-direct-term` 2, `dzn-post-intro` 2 observed); **0** `add_shortcode`/`register_block_type`
-occurrences in `platform/src`+`theme`; **0** `wp_ajax_` registrations in `platform/src`. **Admin-post
-extraction is partial:** the annex lists **127 resolved action names** from literal registrations
-plus three dynamic groups (cashbook 5, Configuration Centre 9, Research Name Suggestion 2), while
-additional dynamic `admin_post_ . CONST` registrations in other controllers/portals remain
-unresolved — not a proven total. Worker hook constants extracted with class names corrected in
-annex §4. Counts are not yet auth/side-effect/test verified; Phase 1 continues.
+occurrences in `platform/src`+`theme`; **0** `wp_ajax_` registrations in `platform/src`.
+**Admin-post extraction now resolves 192 distinct action names across 61 source files** (literal
+registrations, class-constant concatenations and loop groups): this is a working extraction, with
+handler auth/capability/nonce/side-effect/test/owner mapping still pending and not a claim of
+Phase 1 gate completeness. Worker hook constants extracted with class names corrected in annex §4.
+Counts are not yet auth/side-effect/test verified; Phase 1 continues.
 
 | Category | Known examples / initial evidence | Source to enumerate | Status |
 |---|---|---|---|
 | REST endpoints | 39 registrations/17 files: `configuration/*` (9, caps verified), `student/*checkout*` (5), `portal/*` (3 public-callback), recording/signed recorder-service routes (5), `admin/payment-execution/*reconcile` (2), bearer-token Meet recorder `next`/`result` (2), Stripe provider webhook patterns (2), Meta WhatsApp/Meta groups webhooks (2), `livekit/{webhook,session}` + admin classroom meet-link (3), promotion validate/apply (2), booking-options/requests/availability-day/preview (4) | All listed in `02a-ENTRY-POINT-REGISTER.md` §1 | PARTIAL — auth/inputs/side-effects/tests mapping underway |
-| AJAX / admin-post actions | Working annex lists 127 resolved action names across controllers; additional dynamic registrations (e.g. DiagnosticsController, PoliciesController, DelegatedAccessController, portal controllers) unresolved; no `wp_ajax_` in `platform/src` | Working table in annex §2 — not proven exhaustive | PARTIAL |
+| AJAX / admin-post actions | Working annex resolves 192 distinct action names across 61 controller files (literal + class-constant + loop registrations), listed by controller; no `wp_ajax_` in `platform/src`; handler auth/side-effects/tests/owner mapping pending | Working table in annex §2 — per-handler verification pending | PARTIAL |
 | Webhooks / signed service boundaries | Provider webhook ingress: Stripe payment-provider events, Meta WhatsApp `/provider-events/meta`, Meta groups `/provider-events/meta-groups`, `/livekit/webhook`. Separate trust boundaries: signed recorder-service operations (`/recording-service/{pull,callback,health,deletion-authorisation}`), bearer-authenticated operator companion (`/meet/recorder/{next,result}`), logged-in playback grant | Annex §1/§5; signature/replay verification pending | PARTIAL |
 | Shortcodes / blocks | No `add_shortcode`/`register_block_type` found in candidate scan; confirm no other rendering entrypoints | Annex §5 | PARTIAL — verify none missed |
 | Scheduled tasks / cron | 42 `wp_schedule_event`/`wp_schedule_single_event` call sites; worker hook constants listed annex §4; 5 live hooks confirmed via release diag (`dzn_google_meet_classroom_worker` every 5m, post-intro activation, lesson reschedule, lesson completion automation, calendar projection); WP-Cron enabled; full production scheduled-hook parity + host/Pi cron pending | Annex §4; approved read-only diagnostics/operator reports | PARTIAL |

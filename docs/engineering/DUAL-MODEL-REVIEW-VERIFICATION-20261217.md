@@ -21,7 +21,7 @@ historical probe below ran under the current `AGENTS.md` digest):
 - `opencode.jsonc`: `273b493b45ddf45bb2e9382c54517adec88791bd3d1f02ec64f047b7defc4047`
 - `.opencode/agents/reviewer.md`: `ad7dbb848453ead61fbfc21ac3e50c1c06d87e1e4a1b3fc6e5393d50780060c1`
 - `.opencode/commands/dual-review.md`: `1acc15d20fc6281fa84fe2e6375351e8771fbdc3829c671aab89a0adcc4a3eff`
-- `AGENTS.md`: `59b303510bfc7823b58a48bf245c12599a52c93307d34d26c27b41a4475b1a95`
+- `AGENTS.md`: `29512732ad3272857850f0c6e34e3148ea13389d018ccbaf3a0fbd75d0c17553`
 
 The disposable probes and demonstrations later in this record were run on the revisions and
 configuration hashes stated with each run. Copied-permission sandbox probes validate the reviewer
@@ -461,22 +461,36 @@ candidate head and all threads resolved), and `fallback_revision` matching `cand
   and `documented_justified_no_retry_all_attempts_closed_ci_green_threads_resolved={...same true...}`.
 - `fallback_exhausted_on_sha_a_candidate_sha_b_ci_green_threads_resolved={"attempt_closed":true,"fallback_permitted":true,"fallback_resolved":true,"github_ready":true,"revision_match":false,"completion_allowed":false,"not_approval":true}`
   and `matching_sha_fallback_and_green_ci_threads_resolved={"attempt_closed":true,"fallback_permitted":true,"fallback_resolved":true,"github_ready":true,"revision_match":true,"completion_allowed":true,"not_approval":true}`.
+- `empty_lookup_original_still_pending_with_green_ci={"attempt_closed":false,"original_invocation_closed":false,"fallback_permitted":false,"fallback_resolved":false,"github_ready":true,"revision_match":true,"completion_allowed":false,"not_approval":true}`
+  (an empty child-session list while the original invocation can still create/start a child is
+  unknown; neither retry nor completion is permitted even with green CI and resolved threads).
+- `confirmed_terminal_non_start={"attempt_closed":true,"original_invocation_closed":true,"fallback_permitted":true,"fallback_resolved":false,"github_ready":true,"revision_match":true,"completion_allowed":false,"not_approval":true}`
+  (confirmed terminal non-start opens only the bounded fallback decision, not completion).
 - `five_cycles_ending_on_sha_a_candidate_sha_b_ci_green_threads_resolved={"cycle_limit_exhausted":true,"unresolved_recorded":true,"github_ready":true,"revision_match":false,"completion_allowed":false,"not_approval":true}`
   (five cycles exhausted on SHA A cannot carry the exception to candidate SHA B even with green CI
   and resolved threads) and `five_cycles_ending_on_candidate_sha_ci_green_threads_resolved={"cycle_limit_exhausted":true,"unresolved_recorded":true,"github_ready":true,"revision_match":true,"completion_allowed":true,"not_approval":true}`
   (the five-cycle exception is bound to a final substantive review attempt on the exact candidate
   SHA; material edits after the fifth cycle reset the exception and require new review on the new
   SHA).
+- `five_substantive_cycles_ending_on_candidate_sha_green_exact_head_ci_threads_resolved={"cycle_limit_exhausted":true,"unresolved_recorded":true,"github_ready":true,"revision_match":true,"completion_allowed":true,"not_approval":true}`
+  (this five-cycle completion path does not require fallback exhaustion or an unusable verdict;
+  it is separate from the bounded fallback/unavailability path and is still not approval).
 
-Completion therefore requires four separate inputs: attempt closure, resolved bounded fallback outcome
-for the exact candidate revision, GitHub readiness, and a matching fallback/attempt revision. Closed
-first failure with pending fallback, unknown retry-child state, or fallback exhausted on a different
-revision (SHA A) than the candidate head (SHA B) denies completion even with green CI and resolved
-threads. The five-cycle exception is likewise revision-bound: five cycles exhausted on SHA A cannot
-be carried to candidate SHA B; a material revision change after the fifth cycle requires a final
-substantive review attempt on the new exact candidate SHA and a recorded unresolved-findings
-disposition. Prior fallback exhaustion or cycle-limit exception cannot be inherited. Even an
-allowed outcome is never approval (`not_approval: true`).
+Completion has two separate paths. The bounded fallback/unavailability path requires attempt closure
+(evidence the original invocation can no longer create/start work plus every plausible child
+accounted for), a resolved bounded fallback outcome for the exact candidate revision, a matching
+fallback/attempt revision, and GitHub readiness (all required checks green on the exact
+strict-up-to-date head plus all review threads resolved). The five-cycle path requires five
+substantive review cycles ending on a final attempt for the exact candidate SHA, unresolved
+findings recorded, and GitHub readiness; it does not require fallback exhaustion or an unusable
+verdict. Closed first failure with pending fallback, unknown retry-child state (including an empty
+child lookup while the original invocation may still create/start work), or fallback exhausted on a
+different revision (SHA A) than the candidate head (SHA B) denies fallback completion even with
+green CI and resolved threads. The five-cycle exception is likewise revision-bound: five cycles
+exhausted on SHA A cannot be carried to candidate SHA B; a material revision change after the fifth
+cycle requires a final substantive review attempt on the new exact candidate SHA and recorded
+unresolved findings. Prior fallback exhaustion or cycle-limit exception cannot be inherited. Even
+an allowed outcome on either path is never approval (`not_approval: true`).
 
 ### Example no-usable-verdict PR record before merge and handoff outcome
 
@@ -495,8 +509,16 @@ Before merge, the PR body must record — and the handoff repeats — for exampl
   tool return occurred by the deadline, then record operator interruption, resolution of every
   plausible child and rejection of late output. Unresolved stalled/unknown attempts block retry
   and completion.
-- Attempt closure: confirmed non-start or every plausible matching child accounted for and
-  confirmed stopped/idle; this clears only attempt-closure/fallback gate, not completion.
+- Completion path: state whether completing under the bounded fallback/unavailability threshold
+  (attempt closure plus resolved fallback for the exact candidate revision) or under the five-cycle
+  threshold (five substantive cycles ending on a final attempt for the exact candidate SHA with
+  unresolved findings recorded); these paths are separate and the five-cycle path does not require
+  fallback exhaustion.
+- Attempt closure: confirmed terminal non-start (native evidence the original invocation can no
+  longer create/start a child and no child exists) or every plausible matching child accounted for
+  and confirmed stopped/idle after proving the original invocation is closed; an empty child lookup
+  while the original request may still create/start work is unknown and does not close the attempt.
+  Closure clears only the attempt-closure/fallback gate, not completion.
 - Bounded fallback outcome: error/unusable-output evidence, configuration/availability verification
   result, single retry result or documented justified no-retry reason, and resolution outcome for
   the exact candidate revision.

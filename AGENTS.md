@@ -400,10 +400,15 @@ application-code change.
   running. If such a child is found, apply the deadline/interrupt/confirm-stopped procedure below to
   close it. If the primary cannot establish that no child was created or that any created child has
   stopped, the child state is unknown: the primary must stop and notify the administrator, must not
-  start a retry, must not continue to completion, and must not treat the attempt as closed. Only
-  confirmed non-start (native service evidence proves no child exists) or accounting for every
-  plausible matching child and confirming it stopped/idle closes the attempt; stopping one candidate
-  while another remains unresolved leaves the child state unknown and does not close the attempt.
+  start a retry, must not continue to completion, and must not treat the attempt as closed. An empty
+  child-session query alone cannot establish that the original invocation can no longer create or
+  start work: after a transport failure a request can still be pending server-side. Closure requires
+  native evidence that the original invocation can no longer create or start work (a correlated
+  terminal response, confirmed cancellation/interruption or equivalent native evidence) together
+  with either proof that no child exists (confirmed terminal non-start) or accounting for every
+  plausible matching child and confirming it stopped/idle. Stopping one candidate while another
+  remains unresolved, or an empty child lookup while the original request may still create or start
+  a child, leaves the child/attempt state unknown and does not close the attempt.
   The installed OpenCode runtime has no automatic timeout on native
   subagent calls. If the native `subagent` invocation itself does not return control (no child
   session ID is returned) before the deadline, the primary is blocked inside that call and cannot

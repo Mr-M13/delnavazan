@@ -167,15 +167,17 @@
   distinguish internal dispatch, provider hand-off and inbox placement; verify recipient/template
   mapping/approval state (Meta approval not assumed). Use Notifications delivery logs/test panel
   (admin contacts only).
-- **Recover:** allow bounded provider-aware retry only for confirmed non-delivery/transient
-  failures before provider acceptance, or an unknown outcome satisfying every exact-request
-  provider-idempotency condition in `11-RESILIENCE-ARCHITECTURE.md` §5 (exact request guaranteed,
-  guarantee verified valid at replay time, identical key/payload, verifiable provider result). A
-  local outbox key/lease or generic provider claim is not proof; any unverified condition keeps the
-  outcome unknown—durably record ambiguity and escalate for Level 3 review, never blindly resend
-  (prior `NOT-02` risk). Fix provider credentials/config through authorised settings/approved
-  workflow (no secrets in tickets); use approved template recreation workflow for missing Meta
-  templates; suppress obsolete reminders.
+- **Recover:** apply the ordered decision rule in `11-RESILIENCE-ARCHITECTURE.md` §5: containment
+  and current eligibility first (obsolete/cancelled/superseded or contained notifications are
+  suppressed/escalated, never replayed even with dedupe proof), then allow bounded provider-aware
+  retry only for confirmed non-delivery/transient failures before provider acceptance, or an
+  unknown outcome satisfying every exact-request provider-idempotency condition (exact request
+  guaranteed, guarantee verified valid at replay time, identical key/payload, verifiable provider
+  result). A local outbox key/lease or generic provider claim is not proof; any unverified condition
+  keeps the outcome unknown—durably record ambiguity/guard and escalate for Level 3 review, never
+  blindly resend (prior `NOT-02` risk). Fix provider credentials/config through authorised
+  settings/approved workflow (no secrets in tickets); use approved template recreation workflow for
+  missing Meta templates; suppress obsolete reminders.
 - **Verify:** new test/real delivery outcome accurate, backlog draining, no duplicate messages,
   admin visibility, SPF/DKIM/DMARC and mailbox placement evidence where email affected.
 
@@ -207,12 +209,14 @@
 - **Diagnose:** follow `docs/MEET-RECORDING-RUNBOOK.md`; check consent state, device/Pi recorder,
   upload/archiver service logs, storage capacity, playback gateway/stream access, retention policy
   state, exact recording version.
-- **Recover:** retry archive/upload from preserved original only when confirmed not accepted or
-  every exact-request provider-idempotency condition in `11-RESILIENCE-ARCHITECTURE.md` §5 is
-  proven; for unknown upload/archive outcomes verify original/archive state before any re-upload
-  and escalate ambiguous cases (Level 3) rather than duplicating; restart service per operations
-  procedure; restore missing file from verified backup/archive if available; if consent conflict or
-  data loss, escalate to Administrator/privacy review.
+- **Recover:** apply the ordered decision rule in `11-RESILIENCE-ARCHITECTURE.md` §5: containment
+  and current eligibility first (contained/consent-withdrawn/obsolete recording actions are not
+  replayed), then retry archive/upload from preserved original only when confirmed not accepted or
+  every exact-request provider-idempotency condition is proven; for unknown upload/archive outcomes
+  verify original/archive state before any re-upload and escalate ambiguous cases (Level 3) rather
+  than duplicating; restart service per operations procedure; restore missing file from verified
+  backup/archive if available; if consent conflict or data loss, escalate to Administrator/privacy
+  review.
 - **Verify:** recording playable by authorised users only, checksum/archive verified, consent/
   retention correct, original safely cleaned only after verification, incident/finding recorded.
 
@@ -260,13 +264,17 @@
   manual runs or conflicting leases.
 - **Diagnose:** read-only worker status/logs, WP-Cron vs host cron/Pi units, DB queue state, last
   successful run, fatal errors/locks, server resource exhaustion.
-- **Recover:** restart worker through approved operational procedure/operator action; retry bounded
-  pending work only where the operation has no external side effect, is confirmed not accepted, or
-  meets every exact-request provider-idempotency condition in `11-RESILIENCE-ARCHITECTURE.md` §5;
-  before replaying an expired/stale lease check whether an external call may already have been
-  accepted—unknown external outcomes get a durable ambiguity/next-dispatch guard and Level 3
-  review, never automatic retry; clear stale leases only per documented safe mechanism; scale or
-  fix resource/configuration issue.
+- **Recover:** before restarting any worker that can reclaim stale work, apply the single ordered
+  decision rule in `11-RESILIENCE-ARCHITECTURE.md` §5: (1) containment and current eligibility
+  first—contained, obsolete/cancelled or superseded actions must not replay even with provider
+  dedupe proof; (2) classify outcome (confirmed not applied / confirmed applied / unknown); (3)
+  retry bounded pending work only where there is no external side effect, confirmed non-acceptance,
+  or every exact-request provider-idempotency condition is proven and the action is still eligible.
+  For any unknown outcome not meeting all conditions (or now contained/obsolete), install and
+  verify the durable block/next-dispatch guard **before** worker restart/reclaim so blocked work
+  cannot dispatch, then route to Level 3 review. Restart the worker through the approved operational
+  procedure/operator action; clear stale leases only per documented safe mechanism; scale or fix
+  resource/configuration issue.
 - **Verify:** heartbeat resumes, backlog drains without duplicates, business invariants
   (activation/reminders/retention) catch up accurately, root cause finding/monitoring added.
 

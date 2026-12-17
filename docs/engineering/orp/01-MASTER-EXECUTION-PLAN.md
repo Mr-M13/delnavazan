@@ -249,23 +249,32 @@ Reconciliation domains:
 - Background processing: pending operations vs worker activity.
 - Data integrity: records vs business invariants.
 
-**Outcome classification precedes retry/recovery level** (single controlling rule and
-exact-request provider-idempotency exception in `11-RESILIENCE-ARCHITECTURE.md` §5): confirmed not
-applied vs confirmed applied/known outcome vs unknown external outcome. Unknown outcomes (timeout
-after dispatch, crash after provider acceptance, expired lease without provider proof) are never
-automatically retried; durably block re-dispatch with a next-dispatch guard and route to Level 3
-ambiguity review, unless corruption/security/repeated failure/uncontainable uncertainty requires
-Level 4 containment. Unchanged intent, stale lease or local outbox key alone does not prove the
-external system did not act. The only Level 1 replay exception for an unknown outcome is the
-exact-request rule in `11` §5: exact external request bound to a provider-side idempotency/dedupe
-guarantee covering that operation/resource/payload, verified available and still valid at replay
-time, identical idempotency key/payload, and verifiable provider post-replay state; if any condition
-is unverified/unavailable it remains unknown → Level 3. A lease/local key never qualifies.
+**Single ordered decision rule precedes retry/recovery level** (full authoritative text and
+exact-request provider-idempotency conditions in `11-RESILIENCE-ARCHITECTURE.md` §5). Apply in order:
+1. **Containment and current eligibility first:** contained, obsolete/cancelled/superseded or
+   otherwise no-longer-eligible external actions are never replayed or repaired, even with
+   provider dedupe proof; suppress/record/escalate.
+2. **Classify outcome:** confirmed not applied vs confirmed applied/known outcome vs unknown
+   (timeout after dispatch, crash after provider acceptance, expired lease without provider proof).
+   Unchanged intent, stale lease or local outbox key alone does not prove the external system did
+   not act.
+3. **Permitted action:** confirmed not applied → Level 1 retry; confirmed applied → reconcile/known
+   result (Level 2 internal deterministic repair only); unknown → Level 1 automatic provider replay
+   **only** when every condition of the exact-request provider-idempotency exception in `11` §5 is
+   proven and recorded while the action remains eligible (exact request covered by provider-side
+   idempotency/dedupe guarantee for that operation/resource/payload; guarantee verified available
+   and still valid at replay time; identical key and semantically identical payload; verifiable
+   provider post-replay state). Otherwise install and verify a durable block/next-dispatch guard
+   **before any worker restart/reclaim** and route to Level 3 ambiguity review (or Level 4
+   containment for corruption/security/repeated failure/uncontainable uncertainty). If any
+   condition is unverified/unavailable, or a lease/local key is the only evidence, it remains
+   unknown → Level 3.
 
 Recovery levels:
 1. **Level 1 — automatic retry:** transient connection/API failures confirmed not accepted by the
-   external system, or an unknown outcome satisfying every condition of the exact-request
-   provider-idempotency exception above, with unchanged intent and bounded backoff.
+   external system, or an unknown outcome satisfying every condition of the ordered rule and
+   exact-request provider-idempotency exception above (not barred by containment/eligibility), with
+   unchanged intent and bounded backoff.
 2. **Level 2 — verified automatic repair:** deterministic missing/incomplete internal operation
    with unambiguous authoritative outcome and no unknown external mutation replay.
 3. **Level 3 — administrator approval / ambiguity review:** financial discrepancies, conflicting

@@ -29,7 +29,7 @@ claim that these controls are already implemented. Each section notes current ev
 |---|---|---|
 | Local multi-row writes (booking confirmation, enrolment activation, payment recording, config publish, cancellations/reschedules) | Single DB transaction with row/index locks and invariant re-check; commit only complete logical state; reject stale versions | Many existing services/contracts use transactions/locks; Phase 3 audit must verify every critical path and boundary, especially external calls inside transactions. |
 | External side effects (Meet/Calendar, Meta, Stripe refunds/checkout, SMS/email, archive upload) | Commit local intent + durable outbox/worker state; perform external call with idempotency key; record accepted/uncertain/failed outcome; retry/compensate via bounded policy | Notification outbox, direct-term activation worker, calendar projection, delivery receipts exist in parts; prior register NOT-01/OPS gaps; full coverage pending audit. |
-| Crash/restart | Worker claims with lease/lock; stale lease recovery; state remains resumable; no duplicate outcomes. Expiry of a lease does **not** prove an external call did not happen: before automatic replay, classify outcome as confirmed not applied, confirmed applied with known state, or unknown. Unknown external outcomes get a durable ambiguity/next-dispatch guard and Level 3 review—never automatic retry. | Some workers have claims/unique ledgers (e.g., direct_term_activation_jobs, per-confirmation group ledger, receipt locks); enumerate all workers in Phase 1/3 and test FS-03/FS-08. |
+| Crash/restart | Worker claims with lease/lock; stale lease recovery; state remains resumable; no duplicate outcomes. Expiry of a lease does **not** prove an external call did not happen. Apply the §5 single ordered decision rule before reclaiming work: containment/current eligibility first, then outcome classification, then permitted replay/repair; any unknown outcome not meeting all exact-request replay conditions gets a durable block/next-dispatch guard **installed and verified before any worker restart/reclaim**, then Level 3 review. The exact-request exception never overrides containment or a now-obsolete action. | Some workers have claims/unique ledgers (e.g., direct_term_activation_jobs, per-confirmation group ledger, receipt locks); enumerate all workers in Phase 1/3 and test FS-03/FS-08. |
 | Partial failure | Explicit error state persisted; incomplete operation visible; safe retry/resume; compensation where needed | Recovery attempts already exist for post-intro; unified failed-operation register/reconciliation is target Phase 8. |
 | External call timeouts | Explicit connect/read timeouts, retry budgets/backoff, circuit/rate awareness for provider errors | Verify each integration in Phase 3; FS-12 test. |
 
@@ -43,7 +43,7 @@ claim that these controls are already implemented. Each section notes current ev
 | Canonical lesson generation | Term + `canonical_sequence` uniqueness + schedule authority | No duplicate sequence; stray lessons detectable/recoverable | Phase 3/4 |
 | Refund execution | Refund request ID + provider idempotency key + amount guard | No over-refund/duplicate provider refund | FS-02, refund concurrency |
 | Scheduled jobs/reminders | Event/job key + due-time/reference check; claim lock | One logical dispatch; reschedule recompute; obsolete suppressed | Phase 3/4 |
-| Notification delivery | Outbox unique event key + recipient claim/receipt lock + durable dispatch attempt/ambiguity guard | No double delivery; retry only confirmed pre-acceptance non-delivery or proven provider dedupe; unknown hand-off stays blocked for Level 3 review | Notification tests; prior NOT-02 risk |
+| Notification delivery | Outbox unique event key + recipient claim/receipt lock + durable dispatch attempt/ambiguity guard | No double delivery; follow §5 ordered rule: retry confirmed pre-acceptance non-delivery, or unknown hand-off only when every exact-request condition is proven and action still eligible; otherwise guard blocks dispatch before worker reclaim/restart and Escalates Level 3 | Notification tests; prior NOT-02 risk |
 | Admin commands/config publish | Idempotency key + expected version + capability/nonce | Double submit → one outcome/audit | FS-13, config tests |
 | Calendar projections | Schedule version/event key + ordered revision | No duplicate/out-of-order stale revisions | Phase 3/4 |
 | Playback marker writes | Recording/user/version guard | No lost/corrupted markers under concurrency | Prior OPS-05; Phase 4 |
@@ -78,52 +78,71 @@ structured findings; it never assumes internal records are correct.
 
 | Domain | Comparison | Automatic level guidance |
 |---|---|---|
-| Financial | Stripe authoritative payments/refunds/payouts vs internal payment/offer/instalment/refund records and entitlement | Deterministic missing local projection of verified provider payment/refund may be Level 2 after strict checks; amount/currency/status mismatch → Level 3; unknown/ambiguous external outcome → durable ambiguity + Level 3 review (no automatic replay unless the exact-request provider-idempotency exception below is fully proven); potential corruption → Level 4 containment. |
+| Financial | Stripe authoritative payments/refunds/payouts vs internal payment/offer/instalment/refund records and entitlement | Deterministic missing local projection of verified provider payment/refund may be Level 2 after strict checks; amount/currency/status mismatch → Level 3; unknown/ambiguous external outcome → apply §5 ordered decision rule (Level 3 ambiguity unless every exact-request replay condition is proven and action remains eligible); potential corruption → Level 4 containment. |
 | Enrolment | Post-intro: accepted arrangement + eligible verified payment vs enrolment/Term/status. Direct-term: `direct_source=operator_term_renewal` + eligible verified payment vs the exact existing Term (which may already be funded after a partial bind), 12 canonical sessions, teacher and recurring/settlement state (no accepted arrangement required for that scoped marker). | Missing deterministic records with unambiguous authority and valid eligibility may resume/replay existing activation checkpoints (Level 2) using the applicable authority: post-intro continuation/activation or direct-term settlement/activation service (claim → idempotent bind/reuse of matching funding → establish/reuse recurring enrolment). The settlement path does not create lessons; missing academic records or a conflicting bind → Level 3. Verify payment, reuse matching committed steps, no duplicate funding/entitlement, verify final state, notify. Paid recovery must never fall through to an unpaid invitation/collection path. Teacher conflict/ineligibility → Level 3. |
 | Scheduling | Active enrolments vs expected lessons/pattern; occupancy vs confirmed classes | Missing lesson generation from valid authority may be Level 2 (idempotent) only on the owning academic/schedule path, not through the direct-term settlement path; overlap/conflict → Level 3/4 containment. |
-| Notifications | Expected domain events/recipients vs outbox/generated/receipt state | Level 1 retry only for confirmed non-delivery/transient failure before provider acceptance or an unknown outcome meeting the exact-request provider-idempotency exception above. Hand-off accepted/unknown or ambiguous accepted-then-failed outcome not meeting all exception conditions → durable ambiguity state and Level 3 review; never blind resend (a local outbox key does not prove provider deduplication; see prior NOT-02). |
+| Notifications | Expected domain events/recipients vs outbox/generated/receipt state | Apply §5 ordered rule: Level 1 retry only for confirmed non-delivery/transient failure before provider acceptance, or unknown outcome satisfying every exact-request condition while action still eligible. Hand-off accepted/unknown/ambiguous not meeting all conditions (or now obsolete/contained) → durable guard before worker reclaim/restart + Level 3 review; never blind resend (local outbox key is not provider dedupe; see prior NOT-02). |
 | Attendance | Classroom activity/outcome evidence vs attendance records | Deterministic projection from canonical evidence Level 2; contradictions Level 3. |
-| Recording | Expected recording/consent/retention vs processing/archive/storage state | Transient retry Level 1 only when upload/archive did not accept or the exact-request provider-idempotency exception below is fully proven; unknown upload/archive outcome requires verification from preserved original/archive evidence and Level 3 review—never blind duplicate upload; deterministic internal archive reprocessing preserving original Level 2; missing/lost/corrupt recording or privacy conflict Level 3/4. |
-| Background processing | Pending/incomplete operations vs worker activity/heartbeats/leases | Stale lease alone is not retry authority: Level 1 only for work proven to have no external side effect, confirmed non-acceptance, or the fully proven exact-request provider-idempotency exception below; unknown external side effect or repeated failure → durable ambiguity/dead-letter + Level 3 review or Level 4 containment as below. |
+| Recording | Expected recording/consent/retention vs processing/archive/storage state | Apply §5 ordered rule: retry Level 1 only when upload/archive did not accept or every exact-request condition is proven and action still eligible; unknown upload/archive without proof requires verification from preserved original/archive evidence + Level 3 review—never blind duplicate upload; containment/obsolete retention action suppresses replay; deterministic internal archive reprocessing preserving original Level 2; missing/lost/corrupt recording or privacy conflict Level 3/4. |
+| Background processing | Pending/incomplete operations vs worker activity/heartbeats/leases | Apply §5 ordered rule; stale lease alone is not retry authority: Level 1 only for work proven to have no external side effect, confirmed non-acceptance, or every exact-request condition proven while action still eligible; unknown external side effect or repeated failure → guard installed before worker restart + durable ambiguity/dead-letter + Level 3 review or Level 4 containment as below. |
 | Data integrity | Records vs business invariants (overlaps, orphans, duplicate activations, entitlement mismatches, orphaned bookings) | Read-only detection always; repair only deterministic Level 2 with explicit rule; structural/financial/security issues Level 3/4. |
 
 ### Recovery levels
 
-**Outcome classification precedes retry/recovery level (single controlling rule).** Before any
-automatic retry or repair, the reconciler must classify the external side effect as: (a) **confirmed
-not applied** (for example connection refused before send, provider definitive rejection), (b)
-**confirmed applied/known outcome**, or (c) **unknown** (timeout after dispatch, crash after
-provider acceptance, expired lease with no provider proof, accepted-then-ambiguous). Unknown
-external outcome is never automatically retried: durably block re-dispatch with a next-dispatch
-guard and route to Level 3 ambiguity review (financial, entitlement or notification ambiguity)
-unless evidence of corruption, security compromise, repeated recovery failure or uncontainable
-uncertainty requires Level 4 containment. Unchanged local intent, an expired lease or a local
-idempotency/outbox key does not by itself prove the provider did not act.
+**Single ordered decision rule — sole authority for every retry/repair decision in ORP docs.**
+Apply these steps in order before every automatic retry, repair, worker reclaim or replay; other
+documents reference this rule rather than restating a conflicting version:
 
-**Exact-request provider-idempotency exception:** an otherwise unknown outcome may use automatic
-provider-backed replay at Level 1 **only if all of the following are proven and recorded** before
-replay: (1) the exact external request is bound to a provider-side idempotency/deduplication
-guarantee that covers that exact operation, endpoint resource and payload; (2) that guarantee is
-verified available and still valid for the replay instant (not expired, not merely a generic
-provider feature statement, not inferred from a local key); (3) the replay sends the identical
-idempotency key and semantically identical request; and (4) the provider's post-replay result/state
-can be read and verified, and a mismatch or rejected duplicate is escalated rather than retried
-again. If any condition is unverified or unavailable, the outcome remains unknown and goes to
-Level 3—never Level 1. An expired lease, outbox row, event ID or local dedupe key never qualifies
-for this exception. The same exception applies uniformly to notifications, recordings, calendar
-projections, refunds and other external mutations.
+1. **Containment and current eligibility first (hard gate).** If the workflow/entity is contained
+   (potential corruption, security incident, repeated recovery failure, Level 4), or a business
+   state change makes the original external action obsolete/cancelled/superseded, or the operation
+   is otherwise no longer current/eligible, **do not replay or repair that external action**.
+   Suppress/record/escalate as appropriate. Provider-idempotency proof never overrides containment
+   or obsolescence.
+2. **Classify the external outcome.** Determine whether it is: (a) **confirmed not applied** (for
+   example connection refused before send, provider definitive rejection), (b) **confirmed
+   applied/known outcome**, or (c) **unknown** (timeout after dispatch, crash after provider
+   acceptance, expired lease with no provider proof, accepted-then-ambiguous). Unchanged local
+   intent, an expired lease or a local idempotency/outbox key does not by itself prove the provider
+   did not act.
+3. **Choose the permitted action.**
+   - **Confirmed not applied + still eligible:** bounded Level 1 automatic retry.
+   - **Confirmed applied/known outcome + still eligible:** reconcile/project the known result; use
+     Level 2 verified automatic internal repair only where deterministic with no unknown external
+     mutation replay.
+   - **Unknown + still eligible/not contained:** automatic provider-backed replay at Level 1 is
+     allowed **only if every exact-request provider-idempotency condition below is proven and
+     recorded**. Otherwise install and verify a durable block/next-dispatch guard **before any
+     worker restart/reclaim**, and route to Level 3 ambiguity review.
+   - **Unknown/obsolete/contained:** never automatically replay; suppress or escalate; Level 4
+     containment when corruption/security/repeated failure/uncontainable uncertainty applies.
+
+**Exact-request provider-idempotency conditions (all required, checked after steps 1–2):** (1) the
+operation is still current/eligible, not contained and not made obsolete by a business-state change;
+(2) the exact external request is bound to a provider-side idempotency/deduplication guarantee that
+covers that exact operation, endpoint resource and payload; (3) that guarantee is verified
+available and still valid for the replay instant (not expired, not merely a generic provider
+feature statement, not inferred from a local key); (4) the replay sends the identical idempotency
+key and semantically identical request; and (5) the provider's post-replay result/state can be read
+and verified, with a mismatch or rejected duplicate escalated rather than retried again. If any
+condition is unverified or unavailable, the outcome remains unknown and goes to Level 3—never
+Level 1. An expired lease, outbox row, event ID or local dedupe key never qualifies. The same
+ordered rule applies uniformly to notifications, recordings, calendar projections, refunds and
+other external mutations.
 
 - **Level 1 — automatic retry:** transient connection/API failures confirmed not to have been
-  accepted by the external system, or an unknown outcome meeting the exact-request
-  provider-idempotency exception above; unchanged intent, bounded retries/backoff.
+  accepted by the external system, or an unknown outcome meeting every condition of the exact-request
+  provider-idempotency rule above (and not barred by step 1 containment/eligibility); unchanged
+  intent, bounded retries/backoff.
 - **Level 2 — verified automatic repair:** deterministic missing record/incomplete internal
   operation where an authoritative source/checkpoint makes the intended outcome unambiguous and no
   unknown external mutation is replayed; strict preconditions, idempotency, concurrency lock, audit,
   post-recovery validation.
 - **Level 3 — administrator approval / ambiguity review:** financial discrepancies, conflicting
-  decisions, entitlement corrections, unknown/ambiguous external outcomes and partial checkpoint
-  recovery needing a decision. Dashboard/exceptions queue presents evidence, durable ambiguity guard
-  and safe actions; requires explicit approval and note; no automatic replay while unresolved.
+  decisions, entitlement corrections, unknown/ambiguous external outcomes not meeting all
+  exact-request conditions, and partial checkpoint recovery needing a decision. Dashboard/exceptions
+  queue presents evidence, durable ambiguity guard and safe actions; requires explicit approval and
+  note; no automatic replay while unresolved.
 - **Level 4 — containment/engineering intervention:** potential corruption, security incident,
   repeated recovery failure, or uncertainty that cannot be safely constrained by a durable
   ambiguity guard. Stop automatic mutation; preserve evidence; contain affected workflow.
@@ -131,13 +150,15 @@ projections, refunds and other external mutations.
 ### Safe recovery lifecycle
 
 1. Detect comparison discrepancy with context and severity.
-2. Classify the external outcome (confirmed not applied / confirmed applied / unknown) **before**
-   choosing a level; unknown outcomes are blocked from automatic retry and routed to Level 3
-   ambiguity review (or Level 4 containment if corruption/security/repeated failure applies).
+2. Apply the single ordered decision rule above **before** choosing a level or touching work:
+   containment/current eligibility first; then classify external outcome; then select permitted
+   action. For unknown outcomes not meeting every exact-request condition (or now obsolete/
+   contained), install and verify the durable block/next-dispatch guard before any worker restart
+   or work reclaim, then escalate (Level 3 ambiguity or Level 4 containment as applicable).
 3. Verify preconditions and authoritative truth as of a bounded time.
 4. Acquire concurrency/idempotency lock; re-check state inside lock.
-5. Execute bounded retry or repair with correlation ID and audit event only when the outcome rule
-   and level authorise it; otherwise retain durable ambiguity state and escalate.
+5. Execute bounded retry or repair with correlation ID and audit event only when the ordered rule
+   and level authorise it; otherwise retain durable ambiguity/block state and escalate.
 6. Validate expected final state/invariants after execution; do not trust "no exception" alone.
 7. On success clear/reconcile discrepancy; on failure increment attempt count, retain context, route
    to dead-letter/exception queue and escalate.

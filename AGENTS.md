@@ -264,29 +264,39 @@ application-code change.
 - **Configuration:** root `opencode.jsonc` sets the default model and default primary agent and
   approves delegation to `reviewer`; `.opencode/agents/reviewer.md` defines the reviewer model,
   system prompt and permission rules; `.opencode/commands/dual-review.md` provides the manual
-  `/dual-review` entry point (using a unique name avoids the built-in `/review` command). Changes
-  to these files are governance changes under §1.1.
+  `/dual-review` entry point (using a unique name avoids the built-in `/review` command); versioned
+  verification evidence lives in
+  `docs/engineering/DUAL-MODEL-REVIEW-VERIFICATION-20261217.md`. Changes to these files are
+  governance changes under §1.1.
 - **Enforced reviewer restrictions:** the reviewer's OpenCode permission array denies all actions by
-  default, then allows only worktree native `read`/`glob` and exact-form metadata-only shell commands
-  with no wildcard grants: `pwd`; `ls -la`; `gh pr view`; `gh pr view --json <allowlisted fields>`;
-  `gh pr checks`; and `gh pr status`. Native `grep` content search is deliberately not granted
-  because suffix-based `read` denies cannot be enforced as path exclusions before a content search
-  returns file contents. All shell `git` commands are deliberately not granted: Git invocations can
+  default, then allows only native `read`/`glob` with no shell commands at all. Native `read` is
+  narrowed to explicit project surface files/directories (`AGENTS.md`, `README.md`,
+  `opencode.jsonc`, `.tool-versions`, and files under `.github/`, `.opencode/`, `.devcontainer/`,
+  `acceptance/`, `deployment/`, `docs/`, `legacy-review/`, `platform/`, `services/`, `theme/` and
+  `tools/`); direct environment-file reads (`*.env`, `*.env.*`) are denied again by final denies and
+  glob returns paths only. Native `grep` content search is deliberately not granted because it
+  returns file contents across paths without enforceable exclusions. All shell commands — including
+  `git`, `gh`, `pwd`, `ls` and repository scripts such as `tools/ci/check.sh` — are denied: Git can
   invoke configured clean/smudge filters, external diff/textconv helpers, an FSMonitor hook, a
-  signature verifier (`gpg.program`), lazy fetch/transport or index/object writes in partial clones
-  even with limiting flags, so no shell Git form is safe enough for a strictly read-only boundary.
-  Patch- and line-emitting shell forms, content-printing commands, arbitrary arguments, compound
-  commands, browser flags and repository scripts (including `tools/ci/check.sh`) are denied by the
-  exact-form allowlist. Direct environment-file reads (`*.env`, `*.env.*`), edits, external
-  directories, Code Mode, subagents, web access, MCP tools, skills and questions are denied. Because
-  the reviewer has no shell Git or content-search/patch tool, it uses native `read`/`glob` on
-  non-excluded worktree files and parent-supplied, sanitized Git/CI evidence — a full diff with
-  environment-file contents excluded, complete working-tree/staged/untracked/index status, full
-  whitespace results tied to the exact revision, commit-history/show metadata, PR/CI results and test
-  results — and reports missing sanitization or evidence in remaining risks or `BLOCKED`. It cannot
-  modify source, configuration or governance files, commit, push, merge, deploy, query or mutate
-  production data, or alter its own configuration. Prompt rules supplement but never replace
-  permissions.
+  signature verifier (`gpg.program`), lazy fetch/transport or index/object writes even with limiting
+  flags, and `gh` returns free-text bodies/commit messages or repository-discovery output that
+  cannot be sanitized by the reviewer; `pwd`/`ls` are withheld as unnecessary when native `glob`
+  lists allowed paths. Edits, external directories, Code Mode, subagents, web access, MCP tools,
+  skills and questions are denied. **Verified runtime limitation:** OpenCode read-permission matching
+  evaluates the requested lexical path and does not resolve symlink targets; a symlink inside an
+  allowed directory can therefore read its target even if the target path would be denied. The
+  reviewer must not be represented as a strict symlink/secret-exfiltration boundary. The parent must
+  supply sanitized evidence in readable chunks and confirm that the submitted review scope contains
+  no environment-file contents and no symlink entries (Git mode `120000`); if that evidence is
+  missing or a symlink is possible, the reviewer reports the risk or returns `BLOCKED`. Because the
+  reviewer has no shell, Git, GitHub CLI or content-search tool, it relies on native `read`/`glob`
+  on allowed worktree files and parent-supplied, sanitized Git/CI evidence — a complete diff with
+  environment-file contents excluded in readable chunks, complete working-tree/staged/untracked/
+  index status, full whitespace results tied to the exact revision, commit-history/show metadata,
+  PR/CI results and test results — and reports missing sanitization or evidence in remaining risks or
+  `BLOCKED`. It cannot modify source, configuration or governance files, commit, push, merge,
+  deploy, query or mutate production data, or alter its own configuration. Prompt rules supplement
+  but never replace permissions.
 - **Review trigger scope:** automatically invoke the independent native `reviewer` only for
   comprehensive changes and debugging tasks. Comprehensive changes include cross-cutting or
   multi-file behavioral changes, schema/migrations, student enrolment/intro lifecycle/booking/
@@ -308,9 +318,10 @@ application-code change.
   applicable checks, it automatically invokes the `reviewer` through the native `subagent` tool (the
   operator can also invoke `/dual-review` manually). It provides the original requirements,
   governance constraints that apply, implementation scope, branch, exact revision identifier, changed
-  files, a full sanitized diff with environment-file contents excluded, complete sanitized
-  working-tree/staged/untracked/index status, full whitespace check results tied to the exact
-  revision, sanitized commit-history/show metadata, PR/CI results, test/check results with
+  files, a complete sanitized diff with environment-file contents excluded (in readable chunks when
+  large), confirmation that the reviewed scope has no symlink entries (Git mode `120000`),
+  complete sanitized working-tree/staged/untracked/index status, full whitespace check results tied to
+  the exact revision, sanitized commit-history/show metadata, PR/CI results, test/check results with
   environment, known limitations, and any previous findings with their disposition. It waits for the
   verdict; it does not proceed to merge or the next phase on the assumption of approval, unless the
   cycle-limit/unavailability completion threshold below is met with green required GitHub checks.
@@ -381,12 +392,14 @@ application-code change.
      security boundary: a session can run a CLI/config-overridden model (as the controlled
      unavailability test does), and governance edits can change future configuration.
   2. **Permission-enforced by the OpenCode runtime:** the reviewer's deny-by-default permission array
-     enforces its read-only tool boundary — native `read`/`glob` only plus exact metadata shell forms
-     `pwd`, `ls -la`, `gh pr view`, `gh pr checks` and `gh pr status`; no shell `git` commands,
-     environment-file read denials, and denial of edits, external directories, Code Mode, subagents,
-     web access, MCP tools, skills and questions. A configured denial is enforced by the runtime even
-     if the model or prompt attempts otherwise, and saved approvals cannot override it. Permission
-     enforcement cannot make the model obey review-quality, review-trigger or response-format rules.
+     enforces its read-only tool boundary — narrowed project-surface native `read`/`glob` only, no
+     shell commands, direct environment-file read denials, external-directory denial, and denial of
+     edits, Code Mode, subagents, web access, MCP tools, skills and questions. A configured denial is
+     enforced by the runtime even if the model or prompt attempts otherwise, and saved approvals
+     cannot override it. Runtime read matching is lexical and does not resolve symlink targets; that
+     limitation is documented above and mitigated only by parent-supplied no-symlink evidence, not by
+     permissions. Permission enforcement cannot make the model obey review-quality, review-trigger or
+     response-format rules.
   3. **Process-governed and independently enforced GitHub controls:** OpenCode does not automatically
      force the primary agent to decide the review scope, invoke the reviewer, provide any particular
      context, wait for its verdict, enforce the five-cycle limit, verify that approval matches the

@@ -21,7 +21,7 @@ historical probe below ran under the current `AGENTS.md` digest):
 - `opencode.jsonc`: `273b493b45ddf45bb2e9382c54517adec88791bd3d1f02ec64f047b7defc4047`
 - `.opencode/agents/reviewer.md`: `ad7dbb848453ead61fbfc21ac3e50c1c06d87e1e4a1b3fc6e5393d50780060c1`
 - `.opencode/commands/dual-review.md`: `1acc15d20fc6281fa84fe2e6375351e8771fbdc3829c671aab89a0adcc4a3eff`
-- `AGENTS.md`: `4d2399868318009bc37f82a3682267c5b04d887f4db18edd86027afff1eb8c22`
+- `AGENTS.md`: `b6c6a09a030c5be238a35365685781bec3cc192b7c96d3b059d7d4a4e820dbfa`
 
 The disposable probes and demonstrations later in this record were run on the revisions and
 configuration hashes stated with each run. Copied-permission sandbox probes validate the reviewer
@@ -445,32 +445,46 @@ runtime enforcement mechanism:
 - `valid_current_invocation=ACCEPTED_CURRENT_UNEXPIRED`.
 - `current_wrong_revision=REJECTED_WRONG_REVISION` and
   `current_after_deadline=REJECTED_EXPIRED`.
-- `ambiguous_one_idle_one_unresolved={attempt_closed:false,fallback_permitted:false,completion_allowed:false}`
+- `ambiguous_one_idle_one_unresolved={"attempt_closed":false,"fallback_permitted":false,"fallback_resolved":false,"github_ready":false,"completion_allowed":false,"not_approval":true}`
   (stopping one of two plausible children leaves the state unknown).
-- `all_candidates_idle_no_threshold={attempt_closed:true,fallback_permitted:true,completion_allowed:false}`,
-  `attempt_closed_threshold_ci_not_green={true,true,false}` and
-  `attempt_closed_threshold_threads_unresolved={true,true,false}` (closing the attempt never by
-  itself satisfies completion).
-- `attempt_closed_threshold_ci_green_threads_resolved={true,true,true}` (all required checks green
-  on the exact strict-up-to-date head with resolved threads satisfies the completion threshold).
+- `all_candidates_idle_no_threshold={"attempt_closed":true,"fallback_permitted":true,"fallback_resolved":false,"github_ready":false,"completion_allowed":false,"not_approval":true}`.
+- `closed_first_failure_fallback_pending_ci_green_threads_resolved={"attempt_closed":true,"fallback_permitted":true,"fallback_resolved":false,"github_ready":true,"completion_allowed":false,"not_approval":true}`
+  (a closed first failure with fallback still pending is denied completion even when exact-head CI
+  and threads are green).
+- `unknown_retry_child_state_ci_green_threads_resolved={"attempt_closed":false,"fallback_permitted":false,"fallback_resolved":false,"github_ready":true,"completion_allowed":false,"not_approval":true}`
+  (unknown retry-child state denies completion even when exact-head CI and threads are green).
+- `attempt_closed_threshold_ci_not_green` and `attempt_closed_threshold_threads_unresolved` both
+  report `{"attempt_closed":true,"fallback_permitted":true,"fallback_resolved":true,"github_ready":false,"completion_allowed":false,"not_approval":true}`.
+- `verified_failed_retry_all_attempts_closed_ci_green_threads_resolved` and
+  `documented_justified_no_retry_all_attempts_closed_ci_green_threads_resolved` both report
+  `{"attempt_closed":true,"fallback_permitted":true,"fallback_resolved":true,"github_ready":true,"completion_allowed":true,"not_approval":true}`.
+  Completion requires all three separate inputs: attempt closure, resolved bounded fallback outcome
+  (a verified failed retry or documented justified no-retry decision), and GitHub readiness (all
+  required checks green on the exact strict-up-to-date head with resolved threads). Completion under
+  this fallback threshold is never an approval (`not_approval: true`).
 
-### Example no-usable-verdict handoff outcome
+### Example no-usable-verdict PR record before merge and handoff outcome
 
 When comprehensive work completes under the bounded fallback completion threshold with no usable
-reviewer verdict, the handoff states, for example:
+reviewer verdict, the PR body must record before merge — and the handoff must repeat — for example:
 
-- Attempted revision(s): `20ae2f80...`; attempts `A1` (`reviewer` invocation after bounded fallback
+- Attempted revision(s): `5133e063...`; attempts `A1` (`reviewer` invocation after bounded fallback
   verification) and optionally a single retry `A2` within its own recorded window.
 - Invocation/child session identifier: `[child id]` or `no child ID received`; native session
   evidence resolving child state (discovery result and confirmed stopped/idle status).
+- Attempt closure: `[attempt_closed true/false]` with evidence that every plausible matching child
+  is accounted for and stopped/idle (or native evidence proves none was created).
 - Bounded fallback outcome: error/unusable-output evidence, configuration/availability verification
-  result, and single retry result or documented reason no retry was appropriate.
+  result, and single retry result or documented reason no retry was appropriate
+  (`[fallback_resolved true/false]`).
 - Exact-head required GitHub checks: all required checks green for the exact head SHA on a strict
-  up-to-date head; all review threads resolved.
+  up-to-date head; all review threads resolved (`[github_ready true/false]`).
 - Residual risk: independent reviewer verdict not obtained.
 
-The handoff explicitly states **no usable verdict; not approval** and never presents the attempted
-review as a verdict.
+The PR record and handoff explicitly state **no usable verdict; not approval**, with
+`not_approval: true`; neither presents the attempted review as a verdict, and the PR body must not
+merge while fallback is pending, any plausible child state is unknown, or GitHub readiness is not
+satisfied.
 
 ## Enforcement layers
 

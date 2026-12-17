@@ -62,9 +62,17 @@ how OpenCode must use them.
   disposition in the PR body beside the self-review record. Reviewer execution failures (model
   unavailable, authentication/API/transport error, timeout, or an empty/malformed/missing-verdict
   response) follow the bounded retry/fallback and completion threshold in §1.6; they are never
-  approval. Simple changes and minor fixes do not trigger the native reviewer; their self-review and
-  mandatory CI are sufficient, and the PR records why the change is minor. The native review
-  supplements the self-review and required CI; it never replaces them or GitHub protections.
+  approval. When comprehensive/debugging work merges without a usable reviewer verdict under that
+  completion threshold, the PR body must record before merge the attempted revision(s),
+  invocation/child session identifiers or "no child ID received" with the native evidence resolving
+  child state, the bounded fallback outcome and error/unusable-output evidence, configuration and
+  availability verification and single retry or documented no-retry reason, exact-head green
+  required GitHub check evidence, resolved review threads, residual risk, and the explicit statement
+  **no usable verdict; not approval**. The attempted review must never be presented as a reviewer
+  verdict. The handoff retains the same no-usable-verdict evidence (§4). Simple changes and minor
+  fixes do not trigger the native reviewer; their self-review and mandatory CI are sufficient, and
+  the PR records why the change is minor. The native review supplements the self-review and required
+  CI; it never replaces them or GitHub protections.
 - Advisory review from Codex, Copilot, ChatGPT or a human is welcome and should be recorded (§1.2),
   but it is evidence, not a gate. Do not block a release waiting on a reviewer that may not respond.
 
@@ -1223,13 +1231,13 @@ suites — both need governance review and a workflow change.
   comprehensive/debugging changes, or why independent review was not triggered because the change is
   simple/minor (§1.6); how each blocking finding was disposed of; and whether production was
   redeployed and which SHA it serves. When comprehensive/debugging work completes under the bounded
-  fallback completion threshold with no usable reviewer verdict, the handoff must instead record the
-  attempted revision(s), invocation/child session identifiers or "no child ID received" with the
-  native evidence resolving child state, the bounded fallback outcome and error/unusable-output
-  evidence, configuration/availability verification and single retry or documented no-retry reason,
-  exact-head green required GitHub check evidence, resolved review threads and residual risk, and
-  must explicitly state **no usable verdict; not approval**. The handoff must never present the
-  attempted review as a reviewer verdict.
+  fallback completion threshold with no usable reviewer verdict, the PR body must record before merge
+  — and the handoff must repeat — the attempted revision(s), invocation/child session identifiers or
+  "no child ID received" with the native evidence resolving child state, the bounded fallback outcome
+  and error/unusable-output evidence, configuration/availability verification and single retry or
+  documented no-retry reason, exact-head green required GitHub check evidence, resolved review
+  threads and residual risk, and must explicitly state **no usable verdict; not approval**. Neither
+  the PR body nor the handoff may present the attempted review as a reviewer verdict.
 
 ## 5. Repository map
 

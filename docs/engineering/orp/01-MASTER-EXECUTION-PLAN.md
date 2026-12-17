@@ -1,6 +1,6 @@
 # DZN-ORP-001 — Master Execution Plan
 
-**Status:** Pending commencement — Phase 0 in progress; A-0..A-5/A-9/A-10 recorded; P0-2/P0-4 evidence gaps open; freeze ACTIVE; Phase 1 queued
+**Status:** Phase 0 gate evidence complete — awaiting independent verification; P0-2 operator result + P0-4 amendment A-11 recorded; freeze ACTIVE; Phase 1 queued
 **Tracking:** [`PROGRAMME-STATUS.md`](PROGRAMME-STATUS.md) is authoritative for phase, gate and
 deliverable state.
 **Companion documents:** `00-PROGRAMME-CHARTER.md`, `14-ACCEPTANCE-CRITERIA.md`.
@@ -60,14 +60,14 @@ Activities:
 
 **Gate evidence:** baseline recorded from repository/GitHub plus read-only diagnostics with
 explicit remaining unverified limitations (`PROGRAMME-STATUS.md` §3/§3b); scope approved A-0;
-freeze notice ACTIVE A-3; P0-1/P0-3/P0-5/P0-6 and P0-7 (under approved gate-policy change A-10) MET;
-**P0-2 PENDING** (live attestation only; dated channel/hand-off/mailbox operator result or explicit
-gate-policy deferral needed) and **P0-4 PARTIAL/PENDING** (missing web PHP/FPM, worker/extension/
-limits, MariaDB version, disk, logs, backup/offsite/restore evidence or explicit gate-policy
-deferral). Independent reviewer verification returned **not verified** on first submission
-`2e47989c`. Evidence vs risk acceptance/policy change kept separate; no implicit waiver.
-**Current status:** IN PROGRESS; **gate NOT PASSED** — resolve P0-2/P0-4 evidence gaps or approved
-gate-policy deferral, then obtain independent verification. Phase 1 remains queued.
+freeze notice ACTIVE A-3; P0-1/P0-3/P0-5/P0-6 MET; P0-2 MET on dated operator result (2026-12-17:
+email/WhatsApp/SMS.ir checked and passed); P0-7 MET under approved gate-policy change A-10; P0-4
+MET under approved gate-policy amendment A-11 (Administrator accepted diagnostics baseline;
+remaining fields deferred to Phase 1/3/9 read-only collection). First reviewer verification returned
+**not verified** on `2e47989c`; revised gate resubmitted for independent verification. Evidence vs
+risk acceptance/policy changes kept separate; no implicit waiver.
+**Current status:** evidence complete; **gate NOT yet recorded PASSED** — awaiting independent
+reviewer verification of revised submission. Phase 1 starts immediately after verified verdict.
 
 ### Phase 1 — Complete architecture and system inventory
 

@@ -65,26 +65,27 @@ inventory.
 Phase 1 must produce the exhaustive list with auth, inputs/outputs, side effects, dependencies,
 error handling and tests. Categories to enumerate:
 
-**Initial candidate scan (grep at baseline, not yet exhaustive/auth-verified):** 37
-`register_rest_route` calls across 17 PHP files; 0 `wp_ajax_` occurrences in `platform/src`; 153
-`admin_post_` occurrences in `platform/src` (handlers + links, to filter); 0 `add_shortcode` in
-`platform/src`+`theme`; 5 `WP_CLI::add_command` registrations (`dzn-meet`, `dzn-legal`,
-`dzn-direct-term`, `dzn-post-intro`, `dzn-config`); 37 `wp_schedule_event` occurrences; live cron
-confirmed at least 5 hooks via release diagnostic (see `PROGRAMME-STATUS.md` §3). These are
-candidate counts only; Phase 1 must enumerate exact routes/handlers/subcommands, auth, inputs/
-outputs, side effects, dependencies, error handling and tests.
+**Phase 1 extraction progress (2026-12-17):** detailed working register in
+[`02a-ENTRY-POINT-REGISTER.md`](02a-ENTRY-POINT-REGISTER.md). Automated scan found **39**
+`register_rest_route` calls across **17** files; **113** unique `admin_post`/`admin_post_nopriv`
+`add_action` registrations across **30** files (one loop expands to 5 cashbook actions → **117**
+distinct action names); **42** `wp_schedule_event`/`wp_schedule_single_event` calls; **5** WP-CLI
+command roots (`dzn-config` 9 subcommands, `dzn-meet` 16, `dzn-legal` 2, `dzn-direct-term` 2,
+`dzn-post-intro` 2 observed); **0** `add_shortcode`/`register_block_type` occurrences in
+`platform/src`+`theme`; **0** `wp_ajax_` registrations in `platform/src`. Worker hook constants
+extracted in the annex. These counts are not yet auth/side-effect/test verified; Phase 1 continues.
 
 | Category | Known examples / initial evidence | Source to enumerate | Status |
 |---|---|---|---|
-| REST endpoints | `delnavazan-platform/v1/...` route names seen: `configuration/*`, `booking-options`, `booking-requests`, `booking-availability/{day,preview}`, `student/*checkout*`, `commercial/promotion/*`, `portal/{join,absence,absence/confirm}`, `recordings/playback`, `livekit/{session,webhook}`, `meet/recorder/{next,result}`, `recording-service/{callback,health,pull,deletion-authorisation}`, `admin/{classroom/meet-link,payment-execution/*reconcile}`; 37 registrations/17 files | `register_rest_route` call sites, permission callbacks | PARTIAL — exhaustive list pending |
-| AJAX / admin-post actions | 153 `admin_post_` occurrences candidate; Admin dashboard actions (Enrolments, quick actions, Configuration Centre, Support View forms), portal forms; no `wp_ajax_` found in `platform/src` | `admin_post_*` handlers/forms; confirm no other AJAX mechanisms | PARTIAL |
-| Webhooks | Stripe webhook, Meta WhatsApp group lifecycle webhook, `/livekit/webhook`, `/recording-service/callback`, `/meet/recorder/result` | Integration controllers and signature/replay verification | PARTIAL |
-| Shortcodes / blocks | No `add_shortcode` found in candidate scan; theme/plugin rendered forms/endpoints may still exist | `add_shortcode`, block registration, template actions | PARTIAL — verify none missed |
-| Scheduled tasks / cron | 5 confirmed live hooks: `dzn_google_meet_classroom_worker` (recurrence `dzn_five_minutes`), `dzn_post_intro_activation_dispatch`, `dzn_lesson_reschedule_dispatch`, `dzn_lesson_completion_automation_dispatch`, `dzn_google_calendar_projection_dispatch`; WP-Cron enabled (`DISABLE_WP_CRON=false`); host/Pi cron unverified | `wp_schedule_event`, scheduler classes, host crontab | PARTIAL |
-| WP-CLI commands | 5 roots: `dzn-meet`, `dzn-legal`, `dzn-direct-term`, `dzn-post-intro`, `dzn-config`; subcommands/semantics to enumerate | `WP_CLI::add_command` call sites | PARTIAL |
-| Admin commands / record actions | Academy quick actions, enrolment actions, Inspect, Support View, student reset, guarded workflows | Admin controllers/record actions | PARTIAL |
+| REST endpoints | 39 registrations/17 files: `configuration/*` (9, caps verified), `student/*checkout*` (5), `portal/*` (3 public-callback), `recording-service/*` + `recordings/playback` (5), `admin/payment-execution/*reconcile` (2), `meet/recorder/{next,result}` (2), Stripe provider webhook patterns (2), Meta WhatsApp/Meta groups webhooks (2), `livekit/{webhook,session}` + admin classroom meet-link (3), promotion validate/apply (2), booking-options/requests/availability-day/preview (4) | All listed in `02a-ENTRY-POINT-REGISTER.md` §1 | PARTIAL — auth/inputs/side-effects/tests mapping underway |
+| AJAX / admin-post actions | 113 registrations → 117 distinct action names across 30 files; no `wp_ajax_` in `platform/src` | Full hooks listed by controller in annex §2 | PARTIAL |
+| Webhooks | Stripe payment-provider events, Meta WhatsApp `/provider-events/meta`, Meta groups `/provider-events/meta-groups`, `/livekit/webhook`, `/recording-service/{callback,pull,deletion-authorisation}`, `/meet/recorder/{next,result}` | Annex §1/§5; signature/replay verification pending | PARTIAL |
+| Shortcodes / blocks | No `add_shortcode`/`register_block_type` found in candidate scan; confirm no other rendering entrypoints | Annex §5 | PARTIAL — verify none missed |
+| Scheduled tasks / cron | 42 `wp_schedule_event`/`wp_schedule_single_event` call sites; worker hook constants listed annex §4; 5 live hooks confirmed via release diag (`dzn_google_meet_classroom_worker` every 5m, post-intro activation, lesson reschedule, lesson completion automation, calendar projection); WP-Cron enabled; full production scheduled-hook parity + host/Pi cron pending | Annex §4; approved read-only diagnostics/operator reports | PARTIAL |
+| WP-CLI commands | 5 roots: `dzn-config` (9 subcommands), `dzn-meet` (16), `dzn-legal` (2), `dzn-direct-term` (2), `dzn-post-intro` (2 observed) | Annex §3 | PARTIAL — capabilities/side effects/tests to map |
+| Admin commands / record actions | `admin_post_dzn_record_action` plus quick actions/enrolment actions/Settings/Support View/student reset/guarded workflows | Annex §2; controllers | PARTIAL |
 | Corrective workflow commands | Guarded report/execute scripts dispatched by `workflow_dispatch` workflows listed in `AGENTS.md` §2 | `deployment/qa/*.sh`, `.github/workflows/*` | VERIFIED_REPO (inventory of each command/contract in §4) |
-| Background workers | Notification outbox dispatch, direct-term activation worker, calendar projection, Meet classroom worker, recording archive, referral alerts, etc. | Worker classes and host worker units | PARTIAL |
+| Background workers | Worker hook constants extracted annex §4 (notifications, direct-term activation, calendar/Meet projection, recording reconciliation, renewal/reminders, attendance, finance outbox, etc.) | Annex §4; host worker units pending | PARTIAL |
 
 ## 4. Deployment, operations and corrective surfaces (repository-verified)
 

@@ -96,8 +96,8 @@ Activities:
 
 **Gate evidence:** every discovered component has responsibility, entry points, dependencies,
 authority and verification status; independent reviewer verifies completeness and flags omissions.
-**Deliverables:** `02-PLATFORM-INVENTORY.md`, `03-ARCHITECTURE-MAP.md` plus evidence annexes if
-needed.
+**Deliverables:** `02-PLATFORM-INVENTORY.md`, `03-ARCHITECTURE-MAP.md`, `02a-ENTRY-POINT-REGISTER.md`
+(working annex) plus further evidence annexes if needed.
 **Current status:** **IN PROGRESS from 2026-12-17** after verified Phase 0 pass. Initial repo-level
 inventory and candidate entry-point scan are starting material, not Phase 1 gate evidence; exhaustive
 enumeration and verification continue. `PROGRAMME-STATUS.md` is authoritative for current state.

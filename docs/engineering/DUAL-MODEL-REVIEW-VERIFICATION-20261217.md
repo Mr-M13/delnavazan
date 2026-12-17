@@ -121,20 +121,77 @@ clean_special=0`; adding an ignored symlink `ignored-link.txt -> target.txt` wit
 `.gitignore` yields `after_find=./ignored-link.txt` while `git ls-files -s` reports zero mode
 `120000` entries, and an untracked symlink `untracked-link.txt -> .env` likewise yields zero indexed
 `120000` entries while the no-follow `find` reports `./untracked-link.txt`. Policy preflight must
-therefore rely on the actual filesystem scan, not the index check. On the PR worktree at this
-revision, `pwd`, `pwd -P` and `realpath .` all equaled
-`/Users/hamed/Projects/delnavazan-wt/dual-model-review-20261217`; both whole-worktree `find` scans
-returned nothing; `git ls-files -s` reported zero mode `120000` entries; and the only entries in
-`git status --ignored --porcelain=v1` were the four intentionally modified governance/evidence
-files. A synthetic symlink preflight that finds a link must block before any native read.
+therefore rely on the actual filesystem scan, not the index check.
 
-## Manual command registration
+Observed worktree snapshots must be distinguished by revision and state:
+
+- During configuration drafting before the final commit (a deliberately modified worktree snapshot),
+  `pwd`, `pwd -P` and `realpath .` all equaled
+  `/Users/hamed/Projects/delnavazan-wt/dual-model-review-20261217`; both whole-worktree `find` scans
+  returned nothing; `git ls-files -s` reported zero mode `120000` entries; and the only entries in
+  `git status --ignored --porcelain=v1` were the four intentionally modified governance/evidence
+  files. This was an uncommitted working-tree observation, not the clean-head observation below.
+- At commit `1792e7404abd5083cee4828b64d9b13811923ba2`, the tracked worktree was clean
+  (`git status --porcelain=v2 --branch --untracked-files=all` showed `# branch.oid
+  1792e7404abd5083cee4828b64d9b13811923ba2`, branch `governance/dual-model-review-20261217`, upstream
+  `origin/governance/dual-model-review-20261217`, `+0 -0`, and no tracked changes) with a single
+  disclosed untracked sanitized diff artifact
+  (`? docs/engineering/DUAL-MODEL-REVIEW-DIFF-1792e740.diff`) placed temporarily for native reviewer
+  read access; that artifact was deleted immediately after the review. The canonical root check and
+  both no-follow scans were empty and the index mode scan reported zero `120000` entries for this
+  snapshot as well.
+
+A synthetic symlink preflight that finds a link must block before any native read.
+
+## Controlled correction-loop demonstration
+
+A fresh default `build` session with no `--agent`/`--model` overrides (parent session
+`ses_d7e72e47cffemxndz4aJvmrOG1`) ran a complete primary-led two-round native review cycle on a
+disposable, symlink-free synthetic fixture under untracked `docs/engineering/dual-review-demo/` at
+base revision `1792e7404abd5083cee4828b64d9b13811923ba2`. The session's assistant metadata confirmed
+`agent: build`, model `{providerID: deepseek, id: deepseek-flash}`. The four configuration hashes
+verified before both rounds were `opencode.jsonc` `273b493b...`, `.opencode/agents/reviewer.md`
+`111e298a...`, `.opencode/commands/dual-review.md` `8fde5de3...`, and `AGENTS.md` `7c4de28b...`
+(full hashes in the configuration evidence section). Preflight in both rounds reported identical
+canonical roots (`pwd`, `pwd -P`, `realpath .`), zero symlinks, zero special file types, and only
+the two demo files untracked; no environment-file contents were in scope.
+
+- **Round 1:** `instalments.php` used `intdiv` only without validation; `test-instalments.php`
+  checked only `1200/2`. Test output: `PASS 1200/2` (exit 0, native macOS PHP 8.3.35). The primary
+  invoked native `subagent` agent `reviewer`, starting child session
+  `ses_d7e729f38ffe6rKRS8o6jyd4pH` (verified metadata: `agent: reviewer`, model
+  `{providerID: openai, id: gpt-6.2-sol, variant: default}`, parentID matching). Blob IDs:
+  `instalments.php` `0d074e966f4bdaa8bb0328254d21d5a6f4b36069`, `test-instalments.php`
+  `eaeab7cc299bb66c10968d6731568f128b4d4a34`. Verdict: **`CHANGES_REQUIRED`** — P2 remainder cents
+  lost (`instalments.php:6–8`, e.g. `1201/2` returns `[600,600]`); P2 invalid inputs not rejected
+  (`instalments.php:5–8`, zero instalments raises `DivisionByZeroError`, `total < instalments` not
+  rejected); P3 narrow test (`test-instalments.php:6–12`).
+- **Round 2:** The primary applied validation for `total < 1`, `instalments < 1`, and
+  `total < instalments` throwing `InvalidArgumentException`; allocated quotient + remainder with
+  one extra cent to the earliest instalments; expanded strict tests to `1200/2`, `1000/3`, `101/4`,
+  `1/1`, and invalid `0/1`, `-1/1`, `1/0`, `1/-1`, `2/3`. Test output: all 9 cases `PASS`, final
+  `ALL PASS` (exit 0). Revised blob IDs: `instalments.php`
+  `e0fd648a870a3af554e327480193a4f72399a909`, `test-instalments.php`
+  `0dd958bcfc6e66544fa4e12cd0622d939be3a79c`. The primary resubmitted to the **same** reviewer child
+  session `ses_d7e729f38ffe6rKRS8o6jyd4pH`. Verdict: **`APPROVED`** on the exact revised synthetic
+  snapshot; prior P2/P3 findings resolved, no required corrective actions. Reviewer noted it did
+  not independently rerun tests.
+- Cleanup: demo directory removed; `git status --porcelain=v1` empty; HEAD and branch unchanged;
+  no tracked files modified, no production/secrets accessed. This primary-led verdict cycle is
+  distinct from the minimal `READY` delegation smoke test (`ses_d7e74e807ffexj4O1i78SjUCWT`) and
+  the negative missing-model runs above, which are not review verdicts.
+
+## Manual command registration and invocation
 
 `GET /api/command?location[directory]=<worktree>` reported `dual-review` with description
 `Run the independent GPT-6.2 Sol reviewer subagent on a comprehensive change or debugging task`,
-agent `reviewer`, `subagent: true`. Manual invocation exercises and the exact reviewed revision are
-recorded in PR #1187; the final replacement-head invocation is tied to the exact commit SHA and
-configuration hashes recorded there.
+agent `reviewer`, `subagent: true`. On candidate revision
+`4ae78e0a3699854563b10dfc0441785d0004fe06`, manual invocation via the session command API (child
+session `ses_d7e797041ffetFxQB2RK1cs052`, verified agent `reviewer`, model `openai/gpt-6.2-sol`)
+returned `CHANGES_REQUIRED` (index-only symlink evidence P1, delegation evidence P2), which led to
+the actual-filesystem preflight requirements in `1792e740`. The final-candidate manual invocation
+with complete preflight evidence, child session metadata and verdict for the exact committed head
+is recorded in PR #1187 and supplied to the formal reviewer for that revision.
 
 ## Delegation runs (positive and failure)
 

@@ -29,7 +29,7 @@ claim that these controls are already implemented. Each section notes current ev
 |---|---|---|
 | Local multi-row writes (booking confirmation, enrolment activation, payment recording, config publish, cancellations/reschedules) | Single DB transaction with row/index locks and invariant re-check; commit only complete logical state; reject stale versions | Many existing services/contracts use transactions/locks; Phase 3 audit must verify every critical path and boundary, especially external calls inside transactions. |
 | External side effects (Meet/Calendar, Meta, Stripe refunds/checkout, SMS/email, archive upload) | Commit local intent + durable outbox/worker state; perform external call with idempotency key; record accepted/uncertain/failed outcome; retry/compensate via bounded policy | Notification outbox, direct-term activation worker, calendar projection, delivery receipts exist in parts; prior register NOT-01/OPS gaps; full coverage pending audit. |
-| Crash/restart | Worker claims with lease/lock; stale lease recovery; state remains resumable; no duplicate outcomes | Some workers have claims/unique ledgers (e.g., direct_term_activation_jobs, per-confirmation group ledger, receipt locks); enumerate all workers in Phase 1/3 and test FS-03/FS-08. |
+| Crash/restart | Worker claims with lease/lock; stale lease recovery; state remains resumable; no duplicate outcomes. Expiry of a lease does **not** prove an external call did not happen: before automatic replay, classify outcome as confirmed not applied, confirmed applied with known state, or unknown. Unknown external outcomes get a durable ambiguity/next-dispatch guard and Level 3 review—never automatic retry. | Some workers have claims/unique ledgers (e.g., direct_term_activation_jobs, per-confirmation group ledger, receipt locks); enumerate all workers in Phase 1/3 and test FS-03/FS-08. |
 | Partial failure | Explicit error state persisted; incomplete operation visible; safe retry/resume; compensation where needed | Recovery attempts already exist for post-intro; unified failed-operation register/reconciliation is target Phase 8. |
 | External call timeouts | Explicit connect/read timeouts, retry budgets/backoff, circuit/rate awareness for provider errors | Verify each integration in Phase 3; FS-12 test. |
 
@@ -43,7 +43,7 @@ claim that these controls are already implemented. Each section notes current ev
 | Canonical lesson generation | Term + `canonical_sequence` uniqueness + schedule authority | No duplicate sequence; stray lessons detectable/recoverable | Phase 3/4 |
 | Refund execution | Refund request ID + provider idempotency key + amount guard | No over-refund/duplicate provider refund | FS-02, refund concurrency |
 | Scheduled jobs/reminders | Event/job key + due-time/reference check; claim lock | One logical dispatch; reschedule recompute; obsolete suppressed | Phase 3/4 |
-| Notification delivery | Outbox unique event key + recipient claim/receipt lock | No double delivery; retries increment same logical delivery | Notification tests |
+| Notification delivery | Outbox unique event key + recipient claim/receipt lock + durable dispatch attempt/ambiguity guard | No double delivery; retry only confirmed pre-acceptance non-delivery or proven provider dedupe; unknown hand-off stays blocked for Level 3 review | Notification tests; prior NOT-02 risk |
 | Admin commands/config publish | Idempotency key + expected version + capability/nonce | Double submit → one outcome/audit | FS-13, config tests |
 | Calendar projections | Schedule version/event key + ordered revision | No duplicate/out-of-order stale revisions | Phase 3/4 |
 | Playback marker writes | Recording/user/version guard | No lost/corrupted markers under concurrency | Prior OPS-05; Phase 4 |
@@ -75,36 +75,54 @@ structured findings; it never assumes internal records are correct.
 
 | Domain | Comparison | Automatic level guidance |
 |---|---|---|
-| Financial | Stripe authoritative payments/refunds/payouts vs internal payment/offer/instalment/refund records and entitlement | Deterministic missing local projection of verified provider payment/refund may be Level 2 after strict checks; amount/currency/status mismatch → Level 3; uncertain/corruption → Level 4. |
-| Enrolment | Post-intro: accepted arrangement + eligible verified payment vs enrolment/Term/status. Direct-term: `direct_source=operator_term_renewal` + eligible verified payment vs existing unfunded Term/12 sessions/teacher/settlement state (no accepted arrangement required for that scoped marker). | Missing deterministic records with unambiguous authority and valid eligibility may resume existing activation (Level 2) using the applicable authority: post-intro continuation/activation or direct-term settlement/activation worker/bind-entitlement path. Verify payment, reuse records, no duplicates, verify final state, notify. Paid recovery must never fall through to an unpaid invitation/collection path. Teacher conflict/ineligibility → Level 3. |
-| Scheduling | Active enrolments vs expected lessons/pattern; occupancy vs confirmed classes | Missing lesson generation from valid authority may be Level 2 (idempotent); overlap/conflict → Level 3/4 containment. |
+| Financial | Stripe authoritative payments/refunds/payouts vs internal payment/offer/instalment/refund records and entitlement | Deterministic missing local projection of verified provider payment/refund may be Level 2 after strict checks; amount/currency/status mismatch → Level 3; unknown/ambiguous external outcome → durable ambiguity + Level 3 review (no automatic replay); potential corruption → Level 4 containment. |
+| Enrolment | Post-intro: accepted arrangement + eligible verified payment vs enrolment/Term/status. Direct-term: `direct_source=operator_term_renewal` + eligible verified payment vs the exact existing Term (which may already be funded after a partial bind), 12 canonical sessions, teacher and recurring/settlement state (no accepted arrangement required for that scoped marker). | Missing deterministic records with unambiguous authority and valid eligibility may resume/replay existing activation checkpoints (Level 2) using the applicable authority: post-intro continuation/activation or direct-term settlement/activation service (claim → idempotent bind/reuse of matching funding → establish/reuse recurring enrolment). The settlement path does not create lessons; missing academic records or a conflicting bind → Level 3. Verify payment, reuse matching committed steps, no duplicate funding/entitlement, verify final state, notify. Paid recovery must never fall through to an unpaid invitation/collection path. Teacher conflict/ineligibility → Level 3. |
+| Scheduling | Active enrolments vs expected lessons/pattern; occupancy vs confirmed classes | Missing lesson generation from valid authority may be Level 2 (idempotent) only on the owning academic/schedule path, not through the direct-term settlement path; overlap/conflict → Level 3/4 containment. |
 | Notifications | Expected domain events/recipients vs outbox/generated/receipt state | Level 1 retry only for confirmed non-delivery/transient failure before provider acceptance (or where provider-side idempotency/deduplication is proven). Hand-off accepted/unknown or ambiguous accepted-then-failed outcome → durable ambiguity state and Level 3 review; never blind resend (a local outbox key does not prove provider deduplication; see prior NOT-02). |
 | Attendance | Classroom activity/outcome evidence vs attendance records | Deterministic projection from canonical evidence Level 2; contradictions Level 3. |
-| Recording | Expected recording/consent/retention vs processing/archive/storage state | Transient retry Level 1; deterministic archive reprocessing preserving original Level 2; missing/lost/corrupt recording or privacy conflict Level 3/4. |
-| Background processing | Pending/incomplete operations vs worker activity/heartbeats/leases | Stale lease retry Level 1; repeated failure, poison job, unknown side effect → Level 4/queue dead-letter. |
+| Recording | Expected recording/consent/retention vs processing/archive/storage state | Transient retry Level 1 only when upload/archive did not accept or provider dedupe is proven; unknown upload/archive outcome requires verification from preserved original/archive evidence and Level 3 review—never blind duplicate upload; deterministic internal archive reprocessing preserving original Level 2; missing/lost/corrupt recording or privacy conflict Level 3/4. |
+| Background processing | Pending/incomplete operations vs worker activity/heartbeats/leases | Stale lease alone is not retry authority: Level 1 only for work proven to have no external side effect or confirmed non-acceptance/proven idempotent boundary; unknown external side effect or repeated failure → durable ambiguity/dead-letter + Level 3 review or Level 4 containment as below. |
 | Data integrity | Records vs business invariants (overlaps, orphans, duplicate activations, entitlement mismatches, orphaned bookings) | Read-only detection always; repair only deterministic Level 2 with explicit rule; structural/financial/security issues Level 3/4. |
 
 ### Recovery levels
 
-- **Level 1 — automatic retry:** transient connection/API timeouts/interrupted jobs with unchanged
-  intent.
-- **Level 2 — verified automatic repair:** deterministic missing record/incomplete operation where
-  authoritative source makes intended outcome unambiguous; strict preconditions, idempotency,
-  concurrency lock, audit, post-recovery validation.
-- **Level 3 — administrator approval:** financial discrepancies, conflicting decisions,
-  entitlement corrections, ambiguous provider outcomes. Dashboard/exceptions queue presents
-  evidence and safe actions; requires explicit approval and note.
+**Outcome classification precedes retry/recovery level.** Before any automatic retry or repair, the
+reconciler must classify the external side effect as: (a) **confirmed not applied** (for example
+connection refused before send, provider definitive rejection), (b) **confirmed applied/known
+outcome**, or (c) **unknown** (timeout after dispatch, crash after provider acceptance, expired
+lease with no provider proof, accepted-then-ambiguous). Unknown external outcome is never
+automatically retried: durably block re-dispatch with a next-dispatch guard and route to Level 3
+ambiguity review (financial, entitlement or notification ambiguity) unless evidence of corruption,
+security compromise, repeated recovery failure or uncontainable uncertainty requires Level 4
+containment. Unchanged local intent, an expired lease or a local idempotency/outbox key does not by
+itself prove the provider did not act.
+
+- **Level 1 — automatic retry:** transient connection/API failures confirmed not to have been
+  accepted by the external system, or operations proven idempotent at the authoritative external
+  boundary (for example verified provider idempotency key/dedupe), with unchanged intent; bounded
+  retries/backoff.
+- **Level 2 — verified automatic repair:** deterministic missing record/incomplete internal
+  operation where an authoritative source/checkpoint makes the intended outcome unambiguous and no
+  unknown external mutation is replayed; strict preconditions, idempotency, concurrency lock, audit,
+  post-recovery validation.
+- **Level 3 — administrator approval / ambiguity review:** financial discrepancies, conflicting
+  decisions, entitlement corrections, unknown/ambiguous external outcomes and partial checkpoint
+  recovery needing a decision. Dashboard/exceptions queue presents evidence, durable ambiguity guard
+  and safe actions; requires explicit approval and note; no automatic replay while unresolved.
 - **Level 4 — containment/engineering intervention:** potential corruption, security incident,
-  repeated recovery failure, unknown state. Stop automatic mutation; preserve evidence; contain
-  affected workflow.
+  repeated recovery failure, or uncertainty that cannot be safely constrained by a durable
+  ambiguity guard. Stop automatic mutation; preserve evidence; contain affected workflow.
 
 ### Safe recovery lifecycle
 
 1. Detect comparison discrepancy with context and severity.
-2. Classify recovery level using fixed rules; never infer permissively.
+2. Classify the external outcome (confirmed not applied / confirmed applied / unknown) **before**
+   choosing a level; unknown outcomes are blocked from automatic retry and routed to Level 3
+   ambiguity review (or Level 4 containment if corruption/security/repeated failure applies).
 3. Verify preconditions and authoritative truth as of a bounded time.
 4. Acquire concurrency/idempotency lock; re-check state inside lock.
-5. Execute bounded retry or repair with correlation ID and audit event.
+5. Execute bounded retry or repair with correlation ID and audit event only when the outcome rule
+   and level authorise it; otherwise retain durable ambiguity state and escalate.
 6. Validate expected final state/invariants after execution; do not trust "no exception" alone.
 7. On success clear/reconcile discrepancy; on failure increment attempt count, retain context, route
    to dead-letter/exception queue and escalate.
@@ -126,29 +144,40 @@ enrolment/Term/lessons are missing or incomplete. The applicable authority depen
   resend-valid-invitation or reopen-unpaid-window step is allowed only when **no verified payment
   exists**; once payment is verified, recovery must resume payment settlement/activation, not an
   unpaid invitation window.
-- **Direct-term:** `direct_source=operator_term_renewal` (no accepted arrangement) + existing
-  canonical unfunded Term with 12 canonical sessions for the correct Teacher; recovery uses
-  `DirectTermSettlementHook` → `DirectTermActivationWorker` → `DirectTermActivationService`
-  (claim → `bindEntitlementToExistingTerm` → recurring establish with manual collection as
-  applicable), never post-intro preparation or an unpaid payment link.
+- **Direct-term:** `direct_source=operator_term_renewal` (no accepted arrangement) + the exact
+  existing canonical Term with 12 canonical sessions for the correct Teacher and a direct recurring
+  pattern. The settlement/activation service claim → `bindEntitlementToExistingTerm` (idempotent
+  funding bind) → establish/reuse recurring enrolment (manual collection as applicable). It **does
+  not create lessons**. A crash after a matching funding bind can leave the Term already funded and
+  still require recovery; recovery replays or reuses the matching committed checkpoints and
+  completes/reuses recurring enrolment. Missing academic records or a conflicting/duplicate bind
+  escalate to Level 3; never regenerate lessons through the settlement path, and never use
+  post-intro preparation or an unpaid payment link.
 
 Steps:
 1. Detect inconsistency via reconciliation (or administrator "Resume enrolment" for post-intro).
 2. Confirm payment against authoritative provider/internal verified settlement record; never trust a
    browser return alone. Identify the conversion/settlement authority (post-intro vs direct-term).
 3. Verify applicable eligibility: for post-intro, accepted arrangement/country/price/teacher/slot;
-   for direct-term, direct marker, exact unfunded Term, 12 canonical sessions, teacher match; in
-   both cases absence of conflicting active enrolment/duplicate activation.
-4. Resume from the first incomplete canonical step using the matching existing authority, reusing
-   valid records. Do not reopen an unpaid payment window or issue a second offer after verified
-   payment; do not use post-intro continuation steps for direct-term.
-5. Generate/bind only missing canonical lessons/entitlement without duplicates; enforce unique
-   sequence/constraints.
-6. Verify final state: funded active Term, 12 canonical lessons/pattern (or existing Term correctly
-   bound/funded for direct-term), correct teacher assignment, no duplicate activation/charges.
+   for direct-term, direct marker, exact existing Term, 12 canonical sessions, teacher match,
+   existing recurring pattern and current funding/bind state (do not require "unfunded" if a prior
+   matching bind committed); in both cases absence of conflicting active enrolment/duplicate
+   activation/conflicting funding bind.
+4. Resume from the first incomplete checkpoint using the matching existing authority, replaying or
+   reusing matching committed steps. Do not reopen an unpaid payment window or issue a second offer
+   after verified payment; do not use post-intro continuation steps for direct-term. For direct-term,
+   do not invoke lesson generation from the settlement path; any missing academic records escalate.
+5. For post-intro, generate missing canonical lessons only through the owning academic/schedule
+   path with unique sequence/constraints. For direct-term, complete/reuse the funding bind and
+   recurring enrolment only; verify the Term's existing 12 canonical lessons are intact (if missing,
+   escalate rather than generating through settlement).
+6. Verify final state: post-intro funded active Term with 12 canonical lessons/pattern and correct
+   teacher assignment; direct-term Term funded/bound exactly once, recurring enrolment established/
+   reused, 12 canonical lessons intact, no duplicate activation/charges.
 7. Dispatch required notifications only after commit; record delivery outcome.
-8. If teacher conflict, ineligible arrangement, plan/price mismatch or ambiguous payment, stop at
-   Level 3 for administrator decision—never blindly change records until the error disappears.
+8. If teacher conflict, ineligible arrangement, missing academic records, plan/price mismatch,
+   conflicting bind or ambiguous payment, stop at Level 3 for administrator decision—never blindly
+   change records until the error disappears.
 9. Append immutable attempt/history and audit evidence with actor/correlation.
 
 ## 6. Monitoring and observability (Phase 7 target)

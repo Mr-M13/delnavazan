@@ -125,10 +125,12 @@
   whether corruption is logical (bad rows) vs infrastructure failure. Identify records
   affected/authoritative source (e.g., Stripe for payments).
 - **Recover:** database restore is **operator-only** per `docs/BACKUP-ROLLBACK-RUNBOOK.md` /
-  `13-DISASTER-RECOVERY-PLAN.md`; follow that authoritative procedure: verify no deploy/restore is
-  running, run `--dry-run --confirm RESTORE` first, record point build_id/schema_version, then
-  restore under maintenance with `--confirm RESTORE` and redeploy matching build. Never automatic
-  DB restore. Logical data correction only through an approved reviewed corrective command/workflow
+  `13-DISASTER-RECOVERY-PLAN.md`; follow that runbook's authoritative steps and commands exactly
+  (do not use an abbreviated command sequence here). Its non-negotiable gates include: no
+  deployment **queued or running** and no other restore in progress; confirmed dry-run with recorded
+  point build_id/schema_version; on schema mismatch redeploy the recorded matching build through
+  the canonical workflow **before** restoring; restore under maintenance; never automatic DB
+  restore. Logical data correction only through an approved reviewed corrective command/workflow
   with backup and audit where enumerated in `AGENTS.md` §2.
 - **Verify:** DB integrity checks, schema version, app startup, critical workflow checks, smoke,
   reconciliation of data since last backup (payments/notifications/calendar) and remediation of
@@ -198,7 +200,9 @@
 - **Diagnose:** follow `docs/MEET-RECORDING-RUNBOOK.md`; check consent state, device/Pi recorder,
   upload/archiver service logs, storage capacity, playback gateway/stream access, retention policy
   state, exact recording version.
-- **Recover:** retry archive/upload idempotently from preserved original; restart service per
+- **Recover:** retry archive/upload from preserved original only when confirmed not accepted or
+  idempotency is proven; for unknown upload/archive outcomes verify original/archive state before
+  any re-upload and escalate ambiguous cases (Level 3) rather than duplicating; restart service per
   operations procedure; restore missing file from verified backup/archive if available; if consent
   conflict or data loss, escalate to Administrator/privacy review.
 - **Verify:** recording playable by authorised users only, checksum/archive verified, consent/
@@ -246,8 +250,10 @@
 - **Diagnose:** read-only worker status/logs, WP-Cron vs host cron/Pi units, DB queue state, last
   successful run, fatal errors/locks, server resource exhaustion.
 - **Recover:** restart worker through approved operational procedure/operator action; retry bounded
-  pending work via idempotent worker; clear stale leases only per documented safe mechanism; scale
-  or fix resource/configuration issue.
+  pending work only where the operation is proven safe/idempotent; before replaying an expired/stale
+  lease check whether an external call may already have been accepted—unknown external outcomes get
+  a durable ambiguity/next-dispatch guard and Level 3 review, never automatic retry; clear stale
+  leases only per documented safe mechanism; scale or fix resource/configuration issue.
 - **Verify:** heartbeat resumes, backlog drains without duplicates, business invariants
   (activation/reminders/retention) catch up accurately, root cause finding/monitoring added.
 

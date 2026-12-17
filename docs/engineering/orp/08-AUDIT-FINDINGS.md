@@ -35,6 +35,11 @@ Status workflow: `OPEN` → `TRIAGED` → `CONFIRMED` / `POTENTIAL` / `MAINTAINA
 `REVIEWER_VERIFIED` → `CLOSED`; alternatives: `RISK_ACCEPTED`, `DEFERRED`, `DUPLICATE`,
 `NOT_A_DEFECT`.
 
+**Merge is not verification:** a merged PR moves remediation merge status (`MERGED`/`DEPLOYED`) but
+does not close the finding or advance it to `REVIEWER_VERIFIED`/`CLOSED`. A merged fix awaiting
+independent verification remains `FIXED_PENDING_VERIFICATION`; §1.6 PR merge completion paths never
+close a finding or pass a Phase 6 gate.
+
 ## 2. Required finding fields
 
 Each finding must record:

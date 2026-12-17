@@ -115,6 +115,7 @@ Freeze state: **NOT ACTIVE**.
 | A-3 | Activate the formal feature-development freeze (P0-5) with exceptions and effective date. | 2026-12-17 | Open |
 | A-4 | Approve isolated audit environment/data anonymisation and access approach (P0-7), or approve disposable-stack-only constraints for Phase 4 where production-like state is needed. | 2026-12-17 | Open |
 | A-5 | Approve Phase 0 gate and Stage A scope/commencement — only after P0-1..P0-7 evidence and Phase 0 gate verification are complete (evidence gathering and gate verification precede this approval). | 2026-12-17 | Open |
+| A-9 | Complete ORP deployment-readiness review and accept the simplified deployment workflow (P0-3) before Phase 0 gate approval. | 2026-12-17 | Open |
 | A-6 | Baseline candidate business rules with policy ambiguities (Phase 2). | 2026-12-17 | Deferred to Phase 2 |
 | A-7 | Approve consolidated Stage A findings before general Stage B remediation. | 2026-12-17 | Deferred to Phase 5 |
 | A-8 | Approve final certification and residual risks. | 2026-12-17 | Deferred to Phase 10 |
@@ -123,13 +124,15 @@ Freeze state: **NOT ACTIVE**.
 
 1. Administrator completes A-1..A-4 (pre-freeze corrections confirmation, live notification
    evidence, freeze activation, isolated audit environment/access approach).
-2. Gather outstanding P0-4 read-only host/runtime/provider/backup evidence (no secrets, no personal
+2. Complete the P0-3 ORP deployment-readiness review of the simplified deployment workflow and
+   obtain administrator acceptance (A-9).
+3. Gather outstanding P0-4 read-only host/runtime/provider/backup evidence (no secrets, no personal
    data) through approved read-only diagnostics or operator reports; establish/approve the isolated
    audit environment (P0-7).
-3. Verify the Phase 0 gate against the completed P0-1..P0-7 evidence (including independent reviewer
+4. Verify the Phase 0 gate against the completed P0-1..P0-7 evidence (including independent reviewer
    verification of gate evidence); only then request A-5 Phase 0 gate/Stage A commencement
    approval.
-4. After Phase 0 gate passes, begin Phase 1 entry-point and dependency inventory and later request
+5. After Phase 0 gate passes, begin Phase 1 entry-point and dependency inventory and later request
    independent reviewer verification of the Phase 1 gate.
 
 ## 9. Change log

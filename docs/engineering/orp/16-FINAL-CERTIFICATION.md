@@ -93,7 +93,7 @@ Required content when certification is considered:
 |---|---|---|---|
 | Stage A consolidated findings approved before Stage B | Pending | — | Required gate |
 | Residual risk register accepted | Pending | — | §6 |
-| Final certification approved | Pending | — | Only after 26/26 and reviewer report |
+| Final certification approved | Pending | — | Decision taken after 26/26 criteria are MET and the reviewer report is complete; not a precondition to those criteria being assessed |
 | Production soak/freeze completion acknowledged | Pending | — | — |
 
 ## 6. Residual risk register (final)

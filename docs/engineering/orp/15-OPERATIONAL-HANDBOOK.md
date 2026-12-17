@@ -1,14 +1,17 @@
 # DZN-ORP-001 — Operational Handbook
 
-**Phase:** 11 — Operational handover and continuous assurance (target operating model; not yet in
-force until Phase 7–11 controls are implemented and verified)
+**Phase:** Operational handover — takes effect **before Phase 10 certification**; Phase 11 is
+ongoing operation and continuous improvement (target operating model drafted; not yet in force)
 **Baseline:** `origin/main` `a5f36308`, 2026-12-17
 
-> **Status note:** This handbook defines how Delnavazan should operate after the programme delivers
-> its monitoring, reconciliation and handover controls. Existing authoritative operational
-> instructions remain `docs/BACKUP-ROLLBACK-RUNBOOK.md`, `docs/MEET-RECORDING-RUNBOOK.md`,
-> `README.md`, `deployment/README.md`, `docs/engineering/RCA-RAPID-CHANGE-ARCHITECTURE.md` and
-> `AGENTS.md`; this handbook cross-references rather than replaces them.
+> **Status note:** This handbook must be implemented, exercised, agreed and operating **before**
+> Phase 10 certification (HO-03/HO-05) — the handover controls are delivered in Phases 6–9 and
+> verified in Phase 10. Phase 11 begins after certification and keeps those controls operating and
+> improving; it is not the first point at which the handbook takes effect. Existing authoritative
+> operational instructions remain `docs/BACKUP-ROLLBACK-RUNBOOK.md`,
+> `docs/MEET-RECORDING-RUNBOOK.md`, `README.md`, `deployment/README.md`,
+> `docs/engineering/RCA-RAPID-CHANGE-ARCHITECTURE.md` and `AGENTS.md`; this handbook cross-references
+> rather than replaces them.
 
 ## 1. Operating goal
 
@@ -130,13 +133,18 @@ rules/invariants/traceability/runbooks in the same change where behaviour change
 - Keep provider template approvals/Meta mapping distinct from local copy; do not claim inbox
   placement from internal dispatch metrics.
 
-## 10. Handover completion criteria
+## 10. Handover readiness criteria (must be satisfied before Phase 10 certification)
 
-Operational handover is complete only when:
+Operational handover is ready for certification only when:
 - Monitoring/dashboard/reconciliation/recovery are live and verified with real data.
-- Routine checks/reports are scheduled and owned, with escalation tested.
+- Routine checks/reports are scheduled, owned and operating, with escalation tested.
 - Runbooks, DR plan, backup/restore and rollback have been exercised and updated.
-- Weekly report and admin workflow have been demonstrated.
-- `14-ACCEPTANCE-CRITERIA.md` Handover 0/5 criteria are MET and Administrator approves.
+- This handbook is exercised and agreed, and the weekly report/admin workflow has been demonstrated.
+- `14-ACCEPTANCE-CRITERIA.md` Handover 0/5 criteria are MET and the evidence packet is approved by
+  the independent reviewer.
 - Permanent change-governance requirements are merged through their own governance PRs with
   `AGENTS.md` kept in sync.
+
+**After certification (Phase 11):** the Administrator records final certification approval (the
+decision taken after 26/26 criteria and reviewer report), the routine checks/reports continue in
+operation, and periodic reviews maintain this handbook and all ORP registers.

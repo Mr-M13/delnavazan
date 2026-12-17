@@ -29,14 +29,25 @@ emergency containment through the existing authorised incident process, recorded
 
 ## 2. Remediation lifecycle
 
+**Assurance status** (separate from merge state):
 `PROPOSED` → `APPROVED_FOR_STAGE_B` → `IN_PROGRESS` → `IMPLEMENTED_CHECKS_GREEN` →
 `REVIEWER_VERIFIED` → `CLOSED`; alternatives: `DEFERRED_BACKLOG`, `RISK_ACCEPTED_BY_ADMIN`,
 `DUPLICATE`, `ROLLED_BACK`.
 
-A remediation is `CLOSED` only with: merged PR URL and head SHA, required checks green at that
-exact SHA, independent reviewer verdict/evidence (or documented §1.6 completion path), regression
-test location/result, deployment state (production SHA if deployed or docs-only no deploy),
-post-deploy verification where applicable, and finding resolution evidence.
+**Merge status** (tracked separately): `NOT_OPENED`, `DRAFT_PR`, `OPEN_PR`, `MERGED`, `DEPLOYED`
+(plus production SHA/verification where applicable). A merged PR only updates merge status; it
+does **not** advance assurance to `REVIEWER_VERIFIED` or `CLOSED`, close the finding, or pass a
+Phase 6 gate. An `AGENTS.md` §1.6 PR merge completion path is never remediation closure or
+independent verification. A merged fix without independent verification stays
+`IMPLEMENTED_CHECKS_GREEN` (finding `FIXED_PENDING_VERIFICATION`) until the independent reviewer
+verifies that exact fix and regression protection.
+
+A remediation is `CLOSED` only with: merged PR URL and head SHA (merge status `MERGED`/`DEPLOYED`),
+required checks green at that exact SHA, **independent reviewer `APPROVED`/verified evidence for
+the exact fix revision**, regression test location/result, deployment state (production SHA if
+deployed or docs-only no deploy), post-deploy verification where applicable, and finding
+resolution evidence. If the reviewer is unavailable, the remediation stays open pending
+independent verification; it is not closed by merge exception.
 
 ## 3. Remediation item template
 
@@ -51,7 +62,8 @@ post-deploy verification where applicable, and finding resolution evidence.
 | Reviewer | Verdict, reviewed revision, findings disposition |
 | Checks | Commands and environment; CI run URL and exact SHA |
 | Deployment | Production SHA / not deployed reason / post-deploy smoke |
-| Status | Lifecycle state |
+| Assurance status | Lifecycle state (`PROPOSED` … `CLOSED`) |
+| Merge status | `NOT_OPENED` / `DRAFT_PR` / `OPEN_PR` / `MERGED` / `DEPLOYED` (separate from assurance) |
 | Evidence links | PR, commits, runs, artifacts, audit events |
 
 ## 4. Active remediation items

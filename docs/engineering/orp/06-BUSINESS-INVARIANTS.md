@@ -53,7 +53,7 @@ fully verified under ORP yet.
 | Reconciliation domain | Primary invariants | Phase 8 comparison |
 |---|---|---|
 | Financial | INV-003, INV-006, INV-007, INV-026 | Stripe vs internal payment/refund/instalment records; entitlement consistency |
-| Enrolment | INV-002, INV-004, INV-005 | Arrangement + eligible verified payment vs enrolment/Term/lessons state |
+| Enrolment | INV-002, INV-004, INV-005 | Post-intro: accepted arrangement + eligible verified payment vs enrolment/Term/lessons state. Direct-term: `direct_source=operator_term_renewal` + eligible verified payment vs the exact existing Term/12 canonical sessions/funding bind/recurring enrolment (settlement path never creates lessons) |
 | Scheduling | INV-001, INV-005, INV-015, INV-016 | Active enrolments vs expected lessons; occupancy vs confirmed classes |
 | Notifications | INV-008, INV-017, INV-018, INV-019 | Expected events/recipients vs generated/delivered/suppressed receipts |
 | Attendance | INV-008, INV-024, INV-025 | Classroom activity/outcomes vs attendance records |

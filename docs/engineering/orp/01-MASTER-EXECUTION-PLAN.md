@@ -241,14 +241,26 @@ Reconciliation domains:
 - Background processing: pending operations vs worker activity.
 - Data integrity: records vs business invariants.
 
+**Outcome classification precedes retry/recovery level** (authoritative detail in
+`11-RESILIENCE-ARCHITECTURE.md` §5): confirmed not applied vs confirmed applied/known outcome vs
+unknown external outcome. Unknown outcomes (timeout after dispatch, crash after provider acceptance,
+expired lease without provider proof) are never automatically retried; durably block re-dispatch
+with a next-dispatch guard and route to Level 3 ambiguity review, unless corruption/security/
+repeated failure/uncontainable uncertainty requires Level 4 containment. Unchanged intent, stale
+lease or local outbox key alone does not prove the external system did not act.
+
 Recovery levels:
-1. **Level 1 — automatic retry:** transient connection/API timeouts/interrupted jobs.
-2. **Level 2 — verified automatic repair:** deterministic missing records/incomplete operations
-   with an unambiguous intended outcome.
-3. **Level 3 — administrator approval:** financial discrepancies, conflicting business decisions,
-   entitlement corrections.
+1. **Level 1 — automatic retry:** transient connection/API failures confirmed not accepted by the
+   external system, or operations proven idempotent at the authoritative external boundary (e.g.,
+   verified provider idempotency/dedupe), with unchanged intent and bounded backoff.
+2. **Level 2 — verified automatic repair:** deterministic missing/incomplete internal operation
+   with unambiguous authoritative outcome and no unknown external mutation replay.
+3. **Level 3 — administrator approval / ambiguity review:** financial discrepancies, conflicting
+   business decisions, entitlement corrections, unknown/ambiguous external outcomes and partial
+   checkpoint decisions; durable ambiguity guard, evidence and explicit approval/note.
 4. **Level 4 — containment/engineering intervention:** potential corruption, security incidents,
-   repeated recovery failures, uncertain state.
+   repeated recovery failures, or uncertainty that cannot be safely constrained by a guard; stop
+   automatic mutation, preserve evidence, contain affected workflow.
 
 Required controls: standard recovery lifecycle; dead-letter/failed-operation register with context,
 failure history, attempt count and recovery actions; verified precondition, authoritative source of
@@ -257,13 +269,16 @@ validation and escalation when unverifiable.
 
 Example failed-enrolment recovery: detect inconsistency → confirm payment against authoritative
 record → identify the correct authority (post-intro accepted arrangement/continuation vs direct-term
-`direct_source=operator_term_renewal` existing unfunded Term with 12 sessions/teacher) → verify
-applicable eligibility → resume the matching existing settlement/activation path → generate/bind
-missing lessons/entitlement without duplicates → verify final state → dispatch notifications. A
-verified payment must never fall through to an unpaid invitation/payment-window step; direct-term
-never uses post-intro continuation steps. Stop for administrator approval on teacher conflict,
-ineligibility or ambiguous payment. Never blindly mutate records until the error disappears. See
-`11-RESILIENCE-ARCHITECTURE.md` §5 for the normative split.
+`direct_source=operator_term_renewal` exact existing Term with 12 canonical sessions/teacher and
+current funding/bind state) → verify applicable eligibility → resume/replay matching existing
+settlement/activation checkpoints without duplicates (direct-term binds/reuses funding and recurring
+enrolment and never creates lessons; missing academic records or conflicting bind escalate) →
+generate missing post-intro lessons only through the owning academic path, or verify existing direct
+Term lessons intact → verify final state → dispatch notifications. A verified payment must never
+fall through to an unpaid invitation/payment-window step; direct-term never uses post-intro
+continuation steps. Stop for administrator approval on teacher conflict, ineligibility, missing
+academic records, conflicting bind or ambiguous payment. Never blindly mutate records until the
+error disappears. See `11-RESILIENCE-ARCHITECTURE.md` §5 for the normative split.
 
 **Gate evidence:** every identified recoverable critical failure has a tested recovery policy;
 ambiguous/unsafe corrections escalate.
@@ -387,9 +402,11 @@ evidence and request reconsideration rather than silently overriding.
    Missing dynamic verification is recorded as a limitation requiring approved independent
    execution/operator evidence, not assumed approved.
 3. OpenCode addresses valid blocking findings, reruns checks and updates records.
-4. Gate is marked PASSED only when all gate evidence is present, all 26/phase criterion evidence is
-   verified, and any reviewer findings are disposed; otherwise it stays IN PROGRESS/BLOCKED with the
-   reason recorded. The `AGENTS.md` §1.6 PR merge completion paths do not pass a programme gate.
+4. Gate is marked PASSED only when the phase-specific gate evidence is present and verified and
+   any reviewer findings are disposed; otherwise it stays IN PROGRESS/BLOCKED with the reason
+   recorded. The 26-criterion certification register applies to Phase 10 only (26/26); earlier
+   phase gates use their own evidence requirements. The `AGENTS.md` §1.6 PR merge completion paths
+   do not pass a programme gate.
 5. OpenCode proceeds to the next phase automatically when the gate is satisfied or an authorised
    approval point is reached; an unavailable reviewer blocks the gate and is escalated to the
    Academy Administrator.

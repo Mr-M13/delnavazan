@@ -45,25 +45,28 @@ No secret values, tokens or personal data may be stored in this plan or its evid
 - Evidence required: deployed/rollback SHA, decision output, smoke result, deployment history entry.
 
 ### 3.2 Database loss/corruption/schema incompatibility → operator restore from verified point
-- Authoritative step-by-step procedure: `docs/BACKUP-ROLLBACK-RUNBOOK.md` (including its operating
-  rules and restore preconditions). Follow that document rather than a shortened checklist. Key
-  gates that must not be skipped:
-  1. Academy Administrator/operator authorises maintenance and restore. Confirm **no deployment is
-     queued or running and no other restore is in progress** before starting.
-  2. Identify the newest valid rollback point whose manifest build identity/schema pairs with the
-     deployed code (or redeploy matching build). Run `restore-point.sh --dry-run` first to verify
-     manifest, checksums, archive integrity and schema pairing before any change; record the point
-     `build_id` and `schema_version`.
-  3. Put site in maintenance; run the reviewed production restore procedure (`restore-point.sh
-     --confirm RESTORE`, newest or named point). The script refuses corrupt archive, missing token
-     or non-pairing schema and prints the point build identity to redeploy. If any step fails it
-     leaves/re-enables maintenance; never disable maintenance by hand.
-  4. Redeploy matching build SHA through canonical deploy workflow if needed (not direct scripts).
-  5. Verify DB integrity, app startup, critical workflows (login/portal, booking read, enrolment
+- Authoritative step-by-step procedure and commands: `docs/BACKUP-ROLLBACK-RUNBOOK.md` (operating
+  rules, restore preconditions, dry-run, restore, schema-mismatch branch, verification). **Do not
+  use a shortened command sequence from this plan.** Follow that runbook exactly; non-negotiable
+  gates that must be recorded in the change ticket/evidence:
+  1. Academy Administrator/operator authorises maintenance and restore.
+  2. Confirm **no deployment is queued or running and no other restore is in progress** before
+     starting.
+  3. Run the runbook's confirmed dry-run for the chosen point and record its `build_id` and
+     `schema_version`; the dry-run verifies manifest, checksums, archive integrity and schema
+     pairing without changing anything.
+  4. **Schema-mismatch order:** if the point's schema does not pair with deployed code, follow the
+     runbook's mismatch branch — redeploy the recorded matching build through the canonical
+     workflow **before** restoring (do not reach for `--force` routinely). Restore only after the
+     proper pairing step; never reorder restore before the matching build.
+  5. Run the restore exactly as the runbook specifies. The script refuses corrupt archives, missing
+     tokens or non-pairing schema and leaves/re-enables maintenance on failure; never disable
+     maintenance by hand.
+  6. Verify DB integrity, app startup, critical workflows (login/portal, booking read, enrolment
      read, payment reconciliation read, notification queue state, Meet/calendar state) and remove
-     maintenance only when safe.
-  6. Reconcile data created after the backup point: Stripe payments/refunds and provider webhooks
-     are authoritative external evidence; notifications/calendar/lessons may need bounded replay/
+     maintenance only when safe per the runbook.
+  7. Reconcile data created after the backup point: Stripe payments/refunds and provider webhooks
+     are authoritative external evidence; notifications/calendar/lessons may need bounded safe
      recovery through reconciliation (never blind duplicate sends). Record and resolve differences.
 - Recovery is **operator-only** and never runs from CI. Sessions do not run restore scripts or
   dispatch non-enumerated production recovery workflows; they may use approved read-only

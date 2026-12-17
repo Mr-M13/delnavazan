@@ -378,31 +378,44 @@ application-code change.
   bounded review window, or completes with an empty, malformed or missing-verdict/missing-required-
   fields response. Before delegating, the primary records an attempt identifier, the exact revision,
   the start time and the wait deadline/review window. The native `subagent` tool returns the child
-  session ID when it returns; record that child session ID then, or record that no child session ID
-  was issued if the call fails before returning one. The tool reports completion asynchronously,
-  and the primary regains control as soon as it returns the child session ID; the primary must not
-  block indefinitely, may do only non-overlapping work while waiting, and must not treat a pending
-  call as approval. The installed OpenCode runtime has no automatic timeout on native subagent
-  calls. The local OpenCode service API exposes `POST /api/session/<child-id>/interrupt`
+  session ID when it returns; record that child session ID then. If the call fails, errors or times
+  out before returning a child session ID, record "no child ID received" — this is **not** confirmed
+  non-start, because the service may have created the child before the response was lost. The tool
+  reports completion asynchronously, and the primary regains control as soon as it returns the child
+  session ID; the primary must not block indefinitely, may do only non-overlapping work while
+  waiting, and must not treat a pending call as approval. When no child ID was received, the primary
+  must first use available native session evidence (the local OpenCode service session list/status
+  API filtered by parent session, creation time and attempt title/prompt correlation, or any other
+  supported native service query) to determine whether a child was created and whether it is still
+  running. If such a child is found, apply the deadline/interrupt/confirm-stopped procedure below to
+  close it. If the primary cannot establish that no child was created or that any created child has
+  stopped, the child state is unknown: the primary must stop and notify the administrator, must not
+  start a retry, must not continue to completion, and must not treat the attempt as closed. Only
+  confirmed non-start (native service evidence proves no child exists) or a confirmed stopped/idle
+  child closes the attempt. The installed OpenCode runtime has no automatic timeout on native
+  subagent calls. The local OpenCode service API exposes `POST /api/session/<child-id>/interrupt`
   (`session.interrupt`, no request body, optional `resume` query) to stop a running session in the
   server process; if the deadline passes, the primary records the timeout as an execution failure,
   calls that existing API, records whether the response reported `interrupted: true` or `false`,
   and confirms the child stopped/idle through the session status/GET and/or the experimental wait
-  endpoint before closing the attempt. Any completion or verdict arriving from an expired or
-  interrupted attempt is disregarded/rejected and can never supply approval. If the primary cannot
-  invoke the API or cannot confirm the child stopped, it records the limitation and stops and
-  notifies the administrator rather than claiming timeout recovery or continuing to completion.
-  After an execution failure has been confirmed and closed (or no child session ID was issued), the
-  primary must apply one bounded fallback decision: after verifying configuration and availability,
-  perform at most one fresh retry (reusing or restarting the child as supported) within a fresh
-  bounded review window. Record the attempt identifier, invocation/child session identifier (or
-  none issued), error or unusable-output evidence, the configuration and availability verification
+  endpoint before closing the attempt. Any completion or verdict arriving from an expired,
+  interrupted or unknown-state attempt is disregarded/rejected and can never supply approval. If
+  the primary cannot invoke the API or cannot confirm the child stopped, it records the limitation,
+  treats the child state as unknown, and stops and notifies the administrator rather than claiming
+  timeout recovery or continuing to completion. After an execution failure attempt has been
+  confirmed closed (confirmed non-start where native service evidence proves no child exists, or a
+  confirmed stopped/idle child), the primary must apply one bounded fallback decision: after
+  verifying configuration and availability, perform at most one fresh retry (reusing or restarting
+  the child as supported) within a fresh bounded review window. Record the attempt identifier,
+  invocation/child session identifier or "no child ID received" with the native evidence resolving
+  its state, error or unusable-output evidence, the configuration and availability verification
   result, and either the single retry result or the documented reason no retry is appropriate,
   together with the outcome. If the single retry also yields no usable verdict, or no retry is
   appropriate for that documented reason, treat the reviewer as unavailable under the completion
-  threshold below. A first execution error alone, without completing this bounded fallback
-  decision, is not a completion condition. Execution failures never count as approval or as
-  substantive review cycles in the five-cycle budget; do not retry indefinitely. A completed reviewer call that returns `BLOCKED` because required evidence is
+  threshold below. A first execution error alone, or an unresolved unknown child state, without
+  completing this bounded fallback decision, is not a completion condition. Execution failures never
+  count as approval or as substantive review cycles in the five-cycle budget; do not retry
+  indefinitely. A completed reviewer call that returns `BLOCKED` because required evidence is
   missing/unsafe or a decision is outside policy is a substantive verdict: it counts as a review
   cycle, and the primary must remedy the missing/unsafe evidence or stop and notify the
   administrator if required evidence cannot be obtained.
@@ -1199,7 +1212,14 @@ suites — both need governance review and a workflow change.
 - The handoff also records the native reviewer verdict and the exact revision reviewed for
   comprehensive/debugging changes, or why independent review was not triggered because the change is
   simple/minor (§1.6); how each blocking finding was disposed of; and whether production was
-  redeployed and which SHA it serves.
+  redeployed and which SHA it serves. When comprehensive/debugging work completes under the bounded
+  fallback completion threshold with no usable reviewer verdict, the handoff must instead record the
+  attempted revision(s), invocation/child session identifiers or "no child ID received" with the
+  native evidence resolving child state, the bounded fallback outcome and error/unusable-output
+  evidence, configuration/availability verification and single retry or documented no-retry reason,
+  exact-head green required GitHub check evidence, resolved review threads and residual risk, and
+  must explicitly state **no usable verdict; not approval**. The handoff must never present the
+  attempted review as a reviewer verdict.
 
 ## 5. Repository map
 

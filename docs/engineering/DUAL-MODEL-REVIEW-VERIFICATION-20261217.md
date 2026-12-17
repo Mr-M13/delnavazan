@@ -21,7 +21,7 @@ historical probe below ran under the current `AGENTS.md` digest):
 - `opencode.jsonc`: `273b493b45ddf45bb2e9382c54517adec88791bd3d1f02ec64f047b7defc4047`
 - `.opencode/agents/reviewer.md`: `ad7dbb848453ead61fbfc21ac3e50c1c06d87e1e4a1b3fc6e5393d50780060c1`
 - `.opencode/commands/dual-review.md`: `1acc15d20fc6281fa84fe2e6375351e8771fbdc3829c671aab89a0adcc4a3eff`
-- `AGENTS.md`: `19cf2a7cb3bdec2c29c1b64cca85bbc708a9f6141863253e0970ae2ad617a08c`
+- `AGENTS.md`: `2a2cdccededf3bd927f66498c868861eade2555a10e90f77812b85e6d3faf5c7`
 
 The disposable probes and demonstrations later in this record were run on the revisions and
 configuration hashes stated with each run. Copied-permission sandbox probes validate the reviewer
@@ -385,6 +385,65 @@ removed after the run; no tracked file was modified by the session.
   child stopped, it records the limitation, stops and notifies the administrator, and never claims
   timeout recovery or permits completion. The immediate model-error demonstration above remains a
   separate test case.
+
+## Lost child ID and ambiguous child-state probe
+
+On OpenCode CLI 2.4.2 / service 2.5.1, a disposable probe agent
+`.opencode/agents/reviewer-delay-probe.md` (mode `subagent`, DeepSeek Flash, 18 rules, shell limited
+to `sleep 30`) was used to verify the no-child-ID and unknown-state rules added to `AGENTS.md`
+§1.6. The probe agent was removed after the test and `opencode reload` confirmed the reviewed
+configuration restored (Build on `deepseek/deepseek-flash` with 8 rules; `reviewer` on
+`openai/gpt-6.2-sol` with 34 rules).
+
+- **Scenario A — delegation starts but the parent receives no child ID:** attempt ID
+  `LOST-ID-1797472582`, parent session `ses_d7eb3ea1dffeZ8XKJZWwPglTZD`, title
+  `Lost-response probe attempt 1797472582`, start `2026-12-17T01:56:22Z`. The session-creation
+  response was held out of band and not disclosed to the discovery procedure. Discovery using only
+  the parent session ID and attempt title via native `GET /api/session` returned exactly one match:
+  child `ses_d7e490473ffeLj2S4mjALkesiZ` (`matches_count=1`). Its status was
+  `created=1797472582548`, `updated=1797472583261`, `busy=1797472582646` with no `idle`, so the guard
+  state was `state=running busy=true attempt_closed=false retry_allowed=false
+  completion_allowed=false`. At the six-second deadline `2026-12-17T01:56:28Z` it was still busy;
+  `POST /api/session/ses_d7e490473ffeLj2S4mjALkesiZ/interrupt` returned `{"interrupted":true}` and
+  `POST /api/experimental/session/.../wait` returned rc 0; the following GET showed
+  `updated=1797472589057`, `busy=1797472582646`, `idle=1797472589059`. Guard state after confirmed
+  stop: `after_interrupt_confirmed_idle=true attempt_closed=true retry_allowed=true
+  completion_allowed=true`. The child's shell tool ended in state error (`interrupted=true`) with no
+  assistant final text; a grep hit for the prompt's `DELAYED_VERDICT_READY` string was only the
+  embedded instruction/reasoning text, not a verdict. The background result arrived as
+  `state="cancelled"` with `Subagent cancelled`; no verdict or approval was produced.
+- **Scenario B — ambiguous/unknown child state:** two probe children were created with the same
+  parent session ID and title `Ambiguous lost-response probe 1797472582` (ids
+  `ses_d7e48e9f9ffe6dByzzE7Yei1XS` and `ses_d7e48e95dffebGUX42Ojn7zB1O`). Discovery returned
+  `ambiguous_matches_count=2`; the guard reported `state=unknown stop_notify_admin=true
+  retry_allowed=false completion_allowed=false`. Both children were interrupted and confirmed idle;
+  both background results were `state="cancelled"` with `Subagent cancelled`. This demonstrates that
+  an ambiguous or unresolved child state neither permits a retry nor permits completion until a
+  child is confirmed stopped or native evidence establishes no child was created.
+- Evidence log and session/message/status files are under
+  `/private/var/folders/nt/zvw9v95s5q7_113lsytfz6mm0000gn/T/opencode/lost-id-test-1797472582.log`
+  and the corresponding `lost-*` JSON files. An earlier prompt attempt created an unprompted idle
+  child (`ses_d7e49b79bffe0x1uD0tJMBbRgG`) before the inline JSON request format was used; it
+  performed no work and was left idle. Every working probe child was interrupted and confirmed idle
+  or cancelled.
+
+### Example no-usable-verdict handoff outcome
+
+When comprehensive work completes under the bounded fallback completion threshold with no usable
+reviewer verdict, the handoff states, for example:
+
+- Attempted revision(s): `20ae2f80...`; attempts `A1` (`reviewer` invocation after bounded fallback
+  verification) and optionally a single retry `A2` within its own recorded window.
+- Invocation/child session identifier: `[child id]` or `no child ID received`; native session
+  evidence resolving child state (discovery result and confirmed stopped/idle status).
+- Bounded fallback outcome: error/unusable-output evidence, configuration/availability verification
+  result, and single retry result or documented reason no retry was appropriate.
+- Exact-head required GitHub checks: all required checks green for the exact head SHA on a strict
+  up-to-date head; all review threads resolved.
+- Residual risk: independent reviewer verdict not obtained.
+
+The handoff explicitly states **no usable verdict; not approval** and never presents the attempted
+review as a verdict.
 
 ## Enforcement layers
 

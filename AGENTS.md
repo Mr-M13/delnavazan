@@ -376,27 +376,33 @@ application-code change.
   substantive `BLOCKED` verdict. An execution failure is a reviewer call that cannot start, reports
   model unavailable or authentication/API/transport failure, times out or fails to return within the
   bounded review window, or completes with an empty, malformed or missing-verdict/missing-required-
-  fields response. Before delegating, the primary records the start time, wait deadline/review
-  window and child session identifier. The native `subagent` tool returns the child session ID
-  immediately and reports completion asynchronously; the primary must not block indefinitely, may do
-  only non-overlapping work while waiting, and must not treat a pending call as approval. The
-  installed OpenCode runtime has no automatic timeout on native subagent calls. The local OpenCode
-  service API exposes `POST /api/session/<child-id>/interrupt` (`session.interrupt`) to stop a
-  running session in the server process; if the deadline passes, the primary records the timeout as
-  an execution failure and, when it can invoke that existing API through its shell/CLI, calls it
-  and records whether interruption succeeded. If the primary cannot invoke the API or cannot confirm
-  the child stopped, it records the limitation and stops and notifies the administrator rather than
-  claiming timeout recovery or continuing to completion. On an execution failure the primary must
-  apply one bounded fallback decision: after verifying configuration and availability, perform at
-  most one retry (reusing or restarting the child as supported) within a fresh bounded review
-  window. Record the invocation/child session identifier, error or unusable-output evidence, the
-  configuration and availability verification result, and either the single retry result or the
-  documented reason no retry is appropriate, together with the outcome. If the single retry also
-  yields no usable verdict, or no retry is appropriate for that documented reason, treat the
-  reviewer as unavailable under the completion threshold below. A first execution error alone,
-  without completing this bounded fallback decision, is not a completion condition. Execution
-  failures never count as approval or as substantive review cycles in the five-cycle budget; do not
-  retry indefinitely. A completed reviewer call that returns `BLOCKED` because required evidence is
+  fields response. Before delegating, the primary records an attempt identifier, the exact revision,
+  the start time and the wait deadline/review window. The native `subagent` tool returns the child
+  session ID when it returns; record that child session ID then, or record that no child session ID
+  was issued if the call fails before returning one. The tool reports completion asynchronously,
+  and the primary regains control as soon as it returns the child session ID; the primary must not
+  block indefinitely, may do only non-overlapping work while waiting, and must not treat a pending
+  call as approval. The installed OpenCode runtime has no automatic timeout on native subagent
+  calls. The local OpenCode service API exposes `POST /api/session/<child-id>/interrupt`
+  (`session.interrupt`, no request body, optional `resume` query) to stop a running session in the
+  server process; if the deadline passes, the primary records the timeout as an execution failure,
+  calls that existing API, records whether the response reported `interrupted: true` or `false`,
+  and confirms the child stopped/idle through the session status/GET and/or the experimental wait
+  endpoint before closing the attempt. Any completion or verdict arriving from an expired or
+  interrupted attempt is disregarded/rejected and can never supply approval. If the primary cannot
+  invoke the API or cannot confirm the child stopped, it records the limitation and stops and
+  notifies the administrator rather than claiming timeout recovery or continuing to completion.
+  After an execution failure has been confirmed and closed (or no child session ID was issued), the
+  primary must apply one bounded fallback decision: after verifying configuration and availability,
+  perform at most one fresh retry (reusing or restarting the child as supported) within a fresh
+  bounded review window. Record the attempt identifier, invocation/child session identifier (or
+  none issued), error or unusable-output evidence, the configuration and availability verification
+  result, and either the single retry result or the documented reason no retry is appropriate,
+  together with the outcome. If the single retry also yields no usable verdict, or no retry is
+  appropriate for that documented reason, treat the reviewer as unavailable under the completion
+  threshold below. A first execution error alone, without completing this bounded fallback
+  decision, is not a completion condition. Execution failures never count as approval or as
+  substantive review cycles in the five-cycle budget; do not retry indefinitely. A completed reviewer call that returns `BLOCKED` because required evidence is
   missing/unsafe or a decision is outside policy is a substantive verdict: it counts as a review
   cycle, and the primary must remedy the missing/unsafe evidence or stop and notify the
   administrator if required evidence cannot be obtained.

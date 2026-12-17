@@ -21,7 +21,7 @@ historical probe below ran under the current `AGENTS.md` digest):
 - `opencode.jsonc`: `273b493b45ddf45bb2e9382c54517adec88791bd3d1f02ec64f047b7defc4047`
 - `.opencode/agents/reviewer.md`: `ad7dbb848453ead61fbfc21ac3e50c1c06d87e1e4a1b3fc6e5393d50780060c1`
 - `.opencode/commands/dual-review.md`: `1acc15d20fc6281fa84fe2e6375351e8771fbdc3829c671aab89a0adcc4a3eff`
-- `AGENTS.md`: `094ccfa83bd18c29e41b865c1de97eff2397055c099b77c4cd9a8f5316767287`
+- `AGENTS.md`: `19cf2a7cb3bdec2c29c1b64cca85bbc708a9f6141863253e0970ae2ad617a08c`
 
 The disposable probes and demonstrations later in this record were run on the revisions and
 configuration hashes stated with each run. Copied-permission sandbox probes validate the reviewer
@@ -356,15 +356,35 @@ removed after the run; no tracked file was modified by the session.
   with residual risk noted and rollback as deleting the two untracked files. This shows a first
   execution error alone did not justify completion; the bounded fallback decision was completed and
   the required-CI/merge threshold still prevented completion.
-- **Runtime timeout limitation:** the installed OpenCode runtime exposes no automatic timeout on
-  native `subagent` calls; `opencode run` returns child session identifiers and completion
-  asynchronously. The local OpenCode service API exposes `POST /api/session/<child-id>/interrupt`
-  (`session.interrupt`, verified in `/openapi.json`) as the available interruption endpoint, but
-  OpenCode does not enforce a deadline automatically. Per `AGENTS.md` §1.6 the primary must record
-  the deadline and interrupt through the existing API if reachable when it expires, or record the
-  limitation and stop/notify the administrator if it cannot invoke/confirm interruption; it must
-  never claim a timeout recovery that it did not observe. This demonstration exercised the
-  immediate execution-error path; it did not induce or claim an interrupted-timeout recovery.
+- **Immediate execution-error path (separate from timeout interruption):** the primary-recorded
+  windows, `Model unavailable: openai/definitely-missing-model` errors, configuration/availability
+  verification, single retry and non-approval/stop outcome above demonstrate the immediate execution
+  failure path.
+- **Runtime timeout limitation and verified interruption path:** the installed OpenCode runtime
+  exposes no automatic timeout on native `subagent` calls. The local OpenCode service API exposes
+  `POST /api/session/<child-id>/interrupt` (`session.interrupt`, no request body, optional `resume`
+  query; verified in `/openapi.json`) to stop a running session in the server process. On CLI 2.4.2
+  / service 2.5.1, a disposable delayed-child probe agent (`reviewer-delay-probe`, model
+  `deepseek/deepseek-flash`, shell permission limited to `sleep 30`, deleted after the test) was
+  invoked through the primary native `subagent` tool. The tool returned immediately with child
+  session `ses_d7e4f85aeffeIe2e8LXawvtCvS` at `t0=2026-12-17T01:49:23Z`; the session GET was busy
+  (`created=1797472156249`, `updated=1797472157218`, `busy=1797472156292`, no `idle`). The parent
+  acted immediately and, after a 6-second wait past the short deadline at
+  `2026-12-17T01:49:29Z`, the session was still busy with no `idle`. The parent called
+  `POST /api/session/ses_d7e4f85aeffeIe2e8LXawvtCvS/interrupt`; the response was
+  `{"interrupted":true}`. At `2026-12-17T01:49:30Z` the session GET showed `idle=1797472170033`
+  (`updated=1797472170030`), and `POST /api/experimental/session/<id>/wait` returned immediately
+  with rc 0. The child's `sleep 30` tool call ended in state error (`Command interrupted by the
+  user`, shell ID `sh_281b07f29001XgQmz5SOxsX5jG`, `metadata.interrupted=true`); the background
+  result arrived as `state="cancelled"` with text `Subagent cancelled` and no delayed verdict.
+  Elapsed time was about 7 seconds against the 30-second sleep. This proves the parent regains
+  control as soon as the native tool returns the child ID, can observe a deadline, interrupt the
+  running child through the existing native service API, confirm it is idle via session GET and the
+  experimental wait endpoint before closing the attempt, and reject/never receive approval from the
+  expired attempt. Per `AGENTS.md` §1.6, if the primary cannot invoke the API or cannot confirm the
+  child stopped, it records the limitation, stops and notifies the administrator, and never claims
+  timeout recovery or permits completion. The immediate model-error demonstration above remains a
+  separate test case.
 
 ## Enforcement layers
 

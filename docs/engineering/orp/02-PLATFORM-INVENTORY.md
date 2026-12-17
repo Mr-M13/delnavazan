@@ -1,7 +1,7 @@
 # DZN-ORP-001 — Platform Inventory
 
-**Phase:** 0 starting inventory with initial Phase 1 candidate scan (exhaustive Phase 1 work starts
-after Phase 0 gate verification)
+**Phase:** 1 IN PROGRESS from 2026-12-17 (Phase 0 passed/verified; initial repo inventory, live
+baseline and candidate entry-point scan recorded; exhaustive enumeration and verification underway)
 **Baseline:** original `origin/main` `a5f36308`; live baseline diagnostics from main `b5bd4484`,
 2026-12-17
 **Verification legend:** `VERIFIED_REPO` = confirmed in repository at baseline; `PARTIAL` =

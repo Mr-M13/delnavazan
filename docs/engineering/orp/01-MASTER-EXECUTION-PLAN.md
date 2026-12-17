@@ -1,6 +1,6 @@
 # DZN-ORP-001 — Master Execution Plan
 
-**Status:** Phase 0 gate evidence complete — awaiting independent verification; P0-2 operator result + P0-4 amendment A-11 recorded; freeze ACTIVE; Phase 1 queued
+**Status:** Stage A in progress — Phase 0 gate PASSED and independently verified 2026-12-17; Phase 1 in progress; freeze ACTIVE
 **Tracking:** [`PROGRAMME-STATUS.md`](PROGRAMME-STATUS.md) is authoritative for phase, gate and
 deliverable state.
 **Companion documents:** `00-PROGRAMME-CHARTER.md`, `14-ACCEPTANCE-CRITERIA.md`.
@@ -71,8 +71,9 @@ collection via approved diagnostics/operator reports; SSH mention not session in
 permission). Earlier reviewer verification returned **not verified** on `2e47989c`; corrections
 recorded and revised gate resubmitted for independent verification. Evidence vs risk
 acceptance/policy changes kept separate; no implicit waiver.
-**Current status:** evidence complete; **gate NOT yet recorded PASSED** — awaiting independent
-reviewer verification of revised submission. Phase 1 starts immediately after verified verdict.
+**Current status:** **PASSED** — reviewer `ORP-REV-20261217-12` approved exact `dd9e34dd` as
+Phase 0 gate verified; PR #1190 merged `4b16d2f7` after exact-head CI green; Phase 1 started
+2026-12-17. Deferred evidence remains tracked for Phase 1/3/9 and is not claimed verified.
 
 ### Phase 1 — Complete architecture and system inventory
 
@@ -97,10 +98,9 @@ Activities:
 authority and verification status; independent reviewer verifies completeness and flags omissions.
 **Deliverables:** `02-PLATFORM-INVENTORY.md`, `03-ARCHITECTURE-MAP.md` plus evidence annexes if
 needed.
-**Current status:** QUEUED — starts immediately after Phase 0 gate verification. Initial repo-level
-inventory and candidate entry-point scan are starting material, not Phase 1 gate evidence; the
-Administrator requested Phase 1 start after the gate record is verified. `PROGRAMME-STATUS.md` is
-authoritative for current state.
+**Current status:** **IN PROGRESS from 2026-12-17** after verified Phase 0 pass. Initial repo-level
+inventory and candidate entry-point scan are starting material, not Phase 1 gate evidence; exhaustive
+enumeration and verification continue. `PROGRAMME-STATUS.md` is authoritative for current state.
 
 ### Phase 2 — Business rules, workflows and invariants
 

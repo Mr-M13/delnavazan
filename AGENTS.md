@@ -1,6 +1,6 @@
 # AGENTS.md — Delnavazan agent contract
 
-Version 3.0 · effective 2026-11-16 · RCA Phase 1 addendum 2026-12-16
+Version 3.1 · effective 2026-11-16 · RCA Phase 1 addendum 2026-12-16 · dual-model review addendum 2026-12-17
 
 This file is the single, shared contract for AI work in this repository. **OpenCode (DeepSeek) is
 the sole execution agent**: it develops, reviews, merges and releases, and may run several sessions
@@ -10,13 +10,16 @@ in parallel. External agents — Codex, ChatGPT, GitHub Copilot, Claude and any 
 The retired two-agent prompts ("Prompt 1" for OpenCode, "Prompt 2" for Codex) are superseded. If an
 old prompt, habit or default behaviour conflicts with this file, this file wins.
 
+The project-level OpenCode `reviewer` subagent (§1.6) is an internal read-only OpenCode agent
+within this sole execution authority, not one of the external advisory agents described above.
+
 ## 0. Session acknowledgement
 
 At the **start of every session**, before any edit:
 
 1. Read this file in full.
 2. State in your first reply that you are the sole execution agent, name the session and the branch:
-   - `Acknowledged AGENTS.md v3.0 — OpenCode: sole execution agent, session <id>, branch <branch>`
+   - `Acknowledged AGENTS.md v3.1 — OpenCode: sole execution agent, session <id>, branch <branch>`
 3. Confirm the branch you are on. If the branch does not match the rules below, stop and fix
    the branch before touching files.
 
@@ -48,6 +51,11 @@ how OpenCode must use them.
   and production-surface risk.
 - The self-review record lives in the PR body: what was verified, at which head SHA, and what was
   deliberately not verified and why.
+- Every material implementation also receives the independent native `reviewer` subagent verdict
+  for the exact reviewed revision before merge (§1.6). The implementer addresses valid blocking
+  findings, reruns affected checks and records the verdict, reviewed revision and finding disposition
+  in the PR body beside the self-review record. The native review supplements the self-review and
+  required CI; it never replaces them or GitHub protections.
 - Advisory review from Codex, Copilot, ChatGPT or a human is welcome and should be recorded (§1.2),
   but it is evidence, not a gate. Do not block a release waiting on a reviewer that may not respond.
 
@@ -231,6 +239,102 @@ The full operating model is in `docs/engineering/RCA-RAPID-CHANGE-ARCHITECTURE.m
   unchanged, and failure notifications. Automatic rollback never restores a database or reverses
   a migration; schema-changing or unknown migrations remain in maintenance for operator restore per
   `docs/BACKUP-ROLLBACK-RUNBOOK.md`.
+
+### 1.6 Dual-model implementation and independent native review
+
+OpenCode uses one project-level persistent configuration for a two-model workflow built only from
+native OpenCode agents and subagents. There is no external orchestrator, daemon, server or
+application-code change.
+
+- **Implementer / sole execution authority:** the default primary OpenCode agent is `build`, using
+  `deepseek/deepseek-flash` (DeepSeek Flash). It owns investigation, requirement analysis, planning,
+  implementation, migrations, tests, debugging, git operations, PR preparation, CI monitoring and
+  authorised merges/releases. It must not treat its own self-review as the independent review.
+- **Independent reviewer:** project subagent `reviewer` (`.opencode/agents/reviewer.md`) uses
+  `openai/gpt-6.2-sol` (GPT-6.2 Sol) and runs with its own child session context via the native
+  `subagent` tool. It is internal to OpenCode and read-only; it is not an external advisory agent
+  under §1.2 and has no independent execution authority.
+- **Configuration:** root `opencode.jsonc` sets the default model and default primary agent and
+  approves delegation to `reviewer`; `.opencode/agents/reviewer.md` defines the reviewer model,
+  system prompt and permission rules; `.opencode/commands/dual-review.md` provides the manual
+  `/dual-review` entry point (using a unique name avoids the built-in `/review` command). Changes
+  to these files are governance changes under §1.1.
+- **Enforced reviewer restrictions:** the reviewer's OpenCode permission array denies all actions by
+  default, then allows only worktree `read`/`glob`/`grep` and a read-only shell allowlist:
+  `pwd`, `ls`, read-only `git` inspection (`status`, `diff`, `log`, `show`, `rev-parse`, `ls-files`,
+  `merge-base`, `branch --show-current`, `remote -v`, `describe`, `cat-file`, `hash-object`) and
+  read-only `gh` queries (`pr view/diff/checks/list/status`, `run list/view`, `repo view`,
+  `issue view/list`). Specific final denies block environment-file reads, edits, external
+  directories, Code Mode, subagents, web access, MCP tools, skills, questions and dangerous git/gh
+  options (including `--output`, external diff/textconv, `--no-index`, `-c`, `--config-env`,
+  `--exec-path`, `--web` and `git hash-object -w`). Repository scripts (including
+  `tools/ci/check.sh`) are intentionally not executable by the reviewer so a branch cannot cause
+  the reviewer to run modified code; the reviewer inspects test results and can run safe git
+  checks such as `git diff --check`. It cannot modify source,
+  configuration or governance files, commit, push, merge, deploy, query or mutate production data,
+  or alter its own configuration. Prompt rules supplement but never replace permissions.
+- **Automatic review workflow:** after the implementer investigates the requirements and
+  architecture, implements a meaningful unit of work and runs the applicable checks, it
+  automatically invokes the `reviewer` through the native `subagent` tool (the operator can also
+  invoke `/dual-review` manually). It provides the original requirements, governance constraints
+  that apply, implementation scope, branch, exact revision identifier, changed files, test/check
+  results with environment, known limitations, and any previous findings with their disposition. It
+  waits for the verdict; it does not proceed to merge or the next phase on the assumption of
+  approval. In later rounds it reuses the reviewer child session returned by the native tool where
+  supported to preserve review context and reduce tokens.
+- **Independent assessment:** the reviewer must inspect the actual repository implementation, diff,
+  tests and evidence rather than only the implementer's summary. It assesses (1) compliance with the
+  original requirements, (2) functional correctness, (3) architectural consistency, (4) security
+  vulnerabilities, (5) data integrity, (6) transaction boundaries/atomicity, (7) concurrency/races,
+  (8) idempotency, (9) error handling/recovery, (10) regression risk, (11) backward compatibility,
+  (12) test adequacy, (13) production readiness, (14) operational resilience and (15) unnecessary
+  complexity/technical debt. It pays special attention to Delnavazan domains: student enrolment,
+  introductory lesson lifecycle, booking/scheduling, teacher availability, payment/financial
+  reconciliation, instalment schedules, notification delivery, classroom access, attendance,
+  recording/playback, account permissions, background jobs, external integrations and recovery from
+  partial failures.
+- **Required reviewer response:** verdict (`APPROVED`, `CHANGES_REQUIRED` or `BLOCKED`); reviewed
+  branch; exact commit SHA or verifiable identifier for uncommitted changes; scope reviewed;
+  findings and severity (`P0` critical, `P1` high, `P2` medium, `P3` low, `ADVISORY` non-blocking);
+  relevant file/line references; supporting evidence; required corrective actions; recommended
+  implementation approach; required verification tests; remaining risks. `APPROVED` applies only to
+  the exact implementation and revision reviewed; material changes after approval invalidate it and
+  require another review. A missing/failed reviewer response is never approval.
+- **Correction loop:** address all valid blocking findings, rerun affected tests/checks, update the
+  review record and automatically resubmit the revised implementation to the reviewer; repeat until
+  `APPROVED`. Where the reviewer offers multiple acceptable approaches, automatically use the
+  reviewer's recommended approach unless it conflicts with architecture, security or business
+  policy. If the implementer disagrees, it must provide technical evidence and request
+  reconsideration; never silently dismiss, downgrade or bypass a finding. Escalate unresolved
+  disagreements only when no technically justified resolution exists, preserving the work and
+  findings for the administrator.
+- **Cycle limit and stop conditions:** default maximum five review cycles per implementation phase.
+  After five cycles without `APPROVED`, stop the cycle, preserve the work, summarise unresolved
+  findings, identify the underlying cause, recommend a resolution and notify the administrator. Stop
+  and notify the administrator instead of proceeding if the reviewer model is unavailable or
+  authentication/API fails, there is a genuine architectural conflict, required evidence cannot be
+  obtained, a destructive/production/sensitive operation needs approval, a business decision is
+  outside policy, or a mandatory security/CI check cannot be satisfied. Reviewer unavailability or
+  an errored/empty response is never approval.
+- **Multi-phase work:** for an approved multi-phase plan, complete the current phase, run its
+  relevant tests, obtain the reviewer's `APPROVED` verdict for the exact revision, run the applicable
+  repository checks, then automatically continue to the next authorised phase until the plan is
+  complete. Do not stop between phases merely for confirmation and do not expand scope. Existing
+  destructive/production/sensitive-operation approvals still apply.
+- **Cost and review scope:** DeepSeek Flash remains the default for implementation and routine
+  development; GPT-6.2 Sol is used only for independent technical review and verification. Batch
+  related changes into meaningful review units instead of reviewing each file separately; do not
+  invoke the reviewer for general questions, read-only investigations, status reporting, exploratory
+  discussion or routine progress summaries. Every material application or governance change still
+  requires an independent review before completion.
+- **Enforcement limits:** native OpenCode configuration persists across new sessions once this file
+  and project config are on `main`, and permissions enforce the reviewer's read-only tool boundary
+  and model selection. OpenCode does not automatically force the primary agent to invoke the
+  reviewer, wait for its verdict, enforce the five-cycle limit, verify that approval matches the
+  final revision, or block GitHub merge/deploy on the reviewer's verdict. Those remain mandatory
+  process rules recorded in the PR review record and checked by the executing agent and human/audit
+  review. The native reviewer supplements and never replaces the recorded self-review, required CI,
+  branch protections, the `production` environment or any other §1–§3 control.
 
 ## 2. Build and test rules
 
@@ -957,6 +1061,9 @@ suites — both need governance review and a workflow change.
   evidence that production serves the expected commit.
 - Never claim a merge, deploy, permission or Mac-level Docker audit without direct evidence.
 - Advisory review, when used, is reported with its source and the SHA it was given.
+- The handoff also records the native reviewer verdict and the exact revision reviewed (§1.6), how
+  each blocking finding was disposed of, and whether production was redeployed and which SHA it
+  serves.
 
 ## 5. Repository map
 
@@ -965,6 +1072,8 @@ suites — both need governance review and a workflow change.
 - `deployment/` — guarded production release and read-only QA tooling (protected release path).
 - `.devcontainer/` — PHP 8.3 CI-parity image for containerized agent sessions.
 - `tools/ci/` — `check.sh` plus the `run-in-container.sh` wrapper for lint and contracts.
+- `opencode.jsonc` — project-level OpenCode default model and primary agent configuration.
+- `.opencode/` — project-level OpenCode `reviewer` subagent, permissions and manual review command.
 - `legacy-review/` — migration notes; not active code.
 
 `README.md` and `deployment/README.md` remain authoritative for product background and release

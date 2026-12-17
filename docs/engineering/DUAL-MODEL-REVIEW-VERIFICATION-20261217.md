@@ -21,7 +21,7 @@ historical probe below ran under the current `AGENTS.md` digest):
 - `opencode.jsonc`: `273b493b45ddf45bb2e9382c54517adec88791bd3d1f02ec64f047b7defc4047`
 - `.opencode/agents/reviewer.md`: `ad7dbb848453ead61fbfc21ac3e50c1c06d87e1e4a1b3fc6e5393d50780060c1`
 - `.opencode/commands/dual-review.md`: `1acc15d20fc6281fa84fe2e6375351e8771fbdc3829c671aab89a0adcc4a3eff`
-- `AGENTS.md`: `2a2cdccededf3bd927f66498c868861eade2555a10e90f77812b85e6d3faf5c7`
+- `AGENTS.md`: `4d2399868318009bc37f82a3682267c5b04d887f4db18edd86027afff1eb8c22`
 
 The disposable probes and demonstrations later in this record were run on the revisions and
 configuration hashes stated with each run. Copied-permission sandbox probes validate the reviewer
@@ -407,8 +407,11 @@ configuration restored (Build on `deepseek/deepseek-flash` with 8 rules; `review
   `POST /api/session/ses_d7e490473ffeLj2S4mjALkesiZ/interrupt` returned `{"interrupted":true}` and
   `POST /api/experimental/session/.../wait` returned rc 0; the following GET showed
   `updated=1797472589057`, `busy=1797472582646`, `idle=1797472589059`. Guard state after confirmed
-  stop: `after_interrupt_confirmed_idle=true attempt_closed=true retry_allowed=true
-  completion_allowed=true`. The child's shell tool ended in state error (`interrupted=true`) with no
+  stop: `after_interrupt_confirmed_idle=true attempt_closed=true fallback_permitted=true
+  completion_allowed=false`. Confirmed idle closes only the attempt-closure gate and permits the
+  bounded fallback decision under §1.6; it does not authorize completion, which still requires the
+  completion threshold (all required GitHub checks green for the exact head on a strict up-to-date
+  head with resolved review threads). The child's shell tool ended in state error (`interrupted=true`) with no
   assistant final text; a grep hit for the prompt's `DELAYED_VERDICT_READY` string was only the
   embedded instruction/reasoning text, not a verdict. The background result arrived as
   `state="cancelled"` with `Subagent cancelled`; no verdict or approval was produced.
@@ -418,14 +421,38 @@ configuration restored (Build on `deepseek/deepseek-flash` with 8 rules; `review
   `ambiguous_matches_count=2`; the guard reported `state=unknown stop_notify_admin=true
   retry_allowed=false completion_allowed=false`. Both children were interrupted and confirmed idle;
   both background results were `state="cancelled"` with `Subagent cancelled`. This demonstrates that
-  an ambiguous or unresolved child state neither permits a retry nor permits completion until a
-  child is confirmed stopped or native evidence establishes no child was created.
+  every plausible matching child must be accounted for and confirmed stopped/idle (or native
+  evidence must prove no child was created) before an attempt can be closed; stopping one candidate
+  while another remains unresolved leaves the child state unknown and permits neither retry nor
+  completion. Closing the attempt clears only the attempt-closure gate and never by itself satisfies
+  the completion threshold.
 - Evidence log and session/message/status files are under
   `/private/var/folders/nt/zvw9v95s5q7_113lsytfz6mm0000gn/T/opencode/lost-id-test-1797472582.log`
   and the corresponding `lost-*` JSON files. An earlier prompt attempt created an unprompted idle
   child (`ses_d7e49b79bffe0x1uD0tJMBbRgG`) before the inline JSON request format was used; it
   performed no work and was left idle. Every working probe child was interrupted and confirmed idle
   or cancelled.
+
+### Same-revision stale-verdict and completion-gate decision table
+
+A procedural state-machine test (`/private/var/folders/nt/zvw9v95s5q7_113lsytfz6mm0000gn/T/opencode/stale-attribution-gate-test.php`,
+log `stale-attribution-gate-test.log`) checked the §1.6 attribution and completion-gate rules
+against controlled inputs. This is a test of the documented decision procedure, not an OpenCode
+runtime enforcement mechanism:
+
+- `stale_same_child_same_revision=REJECTED_STALE_ATTEMPT` (an expired attempt's `APPROVED` result
+  was rejected even though the retry used the same child ID and exact same revision).
+- `valid_current_invocation=ACCEPTED_CURRENT_UNEXPIRED`.
+- `current_wrong_revision=REJECTED_WRONG_REVISION` and
+  `current_after_deadline=REJECTED_EXPIRED`.
+- `ambiguous_one_idle_one_unresolved={attempt_closed:false,fallback_permitted:false,completion_allowed:false}`
+  (stopping one of two plausible children leaves the state unknown).
+- `all_candidates_idle_no_threshold={attempt_closed:true,fallback_permitted:true,completion_allowed:false}`,
+  `attempt_closed_threshold_ci_not_green={true,true,false}` and
+  `attempt_closed_threshold_threads_unresolved={true,true,false}` (closing the attempt never by
+  itself satisfies completion).
+- `attempt_closed_threshold_ci_green_threads_resolved={true,true,true}` (all required checks green
+  on the exact strict-up-to-date head with resolved threads satisfies the completion threshold).
 
 ### Example no-usable-verdict handoff outcome
 

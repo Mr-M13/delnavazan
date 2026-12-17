@@ -391,8 +391,10 @@ application-code change.
   close it. If the primary cannot establish that no child was created or that any created child has
   stopped, the child state is unknown: the primary must stop and notify the administrator, must not
   start a retry, must not continue to completion, and must not treat the attempt as closed. Only
-  confirmed non-start (native service evidence proves no child exists) or a confirmed stopped/idle
-  child closes the attempt. The installed OpenCode runtime has no automatic timeout on native
+  confirmed non-start (native service evidence proves no child exists) or accounting for every
+  plausible matching child and confirming it stopped/idle closes the attempt; stopping one candidate
+  while another remains unresolved leaves the child state unknown and does not close the attempt.
+  The installed OpenCode runtime has no automatic timeout on native
   subagent calls. The local OpenCode service API exposes `POST /api/session/<child-id>/interrupt`
   (`session.interrupt`, no request body, optional `resume` query) to stop a running session in the
   server process; if the deadline passes, the primary records the timeout as an execution failure,
@@ -402,20 +404,28 @@ application-code change.
   interrupted or unknown-state attempt is disregarded/rejected and can never supply approval. If
   the primary cannot invoke the API or cannot confirm the child stopped, it records the limitation,
   treats the child state as unknown, and stops and notifies the administrator rather than claiming
-  timeout recovery or continuing to completion. After an execution failure attempt has been
-  confirmed closed (confirmed non-start where native service evidence proves no child exists, or a
-  confirmed stopped/idle child), the primary must apply one bounded fallback decision: after
-  verifying configuration and availability, perform at most one fresh retry (reusing or restarting
-  the child as supported) within a fresh bounded review window. Record the attempt identifier,
-  invocation/child session identifier or "no child ID received" with the native evidence resolving
-  its state, error or unusable-output evidence, the configuration and availability verification
-  result, and either the single retry result or the documented reason no retry is appropriate,
-  together with the outcome. If the single retry also yields no usable verdict, or no retry is
-  appropriate for that documented reason, treat the reviewer as unavailable under the completion
-  threshold below. A first execution error alone, or an unresolved unknown child state, without
-  completing this bounded fallback decision, is not a completion condition. Execution failures never
-  count as approval or as substantive review cycles in the five-cycle budget; do not retry
-  indefinitely. A completed reviewer call that returns `BLOCKED` because required evidence is
+  timeout recovery or continuing to completion. Confirming an attempt closed clears only the
+  attempt-closure gate and permits the bounded fallback decision below; it does not by itself
+  authorize completion, which still requires the completion threshold below. After an execution
+  failure attempt has been confirmed closed (confirmed non-start where native service evidence
+  proves no child exists, or every plausible matching child accounted for and confirmed
+  stopped/idle), the primary must apply one bounded fallback decision: after verifying configuration
+  and availability, perform at most one fresh retry within a fresh bounded review window. Start a
+  fresh child for an execution-failure retry unless native evidence can unambiguously correlate
+  the result to the new invocation; ordinary correction-round reuse of a child with an accepted
+  substantive verdict remains supported. Accept a reviewer verdict only when it is positively
+  attributed to the current, unexpired invocation and the exact revision reviewed; separately
+  matching child ID and revision across invocations is insufficient when the result could belong
+  to an expired attempt. Record the attempt identifier, invocation/child session identifier or
+  "no child ID received" with the native evidence resolving its state, error or unusable-output
+  evidence, the configuration and availability verification result, and either the single retry
+  result or the documented reason no retry is appropriate, together with the outcome. If the
+  single retry also yields no usable verdict, or no retry is appropriate for that documented
+  reason, treat the reviewer as unavailable under the completion threshold below. A first
+  execution error alone, or an unresolved unknown child state, without completing this bounded
+  fallback decision, is not a completion condition. Execution failures never count as approval or
+  as substantive review cycles in the five-cycle budget; do not retry indefinitely. A completed
+  reviewer call that returns `BLOCKED` because required evidence is
   missing/unsafe or a decision is outside policy is a substantive verdict: it counts as a review
   cycle, and the primary must remedy the missing/unsafe evidence or stop and notify the
   administrator if required evidence cannot be obtained.

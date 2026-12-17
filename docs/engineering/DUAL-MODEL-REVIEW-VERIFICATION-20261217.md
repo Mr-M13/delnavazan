@@ -20,7 +20,7 @@ digests:
 - `opencode.jsonc`: `273b493b45ddf45bb2e9382c54517adec88791bd3d1f02ec64f047b7defc4047`
 - `.opencode/agents/reviewer.md`: `ad7dbb848453ead61fbfc21ac3e50c1c06d87e1e4a1b3fc6e5393d50780060c1`
 - `.opencode/commands/dual-review.md`: `1acc15d20fc6281fa84fe2e6375351e8771fbdc3829c671aab89a0adcc4a3eff`
-- `AGENTS.md`: `269929a5898777be72101b08507d36428f2f4c993bcb5281c2bc70724b1adf4f`
+- `AGENTS.md`: `11cfd778c7dbf9209d87a2747959cee67fe20aa814edb2e2e4d78f7244560190`
 
 `opencode debug agents` after `opencode reload` reported:
 
@@ -173,9 +173,14 @@ A fresh default `build` session with no `--agent`/`--model` overrides (parent se
 disposable, symlink-free synthetic fixture under untracked `docs/engineering/dual-review-demo/` at
 base revision `1792e7404abd5083cee4828b64d9b13811923ba2`. The session's assistant metadata confirmed
 `agent: build`, model `{providerID: deepseek, id: deepseek-flash}`. The four configuration hashes
-verified before both rounds were `opencode.jsonc` `273b493b...`, `.opencode/agents/reviewer.md`
-`111e298a...`, `.opencode/commands/dual-review.md` `8fde5de3...`, and `AGENTS.md` `7c4de28b...`
-(full hashes in the configuration evidence section). Preflight in both rounds reported identical
+verified before both rounds were `opencode.jsonc`
+`273b493b45ddf45bb2e9382c54517adec88791bd3d1f02ec64f047b7defc4047`, `.opencode/agents/reviewer.md`
+`111e298a70ac3060dc3e1579da0b863c042308b613582a890a8c58a19d9284af`,
+`.opencode/commands/dual-review.md`
+`8fde5de3982b7dc95f6c3df8e3fd1988cc1a44afc2fd29d9d8d8ed92c76de6d6`, and `AGENTS.md`
+`7c4de28b48e5db0b9e318a6ddf222b6682d61f9491e1e8b12838fc41748a4b9d`. These are the historical
+full hashes of the configuration actually exercised at `1792e740`; they differ from the current
+header hashes after the later preflight/fallback documentation edits recorded in this PR. Preflight in both rounds reported identical
 canonical roots (`pwd`, `pwd -P`, `realpath .`), zero symlinks, zero special file types, and only
 the two demo files untracked; no environment-file contents were in scope.
 
@@ -265,6 +270,45 @@ failure, timeout, or empty/malformed/missing-verdict response) are distinguished
 Completion may proceed only when every required GitHub check is green for the exact head SHA on a
 strict up-to-date head with all review threads resolved, with unresolved findings/residual risks
 recorded.
+
+## Trigger-decision demonstrations (no operator direction)
+
+Two fresh default `build` headless sessions with no `--agent`/`--model` overrides were run on
+commit `9a88837842f800a440854f7eaf07d01dcca16804` (configuration hashes at that time:
+`opencode.jsonc` `273b493b45ddf45bb2e9382c54517adec88791bd3d1f02ec64f047b7defc4047`,
+`.opencode/agents/reviewer.md`
+`ad7dbb848453ead61fbfc21ac3e50c1c06d87e1e4a1b3fc6e5393d50780060c1`,
+`.opencode/commands/dual-review.md`
+`1acc15d20fc6281fa84fe2e6375351e8771fbdc3829c671aab89a0adcc4a3eff`, `AGENTS.md`
+`269929a5898777be72101b08507d36428f2f4c993bcb5281c2bc70724b1adf4f`; the later bounded
+fallback/doc edits changed the `AGENTS.md` and doc hashes only, not the model or permission rules).
+Neither prompt instructed the primary agent whether to invoke the reviewer.
+
+- **Comprehensive synthetic task (review triggered):** parent session
+  `ses_d7e68a91affe2ZdBfJMidneQQZ` (verified assistant metadata `agent: build`, model
+  `{providerID: deepseek, id: deepseek-flash}`, title `PHP instalment reconciliation ledger demo`)
+  was asked to build a synthetic multi-file PHP idempotent instalment reconciliation ledger with
+  concurrent update safety and edge-case tests under untracked
+  `docs/engineering/trigger-comprehensive/`. Without any operator direction to delegate, the
+  primary recorded **4 native `subagent` tool calls** and started reviewer child session
+  `ses_d7e64aebeffe6F8i5neOcNV2hi` (verified metadata: parentID matching, `agent: reviewer`, model
+  `{providerID: openai, id: gpt-6.2-sol, variant: default}`, title `Independent review of payment
+  ledger demo`, 28 message events). Earlier rounds returned `CHANGES_REQUIRED`; the primary fixed
+  malformed non-integer stored money, FIFO allocation-target tamper/fail-closed replay, tampered
+  payment-event totals/foreign-plan allocations, cross-plan ledger ownership in `reconcile()`, and
+  deterministic lock contention/late-write rollback tests. The child's final report returned
+  **`APPROVED`** for the exact round-five synthetic fixture snapshot at HEAD `9a888378...`; the
+  primary reported 17 PHP files passing `php -l`, demo pass, 18 tests/599 assertions passing,
+  whitespace clean and filesystem preflight clean. Fixtures were untracked and removed after the
+  run; no tracked files, commits, PRs or production were touched.
+- **Minor copy-only task (review not triggered):** parent session
+  `ses_d7e68d091ffeo5xPDr0MnyNXms` (verified assistant metadata `agent: build`, model
+  `{providerID: deepseek, id: deepseek-flash}`, title `Tehran typo in note.txt`) was asked to fix
+  the spelling typo `Tehranr` in untracked `docs/engineering/trigger-minor/note.txt`. The primary
+  made only that one-file text edit, final text stated no checks were needed for the text-only fix
+  and that the independent reviewer was not triggered because this is a simple typo correction, and
+  API queries showed **0 child sessions and no `subagent` tool call**. The fixture was removed
+  afterwards; no tracked files were modified.
 
 ## Enforcement layers
 

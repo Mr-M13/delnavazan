@@ -376,11 +376,15 @@ application-code change.
   substantive `BLOCKED` verdict. An execution failure is a reviewer call that cannot start, reports
   model unavailable or authentication/API/transport failure, times out or fails to return within the
   bounded review window, or completes with an empty, malformed or missing-verdict/missing-required-
-  fields response. On an execution failure the primary may wait within the bounded review window
-  and perform at most one retry (reusing or restarting the child as supported) after verifying
-  configuration and availability; record the invocation/child session identifier, error or
-  unusable-output evidence and outcome. If the retry also yields no usable verdict, treat the
-  reviewer as unavailable under the completion threshold below. Execution failures never count as
+  fields response. On an execution failure the primary must apply one bounded fallback decision:
+  it may wait within the bounded review window and, after verifying configuration and availability,
+  perform at most one retry (reusing or restarting the child as supported). Record the
+  invocation/child session identifier, error or unusable-output evidence, the configuration and
+  availability verification result, and either the single retry result or the documented reason no
+  retry is appropriate, together with the outcome. If the single retry also yields no usable
+  verdict, or no retry is appropriate for that documented reason, treat the reviewer as unavailable
+  under the completion threshold below. A first execution error alone, without completing this
+  bounded fallback decision, is not a completion condition. Execution failures never count as
   approval or as substantive review cycles in the five-cycle budget; do not retry indefinitely. A
   completed reviewer call that returns `BLOCKED` because required evidence is missing/unsafe or a
   decision is outside policy is a substantive verdict: it counts as a review cycle, and the primary
@@ -393,11 +397,13 @@ application-code change.
   green for the exact head SHA on a strict up-to-date head and all review threads are resolved,
   with the unresolved findings and residual risk recorded in the handoff. If required GitHub checks
   are failing, skipped, unavailable or cannot be satisfied, stop and notify the administrator
-  instead of proceeding. Likewise, if the reviewer model is unavailable, authentication/API/
-  transport fails, or the bounded retry above ends without a usable verdict, record the failure
-  honestly (never as approval) and complete only when every required GitHub check is green for the
-  exact head under the same conditions; otherwise stop and notify the administrator. Stop and
-  notify the administrator instead of completing if there is a genuine architectural conflict,
+  instead of proceeding. Likewise, only when the bounded fallback above establishes that the
+  reviewer is unavailable (the permitted verification/retry ended without a usable verdict, or a
+  documented reason explains why no retry was appropriate), record the failure honestly (never as
+  approval) and complete only when every required GitHub check is green for the exact head under the
+  same conditions; otherwise stop and notify the administrator. A first execution error alone
+  without completing that bounded fallback decision is not a completion condition. Stop and notify
+  the administrator instead of completing if there is a genuine architectural conflict,
   required evidence cannot be obtained, a destructive/production/sensitive operation needs
   approval, or a business decision is outside policy. Reviewer unavailability, an errored, empty,
   malformed or timed-out response, or incomplete review cycles are never approval.

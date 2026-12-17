@@ -21,7 +21,7 @@ historical probe below ran under the current `AGENTS.md` digest):
 - `opencode.jsonc`: `273b493b45ddf45bb2e9382c54517adec88791bd3d1f02ec64f047b7defc4047`
 - `.opencode/agents/reviewer.md`: `ad7dbb848453ead61fbfc21ac3e50c1c06d87e1e4a1b3fc6e5393d50780060c1`
 - `.opencode/commands/dual-review.md`: `1acc15d20fc6281fa84fe2e6375351e8771fbdc3829c671aab89a0adcc4a3eff`
-- `AGENTS.md`: `b6c6a09a030c5be238a35365685781bec3cc192b7c96d3b059d7d4a4e820dbfa`
+- `AGENTS.md`: `cd07275b93e65f3d96d9678a57de9dc528025c4663ac569daf092f54260a1b52`
 
 The disposable probes and demonstrations later in this record were run on the revisions and
 configuration hashes stated with each run. Copied-permission sandbox probes validate the reviewer
@@ -438,53 +438,94 @@ configuration restored (Build on `deepseek/deepseek-flash` with 8 rules; `review
 A procedural state-machine test (`/private/var/folders/nt/zvw9v95s5q7_113lsytfz6mm0000gn/T/opencode/stale-attribution-gate-test.php`,
 log `stale-attribution-gate-test.log`) checked the §1.6 attribution and completion-gate rules
 against controlled inputs. This is a test of the documented decision procedure, not an OpenCode
-runtime enforcement mechanism:
+runtime enforcement mechanism. Attribution cases:
 
 - `stale_same_child_same_revision=REJECTED_STALE_ATTEMPT` (an expired attempt's `APPROVED` result
   was rejected even though the retry used the same child ID and exact same revision).
 - `valid_current_invocation=ACCEPTED_CURRENT_UNEXPIRED`.
 - `current_wrong_revision=REJECTED_WRONG_REVISION` and
   `current_after_deadline=REJECTED_EXPIRED`.
-- `ambiguous_one_idle_one_unresolved={"attempt_closed":false,"fallback_permitted":false,"fallback_resolved":false,"github_ready":false,"completion_allowed":false,"not_approval":true}`
-  (stopping one of two plausible children leaves the state unknown).
-- `all_candidates_idle_no_threshold={"attempt_closed":true,"fallback_permitted":true,"fallback_resolved":false,"github_ready":false,"completion_allowed":false,"not_approval":true}`.
-- `closed_first_failure_fallback_pending_ci_green_threads_resolved={"attempt_closed":true,"fallback_permitted":true,"fallback_resolved":false,"github_ready":true,"completion_allowed":false,"not_approval":true}`
-  (a closed first failure with fallback still pending is denied completion even when exact-head CI
-  and threads are green).
-- `unknown_retry_child_state_ci_green_threads_resolved={"attempt_closed":false,"fallback_permitted":false,"fallback_resolved":false,"github_ready":true,"completion_allowed":false,"not_approval":true}`
-  (unknown retry-child state denies completion even when exact-head CI and threads are green).
-- `attempt_closed_threshold_ci_not_green` and `attempt_closed_threshold_threads_unresolved` both
-  report `{"attempt_closed":true,"fallback_permitted":true,"fallback_resolved":true,"github_ready":false,"completion_allowed":false,"not_approval":true}`.
-- `verified_failed_retry_all_attempts_closed_ci_green_threads_resolved` and
-  `documented_justified_no_retry_all_attempts_closed_ci_green_threads_resolved` both report
-  `{"attempt_closed":true,"fallback_permitted":true,"fallback_resolved":true,"github_ready":true,"completion_allowed":true,"not_approval":true}`.
-  Completion requires all three separate inputs: attempt closure, resolved bounded fallback outcome
-  (a verified failed retry or documented justified no-retry decision), and GitHub readiness (all
-  required checks green on the exact strict-up-to-date head with resolved threads). Completion under
-  this fallback threshold is never an approval (`not_approval: true`).
+
+Completion-gate cases use separate inputs: `attempt_closed`, `unknown_retry_child_state`,
+`bounded_fallback_outcome`, `github_ready` (all required checks green on the exact strict-up-to-date
+candidate head and all threads resolved), and `fallback_revision` matching `candidate_revision`:
+
+- `ambiguous_one_idle_one_unresolved={"attempt_closed":false,"fallback_permitted":false,"fallback_resolved":false,"github_ready":false,"revision_match":true,"completion_allowed":false,"not_approval":true}`
+  (stopping one plausible child while another remains unresolved leaves the state unknown).
+- `closed_first_failure_fallback_pending_ci_green_threads_resolved={"attempt_closed":true,"fallback_permitted":true,"fallback_resolved":false,"github_ready":true,"revision_match":true,"completion_allowed":false,"not_approval":true}`
+  (green CI and resolved threads cannot bypass a pending bounded fallback decision).
+- `unknown_retry_child_state_ci_green_threads_resolved={"attempt_closed":false,"fallback_permitted":false,"fallback_resolved":false,"github_ready":true,"revision_match":true,"completion_allowed":false,"not_approval":true}`.
+- `attempt_closed_threshold_ci_not_green={"attempt_closed":true,"fallback_permitted":true,"fallback_resolved":true,"github_ready":false,"revision_match":true,"completion_allowed":false,"not_approval":true}`
+  and `attempt_closed_threshold_threads_unresolved={...same false...}`.
+- `verified_failed_retry_all_attempts_closed_ci_green_threads_resolved={"attempt_closed":true,"fallback_permitted":true,"fallback_resolved":true,"github_ready":true,"revision_match":true,"completion_allowed":true,"not_approval":true}`
+  and `documented_justified_no_retry_all_attempts_closed_ci_green_threads_resolved={...same true...}`.
+- `fallback_exhausted_on_sha_a_candidate_sha_b_ci_green_threads_resolved={"attempt_closed":true,"fallback_permitted":true,"fallback_resolved":true,"github_ready":true,"revision_match":false,"completion_allowed":false,"not_approval":true}`
+  and `matching_sha_fallback_and_green_ci_threads_resolved={"attempt_closed":true,"fallback_permitted":true,"fallback_resolved":true,"github_ready":true,"revision_match":true,"completion_allowed":true,"not_approval":true}`.
+
+Completion therefore requires four separate inputs: attempt closure, resolved bounded fallback outcome
+for the exact candidate revision, GitHub readiness, and a matching fallback/attempt revision. Closed
+first failure with pending fallback, unknown retry-child state, or fallback exhausted on a different
+revision (SHA A) than the candidate head (SHA B) denies completion even with green CI and resolved
+threads. A material revision change requires a new reviewer attempt and fresh bounded fallback on
+the new revision; prior fallback exhaustion cannot be inherited. Even an allowed outcome is never
+approval (`not_approval: true`).
 
 ### Example no-usable-verdict PR record before merge and handoff outcome
 
-When comprehensive work completes under the bounded fallback completion threshold with no usable
-reviewer verdict, the PR body must record before merge — and the handoff must repeat — for example:
+Before merge, the PR body must record — and the handoff repeats — for example:
 
-- Attempted revision(s): `5133e063...`; attempts `A1` (`reviewer` invocation after bounded fallback
-  verification) and optionally a single retry `A2` within its own recorded window.
-- Invocation/child session identifier: `[child id]` or `no child ID received`; native session
-  evidence resolving child state (discovery result and confirmed stopped/idle status).
-- Attempt closure: `[attempt_closed true/false]` with evidence that every plausible matching child
-  is accounted for and stopped/idle (or native evidence proves none was created).
+- Candidate revision: exact head SHA `d32c00d97ab7ee95d0ca5ce058a6915d523af45e` being completed.
+- Attempted revision(s): every attempt and fallback record must match the exact candidate head SHA.
+  Fallback exhaustion on a different revision cannot be inherited; a material revision change
+  requires a new reviewer attempt and fresh bounded fallback for the new revision.
+- Invocation/child session identifier or `no child ID received`; native session evidence resolving
+  child state (discovery result and confirmed stopped/idle status). If a native invocation stalled
+  and the operator observed/recovered the parent session, record who observed the deadline, how the
+  parent was stopped/recovered, the child-resolution evidence, and that the attempt is closed;
+  unresolved stalled/unknown attempts block retry and completion.
+- Attempt closure: confirmed non-start or every plausible matching child accounted for and
+  confirmed stopped/idle; this clears only attempt-closure/fallback gate, not completion.
 - Bounded fallback outcome: error/unusable-output evidence, configuration/availability verification
-  result, and single retry result or documented reason no retry was appropriate
-  (`[fallback_resolved true/false]`).
-- Exact-head required GitHub checks: all required checks green for the exact head SHA on a strict
-  up-to-date head; all review threads resolved (`[github_ready true/false]`).
+  result, single retry result or documented justified no-retry reason, and resolution outcome for
+  the exact candidate revision.
+- Exact-head required GitHub checks: all required checks green for the exact candidate head SHA on
+  a strict up-to-date head; all review threads resolved.
 - Residual risk: independent reviewer verdict not obtained.
+- Explicit statement: **no usable verdict; not approval** (`not_approval: true`). Never present the
+  attempted review as a verdict, and do not merge while attempt closure, fallback exhaustion on the
+  exact candidate revision, or GitHub readiness is missing.
 
-The PR record and handoff explicitly state **no usable verdict; not approval**, with
-`not_approval: true`; neither presents the attempted review as a verdict, and the PR body must not
-merge while fallback is pending, any plausible child state is unknown, or GitHub readiness is not
-satisfied.
+### Stalled-invocation operator recovery probe
+
+On OpenCode CLI v2.4.2 / shared service 2.5.1, a disposable probe agent
+`.opencode/agents/reviewer-delay-probe.md` (subagent, deepseek/deepseek-flash, 18 rules, exact
+shell `sleep 30`; removed after the test and configuration restored to Reviewer 34 rules) was used
+to exercise a stalled invocation whose caller did not regain control by the deadline. A fresh
+default `build` headless invocation (no model/agent override) started at ~`2026-12-17T02:11:30Z`
+with prompt `disposable stalled invocation probe STALLED-INVOCATION-1797473490` and native
+`subagent` agent `reviewer-delay-probe` (description `Stalled child probe 1797473490`).
+
+At `2026-12-17T02:11:34Z` (~4 seconds after launch, deadline 6 seconds), the operator observed the
+headless process still alive and the parent session `ses_d7e3b2925ffeTjp3OuPIPS1s5w` still busy
+(`created=1797473490744`, `updated=1797473493796`, `busy=1797473490792`, no idle). The operator
+called existing native service `POST /api/session/ses_d7e3b2925ffeTjp3OuPIPS1s5w/interrupt`, which
+returned `{"interrupted":true}`; the experimental wait endpoint returned rc 0 and the parent
+session reported `idle=1797473494416`. Native session evidence then discovered child
+`ses_d7e3b2052ffePmCNVAa1kIaZ87` (parentID matches, agent `reviewer-delay-probe`, model
+`deepseek-deepseek-flash`, title `Stalled child probe 1797473490`, `created=1797473492922`,
+`busy=1797473492967`). The operator called `POST /api/session/ses_d7e3b2052ffePmCNVAa1kIaZ87/interrupt`
+at `2026-12-17T02:11:35Z`, which returned `{"interrupted":true}`; wait returned rc 0 and the child
+reported `idle=1797473495802`. The child's shell tool ended with `interrupted=true` and no text; no
+delayed verdict arrived. The headless CLI process remained alive after those interrupts and was
+then killed/reaped by the operator (stdout 3,476 bytes, stderr 0, no `STALLED_DONE`, no
+`DELAYED_VERDICT_READY`/approval; log `stalled-invocation-1797473490.log`).
+
+This demonstrates the fail-closed operator path: the blocked primary cannot observe or interrupt
+itself while inside a native call; the operator must observe the stalled process/session and stop
+or recover it through the existing native service or process control, then resolve child state
+natively before any retry or completion. Unresolved stalled/unknown attempts permit neither retry
+nor completion, and late verdicts from them can never approve. The runtime provides no automatic
+deadline timeout for a blocked native invocation.
 
 ## Enforcement layers
 

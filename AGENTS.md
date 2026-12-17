@@ -63,9 +63,11 @@ how OpenCode must use them.
   unavailable, authentication/API/transport error, timeout, or an empty/malformed/missing-verdict
   response) follow the bounded retry/fallback and completion threshold in §1.6; they are never
   approval. When comprehensive/debugging work merges without a usable reviewer verdict under that
-  completion threshold, the PR body must record before merge the attempted revision(s),
-  invocation/child session identifiers or "no child ID received" with the native evidence resolving
-  child state, the bounded fallback outcome and error/unusable-output evidence, configuration and
+  completion threshold, the PR body must record before merge the attempted revision(s) for the
+  exact candidate head SHA being completed (material revision changes cannot inherit prior
+  fallback exhaustion), invocation/child session identifiers or "no child ID received" with the
+  native evidence resolving child state, any stalled-invocation operator observation/recovery
+  evidence, the bounded fallback outcome and error/unusable-output evidence, configuration and
   availability verification and single retry or documented no-retry reason, exact-head green
   required GitHub check evidence, resolved review threads, residual risk, and the explicit statement
   **no usable verdict; not approval**. The attempted review must never be presented as a reviewer
@@ -403,7 +405,20 @@ application-code change.
   plausible matching child and confirming it stopped/idle closes the attempt; stopping one candidate
   while another remains unresolved leaves the child state unknown and does not close the attempt.
   The installed OpenCode runtime has no automatic timeout on native
-  subagent calls. The local OpenCode service API exposes `POST /api/session/<child-id>/interrupt`
+  subagent calls. If the native `subagent` invocation itself does not return control (no child
+  session ID is returned) before the deadline, the primary is blocked inside that call and cannot
+  invoke shell/API commands itself; the runtime does not automatically interrupt a blocked native
+  invocation at the deadline. This stalled-invocation state is distinct from a running child with a
+  known child ID. The operator/administrator must observe the stalled primary session through the
+  native service/session status and stop or recover it via the existing native service, CLI or
+  process interruption. Once control returns, the primary must use native session evidence to
+  determine whether a child was created and apply the child interrupt/confirm-stopped procedure
+  below to any child found. Until the invocation and any children are resolved as closed, the
+  attempt remains unknown: do not retry, do not complete, and notify the administrator. Any late
+  completion or verdict from a stalled, recovered, expired, interrupted or unknown-state attempt is
+  disregarded/rejected and can never supply approval; never claim automatic timeout recovery for a
+  blocked call. Record the observer/operator intervention and recovery evidence with the fallback
+  record. The local OpenCode service API exposes `POST /api/session/<child-id>/interrupt`
   (`session.interrupt`, no request body, optional `resume` query) to stop a running session in the
   server process; if the deadline passes, the primary records the timeout as an execution failure,
   calls that existing API, records whether the response reported `interrupted: true` or `false`,
@@ -445,11 +460,15 @@ application-code change.
   with the unresolved findings and residual risk recorded in the handoff. If required GitHub checks
   are failing, skipped, unavailable or cannot be satisfied, stop and notify the administrator
   instead of proceeding. Likewise, only when the bounded fallback above establishes that the
-  reviewer is unavailable (the permitted verification/retry ended without a usable verdict, or a
-  documented reason explains why no retry was appropriate), record the failure honestly (never as
-  approval) and complete only when every required GitHub check is green for the exact head under the
-  same conditions; otherwise stop and notify the administrator. A first execution error alone
-  without completing that bounded fallback decision is not a completion condition. Stop and notify
+  reviewer is unavailable for the exact candidate head SHA being completed (the permitted
+  verification/retry ended without a usable verdict, or a documented reason explains why no retry
+  was appropriate) and every attempt/fallback record's revision matches that exact candidate head
+  SHA, record the failure honestly (never as approval) and complete only when every required GitHub
+  check is green for that exact head under the same conditions; otherwise stop and notify the
+  administrator. Bounded fallback exhaustion is revision-bound: a material revision change requires
+  a new reviewer attempt and fresh bounded fallback on the new revision and cannot inherit prior
+  fallback exhaustion or a prior no-verdict record. A first execution error alone without
+  completing that bounded fallback decision is not a completion condition. Stop and notify
   the administrator instead of completing if there is a genuine architectural conflict,
   required evidence cannot be obtained, a destructive/production/sensitive operation needs
   approval, or a business decision is outside policy. Reviewer unavailability, an errored, empty,

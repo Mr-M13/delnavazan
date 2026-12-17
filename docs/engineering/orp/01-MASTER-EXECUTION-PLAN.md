@@ -1,6 +1,6 @@
 # DZN-ORP-001 — Master Execution Plan
 
-**Status:** Pending commencement — Phase 0 in progress
+**Status:** Pending commencement — Phase 0 in progress; administrator decisions A-0..A-5 recorded; freeze ACTIVE; gate NOT yet passed
 **Tracking:** [`PROGRAMME-STATUS.md`](PROGRAMME-STATUS.md) is authoritative for phase, gate and
 deliverable state.
 **Companion documents:** `00-PROGRAMME-CHARTER.md`, `14-ACCEPTANCE-CRITERIA.md`.
@@ -58,12 +58,15 @@ Activities:
 4. Create and publish the `docs/engineering/orp/` document set.
 5. Activate the feature-development freeze with exception rules.
 
-**Gate evidence:** baseline fields populated with source and date; audit environment evidence;
-scope approved earlier (preparatory scope approval recorded); freeze notice recorded; preconditions
-marked complete and independently verified; final Phase 0 gate decision/authorisation to commence
-Stage A recorded as A-5 after that evidence review.
-**Current status:** In progress. Repository/GitHub baseline and document set drafted; host/runtime,
-live notification delivery, anonymised environment and freeze activation remain outstanding.
+**Gate evidence:** requires completed baseline (including host/runtime evidence or an explicit
+recorded gate-policy change), established/approved audit environment disposition, scope approval,
+freeze notice, all preconditions satisfied with recorded evidence, and independent reviewer
+verification of the gate submission. Administrator decisions A-0..A-5 (including A-0 scope and
+A-3 freeze) are recorded 2026-12-17 in `PROGRAMME-STATUS.md` §7, but **Phase 0 gate is NOT passed**:
+P0-1/P0-2 factual evidence, A-9 deployment acceptance, P0-4 host/runtime baseline, P0-7 gate-policy
+disposition and independent gate verification remain pending. A-5 approval does not waive these.
+**Current status:** IN PROGRESS. No Phase 1 work or Stage A gate pass claimed until requirements
+are satisfied and independently verified.
 
 ### Phase 1 — Complete architecture and system inventory
 
@@ -88,6 +91,8 @@ Activities:
 authority and verification status; independent reviewer verifies completeness and flags omissions.
 **Deliverables:** `02-PLATFORM-INVENTORY.md`, `03-ARCHITECTURE-MAP.md` plus evidence annexes if
 needed.
+**Current status:** NOT STARTED — awaits Phase 0 gate pass; initial repo-level inventory is a
+starting snapshot, not gate evidence. `PROGRAMME-STATUS.md` is authoritative for current state.
 
 ### Phase 2 — Business rules, workflows and invariants
 

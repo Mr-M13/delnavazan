@@ -2,7 +2,7 @@
 
 **Programme:** Delnavazan Comprehensive Platform Audit & Operational Resilience Programme
 **Identifier:** DZN-ORP-001
-**Status:** Phase 0 gate evidence complete — awaiting independent verification; P0-2 operator result + P0-4 amendment A-11 recorded; freeze ACTIVE; Phase 1 queued
+**Status:** Stage A in progress — Phase 0 gate PASSED and independently verified 2026-12-17; Phase 1 in progress; freeze ACTIVE
 **Charter date:** 2026-12-17
 **Execution authority:** OpenCode (sole execution agent)
 **Assurance authority:** Independent native `reviewer` subagent (GPT-6.2 Sol), read-only
@@ -77,8 +77,9 @@ deferral"** for the named host fields, and confirmed **"Yes — defer all six"**
 plugin/dependency inventory, integration states, static-serving checks (ORP-OPS-001), feature-flag
 audit, host cron/Pi/gateway inventory, and full DNS/SSL-renewal automation—all deferred to
 Phase 1/3/9 read-only collection. Earlier reviewer "not verified" outcomes are retained as history
-and addressed; the revised gate awaits independent verification. Authoritative detail:
-`PROGRAMME-STATUS.md` §2, §3b, §6–§8; summary:
+and addressed. **Independent reviewer `ORP-REV-20261217-12` APPROVED — Phase 0 gate verified for
+exact revision `dd9e34dd`; PR #1190 merged as `4b16d2f7` after exact-head CI green; Phase 0 PASSED
+and Phase 1 started 2026-12-17.** Authoritative detail: `PROGRAMME-STATUS.md` §2, §3b, §6–§8; summary:
 
 | # | Precondition | Position | Basis / limitation |
 |---|---|---|---|
@@ -88,12 +89,13 @@ and addressed; the revised gate awaits independent verification. Authoritative d
 | P0-4 | Production baseline established | **MET under explicitly approved gate-policy amendment A-11** | Read-only diagnostics runs 49982477241/49982486461/49982481802 + public checks recorded §3b; named remaining fields (web PHP/FPM, workers/limits/extensions, MariaDB version, disk, logs, backups/offsite/restore) plus six explicitly confirmed categories (full plugin/dependency list, remaining integration states, static-serving checks blocked by ORP-OPS-001, feature-flag audit, host cron/Pi/gateway inventory, full DNS/SSL-renewal automation) deferred to Phase 1/3/9 read-only collection via approved diagnostics/sanitized operator reports. Administrator's SSH/Mac/GitHub mention is not session permission for interactive production shell or secrets. |
 | P0-5 | Formal feature-development freeze active | **MET** | Freeze ACTIVE from 2026-12-17; notice/exceptions in tracker §6. |
 | P0-6 | `AGENTS.md` read and governance applied | **MET** | AGENTS.md v3.2 read and acknowledged. |
-| P0-7 | Isolated audit environment | **MET under approved gate-policy change A-10** | Numbered proposal item 5 explicitly proposed gate-policy change accepting read-only production + CI disposable stacks for Phase 0/4; Administrator approved item 5. Phase 4 production-representative data still needs separate approval; revised gate requires independent verification. |
+| P0-7 | Isolated audit environment | **MET under approved gate-policy change A-10; Phase 0 gate independently verified** | Numbered proposal item 5 explicitly proposed gate-policy change accepting read-only production + CI disposable stacks for Phase 0/4; Administrator approved item 5; reviewer `ORP-REV-20261217-12` APPROVED exact `dd9e34dd`, merged `4b16d2f7`. Phase 4 production-representative data still needs separate approval. |
 
 Failure-injection, concurrency and restore tests stay within disposable stacks unless a separately
 approved isolated environment exists; no destructive/exfiltration/live-charge/live-notification
 testing against production is authorised. Gate evidence is independent of risk acceptance/policy
-amendments; final gate pass awaits independent verification of the revised submission.
+amendments; Phase 0 gate passed with independent verification, and each future phase gate requires
+its own verified evidence submission.
 
 ## 5. Governance and responsibilities
 
@@ -179,5 +181,5 @@ understood and accepted.
 | Role | Name | Decision | Date | Evidence |
 |---|---|---|---|---|
 | Academy Administrator | Hamed | Programme mandate; decisions A-0..A-5, confirmations A-1/A-2 live, A-9, gate-policy change A-10 recorded; freeze activated; diagnostics authorised; Phase 1 requested after gate verification | 2026-12-17 | Instructions "Approve all A0 to A5" and "Approve 1-3 and 5 / A2 is live / Dispatch diagnostic 4 and start the phase 1 please" |
-| Execution authority | OpenCode | Recorded decisions/evidence separately; dispatched read-only diagnostics; submitted revised gate for independent verification | 2026-12-17 | `PROGRAMME-STATUS.md`; this PR |
-| Assurance authority | Independent reviewer | PR documentation reviews completed; Phase 0 revised gate verification pending | 2026-12-17 | PR #1188/#1189 review records and this PR |
+| Execution authority | OpenCode | Recorded decisions/evidence; dispatched read-only diagnostics; Phase 0 recorded PASSED after verified verdict; Phase 1 started | 2026-12-17 | `PROGRAMME-STATUS.md`; PRs #1188–#1190 and Phase 1 PR |
+| Assurance authority | Independent reviewer | PR documentation reviews; **Phase 0 gate verified (APPROVED) for exact `dd9e34dd`** (`ORP-REV-20261217-12`); Phase 1 gate verification future | 2026-12-17 | PR #1190 review record |

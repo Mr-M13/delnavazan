@@ -1,8 +1,9 @@
 # DZN-ORP-001 — Architecture Map
 
-**Phase:** 1 — Complete architecture and system inventory (initial baseline understanding; full
-verified map pending)
-**Baseline:** `origin/main` `a5f36308`, 2026-12-17
+**Phase:** 1 IN PROGRESS from 2026-12-17 — Complete architecture and system inventory (initial
+baseline understanding recorded; full verified map/dependency ownership pending)
+**Baseline:** original `origin/main` `a5f36308`; live baseline diagnostics from main `b5bd4484`,
+2026-12-17
 
 This map records the architecture that repository documentation and code structure support today.
 It is explicitly **not yet a fully verified dependency map**: Phase 1 must replace

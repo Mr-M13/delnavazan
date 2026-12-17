@@ -11,6 +11,7 @@ It is explicitly **not yet a fully verified dependency map**: Phase 1 must repla
 conceptual claim has not been re-verified under ORP it is labelled `PARTIAL`.
 
 Related authoritative documents (not duplicated here):
+- [`02a-ENTRY-POINT-REGISTER.md`](02a-ENTRY-POINT-REGISTER.md) — Phase 1 working extraction of REST/admin-post/WP-CLI/webhook/worker entry points (in progress).
 - `docs/engineering/ACADEMY-DASHBOARD-PHASE1-ARCHITECTURE-MAP-20261212.md` — dashboard detail.
 - `docs/engineering/RCA-RAPID-CHANGE-ARCHITECTURE.md` — change/deploy operating model.
 - `docs/engineering/CONFIGURATION-CENTRE.md` — operational config architecture.

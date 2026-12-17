@@ -1,6 +1,6 @@
 # AGENTS.md — Delnavazan agent contract
 
-Version 3.1 · effective 2026-11-16 · RCA Phase 1 addendum 2026-12-16 · dual-model review addendum 2026-12-17
+Version 3.2 · effective 2026-11-16 · RCA Phase 1 addendum 2026-12-16 · dual-model review addendum 2026-12-17
 
 This file is the single, shared contract for AI work in this repository. **OpenCode (DeepSeek) is
 the sole execution agent**: it develops, reviews, merges and releases, and may run several sessions
@@ -19,7 +19,7 @@ At the **start of every primary execution session** (`build`), before any edit:
 
 1. Read this file in full.
 2. State in your first reply that you are the sole execution agent, name the session and the branch:
-   - `Acknowledged AGENTS.md v3.1 — OpenCode: sole execution agent, session <id>, branch <branch>`
+   - `Acknowledged AGENTS.md v3.2 — OpenCode: sole execution agent, session <id>, branch <branch>`
 3. Confirm the branch you are on. If the branch does not match the rules below, stop and fix
    the branch before touching files.
 
@@ -56,11 +56,13 @@ how OpenCode must use them.
   and production-surface risk.
 - The self-review record lives in the PR body: what was verified, at which head SHA, and what was
   deliberately not verified and why.
-- Every material implementation also receives the independent native `reviewer` subagent verdict
-  for the exact reviewed revision before merge (§1.6). The implementer addresses valid blocking
-  findings, reruns affected checks and records the verdict, reviewed revision and finding disposition
-  in the PR body beside the self-review record. The native review supplements the self-review and
-  required CI; it never replaces them or GitHub protections.
+- Comprehensive changes and debugging tasks also receive the independent native `reviewer` subagent
+  verdict for the exact reviewed revision before merge (§1.6). The implementer addresses valid
+  blocking findings, reruns affected checks and records the verdict, reviewed revision and finding
+  disposition in the PR body beside the self-review record. Simple changes and minor fixes do not
+  trigger the native reviewer; their self-review and mandatory CI are sufficient, and the PR records
+  why the change is minor. The native review supplements the self-review and required CI; it never
+  replaces them or GitHub protections.
 - Advisory review from Codex, Copilot, ChatGPT or a human is welcome and should be recorded (§1.2),
   but it is evidence, not a gate. Do not block a release waiting on a reviewer that may not respond.
 
@@ -266,47 +268,54 @@ application-code change.
   to these files are governance changes under §1.1.
 - **Enforced reviewer restrictions:** the reviewer's OpenCode permission array denies all actions by
   default, then allows only worktree native `read`/`glob` and exact-form metadata-only shell commands
-  with no wildcard grants: `pwd`; `ls -la`; fixed read-only `git` metadata forms for revision,
-  branch, remote, merge-base and committed-tree `--stat` diff summary (explicitly using
-  `--no-pager`, `--no-optional-locks`, `--no-ext-diff` and `--no-textconv`); and fixed `gh pr view`,
-  `gh pr view --json <allowlisted fields>`, `gh pr checks` and `gh pr status` metadata forms. Native
-  `grep` content search is deliberately not granted because suffix-based `read` denies cannot be
-  enforced as path exclusions before a content search returns file contents. Patch-emitting and
-  line-emitting shell forms (`gh pr diff`, plain `git diff` and `git diff --check`) are deliberately
-  not granted because they could return environment-file contents even when direct reads (`*.env`,
-  `*.env.*`) are denied; direct environment-file reads, edits, external directories, Code Mode,
-  subagents, web access, MCP tools, skills and questions are denied. Git working-tree and
-  index-reading commands (`git status`, `git ls-files`, `git diff --cached`, bare/working-tree
-  `git diff` and `--check`) are deliberately not granted because repository Git configuration or
-  attributes can make them invoke configured clean/smudge filters, diff/textconv helpers or an
-  FSMonitor hook, or refresh the index. All `git log` and `git show` forms are deliberately withheld
-  because `log.showSignature=true` can invoke a configured external signature verifier
-  (`gpg.program`) even when pager, external-diff and textconv helpers are disabled; only the fixed
-  metadata-only committed-tree `--stat` diff summary plus revision/branch/remote/merge-base forms are
-  allowed. Any additional argument, path, revision, option, compound command or repository script
-  (including `tools/ci/check.sh`) is denied by the exact-form allowlist, and browser flags such as
-  `--web`/`-w` cannot be appended. `git cat-file`, `git hash-object` and arbitrary `git`/`gh`
-  wildcard forms are not granted. Because the reviewer cannot target arbitrary revisions, paths,
-  index state or CI runs through shell and has no content-search, patch-printing or git-log/show
-  tool, it uses native `read`/`glob` on non-excluded worktree files and parent-supplied, sanitized
-  Git/CI evidence — a full diff with environment-file contents excluded, complete
-  working-tree/staged/untracked/index status, full whitespace results tied to the exact revision,
-  commit-history/show metadata, and test results — and reports missing sanitization or evidence in
-  remaining risks or `BLOCKED`. It cannot modify source, configuration or governance files, commit,
-  push, merge, deploy, query or mutate production data, or alter its own configuration. Prompt rules
-  supplement but never replace permissions.
-- **Automatic review workflow:** after the implementer investigates the requirements and
-  architecture, implements a meaningful unit of work and runs the applicable checks, it
-  automatically invokes the `reviewer` through the native `subagent` tool (the operator can also
-  invoke `/dual-review` manually). It provides the original requirements, governance constraints
-  that apply, implementation scope, branch, exact revision identifier, changed files, a full
-  sanitized diff with environment-file contents excluded, complete sanitized
+  with no wildcard grants: `pwd`; `ls -la`; `gh pr view`; `gh pr view --json <allowlisted fields>`;
+  `gh pr checks`; and `gh pr status`. Native `grep` content search is deliberately not granted
+  because suffix-based `read` denies cannot be enforced as path exclusions before a content search
+  returns file contents. All shell `git` commands are deliberately not granted: Git invocations can
+  invoke configured clean/smudge filters, external diff/textconv helpers, an FSMonitor hook, a
+  signature verifier (`gpg.program`), lazy fetch/transport or index/object writes in partial clones
+  even with limiting flags, so no shell Git form is safe enough for a strictly read-only boundary.
+  Patch- and line-emitting shell forms, content-printing commands, arbitrary arguments, compound
+  commands, browser flags and repository scripts (including `tools/ci/check.sh`) are denied by the
+  exact-form allowlist. Direct environment-file reads (`*.env`, `*.env.*`), edits, external
+  directories, Code Mode, subagents, web access, MCP tools, skills and questions are denied. Because
+  the reviewer has no shell Git or content-search/patch tool, it uses native `read`/`glob` on
+  non-excluded worktree files and parent-supplied, sanitized Git/CI evidence — a full diff with
+  environment-file contents excluded, complete working-tree/staged/untracked/index status, full
+  whitespace results tied to the exact revision, commit-history/show metadata, PR/CI results and test
+  results — and reports missing sanitization or evidence in remaining risks or `BLOCKED`. It cannot
+  modify source, configuration or governance files, commit, push, merge, deploy, query or mutate
+  production data, or alter its own configuration. Prompt rules supplement but never replace
+  permissions.
+- **Review trigger scope:** automatically invoke the independent native `reviewer` only for
+  comprehensive changes and debugging tasks. Comprehensive changes include cross-cutting or
+  multi-file behavioral changes, schema/migrations, student enrolment/intro lifecycle/booking/
+  scheduling/teacher availability, payments/financial reconciliation/instalments, notifications,
+  classroom/attendance/recording/playback, account permissions/auth, background jobs/external
+  integrations, concurrency/transactions/idempotency/partial-failure recovery, and changes to CI,
+  workflows, deployment, security, governance or OpenCode configuration. Debugging is in scope when
+  investigating complex failures or incidents whose cause spans components or involves races, data
+  integrity, payments, production incidents or unclear system behavior. Do not trigger the reviewer
+  for simple changes or minor fixes: typo/spelling/copy-only corrections, comments,
+  formatting/whitespace, trivial isolated one-line changes with unambiguous behavior covered by
+  existing tests, or small documentation/config text edits that do not affect governance, security,
+  runtime behavior or CI. For changes where review is not triggered, the implementer records in the
+  PR that the change is simple/minor and relies on self-review plus mandatory CI. When uncertain
+  whether a change is comprehensive, prefer review for anything touching a protected or high-risk
+  domain.
+- **Automatic review workflow:** for a comprehensive change or debugging task, after the implementer
+  investigates the requirements and architecture, implements a meaningful unit of work and runs the
+  applicable checks, it automatically invokes the `reviewer` through the native `subagent` tool (the
+  operator can also invoke `/dual-review` manually). It provides the original requirements,
+  governance constraints that apply, implementation scope, branch, exact revision identifier, changed
+  files, a full sanitized diff with environment-file contents excluded, complete sanitized
   working-tree/staged/untracked/index status, full whitespace check results tied to the exact
-  revision, sanitized commit-history/show metadata, test/check results with environment, known
-  limitations, and any previous findings with their disposition. It waits for the verdict; it does
-  not proceed to merge or the next phase on the assumption of approval. In later rounds it reuses
-  the reviewer child session returned by the native tool where supported to preserve review context
-  and reduce tokens.
+  revision, sanitized commit-history/show metadata, PR/CI results, test/check results with
+  environment, known limitations, and any previous findings with their disposition. It waits for the
+  verdict; it does not proceed to merge or the next phase on the assumption of approval, unless the
+  cycle-limit/unavailability completion threshold below is met with green required GitHub checks.
+  In later rounds it reuses the reviewer child session returned by the native tool where supported
+  to preserve review context and reduce tokens.
 - **Independent assessment:** the reviewer must inspect the actual repository implementation,
   parent-supplied sanitized diff, complete sanitized status and whitespace evidence, worktree files,
   tests and evidence rather than only the implementer's summary. It assesses (1) compliance with the
@@ -328,31 +337,40 @@ application-code change.
   require another review. A missing/failed reviewer response is never approval.
 - **Correction loop:** address all valid blocking findings, rerun affected tests/checks, update the
   review record and automatically resubmit the revised implementation to the reviewer; repeat until
-  `APPROVED`. Where the reviewer offers multiple acceptable approaches, automatically use the
-  reviewer's recommended approach unless it conflicts with architecture, security or business
-  policy. If the implementer disagrees, it must provide technical evidence and request
-  reconsideration; never silently dismiss, downgrade or bypass a finding. Escalate unresolved
-  disagreements only when no technically justified resolution exists, preserving the work and
-  findings for the administrator.
-- **Cycle limit and stop conditions:** default maximum five review cycles per implementation phase.
-  After five cycles without `APPROVED`, stop the cycle, preserve the work, summarise unresolved
-  findings, identify the underlying cause, recommend a resolution and notify the administrator. Stop
-  and notify the administrator instead of proceeding if the reviewer model is unavailable or
-  authentication/API fails, there is a genuine architectural conflict, required evidence cannot be
-  obtained, a destructive/production/sensitive operation needs approval, a business decision is
-  outside policy, or a mandatory security/CI check cannot be satisfied. Reviewer unavailability or
-  an errored/empty response is never approval.
+  `APPROVED` or the completion threshold below applies. Where the reviewer offers multiple
+  acceptable approaches, automatically use the reviewer's recommended approach unless it conflicts
+  with architecture, security or business policy. If the implementer disagrees, it must provide
+  technical evidence and request reconsideration; never silently dismiss, downgrade or bypass a
+  finding. Escalate unresolved disagreements only when no technically justified resolution exists,
+  preserving the work and findings for the administrator.
+- **Cycle limit, stop conditions and completion threshold:** default maximum five review cycles per
+  implementation phase. If five cycles pass without `APPROVED`, record the unresolved findings,
+  their disposition, the underlying cause and recommended follow-up in the PR; the cycle limit is
+  not approval. Completion and merge may nevertheless proceed when every required GitHub check is
+  green for the exact head SHA on a strict up-to-date head and all review threads are resolved,
+  with the unresolved findings and residual risk recorded in the handoff. If required GitHub checks
+  are failing, skipped, unavailable or cannot be satisfied, stop and notify the administrator
+  instead of proceeding. Likewise, if the reviewer model is unavailable or authentication/API
+  fails, record the failure honestly (never as approval) and complete only when every required
+  GitHub check is green for the exact head under the same conditions; otherwise stop and notify the
+  administrator. Stop and notify the administrator instead of completing if there is a genuine
+  architectural conflict, required evidence cannot be obtained, a destructive/production/sensitive
+  operation needs approval, or a business decision is outside policy. Reviewer unavailability, an
+  errored/empty response or incomplete review cycles are never approval.
 - **Multi-phase work:** for an approved multi-phase plan, complete the current phase, run its
-  relevant tests, obtain the reviewer's `APPROVED` verdict for the exact revision, run the applicable
-  repository checks, then automatically continue to the next authorised phase until the plan is
-  complete. Do not stop between phases merely for confirmation and do not expand scope. Existing
-  destructive/production/sensitive-operation approvals still apply.
+  relevant tests, obtain the reviewer's `APPROVED` verdict for comprehensive/debugging phases (or
+  meet the cycle-limit/unavailability completion threshold above with green required GitHub checks),
+  run the applicable repository checks, then automatically continue to the next authorised phase
+  until the plan is complete. Do not stop between phases merely for confirmation and do not expand
+  scope. Existing destructive/production/sensitive-operation approvals still apply.
 - **Cost and review scope:** DeepSeek Flash remains the default for implementation and routine
-  development; GPT-6.2 Sol is used only for independent technical review and verification. Batch
-  related changes into meaningful review units instead of reviewing each file separately; do not
-  invoke the reviewer for general questions, read-only investigations, status reporting, exploratory
-  discussion or routine progress summaries. Every material application or governance change still
-  requires an independent review before completion.
+  development; GPT-6.2 Sol is used only for independent technical review and verification of
+  comprehensive changes and debugging. Do not trigger the reviewer for simple changes or minor
+  fixes (see Review trigger scope), general questions, read-only investigations, status reporting,
+  exploratory discussion or routine progress summaries. Batch related comprehensive changes into
+  meaningful review units instead of reviewing each file separately. Review remains required for
+  comprehensive application, security, domain, infrastructure or governance changes before
+  completion, subject to the cycle-limit/unavailability completion threshold above.
 - **Enforcement layers and limits:** native OpenCode behavior falls into three distinct layers, and
   they must not be conflated:
   1. **Configuration-selected:** project config `opencode.jsonc` selects the default primary agent
@@ -363,18 +381,22 @@ application-code change.
      security boundary: a session can run a CLI/config-overridden model (as the controlled
      unavailability test does), and governance edits can change future configuration.
   2. **Permission-enforced by the OpenCode runtime:** the reviewer's deny-by-default permission array
-     enforces its read-only tool boundary — `read`/`glob` only, environment-file read denials, exact
-     no-wildcard metadata-only committed-tree shell forms, and denial of edits, external directories,
-     Code Mode, subagents, web access, MCP tools, skills and questions. A configured denial is enforced by the
-     runtime even if the model or prompt attempts otherwise, and saved approvals cannot override it.
-     Permission enforcement cannot make the model obey review-quality or response-format rules.
+     enforces its read-only tool boundary — native `read`/`glob` only plus exact metadata shell forms
+     `pwd`, `ls -la`, `gh pr view`, `gh pr checks` and `gh pr status`; no shell `git` commands,
+     environment-file read denials, and denial of edits, external directories, Code Mode, subagents,
+     web access, MCP tools, skills and questions. A configured denial is enforced by the runtime even
+     if the model or prompt attempts otherwise, and saved approvals cannot override it. Permission
+     enforcement cannot make the model obey review-quality, review-trigger or response-format rules.
   3. **Process-governed and independently enforced GitHub controls:** OpenCode does not automatically
-     force the primary agent to invoke the reviewer, provide any particular context, wait for its
-     verdict, enforce the five-cycle limit, verify that approval matches the final revision, or block
-     GitHub merge/deploy on the reviewer's verdict. Those remain mandatory process rules recorded in
-     the PR review record and checked by the executing agent and human/audit review. Separately,
-     GitHub rulesets, required CI checks, the `production` environment and GitHub Actions enforce
-     branch protection, merge and release policy independently of OpenCode.
+     force the primary agent to decide the review scope, invoke the reviewer, provide any particular
+     context, wait for its verdict, enforce the five-cycle limit, verify that approval matches the
+     final revision, or block GitHub merge/deploy on the reviewer's verdict. Those remain mandatory
+     process rules recorded in the PR review record and checked by the executing agent and human/
+     audit review; under the completion threshold above, green required GitHub checks allow
+     completion when the reviewer is unavailable or cycles are exhausted, with the unresolved risk
+     recorded honestly. Separately, GitHub rulesets, required CI checks, the `production` environment
+     and GitHub Actions enforce branch protection, merge and release policy independently of
+     OpenCode.
   The native reviewer supplements and never replaces the recorded self-review, required CI, branch
   protections, the `production` environment or any other §1–§3 control.
 
@@ -1103,9 +1125,10 @@ suites — both need governance review and a workflow change.
   evidence that production serves the expected commit.
 - Never claim a merge, deploy, permission or Mac-level Docker audit without direct evidence.
 - Advisory review, when used, is reported with its source and the SHA it was given.
-- The handoff also records the native reviewer verdict and the exact revision reviewed (§1.6), how
-  each blocking finding was disposed of, and whether production was redeployed and which SHA it
-  serves.
+- The handoff also records the native reviewer verdict and the exact revision reviewed for
+  comprehensive/debugging changes, or why independent review was not triggered because the change is
+  simple/minor (§1.6); how each blocking finding was disposed of; and whether production was
+  redeployed and which SHA it serves.
 
 ## 5. Repository map
 

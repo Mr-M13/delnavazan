@@ -1,6 +1,6 @@
 # DZN-ORP-001 — Entry-Point Register (Phase 1 working annex)
 **Status:** Phase 1 IN PROGRESS — automated extraction from `origin/main` `9d878785` (2026-12-17); not yet the complete verified Phase 1 gate inventory. Purpose, auth, inputs/outputs, side effects, dependencies, error handling and tests are to be completed per entry point in Phase 1.
-Validation of this working extraction: 39 direct `register_rest_route` calls across 17 files; **admin-post extraction is partial, not exhaustive** — the table below resolves literal hooks plus three known dynamic groups (cashbook 5, Configuration Centre 9, Research Name Suggestion 2) for **127 working resolved action names**, while source scan shows additional dynamic `admin_post_ . CONST` registrations in other controllers/portals that are not yet resolved; 42 `wp_schedule_event`/`wp_schedule_single_event` calls; 5 WP-CLI command roots; no `add_shortcode`/`register_block_type` occurrences found in `platform/src` or `theme` candidate scan. Do not treat these counts as a proven exhaustive total. No secrets/credentials or live command output are recorded here.
+Validation of this working extraction: 39 direct `register_rest_route` calls across 17 files; **192 resolved admin-post/admin-post_nopriv action names** across 61 source files via direct literals/class-constant/loop resolution; 42 `wp_schedule_event`/`wp_schedule_single_event` calls; 5 WP-CLI command roots; no `add_shortcode`/`register_block_type` occurrences found in `platform/src` or `theme` candidate scan. This remains a working extraction (per-handler auth/side-effects/tests/ownership mapping pending); no secrets/credentials or live command output recorded here.
 
 ## 1. REST routes (`delnavazan-platform/v1` unless noted)
 | Controller / source | Endpoint(s) / registration | Auth/method notes / verification |
@@ -25,20 +25,39 @@ Validation of this working extraction: 39 direct `register_rest_route` calls acr
 
 
 ## 2. Admin-post / portal / integration actions
-Working table of resolved action names (literal registrations plus three dynamic groups: cashbook 5, Configuration Centre 9, Research Name Suggestion 2). **Partial, not exhaustive** — additional dynamic `admin_post_ . CONST` registrations elsewhere remain unresolved.
+
+Automated source resolution (direct literals + class-constant concatenation + loop groups: cashbook 5, Configuration Centre 9, Policies consent 4, Research Name Suggestion 2, etc.) resolved **192 distinct admin-post/admin-post_nopriv action names** across **61 controller/route source files**. This is a working extraction (handler auth/capability/nonce/side-effect/test mapping is still Phase 1 work), not a claim that the Phase 1 gate is complete.
 
 | Source file | Registered hooks |
 |---|---|
 | `Admin/Controller/AcademyClassOperationsController.php` | `admin_post_dzn_academy_mark_attended`, `admin_post_dzn_academy_reschedule_class` |
+| `Admin/Controller/AcademyTabController.php` | `admin_post_dzn_academy_row_action` |
+| `Admin/Controller/ConfigurationCentreController.php` | `admin_post_dzn_configuration_discard_draft`, `admin_post_dzn_configuration_notification_draft`, `admin_post_dzn_configuration_notification_preview`, `admin_post_dzn_configuration_notification_publish`, `admin_post_dzn_configuration_pricing_preview`, `admin_post_dzn_configuration_pricing_publish`, `admin_post_dzn_configuration_publish_draft`, `admin_post_dzn_configuration_restore`, `admin_post_dzn_configuration_save_draft` |
+| `Admin/Controller/DelegatedAccessController.php` | `admin_post_dzn_delegated_access_assign`, `admin_post_dzn_delegated_access_duplicate_role`, `admin_post_dzn_delegated_access_role_status`, `admin_post_dzn_delegated_access_save_role` |
+| `Admin/Controller/DiagnosticsController.php` | `admin_post_dzn_diagnostics_category`, `admin_post_dzn_diagnostics_support_bundle`, `admin_post_dzn_notification_retry_exact` |
+| `Admin/Controller/EnrolmentWorkspaceController.php` | `admin_post_dzn_enrolment_workspace` |
 | `Admin/Controller/FinanceAdminController.php` | `admin_post_dzn_finance_export`, `admin_post_dzn_finance_ledger_import`, `admin_post_dzn_finance_ledger_import_confirm`, `admin_post_dzn_finance_ledger_import_template`, `admin_post_dzn_finance_manual_payment`, `admin_post_dzn_finance_promotion`, `admin_post_dzn_finance_receipts_report`, `admin_post_dzn_finance_refund`, `admin_post_dzn_finance_refund_release`, `admin_post_dzn_finance_refund_review`, `admin_post_dzn_finance_settings`, `admin_post_dzn_finance_statement`, `admin_post_dzn_finance_statement_batch`, `admin_post_dzn_finance_statement_email`, `admin_post_dzn_finance_statement_export`, `admin_post_dzn_finance_statement_schedule`, `admin_post_dzn_finance_statement_staff_summary`, `admin_post_dzn_finance_statement_workflow` |
 | `Admin/Controller/FinancePayabilityController.php` | `admin_post_dzn_finance_payability` |
+| `Admin/Controller/FinanceReconciliationController.php` | `admin_post_dzn_finance_exception_resolve`, `admin_post_dzn_finance_snapshot_retry` |
 | `Admin/Controller/FinanceStatementController.php` | `admin_post_dzn_teacher_statement_download`, `admin_post_dzn_teacher_statement_email`, `admin_post_nopriv_dzn_teacher_statement_download` |
+| `Admin/Controller/GodModeController.php` | `admin_post_dzn_god_mode_action`, `admin_post_dzn_god_mode_export`, `admin_post_dzn_god_mode_join` |
+| `Admin/Controller/GodModeTeacherController.php` | `admin_post_dzn_god_mode_teacher_acknowledge`, `admin_post_dzn_god_mode_teacher_attendance`, `admin_post_dzn_god_mode_teacher_cancel`, `admin_post_dzn_god_mode_teacher_join`, `admin_post_dzn_god_mode_teacher_reschedule` |
 | `Admin/Controller/IntegrationControlPlaneController.php` | `admin_post_dzn_chatgpt_ads_save`, `admin_post_dzn_chatgpt_ads_test`, `admin_post_dzn_integration_settings_save`, `admin_post_dzn_integration_settings_test`, `admin_post_dzn_meta_pixel_save`, `admin_post_dzn_meta_pixel_test`, `admin_post_dzn_meta_whatsapp_template_refresh`, `admin_post_dzn_stripe_live_activation`, `admin_post_dzn_stripe_live_connection`, `admin_post_dzn_stripe_live_settings_save`, `admin_post_dzn_stripe_live_webhook_events`, `admin_post_dzn_stripe_live_webhook_verify`, `admin_post_dzn_stripe_test_activation`, `admin_post_dzn_stripe_test_connection`, `admin_post_dzn_stripe_test_settings_save` |
+| `Admin/Controller/LegalPagesController.php` | `admin_post_dzn_provision_legal_pages` |
 | `Admin/Controller/NotificationManagementController.php` | `admin_post_dzn_notification_approve_draft`, `admin_post_dzn_notification_channel_toggle_ajax`, `admin_post_dzn_notification_copy_discard`, `admin_post_dzn_notification_copy_publish`, `admin_post_dzn_notification_copy_restore`, `admin_post_dzn_notification_copy_restore_default`, `admin_post_dzn_notification_copy_save_draft`, `admin_post_dzn_notification_disable_blocked_mobile`, `admin_post_dzn_notification_enable_ready_mobile`, `admin_post_dzn_notification_event_channel_toggle`, `admin_post_dzn_notification_event_toggle`, `admin_post_dzn_notification_inbox_prune`, `admin_post_dzn_notification_provider_refresh`, `admin_post_dzn_notification_recover_leases`, `admin_post_dzn_notification_revoke_approval`, `admin_post_dzn_notification_test`, `admin_post_dzn_notification_test_retry`, `admin_post_dzn_notification_test_save` |
 | `Admin/Controller/NotificationRuleAdminController.php` | `admin_post_dzn_rule_cutover`, `admin_post_dzn_rule_dry_run`, `admin_post_dzn_rule_rollback`, `admin_post_dzn_rule_save`, `admin_post_dzn_rule_seed`, `admin_post_dzn_rule_state`, `admin_post_dzn_rule_test` |
 | `Admin/Controller/OperationalCashbookController.php` | `admin_post_dzn_cashbook_convert`, `admin_post_dzn_cashbook_reconcile`, `admin_post_dzn_cashbook_record`, `admin_post_dzn_cashbook_reverse`, `admin_post_dzn_cashbook_reverse_transfer` |
-| `Admin/Controller/ConfigurationCentreController.php` | `admin_post_dzn_configuration_save_draft`, `admin_post_dzn_configuration_publish_draft`, `admin_post_dzn_configuration_discard_draft`, `admin_post_dzn_configuration_restore`, `admin_post_dzn_configuration_notification_draft`, `admin_post_dzn_configuration_notification_preview`, `admin_post_dzn_configuration_notification_publish`, `admin_post_dzn_configuration_pricing_preview`, `admin_post_dzn_configuration_pricing_publish` |
+| `Admin/Controller/PeopleDirectoryController.php` | `admin_post_dzn_people_directory` |
+| `Admin/Controller/PoliciesController.php` | `admin_post_dzn_consent_export_evidence`, `admin_post_dzn_consent_reevaluate`, `admin_post_dzn_consent_retry_job`, `admin_post_dzn_consent_run_worker`, `admin_post_dzn_policies_academy_clock`, `admin_post_dzn_policies_commercial_update`, `admin_post_dzn_policies_quiet_hours`, `admin_post_dzn_policies_sms_routing` |
 | `Admin/Controller/PortalCapabilityController.php` | `admin_post_dzn_portal_capability_command` |
+| `Admin/Controller/PostIntroAdminController.php` | `admin_post_dzn_post_intro_admin_command` |
+| `Admin/Controller/PwaSettingsController.php` | `admin_post_dzn_pwa_settings_reset`, `admin_post_dzn_pwa_settings_save` |
+| `Admin/Controller/RecordDiagnosticsController.php` | `admin_post_dzn_record_diagnostics_report`, `admin_post_dzn_record_diagnostics_section` |
+| `Admin/Controller/RecordingNoticeAdminController.php` | `admin_post_dzn_recording_notice_command` |
+| `Admin/Controller/RecordingOperationsController.php` | `admin_post_dzn_recording_operation` |
+| `Admin/Controller/RescheduleReviewController.php` | `admin_post_dzn_admin_reschedule_cancel`, `admin_post_dzn_admin_reschedule_confirm` |
+| `Admin/Controller/SupportViewController.php` | `admin_post_dzn_support_view_end`, `admin_post_dzn_support_view_mode`, `admin_post_dzn_support_view_start` |
+| `Admin/Controller/TeacherAvailabilityBatchController.php` | `admin_post_dzn_teacher_availability_batch` |
 | `Admin/RecordAction/RecordActionController.php` | `admin_post_dzn_record_action` |
 | `Integrations/BookingClassJoinController.php` | `admin_post_dzn_student_join_booking_class`, `admin_post_dzn_teacher_join_booking_class` |
 | `Integrations/GoogleOAuthController.php` | `admin_post_dzn_google_calendar_sync`, `admin_post_dzn_google_connect`, `admin_post_dzn_google_disconnect`, `admin_post_dzn_google_oauth_callback` |
@@ -50,19 +69,30 @@ Working table of resolved action names (literal registrations plus three dynamic
 | `Integrations/LiveKit/LiveKitMeetFallbackController.php` | `admin_post_dzn_livekit_meet_fallback` |
 | `Integrations/StudentClassJoinController.php` | `admin_post_dzn_student_join_class` |
 | `Integrations/TeacherClassJoinController.php` | `admin_post_dzn_teacher_join_class` |
+| `Portals/IntroLessonLifecycleController.php` | `admin_post_dzn_student_cancel_intro`, `admin_post_dzn_teacher_cancel_intro`, `admin_post_dzn_teacher_reschedule_intro` |
+| `Portals/LessonRescheduleController.php` | `admin_post_dzn_student_reschedule_decision`, `admin_post_dzn_teacher_propose_reschedule` |
+| `Portals/OwnerFollowupPaymentController.php` | `admin_post_dzn_owner_followup_payment` |
 | `Portals/PortalCalendarExportController.php` | `admin_post_dzn_portal_calendar_export`, `admin_post_nopriv_dzn_portal_calendar_export` |
 | `Portals/PortalNotificationController.php` | `admin_post_dzn_portal_notification_read`, `admin_post_dzn_portal_notification_read_all` |
+| `Portals/PostIntroContinuationController.php` | `admin_post_dzn_post_intro_continue` |
+| `Portals/PostIntroSurveyController.php` | `admin_post_dzn_post_intro_survey` |
+| `Portals/PostIntroTeacherOutcomeController.php` | `admin_post_dzn_post_intro_outcome` |
+| `Portals/RecordingDecisionController.php` | `admin_post_dzn_recording_student_choice`, `admin_post_dzn_recording_teacher_choice`, `admin_post_dzn_recording_teacher_terms`, `admin_post_dzn_student_adult_attestation`, `admin_post_dzn_unified_student_consent`, `admin_post_dzn_unified_student_withdraw`, `admin_post_dzn_unified_teacher_consent` |
+| `Portals/StudentAbsenceController.php` | `admin_post_dzn_student_report_absence`, `admin_post_dzn_student_report_lesson_issue` |
 | `Portals/StudentAccountClaimController.php` | `admin_post_dzn_student_account_claim`, `admin_post_nopriv_dzn_student_account_claim` |
 | `Portals/StudentProfileController.php` | `admin_post_dzn_student_profile_update` |
 | `Portals/StudentReceiptController.php` | `admin_post_dzn_student_receipt` |
 | `Portals/TeacherAvailabilitySelfServiceController.php` | `admin_post_dzn_teacher_accepting`, `admin_post_dzn_teacher_availability_copy_all`, `admin_post_dzn_teacher_availability_instrument_empty`, `admin_post_dzn_teacher_availability_range_remove`, `admin_post_dzn_teacher_availability_retire`, `admin_post_dzn_teacher_availability_rule`, `admin_post_dzn_teacher_availability_schedule`, `admin_post_dzn_teacher_day_off`, `admin_post_dzn_teacher_day_off_remove`, `admin_post_dzn_teacher_instruments` |
+| `Portals/TeacherBookingClaimController.php` | `admin_post_dzn_teacher_booking_claim` |
 | `Portals/TeacherBookingResponseController.php` | `admin_post_dzn_teacher_booking_response` |
+| `Portals/TeacherClassNoteController.php` | `admin_post_dzn_teacher_save_class_note` |
+| `Portals/TeacherDeliveryClaimController.php` | `admin_post_dzn_teacher_report_delivery`, `admin_post_dzn_teacher_report_delivery_issue` |
+| `Portals/TeacherInductionController.php` | `admin_post_dzn_teacher_induction_complete` |
 | `Portals/TeacherInvitationController.php` | `admin_post_dzn_teacher_invitation_claim`, `admin_post_nopriv_dzn_teacher_invitation_claim` |
 | `Portals/TeacherOnboardingController.php` | `admin_post_dzn_teacher_onboarding_availability_profile`, `admin_post_dzn_teacher_onboarding_availability_rule`, `admin_post_dzn_teacher_onboarding_copy_day`, `admin_post_dzn_teacher_onboarding_profile`, `admin_post_dzn_teacher_onboarding_submit` |
 | `Public/ResearchNameSuggestionController.php` | `admin_post_dzn_research_name`, `admin_post_nopriv_dzn_research_name` |
 
-**Table total:** counted distinct action names printed in this table = **127** across **31** controller source files. This is not a proven complete total: additional dynamic admin-post registrations (e.g. DiagnosticsController, PoliciesController, DelegatedAccessController, AcademyTabController, GodModeController, PeopleDirectoryController, several portal controllers) are not yet resolved into hook names. Every handler requires auth/capability, nonce, input validation, side effects, error handling and tests mapped in Phase 1.
-
+**Table total:** 192 distinct action names across 61 source files. Every handler requires auth/capability, nonce, input validation, side effects, error handling and tests mapped in Phase 1.
 
 ## 3. WP-CLI command roots and observed subcommands
 | Root command | Source | Subcommand methods observed | Verification |

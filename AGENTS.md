@@ -376,20 +376,30 @@ application-code change.
   substantive `BLOCKED` verdict. An execution failure is a reviewer call that cannot start, reports
   model unavailable or authentication/API/transport failure, times out or fails to return within the
   bounded review window, or completes with an empty, malformed or missing-verdict/missing-required-
-  fields response. On an execution failure the primary must apply one bounded fallback decision:
-  it may wait within the bounded review window and, after verifying configuration and availability,
-  perform at most one retry (reusing or restarting the child as supported). Record the
-  invocation/child session identifier, error or unusable-output evidence, the configuration and
-  availability verification result, and either the single retry result or the documented reason no
-  retry is appropriate, together with the outcome. If the single retry also yields no usable
-  verdict, or no retry is appropriate for that documented reason, treat the reviewer as unavailable
-  under the completion threshold below. A first execution error alone, without completing this
-  bounded fallback decision, is not a completion condition. Execution failures never count as
-  approval or as substantive review cycles in the five-cycle budget; do not retry indefinitely. A
-  completed reviewer call that returns `BLOCKED` because required evidence is missing/unsafe or a
-  decision is outside policy is a substantive verdict: it counts as a review cycle, and the primary
-  must remedy the missing/unsafe evidence or stop and notify the administrator if required evidence
-  cannot be obtained.
+  fields response. Before delegating, the primary records the start time, wait deadline/review
+  window and child session identifier. The native `subagent` tool returns the child session ID
+  immediately and reports completion asynchronously; the primary must not block indefinitely, may do
+  only non-overlapping work while waiting, and must not treat a pending call as approval. The
+  installed OpenCode runtime has no automatic timeout on native subagent calls. The local OpenCode
+  service API exposes `POST /api/session/<child-id>/interrupt` (`session.interrupt`) to stop a
+  running session in the server process; if the deadline passes, the primary records the timeout as
+  an execution failure and, when it can invoke that existing API through its shell/CLI, calls it
+  and records whether interruption succeeded. If the primary cannot invoke the API or cannot confirm
+  the child stopped, it records the limitation and stops and notifies the administrator rather than
+  claiming timeout recovery or continuing to completion. On an execution failure the primary must
+  apply one bounded fallback decision: after verifying configuration and availability, perform at
+  most one retry (reusing or restarting the child as supported) within a fresh bounded review
+  window. Record the invocation/child session identifier, error or unusable-output evidence, the
+  configuration and availability verification result, and either the single retry result or the
+  documented reason no retry is appropriate, together with the outcome. If the single retry also
+  yields no usable verdict, or no retry is appropriate for that documented reason, treat the
+  reviewer as unavailable under the completion threshold below. A first execution error alone,
+  without completing this bounded fallback decision, is not a completion condition. Execution
+  failures never count as approval or as substantive review cycles in the five-cycle budget; do not
+  retry indefinitely. A completed reviewer call that returns `BLOCKED` because required evidence is
+  missing/unsafe or a decision is outside policy is a substantive verdict: it counts as a review
+  cycle, and the primary must remedy the missing/unsafe evidence or stop and notify the
+  administrator if required evidence cannot be obtained.
 - **Cycle limit, stop conditions and completion threshold:** default maximum five review cycles per
   implementation phase. If five cycles pass without `APPROVED`, record the unresolved findings,
   their disposition, the underlying cause and recommended follow-up in the PR; the cycle limit is

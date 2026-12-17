@@ -1,0 +1,108 @@
+# DZN-ORP-001 — Requirements-to-Test Traceability Matrix
+
+**Phases:** 2–4 (framework active; execution pending)
+**Baseline:** `origin/main` `a5f36308`, 2026-12-17
+
+The matrix is the authoritative traceability between programme requirements, business rules
+(`BR-*`), workflows (`WF-*`), invariants (`INV-*`), test cases and evidence. A requirement is not
+verified until a test maps to it, runs in the stated environment, and the evidence is linked.
+
+**Status values:** `NOT_STARTED`, `PLANNED`, `IMPLEMENTED`, `PASSING`, `FAILING_FINDING`,
+`BLOCKED`, `UNVERIFIED_LIMITATION`.
+
+## 1. Traceability register (template)
+
+| Requirement | Rule(s) | Workflow(s) | Invariant(s) | Test case / evidence | Environment | Status | Finding/notes |
+|---|---|---|---|---|---|---|---|
+| Phase 0 baseline | — | — | — | `PROGRAMME-STATUS.md` §3 | Repository/GitHub only | PARTIAL | Host/provider/runtime fields unverified |
+| Phase 1 inventory | — | All | — | `02-PLATFORM-INVENTORY.md`, `03-ARCHITECTURE-MAP.md` | Repository + read-only host | NOT_STARTED | Initial scaffold only |
+| Phase 2 rules/workflows/invariants | BR-* | WF-* | INV-* | `04`–`06` docs + application/tests | Repository | NOT_STARTED | Draft working hypotheses |
+| Phase 3 code audit | — | All | All | Findings/evidence index | Read-only repo + isolated env | NOT_STARTED | — |
+| Phase 3 database audit | — | — | — | Read-only queries/diagnostics | Read-only production or anonymised copy | NOT_STARTED | — |
+| Phase 3 financial audit | BR-020..029 | WF-PAY/REF/REN/DIR | INV-003/006/007/026 | Finance reconciliation evidence | Read-only + isolated | NOT_STARTED | — |
+| Phase 3 security/privacy | BR-004/050..055 | WF-ACC/REC/ADM | INV-010/011/019/020/021 | OWASP/ASVS evidence | Read-only + isolated | NOT_STARTED | Legal questions may be UNVERIFIED_LIMITATION |
+| Phase 3 performance | — | Critical | — | Baseline measurements | Production-like isolated | NOT_STARTED | — |
+| Phase 3 infrastructure/deploy | BR-060..063 | WF-ADM-07/08 | INV-029 | Host/deploy evidence | Read-only + CI | NOT_STARTED | — |
+| Phase 4 functional/integration/regression | All critical BR | All critical WF | All critical INV | Test suite results | Disposable/isolated | NOT_STARTED | Existing CI tests mapped in §3 |
+| Phase 4 concurrency | BR-001/011/017 | WF-INT/LES/PAY | INV-001/014/015 | Concurrent tests | Disposable | NOT_STARTED | — |
+| Phase 4 failure injection | All | All critical WF | INV-008/009/012/027/028 | FS-01..FS-15 | Disposable/isolated | NOT_STARTED | §2 below |
+| Phase 4 security tests | SEC rules | Auth/payment/recording | INV-010/020/021 | Security test plan | Isolated | NOT_STARTED | — |
+| Phase 4 browser/device/RTL/accessibility | BR-002 | Portals/public/admin | — | Browser matrix | Test browser/devices | NOT_STARTED | Desktop/mobile/installed PWA/Persian RTL/a11y |
+| Phase 4 mutation testing | Critical calculations/transitions | Finance/booking/enrolment | Critical | Mutation score evidence | Isolated | NOT_STARTED | Where practical |
+| Phase 4 soak | All | All critical | Invariants | Long-duration soak report | Isolated/staging | NOT_STARTED | Leaks, queues, stale reservations, time-dependent failures |
+| Phase 5 reviewer challenge | — | — | — | Reviewer reproducible evidence | Repository | NOT_STARTED | — |
+| Phase 6 remediation regression | Findings | Affected | Affected | Per-remediation tests | CI + isolated | NOT_STARTED | Same-PR regression protection |
+| Phase 7 monitoring | All critical | All | INV-012/017/029/030 | Dashboard/monitoring verification + escalation test | Production-like | NOT_STARTED | — |
+| Phase 8 reconciliation/recovery | All | Recovery workflows | All | Level 1–4 policy tests, dead-letter/register tests | Isolated + production read-only verification | NOT_STARTED | — |
+| Phase 9 DR/rollback | BR-063 | Backup/restore/deploy | INV-029 | Restore rehearsal + rollback demo with timings | Isolated env | NOT_STARTED | — |
+| Phase 10 production verification | — | Operate | — | Controlled verification + soak report | Production (read-only/non-destructive) | NOT_STARTED | Min 7 days, preferred 14 |
+| Phase 11 handover | — | Ongoing checks | All | Handbook/report/check evidence | Production/monitoring | NOT_STARTED | — |
+
+## 2. Mandatory failure scenarios (Phase 4)
+
+Each scenario must have reproducible evidence in an isolated/representative environment; failures
+found enter `08-AUDIT-FINDINGS.md`.
+
+| ID | Failure scenario | Expected safe behaviour / invariant | Linked invariants | Planned test approach / environment | Status |
+|---|---|---|---|---|---|
+| FS-01 | Payment succeeds but webhook is lost | Reconciliation detects payment vs internal discrepancy; safe recovery per level (no duplicate charge/activation). | INV-003, INV-004, INV-030 | Simulate provider success + dropped webhook; run reconciliation/read paths; verify detection and authorised recovery. Disposable stack + provider double. | NOT_STARTED |
+| FS-02 | Repeated/duplicate webhook (and out-of-order) | Exactly one payment/activation/outcome; duplicates no-op/idempotent replay. | INV-004, INV-009 | Deliver same webhook multiple times, retries and reordered events; assert single authoritative records/lessons/notifications. | NOT_STARTED |
+| FS-03 | Crash during enrolment activation | Transaction rollback or safe resumable state; no partial active enrolment or duplicate lessons; retry completes. | INV-002, INV-004, INV-005, INV-012 | Kill worker/process at critical points; restart; inspect state and resume recovery; prove no partial/dup records. | NOT_STARTED |
+| FS-04 | Two students/teachers same slot concurrently | No conflicting confirmed booking; one winner, clean refusal for loser; external side effects consistent. | INV-001, INV-014 | Two-connection concurrency harness; booking stress style; inspect occupancy and Meet/Calendar. | NOT_STARTED |
+| FS-05 | Failure halfway through reschedule | Existing valid arrangement preserved/restored; calendar revisions in version order; no orphaned state. | INV-001, INV-015, INV-027 | Inject provider/DB failure mid-reschedule; verify original occurrence still valid and retry safe. | NOT_STARTED |
+| FS-06 | Notification provider unavailable | Delivery retained/retried with bounded policy; failure state accurate. | INV-012, INV-017, INV-027 | Provider doubles returning timeout/5xx/rate limit; verify outbox pending/retry/backoff and no loss. | NOT_STARTED |
+| FS-07 | Provider accepts but delivery fails | System records accurate failure/uncertain state, does not claim delivered; escalation/retry. | INV-017 | Double accepts then reports failure/bounce; inspect receipt/status and admin visibility. | NOT_STARTED |
+| FS-08 | Scheduled worker stops | Monitoring detects missed heartbeat/pending backlog within target window; alert/escalation tested. | INV-012, INV-030 | Stop worker in test/staging; verify independent detection and alert/visible health status. | NOT_STARTED |
+| FS-09 | Google Meet creation fails/unavailable | Booking/class visible failure state; recoverable without losing confirmed arrangement; no silent confirmation claim. | INV-027, INV-012 | Fault-inject Google API error/timeout; inspect booking/calendar/Meet state and recovery. | NOT_STARTED |
+| FS-10 | Recording upload interrupted | Original retained until verified archive; failure visible; safe retry; no data loss. | INV-010, INV-028 | Interrupt upload/network; inspect temp/original, archive state, cleanup policy and retry. | NOT_STARTED |
+| FS-11 | Migration fails during deploy | Deploy stops; maintenance/recovery activates; app-only rollback or operator restore path; no DB corruption. | INV-029, BR-063 | CI/disposable deploy simulation with failing migration; verify decision script, maintenance, app rollback vs DB restore boundaries. | NOT_STARTED |
+| FS-12 | Slow external API | Controlled timeout; consistent records; no indefinite lock/worker starvation; bounded retries. | INV-027 | Latency/timeout provider double; verify timeout handling, transaction scope, locks, retries. | NOT_STARTED |
+| FS-13 | Admin action double-submit | One outcome; idempotency/replay or UI/guard prevention; audit single event. | INV-009, INV-011 | Submit admin/provisioning/payment-link actions twice concurrently; verify one state change/audit. | NOT_STARTED |
+| FS-14 | Student timezone change | Correct local display per applicable timezone; absolute class time unchanged. | BR-002 | Change student timezone; verify stored instant, AcademyClock display, notifications and calendar unaffected time. | NOT_STARTED |
+| FS-15 | Payment after booking closure | Financial exception detected/handled per approved policy; no silent reactivation; no duplicate entitlement. | INV-026, BR-020 | Complete payment after request/offer expiry/closure; verify exception, absence of booking reopen, owner path. | NOT_STARTED (policy Q-1 needed) |
+
+## 3. Existing test and CI surfaces (inventory starting point, not independent ORP coverage)
+
+Source: `AGENTS.md` §2, `.github/workflows/pr-runtime-gate.yml`, workflow list at baseline. Phase 4
+must inspect the actual tests to judge whether they test required behaviour or implementation
+details.
+
+| Area | Existing surfaces at baseline | Environment | ORP verification status |
+|---|---|---|---|
+| Lint/whitespace | `tools/ci/check.sh lint` (`php -l` tracked PHP + `git diff --check`) | Native PHP 8.3 / CI | VERIFIED_TOOLING (doctor OK locally; no diff yet at baseline) |
+| PHP contracts/units | `PHP source contracts` job: many `platform/tests/*-contract.php` / `*-unit.php`, method-call check, JS units, tuner tests, production tooling contracts | Native PHP 8.3 / CI Ubuntu | Existing CI; independent mapping pending |
+| Booking | Slot conflict runtime, booking stress (scenarios A–G, 2–100 workers, crash recovery, idempotent replay, partial overlap), booking release/notification/provisioning/concurrency/offer/priority/reoffer/sole-teacher hold units | Disposable MariaDB/WP in CI; host units | Mapping pending (`BK-02` seed) |
+| Post-intro / enrolment | Post-intro runtime/recovery, academy enrolment/rebook/snapshot/dashboard phase6 runtime, direct-term runtime, record diagnostics runtime, intro cancellation/consent lifecycle | Disposable MariaDB/WP in CI | Mapping pending (`STATE-01` seed) |
+| Finance | Finance runtime/schedule/manual payment/refund concurrency/intro context/statement email/promotion runtime, Stripe runtime E2E, booking payment expiry/slot security | Disposable + Stripe test/synthetic doubles in CI | Mapping pending |
+| Notifications | Notification management/rule engine/template readiness/WhatsApp groups/booking coordination tests; provider bindings | Native/CI units/contracts | Mapping pending (`NOT-01/02` seeds) |
+| Recording/services | Recording decision migration runtime/behavior/UI/archive; recorder/archive and playback service tests; services test suite | CI (Docker/services PHP) | Mapping pending (`OPS-05` seed) |
+| Security/access | Permission registry, delegated access, support view, legal pages, PWA, SEO contracts/units | Native CI | Mapping pending (`SEC-03/04/07` seeds) |
+| Tuner | Node tests + benchmark + PHP contracts/units; synthetic only | CI Node 24/PHP | Real device/recording evidence explicitly blocked outside synthetic scope |
+| Deployment tooling | RCA classifier/guard units, rollback decision/contract, scheduled regression contract, production tooling contracts | Native CI | Mapping pending |
+
+## 4. Test matrix categories (Phase 4 planning)
+
+- **Functional:** critical workflows and rules end-to-end with synthetic identities.
+- **Integration:** plugin ↔ database ↔ providers (doubles or test mode) ↔ services/recording.
+- **Regression:** existing suites + new regression tests for every fixed finding.
+- **Concurrency:** slot claim, confirmation, payment idempotency, activation, refunds, schedule
+  version, notification claim, playback markers.
+- **Failure injection:** FS-01..FS-15 plus provider timeouts, DB failure, maintenance/rollback.
+- **Security:** auth/authz/nonce/capability, webhook signatures/replay, secrets handling, recording
+  access/privacy, log redaction, dependency/supply chain.
+- **Performance:** baseline response/latency, queue throughput, DB query/lock hotspots, booking
+  stress, resource trends.
+- **Recovery:** reconciliation levels, dead-letter handling, backup/restore, deploy rollback.
+- **Mutation:** critical calculation/guard functions (finance rounding/instalments/refunds, booking
+  conflict/guards, activation idempotency, notification conditions) with surviving-mutant review.
+- **Soak:** long-duration with synthetic traffic/data for leaks, queue buildup, stale reservations,
+  resource exhaustion and time-dependent failures.
+- **Browser/device/accessibility:** desktop, mobile, installed PWA, Persian RTL, keyboard/focus/ARIA
+  and accessibility checks.
+
+## 5. Evidence standards
+
+Every test record must include: test/command, environment (native PHP 8.3 vs container vs CI vs
+isolated stack vs production read-only), exact revision SHA, result, logs/artifact link (sanitised),
+and limitations. Green unit tests do not prove live provider delivery, production data consistency,
+or restore capability. Limitations are recorded as `UNVERIFIED_LIMITATION`.

@@ -1,0 +1,229 @@
+# DZN-ORP-001 — Resilience Architecture
+
+**Phases:** 7–9 target architecture (proposed; implementation pending evidence and approved
+remediation)
+**Baseline:** `origin/main` `a5f36308`, 2026-12-17
+
+This document defines the target resilience architecture for Delnavazan, proportionate to a small
+academy and built on existing platform components. It is a design and verification blueprint, not a
+claim that these controls are already implemented. Each section notes current evidence/gaps.
+
+## 1. Design principles
+
+1. **Systemic integrity:** critical operations use database transactions for local atomicity and
+   durable workflow state/outbox/compensation for external side effects.
+2. **Idempotency by design:** every externally retried or duplicate-capable operation has a stable
+   idempotency key and replay-safe handler.
+3. **Monitor outcomes, not only infrastructure:** business invariants and incomplete operations are
+   first-class health signals.
+4. **Safe autonomous recovery:** only deterministic, verified, bounded recovery runs automatically;
+   ambiguous financial, entitlement or conflicting business cases escalate.
+5. **Proportionate operations:** reuse WordPress/plugin services, cron/workers, MariaDB, existing
+   dashboard and GitHub workflows; avoid unnecessary microservices, duplicate engines or expensive
+   monitoring stacks.
+6. **Auditable by default:** every automatic and administrator recovery leaves immutable evidence.
+
+## 2. Transactional and durable operation model
+
+| Concern | Target pattern | Current evidence / gap |
+|---|---|---|
+| Local multi-row writes (booking confirmation, enrolment activation, payment recording, config publish, cancellations/reschedules) | Single DB transaction with row/index locks and invariant re-check; commit only complete logical state; reject stale versions | Many existing services/contracts use transactions/locks; Phase 3 audit must verify every critical path and boundary, especially external calls inside transactions. |
+| External side effects (Meet/Calendar, Meta, Stripe refunds/checkout, SMS/email, archive upload) | Commit local intent + durable outbox/worker state; perform external call with idempotency key; record accepted/uncertain/failed outcome; retry/compensate via bounded policy | Notification outbox, direct-term activation worker, calendar projection, delivery receipts exist in parts; prior register NOT-01/OPS gaps; full coverage pending audit. |
+| Crash/restart | Worker claims with lease/lock; stale lease recovery; state remains resumable; no duplicate outcomes | Some workers have claims/unique ledgers (e.g., direct_term_activation_jobs, per-confirmation group ledger, receipt locks); enumerate all workers in Phase 1/3 and test FS-03/FS-08. |
+| Partial failure | Explicit error state persisted; incomplete operation visible; safe retry/resume; compensation where needed | Recovery attempts already exist for post-intro; unified failed-operation register/reconciliation is target Phase 8. |
+| External call timeouts | Explicit connect/read timeouts, retry budgets/backoff, circuit/rate awareness for provider errors | Verify each integration in Phase 3; FS-12 test. |
+
+## 3. Idempotency matrix (target coverage)
+
+| Operation | Idempotency key / guard | Expected duplicate behaviour | Verification |
+|---|---|---|---|
+| Stripe webhook processing | Provider event ID + payment/intent linkage; persisted processed-event record | No-op/replay; no duplicate payment/refund/settlement event | FS-02, unit/integration tests |
+| Booking confirmation / Teacher claim | Request ID + teacher/claim guard + unique occurrence/occupancy constraints + transaction | One winner/confirmation; loser clean refusal; no duplicate Meet/Calendar | FS-04, concurrency tests |
+| Post-intro / direct enrolment activation | Checkout/offer/conversion authority + activation job/claim; unique term/enrolment/lesson constraints | No second activation/term/lessons | FS-03, replay tests |
+| Canonical lesson generation | Term + `canonical_sequence` uniqueness + schedule authority | No duplicate sequence; stray lessons detectable/recoverable | Phase 3/4 |
+| Refund execution | Refund request ID + provider idempotency key + amount guard | No over-refund/duplicate provider refund | FS-02, refund concurrency |
+| Scheduled jobs/reminders | Event/job key + due-time/reference check; claim lock | One logical dispatch; reschedule recompute; obsolete suppressed | Phase 3/4 |
+| Notification delivery | Outbox unique event key + recipient claim/receipt lock | No double delivery; retries increment same logical delivery | Notification tests |
+| Admin commands/config publish | Idempotency key + expected version + capability/nonce | Double submit → one outcome/audit | FS-13, config tests |
+| Calendar projections | Schedule version/event key + ordered revision | No duplicate/out-of-order stale revisions | Phase 3/4 |
+| Playback marker writes | Recording/user/version guard | No lost/corrupted markers under concurrency | Prior OPS-05; Phase 4 |
+
+## 4. Standard error handling and logging
+
+Target error model:
+- **Classification:** validation/refusal (user-actionable, no retry), transient dependency
+  (retryable), permanent provider/config error (no blind retry; escalate), conflict/concurrency
+  (re-evaluate state), integrity/invariant violation (contain, level 4), security/authz refusal
+  (audit, never retry automatically).
+- **Structured log fields:** timestamp UTC, correlation ID, subsystem, operation, affected entity
+  type/reference (no unnecessary PII), outcome, error category/code, retry/attempt count, recovery
+  status. Redaction of secrets/tokens/payment data/recording URLs/personal data.
+- **Retries:** bounded attempts, exponential backoff with jitter where appropriate, provider-aware
+  limits, dedupe by idempotency key; exhaustion moves operation to failed/dead-letter state visible
+  to administrators.
+- **Correlation:** propagate correlation ID from webhook/request through workers, external calls and
+  audit events so an incident can be reconstructed.
+
+Current state: migration/workers/exceptions exist; Phase 3 audit must identify silent catches,
+inconsistent logging and missing correlation. Phase 6 implements standard helpers; Phase 7
+operationalises them.
+
+## 5. Reconciliation engine (Phase 8 target)
+
+A scheduled reconciliation service compares authoritative sources and records discrepancies as
+structured findings; it never assumes internal records are correct.
+
+| Domain | Comparison | Automatic level guidance |
+|---|---|---|
+| Financial | Stripe authoritative payments/refunds/payouts vs internal payment/offer/instalment/refund records and entitlement | Deterministic missing local projection of verified provider payment/refund may be Level 2 after strict checks; amount/currency/status mismatch → Level 3; uncertain/corruption → Level 4. |
+| Enrolment | Accepted arrangement + eligible verified payment(s) vs enrolment/Term/status | Missing deterministic records with unambiguous authority and valid eligibility may resume existing activation (Level 2): confirm payment, verify arrangement, reuse records, no duplicates, verify final state, notify. Teacher conflict/ineligibility → Level 3. |
+| Scheduling | Active enrolments vs expected lessons/pattern; occupancy vs confirmed classes | Missing lesson generation from valid authority may be Level 2 (idempotent); overlap/conflict → Level 3/4 containment. |
+| Notifications | Expected domain events/recipients vs outbox/generated/receipt state | Transient retry remains Level 1; lost/uncertain provider hand-off bounded retry Level 1/2; ambiguous delivered/duplicate → Level 3 review, no spam loops. |
+| Attendance | Classroom activity/outcome evidence vs attendance records | Deterministic projection from canonical evidence Level 2; contradictions Level 3. |
+| Recording | Expected recording/consent/retention vs processing/archive/storage state | Transient retry Level 1; deterministic archive reprocessing preserving original Level 2; missing/lost/corrupt recording or privacy conflict Level 3/4. |
+| Background processing | Pending/incomplete operations vs worker activity/heartbeats/leases | Stale lease retry Level 1; repeated failure, poison job, unknown side effect → Level 4/queue dead-letter. |
+| Data integrity | Records vs business invariants (overlaps, orphans, duplicate activations, entitlement mismatches, orphaned bookings) | Read-only detection always; repair only deterministic Level 2 with explicit rule; structural/financial/security issues Level 3/4. |
+
+### Recovery levels
+
+- **Level 1 — automatic retry:** transient connection/API timeouts/interrupted jobs with unchanged
+  intent.
+- **Level 2 — verified automatic repair:** deterministic missing record/incomplete operation where
+  authoritative source makes intended outcome unambiguous; strict preconditions, idempotency,
+  concurrency lock, audit, post-recovery validation.
+- **Level 3 — administrator approval:** financial discrepancies, conflicting decisions,
+  entitlement corrections, ambiguous provider outcomes. Dashboard/exceptions queue presents
+  evidence and safe actions; requires explicit approval and note.
+- **Level 4 — containment/engineering intervention:** potential corruption, security incident,
+  repeated recovery failure, unknown state. Stop automatic mutation; preserve evidence; contain
+  affected workflow.
+
+### Safe recovery lifecycle
+
+1. Detect comparison discrepancy with context and severity.
+2. Classify recovery level using fixed rules; never infer permissively.
+3. Verify preconditions and authoritative truth as of a bounded time.
+4. Acquire concurrency/idempotency lock; re-check state inside lock.
+5. Execute bounded retry or repair with correlation ID and audit event.
+6. Validate expected final state/invariants after execution; do not trust "no exception" alone.
+7. On success clear/reconcile discrepancy; on failure increment attempt count, retain context, route
+   to dead-letter/exception queue and escalate.
+8. Never loop indefinitely; repeated failures escalate automatically (Level 4).
+
+### Dead-letter / failed-operation register
+
+Every non-complete durable operation is visible with: operation ID/type, correlation ID, affected
+entity references, authoritative source, first/last failure time, error category/code, attempt
+count, last attempt result, recovery state, safe actions available, and audit history. Operations
+remain detectable until verified resolved or explicitly dismissed with reason.
+
+### Example: failed enrolment recovery (normative example)
+
+Trigger: verified payment exists for a delivered intro/direct term, but enrolment/Term/lessons are
+missing or incomplete.
+
+1. Detect inconsistency via reconciliation (or administrator "Resume enrolment").
+2. Confirm payment against authoritative provider/internal verified settlement record; never trust a
+   browser return alone.
+3. Verify arrangement eligibility, country/price, teacher/slot/schedule and absence of conflicting
+   active enrolment.
+4. Resume from the first incomplete canonical step using existing authority (prepare/repair
+   continuation, resend valid invitation, reopen unpaid window, or resume activation), reusing valid
+   records.
+5. Generate only missing canonical lessons without duplicates; enforce unique sequence/constraints.
+6. Verify final state: funded active Term, 12 canonical lessons/pattern, correct teacher assignment,
+   no duplicate activation/charges.
+7. Dispatch required notifications only after commit; record delivery outcome.
+8. If teacher conflict, ineligible arrangement or ambiguous payment, stop at Level 3 for
+   administrator decision—never blindly change records until the error disappears.
+9. Append immutable attempt/history and audit evidence with actor/correlation.
+
+## 6. Monitoring and observability (Phase 7 target)
+
+Four layers:
+1. **Metrics:** availability/HTTP errors, request latency, DB health/connections/slow queries, PHP
+   workers/resources, cron/worker heartbeat/lag, queue depth/oldest pending, storage, SSL expiry,
+   provider latency/error rates.
+2. **Logs:** structured, redacted, correlated, retained sufficiently for diagnosis; no secrets or
+   unnecessary personal data.
+3. **Traces/correlation:** request → transaction → outbox/worker → external call → audit/outcome.
+4. **Business invariants/outcomes:** booking integrity, enrolment activation, lesson generation,
+   payment reconciliation, instalment integrity, notification dispatch, classroom availability,
+   recording pipeline, scheduled-job heartbeat.
+
+At least one availability/alerting mechanism must be **independent of Delnavazan** so a site or
+worker outage can still alert the administrator/operator (for example external uptime check on
+public/synthetic health endpoint plus independent notification channel; exact mechanism to be chosen
+proportionately in Phase 7). Email inbox placement is tracked separately from internal dispatch.
+
+### Proposed SLO targets (targets, not current measurements)
+
+| SLO | Proposed target | Measurement source (Phase 7 design) |
+|---|---|---|
+| Public availability | 99.9% monthly | External uptime probe |
+| Financial integrity | No unexplained financial discrepancies | Daily reconciliation report/exception register |
+| Duplicate financial processing | Zero | Idempotency/audit/reconciliation checks |
+| Unauthorised data access | Zero | Access audit/permission tests/incident register |
+| Conflicting confirmed bookings | Zero | Occupancy invariant scan |
+| Eligible activation | 99.9% within 5 minutes of verified settlement | Activation timestamps/outbox lag |
+| Notification dispatch | 99% within 5 minutes of intended dispatch | Outbox/receipt timestamps; inbox placement separate |
+| Critical incident detection | Within 5 minutes | Probe/alert latency measurement |
+| Backup RPO | 1 hour or better (validate against actual nightly schedule; likely requires more frequent DB backup than nightly for this target) | Backup manifest timestamps; Phase 9 decision if target changes or backup frequency increases |
+| Critical recovery | Within 2 hours (RTO target) | Restore/recovery rehearsal measurement |
+
+> Note: the current host backup tooling is a nightly rollback point plus manual points. A 1-hour
+> RPO target is not met by nightly-only backups unless the actual arrangement provides more frequent
+> verified copies; Phase 9 must either establish an achievable RPO (with Administrator approval) or
+> implement more frequent incremental/log backup proportionate to cost. This is an explicit target
+> validation item, not a claim.
+
+### System Health dashboard (Delnavazan Operations Centre)
+
+Target in existing dashboard (not a new external product):
+- Overall platform availability and critical incidents.
+- Financial integrity status and automatic recovery counts.
+- Subsystem health: booking, enrolment, financial reconciliation, student portal, teacher portal,
+  classroom/attendance, email delivery, WhatsApp delivery, recording processing, scheduled
+  jobs/queues, database integrity, backup/recovery.
+- Recent incidents: summary, affected records, error history, recovery attempts, safe admin actions
+  (capability-gated).
+- Last integrity scan time/result; last verified backup time/result.
+- Honest unavailable/failed-source states—never invented "green".
+
+## 7. Infrastructure resilience and DR (Phase 9 target)
+
+- Back up database, application code, configuration, relevant uploads, integration configuration
+  (without exposing secrets in docs) and operational docs; recordings/transcripts get their own
+  storage/retention/backup strategy.
+- Demonstrate restore into isolated environment with measured time; retain evidence in
+  `13-DISASTER-RECOVERY-PLAN.md`.
+- Deployment resilience: risk-based PR gate, migration compatibility checks, host lock, pre-deploy
+  backup, post-deploy read-only smoke, guarded app-only rollback when DB unchanged, operator restore
+  only for schema-changing failure. Low-risk presentation changes remain fast (RCA-2) without
+  weakening safeguards.
+- Single points of failure: host, DB, Pi/recorder, playback gateway, archiver, credentials, provider
+  accounts, single admin/GitHub identity. For each: monitor + documented recovery; add redundancy
+  only where proportionate and evidenced.
+
+## 8. Current-state gap summary (to be validated by audits)
+
+| Capability | Status at baseline (documented) |
+|---|---|
+| Guarded deploy + app-only rollback + DB backup on deploy | Implemented in repo/CI; rollback demonstrated in workflow logic, not yet exercised end-to-end under ORP |
+| Nightly host rollback point | Implemented/in repo; host state and latest point unverified; restore never rehearsed |
+| Transactional booking/settlement notification pieces | Partial; coverage/root causes pending audit |
+| Post-intro/admin resume recovery | Exists for post-intro with immutable attempts; not yet unified across all domains |
+| Reconciliation engine across 8 domains | Not yet built |
+| Unified failed-operation/dead-letter register | Not yet built (prior OPS-03) |
+| Central structured logging/correlation/redaction | Partial; standard pending Phase 6/7 |
+| Independent availability alerting | Not verified/pending Phase 7 |
+| System Health dashboard | Target Phase 7; current Overview has Needs Attention/Coverage Clock and snapshot, not full health |
+| SLO measurement | Targets defined; measurement not yet built |
+| Restoration demonstration | Outstanding Phase 9 |
+
+## 9. Anti-goals
+
+No unnecessary microservices, no replacement of MariaDB/WordPress without evidence, no second
+notification engine, no parallel booking/enrolment implementation, no enterprise monitoring suite
+without justification, no new generic abstraction layers unless they directly reduce a confirmed
+defect class.

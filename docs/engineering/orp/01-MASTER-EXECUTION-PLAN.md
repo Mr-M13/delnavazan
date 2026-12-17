@@ -1,6 +1,6 @@
 # DZN-ORP-001 — Master Execution Plan
 
-**Status:** Pending commencement — Phase 0 in progress; administrator decisions A-0..A-5 recorded; freeze ACTIVE; gate NOT yet passed
+**Status:** Phase 0 gate evidence complete — awaiting independent verification; A-0..A-5/A-9/A-10 recorded; freeze ACTIVE; Phase 1 queued
 **Tracking:** [`PROGRAMME-STATUS.md`](PROGRAMME-STATUS.md) is authoritative for phase, gate and
 deliverable state.
 **Companion documents:** `00-PROGRAMME-CHARTER.md`, `14-ACCEPTANCE-CRITERIA.md`.
@@ -58,15 +58,13 @@ Activities:
 4. Create and publish the `docs/engineering/orp/` document set.
 5. Activate the feature-development freeze with exception rules.
 
-**Gate evidence:** requires completed baseline (including host/runtime evidence or an explicit
-recorded gate-policy change), established/approved audit environment disposition, scope approval,
-freeze notice, all preconditions satisfied with recorded evidence, and independent reviewer
-verification of the gate submission. Administrator decisions A-0..A-5 (including A-0 scope and
-A-3 freeze) are recorded 2026-12-17 in `PROGRAMME-STATUS.md` §7, but **Phase 0 gate is NOT passed**:
-P0-1/P0-2 factual evidence, A-9 deployment acceptance, P0-4 host/runtime baseline, P0-7 gate-policy
-disposition and independent gate verification remain pending. A-5 approval does not waive these.
-**Current status:** IN PROGRESS. No Phase 1 work or Stage A gate pass claimed until requirements
-are satisfied and independently verified.
+**Gate evidence:** baseline recorded from repository/GitHub plus read-only diagnostics with
+explicit remaining unverified limitations (`PROGRAMME-STATUS.md` §3/§3b); scope approved A-0;
+freeze notice ACTIVE A-3; preconditions P0-1..P0-7 recorded MET under Administrator confirmations
+(A-1, A-2 live, A-9) and approved gate-policy change A-10 (P0-7); independent reviewer verification
+of revised gate submission pending. Evidence vs risk acceptance kept separate; no implicit waiver.
+**Current status:** evidence complete; **gate NOT yet recorded PASSED** — awaiting independent
+reviewer verification of this gate submission per §1/§6. Phase 1 starts immediately after verdict.
 
 ### Phase 1 — Complete architecture and system inventory
 
@@ -91,8 +89,10 @@ Activities:
 authority and verification status; independent reviewer verifies completeness and flags omissions.
 **Deliverables:** `02-PLATFORM-INVENTORY.md`, `03-ARCHITECTURE-MAP.md` plus evidence annexes if
 needed.
-**Current status:** NOT STARTED — awaits Phase 0 gate pass; initial repo-level inventory is a
-starting snapshot, not gate evidence. `PROGRAMME-STATUS.md` is authoritative for current state.
+**Current status:** QUEUED — starts immediately after Phase 0 gate verification. Initial repo-level
+inventory and candidate entry-point scan are starting material, not Phase 1 gate evidence; the
+Administrator requested Phase 1 start after the gate record is verified. `PROGRAMME-STATUS.md` is
+authoritative for current state.
 
 ### Phase 2 — Business rules, workflows and invariants
 

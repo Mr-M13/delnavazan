@@ -1,8 +1,9 @@
 # DZN-ORP-001 — Platform Inventory
 
-**Phase:** 1 — Complete architecture and system inventory (not started; this is the Phase 0
-starting inventory)
-**Baseline:** `origin/main` `a5f36308`, 2026-12-17
+**Phase:** 0 starting inventory with initial Phase 1 candidate scan (exhaustive Phase 1 work starts
+after Phase 0 gate verification)
+**Baseline:** original `origin/main` `a5f36308`; live baseline diagnostics from main `b5bd4484`,
+2026-12-17
 **Verification legend:** `VERIFIED_REPO` = confirmed in repository at baseline; `PARTIAL` =
 repository evidence exists but wiring/completeness needs Phase 1 enumeration; `UNVERIFIED_HOST` =
 production/host fact not independently verified; `UNVERIFIED_PROVIDER` = provider account/state not
@@ -64,17 +65,26 @@ inventory.
 Phase 1 must produce the exhaustive list with auth, inputs/outputs, side effects, dependencies,
 error handling and tests. Categories to enumerate:
 
-| Category | Known examples at baseline | Source to enumerate | Status |
+**Initial candidate scan (grep at baseline, not yet exhaustive/auth-verified):** 37
+`register_rest_route` calls across 17 PHP files; 0 `wp_ajax_` occurrences in `platform/src`; 153
+`admin_post_` occurrences in `platform/src` (handlers + links, to filter); 0 `add_shortcode` in
+`platform/src`+`theme`; 5 `WP_CLI::add_command` registrations (`dzn-meet`, `dzn-legal`,
+`dzn-direct-term`, `dzn-post-intro`, `dzn-config`); 37 `wp_schedule_event` occurrences; live cron
+confirmed at least 5 hooks via release diagnostic (see `PROGRAMME-STATUS.md` §3). These are
+candidate counts only; Phase 1 must enumerate exact routes/handlers/subcommands, auth, inputs/
+outputs, side effects, dependencies, error handling and tests.
+
+| Category | Known examples / initial evidence | Source to enumerate | Status |
 |---|---|---|---|
-| REST endpoints | `delnavazan-platform/v1/configuration/*`; plugin REST controllers across Public/Portals/Integrations | `register_rest_route` call sites | PARTIAL — exhaustive list pending |
-| AJAX / admin-post actions | Admin dashboard actions (Enrolments, quick actions, Configuration Centre, Support View forms), portal forms | `wp_ajax_*`, `admin_post_*`, form handlers | PARTIAL |
-| Webhooks | Stripe webhook, Meta WhatsApp group lifecycle webhook, recording/playback callbacks (if any) | Integration controllers and signature checks | PARTIAL |
-| Shortcodes / blocks | Theme/plugin rendered surfaces | `add_shortcode`, block registration | PARTIAL |
-| Scheduled tasks / cron | WordPress cron events, plugin workers (reminders, retention, settlement, notifications, diagnostics) | `wp_schedule_event`, scheduler classes, host crontab | PARTIAL / UNVERIFIED_HOST |
-| WP-CLI commands | `wp dzn-config ...`, `wp dzn-direct-term provision_actor`; other `dzn-*` registrations | `WP_CLI::add_command` call sites | PARTIAL |
-| Admin commands / record actions | Academy quick actions, enrolment actions, Inspect, Support View, student reset | Admin controllers/record actions | PARTIAL |
+| REST endpoints | `delnavazan-platform/v1/...` route names seen: `configuration/*`, `booking-options`, `booking-requests`, `booking-availability/{day,preview}`, `student/*checkout*`, `commercial/promotion/*`, `portal/{join,absence,absence/confirm}`, `recordings/playback`, `livekit/{session,webhook}`, `meet/recorder/{next,result}`, `recording-service/{callback,health,pull,deletion-authorisation}`, `admin/{classroom/meet-link,payment-execution/*reconcile}`; 37 registrations/17 files | `register_rest_route` call sites, permission callbacks | PARTIAL — exhaustive list pending |
+| AJAX / admin-post actions | 153 `admin_post_` occurrences candidate; Admin dashboard actions (Enrolments, quick actions, Configuration Centre, Support View forms), portal forms; no `wp_ajax_` found in `platform/src` | `admin_post_*` handlers/forms; confirm no other AJAX mechanisms | PARTIAL |
+| Webhooks | Stripe webhook, Meta WhatsApp group lifecycle webhook, `/livekit/webhook`, `/recording-service/callback`, `/meet/recorder/result` | Integration controllers and signature/replay verification | PARTIAL |
+| Shortcodes / blocks | No `add_shortcode` found in candidate scan; theme/plugin rendered forms/endpoints may still exist | `add_shortcode`, block registration, template actions | PARTIAL — verify none missed |
+| Scheduled tasks / cron | 5 confirmed live hooks: `dzn_google_meet_classroom_worker` (recurrence `dzn_five_minutes`), `dzn_post_intro_activation_dispatch`, `dzn_lesson_reschedule_dispatch`, `dzn_lesson_completion_automation_dispatch`, `dzn_google_calendar_projection_dispatch`; WP-Cron enabled (`DISABLE_WP_CRON=false`); host/Pi cron unverified | `wp_schedule_event`, scheduler classes, host crontab | PARTIAL |
+| WP-CLI commands | 5 roots: `dzn-meet`, `dzn-legal`, `dzn-direct-term`, `dzn-post-intro`, `dzn-config`; subcommands/semantics to enumerate | `WP_CLI::add_command` call sites | PARTIAL |
+| Admin commands / record actions | Academy quick actions, enrolment actions, Inspect, Support View, student reset, guarded workflows | Admin controllers/record actions | PARTIAL |
 | Corrective workflow commands | Guarded report/execute scripts dispatched by `workflow_dispatch` workflows listed in `AGENTS.md` §2 | `deployment/qa/*.sh`, `.github/workflows/*` | VERIFIED_REPO (inventory of each command/contract in §4) |
-| Background workers | Notification outbox dispatch, direct-term activation worker, calendar projection, recording archive, referral alerts, etc. | Worker classes and host worker units | PARTIAL |
+| Background workers | Notification outbox dispatch, direct-term activation worker, calendar projection, Meet classroom worker, recording archive, referral alerts, etc. | Worker classes and host worker units | PARTIAL |
 
 ## 4. Deployment, operations and corrective surfaces (repository-verified)
 
@@ -104,20 +114,24 @@ error handling and tests. Categories to enumerate:
   report/export/fingerprint/token contract) require an authorised operator/incident path or a
   separate approved governance change before session dispatch.
 
-## 5. Production host and runtime baseline (to complete in Phase 0/1)
+## 5. Production host and runtime baseline (verified 2026-12-17 where stated)
 
-| Field | Status | Required evidence |
+Detailed evidence and limitations: `PROGRAMME-STATUS.md` §3 and §3b (read-only diagnostic runs
+49982477241 success, 49982486461 success, 49982481802 failed due ORP-OPS-001). No secrets/PII.
+
+| Field | Status | Evidence / remaining limitation |
 |---|---|---|
-| WordPress core version, PHP version, MariaDB/MySQL version | UNVERIFIED_HOST | Read-only report from approved diagnostic or operator |
-| Active plugins and versions, theme version | UNVERIFIED_HOST | Read-only inventory without secrets |
-| Plugin deployed build ID / schema version / migration state | UNVERIFIED_HOST (repo says schema 66, migration head 103) | Read-only option/migration status per `diagnose-production-release.yml` |
-| Hosting plan, PHP worker count/limits, cron mode, disk quota | UNVERIFIED_HOST | Operator/host report |
-| SSL certificate expiry, DNS configuration | UNVERIFIED_HOST | Read-only check |
-| Scheduled jobs / worker units (cron, Pi, gateway) | UNVERIFIED_HOST | Service/cron status listing and heartbeat evidence |
-| Backup points newest/older, restore rehearsal, offsite state | UNVERIFIED_HOST | `~/bin` tooling status, backup manifest listing, scheduler status; operator restore test in isolated env |
-| External integration connectivity (Stripe/Google/Meta/SMS/email/storage) | UNVERIFIED_PROVIDER | Provider-safe read-only diagnostic or operator confirmation; never print secrets |
-| Feature flags/runtime settings (e.g., `DZN_TUNER_PILOT_ENABLED`) | UNVERIFIED_HOST | Sanitised option listing for flags relevant to operations |
-| Known incidents/unresolved defects | PARTIAL | Prior reliability register + GitHub issues/PRs + administrator input |
+| WordPress core / PHP / schema | **VERIFIED** WP `7.2`, PHP `8.1.34`, schema `66`, `completed_052=true` | Release diagnostic run 49982477241; production PHP differs from local/CI PHP 8.3.35 → ORP-INFRA-001. MariaDB server version not reported. |
+| Plugin deployed build / active state | **VERIFIED** build `main-d06aa46dff2a`, plugin version `0.1.0`, plugin active, maintenance inactive, stylesheet present | Release diagnostic run 49982477241; full active-plugin list not output. |
+| Hosting plan / PHP workers / limits / cron mode / disk | **PARTIAL / UNVERIFIED** | WP-Cron enabled, LiteSpeed/Cloudflare visible; worker count/limits, PHP extensions/FPM config, disk quota, host logs still require operator/host report. |
+| SSL / DNS / public HTTP | **VERIFIED (basic)** | HTTPS 200 (Cloudflare/LiteSpeed) and Let's Encrypt cert valid 2026-11-26→2027-02-24; A records Cloudflare `172.67.162.68`/`104.21.73.116`; renewal automation/full DNS unverified. |
+| Static serving / `.htaccess` / vhost paths | **PARTIAL** | Path/theme metadata partial via run 49982481802 (real non-symlink paths, theme asset SHA-256); diagnostic tool failed at `.htaccess` awk regex (ORP-OPS-001), so rules/vhost/HTTP assets unverified. |
+| Scheduled jobs / workers (live) | **VERIFIED for 5 WP-Cron hooks** | Release diagnostic: Meet classroom worker scheduled `dzn_five_minutes` (next 2026-12-17 05:18:49 UTC), post-intro activation, lesson reschedule, lesson completion automation, calendar projection dispatch scheduled; projection worker ready; host cron/Pi/gateway services still unverified. |
+| Backup points / restore / offsite | **UNVERIFIED_HOST** | Tooling documented in backup runbook; latest host backup point, cron run, rclone offsite and restore rehearsal not verified (ORP-RISK-004; Phase 9). |
+| External integration connectivity (presence/state) | **PARTIAL** | Google OAuth configured and provider reachable; Meet organizer OAuth connected/active/valid; Stripe live account active/enabled with secret/webhook present and test disabled; Meta WhatsApp/SMS.ir/email/storage live approval/connectivity not independently tested. |
+| Feature flags/runtime settings | **PARTIAL** | Meet classroom flags/cron and Stripe mode observed; tune pilot/full option list not yet enumerated. |
+| Known incidents/unresolved defects | **PARTIAL** | Prior register seeds + live diagnostic signals: failed activation jobs/notifications (ORP-ENR-001); historical GitHub incidents/open PRs #1100/#1129. |
+| Operational data signals (sanitised counts) | **OBSERVED** | Activation jobs completed 5 / failed 3 (`meet_calendar_conference_mismatch`, checkpoint paid); calendar jobs completed 14 / failed 1; notifications sent 39/cancelled 65/failed 13; preparation activated 7/checkout_pending 4/exception 3/expired 1/prepared 6; canonical lessons authorised 64/completed 14; attendance conflicts 0; payability pending 0; settlements 8; instalment policy active v5. Investigate under ORP-ENR-001/Phase 3/8; counts do not prove health. |
 
 ## 6. Legacy and duplicated functionality candidates
 

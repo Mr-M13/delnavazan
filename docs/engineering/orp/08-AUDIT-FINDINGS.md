@@ -1,7 +1,7 @@
 # DZN-ORP-001 — Audit Findings Register
 
-**Phase:** 3–5 — Audit, testing and findings (register operational; no new ORP audit findings yet)
-**Baseline:** `origin/main` `a5f36308`, 2026-12-17
+**Phase:** 3–5 — Audit, testing and findings (register operational; initial Phase 0 diagnostic findings recorded)
+**Baseline:** `origin/main` `a5f36308`; live diagnostic evidence from main `b5bd4484`, 2026-12-17
 
 This register is the single authoritative record of findings for DZN-ORP-001. The prior
 `docs/engineering/RELIABILITY-PROGRAMME-REGISTER-20261214.md` remains authoritative for its own
@@ -66,12 +66,62 @@ Findings must never contain secrets, credential values or unnecessary personal d
 
 ## 3. Current ORP findings
 
-*No new ORP-confirmed audit findings have been entered yet. Stage A audit/testing has not commenced
-beyond baseline documentation.*
+Findings recorded from Phase 0 read-only diagnostic evidence (2026-12-17). They remain open for
+Phase 3/4/8 investigation and approved Phase 6 remediation; no automatic production correction is
+authorised.
 
 | ID | Title | Subsystem | Classification | Severity | Status | Owner | Linked rules/invariants |
 |---|---|---|---|---|---|---|---|
-| — | — | — | — | — | — | — | — |
+| ORP-OPS-001 | Static-serving diagnostic aborts on `.htaccess` awk regex error | Operations tooling / deployment diagnostics | CONFIRMED_DEFECT | P3 | OPEN | Execution Lead | ORP acceptance infra/deployment evidence; diagnostic contract test |
+| ORP-INFRA-001 | Production runs PHP 8.1.34 while repository/CI pin PHP 8.3.35; PHP 8.1 is past upstream security support | Infrastructure / runtime compatibility | POTENTIAL_RISK | P2 | OPEN | Execution Lead | Security/maintainability; Phase 3/9 compatibility and upgrade path |
+| ORP-ENR-001 | Three paid-checkpoint post-intro activation jobs failed with `meet_calendar_conference_mismatch`; related exception/failed-notification signals need financial/entitlement reconciliation | Enrolment / finance recovery | POTENTIAL_RISK | P1 | OPEN | Execution Lead | INV-002/INV-004/INV-005/INV-012/INV-030; FS-03/FS-09; Phase 3/8 |
+
+### 3.1 Finding details (initial evidence)
+
+**ORP-OPS-001 — Static-serving diagnostic tool defect (P3, confirmed)**
+- **Evidence:** run `49982481802` log: `awk: cmd. line:1: error: Unmatched ( or \(` while processing
+  `deployment/qa/production-static-serving-diagnostic.sh` `.htaccess` rule extraction; workflow
+  exited 1 after partial path/theme metadata. Source: `deployment/qa/production-static-serving-diagnostic.sh`
+  awk pattern contains unescaped `(` inside alternation `|</` group.
+- **Impact:** diagnostic cannot verify rewrite rules/vhost/public theme assets; P0-4 baseline static
+  serving remains partially unverified. No production mutation.
+- **Proposed correction:** escape regex metacharacters or replace awk with a simpler field parser;
+  add regression assertion in the diagnostic contract test. Phase 6 remediation after Stage A
+  approval (non-production tooling; could be justified as separate approved corrective if needed).
+- **Regression test required:** diagnostic script/contract test exercising a representative
+  `.htaccess` containing rewrite/IfModule directives without awk error.
+
+**ORP-INFRA-001 — Production PHP version drift / unsupported PHP 8.1 (P2, potential risk)**
+- **Evidence:** release diagnostic run `49982477241` reports `php_version: 8.1.34`; `.tool-versions`
+  pins PHP `8.3`; local/CI PHP is `8.3.35`. PHP 8.1 reached end of upstream security support on
+  2025-12-31 (external release lifecycle fact — confirm current provider support/support policy
+  during Phase 3).
+- **Impact:** production may lack security patches and behaviour differs from tested PHP 8.3 CI;
+  identified extensions/performance/compatibility not yet audited. Not yet proven to cause a
+  production failure.
+- **Proposed correction:** Phase 3/9 audit production extensions/runtime needs, provider supported
+  PHP options and upgrade path to supported PHP 8.2/8.3+; test via CI/isolated stack and deploy
+  through canonical workflow with rollback plan. No direct host change.
+- **Regression test required:** PHP version compatibility/runtime suite under target production
+  PHP after approved upgrade; job/extensions checklist.
+
+**ORP-ENR-001 — Failed paid post-intro activation jobs need reconciliation (P1, potential risk)**
+- **Evidence:** read-only release diagnostic run `49982477241` reports post-intro activation jobs
+  completed `5`, failed `3` (`last_error_code=meet_calendar_conference_mismatch`, oldest
+  `2026-11-21 01:09:00`, newest `2026-12-11 16:15:56`); latest failed jobs id 6/7 (checkpoint
+  `paid`, attempt_count 1); preparation states include `exception: 3`, `checkout_pending: 4`,
+  `expired: 1`; reschedule calendar job failed `1`; notifications sent `39` / cancelled `65` /
+  failed `13`; canonical lessons authorised `64` / completed `14`. No personal data recorded.
+- **Impact:** possible verified-payment students without completed Term/lesson activation or
+  unresolved recovery exceptions; financial/entitlement reconciliation must determine whether each
+  is already safely recovered/escalated or a live discrepancy. Do not assume records correct.
+- **Proposed investigation/correction:** authorised read-only inspection per affected job via
+  `diagnose-post-intro-enrolment`/record diagnostics (no PII in docs), verify payment against
+  authoritative Stripe/internal settlement and activation authority; confirm whether recovery/
+  admin action is required; design Phase 8 reconciliation and any authorised Level 3 correction.
+  Never automatically mutate funding/entitlement until verified.
+- **Regression test required:** Phase 8 reconciliation test for paid-checkpoint activation failure
+  and safe resume/escalation (FS-03/FS-09), plus test that reconciliation detects this state.
 
 ## 4. Inherited seeds from prior reliability register (to revalidate)
 

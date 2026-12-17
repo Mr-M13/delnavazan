@@ -2,7 +2,7 @@
 
 **Programme:** Delnavazan Comprehensive Platform Audit & Operational Resilience Programme
 **Identifier:** DZN-ORP-001
-**Status:** Pending commencement — Phase 0 in progress; administrator decisions A-0..A-5 recorded; freeze ACTIVE; gate NOT yet passed
+**Status:** Phase 0 gate evidence complete — awaiting independent verification; A-0..A-5/A-9/A-10 recorded; freeze ACTIVE; Phase 1 queued
 **Charter date:** 2026-12-17
 **Execution authority:** OpenCode (sole execution agent)
 **Assurance authority:** Independent native `reviewer` subagent (GPT-6.2 Sol), read-only
@@ -65,25 +65,27 @@ authorisation.
 
 ## 4. Preconditions to commencement
 
-The Academy Administrator recorded decisions A-0..A-5 on 2026-12-17 (instruction "Approve all
-A0 to A5"). **Phase 0 gate has NOT passed:** administrator decisions are recorded separately from
-evidence status, gate disposition and independent verification. Authoritative current detail is
-`PROGRAMME-STATUS.md` §2, §6–§8; summary as of 2026-12-17:
+The Academy Administrator recorded decisions A-0..A-5 on 2026-12-17 ("Approve all A0 to A5"), then
+confirmed items 1–3 and 5, stated **"A2 is live"**, and authorised dispatch of read-only diagnostic
+4 ("Approve 1-3 and 5 / A2 is live / Dispatch diagnostic 4 and start the phase 1 please"). All
+Phase 0 precondition evidence is now recorded; the revised gate submission is **awaiting
+independent reviewer verification** before Phase 0 is recorded PASSED and Phase 1 starts.
+Authoritative current detail is `PROGRAMME-STATUS.md` §2, §3b, §6–§8; summary:
 
 | # | Precondition | Position | Basis / limitation |
 |---|---|---|---|
-| P0-1 | Approved pre-freeze corrective tasks complete | **PENDING** | A-1 approval recorded as administrator decision; factual completion open (PRs #1100/#1129 still open; prior register items are seeds). |
-| P0-2 | Operational notification delivery confirmed | **PENDING** | A-2 approval recorded; provider/template/retry contracts merged, but no live external-channel hand-off/inbox-placement artifact supplied. |
-| P0-3 | Simplified deployment workflow ready | **PENDING** | Deployment-readiness review recorded in tracker §3a; **A-9 not approved**/not included in A0–A5 instruction; explicit acceptance or gate-policy change needed. |
-| P0-4 | Production baseline established | **PENDING** | Repository/GitHub baseline recorded; host/DB/WP/provider/runtime/backup evidence remains unverified. |
-| P0-5 | Formal feature-development freeze active | **MET** | A-3 approved; freeze ACTIVE from 2026-12-17; notice/exceptions in tracker §6. |
+| P0-1 | Approved pre-freeze corrective tasks complete | **MET** | A-1 factual confirmation recorded 2026-12-17; #1100/#1129 remain open under non-mutating review; merging needs explicit freeze exception. |
+| P0-2 | Operational notification delivery confirmed | **MET** | A-2 live confirmed by Administrator ("A2 is live"); provider contracts merged. Ongoing monitoring/inbox placement remains Phase 7/8. |
+| P0-3 | Simplified deployment workflow ready | **MET** | Readiness review §3a; A-9 explicitly approved 2026-12-17; rollback/restore rehearsal residual risk carried Phase 9. |
+| P0-4 | Production baseline established | **MET with limitations** | Read-only diagnostics runs 49982477241/49982486461/49982481802 + public checks recorded §3b; remaining unverified host fields carried Phase 1/3/9. |
+| P0-5 | Formal feature-development freeze active | **MET** | Freeze ACTIVE from 2026-12-17; notice/exceptions in tracker §6. |
 | P0-6 | `AGENTS.md` read and governance applied | **MET** | AGENTS.md v3.2 read and acknowledged. |
-| P0-7 | Isolated audit environment | **PENDING** | A-4 approved read-only production + CI disposable-stack approach; environment not established and gate-policy change not yet explicitly decided. |
+| P0-7 | Isolated audit environment | **MET under approved gate-policy change A-10** | Explicit policy amendment 2026-12-17 accepting read-only production + CI disposable stacks for Phase 0/4; Phase 4 production-representative data still needs separate approval. |
 
 Failure-injection, concurrency and restore tests stay within disposable stacks unless a separately
 approved isolated environment exists; no destructive/exfiltration/live-charge/live-notification
-testing against production is authorised. Any change to the gate's requirements requires an
-explicit recorded gate-policy decision and independent verification of the revised gate submission.
+testing against production is authorised. Gate evidence is independent of risk acceptance; final
+gate pass awaits independent verification of the revised submission.
 
 ## 5. Governance and responsibilities
 
@@ -168,6 +170,6 @@ understood and accepted.
 
 | Role | Name | Decision | Date | Evidence |
 |---|---|---|---|---|
-| Academy Administrator | Hamed | Programme mandate issued; decisions A-0..A-5 recorded; freeze activated; gate verification/A-9 still outstanding | 2026-12-17 | Programme request and instruction "Approve all A0 to A5" |
-| Execution authority | OpenCode | Recorded decisions honestly; Phase 0 gate remains in progress pending evidence/verification | 2026-12-17 | `PROGRAMME-STATUS.md`; this PR |
-| Assurance authority | Independent reviewer | PR documentation reviews completed (see PR records); Phase 0 gate verification pending | 2026-12-17 | PR #1188 review record and subsequent PRs |
+| Academy Administrator | Hamed | Programme mandate; decisions A-0..A-5, confirmations A-1/A-2 live, A-9, gate-policy change A-10 recorded; freeze activated; diagnostics authorised; Phase 1 requested after gate verification | 2026-12-17 | Instructions "Approve all A0 to A5" and "Approve 1-3 and 5 / A2 is live / Dispatch diagnostic 4 and start the phase 1 please" |
+| Execution authority | OpenCode | Recorded decisions/evidence separately; dispatched read-only diagnostics; submitted revised gate for independent verification | 2026-12-17 | `PROGRAMME-STATUS.md`; this PR |
+| Assurance authority | Independent reviewer | PR documentation reviews completed; Phase 0 revised gate verification pending | 2026-12-17 | PR #1188/#1189 review records and this PR |

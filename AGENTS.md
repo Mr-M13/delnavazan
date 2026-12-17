@@ -265,26 +265,30 @@ application-code change.
   `/dual-review` entry point (using a unique name avoids the built-in `/review` command). Changes
   to these files are governance changes under §1.1.
 - **Enforced reviewer restrictions:** the reviewer's OpenCode permission array denies all actions by
-  default, then allows only worktree `read`/`glob`/`grep` and exact-form shell commands with no
+  default, then allows only worktree native `read`/`glob` and exact-form shell commands with no
   wildcard grants: `pwd`; `ls -la`; fixed read-only `git` forms for current-branch revision, log,
-  show, tracked-file listing, merge-base, remote display and committed/staged diff inspection only
-  (explicitly using `--no-optional-locks`, `--no-pager`, `--no-ext-diff` and `--no-textconv` so no
-  optional index writes, pagers, external diff helpers or textconv helpers can run); and fixed
+  show, merge-base, remote display and committed-tree diff/whitespace inspection only (explicitly
+  using `--no-pager`, `--no-optional-locks`, `--no-ext-diff` and `--no-textconv`); and fixed
   `gh pr view`, `gh pr view --json <allowlisted fields>`, `gh pr diff --color=never`,
-  `gh pr checks` and `gh pr status` forms. Git working-tree commands (`git status`, bare `git diff`,
-  working-tree `git diff --check`) are deliberately not granted because a repository's Git
-  configuration or attributes can make them invoke configured clean/smudge filters or refresh the
-  index; only read-only index/tree forms such as `git diff --cached` and `git diff origin/main...HEAD`
-  are allowed. Any additional argument, path, revision, option, compound command or repository script
-  (including `tools/ci/check.sh`) is denied by the exact-form allowlist, and browser flags such as
-  `--web`/`-w` cannot be appended. `git cat-file`, `git hash-object` and arbitrary `git`/`gh`
-  wildcard forms are not granted. Final denies block environment-file reads, edits, external
-  directories, Code Mode, subagents, web access, MCP tools, skills and questions. Because the
-  reviewer cannot target arbitrary revisions, paths or CI runs through shell, it uses native
-  `read`/`glob`/`grep` on the worktree and the parent-supplied Git/CI evidence (including working-tree
-  diff, status, whitespace check and test results) where a bounded form is insufficient; it inspects
-  test results and can run exact safe checks such as committed/staged whitespace
-  `git diff --check --cached` and `git diff --check origin/main...HEAD`. It cannot modify source,
+  `gh pr checks` and `gh pr status` forms. Native `grep` content search is deliberately not granted
+  because suffix-based `read` denies cannot be enforced as path exclusions before a content search
+  returns file contents; direct environment-file reads (`*.env`, `*.env.*`), edits, external
+  directories, Code Mode, subagents, web access, MCP tools, skills and questions are denied. Git
+  working-tree and index-reading commands (`git status`, `git ls-files`, `git diff --cached`,
+  bare/working-tree `git diff` and `--check`) are deliberately not granted because repository Git
+  configuration or attributes can make them invoke configured clean/smudge filters, diff/textconv
+  helpers or an FSMonitor hook, or refresh the index; only committed-tree forms such as
+  `git diff --no-ext-diff --no-textconv origin/main...HEAD`, its `--check`/`--stat` variants, and
+  fixed log/show display forms are allowed. Any additional argument, path, revision, option,
+  compound command or repository script (including `tools/ci/check.sh`) is denied by the exact-form
+  allowlist, and browser flags such as `--web`/`-w` cannot be appended. `git cat-file`,
+  `git hash-object` and arbitrary `git`/`gh` wildcard forms are not granted. Because the reviewer
+  cannot target arbitrary revisions, paths, index state or CI runs through shell and has no
+  content-search tool, it uses native `read`/`glob` on the worktree and parent-supplied, sanitized
+  Git/CI evidence (including parent-run working-tree/staged diff, status, whitespace checks, test
+  results and environment-exclusion evidence) where a bounded form is insufficient, and reports
+  missing evidence in remaining risks or `BLOCKED`. It can run exact committed-tree whitespace checks
+  such as `git diff --no-ext-diff --no-textconv --check origin/main...HEAD`. It cannot modify source,
   configuration or governance files, commit, push, merge, deploy, query or mutate production data,
   or alter its own configuration. Prompt rules supplement but never replace permissions.
 - **Automatic review workflow:** after the implementer investigates the requirements and
@@ -341,14 +345,30 @@ application-code change.
   invoke the reviewer for general questions, read-only investigations, status reporting, exploratory
   discussion or routine progress summaries. Every material application or governance change still
   requires an independent review before completion.
-- **Enforcement limits:** native OpenCode configuration persists across new sessions once this file
-  and project config are on `main`, and permissions enforce the reviewer's read-only tool boundary
-  and model selection. OpenCode does not automatically force the primary agent to invoke the
-  reviewer, wait for its verdict, enforce the five-cycle limit, verify that approval matches the
-  final revision, or block GitHub merge/deploy on the reviewer's verdict. Those remain mandatory
-  process rules recorded in the PR review record and checked by the executing agent and human/audit
-  review. The native reviewer supplements and never replaces the recorded self-review, required CI,
-  branch protections, the `production` environment or any other §1–§3 control.
+- **Enforcement layers and limits:** native OpenCode behavior falls into three distinct layers, and
+  they must not be conflated:
+  1. **Configuration-selected:** project config `opencode.jsonc` selects the default primary agent
+     (`build`) and model (`deepseek/deepseek-flash`); `.opencode/agents/reviewer.md` selects the
+     reviewer subagent model (`openai/gpt-6.2-sol`), mode, system prompt and permission array;
+     `.opencode/commands/dual-review.md` defines the manual entry point. Config persists across new
+     sessions once merged to `main` and is loaded into new/child sessions. Model selection is not a
+     security boundary: a session can run a CLI/config-overridden model (as the controlled
+     unavailability test does), and governance edits can change future configuration.
+  2. **Permission-enforced by the OpenCode runtime:** the reviewer's deny-by-default permission array
+     enforces its read-only tool boundary — `read`/`glob` only, environment-file read denials, exact
+     no-wildcard committed-tree shell forms, and denial of edits, external directories, Code Mode,
+     subagents, web access, MCP tools, skills and questions. A configured denial is enforced by the
+     runtime even if the model or prompt attempts otherwise, and saved approvals cannot override it.
+     Permission enforcement cannot make the model obey review-quality or response-format rules.
+  3. **Process-governed and independently enforced GitHub controls:** OpenCode does not automatically
+     force the primary agent to invoke the reviewer, provide any particular context, wait for its
+     verdict, enforce the five-cycle limit, verify that approval matches the final revision, or block
+     GitHub merge/deploy on the reviewer's verdict. Those remain mandatory process rules recorded in
+     the PR review record and checked by the executing agent and human/audit review. Separately,
+     GitHub rulesets, required CI checks, the `production` environment and GitHub Actions enforce
+     branch protection, merge and release policy independently of OpenCode.
+  The native reviewer supplements and never replaces the recorded self-review, required CI, branch
+  protections, the `production` environment or any other §1–§3 control.
 
 ## 2. Build and test rules
 

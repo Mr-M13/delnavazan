@@ -265,43 +265,47 @@ application-code change.
   `/dual-review` entry point (using a unique name avoids the built-in `/review` command). Changes
   to these files are governance changes under §1.1.
 - **Enforced reviewer restrictions:** the reviewer's OpenCode permission array denies all actions by
-  default, then allows only worktree native `read`/`glob` and exact-form shell commands with no
-  wildcard grants: `pwd`; `ls -la`; fixed read-only `git` forms for current-branch revision, log,
-  show, merge-base, remote display and committed-tree diff/whitespace inspection only (explicitly
-  using `--no-pager`, `--no-optional-locks`, `--no-ext-diff` and `--no-textconv`); and fixed
-  `gh pr view`, `gh pr view --json <allowlisted fields>`, `gh pr diff --color=never`,
-  `gh pr checks` and `gh pr status` forms. Native `grep` content search is deliberately not granted
-  because suffix-based `read` denies cannot be enforced as path exclusions before a content search
-  returns file contents; direct environment-file reads (`*.env`, `*.env.*`), edits, external
-  directories, Code Mode, subagents, web access, MCP tools, skills and questions are denied. Git
-  working-tree and index-reading commands (`git status`, `git ls-files`, `git diff --cached`,
-  bare/working-tree `git diff` and `--check`) are deliberately not granted because repository Git
-  configuration or attributes can make them invoke configured clean/smudge filters, diff/textconv
-  helpers or an FSMonitor hook, or refresh the index; only committed-tree forms such as
-  `git diff --no-ext-diff --no-textconv origin/main...HEAD`, its `--check`/`--stat` variants, and
-  fixed log/show display forms are allowed. Any additional argument, path, revision, option,
-  compound command or repository script (including `tools/ci/check.sh`) is denied by the exact-form
+  default, then allows only worktree native `read`/`glob` and exact-form metadata-only shell commands
+  with no wildcard grants: `pwd`; `ls -la`; fixed read-only `git` metadata forms for revision,
+  branch, remote, merge-base, commit log/show metadata and committed-tree `--stat` diff summary
+  (explicitly using `--no-pager`, `--no-optional-locks`, `--no-ext-diff` and `--no-textconv`); and
+  fixed `gh pr view`, `gh pr view --json <allowlisted fields>`, `gh pr checks` and
+  `gh pr status` metadata forms. Native `grep` content search is deliberately not granted because
+  suffix-based `read` denies cannot be enforced as path exclusions before a content search returns
+  file contents. Patch-emitting and line-emitting shell forms (`gh pr diff`, plain `git diff` and
+  `git diff --check`) are deliberately not granted because they could return environment-file
+  contents even when direct reads (`*.env`, `*.env.*`) are denied; direct environment-file reads,
+  edits, external directories, Code Mode, subagents, web access, MCP tools, skills and questions are
+  denied. Git working-tree and index-reading commands (`git status`, `git ls-files`,
+  `git diff --cached`, bare/working-tree `git diff` and `--check`) are deliberately not granted
+  because repository Git configuration or attributes can make them invoke configured clean/smudge
+  filters, diff/textconv helpers or an FSMonitor hook, or refresh the index; only metadata-only
+  committed-tree forms such as `git diff --no-ext-diff --no-textconv --stat origin/main...HEAD`, log
+  and no-patch show forms are allowed. Any additional argument, path, revision, option, compound
+  command or repository script (including `tools/ci/check.sh`) is denied by the exact-form
   allowlist, and browser flags such as `--web`/`-w` cannot be appended. `git cat-file`,
   `git hash-object` and arbitrary `git`/`gh` wildcard forms are not granted. Because the reviewer
   cannot target arbitrary revisions, paths, index state or CI runs through shell and has no
-  content-search tool, it uses native `read`/`glob` on the worktree and parent-supplied, sanitized
-  Git/CI evidence (including parent-run working-tree/staged diff, status, whitespace checks, test
-  results and environment-exclusion evidence) where a bounded form is insufficient, and reports
-  missing evidence in remaining risks or `BLOCKED`. It can run exact committed-tree whitespace checks
-  such as `git diff --no-ext-diff --no-textconv --check origin/main...HEAD`. It cannot modify source,
-  configuration or governance files, commit, push, merge, deploy, query or mutate production data,
-  or alter its own configuration. Prompt rules supplement but never replace permissions.
+  content-search or patch-printing tool, it uses native `read`/`glob` on non-excluded worktree files
+  and parent-supplied, sanitized Git/CI evidence (including parent-run working-tree/staged diff,
+  status, whitespace checks, test results and environment-file content exclusions) where a bounded
+  form is insufficient, and reports missing sanitization or evidence in remaining risks or
+  `BLOCKED`. It cannot modify source, configuration or governance files, commit, push, merge, deploy,
+  query or mutate production data, or alter its own configuration. Prompt rules supplement but
+  never replace permissions.
 - **Automatic review workflow:** after the implementer investigates the requirements and
   architecture, implements a meaningful unit of work and runs the applicable checks, it
   automatically invokes the `reviewer` through the native `subagent` tool (the operator can also
   invoke `/dual-review` manually). It provides the original requirements, governance constraints
-  that apply, implementation scope, branch, exact revision identifier, changed files, test/check
+  that apply, implementation scope, branch, exact revision identifier, changed files, sanitized
+  diffs with environment-file contents excluded, parent-run status/whitespace evidence, test/check
   results with environment, known limitations, and any previous findings with their disposition. It
   waits for the verdict; it does not proceed to merge or the next phase on the assumption of
   approval. In later rounds it reuses the reviewer child session returned by the native tool where
   supported to preserve review context and reduce tokens.
-- **Independent assessment:** the reviewer must inspect the actual repository implementation, diff,
-  tests and evidence rather than only the implementer's summary. It assesses (1) compliance with the
+- **Independent assessment:** the reviewer must inspect the actual repository implementation,
+  parent-supplied sanitized diff, worktree files, tests and evidence rather than only the
+  implementer's summary. It assesses (1) compliance with the
   original requirements, (2) functional correctness, (3) architectural consistency, (4) security
   vulnerabilities, (5) data integrity, (6) transaction boundaries/atomicity, (7) concurrency/races,
   (8) idempotency, (9) error handling/recovery, (10) regression risk, (11) backward compatibility,

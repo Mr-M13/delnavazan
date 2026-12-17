@@ -55,10 +55,20 @@ No secret values, tokens or personal data may be stored in this plan or its evid
   3. Run the runbook's confirmed dry-run for the chosen point and record its `build_id` and
      `schema_version`; the dry-run verifies manifest, checksums, archive integrity and schema
      pairing without changing anything.
-  4. **Schema-mismatch order:** if the point's schema does not pair with deployed code, follow the
-     runbook's mismatch branch — redeploy the recorded matching build through the canonical
-     workflow **before** restoring (do not reach for `--force` routinely). Restore only after the
-     proper pairing step; never reorder restore before the matching build.
+  4. **Schema-mismatch order and workflow limit:** if the point's schema does not pair with deployed
+     code, follow the runbook's mismatch branch. The canonical `deploy-production.yml` accepts only
+     the **exact current `origin/main` SHA** with a successful PR runtime gate — it cannot dispatch
+     an arbitrary older backup build. Therefore:
+     - if the recorded matching build is exactly current `origin/main`, redeploy it through the
+       canonical workflow **before** restoring; or
+     - if the recorded build is not current `origin/main` (older/prior build), **stop and remain in
+       maintenance**, preserve current data/backups, and escalate to the Academy Administrator/
+       operator for an explicitly authorised pairing/recovery path (for example a reviewed
+       operator-approved recovery using matching artifacts, or a compatible point/forward-fix
+       decision). Do not attempt to force the canonical workflow with an old SHA, do not bypass the
+       deploy source gate, do not routinely use `--force`, and never restore first hoping to
+       redeploy the prior build afterward. Restore only after an authorised pairing path is
+       established.
   5. Run the restore exactly as the runbook specifies. The script refuses corrupt archives, missing
      tokens or non-pairing schema and leaves/re-enables maintenance on failure; never disable
      maintenance by hand.
@@ -91,8 +101,12 @@ No secret values, tokens or personal data may be stored in this plan or its evid
 ### 3.6 Deployment failure with schema migration
 - Deploy workflow stops on migration/identity failure and keeps maintenance on; preserves DB backup.
   Do not automatically roll back DB. Decide: safe forward-fix deploy after reviewed correction, or
-  operator restore to pre-migration point and redeploy matching prior build. Evidence: migration
-  logs, compatibility snapshot, backup manifest, decision record.
+  operator restore to a compatible pre-migration point. Pairing rule: the canonical deploy workflow
+  accepts only the exact current `origin/main` SHA with a successful PR runtime gate. If the
+  matching prior build is not current `origin/main`, the canonical workflow will reject it — stop
+  in maintenance and escalate for an explicitly authorised operator pairing/recovery decision
+  rather than bypassing the gate or restoring then attempting an unauthorised old-build deploy.
+  Evidence: migration logs, compatibility snapshot, backup manifest, pairing decision record.
 
 ## 4. Restore rehearsal plan (Phase 9 gate)
 

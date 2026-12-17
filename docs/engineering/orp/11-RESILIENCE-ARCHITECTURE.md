@@ -52,15 +52,18 @@ claim that these controls are already implemented. Each section notes current ev
 
 Target error model:
 - **Classification:** validation/refusal (user-actionable, no retry), transient dependency
-  (retryable), permanent provider/config error (no blind retry; escalate), conflict/concurrency
-  (re-evaluate state), integrity/invariant violation (contain, level 4), security/authz refusal
-  (audit, never retry automatically).
+  (retryable only after external outcome classification per §5: confirmed pre-acceptance failure or
+  the exact-request verified provider-idempotency rule), permanent provider/config error (no blind
+  retry; escalate), conflict/concurrency (re-evaluate state), integrity/invariant violation
+  (contain, level 4), security/authz refusal (audit, never retry automatically). Unknown external
+  outcomes are never classified retryable by the error category alone.
 - **Structured log fields:** timestamp UTC, correlation ID, subsystem, operation, affected entity
   type/reference (no unnecessary PII), outcome, error category/code, retry/attempt count, recovery
   status. Redaction of secrets/tokens/payment data/recording URLs/personal data.
 - **Retries:** bounded attempts, exponential backoff with jitter where appropriate, provider-aware
-  limits, dedupe by idempotency key; exhaustion moves operation to failed/dead-letter state visible
-  to administrators.
+  limits; dedupe/idempotency keys are not retry authority by themselves—every retry must pass the
+  §5 outcome/retry rule; exhaustion moves operation to failed/dead-letter state visible to
+  administrators.
 - **Correlation:** propagate correlation ID from webhook/request through workers, external calls and
   audit events so an incident can be reconstructed.
 
@@ -75,32 +78,44 @@ structured findings; it never assumes internal records are correct.
 
 | Domain | Comparison | Automatic level guidance |
 |---|---|---|
-| Financial | Stripe authoritative payments/refunds/payouts vs internal payment/offer/instalment/refund records and entitlement | Deterministic missing local projection of verified provider payment/refund may be Level 2 after strict checks; amount/currency/status mismatch → Level 3; unknown/ambiguous external outcome → durable ambiguity + Level 3 review (no automatic replay); potential corruption → Level 4 containment. |
+| Financial | Stripe authoritative payments/refunds/payouts vs internal payment/offer/instalment/refund records and entitlement | Deterministic missing local projection of verified provider payment/refund may be Level 2 after strict checks; amount/currency/status mismatch → Level 3; unknown/ambiguous external outcome → durable ambiguity + Level 3 review (no automatic replay unless the exact-request provider-idempotency exception below is fully proven); potential corruption → Level 4 containment. |
 | Enrolment | Post-intro: accepted arrangement + eligible verified payment vs enrolment/Term/status. Direct-term: `direct_source=operator_term_renewal` + eligible verified payment vs the exact existing Term (which may already be funded after a partial bind), 12 canonical sessions, teacher and recurring/settlement state (no accepted arrangement required for that scoped marker). | Missing deterministic records with unambiguous authority and valid eligibility may resume/replay existing activation checkpoints (Level 2) using the applicable authority: post-intro continuation/activation or direct-term settlement/activation service (claim → idempotent bind/reuse of matching funding → establish/reuse recurring enrolment). The settlement path does not create lessons; missing academic records or a conflicting bind → Level 3. Verify payment, reuse matching committed steps, no duplicate funding/entitlement, verify final state, notify. Paid recovery must never fall through to an unpaid invitation/collection path. Teacher conflict/ineligibility → Level 3. |
 | Scheduling | Active enrolments vs expected lessons/pattern; occupancy vs confirmed classes | Missing lesson generation from valid authority may be Level 2 (idempotent) only on the owning academic/schedule path, not through the direct-term settlement path; overlap/conflict → Level 3/4 containment. |
-| Notifications | Expected domain events/recipients vs outbox/generated/receipt state | Level 1 retry only for confirmed non-delivery/transient failure before provider acceptance (or where provider-side idempotency/deduplication is proven). Hand-off accepted/unknown or ambiguous accepted-then-failed outcome → durable ambiguity state and Level 3 review; never blind resend (a local outbox key does not prove provider deduplication; see prior NOT-02). |
+| Notifications | Expected domain events/recipients vs outbox/generated/receipt state | Level 1 retry only for confirmed non-delivery/transient failure before provider acceptance or an unknown outcome meeting the exact-request provider-idempotency exception above. Hand-off accepted/unknown or ambiguous accepted-then-failed outcome not meeting all exception conditions → durable ambiguity state and Level 3 review; never blind resend (a local outbox key does not prove provider deduplication; see prior NOT-02). |
 | Attendance | Classroom activity/outcome evidence vs attendance records | Deterministic projection from canonical evidence Level 2; contradictions Level 3. |
-| Recording | Expected recording/consent/retention vs processing/archive/storage state | Transient retry Level 1 only when upload/archive did not accept or provider dedupe is proven; unknown upload/archive outcome requires verification from preserved original/archive evidence and Level 3 review—never blind duplicate upload; deterministic internal archive reprocessing preserving original Level 2; missing/lost/corrupt recording or privacy conflict Level 3/4. |
-| Background processing | Pending/incomplete operations vs worker activity/heartbeats/leases | Stale lease alone is not retry authority: Level 1 only for work proven to have no external side effect or confirmed non-acceptance/proven idempotent boundary; unknown external side effect or repeated failure → durable ambiguity/dead-letter + Level 3 review or Level 4 containment as below. |
+| Recording | Expected recording/consent/retention vs processing/archive/storage state | Transient retry Level 1 only when upload/archive did not accept or the exact-request provider-idempotency exception below is fully proven; unknown upload/archive outcome requires verification from preserved original/archive evidence and Level 3 review—never blind duplicate upload; deterministic internal archive reprocessing preserving original Level 2; missing/lost/corrupt recording or privacy conflict Level 3/4. |
+| Background processing | Pending/incomplete operations vs worker activity/heartbeats/leases | Stale lease alone is not retry authority: Level 1 only for work proven to have no external side effect, confirmed non-acceptance, or the fully proven exact-request provider-idempotency exception below; unknown external side effect or repeated failure → durable ambiguity/dead-letter + Level 3 review or Level 4 containment as below. |
 | Data integrity | Records vs business invariants (overlaps, orphans, duplicate activations, entitlement mismatches, orphaned bookings) | Read-only detection always; repair only deterministic Level 2 with explicit rule; structural/financial/security issues Level 3/4. |
 
 ### Recovery levels
 
-**Outcome classification precedes retry/recovery level.** Before any automatic retry or repair, the
-reconciler must classify the external side effect as: (a) **confirmed not applied** (for example
-connection refused before send, provider definitive rejection), (b) **confirmed applied/known
-outcome**, or (c) **unknown** (timeout after dispatch, crash after provider acceptance, expired
-lease with no provider proof, accepted-then-ambiguous). Unknown external outcome is never
-automatically retried: durably block re-dispatch with a next-dispatch guard and route to Level 3
-ambiguity review (financial, entitlement or notification ambiguity) unless evidence of corruption,
-security compromise, repeated recovery failure or uncontainable uncertainty requires Level 4
-containment. Unchanged local intent, an expired lease or a local idempotency/outbox key does not by
-itself prove the provider did not act.
+**Outcome classification precedes retry/recovery level (single controlling rule).** Before any
+automatic retry or repair, the reconciler must classify the external side effect as: (a) **confirmed
+not applied** (for example connection refused before send, provider definitive rejection), (b)
+**confirmed applied/known outcome**, or (c) **unknown** (timeout after dispatch, crash after
+provider acceptance, expired lease with no provider proof, accepted-then-ambiguous). Unknown
+external outcome is never automatically retried: durably block re-dispatch with a next-dispatch
+guard and route to Level 3 ambiguity review (financial, entitlement or notification ambiguity)
+unless evidence of corruption, security compromise, repeated recovery failure or uncontainable
+uncertainty requires Level 4 containment. Unchanged local intent, an expired lease or a local
+idempotency/outbox key does not by itself prove the provider did not act.
+
+**Exact-request provider-idempotency exception:** an otherwise unknown outcome may use automatic
+provider-backed replay at Level 1 **only if all of the following are proven and recorded** before
+replay: (1) the exact external request is bound to a provider-side idempotency/deduplication
+guarantee that covers that exact operation, endpoint resource and payload; (2) that guarantee is
+verified available and still valid for the replay instant (not expired, not merely a generic
+provider feature statement, not inferred from a local key); (3) the replay sends the identical
+idempotency key and semantically identical request; and (4) the provider's post-replay result/state
+can be read and verified, and a mismatch or rejected duplicate is escalated rather than retried
+again. If any condition is unverified or unavailable, the outcome remains unknown and goes to
+Level 3—never Level 1. An expired lease, outbox row, event ID or local dedupe key never qualifies
+for this exception. The same exception applies uniformly to notifications, recordings, calendar
+projections, refunds and other external mutations.
 
 - **Level 1 — automatic retry:** transient connection/API failures confirmed not to have been
-  accepted by the external system, or operations proven idempotent at the authoritative external
-  boundary (for example verified provider idempotency key/dedupe), with unchanged intent; bounded
-  retries/backoff.
+  accepted by the external system, or an unknown outcome meeting the exact-request
+  provider-idempotency exception above; unchanged intent, bounded retries/backoff.
 - **Level 2 — verified automatic repair:** deterministic missing record/incomplete internal
   operation where an authoritative source/checkpoint makes the intended outcome unambiguous and no
   unknown external mutation is replayed; strict preconditions, idempotency, concurrency lock, audit,

@@ -145,6 +145,8 @@ Operational handover is ready for certification only when:
 - Permanent change-governance requirements are merged through their own governance PRs with
   `AGENTS.md` kept in sync.
 
-**After certification (Phase 11):** the Administrator records final certification approval (the
-decision taken after 26/26 criteria and reviewer report), the routine checks/reports continue in
-operation, and periodic reviews maintain this handbook and all ORP registers.
+**Final certification decision (Phase 10, before Phase 11):** after all 26 criteria are MET and the
+independent reviewer report is complete, the Academy Administrator records final certification
+approval, which is the decision that lets the Phase 10 gate pass. **Phase 11 then begins:** the
+routine checks/reports continue in operation, and periodic reviews maintain this handbook and all
+ORP registers.

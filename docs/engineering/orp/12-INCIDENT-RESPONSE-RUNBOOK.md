@@ -128,10 +128,15 @@
   `13-DISASTER-RECOVERY-PLAN.md`; follow that runbook's authoritative steps and commands exactly
   (do not use an abbreviated command sequence here). Its non-negotiable gates include: no
   deployment **queued or running** and no other restore in progress; confirmed dry-run with recorded
-  point build_id/schema_version; on schema mismatch redeploy the recorded matching build through
-  the canonical workflow **before** restoring; restore under maintenance; never automatic DB
-  restore. Logical data correction only through an approved reviewed corrective command/workflow
-  with backup and audit where enumerated in `AGENTS.md` §2.
+  point build_id/schema_version; on schema mismatch, the canonical deploy workflow accepts only
+  the **exact current `origin/main` SHA** with a successful PR runtime gate. If the recorded build
+  is exactly current `origin/main`, redeploy it through the canonical workflow **before**
+  restoring; if it is an older/prior build, the workflow will reject it — stop in maintenance and
+  escalate for an explicitly authorised operator pairing/recovery path (never force an old SHA,
+  bypass the source gate or restore first hoping to redeploy afterward). Restore under maintenance
+  only after an authorised pairing path; never automatic DB restore. Logical data correction only
+  through an approved reviewed corrective command/workflow with backup and audit where enumerated
+  in `AGENTS.md` §2.
 - **Verify:** DB integrity checks, schema version, app startup, critical workflow checks, smoke,
   reconciliation of data since last backup (payments/notifications/calendar) and remediation of
   gaps.
@@ -163,12 +168,14 @@
   mapping/approval state (Meta approval not assumed). Use Notifications delivery logs/test panel
   (admin contacts only).
 - **Recover:** allow bounded provider-aware retry only for confirmed non-delivery/transient
-  failures before provider acceptance or where provider-side idempotency/deduplication is proven
-  (a local outbox key alone is not proof); for ambiguous/hand-off-unknown outcomes do **not** blindly
-  resend—durably record ambiguity and escalate for review (Level 3) per prior `NOT-02` risk. Fix
-  provider credentials/config through authorised settings/approved workflow (no secrets in tickets);
-  use approved template recreation workflow for missing Meta templates; suppress obsolete
-  reminders.
+  failures before provider acceptance, or an unknown outcome satisfying every exact-request
+  provider-idempotency condition in `11-RESILIENCE-ARCHITECTURE.md` §5 (exact request guaranteed,
+  guarantee verified valid at replay time, identical key/payload, verifiable provider result). A
+  local outbox key/lease or generic provider claim is not proof; any unverified condition keeps the
+  outcome unknown—durably record ambiguity and escalate for Level 3 review, never blindly resend
+  (prior `NOT-02` risk). Fix provider credentials/config through authorised settings/approved
+  workflow (no secrets in tickets); use approved template recreation workflow for missing Meta
+  templates; suppress obsolete reminders.
 - **Verify:** new test/real delivery outcome accurate, backlog draining, no duplicate messages,
   admin visibility, SPF/DKIM/DMARC and mailbox placement evidence where email affected.
 
@@ -201,10 +208,11 @@
   upload/archiver service logs, storage capacity, playback gateway/stream access, retention policy
   state, exact recording version.
 - **Recover:** retry archive/upload from preserved original only when confirmed not accepted or
-  idempotency is proven; for unknown upload/archive outcomes verify original/archive state before
-  any re-upload and escalate ambiguous cases (Level 3) rather than duplicating; restart service per
-  operations procedure; restore missing file from verified backup/archive if available; if consent
-  conflict or data loss, escalate to Administrator/privacy review.
+  every exact-request provider-idempotency condition in `11-RESILIENCE-ARCHITECTURE.md` §5 is
+  proven; for unknown upload/archive outcomes verify original/archive state before any re-upload
+  and escalate ambiguous cases (Level 3) rather than duplicating; restart service per operations
+  procedure; restore missing file from verified backup/archive if available; if consent conflict or
+  data loss, escalate to Administrator/privacy review.
 - **Verify:** recording playable by authorised users only, checksum/archive verified, consent/
   retention correct, original safely cleaned only after verification, incident/finding recorded.
 
@@ -236,7 +244,10 @@
 - **Recover:** follow documented guarded retry or rollback procedure. If DB unchanged and
   application rollback safe, recover previous release/build via workflow as designed; if schema
   changed/unknown, remain in maintenance and plan operator restore or forward fix through reviewed
-  deployment; never automatic DB restore. For corrective production commands only enumerated
+  deployment. Remember the canonical deploy workflow accepts only current `origin/main` with a
+  successful PR gate: an older backup build cannot be dispatched through it, so schema-mismatched
+  restore requires an authorised operator pairing/recovery escalation (never force an old SHA or
+  bypass the gate); never automatic DB restore. For corrective production commands only enumerated
   workflows with exact SHA/report/export/fingerprint/token.
 - **Verify:** site smoke read-only, maintenance off only when safe, deployed SHA matches intended,
   migration state healthy, critical workflow/health checks, deployment history updated; record
@@ -250,10 +261,12 @@
 - **Diagnose:** read-only worker status/logs, WP-Cron vs host cron/Pi units, DB queue state, last
   successful run, fatal errors/locks, server resource exhaustion.
 - **Recover:** restart worker through approved operational procedure/operator action; retry bounded
-  pending work only where the operation is proven safe/idempotent; before replaying an expired/stale
-  lease check whether an external call may already have been accepted—unknown external outcomes get
-  a durable ambiguity/next-dispatch guard and Level 3 review, never automatic retry; clear stale
-  leases only per documented safe mechanism; scale or fix resource/configuration issue.
+  pending work only where the operation has no external side effect, is confirmed not accepted, or
+  meets every exact-request provider-idempotency condition in `11-RESILIENCE-ARCHITECTURE.md` §5;
+  before replaying an expired/stale lease check whether an external call may already have been
+  accepted—unknown external outcomes get a durable ambiguity/next-dispatch guard and Level 3
+  review, never automatic retry; clear stale leases only per documented safe mechanism; scale or
+  fix resource/configuration issue.
 - **Verify:** heartbeat resumes, backlog drains without duplicates, business invariants
   (activation/reminders/retention) catch up accurately, root cause finding/monitoring added.
 

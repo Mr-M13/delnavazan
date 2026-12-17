@@ -110,11 +110,12 @@ Freeze state: **NOT ACTIVE**.
 
 | # | Decision / evidence needed | Raised | Status |
 |---|---|---|---|
+| A-0 | Approve Stage A scope and preparatory Phase 0 mobilisation/evidence gathering. This initial scope approval precedes the final Phase 0 gate decision (A-5). | 2026-12-17 | Open |
 | A-1 | Confirm approved pre-freeze corrective tasks are complete (P0-1), including disposition of open PRs #1100 and #1129 and prior register open items. | 2026-12-17 | Open |
 | A-2 | Confirm live notification delivery via external-channel test (P0-2) with hand-off and inbox placement evidence. | 2026-12-17 | Open |
 | A-3 | Activate the formal feature-development freeze (P0-5) with exceptions and effective date. | 2026-12-17 | Open |
 | A-4 | Approve isolated audit environment/data anonymisation and access approach (P0-7), or approve disposable-stack-only constraints for Phase 4 where production-like state is needed. | 2026-12-17 | Open |
-| A-5 | Approve Phase 0 gate and Stage A scope/commencement — only after P0-1..P0-7 evidence and Phase 0 gate verification are complete (evidence gathering and gate verification precede this approval). | 2026-12-17 | Open |
+| A-5 | Final Phase 0 gate decision: authorise Stage A commencement after reviewing P0-1..P0-7 evidence and independent gate verification (initial scope approval was A-0 earlier; evidence gathering and gate verification precede this decision). | 2026-12-17 | Open |
 | A-9 | Complete ORP deployment-readiness review and accept the simplified deployment workflow (P0-3) before Phase 0 gate approval. | 2026-12-17 | Open |
 | A-6 | Baseline candidate business rules with policy ambiguities (Phase 2). | 2026-12-17 | Deferred to Phase 2 |
 | A-7 | Approve consolidated Stage A findings before general Stage B remediation. | 2026-12-17 | Deferred to Phase 5 |
@@ -122,8 +123,9 @@ Freeze state: **NOT ACTIVE**.
 
 ## 8. Next actions
 
-1. Administrator completes A-1..A-4 (pre-freeze corrections confirmation, live notification
-   evidence, freeze activation, isolated audit environment/access approach).
+1. Administrator approves Stage A scope/preparatory mobilisation (A-0) and completes A-1..A-4
+   (pre-freeze corrections confirmation, live notification evidence, freeze activation, isolated
+   audit environment/access approach).
 2. Complete the P0-3 ORP deployment-readiness review of the simplified deployment workflow and
    obtain administrator acceptance (A-9).
 3. Gather outstanding P0-4 read-only host/runtime/provider/backup evidence (no secrets, no personal

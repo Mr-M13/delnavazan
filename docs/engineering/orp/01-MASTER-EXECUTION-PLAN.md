@@ -41,8 +41,10 @@ still follow repository review rules; governance/CI/deployment changes require t
 **Objective:** establish a trustworthy baseline, isolated analysis conditions and formal freeze.
 
 Activities:
+0. Confirm Stage A scope and authorise preparatory evidence gathering (initial scope approval
+   precedes the final Phase 0 gate decision; scope changes are recorded).
 1. Confirm P0-1 pre-freeze corrections, P0-2 live notification delivery, P0-3 deployment workflow
-   readiness.
+   readiness (including ORP deployment review and administrator acceptance A-9).
 2. Record production baseline:
    - Git commit and deployed plugin/build/schema versions; relationship between `main` and the
      deployed SHA.
@@ -57,7 +59,9 @@ Activities:
 5. Activate the feature-development freeze with exception rules.
 
 **Gate evidence:** baseline fields populated with source and date; audit environment evidence;
-scope approved; freeze notice recorded; preconditions marked complete.
+scope approved earlier (preparatory scope approval recorded); freeze notice recorded; preconditions
+marked complete and independently verified; final Phase 0 gate decision/authorisation to commence
+Stage A recorded as A-5 after that evidence review.
 **Current status:** In progress. Repository/GitHub baseline and document set drafted; host/runtime,
 live notification delivery, anonymised environment and freeze activation remain outstanding.
 
@@ -233,7 +237,11 @@ tested escalation.
 
 Reconciliation domains:
 - Financial: Stripe vs internal records.
-- Enrolment: arrangements + eligible payments vs enrolment status.
+- Enrolment: both authorities compared to enrolment/Term status — post-intro accepted arrangement +
+  eligible payments vs enrolment/Term/lessons, and direct-term `direct_source=operator_term_renewal`
+  + eligible payments vs the exact existing Term/12 canonical sessions/funding bind/recurring
+  enrolment (no accepted arrangement required for that scoped marker; settlement path never creates
+  lessons). See `11-RESILIENCE-ARCHITECTURE.md` §5.
 - Scheduling: active enrolments vs expected lessons.
 - Notifications: expected vs generated/delivered (with provider failure state).
 - Attendance: classroom activity vs records.
@@ -241,18 +249,23 @@ Reconciliation domains:
 - Background processing: pending operations vs worker activity.
 - Data integrity: records vs business invariants.
 
-**Outcome classification precedes retry/recovery level** (authoritative detail in
-`11-RESILIENCE-ARCHITECTURE.md` §5): confirmed not applied vs confirmed applied/known outcome vs
-unknown external outcome. Unknown outcomes (timeout after dispatch, crash after provider acceptance,
-expired lease without provider proof) are never automatically retried; durably block re-dispatch
-with a next-dispatch guard and route to Level 3 ambiguity review, unless corruption/security/
-repeated failure/uncontainable uncertainty requires Level 4 containment. Unchanged intent, stale
-lease or local outbox key alone does not prove the external system did not act.
+**Outcome classification precedes retry/recovery level** (single controlling rule and
+exact-request provider-idempotency exception in `11-RESILIENCE-ARCHITECTURE.md` §5): confirmed not
+applied vs confirmed applied/known outcome vs unknown external outcome. Unknown outcomes (timeout
+after dispatch, crash after provider acceptance, expired lease without provider proof) are never
+automatically retried; durably block re-dispatch with a next-dispatch guard and route to Level 3
+ambiguity review, unless corruption/security/repeated failure/uncontainable uncertainty requires
+Level 4 containment. Unchanged intent, stale lease or local outbox key alone does not prove the
+external system did not act. The only Level 1 replay exception for an unknown outcome is the
+exact-request rule in `11` §5: exact external request bound to a provider-side idempotency/dedupe
+guarantee covering that operation/resource/payload, verified available and still valid at replay
+time, identical idempotency key/payload, and verifiable provider post-replay state; if any condition
+is unverified/unavailable it remains unknown → Level 3. A lease/local key never qualifies.
 
 Recovery levels:
 1. **Level 1 — automatic retry:** transient connection/API failures confirmed not accepted by the
-   external system, or operations proven idempotent at the authoritative external boundary (e.g.,
-   verified provider idempotency/dedupe), with unchanged intent and bounded backoff.
+   external system, or an unknown outcome satisfying every condition of the exact-request
+   provider-idempotency exception above, with unchanged intent and bounded backoff.
 2. **Level 2 — verified automatic repair:** deterministic missing/incomplete internal operation
    with unambiguous authoritative outcome and no unknown external mutation replay.
 3. **Level 3 — administrator approval / ambiguity review:** financial discrepancies, conflicting

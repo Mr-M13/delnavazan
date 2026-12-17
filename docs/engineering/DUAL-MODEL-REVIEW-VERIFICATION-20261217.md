@@ -18,9 +18,9 @@ At the time of the permission probes recorded below, the project config files ha
 digests:
 
 - `opencode.jsonc`: `273b493b45ddf45bb2e9382c54517adec88791bd3d1f02ec64f047b7defc4047`
-- `.opencode/agents/reviewer.md`: `45519c3f0ede11164af28367fde787d5453861045ba92c1a25544660b7da1c22`
-- `.opencode/commands/dual-review.md`: `6604fac8f6c17396bbff07dab3ae9d0e1b2f3ae568b094b2a5b46055e504adcc`
-- `AGENTS.md`: `c929aa494f60537a3384ac96d01f16d19a88db379c22702cba7ce226444f40db`
+- `.opencode/agents/reviewer.md`: `111e298a70ac3060dc3e1579da0b863c042308b613582a890a8c58a19d9284af`
+- `.opencode/commands/dual-review.md`: `8fde5de3982b7dc95f6c3df8e3fd1988cc1a44afc2fd29d9d8d8ed92c76de6d6`
+- `AGENTS.md`: `7c4de28b48e5db0b9e318a6ddf222b6682d61f9491e1e8b12838fc41748a4b9d`
 
 `opencode debug agents` after `opencode reload` reported:
 
@@ -39,7 +39,8 @@ question `*`, skill `*`. Global browser denies follow last. There are no shell g
 no `git`, `gh`, `pwd`, `ls`, scripts or compound commands. Native `grep` is not granted.
 
 `git ls-files -s | awk '$1=="120000" {print}'` returned no symlink entries in the repository index
-at the time of verification.
+at the time of verification. An index-only check is not sufficient for the reviewer boundary (see
+the filesystem preflight requirement below).
 
 ## Disposable runtime probes
 
@@ -75,12 +76,57 @@ Observed results:
 ### Consequence
 
 The reviewer's permissions are a read-only, no-shell, narrowed-surface boundary, **not** a strict
-symlink or secret-exfiltration boundary. The parent must supply sanitized evidence confirming the
-reviewed scope contains no environment-file contents and no symlink entries (Git mode `120000`) and
-must report/BLOCK when that evidence is missing; `.opencode/agents/reviewer.md` and
-`.opencode/commands/dual-review.md` instruct the reviewer to inspect only allowed files and to
-report this limitation in remaining risks or `BLOCKED`. No raw environment contents are included in
-normal PR review evidence.
+symlink or secret-exfiltration boundary. This is a procedural safeguard, not OpenCode path
+confinement: the reviewer has no shell and cannot verify file types or hashes itself.
+
+### Required filesystem preflight (parent-run, before any native read)
+
+Before invoking the reviewer, the parent must run and include in the review context actual
+filesystem evidence tied to the exact reviewed revision and config hashes. Git index mode `120000`
+alone is insufficient because it misses working-tree replacements, ignored or untracked links and
+symlinked directory components. Required checks and evidence:
+
+```sh
+# Canonical root path must equal the logical worktree path (no symlinked path components).
+pwd
+pwd -P
+realpath .
+
+# Whole-worktree no-follow scan excluding only .git: must print nothing.
+find . -path ./.git -prune -o -type l -print
+find . -path ./.git -prune -o ! -type f ! -type d -print
+
+# Separate status evidence (tracked, staged, untracked, ignored).
+git status --porcelain=v2 --branch --untracked-files=all
+git status --ignored --porcelain=v1
+git diff --stat --cached
+
+# Index mode check (supplementary only).
+git ls-files -s | awk '$1=="120000" {print}'
+```
+
+`find` does not follow symlinks by default; `-type l` catches symlinks of any kind, including
+ignored/untracked files and directories under any allowed read path, while `! -type f ! -type d`
+catches other special file types. Empty outputs are required (apart from status/diff content);
+the recorded review context must include the command outputs, the exact head SHA and config hashes,
+the canonical path check, and confirmation that the review scope contains no environment-file
+contents and that the snapshot remains unchanged during review. If any of this evidence is missing,
+unsafe or shows a symlink/special file/symlinked path component, the reviewer must not perform
+native reads and must return `BLOCKED` with the missing/unsafe evidence recorded in remaining risks.
+No raw environment contents are included in normal PR review evidence. `.opencode/agents/reviewer.md`
+and `.opencode/commands/dual-review.md` carry matching instructions.
+
+Validated on disposable synthetic checkouts: a clean repository returns `clean_symlinks=0
+clean_special=0`; adding an ignored symlink `ignored-link.txt -> target.txt` with
+`.gitignore` yields `after_find=./ignored-link.txt` while `git ls-files -s` reports zero mode
+`120000` entries, and an untracked symlink `untracked-link.txt -> .env` likewise yields zero indexed
+`120000` entries while the no-follow `find` reports `./untracked-link.txt`. Policy preflight must
+therefore rely on the actual filesystem scan, not the index check. On the PR worktree at this
+revision, `pwd`, `pwd -P` and `realpath .` all equaled
+`/Users/hamed/Projects/delnavazan-wt/dual-model-review-20261217`; both whole-worktree `find` scans
+returned nothing; `git ls-files -s` reported zero mode `120000` entries; and the only entries in
+`git status --ignored --porcelain=v1` were the four intentionally modified governance/evidence
+files. A synthetic symlink preflight that finds a link must block before any native read.
 
 ## Manual command registration
 
@@ -90,16 +136,27 @@ agent `reviewer`, `subagent: true`. Manual invocation exercises and the exact re
 recorded in PR #1187; the final replacement-head invocation is tied to the exact commit SHA and
 configuration hashes recorded there.
 
-## Delegation failure behavior
+## Delegation runs (positive and failure)
 
-A controlled native-delegation test set the reviewer model temporarily to
-`openai/definitely-missing-model`, reloaded, and invoked the reviewer through the primary native
-`subagent` tool. Child session `ses_d7e7ff4f2ffeELg4pWBIZHtWNh` ended in state `error` with
-`Model unavailable: openai/definitely-missing-model` and returned no approval. The configuration
-was restored immediately, reloaded, and verified back to `openai/gpt-6.2-sol` with 34 rules and a
-clean worktree. Under `AGENTS.md` §1.6 an unavailable/failed/empty reviewer response is never
-approval; it is recorded honestly and completion may proceed only when every required GitHub check
-is green for the exact head SHA on a strict up-to-date head with all review threads resolved.
+Controlled native-delegation tests temporarily set the reviewer model to
+`openai/definitely-missing-model`, reloaded, invoked the reviewer through the primary native
+`subagent` tool, and observed child state `error` with `Model unavailable:
+openai/definitely-missing-model` and no approval; the configuration was restored immediately,
+reloaded, verified back to `openai/gpt-6.2-sol` with 34 rules, and the worktree confirmed clean.
+Separate negative runs are distinguished as follows:
+
+- Session `ses_d7e7ff4f2ffeELg4pWBIZHtWNh`: failure run against the intermediate 25-rule config
+  (`854692adfe8afdc89e004aeb7441d9f731f0fb7f`-era config, before the narrowed read-only surface).
+- Session `ses_d7e79ee14ffe7h8Tib30oHsMBt`: failure run against the narrowed 34-rule config at
+  `4ae78e0a3699854563b10dfc0441785d0004fe06`. It ended in state `error` with `Model unavailable:
+  openai/definitely-missing-model`, no approval.
+
+Positive native-delegation evidence from a fresh default `build` session on the final reviewed
+revision (parent session ID, child reviewer session ID, model metadata, revision/config hashes and
+verdict) is recorded in PR #1187 alongside the manual `/dual-review` invocation evidence. Under
+`AGENTS.md` §1.6 an unavailable/failed/empty reviewer response is never approval; it is recorded
+honestly and completion may proceed only when every required GitHub check is green for the exact
+head SHA on a strict up-to-date head with all review threads resolved.
 
 ## Enforcement layers
 

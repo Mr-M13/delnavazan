@@ -285,16 +285,24 @@ application-code change.
   skills and questions are denied. **Verified runtime limitation:** OpenCode read-permission matching
   evaluates the requested lexical path and does not resolve symlink targets; a symlink inside an
   allowed directory can therefore read its target even if the target path would be denied. The
-  reviewer must not be represented as a strict symlink/secret-exfiltration boundary. The parent must
-  supply sanitized evidence in readable chunks and confirm that the submitted review scope contains
-  no environment-file contents and no symlink entries (Git mode `120000`); if that evidence is
-  missing or a symlink is possible, the reviewer reports the risk or returns `BLOCKED`. Because the
-  reviewer has no shell, Git, GitHub CLI or content-search tool, it relies on native `read`/`glob`
-  on allowed worktree files and parent-supplied, sanitized Git/CI evidence — a complete diff with
-  environment-file contents excluded in readable chunks, complete working-tree/staged/untracked/
-  index status, full whitespace results tied to the exact revision, commit-history/show metadata,
-  PR/CI results and test results — and reports missing sanitization or evidence in remaining risks or
-  `BLOCKED`. It cannot modify source, configuration or governance files, commit, push, merge,
+  reviewer must not be represented as a strict symlink/secret-exfiltration boundary. Before any
+  native read, the parent must supply actual filesystem preflight evidence tied to the exact
+  revision and config hashes: canonical worktree root path with no symlinked path components; a
+  no-follow filesystem scan of the whole worktree (excluding only `.git`) showing zero symlinks of
+  any kind and zero files/directories of other special types, including ignored and untracked
+  entries; complete separate working-tree/staged/untracked/index status; and confirmation that the
+  review scope contains no environment-file contents. An index-only Git mode `120000` check is
+  insufficient because it misses working-tree replacements, ignored/untracked symlinks and
+  symlinked directory components. The reviewed snapshot must remain stable during review. If this
+  actual-filesystem preflight or sanitized evidence is missing or unsafe, the reviewer performs no
+  native reads and returns `BLOCKED` with the missing/unsafe evidence recorded in remaining risks.
+  Because the reviewer has no shell, Git, GitHub CLI or content-search tool, it relies on native
+  `read`/`glob` on verified allowed worktree files and parent-supplied, sanitized Git/CI evidence — a
+  complete diff with environment-file contents excluded in readable chunks, complete
+  working-tree/staged/untracked/index status, full whitespace results tied to the exact revision,
+  commit-history/show metadata, PR/CI results and test results — and reports missing sanitization or
+  evidence in remaining risks or `BLOCKED`. This is a procedural safeguard, not OpenCode path
+  confinement. It cannot modify source, configuration or governance files, commit, push, merge,
   deploy, query or mutate production data, or alter its own configuration. Prompt rules supplement
   but never replace permissions.
 - **Review trigger scope:** automatically invoke the independent native `reviewer` only for
@@ -319,9 +327,12 @@ application-code change.
   operator can also invoke `/dual-review` manually). It provides the original requirements,
   governance constraints that apply, implementation scope, branch, exact revision identifier, changed
   files, a complete sanitized diff with environment-file contents excluded (in readable chunks when
-  large), confirmation that the reviewed scope has no symlink entries (Git mode `120000`),
-  complete sanitized working-tree/staged/untracked/index status, full whitespace check results tied to
-  the exact revision, sanitized commit-history/show metadata, PR/CI results, test/check results with
+  large), actual filesystem preflight evidence tied to the revision and config hashes (canonical
+  root path with no symlinked components; no-follow whole-worktree scan excluding only `.git` with
+  zero symlinks and zero other special file types, including ignored/untracked entries; no
+  environment-file contents in scope; stable snapshot during review), complete sanitized
+  working-tree/staged/untracked/index status, full whitespace check results tied to the exact
+  revision, sanitized commit-history/show metadata, PR/CI results, test/check results with
   environment, known limitations, and any previous findings with their disposition. It waits for the
   verdict; it does not proceed to merge or the next phase on the assumption of approval, unless the
   cycle-limit/unavailability completion threshold below is met with green required GitHub checks.
@@ -397,9 +408,11 @@ application-code change.
      edits, Code Mode, subagents, web access, MCP tools, skills and questions. A configured denial is
      enforced by the runtime even if the model or prompt attempts otherwise, and saved approvals
      cannot override it. Runtime read matching is lexical and does not resolve symlink targets; that
-     limitation is documented above and mitigated only by parent-supplied no-symlink evidence, not by
-     permissions. Permission enforcement cannot make the model obey review-quality, review-trigger or
-     response-format rules.
+     limitation is documented above and mitigated only by parent-supplied actual-filesystem
+     preflight evidence (canonical root, no-follow whole-worktree symlink/special-type scan including
+     ignored/untracked entries, no env contents, stable snapshot) and `BLOCKED` when missing, not by
+     permissions; this is a procedural safeguard, not path confinement. Permission enforcement cannot
+     make the model obey review-quality, review-trigger or response-format rules.
   3. **Process-governed and independently enforced GitHub controls:** OpenCode does not automatically
      force the primary agent to decide the review scope, invoke the reviewer, provide any particular
      context, wait for its verdict, enforce the five-cycle limit, verify that approval matches the

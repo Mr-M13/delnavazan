@@ -21,7 +21,7 @@ historical probe below ran under the current `AGENTS.md` digest):
 - `opencode.jsonc`: `273b493b45ddf45bb2e9382c54517adec88791bd3d1f02ec64f047b7defc4047`
 - `.opencode/agents/reviewer.md`: `ad7dbb848453ead61fbfc21ac3e50c1c06d87e1e4a1b3fc6e5393d50780060c1`
 - `.opencode/commands/dual-review.md`: `1acc15d20fc6281fa84fe2e6375351e8771fbdc3829c671aab89a0adcc4a3eff`
-- `AGENTS.md`: `29512732ad3272857850f0c6e34e3148ea13389d018ccbaf3a0fbd75d0c17553`
+- `AGENTS.md`: `5a66afc87c0aabd0b2380dcc8bd1429faec13d6992c7b4f20a342d99efb75231`
 
 The disposable probes and demonstrations later in this record were run on the revisions and
 configuration hashes stated with each run. Copied-permission sandbox probes validate the reviewer
@@ -379,12 +379,16 @@ removed after the run; no tracked file was modified by the session.
   result arrived as `state="cancelled"` with text `Subagent cancelled` and no delayed verdict.
   Elapsed time was about 7 seconds against the 30-second sleep. This proves the parent regains
   control as soon as the native tool returns the child ID, can observe a deadline, interrupt the
-  running child through the existing native service API, confirm it is idle via session GET and the
-  experimental wait endpoint before closing the attempt, and reject/never receive approval from the
-  expired attempt. Per `AGENTS.md` §1.6, if the primary cannot invoke the API or cannot confirm the
-  child stopped, it records the limitation, stops and notifies the administrator, and never claims
-  timeout recovery or permits completion. The immediate model-error demonstration above remains a
-  separate test case.
+  running child through the existing native service API, and confirm it is idle via session GET and
+  the experimental wait endpoint. The native tool having returned the child session ID is the
+  correlated evidence that this invocation had returned control and was no longer pending; together
+  with the interrupt and confirmed child idle it closes the attempt and permits the bounded fallback
+  decision, but not completion. The expired attempt's approval is rejected/never received. This
+  probe did not exercise a transport failure that returns no child ID; Scenario A below records that
+  different case. Per `AGENTS.md` §1.6, if the primary cannot invoke the API or cannot confirm the
+  child stopped or the original invocation can no longer create or start work, it records the
+  limitation, stops and notifies the administrator, and never claims timeout recovery or permits
+  completion. The immediate model-error demonstration above remains a separate test case.
 
 ## Lost child ID and ambiguous child-state probe
 
@@ -406,26 +410,38 @@ configuration restored (Build on `deepseek/deepseek-flash` with 8 rules; `review
   completion_allowed=false`. At the six-second deadline `2026-12-17T01:56:28Z` it was still busy;
   `POST /api/session/ses_d7e490473ffeLj2S4mjALkesiZ/interrupt` returned `{"interrupted":true}` and
   `POST /api/experimental/session/.../wait` returned rc 0; the following GET showed
-  `updated=1797472589057`, `busy=1797472582646`, `idle=1797472589059`. Guard state after confirmed
-  stop: `after_interrupt_confirmed_idle=true attempt_closed=true fallback_permitted=true
-  completion_allowed=false`. Confirmed idle closes only the attempt-closure gate and permits the
-  bounded fallback decision under §1.6; it does not authorize completion, which still requires the
-  completion threshold (all required GitHub checks green for the exact head on a strict up-to-date
-  head with resolved review threads). The child's shell tool ended in state error (`interrupted=true`) with no
-  assistant final text; a grep hit for the prompt's `DELAYED_VERDICT_READY` string was only the
-  embedded instruction/reasoning text, not a verdict. The background result arrived as
-  `state="cancelled"` with `Subagent cancelled`; no verdict or approval was produced.
+  `updated=1797472589057`, `busy=1797472582646`, `idle=1797472589059`. The probe observed child
+  discovery, interrupt and confirmed idle, but it did not capture correlated native evidence that the
+  original invocation could no longer create or start work. Under §1.6 the observed outcome is
+  therefore **child stopped/idle confirmed, attempt closure unverified, retry not allowed, bounded
+  fallback not permitted, completion not allowed**. An earlier guard output of
+  `after_interrupt_confirmed_idle=true attempt_closed=true fallback_permitted=true
+  completion_allowed=false` is superseded because child idle alone does not close the attempt; only
+  native evidence that the original invocation can no longer create or start work, together with
+  every plausible child accounted for and confirmed stopped/idle, clears the attempt-closure gate.
+  Even when that gate is cleared, it permits only the bounded fallback decision, not completion.
+  The child's shell tool ended in state error (`interrupted=true`) with no assistant final text; a
+  grep hit for the prompt's `DELAYED_VERDICT_READY` string was only the embedded
+  instruction/reasoning text, not a verdict. The background result arrived as `state="cancelled"`
+  with `Subagent cancelled`; no verdict or approval was produced.
 - **Scenario B — ambiguous/unknown child state:** two probe children were created with the same
   parent session ID and title `Ambiguous lost-response probe 1797472582` (ids
   `ses_d7e48e9f9ffe6dByzzE7Yei1XS` and `ses_d7e48e95dffebGUX42Ojn7zB1O`). Discovery returned
   `ambiguous_matches_count=2`; the guard reported `state=unknown stop_notify_admin=true
   retry_allowed=false completion_allowed=false`. Both children were interrupted and confirmed idle;
   both background results were `state="cancelled"` with `Subagent cancelled`. This demonstrates that
-  every plausible matching child must be accounted for and confirmed stopped/idle (or native
-  evidence must prove no child was created) before an attempt can be closed; stopping one candidate
-  while another remains unresolved leaves the child state unknown and permits neither retry nor
-  completion. Closing the attempt clears only the attempt-closure gate and never by itself satisfies
-  the completion threshold.
+  every plausible matching child must be accounted for and confirmed stopped/idle after native
+  evidence proves the original invocation can no longer create or start work (or that the original
+  invocation is terminally closed and no child exists) before an attempt can be closed; stopping one
+  candidate while another remains unresolved leaves the attempt state unknown and permits neither
+  retry nor completion. Closing the attempt clears only the attempt-closure gate and never by itself
+  satisfies the completion threshold.
+- These runtime probes observe already-created children; they do not cover the timing gap where a
+  transport failure returns no child ID and an empty child-session lookup occurs while the original
+  request is still pending server-side and may later create or start a child. An empty lookup alone
+  is treated as unknown under §1.6: closure additionally requires native evidence that the original
+  invocation can no longer create or start work. The procedural decision table below covers that
+  case, along with confirmed terminal non-start and the separate five-cycle completion path.
 - Evidence log and session/message/status files are under
   `/private/var/folders/nt/zvw9v95s5q7_113lsytfz6mm0000gn/T/opencode/lost-id-test-1797472582.log`
   and the corresponding `lost-*` JSON files. An earlier prompt attempt created an unprompted idle
@@ -436,8 +452,10 @@ configuration restored (Build on `deepseek/deepseek-flash` with 8 rules; `review
 ### Same-revision stale-verdict and completion-gate decision table
 
 A procedural state-machine test (`/private/var/folders/nt/zvw9v95s5q7_113lsytfz6mm0000gn/T/opencode/stale-attribution-gate-test.php`,
-log `stale-attribution-gate-test.log`) checked the §1.6 attribution and completion-gate rules
-against controlled inputs. This is a test of the documented decision procedure, not an OpenCode
+log `stale-attribution-gate-test.log`, rerun on native PHP 8.3.35) checked the §1.6 attribution and
+completion-gate rules against controlled inputs, including child idle without terminal invocation
+evidence, terminal invocation closure with all plausible children stopped, and the separate
+five-cycle completion path. This is a test of the documented decision procedure, not an OpenCode
 runtime enforcement mechanism. Attribution cases:
 
 - `stale_same_child_same_revision=REJECTED_STALE_ATTEMPT` (an expired attempt's `APPROVED` result
@@ -446,24 +464,35 @@ runtime enforcement mechanism. Attribution cases:
 - `current_wrong_revision=REJECTED_WRONG_REVISION` and
   `current_after_deadline=REJECTED_EXPIRED`.
 
-Completion-gate cases use separate inputs: `attempt_closed`, `unknown_retry_child_state`,
+Completion-gate cases use separate inputs: `attempt_closed`, `original_invocation_closed` (native
+evidence that the original invocation can no longer create or start work; an empty child lookup
+alone does not satisfy it; effective `attempt_closed` requires both inputs), `unknown_retry_child_state`,
 `bounded_fallback_outcome`, `github_ready` (all required checks green on the exact strict-up-to-date
 candidate head and all threads resolved), and `fallback_revision` matching `candidate_revision`:
 
-- `ambiguous_one_idle_one_unresolved={"attempt_closed":false,"fallback_permitted":false,"fallback_resolved":false,"github_ready":false,"revision_match":true,"completion_allowed":false,"not_approval":true}`
+- `ambiguous_one_idle_one_unresolved={"attempt_closed":false,"original_invocation_closed":false,"fallback_permitted":false,"fallback_resolved":false,"github_ready":false,"revision_match":true,"completion_allowed":false,"not_approval":true}`
   (stopping one plausible child while another remains unresolved leaves the state unknown).
-- `closed_first_failure_fallback_pending_ci_green_threads_resolved={"attempt_closed":true,"fallback_permitted":true,"fallback_resolved":false,"github_ready":true,"revision_match":true,"completion_allowed":false,"not_approval":true}`
+- `child_idle_no_terminal_invocation_evidence_ci_green_threads_resolved={"attempt_closed":false,"original_invocation_closed":false,"fallback_permitted":false,"fallback_resolved":true,"github_ready":true,"revision_match":true,"completion_allowed":false,"not_approval":true}`
+  (a child confirmed idle without native evidence that the original invocation can no longer create
+  or start work does not close the attempt; retry and completion remain denied even with green CI,
+  resolved threads and a supplied fallback outcome).
+- `terminal_invocation_closed_all_children_stopped_fallback_pending={"attempt_closed":true,"original_invocation_closed":true,"fallback_permitted":true,"fallback_resolved":false,"github_ready":true,"revision_match":true,"completion_allowed":false,"not_approval":true}`
+  (terminal invocation evidence plus every plausible child stopped opens only the bounded fallback
+  decision, not completion).
+- `closed_first_failure_fallback_pending_ci_green_threads_resolved={"attempt_closed":true,"original_invocation_closed":true,"fallback_permitted":true,"fallback_resolved":false,"github_ready":true,"revision_match":true,"completion_allowed":false,"not_approval":true}`
   (green CI and resolved threads cannot bypass a pending bounded fallback decision).
-- `unknown_retry_child_state_ci_green_threads_resolved={"attempt_closed":false,"fallback_permitted":false,"fallback_resolved":false,"github_ready":true,"revision_match":true,"completion_allowed":false,"not_approval":true}`.
-- `attempt_closed_threshold_ci_not_green={"attempt_closed":true,"fallback_permitted":true,"fallback_resolved":true,"github_ready":false,"revision_match":true,"completion_allowed":false,"not_approval":true}`
+- `unknown_retry_child_state_ci_green_threads_resolved={"attempt_closed":false,"original_invocation_closed":true,"fallback_permitted":false,"fallback_resolved":false,"github_ready":true,"revision_match":true,"completion_allowed":false,"not_approval":true}`.
+- `attempt_closed_threshold_ci_not_green={"attempt_closed":true,"original_invocation_closed":true,"fallback_permitted":true,"fallback_resolved":true,"github_ready":false,"revision_match":true,"completion_allowed":false,"not_approval":true}`
   and `attempt_closed_threshold_threads_unresolved={...same false...}`.
-- `verified_failed_retry_all_attempts_closed_ci_green_threads_resolved={"attempt_closed":true,"fallback_permitted":true,"fallback_resolved":true,"github_ready":true,"revision_match":true,"completion_allowed":true,"not_approval":true}`
+- `verified_failed_retry_all_attempts_closed_ci_green_threads_resolved={"attempt_closed":true,"original_invocation_closed":true,"fallback_permitted":true,"fallback_resolved":true,"github_ready":true,"revision_match":true,"completion_allowed":true,"not_approval":true}`
   and `documented_justified_no_retry_all_attempts_closed_ci_green_threads_resolved={...same true...}`.
-- `fallback_exhausted_on_sha_a_candidate_sha_b_ci_green_threads_resolved={"attempt_closed":true,"fallback_permitted":true,"fallback_resolved":true,"github_ready":true,"revision_match":false,"completion_allowed":false,"not_approval":true}`
-  and `matching_sha_fallback_and_green_ci_threads_resolved={"attempt_closed":true,"fallback_permitted":true,"fallback_resolved":true,"github_ready":true,"revision_match":true,"completion_allowed":true,"not_approval":true}`.
-- `empty_lookup_original_still_pending_with_green_ci={"attempt_closed":false,"original_invocation_closed":false,"fallback_permitted":false,"fallback_resolved":false,"github_ready":true,"revision_match":true,"completion_allowed":false,"not_approval":true}`
+- `fallback_exhausted_on_sha_a_candidate_sha_b_ci_green_threads_resolved={"attempt_closed":true,"original_invocation_closed":true,"fallback_permitted":true,"fallback_resolved":true,"github_ready":true,"revision_match":false,"completion_allowed":false,"not_approval":true}`
+  and `matching_sha_fallback_and_green_ci_threads_resolved={"attempt_closed":true,"original_invocation_closed":true,"fallback_permitted":true,"fallback_resolved":true,"github_ready":true,"revision_match":true,"completion_allowed":true,"not_approval":true}`.
+- `empty_lookup_original_still_pending_with_green_ci={"attempt_closed":false,"original_invocation_closed":false,"fallback_permitted":false,"fallback_resolved":true,"github_ready":true,"revision_match":true,"completion_allowed":false,"not_approval":true}`
   (an empty child-session list while the original invocation can still create/start a child is
-  unknown; neither retry nor completion is permitted even with green CI and resolved threads).
+  unknown; neither retry nor completion is permitted even with green CI and resolved threads — the
+  test outcome remains denied even when the supplied bounded fallback outcome would otherwise be
+  resolvable).
 - `confirmed_terminal_non_start={"attempt_closed":true,"original_invocation_closed":true,"fallback_permitted":true,"fallback_resolved":false,"github_ready":true,"revision_match":true,"completion_allowed":false,"not_approval":true}`
   (confirmed terminal non-start opens only the bounded fallback decision, not completion).
 - `five_cycles_ending_on_sha_a_candidate_sha_b_ci_green_threads_resolved={"cycle_limit_exhausted":true,"unresolved_recorded":true,"github_ready":true,"revision_match":false,"completion_allowed":false,"not_approval":true}`
@@ -477,9 +506,10 @@ candidate head and all threads resolved), and `fallback_revision` matching `cand
   it is separate from the bounded fallback/unavailability path and is still not approval).
 
 Completion has two separate paths. The bounded fallback/unavailability path requires attempt closure
-(evidence the original invocation can no longer create/start work plus every plausible child
-accounted for), a resolved bounded fallback outcome for the exact candidate revision, a matching
-fallback/attempt revision, and GitHub readiness (all required checks green on the exact
+(evidence the original invocation can no longer create/start work plus confirmed no child exists or
+every plausible child accounted for and confirmed stopped/idle), a resolved bounded fallback outcome
+for the exact candidate revision, a matching fallback/attempt revision, and GitHub readiness (all
+required checks green on the exact
 strict-up-to-date head plus all review threads resolved). The five-cycle path requires five
 substantive review cycles ending on a final attempt for the exact candidate SHA, unresolved
 findings recorded, and GitHub readiness; it does not require fallback exhaustion or an unusable
@@ -492,32 +522,34 @@ cycle requires a final substantive review attempt on the new exact candidate SHA
 unresolved findings. Prior fallback exhaustion or cycle-limit exception cannot be inherited. Even
 an allowed outcome on either path is never approval (`not_approval: true`).
 
-### Example no-usable-verdict PR record before merge and handoff outcome
+### Example PR record before merge and handoff outcomes (separate completion paths)
 
-Before merge, the PR body must record — and the handoff repeats — for example:
+Before merge, the PR body must record — and the handoff repeats — the record for whichever
+completion path applies. The paths are separate and neither is approval (`not_approval: true`).
+Both require the exact head SHA being completed, all required GitHub checks green for that exact
+head SHA on a strict up-to-date head, all review threads resolved, and residual risk recorded.
 
-- Candidate revision: exact head SHA `d32c00d97ab7ee95d0ca5ce058a6915d523af45e` being completed.
+**Path A — bounded fallback/unavailability threshold (no usable verdict):**
+
+- Candidate revision: exact head SHA being completed (example
+  `d32c00d97ab7ee95d0ca5ce058a6915d523af45e`).
 - Attempted revision(s): every attempt and fallback record must match the exact candidate head SHA.
   Fallback exhaustion on a different revision cannot be inherited; a material revision change
   requires a new reviewer attempt and fresh bounded fallback for the new revision.
 - Invocation/child session identifier or `no child ID received`; native session evidence resolving
-  child state (discovery result and confirmed stopped/idle status). If a native invocation stalled
-  and the operator observed/recovered the parent session, record who observed the intervention
-  timing, how the parent was stopped/recovered, the child-resolution evidence, and that the
-  attempt is closed; an early operator drill is not deadline-expired proof. If claiming a
-  deadline-expired blocked call, provide observable native timing evidence that no child ID or
-  tool return occurred by the deadline, then record operator interruption, resolution of every
-  plausible child and rejection of late output. Unresolved stalled/unknown attempts block retry
-  and completion.
-- Completion path: state whether completing under the bounded fallback/unavailability threshold
-  (attempt closure plus resolved fallback for the exact candidate revision) or under the five-cycle
-  threshold (five substantive cycles ending on a final attempt for the exact candidate SHA with
-  unresolved findings recorded); these paths are separate and the five-cycle path does not require
-  fallback exhaustion.
+  the original invocation's terminal state and child state (discovery result and confirmed
+  stopped/idle status). If a native invocation stalled and the operator observed/recovered the
+  parent session, record who observed the intervention timing, how the parent was stopped/recovered,
+  the child-resolution evidence, and that the attempt is closed; an early operator drill is not
+  deadline-expired proof. If claiming a deadline-expired blocked call, provide observable native
+  timing evidence that no child ID or tool return occurred by the deadline, then record operator
+  interruption, resolution of every plausible child and rejection of late output. Unresolved
+  stalled/unknown attempts block retry and completion.
 - Attempt closure: confirmed terminal non-start (native evidence the original invocation can no
-  longer create/start a child and no child exists) or every plausible matching child accounted for
-  and confirmed stopped/idle after proving the original invocation is closed; an empty child lookup
-  while the original request may still create/start work is unknown and does not close the attempt.
+  longer create or start work and no child exists) or every plausible matching child accounted for
+  and confirmed stopped/idle after proving the original invocation can no longer create or start
+  work; a child confirmed idle without that terminal invocation evidence, or an empty child lookup
+  while the original request may still create/start work, is unknown and does not close the attempt.
   Closure clears only the attempt-closure/fallback gate, not completion.
 - Bounded fallback outcome: error/unusable-output evidence, configuration/availability verification
   result, single retry result or documented justified no-retry reason, and resolution outcome for
@@ -526,8 +558,28 @@ Before merge, the PR body must record — and the handoff repeats — for exampl
   a strict up-to-date head; all review threads resolved.
 - Residual risk: independent reviewer verdict not obtained.
 - Explicit statement: **no usable verdict; not approval** (`not_approval: true`). Never present the
-  attempted review as a verdict, and do not merge while attempt closure, fallback exhaustion on the
+  attempted review as a verdict, and do not merge while attempt closure, fallback resolution on the
   exact candidate revision, or GitHub readiness is missing.
+
+**Path B — five-cycle exception (usable non-approval verdicts):**
+
+- Candidate revision: exact head SHA being completed; the five-cycle exception is bound to a final
+  substantive review attempt on this exact candidate SHA. Five cycles exhausted on another SHA or a
+  material edit after the fifth cycle cannot carry the exception forward; a new review attempt on
+  the new candidate SHA is required.
+- Five substantive review cycles: record each cycle's verdict, including the final usable
+  non-approval verdict (`CHANGES_REQUIRED` or `BLOCKED`) and the reviewed revision. A completed
+  `BLOCKED` verdict counts as a substantive cycle. Execution failures do not count as review cycles.
+- Unresolved findings: record each finding, its severity, its disposition, the underlying cause,
+  and recommended follow-up.
+- Exact-head required GitHub checks: all required checks green for the exact candidate head SHA on
+  a strict up-to-date head; all review threads resolved.
+- Residual risk: unresolved findings remain; the cycle limit was reached without `APPROVED`.
+- Explicit statement: **cycle limit reached; not approval** (`not_approval: true`). Record the usable
+  non-approval verdict and its unresolved findings rather than replacing them with "no usable
+  verdict". This path does not require fallback exhaustion or an unusable verdict; do not merge if
+  the final substantive attempt is not bound to the exact candidate head SHA, unresolved findings
+  are not recorded, or GitHub readiness is missing.
 
 ### Early operator-interruption drill and stalled-invocation limitation
 

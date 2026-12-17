@@ -62,16 +62,24 @@ how OpenCode must use them.
   disposition in the PR body beside the self-review record. Reviewer execution failures (model
   unavailable, authentication/API/transport error, timeout, or an empty/malformed/missing-verdict
   response) follow the bounded retry/fallback and completion threshold in §1.6; they are never
-  approval. When comprehensive/debugging work merges without a usable reviewer verdict under that
-  completion threshold, the PR body must record before merge the attempted revision(s) for the
-  exact candidate head SHA being completed (material revision changes cannot inherit prior
-  fallback exhaustion or a prior five-cycle exception), invocation/child session identifiers or "no child ID received" with the
-  native evidence resolving child state, any stalled-invocation operator observation/recovery
+  approval. Comprehensive/debugging work can merge without `APPROVED` only through one of the two
+  separate completion paths in §1.6, and the PR body must record the applicable evidence before
+  merge. Under the bounded fallback/unavailability threshold (no usable verdict), record the
+  attempted revision(s) for the exact candidate head SHA being completed (material revision changes
+  cannot inherit prior fallback exhaustion or a prior five-cycle exception), invocation/child
+  session identifiers or "no child ID received" with the native evidence resolving the original
+  invocation's terminal state and child state, any stalled-invocation operator observation/recovery
   evidence, the bounded fallback outcome and error/unusable-output evidence, configuration and
   availability verification and single retry or documented no-retry reason, exact-head green
   required GitHub check evidence, resolved review threads, residual risk, and the explicit statement
-  **no usable verdict; not approval**. The attempted review must never be presented as a reviewer
-  verdict. The handoff retains the same no-usable-verdict evidence (§4). Simple changes and minor
+  **no usable verdict; not approval**. Under the five-cycle exception, record the final substantive
+  review attempt bound to the exact candidate head SHA, the five substantive cycles and their
+  usable verdicts (including the final non-approval verdict), the unresolved findings with
+  disposition, underlying cause and recommended follow-up, exact-head green required GitHub check
+  evidence, resolved review threads, residual risk, and that the cycle limit was reached and the
+  outcome is **not approval**; this path does not require fallback exhaustion or an unusable
+  verdict. The attempted review must never be presented as approval or as a reviewer verdict. The
+  handoff retains the same path-specific evidence (§4). Simple changes and minor
   fixes do not trigger the native reviewer; their self-review and mandatory CI are sufficient, and
   the PR records why the change is minor. The native review supplements the self-review and required
   CI; it never replaces them or GitHub protections.
@@ -398,8 +406,9 @@ application-code change.
   API filtered by parent session, creation time and attempt title/prompt correlation, or any other
   supported native service query) to determine whether a child was created and whether it is still
   running. If such a child is found, apply the deadline/interrupt/confirm-stopped procedure below to
-  close it. If the primary cannot establish that no child was created or that any created child has
-  stopped, the child state is unknown: the primary must stop and notify the administrator, must not
+  close it. If the primary cannot establish that the original invocation can no longer create or
+  start work, that no child was created, or that any created child has stopped, the child/attempt
+  state is unknown: the primary must stop and notify the administrator, must not
   start a retry, must not continue to completion, and must not treat the attempt as closed. An empty
   child-session query alone cannot establish that the original invocation can no longer create or
   start work: after a transport failure a request can still be pending server-side. Closure requires
@@ -428,16 +437,19 @@ application-code change.
   server process; if the deadline passes, the primary records the timeout as an execution failure,
   calls that existing API, records whether the response reported `interrupted: true` or `false`,
   and confirms the child stopped/idle through the session status/GET and/or the experimental wait
-  endpoint before closing the attempt. Any completion or verdict arriving from an expired,
+  endpoint, together with native evidence that the original invocation can no longer create or
+  start work, before closing the attempt. Any completion or verdict arriving from an expired,
   interrupted or unknown-state attempt is disregarded/rejected and can never supply approval. If
-  the primary cannot invoke the API or cannot confirm the child stopped, it records the limitation,
-  treats the child state as unknown, and stops and notifies the administrator rather than claiming
-  timeout recovery or continuing to completion. Confirming an attempt closed clears only the
+  the primary cannot invoke the API or cannot confirm the child stopped or the original invocation
+  can no longer create or start work, it records the limitation, treats the state as unknown, and
+  stops and notifies the administrator rather than claiming timeout recovery or continuing to
+  completion. Confirming an attempt closed clears only the
   attempt-closure gate and permits the bounded fallback decision below; it does not by itself
   authorize completion, which still requires the completion threshold below. After an execution
-  failure attempt has been confirmed closed (confirmed non-start where native service evidence
-  proves no child exists, or every plausible matching child accounted for and confirmed
-  stopped/idle), the primary must apply one bounded fallback decision: after verifying configuration
+  failure attempt has been confirmed closed (native evidence proves the original invocation can no
+  longer create or start work and either no child was created or every plausible matching child is
+  accounted for and confirmed stopped/idle), the primary must apply one bounded fallback decision:
+  after verifying configuration
   and availability, perform at most one fresh retry within a fresh bounded review window. Start a
   fresh child for an execution-failure retry unless native evidence can unambiguously correlate
   the result to the new invocation; ordinary correction-round reuse of a child with an accepted
@@ -445,8 +457,9 @@ application-code change.
   attributed to the current, unexpired invocation and the exact revision reviewed; separately
   matching child ID and revision across invocations is insufficient when the result could belong
   to an expired attempt. Record the attempt identifier, invocation/child session identifier or
-  "no child ID received" with the native evidence resolving its state, error or unusable-output
-  evidence, the configuration and availability verification result, and either the single retry
+  "no child ID received" with the native evidence resolving the original invocation's terminal
+  state and child state, error or unusable-output evidence, the configuration and availability
+  verification result, and either the single retry
   result or the documented reason no retry is appropriate, together with the outcome. If the
   single retry also yields no usable verdict, or no retry is appropriate for that documented
   reason, treat the reviewer as unavailable under the completion threshold below. A first
@@ -1259,13 +1272,19 @@ suites — both need governance review and a workflow change.
   comprehensive/debugging changes, or why independent review was not triggered because the change is
   simple/minor (§1.6); how each blocking finding was disposed of; and whether production was
   redeployed and which SHA it serves. When comprehensive/debugging work completes under the bounded
-  fallback completion threshold with no usable reviewer verdict, the PR body must record before merge
-  — and the handoff must repeat — the attempted revision(s), invocation/child session identifiers or
-  "no child ID received" with the native evidence resolving child state, the bounded fallback outcome
-  and error/unusable-output evidence, configuration/availability verification and single retry or
-  documented no-retry reason, exact-head green required GitHub check evidence, resolved review
-  threads and residual risk, and must explicitly state **no usable verdict; not approval**. Neither
-  the PR body nor the handoff may present the attempted review as a reviewer verdict.
+  fallback/unavailability completion threshold with no usable reviewer verdict, the PR body must
+  record before merge — and the handoff must repeat — the attempted revision(s), invocation/child
+  session identifiers or "no child ID received" with the native evidence resolving the original
+  invocation's terminal state and child state, the bounded fallback outcome and error/unusable-output
+  evidence, configuration/availability verification and single retry or documented no-retry reason,
+  exact-head green required GitHub check evidence, resolved review threads and residual risk, and
+  must explicitly state **no usable verdict; not approval**. When it completes under the five-cycle
+  exception, the handoff records the final substantive review attempt on the exact candidate head
+  SHA, the usable non-approval verdict(s) and unresolved findings with disposition, exact-head green
+  required GitHub check evidence, resolved review threads, residual risk, and that the cycle limit
+  was reached; this separate path does not require fallback exhaustion or an unusable verdict and is
+  not approval. Neither the PR body nor the handoff may present the attempted review as a reviewer
+  verdict or present a usable non-approval verdict as no usable verdict.
 
 ## 5. Repository map
 

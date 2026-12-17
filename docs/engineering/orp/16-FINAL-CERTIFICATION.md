@@ -28,11 +28,16 @@ Detailed criterion definitions and evidence requirements: `14-ACCEPTANCE-CRITERI
 ## 2. Certification rules
 
 - Independent reviewer must perform a final audit from actual repository code/tests/evidence,
-  production verification and soak data — not solely from coding-agent reports.
+  production verification and soak data — not solely from coding-agent reports. The native reviewer
+  is read-only with no shell/production access, so dynamic verification and production/soak checks
+  rely on sanitized reproducible execution/operator evidence supplied to the reviewer for challenge
+  and any separately approved independent execution check; an item the reviewer cannot verify is
+  not marked MET.
 - Required GitHub checks for the exact candidate/release revisions must be green; production
   verification/smoke and soak evidence must not be pending, skipped or failing.
-- Any unresolved confirmed P0 or P1 critical defect blocks certification. A high aggregate maturity
-  score never compensates for unresolved critical financial or security risk.
+- Any unresolved confirmed P0 or P1 critical defect blocks certification; P1 cannot be risk-accepted
+  to bypass certification. A high aggregate maturity score never compensates for unresolved critical
+  financial or security risk.
 - Residual risks must be documented and explicitly accepted by the Academy Administrator.
 - All 26 criteria must be MET; any criterion marked not met/blocked prevents certification.
 

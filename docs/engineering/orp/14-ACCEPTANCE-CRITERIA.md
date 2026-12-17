@@ -18,7 +18,7 @@ Administrator must approve final certification and residual risks.
 | ID | Criterion | Status | Required evidence |
 |---|---|---|---|
 | DT-01 | No unresolved confirmed P0 defect or risk remains at certification. | NOT_MET | Findings register shows zero open P0 with reviewer verification; any emergency residual escalated and not certifiable. |
-| DT-02 | No unresolved confirmed P1 defect remains at certification. | NOT_MET | Findings register shows zero open P1 with verified fix/regression or documented non-P1 reclassification accepted by reviewer/administrator. |
+| DT-02 | No unresolved confirmed P1 defect remains at certification. | NOT_MET | Findings register shows zero open confirmed P1, each closed by verified fix/regression. Any proposed non-P1 reclassification requires reviewer-verified evidence of actual lower severity (never a waiver for critical financial/security defects); P1 cannot be risk-accepted to bypass certification. |
 | DT-03 | Critical workflows are independently verified (not only implementer tests/summary). | NOT_MET | Phase 4 evidence + reviewer independent inspection/reproduction of critical workflows. |
 | DT-04 | Every confirmed critical defect has regression protection that fails before the fix and passes after. | NOT_MET | Remediation register with test names/results and reviewer verification. |
 | DT-05 | Concurrency and failure-injection tests pass for all mandatory scenarios (FS-01..FS-15) with reproducible evidence. | NOT_MET | Phase 4 FS matrix results; no failing mandatory scenario left unaddressed. |
@@ -37,7 +37,7 @@ Administrator must approve final certification and residual risks.
 | ID | Criterion | Status | Required evidence |
 |---|---|---|---|
 | SP-01 | Authentication, authorisation, nonce/capability, API, webhook signature/replay, secrets and dependency security findings in the approved scope are remediated/verified, with no unresolved critical/high security defect. | NOT_MET | Security audit report mapped to OWASP ASVS/Top 10 domains; findings closed/reviewer verified; secret scanning/supply-chain review evidence. |
-| SP-02 | Recording/privacy consent, data minimisation, access control and log redaction are verified; no unauthorised data/recording access and no credential/PII leakage. | NOT_MET | Consent/recording access tests, log redaction verification, privacy flow audit; FS-10 evidence. |
+| SP-02 | Recording/privacy consent, data minimisation, access control and log redaction are verified; no unauthorised data/recording access and no credential/PII leakage. | NOT_MET | Separate evidences: consent lifecycle + recording access authorisation tests, data-minimisation/privacy flow audit, and log redaction verification across logs/audit/exports. FS-10 upload-interruption preservation is NOT evidence for access/consent/redaction. |
 | SP-03 | Australian/international student privacy obligations and retention/recording/AI processing are reviewed (with professional legal review where uncertain), with residual risk documented and accepted. | NOT_MET | Privacy audit evidence, legal-review referral outcome/assumptions, residual risk register accepted by Administrator. |
 
 ### Operational resilience — 0 / 5
@@ -73,7 +73,7 @@ Administrator must approve final certification and residual risks.
 
 Certification cannot be granted if any of the following is true, regardless of aggregate score:
 - Any unresolved confirmed P0 critical defect/risk.
-- Any unresolved confirmed P1 high defect/risk (unless a documented, reviewer-verified reclassification/approved risk acceptance explicitly permitted by programme policy; critical financial/security defects are never waivable).
+- Any unresolved confirmed P1 high defect/risk. P1 must be fixed and reviewer-verified; only reviewer-verified evidence of genuine lower severity can reclassify it, and critical financial/security defects are never waived. P2 residual risk acceptance with Administrator approval does not apply to P1.
 - Required production smoke/checks failing, pending or skipped.
 - Financial reconciliation has unexplained discrepancies or unresolved duplicate processing.
 - Restore/rollback or mandatory failure-scenario evidence is missing/faked.
@@ -115,11 +115,15 @@ or the hard stops in §2.
 
 ## 4. Certification procedure
 
-1. Execution agent completes `16-FINAL-CERTIFICATION.md` with evidence for all 26 criteria.
-2. Independent reviewer performs final audit against repository, tests, production evidence and
-   soak report; reproduces significant items; records criterion-level verification and any
-   dissent.
+1. Execution agent completes `16-FINAL-CERTIFICATION.md` with evidence for all 26 criteria and
+   sanitized reproducible evidence for items outside the reviewer's read-only tool boundary.
+2. Independent reviewer performs final audit against repository, tests, sanitized production/soak
+   evidence and supplied artifacts; challenges/evaluates significant items within its tool limits
+   and records criterion-level verification, any limitation and dissent. The reviewer cannot run
+   shell commands or query production; dynamic checks remain the execution agent's/operator's
+   reproducible evidence subject to reviewer challenge and any separately approved independent
+   execution check.
 3. Administrator reviews residual risks, unverified limitations and final report; approves or
    returns for remediation.
-4. Only an explicit recorded approval with all 26 criteria MET or validly accepted per governance
-   changes status to CERTIFIED.
+4. Only an explicit recorded approval with all 26 criteria MET and the independent reviewer report
+   changes status to CERTIFIED. No criterion is "validly accepted" in place of being MET.

@@ -97,6 +97,12 @@ error handling and tests. Categories to enumerate:
 - **Required CI checks** (ruleset `Protect main`): `PHP source contracts`, `Stripe runtime E2E`,
   `Post-intro runtime lifecycle`, `OAuth scope MariaDB regression`, `Booking stress runtime and
   fairness`, `RCA trusted guard`. Strict up-to-date head; review threads resolved.
+- **Authorisation note:** workflow existence in this inventory does **not** make a workflow a
+  session-authorised corrective command. Sessions may dispatch only the corrective commands
+  enumerated in `AGENTS.md` §2 with their exact contract. Other production recovery workflows (for
+  example `recover-production-calendar-job`, whose inputs do not implement the enumerated
+  report/export/fingerprint/token contract) require an authorised operator/incident path or a
+  separate approved governance change before session dispatch.
 
 ## 5. Production host and runtime baseline (to complete in Phase 0/1)
 

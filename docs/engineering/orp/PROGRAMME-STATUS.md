@@ -57,7 +57,7 @@ precondition, freeze and certification state is recorded here.
 | Test/build files | No `composer.json`/`package.json`; no install/build step | repo root | Verified |
 | Open PRs at baseline | #1129 (`renewal/direct-term-reconciliation-ci-20261215`), #1100 (`renewal/reminder-boundary-consistency-20261213`) | GitHub PR list | Verified; neither merged into baseline |
 | Backup tooling | Nightly rollback-point + operator-only restore scripts and install workflow exist in repo | `docs/BACKUP-ROLLBACK-RUNBOOK.md` | Existence verified; latest host backup point and restore rehearsal not independently verified in this session |
-| Branch protections | Ruleset `Protect main` requires 6 checks; `production` env restricted to `main`, admin bypass disabled | GitHub API | Verified at baseline |
+| Branch protections | Ruleset `Protect main` requires 6 checks on strict up-to-date head; `production` environment is restricted to `main` and environment admin bypass is disabled. The ruleset separately retains an emergency administrator bypass per `AGENTS.md` (not part of the normal path). | GitHub API for environment/ruleset checks + AGENTS.md | Environment/check rules verified at baseline; emergency bypass use prohibited outside incident recovery and must be recorded |
 
 **Not yet verified (P0-4 outstanding):** live WordPress/PHP/MariaDB versions, active plugin list,
 PHP worker/server/hosting configuration, SSL/DNS status, scheduled jobs and worker heartbeats,
@@ -93,7 +93,7 @@ read-only evidence and no credential values or personal data.
 Maturity model areas: Architecture/maintainability, business logic assurance, financial integrity,
 automated testing, security/privacy, monitoring/observability, automatic recovery, disaster
 recovery, deployment reliability, operational independence. Rubric and baseline/target scoring are
-in §6 of `14-ACCEPTANCE-CRITERIA.md`.
+in §3 of `14-ACCEPTANCE-CRITERIA.md`.
 
 **Baseline scores are not yet assigned** — scoring requires documented rubric and Stage A evidence.
 No aggregate score can override an unresolved critical financial or security defect.
@@ -114,19 +114,23 @@ Freeze state: **NOT ACTIVE**.
 | A-2 | Confirm live notification delivery via external-channel test (P0-2) with hand-off and inbox placement evidence. | 2026-12-17 | Open |
 | A-3 | Activate the formal feature-development freeze (P0-5) with exceptions and effective date. | 2026-12-17 | Open |
 | A-4 | Approve isolated audit environment/data anonymisation and access approach (P0-7), or approve disposable-stack-only constraints for Phase 4 where production-like state is needed. | 2026-12-17 | Open |
-| A-5 | Approve Phase 0 gate and Stage A scope/commencement. | 2026-12-17 | Open |
+| A-5 | Approve Phase 0 gate and Stage A scope/commencement — only after P0-1..P0-7 evidence and Phase 0 gate verification are complete (evidence gathering and gate verification precede this approval). | 2026-12-17 | Open |
 | A-6 | Baseline candidate business rules with policy ambiguities (Phase 2). | 2026-12-17 | Deferred to Phase 2 |
 | A-7 | Approve consolidated Stage A findings before general Stage B remediation. | 2026-12-17 | Deferred to Phase 5 |
 | A-8 | Approve final certification and residual risks. | 2026-12-17 | Deferred to Phase 10 |
 
 ## 8. Next actions
 
-1. Administrator completes A-1..A-5.
+1. Administrator completes A-1..A-4 (pre-freeze corrections confirmation, live notification
+   evidence, freeze activation, isolated audit environment/access approach).
 2. Gather outstanding P0-4 read-only host/runtime/provider/backup evidence (no secrets, no personal
-   data) through approved read-only diagnostics or operator reports.
-3. Establish/approve isolated audit environment (P0-7).
-4. Complete Phase 1 entry-point and dependency inventory, then request independent reviewer
-   verification of Phase 0/1 gate evidence as applicable.
+   data) through approved read-only diagnostics or operator reports; establish/approve the isolated
+   audit environment (P0-7).
+3. Verify the Phase 0 gate against the completed P0-1..P0-7 evidence (including independent reviewer
+   verification of gate evidence); only then request A-5 Phase 0 gate/Stage A commencement
+   approval.
+4. After Phase 0 gate passes, begin Phase 1 entry-point and dependency inventory and later request
+   independent reviewer verification of the Phase 1 gate.
 
 ## 9. Change log
 

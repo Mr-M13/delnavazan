@@ -76,9 +76,9 @@ structured findings; it never assumes internal records are correct.
 | Domain | Comparison | Automatic level guidance |
 |---|---|---|
 | Financial | Stripe authoritative payments/refunds/payouts vs internal payment/offer/instalment/refund records and entitlement | Deterministic missing local projection of verified provider payment/refund may be Level 2 after strict checks; amount/currency/status mismatch → Level 3; uncertain/corruption → Level 4. |
-| Enrolment | Accepted arrangement + eligible verified payment(s) vs enrolment/Term/status | Missing deterministic records with unambiguous authority and valid eligibility may resume existing activation (Level 2): confirm payment, verify arrangement, reuse records, no duplicates, verify final state, notify. Teacher conflict/ineligibility → Level 3. |
+| Enrolment | Post-intro: accepted arrangement + eligible verified payment vs enrolment/Term/status. Direct-term: `direct_source=operator_term_renewal` + eligible verified payment vs existing unfunded Term/12 sessions/teacher/settlement state (no accepted arrangement required for that scoped marker). | Missing deterministic records with unambiguous authority and valid eligibility may resume existing activation (Level 2) using the applicable authority: post-intro continuation/activation or direct-term settlement/activation worker/bind-entitlement path. Verify payment, reuse records, no duplicates, verify final state, notify. Paid recovery must never fall through to an unpaid invitation/collection path. Teacher conflict/ineligibility → Level 3. |
 | Scheduling | Active enrolments vs expected lessons/pattern; occupancy vs confirmed classes | Missing lesson generation from valid authority may be Level 2 (idempotent); overlap/conflict → Level 3/4 containment. |
-| Notifications | Expected domain events/recipients vs outbox/generated/receipt state | Transient retry remains Level 1; lost/uncertain provider hand-off bounded retry Level 1/2; ambiguous delivered/duplicate → Level 3 review, no spam loops. |
+| Notifications | Expected domain events/recipients vs outbox/generated/receipt state | Level 1 retry only for confirmed non-delivery/transient failure before provider acceptance (or where provider-side idempotency/deduplication is proven). Hand-off accepted/unknown or ambiguous accepted-then-failed outcome → durable ambiguity state and Level 3 review; never blind resend (a local outbox key does not prove provider deduplication; see prior NOT-02). |
 | Attendance | Classroom activity/outcome evidence vs attendance records | Deterministic projection from canonical evidence Level 2; contradictions Level 3. |
 | Recording | Expected recording/consent/retention vs processing/archive/storage state | Transient retry Level 1; deterministic archive reprocessing preserving original Level 2; missing/lost/corrupt recording or privacy conflict Level 3/4. |
 | Background processing | Pending/incomplete operations vs worker activity/heartbeats/leases | Stale lease retry Level 1; repeated failure, poison job, unknown side effect → Level 4/queue dead-letter. |
@@ -119,23 +119,36 @@ remain detectable until verified resolved or explicitly dismissed with reason.
 
 ### Example: failed enrolment recovery (normative example)
 
-Trigger: verified payment exists for a delivered intro/direct term, but enrolment/Term/lessons are
-missing or incomplete.
+Trigger: verified payment exists for a delivered intro or direct-term renewal, but
+enrolment/Term/lessons are missing or incomplete. The applicable authority depends on the origin:
 
-1. Detect inconsistency via reconciliation (or administrator "Resume enrolment").
+- **Post-intro:** accepted service arrangement + delivered intro/continuation authority. The
+  resend-valid-invitation or reopen-unpaid-window step is allowed only when **no verified payment
+  exists**; once payment is verified, recovery must resume payment settlement/activation, not an
+  unpaid invitation window.
+- **Direct-term:** `direct_source=operator_term_renewal` (no accepted arrangement) + existing
+  canonical unfunded Term with 12 canonical sessions for the correct Teacher; recovery uses
+  `DirectTermSettlementHook` → `DirectTermActivationWorker` → `DirectTermActivationService`
+  (claim → `bindEntitlementToExistingTerm` → recurring establish with manual collection as
+  applicable), never post-intro preparation or an unpaid payment link.
+
+Steps:
+1. Detect inconsistency via reconciliation (or administrator "Resume enrolment" for post-intro).
 2. Confirm payment against authoritative provider/internal verified settlement record; never trust a
-   browser return alone.
-3. Verify arrangement eligibility, country/price, teacher/slot/schedule and absence of conflicting
-   active enrolment.
-4. Resume from the first incomplete canonical step using existing authority (prepare/repair
-   continuation, resend valid invitation, reopen unpaid window, or resume activation), reusing valid
-   records.
-5. Generate only missing canonical lessons without duplicates; enforce unique sequence/constraints.
-6. Verify final state: funded active Term, 12 canonical lessons/pattern, correct teacher assignment,
-   no duplicate activation/charges.
+   browser return alone. Identify the conversion/settlement authority (post-intro vs direct-term).
+3. Verify applicable eligibility: for post-intro, accepted arrangement/country/price/teacher/slot;
+   for direct-term, direct marker, exact unfunded Term, 12 canonical sessions, teacher match; in
+   both cases absence of conflicting active enrolment/duplicate activation.
+4. Resume from the first incomplete canonical step using the matching existing authority, reusing
+   valid records. Do not reopen an unpaid payment window or issue a second offer after verified
+   payment; do not use post-intro continuation steps for direct-term.
+5. Generate/bind only missing canonical lessons/entitlement without duplicates; enforce unique
+   sequence/constraints.
+6. Verify final state: funded active Term, 12 canonical lessons/pattern (or existing Term correctly
+   bound/funded for direct-term), correct teacher assignment, no duplicate activation/charges.
 7. Dispatch required notifications only after commit; record delivery outcome.
-8. If teacher conflict, ineligible arrangement or ambiguous payment, stop at Level 3 for
-   administrator decision—never blindly change records until the error disappears.
+8. If teacher conflict, ineligible arrangement, plan/price mismatch or ambiguous payment, stop at
+   Level 3 for administrator decision—never blindly change records until the error disappears.
 9. Append immutable attempt/history and audit evidence with actor/correlation.
 
 ## 6. Monitoring and observability (Phase 7 target)
@@ -210,7 +223,7 @@ Target in existing dashboard (not a new external product):
 | Capability | Status at baseline (documented) |
 |---|---|
 | Guarded deploy + app-only rollback + DB backup on deploy | Implemented in repo/CI; rollback demonstrated in workflow logic, not yet exercised end-to-end under ORP |
-| Nightly host rollback point | Implemented/in repo; host state and latest point unverified; restore never rehearsed |
+| Nightly host rollback point | Implemented/in repo; host state and latest point unverified; restore rehearsal not evidenced under ORP |
 | Transactional booking/settlement notification pieces | Partial; coverage/root causes pending audit |
 | Post-intro/admin resume recovery | Exists for post-intro with immutable attempts; not yet unified across all domains |
 | Reconciliation engine across 8 domains | Not yet built |

@@ -88,7 +88,7 @@ within disposable stacks or require a separately approved isolated environment.
 |---|---|---|---|
 | Platform discovery | Lead and document | Verify completeness and accuracy | Approve scope |
 | Business-rule extraction | Document candidate rules from policy/config/code | Challenge assumptions and omissions | Resolve policy ambiguity and approve rules |
-| Audit investigation | Lead investigation and evidence | Independently investigate, reproduce significant findings | Receive material risks |
+| Audit investigation | Lead investigation, run checks and retain sanitized reproducible evidence | Independently investigate and verify findings from code/worktree/evidence (reproduce where read-only tools allow; dynamic checks rely on challengeable reproducible evidence) | Receive material risks |
 | Finding classification | Propose severity and classification | Verify severity, challenge completeness | Accept material/residual risk |
 | Test creation | Implement and run | Challenge coverage and independently test | — |
 | Remediation | Implement, test, document | Independently verify fixes and regression protection | Approve material exceptions |

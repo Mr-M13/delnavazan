@@ -45,22 +45,30 @@ No secret values, tokens or personal data may be stored in this plan or its evid
 - Evidence required: deployed/rollback SHA, decision output, smoke result, deployment history entry.
 
 ### 3.2 Database loss/corruption/schema incompatibility → operator restore from verified point
-- Authoritative step-by-step: `docs/BACKUP-ROLLBACK-RUNBOOK.md` (not duplicated). Summary:
-  1. Academy Administrator/operator authorises maintenance and restore.
-  2. Identify newest valid rollback point whose manifest build identity/schema pairs with deployed
-     code (or redeploy matching build). Verify gzip and SHA-256.
-  3. Put site in maintenance; run `restore-point.sh --confirm RESTORE` (newest or named point)
-     using reviewed host tooling. Script refuses corrupt archive, missing token or non-pairing
-     schema; it prints point build identity to redeploy.
+- Authoritative step-by-step procedure: `docs/BACKUP-ROLLBACK-RUNBOOK.md` (including its operating
+  rules and restore preconditions). Follow that document rather than a shortened checklist. Key
+  gates that must not be skipped:
+  1. Academy Administrator/operator authorises maintenance and restore. Confirm **no deployment is
+     queued or running and no other restore is in progress** before starting.
+  2. Identify the newest valid rollback point whose manifest build identity/schema pairs with the
+     deployed code (or redeploy matching build). Run `restore-point.sh --dry-run` first to verify
+     manifest, checksums, archive integrity and schema pairing before any change; record the point
+     `build_id` and `schema_version`.
+  3. Put site in maintenance; run the reviewed production restore procedure (`restore-point.sh
+     --confirm RESTORE`, newest or named point). The script refuses corrupt archive, missing token
+     or non-pairing schema and prints the point build identity to redeploy. If any step fails it
+     leaves/re-enables maintenance; never disable maintenance by hand.
   4. Redeploy matching build SHA through canonical deploy workflow if needed (not direct scripts).
   5. Verify DB integrity, app startup, critical workflows (login/portal, booking read, enrolment
      read, payment reconciliation read, notification queue state, Meet/calendar state) and remove
      maintenance only when safe.
   6. Reconcile data created after the backup point: Stripe payments/refunds and provider webhooks
      are authoritative external evidence; notifications/calendar/lessons may need bounded replay/
-     recovery through reconciliation (never blind duplication). Record and resolve differences.
-- Recovery is **operator-only** and never runs from CI. Sessions only dispatch approved read-only
-  diagnostics/corrective workflows or coordinate.
+     recovery through reconciliation (never blind duplicate sends). Record and resolve differences.
+- Recovery is **operator-only** and never runs from CI. Sessions do not run restore scripts or
+  dispatch non-enumerated production recovery workflows; they may use approved read-only
+  diagnostics, precede an authorised corrective workflow where enumerated in `AGENTS.md` §2, or
+  coordinate with the operator/Administrator.
 
 ### 3.3 Hosting outage / provider outage
 - Engage hosting/provider support; verify DNS/SSL; if host is lost, provision recovery host or
@@ -89,24 +97,41 @@ Goal: prove restorable backups, app startup, critical workflows and measure RTO.
 **isolated environment** with anonymised data, provider outbound disabled/doubles, maintenance and
 no real charges/notifications/live calendar changes/private recordings.
 
-1. Obtain/approve a recent verified backup point (DB export + public_html archive + manifest) and
+**Mandatory isolation gate before import or startup:** backup archives contain `wp-config.php` with
+live database credentials and salts (`docs/BACKUP-ROLLBACK-RUNBOOK.md`). Before importing,
+extracting or starting any restored copy, verify and record that: (a) it runs in a disposable /
+approved isolated environment with its own database credentials and `WP_ENVIRONMENT_TYPE=local` or
+equivalent; (b) restored configuration cannot connect to the production database or production
+services; (c) provider outbound (email/WhatsApp/SMS/Stripe/Google/calendar/recording) is disabled
+or pointed only at local doubles; (d) restored credentials/secrets are replaced or neutralised and
+the environment is not web-served publicly; (e) the restore is not run through the production
+restore script on a non-production target where it correctly refuses. Never copy a production
+`public_html` (with live `wp-config.php`) to a host directory and import/start it; use the
+disposable stack procedure in `docs/BACKUP-ROLLBACK-RUNBOOK.md` §7 or an approved environment where
+isolation is proven first. No production data is sent to real providers or left accessible after
+the exercise.
+
+1. Obtain/approve a recent verified backup point (DB export + `public_html` archive + manifest) and
    record timestamp, size range (not sensitive details), checksum verification result, build ID and
-   schema version.
-2. Provision isolated stack/host namespace (disposable MariaDB/WordPress or approved staging).
-3. Verify checksum and restore database and files using the same reviewed procedure as production
-   where feasible; record start/end UTC and restoration duration.
+   schema version. Use the authoritative procedure in `docs/BACKUP-ROLLBACK-RUNBOOK.md` (do not
+   invent an alternate restore path).
+2. Provision the isolated stack/environment (disposable MariaDB/WordPress or approved staging) with
+   its own credentials/database and outbound disabled; complete and record the isolation gate
+   above.
+3. Verify checksums and import the DB/files only into the proven isolated target; record start/end
+   UTC and restoration duration.
 4. Start app/plugin at matching build/schema; run startup/migration check (must not mutate schema
    unexpectedly if already matching).
-5. Execute representative critical workflow read/write checks with synthetic identities: admin
-   login/Overview read, student/teacher portal read, booking slot-conflict read/creation, canonical
-   enrolment/lesson/attendance read, notification queue test to admin-only synthetic contact,
-   recording playback access with synthetic asset, provider doubles only.
+5. Execute representative critical workflow read/write checks with synthetic identities:
+   admin login/Overview read, student/teacher portal read, booking slot-conflict read/creation,
+   canonical enrolment/lesson/attendance read, notification queue test to admin-only synthetic
+   contact/outbound double, recording playback access with synthetic asset, provider doubles only.
 6. Verify DB integrity/invariants (referential checks, schema version, key table row counts) and
    record any failures.
 7. Measure total RTO from decision to verified service; compare with target; record gap and
    remediation.
-8. Destroy/isolate sensitive copies and record sanitisation; no real data leaves approved
-   environment.
+8. Destroy/isolate sensitive copies and record sanitisation/outbound-disabled confirmation; no real
+   data leaves the approved environment and no live provider call occurred.
 9. Independent reviewer verifies evidence; DR gate passes only when restoration, deployment
    rollback and representative DR are demonstrated.
 

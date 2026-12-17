@@ -125,10 +125,11 @@
   whether corruption is logical (bad rows) vs infrastructure failure. Identify records
   affected/authoritative source (e.g., Stripe for payments).
 - **Recover:** database restore is **operator-only** per `docs/BACKUP-ROLLBACK-RUNBOOK.md` /
-  `13-DISASTER-RECOVERY-PLAN.md`; choose restore point pairing with deployed code/schema; maintenance
-  on; `restore-point.sh --confirm RESTORE`; redeploy matching build. Never automatic DB restore.
-  Logical data correction only through approved reviewed corrective command/workflow with backup and
-  audit.
+  `13-DISASTER-RECOVERY-PLAN.md`; follow that authoritative procedure: verify no deploy/restore is
+  running, run `--dry-run --confirm RESTORE` first, record point build_id/schema_version, then
+  restore under maintenance with `--confirm RESTORE` and redeploy matching build. Never automatic
+  DB restore. Logical data correction only through an approved reviewed corrective command/workflow
+  with backup and audit where enumerated in `AGENTS.md` §2.
 - **Verify:** DB integrity checks, schema version, app startup, critical workflow checks, smoke,
   reconciliation of data since last backup (payments/notifications/calendar) and remediation of
   gaps.
@@ -159,10 +160,13 @@
   distinguish internal dispatch, provider hand-off and inbox placement; verify recipient/template
   mapping/approval state (Meta approval not assumed). Use Notifications delivery logs/test panel
   (admin contacts only).
-- **Recover:** allow bounded provider-aware retries; fix provider credentials/config through
-  authorised settings/aproved workflow (no secrets in tickets); use approved template recreation
-  workflow for missing Meta templates; suppress obsolete reminders; for ambiguous accepted outcomes,
-  escalate rather than double-send.
+- **Recover:** allow bounded provider-aware retry only for confirmed non-delivery/transient
+  failures before provider acceptance or where provider-side idempotency/deduplication is proven
+  (a local outbox key alone is not proof); for ambiguous/hand-off-unknown outcomes do **not** blindly
+  resend—durably record ambiguity and escalate for review (Level 3) per prior `NOT-02` risk. Fix
+  provider credentials/config through authorised settings/approved workflow (no secrets in tickets);
+  use approved template recreation workflow for missing Meta templates; suppress obsolete
+  reminders.
 - **Verify:** new test/real delivery outcome accurate, backlog draining, no duplicate messages,
   admin visibility, SPF/DKIM/DMARC and mailbox placement evidence where email affected.
 
@@ -174,9 +178,14 @@
 - **Diagnose:** OAuth scope/credential status (`diagnose-production-google-oauth`), calendar job/
   projection state, Meet creation response/logs, schedule version, worker heartbeat. Check whether
   DB confirmation committed before external failure.
-- **Recover:** use calendar recovery workflow/`recover-production-calendar-job` or re-run projection
-  worker per authorised process; retry pending external side effect idempotently; if teacher/student
-  impact requires reschedule, use canonical reschedule authority with version checks.
+- **Recover:** sessions must **not** dispatch `recover-production-calendar-job` or re-run the
+  production projection worker directly: that workflow is not an enumerated corrective command in
+  `AGENTS.md` §2 and does not provide that contract's report/export/fingerprint/token flow, so
+  workflow existence is not session authorisation. Escalate to the Academy Administrator/operator
+  and use only an existing authorised incident/rollback path or a separately approved corrective
+  procedure after any required governance change. If teacher/student impact requires reschedule,
+  use the canonical reschedule authority with version checks (once that path is authorised for the
+  actor).
 - **Verify:** Meet link works, calendar event correct time/timezone/teacher, projections idempotent
   and latest schedule version, notifications accurate, no duplicate events.
 

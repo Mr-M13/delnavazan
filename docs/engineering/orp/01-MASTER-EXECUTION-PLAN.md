@@ -10,13 +10,23 @@ deliverable state.
 The programme has twelve phases across Stage A (Phases 0–5), Stage B (Phases 6–10) and Ongoing
 assurance (Phase 11). Each phase has an explicit gate. A gate is passed only when the evidence
 listed is attached or linked from the registers and the independent reviewer has verified the
-gate submission (or the PR/audit record records a valid completion path from `AGENTS.md` §1.6).
+gate submission. The `AGENTS.md` §1.6 five-cycle/unavailability completion path governs PR merge; it
+never substitutes for independent reviewer verification at a phase gate, Stage A approval or Phase
+10 certification. If the reviewer is unavailable, the gate remains IN PROGRESS/BLOCKED and is
+escalated to the Academy Administrator; it is not marked passed.
 
 - **Execution agent:** OpenCode investigates, implements, runs checks, records evidence and opens
-  PRs from short-lived branches.
+  PRs from short-lived branches. Where a gate requires dynamic reproduction, shell checks,
+  generation of evidence artifacts, or production read-only queries, OpenCode retains the raw
+  sanitized evidence and supplies reproducible commands/artifacts to the reviewer.
 - **Independent reviewer:** read-only native `reviewer` subagent independently inspects the
-  repository, diff, sanitized Git/CI evidence and gate evidence; it challenges completeness and
-  reproduces significant findings.
+  repository, diff, sanitized Git/CI evidence and gate evidence; it challenges completeness,
+  evaluates evidence and reproduces what its read-only tools allow. It cannot run shell commands or
+  query production, so independent verification is based on inspecting actual code/tests/worktree
+  files plus parent-supplied sanitized, reproducible evidence—not on the implementer's summary
+  alone. Where an item cannot be independently verified within the reviewer's tool boundary, that
+  limitation is recorded and must be covered by a separately approved independent execution/
+  operator check before certification.
 - **Administrator:** approves commencement/preconditions, resolves policy ambiguity, accepts
   material residual risks and gives final certification acceptance.
 
@@ -186,9 +196,10 @@ Activities:
   maintainability; no wholesale rewrite.
 - Each fix has a regression test and independent reviewer verification.
 
-**Gate evidence:** all confirmed P0 and P1 findings resolved (or formally accepted residual risk
-where policy permits, never for unresolved critical financial/security defects at certification) and
-independently verified with regression protection.
+**Gate evidence:** all confirmed P0 and P1 findings resolved by verified root-cause fixes and
+independently verified with regression protection. P0/P1 cannot be risk-accepted; only
+reviewer-verified evidence of genuine lower severity can reclassify (never for critical financial/
+security defects).
 
 ### Phase 7 — Monitoring and observability
 
@@ -245,9 +256,14 @@ truth, idempotency/concurrency protection, bounded retries/timeouts, audit trail
 validation and escalation when unverifiable.
 
 Example failed-enrolment recovery: detect inconsistency → confirm payment against authoritative
-record → verify arrangement eligibility → resume existing activation → generate missing lessons
-without duplicates → verify final state → dispatch notifications; stop for administrator approval
-on teacher conflict or ineligibility. Never blindly mutate records until the error disappears.
+record → identify the correct authority (post-intro accepted arrangement/continuation vs direct-term
+`direct_source=operator_term_renewal` existing unfunded Term with 12 sessions/teacher) → verify
+applicable eligibility → resume the matching existing settlement/activation path → generate/bind
+missing lessons/entitlement without duplicates → verify final state → dispatch notifications. A
+verified payment must never fall through to an unpaid invitation/payment-window step; direct-term
+never uses post-intro continuation steps. Stop for administrator approval on teacher conflict,
+ineligibility or ambiguous payment. Never blindly mutate records until the error disappears. See
+`11-RESILIENCE-ARCHITECTURE.md` §5 for the normative split.
 
 **Gate evidence:** every identified recoverable critical failure has a tested recovery policy;
 ambiguous/unsafe corrections escalate.
@@ -282,46 +298,58 @@ demonstrated with timings and evidence.
 
 **Objective:** independently prove the production ecosystem meets the assurance criteria.
 
+**Certification prerequisites:** handover controls, runbooks, operational handbook, routine
+checks/reports and permanent change-governance updates must already be implemented and evidenced
+before certification (Phases 6–9 and their own authorised PRs). Phase 11 is ongoing operation after
+certification, not the first implementation of HO-03/HO-05 controls; certification cannot pass
+while those controls are merely planned for Phase 11.
+
 Activities:
 1. Final independent audit against findings, rules, invariants, test matrix and resilience
-   requirements — reviewer must not rely solely on coding-agent reports.
+   requirements — reviewer must not rely solely on coding-agent reports; document any items outside
+   the reviewer's tool boundary with separate independent execution/operator evidence.
 2. Controlled production verification: deployed versions, configuration, migrations, provider
    connectivity, scheduled workers, notification delivery and health indicators; use synthetic
    accounts/non-destructive tests only.
 3. Operational soak for at least 7 days (preferably 14) while serving real students and teachers,
    monitoring outcomes, errors, recovery, performance and financial reconciliation; feature freeze
    remains.
-4. Assess all 26 certification criteria in `14-ACCEPTANCE-CRITERIA.md`.
+4. Assess all 26 certification criteria in `14-ACCEPTANCE-CRITERIA.md`; all 26 must be MET.
 5. Administrator approves final certification and residual risks.
 
-**Gate evidence:** independent certification report, green/acceptable criteria evidence, soak
-report, residual risk register and administrator approval.
+**Gate evidence:** independent certification report, 26/26 MET criteria evidence, soak report,
+residual risk register and administrator approval.
 **Deliverable:** `16-FINAL-CERTIFICATION.md`.
 
 ### Phase 11 — Operational handover and continuous assurance
 
 **Objective:** keep the benefits after the programme ends.
 
-Activities:
-- Put routine operating checks in place at defined intervals (1–5 min availability/worker
-  heartbeat; 5–15 min critical invariants/incomplete operations; hourly reconciliation/queue/backup
-  freshness; daily financial reconciliation and job verification; weekly reliability report;
-  monthly dependency/access/performance review; quarterly restoration exercise; every deployment
-  risk-based regression and production verification) and tune intervals against actual DB/API/cost
-  load.
-- Weekly concise administrator report with uptime, confirmed bookings, payment reconciliation,
-  automatic recoveries, critical incidents, required admin actions, operational summary and
-  engineering recommendation.
-- Future changes classified: Class A configuration (validated/audited in dashboard; maps to
-  existing RCA-1), Class B low risk (targeted tests/simplified deployment; RCA-2), Class C business
-  logic (integration/regression tests), Class D critical finance/security/schema/migrations
-  (independent review, stronger testing, rollback prep; RCA-3), Class E emergency (controlled
-  emergency process plus retrospective).
-- Update engineering instructions so future critical functionality includes rules, error handling,
-  auditability, monitoring, recovery design and regression protection.
+**Entry condition:** certification (Phase 10) is complete and the handover controls/runbooks/
+handbook/routine checks were already implemented and verified before certification.
 
-**Gate evidence:** operational handbook, reports/checks live and verified, governance updates
-merged, administrator acceptance.
+Activities:
+- Operate and maintain the routine checks implemented before certification at defined intervals
+  (1–5 min availability/worker heartbeat; 5–15 min critical invariants/incomplete operations;
+  hourly reconciliation/queue/backup freshness; daily financial reconciliation and job verification;
+  weekly reliability report; monthly dependency/access/performance review; quarterly restoration
+  exercise; every deployment risk-based regression and production verification) and tune intervals
+  against measured DB/API/cost load.
+- Produce the weekly concise administrator report with uptime, confirmed bookings, payment
+  reconciliation, automatic recoveries, critical incidents, required admin actions, operational
+  summary and engineering recommendation; review trends and recurring failures for continuous
+  improvement.
+- Operate future change classification: Class A configuration (validated/audited in dashboard;
+  maps to existing RCA-1), Class B low risk (targeted tests/simplified deployment; RCA-2), Class C
+  business logic (integration/regression tests), Class D critical finance/security/schema/
+  migrations (independent review, stronger testing, rollback prep; RCA-3), Class E emergency
+  (controlled emergency process plus retrospective).
+- Keep engineering instructions current so future critical functionality includes rules, error
+  handling, auditability, monitoring, recovery design and regression protection.
+
+**Gate evidence for ongoing assurance:** operational handbook in force, first routine reports/checks
+verified in operation, handover controls and governance updates already merged and verified before
+certification, administrator acceptance of ongoing operation.
 **Deliverable:** `15-OPERATIONAL-HANDBOOK.md`.
 
 ## 3. Timeline estimate
@@ -352,11 +380,16 @@ evidence and request reconsideration rather than silently overriding.
 ## 6. Gate review procedure
 
 1. Execution agent populates the relevant documents and `PROGRAMME-STATUS.md` with evidence links
-   and exact SHA/run IDs.
-2. Reviewer inspects actual repository files and evidence, reproduces significant findings where
-   possible, and reports verdict/findings.
+   and exact SHA/run IDs, including sanitized reproducible evidence for anything outside the
+   reviewer's read-only tool boundary.
+2. Reviewer inspects actual repository files and evidence, challenges completeness, evaluates/
+   reproduces significant findings within its read-only tool limits, and reports verdict/findings.
+   Missing dynamic verification is recorded as a limitation requiring approved independent
+   execution/operator evidence, not assumed approved.
 3. OpenCode addresses valid blocking findings, reruns checks and updates records.
-4. Gate is marked PASSED only when all gate evidence is present and any reviewer findings are
-   disposed; otherwise it stays IN PROGRESS/BLOCKED with the reason recorded.
+4. Gate is marked PASSED only when all gate evidence is present, all 26/phase criterion evidence is
+   verified, and any reviewer findings are disposed; otherwise it stays IN PROGRESS/BLOCKED with the
+   reason recorded. The `AGENTS.md` §1.6 PR merge completion paths do not pass a programme gate.
 5. OpenCode proceeds to the next phase automatically when the gate is satisfied or an authorised
-   approval point is reached.
+   approval point is reached; an unavailable reviewer blocks the gate and is escalated to the
+   Academy Administrator.

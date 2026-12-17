@@ -1,6 +1,6 @@
 # DZN-ORP-001 — Master Execution Plan
 
-**Status:** Pending commencement — Phase 0 in progress
+**Status:** Stage A in progress — Phase 0 gate PASSED 2026-12-17; Phase 1 in progress; freeze ACTIVE
 **Tracking:** [`PROGRAMME-STATUS.md`](PROGRAMME-STATUS.md) is authoritative for phase, gate and
 deliverable state.
 **Companion documents:** `00-PROGRAMME-CHARTER.md`, `14-ACCEPTANCE-CRITERIA.md`.
@@ -58,12 +58,13 @@ Activities:
 4. Create and publish the `docs/engineering/orp/` document set.
 5. Activate the feature-development freeze with exception rules.
 
-**Gate evidence:** baseline fields populated with source and date; audit environment evidence;
-scope approved earlier (preparatory scope approval recorded); freeze notice recorded; preconditions
-marked complete and independently verified; final Phase 0 gate decision/authorisation to commence
-Stage A recorded as A-5 after that evidence review.
-**Current status:** In progress. Repository/GitHub baseline and document set drafted; host/runtime,
-live notification delivery, anonymised environment and freeze activation remain outstanding.
+**Gate evidence:** baseline fields populated with source and date (host/runtime limitations
+recorded); audit environment approach approved (read-only production + CI disposable stacks);
+scope approved (A-0); freeze notice recorded and ACTIVE (A-3); preconditions P0-1..P0-7 recorded
+per `PROGRAMME-STATUS.md`; final Phase 0 gate decision/authorisation to commence Stage A recorded
+as A-5 (Administrator instructed "Approve all A0 to A5", 2026-12-17).
+**Current status:** **PASSED 2026-12-17** — Stage A/Phase 1 authorised. Host/runtime/provider/
+backup evidence gaps remain explicitly tracked for Phase 1/3/9; no false completeness claimed.
 
 ### Phase 1 — Complete architecture and system inventory
 
@@ -88,6 +89,8 @@ Activities:
 authority and verification status; independent reviewer verifies completeness and flags omissions.
 **Deliverables:** `02-PLATFORM-INVENTORY.md`, `03-ARCHITECTURE-MAP.md` plus evidence annexes if
 needed.
+**Current status:** IN PROGRESS from 2026-12-17; initial repo-level inventory is a starting point,
+not gate evidence.
 
 ### Phase 2 — Business rules, workflows and invariants
 

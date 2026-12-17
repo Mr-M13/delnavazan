@@ -2,7 +2,7 @@
 
 **Programme:** Delnavazan Comprehensive Platform Audit & Operational Resilience Programme
 **Identifier:** DZN-ORP-001
-**Status:** Pending commencement — Phase 0 mobilisation in progress
+**Status:** Stage A in progress — Phase 0 gate PASSED 2026-12-17; Phase 1 in progress; freeze ACTIVE
 **Charter date:** 2026-12-17
 **Execution authority:** OpenCode (sole execution agent)
 **Assurance authority:** Independent native `reviewer` subagent (GPT-6.2 Sol), read-only
@@ -65,22 +65,23 @@ authorisation.
 
 ## 4. Preconditions to commencement
 
-Phase 0 is not complete and Stage A execution is not claimed as commenced until every precondition
-below has recorded evidence. Current status is tracked in `PROGRAMME-STATUS.md`.
+Phase 0 gate **PASSED on 2026-12-17** after the Academy Administrator approved decisions A-0..A-5
+(instruction "Approve all A0 to A5"). Detailed evidence and limitations are in
+`PROGRAMME-STATUS.md` §2–§3a, §6–§8.
 
-| # | Precondition | Current position | Evidence required |
+| # | Precondition | Position at gate | Evidence basis / limitation |
 |---|---|---|---|
-| P0-1 | Approved pre-freeze corrective tasks complete | **Open / unverified.** Repository baseline shows unresolved items in the prior reliability register; PRs #1100 and #1129 were still open at baseline. | Administrator confirmation that agreed pre-freeze corrections are complete. |
-| P0-2 | Operational notification delivery confirmed | **Partially verified.** Provider composition, catalogue, template readiness and retry contracts exist in the repository. Live provider hand-off and inbox placement are not provable from CI. | Operator test through the Notifications external-channel test panel and mailbox placement confirmation (see `docs/engineering/NOTIFICATION-DELIVERY-VERIFICATION-20261216.md`). |
-| P0-3 | Simplified deployment workflow ready | **Implemented, under ORP review.** `deploy-production.yml`, RCA workflows and guarded rollback exist; recent production runs succeeded after documented retries. | Phase 0 review of deployment/rollback safety and administrator acceptance of the workflow. |
-| P0-4 | Production baseline established | **Repository/GitHub baseline recorded.** Host, database, provider and runtime facts remain unverified (see `02-PLATFORM-INVENTORY.md`). | Completed baseline evidence including host/runtime configuration without credentials. |
-| P0-5 | Formal feature-development freeze active | **Not active.** Requires administrator activation and a recorded freeze notice. | Freeze notice in `PROGRAMME-STATUS.md` with exceptions and approval authority. |
-| P0-6 | `AGENTS.md` read and governance applied | **Complete.** AGENTS.md v3.2 read and acknowledged for branch `governance/orp-programme-20261217`. | Session acknowledgement in PR and handoff. |
+| P0-1 | Approved pre-freeze corrective tasks complete | **Confirmed (A-1)** | Administrator confirmation 2026-12-17. Open PRs #1100/#1129 remain open as non-blocking pre-freeze items; prior register items become Stage A revalidation. |
+| P0-2 | Operational notification delivery confirmed | **Confirmed (A-2)** | Administrator confirmation 2026-12-17; provider/template/retry contracts previously merged. No separate live placement artifact attached; carried as residual verification to Phase 7/8. |
+| P0-3 | Simplified deployment workflow ready | **Complete** | Deployment-readiness review recorded in `PROGRAMME-STATUS.md` §3a; acceptance covered by A-5. Rollback/restore rehearsal remains Phase 9 evidence. |
+| P0-4 | Production baseline established | **Complete for gate** | Repository/GitHub baseline recorded; host/DB/WP/provider/runtime/backup fields explicitly unverified and carried into Phase 1/3 evidence gathering. |
+| P0-5 | Formal feature-development freeze active | **Active** | Administrator approval A-3, 2026-12-17; freeze notice in `PROGRAMME-STATUS.md` §6. |
+| P0-6 | `AGENTS.md` read and governance applied | **Complete** | AGENTS.md v3.2 read and acknowledged; session record in PR. |
+| P0-7 | Isolated audit environment | **Approved approach (A-4)** | Read-only production default + CI disposable MariaDB/WordPress stacks; no production data copy. Any Phase 4 need for production-representative anonymised data requires separate environment approval/anonymisation evidence. |
 
-Additional Phase 0 gate item: an isolated audit/staging environment with appropriately anonymised
-production representative data (P0-7). No such environment is confirmed to exist; disposable
-runtime stacks are CI-only. Until it exists, failure-injection, concurrency and restore tests stay
-within disposable stacks or require a separately approved isolated environment.
+Failure-injection, concurrency and restore tests stay within disposable stacks unless a separately
+approved isolated environment exists; no destructive/exfiltration/live-charge/live-notification
+testing against production is authorised.
 
 ## 5. Governance and responsibilities
 
@@ -165,6 +166,6 @@ understood and accepted.
 
 | Role | Name | Decision | Date | Evidence |
 |---|---|---|---|---|
-| Academy Administrator | Hamed | Programme mandate issued; preconditions pending | 2026-12-17 | Programme request |
-| Execution authority | OpenCode | Charter drafted; Phase 0 in progress | 2026-12-17 | This PR |
-| Assurance authority | Independent reviewer | Pending review | — | — |
+| Academy Administrator | Hamed | Programme mandate issued; A-0..A-5 approved; freeze activated; Stage A authorised | 2026-12-17 | Programme request and instruction "Approve all A0 to A5" |
+| Execution authority | OpenCode | Phase 0 gate recorded PASSED; Phase 1 started | 2026-12-17 | `PROGRAMME-STATUS.md`; this PR |
+| Assurance authority | Independent reviewer | PR documentation reviews completed (see PR records); Phase 1 gate verification pending | 2026-12-17 | PR #1188 review record and subsequent PR |

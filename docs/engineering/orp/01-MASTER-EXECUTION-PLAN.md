@@ -1,6 +1,6 @@
 # DZN-ORP-001 — Master Execution Plan
 
-**Status:** Pending commencement — Phase 0 in progress; administrator decisions A-0..A-5 recorded; freeze ACTIVE; gate NOT yet passed
+**Status:** Phase 0 gate evidence complete — awaiting independent verification; P0-2 operator result + P0-4 amendment A-11 recorded; freeze ACTIVE; Phase 1 queued
 **Tracking:** [`PROGRAMME-STATUS.md`](PROGRAMME-STATUS.md) is authoritative for phase, gate and
 deliverable state.
 **Companion documents:** `00-PROGRAMME-CHARTER.md`, `14-ACCEPTANCE-CRITERIA.md`.
@@ -58,15 +58,21 @@ Activities:
 4. Create and publish the `docs/engineering/orp/` document set.
 5. Activate the feature-development freeze with exception rules.
 
-**Gate evidence:** requires completed baseline (including host/runtime evidence or an explicit
-recorded gate-policy change), established/approved audit environment disposition, scope approval,
-freeze notice, all preconditions satisfied with recorded evidence, and independent reviewer
-verification of the gate submission. Administrator decisions A-0..A-5 (including A-0 scope and
-A-3 freeze) are recorded 2026-12-17 in `PROGRAMME-STATUS.md` §7, but **Phase 0 gate is NOT passed**:
-P0-1/P0-2 factual evidence, A-9 deployment acceptance, P0-4 host/runtime baseline, P0-7 gate-policy
-disposition and independent gate verification remain pending. A-5 approval does not waive these.
-**Current status:** IN PROGRESS. No Phase 1 work or Stage A gate pass claimed until requirements
-are satisfied and independently verified.
+**Gate evidence:** baseline recorded from repository/GitHub plus read-only diagnostics with
+explicit remaining unverified limitations (`PROGRAMME-STATUS.md` §3/§3b); scope approved A-0;
+freeze notice ACTIVE A-3; P0-1/P0-3/P0-5/P0-6 MET; P0-2 MET on dated operator observation (2026-12-17:
+email Inbox not Spam, WhatsApp received, SMS.ir received; explicit "All three received"); P0-7 MET
+under approved gate-policy change A-10; P0-4 MET under explicitly approved gate-policy amendment
+A-11 (Administrator confirmed "Yes — approve deferral" for named host fields and "Yes — defer all
+six" for full plugin/dependency list, remaining integration states, static-serving checks blocked
+by ORP-OPS-001, feature-flag audit, host cron/Pi/gateway inventory and full DNS/SSL-renewal
+automation: diagnostics baseline accepted; all listed fields deferred to Phase 1/3/9 read-only
+collection via approved diagnostics/operator reports; SSH mention not session interactive shell
+permission). Earlier reviewer verification returned **not verified** on `2e47989c`; corrections
+recorded and revised gate resubmitted for independent verification. Evidence vs risk
+acceptance/policy changes kept separate; no implicit waiver.
+**Current status:** evidence complete; **gate NOT yet recorded PASSED** — awaiting independent
+reviewer verification of revised submission. Phase 1 starts immediately after verified verdict.
 
 ### Phase 1 — Complete architecture and system inventory
 
@@ -91,8 +97,10 @@ Activities:
 authority and verification status; independent reviewer verifies completeness and flags omissions.
 **Deliverables:** `02-PLATFORM-INVENTORY.md`, `03-ARCHITECTURE-MAP.md` plus evidence annexes if
 needed.
-**Current status:** NOT STARTED — awaits Phase 0 gate pass; initial repo-level inventory is a
-starting snapshot, not gate evidence. `PROGRAMME-STATUS.md` is authoritative for current state.
+**Current status:** QUEUED — starts immediately after Phase 0 gate verification. Initial repo-level
+inventory and candidate entry-point scan are starting material, not Phase 1 gate evidence; the
+Administrator requested Phase 1 start after the gate record is verified. `PROGRAMME-STATUS.md` is
+authoritative for current state.
 
 ### Phase 2 — Business rules, workflows and invariants
 

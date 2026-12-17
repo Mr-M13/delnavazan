@@ -5,21 +5,21 @@ precondition, freeze and certification state is recorded here.
 
 **Programme:** Delnavazan Comprehensive Platform Audit & Operational Resilience Programme
 **Programme ID:** DZN-ORP-001
-**Overall status:** **Pending commencement — Phase 0 in progress; A-0..A-5 administrator decisions recorded; freeze ACTIVE; gate NOT yet passed**
+**Overall status:** **Phase 0 gate evidence complete — awaiting independent verification; P0-2 operator result + P0-4 gate-policy amendment A-11 recorded; freeze ACTIVE**
 **As of:** 2026-12-17
-**Original baseline commit:** `a5f36308`; **main at approval time:** `1fa42bf4`
-**Programme branch:** `governance/orp-phase0-approval-20261217`
+**Original baseline commit:** `a5f36308`; **main at diagnostics:** `b5bd4484`
+**Programme branch:** `governance/orp-phase0-gate-20261217`
 **Execution session:** `ses_474DAC02-15F3-487C-B1F2-FDCAE2CA9112`
 **Feature-development freeze:** **ACTIVE** from 2026-12-17 (Academy Administrator decision A-3)
-**Phase gates passed:** **0 / 12**
+**Phase gates passed:** **0 / 12** (Phase 0 gate verification pending)
 **Certification criteria met:** **0 / 26** (see `14-ACCEPTANCE-CRITERIA.md`)
 
 ## 1. Phase tracker
 
 | Phase | Name | Stage | Status | Gate evidence | Notes |
 |---|---|---|---|---|---|
-| 0 | Programme mobilisation and baseline | A | **IN PROGRESS** | Partial | Administrator decisions A-0..A-5 recorded 2026-12-17 (scope, freeze etc.); freeze ACTIVE; PR #1188 baseline/documents published. Gate NOT passed: P0-1/P0-2 factual evidence, P0-3 acceptance (A-9 not approved), P0-4 host/runtime baseline and P0-7 gate disposition remain outstanding; independent gate verification pending. |
-| 1 | Complete architecture and system inventory | A | **Not started** | — | Awaits Phase 0 gate pass. Initial repository inventory in `02-PLATFORM-INVENTORY.md` is a starting snapshot, not started gate work. |
+| 0 | Programme mobilisation and baseline | A | **IN PROGRESS — evidence complete, verification pending** | Submitted | Decisions/confirmations A-0..A-5, A-9, gate-policy changes A-10 (P0-7) and A-11 (P0-4 deferral of remaining fields), P0-2 dated operator result, read-only diagnostics and new findings ORP-OPS-001/INFRA-001/ENR-001 recorded; freeze ACTIVE. P0-1..P0-7 now recorded MET under recorded evidence/approved amendments; **independent reviewer verification of revised gate submission pending** (first submission not verified at `2e47989c`). |
+| 1 | Complete architecture and system inventory | A | **Queued — starts immediately after Phase 0 gate verification** | — | Initial repository snapshot and candidate entry-point scan in `02-PLATFORM-INVENTORY.md`; exhaustive Phase 1 work begins after verified gate pass. |
 | 2 | Business rules, workflows, invariants | A | Not started | — | Draft catalogues are working hypotheses requiring audit and administrator approval. |
 | 3 | Technical, data, security, infrastructure audit | A | Not started | — | Prior reliability register findings are inherited seeds, to be independently revalidated. |
 | 4 | Independent functional, failure and recovery testing | A | Not started | — | Test matrix and FS scenarios planned. |
@@ -35,19 +35,23 @@ precondition, freeze and certification state is recorded here.
 
 | # | Precondition | Administrator decision | Evidence status | Gate disposition |
 |---|---|---|---|---|
-| P0-1 | Approved pre-freeze corrective tasks complete | **A-1 approved as administrator decision** 2026-12-17 (instruction "Approve all A0 to A5"). | **Unverified / open factual item.** Open PRs #1100/#1129 remain open; prior register items remain seeds; no inspection/report confirms the agreed pre-freeze correction set is complete. | **PENDING.** Requires factual confirmation/evidence. Residual-risk acceptance may document exposure but cannot substitute for evidence unless an explicit recorded gate-policy change authorises deferral and the revised gate is independently verified. Approval wording alone does not mark this checkbox complete. |
-| P0-2 | Operational notification delivery confirmed | **A-2 approved as administrator decision** 2026-12-17 (same instruction). | **Partial.** Provider/template/retry contracts merged (`NOTIFICATION-DELIVERY-VERIFICATION-20261216.md`), but no external-channel test artifact or live hand-off/inbox-placement evidence supplied. | **PENDING.** Run/record live external-channel evidence. Residual-risk acceptance may document exposure but cannot satisfy this evidence requirement unless an explicit recorded gate-policy change authorises deferral and the revised gate is independently verified. |
-| P0-3 | Simplified deployment workflow ready | **A-9 NOT APPROVED / not included in A0–A5 instruction.** | **Partial.** Deployment-readiness review recorded §3a; workflow/RCA/rollback/backup tooling exist; rollback/restore not exercised under ORP. | **PENDING.** Needs explicit A-9 acceptance, or an explicit recorded gate-policy change amending the requirement with independent verification of the revised gate; not covered by A-5 by implication. |
-| P0-4 | Production baseline established | No standalone approval requested; A-5 authorisation recorded. | **Partial.** Repository/GitHub baseline recorded §3; host/DB/WP/provider/runtime/backup fields remain `UNVERIFIED_HOST`/`UNVERIFIED_PROVIDER`. | **PENDING.** Requires recorded read-only host/runtime evidence, or an explicit recorded gate-policy change (independently verified) amending the requirement; risk acceptance alone cannot waive. |
-| P0-5 | Feature-development freeze active | **A-3 approved** 2026-12-17; freeze ACTIVE. | **Complete.** Freeze notice/exception log in §6. | **MET.** Freeze active; merge exceptions require explicit scoped log entry. |
+| P0-1 | Approved pre-freeze corrective tasks complete | **A-1 CONFIRMED 2026-12-17** — Administrator approved numbered proposal item 1 ("Approve 1-3 and 5"). | **Confirmed by Academy Administrator:** pre-freeze corrective set complete. Numbered proposal defined open PRs #1100/#1129 as remaining open under review/closure; merging during freeze requires explicit scoped logged exception (none granted). | **MET** on Administrator confirmation of proposal item 1; open PRs tracked under freeze. |
+| P0-2 | Operational notification delivery confirmed | **A-2 confirmed 2026-12-17:** live attestation ("A2 is live"), dated operator result ("17 December email WhatsApp and sms.ir checked and passed; Default academy email and number as recipient") and explicit observation clarification **"All three received"**. | **Dated sanitized operator observation recorded:** on 2026-12-17, email was observed in the **Inbox (not Spam)**, WhatsApp message was **received**, and SMS.ir message was **received**, all to default academy email/number recipients (contact values not recorded; no PII). This is a one-time operator-reported observation, not continuous verification; ongoing inbox-placement/delivery monitoring remains Phase 7/8. | **MET** on dated operator observation covering all three external channels. |
+| P0-3 | Simplified deployment workflow ready | **A-9 APPROVED 2026-12-17** — Administrator approved numbered proposal item 3 ("Approve 1-3 and 5"). | **Complete.** Proposal item 3 asked for explicit acceptance of deployment workflow after readiness review, noting residual risks (rollback/restore not exercised under ORP; older-build restore needs operator escalation). Review recorded §3a. | **MET.** |
+| P0-4 | Production baseline established | Dispatch authorised 2026-12-17 from exact main `b5bd4484`; diagnostics collected. **A-11 gate-policy amendment explicitly approved and scope extended by Administrator 2026-12-17** — Administrator initially replied "Accepting diagnostics baseline"; answered **"Yes — approve deferral"** to the named-fields question; and answered **"Yes — defer all six"** to the explicit follow-up list: (a) full active plugin/external dependency list, (b) remaining integration connectivity/approval state beyond tested email/WhatsApp/SMS.ir paths, (c) static-serving `.htaccess`/vhost/public-asset checks blocked by ORP-OPS-001, (d) full feature-flag/runtime-settings audit, (e) host cron/Pi/gateway service inventory, (f) full DNS records/SSL renewal automation. | **Baseline accepted and all listed remaining fields explicitly approved for deferral under A-11:** release diagnostic success (run 49982477241), Google OAuth success (run 49982486461), public HTTP/SSL/DNS checks; static-serving run 49982481802 failure ORP-OPS-001. All remaining fields explicitly listed §3b (named host fields + six categories) deferred to Phase 1/3/9 read-only collection via approved diagnostics and sanitized operator reports. Administrator mentioned SSH/Mac/GitHub availability; **this is not session permission to open an interactive production shell or read secrets** — sessions use approved read-only diagnostics/workflows and operator-provided sanitized evidence only (AGENTS.md §1/§3). | **MET under explicitly approved gate-policy amendment A-11 (named fields + six categories)**, subject to independent verification of revised gate. |
+| P0-5 | Feature-development freeze active | **A-3 approved** 2026-12-17; freeze ACTIVE. | **Complete.** Freeze notice/exception log in §6. | **MET.** |
 | P0-6 | `AGENTS.md` read/complied | — | **Complete.** AGENTS.md v3.2 read; session record. | **MET.** |
-| P0-7 | Isolated anonymised audit environment | **A-4 approved approach** 2026-12-17: read-only production by default + CI disposable MariaDB/WordPress stacks; no production data copy. | **Approach approved; environment not established as a persistent anonymised replica.** | **PENDING gate-policy decision.** Either establish the environment or record an explicit administrator gate-policy change accepting disposable-stack-only constraints and independently verify the revised gate submission; approval of approach alone or risk acceptance does not change the existing gate requirement. |
+| P0-7 | Isolated anonymised audit environment | **A-4 approved approach; A-10 gate-policy change APPROVED 2026-12-17** — Administrator approved numbered proposal item 5, whose text was: "either establish the isolated anonymised environment, or explicitly approve a gate-policy change accepting read-only production + CI disposable stacks for Phase 0/4 (this requires independent review of the revised gate)". | **Gate policy explicitly amended by Administrator (A-10):** read-only production + CI disposable stacks accepted for Phase 0/4 in place of persistent anonymised replica; no production data copy; Phase 4 tests needing production-representative data still require separate environment approval/anonymisation evidence. | **MET under approved gate-policy change A-10**, subject to independent verification of revised gate. |
 
-**Gate summary:** administrator approvals A-0..A-5 are recorded separately from technical verification.
-As of 2026-12-17 the Phase 0 gate remains **IN PROGRESS**, not passed; independent reviewer
-verification of a completed gate submission has not occurred.
+**Gate summary:** P0-1, P0-2 (dated operator result), P0-3, P0-5, P0-6, P0-7 (under approved
+A-10 gate-policy change) and P0-4 (under approved A-11 gate-policy amendment accepting diagnostics
+baseline and deferring remaining host fields to Phase 1/3/9) are recorded MET. The earlier
+"evidence complete" claim was corrected after first independent verification returned **not
+verified** (`2e47989c`) due P0-2/P0-4; those two gaps are now addressed by the dated operator
+result and A-11. The revised gate submission is submitted for independent verification; Phase 0
+is NOT recorded PASSED and Phase 1 does not start until that verification verdict is recorded.
 
-## 3. Verified production baseline (repository/GitHub evidence only)
+## 3. Verified production baseline (repository/GitHub + read-only diagnostics)
 
 | Field | Recorded value | Source / date | Verification |
 |---|---|---|---|
@@ -65,11 +69,33 @@ verification of a completed gate submission has not occurred.
 | Backup tooling | Nightly rollback-point + operator-only restore scripts and install workflow exist in repo | `docs/BACKUP-ROLLBACK-RUNBOOK.md` | Existence verified; latest host backup point and restore rehearsal not independently verified in this session |
 | Branch protections | Ruleset `Protect main` requires 6 checks on strict up-to-date head; `production` environment is restricted to `main` and environment admin bypass is disabled. The ruleset separately retains an emergency administrator bypass per `AGENTS.md` (not part of the normal path). | GitHub API for environment/ruleset checks + AGENTS.md | Environment/check rules verified at baseline; emergency bypass use prohibited outside incident recovery and must be recorded |
 
-**Not yet verified (P0-4 outstanding):** live WordPress/PHP/MariaDB versions, active plugin list,
-PHP worker/server/hosting configuration, SSL/DNS status, scheduled jobs and worker heartbeats,
-provider connectivity (Stripe/Google/Meta/SMS.ir/email/storage), feature flags/runtime settings,
-live backup freshness/offsite status, storage capacity and logs. These must be gathered with
-read-only evidence and no credential values or personal data.
+**Live production baseline established 2026-12-17 via read-only diagnostics (runs 49982477241,
+49982486461, 49982481802; dispatched from main `b5bd4484`):**
+
+| Field | Verified value | Source / limitation |
+|---|---|---|
+| Live deployed build identity | `main-d06aa46dff2a`; plugin version `0.1.0`; plugin active; maintenance inactive | Release diagnostic run 49982477241 (`RELEASE_DIAGNOSTIC`) |
+| Live WordPress / PHP / schema | WordPress `7.2`; **production-host WP-CLI PHP `8.1.34`** (web PHP/FPM version NOT measured); schema `66`; `completed_052=true` | Release diagnostic run 49982477241; diagnostic executes via WP-CLI (`PHP_VERSION` of CLI process). Web-serving PHP version unverified; runtime/version/security risk remains ORP-INFRA-001 |
+| Runtime settings/cron | `DISABLE_WP_CRON` false; `dzn_google_meet_classroom_worker` scheduled (`dzn_five_minutes`, next 2026-12-17 05:18:49 UTC), `dzn_post_intro_activation_dispatch`, `dzn_lesson_reschedule_dispatch`, `dzn_lesson_completion_automation_dispatch`, `dzn_google_calendar_projection_dispatch` scheduled; `projection_worker_ready=true` | Release diagnostic run 49982477241 |
+| Provider configuration (presence/state only) | Google OAuth configured; Meet organizer OAuth `connection_state=connected`, `credential_state=active`, `credential_expiration=valid`, no failure code; Stripe account `mode=live` active/enabled and `mode=test` disabled, `secret_present=true`, `webhook_present=true`, `test_environment_allowed=false`, `test_activation_allowed=false` | Release diagnostic run 49982477241 + OAuth diagnostic run 49982486461; no secret values printed |
+| Google OAuth diagnostic | `settings_ready=true`, `transport_configured=true`, `provider_reachability=oauth_configuration_and_google_reachable`; `integration_connections`/`integration_oauth_authorizations` counts empty in that diagnostic (Meet workspace connection confirmed separately above) | Run 49982486461 |
+| Operational state signals (sanitised counts, no PII) | Post-intro activation jobs grouped by state: completed 5, failed 3 (`meet_calendar_conference_mismatch`, oldest 2026-11-21, newest 2026-12-11); bounded recent-job sample shows failed id 6 and id 7 with `checkpoint=paid` (the third failed job's checkpoint is NOT identified in the output); calendar jobs completed 14, failed 1 (`meet_calendar_conference_mismatch`, 2026-12-12); notifications sent 39 / cancelled 65 / failed 13; preparation states activated 7, checkout_pending 4, exception 3, expired 1, prepared 6; canonical lessons authorised 64, completed 14; attendance conflicts 0; payability pending 0; two-instalment offers accepted 4/issued 3/superseded 6; settlements 8; instalment policy active v5 (weeks, configured) | Release diagnostic run 49982477241; aggregate/sample counts do NOT link errors to individual jobs or prove entitlement discrepancies; ORP-ENR-001/Phase 3/8 reconciliation — counts alone do not establish health |
+| Public HTTP/SSL/DNS | `https://delnavazan.com/` HTTP/2 200 (Cloudflare front, LiteSpeed origin); TLS cert Let's Encrypt CN=delnavazan.com valid 2026-11-26 → 2027-02-24; A records Cloudflare `172.67.162.68` and `104.21.73.116` | Public read-only checks `curl -I`, `openssl s_client`, `dig` 2026-12-17T05:18Z |
+| Host path/theme metadata | WP root/home/theme directories real and not symlinks; theme CSS/JS files present with recorded SHA-256; `.htaccess` exists mode 644 | Partial output from run 49982481802 before diagnostic tool failed (ORP-OPS-001); HTTP asset checks not reached |
+| Notification operator result | 2026-12-17: email observed in Inbox (not Spam), WhatsApp received, SMS.ir received; default academy email/number used as recipient (values not recorded); explicit observation confirmation "All three received" | Administrator-supplied sanitized one-time operator observation; no recipient details recorded; ongoing Phase 7/8 delivery/inbox monitoring continues |
+
+**Remaining unverified host/runtime areas after diagnostics — all explicitly deferred under approved A-11 (named host fields + six confirmed categories) to Phase 1/3/9 read-only collection; not Phase 0 gate blockers:**
+**web-serving PHP/FPM version**, full active plugin/version list/external dependencies, PHP
+extensions/worker count/limits/FPM configuration, MariaDB server version and health, disk/storage/
+capacity, host PHP error logs, ongoing per-provider notification placement/monitoring (one-time
+operator observation recorded §3/§7; Phase 7/8 ongoing), Meta WhatsApp/SMS.ir/email/storage live
+connectivity/approval state beyond tested channels, backup point freshness/offsite/rclone/restore
+status, full DNS record set/Cloudflare config and SSL renewal automation, static `.htaccess`/vhost/
+rewrite and public asset HTTP results blocked by ORP-OPS-001, full feature-flag/runtime-settings
+audit, and host cron/Pi/gateway service inventory. **Access boundary:** Administrator noted
+SSH/Mac/GitHub availability, but sessions do not open interactive production shells, access
+deployment secrets or write production; collect via approved read-only diagnostics/workflows and
+sanitized operator reports. No secrets, tokens, credential values or personal data were recorded.
 
 ### 3a. Deployment-readiness review (P0-3, recorded 2026-12-17)
 
@@ -86,9 +112,22 @@ guarded retries after failures.
 **Conclusion:** review finds no blocking technical deficiency in the documented deployment workflow
 for Stage A, subject to documented residual risks: the canonical workflow can only deploy exact
 current `origin/main` (older-build restore pairing requires operator escalation per DR plan),
-rollback/restore have not yet been exercised under ORP, and host/provider state remains unverified.
-Those risks stay in `07-RISK-REGISTER.md` and Phase 9 evidence. **Administrator acceptance (A-9)
-is not recorded by the "Approve all A0 to A5" instruction and remains open.**
+rollback/restore have not yet been exercised under ORP, and host/provider state remains partially
+unverified as listed §3b. Those risks stay in `07-RISK-REGISTER.md` and Phase 9 evidence.
+**Administrator acceptance A-9 was explicitly recorded 2026-12-17** ("Approve 1-3 and 5", item 3)
+with the residual risks above acknowledged.
+
+### 3b. Read-only diagnostic runs dispatched for P0-4 (2026-12-17)
+
+Dispatched from exact `origin/main` `b5bd44848a3a5c25cd6e7f2f57ebe0ed3296f096`; no production
+write, charge, notification or mutation; logs were reviewed and sanitised (no secrets printed by
+the tooling; GitHub masks host/path identifiers).
+
+| Run | Workflow | Result | Evidence / limitation |
+|---|---|---|---|
+| 49982477241 | `diagnose-production-release.yml` | **success** (artifact `production-release-diagnostic-b5bd...`) | Live build/schema/WP/PHP/plugin/cron/provider-state/operational-counts baseline recorded in §3 table. Script performs SELECT/read operations only. |
+| 49982486461 | `diagnose-production-google-oauth.yml` | **success** | Settings/transport configured; Google reachable via provider test runner; no secret/credential values in output. |
+| 49982481802 | `diagnose-production-static-serving.yml` | **failure** | Diagnostic tool defect ORP-OPS-001: `awk` regex unmatched `(` aborted `.htaccess` rule extraction after partial metadata; `.htaccess`, vhost and HTTP asset checks unverified. No production mutation. |
 
 ## 4. Programme deliverables status
 
@@ -96,13 +135,13 @@ is not recorded by the "Approve all A0 to A5" instruction and remains open.**
 |---|---|---|
 | `00-PROGRAMME-CHARTER.md` | Drafted | Pending independent review and administrator approval |
 | `01-MASTER-EXECUTION-PLAN.md` | Drafted | Phase plan and gates defined |
-| `02-PLATFORM-INVENTORY.md` | Initial (Phase 1 not started) | Repo-level starting inventory; host/complete entry points outstanding |
+| `02-PLATFORM-INVENTORY.md` | Initial + candidate scan | Live baseline recorded; Phase 1 exhaustive entry-point/dependency inventory queued after gate verification |
 | `03-ARCHITECTURE-MAP.md` | Initial (Phase 1 not started) | High-level verified structure; full dependency map outstanding |
 | `04-BUSINESS-RULES.md` | Draft working rules | Requires Phase 2 audit and approval; ambiguities escalated |
 | `05-WORKFLOW-CATALOGUE.md` | Draft outline | All 13 families listed; detailed state machines to be verified |
 | `06-BUSINESS-INVARIANTS.md` | Draft invariants | 12 required plus supporting; executable checks pending |
 | `07-RISK-REGISTER.md` | Initial | Programme and known technical risks registered |
-| `08-AUDIT-FINDINGS.md` | Register ready | Inherited seeds from prior register; no new ORP audit findings yet |
+| `08-AUDIT-FINDINGS.md` | Register operational | Inherited seeds plus ORP-OPS-001 (P3 confirmed), ORP-INFRA-001 (P2 potential), ORP-ENR-001 (P1 potential) recorded from Phase 0 diagnostics |
 | `09-TEST-TRACEABILITY-MATRIX.md` | Framework ready | FS-01..FS-15 mandatory scenarios mapped to planned tests |
 | `10-REMEDIATION-REGISTER.md` | Empty process register | Awaiting approved Stage A findings |
 | `11-RESILIENCE-ARCHITECTURE.md` | Target design | Proposed architecture, not yet implemented |
@@ -145,38 +184,85 @@ Every exception must be recorded in this log before or with the change.
 | # | Decision / evidence needed | Raised | Status |
 |---|---|---|---|
 | A-0 | Approve Stage A scope and preparatory Phase 0 mobilisation/evidence gathering. | 2026-12-17 | **APPROVED 2026-12-17** — Academy Administrator instruction "Approve all A0 to A5" (scope decision recorded) |
-| A-1 | Confirm approved pre-freeze corrective tasks are complete (P0-1), including disposition of open PRs #1100/#1129 and prior register open items. | 2026-12-17 | **ADMINISTRATOR APPROVAL RECORDED 2026-12-17** as a decision; factual completion/evidence status NOT independently established (no specific confirmation or artifact beyond the approval instruction). P0-1 remains PENDING. |
-| A-2 | Confirm live notification delivery via external-channel test (P0-2) with hand-off and inbox placement evidence. | 2026-12-17 | **ADMINISTRATOR APPROVAL RECORDED 2026-12-17** as a decision; no external-channel test or live hand-off/inbox-placement artifact supplied. P0-2 remains PENDING (live evidence needed; risk acceptance documents exposure only and cannot substitute unless an explicit recorded gate-policy change defers the requirement and the revised gate is independently verified). |
+| A-1 | Confirm approved pre-freeze corrective tasks are complete (P0-1), including disposition of open PRs #1100/#1129 and prior register open items. | 2026-12-17 | **CONFIRMED 2026-12-17** — Administrator approved numbered proposal item 1 ("Approve 1-3 and 5"): pre-freeze corrective set complete; #1100/#1129 remain open under non-mutating review/closure; merging during freeze requires explicit scoped logged exception (none granted). P0-1 MET. |
+| A-2 | Confirm live notification delivery via external-channel test (P0-2) with hand-off and inbox placement evidence. | 2026-12-17 | **CONFIRMED RECEIVED 2026-12-17 — P0-2 MET.** Administrator live attestation "A2 is live", dated operator result **"17 December email WhatsApp and sms.ir checked and passed / Default academy email and number as recipient"**, and explicit observation **"All three received"** (email Inbox not Spam; WhatsApp received; SMS.ir received). No contact values/PII recorded; one-time observation distinguished from ongoing Phase 7/8 monitoring. |
 | A-3 | Activate the formal feature-development freeze (P0-5) with exceptions and effective date. | 2026-12-17 | **APPROVED 2026-12-17** — freeze ACTIVE per §6 |
-| A-4 | Approve isolated audit environment/data anonymisation and access approach (P0-7), or approve disposable-stack-only constraints for Phase 4 where production-like state is needed. | 2026-12-17 | **APPROVED 2026-12-17** — read-only production + CI disposable-stack approach approved; does not by itself establish an anonymised environment or amend the existing gate requirement. |
-| A-5 | Final Phase 0 gate decision: authorise Stage A commencement after reviewing P0-1..P0-7 evidence and gate review. | 2026-12-17 | **ADMINISTRATOR AUTHORISATION RECORDED 2026-12-17** — approval recorded, but Phase 0 gate remains **PENDING** until missing gate evidence/decisions are satisfied and gate submission independently verified. This record does not turn approval into a passed gate. |
-| A-9 | Complete ORP deployment-readiness review and accept the simplified deployment workflow (P0-3). | 2026-12-17 | **NOT APPROVED / NOT INCLUDED** in "Approve all A0 to A5". Review recorded §3a; explicit acceptance or gate-policy change still needed. |
+| A-4 | Approve isolated audit environment/data anonymisation and access approach (P0-7), or approve disposable-stack-only constraints for Phase 4 where production-like state is needed. | 2026-12-17 | **APPROVED 2026-12-17** — read-only production + CI disposable-stack approach approved; P0-7 gate policy explicitly amended by A-10 (see quoted item 5). |
+| A-5 | Final Phase 0 gate decision: authorise Stage A commencement after reviewing P0-1..P0-7 evidence and gate review. | 2026-12-17 | **AUTHORISED 2026-12-17; current packet awaiting independent verification.** P0-1/P0-2/P0-3/P0-5/P0-6 MET with recorded evidence/operator observation; P0-7 MET under A-10; P0-4 MET under A-11 with named host fields and six additional categories explicitly deferred to Phase 1/3/9 read-only collection. Prior "not verified" reviewer outcomes on `2e47989c` and `c76653ef`/`8d3a587a` are retained in the history below as resolved corrections, not current evidence gaps. Phase 0 not PASSED yet; Phase 1 queued pending verified verdict on this revised packet. |
+| A-9 | Complete ORP deployment-readiness review and accept the simplified deployment workflow (P0-3). | 2026-12-17 | **APPROVED 2026-12-17** — Administrator approved numbered proposal item 3 ("Approve 1-3 and 5"): explicit deployment workflow acceptance after ORP review, including residual risks (rollback/restore not exercised under ORP; older-build restore needs operator escalation). P0-3 MET. |
+| A-10 | Approve explicit gate-policy change for P0-7: accept read-only production + CI disposable-stack constraints in place of a persistent anonymised replica for Phase 0/4 (production-representative data tests still need separate approval). | 2026-12-17 | **APPROVED 2026-12-17** — Administrator approved numbered proposal item 5 whose quoted text explicitly proposed a **gate-policy change** accepting this approach ("either establish the isolated anonymised environment, or explicitly approve a gate-policy change accepting read-only production + CI disposable stacks for Phase 0/4 (this requires independent review of the revised gate)"). P0-7 MET under A-10; Phase 4 production-representative data use still requires separate approval; revised gate still requires independent verification. |
+| A-11 | Approve explicit P0-4 gate-policy amendment: accept recorded diagnostics baseline and defer remaining unverified host fields to Phase 1/3/9 read-only collection. | 2026-12-17 | **APPROVED 2026-12-17, scope extended 2026-12-17.** Named host fields (web PHP/FPM, workers/extensions/limits, MariaDB version/health, disk/storage, host logs, backups/offsite/restore) explicitly deferred via Administrator confirmations **"Yes — approve deferral"** to the quoted question. Six additional categories explicitly deferred via **"Yes — defer all six"** to: (a) full active plugin/external dependency list, (b) remaining integration connectivity/approval state beyond tested email/WhatsApp/SMS.ir, (c) static-serving `.htaccess`/vhost/public-asset checks blocked by ORP-OPS-001, (d) full feature-flag/runtime-settings audit, (e) host cron/Pi/gateway service inventory, (f) full DNS records/SSL renewal automation. **Access boundary:** SSH/Mac/GitHub mention is not new session permission for interactive production shell/secrets; sessions use approved read-only diagnostics/workflows and sanitized operator reports only. Revised gate requires independent verification. |
 | A-6 | Baseline candidate business rules with policy ambiguities (Phase 2). | 2026-12-17 | Deferred to Phase 2 |
 | A-7 | Approve consolidated Stage A findings before general Stage B remediation. | 2026-12-17 | Deferred to Phase 5 |
 | A-8 | Approve final certification and residual risks. | 2026-12-17 | Deferred to Phase 10 |
 
-**Approval evidence:** Academy Administrator (Hamed) instruction **"Approve all A0 to A5"** on
-2026-12-17, recorded by OpenCode session `ses_474DAC02-15F3-487C-B1F2-FDCAE2CA9112`. This records
-administrator decisions only. It does not establish that the A-1/A-2 factual tests occurred, does
-not establish A-9 acceptance, does not change Phase 0 gate criteria by implication, and does not
-substitute for independent gate verification. Those items remain open/pending exactly as recorded
-in §2.
+**Approval evidence (with sanitized numbered proposal text):** Academy Administrator (Hamed)
+instructions on 2026-12-17, recorded by OpenCode session
+`ses_474DAC02-15F3-487C-B1F2-FDCAE2CA9112`:
+1. **"Approve all A0 to A5"** — decisions A-0..A-5 recorded (subject to later factual confirmations).
+2. The sanitized numbered proposal put to the Administrator was:
+   1. "A-1 factual confirmation: confirm the pre-freeze corrective set is complete and how you want open PRs #1100 and #1129 disposed. They can remain open under review or be closed; merging them during the freeze needs an explicit scoped logged exception."
+   2. "A-2 live notification evidence: confirm the result of the external-channel test (provider hand-off and mailbox/Spam placement), or provide/authorise an operator test artifact."
+   3. "A-9 deployment acceptance: explicitly accept the simplified deployment workflow after the ORP readiness review (residual risks: rollback/restore not exercised under ORP; older-build restore needs operator escalation)."
+   4. "P0-4 host/runtime baseline: approve/arrange read-only collection of host/runtime/provider/backup state (no secrets or PII), or tell me to dispatch the existing read-only diagnostics from main."
+   5. "P0-7 environment decision: either establish the isolated anonymised environment, or explicitly approve a gate-policy change accepting read-only production + CI disposable stacks for Phase 0/4 (this requires independent review of the revised gate)."
+   6. "Then the independent reviewer verifies the completed Phase 0 gate submission."
+3. The Administrator replied: **"Approve 1-3 and 5 / A2 is live / Dispatch diagnostic 4 and start the phase 1 please"**.
+   - Item 1 → A-1 confirmed; open PRs remain open under non-mutating review; no freeze merge exception granted.
+   - Item 2 → live attestation **"A2 is live"** recorded, but channel/hand-off/mailbox test evidence still absent → P0-2 PENDING.
+   - Item 3 → A-9 explicit acceptance → P0-3 MET.
+   - Item 4 → dispatch authorised (not acceptance of incomplete results) → read-only diagnostics run §3b; P0-4 remains PARTIAL/PENDING on listed gaps.
+   - Item 5 → A-10 explicit gate-policy change approved → P0-7 MET under amended policy, still subject to independent verification of revised gate.
+4. On 2026-12-17 the Administrator also supplied the operator result and P0-4 acceptance:
+   **"17 December email WhatsApp and sms.ir checked and passed / Default academy email and number as
+   recipient / P0-4 you should be able to access that through available tools such as SSH and Mac
+   and GitHub / Accepting diagnostics baseline"**. In answer to the sanitized A-11 deferral
+   question ("Do you explicitly approve the P0-4 gate-policy amendment deferring the remaining
+   unverified host fields (web PHP/FPM version, PHP workers/extensions/limits, MariaDB version/
+   health, disk/storage, host logs, backup freshness/offsite/restore) to Phase 1/3/9 read-only
+   collection, while accepting the recorded read-only diagnostics baseline as Phase 0 P0-4
+   evidence?"), the Administrator explicitly answered **"Yes — approve deferral"**. On the same
+   date, clarifying the A-2 observation, the Administrator answered **"All three received"** —
+   email observed in Inbox (not Spam), WhatsApp received, SMS.ir received, using default academy
+   email/number recipients (contact values not recorded). One-time operator observation is
+   recorded separately from ongoing Phase 7/8 monitoring; SSH mention does not grant sessions an
+   interactive production shell.
+5. On the same date, to confirm the full scope of A-11 after reviewer feedback, the Administrator
+   was asked: "Do you also explicitly defer these remaining unverified Phase 0 baseline items to
+   read-only collection in Phase 1/3/9: (a) full active plugin/external dependency list, (b)
+   remaining integration connectivity/approval state beyond the tested email/WhatsApp/SMS.ir
+   paths, (c) static-serving .htaccess/vhost/public asset checks blocked by the ORP-OPS-001 tool
+   bug, (d) full feature-flag/runtime-settings audit, (e) host cron/Pi/gateway service inventory,
+   and (f) full DNS records/SSL renewal automation (basic HTTPS/DNS/cert check already recorded)?"
+   The Administrator answered **"Yes — defer all six"**. A-11 scope now explicitly covers the
+   named host fields plus all six categories.
+6. Gate evidence is kept separate from risk acceptance and from policy amendments. Prior reviewer
+   outcomes (`2e47989c` not verified; later corrections requested for A-11 scope/channel
+   observations) are retained as history and addressed by the quoted confirmations. The revised
+   gate is resubmitted for independent verification. Phase 0 stays IN PROGRESS; Phase 1 does not
+   start until the revised gate is independently verified.
 
 ## 8. Next actions
 
-1. Close Phase 0 gate evidence/decisions: obtain/record A-1 factual confirmation/evidence, A-2
-   live external-channel artifact/evidence, A-9 deployment acceptance, and P0-4 read-only
-   host/runtime/provider/backup evidence (no secrets, no personal data). Keep factual evidence,
-   residual-risk acceptance and changes to gate requirements separate: risk acceptance documents
-   exposure but does **not** satisfy a precondition unless an explicit recorded gate-policy change
-   amends the requirement and the revised gate is independently verified. If the disposable-stack-
-   only approach is intended to satisfy P0-7, record that explicit gate-policy decision; otherwise
-   establish the approved isolated environment.
-2. Submit completed Phase 0 gate evidence for independent reviewer verification; only after that
-   verification and recorded gate disposition may Phase 1 start.
-3. Then proceed with Phase 1 exhaustive entry-point/dependency inventory and host legacy evidence;
-   prepare Phase 1 gate submission for independent verification.
-4. Continue Stage A autonomously once the relevant gate passes; escalate policy ambiguities,
+1. Independent reviewer verifies the revised Phase 0 gate submission: P0-1/P0-2/P0-3/P0-5/P0-6 MET,
+   P0-7 under A-10, P0-4 under A-11 (baseline accepted; remaining fields deferred Phase 1/3/9);
+   numbered proposal quoted, dated operator result recorded, diagnostics/findings wording corrected.
+   Only after verified approval record Phase 0 **PASSED** and start Phase 1.
+2. **Phase 1 start (immediately after gate verification):** complete exhaustive entry-point
+   inventory (REST routes, admin-post handlers, webhooks, shortcodes, cron events, WP-CLI commands,
+   workers, admin commands) with auth, inputs/outputs, side effects, dependencies, error handling,
+   tests; verify dependency map and single authoritative owner per operation; document
+   legacy/duplicate usage evidence.
+3. Collect deferred baseline fields read-only during Phase 1/3/9 via **approved read-only
+   diagnostics/workflows and sanitized operator reports** (Administrator noted SSH/Mac/GitHub
+   availability, but sessions do not open interactive production shells, access deployment secrets
+   or write production; operator handles direct host access): web PHP/FPM version, worker limits/
+   extensions, MariaDB version/health, disk/storage, logs, backup freshness/offsite/restore, static
+   serving rules/HTTP assets after ORP-OPS-001 tool fix.
+4. Triage findings ORP-OPS-001 (static diagnostic tool defect), ORP-INFRA-001 (production-host
+   WP-CLI PHP 8.1.34 vs PHP 8.3 CI/local; web PHP unverified) and ORP-ENR-001 (failed activation
+   jobs needing reconciliation) in Phase 3/4/8; remediation only through approved Stage B process.
+5. Continue Stage A autonomously once the relevant gate passes; escalate policy ambiguities,
    material risks, destructive operations or required approvals per programme charter.
 
 ## 9. Change log
@@ -185,3 +271,6 @@ in §2.
 |---|---|---|
 | 2026-12-17 | Programme established; baseline recorded; Phase 0 documents and registers drafted. | OpenCode (session `ses_474DAC02-15F3-487C-B1F2-FDCAE2CA9112`) |
 | 2026-12-17 | Administrator decisions A-0..A-5 recorded; feature freeze ACTIVE; Phase 0 gate remains PENDING pending evidence/decisions and independent verification. | OpenCode recording Academy Administrator approval |
+| 2026-12-17 | Administrator confirmed items 1/3/5, stated A-2 live, authorised diagnostics and Phase 1; diagnostics run (success/failure ORP-OPS-001). Reviewer returned Phase 0 **not verified** on `2e47989c`; corrected record: P0-2 and P0-4 remain PENDING, P0-1/P0-3/P0-5/P0-6/P0-7(A-10) MET, numbered proposal quoted, diagnostics/findings wording corrected. | OpenCode recording approvals, diagnostic evidence and reviewer verdict |
+| 2026-12-17 | Administrator supplied dated operator result (email/WhatsApp/SMS.ir passed 17 Dec, default academy contacts), clarified "All three received" (email Inbox not Spam, WhatsApp received, SMS.ir received), and explicitly approved "Yes — approve deferral" for P0-4 gate-policy amendment A-11 accepting diagnostics baseline with remaining fields deferred to Phase 1/3/9; SSH boundary clarified (no session interactive shell); P0-2/P0-4 recorded MET under observation/A-11; revised gate resubmitted for independent verification. | OpenCode recording Administrator evidence/approval |
+| 2026-12-17 | A-11 scope explicitly extended by Administrator **"Yes — defer all six"** for plugin/dependency inventory, remaining integrations, static-serving checks, feature-flag audit, host cron/Pi/gateway inventory and full DNS/SSL-renewal automation; A-5 current-state row corrected; gate packet resubmitted for independent verification. | OpenCode recording Administrator deferral confirmation |

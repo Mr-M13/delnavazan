@@ -2,7 +2,7 @@
 
 **Programme:** Delnavazan Comprehensive Platform Audit & Operational Resilience Programme
 **Identifier:** DZN-ORP-001
-**Status:** Phase 0 gate evidence complete — awaiting independent verification; A-0..A-5/A-9/A-10 recorded; freeze ACTIVE; Phase 1 queued
+**Status:** Pending commencement — Phase 0 in progress; A-0..A-5/A-9/A-10 recorded; P0-2/P0-4 evidence gaps open; freeze ACTIVE; Phase 1 queued
 **Charter date:** 2026-12-17
 **Execution authority:** OpenCode (sole execution agent)
 **Assurance authority:** Independent native `reviewer` subagent (GPT-6.2 Sol), read-only
@@ -66,26 +66,28 @@ authorisation.
 ## 4. Preconditions to commencement
 
 The Academy Administrator recorded decisions A-0..A-5 on 2026-12-17 ("Approve all A0 to A5"), then
-confirmed items 1–3 and 5, stated **"A2 is live"**, and authorised dispatch of read-only diagnostic
-4 ("Approve 1-3 and 5 / A2 is live / Dispatch diagnostic 4 and start the phase 1 please"). All
-Phase 0 precondition evidence is now recorded; the revised gate submission is **awaiting
-independent reviewer verification** before Phase 0 is recorded PASSED and Phase 1 starts.
-Authoritative current detail is `PROGRAMME-STATUS.md` §2, §3b, §6–§8; summary:
+approved numbered proposal items 1, 3 and 5, stated **"A2 is live"**, and authorised dispatch of
+read-only diagnostic 4 ("Approve 1-3 and 5 / A2 is live / Dispatch diagnostic 4 and start the phase
+1 please"). The numbered proposal and evidence mapping are quoted in `PROGRAMME-STATUS.md` §7.
+**Phase 0 gate is NOT verified:** independent reviewer verification returned not verified on the
+first submission because P0-2 live attestation lacks the required dated channel/hand-off/mailbox
+operator result and P0-4 baseline remains partial (web PHP/FPM, workers, MariaDB version, disk,
+logs, backups etc.). Authoritative detail: `PROGRAMME-STATUS.md` §2, §3b, §6–§8; summary:
 
 | # | Precondition | Position | Basis / limitation |
 |---|---|---|---|
-| P0-1 | Approved pre-freeze corrective tasks complete | **MET** | A-1 factual confirmation recorded 2026-12-17; #1100/#1129 remain open under non-mutating review; merging needs explicit freeze exception. |
-| P0-2 | Operational notification delivery confirmed | **MET** | A-2 live confirmed by Administrator ("A2 is live"); provider contracts merged. Ongoing monitoring/inbox placement remains Phase 7/8. |
-| P0-3 | Simplified deployment workflow ready | **MET** | Readiness review §3a; A-9 explicitly approved 2026-12-17; rollback/restore rehearsal residual risk carried Phase 9. |
-| P0-4 | Production baseline established | **MET with limitations** | Read-only diagnostics runs 49982477241/49982486461/49982481802 + public checks recorded §3b; remaining unverified host fields carried Phase 1/3/9. |
+| P0-1 | Approved pre-freeze corrective tasks complete | **MET** | A-1 confirmed via numbered proposal item 1; #1100/#1129 remain open under non-mutating review; merging needs explicit freeze exception. |
+| P0-2 | Operational notification delivery confirmed | **PENDING** | Administrator live attestation "A2 is live" recorded, but no dated operator result naming tested channel, hand-off or mailbox/inbox outcome; evidence or gate-policy deferral required. |
+| P0-3 | Simplified deployment workflow ready | **MET** | Readiness review §3a; A-9 explicitly approved via item 3; rollback/restore rehearsal residual risk carried Phase 9. |
+| P0-4 | Production baseline established | **PARTIAL / PENDING** | Read-only diagnostics runs 49982477241/49982486461/49982481802 + public checks recorded §3b; web PHP/FPM, workers/limits/extensions, MariaDB version, disk, logs, backups/offsite/restore etc. remain unverified; evidence or explicit gate-policy deferral required. |
 | P0-5 | Formal feature-development freeze active | **MET** | Freeze ACTIVE from 2026-12-17; notice/exceptions in tracker §6. |
 | P0-6 | `AGENTS.md` read and governance applied | **MET** | AGENTS.md v3.2 read and acknowledged. |
-| P0-7 | Isolated audit environment | **MET under approved gate-policy change A-10** | Explicit policy amendment 2026-12-17 accepting read-only production + CI disposable stacks for Phase 0/4; Phase 4 production-representative data still needs separate approval. |
+| P0-7 | Isolated audit environment | **MET under approved gate-policy change A-10** | Numbered proposal item 5 explicitly proposed gate-policy change accepting read-only production + CI disposable stacks for Phase 0/4; Administrator approved item 5. Phase 4 production-representative data still needs separate approval; revised gate requires independent verification. |
 
 Failure-injection, concurrency and restore tests stay within disposable stacks unless a separately
 approved isolated environment exists; no destructive/exfiltration/live-charge/live-notification
 testing against production is authorised. Gate evidence is independent of risk acceptance; final
-gate pass awaits independent verification of the revised submission.
+gate pass awaits resolution of P0-2/P0-4 and independent verification of the revised submission.
 
 ## 5. Governance and responsibilities
 

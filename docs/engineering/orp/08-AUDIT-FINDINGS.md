@@ -73,48 +73,53 @@ authorised.
 | ID | Title | Subsystem | Classification | Severity | Status | Owner | Linked rules/invariants |
 |---|---|---|---|---|---|---|---|
 | ORP-OPS-001 | Static-serving diagnostic aborts on `.htaccess` awk regex error | Operations tooling / deployment diagnostics | CONFIRMED_DEFECT | P3 | OPEN | Execution Lead | ORP acceptance infra/deployment evidence; diagnostic contract test |
-| ORP-INFRA-001 | Production runs PHP 8.1.34 while repository/CI pin PHP 8.3.35; PHP 8.1 is past upstream security support | Infrastructure / runtime compatibility | POTENTIAL_RISK | P2 | OPEN | Execution Lead | Security/maintainability; Phase 3/9 compatibility and upgrade path |
-| ORP-ENR-001 | Three paid-checkpoint post-intro activation jobs failed with `meet_calendar_conference_mismatch`; related exception/failed-notification signals need financial/entitlement reconciliation | Enrolment / finance recovery | POTENTIAL_RISK | P1 | OPEN | Execution Lead | INV-002/INV-004/INV-005/INV-012/INV-030; FS-03/FS-09; Phase 3/8 |
+| ORP-INFRA-001 | Production-host WP-CLI runs PHP 8.1.34 while repository/CI pin PHP 8.3.35; PHP 8.1 is past upstream security support; web PHP/FPM version unverified | Infrastructure / runtime compatibility | POTENTIAL_RISK | P2 | OPEN | Execution Lead | Security/maintainability; Phase 3/9 compatibility and upgrade path |
+| ORP-ENR-001 | Failed post-intro activation jobs with `meet_calendar_conference_mismatch` include a bounded sample with `checkpoint=paid`; related exception/failed-notification aggregates need financial/entitlement reconciliation | Enrolment / finance recovery | POTENTIAL_RISK | P1 | OPEN | Execution Lead | INV-002/INV-004/INV-005/INV-012/INV-030; FS-03/FS-09; Phase 3/8 |
 
 ### 3.1 Finding details (initial evidence)
 
 **ORP-OPS-001 — Static-serving diagnostic tool defect (P3, confirmed)**
 - **Evidence:** run `49982481802` log: `awk: cmd. line:1: error: Unmatched ( or \(` while processing
   `deployment/qa/production-static-serving-diagnostic.sh` `.htaccess` rule extraction; workflow
-  exited 1 after partial path/theme metadata. Source: `deployment/qa/production-static-serving-diagnostic.sh`
-  awk pattern contains unescaped `(` inside alternation `|</` group.
+  exited 1 after partial path/theme metadata. Source: the awk ERE has an **unclosed group** in its
+  directive-matching pattern (missing closing `)`), not an unescaped literal `(`.
 - **Impact:** diagnostic cannot verify rewrite rules/vhost/public theme assets; P0-4 baseline static
   serving remains partially unverified. No production mutation.
-- **Proposed correction:** escape regex metacharacters or replace awk with a simpler field parser;
+- **Proposed correction:** close/repair the ERE group or replace awk with a simpler field parser;
   add regression assertion in the diagnostic contract test. Phase 6 remediation after Stage A
   approval (non-production tooling; could be justified as separate approved corrective if needed).
 - **Regression test required:** diagnostic script/contract test exercising a representative
   `.htaccess` containing rewrite/IfModule directives without awk error.
 
-**ORP-INFRA-001 — Production PHP version drift / unsupported PHP 8.1 (P2, potential risk)**
-- **Evidence:** release diagnostic run `49982477241` reports `php_version: 8.1.34`; `.tool-versions`
-  pins PHP `8.3`; local/CI PHP is `8.3.35`. PHP 8.1 reached end of upstream security support on
-  2025-12-31 (external release lifecycle fact — confirm current provider support/support policy
-  during Phase 3).
-- **Impact:** production may lack security patches and behaviour differs from tested PHP 8.3 CI;
-  identified extensions/performance/compatibility not yet audited. Not yet proven to cause a
-  production failure.
-- **Proposed correction:** Phase 3/9 audit production extensions/runtime needs, provider supported
-  PHP options and upgrade path to supported PHP 8.2/8.3+; test via CI/isolated stack and deploy
-  through canonical workflow with rollback plan. No direct host change.
+**ORP-INFRA-001 — Production-host WP-CLI PHP version drift / unsupported PHP 8.1 (P2, potential risk)**
+- **Evidence:** release diagnostic run `49982477241` executes via WP-CLI on the host and reports
+  `php_version: 8.1.34` — that is the **WP-CLI process PHP runtime**, not a measured web-serving PHP/FPM
+  version. `.tool-versions` pins PHP `8.3`; local/CI PHP is `8.3.35`. PHP 8.1 reached end of upstream
+  security support on 2025-12-31 (external lifecycle fact — confirm provider/current policy in Phase 3).
+- **Impact:** host tooling/CLI jobs use an unsupported PHP runtime and differ from tested PHP 8.3 CI;
+  **web-serving PHP/FPM version is unverified**, so no conclusion is drawn yet about web exposure or
+  upgrade path. Extensions/performance/compatibility not audited; not proven to cause a failure.
+- **Proposed correction:** Phase 3/9 audit both CLI and web PHP/FPM versions, extensions/runtime needs,
+  provider supported PHP options and upgrade path to supported PHP 8.2/8.3+; test via CI/isolated
+  stack and deploy through canonical workflow with rollback plan. No direct host change.
 - **Regression test required:** PHP version compatibility/runtime suite under target production
-  PHP after approved upgrade; job/extensions checklist.
+  PHP (both CLI and web/FPM) after approved upgrade; job/extensions checklist.
 
-**ORP-ENR-001 — Failed paid post-intro activation jobs need reconciliation (P1, potential risk)**
+**ORP-ENR-001 — Failed post-intro activation jobs need reconciliation (P1, potential risk)**
 - **Evidence:** read-only release diagnostic run `49982477241` reports post-intro activation jobs
-  completed `5`, failed `3` (`last_error_code=meet_calendar_conference_mismatch`, oldest
-  `2026-11-21 01:09:00`, newest `2026-12-11 16:15:56`); latest failed jobs id 6/7 (checkpoint
-  `paid`, attempt_count 1); preparation states include `exception: 3`, `checkout_pending: 4`,
-  `expired: 1`; reschedule calendar job failed `1`; notifications sent `39` / cancelled `65` /
-  failed `13`; canonical lessons authorised `64` / completed `14`. No personal data recorded.
+  grouped by state: completed `5`, failed `3` (`last_error_code=meet_calendar_conference_mismatch`,
+  oldest `2026-11-21 01:09:00`, newest `2026-12-11 16:15:56`). The bounded recent-job sample shows
+  failed id **6** and id **7** with `checkpoint=paid` and attempt_count 1; the **third failed job's
+  checkpoint is not identified** in the output. Separately, aggregate preparation states include
+  `exception: 3`, `checkout_pending: 4`, `expired: 1`; reschedule calendar job failed `1`;
+  notifications sent `39` / cancelled `65` / failed `13`; canonical lessons authorised `64` /
+  completed `14`. These aggregates are not linked to individual activation jobs. No personal data
+  recorded.
 - **Impact:** possible verified-payment students without completed Term/lesson activation or
-  unresolved recovery exceptions; financial/entitlement reconciliation must determine whether each
-  is already safely recovered/escalated or a live discrepancy. Do not assume records correct.
+  unresolved recovery exceptions (two known sampled paid checkpoints plus one failed job of unknown
+  checkpoint); financial/entitlement reconciliation must determine per job whether each is already
+  safely recovered/escalated or a live discrepancy. Do not link unrelated counts to a job or assume
+  records correct.
 - **Proposed investigation/correction:** authorised read-only inspection per affected job via
   `diagnose-post-intro-enrolment`/record diagnostics (no PII in docs), verify payment against
   authoritative Stripe/internal settlement and activation authority; confirm whether recovery/

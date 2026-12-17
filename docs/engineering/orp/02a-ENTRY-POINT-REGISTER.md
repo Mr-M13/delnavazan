@@ -1,6 +1,6 @@
 # DZN-ORP-001 — Entry-Point Register (Phase 1 working annex)
 **Status:** Phase 1 IN PROGRESS — automated extraction from `origin/main` `9d878785` (2026-12-17); not yet the complete verified Phase 1 gate inventory. Purpose, auth, inputs/outputs, side effects, dependencies, error handling and tests are to be completed per entry point in Phase 1.
-Validation of counts: 39 `register_rest_route` calls across 17 files; 113 unique `admin_post`/`admin_post_nopriv` `add_action` registrations across 30 files (one loop registers 5 cashbook actions, expanding to 117 distinct action names listed below); 42 `wp_schedule_event`/`wp_schedule_single_event` calls; 5 WP-CLI command roots; no `add_shortcode`/`register_block_type` occurrences found in `platform/src` or `theme` candidate scan. No secrets/credentials are recorded here.
+Validation of this working extraction: 39 direct `register_rest_route` calls across 17 files; **admin-post extraction is partial, not exhaustive** — the table below resolves literal hooks plus three known dynamic groups (cashbook 5, Configuration Centre 9, Research Name Suggestion 2) for **127 working resolved action names**, while source scan shows additional dynamic `admin_post_ . CONST` registrations in other controllers/portals that are not yet resolved; 42 `wp_schedule_event`/`wp_schedule_single_event` calls; 5 WP-CLI command roots; no `add_shortcode`/`register_block_type` occurrences found in `platform/src` or `theme` candidate scan. Do not treat these counts as a proven exhaustive total. No secrets/credentials or live command output are recorded here.
 
 ## 1. REST routes (`delnavazan-platform/v1` unless noted)
 | Controller / source | Endpoint(s) / registration | Auth/method notes / verification |
@@ -8,9 +8,9 @@ Validation of counts: 39 `register_rest_route` calls across 17 files; 113 unique
 | `Integrations/Configuration/ConfigurationRestController.php` | `/configuration/catalogue` GET; `/configuration/values` GET; `/configuration/validate` POST; `/configuration/draft` POST; `/configuration/publish` POST; `/configuration/history` GET; `/configuration/restore` POST; `/configuration/pricing` POST; `/configuration/notification` POST | Permission callbacks verified in source: VIEW for catalogue/values/history; MANAGE for validate/draft; PUBLISH for publish/restore/pricing/notification. Inputs/idempotency/side effects/tests still to map. |
 | `Portals/StudentCheckoutController.php` | `/student/checkout`; `/student/checkout-status`; `/student/commercial-checkout`; `/student/intro-checkout`; `/student/intro-checkout-status` | Methods/auth callbacks not yet verified in this extraction. |
 | `Portals/PortalPublicActionController.php` | `/portal/join` GET; `/portal/absence` GET; `/portal/absence/confirm` POST | All three register `permission_callback => __return_true` in source; handlers must enforce their own token/state controls — Phase 1/3 security mapping required. |
-| `Core/Application/Recording/RecordingServiceRestController.php` | `/recordings/playback`; `/recording-service/pull`; `/recording-service/callback`; `/recording-service/health`; `/recording-service/deletion-authorisation` | Namespace constant/auth/signature checks to verify in Phase 1/3. |
+| `Core/Application/Recording/RecordingServiceRestController.php` | `/recordings/playback` POST; `/recording-service/pull` POST; `/recording-service/callback` POST; `/recording-service/health` POST; `/recording-service/deletion-authorisation` POST | **Not all provider webhooks.** `/recordings/playback` requires logged-in user + REST nonce + rate limit; `/recording-service/*` are signed recorder-service operations verified with keyed envelope/signature (pull is command-claim polling, callback/health/deletion-authorisation are signed service calls). Source-verified trust boundary; detailed auth matrix still Phase 1/3. |
 | `Admin/Controller/PaymentExecutionController.php` | `/admin/payment-execution/checkout-reconcile`; `/admin/payment-execution/intro-payment-reconcile` | Admin auth/capability/idempotency to verify. |
-| `Integrations/GoogleWorkspace/MeetRecorderController.php` | `/meet/recorder/next`; `/meet/recorder/result` | Recorder auth/signature to verify. |
+| `Integrations/GoogleWorkspace/MeetRecorderController.php` | `/meet/recorder/next` GET; `/meet/recorder/result` POST | **Not provider webhooks.** Operator-owned recording companion: bearer-token authorization (`MeetRecorderQueue::token`, fail-closed when unconfigured), fixed-bucket rate limit 120/min; next polls pending classroom join, result submits joined/left/failed outcome. Source-verified. |
 | `Integrations/Payment/Stripe/StripeWebhookController.php` | `/payment-provider-events/(?P<provider>[a-z0-9_]{1,32})` and same with `/(?P<account>[A-Za-z0-9_-]{1,32})` | Stripe provider webhook endpoints; signature/replay checks to verify in source/Phase 3. |
 | `Integrations/WhatsAppGroups/MetaGroupsWebhookController.php` | `/provider-events/meta-groups` | Meta group lifecycle webhook; signature verification to confirm. |
 | `Integrations/Notifications/MetaWhatsAppWebhookController.php` | `/provider-events/meta` | Meta WhatsApp webhook endpoint; signature/replay to confirm. |
@@ -58,16 +58,15 @@ Source scan found **117** registered admin-post action hooks across 30 files (in
 | `Portals/TeacherBookingResponseController.php` | `admin_post_dzn_teacher_booking_response` |
 | `Portals/TeacherInvitationController.php` | `admin_post_dzn_teacher_invitation_claim`, `admin_post_nopriv_dzn_teacher_invitation_claim` |
 | `Portals/TeacherOnboardingController.php` | `admin_post_dzn_teacher_onboarding_availability_profile`, `admin_post_dzn_teacher_onboarding_availability_rule`, `admin_post_dzn_teacher_onboarding_copy_day`, `admin_post_dzn_teacher_onboarding_profile`, `admin_post_dzn_teacher_onboarding_submit` |
-| `Public/ResearchNameSuggestionController.php` | `admin_post_nopriv_` |
 
-Total listed: 117 hooks. Each handler requires auth/capability, nonce, input validation, side effects, error handling and tests mapped in Phase 1.
+Total listed: 127 resolved working action names. This is not a proven complete total: source scan shows additional dynamic admin-post registrations (e.g. DiagnosticsController, PoliciesController, DelegatedAccessController, AcademyTabController, GodModeController, PeopleDirectoryController, several portal controllers) not yet resolved into hook names. Every handler requires auth/capability, nonce, input validation, side effects, error handling and tests mapped in Phase 1.
 
 
 ## 3. WP-CLI command roots and observed subcommands
 | Root command | Source | Subcommand methods observed | Verification |
 |---|---|---|---|
 | `wp dzn-config` | ``Admin/Cli/ConfigurationCommand.php`` | catalogue, get, validate, publish, draft, history, restore, pricing, notification | Five-root registrations from `WP_CLI::add_command`; arguments/capability/idempotency/output to map in Phase 1; docs/AGENTS describe config authority. |
-| `wp dzn-meet` | ``Admin/Cli/MeetMigrationCommand.php`` | status, provision_attendance_actor, migrate, repair, retry_booking, booking_recovery, worker, replace_teacher, approve_cohost_exception, retry_classroom, attendance_cutover, reconcile, participant_accounts, map_account, legacy_grants, rollback | Requires operator capability per helper; inputs/side effects/tests to map. |
+| `wp dzn-meet` | ``Admin/Cli/MeetMigrationCommand.php`` | status, provision_attendance_actor, migrate, repair, retry_booking, booking_recovery, worker, replace_teacher, approve_cohost_exception, retry_classroom, attendance_cutover, reconcile, participant_accounts, map_account, legacy_grants, rollback | **Authorisation is subcommand-specific and not uniformly enforced by the operator helper:** `requireOperator()` guards changing commands, but `status()` does not call it and reads health state including organizer email. Full command-by-command capability/output classification pending; no live output recorded. |
 | `wp dzn-legal` | ``Admin/Cli/LegalPagesCommand.php`` | provision, status | Legal page provisioning command; capability/side effects to map. |
 | `wp dzn-direct-term` | ``Admin/Cli/DirectTermCommand.php`` | provision_actor, status | Direct-term actor provisioning; side effects/audit to map. |
 | `wp dzn-post-intro` | ``Admin/Cli/PostIntroRecoveryCommand.php`` | inspect, recover | Recovery command; capability/side effects to map. |
@@ -85,10 +84,10 @@ Extracted 37 hook constants. Live release diagnostic (run 49982477241) confirmed
 | `Core/Application/Finance/FinanceNotificationService.php` | `FinanceNotificationService` | `HOOK` | `dzn_finance_notification_dispatch` |
 | `Core/Application/Finance/Statements/TeacherStatementScheduleService.php` | `TeacherStatementScheduleService` | `HOOK` | `dzn_monthly_statement_draft` |
 | `Core/Application/FinanceOutboxIntentDispositionService.php` | `FinanceOutboxIntentDispositionService` | `HOOK` | `dzn_finance_outbox_intent_disposition` |
-| `Core/Application/LessonLifecycleNotificationService.php` | `owns` | `DISPATCH_HOOK` | `dzn_lesson_lifecycle_notification` |
+| `Core/Application/LessonLifecycleNotificationService.php` | `LessonLifecycleNotificationService` | `DISPATCH_HOOK` | `dzn_lesson_lifecycle_notification` |
 | `Core/Application/PortalNotificationRecorder.php` | `PortalNotificationRecorder` | `RETENTION_HOOK` | `dzn_portal_notification_retention` |
 | `Core/Application/Recording/RecordingReconciliationWorker.php` | `RecordingReconciliationWorker` | `HOOK` | `dzn_recording_reconcile` |
-| `Core/Application/RenewalAutomationNotificationService.php` | `owns` | `DISPATCH_HOOK` | `dzn_renewal_automation_notification` |
+| `Core/Application/RenewalAutomationNotificationService.php` | `RenewalAutomationNotificationService` | `DISPATCH_HOOK` | `dzn_renewal_automation_notification` |
 | `Core/Application/TeacherInvitationDeliveryWorker.php` | `TeacherInvitationDeliveryWorker` | `HOOK` | `dzn_teacher_invitation_delivery_dispatch` |
 | `Integrations/BookingAllocationNotificationWorker.php` | `BookingAllocationNotificationWorker` | `HOOK` | `dzn_booking_allocation_notification_dispatch` |
 | `Integrations/BookingAllocationWorker.php` | `BookingAllocationWorker` | `HOOK` | `dzn_booking_allocation_dispatch` |
@@ -100,7 +99,7 @@ Extracted 37 hook constants. Live release diagnostic (run 49982477241) confirmed
 | `Integrations/DirectTermActivationWorker.php` | `DirectTermActivationWorker` | `HOOK` | `dzn_direct_term_activation_dispatch` |
 | `Integrations/GoogleCalendarProjectionWorker.php` | `GoogleCalendarProjectionWorker` | `HOOK` | `dzn_google_calendar_projection_dispatch` |
 | `Integrations/GoogleWorkspace/GoogleWorkspaceWorker.php` | `GoogleWorkspaceWorker` | `HOOK` | `dzn_google_meet_classroom_worker` |
-| `Integrations/IntroCompletionDeadlineWorker.php` | `that` | `HOOK` | `dzn_intro_completion_deadline` |
+| `Integrations/IntroCompletionDeadlineWorker.php` | `IntroCompletionDeadlineWorker` | `HOOK` | `dzn_intro_completion_deadline` |
 | `Integrations/IntroPaymentExpiryWorker.php` | `IntroPaymentExpiryWorker` | `HOOK` | `dzn_intro_payment_expiry_dispatch` |
 | `Integrations/IntroReminderWorker.php` | `IntroReminderWorker` | `HOOK` | `dzn_intro_reminder_dispatch` |
 | `Integrations/LessonCompletionAutomationWorker.php` | `LessonCompletionAutomationWorker` | `HOOK` | `dzn_lesson_completion_automation_dispatch` |
@@ -118,7 +117,7 @@ Extracted 37 hook constants. Live release diagnostic (run 49982477241) confirmed
 
 
 ## 5. Webhooks and background/corrective workflow inventory
-- Provider webhooks found in REST scan: Stripe payment-provider events; Meta WhatsApp `/provider-events/meta`; Meta groups `/provider-events/meta-groups`; LiveKit `/livekit/webhook`; recording-service callback/pull/deletion-authorisation; Meet recorder `next`/`result`.
+- Provider webhook ingress: Stripe payment-provider events; Meta WhatsApp `/provider-events/meta`; Meta groups `/provider-events/meta-groups`; LiveKit `/livekit/webhook`. Separate trust boundaries (not provider webhooks): signed recorder-service operations (`/recording-service/{pull,callback,health,deletion-authorisation}`) and bearer-authenticated operator companion polling/result (`/meet/recorder/{next,result}`).
 - Guarded corrective workflows inventoried in `02-PLATFORM-INVENTORY.md` §4 and `AGENTS.md` §2; workflow existence does not grant session authorisation.
 - No `add_shortcode`/`register_block_type` calls found in candidate scan; confirm no other rendering entry points are missed before closing Phase 1.
 

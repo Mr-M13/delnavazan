@@ -137,7 +137,7 @@ the tooling; GitHub masks host/path identifiers).
 | `01-MASTER-EXECUTION-PLAN.md` | Drafted | Phase plan and gates defined |
 | `02-PLATFORM-INVENTORY.md` | Phase 1 IN PROGRESS | Live baseline and candidate entry-point scan recorded; exhaustive entry-point/dependency inventory underway (not complete/verified) |
 | `03-ARCHITECTURE-MAP.md` | Phase 1 IN PROGRESS | High-level structure recorded; full verified dependency map/ownership still outstanding |
-| `02a-ENTRY-POINT-REGISTER.md` | Phase 1 working annex | Automated extraction: 39 REST calls/17 files, 113 admin_post registrations→117 hooks/30 files, 5 WP-CLI roots/subcommands, 42 cron schedule calls, worker hook constants; auth/side-effect/test/ownership mapping continues |
+| `02a-ENTRY-POINT-REGISTER.md` | Phase 1 working annex | Automated extraction: 39 REST calls/17 files, 42 cron calls, 5 WP-CLI roots/subcommands, worker hook constants; admin-post table partial (127 resolved action names + unresolved dynamic registrations); auth/side-effect/test/ownership mapping continues |
 | `04-BUSINESS-RULES.md` | Draft working rules | Requires Phase 2 audit and approval; ambiguities escalated |
 | `05-WORKFLOW-CATALOGUE.md` | Draft outline | All 13 families listed; detailed state machines to be verified |
 | `06-BUSINESS-INVARIANTS.md` | Draft invariants | 12 required plus supporting; executable checks pending |

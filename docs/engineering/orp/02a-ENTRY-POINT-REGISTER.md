@@ -25,7 +25,7 @@ Validation of this working extraction: 39 direct `register_rest_route` calls acr
 
 
 ## 2. Admin-post / portal / integration actions
-Source scan found **117** registered admin-post action hooks across 30 files (including 5 `nopriv` hooks and cashbook loop expansion). Grouped by controller source:
+Working table of resolved action names (literal registrations plus three dynamic groups: cashbook 5, Configuration Centre 9, Research Name Suggestion 2). **Partial, not exhaustive** — additional dynamic `admin_post_ . CONST` registrations elsewhere remain unresolved.
 
 | Source file | Registered hooks |
 |---|---|
@@ -37,6 +37,7 @@ Source scan found **117** registered admin-post action hooks across 30 files (in
 | `Admin/Controller/NotificationManagementController.php` | `admin_post_dzn_notification_approve_draft`, `admin_post_dzn_notification_channel_toggle_ajax`, `admin_post_dzn_notification_copy_discard`, `admin_post_dzn_notification_copy_publish`, `admin_post_dzn_notification_copy_restore`, `admin_post_dzn_notification_copy_restore_default`, `admin_post_dzn_notification_copy_save_draft`, `admin_post_dzn_notification_disable_blocked_mobile`, `admin_post_dzn_notification_enable_ready_mobile`, `admin_post_dzn_notification_event_channel_toggle`, `admin_post_dzn_notification_event_toggle`, `admin_post_dzn_notification_inbox_prune`, `admin_post_dzn_notification_provider_refresh`, `admin_post_dzn_notification_recover_leases`, `admin_post_dzn_notification_revoke_approval`, `admin_post_dzn_notification_test`, `admin_post_dzn_notification_test_retry`, `admin_post_dzn_notification_test_save` |
 | `Admin/Controller/NotificationRuleAdminController.php` | `admin_post_dzn_rule_cutover`, `admin_post_dzn_rule_dry_run`, `admin_post_dzn_rule_rollback`, `admin_post_dzn_rule_save`, `admin_post_dzn_rule_seed`, `admin_post_dzn_rule_state`, `admin_post_dzn_rule_test` |
 | `Admin/Controller/OperationalCashbookController.php` | `admin_post_dzn_cashbook_convert`, `admin_post_dzn_cashbook_reconcile`, `admin_post_dzn_cashbook_record`, `admin_post_dzn_cashbook_reverse`, `admin_post_dzn_cashbook_reverse_transfer` |
+| `Admin/Controller/ConfigurationCentreController.php` | `admin_post_dzn_configuration_save_draft`, `admin_post_dzn_configuration_publish_draft`, `admin_post_dzn_configuration_discard_draft`, `admin_post_dzn_configuration_restore`, `admin_post_dzn_configuration_notification_draft`, `admin_post_dzn_configuration_notification_preview`, `admin_post_dzn_configuration_notification_publish`, `admin_post_dzn_configuration_pricing_preview`, `admin_post_dzn_configuration_pricing_publish` |
 | `Admin/Controller/PortalCapabilityController.php` | `admin_post_dzn_portal_capability_command` |
 | `Admin/RecordAction/RecordActionController.php` | `admin_post_dzn_record_action` |
 | `Integrations/BookingClassJoinController.php` | `admin_post_dzn_student_join_booking_class`, `admin_post_dzn_teacher_join_booking_class` |
@@ -58,8 +59,9 @@ Source scan found **117** registered admin-post action hooks across 30 files (in
 | `Portals/TeacherBookingResponseController.php` | `admin_post_dzn_teacher_booking_response` |
 | `Portals/TeacherInvitationController.php` | `admin_post_dzn_teacher_invitation_claim`, `admin_post_nopriv_dzn_teacher_invitation_claim` |
 | `Portals/TeacherOnboardingController.php` | `admin_post_dzn_teacher_onboarding_availability_profile`, `admin_post_dzn_teacher_onboarding_availability_rule`, `admin_post_dzn_teacher_onboarding_copy_day`, `admin_post_dzn_teacher_onboarding_profile`, `admin_post_dzn_teacher_onboarding_submit` |
+| `Public/ResearchNameSuggestionController.php` | `admin_post_dzn_research_name`, `admin_post_nopriv_dzn_research_name` |
 
-Total listed: 127 resolved working action names. This is not a proven complete total: source scan shows additional dynamic admin-post registrations (e.g. DiagnosticsController, PoliciesController, DelegatedAccessController, AcademyTabController, GodModeController, PeopleDirectoryController, several portal controllers) not yet resolved into hook names. Every handler requires auth/capability, nonce, input validation, side effects, error handling and tests mapped in Phase 1.
+**Table total:** counted distinct action names printed in this table = **127** across **31** controller source files. This is not a proven complete total: additional dynamic admin-post registrations (e.g. DiagnosticsController, PoliciesController, DelegatedAccessController, AcademyTabController, GodModeController, PeopleDirectoryController, several portal controllers) are not yet resolved into hook names. Every handler requires auth/capability, nonce, input validation, side effects, error handling and tests mapped in Phase 1.
 
 
 ## 3. WP-CLI command roots and observed subcommands

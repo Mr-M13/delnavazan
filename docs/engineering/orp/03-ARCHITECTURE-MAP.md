@@ -1,0 +1,161 @@
+# DZN-ORP-001 — Architecture Map
+
+**Phase:** 1 — Complete architecture and system inventory (initial baseline understanding; full
+verified map pending)
+**Baseline:** `origin/main` `a5f36308`, 2026-12-17
+
+This map records the architecture that repository documentation and code structure support today.
+It is explicitly **not yet a fully verified dependency map**: Phase 1 must replace
+"documented/partial" edges with evidence from call graphs, registrations and runtime config. Where a
+conceptual claim has not been re-verified under ORP it is labelled `PARTIAL`.
+
+Related authoritative documents (not duplicated here):
+- `docs/engineering/ACADEMY-DASHBOARD-PHASE1-ARCHITECTURE-MAP-20261212.md` — dashboard detail.
+- `docs/engineering/RCA-RAPID-CHANGE-ARCHITECTURE.md` — change/deploy operating model.
+- `docs/engineering/CONFIGURATION-CENTRE.md` — operational config architecture.
+- `docs/engineering/NOTIFICATION-RULE-ENGINE.md` — notification rule engine design.
+- `docs/BACKUP-ROLLBACK-RUNBOOK.md` — deployment/backup/restore mechanics.
+
+## 1. High-level system context
+
+```mermaid
+flowchart TB
+  subgraph Public["Public internet"]
+    Visitor[Visitor / Student / Teacher browser & PWA]
+  end
+  subgraph Host["Production host (cp119.hosting-cloud.net) — UNVERIFIED details"]
+    WP[WordPress core]
+    Platform[Delnavazan Platform plugin]
+    Theme[Delnavazan theme]
+    DB[(MariaDB/MySQL)]
+    Cron[WP-Cron / scheduled tasks]
+  end
+  subgraph External["External integrations"]
+    Stripe[Stripe payments & webhooks]
+    Google[Google OAuth / Calendar / Meet]
+    Meta[Meta WhatsApp]
+    SMS[SMS.ir]
+    Mail[Email host/SMTP]
+    LiveKit[LiveKit / recording]
+  end
+  subgraph Services["Services & devices"]
+    Pi[Raspberry Pi / recorder infrastructure]
+    Gateway[services/playback-gateway]
+    Archiver[services/recorder-archiver]
+  end
+  subgraph CI["GitHub"]
+    Actions[GitHub Actions: PR runtime gate, deploy-production, RCA, diagnostics, corrective workflows]
+    Protected[production environment + Protect main ruleset]
+  end
+  Visitor --> WP
+  WP --> Theme
+  WP --> Platform
+  Platform --> DB
+  Platform --> Cron
+  Platform <--> Stripe
+  Platform <--> Google
+  Platform --> Meta
+  Platform --> SMS
+  Platform --> Mail
+  Platform --> LiveKit
+  LiveKit <--> Pi
+  Gateway --> LiveKit
+  Archiver --> LiveKit
+  Actions --> Protected
+  Protected -->|SSH deploy exact main SHA| Host
+```
+
+All host, provider, Pi and storage edges are based on repository documentation/configuration
+references and are `UNVERIFIED_HOST`/`UNVERIFIED_PROVIDER` until Phase 1 confirms live wiring.
+
+## 2. Code-level structure
+
+| Layer | Location | Role | Verification |
+|---|---|---|---|
+| Plugin entry/bootstrap | `platform/delnavazan-platform.php`, `platform/src/Core/Application/**` | Plugin metadata, constants, bootstrap, DI/container, hooks | VERIFIED_REPO (entry constants); wiring PARTIAL |
+| Core infrastructure | `platform/src/Core/Infrastructure/**` | Migrations (`Migrator`), persistence/repositories, locks, scheduler, logging/audit, encryption/own support utilities | PARTIAL |
+| Domain/application services | `platform/src/Core/Application/**`, feature directories | Booking, enrolment, finance, notification, classroom, recording, configuration, snapshot/reporting | PARTIAL |
+| Admin surface | `platform/src/Admin/**` | Dashboard controllers/views, record actions, diagnostics, CLI (`Admin/Cli`) | PARTIAL |
+| Portals | `platform/src/Portals/**` | Student/Teacher account surfaces | PARTIAL |
+| Public / PWA | `platform/src/Public/**`, `platform/src/Pwa/**` | Public endpoints/rendering, PWA shell | PARTIAL |
+| Integrations | `platform/src/Integrations/**` (`Payment`, `Notifications`, `GoogleWorkspace`, `LiveKit`, `WhatsAppGroups`, `Configuration`, `Content`) | External providers and delegated authorities | PARTIAL |
+| Tuner | `platform/src/Tuner/**` | Internal DelKook tuner pilot (default-off) | VERIFIED_REPO |
+| Theme | `theme/` | Public site, portal/admin presentation assets, CSS/images/JS | PARTIAL |
+| Services | `services/playback-gateway`, `services/recorder-archiver`, `services/infra` | Separate runtime processes/units for playback, archiving and device infrastructure | PARTIAL |
+| Deployment/QA | `deployment/**`, `tools/ci/**`, `.github/workflows/**` | Guarded deploy, RCA classification, QA/corrective commands, CI runners | VERIFIED_REPO |
+
+## 3. Architectural ownership (single authoritative owner per major operation)
+
+The mandate requires each major business operation to have one authoritative owner. The table below
+captures the owners evidenced by repository documentation/governance at baseline; Phase 1/2 must
+verify each against code and resolve any competing implementations.
+
+| Business operation | Authoritative owner evidenced at baseline | Competing/legacy paths to verify | Verification |
+|---|---|---|---|
+| Booking request intake & lifecycle | Booking engine domain services (allocation, offer, confirmation, reschedule, cancellation) | Legacy/import paths; public form handlers | PARTIAL |
+| Teacher matching/offers/waiting list | Booking allocation/offer authority + `booking_request_waiting_entries` (migration 099) | Earlier matching paths if any | PARTIAL |
+| Intro delivery/outcome | Intro lifecycle services (outcome confirmation, default completion, no-show reversal) | Manual/admin override paths | PARTIAL |
+| Post-intro preparation & conversion | Post-intro preparation/continuation authority (`post_intro_recovery_attempts`, offers, checkout, settlement) | Legacy direct lesson creation | PARTIAL |
+| Direct-term enrolment | `DirectTermProvisioningService`, `DirectTermContinuationService`, `DirectTermActivationService`/worker, `RecurringEnrolmentService` | Two intentionally retained legacy write paths (`create_standard_class` legacy branch; `ScreenController::create_term`) | PARTIAL — documented in AGENTS.md; re-verify |
+| Canonical Term/lesson scheduling & progress | Schedule authority + canonical lesson lifecycle (`term_canonical_sequence`, schedule versions) | Four competing term-progress calculations (prior register STATE-01 confirmed defect) | PARTIAL / known defect |
+| Teacher assignment & availability | Teacher assignment/availability services; continuation hold/reservation | Direct override admin correction path | PARTIAL |
+| Payments, offers, instalments, refunds | Payment/Stripe integration + finance services; `RegionalPricingService` append-only regional pricing; `InstalmentDeadlinePolicy`; `DirectTermSettlementHook` | Manual payment/exception/correction services; legacy price settings fallback | PARTIAL |
+| Notifications | `NotificationCatalogue` + `NotificationTemplateLibrary` + notification rule engine/outbox + composite transport; provider mappings/approval remain in notification centre | Legacy producers skip send when `engine_cutover` owns event | PARTIAL |
+| Classroom/Meet/Calendar | Google Workspace integration/class delivery + calendar projection/worker | None known; verify callbacks | PARTIAL |
+| Attendance & class delivery evidence | Canonical occurrence locks, attendance confirmation services, exact-version evidence (attendance/Meet/recording/calendar bound to lesson and schedule version) | Staff reschedule notices vs canonical | PARTIAL |
+| Recording/retention/playback | Recording services + `102_meet_recording_retention` + playback gateway + recorder-archiver; consent lifecycle authority | Shared hosting storage vs service paths | PARTIAL |
+| Operational configuration | Configuration Centre (`dzn-configuration`): service/delegates, REST `delnavazan-platform/v1/configuration/*`, WP-CLI `wp dzn-config`, migration 101 | Hardcoded defaults remain fallbacks only; no direct DB edits | PARTIAL |
+| Regional pricing | `RegionalPricingService` append-only effective rows, exposed through Configuration Centre pricing delegate | Hardcoded defaults fallback | PARTIAL |
+| Identity, permissions, support access | WordPress roles + `PermissionRegistry`/delegated access; Support View with owner claim/capability + request guard | Support View full-access admin-post exception (audited) | PARTIAL |
+| Admin dashboard/Overview/Enrolments | Academy read services (`AcademySnapshotReadService`, `EnrolmentDeskReadService` compatibility) + dashboard views | Deleted retired controllers/views per AGENTS.md | PARTIAL |
+| Auditing/privileged corrections | Central audit trail + guarded corrective workflows with report/export/fingerprint/confirm token/audit event | Direct host shell prohibited | PARTIAL |
+| Backup/recovery | Host tooling `backup-point.sh`/`restore-point.sh` per runbook; deploy app-only rollback | No automatic DB restore; no verified restore rehearsal yet | PARTIAL / gap |
+| Change/deployment | `Protect main` ruleset + RCA guard + `deploy-production.yml` + `production` environment | Admin bypass emergency-only | VERIFIED_GITHUB |
+
+## 4. Key dependency relationships (to verify)
+
+- **Booking → Finance → Enrolment:** confirmed intro/payment events must feed settlement and
+  activation through idempotent, durable pathways; `DirectTermSettlementHook` → worker → activation
+  service is the documented direct-term chain. `PARTIAL`.
+- **Enrolment → Scheduling → Classroom/Calendar:** active enrolment owns a Term, canonical lessons
+  and recurring pattern; schedule versions bind attendance/Meet/recording/calendar evidence.
+  `PARTIAL`.
+- **Notifications:** domain producers → notification catalogue/rule outbox (or legacy producer
+  when engine cutover is off) → composite transport (portal, email, WhatsApp via approved Meta
+  template registry, SMS) → provider hand-off and receipt state. Exactly one path must deliver each
+  event (cutover suppresses double delivery). `PARTIAL`.
+- **Recording:** classroom/Meet consent → recording/upload → recorder-archiver → playback gateway /
+  storage with retention and consent enforcement. `PARTIAL`.
+- **Config publishing:** Configuration Centre service → delegated authorities
+  (`NotificationTemplateLibrary`/`NotificationCatalogue`, `RegionalPricingService`, visual tokens,
+  copy) → append-only versions and audit; previews never affect production. `PARTIAL`.
+- **Deployment:** PR runtime gate + trusted RCA guard classification → merge → canonical deploy
+  workflow with host lock, DB compatibility snapshot, cache flush, append-only deployment history,
+  immutable artifact, previous release backup and guarded app-only rollback. `VERIFIED_GITHUB`.
+
+## 5. Known architectural concerns carried into ORP
+
+These are prior-register observations to revalidate in Phase 1/3 (not new ORP findings yet):
+
+1. **Term progress single authority (prior `STATE-01`):** four competing calculations reported in the
+   prior architecture map; violates single-authority requirement until consolidated.
+2. **Legacy retained paths:** intentional legacy creation paths remain for import/retirement
+   support; must be bounded and monitored so new flows do not use them.
+3. **Notification dual-path cutover:** legacy producers and rule engine coexist behind per-event
+   `engine_cutover` flag; verify no event can double-deliver or silently drop during transition.
+4. **Background processing ownership:** mix of WordPress cron, plugin workers, host cron (backups)
+   and Pi/services workers; verify heartbeat, failure detection and recovery ownership (prior
+   `OPS-01/02/03`).
+5. **Recording/playback service split:** separate gateway/archiver services plus host/device path;
+   verify deployment, access control and failure recovery (prior `OPS-05`).
+6. **Staging gap:** disposable runtime stacks are CI-only; no anonymised persistent environment
+   confirmed for failure-injection/soak/DR exercises.
+
+## 6. Verification plan for Phase 1 gate
+
+For each component and operation, record in the inventory: authority class/method, entry points,
+dependency edges (with code/config references), tests covering it and verification status. The
+reviewer must compare the map against actual call sites and flag any component, route, worker,
+service or provider that is undocumented or unverified. `03-ARCHITECTURE-MAP.md` is only gate-ready
+when the conceptual arrows are replaced by verified relationships and all major operations have a
+single named authority.

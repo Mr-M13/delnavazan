@@ -1,0 +1,72 @@
+# DZN-ORP-001 — Business Invariants Catalogue
+
+**Phase:** 2 — Business rules, workflows and invariants (draft; executable checks pending)
+**Baseline:** `origin/main` `a5f36308`, 2026-12-17
+
+An invariant is a condition that must always hold for consistent platform operation. Each invariant
+must eventually have an executable check (CI test, runtime assertion, reconciliation scan or
+monitor) and a remediation route. "Status" below is the current confidence — none is claimed as
+fully verified under ORP yet.
+
+## 1. Required invariant set
+
+| ID | Invariant | Scope / authority | Why it matters | Planned executable check | Existing evidence / status |
+|---|---|---|---|---|---|
+| INV-001 | No overlapping compatible confirmed booking/class exists for the same Teacher (and any other incompatible resource). | Booking/scheduling occupancy authority | Double-booking destroys trust and operational capacity | Occupancy invariant query over confirmed bookings/schedule versions; concurrent booking stress/soak | Booking slot-conflict + stress suites exist (schedule-version/Calendar ordering); independent ORP check pending. Draft. |
+| INV-002 | Every active enrolment has a valid Student, Teacher, Course/arrangement (or documented direct_source), term/pattern and funding state. | Enrolment/Term authority | Orphaned or contradictory enrolment leads to lost lessons/entitlement confusion | Schema/cross-table invariant scan + unit/contract checks for validators | Contract/runtime suites cover canonical enrolment; scan and independent verification pending. Draft. |
+| INV-003 | Every financial transaction is traceable to an authoritative payment record (Stripe/payment authority) and its resulting entitlement; no unexplained financial discrepancy. | Finance/payment authority | Money and lesson entitlement must reconcile | Reconciliation query Stripe authoritative vs internal payment/offer/entitlement; exception register | Finance runtime suites exist; full reconciliation engine planned Phase 8. Draft. |
+| INV-004 | An enrolment is not activated more than once for the same conversion authority (offer/checkout/order/term renewal). | Activation/settlement authority | Duplicate activation causes duplicate terms/lessons/charges | Idempotency keys/unique constraints + replay tests + scan for duplicate activation events | Settlement replay proven in direct-term runtime per AGENTS.md; verify intro path independently. Draft. |
+| INV-005 | Every eligible active enrolment has the correct expected lesson schedule (canonical sessions/pattern, no missing or stray unscheduled lessons). | Scheduling/canonical lesson authority | Students/Teachers must see and attend the right classes | Expected-vs-actual lesson count/sequence/gap scan; diagnostic `diagnose-post-intro-enrolment` evidence | Post-intro/enrolment suites cover 12-session composition and stray warnings; production-like scan pending. Draft. |
+| INV-006 | Instalment totals (and any agreed plan totals) reconcile with the agreed amount, including currency and rounding rules. | Finance/instalment policy | Over/under-charging and accounting drift | Calculation unit/property tests per currency/plan; persisted-plan sum check vs agreed amount | Instalment deadline policy exists; currency/rounding rules need explicit verification (BR-022). Draft. |
+| INV-007 | Refunds never exceed the refundable captured amount (cumulative refunds per payment ≤ captured amount minus non-refundable adjustments per policy). | Finance/refund authority | Prevents financial loss/over-refund | Provider+internal refund reconciliation; concurrency test for simultaneous refunds; invariant scan | Finance refund concurrency runtime exists per CI list; independent verification pending. Draft. |
+| INV-008 | Cancelled classes do not receive inappropriate reminders or stale attendance claims/notifications. | Notification/class lifecycle authority | Confusing or false communications; attendance corruption | Suppression tests for cancelled/rescheduled classes; reminder query excludes cancelled occurrences | Notification rule engine suppression tests documented; verify all legacy producers and reminder paths. Draft. |
+| INV-009 | Duplicate webhooks/events never produce duplicate outcomes (payments, activations, lessons, notifications, refunds). | Idempotency across event handlers | Provider retries are normal; duplicates corrupt state | Replay tests per webhook/event; unique key assertions; fault injection (duplicate/out-of-order) | Booking/settlement/notification idempotency tests exist in places; comprehensive matrix pending (FS-02). Draft. |
+| INV-010 | Recording access, processing, retention and any AI use comply with consent and authorisation policy. | Recording/privacy authority | Privacy/legal harm, unauthorised access | Consent-state × recording/playback access tests; retention/delete checks; access audit verification | Consent lifecycle runtime + recording/playback tests exist; policy/legal review and full matrix pending (BR-004). Draft — policy ambiguity. |
+| INV-011 | Privileged administrator corrections are authorised, carry reason/note and are audited; no silent mutation. | Admin correction/audit authority | Accountability and safe reversal/diagnosis | Audit-event assertions for each corrective action/workflow; capability enforcement tests | Many contracts assert audit events; central completeness scan pending. Draft. |
+| INV-012 | Failed background operations remain detectable until resolved (pending/retry/failed/dead-letter/exception visible). | Background processing/reconciliation | Silent failures become lost enrolments, payments, recordings or notifications | Failed-operation register/queue scan + worker heartbeat checks; tests that inject failure and assert visibility | Prior register OPS-01/02/03 unverified/partial; Phase 7/8 work. Draft. |
+
+## 2. Supporting invariants (to validate and expand in Phase 2/3)
+
+| ID | Invariant | Scope | Planned check | Status |
+|---|---|---|---|---|
+| INV-013 | A Teacher cannot be offered/claimed a request they have declined where sticky-decline rules forbid it; re-offer bans same-set declines and respects new-set rules. | Booking offers | Offer/decline ledger tests + occupancy scan | Draft |
+| INV-014 | Only one Teacher confirmation can win for an introductory request; losing concurrent claims fail cleanly without orphaned Meet/Calendar events. | Booking confirmation | Two-connection concurrency tests + external side-effect checks | Draft |
+| INV-015 | A continuation hold/reservation for an intro exists only while the applicable not-continuing/active state and schedule version permit; cancellation/expiry releases it. | Scheduling/holds | Hold-vs-occurrence scan and cancellation race tests | Draft |
+| INV-016 | Delivered intro occurrences are immutable history: intro-reschedule commands cannot mutate them; first-class moves never touch the introductory occurrence. | Intro history | Refusal tests `intro_occurrence_history_locked`; history mutation scan | Draft |
+| INV-017 | Every sent notification corresponds to an existing expected event/recipient and delivery state accurately reflects provider hand-off (no false delivered claim). | Notifications | Expected-vs-generated-vs-receipt reconciliation in Phase 8; delivery-state tests | Draft |
+| INV-018 | Outbox event keys are unique and duplicate publication is a no-op; per-event cutover yields exactly one delivery path. | Notifications | Unique key constraints + cutover contract/integration tests | Draft |
+| INV-019 | Test deliveries go only to the academy's own administrator contacts. | Notifications | Recipient allowlist test + production audit | Draft |
+| INV-020 | Support View never permits unauthorised writes; reads are bounded/owned/expiring and writes in full-access mode are audited first. | Auth/support | Request guard tests, expiry/exit tests, write-audit checks | Draft |
+| INV-021 | Permission "View" never grants write capability; effective capability resolution matches role template/inheritance/denial rules. | Auth/permissions | Permission registry + delegated access unit tests; config scan | Draft |
+| INV-022 | Configuration values are published atomically with version/concurrency checks, reason and audit; rollback/restore never alters historical transactions/enrolments. | Config centre | Publish race tests, validation failures, history/restore invariants | Draft |
+| INV-023 | Regional price changes do not retroactively alter issued offers/invoices completed under prior effective rows (unless explicit correction authority). | Pricing | Effective-date/offer binding tests + scan | Draft — policy confirm |
+| INV-024 | Attendance/outcome/recording/Meet evidence is bound to the exact lesson and schedule version; historical evidence is labelled and never overwritten as current. | Classroom evidence | Version-binding tests and evidence mutation checks | Draft |
+| INV-025 | Archived/privacy-erased entities are excluded from active authority paths (not offered, booked, notified or schedule-projected). | Lifecycle/privacy | Lifecycle regression tests + invariant scan | Draft |
+| INV-026 | Payment after booking closure never silently reactivates the booking or grants entitlement; an exception is logged and handled per approved policy. | Finance/booking policy | Failure-injection test FS-15 + exception scan | Draft — policy pending Q-1 |
+| INV-027 | All externally visible provider mutations (Meet/Calendar/WhatsApp/Meta/SMS/email) have durable state and recoverable outcome; accepted local commit does not imply external success. | Integrations/durability | Failure injection with provider timeout/error + state assertions | Draft |
+| INV-028 | A recording is not deleted/overwritten before verified archive/copy; interrupted upload preserves the original or produces a detectable failed operation. | Recording pipeline | Failure-injection upload interrupt + storage verification | Draft |
+| INV-029 | Backup points are fresh, verified and known; production never reports "protected" without a measurable backup/restore status. | Backup/DR | Backup freshness check + restore rehearsal | Draft — currently unverified |
+| INV-030 | Any invariant violation with financial/security/entitlement impact is surfaced to an administrator with affected entity context and safe next action; ambiguous cases are not auto-corrected. | Reconciliation/recovery | Reconciliation tests, dashboard/report verification, escalation test | Draft |
+
+## 3. Invariant-to-reconciliation mapping (input to Phase 8)
+
+| Reconciliation domain | Primary invariants | Phase 8 comparison |
+|---|---|---|
+| Financial | INV-003, INV-006, INV-007, INV-026 | Stripe vs internal payment/refund/instalment records; entitlement consistency |
+| Enrolment | INV-002, INV-004, INV-005 | Post-intro: accepted arrangement + eligible verified payment vs enrolment/Term/lessons state. Direct-term: `direct_source=operator_term_renewal` + eligible verified payment vs the exact existing Term/12 canonical sessions/funding bind/recurring enrolment (settlement path never creates lessons) |
+| Scheduling | INV-001, INV-005, INV-015, INV-016 | Active enrolments vs expected lessons; occupancy vs confirmed classes |
+| Notifications | INV-008, INV-017, INV-018, INV-019 | Expected events/recipients vs generated/delivered/suppressed receipts |
+| Attendance | INV-008, INV-024, INV-025 | Classroom activity/outcomes vs attendance records |
+| Recording | INV-010, INV-028 | Expected recordings vs processing/archive/storage/retention state |
+| Background processing | INV-012, INV-027 | Pending/incomplete operations vs worker activity/heartbeats |
+| Data integrity | All above | General record scan for contradictory/orphan states |
+
+## 4. Phase 2 completion checklist
+
+- [ ] Every invariant is linked to at least one approved rule/workflow and covering test or planned
+      executable check.
+- [ ] Each invariant has a known authoritative source and remediation procedure (automatic levels
+      1–2 vs escalated levels 3–4).
+- [ ] Contradictions between implemented behaviour and intended rule are recorded as findings.
+- [ ] No invariant is declared enforceable until its check fails on a synthetic violation and passes
+      on valid state.

@@ -59,10 +59,12 @@ how OpenCode must use them.
 - Comprehensive changes and debugging tasks also receive the independent native `reviewer` subagent
   verdict for the exact reviewed revision before merge (§1.6). The implementer addresses valid
   blocking findings, reruns affected checks and records the verdict, reviewed revision and finding
-  disposition in the PR body beside the self-review record. Simple changes and minor fixes do not
-  trigger the native reviewer; their self-review and mandatory CI are sufficient, and the PR records
-  why the change is minor. The native review supplements the self-review and required CI; it never
-  replaces them or GitHub protections.
+  disposition in the PR body beside the self-review record. Reviewer execution failures (model
+  unavailable, authentication/API/transport error, timeout, or an empty/malformed/missing-verdict
+  response) follow the bounded retry/fallback and completion threshold in §1.6; they are never
+  approval. Simple changes and minor fixes do not trigger the native reviewer; their self-review and
+  mandatory CI are sufficient, and the PR records why the change is minor. The native review
+  supplements the self-review and required CI; it never replaces them or GitHub protections.
 - Advisory review from Codex, Copilot, ChatGPT or a human is welcome and should be recorded (§1.2),
   but it is evidence, not a gate. Do not block a release waiting on a reviewer that may not respond.
 
@@ -288,14 +290,17 @@ application-code change.
   reviewer must not be represented as a strict symlink/secret-exfiltration boundary. Before any
   native read, the parent must supply actual filesystem preflight evidence tied to the exact
   revision and config hashes: canonical worktree root path with no symlinked path components; a
-  no-follow filesystem scan of the whole worktree (excluding only `.git`) showing zero symlinks of
+  no-follow filesystem scans of the whole worktree (excluding only `.git`) showing zero symlinks of
   any kind and zero files/directories of other special types, including ignored and untracked
-  entries; complete separate working-tree/staged/untracked/index status; and confirmation that the
+  entries, with each scan's exit status 0 and empty stderr diagnostics recorded (empty stdout alone
+  is insufficient because a traversal error can produce empty stdout alongside stderr diagnostics);
+  complete separate working-tree/staged/untracked/index status; and confirmation that the
   review scope contains no environment-file contents. An index-only Git mode `120000` check is
   insufficient because it misses working-tree replacements, ignored/untracked symlinks and
   symlinked directory components. The reviewed snapshot must remain stable during review. If this
-  actual-filesystem preflight or sanitized evidence is missing or unsafe, the reviewer performs no
-  native reads and returns `BLOCKED` with the missing/unsafe evidence recorded in remaining risks.
+  actual-filesystem preflight or sanitized evidence is missing or unsafe, or either scan did not
+  complete with exit status 0 and empty stderr diagnostics, the reviewer performs no native reads
+  and returns `BLOCKED` with the missing/unsafe evidence recorded in remaining risks.
   Because the reviewer has no shell, Git, GitHub CLI or content-search tool, it relies on native
   `read`/`glob` on verified allowed worktree files and parent-supplied, sanitized Git/CI evidence — a
   complete diff with environment-file contents excluded in readable chunks, complete
@@ -328,16 +333,18 @@ application-code change.
   governance constraints that apply, implementation scope, branch, exact revision identifier, changed
   files, a complete sanitized diff with environment-file contents excluded (in readable chunks when
   large), actual filesystem preflight evidence tied to the revision and config hashes (canonical
-  root path with no symlinked components; no-follow whole-worktree scan excluding only `.git` with
-  zero symlinks and zero other special file types, including ignored/untracked entries; no
+  root path with no symlinked components; no-follow whole-worktree scans excluding only `.git` with
+  zero symlinks and zero other special file types, including ignored/untracked entries, and with
+  captured exit status 0 and empty stderr diagnostics for each scan — empty stdout alone is
+  insufficient because a traversal error can omit stdout while reporting errors on stderr; no
   environment-file contents in scope; stable snapshot during review), complete sanitized
   working-tree/staged/untracked/index status, full whitespace check results tied to the exact
   revision, sanitized commit-history/show metadata, PR/CI results, test/check results with
   environment, known limitations, and any previous findings with their disposition. It waits for the
-  verdict; it does not proceed to merge or the next phase on the assumption of approval, unless the
-  cycle-limit/unavailability completion threshold below is met with green required GitHub checks.
-  In later rounds it reuses the reviewer child session returned by the native tool where supported
-  to preserve review context and reduce tokens.
+  verdict within a bounded review window; it does not proceed to merge or the next phase on the
+  assumption of approval, unless the cycle-limit/unavailability completion threshold below is met
+  with green required GitHub checks. In later rounds it reuses the reviewer child session returned
+  by the native tool where supported to preserve review context and reduce tokens.
 - **Independent assessment:** the reviewer must inspect the actual repository implementation,
   parent-supplied sanitized diff, complete sanitized status and whitespace evidence, worktree files,
   tests and evidence rather than only the implementer's summary. It assesses (1) compliance with the
@@ -365,6 +372,20 @@ application-code change.
   technical evidence and request reconsideration; never silently dismiss, downgrade or bypass a
   finding. Escalate unresolved disagreements only when no technically justified resolution exists,
   preserving the work and findings for the administrator.
+- **Reviewer execution failures and fallback:** distinguish a reviewer execution failure from a
+  substantive `BLOCKED` verdict. An execution failure is a reviewer call that cannot start, reports
+  model unavailable or authentication/API/transport failure, times out or fails to return within the
+  bounded review window, or completes with an empty, malformed or missing-verdict/missing-required-
+  fields response. On an execution failure the primary may wait within the bounded review window
+  and perform at most one retry (reusing or restarting the child as supported) after verifying
+  configuration and availability; record the invocation/child session identifier, error or
+  unusable-output evidence and outcome. If the retry also yields no usable verdict, treat the
+  reviewer as unavailable under the completion threshold below. Execution failures never count as
+  approval or as substantive review cycles in the five-cycle budget; do not retry indefinitely. A
+  completed reviewer call that returns `BLOCKED` because required evidence is missing/unsafe or a
+  decision is outside policy is a substantive verdict: it counts as a review cycle, and the primary
+  must remedy the missing/unsafe evidence or stop and notify the administrator if required evidence
+  cannot be obtained.
 - **Cycle limit, stop conditions and completion threshold:** default maximum five review cycles per
   implementation phase. If five cycles pass without `APPROVED`, record the unresolved findings,
   their disposition, the underlying cause and recommended follow-up in the PR; the cycle limit is
@@ -372,13 +393,14 @@ application-code change.
   green for the exact head SHA on a strict up-to-date head and all review threads are resolved,
   with the unresolved findings and residual risk recorded in the handoff. If required GitHub checks
   are failing, skipped, unavailable or cannot be satisfied, stop and notify the administrator
-  instead of proceeding. Likewise, if the reviewer model is unavailable or authentication/API
-  fails, record the failure honestly (never as approval) and complete only when every required
-  GitHub check is green for the exact head under the same conditions; otherwise stop and notify the
-  administrator. Stop and notify the administrator instead of completing if there is a genuine
-  architectural conflict, required evidence cannot be obtained, a destructive/production/sensitive
-  operation needs approval, or a business decision is outside policy. Reviewer unavailability, an
-  errored/empty response or incomplete review cycles are never approval.
+  instead of proceeding. Likewise, if the reviewer model is unavailable, authentication/API/
+  transport fails, or the bounded retry above ends without a usable verdict, record the failure
+  honestly (never as approval) and complete only when every required GitHub check is green for the
+  exact head under the same conditions; otherwise stop and notify the administrator. Stop and
+  notify the administrator instead of completing if there is a genuine architectural conflict,
+  required evidence cannot be obtained, a destructive/production/sensitive operation needs
+  approval, or a business decision is outside policy. Reviewer unavailability, an errored, empty,
+  malformed or timed-out response, or incomplete review cycles are never approval.
 - **Multi-phase work:** for an approved multi-phase plan, complete the current phase, run its
   relevant tests, obtain the reviewer's `APPROVED` verdict for comprehensive/debugging phases (or
   meet the cycle-limit/unavailability completion threshold above with green required GitHub checks),
@@ -409,10 +431,11 @@ application-code change.
      enforced by the runtime even if the model or prompt attempts otherwise, and saved approvals
      cannot override it. Runtime read matching is lexical and does not resolve symlink targets; that
      limitation is documented above and mitigated only by parent-supplied actual-filesystem
-     preflight evidence (canonical root, no-follow whole-worktree symlink/special-type scan including
-     ignored/untracked entries, no env contents, stable snapshot) and `BLOCKED` when missing, not by
-     permissions; this is a procedural safeguard, not path confinement. Permission enforcement cannot
-     make the model obey review-quality, review-trigger or response-format rules.
+     preflight evidence (canonical root, no-follow whole-worktree symlink/special-type scans
+     including ignored/untracked entries with captured exit status 0 and empty stderr diagnostics,
+     no env contents, stable snapshot) and `BLOCKED` when missing or incomplete, not by permissions;
+     this is a procedural safeguard, not path confinement. Permission enforcement cannot make the
+     model obey review-quality, review-trigger, reviewer-failure-fallback or response-format rules.
   3. **Process-governed and independently enforced GitHub controls:** OpenCode does not automatically
      force the primary agent to decide the review scope, invoke the reviewer, provide any particular
      context, wait for its verdict, enforce the five-cycle limit, verify that approval matches the

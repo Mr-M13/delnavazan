@@ -18,9 +18,9 @@ At the time of the permission probes recorded below, the project config files ha
 digests:
 
 - `opencode.jsonc`: `273b493b45ddf45bb2e9382c54517adec88791bd3d1f02ec64f047b7defc4047`
-- `.opencode/agents/reviewer.md`: `111e298a70ac3060dc3e1579da0b863c042308b613582a890a8c58a19d9284af`
-- `.opencode/commands/dual-review.md`: `8fde5de3982b7dc95f6c3df8e3fd1988cc1a44afc2fd29d9d8d8ed92c76de6d6`
-- `AGENTS.md`: `7c4de28b48e5db0b9e318a6ddf222b6682d61f9491e1e8b12838fc41748a4b9d`
+- `.opencode/agents/reviewer.md`: `ad7dbb848453ead61fbfc21ac3e50c1c06d87e1e4a1b3fc6e5393d50780060c1`
+- `.opencode/commands/dual-review.md`: `1acc15d20fc6281fa84fe2e6375351e8771fbdc3829c671aab89a0adcc4a3eff`
+- `AGENTS.md`: `269929a5898777be72101b08507d36428f2f4c993bcb5281c2bc70724b1adf4f`
 
 `opencode debug agents` after `opencode reload` reported:
 
@@ -92,9 +92,17 @@ pwd
 pwd -P
 realpath .
 
-# Whole-worktree no-follow scan excluding only .git: must print nothing.
-find . -path ./.git -prune -o -type l -print
-find . -path ./.git -prune -o ! -type f ! -type d -print
+# Whole-worktree no-follow scans excluding only .git. Capture each scan's exit status AND
+# stderr diagnostics, not just stdout: a traversal error can leave stdout empty while writing
+# a diagnostic to stderr. Require rc=0, empty stdout and empty diagnostic output for both.
+tmpdir=$(mktemp -d)
+links_out=$(find . -path ./.git -prune -o -type l -print 2>"$tmpdir/links.err"); links_rc=$?
+links_err=$(cat "$tmpdir/links.err")
+special_out=$(find . -path ./.git -prune -o ! -type f ! -type d -print 2>"$tmpdir/special.err"); special_rc=$?
+special_err=$(cat "$tmpdir/special.err")
+rm -rf "$tmpdir"
+printf 'links_rc=%s links_out=%s links_err=%s\n' "$links_rc" "$links_out" "$links_err"
+printf 'special_rc=%s special_out=%s special_err=%s\n' "$special_rc" "$special_out" "$special_err"
 
 # Separate status evidence (tracked, staged, untracked, ignored).
 git status --porcelain=v2 --branch --untracked-files=all
@@ -107,21 +115,29 @@ git ls-files -s | awk '$1=="120000" {print}'
 
 `find` does not follow symlinks by default; `-type l` catches symlinks of any kind, including
 ignored/untracked files and directories under any allowed read path, while `! -type f ! -type d`
-catches other special file types. Empty outputs are required (apart from status/diff content);
-the recorded review context must include the command outputs, the exact head SHA and config hashes,
-the canonical path check, and confirmation that the review scope contains no environment-file
-contents and that the snapshot remains unchanged during review. If any of this evidence is missing,
-unsafe or shows a symlink/special file/symlinked path component, the reviewer must not perform
-native reads and must return `BLOCKED` with the missing/unsafe evidence recorded in remaining risks.
-No raw environment contents are included in normal PR review evidence. `.opencode/agents/reviewer.md`
-and `.opencode/commands/dual-review.md` carry matching instructions.
+catches other special file types. Both scans must complete with exit status 0, empty stdout, and
+empty stderr diagnostics; empty stdout alone is insufficient because a traversal error (for
+example, an unreadable directory) can emit only a diagnostic to stderr and still leave stdout
+empty. The recorded review context must include each scan's exit status, stdout and stderr
+diagnostics alongside the status/diff evidence, exact head SHA and config hashes, canonical path
+check, and confirmation that the review scope contains no environment-file contents and that the
+snapshot remains unchanged during review. If any of this evidence is missing, unsafe, any scan exits
+nonzero or emits diagnostics, or it shows a symlink/special file/symlinked path component, the
+reviewer must not perform native reads and must return `BLOCKED` with the missing/unsafe evidence
+recorded in remaining risks. No raw environment contents are included in normal PR review evidence.
+`.opencode/agents/reviewer.md` and `.opencode/commands/dual-review.md` carry matching instructions.
 
-Validated on disposable synthetic checkouts: a clean repository returns `clean_symlinks=0
-clean_special=0`; adding an ignored symlink `ignored-link.txt -> target.txt` with
-`.gitignore` yields `after_find=./ignored-link.txt` while `git ls-files -s` reports zero mode
-`120000` entries, and an untracked symlink `untracked-link.txt -> .env` likewise yields zero indexed
-`120000` entries while the no-follow `find` reports `./untracked-link.txt`. Policy preflight must
-therefore rely on the actual filesystem scan, not the index check.
+Validated on disposable synthetic checkouts: a clean repository returns both scans with exit
+status 0 and empty stdout/stderr diagnostics (`clean_symlinks=0 clean_special=0`); adding an ignored
+symlink `ignored-link.txt -> target.txt` with `.gitignore` yields `after_find=./ignored-link.txt`
+while `git ls-files -s` reports zero mode `120000` entries, and an untracked symlink
+`untracked-link.txt -> .env` likewise yields zero indexed `120000` entries while the no-follow `find`
+reports `./untracked-link.txt`. A FIFO is reported by the special-type scan. An unreadable directory
+(`blocked/`, mode `000`) produces exit status 1 with empty stdout and the stderr diagnostic
+`find: ./blocked: Permission denied` for both scans, demonstrating why a successful exit and empty
+diagnostics must both be recorded and why an empty stdout alone is not a clean result. Policy
+preflight must therefore rely on the actual filesystem scans plus their exit status and stderr, not
+the index check.
 
 Observed worktree snapshots must be distinguished by revision and state:
 
@@ -140,6 +156,13 @@ Observed worktree snapshots must be distinguished by revision and state:
   read access; that artifact was deleted immediately after the review. The canonical root check and
   both no-follow scans were empty and the index mode scan reported zero `120000` entries for this
   snapshot as well.
+- At commit `bef152d8a44c4e0c1ae8599760a1cc4668134d0e`, the worktree was fully clean with no
+  untracked or ignored entries (`git status --porcelain=v2 --branch --untracked-files=all` showed
+  `branch.oid bef152d8a44c4e0c1ae8599760a1cc4668134d0e`, upstream matching at `+0 -0`, and no
+  entries; `git status --ignored --porcelain=v1` was empty). The canonical root check and both
+  no-follow scans succeeded with exit status 0 and empty stdout/stderr diagnostics, and the index
+  mode scan reported zero `120000` entries. Later tracked documentation edits and the subsequent
+  replacement-head snapshot are recorded with their exact revision/preflight evidence in PR #1187.
 
 A synthetic symlink preflight that finds a link must block before any native read.
 
@@ -185,13 +208,24 @@ the two demo files untracked; no environment-file contents were in scope.
 
 `GET /api/command?location[directory]=<worktree>` reported `dual-review` with description
 `Run the independent GPT-6.2 Sol reviewer subagent on a comprehensive change or debugging task`,
-agent `reviewer`, `subagent: true`. On candidate revision
-`4ae78e0a3699854563b10dfc0441785d0004fe06`, manual invocation via the session command API (child
-session `ses_d7e797041ffetFxQB2RK1cs052`, verified agent `reviewer`, model `openai/gpt-6.2-sol`)
-returned `CHANGES_REQUIRED` (index-only symlink evidence P1, delegation evidence P2), which led to
-the actual-filesystem preflight requirements in `1792e740`. The final-candidate manual invocation
-with complete preflight evidence, child session metadata and verdict for the exact committed head
-is recorded in PR #1187 and supplied to the formal reviewer for that revision.
+agent `reviewer`, `subagent: true`. Manual invocations via the session command API (each verified
+`agent: reviewer`, model `openai/gpt-6.2-sol`) and their actual outcomes, kept separate from smoke
+delegation and synthetic fixture verdicts:
+
+- Revision `4ae78e0a3699854563b10dfc0441785d0004fe06`: child session
+  `ses_d7e797041ffetFxQB2RK1cs052` returned `CHANGES_REQUIRED` (index-only symlink evidence P1,
+  delegation/evidence completeness P2), which led to actual-filesystem preflight requirements in
+  `1792e740`.
+- Revision `bef152d8a44c4e0c1ae8599760a1cc4668134d0e`: child session
+  `ses_d7e6fbdd1ffegVzN3FsyKOBpaR` returned `BLOCKED` because the invocation lacked explicit snapshot
+  stability confirmation, sanitized commit-history/show metadata and itemized exact-head required
+  check statuses; the resubmission on the same revision (child `ses_d7e6f0c49ffeSDGWDcBVcXXNu6`)
+  returned `CHANGES_REQUIRED` for reviewer-failure fallback ambiguity, preflight scan exit-status
+  evidence and conflated delegation/verdict wording, which led to the bounded fallback, captured
+  exit-status/stderr scan requirements and corrected records in the replacement revision.
+- The final replacement-head manual invocation and formal review evidence (exact head SHA, child
+  sessions, model metadata, verdicts and finding dispositions) are recorded in PR #1187 rather than
+  predicted here.
 
 ## Delegation runs (positive and failure)
 
@@ -208,12 +242,29 @@ Separate negative runs are distinguished as follows:
   `4ae78e0a3699854563b10dfc0441785d0004fe06`. It ended in state `error` with `Model unavailable:
   openai/definitely-missing-model`, no approval.
 
-Positive native-delegation evidence from a fresh default `build` session on the final reviewed
-revision (parent session ID, child reviewer session ID, model metadata, revision/config hashes and
-verdict) is recorded in PR #1187 alongside the manual `/dual-review` invocation evidence. Under
-`AGENTS.md` §1.6 an unavailable/failed/empty reviewer response is never approval; it is recorded
-honestly and completion may proceed only when every required GitHub check is green for the exact
-head SHA on a strict up-to-date head with all review threads resolved.
+Positive native delegation, distinguished from review verdicts:
+
+- Fresh default `build` smoke at revision `1792e7404abd5083cee4828b64d9b13811923ba2` (config hashes
+  unchanged at `bef152d8a44c4e0c1ae8599760a1cc4668134d0e`): parent session
+  `ses_d7e74eed3ffe2ymHEMy07xWTKx` invoked native `subagent` agent `reviewer`; child session
+  `ses_d7e74e807ffexj4O1i78SjUCWT` verified model `openai/gpt-6.2-sol` returned `READY`; parent
+  returned `DELEGATED:READY`. This proves model selection and successful native delegation only; it
+  is a smoke result, not a review verdict. The fresh default model/agent check without overrides on
+  `bef152d8` session `ses_d7e752af1ffe2SrmbvQASUmvxs` returned `OK` with assistant metadata
+  `build`/`deepseek/deepseek-flash`.
+- The primary-led correction-loop demonstration above ran on revision `1792e740` using a disposable
+  synthetic fixture and obtained `CHANGES_REQUIRED` then `APPROVED` for revised fixture blob IDs; it
+  is not an exact-head verdict for an application or governance commit.
+- The exact-head manual `/dual-review` runs on `bef152d8` and their outcomes are listed in the manual
+  command section above. The final replacement-head manual and formal review session metadata,
+  verdicts and finding dispositions are recorded in PR #1187 for that exact revision.
+
+Under `AGENTS.md` §1.6 reviewer execution failures (model unavailable, authentication/API/transport
+failure, timeout, or empty/malformed/missing-verdict response) are distinguished from a substantive
+`BLOCKED` and follow the bounded wait/retry and completion-threshold rules; none is ever approval.
+Completion may proceed only when every required GitHub check is green for the exact head SHA on a
+strict up-to-date head with all review threads resolved, with unresolved findings/residual risks
+recorded.
 
 ## Enforcement layers
 
@@ -224,11 +275,12 @@ head SHA on a strict up-to-date head with all review threads resolved.
 2. **Permission-enforced by OpenCode runtime:** reviewer has only narrowed project-surface
    `read`/`glob`; no shell/write/edit/grep/external/execute/web/MCP/skills/questions. Runtime read
    path matching is lexical (symlink limitation above); permissions cannot force review quality,
-   review-trigger decisions or response format.
+   review-trigger decisions, reviewer-failure fallback or response format.
 3. **Process-governed and GitHub-enforced:** OpenCode does not automatically force review triggers,
-   invocation, context completeness, waiting for verdicts, the cycle limit, revision binding or
-   merge/deploy blocking. Those are mandatory process rules recorded in the PR review record and
-   checked by the executing agent/human audit under §1.6, including the completion threshold
-   (green required GitHub checks on the exact strict-up-to-date head and resolved threads). GitHub
+   invocation, context completeness, waiting for verdicts, bounded retry/fallback for unusable
+   reviewer responses, the cycle limit, revision binding or merge/deploy blocking. Those are
+   mandatory process rules recorded in the PR review record and checked by the executing
+   agent/human audit under §1.6, including the completion threshold (green required GitHub checks
+   on the exact strict-up-to-date head and resolved threads). GitHub
    rulesets, required CI checks, the protected `production` environment and GitHub Actions enforce
    branch protection, merge and release policy independently.

@@ -65,7 +65,7 @@ how OpenCode must use them.
   approval. When comprehensive/debugging work merges without a usable reviewer verdict under that
   completion threshold, the PR body must record before merge the attempted revision(s) for the
   exact candidate head SHA being completed (material revision changes cannot inherit prior
-  fallback exhaustion), invocation/child session identifiers or "no child ID received" with the
+  fallback exhaustion or a prior five-cycle exception), invocation/child session identifiers or "no child ID received" with the
   native evidence resolving child state, any stalled-invocation operator observation/recovery
   evidence, the bounded fallback outcome and error/unusable-output evidence, configuration and
   availability verification and single retry or documented no-retry reason, exact-head green
@@ -455,9 +455,13 @@ application-code change.
 - **Cycle limit, stop conditions and completion threshold:** default maximum five review cycles per
   implementation phase. If five cycles pass without `APPROVED`, record the unresolved findings,
   their disposition, the underlying cause and recommended follow-up in the PR; the cycle limit is
-  not approval. Completion and merge may nevertheless proceed when every required GitHub check is
-  green for the exact head SHA on a strict up-to-date head and all review threads are resolved,
-  with the unresolved findings and residual risk recorded in the handoff. If required GitHub checks
+  not approval. Completion and merge may nevertheless proceed only when the five-cycle exception is
+  bound to a final substantive review attempt on the exact candidate head SHA being completed, every
+  required GitHub check is green for that exact head SHA on a strict up-to-date head, and all review
+  threads are resolved, with the unresolved findings and residual risk recorded in the handoff. If a
+  material edit follows the fifth cycle, the cycle-limit exception cannot be carried forward to the
+  new candidate head SHA; a new review attempt on that exact candidate SHA is required. Record the
+  final attempted SHA and unresolved findings in the PR record before merge. If required GitHub checks
   are failing, skipped, unavailable or cannot be satisfied, stop and notify the administrator
   instead of proceeding. Likewise, only when the bounded fallback above establishes that the
   reviewer is unavailable for the exact candidate head SHA being completed (the permitted

@@ -21,7 +21,7 @@ historical probe below ran under the current `AGENTS.md` digest):
 - `opencode.jsonc`: `273b493b45ddf45bb2e9382c54517adec88791bd3d1f02ec64f047b7defc4047`
 - `.opencode/agents/reviewer.md`: `ad7dbb848453ead61fbfc21ac3e50c1c06d87e1e4a1b3fc6e5393d50780060c1`
 - `.opencode/commands/dual-review.md`: `1acc15d20fc6281fa84fe2e6375351e8771fbdc3829c671aab89a0adcc4a3eff`
-- `AGENTS.md`: `cd07275b93e65f3d96d9678a57de9dc528025c4663ac569daf092f54260a1b52`
+- `AGENTS.md`: `59b303510bfc7823b58a48bf245c12599a52c93307d34d26c27b41a4475b1a95`
 
 The disposable probes and demonstrations later in this record were run on the revisions and
 configuration hashes stated with each run. Copied-permission sandbox probes validate the reviewer
@@ -461,14 +461,22 @@ candidate head and all threads resolved), and `fallback_revision` matching `cand
   and `documented_justified_no_retry_all_attempts_closed_ci_green_threads_resolved={...same true...}`.
 - `fallback_exhausted_on_sha_a_candidate_sha_b_ci_green_threads_resolved={"attempt_closed":true,"fallback_permitted":true,"fallback_resolved":true,"github_ready":true,"revision_match":false,"completion_allowed":false,"not_approval":true}`
   and `matching_sha_fallback_and_green_ci_threads_resolved={"attempt_closed":true,"fallback_permitted":true,"fallback_resolved":true,"github_ready":true,"revision_match":true,"completion_allowed":true,"not_approval":true}`.
+- `five_cycles_ending_on_sha_a_candidate_sha_b_ci_green_threads_resolved={"cycle_limit_exhausted":true,"unresolved_recorded":true,"github_ready":true,"revision_match":false,"completion_allowed":false,"not_approval":true}`
+  (five cycles exhausted on SHA A cannot carry the exception to candidate SHA B even with green CI
+  and resolved threads) and `five_cycles_ending_on_candidate_sha_ci_green_threads_resolved={"cycle_limit_exhausted":true,"unresolved_recorded":true,"github_ready":true,"revision_match":true,"completion_allowed":true,"not_approval":true}`
+  (the five-cycle exception is bound to a final substantive review attempt on the exact candidate
+  SHA; material edits after the fifth cycle reset the exception and require new review on the new
+  SHA).
 
 Completion therefore requires four separate inputs: attempt closure, resolved bounded fallback outcome
 for the exact candidate revision, GitHub readiness, and a matching fallback/attempt revision. Closed
 first failure with pending fallback, unknown retry-child state, or fallback exhausted on a different
 revision (SHA A) than the candidate head (SHA B) denies completion even with green CI and resolved
-threads. A material revision change requires a new reviewer attempt and fresh bounded fallback on
-the new revision; prior fallback exhaustion cannot be inherited. Even an allowed outcome is never
-approval (`not_approval: true`).
+threads. The five-cycle exception is likewise revision-bound: five cycles exhausted on SHA A cannot
+be carried to candidate SHA B; a material revision change after the fifth cycle requires a final
+substantive review attempt on the new exact candidate SHA and a recorded unresolved-findings
+disposition. Prior fallback exhaustion or cycle-limit exception cannot be inherited. Even an
+allowed outcome is never approval (`not_approval: true`).
 
 ### Example no-usable-verdict PR record before merge and handoff outcome
 
@@ -480,9 +488,13 @@ Before merge, the PR body must record — and the handoff repeats — for exampl
   requires a new reviewer attempt and fresh bounded fallback for the new revision.
 - Invocation/child session identifier or `no child ID received`; native session evidence resolving
   child state (discovery result and confirmed stopped/idle status). If a native invocation stalled
-  and the operator observed/recovered the parent session, record who observed the deadline, how the
-  parent was stopped/recovered, the child-resolution evidence, and that the attempt is closed;
-  unresolved stalled/unknown attempts block retry and completion.
+  and the operator observed/recovered the parent session, record who observed the intervention
+  timing, how the parent was stopped/recovered, the child-resolution evidence, and that the
+  attempt is closed; an early operator drill is not deadline-expired proof. If claiming a
+  deadline-expired blocked call, provide observable native timing evidence that no child ID or
+  tool return occurred by the deadline, then record operator interruption, resolution of every
+  plausible child and rejection of late output. Unresolved stalled/unknown attempts block retry
+  and completion.
 - Attempt closure: confirmed non-start or every plausible matching child accounted for and
   confirmed stopped/idle; this clears only attempt-closure/fallback gate, not completion.
 - Bounded fallback outcome: error/unusable-output evidence, configuration/availability verification
@@ -495,37 +507,44 @@ Before merge, the PR body must record — and the handoff repeats — for exampl
   attempted review as a verdict, and do not merge while attempt closure, fallback exhaustion on the
   exact candidate revision, or GitHub readiness is missing.
 
-### Stalled-invocation operator recovery probe
+### Early operator-interruption drill and stalled-invocation limitation
 
 On OpenCode CLI v2.4.2 / shared service 2.5.1, a disposable probe agent
 `.opencode/agents/reviewer-delay-probe.md` (subagent, deepseek/deepseek-flash, 18 rules, exact
 shell `sleep 30`; removed after the test and configuration restored to Reviewer 34 rules) was used
-to exercise a stalled invocation whose caller did not regain control by the deadline. A fresh
+for an early operator-interruption drill, not as proof of a deadline-expired native call. A fresh
 default `build` headless invocation (no model/agent override) started at ~`2026-12-17T02:11:30Z`
 with prompt `disposable stalled invocation probe STALLED-INVOCATION-1797473490` and native
 `subagent` agent `reviewer-delay-probe` (description `Stalled child probe 1797473490`).
 
-At `2026-12-17T02:11:34Z` (~4 seconds after launch, deadline 6 seconds), the operator observed the
-headless process still alive and the parent session `ses_d7e3b2925ffeTjp3OuPIPS1s5w` still busy
-(`created=1797473490744`, `updated=1797473493796`, `busy=1797473490792`, no idle). The operator
-called existing native service `POST /api/session/ses_d7e3b2925ffeTjp3OuPIPS1s5w/interrupt`, which
-returned `{"interrupted":true}`; the experimental wait endpoint returned rc 0 and the parent
-session reported `idle=1797473494416`. Native session evidence then discovered child
-`ses_d7e3b2052ffePmCNVAa1kIaZ87` (parentID matches, agent `reviewer-delay-probe`, model
-`deepseek-deepseek-flash`, title `Stalled child probe 1797473490`, `created=1797473492922`,
-`busy=1797473492967`). The operator called `POST /api/session/ses_d7e3b2052ffePmCNVAa1kIaZ87/interrupt`
-at `2026-12-17T02:11:35Z`, which returned `{"interrupted":true}`; wait returned rc 0 and the child
-reported `idle=1797473495802`. The child's shell tool ended with `interrupted=true` and no text; no
-delayed verdict arrived. The headless CLI process remained alive after those interrupts and was
-then killed/reaped by the operator (stdout 3,476 bytes, stderr 0, no `STALLED_DONE`, no
-`DELAYED_VERDICT_READY`/approval; log `stalled-invocation-1797473490.log`).
+At `2026-12-17T02:11:34Z` (~4 seconds after launch, **before** the planned 6-second deadline), the
+operator observed the headless process still alive and the parent session
+`ses_d7e3b2925ffeTjp3OuPIPS1s5w` still busy (`created=1797473490744`, `updated=1797473493796`,
+`busy=1797473490792`, no idle). The operator called existing native service
+`POST /api/session/ses_d7e3b2925ffeTjp3OuPIPS1s5w/interrupt`, which returned `{"interrupted":true}`;
+the experimental wait endpoint returned rc 0 and the parent session reported `idle=1797473494416`.
+Native session evidence then discovered child `ses_d7e3b2052ffePmCNVAa1kIaZ87` (parentID matches,
+agent `reviewer-delay-probe`, model `deepseek-deepseek-flash`, title `Stalled child probe 1797473490`,
+`created=1797473492922`, `busy=1797473492967`). The operator called
+`POST /api/session/ses_d7e3b2052ffePmCNVAa1kIaZ87/interrupt` at `2026-12-17T02:11:35Z`, which
+returned `{"interrupted":true}`; wait returned rc 0 and the child reported `idle=1797473495802`.
+The child's shell tool ended with `interrupted=true` and no text; no delayed verdict arrived. The
+headless CLI process remained alive after those interrupts and was then killed/reaped by the
+operator (stdout 3,476 bytes, stderr 0, no `STALLED_DONE`, no `DELAYED_VERDICT_READY`/approval; log
+`stalled-invocation-1797473490.log`).
 
-This demonstrates the fail-closed operator path: the blocked primary cannot observe or interrupt
-itself while inside a native call; the operator must observe the stalled process/session and stop
-or recover it through the existing native service or process control, then resolve child state
-natively before any retry or completion. Unresolved stalled/unknown attempts permit neither retry
-nor completion, and late verdicts from them can never approve. The runtime provides no automatic
-deadline timeout for a blocked native invocation.
+This early drill demonstrates that an external operator can observe an active invocation and stop
+the parent session and discovered child through the existing native service or process control,
+confirm both idle, and clean up child state. It does **not** establish a confirmed deadline-expired
+stalled native call: the interrupt occurred about 4 seconds before the 6-second deadline, and a
+busy parent session does not prove the native `subagent` call itself had failed to return a child
+ID or remained outstanding. OpenCode exposes no automatic deadline timeout or observation to a
+primary blocked inside a native call, and the tested runtime does not let the primary interrupt
+itself while blocked; that remains a documented limitation. If a genuine stalled invocation is
+suspected, the operator must observe/stop/recover the parent and resolve every plausible child
+through native evidence before any retry or completion; until resolved the attempt is unknown,
+permits neither retry nor completion, and late output/verdict can never approve. This early drill
+must not be recorded as deadline-expired proof.
 
 ## Enforcement layers
 

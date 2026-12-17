@@ -60,12 +60,14 @@ Activities:
 
 **Gate evidence:** baseline recorded from repository/GitHub plus read-only diagnostics with
 explicit remaining unverified limitations (`PROGRAMME-STATUS.md` §3/§3b); scope approved A-0;
-freeze notice ACTIVE A-3; P0-1/P0-3/P0-5/P0-6 MET; P0-2 MET on dated operator result (2026-12-17:
-email/WhatsApp/SMS.ir checked and passed); P0-7 MET under approved gate-policy change A-10; P0-4
-MET under approved gate-policy amendment A-11 (Administrator accepted diagnostics baseline;
-remaining fields deferred to Phase 1/3/9 read-only collection). First reviewer verification returned
-**not verified** on `2e47989c`; revised gate resubmitted for independent verification. Evidence vs
-risk acceptance/policy changes kept separate; no implicit waiver.
+freeze notice ACTIVE A-3; P0-1/P0-3/P0-5/P0-6 MET; P0-2 MET on dated operator observation (2026-12-17:
+email Inbox not Spam, WhatsApp received, SMS.ir received; explicit "All three received"); P0-7 MET
+under approved gate-policy change A-10; P0-4 MET under explicitly approved gate-policy amendment
+A-11 (Administrator confirmed "Yes — approve deferral": diagnostics baseline accepted; remaining
+fields deferred to Phase 1/3/9 read-only collection via approved diagnostics/operator reports;
+SSH mention not session interactive shell permission). First reviewer verification returned **not
+verified** on `2e47989c`; revised gate resubmitted for independent verification. Evidence vs risk
+acceptance/policy changes kept separate; no implicit waiver.
 **Current status:** evidence complete; **gate NOT yet recorded PASSED** — awaiting independent
 reviewer verification of revised submission. Phase 1 starts immediately after verified verdict.
 

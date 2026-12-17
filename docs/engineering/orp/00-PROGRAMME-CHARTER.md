@@ -70,20 +70,21 @@ approved numbered proposal items 1, 3 and 5, stated **"A2 is live"**, and author
 read-only diagnostic 4 ("Approve 1-3 and 5 / A2 is live / Dispatch diagnostic 4 and start the phase
 1 please"). The numbered proposal and evidence mapping are quoted in `PROGRAMME-STATUS.md` §7.
 On 2026-12-17 the Administrator additionally supplied a dated operator result: **"17 December
-email WhatsApp and sms.ir checked and passed / Default academy email and number as recipient"**,
-and for P0-4 stated **"P0-4 you should be able to access that through available tools such as SSH
-and Mac and GitHub / Accepting diagnostics baseline"**. The first reviewer submission was not
-verified because P0-2 lacked a dated operator result and P0-4 was partial; those gaps are now
-addressed by the operator result and approved P0-4 gate-policy amendment A-11. The revised gate is
-awaiting independent verification. Authoritative detail: `PROGRAMME-STATUS.md` §2, §3b, §6–§8;
-summary:
+email WhatsApp and sms.ir checked and passed / Default academy email and number as recipient"**
+and clarified **"All three received"** (email observed in Inbox not Spam; WhatsApp received;
+SMS.ir received). For P0-4 the Administrator stated **"Accepting diagnostics baseline"** and, on
+the explicit deferral question, confirmed **"Yes — approve deferral"** for the listed remaining
+fields to Phase 1/3/9 read-only collection. The first reviewer submission was not verified because
+P0-2 needed explicit observation and P0-4 needed explicit deferral; those gaps are now recorded;
+the revised gate awaits independent verification. Authoritative detail: `PROGRAMME-STATUS.md`
+§2, §3b, §6–§8; summary:
 
 | # | Precondition | Position | Basis / limitation |
 |---|---|---|---|
 | P0-1 | Approved pre-freeze corrective tasks complete | **MET** | A-1 confirmed via numbered proposal item 1; #1100/#1129 remain open under non-mutating review; merging needs explicit freeze exception. |
-| P0-2 | Operational notification delivery confirmed | **MET** | Dated operator result 2026-12-17: email, WhatsApp, SMS.ir checked and passed; default academy email/number recipient (values not recorded). |
+| P0-2 | Operational notification delivery confirmed | **MET** | Dated operator observation 2026-12-17: email Inbox (not Spam), WhatsApp received, SMS.ir received; default academy email/number recipient (values not recorded); one-time observation vs ongoing Phase 7/8 monitoring. |
 | P0-3 | Simplified deployment workflow ready | **MET** | Readiness review §3a; A-9 explicitly approved via item 3; rollback/restore rehearsal residual risk carried Phase 9. |
-| P0-4 | Production baseline established | **MET under approved gate-policy amendment A-11** | Read-only diagnostics runs 49982477241/49982486461/49982481802 + public checks recorded §3b; remaining unverified fields (web PHP/FPM, workers/limits/extensions, MariaDB version, disk, logs, backups/offsite/restore) accepted as deferred to Phase 1/3/9 read-only collection via approved tools. |
+| P0-4 | Production baseline established | **MET under explicitly approved gate-policy amendment A-11** | Read-only diagnostics runs 49982477241/49982486461/49982481802 + public checks recorded §3b; remaining fields (web PHP/FPM, workers/limits/extensions, MariaDB version, disk, logs, backups/offsite/restore) deferred to Phase 1/3/9 read-only collection via approved diagnostics/sanitized operator reports. Administrator's SSH/Mac/GitHub mention is not session permission for interactive production shell or secrets. |
 | P0-5 | Formal feature-development freeze active | **MET** | Freeze ACTIVE from 2026-12-17; notice/exceptions in tracker §6. |
 | P0-6 | `AGENTS.md` read and governance applied | **MET** | AGENTS.md v3.2 read and acknowledged. |
 | P0-7 | Isolated audit environment | **MET under approved gate-policy change A-10** | Numbered proposal item 5 explicitly proposed gate-policy change accepting read-only production + CI disposable stacks for Phase 0/4; Administrator approved item 5. Phase 4 production-representative data still needs separate approval; revised gate requires independent verification. |

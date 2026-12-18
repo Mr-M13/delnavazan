@@ -108,8 +108,8 @@ verify each against code and resolve any competing implementations.
 | Classroom/Meet/Calendar | Google Workspace integration/class delivery + calendar projection/worker | None known; verify callbacks | PARTIAL |
 | Attendance & class delivery evidence | Canonical occurrence locks, attendance confirmation services, exact-version evidence (attendance/Meet/recording/calendar bound to lesson and schedule version) | Staff reschedule notices vs canonical | PARTIAL |
 | Recording/retention/playback | Recording services + `102_meet_recording_retention` + playback gateway + recorder-archiver; consent lifecycle authority | Shared hosting storage vs service paths | PARTIAL |
-| Operational configuration | Configuration Centre (`dzn-configuration`): service/delegates, REST `delnavazan-platform/v1/configuration/*`, WP-CLI `wp dzn-config`, migration 101 | Hardcoded defaults remain fallbacks only; no direct DB edits | PARTIAL |
-| Regional pricing | `RegionalPricingService` append-only effective rows, exposed through Configuration Centre pricing delegate | Hardcoded defaults fallback | PARTIAL |
+| Operational configuration | Configuration Centre (`dzn-configuration`): admin-post/REST/WP-CLI entry surfaces → `ConfigurationService`/repository, delegated notification/pricing authorities, read-only `ConfigurationRuntime` consumers, `delnavazan-platform/v1/configuration/*`, `wp dzn-config`, migration 101 | Hardcoded defaults remain fallbacks only; no direct DB edits | PARTIAL — publishing entry surfaces → generic service/repository/version/audit path and separate runtime consumer chain source-verified in [03d](03d-DEPENDENCY-EVIDENCE-CONFIG-CENTRE.md) at `83051e29`; `ORP-GOV-001`/`002` confirmed defects, `ORP-GOV-003` potential risk and runtime/DB parity open |
+| Regional pricing | `RegionalPricingService` append-only effective rows, exposed through Configuration Centre pricing delegate | Hardcoded defaults fallback | PARTIAL — delegated pricing path and `ORP-GOV-003` potential-risk dry-run/live scope gap recorded in [03d](03d-DEPENDENCY-EVIDENCE-CONFIG-CENTRE.md) |
 | Identity, permissions, support access | WordPress roles + `PermissionRegistry`/delegated access; Support View with owner claim/capability + request guard | Support View full-access admin-post exception (audited) | PARTIAL |
 | Admin dashboard/Overview/Enrolments | Academy read services (`AcademySnapshotReadService`, `EnrolmentDeskReadService` compatibility) + dashboard views | Deleted retired controllers/views per AGENTS.md | PARTIAL |
 | Auditing/privileged corrections | Central audit trail + guarded corrective workflows with report/export/fingerprint/confirm token/audit event | Direct host shell prohibited | PARTIAL |
@@ -137,9 +137,19 @@ verify each against code and resolve any competing implementations.
   runtime/provider parity remains open. `PARTIAL`.
 - **Recording:** classroom/Meet consent → recording/upload → recorder-archiver → playback gateway /
   storage with retention and consent enforcement. `PARTIAL`.
-- **Config publishing:** Configuration Centre service → delegated authorities
-  (`NotificationTemplateLibrary`/`NotificationCatalogue`, `RegionalPricingService`, visual tokens,
-  copy) → append-only versions and audit; previews never affect production. `PARTIAL`.
+- **Config publishing:** three publishing entry surfaces (`ConfigurationCentreController` admin-post,
+  `ConfigurationRestController`, `ConfigurationCommand`) → `ConfigurationService` →
+  `WordPressConfigurationRepository` (migration 101 versions/commands/drafts/values, key locks,
+  idempotency, audit) → published values/defaults; separate read-only `ConfigurationRuntime`
+  consumers read those values. Delegated notification (`NotificationTemplateLibrary` →
+  `NotificationTemplateService` transactions plus copy-option write) and pricing
+  (`RegionalPricingService`, including product-price synchronization) use their authorities directly
+  with Configuration audit after the delegated write. Source-verified call graph, persistence
+  boundaries and open `ORP-GOV-001`/`002` confirmed and `ORP-GOV-003` potential-risk mapping are in
+  [03d-DEPENDENCY-EVIDENCE-CONFIG-CENTRE.md](03d-DEPENDENCY-EVIDENCE-CONFIG-CENTRE.md); previews are
+  non-mutating in generic service paths, while known REST dry-run defects, composite audit
+  atomicity and live runtime/DB parity remain open. `VERIFIED_REPO` for source chain; remediation
+  and runtime parity `PARTIAL`.
 - **Deployment:** PR runtime gate + trusted RCA guard classification → merge → canonical deploy
   workflow with host lock, DB compatibility snapshot, cache flush, append-only deployment history,
   immutable artifact, previous release backup and guarded app-only rollback. `VERIFIED_GITHUB`.

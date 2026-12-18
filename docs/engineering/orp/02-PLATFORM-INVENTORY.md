@@ -68,8 +68,8 @@ error handling and tests. Categories to enumerate:
 **Phase 1 extraction progress (2026-12-17; detailed slices 2026-12-18):** detailed working register in
 [`02a-ENTRY-POINT-REGISTER.md`](02a-ENTRY-POINT-REGISTER.md); per-entry-point evidence slices for
 the four public booking REST routes, the two authenticated commercial-promotion REST routes, the
-two authenticated payment-execution reconciliation REST routes and the five authenticated Student
-checkout REST routes are in
+two authenticated payment-execution reconciliation REST routes, the five authenticated Student
+checkout REST routes and the nine Configuration Centre REST routes (including confirmed `ORP-GOV-001`/`ORP-GOV-002` and potential risk `ORP-GOV-003`; isolated handler harness in `docs/engineering/orp/evidence/configuration-rest-handler-harness.php`; outputs captured in `08-AUDIT-FINDINGS.md`) are in
 [`02b-ENTRY-POINT-EVIDENCE.md`](02b-ENTRY-POINT-EVIDENCE.md). Direct scan found **39**
 `register_rest_route` calls across **17** files; **42** `wp_schedule_event`/`wp_schedule_single_event`
 calls; **5** WP-CLI roots (`dzn-config` 9 subcommands, `dzn-meet` 16, `dzn-legal` 2,

@@ -13,6 +13,7 @@ conceptual claim has not been re-verified under ORP it is labelled `PARTIAL`.
 Related authoritative documents (not duplicated here):
 - [`02a-ENTRY-POINT-REGISTER.md`](02a-ENTRY-POINT-REGISTER.md) — Phase 1 working extraction of REST/admin-post/WP-CLI/webhook/worker entry points (in progress).
 - [`03a-OWNERSHIP-AND-LEGACY-EVIDENCE.md`](03a-OWNERSHIP-AND-LEGACY-EVIDENCE.md) — Phase 1 working source-verified ownership classes and legacy/duplicate usage evidence (in progress).
+- [`03b-DEPENDENCY-EVIDENCE-DIRECT-TERM.md`](03b-DEPENDENCY-EVIDENCE-DIRECT-TERM.md) — Phase 1 working source-verified dependency evidence for the direct-Term payment settlement → activation job → leased worker → capacity/funding/recurring chain (in progress).
 - `docs/engineering/ACADEMY-DASHBOARD-PHASE1-ARCHITECTURE-MAP-20261212.md` — dashboard detail.
 - `docs/engineering/RCA-RAPID-CHANGE-ARCHITECTURE.md` — change/deploy operating model.
 - `docs/engineering/CONFIGURATION-CENTRE.md` — operational config architecture.
@@ -99,7 +100,7 @@ verify each against code and resolve any competing implementations.
 | Teacher matching/offers/waiting list | Booking allocation/offer authority + `booking_request_waiting_entries` (migration 099) | Earlier matching paths if any | PARTIAL |
 | Intro delivery/outcome | Intro lifecycle services (outcome confirmation, default completion, no-show reversal) | Manual/admin override paths | PARTIAL |
 | Post-intro preparation & conversion | Post-intro preparation/continuation authority (`post_intro_recovery_attempts`, offers, checkout, settlement) | Legacy direct lesson creation | PARTIAL |
-| Direct-term enrolment | `DirectTermProvisioningService`, `DirectTermContinuationService`, `DirectTermActivationService`/worker, `RecurringEnrolmentService` | Two intentionally retained legacy write paths (`create_standard_class` legacy branch; `ScreenController::create_term`) | PARTIAL — documented in AGENTS.md; re-verify |
+| Direct-term enrolment | `DirectTermProvisioningService`, `DirectTermContinuationService`, `DirectTermActivationService`/worker, `RecurringEnrolmentService` | Two intentionally retained legacy write paths (`create_standard_class` legacy branch; `ScreenController::create_term`) | PARTIAL — direct-term payment settlement → activation call graph source-verified in [03b](03b-DEPENDENCY-EVIDENCE-DIRECT-TERM.md); retained legacy paths still open |
 | Canonical Term/lesson scheduling & progress | Schedule authority + canonical lesson lifecycle (`term_canonical_sequence`, schedule versions) | Four competing term-progress calculations (prior register STATE-01 confirmed defect) | PARTIAL / known defect |
 | Teacher assignment & availability | Teacher assignment/availability services; continuation hold/reservation | Direct override admin correction path | PARTIAL |
 | Payments, offers, instalments, refunds | Payment/Stripe integration + finance services; `RegionalPricingService` append-only regional pricing; `InstalmentDeadlinePolicy`; `DirectTermSettlementHook` | Manual payment/exception/correction services; legacy price settings fallback | PARTIAL |
@@ -119,7 +120,7 @@ verify each against code and resolve any competing implementations.
 
 - **Booking → Finance → Enrolment:** confirmed intro/payment events must feed settlement and
   activation through idempotent, durable pathways; `DirectTermSettlementHook` → worker → activation
-  service is the documented direct-term chain. `PARTIAL`.
+  service is the documented direct-term chain. Direct-term chain call graph (operator provisioning/payment link → checkout/guard → `CommercialPaymentService` settlement transaction → atomic hook job row → leased `DirectTermActivationWorker` → `DirectTermActivationService` under `DirectTermSystemActor` → direct capacity claim → funding bind → recurring enrolment) is **VERIFIED_REPO** in [03b-DEPENDENCY-EVIDENCE-DIRECT-TERM.md](03b-DEPENDENCY-EVIDENCE-DIRECT-TERM.md); live runtime/DB/provider/concurrency parity and the booking-intro path remain `PARTIAL`.
 - **Enrolment → Scheduling → Classroom/Calendar:** active enrolment owns a Term, canonical lessons
   and recurring pattern; schedule versions bind attendance/Meet/recording/calendar evidence.
   `PARTIAL`.

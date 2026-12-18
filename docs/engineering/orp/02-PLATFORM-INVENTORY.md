@@ -138,6 +138,7 @@ Detailed evidence and limitations: `PROGRAMME-STATUS.md` §3 and §3b (read-only
 
 ## 6. Legacy and duplicated functionality candidates
 
+Detailed source/usage evidence is in [`03a-OWNERSHIP-AND-LEGACY-EVIDENCE.md`](03a-OWNERSHIP-AND-LEGACY-EVIDENCE.md).
 Per mandate, legacy/duplicated code is investigated with usage evidence and not deleted
 automatically. Initial candidates from repository documentation and prior register:
 

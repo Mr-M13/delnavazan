@@ -65,8 +65,10 @@ inventory.
 Phase 1 must produce the exhaustive list with auth, inputs/outputs, side effects, dependencies,
 error handling and tests. Categories to enumerate:
 
-**Phase 1 extraction progress (2026-12-17):** detailed working register in
-[`02a-ENTRY-POINT-REGISTER.md`](02a-ENTRY-POINT-REGISTER.md). Direct scan found **39**
+**Phase 1 extraction progress (2026-12-17; detailed slice 2026-12-18):** detailed working register in
+[`02a-ENTRY-POINT-REGISTER.md`](02a-ENTRY-POINT-REGISTER.md); first per-entry-point evidence slice for
+the four public booking REST routes is in
+[`02b-ENTRY-POINT-EVIDENCE.md`](02b-ENTRY-POINT-EVIDENCE.md). Direct scan found **39**
 `register_rest_route` calls across **17** files; **42** `wp_schedule_event`/`wp_schedule_single_event`
 calls; **5** WP-CLI roots (`dzn-config` 9 subcommands, `dzn-meet` 16, `dzn-legal` 2,
 `dzn-direct-term` 2, `dzn-post-intro` 2 observed); **0** `add_shortcode`/`register_block_type`

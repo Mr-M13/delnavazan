@@ -6,6 +6,8 @@
  * It registers NotificationRuleBootstrap with stubbed hook APIs, invokes the dzn_booking_confirmed
  * listener with the arguments emitted by BookingCalendarProjectionService::confirm()
  * (delivery id 7, confirmation id 9), and prints the outbox row payload captured by the fake $wpdb.
+ * It verifies only the isolated listener/outbox boundary; it does not execute NotificationRuleEngine
+ * expansion, recipient lookup, copy rendering or any downstream channel handoff.
  */
 
 error_reporting(E_ALL);

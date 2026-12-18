@@ -104,7 +104,7 @@ verify each against code and resolve any competing implementations.
 | Canonical Term/lesson scheduling & progress | Schedule authority + canonical lesson lifecycle (`term_canonical_sequence`, schedule versions) | Four competing term-progress calculations (prior register STATE-01 confirmed defect) | PARTIAL / known defect |
 | Teacher assignment & availability | Teacher assignment/availability services; continuation hold/reservation | Direct override admin correction path | PARTIAL |
 | Payments, offers, instalments, refunds | Payment/Stripe integration + finance services; `RegionalPricingService` append-only regional pricing; `InstalmentDeadlinePolicy`; `DirectTermSettlementHook` | Manual payment/exception/correction services; legacy price settings fallback | PARTIAL |
-| Notifications | `NotificationCatalogue` + `NotificationTemplateLibrary` + notification rule engine/outbox + composite transport; provider mappings/approval remain in notification centre | Legacy producers skip send when `engine_cutover` owns event | PARTIAL |
+| Notifications | `NotificationCatalogue` + `NotificationTemplateLibrary` + notification rule engine/outbox + S-engine `CompositeNotificationTransport`/rule-engine direct channel adapters; provider mappings/approval remain in notification centre | Guarded legacy producers skip send when `engine_cutover` owns event; the separate reschedule-notice path (`LessonRescheduleNotificationService`) has no cutover guard or rule publisher; admin cutover form key sanitization and publisher coverage gaps open | PARTIAL — source-verified cutover/outbox/publisher/guard seams and separate dispatch paths at `4418150b` in [03c](03c-DEPENDENCY-EVIDENCE-NOTIFICATION-CUTOVER.md); runtime/provider parity and `ORP-NOT-001`/`ORP-NOT-002` open |
 | Classroom/Meet/Calendar | Google Workspace integration/class delivery + calendar projection/worker | None known; verify callbacks | PARTIAL |
 | Attendance & class delivery evidence | Canonical occurrence locks, attendance confirmation services, exact-version evidence (attendance/Meet/recording/calendar bound to lesson and schedule version) | Staff reschedule notices vs canonical | PARTIAL |
 | Recording/retention/playback | Recording services + `102_meet_recording_retention` + playback gateway + recorder-archiver; consent lifecycle authority | Shared hosting storage vs service paths | PARTIAL |
@@ -124,10 +124,17 @@ verify each against code and resolve any competing implementations.
 - **Enrolment → Scheduling → Classroom/Calendar:** active enrolment owns a Term, canonical lessons
   and recurring pattern; schedule versions bind attendance/Meet/recording/calendar evidence.
   `PARTIAL`.
-- **Notifications:** domain producers → notification catalogue/rule outbox (or legacy producer
-  when engine cutover is off) → composite transport (portal, email, WhatsApp via approved Meta
-  template registry, SMS) → provider hand-off and receipt state. Exactly one path must deliver each
-  event (cutover suppresses double delivery). `PARTIAL`.
+- **Notifications:** two separate dispatch paths share adapters and retry math but not one state
+  machine or composite transport: (1) the S-engine `NotificationDispatchWorker` /
+  `NotificationDispatchService` uses `CompositeNotificationTransport` via `NotificationRuntimeFactory`;
+  (2) the rule-engine path is producer/listener → `NotificationRuleEventPublisher` outbox →
+  `NotificationRuleEngine`, which calls channel adapters directly (`PortalNotificationRecorder`,
+  `DelnavazanEmailRenderer`, `MetaWhatsAppAdapter`, `SmsIrAdapter`). Legacy producers also include
+  direct paths such as `LessonRescheduleNotificationService` for Teacher rejection notices. Cutover
+  flags are intended to prevent double delivery, but the admin form sanitizes dotted keys and
+  publisher/guard coverage gaps remain. Source-verified call graph and gaps are in
+  [03c-DEPENDENCY-EVIDENCE-NOTIFICATION-CUTOVER.md](03c-DEPENDENCY-EVIDENCE-NOTIFICATION-CUTOVER.md);
+  runtime/provider parity remains open. `PARTIAL`.
 - **Recording:** classroom/Meet consent → recording/upload → recorder-archiver → playback gateway /
   storage with retention and consent enforcement. `PARTIAL`.
 - **Config publishing:** Configuration Centre service → delegated authorities
@@ -145,8 +152,13 @@ These are prior-register observations to revalidate in Phase 1/3 (not new ORP fi
    prior architecture map; violates single-authority requirement until consolidated.
 2. **Legacy retained paths:** intentional legacy creation paths remain for import/retirement
    support; must be bounded and monitored so new flows do not use them.
-3. **Notification dual-path cutover:** legacy producers and rule engine coexist behind per-event
-   `engine_cutover` flag; verify no event can double-deliver or silently drop during transition.
+3. **Notification dual-path cutover:** legacy producers (including the separate S-engine composite
+   transport and direct legacy producer paths) and the rule engine with direct channel adapters
+   coexist behind per-event `engine_cutover` flags; the admin cutover form currently strips dotted
+   event keys, and service-level publisher/guard coverage gaps remain if the option is set another
+   way. Source call-graph evidence and findings (`ORP-NOT-001`, `ORP-NOT-002`) are recorded in
+   [03c-DEPENDENCY-EVIDENCE-NOTIFICATION-CUTOVER.md](03c-DEPENDENCY-EVIDENCE-NOTIFICATION-CUTOVER.md);
+   runtime verification remains open.
 4. **Background processing ownership:** mix of WordPress cron, plugin workers, host cron (backups)
    and Pi/services workers; verify heartbeat, failure detection and recovery ownership (prior
    `OPS-01/02/03`).

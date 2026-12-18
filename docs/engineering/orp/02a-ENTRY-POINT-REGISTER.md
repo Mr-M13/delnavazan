@@ -109,17 +109,17 @@ Extracted 37 hook constants. Live release diagnostic (run 49982477241) confirmed
 
 | Source | Class | Constant | Hook | Schedule/trigger (source extraction) |
 |---|---|---|---|---|
-| `Core/Application/AdminIntroWhatsAppNotifier.php` | `AdminIntroWhatsAppNotifier` | `HOOK` | `dzn_admin_intro_whatsapp` | not recurring (single-event or wp_schedule_event not matched) |
+| `Core/Application/AdminIntroWhatsAppNotifier.php` | `AdminIntroWhatsAppNotifier` | `HOOK` | `dzn_admin_intro_whatsapp` | source-confirmed one-shot trigger (`wp_schedule_single_event`); not recurring |
 | `Core/Application/AttendanceEscalationWorker.php` | `AttendanceEscalationWorker` | `CRON_HOOK` | `dzn_attendance_escalation` | hourly |
-| `Core/Application/BookingCoordinationNotificationService.php` | `BookingCoordinationNotificationService` | `HOOK` | `dzn_booking_coordination_notification` | not recurring (single-event or wp_schedule_event not matched) |
+| `Core/Application/BookingCoordinationNotificationService.php` | `BookingCoordinationNotificationService` | `HOOK` | `dzn_booking_coordination_notification` | source-confirmed one-shot trigger (`wp_schedule_single_event`); not recurring |
 | `Core/Application/ConsentLifecycleWorker.php` | `ConsentLifecycleWorker` | `CRON_HOOK` | `dzn_consent_processing` | hourly |
-| `Core/Application/Finance/FinanceNotificationService.php` | `FinanceNotificationService` | `HOOK` | `dzn_finance_notification_dispatch` | hourly |
+| `Core/Application/Finance/FinanceNotificationService.php` | `FinanceNotificationService` | `HOOK` | `dzn_finance_notification_dispatch` | hourly recurring + additional one-shot enqueue trigger (`wp_schedule_single_event` in service) |
 | `Core/Application/Finance/Statements/TeacherStatementScheduleService.php` | `TeacherStatementScheduleService` | `HOOK` | `dzn_monthly_statement_draft` | daily |
 | `Core/Application/FinanceOutboxIntentDispositionService.php` | `FinanceOutboxIntentDispositionService` | `HOOK` | `dzn_finance_outbox_intent_disposition` | hourly |
-| `Core/Application/LessonLifecycleNotificationService.php` | `LessonLifecycleNotificationService` | `DISPATCH_HOOK` | `dzn_lesson_lifecycle_notification` | not recurring (single-event or wp_schedule_event not matched) |
+| `Core/Application/LessonLifecycleNotificationService.php` | `LessonLifecycleNotificationService` | `DISPATCH_HOOK` | `dzn_lesson_lifecycle_notification` | source-confirmed one-shot trigger (`wp_schedule_single_event`); not recurring |
 | `Core/Application/PortalNotificationRecorder.php` | `PortalNotificationRecorder` | `RETENTION_HOOK` | `dzn_portal_notification_retention` | daily |
 | `Core/Application/Recording/RecordingReconciliationWorker.php` | `RecordingReconciliationWorker` | `HOOK` | `dzn_recording_reconcile` | dzn_five_minutes |
-| `Core/Application/RenewalAutomationNotificationService.php` | `RenewalAutomationNotificationService` | `DISPATCH_HOOK` | `dzn_renewal_automation_notification` | not recurring (single-event or wp_schedule_event not matched) |
+| `Core/Application/RenewalAutomationNotificationService.php` | `RenewalAutomationNotificationService` | `DISPATCH_HOOK` | `dzn_renewal_automation_notification` | source-confirmed one-shot trigger (`wp_schedule_single_event`); not recurring |
 | `Core/Application/TeacherInvitationDeliveryWorker.php` | `TeacherInvitationDeliveryWorker` | `HOOK` | `dzn_teacher_invitation_delivery_dispatch` | five_minutes |
 | `Integrations/BookingAllocationNotificationWorker.php` | `BookingAllocationNotificationWorker` | `HOOK` | `dzn_booking_allocation_notification_dispatch` | dzn_two_minutes |
 | `Integrations/BookingAllocationWorker.php` | `BookingAllocationWorker` | `HOOK` | `dzn_booking_allocation_dispatch` | dzn_two_minutes |
@@ -144,9 +144,11 @@ Extracted 37 hook constants. Live release diagnostic (run 49982477241) confirmed
 | `Integrations/PostIntroSurveyWorker.php` | `PostIntroSurveyWorker` | `HOOK` | `dzn_post_intro_survey_dispatch` | daily |
 | `Integrations/RenewalAutomationWorker.php` | `RenewalAutomationWorker` | `HOOK` | `dzn_renewal_automation_dispatch` | dzn_two_minutes |
 | `Integrations/RenewalReminderWorker.php` | `RenewalReminderWorker` | `HOOK` | `dzn_renewal_reminder_dispatch` | daily |
-| `Integrations/TeacherStatementEmailWorker.php` | `TeacherStatementEmailWorker` | `HOOK` | `dzn_teacher_statement_email_dispatch` | hourly |
+| `Integrations/TeacherStatementEmailWorker.php` | `TeacherStatementEmailWorker` | `HOOK` | `dzn_teacher_statement_email_dispatch` | hourly recurring + additional one-shot trigger from `TeacherStatementEmailService` (`wp_schedule_single_event`) |
 | `Integrations/WhatsAppGroups/WhatsAppBookingGroupWorker.php` | `WhatsAppBookingGroupWorker` | `HOOK` | `dzn_whatsapp_booking_group_dispatch` | dzn_two_minutes |
 
+
+**Trigger notes:** 37 distinct hooks: 14 `dzn_two_minutes`, 7 `dzn_five_minutes`, 2 `five_minutes` (custom slug registered by plugin cron_schedules with 300s default, not built into WordPress), 6 `hourly` (2 of which also have additional one-shot enqueue triggers: `dzn_finance_notification_dispatch` and `dzn_teacher_statement_email_dispatch`), 4 `daily`, and 4 source-confirmed one-shot triggers (`AdminIntroWhatsAppNotifier`, `BookingCoordinationNotificationService`, `LessonLifecycleNotificationService`, `RenewalAutomationNotificationService`). Production schedule parity/heartbeats remain Phase 1/3/7.
 
 ## 5. Webhooks and background/corrective workflow inventory
 - Provider webhook ingress: Stripe payment-provider events; Meta WhatsApp `/provider-events/meta`; Meta groups `/provider-events/meta-groups`; LiveKit `/livekit/webhook`. Separate trust boundaries (not provider webhooks): signed recorder-service operations (`/recording-service/{pull,callback,health,deletion-authorisation}`) and bearer-authenticated operator companion polling/result (`/meet/recorder/{next,result}`).

@@ -68,7 +68,7 @@ Source inspection only; no duplicate-submit, audit-event or runtime reproduction
 
 ## 3. Next evidence steps
 
-1. Complete call-graph/dependency verification for owner classes and entry points (REST/admin-post/CLI/workers).
+1. Complete call-graph/dependency verification for owner classes and entry points (REST/admin-post/CLI/workers); the direct-Term settlement → activation chain is now source-verified in [`03b-DEPENDENCY-EVIDENCE-DIRECT-TERM.md`](03b-DEPENDENCY-EVIDENCE-DIRECT-TERM.md), while other cross-domain edges remain open.
 2. Run a synthetic same-Term fixture through the source-identified active readers/surfaces to reproduce or qualify `ORP-ENR-002`; establish expected business semantics before choosing one canonical projection.
 3. Verify reachability/capability/audit of retained legacy creation paths without modifying/deleting them; determine whether the source-observed legacy idempotency/audit/partial-success controls meet Phase 2/3 requirements or require findings/remediation, with runtime tests for duplicate submits and audit events.
 4. Add verified dependency arrows/edges to `03-ARCHITECTURE-MAP.md` and complete Phase 1 gate submission.

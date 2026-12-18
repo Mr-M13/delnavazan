@@ -97,7 +97,7 @@ Automated source resolution (direct literals + class-constant concatenation + lo
 ## 3. WP-CLI command roots and observed subcommands
 | Root command | Source | Subcommand methods observed | Verification |
 |---|---|---|---|
-| `wp dzn-config` | `Admin/Cli/ConfigurationCommand.php` | catalogue, get, validate, publish, draft, history, restore, pricing, notification | CLI capability guards: VIEW catalogue/get/history; MANAGE validate/draft; PUBLISH publish/restore/pricing/notification. Additional delegated checks: pricing requires `dzn_manage_commercial_catalogue` or `manage_options`; notification requires `dzn_manage_notification_templates`. Publish/restore support `--dry-run`, reason, expected-versions/idempotency-key where ConfigurationService implements them; pricing/notification support `--dry-run`, reason and confirm-sensitive, and their `--idempotency-key` is passed to the **audit write, not the mutation** (does not prevent replay). Writes go through ConfigurationService (config), RegionalPricingService (pricing), NotificationTemplateLibrary (notification). Args/tests/output pending. |
+| `wp dzn-config` | `Admin/Cli/ConfigurationCommand.php` | catalogue, get, validate, publish, draft, history, restore, pricing, notification | CLI capability guards: VIEW catalogue/get/history; MANAGE validate/draft; PUBLISH publish/restore/pricing/notification. Additional delegated checks: pricing requires `dzn_manage_commercial_catalogue` or `manage_options`; notification requires `dzn_manage_notification_templates`. Publish/restore support `--dry-run`, reason, expected-versions/idempotency-key where ConfigurationService implements them (`--expected-versions` applies to direct-value publication only, not forwarded to draft publication or restore); pricing/notification support `--dry-run`, reason and confirm-sensitive, and their `--idempotency-key` is passed to the **audit write, not the mutation** (does not prevent replay). Writes go through ConfigurationService (config), RegionalPricingService (pricing), NotificationTemplateLibrary (notification). Args/tests/output pending. |
 | `wp dzn-meet` | `Admin/Cli/MeetMigrationCommand.php` | status, provision_attendance_actor, migrate, repair, retry_booking, booking_recovery, worker, replace_teacher, approve_cohost_exception, retry_classroom, attendance_cutover, reconcile, participant_accounts, map_account, legacy_grants, rollback | **Authorisation is subcommand-specific and not uniformly enforced:** `requireOperator()` uses `MeetCommandPolicy::operatorAllowed`, accepting positive WP user ID with **any of** `manage_options`, `dzn_manage_lessons`, or `dzn_manage_provider_integrations`; downstream commands can impose additional checks. `status()` does NOT call helper and reads health including organizer email. Mutating commands accept dry-run/plan/expected-version/reason/confirmation controls in source (e.g. migrate/worker plan digest, booking_recovery default dry-run + confirmation id/version/reason, approval reasons ≥12 chars); command-by-command side effects/tests and no-live-output handling pending. |
 | `wp dzn-legal` | `Admin/Cli/LegalPagesCommand.php` | provision, status | **No explicit capability/operator guard in command layer or inspected provisioner**; relies on privileged WP-CLI/host shell access. `provision` creates or updates the five legal-policy pages as drafts: preserves existing `pending`/`private` states and skips published or trashed pages; no publish option by design; supports `--dry-run`, `--no-adopt-legacy`; `status` read-only. Trust model to verify in Phase 1/3 security review. |
 | `wp dzn-direct-term` | `Admin/Cli/DirectTermCommand.php` | provision_actor, status | Both call `requireOperator()` requiring real administrator (`manage_options`); `provision_actor` creates **or repairs** the existing system role/actor with narrow read/capacity/funding/recurring capabilities only; status read-only reports actor configured + worker scheduled. Side-effect/audit/tests pending. |
@@ -107,46 +107,48 @@ Automated source resolution (direct literals + class-constant concatenation + lo
 ## 4. Scheduled/background worker hooks (source extraction)
 Extracted 37 hook constants. Live release diagnostic (run 49982477241) confirmed a subset scheduled on production: `dzn_google_meet_classroom_worker` (`dzn_five_minutes`), `dzn_post_intro_activation_dispatch`, `dzn_lesson_reschedule_dispatch`, `dzn_lesson_completion_automation_dispatch`, `dzn_google_calendar_projection_dispatch`; full production scheduled-hook parity and worker heartbeat/recovery remain Phase 1/3/7 work.
 
-| Source | Class | Constant | Hook |
-|---|---|---|---|
-| `Core/Application/AdminIntroWhatsAppNotifier.php` | `AdminIntroWhatsAppNotifier` | `HOOK` | `dzn_admin_intro_whatsapp` |
-| `Core/Application/AttendanceEscalationWorker.php` | `AttendanceEscalationWorker` | `CRON_HOOK` | `dzn_attendance_escalation` |
-| `Core/Application/BookingCoordinationNotificationService.php` | `BookingCoordinationNotificationService` | `HOOK` | `dzn_booking_coordination_notification` |
-| `Core/Application/ConsentLifecycleWorker.php` | `ConsentLifecycleWorker` | `CRON_HOOK` | `dzn_consent_processing` |
-| `Core/Application/Finance/FinanceNotificationService.php` | `FinanceNotificationService` | `HOOK` | `dzn_finance_notification_dispatch` |
-| `Core/Application/Finance/Statements/TeacherStatementScheduleService.php` | `TeacherStatementScheduleService` | `HOOK` | `dzn_monthly_statement_draft` |
-| `Core/Application/FinanceOutboxIntentDispositionService.php` | `FinanceOutboxIntentDispositionService` | `HOOK` | `dzn_finance_outbox_intent_disposition` |
-| `Core/Application/LessonLifecycleNotificationService.php` | `LessonLifecycleNotificationService` | `DISPATCH_HOOK` | `dzn_lesson_lifecycle_notification` |
-| `Core/Application/PortalNotificationRecorder.php` | `PortalNotificationRecorder` | `RETENTION_HOOK` | `dzn_portal_notification_retention` |
-| `Core/Application/Recording/RecordingReconciliationWorker.php` | `RecordingReconciliationWorker` | `HOOK` | `dzn_recording_reconcile` |
-| `Core/Application/RenewalAutomationNotificationService.php` | `RenewalAutomationNotificationService` | `DISPATCH_HOOK` | `dzn_renewal_automation_notification` |
-| `Core/Application/TeacherInvitationDeliveryWorker.php` | `TeacherInvitationDeliveryWorker` | `HOOK` | `dzn_teacher_invitation_delivery_dispatch` |
-| `Integrations/BookingAllocationNotificationWorker.php` | `BookingAllocationNotificationWorker` | `HOOK` | `dzn_booking_allocation_notification_dispatch` |
-| `Integrations/BookingAllocationWorker.php` | `BookingAllocationWorker` | `HOOK` | `dzn_booking_allocation_dispatch` |
-| `Integrations/BookingCalendarProjectionWorker.php` | `BookingCalendarProjectionWorker` | `HOOK` | `dzn_booking_calendar_projection_dispatch` |
-| `Integrations/BookingCancellationRetractionWorker.php` | `BookingCancellationRetractionWorker` | `HOOK` | `dzn_booking_cancellation_retraction_dispatch` |
-| `Integrations/BookingNoMatchWhatsAppWorker.php` | `BookingNoMatchWhatsAppWorker` | `HOOK` | `dzn_booking_no_match_dispatch` |
-| `Integrations/BookingStudentNotificationWorker.php` | `BookingStudentNotificationWorker` | `HOOK` | `dzn_booking_student_notification_dispatch` |
-| `Integrations/ChatGptAdsConversionWorker.php` | `ChatGptAdsConversionWorker` | `HOOK` | `dzn_chatgpt_ads_conversions` |
-| `Integrations/DirectTermActivationWorker.php` | `DirectTermActivationWorker` | `HOOK` | `dzn_direct_term_activation_dispatch` |
-| `Integrations/GoogleCalendarProjectionWorker.php` | `GoogleCalendarProjectionWorker` | `HOOK` | `dzn_google_calendar_projection_dispatch` |
-| `Integrations/GoogleWorkspace/GoogleWorkspaceWorker.php` | `GoogleWorkspaceWorker` | `HOOK` | `dzn_google_meet_classroom_worker` |
-| `Integrations/IntroCompletionDeadlineWorker.php` | `IntroCompletionDeadlineWorker` | `HOOK` | `dzn_intro_completion_deadline` |
-| `Integrations/IntroPaymentExpiryWorker.php` | `IntroPaymentExpiryWorker` | `HOOK` | `dzn_intro_payment_expiry_dispatch` |
-| `Integrations/IntroReminderWorker.php` | `IntroReminderWorker` | `HOOK` | `dzn_intro_reminder_dispatch` |
-| `Integrations/LessonCompletionAutomationWorker.php` | `LessonCompletionAutomationWorker` | `HOOK` | `dzn_lesson_completion_automation_dispatch` |
-| `Integrations/LessonReminderWorker.php` | `LessonReminderWorker` | `HOOK` | `dzn_lesson_reminder_dispatch` |
-| `Integrations/LessonRescheduleWorker.php` | `LessonRescheduleWorker` | `HOOK` | `dzn_lesson_reschedule_dispatch` |
-| `Integrations/LiveKit/LiveKitAttendanceReconciliationWorker.php` | `LiveKitAttendanceReconciliationWorker` | `HOOK` | `dzn_livekit_attendance_reconcile` |
-| `Integrations/Notifications/NotificationWorkerBootstrap.php` | `NotificationWorkerBootstrap` | `HOOK` | `dzn_notification_dispatch` |
-| `Integrations/Notifications/Rules/NotificationRuleDispatchWorker.php` | `NotificationRuleDispatchWorker` | `HOOK` | `dzn_notification_rule_dispatch` |
-| `Integrations/PostIntroActivationWorker.php` | `PostIntroActivationWorker` | `HOOK` | `dzn_post_intro_activation_dispatch` |
-| `Integrations/PostIntroSurveyWorker.php` | `PostIntroSurveyWorker` | `HOOK` | `dzn_post_intro_survey_dispatch` |
-| `Integrations/RenewalAutomationWorker.php` | `RenewalAutomationWorker` | `HOOK` | `dzn_renewal_automation_dispatch` |
-| `Integrations/RenewalReminderWorker.php` | `RenewalReminderWorker` | `HOOK` | `dzn_renewal_reminder_dispatch` |
-| `Integrations/TeacherStatementEmailWorker.php` | `TeacherStatementEmailWorker` | `HOOK` | `dzn_teacher_statement_email_dispatch` |
-| `Integrations/WhatsAppGroups/WhatsAppBookingGroupWorker.php` | `WhatsAppBookingGroupWorker` | `HOOK` | `dzn_whatsapp_booking_group_dispatch` |
+| Source | Class | Constant | Hook | Schedule/trigger (source extraction) |
+|---|---|---|---|---|
+| `Core/Application/AdminIntroWhatsAppNotifier.php` | `AdminIntroWhatsAppNotifier` | `HOOK` | `dzn_admin_intro_whatsapp` | source-confirmed one-shot trigger (`wp_schedule_single_event`); not recurring |
+| `Core/Application/AttendanceEscalationWorker.php` | `AttendanceEscalationWorker` | `CRON_HOOK` | `dzn_attendance_escalation` | hourly |
+| `Core/Application/BookingCoordinationNotificationService.php` | `BookingCoordinationNotificationService` | `HOOK` | `dzn_booking_coordination_notification` | source-confirmed one-shot trigger (`wp_schedule_single_event`); not recurring |
+| `Core/Application/ConsentLifecycleWorker.php` | `ConsentLifecycleWorker` | `CRON_HOOK` | `dzn_consent_processing` | hourly |
+| `Core/Application/Finance/FinanceNotificationService.php` | `FinanceNotificationService` | `HOOK` | `dzn_finance_notification_dispatch` | hourly recurring + additional one-shot enqueue trigger (`wp_schedule_single_event` in service) |
+| `Core/Application/Finance/Statements/TeacherStatementScheduleService.php` | `TeacherStatementScheduleService` | `HOOK` | `dzn_monthly_statement_draft` | daily |
+| `Core/Application/FinanceOutboxIntentDispositionService.php` | `FinanceOutboxIntentDispositionService` | `HOOK` | `dzn_finance_outbox_intent_disposition` | hourly |
+| `Core/Application/LessonLifecycleNotificationService.php` | `LessonLifecycleNotificationService` | `DISPATCH_HOOK` | `dzn_lesson_lifecycle_notification` | source-confirmed one-shot trigger (`wp_schedule_single_event`); not recurring |
+| `Core/Application/PortalNotificationRecorder.php` | `PortalNotificationRecorder` | `RETENTION_HOOK` | `dzn_portal_notification_retention` | daily |
+| `Core/Application/Recording/RecordingReconciliationWorker.php` | `RecordingReconciliationWorker` | `HOOK` | `dzn_recording_reconcile` | dzn_five_minutes |
+| `Core/Application/RenewalAutomationNotificationService.php` | `RenewalAutomationNotificationService` | `DISPATCH_HOOK` | `dzn_renewal_automation_notification` | source-confirmed one-shot trigger (`wp_schedule_single_event`); not recurring |
+| `Core/Application/TeacherInvitationDeliveryWorker.php` | `TeacherInvitationDeliveryWorker` | `HOOK` | `dzn_teacher_invitation_delivery_dispatch` | five_minutes |
+| `Integrations/BookingAllocationNotificationWorker.php` | `BookingAllocationNotificationWorker` | `HOOK` | `dzn_booking_allocation_notification_dispatch` | dzn_two_minutes |
+| `Integrations/BookingAllocationWorker.php` | `BookingAllocationWorker` | `HOOK` | `dzn_booking_allocation_dispatch` | dzn_two_minutes |
+| `Integrations/BookingCalendarProjectionWorker.php` | `BookingCalendarProjectionWorker` | `HOOK` | `dzn_booking_calendar_projection_dispatch` | dzn_two_minutes |
+| `Integrations/BookingCancellationRetractionWorker.php` | `BookingCancellationRetractionWorker` | `HOOK` | `dzn_booking_cancellation_retraction_dispatch` | dzn_two_minutes |
+| `Integrations/BookingNoMatchWhatsAppWorker.php` | `BookingNoMatchWhatsAppWorker` | `HOOK` | `dzn_booking_no_match_dispatch` | dzn_two_minutes |
+| `Integrations/BookingStudentNotificationWorker.php` | `BookingStudentNotificationWorker` | `HOOK` | `dzn_booking_student_notification_dispatch` | dzn_two_minutes |
+| `Integrations/ChatGptAdsConversionWorker.php` | `ChatGptAdsConversionWorker` | `HOOK` | `dzn_chatgpt_ads_conversions` | hourly |
+| `Integrations/DirectTermActivationWorker.php` | `DirectTermActivationWorker` | `HOOK` | `dzn_direct_term_activation_dispatch` | dzn_two_minutes |
+| `Integrations/GoogleCalendarProjectionWorker.php` | `GoogleCalendarProjectionWorker` | `HOOK` | `dzn_google_calendar_projection_dispatch` | dzn_five_minutes |
+| `Integrations/GoogleWorkspace/GoogleWorkspaceWorker.php` | `GoogleWorkspaceWorker` | `HOOK` | `dzn_google_meet_classroom_worker` | dzn_five_minutes |
+| `Integrations/IntroCompletionDeadlineWorker.php` | `IntroCompletionDeadlineWorker` | `HOOK` | `dzn_intro_completion_deadline` | dzn_five_minutes |
+| `Integrations/IntroPaymentExpiryWorker.php` | `IntroPaymentExpiryWorker` | `HOOK` | `dzn_intro_payment_expiry_dispatch` | dzn_two_minutes |
+| `Integrations/IntroReminderWorker.php` | `IntroReminderWorker` | `HOOK` | `dzn_intro_reminder_dispatch` | dzn_two_minutes |
+| `Integrations/LessonCompletionAutomationWorker.php` | `LessonCompletionAutomationWorker` | `HOOK` | `dzn_lesson_completion_automation_dispatch` | dzn_five_minutes |
+| `Integrations/LessonReminderWorker.php` | `LessonReminderWorker` | `HOOK` | `dzn_lesson_reminder_dispatch` | dzn_two_minutes |
+| `Integrations/LessonRescheduleWorker.php` | `LessonRescheduleWorker` | `HOOK` | `dzn_lesson_reschedule_dispatch` | dzn_five_minutes |
+| `Integrations/LiveKit/LiveKitAttendanceReconciliationWorker.php` | `LiveKitAttendanceReconciliationWorker` | `HOOK` | `dzn_livekit_attendance_reconcile` | dzn_five_minutes |
+| `Integrations/Notifications/NotificationWorkerBootstrap.php` | `NotificationWorkerBootstrap` | `HOOK` | `dzn_notification_dispatch` | five_minutes |
+| `Integrations/Notifications/Rules/NotificationRuleDispatchWorker.php` | `NotificationRuleDispatchWorker` | `HOOK` | `dzn_notification_rule_dispatch` | dzn_two_minutes |
+| `Integrations/PostIntroActivationWorker.php` | `PostIntroActivationWorker` | `HOOK` | `dzn_post_intro_activation_dispatch` | dzn_two_minutes |
+| `Integrations/PostIntroSurveyWorker.php` | `PostIntroSurveyWorker` | `HOOK` | `dzn_post_intro_survey_dispatch` | daily |
+| `Integrations/RenewalAutomationWorker.php` | `RenewalAutomationWorker` | `HOOK` | `dzn_renewal_automation_dispatch` | dzn_two_minutes |
+| `Integrations/RenewalReminderWorker.php` | `RenewalReminderWorker` | `HOOK` | `dzn_renewal_reminder_dispatch` | daily |
+| `Integrations/TeacherStatementEmailWorker.php` | `TeacherStatementEmailWorker` | `HOOK` | `dzn_teacher_statement_email_dispatch` | hourly recurring + additional one-shot trigger from `TeacherStatementEmailService` (`wp_schedule_single_event`) |
+| `Integrations/WhatsAppGroups/WhatsAppBookingGroupWorker.php` | `WhatsAppBookingGroupWorker` | `HOOK` | `dzn_whatsapp_booking_group_dispatch` | dzn_two_minutes |
 
+
+**Trigger notes:** 37 distinct hooks: 14 `dzn_two_minutes`, 7 `dzn_five_minutes`, 2 `five_minutes` (custom slug registered by plugin cron_schedules with 300s default, not built into WordPress), 6 `hourly` (2 of which also have additional one-shot enqueue triggers: `dzn_finance_notification_dispatch` and `dzn_teacher_statement_email_dispatch`), 4 `daily`, and 4 source-confirmed one-shot triggers (`AdminIntroWhatsAppNotifier`, `BookingCoordinationNotificationService`, `LessonLifecycleNotificationService`, `RenewalAutomationNotificationService`). Production schedule parity/heartbeats remain Phase 1/3/7.
 
 ## 5. Webhooks and background/corrective workflow inventory
 - Provider webhook ingress: Stripe payment-provider events; Meta WhatsApp `/provider-events/meta`; Meta groups `/provider-events/meta-groups`; LiveKit `/livekit/webhook`. Separate trust boundaries (not provider webhooks): signed recorder-service operations (`/recording-service/{pull,callback,health,deletion-authorisation}`) and bearer-authenticated operator companion polling/result (`/meet/recorder/{next,result}`).

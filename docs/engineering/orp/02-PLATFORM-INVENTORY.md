@@ -80,6 +80,9 @@ Detailed admin Overview/Enrolments/coverage/class-evidence/OwnerFollowup read-pr
 
 Detailed backup/recovery host tooling and guarded deploy-rollback source evidence at baseline `6a8f851d` — including source-observed auto-rollback archive path mismatch, restore post-swap previous-tree/database retention without automatic recovery and unproven maintenance-marker continuity, backup tar-status capture and offsite filename-only sidecar/prune caveats, install workflow direct limits vs invoked backup host-side pruning/credential read, operator-only restore and restore-rehearsal execution gap not found in inspected repo/work packet — is in [03k-DEPENDENCY-EVIDENCE-BACKUP-RECOVERY.md](03k-DEPENDENCY-EVIDENCE-BACKUP-RECOVERY.md) (3 offline contract scripts PASS, lint clean, no live host/DB/rclone/smoke runtime).
 
+Detailed classroom/Meet/Calendar dependency evidence at source baseline `2bb30ddb` — covered in [03l-DEPENDENCY-EVIDENCE-CLASSROOM-CALENDAR.md](03l-DEPENDENCY-EVIDENCE-CLASSROOM-CALENDAR.md): Google Workspace OAuth lifecycle/persistence boundaries, five-minute worker/reconciler and deferred lifecycle provisioning, ClassroomService idempotent space/event convergence/co-host/retry, Calendar and Booking projection/cancellation/reschedule boundaries, lesson/booking/admin joins with separate portal readiness vs administrator availability, and booking paused/disconnected response flag vs persisted terminal failure — is source-verified with detailed source caveats, 13 local tests passed (one pre-existing cohost failure not counted), and live Google/OAuth/DB/cron/HTTP/browser/runtime parity open.
+
+
 **Admin-post extraction now resolves 192 distinct action names across 61 source files** (literal
 registrations, class-constant concatenations and loop groups): this is a working extraction, with
 handler auth/capability/nonce/side-effect/test/owner mapping still pending and not a claim of

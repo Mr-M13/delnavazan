@@ -13,6 +13,10 @@ This document does not copy secrets, credentials, account identifiers or persona
 host and provider fields are recorded by name only and must be populated with read-only evidence
 during Phase 0/1 without credential values.
 
+Authoritative Phase 1 coverage status, consolidated work packages and the parallel execution model
+are maintained in [`17-PHASE1-COVERAGE-REGISTER.md`](17-PHASE1-COVERAGE-REGISTER.md); the component
+rows and entry-point detail below remain the inventory source.
+
 ## 1. Programme-level components
 
 | ID | Component | Location | Responsibility | Verification | Notes |

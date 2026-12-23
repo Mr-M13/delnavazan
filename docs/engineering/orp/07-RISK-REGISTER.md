@@ -65,3 +65,17 @@ listed here only to give the programme visibility; classification and evidence w
 - Add new risks when audit/testing reveals uncertainty, production constraint or dependency risk.
 - Close only with evidence; accepted risks require Administrator approval and are copied to the
   residual risk register in `16-FINAL-CERTIFICATION.md`.
+
+## 4. Audit finding links (existing risks only; no duplicate risk entries)
+
+Technical defects and product risks remain authoritative in `08-AUDIT-FINDINGS.md`; they are
+associated with the existing programme risks below without creating duplicate risk rows. Status of
+each finding is maintained in that register.
+
+| Existing programme risk | Associated open findings | Relationship |
+|---|---|---|
+| `ORP-RISK-018` | `ORP-SEC-005` (confirmed P1); `ORP-GOV-006` (confirmed P2) | Meta Pixel loaded/tracked before affirmative consent and published legal notices contradicted live behaviour; privacy/legal obligations must be met and drafts require owner/legal review before publication. |
+| `ORP-RISK-013` | `ORP-GOV-006` (confirmed P2); `ORP-DATA-002` (potential P2) | Published/source policy wording drifted from live behaviour; external Meta Events Manager CAPI claim lacks repository evidence and requires authoritative source reconciliation/documentation. |
+| `ORP-RISK-003` | `ORP-DATA-002` (potential P2); `ORP-OPS-002` (potential P3); `ORP-SEC-005` (confirmed P1) | Host/plugin/Meta external state and provider delivery cannot be fully verified from repository alone; requires authorised read-only operator/Meta evidence and post-deployment verification. |
+| `ORP-RISK-010` | `ORP-DATA-002` (potential P2); `ORP-OPS-002` (potential P3) | External Meta provider/admin limits prevent deterministic attribution/CAPI-source verification; Events Manager/browser evidence and operator access required. |
+| `ORP-RISK-008` | `ORP-GOV-007` (potential P2) | Meta Pixel tests/CI were not wired into required checks, leaving a coverage blind spot that could allow regressions to pass. |

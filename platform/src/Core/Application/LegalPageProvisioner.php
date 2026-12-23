@@ -31,7 +31,7 @@ final class LegalPageProvisioner {
                 'legacy' => array(),
                 'title' => 'سیاست حفظ حریم خصوصی',
                 'description' => 'سیاست حفظ حریم خصوصی دلنوازان دربارهٔ جمع‌آوری، استفاده، نگهداری و حفاظت از اطلاعات هنرجویان، مدرسان و بازدیدکنندگان.',
-                'version' => '1.1-2026-11-27',
+                'version' => '1.2-draft-2026-12-23',
                 'file' => 'privacy-policy.html',
             ),
             'terms-and-conditions' => array(
@@ -63,7 +63,7 @@ final class LegalPageProvisioner {
                 'legacy' => array(),
                 'title' => 'سیاست کوکی‌ها',
                 'description' => 'سیاست کوکی‌های ضروری، نشست، ترجیحات کاربردی و فناوری‌های ارائه‌دهندگان ثالث در وب‌سایت دلنوازان.',
-                'version' => '1.0-draft-2026-10-31',
+                'version' => '1.2-draft-2026-12-23',
                 'file' => 'cookie-policy.html',
             ),
         );

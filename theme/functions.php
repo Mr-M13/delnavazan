@@ -33,6 +33,7 @@ require_once get_template_directory() . '/inc/home.php';
 require_once get_template_directory() . '/inc/booking.php';
 require_once get_template_directory() . '/inc/operations.php';
 require_once get_template_directory() . '/inc/legal.php';
+require_once get_template_directory() . '/inc/consent.php';
 require_once get_template_directory() . '/inc/tuner.php';
 require_once get_template_directory() . '/inc/routes.php';
 require_once get_template_directory() . '/inc/recording-playback.php';

@@ -11,6 +11,7 @@ It is explicitly **not yet a fully verified dependency map**: Phase 1 must repla
 conceptual claim has not been re-verified under ORP it is labelled `PARTIAL`.
 
 Related authoritative documents (not duplicated here):
+- [`17-PHASE1-COVERAGE-REGISTER.md`](17-PHASE1-COVERAGE-REGISTER.md) — authoritative Phase 1 coverage assessment, work packages, parallel coordinator/worker model, checkpoints and forecast.
 - [`02a-ENTRY-POINT-REGISTER.md`](02a-ENTRY-POINT-REGISTER.md) — Phase 1 working extraction of REST/admin-post/WP-CLI/webhook/worker entry points (in progress).
 - [`03a-OWNERSHIP-AND-LEGACY-EVIDENCE.md`](03a-OWNERSHIP-AND-LEGACY-EVIDENCE.md) — Phase 1 working source-verified ownership classes and legacy/duplicate usage evidence (in progress).
 - [`03b-DEPENDENCY-EVIDENCE-DIRECT-TERM.md`](03b-DEPENDENCY-EVIDENCE-DIRECT-TERM.md) — Phase 1 working source-verified dependency evidence for the direct-Term payment settlement → activation job → leased worker → capacity/funding/recurring chain (in progress).

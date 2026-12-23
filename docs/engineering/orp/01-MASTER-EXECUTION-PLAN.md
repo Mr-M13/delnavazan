@@ -29,6 +29,15 @@ escalated to the Academy Administrator; it is not marked passed.
   operator check before certification.
 - **Administrator:** approves commencement/preconditions, resolves policy ambiguity, accepts
   material residual risks and gives final certification acceptance.
+- **Coordinated parallel execution (Phase 1 working model, 2026-12-23):** one master ORP
+  coordinator session allocates subsystem work packages to at most four worker OpenCode sessions,
+  each in a dedicated branch and git worktree; workers own package evidence/checkpoints and never
+  edit shared programme documents, while the coordinator owns shared documents, review
+  coordination, merge sequencing and gate progression. Detailed coverage assessment, work-package
+  ownership, file ownership, context/handover and automatic-continuation rules are in
+  [`17-PHASE1-COVERAGE-REGISTER.md`](17-PHASE1-COVERAGE-REGISTER.md); `AGENTS.md` §1.4 multi-session
+  rules apply and existing governance requires no amendment. Subject to exact-head independent
+  review and normal merge before worker activation.
 
 Material edits invalidate prior review approval. Simple documentation corrections inside Phase 0
 still follow repository review rules; governance/CI/deployment changes require their own PRs under
@@ -97,7 +106,8 @@ Activities:
 **Gate evidence:** every discovered component has responsibility, entry points, dependencies,
 authority and verification status; independent reviewer verifies completeness and flags omissions.
 **Deliverables:** `02-PLATFORM-INVENTORY.md`, `03-ARCHITECTURE-MAP.md`, `02a-ENTRY-POINT-REGISTER.md`
-(working annex) plus further evidence annexes if needed.
+(working annex), `17-PHASE1-COVERAGE-REGISTER.md` (authoritative coverage/work-package/parallel
+methodology register) plus further evidence annexes/package documents if needed.
 **Current status:** **IN PROGRESS from 2026-12-17** after verified Phase 0 pass. Initial repo-level
 inventory and candidate entry-point scan are starting material, not Phase 1 gate evidence; exhaustive
 enumeration and verification continue. `PROGRAMME-STATUS.md` is authoritative for current state.

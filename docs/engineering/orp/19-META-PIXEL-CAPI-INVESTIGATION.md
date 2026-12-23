@@ -53,5 +53,5 @@ Please provide or authorise an operator with administrator/Meta Business/Cloudfl
 ## 5. Disposition
 
 - `ORP-DATA-002` remains **OPEN / POTENTIAL_RISK P2**; no CAPI implementation was created and no production change was made by this investigation.
-- The corrective PR #1317 (consent-first Meta Pixel gate) preserves the explicit no-server-CAPI boundary.
+- The corrective PR #1317 (consent-first Meta Pixel gate; merged `e346373e`, deployed run `51317356463` at 2026-12-23T11:12:12Z) preserves the explicit no-server-CAPI boundary. Post-deploy public HTML/network check confirmed only the consent-gated browser config/controller and no repository/server CAPI endpoint.
 - Escalated to Academy Administrator / operator for the evidence in §4; update this document and `ORP-DATA-002` when evidence is received. Do not downgrade/close the finding on repository evidence alone.

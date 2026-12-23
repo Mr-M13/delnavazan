@@ -309,15 +309,19 @@ single named authority.
   not waived.
 - **Meta Pixel corrective exception:** the Administrator approved a scoped freeze exception
   (2026-12-23) after `ORP-SEC-005`/`ORP-GOV-006` confirmed defects: the old browser snippet loaded
-  and fired before affirmative consent and published policy notices contradicted it. PR #1317
-  replaces server-emitted Meta code with a non-executable public pixel-id config tag and a
+  and fired before affirmative consent and published policy notices contradicted it. PR #1317 (merged `e346373e`, canonical deploy run
+  `51317356463` at 2026-12-23T11:12:12Z, build `main-e346373ed42c`, schema 66 unchanged, smoke
+  passed) replaces server-emitted Meta code with a non-executable public pixel-id config tag and a
   default-deny theme consent controller/banner/dialog (Accept/Reject/Cookie settings/Withdraw),
   limits the helper to one-shot `Lead` after an authoritative successful booking reference, adds
   tests/CI/AGENTS sync and draft policy updates requiring owner/legal review before publication.
   No server-side Conversions API exists in repository; the external Meta Events Manager reported
   CAPI connection is tracked read-only in
   [`19-META-PIXEL-CAPI-INVESTIGATION.md`](19-META-PIXEL-CAPI-INVESTIGATION.md) with operator
-  evidence requested. Findings remain OPEN pending review/deployment/live verification; temporary
+  evidence requested and live read-only browser verification confirmed default-deny Meta loading,
+  Accept/PageView, Cookie settings/Withdraw and a clean denied reload (Lead production submission
+  deliberately not exercised to avoid real booking data; unit/CI/static guard only). Findings remain
+  OPEN pending independent/legal/operator verification; temporary
   admin disable and CAPI external evidence were escalated.
 - **Gate submission:** consolidated evidence and open-findings/risk dispositions are submitted in
   `work-packages/WP-M2-PHASE1-GATE.md`; independent reviewer verification is pending, Phase 1

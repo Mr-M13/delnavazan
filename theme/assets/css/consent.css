@@ -1,43 +1,114 @@
-/* Accessible marketing-consent banner and dialog. Uses the theme's presentation tokens. */
+/* Compact marketing-consent notice and accessible settings dialog. */
 .dzn-consent {
   position: fixed;
-  inset-inline: 1rem;
-  inset-block-end: 1rem;
+  inset-inline: auto;
+  top: auto;
+  right: auto;
+  left: max(0.75rem, env(safe-area-inset-left));
+  bottom: max(0.75rem, env(safe-area-inset-bottom));
   z-index: 60;
-  max-width: 56rem;
-  margin-inline: auto;
-  background: var(--dzn-color-surface-elevated);
-  color: var(--dzn-color-text-primary);
-  border: 1px solid var(--dzn-color-border-strong);
-  border-radius: var(--dzn-radius-md);
-  box-shadow: 0 0.75rem 2rem rgb(0 0 0 / 0.16);
-  padding: var(--dzn-space-4);
+  box-sizing: border-box;
+  inline-size: min(272px, calc(100vw - max(0.75rem, env(safe-area-inset-left)) - max(0.75rem, env(safe-area-inset-right))));
+  max-inline-size: 300px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 7px 10px;
+  direction: rtl;
+  background: #fff;
+  color: var(--dzn-color-text-primary, #252726);
+  border: 1px solid var(--dzn-color-border, #ddd6ca);
+  border-radius: 10px;
+  box-shadow: 0 2px 8px rgb(37 39 38 / 0.08);
+  font-family: var(--dzn-font-body, Vazirmatn, Tahoma, Arial, sans-serif);
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-align: right;
+}
+
+/* Keep the compact notice clear of the front-page floating WhatsApp control. */
+body:has(.dzn-floating-whatsapp) .dzn-consent,
+body.home .dzn-consent {
+  bottom: calc(max(1rem, env(safe-area-inset-bottom)) + 3.75rem);
 }
 
 .dzn-consent[hidden] {
   display: none !important;
 }
 
-.dzn-consent__inner {
-  display: grid;
-  gap: var(--dzn-space-3);
-}
-
 .dzn-consent__copy {
   margin: 0;
-  line-height: var(--dzn-leading-body);
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
-.dzn-consent__copy a {
+.dzn-consent .dzn-consent__actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+}
+
+.dzn-consent__choice {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  margin: 0;
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.dzn-consent__choice--accept {
+  background: var(--dzn-color-action-primary, #1e7b70);
+  border-color: var(--dzn-color-action-primary, #1e7b70);
+  color: #fff;
+}
+
+.dzn-consent__choice--accept:hover {
+  background: var(--dzn-color-action-primary-hover, #104a4d);
+  border-color: var(--dzn-color-action-primary-hover, #104a4d);
+}
+
+.dzn-consent__choice--reject {
+  background: #fff;
+  border-color: var(--dzn-color-border-strong, #c9c0b0);
+  color: var(--dzn-color-text-primary, #252726);
+}
+
+.dzn-consent__choice--reject:hover {
+  background: #f5f1e8;
+}
+
+.dzn-consent .dzn-consent__settings {
+  margin-inline-start: auto;
+  appearance: none;
+  background: transparent;
+  border: 0;
+  color: var(--dzn-color-action-primary-hover, #104a4d);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  min-height: 28px;
+  padding: 4px 2px;
   text-decoration: underline;
   text-underline-offset: 0.15em;
-}
-
-.dzn-consent__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--dzn-space-2);
-  align-items: center;
+  white-space: nowrap;
 }
 
 .dzn-consent__link {
@@ -52,6 +123,8 @@
   text-underline-offset: 0.15em;
 }
 
+.dzn-consent__choice:focus-visible,
+.dzn-consent .dzn-consent__settings:focus-visible,
 .dzn-consent__link:focus-visible,
 .dzn-consent__actions .dzn-button:focus-visible,
 .site-footer__policy-button:focus-visible {
@@ -86,6 +159,11 @@
   line-height: var(--dzn-leading-body);
 }
 
+.dzn-consent__dialog a {
+  color: var(--dzn-color-action-primary-hover);
+  text-underline-offset: 0.15em;
+}
+
 .dzn-consent__state {
   font-weight: 600;
   color: var(--dzn-color-text-secondary);
@@ -98,18 +176,29 @@
   color: inherit;
   cursor: pointer;
   font: inherit;
+  font-size: 0.76rem;
+  line-height: 1.9;
   padding: 0;
   text-align: inherit;
+  text-decoration: none;
+  text-underline-offset: 0.2em;
+}
+
+.site-footer__policy-button:hover,
+.site-footer__policy-button:focus-visible {
+  text-decoration: underline;
 }
 
 @media (max-width: 640px) {
   .dzn-consent {
-    inset-inline: 0.5rem;
-    inset-block-end: 0.5rem;
-    padding: var(--dzn-space-3);
+    left: max(0.5rem, env(safe-area-inset-left));
+    bottom: max(0.5rem, env(safe-area-inset-bottom));
+    inline-size: min(272px, calc(100vw - max(0.5rem, env(safe-area-inset-left)) - max(0.5rem, env(safe-area-inset-right))));
+    padding: 7px 9px;
   }
 
-  .dzn-consent__actions .dzn-button {
-    flex: 1 1 auto;
+  body:has(.dzn-floating-whatsapp) .dzn-consent,
+  body.home .dzn-consent {
+    bottom: calc(max(0.5rem, env(safe-area-inset-bottom)) + 3.75rem);
   }
 }

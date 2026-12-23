@@ -61,6 +61,7 @@ $footer_email_uri     = get_theme_file_uri( 'assets/images/Mail-gold.webp' );
 		</div>
 	</div>
 </footer>
+<?php dzn_theme_consent_ui(); ?>
 <?php if ( is_front_page() ) : ?>
 	<a class="dzn-floating-whatsapp" href="<?php echo esc_url( $footer_brand['whatsapp_url'] ); ?>" target="_blank" rel="noopener noreferrer" aria-label="<?php echo esc_attr( sprintf( __( 'گفت‌وگو با %s در واتساپ', 'delnavazan-theme' ), $footer_brand['name'] ) ); ?>">
 		<img class="dzn-floating-whatsapp__icon" src="<?php echo esc_url( $footer_whatsapp_uri ); ?>" alt="">

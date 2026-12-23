@@ -340,6 +340,8 @@ jobs:
           set -Eeuo pipefail
           contracts=(
             platform/tests/integration-control-plane-contract.php
+            platform/tests/meta-pixel-unit.php
+            platform/tests/meta-pixel-consent-contract.php
             platform/tests/legal-pages-contract.php
             platform/tests/legal-provider-disclosure-unit.php
             platform/tests/recording-research-architecture-contract.php
@@ -743,6 +745,10 @@ jobs:
       - name: Run Academy dashboard Phase 6 UI unit
         if: needs.risk-classification.outputs.rca == '3'
         run: node platform/tests/academy-dashboard-phase6-ui-unit.js
+
+      - name: Run Meta Pixel consent UI unit
+        if: needs.risk-classification.outputs.rca == '3'
+        run: node platform/tests/meta-pixel-consent-unit.js
 
       - name: Run DelKook tuner audio proof unit and contract checks
         if: needs.risk-classification.outputs.rca == '3'

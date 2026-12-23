@@ -1,0 +1,115 @@
+/* Accessible marketing-consent banner and dialog. Uses the theme's presentation tokens. */
+.dzn-consent {
+  position: fixed;
+  inset-inline: 1rem;
+  inset-block-end: 1rem;
+  z-index: 60;
+  max-width: 56rem;
+  margin-inline: auto;
+  background: var(--dzn-color-surface-elevated);
+  color: var(--dzn-color-text-primary);
+  border: 1px solid var(--dzn-color-border-strong);
+  border-radius: var(--dzn-radius-md);
+  box-shadow: 0 0.75rem 2rem rgb(0 0 0 / 0.16);
+  padding: var(--dzn-space-4);
+}
+
+.dzn-consent[hidden] {
+  display: none !important;
+}
+
+.dzn-consent__inner {
+  display: grid;
+  gap: var(--dzn-space-3);
+}
+
+.dzn-consent__copy {
+  margin: 0;
+  line-height: var(--dzn-leading-body);
+}
+
+.dzn-consent__copy a {
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.dzn-consent__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dzn-space-2);
+  align-items: center;
+}
+
+.dzn-consent__link {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  color: var(--dzn-color-text-secondary);
+  cursor: pointer;
+  font: inherit;
+  padding: 0.35rem 0.2rem;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.dzn-consent__link:focus-visible,
+.dzn-consent__actions .dzn-button:focus-visible,
+.site-footer__policy-button:focus-visible {
+  outline: var(--dzn-focus-width) solid var(--dzn-color-focus);
+  outline-offset: var(--dzn-focus-offset);
+}
+
+.dzn-consent__dialog {
+  width: min(34rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  overflow: auto;
+  background: var(--dzn-color-surface-elevated);
+  color: var(--dzn-color-text-primary);
+  border: 1px solid var(--dzn-color-border-strong);
+  border-radius: var(--dzn-radius-md);
+  box-shadow: 0 1rem 2.5rem rgb(0 0 0 / 0.22);
+  padding: var(--dzn-space-5);
+}
+
+.dzn-consent__dialog::backdrop {
+  background: rgb(16 74 77 / 0.35);
+}
+
+.dzn-consent__dialog h2 {
+  margin-block: 0 var(--dzn-space-3);
+  font-size: var(--dzn-heading-section);
+  line-height: var(--dzn-leading-tight);
+}
+
+.dzn-consent__dialog p {
+  margin-block: 0 var(--dzn-space-3);
+  line-height: var(--dzn-leading-body);
+}
+
+.dzn-consent__state {
+  font-weight: 600;
+  color: var(--dzn-color-text-secondary);
+}
+
+.site-footer__policy-button {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  padding: 0;
+  text-align: inherit;
+}
+
+@media (max-width: 640px) {
+  .dzn-consent {
+    inset-inline: 0.5rem;
+    inset-block-end: 0.5rem;
+    padding: var(--dzn-space-3);
+  }
+
+  .dzn-consent__actions .dzn-button {
+    flex: 1 1 auto;
+  }
+}

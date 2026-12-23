@@ -670,6 +670,19 @@ is optional strict parity. Docker is required only for the runtime suites.
   Theme registry agree, a published privacy page never renders the retired notification provider's
   name, and the correction is limited to the exact reviewed phrases wherever they are rendered,
   including REST responses, feeds and excerpts.
+  The Meta Pixel affirmative-consent corrective surface is covered by
+  `php platform/tests/meta-pixel-unit.php`, `php platform/tests/meta-pixel-consent-contract.php`
+  and `node platform/tests/meta-pixel-consent-unit.js` in the `PHP source contracts` job: PHP emits
+  only a non-executable public pixel-id meta tag on eligible anonymous public pages and never the
+  Meta loader/events; the theme banner and Cookie settings dialog provide accessible Accept,
+  Reject, Withdraw and Close controls; absent/denied/withdrawn consent prevents loading
+  `fbevents.js`, creating advertising cookies (`_fbp`/`_fbc`) or sending events; Accept loads the
+  pixel without reloading an in-progress form; Withdraw clears Meta cookies, neutralizes the
+  already-loaded helper and leaves booking/portal functionality intact; `window.dznMetaPixel.trackLead`
+  sends only the fixed `Lead` payload (`content_name=intro_booking_request`) with the booking
+  reference as `eventID`, with one-shot duplicate prevention; `booking.js` invokes it only after the authoritative
+  successful public booking response. Privacy/cookie drafts require owner/legal review before
+  manual publication; no server-side Conversions API implementation is permitted by this surface.
   The read-only People directory (Students/Teachers/Leads + owner contact import) is covered by
   `php platform/tests/people-directory-status-rules-unit.php`,
   `php platform/tests/people-directory-import-unit.php` and

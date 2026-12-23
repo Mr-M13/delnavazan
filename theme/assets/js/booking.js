@@ -911,10 +911,15 @@
             ? 'درخواست شما ثبت شد. رضایت اختیاری ضبط و پژوهش ثبت نشده است.'
             : 'درخواست شما ثبت شد، اما ذخیرهٔ کامل رضایت تأیید نشد. برای بررسی و ثبت دوبارهٔ رضایت به پرتال هنرجو بروید.';
       }
-      // Meta Pixel conversion only when the operator enabled it on the public site. The booking
-      // reference is the deduplication id; no name, email, phone or time is transmitted.
-      if (window.dznMetaPixel && typeof window.dznMetaPixel.track === 'function') {
-        window.dznMetaPixel.track('Lead', { content_name: 'intro_booking_request' }, result.request_reference);
+      // Meta Pixel Lead conversion only after this authoritative successful booking response.
+      // The helper enforces affirmative consent, a fixed Lead payload and one-shot dedupe keyed
+      // by the server-issued booking reference; tracking never interrupts the success flow.
+      try {
+        if (window.dznMetaPixel && typeof window.dznMetaPixel.trackLead === 'function') {
+          window.dznMetaPixel.trackLead(result.request_reference);
+        }
+      } catch (_trackingError) {
+        // Consent or tracking failures must never interfere with the booking confirmation.
       }
       goTo('success');
       // Do not redirect automatically: the independent consent outcome must be visible.

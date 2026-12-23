@@ -29,7 +29,7 @@ function dzn_theme_legal_pages() {
 			'legacy'         => array(),
 			'label'          => __( 'سیاست حفظ حریم خصوصی', 'delnavazan-theme' ),
 			'title'          => __( 'سیاست حفظ حریم خصوصی', 'delnavazan-theme' ),
-			'document_version' => '1.0-draft-2026-10-31',
+			'document_version' => '1.2-draft-2026-12-23',
 		),
 		'terms-and-conditions' => array(
 			'slug'           => 'terms-and-conditions',
@@ -57,7 +57,7 @@ function dzn_theme_legal_pages() {
 			'legacy'         => array(),
 			'label'          => __( 'سیاست کوکی‌ها', 'delnavazan-theme' ),
 			'title'          => __( 'سیاست کوکی‌ها', 'delnavazan-theme' ),
-			'document_version' => '1.1-draft-2026-11-25',
+			'document_version' => '1.2-draft-2026-12-23',
 		),
 	);
 }
@@ -341,6 +341,9 @@ function dzn_theme_footer_policy_links() {
 			<?php foreach ( dzn_theme_legal_pages() as $slug => $page ) : ?>
 				<li><a href="<?php echo esc_url( dzn_theme_legal_page_url( $slug ) ); ?>"><?php echo esc_html( (string) $page['label'] ); ?></a></li>
 			<?php endforeach; ?>
+			<?php if ( function_exists( 'dzn_theme_consent_settings_button' ) ) : ?>
+				<li><?php dzn_theme_consent_settings_button(); ?></li>
+			<?php endif; ?>
 		</ul>
 	</section>
 	<?php

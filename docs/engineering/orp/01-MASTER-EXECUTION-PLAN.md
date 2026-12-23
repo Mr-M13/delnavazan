@@ -36,8 +36,9 @@ escalated to the Academy Administrator; it is not marked passed.
   coordination, merge sequencing and gate progression. Detailed coverage assessment, work-package
   ownership, file ownership, context/handover and automatic-continuation rules are in
   [`17-PHASE1-COVERAGE-REGISTER.md`](17-PHASE1-COVERAGE-REGISTER.md); `AGENTS.md` §1.4 multi-session
-  rules apply and existing governance requires no amendment. Subject to exact-head independent
-  review and normal merge before worker activation.
+  rules apply and existing governance requires no amendment. Worker activation requires a usable
+  native `APPROVED` verdict on the exact final head of the methodology PR, all required exact-head
+  checks green and normal merge; a §1.6 fallback/cycle-exception merge does not activate this model.
 
 Material edits invalidate prior review approval. Simple documentation corrections inside Phase 0
 still follow repository review rules; governance/CI/deployment changes require their own PRs under

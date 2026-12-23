@@ -164,9 +164,9 @@ done
 for k in dzn_worker_health_installed_at dzn_meet_auto_reconcile dzn_meet_calendar_attendees dzn_tuner_pilot_enabled dzn_notification_rule_seeded dzn_recording_global_capture dzn_recording_staging_cohort dzn_recording_emergency_stop dzn_notification_rule_cutover dzn_sms_provider_routing; do
   if out="$("${W[@]}" option get "$k" --format=json 2>"$OPT_ERR")"; then
     if [ "$k" = "dzn_notification_rule_cutover" ]; then
-      if ! cutover="$(printf '%s' "$out" | jq -c 'if type=="object" then with_entries(.value |= (if type=="boolean" then . else "unexpected" end)) else error("not_object") end' 2>/dev/null)"; then
+      if ! cutover="$(printf '%s' "$out" | jq -ce 'if (type=="object") and all(to_entries[]; (.value | type) == "boolean") then . else error("invalid_cutover_map") end' 2>/dev/null)"; then
         printf 'option=%s state=invalid_cutover_map\n' "$k"
-        echo "option_parse_failed=$k; stop/report; do not treat as off" >&2
+        echo "option_parse_failed=$k; stop/report; do not treat as off or present" >&2
         rm -f "$OPT_ERR"; exit 1
       fi
       printf 'option=%s state=present value=%s\n' "$k" "$cutover"
@@ -271,21 +271,25 @@ else
   if ! manifest="$(jq -ce 'if type=="object" and has("point") and has("created_utc") and has("build_id") and has("schema_version") then {point,created_utc,build_id,schema_version} else error("invalid_manifest") end' "$latest/manifest.json" 2>/dev/null)"; then echo 'manifest=invalid_or_unavailable'; exit 1; fi
   printf 'manifest=%s\n' "$manifest"
   for f in database.sql.gz public_html.tar.gz manifest.json; do
-    if [ -e "$latest/$f" ]; then
-      if [ -r "$latest/$f" ]; then
-        if ! stat_out="$(stat -c 'mode=%a size_bytes=%s' "$latest/$f")"; then echo "$f=unavailable"; exit 1; fi
-        printf '%s %s\n' "$f" "$stat_out"
-      else echo "$f=unavailable"; exit 1; fi
-    else echo "$f=absent"; fi
+    if [ ! -e "$latest/$f" ]; then
+      echo "$f=absent"
+      echo "required_backup_file_absent=$f; stop/report" >&2
+      exit 1
+    fi
+    if [ ! -r "$latest/$f" ]; then echo "$f=unavailable"; exit 1; fi
+    if ! stat_out="$(stat -c 'mode=%a size_bytes=%s' "$latest/$f")"; then echo "$f=unavailable"; exit 1; fi
+    printf '%s %s\n' "$f" "$stat_out"
   done
 fi
 for f in "$HOME/bin/dzn-backup-point.sh" "$HOME/bin/dzn-restore-point.sh"; do
-  if [ -e "$f" ]; then
-    if [ -r "$f" ]; then
-      if ! stat_out="$(stat -c 'mode=%a owner=%U:%G' "$f")"; then echo "$(basename "$f")=unavailable"; exit 1; fi
-      printf '%s %s\n' "$(basename "$f")" "$stat_out"
-    else echo "$(basename "$f")=unavailable"; exit 1; fi
-  else echo "$(basename "$f")=absent"; fi
+  if [ ! -e "$f" ]; then
+    echo "$(basename "$f")=absent"
+    echo "required_backup_tool_absent=$(basename "$f"); stop/report" >&2
+    exit 1
+  fi
+  if [ ! -r "$f" ]; then echo "$(basename "$f")=unavailable"; exit 1; fi
+  if ! stat_out="$(stat -c 'mode=%a owner=%U:%G' "$f")"; then echo "$(basename "$f")=unavailable"; exit 1; fi
+  printf '%s %s\n' "$(basename "$f")" "$stat_out"
 done
 LOG="$HOME/backups/delnavazan-rollback-points/cron.log"
 if [ -e "$LOG" ]; then
@@ -324,7 +328,7 @@ else
 fi
 ```
 
-Report typed states/results only: points directory present/absent/unavailable, point count only when readable, latest point presence, allowlisted manifest fields (or invalid/unavailable), file modes/sizes or absent/unavailable, script presence/modes or absent/unavailable, cron marker typed counts/presence (or not_applicable when crontab absent/unavailable stop), aggregated allowlisted log event counts only when readable (never raw cron/log lines), log presence/size/mtime or absent/unavailable, and restore log presence/size/mtime or absent/unavailable. Any `unavailable`, `invalid_*`, missing directory/point, or unreadable required field stops collection and is escalated; never convert failure into zero/absent. Do not read/extract archives or `wp-config.php`, do not dump DB dumps, do not read rclone.conf/tokens, and do not run `restore-point.sh` (even dry-run is an operator-only production-host action requiring approval; monthly/quarterly drill evidence must be provided separately under Phase 9 isolation gate).
+Report typed states/results only: points directory present/absent/unavailable, point count only when readable, latest point presence, allowlisted manifest fields (or invalid/unavailable), file modes/sizes (required backup archives/manifest missing or unreadable stop collection), installed tool presence/modes (required tools missing or unreadable stop collection), cron marker typed counts/presence (or not_applicable when crontab absent/unavailable stop), aggregated allowlisted log event counts only when readable (never raw cron/log lines), log presence/size/mtime or unavailable, and restore log presence/size/mtime or absent/unavailable. Any `unavailable`, `invalid_*`, missing directory/point/required archive/required tool, or unreadable required field stops collection and is escalated; never convert failure into zero/absent. Do not read/extract archives or `wp-config.php`, do not dump DB dumps, do not read rclone.conf/tokens, and do not run `restore-point.sh` (even dry-run is an operator-only production-host action requiring approval; monthly/quarterly drill evidence must be provided separately under Phase 9 isolation gate).
 
 **F. DNS/SSL public read-only checks and panel summary:**
 
@@ -340,7 +344,7 @@ Report DNS record values only for public operational records (no DKIM private ke
 **G. Provider/admin status and cutover-map observations (secrets/PII prohibited):**
 
 - Integrations/Notifications read-only admin screens: report configured/ready/verified/presence **booleans** for email, WhatsApp/Meta, SMS.ir, Google, Stripe, ChatGPT Ads, Meta Pixel; provider account mode/state booleans; Meta template approval state names/languages/status/category/parameter count/verified_at only (no token/WABA/phone/email/contact/test destination). For `dzn_integration_settings_v1` never run `option get`; use admin redacted presence or an approved read-only diagnostic that returns only readiness/secret-presence booleans.
-- Notification rule cutover: use the typed §3.2 result for `dzn_notification_rule_cutover`; report event keys/booleans only. `absent` is accepted only when the read positively reports the option does not exist; `unavailable`/`invalid_cutover_map` stops collection and must never be treated as off — escalate per register §1.6. Escalate if any event is enabled, especially `booking.confirmed.student`; keep cutover off. Do not dump notification bodies/recipients/history.
+- Notification rule cutover: use the typed §3.2 result for `dzn_notification_rule_cutover`; validate the **entire** map as an object whose every value is boolean before emitting any result (PHP `engineOwns()` uses truthiness, so non-boolean/malformed values may still enable cutover and are `invalid_cutover_map`). Report event keys/booleans only; `invalid_cutover_map`/`unavailable` stops collection and must never be treated as present/off — escalate per register §1.6. `absent` is accepted only when the read positively reports the option does not exist. Escalate if any event is enabled, especially `booking.confirmed.student`; keep cutover off. Do not dump notification bodies/recipients/history.
 - Live provider diagnostics beyond Phase 0 (Stripe live activation/webhook verification, Google Workspace/Classroom/Meet writes, Meta template discovery/approval refresh, SMS/email monitoring) require an explicitly approved read-only dispatch/material, never direct session execution; record run IDs/artifacts sanitized.
 - GitHub read-only metadata (WP-M1/Phase 3): current ruleset required checks/environment branch policy/secret **names only** via read-only API/UI; never secret values, never dispatch workflows.
 

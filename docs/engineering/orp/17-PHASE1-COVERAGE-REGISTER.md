@@ -209,8 +209,6 @@ The repository is the authoritative programme memory; conversation history is no
 # <WP-ID> — <title>
 - Package ID / scope:
 - Responsible session / branch / worktree:
-- Handover release (outgoing session, branch/worktree, released HEAD/baseline, UTC, checkpoint path/hash):
-- Handover acceptance (replacement session, branch/worktree, verified HEAD/baseline, UTC):
 - Source baseline commit:
 - Completed investigations:
 - Remaining investigations:
@@ -223,7 +221,7 @@ The repository is the authoritative programme memory; conversation history is no
 - Validation / PR / CI state:
 ```
 
-`17-PHASE1-COVERAGE-REGISTER.md` is the single authoritative coverage/assignment register; `PROGRAMME-STATUS.md` remains authoritative for phase/gate/freeze/certification; `08-AUDIT-FINDINGS.md` remains sole findings register. Coordinator alone updates shared docs in batches after worker merges; package docs carry real-time continuity and proposed shared-doc deltas. Final exact-head review verdict and CI results are recorded in PR metadata/coordinator register, not required inside the package commit being reviewed.
+Package checkpoints are owned and committed only by the owning worker and become **immutable once sealed for handover**; the coordinator never edits a worker checkpoint or checkout. Release and acceptance metadata live solely in the coordinator-owned handover log in §4.5.2.1. `17-PHASE1-COVERAGE-REGISTER.md` is the single authoritative coverage/assignment register; `PROGRAMME-STATUS.md` remains authoritative for phase/gate/freeze/certification; `08-AUDIT-FINDINGS.md` remains sole findings register. Coordinator alone updates shared docs in batches after worker merges; package docs carry real-time continuity and proposed shared-doc deltas. Final exact-head review verdict and CI results are recorded in PR metadata/coordinator register, not required inside the package commit being reviewed.
 
 #### 4.5.2 Context thresholds and rotation procedure
 
@@ -240,23 +238,31 @@ git rev-parse HEAD
 git log -1 --format='%H %P %s'
 ```
 
-Handover is one two-stage **release then acceptance** procedure referenced by §4.4.3/§4.4.4 (no replacement session ID is required before creation; no package work is dispatched before acceptance):
+Handover is one two-stage **release then acceptance** procedure referenced by §4.4.3/§4.4.4. The outgoing owner commits and pushes the sanitized package checkpoint once; the coordinator records release/acceptance metadata only in the coordinator-owned handover log in §4.5.2.1 and never edits either worker checkout. No replacement session ID is required before creation; no package work is dispatched before acceptance.
 
-**Stage A — Release (outgoing session/coordinator):**
-1. Finish the current atomic task; do not rotate during an incomplete transaction, deployment, merge or reviewer invocation. Gather exact local state with the command above. Record in the package checkpoint/record: scope/package ID, outgoing session ID, branch, worktree, released HEAD and source baseline, current Git status, completed and remaining investigations, evidence references, findings/dependencies/blockers, prior/current test-check results and any reviewer results with exact SHA/environment (final exact-head verdict/CI remains in PR metadata/coordinator register), current UTC and exact next action.
-2. Sanitize handover/evidence and verify there are no credentials, secrets or unnecessary PII.
-3. Persist and push the authorised work and updated checkpoint (or preserve uncommitted work only when safe, never discard); verify `git status` is clean and record the exact released HEAD after the commit/push.
+**Stage A — Release (outgoing session owner + coordinator record):**
+1. Finish the current atomic task; do not rotate during an incomplete transaction, deployment, merge or reviewer invocation. Gather exact local state with the command above. Update the package checkpoint with scope/package ID, responsible session/branch/worktree, source baseline, completed and remaining investigations, evidence references, findings/dependencies/blockers, prior/current test-check results and any reviewer results with exact SHA/environment (final exact-head verdict/CI remains in PR metadata/coordinator register), current UTC and exact next action—no release/acceptance metadata is written into the worker checkpoint.
+2. Sanitize checkpoint/evidence and verify there are no credentials, secrets or unnecessary PII.
+3. Commit and push the authorised work and updated checkpoint **once** (or preserve uncommitted work only when safe, never discard); verify `git status` is clean and record the sealed released HEAD commit and the checkpoint file path + SHA-256 at that commit (for example `git show HEAD:<checkpoint-path> | shasum -a 256`). Do not edit the outgoing checkout after sealing.
 4. Close outstanding work/reviewer invocations under `AGENTS.md` §1.6: confirm the outgoing session is idle/stopped and every reviewer invocation/child is terminal/stopped with positive native evidence (interrupt and confirm stopped where needed); if state is unknown, stop and notify the Administrator — no handover, reset or new review/merge. Record/discard any late or expired verdict.
-5. Record the **release** in this register and package checkpoint: package, outgoing session ID, branch, worktree, released HEAD, baseline, UTC, checkpoint path/hash, reserved target branch/worktree and exact next action. Do not require or invent a replacement session ID yet.
-6. Coordinator reserves the target branch/worktree and creates/resets the dedicated worktree and fresh session (or assigns the reserved target); capture the actual returned new session ID, directory, branch and HEAD. Do not dispatch package work yet.
+5. Coordinator records the **release** in the coordinator-owned handover log (§4.5.2.1), not in the worker checkpoint: package, outgoing session ID, branch, worktree, sealed released HEAD commit, baseline, UTC, checkpoint path + SHA-256, reserved target branch/worktree and exact next action. No replacement session ID is required or invented yet.
+6. Coordinator reserves the target branch/worktree and creates/resets the dedicated worktree and fresh session (or assigns the reserved target); capture the actual returned new session ID, directory, branch and HEAD. Coordinator does not edit the outgoing or replacement checkout; no package work is dispatched yet.
 
-**Stage B — Acceptance (replacement session/coordinator):**
-7. Replacement reads `AGENTS.md`, this register, its package checkpoint and `PROGRAMME-STATUS.md`; verifies actual branch/worktree/HEAD and clean status match the release record/checkpoint, states session acknowledgement and stops/reports any mismatch or unreviewed work.
-8. Coordinator records **acceptance** in this register and package checkpoint: replacement session ID, actual branch/worktree, verified HEAD and baseline, UTC, checkpoint verified, reservation consumed. Only after acceptance is recorded may the coordinator dispatch package work; if the new session ID/checkout cannot be verified, the target remains reserved and no work is dispatched.
+**Stage B — Acceptance (replacement session + coordinator record):**
+7. Replacement reads `AGENTS.md`, this register including the release record, the sealed package checkpoint at the released commit and `PROGRAMME-STATUS.md`; verifies actual branch/worktree/HEAD and clean status match the release record and that the checkpoint content hash matches the released record; states session acknowledgement and stops/reports any mismatch, unreviewed work or missing checkpoint—no edits before acceptance.
+8. Coordinator records **acceptance** in the coordinator-owned handover log only: replacement session ID, target branch/worktree, verified actual HEAD and baseline, released checkpoint path + SHA-256 re-verified, UTC, reservation consumed. Neither worker checkout is edited by the coordinator. Only after acceptance is recorded may the coordinator dispatch package work; if the new session ID/checkout or checkpoint cannot be verified/matched, the target remains reserved and no work is dispatched. The replacement may reference the handover record ID in its next authorised checkpoint commit (a new commit; the sealed release commit remains unchanged).
+
+#### 4.5.2.1 Coordinator-owned handover release/acceptance log
+
+The coordinator appends one immutable release record when a worker seals a checkpoint and then records acceptance for the replacement session. This log lives only in this coordinator-owned register; no worker checkout/checkpoint is edited for release or acceptance.
+
+| Package | Release: outgoing session / branch/worktree / sealed HEAD / baseline / UTC / checkpoint path + SHA-256 | Reserved target branch/worktree | Acceptance: replacement session / branch/worktree / verified HEAD / UTC / checkpoint hash matched | Status / exact next action |
+|---|---|---|---|---|
+| _(none yet — populated after methodology approval and worker activation)_ | | | | |
 
 #### 4.5.3 Automatic continuation and phase gate
 
-Only after this methodology PR receives a usable native `APPROVED` verdict on its exact final head, all required exact-head checks are green and it merges normally (no fallback/cycle-exception activation), the coordinator runs the controlled OpenCode worktree/session probe, records the four dedicated worker worktrees/sessions and assigns initial packages WP-A1, WP-B1, WP-C1, WP-D1. When a worker package is complete/reviewed/merged, coordinator updates its checkpoint/register summary in the next batched shared-doc consolidation and prompts that worker (or a fresh replacement after ownership transfer) with its next eligible package. Read-only source investigations proceed concurrently only on independent scopes; shared-file changes/serialised operations follow §4.4.4. When all Phase 1 packages required for the gate are complete and every component satisfies §4.1.1 (no unread in-scope source; only approved runtime/external deferrals and evidenced out-of-scope boundaries remain), coordinator performs WP-M2 consolidation, triggers independent reviewer completeness verification for the Phase 1 gate, records the gate result in `PROGRAMME-STATUS.md`, and only after an approved gate automatically commences Phase 2 per `01-MASTER-EXECUTION-PLAN.md` under the same governance. Material business decisions, exceptional production risks, staging/DR approvals and certification remain Administrator approvals; no routine Administrator intervention is required for package assignment/merge sequencing.
+Only after this methodology PR receives a usable native `APPROVED` verdict on its exact final head, all required exact-head checks are green and it merges normally (no fallback/cycle-exception activation), the coordinator runs the controlled OpenCode worktree/session probe, records the four dedicated worker worktrees/sessions and assigns initial packages WP-A1, WP-B1, WP-C1, WP-D1. When a worker package is complete/reviewed/merged, coordinator updates its coordinator-owned register summary in the next batched shared-doc consolidation and prompts that worker (or a fresh replacement after the §4.5.2 release/acceptance handover) with its next eligible package. Read-only source investigations proceed concurrently only on independent scopes; shared-file changes/serialised operations follow §4.4.4. When all Phase 1 packages required for the gate are complete and every component satisfies §4.1.1 (no unread in-scope source; only approved runtime/external deferrals and evidenced out-of-scope boundaries remain), coordinator performs WP-M2 consolidation, triggers independent reviewer completeness verification for the Phase 1 gate, records the gate result in `PROGRAMME-STATUS.md`, and only after an approved gate automatically commences Phase 2 per `01-MASTER-EXECUTION-PLAN.md` under the same governance. Material business decisions, exceptional production risks, staging/DR approvals and certification remain Administrator approvals; no routine Administrator intervention is required for package assignment/merge sequencing.
 
 #### 4.5.4 Expected efficiency and limitations
 

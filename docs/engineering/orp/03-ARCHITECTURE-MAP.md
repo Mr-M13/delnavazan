@@ -285,7 +285,12 @@ single named authority.
 
 - **Source closure coverage:** [`17-PHASE1-COVERAGE-REGISTER.md`](17-PHASE1-COVERAGE-REGISTER.md)
   records 20/20 production components `SOURCE_COMPLETE` for Phase 1 source-investigation scope
-  after WP-C3/WP-D5 and WP-M1 (`work-packages/WP-M1-HOST-BASELINE.md`). This means repository
+  after WP-C3/WP-D5 and WP-M1 (`work-packages/WP-M1-HOST-BASELINE.md`). WP-M2 §5.1 is the
+  revision-bound source-delta ledger reconciling all 21 files changed after package baselines
+  (PR #1317 Meta consent corrective and PR #1319 presentation hotfix) to owners/components and
+  evidence, including external dependencies X-10 browser Meta Pixel and X-11 server-side OpenAI
+  Ads/ChatGPT Ads conversion worker (registered at `platform/delnavazan-platform.php:157–158`;
+  `ChatGptAdsConversionWorker.php:21–46,80–124`). This means repository
   source and recorded evidence cover the inventory/dependency responsibilities; it does **not**
   mean host/provider/runtime verification. Conceptual host/provider edges above remain
   `UNVERIFIED_HOST`/`UNVERIFIED_PROVIDER` until approved read-only operator evidence and Phase
@@ -307,22 +312,34 @@ single named authority.
   with source/investigation, repository-integration, independent-assurance and runtime-verification
   status kept distinct. Material open product findings remain in `08-AUDIT-FINDINGS.md` and are
   not waived.
-- **Meta Pixel corrective exception:** the Administrator approved a scoped freeze exception
+- **Meta Pixel corrective exception and presentation hotfix:** the Administrator approved a scoped freeze exception
   (2026-12-23) after `ORP-SEC-005`/`ORP-GOV-006` confirmed defects: the old browser snippet loaded
   and fired before affirmative consent and published policy notices contradicted it. PR #1317 (merged `e346373e`, canonical deploy run
   `51317356463` at 2026-12-23T11:12:12Z, build `main-e346373ed42c`, schema 66 unchanged, smoke
-  passed) replaces server-emitted Meta code with a non-executable public pixel-id config tag and a
+  passed) replaced server-emitted Meta code with a non-executable public pixel-id config tag and a
   default-deny theme consent controller/banner/dialog (Accept/Reject/Cookie settings/Withdraw),
-  limits the helper to one-shot `Lead` after an authoritative successful booking reference, adds
-  tests/CI/AGENTS sync and draft policy updates requiring owner/legal review before publication.
-  No server-side Conversions API exists in repository; the external Meta Events Manager reported
-  CAPI connection is tracked read-only in
+  limited the helper to one-shot browser `Lead` after an authoritative successful booking reference,
+  added tests/CI/AGENTS sync and draft policy updates requiring owner/legal review before publication.
+  The Administrator-authorised urgent presentation-only cookie-consent hotfix PR #1319 then merged
+  `3ab36b69` after 27/27 exact-head checks (reviewer-unavailable fallback; **not approval**) and
+  deployed run `51323721010` (completed 2026-12-23T11:46:02Z; after build
+  `main-3ab36b69fe53`, schema 66 unchanged, smoke passed, maintenance not required);
+  **current production serves `main-3ab36b69fe53`**. #1317 browser verification is not attributed to
+  #1319; separate post-#1319 live verification confirmed the compact 272×66px notice/exact
+  approved copy/actions, no Meta script/request/cookie before consent, Accept/PageView without
+  reload, Cookie settings/Withdraw, denied reload and Privacy/Terms-matching policy typography.
+  Repository has no server-side Conversions API implementation; the browser `Lead` event is
+  distinct from a server-side CAPI sender, and the external Meta Events Manager reported CAPI
+  connection is tracked read-only in
   [`19-META-PIXEL-CAPI-INVESTIGATION.md`](19-META-PIXEL-CAPI-INVESTIGATION.md) with operator
-  evidence requested and live read-only browser verification confirmed default-deny Meta loading,
-  Accept/PageView, Cookie settings/Withdraw and a clean denied reload (Lead production submission
-  deliberately not exercised to avoid real booking data; unit/CI/static guard only). Findings remain
-  OPEN pending independent/legal/operator verification; temporary
-  admin disable and CAPI external evidence were escalated.
+  evidence requested; public browser observations cannot establish absence of an external
+  server/plugin/tag-manager/edge sender. Lead production submission was deliberately not exercised
+  to avoid real booking data (unit/CI/static guard only). Findings remain OPEN pending
+  independent/legal/operator verification; temporary admin disable and CAPI external evidence
+  remain escalated. Separate external dependency X-11 OpenAI Ads/ChatGPT Ads server-side worker is
+  distinct and documented in inventory §2/WP-M2 §5.1.
 - **Gate submission:** consolidated evidence and open-findings/risk dispositions are submitted in
-  `work-packages/WP-M2-PHASE1-GATE.md`; independent reviewer verification is pending, Phase 1
-  remains IN PROGRESS and Phase 2 is not started until that verification succeeds.
+  `work-packages/WP-M2-PHASE1-GATE.md`; register 18 §4.1 records explicit pre-gate materiality/
+  disposition for residual product/control findings; independent reviewer verification is pending
+  (review cycles and corrections are recorded in PR #1318 body), Phase 1 remains IN PROGRESS and
+  Phase 2 is not started until independent verification succeeds.

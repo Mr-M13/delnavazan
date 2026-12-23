@@ -65,7 +65,7 @@ add_action( 'wp_enqueue_scripts', 'dzn_theme_consent_assets', 23 );
 function dzn_theme_consent_settings_button() {
 	?>
 	<button type="button" class="site-footer__policy-button" data-dzn-consent-open>
-		<?php esc_html_e( 'تنظیمات کوکی‌ها', 'delnavazan-theme' ); ?> <span lang="en">Cookie settings</span>
+		<?php esc_html_e( 'تنظیمات کوکی‌ها', 'delnavazan-theme' ); ?>
 	</button>
 	<?php
 }
@@ -80,24 +80,18 @@ function dzn_theme_consent_ui() {
 	$privacy_url = home_url( '/privacy-policy/' );
 	$cookie_url  = home_url( '/cookie-policy/' );
 	?>
-	<aside id="dzn-consent-banner" class="dzn-consent" role="region" aria-label="<?php esc_attr_e( 'رضایت کوکی‌های بازاریابی', 'delnavazan-theme' ); ?>" data-dzn-consent-banner hidden>
-		<div class="dzn-consent__inner">
-			<p class="dzn-consent__copy">
-				<?php esc_html_e( 'ما فقط با رضایت شما از Meta Pixel برای اندازه‌گیری تبلیغات استفاده می‌کنیم. رد کردن یا پس گرفتن رضایت، ثبت درخواست کلاس، پرداخت یا استفاده از پرتال را تغییر نمی‌دهد.', 'delnavazan-theme' ); ?>
-				<a href="<?php echo esc_url( $cookie_url ); ?>"><?php esc_html_e( 'سیاست کوکی‌ها', 'delnavazan-theme' ); ?></a>
-				·
-				<a href="<?php echo esc_url( $privacy_url ); ?>"><?php esc_html_e( 'سیاست حریم خصوصی', 'delnavazan-theme' ); ?></a>
-			</p>
-			<div class="dzn-consent__actions">
-				<button type="button" class="dzn-button dzn-button--small" data-dzn-consent-choice="accepted"><?php esc_html_e( 'پذیرفتن', 'delnavazan-theme' ); ?> <span lang="en">Accept</span></button>
-				<button type="button" class="dzn-button dzn-button--secondary dzn-button--small" data-dzn-consent-choice="denied"><?php esc_html_e( 'رد کردن', 'delnavazan-theme' ); ?> <span lang="en">Reject</span></button>
-				<button type="button" class="dzn-consent__link" data-dzn-consent-open><?php esc_html_e( 'تنظیمات کوکی‌ها', 'delnavazan-theme' ); ?> <span lang="en">Cookie settings</span></button>
-			</div>
+	<aside id="dzn-consent-banner" class="dzn-consent" role="region" aria-labelledby="dzn-consent-banner-text" data-dzn-consent-banner hidden>
+		<p class="dzn-consent__copy" id="dzn-consent-banner-text"><?php esc_html_e( 'آیا با استفاده از کوکی‌های اختیاری موافقید؟', 'delnavazan-theme' ); ?></p>
+		<div class="dzn-consent__actions">
+			<button type="button" class="dzn-consent__choice dzn-consent__choice--accept" data-dzn-consent-choice="accepted"><?php esc_html_e( 'پذیرفتن', 'delnavazan-theme' ); ?></button>
+			<button type="button" class="dzn-consent__choice dzn-consent__choice--reject" data-dzn-consent-choice="denied"><?php esc_html_e( 'رد کردن', 'delnavazan-theme' ); ?></button>
+			<button type="button" class="dzn-consent__link dzn-consent__settings" data-dzn-consent-open><?php esc_html_e( 'تنظیمات', 'delnavazan-theme' ); ?></button>
 		</div>
 	</aside>
 	<dialog id="dzn-consent-dialog" class="dzn-consent__dialog" aria-labelledby="dzn-consent-dialog-title" aria-describedby="dzn-consent-dialog-desc" data-dzn-consent-dialog>
 		<h2 id="dzn-consent-dialog-title"><?php esc_html_e( 'تنظیمات کوکی‌ها و رضایت بازاریابی', 'delnavazan-theme' ); ?> <span lang="en">Cookie settings and marketing consent</span></h2>
 		<p id="dzn-consent-dialog-desc"><?php esc_html_e( 'Meta Pixel فقط پس از پذیرش صریح شما بارگذاری می‌شود و می‌تواند کوکی‌های تبلیغاتی مانند _fbp و _fbc را تنظیم کند. هیچ اسکریپت، کوکی تبلیغاتی یا رویداد Meta پیش از پذیرش شما ایجاد نمی‌شود. می‌توانید هر زمان رضایت خود را پس بگیرید؛ این کار روی کارکرد اصلی آکادمی اثری ندارد.', 'delnavazan-theme' ); ?></p>
+		<p class="dzn-consent__more"><?php esc_html_e( 'جزئیات بیشتر:', 'delnavazan-theme' ); ?> <a href="<?php echo esc_url( $cookie_url ); ?>"><?php esc_html_e( 'سیاست کوکی‌ها', 'delnavazan-theme' ); ?></a> · <a href="<?php echo esc_url( $privacy_url ); ?>"><?php esc_html_e( 'سیاست حریم خصوصی', 'delnavazan-theme' ); ?></a></p>
 		<p class="dzn-consent__state" data-dzn-consent-state role="status" aria-live="polite"></p>
 		<div class="dzn-consent__actions">
 			<button type="button" class="dzn-button dzn-button--small" data-dzn-consent-choice="accepted"><?php esc_html_e( 'پذیرفتن', 'delnavazan-theme' ); ?> <span lang="en">Accept</span></button>

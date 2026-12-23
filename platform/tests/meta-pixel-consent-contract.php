@@ -48,6 +48,7 @@ $assert(str_contains($consent, 'data-dzn-consent-withdraw'), 'Withdraw control')
 $assert(str_contains($consent, "Accept</span>") && str_contains($consent, "Reject</span>") && str_contains($consent, "Withdraw consent</span>"), 'bilingual button labels');
 $assert(str_contains($consent, "home_url( '/privacy-policy/' )"), 'privacy policy link');
 $assert(str_contains($consent, "home_url( '/cookie-policy/' )"), 'cookie policy link');
+$assert(str_contains($consent, 'آیا با استفاده از کوکی‌های اختیاری موافقید؟'), 'compact notice copy');
 $assert(str_contains($consent, 'facebookScriptUrl'), 'theme localizes the Meta loader URL for the gated client controller');
 $assert(!str_contains($consent, "fbq('init'") && !str_contains($consent, "fbq('track'"), 'theme markup must not emit Meta events');
 
@@ -142,6 +143,10 @@ $assert(str_contains($markup, 'data-dzn-consent-choice="accepted"') && str_conta
 $assert(str_contains($markup, 'data-dzn-consent-withdraw') && str_contains($markup, 'data-dzn-consent-close'), 'rendered Withdraw/Close controls');
 $assert(str_contains($markup, 'hidden'), 'banner/withdraw initially hidden for JS-controlled state');
 $assert(!str_contains($markup, '<script'), 'rendered consent markup contains no script');
+$assert(preg_match('/<aside\b[^>]*data-dzn-consent-banner[^>]*>(.*?)<\/aside>/s', $markup, $bannerMatch) === 1, 'rendered first-visit notice present');
+$bannerMarkup = (string) ($bannerMatch[1] ?? '');
+$assert(str_contains($bannerMarkup, 'آیا با استفاده از کوکی‌های اختیاری موافقید؟') && str_contains($bannerMarkup, 'پذیرفتن') && str_contains($bannerMarkup, 'رد کردن') && str_contains($bannerMarkup, 'تنظیمات'), 'compact notice contains only the approved prompt and three actions');
+$assert(!str_contains($bannerMarkup, 'سیاست') && !str_contains($bannerMarkup, 'Meta Pixel') && !str_contains($bannerMarkup, 'lang="en"'), 'detailed information stays in settings dialog and policy page');
 dzn_theme_consent_assets();
 $handles = array_column($GLOBALS['dzn_consent_enqueued'], 'handle');
 $assert(in_array('delnavazan-consent', $handles, true), 'consent assets enqueued');
@@ -149,6 +154,11 @@ $config = $GLOBALS['dzn_consent_localized']['delnavazan-consent']['dznConsentCon
 $assert(($config['cookieName'] ?? '') === 'dzn_marketing_consent', 'localized consent cookie name');
 $assert(($config['cookieMaxAge'] ?? 0) === 15552000, 'localized consent max age');
 $assert(str_contains($config['facebookScriptUrl'] ?? '', 'connect.facebook.net/en_US/fbevents.js'), 'localized loader URL');
+$css = $read('theme/assets/css/consent.css');
+$assert(str_contains($css, 'inline-size: min(272px') && str_contains($css, 'body.home .dzn-consent'), 'compact bottom-left notice sizing and floating-control clearance');
+$assert(str_contains($css, '.dzn-consent[hidden]') && str_contains($css, 'display: none !important'), 'hidden notice is fully removed from rendering');
+$editorial = $read('theme/assets/css/editorial.css');
+$assert(str_contains($editorial, '.dzn-document--policy .dzn-document__content .dzn-prose :where(ul,ol)'), 'policy pages share legal-document list typography and RTL spacing');
 $assert(array_key_exists('unset', $config['strings'] ?? array()) && array_key_exists('accepted', $config['strings'] ?? array()) && array_key_exists('denied', $config['strings'] ?? array()), 'localized state strings');
 
 if ($fail) {

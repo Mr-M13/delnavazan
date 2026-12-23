@@ -280,3 +280,45 @@ reviewer must compare the map against actual call sites and flag any component, 
 service or provider that is undocumented or unverified. `03-ARCHITECTURE-MAP.md` is only gate-ready
 when the conceptual arrows are replaced by verified relationships and all major operations have a
 single named authority.
+
+## 7. Phase 1 source-closure and gate-submission addendum (2026-12-23)
+
+- **Source closure coverage:** [`17-PHASE1-COVERAGE-REGISTER.md`](17-PHASE1-COVERAGE-REGISTER.md)
+  records 20/20 production components `SOURCE_COMPLETE` for Phase 1 source-investigation scope
+  after WP-C3/WP-D5 and WP-M1 (`work-packages/WP-M1-HOST-BASELINE.md`). This means repository
+  source and recorded evidence cover the inventory/dependency responsibilities; it does **not**
+  mean host/provider/runtime verification. Conceptual host/provider edges above remain
+  `UNVERIFIED_HOST`/`UNVERIFIED_PROVIDER` until approved read-only operator evidence and Phase
+  3/4/9 execution; live host fields are explicitly deferred in WP-M1 §2/§3 under A-11.
+- **C-01 host baseline:** WP-M1 maps WordPress core/plugin/theme/MariaDB/PHP/static-serving,
+  roles/cron/options/feature flags, worker/Pi/gateway units, disk/logs/DNS/SSL,
+  backups/offsite/restore rehearsal and provider/account cutover checks against recorded Phase 0
+  diagnostics (WP 7.2, plugin build/schema, 5 cron hooks, SSL/DNS/public HTTP) and repository
+  source, with `UNVERIFIED_HOST` fields and an exact sanitized read-only operator checklist.
+  No live production host verification or production workflow dispatch was performed by WP-M1.
+- **Workers/deployment/recording closure:** WP-D5 (`work-packages/WP-D5-WORKERS-DEPLOYMENT.md`)
+  maps all 30 workflows, deployment/rollback/RCA/trusted-pipeline controls, backup/prune/restore
+  tooling, diagnostics and 37 worker hooks vs 32 WorkerHealth definitions; WP-D4 maps
+  playback-gateway/recorder-archiver/infra/Pi source; WP-C3
+  (`work-packages/WP-C3-RECORDING-CONSENT.md`) maps recording/consent business authorities and
+  the 25-file Core slice. WP-C3/WP-D5 merged under the AGENTS §1.6 five-cycle exception (**NOT
+  APPROVAL**); unresolved reviewer findings and post-merge package-accuracy corrections are
+  consolidated in [`18-REVIEW-EXCEPTION-ACTION-REGISTER.md`](18-REVIEW-EXCEPTION-ACTION-REGISTER.md)
+  with source/investigation, repository-integration, independent-assurance and runtime-verification
+  status kept distinct. Material open product findings remain in `08-AUDIT-FINDINGS.md` and are
+  not waived.
+- **Meta Pixel corrective exception:** the Administrator approved a scoped freeze exception
+  (2026-12-23) after `ORP-SEC-005`/`ORP-GOV-006` confirmed defects: the old browser snippet loaded
+  and fired before affirmative consent and published policy notices contradicted it. PR #1317
+  replaces server-emitted Meta code with a non-executable public pixel-id config tag and a
+  default-deny theme consent controller/banner/dialog (Accept/Reject/Cookie settings/Withdraw),
+  limits the helper to one-shot `Lead` after an authoritative successful booking reference, adds
+  tests/CI/AGENTS sync and draft policy updates requiring owner/legal review before publication.
+  No server-side Conversions API exists in repository; the external Meta Events Manager reported
+  CAPI connection is tracked read-only in
+  [`19-META-PIXEL-CAPI-INVESTIGATION.md`](19-META-PIXEL-CAPI-INVESTIGATION.md) with operator
+  evidence requested. Findings remain OPEN pending review/deployment/live verification; temporary
+  admin disable and CAPI external evidence were escalated.
+- **Gate submission:** consolidated evidence and open-findings/risk dispositions are submitted in
+  `work-packages/WP-M2-PHASE1-GATE.md`; independent reviewer verification is pending, Phase 1
+  remains IN PROGRESS and Phase 2 is not started until that verification succeeds.

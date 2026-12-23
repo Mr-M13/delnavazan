@@ -341,5 +341,8 @@ single named authority.
 - **Gate submission:** consolidated evidence and open-findings/risk dispositions are submitted in
   `work-packages/WP-M2-PHASE1-GATE.md`; register 18 §4.1 records explicit pre-gate materiality/
   disposition for residual product/control findings; independent reviewer verification is pending
-  (review cycles and corrections are recorded in PR #1318 body), Phase 1 remains IN PROGRESS and
-  Phase 2 is not started until independent verification succeeds.
+  (review cycles and corrections are recorded in PR #1318 body); material residuals are
+  **GATE-BLOCKING** and escalated for explicit Academy Administrator decision
+  (`18-REVIEW-EXCEPTION-ACTION-REGISTER.md` §4.1, `PROGRAMME-STATUS.md` A-13), so Phase 1 remains
+  IN PROGRESS and Phase 2 is not started until the gate blockers are resolved/decided and
+  independent verification succeeds.

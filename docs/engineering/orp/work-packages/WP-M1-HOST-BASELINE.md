@@ -98,10 +98,12 @@ Non-finding observations for Phase 3 reconciliation: (a) Stripe live account row
 - Use the restricted operator account only; read-only observations only; do not run updates, migrations, restores, prune, cache flush, service restarts, provider sends, corrective workflows or any write. Never paste secrets/tokens/API keys/DB credentials/wp-config/salts/private keys/authorized_keys contents/cookies/session data/PII/contact numbers/emails/test-destination history/payment data or raw log/cron/vhost lines. Report only allowlisted summary fields from this checklist. Never run `wp option list`, `wp db dump` or `wp db export`.
 - **Gate 0 — mandatory fail-closed precheck before any WP-CLI/plugin-loading command:** confirm through the hosting panel's read-only database client or an approved read-only diagnostic that does not load plugins that `dzn_platform_schema_version` is exactly `66` and no migration/upgrade is required. Confirm the active must-use plugin/drop-in state is known and safe for read-only. `wp --skip-plugins --skip-themes` skips ordinary plugins/themes only and is **not** a guarantee against must-use plugins, drop-ins or WordPress bootstrap. If schema is not `66`, cannot be confirmed without loading plugins, or must-use/drop-in state is unknown/unexpected, **stop and report**; do not run any command in sections A–G and request an approved read-only diagnostic dispatch. All commands below are conditional on Gate 0 passing; stop/fail closed on any error, unexpected output, secret/PII or unrecognized plugin/drop-in.
 - Any approved diagnostic that necessarily loads plugins must be treated as a read-only diagnostic with the WP-D5 bootstrap caveat and never used to trigger migration/provider writes.
+- **Fail-closed typed results:** run snippets with `set -euo pipefail` where supported and report only typed states (`present`, `absent`, `unavailable`, `invalid_*`, `not_applicable_*`). A failed or unreadable read must print `unavailable`/`invalid_*` and stop the collection; it must never be converted into `0`, `absent`, or an assumption that a control is off. Any unexpected error/malformed output stops the collection.
 
 **A. WordPress core, plugins/theme, roles, cron, schema and non-secret flags (WP-CLI, `--skip-plugins --skip-themes`; ONLY after Gate 0 passes):**
 
 ```bash
+set -euo pipefail
 WP="$HOME/domains/delnavazan.com/public_html"
 W=(wp --path="$WP" --skip-plugins --skip-themes)
 
@@ -112,9 +114,16 @@ W=(wp --path="$WP" --skip-plugins --skip-themes)
 "${W[@]}" plugin list --fields=name,status,version
 "${W[@]}" theme list --fields=name,status,version
 # mu-plugin/drop-in presence from the filesystem/files only (no WP eval):
-ls -1 "$WP/wp-content/mu-plugins" 2>/dev/null | sort
+if [ ! -d "$WP/wp-content" ] || [ ! -r "$WP/wp-content" ] || [ ! -x "$WP/wp-content" ]; then
+  echo 'wp_content=unavailable'; exit 1
+fi
+if [ -d "$WP/wp-content/mu-plugins" ]; then
+  if [ -r "$WP/wp-content/mu-plugins" ] && [ -x "$WP/wp-content/mu-plugins" ]; then
+    ls -1 "$WP/wp-content/mu-plugins" | sort
+  else echo 'mu_plugins=unavailable'; exit 1; fi
+else echo 'mu_plugins=absent'; fi
 for f in advanced-cache.php db.php object-cache.php maintenance.php sunrise.php; do
-  [ -e "$WP/wp-content/$f" ] && echo "$f=present" || echo "$f=absent"
+  if [ -e "$WP/wp-content/$f" ]; then echo "$f=present"; else echo "$f=absent"; fi
 done
 "${W[@]}" eval 'foreach (wp_roles()->roles as $slug => $row) { $r = get_role($slug); echo $slug," caps=",$r ? count(array_filter($r->capabilities)) : 0,"\n"; }'
 "${W[@]}" user list --role=administrator --format=count
@@ -126,10 +135,60 @@ done
 "${W[@]}" db query --skip-column-names "SELECT COUNT(*) AS tables, ROUND(SUM(data_length+index_length)/1024/1024,1) AS mb FROM information_schema.tables WHERE table_schema=DATABASE();"
 "${W[@]}" db query --skip-column-names "SELECT DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME=DATABASE();"
 "${W[@]}" db query --skip-column-names "SHOW GLOBAL STATUS WHERE Variable_name IN ('Uptime','Threads_connected','Threads_running','Aborted_clients','Slow_queries');"
-"${W[@]}" eval 'foreach (["dzn_platform_provider_projection_worker_principal","dzn_replacement_system_user_id","dzn_reschedule_system_user_id","dzn_reschedule_calendar_system_user_id","dzn_notification_dispatch_user_id","dzn_post_intro_automation_user_id","dzn_direct_term_automation_user_id","dzn_provider_evidence_system_user_id","dzn_attendance_settlement_system_user_id","dzn_absence_reply_system_user_id","dzn_monthly_statement_draft_actor"] as $k) { echo $k,"=",(int)get_option($k,0)>0?"configured":"absent","\n"; }'
-for k in dzn_worker_health_installed_at dzn_meet_auto_reconcile dzn_meet_calendar_attendees dzn_tuner_pilot_enabled dzn_notification_rule_seeded dzn_recording_global_capture dzn_recording_staging_cohort dzn_recording_emergency_stop dzn_notification_rule_cutover dzn_sms_provider_routing; do
-  printf 'option=%s ' "$k"; "${W[@]}" option get "$k" --format=json 2>/dev/null || echo 'absent'
+# Actor option existence/configured status from typed reads (no raw user IDs).
+OPT_ERR="$(mktemp)"
+for k in dzn_platform_provider_projection_worker_principal dzn_replacement_system_user_id dzn_reschedule_system_user_id dzn_reschedule_calendar_system_user_id dzn_notification_dispatch_user_id dzn_post_intro_automation_user_id dzn_direct_term_automation_user_id dzn_provider_evidence_system_user_id dzn_attendance_settlement_system_user_id dzn_absence_reply_system_user_id dzn_monthly_statement_draft_actor; do
+  if out="$("${W[@]}" option get "$k" --format=json 2>"$OPT_ERR")"; then
+    if printf '%s' "$out" | jq -e 'type=="number" and . > 0' >/dev/null 2>&1; then
+      printf 'actor_option=%s state=present configured=true\n' "$k"
+    elif printf '%s' "$out" | jq -e 'type=="number" and . == 0' >/dev/null 2>&1; then
+      printf 'actor_option=%s state=present configured=false\n' "$k"
+    else
+      printf 'actor_option=%s state=invalid_value\n' "$k"
+      echo "actor_option_invalid=$k; stop/report" >&2
+      rm -f "$OPT_ERR"; exit 1
+    fi
+  else
+    rc=$?
+    if [ "$rc" -eq 1 ] && grep -qi 'does not exist' "$OPT_ERR"; then
+      printf 'actor_option=%s state=absent\n' "$k"
+    else
+      printf 'actor_option=%s state=unavailable\n' "$k"
+      echo "actor_option_read_failed=$k; stop/report; do not treat as absent" >&2
+      rm -f "$OPT_ERR"; exit 1
+    fi
+  fi
 done
+# Typed option collection: present / absent / unavailable / invalid_*.
+# Read failure or malformed cutover data stops collection; never report it as absent/off.
+for k in dzn_worker_health_installed_at dzn_meet_auto_reconcile dzn_meet_calendar_attendees dzn_tuner_pilot_enabled dzn_notification_rule_seeded dzn_recording_global_capture dzn_recording_staging_cohort dzn_recording_emergency_stop dzn_notification_rule_cutover dzn_sms_provider_routing; do
+  if out="$("${W[@]}" option get "$k" --format=json 2>"$OPT_ERR")"; then
+    if [ "$k" = "dzn_notification_rule_cutover" ]; then
+      if ! cutover="$(printf '%s' "$out" | jq -c 'if type=="object" then with_entries(.value |= (if type=="boolean" then . else "unexpected" end)) else error("not_object") end' 2>/dev/null)"; then
+        printf 'option=%s state=invalid_cutover_map\n' "$k"
+        echo "option_parse_failed=$k; stop/report; do not treat as off" >&2
+        rm -f "$OPT_ERR"; exit 1
+      fi
+      printf 'option=%s state=present value=%s\n' "$k" "$cutover"
+    else
+      if ! printf '%s' "$out" | jq -e . >/dev/null 2>&1; then
+        printf 'option=%s state=invalid_json\n' "$k"
+        rm -f "$OPT_ERR"; exit 1
+      fi
+      printf 'option=%s state=present value=%s\n' "$k" "$out"
+    fi
+  else
+    rc=$?
+    if [ "$rc" -eq 1 ] && grep -qi 'does not exist' "$OPT_ERR"; then
+      printf 'option=%s state=absent\n' "$k"
+    else
+      printf 'option=%s state=unavailable\n' "$k"
+      echo "option_read_failed=$k; stop/report; do not treat as absent" >&2
+      rm -f "$OPT_ERR"; exit 1
+    fi
+  fi
+done
+rm -f "$OPT_ERR"
 ```
 
 Notes: Gate 0 and the stop conditions above apply even to `--skip-plugins --skip-themes` commands because must-use plugins/drop-ins/WP bootstrap are not excluded by those flags. If custom recurrence labels are not shown under `--skip-plugins`, report the stored recurrence slug rather than loading plugins when schema is not `66`. `wp core verify-checksums` is a read-only checksum check (network read to WordPress checksum API). Do not dump user names/emails/meta, cron args, third-party/unrecognized hook names, transients, integration settings, raw log/cron lines or any sealed option.
@@ -154,15 +213,36 @@ Operator sanitized `.htaccess`/vhost summary: report presence/mode of root, `wp-
 **D. Disk/logs/retention and host cron/service units (read-only summary only):**
 
 ```bash
+set -euo pipefail
 df -h "$HOME"; df -i "$HOME"
-du -sh "$HOME/domains/delnavazan.com/public_html/wp-content/uploads" \
-       "$HOME/domains/delnavazan.com/public_html/wp-content/cache" \
-       "$HOME/backups/delnavazan-rollback-points" \
-       "$HOME/backups/delnavazan-production-cutover" 2>/dev/null
-cron="$(crontab -l 2>/dev/null || true)"
-printf 'backup_cron_lines=%s\n' "$(grep -cF 'dzn-backup-point.sh' <<<"$cron" || true)"
-printf 'prune_cron_lines=%s\n' "$(grep -cF 'prune-production' <<<"$cron" || true)"
-printf 'offsite_marker=%s\n' "$(awk 'index($0,"DZN_BACKUP_REMOTE="){v=substr($0,index($0,"DZN_BACKUP_REMOTE=")+length("DZN_BACKUP_REMOTE=")); sub(/[[:space:];&].*/,"",v); print (v==""?"empty":"present"); found=1} END{if(!found) print "absent"}' <<<"$cron")"
+for d in "$HOME/domains/delnavazan.com/public_html/wp-content/uploads" \
+         "$HOME/domains/delnavazan.com/public_html/wp-content/cache" \
+         "$HOME/backups/delnavazan-rollback-points" \
+         "$HOME/backups/delnavazan-production-cutover"; do
+  if [ -e "$d" ]; then
+    if ! du -sh "$d"; then echo "size_unavailable=$d"; exit 1; fi
+  else echo "size_absent=$d"; fi
+done
+CRON_ERR="$(mktemp)"
+if cron="$(crontab -l 2>"$CRON_ERR")"; then
+  crontab_state=present
+elif grep -qi 'no crontab for' "$CRON_ERR"; then
+  crontab_state=absent; cron=""
+else
+  echo 'crontab=unavailable'
+  echo 'crontab_read_failed; stop/report; do not treat as absent' >&2
+  rm -f "$CRON_ERR"; exit 1
+fi
+rm -f "$CRON_ERR"
+printf 'crontab=%s\n' "$crontab_state"
+if [ "$crontab_state" = present ]; then
+  if ! backup_count="$(awk 'index($0,"dzn-backup-point.sh"){n++} END{print n+0}' <<<"$cron")"; then echo 'crontab_parse=unavailable'; exit 1; fi
+  if ! prune_count="$(awk 'index($0,"prune-production"){n++} END{print n+0}' <<<"$cron")"; then echo 'crontab_parse=unavailable'; exit 1; fi
+  if ! offsite_state="$(awk 'index($0,"DZN_BACKUP_REMOTE="){v=substr($0,index($0,"DZN_BACKUP_REMOTE=")+length("DZN_BACKUP_REMOTE=")); sub(/[[:space:];&].*/,"",v); print (v==""?"empty":"present"); found=1} END{if(!found) print "absent"}' <<<"$cron")"; then echo 'crontab_parse=unavailable'; exit 1; fi
+  printf 'backup_cron_matches=%s prune_cron_matches=%s offsite_marker=%s\n' "$backup_count" "$prune_count" "$offsite_state"
+else
+  printf 'backup_cron_matches=not_applicable_crontab_absent prune_cron_matches=not_applicable_crontab_absent offsite_marker=not_applicable_crontab_absent\n'
+fi
 ```
 
 - Report hosting disk/inode quota and usage; top-level sizes; PHP/web log path(s), size, rotation, retention and latest error timestamp/count only (never paste raw access/error log lines containing IPs/emails/URLs/tokens); confirm logs are outside public web serving; report playback/recorder log locations/rotation only as present/unverified without contents. Report the cron outputs above as presence/count fields only — never print raw crontab lines.
@@ -171,37 +251,80 @@ printf 'offsite_marker=%s\n' "$(awk 'index($0,"DZN_BACKUP_REMOTE="){v=substr($0,
 **E. Backups/offsite/restore rehearsal (read-only; never run restore/prune/backup writes):**
 
 ```bash
+set -euo pipefail
 POINTS="$HOME/backups/delnavazan-rollback-points/points"
-LATEST="$(ls -1dt "$POINTS"/* 2>/dev/null | head -1)"
-printf 'point_count=%s\n' "$(ls -1d "$POINTS"/* 2>/dev/null | wc -l | tr -d ' ')"
-if [ -n "$LATEST" ]; then
-  jq '{point,created_utc,build_id,schema_version}' "$LATEST/manifest.json" 2>/dev/null
+if [ ! -e "$POINTS" ]; then echo 'points_dir=absent'; echo 'points_dir=absent; stop/report' >&2; exit 1; fi
+if [ ! -d "$POINTS" ] || [ ! -r "$POINTS" ] || [ ! -x "$POINTS" ]; then echo 'points_dir=unavailable'; exit 1; fi
+if ! entries="$(find "$POINTS" -mindepth 1 -maxdepth 1 -type d -print 2>/dev/null)"; then echo 'points_dir=unavailable'; exit 1; fi
+printf 'points_dir=present\n'
+if [ -z "$entries" ]; then
+  printf 'point_count=0 latest_point=absent\n'
+  echo 'latest_point=absent; stop/report' >&2
+  exit 1
+else
+  printf 'point_count=%s\n' "$(awk 'NF{n++} END{print n+0}' <<<"$entries")"
+  if ! latest="$(while IFS= read -r p; do [ -n "$p" ] && stat -c '%Y %n' "$p"; done <<<"$entries" | sort -nr | head -1 | cut -d' ' -f2-)"; then echo 'latest_point=unavailable'; exit 1; fi
+  if [ -z "$latest" ]; then echo 'latest_point=unavailable'; exit 1; fi
+  printf 'latest_point=present\n'
+  if [ ! -e "$latest/manifest.json" ]; then echo 'manifest=absent'; exit 1; fi
+  if [ ! -r "$latest/manifest.json" ]; then echo 'manifest=unavailable'; exit 1; fi
+  if ! manifest="$(jq -ce 'if type=="object" and has("point") and has("created_utc") and has("build_id") and has("schema_version") then {point,created_utc,build_id,schema_version} else error("invalid_manifest") end' "$latest/manifest.json" 2>/dev/null)"; then echo 'manifest=invalid_or_unavailable'; exit 1; fi
+  printf 'manifest=%s\n' "$manifest"
   for f in database.sql.gz public_html.tar.gz manifest.json; do
-    if [ -e "$LATEST/$f" ]; then printf '%s ' "$f"; stat -c 'mode=%a size_bytes=%s' "$LATEST/$f"; else echo "$f=absent"; fi
+    if [ -e "$latest/$f" ]; then
+      if [ -r "$latest/$f" ]; then
+        if ! stat_out="$(stat -c 'mode=%a size_bytes=%s' "$latest/$f")"; then echo "$f=unavailable"; exit 1; fi
+        printf '%s %s\n' "$f" "$stat_out"
+      else echo "$f=unavailable"; exit 1; fi
+    else echo "$f=absent"; fi
   done
 fi
 for f in "$HOME/bin/dzn-backup-point.sh" "$HOME/bin/dzn-restore-point.sh"; do
-  if [ -e "$f" ]; then printf '%s ' "$(basename "$f")"; stat -c 'mode=%a owner=%U:%G' "$f"; else echo "$(basename "$f")=absent"; fi
+  if [ -e "$f" ]; then
+    if [ -r "$f" ]; then
+      if ! stat_out="$(stat -c 'mode=%a owner=%U:%G' "$f")"; then echo "$(basename "$f")=unavailable"; exit 1; fi
+      printf '%s %s\n' "$(basename "$f")" "$stat_out"
+    else echo "$(basename "$f")=unavailable"; exit 1; fi
+  else echo "$(basename "$f")=absent"; fi
 done
 LOG="$HOME/backups/delnavazan-rollback-points/cron.log"
-if [ -r "$LOG" ]; then
-  tail -50 "$LOG" | awk '
-    /ROLLBACK_POINT=/ {rp++}
-    /OFFSITE=ok/ {ok++}
-    /OFFSITE=skipped/ {sk++}
-    /OFFSITE=failed/ {fail++}
-    /BUILD=main-/ {build++}
-    /SCHEMA=/ {schema++}
-    END {printf "recent_log_lines=%d rollback_point_events=%d offsite_ok=%d offsite_skipped=%d offsite_failed=%d build_events=%d schema_events=%d\n", NR, rp+0, ok+0, sk+0, fail+0, build+0, schema+0}'
+if [ -e "$LOG" ]; then
+  if [ -r "$LOG" ]; then
+    if ! summary="$(tail -50 "$LOG" 2>/dev/null | awk '
+      /ROLLBACK_POINT=/ {rp++}
+      /OFFSITE=ok/ {ok++}
+      /OFFSITE=skipped/ {sk++}
+      /OFFSITE=failed/ {fail++}
+      /BUILD=main-/ {build++}
+      /SCHEMA=/ {schema++}
+      END {printf "recent_log_lines=%d rollback_point_events=%d offsite_ok=%d offsite_skipped=%d offsite_failed=%d build_events=%d schema_events=%d\n", NR, rp+0, ok+0, sk+0, fail+0, build+0, schema+0}')"; then echo 'cron_log=unavailable'; exit 1; fi
+    printf 'cron_log=present %s\n' "$summary"
+  else echo 'cron_log=unavailable'; exit 1; fi
 else echo 'cron_log=absent'; fi
 BP="$HOME/backups/delnavazan-rollback-points/backup-point.log"
-if [ -r "$BP" ]; then stat -c 'backup_point_log_mode=%a size_bytes=%s modified=%y' "$BP"; else echo 'backup_point_log=absent'; fi
+if [ -e "$BP" ]; then
+  if [ -r "$BP" ]; then
+    if ! stat_out="$(stat -c 'backup_point_log_mode=%a size_bytes=%s modified=%y' "$BP")"; then echo 'backup_point_log=unavailable'; exit 1; fi
+    printf '%s\n' "$stat_out"
+  else echo 'backup_point_log=unavailable'; exit 1; fi
+else echo 'backup_point_log=absent'; fi
 RL="$HOME/backups/delnavazan-rollback-points/restore.log"
-if [ -r "$RL" ]; then stat -c 'restore_log_mode=%a size_bytes=%s modified=%y' "$RL"; else echo 'restore_log=absent'; fi
-printf 'offsite_cron_lines=%s\n' "$(crontab -l 2>/dev/null | grep -Fc 'DZN_BACKUP_REMOTE=' || true)"
+if [ -e "$RL" ]; then
+  if [ -r "$RL" ]; then
+    if ! stat_out="$(stat -c 'restore_log_mode=%a size_bytes=%s modified=%y' "$RL")"; then echo 'restore_log=unavailable'; exit 1; fi
+    printf '%s\n' "$stat_out"
+  else echo 'restore_log=unavailable'; exit 1; fi
+else echo 'restore_log=absent'; fi
+if [ -z "${crontab_state:-}" ]; then echo 'offsite_cron_lines=unavailable'; echo 'run section D first; stop/report' >&2; exit 1; fi
+if [ "$crontab_state" = present ]; then
+  if ! offsite_count="$(awk 'index($0,"DZN_BACKUP_REMOTE="){n++} END{print n+0}' <<<"$cron")"; then echo 'offsite_cron_lines=unavailable'; exit 1; fi
+  printf 'offsite_cron_lines=%s\n' "$offsite_count"
+else
+  printf 'offsite_cron_lines=not_applicable_crontab_absent\n'
+fi
 ```
 
-Report latest point timestamp/freshness/build/schema/file modes+sizes, point count, cron marker presence/count booleans only, aggregated log event counts only (never raw cron/log lines), offsite configured boolean, installed script presence/modes, and restore log presence/size/mtime only. Do not read/extract archives or `wp-config.php`, do not dump DB dumps, do not read rclone.conf/tokens, and do not run `restore-point.sh` (even dry-run is an operator-only production-host action requiring approval; monthly/quarterly drill evidence must be provided separately under Phase 9 isolation gate).
+Report typed states/results only: points directory present/absent/unavailable, point count only when readable, latest point presence, allowlisted manifest fields (or invalid/unavailable), file modes/sizes or absent/unavailable, script presence/modes or absent/unavailable, cron marker typed counts/presence (or not_applicable when crontab absent/unavailable stop), aggregated allowlisted log event counts only when readable (never raw cron/log lines), log presence/size/mtime or absent/unavailable, and restore log presence/size/mtime or absent/unavailable. Any `unavailable`, `invalid_*`, missing directory/point, or unreadable required field stops collection and is escalated; never convert failure into zero/absent. Do not read/extract archives or `wp-config.php`, do not dump DB dumps, do not read rclone.conf/tokens, and do not run `restore-point.sh` (even dry-run is an operator-only production-host action requiring approval; monthly/quarterly drill evidence must be provided separately under Phase 9 isolation gate).
 
 **F. DNS/SSL public read-only checks and panel summary:**
 
@@ -217,7 +340,7 @@ Report DNS record values only for public operational records (no DKIM private ke
 **G. Provider/admin status and cutover-map observations (secrets/PII prohibited):**
 
 - Integrations/Notifications read-only admin screens: report configured/ready/verified/presence **booleans** for email, WhatsApp/Meta, SMS.ir, Google, Stripe, ChatGPT Ads, Meta Pixel; provider account mode/state booleans; Meta template approval state names/languages/status/category/parameter count/verified_at only (no token/WABA/phone/email/contact/test destination). For `dzn_integration_settings_v1` never run `option get`; use admin redacted presence or an approved read-only diagnostic that returns only readiness/secret-presence booleans.
-- Notification rule cutover: record `dzn_notification_rule_cutover` map from §3.2 command; escalate per register §1.6 if any event is enabled, especially `booking.confirmed.student`; keep cutover off. Do not dump notification bodies/recipients/history.
+- Notification rule cutover: use the typed §3.2 result for `dzn_notification_rule_cutover`; report event keys/booleans only. `absent` is accepted only when the read positively reports the option does not exist; `unavailable`/`invalid_cutover_map` stops collection and must never be treated as off — escalate per register §1.6. Escalate if any event is enabled, especially `booking.confirmed.student`; keep cutover off. Do not dump notification bodies/recipients/history.
 - Live provider diagnostics beyond Phase 0 (Stripe live activation/webhook verification, Google Workspace/Classroom/Meet writes, Meta template discovery/approval refresh, SMS/email monitoring) require an explicitly approved read-only dispatch/material, never direct session execution; record run IDs/artifacts sanitized.
 - GitHub read-only metadata (WP-M1/Phase 3): current ruleset required checks/environment branch policy/secret **names only** via read-only API/UI; never secret values, never dispatch workflows.
 

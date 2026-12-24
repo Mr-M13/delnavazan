@@ -45,7 +45,8 @@ if (class_exists($contextClass)) $workerReady = $contextClass::principalId() > 0
 if (class_exists($oauthClass)) $oauthConfigured = $oauthClass::configured();
 if ($dispatchError === null && $workerReady && $oauthConfigured && class_exists('Delnavazan\\Platform\\Integrations\\GoogleCalendarProjectionWorker')) {
     try {
-        \Delnavazan\Platform\Integrations\GoogleCalendarProjectionWorker::run();
+        if (!function_exists('do_action')) $fail('projection_worker_hook_unavailable');
+        do_action(\Delnavazan\Platform\Integrations\GoogleCalendarProjectionWorker::HOOK);
     } catch (\Throwable $error) {
         $workerError = preg_match('/^[a-z0-9_]{1,64}$/D', (string) $error->getMessage()) ? (string) $error->getMessage() : 'projection_worker_failed';
     }

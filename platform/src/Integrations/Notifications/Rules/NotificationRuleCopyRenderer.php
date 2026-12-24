@@ -43,10 +43,13 @@ final class NotificationRuleCopyRenderer {
         $subject = (string) ($copy['subject'] ?? '');
         $body = (string) ($copy['body'] ?? '');
 
-        // Placeholder contract: only event-declared variables, and every used one must be supplied.
+        // Placeholder contract: only event-declared variables, and every used one must be supplied
+        // with a nonempty value before any channel may hand the copy to a provider.
         if (preg_match_all('/\{\{([a-z][a-z0-9_]{0,63})\}\}/', $subject . "\n" . $body, $matches)) {
-            foreach ($matches[1] as $code) {
+            foreach (array_unique($matches[1]) as $code) {
                 if (!in_array($code, $allowed, true)) return array('ok' => false, 'error' => 'unknown_variable:' . $code);
+                if (!array_key_exists($code, $variables)) return array('ok' => false, 'error' => 'template_variable_missing:' . $code);
+                if (trim((string) $variables[$code]) === '') return array('ok' => false, 'error' => 'required_variable_empty:' . $code);
             }
         }
         $replace = static function (string $text) use ($variables, $allowed): string {

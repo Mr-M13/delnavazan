@@ -341,6 +341,8 @@ final class NotificationRuleEngine {
         switch ($channel) {
             case 'website':
                 if (!NotificationCatalogue::get($eventKey)) return array('acknowledged' => false, 'reason' => 'website_unavailable');
+                $rendered = NotificationRuleCopyRenderer::render($eventKey, 'website', $locale, $copyOverrides, $variables);
+                if (!$rendered['ok']) return array('acknowledged' => false, 'reason' => (string) ($rendered['error'] ?? 'website_render_failed'));
                 $recipientId = (int) $row->recipient_id;
                 $audience = (string) $row->recipient_kind;
                 $linkUrl = (string) ($variables['portal_url'] ?? ($variables['teacher_portal_url'] ?? ''));
@@ -364,7 +366,7 @@ final class NotificationRuleEngine {
                 if ($wa === '' || !MetaWhatsAppTemplateRegistry::allowlisted($eventKey)) return array('acknowledged' => false, 'reason' => 'template_not_mapped');
                 $parameters = $this->metaParameters($eventKey, $variables, $facts, $locale);
                 if ($parameters === null) return array('acknowledged' => false, 'reason' => 'variable_contract_mismatch');
-                $adapter = new MetaWhatsAppAdapter();
+                $adapter = new MetaWhatsAppAdapter(new IntegrationSettingsService());
                 $result = $adapter->sendBookingNotification($wa, $deliveryId, $eventKey, $parameters, 'rule_engine');
                 return $this->normaliseProviderResult($result);
 
@@ -383,6 +385,9 @@ final class NotificationRuleEngine {
     private function smsBody(string $eventKey, string $channel, string $locale, array $copyOverrides, array $variables, array $facts): ?string {
         $rendered = NotificationRuleCopyRenderer::render($eventKey, 'sms', $locale, $copyOverrides, $variables);
         if ($rendered['ok']) return (string) $rendered['body'];
+        // Only a lifecycle event with no rule copy may fall through to the shipped SmsIr body;
+        // missing/empty variable values must fail closed rather than substitute placeholders.
+        if ((string) ($rendered['error'] ?? '') !== 'copy_missing_for_lifecycle_event') return null;
         // Parity fallback for teacher events without rule copy: the shipped SmsIr dedicated body.
         if (NotificationCatalogue::get($eventKey) !== null && SmsIrTemplateRegistry::keyForEvent($eventKey) !== '') {
             $definition = SmsIrTemplateRegistry::forEvent($eventKey);
@@ -406,7 +411,9 @@ final class NotificationRuleEngine {
         if ($order === array()) return null;
         $parameters = array();
         foreach ($order as $code) {
-            $parameters[$code] = (string) ($variables[$code] ?? ($facts[$code] ?? ''));
+            $value = (string) ($variables[$code] ?? ($facts[$code] ?? ''));
+            if (trim($value) === '') return null;
+            $parameters[$code] = $value;
         }
         return $parameters;
     }

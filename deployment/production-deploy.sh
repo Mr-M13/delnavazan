@@ -237,7 +237,22 @@ if ! mkdir -m 700 "$deployment_lock" 2>/dev/null; then
   echo "FAIL another production deployment holds the host lock: $deployment_lock" >&2
   exit 1
 fi
-trap 'rmdir "$deployment_lock" 2>/dev/null || true' EXIT
+deployment_lock_token="$$-${RANDOM}-$(date +%s)"
+deployment_lock_owner="$deployment_lock/owner"
+if ! printf '%s\n' "$deployment_lock_token" > "$deployment_lock_owner"; then
+  rmdir "$deployment_lock" 2>/dev/null || true
+  echo 'FAIL could not record deployment lock ownership' >&2
+  exit 1
+fi
+release_deployment_lock(){
+  if [[ -f "$deployment_lock_owner" && "$(cat "$deployment_lock_owner" 2>/dev/null)" == "$deployment_lock_token" ]]; then
+    rm -f "$deployment_lock_owner" 2>/dev/null || true
+    rmdir "$deployment_lock" 2>/dev/null || true
+  else
+    echo 'WARN deployment lock ownership changed; preserving the current lock' >&2
+  fi
+}
+trap release_deployment_lock EXIT
 # Free the oldest preflight application archive before creating this run's
 # backup, so a nearly-full disk does not turn a routine deploy into a failure.
 prune_deploy_backups || echo 'WARN pre-deploy backup retention pass failed; continuing' >&2
@@ -280,7 +295,7 @@ on_exit(){
     fi
   fi
   rm -rf "$staged" || echo 'WARN could not remove staged package directory' >&2
-  rmdir "$deployment_lock" 2>/dev/null || true
+  release_deployment_lock
   exit "$result"
 }
 trap on_exit EXIT

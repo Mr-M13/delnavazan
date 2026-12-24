@@ -69,7 +69,25 @@ $need(str_contains($withdrawal, 'queueJob'), 'Withdrawal must create durable dow
 $need(str_contains($withdrawal, 'dataset_exclusion') && str_contains($withdrawal, 'recording_disposition'), 'Withdrawal must cover dataset and recording dispositions');
 $need(str_contains($worker, 'FOR UPDATE'), 'Worker claim must be serialised');
 $need(str_contains($worker, 'max_attempts') && str_contains($worker, 'lease_token_digest'), 'Worker must have bounded retries and a lease');
+$need(str_contains($worker, "state='running' AND lease_expires_at IS NOT NULL AND lease_expires_at<=%s"), 'Worker must reclaim expired running leases');
+$need(str_contains($worker, "'lease_expired_attempts_exhausted'"), 'Worker must close exhausted expired leases as failed');
+$need(str_contains($worker, "'state'=>'running','lease_token_digest'=>hash('sha256',\$leaseToken)"), 'Worker completion and failure updates must be fenced by the claimed lease token');
+$need(str_contains($worker, "'lease_lost'") && str_contains($worker, "'consent_processing_job_persistence_failed'") && str_contains($worker, 'function begin():void') && str_contains($worker, 'function commit():void'), 'Worker must record lease-lost outcomes, check transaction begin/commit and fail closed on event persistence failure');
+$need(str_contains($worker, 'function processClaimed') && str_contains($worker, 'function lockLease') && str_contains($worker, 'function completeLocked'), 'Worker must lock/verify the claimed lease before effects and complete in the same transaction');
+$need(str_contains($worker, 'SELECT * FROM {$p}consent_processing_jobs WHERE id=%d LIMIT 1 FOR UPDATE'), 'Worker must lock the claimed job row before executing durable effects');
+$need(str_contains($worker, 'if($job===false||$this->dbError())') && str_contains($worker, 'if($updated===false)throw new \RuntimeException(\'consent_processing_job_persistence_failed\')'), 'Worker must distinguish claim database read/write failures from an empty queue');
+$need(str_contains($worker, 'if($workError===null){') && str_contains($worker, '$this->completeLocked('), 'Worker must surface completion persistence failures separately from execution failures');
+$need(str_contains($worker, 'function withTransactionSession') && str_contains($worker, 'extends \\wpdb') && str_contains($worker, 'public function check_connection($allow_bail=true){return false;}'), 'Worker must run on one transaction-bound session with WordPress reconnect/replay disabled');
 $need(str_contains($worker, 'no_capture_assets'), 'Worker must report truthful recording disposition when no asset exists');
+$runtime = $read('tests/recording-decision-behavior-runtime.php');
+$helper = $read('tests/consent-worker-lease-race-helper.php');
+$need(str_contains($runtime, 'consent-worker-lease-race-helper.php') && str_contains($runtime, 'proc_open') && str_contains($runtime, 'new owner dataset state') && str_contains($runtime, 'must not append evidence'), 'Runtime must prove a reclaimed worker cannot overwrite the new owner dataset state or append stale evidence');
+$need(str_contains($helper, 'DZN_CONSENT_WORKER_RACE') && str_contains($helper, 'processClaimed'), 'Two-connection helper must use its own WP database connection and exercise the stale claimed attempt');
+$dropHelper = $read('tests/consent-worker-connection-drop-helper.php');
+$need(str_contains($runtime, 'consent-worker-connection-drop-helper.php') && str_contains($runtime, 'SHOW PROCESSLIST') && str_contains($runtime, "'KILL '") && str_contains($runtime, 'dropped worker session must leave no stray dataset write') && str_contains($runtime, 'dropped worker session must leave no stray job event'), 'Runtime must kill the worker connection after lease verification and prove no stray dataset write or event survives');
+$need(str_contains($dropHelper, 'DZN_CONSENT_WORKER_FAULT') && str_contains($dropHelper, 'ConsentLifecycleWorker())->run(1)'), 'Connection-drop helper must execute the public worker pass on its own connection');
+$unit = $read('tests/consent-lifecycle-worker-unit.php');
+$need(str_contains($unit, 'fail_event_once') && str_contains($unit, 'event_insert_calls === 1'), 'Unit test must use a one-shot completion event fault and prove no failure transition is attempted');
 
 /* Administration. */
 $need(str_contains($plugin, 'PoliciesController::register()'), 'The plugin must register Policies');

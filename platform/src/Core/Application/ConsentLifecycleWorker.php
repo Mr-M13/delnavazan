@@ -28,21 +28,93 @@ final class ConsentLifecycleWorker {
     }
 
     public function run(int $limit=20):array{
-        $out=array('processed'=>0,'completed'=>0,'failed'=>0,'retried'=>0);
-        for($i=0;$i<$limit;$i++){
-            $job=$this->claim();
-            if($job===null)break;
-            $out['processed']++;
-            try{
-                $result=$this->execute($job);
-                $this->complete((int)$job->id,$result);
-                $out['completed']++;
-            }catch(\Throwable $error){
-                $retry=$this->fail($job,$error);
-                if($retry)$out['retried']++;else$out['failed']++;
+        return $this->withTransactionSession(function() use($limit):array{
+            $out=array('processed'=>0,'completed'=>0,'failed'=>0,'retried'=>0,'lease_lost'=>0);
+            for($i=0;$i<$limit;$i++){
+                $claimed=$this->claim();
+                if($claimed===null)break;
+                $out['processed']++;
+                $outcome=$this->processClaimed($claimed['job'],$claimed['token']);
+                if($outcome==='completed')$out['completed']++;
+                elseif($outcome==='retried')$out['retried']++;
+                elseif($outcome==='failed')$out['failed']++;
+                else$out['lease_lost']++;
             }
+            return $out;
+        });
+    }
+
+    /**
+     * Run one bounded worker pass on a dedicated database session whose wordpress reconnect/replay
+     * path is disabled. A dropped connection therefore fails closed instead of silently reconnecting
+     * and autocommitting a retried statement outside the transaction that verified the lease.
+     */
+    private function withTransactionSession(callable $work):mixed{
+        global $wpdb;
+        if(!class_exists('wpdb')||!($wpdb instanceof \wpdb)||!isset($wpdb->dbh)||!($wpdb->dbh instanceof \mysqli)){
+            return $work();
         }
-        return $out;
+        $source=$wpdb;
+        $session=new class($source) extends \wpdb {
+            public function __construct($source){
+                $this->charset=(string)$source->charset;
+                $this->collate=(string)$source->collate;
+                $this->prefix=(string)$source->prefix;
+                $this->base_prefix=(string)($source->base_prefix??$source->prefix);
+                parent::__construct((string)$source->dbuser,(string)$source->dbpassword,(string)$source->dbname,(string)$source->dbhost);
+            }
+            public function check_connection($allow_bail=true){return false;}
+        };
+        if(!isset($session->dbh)||!($session->dbh instanceof \mysqli)){
+            throw new \RuntimeException('consent_processing_job_persistence_failed');
+        }
+        $previous=$GLOBALS['wpdb']??null;
+        $GLOBALS['wpdb']=$session;
+        try{return $work();}
+        finally{
+            if($previous!==null)$GLOBALS['wpdb']=$previous;else unset($GLOBALS['wpdb']);
+            if(isset($session->dbh)&&$session->dbh instanceof \mysqli)@mysqli_close($session->dbh);
+            $session->dbh=null;
+        }
+    }
+
+    /**
+     * Execute one claimed job under the same transaction as its completion transition and event.
+     * The claimed job row is locked and lease-verified before any effect runs; persistence failures
+     * propagate instead of being converted into an execution failure. An execution failure rolls the
+     * work effects back first, then records its bounded retry/terminal outcome through fail().
+     */
+    private function processClaimed(object $job,string $leaseToken):string{
+        $this->begin();
+        $workError=null;$locked=null;$result=null;
+        try{
+            $locked=$this->lockLease((int)$job->id,$leaseToken);
+            if($locked===null){$this->rollback();return 'lease_lost';}
+            try{
+                $result=$this->execute($locked);
+            }catch(\Throwable $error){
+                $this->rollback();
+                $workError=$error;
+            }
+            if($workError===null){
+                if(!$this->completeLocked((int)$locked->id,$locked,(array)$result,$leaseToken)){$this->rollback();return 'lease_lost';}
+                $this->commit();
+                return 'completed';
+            }
+        }catch(\Throwable $error){$this->rollback();throw $error;}
+        $retry=$this->fail($locked,$workError,$leaseToken);
+        if($retry===null)return 'lease_lost';
+        return $retry?'retried':'failed';
+    }
+
+    /** Lock the claimed row and verify ownership before any durable work effect executes. */
+    private function lockLease(int $jobId,string $leaseToken):?object{
+        global $wpdb;$p=$wpdb->prefix.'dzn_';
+        $row=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}consent_processing_jobs WHERE id=%d LIMIT 1 FOR UPDATE",$jobId));
+        if($row===false||$this->dbError())throw new \RuntimeException('consent_processing_job_persistence_failed');
+        if(!$row||(string)$row->state!=='running')return null;
+        if(!hash_equals((string)($row->lease_token_digest??''),hash('sha256',$leaseToken)))return null;
+        return $row;
     }
 
     /** Authorised administrator retry of a failed job. Never fabricates consent or eligibility. */
@@ -53,19 +125,37 @@ final class ConsentLifecycleWorker {
         return $updated===1;
     }
 
-    private function claim():?object{
-        global $wpdb;$p=$wpdb->prefix.'dzn_';$now=gmdate('Y-m-d H:i:s');
-        $wpdb->query('START TRANSACTION');
-        try{
-            $job=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}consent_processing_jobs WHERE state='pending' AND available_at<=%s ORDER BY id ASC LIMIT 1 FOR UPDATE",$now));
-            if(!$job){$wpdb->query('COMMIT');return null;}
-            $token=Identifier::uid();
-            $updated=$wpdb->query($wpdb->prepare("UPDATE {$p}consent_processing_jobs SET state='running',attempts=attempts+1,lease_token_digest=%s,leased_at=%s,lease_expires_at=%s,updated_at=%s WHERE id=%d AND state='pending'",hash('sha256',$token),$now,gmdate('Y-m-d H:i:s',time()+900),$now,(int)$job->id));
-            if($updated!==1){$wpdb->query('ROLLBACK');return null;}
-            $wpdb->query('COMMIT');
-            $job->attempts=(int)$job->attempts+1;
-            return $job;
-        }catch(\Throwable $error){$wpdb->query('ROLLBACK');throw $error;}
+    /** @return array{job:object,token:string}|null */
+    private function claim():?array{
+        global $wpdb;$p=$wpdb->prefix.'dzn_';$now=gmdate('Y-m-d H:i:s');$leaseExpires=gmdate('Y-m-d H:i:s',time()+900);
+        // Reclaim expired running leases as well as due pending jobs. An expired job that already
+        // reached max_attempts is closed as failed rather than reclaimed forever.
+        for($scan=0;$scan<50;$scan++){
+            $this->begin();
+            try{
+                $job=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}consent_processing_jobs WHERE (state='pending' AND available_at<=%s) OR (state='running' AND lease_expires_at IS NOT NULL AND lease_expires_at<=%s) ORDER BY id ASC LIMIT 1 FOR UPDATE",$now,$now));
+                if($job===false||$this->dbError())throw new \RuntimeException('consent_processing_job_persistence_failed');
+                if(!$job){$this->commit();return null;}
+                $attempts=(int)$job->attempts;$max=max(1,(int)$job->max_attempts);
+                $expired=(string)$job->state==='running'&&(string)$job->lease_expires_at!==''&&strcmp((string)$job->lease_expires_at,$now)<=0;
+                if($expired&&$attempts>=$max){
+                    $failed=$wpdb->update($p.'consent_processing_jobs',array('state'=>'failed','available_at'=>$now,'last_error_code'=>'lease_expired_attempts_exhausted','lease_token_digest'=>null,'leased_at'=>null,'lease_expires_at'=>null,'updated_at'=>$now),array('id'=>(int)$job->id,'state'=>'running','attempts'=>$attempts));
+                    if($failed===false)throw new \RuntimeException('consent_processing_job_persistence_failed');
+                    if($failed!==1){$this->rollback();return null;}
+                    $this->event((int)$job->id,$job,'failed','lease_expired_attempts_exhausted');
+                    $this->commit();
+                    continue;
+                }
+                $token=Identifier::uid();$digest=hash('sha256',$token);
+                $updated=$wpdb->update($p.'consent_processing_jobs',array('state'=>'running','attempts'=>$attempts+1,'lease_token_digest'=>$digest,'leased_at'=>$now,'lease_expires_at'=>$leaseExpires,'updated_at'=>$now),array('id'=>(int)$job->id,'state'=>(string)$job->state,'attempts'=>$attempts));
+                if($updated===false)throw new \RuntimeException('consent_processing_job_persistence_failed');
+                if($updated!==1){$this->rollback();return null;}
+                $this->commit();
+                $job->state='running';$job->attempts=$attempts+1;$job->lease_token_digest=$digest;$job->leased_at=$now;$job->lease_expires_at=$leaseExpires;
+                return array('job'=>$job,'token'=>$token);
+            }catch(\Throwable $error){$this->rollback();throw $error;}
+        }
+        return null;
     }
 
     private function execute(object $job):array{
@@ -87,28 +177,56 @@ final class ConsentLifecycleWorker {
         throw new \RuntimeException('consent_processing_job_type_unknown');
     }
 
-    private function complete(int $jobId,array $result):void{
+    /** Locked completion: caller owns the transaction and has already locked/verified the lease row. */
+    private function completeLocked(int $jobId,object $job,array $result,string $leaseToken):bool{
         global $wpdb;$p=$wpdb->prefix.'dzn_';$now=gmdate('Y-m-d H:i:s');
-        $job=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}consent_processing_jobs WHERE id=%d LIMIT 1",$jobId));
-        $wpdb->update($p.'consent_processing_jobs',array('state'=>'completed','result_code'=>substr((string)$result['result'],0,64),'last_error_code'=>null,'completed_at'=>$now,'lease_token_digest'=>null,'leased_at'=>null,'lease_expires_at'=>null,'updated_at'=>$now),array('id'=>$jobId));
-        $this->event($jobId,$job, 'completed',(string)$result['reason']);
+        $updated=$wpdb->update($p.'consent_processing_jobs',array('state'=>'completed','result_code'=>substr((string)$result['result'],0,64),'last_error_code'=>null,'completed_at'=>$now,'lease_token_digest'=>null,'leased_at'=>null,'lease_expires_at'=>null,'updated_at'=>$now),array('id'=>$jobId,'state'=>'running','lease_token_digest'=>hash('sha256',$leaseToken)));
+        if($updated===false)throw new \RuntimeException('consent_processing_job_persistence_failed');
+        if($updated!==1)return false;
+        $this->event($jobId,$job,'completed',(string)$result['reason']);
+        return true;
     }
 
-    private function fail(object $job,\Throwable $error):bool{
+    /** Fenced completion wrapper retained for direct callers/tests; owns its transaction. */
+    private function complete(int $jobId,array $result,string $leaseToken):bool{
+        $this->begin();
+        try{
+            $locked=$this->lockLease($jobId,$leaseToken);
+            if($locked===null){$this->rollback();return false;}
+            if(!$this->completeLocked($jobId,$locked,$result,$leaseToken)){$this->rollback();return false;}
+            $this->commit();
+            return true;
+        }catch(\Throwable $error){$this->rollback();throw $error;}
+    }
+
+    /** Fenced failure: stale workers cannot overwrite a newer attempt or emit a stale event. */
+    private function fail(object $job,\Throwable $error,string $leaseToken):?bool{
         global $wpdb;$p=$wpdb->prefix.'dzn_';$now=gmdate('Y-m-d H:i:s');
         $code=$this->code($error->getMessage());
         $attempts=(int)$job->attempts;$max=max(1,(int)$job->max_attempts);
         $retry=$attempts<$max;
         $state=$retry?'pending':'failed';
         $available=$retry?gmdate('Y-m-d H:i:s',time()+min(3600,60*(2**max(0,$attempts-1)))):$now;
-        $wpdb->update($p.'consent_processing_jobs',array('state'=>$state,'available_at'=>$available,'last_error_code'=>$code,'lease_token_digest'=>null,'leased_at'=>null,'lease_expires_at'=>null,'updated_at'=>$now),array('id'=>(int)$job->id));
-        $this->event((int)$job->id,$job,$retry?'retry_scheduled':'failed',$code);
-        return $retry;
+        $this->begin();
+        try{
+            $updated=$wpdb->update($p.'consent_processing_jobs',array('state'=>$state,'available_at'=>$available,'last_error_code'=>$code,'lease_token_digest'=>null,'leased_at'=>null,'lease_expires_at'=>null,'updated_at'=>$now),array('id'=>(int)$job->id,'state'=>'running','lease_token_digest'=>hash('sha256',$leaseToken)));
+            if($updated===false)throw new \RuntimeException('consent_processing_job_persistence_failed');
+            if($updated!==1){$this->rollback();return null;}
+            $this->event((int)$job->id,$job,$retry?'retry_scheduled':'failed',$code);
+            $this->commit();
+            return $retry;
+        }catch(\Throwable $error){$this->rollback();throw $error;}
     }
+
+    private function begin():void{global $wpdb;if($wpdb->query('START TRANSACTION')===false)throw new \RuntimeException('consent_processing_job_persistence_failed');}
+    private function commit():void{global $wpdb;if($wpdb->query('COMMIT')===false)throw new \RuntimeException('consent_processing_job_persistence_failed');}
+    private function rollback():void{global $wpdb;$wpdb->query('ROLLBACK');}
+    private function dbError():bool{global $wpdb;return isset($wpdb->last_error)&&(string)$wpdb->last_error!=='';}
 
     private function event(int $jobId,?object $job,string $eventType,string $reason):void{
         global $wpdb;$p=$wpdb->prefix.'dzn_';$now=gmdate('Y-m-d H:i:s');
-        $wpdb->insert($p.'consent_processing_events',array('uid'=>Identifier::uid(),'job_id'=>$jobId,'dataset_item_id'=>(string)($job->source_kind??'')==='dataset_item'?(int)$job->source_id:null,'subject_type'=>(string)($job->subject_type??'system'),'subject_id'=>(int)($job->subject_id??0),'purpose_code'=>(string)($job->purpose_code??''),'event_type'=>$eventType,'reason_code'=>$this->code($reason),'evidence_digest'=>hash('sha256',$eventType.'|'.$reason.'|'.$jobId),'occurred_at'=>$now,'created_at'=>$now,'created_by'=>max(0,(int)($job->created_by??0))));
+        $inserted=$wpdb->insert($p.'consent_processing_events',array('uid'=>Identifier::uid(),'job_id'=>$jobId,'dataset_item_id'=>(string)($job->source_kind??'')==='dataset_item'?(int)$job->source_id:null,'subject_type'=>(string)($job->subject_type??'system'),'subject_id'=>(int)($job->subject_id??0),'purpose_code'=>(string)($job->purpose_code??''),'event_type'=>$eventType,'reason_code'=>$this->code($reason),'evidence_digest'=>hash('sha256',$eventType.'|'.$reason.'|'.$jobId),'occurred_at'=>$now,'created_at'=>$now,'created_by'=>max(0,(int)($job->created_by??0))));
+        if($inserted===false)throw new \RuntimeException('consent_processing_job_persistence_failed');
     }
 
     private function code(string $value):string{$value=sanitize_key($value);return $value!==''?substr($value,0,64):'consent_processing_failed';}

@@ -10,6 +10,10 @@ bash -n "$script" || fail 'projection dispatch script shell syntax'
 php -l "$payload" >/dev/null || fail 'projection dispatch PHP syntax'
 grep -Fq 'DISPATCH' "$script" || fail 'projection dispatch requires explicit confirmation'
 grep -Fq 'SHA_RE' "$script" || fail 'projection dispatch requires an exact main SHA'
+for needle in 'DZN_MUTATION_ATTESTATION' 'production-mutation-guard.sh' 'dzn_mutation_verify_build' 'dzn_mutation_verify_attestation' 'dzn_mutation_export_database'; do
+  grep -Fq "$needle" "$script" || fail "projection dispatch script missing mutation guard boundary $needle"
+done
+grep -Fq 'DZN_MUTATION_ATTESTATION: ${{ secrets.PURGE_ATTESTATION_TOKEN }}' "$workflow" || fail 'projection dispatch workflow must bind the protected mutation attestation secret'
 for needle in 'GoogleCalendarProjectionWorker' 'pending_before' 'pending_after' 'verified_join_reference_count' 'projection_worker_principal_required' 'do_action($workerClass::HOOK)' 'projection_worker_hook_unavailable'; do
   grep -Fq "$needle" "$payload" || fail "projection dispatch payload missing $needle"
 done

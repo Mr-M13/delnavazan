@@ -10,6 +10,10 @@ bash -n "$script" || fail 'recovery script shell syntax'
 php -l "$payload" >/dev/null || fail 'recovery PHP syntax'
 grep -Fq 'RECOVER' "$script" || fail 'recovery requires explicit confirmation'
 grep -Fq 'SHA_RE' "$script" || fail 'recovery requires an exact main SHA'
+for needle in 'DZN_MUTATION_ATTESTATION' 'production-mutation-guard.sh' 'dzn_mutation_verify_build' 'dzn_mutation_verify_attestation' 'dzn_mutation_export_database'; do
+  grep -Fq "$needle" "$script" || fail "recovery script missing mutation guard boundary $needle"
+done
+grep -Fq 'DZN_MUTATION_ATTESTATION: ${{ secrets.PURGE_ATTESTATION_TOKEN }}' "$workflow" || fail 'recovery workflow must bind the protected mutation attestation secret'
 grep -Fq 'DZN_CALENDAR_JOB_ID' "$script" "$payload" || fail 'recovery must bind one job id'
 for needle in 'job_not_failed' 'proposal_not_accepted' 'target_schedule_not_current' 'requeue_conflict' 'dispatchJob' 'GoogleCalendarProjectionWorker' 'meeting_join_present' 'do_action(\Delnavazan\Platform\Integrations\GoogleCalendarProjectionWorker::HOOK)' 'projection_worker_hook_unavailable'; do
   grep -Fq "$needle" "$payload" || fail "recovery payload missing $needle"

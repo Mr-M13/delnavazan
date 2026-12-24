@@ -1242,10 +1242,25 @@ is optional strict parity. Docker is required only for the runtime suites.
   `rank_math_description`, `rank_math_focus_keyword`) and the post_tag terms of an existing post,
   then reads it back and proves the content hash. It can update the content + SEO meta of existing
   posts selected by slug and take pre-image backups; it cannot create a post, change a slug or a
-  post status, delete anything, deploy, migrate or touch finance. Its source contract,
+  post status, delete anything, deploy, migrate or touch finance. It also verifies the live
+  deployed build matches the exact current-main SHA, requires the protected
+  `PURGE_ATTESTATION_TOKEN` secret as `DZN_MUTATION_ATTESTATION`, and in `publish` mode takes a
+  verified full database export before writing in addition to per-article pre-images (`dry_run`
+  skips the database export). Its source contract,
   `bash deployment/qa/publish-articles-contract.sh`, runs in the PR gate's production-tooling step
   and is offline; it also proves all 58 articles parse to a complete payload and that every
   workflow `run:` block parses with `bash -n`.
+- **Production mutation safety guard:** calendar job recovery, calendar projection dispatch, legal
+  draft provisioning, projection-worker provisioning and replacement-actor provisioning workflows
+  pass `PURGE_ATTESTATION_TOKEN` as `DZN_MUTATION_ATTESTATION` and source
+  `deployment/qa/production-mutation-guard.sh` on the host to verify the deployed build identity,
+  validate the protected attestation digest and take a verified full database rollback point
+  before mutation. `deactivate-production-maintenance.yml` is the documented emergency exception
+  (availability-only flag change with no DB/content/code write; exact main/SHA/confirm and deploy
+  concurrency still apply). Control matrix and residual rationale are in
+  `docs/engineering/orp/20-PRODUCTION-WORKFLOW-SAFETY-CONTROLS.md`; offline verification is
+  `bash deployment/qa/production-workflow-safety-contract.sh` in the PR gate's production-tooling
+  step. No production dispatch or secret read is authorised for sessions.
 - **Service tests:** `tools/ci/check.sh services` (runs `services/tests/run-all.sh` on PHP 8.3
   with `pdo_sqlite`, `sqlite3`, `curl`, `mbstring`).
 

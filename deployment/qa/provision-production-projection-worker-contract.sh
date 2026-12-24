@@ -10,6 +10,10 @@ bash -n "$script" || fail 'projection worker script shell syntax'
 php -l "$payload" >/dev/null || fail 'projection worker PHP syntax'
 grep -Fq 'PROVISION_PROJECTION' "$script" || fail 'projection worker requires explicit confirmation'
 grep -Fq 'SHA_RE' "$script" || fail 'projection worker requires an exact main SHA'
+for needle in 'DZN_MUTATION_ATTESTATION' 'production-mutation-guard.sh' 'dzn_mutation_verify_build' 'dzn_mutation_verify_attestation' 'dzn_mutation_export_database'; do
+  grep -Fq "$needle" "$script" || fail "projection worker script missing mutation guard boundary $needle"
+done
+grep -Fq 'DZN_MUTATION_ATTESTATION: ${{ secrets.PURGE_ATTESTATION_TOKEN }}' "$workflow" || fail 'projection worker workflow must bind the protected mutation attestation secret'
 for needle in 'dzn_platform_provider_projection_worker_principal' 'dzn_dispatch_provider_integrations' 'manage_options' 'dzn_manage_provider_integrations' 'existing_principal_invalid'; do
   grep -Fq "$needle" "$payload" || fail "projection worker payload missing $needle"
 done

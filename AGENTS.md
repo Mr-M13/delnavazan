@@ -1189,10 +1189,12 @@ is optional strict parity. Docker is required only for the runtime suites.
   authorised read-only production path keyed by an Enrolment reference — the corrective report
   modes all require the booking-request reference (`REQ-…`), which an incident like "records
   removed, student still active" cannot supply. `deployment/qa/diagnose-post-intro-enrolment.sh`
-  reports the recorded states for one Enrolment (by `ENR-…` reference) or one booking request
-  (by numeric id) on the host: the historical lesson and schedule occurrence, the continuation
-  hold, the offer, checkout, settlement and activation states, and the notification and audit
-  trail. Free-text notes, exception/conflict/last-error details, summaries and feedback reasons
+  reports the recorded states for one Enrolment (by `ENR-…` reference), one booking request
+  (by numeric id) or one post-intro activation job (by positive numeric `job_id`, resolved
+  read-only to its preparation, booking request and enrolment) on the host, plus a bounded
+  identifier/reference inventory of failed activation jobs: the historical lesson and schedule
+  occurrence, the continuation hold, the offer, checkout, settlement and activation states, and
+  the notification and audit trail. Free-text notes, exception/conflict/last-error details, summaries and feedback reasons
   are removed or redacted as `[redacted]`, and student city/country/timezone are not selected or
   emitted. It writes nothing, takes no backup, needs no confirm token and no attestation, and is
   dispatched only through the protected, workflow-dispatch-only

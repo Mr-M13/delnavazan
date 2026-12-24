@@ -169,9 +169,12 @@ export_database(){
 }
 
 # Keep the host deployment-backup directory bounded. The encrypted rclone
-# remote is the durable history; locally, one preflight archive is kept only for
-# the immediate rollback of this release. Only the large application
-# archive is removed, and only when a non-empty database dump remains beside it.
+# remote is the durable history; locally, one complete preflight directory
+# (database.sql, application-files.tar.gz and manifest) is kept only for the
+# immediate rollback of this release. Older complete preflight directories are
+# removed whole, including their database dump and manifest; incomplete
+# directories are left untouched. This matches prune-production-backups.sh's
+# KEEP=1 policy without the standalone script's Softaculous pass.
 prune_deploy_backups(){
   local keep=1 count=0 name dir list
   [[ -d "$backup_root" ]] || return 0

@@ -101,9 +101,8 @@ final class NotificationRuleAdminController {
         $deliveries = new NotificationRuleDeliveryRepository();
         $ruleId = isset($_GET['rule']) ? (int) $_GET['rule'] : 0;
         $newEvent = '';
-        if ($ruleId <= 0 && isset($_GET['new']) && is_scalar($_GET['new'])) {
-            $candidate = sanitize_key(wp_unslash((string) $_GET['new']));
-            if (NotificationEventRegistry::has($candidate)) $newEvent = $candidate;
+        if ($ruleId <= 0 && isset($_GET['new'])) {
+            $newEvent = self::registryEventKey($_GET['new']);
         }
         echo '<div class="dzn-notif-panel">';
         if ($ruleId > 0 || $newEvent !== '') {
@@ -167,21 +166,49 @@ final class NotificationRuleAdminController {
 
     private static function renderCutoverPanel(): void {
         echo '<h2>Delivery authority (cutover)</h2>';
-        echo '<p class="dzn-notif-meta">While a legacy producer still owns an event, the rule engine never dispatches for it, so nothing is delivered twice. Flip an event to the rule engine once its rules are configured and verified.</p>';
-        echo '<table class="widefat striped dzn-notif-table" style="max-width:100%"><thead><tr><th>Event</th><th>Authority</th><th style="width:220px">Action</th></tr></thead><tbody>';
+        echo '<p class="dzn-notif-meta">While a legacy producer still owns an event, the rule engine never dispatches for it, so nothing is delivered twice. Cutover can only be enabled for an event with a rule-engine publisher and at least one active rule; events without a publisher stay on legacy authority. Returning to legacy is always allowed.</p>';
+        echo '<table class="widefat striped dzn-notif-table" style="max-width:100%"><thead><tr><th>Event</th><th>Coverage / authority</th><th style="width:250px">Action</th></tr></thead><tbody>';
+        $activeByEvent = array();
+        foreach ((new NotificationRuleRepository())->activeDefinitions() as $definition) {
+            $key = (string) $definition->event_key;
+            $activeByEvent[$key] = (int) ($activeByEvent[$key] ?? 0) + 1;
+        }
+        $map = NotificationRuleCutoverService::map();
         foreach (NotificationEventRegistry::keys() as $eventKey) {
             $owns = NotificationRuleCutoverService::engineOwns($eventKey);
+            $publisher = NotificationRuleCutoverService::hasPublisher($eventKey);
+            $guarded = NotificationRuleCutoverService::hasLegacyGuard($eventKey);
+            $activeRules = (int) ($activeByEvent[$eventKey] ?? 0);
+            $rawFlag = !empty($map[$eventKey]);
             $label = NotificationEventRegistry::label($eventKey);
             echo '<tr><td><code>' . esc_html($eventKey) . '</code><br><span class="dzn-notif-meta">' . esc_html($label) . '</span></td>';
-            echo '<td><span class="dzn-badge ' . ($owns ? 'is-ok' : 'is-locked') . '">' . ($owns ? 'Rule engine' : 'Legacy producer') . '</span></td>';
-            echo '<td>';
+            echo '<td><span class="dzn-badge ' . ($owns ? 'is-ok' : ($publisher ? 'is-locked' : 'is-warn')) . '">' . ($owns ? 'Rule engine' : 'Legacy producer') . '</span>';
+            echo '<div class="dzn-notif-meta">'
+                . ($publisher ? 'Rule publisher: ready' : 'Rule publisher: missing — cutover disabled')
+                . ' · ' . ($guarded ? 'Legacy producer: guarded' : 'Legacy producer: not guarded')
+                . ' · ' . $activeRules . ' active rule(s)'
+                . ($rawFlag && !$owns ? ' · stale engine flag ignored' : '')
+                . '</div></td><td>';
             if (self::canWrite()) {
-                echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-notif-inline-form">';
-                wp_nonce_field('dzn_rule_cutover');
-                echo '<input type="hidden" name="action" value="dzn_rule_cutover"><input type="hidden" name="event_key" value="' . esc_attr($eventKey) . '">';
-                echo '<input type="hidden" name="enabled" value="' . ($owns ? '0' : '1') . '">';
-                echo '<input type="text" name="note" maxlength="300" placeholder="Reason (recorded in the audit log)" style="min-width:180px">';
-                echo '<button type="submit" class="button button-small">' . ($owns ? 'Return to legacy' : 'Cut over to engine') . '</button></form>';
+                if ($owns || $rawFlag) {
+                    echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-notif-inline-form">';
+                    wp_nonce_field('dzn_rule_cutover');
+                    echo '<input type="hidden" name="action" value="dzn_rule_cutover"><input type="hidden" name="event_key" value="' . esc_attr($eventKey) . '">';
+                    echo '<input type="hidden" name="enabled" value="0">';
+                    echo '<input type="text" name="note" maxlength="300" placeholder="Reason (recorded in the audit log)" style="min-width:160px">';
+                    echo '<button type="submit" class="button button-small">' . ($owns ? 'Return to legacy' : 'Clear stale flag') . '</button></form>';
+                } elseif ($publisher && $activeRules > 0) {
+                    echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-notif-inline-form">';
+                    wp_nonce_field('dzn_rule_cutover');
+                    echo '<input type="hidden" name="action" value="dzn_rule_cutover"><input type="hidden" name="event_key" value="' . esc_attr($eventKey) . '">';
+                    echo '<input type="hidden" name="enabled" value="1">';
+                    echo '<input type="text" name="note" maxlength="300" placeholder="Reason (recorded in the audit log)" style="min-width:160px">';
+                    echo '<button type="submit" class="button button-small">Cut over to engine</button></form>';
+                } elseif (!$publisher) {
+                    echo '<span class="dzn-notif-meta">Cutover unavailable — no rule publisher</span>';
+                } else {
+                    echo '<span class="dzn-notif-meta">Activate a rule before cutover</span>';
+                }
             }
             echo '</td></tr>';
         }
@@ -567,7 +594,7 @@ HTML;
         self::authorizeWrite();
         check_admin_referer('dzn_rule_save');
         $ruleId = isset($_POST['rule_id']) ? (int) $_POST['rule_id'] : 0;
-        $eventKey = sanitize_key(wp_unslash((string) ($_POST['event_key'] ?? '')));
+        $eventKey = self::registryEventKey($_POST['event_key'] ?? '');
         if ($ruleId > 0) {
             $definition = (new NotificationRuleRepository())->definition($ruleId);
             if ($definition === null) {
@@ -648,7 +675,7 @@ HTML;
     public static function setCutover(): void {
         self::authorizeWrite();
         check_admin_referer('dzn_rule_cutover');
-        $eventKey = sanitize_key(wp_unslash((string) ($_POST['event_key'] ?? '')));
+        $eventKey = self::rawEventKey($_POST['event_key'] ?? '');
         $enabled = (int) ($_POST['enabled'] ?? 0) === 1;
         $note = sanitize_text_field(wp_unslash((string) ($_POST['note'] ?? '')));
         try {
@@ -675,7 +702,7 @@ HTML;
     public static function runDryRun(): void {
         self::authorizeWrite();
         check_admin_referer('dzn_rule_dry_run');
-        $eventKey = sanitize_key(wp_unslash((string) ($_POST['event_key'] ?? '')));
+        $eventKey = self::registryEventKey($_POST['event_key'] ?? '');
         $sample = self::decodeJson(wp_unslash((string) ($_POST['sample_facts'] ?? '')), null);
         if (!NotificationEventRegistry::has($eventKey)) {
             self::flash('error', 'Unknown event.');
@@ -768,6 +795,16 @@ HTML;
     }
 
     /** An operator sentence for a machine refusal code, falling back to the raw message. */
+    /** Preserve canonical dotted registry keys instead of letting sanitize_key() strip dots. */
+    private static function rawEventKey(mixed $value): string {
+        return is_scalar($value) ? trim((string) wp_unslash((string) $value)) : '';
+    }
+
+    private static function registryEventKey(mixed $value): string {
+        $eventKey = self::rawEventKey($value);
+        return $eventKey !== '' && NotificationEventRegistry::has($eventKey) ? $eventKey : '';
+    }
+
     private static function refusalText(string $message): string {
         if (class_exists('\Delnavazan\Platform\Admin\OperatorRefusalCopy')) {
             $sentence = \Delnavazan\Platform\Admin\OperatorRefusalCopy::sentence(trim($message));

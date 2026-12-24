@@ -23,13 +23,15 @@ namespace {
             public function get_params(): array { return $this->json; }
         }
     }
-    if (!function_exists('is_user_logged_in')) { function is_user_logged_in(): bool { return true; } }
-    if (!function_exists('current_user_can')) { function current_user_can(string $capability): bool { return true; } }
+    $GLOBALS['dzn_rest_test_logged_in'] = true;
+    $GLOBALS['dzn_rest_test_caps'] = null;
+    if (!function_exists('is_user_logged_in')) { function is_user_logged_in(): bool { return (bool) ($GLOBALS['dzn_rest_test_logged_in'] ?? true); } }
+    if (!function_exists('current_user_can')) { function current_user_can(string $capability): bool { $caps = $GLOBALS['dzn_rest_test_caps'] ?? null; return $caps === null ? true : in_array($capability, (array) $caps, true); } }
     if (!function_exists('get_current_user_id')) { function get_current_user_id(): int { return 7; } }
     if (!function_exists('sanitize_text_field')) { function sanitize_text_field(string $value): string { return trim($value); } }
     if (!function_exists('sanitize_key')) { function sanitize_key(string $value): string { return (string) preg_replace('/[^a-z0-9_\-]/', '', strtolower($value)); } }
     if (!function_exists('sanitize_textarea_field')) { function sanitize_textarea_field(string $value): string { return trim($value); } }
-    if (!function_exists('register_rest_route')) { function register_rest_route(string $namespace, string $route, array $args = array()): void {} }
+    if (!function_exists('register_rest_route')) { function register_rest_route(string $namespace, string $route, array $args = array()): void { $GLOBALS['dzn_rest_routes'][$namespace][$route] = $args; } }
     if (!function_exists('get_post_type')) { function get_post_type(int $id): string { return 'attachment'; } }
     if (!function_exists('wp_attachment_is_image')) { function wp_attachment_is_image(int $id): bool { return true; } }
 }
@@ -87,6 +89,29 @@ namespace Delnavazan\Platform\Integrations\Configuration {
         'feature.public_announcements' => array(1 => array('value' => false)),
     );
 
+    ConfigurationRestController::register();
+    $routes = $GLOBALS['dzn_rest_routes'][ConfigurationRestController::NAMESPACE] ?? array();
+    $assert(count($routes) === 9, 'all configuration routes must be registered');
+    $checkPermission = static function (string $route, string $capability) use ($assert, $routes): void {
+        $callback = $routes[$route]['permission_callback'] ?? null;
+        $assert(is_callable($callback), 'route permission callback missing: ' . $route);
+        $GLOBALS['dzn_rest_test_caps'] = null;
+        $GLOBALS['dzn_rest_test_logged_in'] = false;
+        $assert($callback() === false, 'logged-out request must fail permission: ' . $route);
+        $GLOBALS['dzn_rest_test_logged_in'] = true;
+        $GLOBALS['dzn_rest_test_caps'] = array();
+        $assert($callback() === false, 'missing capability must fail permission: ' . $route);
+        $GLOBALS['dzn_rest_test_caps'] = array($capability);
+        $assert($callback() === true, 'required capability must pass permission: ' . $route);
+        $GLOBALS['dzn_rest_test_logged_in'] = true;
+        $GLOBALS['dzn_rest_test_caps'] = null;
+    };
+    $checkPermission('/configuration/values', 'dzn_view_configuration');
+    $checkPermission('/configuration/validate', 'dzn_manage_configuration');
+    $checkPermission('/configuration/draft', 'dzn_manage_configuration');
+    $checkPermission('/configuration/publish', 'dzn_publish_configuration');
+    $checkPermission('/configuration/restore', 'dzn_publish_configuration');
+
     $values = ConfigurationRestController::values();
     $assert($values instanceof WP_REST_Response && $values->status === 200, 'GET values must return 200');
     $assert(($values->data['values']['feature.public_announcements']['version'] ?? null) === 2, 'values must carry active version');
@@ -104,11 +129,30 @@ namespace Delnavazan\Platform\Integrations\Configuration {
     )));
     $assert($unknown instanceof WP_Error && $unknown->message === 'configuration_key_unknown', 'unknown key must map to safe machine code');
 
+    foreach (array('missing' => array(), 'empty' => array('values' => array()), 'non_array' => array('values' => 'x')) as $label => $payload) {
+        $rejected = ConfigurationRestController::validate(new WP_REST_Request($payload));
+        $assert($rejected instanceof WP_Error && $rejected->message === 'configuration_changes_required', 'validate must reject ' . $label . ' values');
+        $assert(($rejected->data['status'] ?? null) === 400, 'validate rejection status must be 400 for ' . $label);
+    }
+
     $draftPreview = ConfigurationRestController::publish(new WP_REST_Request(array(
         'draft_id' => 'draft-1', 'dry_run' => true, 'reason' => 'preview',
     )));
     $assert($draftPreview instanceof WP_REST_Response && $draftPreview->status === 200, 'owned-draft dry-run must return 200');
     $assert(($draftPreview->data['dry_run'] ?? false) === true && ($draftPreview->data['draft_id'] ?? null) === 'draft-1', 'owned-draft dry-run must preview the draft');
+
+    WordPressConfigurationRepository::$drafts['draft-1']['owner_id'] = 8;
+    $wrongOwner = ConfigurationRestController::publish(new WP_REST_Request(array(
+        'draft_id' => 'draft-1', 'dry_run' => true, 'reason' => 'preview wrong owner',
+    )));
+    $assert($wrongOwner instanceof WP_Error && $wrongOwner->message === 'draft_unavailable', 'other owner draft must be unavailable');
+    WordPressConfigurationRepository::$drafts['draft-1']['owner_id'] = 7;
+    WordPressConfigurationRepository::$drafts['draft-1']['status'] = 'published';
+    $notDraft = ConfigurationRestController::publish(new WP_REST_Request(array(
+        'draft_id' => 'draft-1', 'dry_run' => true, 'reason' => 'preview not draft',
+    )));
+    $assert($notDraft instanceof WP_Error && $notDraft->message === 'draft_unavailable', 'non-draft row must be unavailable');
+    WordPressConfigurationRepository::$drafts['draft-1']['status'] = 'draft';
 
     $staleDraft = WordPressConfigurationRepository::$drafts['draft-1'];
     $staleDraft['base_versions'] = array('feature.public_announcements' => 1);

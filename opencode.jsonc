@@ -6,7 +6,8 @@
     "build": {
       "model": "deepseek/deepseek-flash",
       "permissions": [
-        { "action": "subagent", "resource": "reviewer", "effect": "allow" }
+        { "action": "subagent", "resource": "reviewer", "effect": "allow" },
+        { "action": "subagent", "resource": "deepseek-reviewer", "effect": "allow" }
       ]
     }
   }

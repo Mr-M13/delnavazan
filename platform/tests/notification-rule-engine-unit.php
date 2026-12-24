@@ -244,7 +244,13 @@ dzn_sqlite("CREATE UNIQUE INDEX deliveries_idem ON wp_dzn_notification_rule_deli
 dzn_sqlite("CREATE TABLE wp_dzn_notification_rule_attempts (id INTEGER PRIMARY KEY AUTOINCREMENT,delivery_id integer NOT NULL,attempt_sequence integer NOT NULL,channel varchar(16) NOT NULL,state varchar(16) NOT NULL,outcome_code varchar(64) NULL,attempted_at datetime NOT NULL,finished_at datetime NULL,created_at datetime NOT NULL,updated_at datetime NOT NULL)");
 dzn_sqlite("CREATE UNIQUE INDEX attempts_sequence ON wp_dzn_notification_rule_attempts(delivery_id,attempt_sequence,channel)");
 dzn_sqlite("CREATE TABLE wp_dzn_notification_rule_logs (id INTEGER PRIMARY KEY AUTOINCREMENT,delivery_id integer NULL,event_key varchar(191) NULL,rule_id integer NULL,level varchar(16) NOT NULL,code varchar(64) NOT NULL,detail text NULL,created_at datetime NOT NULL)");
-dzn_sqlite("CREATE TABLE wp_dzn_students (id INTEGER PRIMARY KEY AUTOINCREMENT,uid char(26) NOT NULL,reference_code varchar(32) NULL,display_name varchar(191) NULL,email varchar(191) NULL,phone varchar(32) NULL,whatsapp_phone varchar(32) NULL,timezone varchar(64) NULL,locale varchar(16) NULL,status varchar(16) NULL,wordpress_user_id integer NULL,archived_at datetime NULL)");
+dzn_sqlite("CREATE TABLE wp_dzn_students (id INTEGER PRIMARY KEY AUTOINCREMENT,uid char(26) NOT NULL,reference_code varchar(32) NULL,display_name varchar(191) NULL,email varchar(191) NULL,phone varchar(32) NULL,whatsapp_phone varchar(32) NULL,timezone varchar(64) NULL,calendar_preference varchar(16) NULL,locale varchar(16) NULL,status varchar(16) NULL,wordpress_user_id integer NULL,archived_at datetime NULL)");
+dzn_sqlite("CREATE TABLE wp_dzn_booking_request_confirmations (id INTEGER PRIMARY KEY,delivery_id integer NOT NULL,booking_request_id integer NOT NULL,teacher_id integer NOT NULL,state varchar(24) NOT NULL,starts_at_utc datetime NOT NULL,ends_at_utc datetime NOT NULL,schedule_timezone varchar(64) NOT NULL)");
+dzn_sqlite("CREATE TABLE wp_dzn_booking_request_teacher_deliveries (id INTEGER PRIMARY KEY,booking_request_id integer NOT NULL)");
+dzn_sqlite("CREATE TABLE wp_dzn_booking_requests (id INTEGER PRIMARY KEY,student_id integer NULL,selected_intro_course_id integer NULL,requested_instrument_id integer NOT NULL)");
+dzn_sqlite("CREATE TABLE wp_dzn_booking_request_contact_snapshots (booking_request_id integer NOT NULL,snapshot_sequence integer NOT NULL,full_name varchar(191) NULL)");
+dzn_sqlite("CREATE TABLE wp_dzn_instruments (id INTEGER PRIMARY KEY,name_fa varchar(191) NULL,name_en varchar(191) NULL)");
+dzn_sqlite("CREATE TABLE wp_dzn_courses (id INTEGER PRIMARY KEY,instrument_id integer NOT NULL,name_fa varchar(191) NULL,name_en varchar(191) NULL)");
 dzn_sqlite("CREATE TABLE wp_dzn_teachers (id INTEGER PRIMARY KEY AUTOINCREMENT,uid char(26) NOT NULL,reference_code varchar(32) NULL,persian_name varchar(191) NULL,english_name varchar(191) NULL,display_name varchar(191) NULL,email varchar(191) NULL,phone varchar(32) NULL,whatsapp_phone varchar(32) NULL,country_code varchar(8) NULL,city varchar(64) NULL,timezone varchar(64) NULL,timezone_source varchar(32) NULL,locale varchar(16) NULL,calendar_preference varchar(32) NULL,wordpress_user_id integer NULL,status varchar(16) NULL,archived_at datetime NULL,archived_by integer NULL,created_at datetime NULL,updated_at datetime NULL)");
 dzn_sqlite("CREATE TABLE wp_dzn_notification_student_route (student_id INTEGER PRIMARY KEY,channel varchar(16) NULL)");
 dzn_sqlite("CREATE TABLE wp_dzn_notification_student_opted_in (student_id INTEGER PRIMARY KEY,opted_in tinyint NULL)");
@@ -255,8 +261,14 @@ dzn_sqlite("CREATE TABLE wp_dzn_portal_notifications (id INTEGER PRIMARY KEY AUT
 dzn_sqlite("CREATE UNIQUE INDEX portal_dedupe ON wp_dzn_portal_notifications(dedupe_key)");
 dzn_sqlite("CREATE TABLE wp_dzn_platform_audit_events (id INTEGER PRIMARY KEY AUTOINCREMENT,aggregate_type varchar(64) NOT NULL,aggregate_id varchar(64) NOT NULL,event_type varchar(96) NOT NULL,actor_type varchar(32) NOT NULL,actor_id integer NULL,reason_code varchar(64) NULL,safe_detail text NULL,idempotency_key char(64) NULL,occurred_at datetime NOT NULL)");
 
-$GLOBALS['wpdb']->query("INSERT INTO wp_dzn_students (id,uid,display_name,email,timezone,locale,status,archived_at) VALUES (7,'U07','Sara Testi','student7@example.com','Asia/Tehran','fa-IR','active',NULL)");
+$GLOBALS['wpdb']->query("INSERT INTO wp_dzn_students (id,uid,display_name,email,phone,whatsapp_phone,timezone,calendar_preference,locale,status,archived_at) VALUES (7,'U07','Sara Testi','student7@example.com','09121234567','09121234567','Asia/Tehran','gregorian','fa-IR','active',NULL)");
 $GLOBALS['wpdb']->query("INSERT INTO wp_dzn_teachers (id,uid,display_name,email,timezone,locale,status,archived_at) VALUES (3,'T03','Reza Asadi','teacher3@example.com','Asia/Tehran','fa-IR','active',NULL)");
+$GLOBALS['wpdb']->query("INSERT INTO wp_dzn_instruments (id,name_fa,name_en) VALUES (1,'تار','Tar')");
+$GLOBALS['wpdb']->query("INSERT INTO wp_dzn_courses (id,instrument_id,name_fa,name_en) VALUES (1,1,'تار','Tar')");
+$GLOBALS['wpdb']->query("INSERT INTO wp_dzn_booking_requests (id,student_id,selected_intro_course_id,requested_instrument_id) VALUES (101,7,1,1)");
+$GLOBALS['wpdb']->query("INSERT INTO wp_dzn_booking_request_teacher_deliveries (id,booking_request_id) VALUES (51,101)");
+$GLOBALS['wpdb']->query("INSERT INTO wp_dzn_booking_request_confirmations (id,delivery_id,booking_request_id,teacher_id,state,starts_at_utc,ends_at_utc,schedule_timezone) VALUES (62,51,101,3,'confirmed','2026-12-21 06:30:00','2026-12-21 07:00:00','Asia/Tehran')");
+$GLOBALS['wpdb']->query("INSERT INTO wp_dzn_booking_request_contact_snapshots (booking_request_id,snapshot_sequence,full_name) VALUES (101,1,'Sara Snapshot')");
 
 // The shipped student read model only resolves when the route/consent filters resolve.
 add_filter('dzn_notification_student_route', fn() => 'email');
@@ -278,6 +290,13 @@ require_once __DIR__ . '/../src/Core/Application/NotificationBoundRecipientReadP
 require_once __DIR__ . '/../src/Core/Application/PortalNotificationRecorder.php';
 require_once __DIR__ . '/../src/Core/Infrastructure/ReadModel/StudentNotificationRecipientReadModel.php';
 require_once __DIR__ . '/../src/Integrations/Notifications/DelnavazanEmailRenderer.php';
+require_once __DIR__ . '/../src/Core/Infrastructure/Repository/NotificationProviderRepository.php';
+require_once __DIR__ . '/../src/Core/Infrastructure/Repository/NotificationRepository.php';
+require_once __DIR__ . '/../src/Core/Infrastructure/Repository/NotificationAttemptRepository.php';
+require_once __DIR__ . '/../src/Core/Infrastructure/Repository/NotificationTemplateRepository.php';
+require_once __DIR__ . '/../src/Integrations/Notifications/MetaWhatsAppConfiguration.php';
+require_once __DIR__ . '/../src/Integrations/Notifications/MetaWhatsAppTemplateAuthority.php';
+require_once __DIR__ . '/../src/Integrations/Notifications/PhoneNumberNormalizer.php';
 require_once __DIR__ . '/../src/Integrations/MetaWhatsAppAdapter.php';
 require_once __DIR__ . '/../src/Integrations/SmsIrAdapter.php';
 require_once __DIR__ . '/../src/Integrations/Notifications/MetaWhatsAppTemplateRegistry.php';
@@ -295,6 +314,7 @@ require_once __DIR__ . '/../src/Integrations/Notifications/Rules/TeacherNotifica
 require_once __DIR__ . '/../src/Integrations/Notifications/Rules/NotificationRuleEngine.php';
 require_once __DIR__ . '/../src/Integrations/Notifications/Rules/NotificationRuleEventPublisher.php';
 require_once __DIR__ . '/../src/Integrations/Notifications/Rules/NotificationRuleSeedService.php';
+require_once __DIR__ . '/../src/Integrations/Notifications/Rules/NotificationRuleBootstrap.php';
 
 use Delnavazan\Platform\Integrations\Notifications\Rules\NotificationEventRegistry;
 use Delnavazan\Platform\Integrations\Notifications\Rules\NotificationConditionEvaluator;
@@ -646,7 +666,55 @@ $dry = NotificationRuleEngine::dryRun('booking.confirmed.student', ruleInput('bo
 check('engine: dry run matches conditions', $dry['ok'] && !empty($dry['conditions_match']));
 check('engine: dry run writes nothing', count($GLOBALS['wpdb']->get_results("SELECT * FROM wp_dzn_notification_rule_deliveries")) === $before);
 
-/* ============================== 3. Verdict ============================== */
+/* ============================== 3. Booking confirmed bridge (ORP-NOT-002) ============================== */
+
+$beforeEventId = (int) $GLOBALS['wpdb']->get_var("SELECT COALESCE(MAX(id),0) FROM wp_dzn_notification_rule_events");
+\Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleBootstrap::onBookingConfirmed(51, 62);
+$confirmedEvent = $GLOBALS['wpdb']->get_row("SELECT * FROM wp_dzn_notification_rule_events WHERE id > " . $beforeEventId . " ORDER BY id ASC LIMIT 1");
+check('ORP-NOT-002: hook emits one confirmed event with booking subject', is_object($confirmedEvent) && (string) $confirmedEvent->event_key === 'booking.confirmed.student' && (string) $confirmedEvent->subject_kind === 'booking' && (int) $confirmedEvent->subject_id === 62);
+$confirmedPayload = is_object($confirmedEvent) ? json_decode((string) $confirmedEvent->payload, true) : array();
+$confirmedFacts = (array) ($confirmedPayload['facts'] ?? array());
+check('ORP-NOT-002: student_id comes from booking request not delivery id', (int) ($confirmedFacts['student_id'] ?? 0) === 7 && (int) ($confirmedFacts['student_id'] ?? 0) !== 51);
+check('ORP-NOT-002: copy variables complete from authoritative rows', ($confirmedFacts['name'] ?? '') === 'Sara Testi' && ($confirmedFacts['teacher'] ?? '') === 'Reza Asadi' && ($confirmedFacts['course'] ?? '') === 'تار' && ($confirmedFacts['instrument'] ?? '') === 'تار' && trim((string) ($confirmedFacts['when'] ?? '')) !== '' && ($confirmedFacts['portal_url'] ?? '') === home_url('/student-portal/'));
+check('ORP-NOT-002: start_at fact comes from confirmation', ($confirmedFacts['start_at'] ?? '') === '2026-12-21 06:30:00');
+$beforeMismatch = (int) $GLOBALS['wpdb']->get_var("SELECT COALESCE(MAX(id),0) FROM wp_dzn_notification_rule_events");
+\Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleBootstrap::onBookingConfirmed(999, 62);
+check('ORP-NOT-002: mismatched delivery/confirmation emits nothing', (int) $GLOBALS['wpdb']->get_var("SELECT COALESCE(MAX(id),0) FROM wp_dzn_notification_rule_events") === $beforeMismatch);
+$emptyRender = NotificationRuleCopyRenderer::render('booking.confirmed.student', 'email', 'fa-IR', array(), array('name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'when' => '', 'portal_url' => 'https://academy.test/student-portal/'));
+check('ORP-NOT-002: copy renderer refuses empty required variable', !$emptyRender['ok'] && str_starts_with((string) ($emptyRender['error'] ?? ''), 'required_variable_empty:'));
+$waAdapter = new \Delnavazan\Platform\Integrations\MetaWhatsAppAdapter(new \Delnavazan\Platform\Core\Application\IntegrationSettingsService());
+check('ORP-NOT-002: WhatsApp adapter constructs with settings authority', $waAdapter instanceof \Delnavazan\Platform\Integrations\MetaWhatsAppAdapter);
+
+$eng = engine();
+NotificationRuleCutoverService::set('booking.confirmed.student', true, 1, 'test');
+$ridBridge = $eng->createRule(ruleInput('booking.confirmed.student', array('name' => 'ORP-NOT-002 confirmed bridge', 'channels' => array('email'))), 1);
+$eng->processPendingEvents(200);
+$bridgeRows = deliveriesFor('booking.confirmed.student', $ridBridge);
+check('ORP-NOT-002: engine creates one delivery for the actual student', count($bridgeRows) === 1 && (int) $bridgeRows[0]->recipient_id === 7 && (string) $bridgeRows[0]->recipient_kind === 'student');
+$bridgeSnapshot = count($bridgeRows) === 1 ? json_decode((string) $bridgeRows[0]->facts_snapshot, true) : array();
+check('ORP-NOT-002: delivery facts carry complete variables', is_array($bridgeSnapshot) && (int) ($bridgeSnapshot['student_id'] ?? 0) === 7 && trim((string) ($bridgeSnapshot['when'] ?? '')) !== '' && ($bridgeSnapshot['name'] ?? '') === 'Sara Testi');
+$GLOBALS['dzn_wp_mail_calls'] = array();
+$bridgeHanded = count($bridgeRows) === 1 ? $eng->handOffDelivery((int) $bridgeRows[0]->id) : false;
+$bridgeRows = deliveriesFor('booking.confirmed.student', $ridBridge);
+check('ORP-NOT-002: email handoff succeeds with complete copy', $bridgeHanded === true && count($bridgeRows) === 1 && (string) $bridgeRows[0]->state === 'dispatched' && count($GLOBALS['dzn_wp_mail_calls']) === 1 && $GLOBALS['dzn_wp_mail_calls'][0]['to'] === 'student7@example.com');
+$bridgeBody = (string) ($GLOBALS['dzn_wp_mail_calls'][0]['body'] ?? '');
+check('ORP-NOT-002: rendered email uses actual facts without empty placeholders', str_contains($bridgeBody, 'Sara Testi') && str_contains($bridgeBody, 'Reza Asadi') && str_contains($bridgeBody, 'تار') && !str_contains($bridgeBody, '{{'));
+
+$ridIncomplete = $eng->createRule(ruleInput('booking.confirmed.student', array('name' => 'ORP-NOT-002 incomplete refusal', 'channels' => array('email'))), 1);
+NotificationRuleEventPublisher::dispatch('booking.confirmed.student', 'booking', 777, array('student_id' => 7, 'name' => 'Sara', 'teacher' => 'Reza', 'course' => 'تار', 'portal_url' => home_url('/student-portal/')), 'orp_not_002_incomplete:1');
+$eng->processPendingEvents(200);
+$incompleteRows = deliveriesFor('booking.confirmed.student', $ridIncomplete);
+check('ORP-NOT-002: incomplete-fact event creates a delivery for refusal test', count($incompleteRows) === 1);
+$GLOBALS['dzn_wp_mail_calls'] = array();
+if (count($incompleteRows) === 1) $eng->handOffDelivery((int) $incompleteRows[0]->id);
+$incompleteAttempt = count($incompleteRows) === 1
+    ? $GLOBALS['wpdb']->get_row("SELECT * FROM wp_dzn_notification_rule_attempts WHERE delivery_id = " . (int) $incompleteRows[0]->id . " ORDER BY id DESC LIMIT 1")
+    : null;
+check('ORP-NOT-002: incomplete copy refused before email handoff', count($GLOBALS['dzn_wp_mail_calls']) === 0 && is_object($incompleteAttempt) && str_contains((string) $incompleteAttempt->outcome_code, 'required_variable_empty:when'));
+$incompleteRows = deliveriesFor('booking.confirmed.student', $ridIncomplete);
+check('ORP-NOT-002: incomplete copy delivery is not marked dispatched', count($incompleteRows) === 1 && (string) $incompleteRows[0]->state !== 'dispatched');
+
+/* ============================== 4. Verdict ============================== */
 
 fwrite(STDOUT, "checks={$GLOBALS['dzn_checks']} failures=" . count($GLOBALS['dzn_failures']) . "\n");
 if ($GLOBALS['dzn_failures'] !== array()) {

@@ -47,6 +47,7 @@ $repository = sourceOf($rules . '/NotificationRuleRepository.php');
 $deliveries = sourceOf($rules . '/NotificationRuleDeliveryRepository.php');
 $cutover = sourceOf($rules . '/NotificationRuleCutoverService.php');
 $renderer = sourceOf($rules . '/NotificationRuleCopyRenderer.php');
+$bootstrap = sourceOf($rules . '/NotificationRuleBootstrap.php');
 $admin = sourceOf($root . '/platform/src/Admin/Controller/NotificationRuleAdminController.php');
 $migrator = sourceOf($root . '/platform/src/Core/Infrastructure/Migration/Migrator.php');
 
@@ -59,6 +60,9 @@ check('registry: recipients come from the contract', contains($registry, "'recip
 check('registry: condition fields are typed', contains($registry, "'type' =>"));
 check('publisher: unknown event is a no-op', contains($publisher, "if (!NotificationEventRegistry::has(\$eventKey)) return 0;"));
 check('publisher: payload is normalised to declared facts/variables', contains($publisher, 'normaliseFacts'));
+check('bootstrap: booking confirmed uses emitter delivery/confirmation contract', contains($bootstrap, "add_action('dzn_booking_confirmed', array(self::class, 'onBookingConfirmed'), 10, 2)") && contains($bootstrap, 'function onBookingConfirmed(int $deliveryId, int $confirmationId)'));
+check('bootstrap: booking confirmed re-reads authoritative facts', contains($bootstrap, 'bookingConfirmedFacts') && contains($bootstrap, 'c.id = %d AND c.delivery_id = %d') && contains($bootstrap, "'student_id' => \$studentId") && contains($bootstrap, "'when' => \$when"));
+check('bootstrap: does not map delivery id to student id', !contains($bootstrap, 'int $studentId, int $bookingId') && contains($bootstrap, 'r.student_id'));
 
 // ---------------------------------------------------------------------------
 // 2. No executable expressions: the condition evaluator is a closed operator set.
@@ -71,6 +75,9 @@ check('evaluator: between requires a numeric pair', contains($evaluator, "'betwe
 // 3. Templates: only the reviewed sanitizer path may validate copy.
 check('renderer: delegates catalogue copy to NotificationTemplateSanitizer', contains($renderer, 'NotificationTemplateSanitizer::validate'));
 check('renderer: no SQL/executable injection surface', !contains($renderer, 'unserialize(') && !contains($renderer, 'eval('));
+check('renderer: required copy variables must be present and nonempty', contains($renderer, 'required_variable_empty:') && contains($renderer, 'template_variable_missing:'));
+check('engine: website/email/whatsapp/sms pre-handoff variable validation', contains($engine, "NotificationRuleCopyRenderer::render(\$eventKey, 'website'") && contains($engine, "if (trim(\$value) === '') return null;") && contains($engine, "!== 'copy_missing_for_lifecycle_event'"));
+check('engine: WhatsApp adapter receives settings authority', contains($engine, 'new MetaWhatsAppAdapter(new IntegrationSettingsService())'));
 
 // ---------------------------------------------------------------------------
 // 4. Delivery aggregate + dedupe.

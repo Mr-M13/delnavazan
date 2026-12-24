@@ -12,5 +12,5 @@ interface ArchivePort {
     /** @return array{verified:bool,bytes:int,sha256:string,receipt:string} */
     public function verify(string $objectKey, string $expectedSha256, int $expectedBytes): array;
     public function exists(string $objectKey): bool;
-    public function delete(string $objectKey, int $deadline = 0): array;
+    public function delete(string $objectKey, int $deadline = 0, string $expectedSha256 = '', int $expectedBytes = 0, string $expectedIdentity = ''): array;
 }

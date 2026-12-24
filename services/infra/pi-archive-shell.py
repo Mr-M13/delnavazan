@@ -143,14 +143,28 @@ def perform(payload: dict) -> dict:
         deadline = payload.get("deadline")
         if not isinstance(deadline, int) or deadline < 1:
             raise ValueError("archive_deadline_invalid")
+        expected_sha = str(payload.get("sha256", "")).lower()
+        expected_bytes = payload.get("bytes")
+        expected_receipt = str(payload.get("receipt", ""))
+        if (not isinstance(expected_bytes, int) or expected_bytes < 1
+                or len(expected_sha) != 64 or any(c not in "0123456789abcdef" for c in expected_sha)
+                or not expected_receipt):
+            raise ValueError("archive_delete_identity_required")
         if os.path.islink(path) or not os.path.isfile(path):
             raise ValueError("archive_file_missing")
         if time.time() > deadline:
             raise ValueError("archive_deletion_deadline_expired")
-        old = receipt(path)
+        before_receipt = receipt(path)
+        size, sha = digest(path)
+        after_receipt = receipt(path)
+        if (size != expected_bytes or sha.lower() != expected_sha
+                or before_receipt != expected_receipt or after_receipt != expected_receipt):
+            raise ValueError("archive_object_identity_mismatch")
+        if time.time() > deadline:
+            raise ValueError("archive_deletion_deadline_expired")
         os.unlink(path)
         fsync_dir(os.path.dirname(path))
-        return {"ok": True, "receipt": old}
+        return {"ok": True, "receipt": after_receipt}
     raise ValueError("archive_operation_invalid")
 
 

@@ -81,6 +81,7 @@ final class Database {
                 'source_sha256 TEXT NULL',
                 'archive_object_key TEXT NULL',
                 'operation_authorisation_id TEXT NULL',
+                'operation_source_missing BOOLEAN NOT NULL DEFAULT FALSE',
             ] as $column) {
                 $this->pdo->exec('ALTER TABLE deletion_jobs ADD COLUMN IF NOT EXISTS ' . $column);
             }
@@ -101,6 +102,7 @@ final class Database {
                 'source_sha256' => 'TEXT NULL',
                 'archive_object_key' => 'TEXT NULL',
                 'operation_authorisation_id' => 'TEXT NULL',
+                'operation_source_missing' => 'INTEGER NOT NULL DEFAULT 0',
             ],
         ];
         foreach ($required as $table => $columns) {
@@ -117,7 +119,7 @@ final class Database {
     private function sqliteColumnsPresent(): bool {
         $required = [
             'recording_jobs' => ['legal_hold_version'],
-            'deletion_jobs' => ['resume_requested', 'operation_phase', 'source_size', 'source_sha256', 'archive_object_key', 'operation_authorisation_id'],
+            'deletion_jobs' => ['resume_requested', 'operation_phase', 'source_size', 'source_sha256', 'archive_object_key', 'operation_authorisation_id', 'operation_source_missing'],
         ];
         foreach ($required as $table => $names) {
             $present = [];
@@ -215,7 +217,7 @@ final class Database {
                 "CREATE INDEX IF NOT EXISTS transfer_jobs_claimable ON transfer_jobs(state, available_at)",
                 "CREATE TABLE IF NOT EXISTS transfer_attempts (id INTEGER PRIMARY KEY AUTOINCREMENT, transfer_job_id INTEGER NOT NULL, attempt INTEGER NOT NULL, started_at TEXT NOT NULL, finished_at TEXT NULL, outcome TEXT NULL, bytes_transferred INTEGER NULL, error_class TEXT NULL)",
                 "CREATE TABLE IF NOT EXISTS archive_confirmations (id INTEGER PRIMARY KEY AUTOINCREMENT, recording_uid TEXT NOT NULL, content_version INTEGER NOT NULL, source_bytes INTEGER NOT NULL, destination_bytes INTEGER NOT NULL, source_sha256 TEXT NOT NULL, destination_sha256 TEXT NOT NULL, archive_node_identity TEXT NOT NULL, destination_object_key TEXT NOT NULL, durable_commit_receipt TEXT NOT NULL, confirmation_signature TEXT NOT NULL, confirmation_time TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(recording_uid, content_version))",
-                "CREATE TABLE IF NOT EXISTS deletion_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, recording_uid TEXT NOT NULL, content_version INTEGER NOT NULL, delete_archive INTEGER NOT NULL DEFAULT 0, resume_requested INTEGER NOT NULL DEFAULT 0, operation_phase TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL DEFAULT 8, available_at TEXT NOT NULL, lease_token_digest TEXT NULL, lease_expires_at TEXT NULL, last_error TEXT NULL, source_device TEXT NULL, source_inode TEXT NULL, source_size INTEGER NULL, source_sha256 TEXT NULL, archive_object_key TEXT NULL, operation_authorisation_id TEXT NULL, deletion_receipt TEXT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1, UNIQUE(recording_uid, content_version))",
+                "CREATE TABLE IF NOT EXISTS deletion_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, recording_uid TEXT NOT NULL, content_version INTEGER NOT NULL, delete_archive INTEGER NOT NULL DEFAULT 0, resume_requested INTEGER NOT NULL DEFAULT 0, operation_phase TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL DEFAULT 8, available_at TEXT NOT NULL, lease_token_digest TEXT NULL, lease_expires_at TEXT NULL, last_error TEXT NULL, source_device TEXT NULL, source_inode TEXT NULL, source_size INTEGER NULL, source_sha256 TEXT NULL, archive_object_key TEXT NULL, operation_authorisation_id TEXT NULL, operation_source_missing INTEGER NOT NULL DEFAULT 0, deletion_receipt TEXT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1, UNIQUE(recording_uid, content_version))",
                 "CREATE INDEX IF NOT EXISTS deletion_jobs_claimable ON deletion_jobs(state, available_at)",
             ];
         }
@@ -232,7 +234,7 @@ final class Database {
             "CREATE INDEX IF NOT EXISTS transfer_jobs_claimable ON transfer_jobs(state, available_at)",
             "CREATE TABLE IF NOT EXISTS transfer_attempts (id BIGSERIAL PRIMARY KEY, transfer_job_id BIGINT NOT NULL, attempt INTEGER NOT NULL, started_at TIMESTAMP NOT NULL, finished_at TIMESTAMP NULL, outcome TEXT NULL, bytes_transferred BIGINT NULL, error_class TEXT NULL)",
             "CREATE TABLE IF NOT EXISTS archive_confirmations (id BIGSERIAL PRIMARY KEY, recording_uid TEXT NOT NULL, content_version INTEGER NOT NULL, source_bytes BIGINT NOT NULL, destination_bytes BIGINT NOT NULL, source_sha256 TEXT NOT NULL, destination_sha256 TEXT NOT NULL, archive_node_identity TEXT NOT NULL, destination_object_key TEXT NOT NULL, durable_commit_receipt TEXT NOT NULL, confirmation_signature TEXT NOT NULL, confirmation_time TIMESTAMP NOT NULL, created_at TIMESTAMP NOT NULL, UNIQUE(recording_uid, content_version))",
-            "CREATE TABLE IF NOT EXISTS deletion_jobs (id BIGSERIAL PRIMARY KEY, recording_uid TEXT NOT NULL, content_version INTEGER NOT NULL, delete_archive BOOLEAN NOT NULL DEFAULT FALSE, resume_requested BOOLEAN NOT NULL DEFAULT FALSE, operation_phase TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL DEFAULT 8, available_at TIMESTAMP NOT NULL, lease_token_digest TEXT NULL, lease_expires_at TIMESTAMP NULL, last_error TEXT NULL, source_device TEXT NULL, source_inode TEXT NULL, source_size BIGINT NULL, source_sha256 TEXT NULL, archive_object_key TEXT NULL, operation_authorisation_id TEXT NULL, deletion_receipt TEXT NULL, created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL, version BIGINT NOT NULL DEFAULT 1, UNIQUE(recording_uid, content_version))",
+            "CREATE TABLE IF NOT EXISTS deletion_jobs (id BIGSERIAL PRIMARY KEY, recording_uid TEXT NOT NULL, content_version INTEGER NOT NULL, delete_archive BOOLEAN NOT NULL DEFAULT FALSE, resume_requested BOOLEAN NOT NULL DEFAULT FALSE, operation_phase TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL DEFAULT 8, available_at TIMESTAMP NOT NULL, lease_token_digest TEXT NULL, lease_expires_at TIMESTAMP NULL, last_error TEXT NULL, source_device TEXT NULL, source_inode TEXT NULL, source_size BIGINT NULL, source_sha256 TEXT NULL, archive_object_key TEXT NULL, operation_authorisation_id TEXT NULL, operation_source_missing BOOLEAN NOT NULL DEFAULT FALSE, deletion_receipt TEXT NULL, created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL, version BIGINT NOT NULL DEFAULT 1, UNIQUE(recording_uid, content_version))",
             "CREATE INDEX IF NOT EXISTS deletion_jobs_claimable ON deletion_jobs(state, available_at)",
         ];
     }

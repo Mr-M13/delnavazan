@@ -278,7 +278,7 @@ final class Repository {
     /** Park pending deletion rows whose recording job is under legal hold outside the claimable set. */
     public function parkHeldDeletions(): int {
         $now = $this->db->now();
-        return $this->db->execute("UPDATE deletion_jobs SET state='held', last_error=?, updated_at=?, version=version+1 WHERE state='pending' AND EXISTS (SELECT 1 FROM recording_jobs j WHERE j.recording_uid=deletion_jobs.recording_uid AND j.content_version=deletion_jobs.content_version AND j.legal_hold_state='active')", ['recording_legal_hold_active', $now]);
+        return $this->db->execute("UPDATE deletion_jobs SET state='held', last_error=?, updated_at=?, version=version+1 WHERE state='pending' AND operation_phase='' AND EXISTS (SELECT 1 FROM recording_jobs j WHERE j.recording_uid=deletion_jobs.recording_uid AND j.content_version=deletion_jobs.content_version AND j.legal_hold_state='active')", ['recording_legal_hold_active', $now]);
     }
 
     public function deletionById(int $id): ?array {

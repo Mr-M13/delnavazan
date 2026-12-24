@@ -45,6 +45,7 @@ final class TestWordPressClient extends WordPressClient {
     public array $deletionPermits = [];
     public bool $holdAfterDeletionAuthorize = false;
     public int $deletionAuthorisationExpiryOffset = 120;
+    public int $deletionAuthorisationCalls = 0;
     public $beforeDeletionAuthorisation = null;
     public function configured(): bool { return $this->online; }
     public function pull(int $limit): array { return $this->commands; }
@@ -66,6 +67,7 @@ final class TestWordPressClient extends WordPressClient {
     }
     public function health(array $payload): void { if (!$this->online) throw new RuntimeException('wordpress_offline'); $this->health[] = $payload; }
     public function deletionAuthorisation(string $recordingUid, int $contentVersion, string $destinationSha256, bool $deleteArchive = false, int $expectedLegalHoldGeneration = 0, string $expectedLegalHoldState = 'none', string $operation = 'authorize', string $authorisationId = ''): array {
+        $this->deletionAuthorisationCalls++;
         if (is_callable($this->beforeDeletionAuthorisation)) {
             $hook = $this->beforeDeletionAuthorisation;
             $this->beforeDeletionAuthorisation = null;

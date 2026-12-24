@@ -37,13 +37,16 @@ final class RsyncArchiveAdapter implements ArchivePort {
         if (!$identity['mounted']) throw new \RuntimeException('archive_mount_absent');
         $sourceBytes = @filesize($sourcePath);
         if (!is_int($sourceBytes) || $sourceBytes < 1) throw new \RuntimeException('archive_source_unreadable');
+        // Create the transfer directories before probing so a fresh recording path is not
+        // mistaken for an inaccessible/missing parent during absence verification.
+        $this->helper(['op' => 'mkdir', 'path' => dirname($temporaryKey)]);
+        $this->helper(['op' => 'mkdir', 'path' => dirname($objectKey)]);
         $probe = $this->helper(['op' => 'probe', 'path' => $objectKey]);
-        if (($probe['exists'] ?? false) === true) {
+        if (!array_key_exists('exists', $probe) || !is_bool($probe['exists'])) throw new \RuntimeException('archive_probe_invalid');
+        if ($probe['exists'] === true) {
             if (!hash_equals($expectedSha256, (string) $probe['sha256']) || (int) $probe['bytes'] !== $sourceBytes) throw new \RuntimeException('archive_destination_conflict');
             return ['idempotent' => true, 'bytes' => (int) $probe['bytes'], 'sha256' => (string) $probe['sha256'], 'receipt' => 'existing', 'temp_key' => $temporaryKey];
         }
-        $this->helper(['op' => 'mkdir', 'path' => dirname($temporaryKey)]);
-        $this->helper(['op' => 'mkdir', 'path' => dirname($objectKey)]);
         $rsync = (string) $this->config->get('archive_rsync_binary');
         $command = escapeshellarg($rsync) . ' --archive --partial --append-verify --inplace --timeout=180 --chmod=Dg+rx,Fg+r --rsh ' . escapeshellarg($this->sshCommand()) . ' ' . escapeshellarg($sourcePath) . ' ' . escapeshellarg($this->sshTarget() . ':' . $temporaryKey);
         $this->run($command, 'archive_transfer_failed');
@@ -66,11 +69,14 @@ final class RsyncArchiveAdapter implements ArchivePort {
         return $probe['exists'];
     }
 
-    public function delete(string $objectKey, int $deadline = 0): array {
+    public function delete(string $objectKey, int $deadline = 0, string $expectedSha256 = '', int $expectedBytes = 0, string $expectedIdentity = ''): array {
         if ($deadline < 1) throw new \RuntimeException('archive_deadline_invalid');
-        $result = $this->helper(['op' => 'delete', 'path' => $objectKey, 'deadline' => $deadline]);
+        $expectedSha256 = strtolower($expectedSha256);
+        if (preg_match('/^[a-f0-9]{64}$/D', $expectedSha256) !== 1 || $expectedBytes < 1 || $expectedIdentity === '') throw new \RuntimeException('archive_delete_identity_required');
+        $result = $this->helper(['op' => 'delete', 'path' => $objectKey, 'deadline' => $deadline, 'sha256' => $expectedSha256, 'bytes' => $expectedBytes, 'receipt' => $expectedIdentity]);
         if (($result['ok'] ?? false) !== true) throw new \RuntimeException('archive_deletion_failed');
-        return ['deleted' => true, 'receipt' => (string) ($result['receipt'] ?? '')];
+        if (!hash_equals($expectedIdentity, (string) ($result['receipt'] ?? ''))) throw new \RuntimeException('archive_object_identity_mismatch');
+        return ['deleted' => true, 'receipt' => (string) $result['receipt']];
     }
 
     private function helper(array $payload): array {

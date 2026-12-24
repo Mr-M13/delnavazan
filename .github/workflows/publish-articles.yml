@@ -28,9 +28,13 @@ name: Publish articles
 #
 # It cannot create a post, change a slug, change a post status, delete anything,
 # deploy, migrate, purge or read a credential other than the three documented
-# production SSH secrets, which are read from the protected environment, never
-# printed, and fail the job closed when missing. Restore from a pre-image is an
-# operator action (the pre-image files live in the host backup directory).
+# production SSH secrets plus the protected mutation attestation secret, which
+# are read from the protected environment, never printed, and fail the job closed
+# when missing. It verifies the live deployed build matches the exact main SHA,
+# validates the protected mutation attestation token, and in publish mode takes a
+# verified full database export before any write in addition to per-article
+# pre-images. Restore from a pre-image is an operator action (the pre-image files
+# live in the host backup directory).
 
 on:
   workflow_dispatch:
@@ -249,6 +253,36 @@ jobs:
             exit 1
           }
           printf 'HOST_FILE=publish-articles-host.php bytes=%s\n' "$local_bytes"
+
+      - name: Verify deployed build, attestation and take pre-mutation database export
+        shell: bash
+        env:
+          PRODUCTION_SSH_USER: ${{ secrets.PRODUCTION_SSH_USER }}
+          DZN_MUTATION_ATTESTATION: ${{ secrets.PURGE_ATTESTATION_TOKEN }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -Eeuo pipefail
+          [[ -n "$PRODUCTION_SSH_USER" ]] || { echo 'Production SSH user is not configured.' >&2; exit 1; }
+          [[ "$PRODUCTION_SSH_USER" =~ ^[A-Za-z0-9._-]+$ ]] || { echo 'Production SSH username contains unsupported characters.' >&2; exit 1; }
+          target="${PRODUCTION_SSH_USER}@cp119.hosting-cloud.net"
+          guard_b64="$(base64 < deployment/qa/production-mutation-guard.sh | tr -d '\n')"
+          [[ -n "$guard_b64" ]] || { echo 'Mutation guard transport is empty.' >&2; exit 1; }
+          ssh -T "$target" bash -s -- "$COMMIT_SHA" "$MODE" "$DZN_MUTATION_ATTESTATION" "$guard_b64" <<'REMOTE'
+          set -Eeuo pipefail
+          sha="$1"; mode="$2"; attestation="$3"; guard_b64="$4"
+          root="$HOME/domains/delnavazan.com/public_html"
+          tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+          printf '%s' "$guard_b64" | base64 -d > "$tmp/guard.sh"
+          source "$tmp/guard.sh"
+          dzn_mutation_verify_build "$root" "$sha"
+          dzn_mutation_verify_attestation "$attestation"
+          if [[ "$mode" == 'publish' ]]; then
+            dzn_mutation_export_database "$root" "$HOME/backups/publish-articles" 'publish-articles'
+          else
+            printf 'MUTATION_BACKUP skipped dry_run\n' >&2
+          fi
+          REMOTE
 
       - name: Run the host processor (locate, and dry-run or publish)
         shell: bash

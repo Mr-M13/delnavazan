@@ -86,6 +86,7 @@ jobs:
         shell: bash
         env:
           PRODUCTION_SSH_USER: ${{ secrets.PRODUCTION_SSH_USER }}
+          DZN_MUTATION_ATTESTATION: ${{ secrets.PURGE_ATTESTATION_TOKEN }}
           COMMIT_SHA: ${{ inputs.commit_sha }}
           JOB_ID: ${{ inputs.job_id }}
           CONFIRM: ${{ inputs.confirm }}

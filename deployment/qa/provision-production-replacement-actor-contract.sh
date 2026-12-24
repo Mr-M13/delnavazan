@@ -11,6 +11,10 @@ bash -n "$script" || fail 'provisioning script shell syntax'
 php -l "$payload" >/dev/null || fail 'provisioning PHP syntax'
 grep -Fq 'PROVISION' "$script" || fail 'provisioning requires explicit confirmation'
 grep -Fq 'SHA_RE' "$script" || fail 'provisioning requires an exact main SHA'
+for needle in 'DZN_MUTATION_ATTESTATION' 'production-mutation-guard.sh' 'dzn_mutation_verify_build' 'dzn_mutation_verify_attestation' 'dzn_mutation_export_database'; do
+  grep -Fq "$needle" "$script" || fail "provisioning script missing mutation guard boundary $needle"
+done
+grep -Fq 'DZN_MUTATION_ATTESTATION: ${{ secrets.PURGE_ATTESTATION_TOKEN }}' "$workflow" || fail 'provisioning workflow must bind the protected mutation attestation secret'
 grep -Fq 'base64' "$script" || fail 'provisioning payload transport missing'
 grep -Fq 'eval(base64_decode' "$script" || fail 'provisioning payload evaluation missing'
 for needle in 'dzn_replacement_system_user_id' 'dzn_reschedule_system_user_id' 'dzn_manage_canonical_lessons' 'dzn_manage_canonical_lesson_schedules' 'manage_options' 'dzn_manage_provider_integrations'; do

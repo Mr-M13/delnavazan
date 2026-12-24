@@ -832,6 +832,9 @@ jobs:
           bash deployment/qa/install-host-tooling-contract.sh
           bash -n deployment/notifications/meta-whatsapp-template-create-contract.sh
           bash deployment/notifications/meta-whatsapp-template-create-contract.sh
+          bash -n deployment/qa/production-mutation-guard.sh
+          bash -n deployment/qa/production-workflow-safety-contract.sh
+          bash deployment/qa/production-workflow-safety-contract.sh
           bash -n deployment/qa/publish-articles-contract.sh
           bash deployment/qa/publish-articles-contract.sh
 

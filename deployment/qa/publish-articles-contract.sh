@@ -149,15 +149,20 @@ pass 'the exact PUBLISH_ARTICLES confirm token is required and re-checked'
 need "$workflow" 'PRODUCTION_SSH_USER'
 need "$workflow" 'PRODUCTION_SSH_PRIVATE_KEY: ${{ secrets.PRODUCTION_SSH_PRIVATE_KEY }}'
 need "$workflow" 'PRODUCTION_KNOWN_HOSTS: ${{ secrets.PRODUCTION_KNOWN_HOSTS }}'
+need "$workflow" 'DZN_MUTATION_ATTESTATION: ${{ secrets.PURGE_ATTESTATION_TOKEN }}'
+need "$workflow" 'deployment/qa/production-mutation-guard.sh'
+need "$workflow" 'dzn_mutation_verify_build "$root" "$sha"'
+need "$workflow" 'dzn_mutation_verify_attestation "$attestation"'
+need "$workflow" 'dzn_mutation_export_database "$root" "$HOME/backups/publish-articles"'
 need "$workflow" 'Known-hosts secret must pin cp119.hosting-cloud.net'
 need "$workflow" 'cp119.hosting-cloud.net'
 need "$workflow" 'BatchMode yes'
 need "$workflow" '::add-mask::'
 secrets_used="$(grep -o 'secrets\.[A-Za-z0-9_]*' "$workflow" | sed 's/^secrets\.//' | LC_ALL=C sort -u || true)"
-expected_secrets="$(printf '%s\n' PRODUCTION_KNOWN_HOSTS PRODUCTION_SSH_PRIVATE_KEY PRODUCTION_SSH_USER | LC_ALL=C sort -u)"
+expected_secrets="$(printf '%s\n' PRODUCTION_KNOWN_HOSTS PRODUCTION_SSH_PRIVATE_KEY PRODUCTION_SSH_USER PURGE_ATTESTATION_TOKEN | LC_ALL=C sort -u)"
 [[ "$secrets_used" == "$expected_secrets" ]] \
-  || fail "the workflow must reference exactly the three documented production SSH secrets; found: $(printf '%s ' $secrets_used)"
-pass 'only the three documented SSH secrets are reachable, pinned, masked and never printed'
+  || fail "the workflow must reference exactly the three documented production SSH secrets plus the protected mutation attestation secret; found: $(printf '%s ' $secrets_used)"
+pass 'only the documented SSH secrets and protected mutation attestation secret are reachable, pinned, masked and never printed'
 
 # ------------------------------------------------ update-by-slug only, never --
 # The workflow and the host processor may update the content and SEO meta of an

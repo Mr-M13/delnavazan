@@ -294,14 +294,18 @@ application-code change.
   governance changes under §1.1.
 - **Temporary reviewer substitution (Administrator authorisation 2026-12-24):** while the primary
   GPT-6.2 Sol reviewer is unavailable because of its weekly usage limit, the Academy Administrator
-  authorised a separate fresh OpenCode session running the strongest available DeepSeek reasoning
-  model (`deepseek/deepseek-v4-pro#max`) as the temporary independent reviewer. Project agent
+  authorised a separate fresh OpenCode session as the temporary independent reviewer. By subsequent
+  Administrator instruction on 2026-12-24, all temporary reviews from that point until ChatGPT
+  becomes available must use **DeepSeek V4.1 Flash 1214 max (`deepseek/deepseek-flash#max`) only**;
+  earlier temporary `deepseek-v4-pro#max` verdicts remain recorded as temporary substitution.
+  Project agent
   `deepseek-reviewer` (`.opencode/agents/deepseek-reviewer.md`, `mode: all`) implements the same deny-by-default
   read-only permissions, preflight/evidence requirements, review dimensions and response format as
   `reviewer`; root `opencode.jsonc` approves delegation to it. Temporary verdicts must be recorded
-  explicitly as **DeepSeek independent-session review (temporary substitution)**, never as GPT-6.2
-  Sol approvals, and this authorisation does not waive findings, testing requirements, production
-  safeguards or programme acceptance criteria. The primary `reviewer` configuration and GPT-6.2
+  explicitly as **DeepSeek independent-session review (temporary substitution)** with the exact
+  model used, never as GPT-6.2 Sol approvals, and this authorisation does not waive findings,
+  testing requirements, production safeguards or programme acceptance criteria. The primary
+  `reviewer` configuration and GPT-6.2
   model remain unchanged and are primary again as soon as access returns; at that point conduct a
   consolidated cross-model review of high-risk changes and material decisions made during the
   temporary substitution, reusing existing evidence and resolving any substantive discrepancies.

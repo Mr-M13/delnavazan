@@ -208,6 +208,7 @@ dzn_ra_assert($replay['idempotent'] === true && $replay['recording_id'] === $fir
 dzn_ra_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recordings WHERE lesson_id=%d", $lessonNoTeacher['lesson_id'])) === 1, 'duplicate request must not append a recording');
 
 // Command completion acknowledges durable execution by command identity, matching the recorder Worker.
+$uid = (string) $recording->uid;
 $startKey = (string) $wpdb->get_var($wpdb->prepare("SELECT idempotency_key FROM {$p}recording_commands WHERE recording_id=%d AND command_type='start' LIMIT 1", $first['recording_id']));
 $claimedStart = (new RecordingControlPlane())->claimCommands(10);
 $leasedStart = false;

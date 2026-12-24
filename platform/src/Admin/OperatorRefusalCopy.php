@@ -188,6 +188,8 @@ final class OperatorRefusalCopy {
         'stale_notification_rule_delivery'             => 'The delivery record changed while it was being updated. The dispatcher will retry it.',
         'stale_notification_rule_event'                => 'The event record changed while it was being processed. The dispatcher will retry it.',
         'unknown_notification_event'                   => 'That event is not in the notification event registry. Choose an event from the registry viewer.',
+        'notification_event_publisher_missing'         => 'This event has no rule-engine publisher yet, so cutover is disabled and the legacy producer (where present) stays in control.',
+        'notification_rule_active_required'            => 'Create and activate at least one rule for this event before cutting it over to the rule engine.',
         'archive_key_invalid' => 'The recording archive key is not valid. Check the recording processing details and retry.',
         'archive_key_outside_instrument_root' => 'The recording archive path is outside the instrument folder. Check the archive root and retry.',
         'archive_lesson_number_invalid' => 'The lesson number is missing from the recording archive. Complete the lesson details first.',

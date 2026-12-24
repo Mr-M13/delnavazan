@@ -463,9 +463,9 @@ function deliveriesFor(string $eventKey, ?int $ruleId = null): array {
 
 // 2.1 Happy path: immediate email dispatch.
 $eng = engine();
-NotificationRuleCutoverService::set('booking.confirmed.student', true, 1, 'test');
 $rid = $eng->createRule(ruleInput('booking.confirmed.student', array('name' => 'Confirmed follow-up')), 1);
 check('engine: rule created', $rid > 0);
+NotificationRuleCutoverService::set('booking.confirmed.student', true, 1, 'test');
 publish('booking.confirmed.student', array('student_id' => 7, 'name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'when' => '2026-12-21 10:00', 'portal_url' => home_url('/student-portal/')), 'confirmed:1');
 $processed = $eng->processPendingEvents(50);
 check('engine: event processed', $processed === 1);
@@ -485,24 +485,24 @@ check('engine: email sent to student', count($GLOBALS['dzn_wp_mail_calls']) === 
 
 // 2.2 Disabled rule does not dispatch.
 $eng = engine();
-NotificationRuleCutoverService::set('post_intro.invitation.student', true, 1, 'test');
 $rid = $eng->createRule(ruleInput('post_intro.invitation.student', array('state' => 'draft')), 1);
 publish('post_intro.invitation.student', array('student_id' => 7, 'name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'portal_url' => home_url('/student-portal/')), 'invitation:draft:1');
 $eng->processPendingEvents(50);
 check('engine: draft rule created no delivery', count(deliveriesFor('post_intro.invitation.student', $rid)) === 0);
 $eng->setState($rid, 'active', 1);
+NotificationRuleCutoverService::set('post_intro.invitation.student', true, 1, 'test');
 publish('post_intro.invitation.student', array('student_id' => 7, 'name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'portal_url' => home_url('/student-portal/')), 'invitation:active:1');
 $eng->processPendingEvents(50);
 check('engine: activated rule dispatches', count(deliveriesFor('post_intro.invitation.student', $rid)) === 1);
 
 // 2.3 Acceptance 1+2: unpaid enrolment delayed follow-up, suppressed by payment.
 $eng = engine();
-NotificationRuleCutoverService::set('post_intro.invitation.student', true, 1, 'test');
 $rid = $eng->createRule(ruleInput('post_intro.invitation.student', array(
     'name' => 'Unpaid follow-up',
     'condition_tree' => array('op' => 'all', 'groups' => array(array('op' => 'all', 'conditions' => array(array('field' => 'payment_state', 'operator' => 'not_exists'))))),
     'schedule' => array('mode' => 'delayed', 'seconds' => 3600),
 )), 1);
+NotificationRuleCutoverService::set('post_intro.invitation.student', true, 1, 'test');
 publish('post_intro.invitation.student', array('student_id' => 7, 'name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'portal_url' => home_url('/student-portal/')), 'invitation:unpaid:1');
 $eng->processPendingEvents(50);
 $rows = deliveriesFor('post_intro.invitation.student', $rid);
@@ -520,11 +520,10 @@ check('accept 2: payment suppressed the follow-up', count($rows) === 1 && (strin
 
 // 2.4 Acceptance 3: reschedule recalculates pending reminder.
 $eng = engine();
-NotificationRuleCutoverService::set('lesson.reminder.student', true, 1, 'test');
-NotificationRuleCutoverService::set('lesson.rescheduled', true, 1, 'test');
 $rid = $eng->createRule(ruleInput('lesson.reminder.student', array(
     'schedule' => array('mode' => 'reference', 'reference_field' => 'start_at', 'offset_seconds' => -86400),
 )), 1);
+NotificationRuleCutoverService::set('lesson.reminder.student', true, 1, 'test');
 publish('lesson.reminder.student', array('student_id' => 7, 'lesson_id' => 42, 'start_at' => '2026-12-20 10:00:00', 'name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'when' => '2026-12-20 10:00', 'portal_url' => home_url('/student-portal/'), 'absence_url' => home_url('/student-portal/')), 'reminder:42');
 $eng->processPendingEvents(50);
 $rows = deliveriesFor('lesson.reminder.student', $rid);
@@ -536,11 +535,10 @@ check('accept 3b: reminder recalculated to new T-24h', count($rows) === 1 && (st
 
 // 2.5 Acceptance 4: lesson cancellation invalidates pending reminders.
 $eng = engine();
-NotificationRuleCutoverService::set('lesson.reminder.student', true, 1, 'test');
-NotificationRuleCutoverService::set('lesson.cancelled.student', true, 1, 'test');
 $rid = $eng->createRule(ruleInput('lesson.reminder.student', array(
     'schedule' => array('mode' => 'reference', 'reference_field' => 'start_at', 'offset_seconds' => -86400),
 )), 1);
+NotificationRuleCutoverService::set('lesson.reminder.student', true, 1, 'test');
 publish('lesson.reminder.student', array('student_id' => 7, 'lesson_id' => 42, 'start_at' => '2026-12-20 10:00:00', 'name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'when' => '2026-12-20 10:00', 'portal_url' => home_url('/student-portal/'), 'absence_url' => home_url('/student-portal/')), 'reminder:c:42');
 $eng->processPendingEvents(50);
 publish('lesson.cancelled.student', array('student_id' => 7, 'lesson_id' => 42, 'course' => 'Tar'), 'cancel:42');
@@ -550,8 +548,8 @@ check('accept 4: cancellation invalidated reminder', count($rows) === 1 && (stri
 
 // 2.6 Acceptance 5: duplicate publication does not duplicate delivery.
 $eng = engine();
-NotificationRuleCutoverService::set('booking.confirmed.student', true, 1, 'test');
 $rid = $eng->createRule(ruleInput('booking.confirmed.student'), 1);
+NotificationRuleCutoverService::set('booking.confirmed.student', true, 1, 'test');
 $first = publish('booking.confirmed.student', array('student_id' => 7, 'name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'when' => '2026-12-21 10:00', 'portal_url' => home_url('/student-portal/')), 'dup:1');
 $second = publish('booking.confirmed.student', array('student_id' => 7, 'name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'when' => '2026-12-21 10:00', 'portal_url' => home_url('/student-portal/')), 'dup:1');
 check('accept 5a: duplicate publish is a no-op', $first > 0 && $second === 0);
@@ -567,8 +565,8 @@ check('accept 7b: allowlisted WhatsApp mapping validates', $ok['ok']);
 
 // 2.8 Acceptance 8: failed delivery retried safely.
 $eng = engine();
-NotificationRuleCutoverService::set('booking.confirmed.student', true, 1, 'test');
 $rid = $eng->createRule(ruleInput('booking.confirmed.student'), 1);
+NotificationRuleCutoverService::set('booking.confirmed.student', true, 1, 'test');
 publish('booking.confirmed.student', array('student_id' => 7, 'name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'when' => '2026-12-21 10:00', 'portal_url' => home_url('/student-portal/')), 'retry:1');
 $eng->processPendingEvents(50);
 $GLOBALS['dzn_wp_mail_result'] = false;
@@ -587,8 +585,8 @@ $GLOBALS['dzn_wp_mail_result'] = true;
 
 // 2.9 Acceptance 9: rollback restores the previous rule.
 $eng = engine();
-NotificationRuleCutoverService::set('booking.confirmed.student', true, 1, 'test');
 $rid = $eng->createRule(ruleInput('booking.confirmed.student', array('name' => 'Original', 'schedule' => array('mode' => 'immediate'))), 1);
+NotificationRuleCutoverService::set('booking.confirmed.student', true, 1, 'test');
 $v2 = $eng->updateRule($rid, ruleInput('booking.confirmed.student', array('name' => 'Changed', 'schedule' => array('mode' => 'delayed', 'seconds' => 600))), 1);
 $def = (new NotificationRuleRepository())->definition($rid);
 $active = (new NotificationRuleRepository())->version((int) $def->active_version_id);
@@ -616,8 +614,8 @@ check('accept 10d: seeding is idempotent', $secondSeed === 0);
 
 // 2.11 Suppression guard at claim time.
 $eng = engine();
-NotificationRuleCutoverService::set('lesson.reminder.student', true, 1, 'test');
 $rid = $eng->createRule(ruleInput('lesson.reminder.student', array('schedule' => array('mode' => 'immediate'))), 1);
+NotificationRuleCutoverService::set('lesson.reminder.student', true, 1, 'test');
 publish('lesson.reminder.student', array('student_id' => 7, 'lesson_id' => 9, 'start_at' => gmdate('Y-m-d H:i:s'), 'name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'when' => 'x', 'portal_url' => home_url('/student-portal/'), 'absence_url' => home_url('/student-portal/')), 'optout:1');
 $eng->processPendingEvents(50);
 $digest = hash_hmac('sha256', 'recipient:student:7', wp_salt('dzn_notification'));
@@ -651,8 +649,8 @@ check('engine: cutover-on event creates delivery', count(deliveriesFor('booking.
 
 // 2.14 Deactivating a rule cancels its pending deliveries.
 $eng = engine();
-NotificationRuleCutoverService::set('post_intro.invitation.student', true, 1, 'test');
 $rid = $eng->createRule(ruleInput('post_intro.invitation.student', array('schedule' => array('mode' => 'delayed', 'seconds' => 7200))), 1);
+NotificationRuleCutoverService::set('post_intro.invitation.student', true, 1, 'test');
 publish('post_intro.invitation.student', array('student_id' => 7, 'name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'portal_url' => home_url('/student-portal/')), 'deactivate:1');
 $eng->processPendingEvents(50);
 $eng->setState($rid, 'inactive', 1);
@@ -691,8 +689,8 @@ $waAdapter = new \Delnavazan\Platform\Integrations\MetaWhatsAppAdapter(new \Deln
 check('ORP-NOT-002: WhatsApp adapter constructs with settings authority', $waAdapter instanceof \Delnavazan\Platform\Integrations\MetaWhatsAppAdapter);
 
 $eng = engine();
-NotificationRuleCutoverService::set('booking.confirmed.student', true, 1, 'test');
 $ridBridge = $eng->createRule(ruleInput('booking.confirmed.student', array('name' => 'ORP-NOT-002 confirmed bridge', 'channels' => array('email'))), 1);
+NotificationRuleCutoverService::set('booking.confirmed.student', true, 1, 'test');
 $eng->processPendingEvents(200);
 $bridgeRows = deliveriesFor('booking.confirmed.student', $ridBridge);
 check('ORP-NOT-002: engine creates one delivery for the actual student', count($bridgeRows) === 1 && (int) $bridgeRows[0]->recipient_id === 7 && (string) $bridgeRows[0]->recipient_kind === 'student');
@@ -732,7 +730,85 @@ $waAttempt = count($waRows) === 1
     : null;
 check('ORP-NOT-002: WhatsApp construction reaches configuration refusal without handoff_error', is_object($waAttempt) && str_contains((string) $waAttempt->outcome_code, 'send_refused') && !str_contains((string) $waAttempt->outcome_code, 'handoff_error'));
 
-/* ============================== 4. Verdict ============================== */
+/* ============================== 4. Cutover coverage and preconditions (ORP-NOT-001) ============================== */
+
+$registryKeys = NotificationEventRegistry::keys();
+$publisherEvents = NotificationRuleCutoverService::publisherEvents();
+$guardEvents = NotificationRuleCutoverService::legacyGuardEvents();
+check('cutover: publisher coverage lists only registered events', count($publisherEvents) === 17 && array_diff($publisherEvents, $registryKeys) === array());
+check('cutover: guard coverage lists only registered events', count($guardEvents) === 21 && array_diff($guardEvents, $registryKeys) === array());
+
+// Source check: every declared publisher event has a publisher call site and every declared guard event has a legacyGuard call site.
+$rootDir = dirname(__DIR__, 2);
+$publisherSources = array();
+$guardSources = array();
+$iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($rootDir . '/platform/src', FilesystemIterator::SKIP_DOTS));
+foreach ($iterator as $file) {
+    if (!$file->isFile() || strtolower($file->getExtension()) !== 'php') continue;
+    $source = (string) file_get_contents($file->getPathname());
+    if (str_contains($source, 'NotificationRuleEventPublisher::dispatch')) $publisherSources[$file->getPathname()] = $source;
+    if (str_contains($source, 'legacyGuard(')) $guardSources[$file->getPathname()] = $source;
+}
+$publisherMisses = array();
+foreach ($publisherEvents as $eventKey) {
+    $found = false;
+    foreach ($publisherSources as $source) {
+        if (str_contains($source, "'" . $eventKey . "'")) { $found = true; break; }
+        if ($eventKey === 'renewal.guarantee_deadline_approaching.student' && str_contains($source, 'RENEWAL_GUARANTEE_DEADLINE_EVENT')) $found = true;
+        if ($eventKey === 'renewal.manual_payment_required.student' && str_contains($source, 'RENEWAL_MANUAL_PAYMENT_REQUIRED_EVENT')) $found = true;
+    }
+    if (!$found) $publisherMisses[] = $eventKey;
+}
+check('cutover: publisher coverage matches source publisher call sites', $publisherMisses === array());
+$guardMisses = array();
+foreach ($guardEvents as $eventKey) {
+    $found = false;
+    foreach ($guardSources as $source) {
+        if (str_contains($source, "'" . $eventKey . "'")) { $found = true; break; }
+        if ($eventKey === 'booking.confirmed.student' && str_contains($source, 'legacyGuard(self::eventKeyFor(\$row))') && str_contains($source, "'booking.'.\$kind.'.student'")) { $found = true; break; }
+    }
+    if (!$found) $guardMisses[] = $eventKey;
+}
+check('cutover: guard coverage matches source legacyGuard call sites', $guardMisses === array());
+$guardOnly = array_values(array_diff($guardEvents, $publisherEvents));
+sort($guardOnly);
+check('cutover: guard-only events are explicitly blocked from cutover', $guardOnly === array(
+    'attendance.absence_reported.admin',
+    'attendance.absence_reported.teacher',
+    'booking.intro_reminder.student',
+    'booking.new.teacher',
+    'booking.submitted.admin',
+    'post_intro.term_payment.teacher',
+));
+
+update_option('dzn_notification_rule_cutover', array());
+$missingPublisherRefused = false;
+try { NotificationRuleCutoverService::set('booking.new.teacher', true, 1, 'test'); }
+catch (\RuntimeException $error) { $missingPublisherRefused = $error->getMessage() === 'notification_event_publisher_missing'; }
+check('cutover: guard-only event without publisher cannot be enabled', $missingPublisherRefused && !NotificationRuleCutoverService::engineOwns('booking.new.teacher') && !isset(NotificationRuleCutoverService::map()['booking.new.teacher']));
+
+$activeRuleRequired = false;
+try { NotificationRuleCutoverService::set('booking.cancelled.teacher', true, 1, 'test'); }
+catch (\RuntimeException $error) { $activeRuleRequired = $error->getMessage() === 'notification_rule_active_required'; }
+check('cutover: publisher event without active rule cannot be enabled', $activeRuleRequired && !NotificationRuleCutoverService::engineOwns('booking.cancelled.teacher'));
+
+$eng = engine();
+$ridCancel = $eng->createRule(ruleInput('booking.cancelled.teacher', array('name' => 'ORP-NOT-001 cutover rule', 'channels' => array('email'), 'recipients' => array('teacher'))), 1);
+NotificationRuleCutoverService::set('booking.cancelled.teacher', true, 1, 'test');
+check('cutover: publisher event with active rule can be enabled', NotificationRuleCutoverService::engineOwns('booking.cancelled.teacher'));
+$eng->setState($ridCancel, 'inactive', 1);
+check('cutover: deactivated active rule disables effective engine ownership', !NotificationRuleCutoverService::engineOwns('booking.cancelled.teacher'));
+$eng->setState($ridCancel, 'active', 1);
+check('cutover: reactivated rule restores engine ownership', NotificationRuleCutoverService::engineOwns('booking.cancelled.teacher'));
+NotificationRuleCutoverService::set('booking.cancelled.teacher', false, 1, 'rollback');
+check('cutover: returning to legacy always allowed', !NotificationRuleCutoverService::engineOwns('booking.cancelled.teacher'));
+
+update_option('dzn_notification_rule_cutover', array('booking.new.teacher' => true));
+check('cutover: stale flag on guard-only event is ignored and legacy stays in control', !NotificationRuleCutoverService::engineOwns('booking.new.teacher'));
+NotificationRuleCutoverService::set('booking.new.teacher', false, 1, 'clear stale');
+check('cutover: stale flag on guard-only event can be cleared', !isset(NotificationRuleCutoverService::map()['booking.new.teacher']) || empty(NotificationRuleCutoverService::map()['booking.new.teacher']));
+
+/* ============================== 5. Verdict ============================== */
 
 fwrite(STDOUT, "checks={$GLOBALS['dzn_checks']} failures=" . count($GLOBALS['dzn_failures']) . "\n");
 if ($GLOBALS['dzn_failures'] !== array()) {

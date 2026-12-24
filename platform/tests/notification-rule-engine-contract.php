@@ -90,7 +90,13 @@ check('deliveries: suppression guard at claim time', contains($engine, 'Notifica
 // 5. Cutover and legacy guards: single delivery path per event.
 check('cutover: option is the single authority switch', contains($cutover, 'dzn_notification_rule_cutover'));
 check('cutover: legacyGuard maps to engineOwns', contains($cutover, 'function legacyGuard') && contains($cutover, 'engineOwns'));
+check('cutover: publisher/guard coverage maps are explicit', contains($cutover, 'PUBLISHER_EVENTS') && contains($cutover, 'LEGACY_GUARD_EVENTS') && contains($cutover, 'function hasPublisher') && contains($cutover, 'function hasLegacyGuard'));
+check('cutover: enable requires publisher and active rule', contains($cutover, "notification_event_publisher_missing") && contains($cutover, "notification_rule_active_required") && contains($cutover, 'activeForEvent') && contains($cutover, 'hasActiveRule'));
+check('cutover: engine ownership ignores events without publisher or active rule', contains($cutover, 'if (!self::hasPublisher($eventKey)) return false;') && contains($cutover, 'return self::hasActiveRule($eventKey);'));
 check('engine: claims are gated by cutover', contains($engine, 'cutover_disabled'));
+check('admin: cutover preserves dotted event keys', contains($admin, 'function rawEventKey') && contains($admin, 'function registryEventKey') && contains($admin, "rawEventKey(\$_POST['event_key']") && !contains($admin, "sanitize_key(wp_unslash((string) (\$_POST['event_key']"));
+check('admin: cutover panel exposes publisher, guard and active-rule preconditions', contains($admin, 'NotificationRuleCutoverService::hasPublisher($eventKey)') && contains($admin, 'NotificationRuleCutoverService::hasLegacyGuard($eventKey)') && contains($admin, "active rule(s)") && contains($admin, 'Cutover unavailable') && contains($admin, 'stale engine flag ignored'));
+check('admin: new cutover refusal codes have operator sentences', contains(sourceOf($root . '/platform/src/Admin/OperatorRefusalCopy.php'), "'notification_event_publisher_missing'") && contains(sourceOf($root . '/platform/src/Admin/OperatorRefusalCopy.php'), "'notification_rule_active_required'"));
 $bookingWorker = sourceOf($root . '/platform/src/Integrations/BookingStudentNotificationWorker.php');
 check('legacy worker: guarded with engine_cutover cancellation', contains($bookingWorker, 'engine_cutover'));
 $lessonLifecycle = sourceOf($root . '/platform/src/Core/Application/LessonLifecycleNotificationService.php');

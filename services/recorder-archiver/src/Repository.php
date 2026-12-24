@@ -256,12 +256,10 @@ final class Repository {
                     $fields['last_error'] = null;
                     $fields['lease_token_digest'] = null;
                     $fields['lease_expires_at'] = null;
-                    $fields['operation_phase'] = '';
-                    $fields['source_device'] = null;
-                    $fields['source_inode'] = null;
-                    $fields['source_size'] = null;
-                    $fields['source_sha256'] = null;
-                    $fields['archive_object_key'] = null;
+                    // Source cleanup is already complete; reuse the prepared archive path so a
+                    // failed archive-delete finalization remains crash-recoverable.
+                    $fields['operation_phase'] = 'source_deleted';
+                    $fields['operation_authorisation_id'] = null;
                     $fields['resume_requested'] = false;
                 } else {
                     return (array) $existing;

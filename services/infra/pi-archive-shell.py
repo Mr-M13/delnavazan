@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import shlex
+import stat
 import sys
 import time
 
@@ -89,8 +90,25 @@ def perform(payload: dict) -> dict:
     if op == "probe":
         identity()
         path = safe(payload["path"])
-        if not os.path.exists(path):
+        try:
+            st = os.lstat(path)
+        except FileNotFoundError:
+            parent = os.path.dirname(path)
+            try:
+                pst = os.stat(parent)
+            except FileNotFoundError:
+                raise ValueError("archive_parent_missing")
+            except OSError:
+                raise ValueError("archive_probe_unavailable")
+            if not stat.S_ISDIR(pst.st_mode):
+                raise ValueError("archive_parent_invalid")
+            if not os.access(parent, os.R_OK | os.X_OK):
+                raise ValueError("archive_probe_unavailable")
             return {"exists": False}
+        except OSError:
+            raise ValueError("archive_probe_unavailable")
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+            raise ValueError("archive_probe_invalid")
         size, sha = digest(path)
         return {"exists": True, "bytes": size, "sha256": sha}
     if op == "commit":
@@ -122,8 +140,13 @@ def perform(payload: dict) -> dict:
     if op == "delete":
         identity()
         path = safe(payload["path"])
+        deadline = payload.get("deadline")
+        if not isinstance(deadline, int) or deadline < 1:
+            raise ValueError("archive_deadline_invalid")
         if os.path.islink(path) or not os.path.isfile(path):
             raise ValueError("archive_file_missing")
+        if time.time() > deadline:
+            raise ValueError("archive_deletion_deadline_expired")
         old = receipt(path)
         os.unlink(path)
         fsync_dir(os.path.dirname(path))

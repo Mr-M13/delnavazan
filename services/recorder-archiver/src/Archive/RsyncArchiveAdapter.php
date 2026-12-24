@@ -62,11 +62,14 @@ final class RsyncArchiveAdapter implements ArchivePort {
         $configured = (string) $this->config->get('archive_node_identity');
         if ($configured !== '' && !hash_equals($configured, (string) $identity['identity'])) throw new \RuntimeException('archive_identity_mismatch');
         $probe = $this->helper(['op' => 'probe', 'path' => $objectKey]);
-        return ($probe['exists'] ?? false) === true;
+        if (!array_key_exists('exists', $probe) || !is_bool($probe['exists'])) throw new \RuntimeException('archive_probe_invalid');
+        return $probe['exists'];
     }
 
-    public function delete(string $objectKey): array {
-        $result = $this->helper(['op' => 'delete', 'path' => $objectKey]);
+    public function delete(string $objectKey, int $deadline = 0): array {
+        if ($deadline < 1) throw new \RuntimeException('archive_deadline_invalid');
+        $result = $this->helper(['op' => 'delete', 'path' => $objectKey, 'deadline' => $deadline]);
+        if (($result['ok'] ?? false) !== true) throw new \RuntimeException('archive_deletion_failed');
         return ['deleted' => true, 'receipt' => (string) ($result['receipt'] ?? '')];
     }
 

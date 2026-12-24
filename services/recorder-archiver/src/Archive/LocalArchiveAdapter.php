@@ -100,14 +100,25 @@ final class LocalArchiveAdapter implements ArchivePort {
         $configured = (string) $this->config->get('archive_node_identity');
         if ($configured !== '' && !hash_equals($configured, (string) $identity['identity'])) throw new \RuntimeException('archive_identity_mismatch');
         $path = $this->path($objectKey);
-        return is_file($path) && !is_link($path);
+        $parent = dirname($path);
+        clearstatcache(true, $path);
+        $stat = @lstat($path);
+        if ($stat === false) {
+            if (!is_dir($parent)) throw new \RuntimeException('archive_parent_missing');
+            if (!is_readable($parent) || !is_executable($parent)) throw new \RuntimeException('archive_probe_unavailable');
+            return false;
+        }
+        if (is_link($path) || (($stat['mode'] & 0170000) !== 0100000)) throw new \RuntimeException('archive_probe_invalid');
+        return true;
     }
 
-    public function delete(string $objectKey): array {
+    public function delete(string $objectKey, int $deadline = 0): array {
+        if ($deadline < 1) throw new \RuntimeException('archive_deadline_invalid');
         $path = $this->path($objectKey);
         $root = realpath($this->root());
         $real = realpath($path);
         if (!$root || !$real || !str_starts_with($real, $root . DIRECTORY_SEPARATOR) || is_link($path)) throw new \RuntimeException('archive_deletion_path_invalid');
+        if (time() > $deadline) throw new \RuntimeException('archive_deletion_deadline_expired');
         $receipt = $this->receipt($path);
         if (!@unlink($path)) throw new \RuntimeException('archive_deletion_failed');
         $this->fsyncDir(dirname($path));

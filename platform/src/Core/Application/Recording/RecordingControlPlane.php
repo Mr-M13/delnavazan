@@ -20,6 +20,7 @@ final class RecordingControlPlane {
     public const PULL_AUDIENCE='recording-service-command-pull';
     public const DELETION_AUDIENCE='recording-deletion-authorisation';
     public const DELETION_RESPONSE_AUDIENCE='recording-deletion-authorisation-response';
+    public const DELETION_PROTOCOL_VERSION=2;
 
     private RecordingAuthorisationGate $gate;
     private RecordingMediaEvidencePolicy $mediaPolicy;
@@ -446,7 +447,9 @@ final class RecordingControlPlane {
         $destinationSha=strtolower((string)($request['destination_sha256']??''));
         $hasScope=array_key_exists('delete_archive',$request)&&is_bool($request['delete_archive']);
         $deleteArchive=($request['delete_archive']??false)===true;
-        $operation=isset($request['operation'])&&is_string($request['operation'])?$request['operation']:'authorize';
+        $protocolVersion=isset($request['protocol_version'])&&is_int($request['protocol_version'])?$request['protocol_version']:0;
+        $hasOperation=array_key_exists('operation',$request)&&is_string($request['operation']);
+        $operation=$hasOperation?$request['operation']:'';
         $requestedPermit=isset($request['authorisation_id'])&&is_string($request['authorisation_id'])?$request['authorisation_id']:'';
         $holdGeneration=-1;
         if(array_key_exists('legal_hold_generation',$request)){
@@ -455,12 +458,12 @@ final class RecordingControlPlane {
             elseif(is_string($rawGeneration)&&preg_match('/^[0-9]+$/D',$rawGeneration)===1)$holdGeneration=(int)$rawGeneration;
         }
         $expectedHoldState=isset($request['legal_hold_state'])&&is_string($request['legal_hold_state'])?$request['legal_hold_state']:'';
-        $payload=$this->transactional(function() use ($now,$recordingUid,$contentVersion,$destinationSha,$hasScope,$deleteArchive,$operation,$requestedPermit,$holdGeneration,$expectedHoldState):array{
+        $payload=$this->transactional(function() use ($now,$recordingUid,$contentVersion,$destinationSha,$hasScope,$deleteArchive,$operation,$requestedPermit,$holdGeneration,$expectedHoldState,$protocolVersion,$hasOperation):array{
             global $wpdb;$p=$wpdb->prefix.'dzn_';
             $recording=$this->lockRecordingByUid($recordingUid);
             $currentGeneration=$recording?$this->resolveLegalHoldGeneration($recording,$now):-1;
             $reason='authorised';
-            if($operation!=='authorize'&&$operation!=='confirm')$reason='operation_invalid';
+            if($protocolVersion!==self::DELETION_PROTOCOL_VERSION||!$hasOperation||!in_array($operation,array('authorize','confirm'),true))$reason='deletion_protocol_unsupported';
             elseif(!$recording)$reason='recording_not_found';
             elseif((int)$recording->content_version!==$contentVersion)$reason='content_version_mismatch';
             elseif((string)$recording->legal_hold_state==='active')$reason='legal_hold_active';
@@ -542,7 +545,7 @@ final class RecordingControlPlane {
                 $this->appendEvent((int)$recording->id,$contentVersion,$reason==='authorised'?'deletion_authorised':'deletion_refused',(string)$recording->lifecycle_state,(string)$recording->lifecycle_state,$this->eventKey('deletion-auth|'.$recordingUid.'|'.$contentVersion.'|'.$operation.'|'.$reason.'|'.$destinationSha),array('reason'=>$reason,'operation'=>$operation),0,'wordpress',$reason,$now);
             }
             return array('result'=>array(
-                'authorised'=>$reason==='authorised','reason'=>$reason,'operation'=>$operation,'recording_uid'=>$recordingUid,
+                'authorised'=>$reason==='authorised','reason'=>$reason,'protocol_version'=>self::DELETION_PROTOCOL_VERSION,'operation'=>$operation,'recording_uid'=>$recordingUid,
                 'content_version'=>$contentVersion,'destination_sha256'=>$destinationSha,
                 'delete_archive'=>$deleteArchive,'requested_hold_generation'=>$holdGeneration,
                 'legal_hold_state'=>$recording?(string)$recording->legal_hold_state:'unknown',
@@ -607,10 +610,19 @@ final class RecordingControlPlane {
         if(!is_array($evidence))return true;
         $expires=(int)($evidence['operation_expires_at']??0);
         if($expires>0&&$now>$expires)return false;
+        $permit=(string)($evidence['authorisation_id']??'');
+        $scope=(bool)($evidence['delete_archive']??false);
+        if($permit==='')return true;
         $wpdb->last_error='';
-        $completed=$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->prefix}dzn_recording_events WHERE recording_id=%d AND content_version=%d AND event_type='source_deleted' AND id>%d",$recordingId,$contentVersion,(int)$row->id));
+        $receipts=$wpdb->get_results($wpdb->prepare("SELECT evidence_json FROM {$wpdb->prefix}dzn_recording_events WHERE recording_id=%d AND content_version=%d AND event_type='source_deleted' AND id>%d ORDER BY id DESC LIMIT 50",$recordingId,$contentVersion,(int)$row->id));
         if((string)$wpdb->last_error!=='')throw new \RuntimeException('recording_persistence_failed');
-        return (int)$completed===0;
+        foreach((array)$receipts as $receipt){
+            $receiptEvidence=json_decode((string)$receipt->evidence_json,true);
+            if(is_array($receiptEvidence)
+                &&(string)($receiptEvidence['authorisation_id']??'')===$permit
+                &&(bool)($receiptEvidence['archive_deleted']??false)===$scope)return false;
+        }
+        return true;
     }
 
     private function lockRecordingByUid(string $uid):?object{
@@ -804,7 +816,26 @@ final class RecordingControlPlane {
             $locked=$this->lockRecording($recordingId);
             $confirmation=$this->archiveConfirmationCount($recordingId,(int)$locked->content_version);
             if($confirmation<1)return array('result'=>array(),'throw'=>new \RuntimeException('recording_archive_confirmation_required'));
-            if((string)$locked->legal_hold_state==='active')return array('result'=>array(),'throw'=>new \RuntimeException('recording_legal_hold_active'));
+            $holdActive=(string)$locked->legal_hold_state==='active';
+            if($holdActive){
+                $proven=false;
+                $authId=isset($payload['authorisation_id'])&&is_string($payload['authorisation_id'])?$payload['authorisation_id']:'';
+                if(preg_match('/^[a-f0-9]{32}$/D',$authId)===1){
+                    $startEvent=$this->eventByIdempotencyKey($this->eventKey('deletion-start|'.$authId));
+                    $startEvidence=$startEvent?json_decode((string)$startEvent->evidence_json,true):null;
+                    $confirmationRow=$this->confirmationFor($recordingId,(int)$locked->content_version);
+                    if($startEvent&&is_array($startEvidence)
+                        &&(int)$startEvent->recording_id===$recordingId
+                        &&(int)$startEvent->content_version===(int)$locked->content_version
+                        &&(string)($startEvidence['authorisation_id']??'')===$authId
+                        &&(bool)($startEvidence['delete_archive']??false)===$archiveDeleted
+                        &&$confirmationRow
+                        &&hash_equals((string)($startEvidence['destination_sha256']??''),strtolower((string)$confirmationRow->destination_sha256))){
+                        $proven=true;
+                    }
+                }
+                if(!$proven)return array('result'=>array(),'throw'=>new \RuntimeException('recording_legal_hold_active'));
+            }
             if($deletedBytes<1||(string)$locked->source_sha256===''||!hash_equals((string)$locked->source_sha256,$deletedSha)||(int)$locked->source_bytes!==$deletedBytes){
                 $out=$this->applyTransitionLocked($locked,'deletion_refused','require_deletion',(string)$locked->lifecycle_state,$idempotency,$digest,$source,array('reason'=>'source_identity_mismatch'),0,'source_identity_mismatch');
                 if($out['error']!==null)return array('result'=>array(),'throw'=>$out['error']);
@@ -838,7 +869,7 @@ final class RecordingControlPlane {
                 $expectedState=$current;
             }
             $extra=$archiveDeleted?array('authoritative_location'=>'none'):array();
-            $out=$this->applyTransitionLocked($locked,'source_deleted','source_deleted',$expectedState,$idempotency,$digest,$source,$payload,0,'source_deleted',false,$extra);
+            $out=$this->applyTransitionLocked($locked,'source_deleted','source_deleted',$expectedState,$idempotency,$digest,$source,$payload,0,'source_deleted',$holdActive,$extra);
             if($out['error']!==null)return array('result'=>array(),'throw'=>$out['error']);
             if(($out['result']['reason']??'')==='out_of_order')return array('result'=>array(),'throw'=>new \RuntimeException('recording_transition_deferred:out_of_order'));
             return array('result'=>$out['result'],'throw'=>null);
@@ -867,8 +898,9 @@ final class RecordingControlPlane {
             return array('result'=>array(),'error'=>new \RuntimeException('recording_idempotency_conflict'));
         }
         $current=(string)$recording->lifecycle_state;$version=(int)$recording->version;
-        // Legal hold blocks deletion, not capture or playback.
-        if($event==='source_deleted'&&(string)$recording->legal_hold_state==='active'){
+        // Legal hold blocks new deletion, not capture or playback; a proven completion receipt
+        // for an already-started authorized operation is still recorded.
+        if($event==='source_deleted'&&(string)$recording->legal_hold_state==='active'&&!$force){
             $this->appendEvent($recordingId,(int)$recording->content_version,'deletion_refused',$current,$current,$this->eventKey('legal-hold-delete|'.$recordingId.'|'.$idempotency),array('reason'=>'legal_hold'),$actor,$source,'legal_hold_active',$now,$digest);
             return array('result'=>array(),'error'=>new \RuntimeException('recording_legal_hold_active'));
         }

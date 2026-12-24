@@ -30,8 +30,9 @@ class WordPressClient {
     /** Fresh signed two-phase authorisation obtained immediately before destructive work. */
     public function deletionAuthorisation(string $recordingUid, int $contentVersion, string $destinationSha256, bool $deleteArchive, int $expectedLegalHoldGeneration, string $expectedLegalHoldState, string $operation = 'authorize', string $authorisationId = ''): array {
         $payload = [
-            'recording_uid' => $recordingUid, 'content_version' => $contentVersion, 'destination_sha256' => $destinationSha256,
-            'delete_archive' => $deleteArchive, 'legal_hold_generation' => $expectedLegalHoldGeneration,
+            'protocol_version' => 2, 'recording_uid' => $recordingUid, 'content_version' => $contentVersion,
+            'destination_sha256' => $destinationSha256, 'delete_archive' => $deleteArchive,
+            'legal_hold_generation' => $expectedLegalHoldGeneration,
             'legal_hold_state' => $expectedLegalHoldState, 'operation' => $operation,
             'authorisation_id' => $authorisationId, 'requested_at' => time(),
         ];
@@ -42,7 +43,7 @@ class WordPressClient {
         if ((string) ($payload['recording_uid'] ?? '') !== $recordingUid || (int) ($payload['content_version'] ?? 0) !== $contentVersion || !hash_equals($destinationSha256, (string) ($payload['destination_sha256'] ?? ''))) {
             throw new \RuntimeException('recording_deletion_authorisation_mismatch');
         }
-        if (($payload['delete_archive'] ?? null) !== $deleteArchive || (int) ($payload['requested_hold_generation'] ?? -1) !== $expectedLegalHoldGeneration || (string) ($payload['operation'] ?? '') !== $operation) {
+        if ((int) ($payload['protocol_version'] ?? 0) !== 2 || ($payload['delete_archive'] ?? null) !== $deleteArchive || (int) ($payload['requested_hold_generation'] ?? -1) !== $expectedLegalHoldGeneration || (string) ($payload['operation'] ?? '') !== $operation) {
             throw new \RuntimeException('recording_deletion_authorisation_mismatch');
         }
         if (($payload['authorised'] ?? false) === true) {

@@ -110,7 +110,7 @@ final class TestWordPressClient extends WordPressClient {
             }
         }
         return [
-            'authorised' => $authorised, 'reason' => $reason, 'operation' => $operation,
+            'authorised' => $authorised, 'reason' => $reason, 'protocol_version' => 2, 'operation' => $operation,
             'recording_uid' => $recordingUid, 'content_version' => $contentVersion,
             'destination_sha256' => $destinationSha256, 'delete_archive' => $deleteArchive,
             'legal_hold_state' => $authorised ? $expectedLegalHoldState : ($reason === 'legal_hold_active' ? 'active' : $expectedLegalHoldState),

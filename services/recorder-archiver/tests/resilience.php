@@ -26,7 +26,7 @@ final class CorruptingArchive implements ArchivePort {
     }
     public function verify(string $objectKey, string $expectedSha256, int $expectedBytes): array { return $this->inner->verify($objectKey, $expectedSha256, $expectedBytes); }
     public function exists(string $objectKey): bool { return $this->inner->exists($objectKey); }
-    public function delete(string $objectKey): array { return $this->inner->delete($objectKey); }
+    public function delete(string $objectKey, int $deadline = 0): array { return $this->inner->delete($objectKey, $deadline); }
 }
 
 final class PostgresMigrationProbePdo extends PDO {
@@ -36,6 +36,15 @@ final class PostgresMigrationProbePdo extends PDO {
     public function query(string $query, ?int $fetchMode = null, mixed ...$fetchModeArgs): PDOStatement|false {
         $this->log[] = ['query', $query];
         return parent::query('SELECT 1');
+    }
+}
+
+final class StepClock implements \Delnavazan\Recorder\Clock {
+    public int $calls = 0;
+    public function __construct(private int $start, private int $threshold, private int $advance) {}
+    public function now(): int {
+        $this->calls++;
+        return $this->start + ($this->calls >= $this->threshold ? $this->advance : 0);
     }
 }
 
@@ -836,7 +845,7 @@ try {
         if (str_starts_with($sql, 'ALTER TABLE recording_jobs ADD COLUMN IF NOT EXISTS legal_hold_version')) $sawRecordingAlter = true;
         if (str_starts_with($sql, 'ALTER TABLE deletion_jobs ADD COLUMN IF NOT EXISTS')) $sawDeletionAlters++;
     }
-    dzn_assert_true($sawSchema && $sawRecordingAlter && $sawDeletionAlters === 5, 'PostgreSQL migration must bootstrap tables and add all additive columns under the same lock');
+    dzn_assert_true($sawSchema && $sawRecordingAlter && $sawDeletionAlters === 6, 'PostgreSQL migration must bootstrap tables and add all additive columns under the same lock');
     $clockProbe = new PostgresMigrationProbePdo();
     $clockDb = new Database(dzn_config($root, ['database_dsn' => 'pgsql:host=127.0.0.1;dbname=unused']), $clockProbe);
     $clockDb->now();
@@ -868,9 +877,9 @@ try {
     $client->deletionAuthorisationExpiryOffset = -5;
     $worker3 = dzn_worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), $client);
     $expiredStats = $worker3->runOnce(false, false);
-    dzn_assert_true(is_file($source) && is_file($archiveFile) && (int) ($expiredStats['deletion_failures'] ?? 0) === 1, 'expired authorization must not delete source or archive');
+    dzn_assert_true(is_file($source) && is_file($archiveFile) && (int) ($expiredStats['deletions_requeued'] ?? 0) === 1 && (int) ($expiredStats['deletion_failures'] ?? 0) === 0, 'expired authorization must requeue without deleting source or archive');
     $row = $repo->deletion($uid, 1);
-    dzn_assert_true(($row['state'] ?? '') !== 'completed' && str_contains((string) ($row['last_error'] ?? ''), 'authorisation_expired'), 'expired authorization must leave recoverable work with an honest error');
+    dzn_assert_true(($row['state'] ?? '') === 'pending' && ($row['operation_phase'] ?? '') === 'source_prepared' && (int) ($row['attempts'] ?? -1) === 0, 'expired authorization must leave recoverable prepared work');
     $client->deletionAuthorisationExpiryOffset = 120;
     $db->execute('UPDATE deletion_jobs SET available_at=? WHERE recording_uid=?', [$db->now(), $uid]);
     $worker4 = dzn_worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), $client);
@@ -1027,6 +1036,139 @@ try {
     echo "Command acknowledgement crash recovery: PASS\n";
 } finally { dzn_cleanup($root); }
 
+// 26. Permit deadline is enforced at the actual source unlink and after archive probing.
+$root = dzn_tmp('source-deadline');
+try {
+    [$config, $db, $repo, $storage, $client] = dzn_environment($root);
+    $uid = Support::uid();
+    dzn_command($client, 'start', dzn_start_payload($uid), hash('sha256', 'source-deadline-start'), 'recording_requested');
+    $worker = dzn_worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), $client);
+    $worker->runOnce(true, true);
+    $asset = $repo->asset($uid, 1);
+    $source = $storage->readyPath($uid, 1, (string) $asset['sha256']);
+    $clock = new StepClock(time(), 4, 300);
+    $worker2 = new Worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), new MediaVerifier(), $clock, $client);
+    $stats = $worker2->runOnce(false, false);
+    dzn_assert_true(is_file($source), 'permit expiry reached during hashing must prevent the source unlink');
+    $row = $repo->deletion($uid, 1);
+    dzn_assert_true(($row['state'] ?? '') === 'pending' && ($row['operation_phase'] ?? '') === 'source_prepared' && (int) ($stats['deletions_requeued'] ?? 0) === 1, 'mid-preparation expiry must requeue the prepared cancellation');
+    echo "Source unlink deadline enforcement: PASS\n";
+} finally { dzn_cleanup($root); }
+
+$root = dzn_tmp('archive-deadline');
+try {
+    [$config, $db, $repo, $storage, $client] = dzn_environment($root);
+    $uid = Support::uid();
+    dzn_command($client, 'start', dzn_start_payload($uid), hash('sha256', 'archive-deadline-start'), 'recording_requested');
+    $worker = dzn_worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), $client);
+    $worker->runOnce(true, true);
+    $asset = $repo->asset($uid, 1);
+    $confirmation = $repo->confirmationFor($uid, 1);
+    $source = $storage->readyPath($uid, 1, (string) $asset['sha256']);
+    $archiveFile = $config->get('archive_root') . '/' . $confirmation['destination_object_key'];
+    @unlink($source);
+    $row = $repo->deletion($uid, 1);
+    $db->execute("UPDATE deletion_jobs SET delete_archive=1,operation_phase='archive_prepared',archive_object_key=?,source_size=?,source_sha256=?,updated_at=?,version=version+1 WHERE id=?", [$confirmation['destination_object_key'], (int) $asset['bytes'], (string) $asset['sha256'], $db->now(), (int) $row['id']]);
+    $clock = new StepClock(time(), 4, 300);
+    $worker2 = new Worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), new MediaVerifier(), $clock, $client);
+    $stats = $worker2->runOnce(false, false);
+    dzn_assert_true(is_file($archiveFile), 'permit expiry after archive probing must prevent archive unlink');
+    $row = $repo->deletion($uid, 1);
+    dzn_assert_true(($row['state'] ?? '') === 'pending' && ($row['operation_phase'] ?? '') === 'archive_prepared' && (int) ($stats['deletions_requeued'] ?? 0) === 1, 'archive probe expiry must requeue the prepared archive deletion');
+    $local = new LocalArchiveAdapter($config);
+    $expired = false;
+    try { $local->delete((string) $confirmation['destination_object_key'], time() - 5); } catch (Throwable $error) { $expired = str_contains($error->getMessage(), 'archive_deletion_deadline_expired'); }
+    dzn_assert_true($expired && is_file($archiveFile), 'local archive adapter must enforce the deletion deadline at unlink');
+    echo "Archive deadline enforcement: PASS\n";
+} finally { dzn_cleanup($root); }
+
+// 27. Inaccessible or missing archive parents are errors, not verified absence.
+$root = dzn_tmp('probe-strict');
+try {
+    [$config, $db, $repo, $storage, $client] = dzn_environment($root);
+    $archive = new LocalArchiveAdapter($config);
+    $missingParent = false;
+    try { $archive->exists('01ARZ3NDEKTSV4RRFFQ69G5FAV/1/' . hash('sha256', 'missing-parent') . '.mp4'); } catch (Throwable $error) { $missingParent = str_contains($error->getMessage(), 'archive_parent_missing'); }
+    dzn_assert_true($missingParent, 'probe with missing parent directory must fail closed');
+    $parent = $config->get('archive_root') . '/01ARZ3NDEKTSV4RRFFQ69G5FAV/1';
+    mkdir($parent, 0700, true);
+    dzn_assert_true($archive->exists('01ARZ3NDEKTSV4RRFFQ69G5FAV/1/' . hash('sha256', 'missing-file') . '.mp4') === false, 'probe with existing parent and absent file must be verified absence');
+    echo "Strict archive probe classification: PASS\n";
+} finally { dzn_cleanup($root); }
+
+// 28. Withdrawal after source-only cleanup keeps an operation record and recovers archive deletion after outbox failure.
+$root = dzn_tmp('source-cleaned-upgrade-crash');
+try {
+    [$config, $db, $repo, $storage, $client] = dzn_environment($root);
+    $uid = Support::uid();
+    dzn_command($client, 'start', dzn_start_payload($uid), hash('sha256', 'source-cleaned-upgrade-start'), 'recording_requested');
+    $worker = dzn_worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), $client);
+    $worker->runOnce(true, true);
+    $worker->runOnce(false, false);
+    $asset = $repo->asset($uid, 1);
+    $confirmation = $repo->confirmationFor($uid, 1);
+    $source = $storage->readyPath($uid, 1, (string) $asset['sha256']);
+    $archiveFile = $config->get('archive_root') . '/' . $confirmation['destination_object_key'];
+    dzn_assert_true(!is_file($source) && is_file($archiveFile), 'source-only cleanup fixture must leave the archive');
+    $upgraded = $repo->deletionCreate($uid, 1, true);
+    dzn_assert_true(($upgraded['state'] ?? '') === 'pending' && ($upgraded['operation_phase'] ?? '') === 'source_deleted', 'source-only completion upgrade must retain the source-deleted operation phase');
+    $db->pdo()->exec("CREATE TRIGGER upgrade_archive_outbox_failure BEFORE INSERT ON service_outbox FOR EACH ROW WHEN NEW.event_type = 'source_deleted' BEGIN SELECT RAISE(ABORT, 'injected upgrade outbox failure'); END");
+    $worker2 = dzn_worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), $client);
+    $stats = $worker2->runOnce(false, false);
+    $db->pdo()->exec('DROP TRIGGER upgrade_archive_outbox_failure');
+    dzn_assert_true(!is_file($archiveFile) && (int) ($stats['deletion_failures'] ?? 0) === 1, 'outbox failure after archive unlink must be recoverable from prepared phase');
+    $row = $repo->deletion($uid, 1);
+    dzn_assert_true(($row['state'] ?? '') === 'pending' && ($row['operation_phase'] ?? '') === 'archive_prepared', 'failed archive finalization must retain archive_prepared evidence');
+    $db->execute('UPDATE deletion_jobs SET available_at=? WHERE recording_uid=?', [$db->now(), $uid]);
+    $worker3 = dzn_worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), $client);
+    $worker3->runOnce(false, false);
+    $row = $repo->deletion($uid, 1);
+    $outbox = (array) $db->fetch("SELECT payload_json FROM service_outbox WHERE event_type='source_deleted' AND recording_uid=? AND payload_json LIKE '%\"archive_deleted\":true%' ORDER BY id DESC LIMIT 1", [$uid]);
+    $payload = json_decode((string) ($outbox['payload_json'] ?? ''), true);
+    dzn_assert_true(($row['state'] ?? '') === 'completed' && ($payload['archive_deleted'] ?? false) === true && ($repo->job($uid)['state'] ?? '') === 'archived_vps_deleted', 'retry must finalize the already-deleted archive and emit its receipt');
+    echo "Source-cleanup upgrade crash recovery: PASS\n";
+} finally { dzn_cleanup($root); }
+
+// 29. Reconcile-based release resumes held deletion work before WordPress receives the archive receipt.
+$root = dzn_tmp('release-before-receipt');
+try {
+    [$config, $db, $repo, $storage, $client] = dzn_environment($root);
+    $uid = Support::uid();
+    dzn_command($client, 'start', dzn_start_payload($uid), hash('sha256', 'release-before-receipt-start'), 'recording_requested');
+    $worker = dzn_worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), $client);
+    $worker->runOnce(true, true);
+    $job = $repo->job($uid);
+    dzn_assert_true($repo->jobUpdate($uid, (int) $job['version'], ['legal_hold_state' => 'active', 'legal_hold_version' => 5]), 'hold fixture must apply');
+    $repo->parkHeldDeletions();
+    dzn_assert_true(($repo->deletion($uid, 1)['state'] ?? '') === 'held', 'hold fixture must park the deletion row');
+    dzn_command($client, 'reconcile', ['recording_uid' => $uid, 'content_version' => 1, 'legal_hold_state' => 'none', 'recording_version' => 6], hash('sha256', 'release-before-receipt-release'), null);
+    $worker2 = dzn_worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), $client);
+    $worker2->runOnce(true, true);
+    $row = $repo->deletion($uid, 1);
+    dzn_assert_true(($row['state'] ?? '') === 'pending' && (int) ($row['attempts'] ?? -1) === 0 && ($repo->job($uid)['legal_hold_state'] ?? '') === 'none', 'reconcile release must reopen an existing held deletion row');
+    $worker3 = dzn_worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), $client);
+    $worker3->runOnce(false, false);
+    dzn_assert_true(($repo->deletion($uid, 1)['state'] ?? '') === 'completed', 'resumed row must complete deletion');
+    echo "Release before archive receipt: PASS\n";
+} finally { dzn_cleanup($root); }
+
+$root = dzn_tmp('release-no-deletion-row');
+try {
+    [$config, $db, $repo, $storage, $client] = dzn_environment($root);
+    $uid = Support::uid();
+    dzn_command($client, 'start', dzn_start_payload($uid), hash('sha256', 'release-no-row-start'), 'recording_requested');
+    $worker = dzn_worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), $client);
+    $worker->runOnce(true, true);
+    $job = $repo->job($uid);
+    dzn_assert_true($repo->jobUpdate($uid, (int) $job['version'], ['legal_hold_state' => 'active', 'legal_hold_version' => 5]), 'hold fixture must apply');
+    $db->execute('DELETE FROM deletion_jobs WHERE recording_uid=?', [$uid]);
+    dzn_command($client, 'reconcile', ['recording_uid' => $uid, 'content_version' => 1, 'legal_hold_state' => 'none', 'recording_version' => 6], hash('sha256', 'release-no-row-release'), null);
+    $worker2 = dzn_worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), $client);
+    $worker2->runOnce(true, true);
+    dzn_assert_true($repo->deletion($uid, 1) === null, 'reconcile release must not create deletion work without an existing row');
+    echo "Reconcile without deletion work: PASS\n";
+} finally { dzn_cleanup($root); }
+
 // 16. Existing SQLite databases migrate concurrently without duplicate-column failure.
 $root = dzn_tmp('schema-migrate');
 try {
@@ -1058,7 +1200,7 @@ try {
     dzn_assert_true(is_array($row) && (int) ($row['legal_hold_version'] ?? -1) === 0, 'existing recording job row must survive migration with default hold version');
     $deletionColumns = [];
     foreach ($pdo->query('PRAGMA table_info(deletion_jobs)')->fetchAll(PDO::FETCH_ASSOC) as $column) $deletionColumns[(string) ($column['name'] ?? '')] = true;
-    foreach (['resume_requested', 'operation_phase', 'source_size', 'source_sha256', 'archive_object_key'] as $column) dzn_assert_true(isset($deletionColumns[$column]), 'existing SQLite deletion_jobs must gain ' . $column);
+    foreach (['resume_requested', 'operation_phase', 'source_size', 'source_sha256', 'archive_object_key', 'operation_authorisation_id'] as $column) dzn_assert_true(isset($deletionColumns[$column]), 'existing SQLite deletion_jobs must gain ' . $column);
     $deletionRow = $pdo->query("SELECT operation_phase,resume_requested FROM deletion_jobs WHERE recording_uid='01ARZ3NDEKTSV4RRFFQ69G5FAV'")->fetch(PDO::FETCH_ASSOC);
     dzn_assert_true(is_array($deletionRow) && (string) ($deletionRow['operation_phase'] ?? 'x') === '' && (int) ($deletionRow['resume_requested'] ?? -1) === 0, 'existing deletion row must survive migration with default intent fields');
     echo "Existing SQLite schema migration race: PASS\n";

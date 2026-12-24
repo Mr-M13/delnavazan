@@ -113,10 +113,12 @@ final class GoogleWorkspaceWorker {
                 }catch(\Throwable $error){do_action('dzn_meet_configuration_failed',(int)$classroom->id,get_class($error));}
             }
             // 3. Converge the fail-closed capture configuration for every soon-upcoming classroom
-            //    (lesson and booking alike). Any legacy or manually configured space is patched to
-            //    recording/transcription OFF immediately; once disabled with the current digest the
-            //    service returns without a provider call. Booking join policy still converges hourly.
-            foreach($repository->upcoming(25) as $classroom){
+            //    (lesson and booking alike), not just the first page of up to 25: a bounded 100-row
+            //    pass ensures disabled early rows cannot starve later upcoming classrooms. Any legacy
+            //    or manually configured space is patched to recording/transcription OFF immediately;
+            //    once disabled with the current digest the service returns without a provider call.
+            //    Booking join policy still converges hourly.
+            foreach($repository->upcoming(100) as $classroom){
                 WorkerHealthService::heartbeat(self::HOOK);
                 try{
                     $service=new GoogleWorkspaceClassroomService();

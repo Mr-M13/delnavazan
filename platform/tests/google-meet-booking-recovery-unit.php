@@ -171,6 +171,19 @@ namespace {
     $stale = $service->syncRecordingConfiguration(9);
     $assert(($stale['reason'] ?? '') === 'already_disabled' && $api->calls === array(), 'A stale evaluation timestamp must not defeat the already-disabled short-circuit or call the provider.');
 
+    // Containment convergence is not gated on co-host/classroom readiness: a failed/blocked
+    // classroom with an open provider reference must still be patched OFF.
+    $repoNonReady = new GoogleWorkspaceRepository();
+    $repoNonReady->rows[0]->classroom_state = 'failed';
+    $repoNonReady->rows[0]->cohost_state = 'blocked';
+    $repoNonReady->rows[0]->recording_state = 'configured';
+    $repoNonReady->rows[0]->recording_consent_digest = null;
+    $apiNonReady = new GoogleWorkspaceApiClient();
+    $nonReady = (new GoogleWorkspaceClassroomService($repoNonReady, $apiNonReady, new GoogleWorkspaceOAuthService(), new ProviderReferenceVault(), new RecordingDecisionAuthorityService()))->syncRecordingConfiguration(9);
+    $assert(!empty($nonReady['updated']) && ($nonReady['recording_state'] ?? '') === 'disabled', 'A non-ready classroom must still converge recording/transcription OFF.');
+    $assert(count(array_filter($apiNonReady->calls, static fn(array $call): bool => ($call[0] ?? '') === 'patchSpace')) === 1, 'A non-ready classroom must receive the capture-OFF provider patch.');
+    $assert((string) $repoNonReady->rows[0]->recording_state === 'disabled', 'A non-ready classroom must persist recording_state disabled after convergence.');
+
     // Still-refused provider membership remains blocked on the same row and never falls back.
     $repo2 = new GoogleWorkspaceRepository();
     $api2 = new GoogleWorkspaceApiClient();

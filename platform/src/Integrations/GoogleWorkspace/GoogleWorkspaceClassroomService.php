@@ -572,9 +572,10 @@ final class GoogleWorkspaceClassroomService {
     public function syncRecordingConfiguration(int $classroomId):array{
         $classroom=$this->repository->classroom($classroomId);
         if(!$classroom||((int)$classroom->lesson_id<1&&(int)($classroom->booking_confirmation_id??0)<1))return array('updated'=>false,'reason'=>'classroom_not_found');
-        if(!MeetCoHostRule::isReady((string)$classroom->classroom_state,(string)$classroom->cohost_state)){
-            return array('updated'=>false,'reason'=>'classroom_not_ready');
-        }
+        if(in_array((string)($classroom->classroom_state??''),array('cancelled','retired'),true))return array('updated'=>false,'reason'=>'classroom_inactive');
+        // Containment is independent of co-host readiness: any non-cancelled classroom with an open
+        // provider reference must converge recording/transcription to OFF even while provisioning,
+        // blocked or failed, so an old space cannot auto-record when manually opened.
         $eligibility=$this->captureEligibility();
         $digest=self::captureEligibilityDigest($eligibility);
         if((string)($classroom->recording_state??'')==='disabled'&&hash_equals((string)($classroom->recording_consent_digest??''),$digest)){
@@ -627,9 +628,9 @@ final class GoogleWorkspaceClassroomService {
         if($subjectId<1)return array('updated'=>0,'failed'=>0,'classrooms'=>array());
         global $wpdb;$p=$wpdb->prefix.'dzn_';
         if($subjectType==='teacher'){
-            $ids=(array)$wpdb->get_col($wpdb->prepare("SELECT DISTINCT m.id FROM {$p}meet_classrooms m LEFT JOIN {$p}lessons l ON l.id=m.lesson_id AND m.lesson_id IS NOT NULL WHERE m.classroom_state IN ('provisioning','ready','rescheduled') AND m.starts_at_utc>=%s AND ((m.lesson_id IS NOT NULL AND l.teacher_id=%d) OR (m.booking_confirmation_id IS NOT NULL AND m.teacher_id=%d)) ORDER BY m.id LIMIT 50",gmdate('Y-m-d H:i:s',time()-3600),$subjectId,$subjectId));
+            $ids=(array)$wpdb->get_col($wpdb->prepare("SELECT DISTINCT m.id FROM {$p}meet_classrooms m LEFT JOIN {$p}lessons l ON l.id=m.lesson_id AND m.lesson_id IS NOT NULL WHERE m.classroom_state IN ('provisioning','ready','rescheduled','failed','blocked') AND m.starts_at_utc>=%s AND ((m.lesson_id IS NOT NULL AND l.teacher_id=%d) OR (m.booking_confirmation_id IS NOT NULL AND m.teacher_id=%d)) ORDER BY m.id LIMIT 100",gmdate('Y-m-d H:i:s',time()-3600),$subjectId,$subjectId));
         }else{
-            $ids=(array)$wpdb->get_col($wpdb->prepare("SELECT DISTINCT m.id FROM {$p}meet_classrooms m LEFT JOIN {$p}lessons l ON l.id=m.lesson_id AND m.lesson_id IS NOT NULL LEFT JOIN {$p}booking_request_confirmations c ON c.id=m.booking_confirmation_id AND m.booking_confirmation_id IS NOT NULL LEFT JOIN {$p}booking_requests r ON r.id=c.booking_request_id WHERE m.classroom_state IN ('provisioning','ready','rescheduled') AND m.starts_at_utc>=%s AND ((m.lesson_id IS NOT NULL AND l.student_id=%d) OR (m.booking_confirmation_id IS NOT NULL AND r.student_id=%d)) ORDER BY m.id LIMIT 50",gmdate('Y-m-d H:i:s',time()-3600),$subjectId,$subjectId));
+            $ids=(array)$wpdb->get_col($wpdb->prepare("SELECT DISTINCT m.id FROM {$p}meet_classrooms m LEFT JOIN {$p}lessons l ON l.id=m.lesson_id AND m.lesson_id IS NOT NULL LEFT JOIN {$p}booking_request_confirmations c ON c.id=m.booking_confirmation_id AND m.booking_confirmation_id IS NOT NULL LEFT JOIN {$p}booking_requests r ON r.id=c.booking_request_id WHERE m.classroom_state IN ('provisioning','ready','rescheduled','failed','blocked') AND m.starts_at_utc>=%s AND ((m.lesson_id IS NOT NULL AND l.student_id=%d) OR (m.booking_confirmation_id IS NOT NULL AND r.student_id=%d)) ORDER BY m.id LIMIT 100",gmdate('Y-m-d H:i:s',time()-3600),$subjectId,$subjectId));
         }
         $updated=0;$failed=0;$rows=array();
         foreach($ids as $id){

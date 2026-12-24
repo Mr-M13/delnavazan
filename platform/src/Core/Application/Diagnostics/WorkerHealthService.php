@@ -18,6 +18,8 @@ use Delnavazan\Platform\Integrations\BookingStudentNotificationWorker;
 use Delnavazan\Platform\Integrations\ChatGptAdsConversionWorker;
 use Delnavazan\Platform\Integrations\DirectTermActivationWorker;
 use Delnavazan\Platform\Integrations\GoogleCalendarProjectionWorker;
+use Delnavazan\Platform\Integrations\GoogleOAuthController;
+use Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceOAuthService;
 use Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceWorker;
 use Delnavazan\Platform\Integrations\IntroCompletionDeadlineWorker;
 use Delnavazan\Platform\Integrations\IntroPaymentExpiryWorker;
@@ -50,6 +52,7 @@ use Delnavazan\Platform\Integrations\WhatsAppGroups\WhatsAppBookingGroupWorker;
  */
 final class WorkerHealthService {
     public const OPTION_PREFIX = 'dzn_worker_health_';
+    public const FAILURE_OPTION_PREFIX = 'dzn_worker_health_io_';
     public const INSTALLED_OPTION = 'dzn_worker_health_installed_at';
     public const STALL_AFTER_SECONDS = 900;
     public const MIN_FRESHNESS_SECONDS = 900;
@@ -87,21 +90,21 @@ final class WorkerHealthService {
             'booking.no_match_whatsapp' => array('label' => 'Booking no-match WhatsApp notice', 'domain' => 'Notifications', 'hook' => BookingNoMatchWhatsAppWorker::HOOK, 'interval' => 120, 'pending' => null, 'failure_actions' => array('dzn_booking_no_match_failed')),
             'intro.payment_expiry' => array('label' => 'Intro payment expiry', 'domain' => 'Finance', 'hook' => IntroPaymentExpiryWorker::HOOK, 'interval' => 120, 'pending' => null, 'failure_actions' => array('dzn_intro_payment_expiry_failed')),
             'booking.cancellation_retraction' => array('label' => 'Booking cancellation retraction', 'domain' => 'Booking', 'hook' => BookingCancellationRetractionWorker::HOOK, 'interval' => 120, 'pending' => null, 'failure_actions' => array('dzn_booking_cancellation_retraction_failed')),
-            'google.workspace' => array('label' => 'Google Workspace projection', 'domain' => 'Integrations', 'hook' => GoogleWorkspaceWorker::HOOK, 'interval' => 300, 'pending' => null, 'failure_actions' => array('dzn_meet_reconciliation_failed', 'dzn_meet_configuration_failed', 'dzn_meet_attendance_reconciliation_failed')),
-            'google.calendar_projection' => array('label' => 'Google Calendar projection', 'domain' => 'Integrations', 'hook' => GoogleCalendarProjectionWorker::HOOK, 'interval' => 300, 'pending' => null, 'failure_actions' => array('dzn_google_calendar_projection_dispatch_failed')),
+            'google.workspace' => array('label' => 'Google Workspace projection', 'domain' => 'Integrations', 'hook' => GoogleWorkspaceWorker::HOOK, 'interval' => 300, 'pending' => null, 'failure_actions' => array('dzn_meet_reconciliation_failed', 'dzn_meet_configuration_failed', 'dzn_meet_attendance_reconciliation_failed', 'dzn_meet_recording_retention_failed'), 'skipped_actions' => array('dzn_meet_workspace_skipped'), 'success_actions' => array('dzn_meet_workspace_completed'), 'require_outcome' => true, 'optional' => true, 'enabled' => array(self::class, 'googleWorkspaceEnabled'), 'disabled_reason' => 'Google Workspace OAuth is not configured.'),
+            'google.calendar_projection' => array('label' => 'Google Calendar projection', 'domain' => 'Integrations', 'hook' => GoogleCalendarProjectionWorker::HOOK, 'interval' => 300, 'pending' => null, 'failure_actions' => array('dzn_google_calendar_projection_dispatch_failed'), 'skipped_actions' => array('dzn_google_calendar_projection_skipped'), 'success_actions' => array('dzn_google_calendar_projection_completed'), 'require_outcome' => true, 'optional' => true, 'enabled' => array(self::class, 'googleCalendarProjectionEnabled'), 'disabled_reason' => 'Google OAuth is not configured.'),
             'post_intro.activation' => array('label' => 'Post-intro activation', 'domain' => 'Enrolment', 'hook' => PostIntroActivationWorker::HOOK, 'interval' => 120, 'pending' => array(self::class, 'pendingPostIntroJobs'), 'failure_actions' => array('dzn_post_intro_activation_failed')),
             'direct_term.activation' => array('label' => 'Direct-term activation', 'domain' => 'Enrolment', 'hook' => DirectTermActivationWorker::HOOK, 'interval' => 120, 'pending' => array(self::class, 'pendingDirectTermJobs'), 'failure_actions' => array('dzn_direct_term_activation_failed')),
             'lesson.completion_automation' => array('label' => 'Lesson completion automation', 'domain' => 'Classes', 'hook' => LessonCompletionAutomationWorker::HOOK, 'interval' => 300, 'pending' => null, 'failure_actions' => array('dzn_lesson_completion_automation_failed')),
             'intro.completion_deadline' => array('label' => 'Intro completion deadline', 'domain' => 'Classes', 'hook' => IntroCompletionDeadlineWorker::HOOK, 'interval' => 300, 'pending' => null, 'failure_actions' => array('dzn_intro_completion_deadline_failed', 'dzn_intro_completion_deadline_audit_failed')),
             'lesson.reminder' => array('label' => 'Lesson reminders', 'domain' => 'Notifications', 'hook' => LessonReminderWorker::HOOK, 'interval' => 120, 'pending' => null, 'failure_actions' => array('dzn_lesson_reminder_failed')),
             'intro.reminder' => array('label' => 'Intro reminders', 'domain' => 'Notifications', 'hook' => IntroReminderWorker::HOOK, 'interval' => 120, 'pending' => null, 'failure_actions' => array('dzn_intro_reminder_failed')),
-            'renewal.reminder' => array('label' => 'Renewal reminders', 'domain' => 'Notifications', 'hook' => RenewalReminderWorker::HOOK, 'interval' => 86400, 'pending' => null, 'failure_actions' => array('dzn_renewal_reminder_failed')),
+            'renewal.reminder' => array('label' => 'Renewal reminders', 'domain' => 'Notifications', 'hook' => RenewalReminderWorker::HOOK, 'interval' => 86400, 'pending' => null, 'failure_actions' => array('dzn_renewal_reminder_failed', 'dzn_renewal_reminder_email_failed', 'dzn_renewal_reminder_whatsapp_failed'), 'success_actions' => array('dzn_renewal_reminder_completed'), 'require_outcome' => true, 'optional' => true, 'enabled' => array(self::class, 'renewalReminderEnabled'), 'disabled_reason' => 'Renewal reminder scheduling is disabled by its environment or filter.'),
             'post_intro.survey' => array('label' => 'Post-intro surveys', 'domain' => 'Notifications', 'hook' => PostIntroSurveyWorker::HOOK, 'interval' => 86400, 'pending' => null, 'failure_actions' => array('dzn_post_intro_survey_enqueue_failed')),
             'portal.notification_retention' => array('label' => 'Portal notification retention', 'domain' => 'Notifications', 'hook' => PortalNotificationRecorder::RETENTION_HOOK, 'interval' => 86400, 'pending' => null, 'failure_actions' => array('dzn_portal_notification_retention_failed')),
             'teacher_statement.email' => array('label' => 'Teacher statement email', 'domain' => 'Finance', 'hook' => TeacherStatementEmailWorker::HOOK, 'interval' => 3600, 'pending' => null, 'failure_actions' => array('dzn_teacher_statement_email_failed', 'dzn_teacher_statement_email_retryable')),
             'teacher_statement.schedule' => array('label' => 'Teacher statement schedule', 'domain' => 'Finance', 'hook' => TeacherStatementScheduleService::HOOK, 'interval' => 86400, 'pending' => null, 'failure_actions' => array('dzn_monthly_statement_draft_failed'), 'skipped_actions' => array('dzn_monthly_statement_draft_skipped'), 'success_actions' => array('dzn_monthly_statement_draft_completed'), 'noop_actions' => array('dzn_monthly_statement_draft_noop'), 'require_outcome' => true, 'optional' => true, 'enabled' => array(self::class, 'statementDraftEnabled'), 'disabled_reason' => 'Statement draft scheduling is disabled by its option.'),
             'finance.notification' => array('label' => 'Finance notifications', 'domain' => 'Finance', 'hook' => FinanceNotificationService::HOOK, 'interval' => 3600, 'pending' => null, 'failure_actions' => array('dzn_finance_notification_failed', 'dzn_finance_notification_retryable')),
-            'finance.outbox_intent' => array('label' => 'Finance outbox intent disposition', 'domain' => 'Finance', 'hook' => FinanceOutboxIntentDispositionService::HOOK, 'interval' => 3600, 'pending' => array(self::class, 'pendingOutbox'), 'failure_actions' => array('dzn_finance_outbox_intent_failed')),
+            'finance.outbox_intent' => array('label' => 'Finance outbox intent disposition', 'domain' => 'Finance', 'hook' => FinanceOutboxIntentDispositionService::HOOK, 'interval' => 3600, 'pending' => array(self::class, 'pendingOutbox'), 'failure_actions' => array('dzn_finance_outbox_intent_failed', 'dzn_payment_event_retention_failed')),
             'renewal.automation' => array('label' => 'Renewal automation', 'domain' => 'Enrolment', 'hook' => RenewalAutomationWorker::HOOK, 'interval' => 120, 'pending' => null, 'failure_actions' => array('dzn_renewal_automation_failed')),
         );
     }
@@ -174,7 +177,8 @@ final class WorkerHealthService {
             $order = $maxOrder + 1;
             $record['last_run_order'] = $order;
             $record['last_started_at'] = $now;
-            $record['active_runs'][$token] = array('started_at' => $now, 'order' => $order, 'failure_code' => '', 'failure_at' => 0, 'skip_code' => '', 'noop_code' => '', 'success_seen' => false);
+            $record['last_heartbeat_at'] = $now;
+            $record['active_runs'][$token] = array('started_at' => $now, 'heartbeat_at' => $now, 'heartbeat_count' => 0, 'order' => $order, 'failure_code' => '', 'failure_at' => 0, 'skip_code' => '', 'noop_code' => '', 'success_seen' => false);
             self::writeRecord($hook, $record);
         });
         if (function_exists('register_shutdown_function')) {
@@ -263,6 +267,30 @@ final class WorkerHealthService {
         });
     }
 
+    /** Record an in-run heartbeat for the active hook run; returns true when evidence persisted. */
+    public static function heartbeat(string $hook, ?string $token = null, ?int $at = null): bool {
+        $now = $at ?? time();
+        $updated = false;
+        self::withHookLock($hook, static function () use ($hook, $token, $now, &$updated): void {
+            $activeToken = $token;
+            if ($activeToken === null || $activeToken === '') {
+                $stack = self::$activeStacks[$hook] ?? array();
+                $activeToken = $stack === array() ? '' : (string) $stack[count($stack) - 1];
+            }
+            if ($activeToken === '') return;
+            $read = self::readRecord($hook);
+            if ($read['corrupt']) return;
+            $record = self::reconcileAbandoned($read['record'], $now, $activeToken);
+            if (!isset($record['active_runs'][$activeToken])) return;
+            $record['active_runs'][$activeToken]['heartbeat_at'] = $now;
+            $record['active_runs'][$activeToken]['heartbeat_count'] = (int) ($record['active_runs'][$activeToken]['heartbeat_count'] ?? 0) + 1;
+            $record['last_heartbeat_at'] = max((int) ($record['last_heartbeat_at'] ?? 0), $now);
+            $record['heartbeat_count'] = (int) ($record['heartbeat_count'] ?? 0) + 1;
+            $updated = self::writeRecord($hook, $record);
+        });
+        return $updated;
+    }
+
     /** Finalise an execution whose request ended without reaching the completion wrapper. */
     public static function interrupted(string $hook, string $token, ?int $at = null): void {
         $now = $at ?? time();
@@ -320,6 +348,7 @@ final class WorkerHealthService {
             $interval = max(60, (int) $definition['interval']);
             $read = self::readRecord($hook);
             $record = $read['corrupt'] ? $read['record'] : self::reconcileAbandoned($read['record'], $now);
+            $internalFailure = self::readInternalFailure($hook);
             $scheduledNext = null;
             if (function_exists('wp_next_scheduled')) {
                 $scheduled = wp_next_scheduled($hook);
@@ -342,7 +371,8 @@ final class WorkerHealthService {
                 $scheduledNext,
                 $installedAt,
                 $disabled,
-                (string) ($definition['disabled_reason'] ?? 'Intentionally disabled.')
+                (string) ($definition['disabled_reason'] ?? 'Intentionally disabled.'),
+                $internalFailure
             );
             $pendingApplicable = is_callable($definition['pending'] ?? null);
             $pendingReadable = true;
@@ -373,6 +403,10 @@ final class WorkerHealthService {
                 'next_scheduled_at' => self::date($scheduledNext),
                 'last_started' => $record['last_started_at'] > 0 ? $record['last_started_at'] : null,
                 'last_started_at' => self::date($record['last_started_at']),
+                'last_heartbeat_at' => self::date((int) ($record['last_heartbeat_at'] ?? 0)),
+                'heartbeat_count' => (int) ($record['heartbeat_count'] ?? 0),
+                'last_internal_failure_at' => self::date($internalFailure['at']),
+                'last_internal_failure_code' => $internalFailure['code'],
                 'last_success' => $record['last_success_at'] > 0 ? $record['last_success_at'] : null,
                 'last_success_at' => self::date($record['last_success_at']),
                 'last_failure_at' => self::date($record['last_failure_at']),
@@ -458,6 +492,21 @@ final class WorkerHealthService {
         return function_exists('get_option') && (string) get_option(TeacherStatementScheduleService::OPTION_ENABLED, '0') === '1';
     }
 
+    public static function googleWorkspaceEnabled(): bool {
+        try { return GoogleWorkspaceOAuthService::configured(); }
+        catch (\Throwable) { return false; }
+    }
+
+    public static function googleCalendarProjectionEnabled(): bool {
+        try { return GoogleOAuthController::configured(); }
+        catch (\Throwable) { return false; }
+    }
+
+    public static function renewalReminderEnabled(): bool {
+        try { return RenewalReminderWorker::schedulingEnabled(); }
+        catch (\Throwable) { return false; }
+    }
+
     private static function requiresExplicitOutcome(string $hook): bool {
         foreach (self::definitions() as $definition) {
             if ((string) $definition['hook'] === $hook) return !empty($definition['require_outcome']);
@@ -475,6 +524,8 @@ final class WorkerHealthService {
             if ($started <= 0) continue;
             $runs[$token] = array(
                 'started_at' => $started,
+                'heartbeat_at' => max($started, (int) ($run['heartbeat_at'] ?? $started)),
+                'heartbeat_count' => max(0, (int) ($run['heartbeat_count'] ?? 0)),
                 'order' => max(0, (int) ($run['order'] ?? 0)),
                 'failure_code' => self::safeCode((string) ($run['failure_code'] ?? '')),
                 'failure_at' => max(0, (int) ($run['failure_at'] ?? 0)),
@@ -492,6 +543,8 @@ final class WorkerHealthService {
         $default = array(
             'version' => 2,
             'last_started_at' => 0,
+            'last_heartbeat_at' => 0,
+            'heartbeat_count' => 0,
             'last_success_at' => 0,
             'last_failure_at' => 0,
             'last_duration_ms' => 0,
@@ -530,7 +583,8 @@ final class WorkerHealthService {
         if ($activeRuns === array() && (int) ($raw['running_since'] ?? 0) > 0) {
             $legacyToken = (string) ($raw['running_token'] ?? '');
             if (preg_match('/^[a-f0-9]{16,64}$/D', $legacyToken) === 1) {
-                $activeRuns[$legacyToken] = array('started_at' => (int) $raw['running_since'], 'order' => 0, 'failure_code' => '', 'failure_at' => 0, 'skip_code' => '', 'noop_code' => '', 'success_seen' => false);
+                $legacyStarted = (int) $raw['running_since'];
+                $activeRuns[$legacyToken] = array('started_at' => $legacyStarted, 'heartbeat_at' => $legacyStarted, 'heartbeat_count' => 0, 'order' => 0, 'failure_code' => '', 'failure_at' => 0, 'skip_code' => '', 'noop_code' => '', 'success_seen' => false);
             }
         }
         $validOutcomes = array('success', 'failed', 'interrupted', 'skipped', 'noop', 'unknown');
@@ -541,6 +595,8 @@ final class WorkerHealthService {
             'record' => array(
                 'version' => 2,
                 'last_started_at' => max(0, (int) ($raw['last_started_at'] ?? 0)),
+                'last_heartbeat_at' => max(0, (int) ($raw['last_heartbeat_at'] ?? 0)),
+                'heartbeat_count' => max(0, (int) ($raw['heartbeat_count'] ?? 0)),
                 'last_success_at' => max(0, (int) ($raw['last_success_at'] ?? 0)),
                 'last_failure_at' => max(0, (int) ($raw['last_failure_at'] ?? 0)),
                 'last_duration_ms' => max(0, (int) ($raw['last_duration_ms'] ?? 0)),
@@ -573,10 +629,43 @@ final class WorkerHealthService {
     }
 
     /** @param array<string,mixed> $record */
-    private static function writeRecord(string $hook, array $record): void {
-        if (!function_exists('update_option')) return;
-        update_option(self::optionKey($hook), $record, false);
+    private static function writeRecord(string $hook, array $record): bool {
+        if (!function_exists('update_option')) return true;
+        $written = update_option(self::optionKey($hook), $record, false);
+        if ($written === false) {
+            self::noteInternalFailure($hook, 'worker_health_write_failed');
+            return false;
+        }
         if (function_exists('wp_cache_delete')) wp_cache_delete('notoptions', 'options');
+        self::clearInternalFailure($hook);
+        return true;
+    }
+
+    /** @return array{at:int,code:string} */
+    private static function readInternalFailure(string $hook): array {
+        if (!function_exists('get_option')) return array('at' => 0, 'code' => '');
+        $raw = get_option(self::failureOptionKey($hook), array());
+        if (!is_array($raw)) return array('at' => 0, 'code' => '');
+        return array('at' => max(0, (int) ($raw['at'] ?? 0)), 'code' => self::safeCode((string) ($raw['code'] ?? '')));
+    }
+
+    private static function noteInternalFailure(string $hook, string $code): void {
+        if (!function_exists('update_option')) return;
+        try { update_option(self::failureOptionKey($hook), array('at' => time(), 'code' => self::safeCode($code)), false); }
+        catch (\Throwable) { /* failure evidence is best-effort; the primary state still fails closed */ }
+    }
+
+    private static function clearInternalFailure(string $hook): void {
+        if (!function_exists('update_option') || !function_exists('get_option')) return;
+        try {
+            $raw = get_option(self::failureOptionKey($hook), false);
+            if ($raw === false || $raw === null || (is_array($raw) && (int) ($raw['at'] ?? 0) === 0)) return;
+            update_option(self::failureOptionKey($hook), array('at' => 0, 'code' => ''), false);
+        } catch (\Throwable) { /* a stale marker is preferable to masking a failed clear */ }
+    }
+
+    private static function failureOptionKey(string $hook): string {
+        return substr(self::FAILURE_OPTION_PREFIX . preg_replace('/[^a-z0-9_]+/', '_', strtolower($hook)) . '_' . substr(hash('sha256', $hook), 0, 8), 0, 191);
     }
 
     /** @param array<string,mixed> $record */
@@ -620,9 +709,10 @@ final class WorkerHealthService {
             if (!isset($record['active_runs'][$token])) continue;
             $run = $record['active_runs'][$token];
             $started = (int) $run['started_at'];
-            if ($started <= 0 || $now - $started <= self::STALL_AFTER_SECONDS) continue;
+            $heartbeat = max($started, (int) ($run['heartbeat_at'] ?? $started));
+            if ($started <= 0 || $now - $heartbeat <= self::STALL_AFTER_SECONDS) continue;
             unset($record['active_runs'][$token]);
-            $timedOutAt = $started + self::STALL_AFTER_SECONDS;
+            $timedOutAt = $heartbeat + self::STALL_AFTER_SECONDS;
             $run['timed_out_at'] = $timedOutAt;
             $record['timed_out_runs'][(string) $token] = $run;
             self::applyFailure($record, $timedOutAt, 'worker_abandoned', (int) ($run['order'] ?? 0), $started);
@@ -680,7 +770,7 @@ final class WorkerHealthService {
         });
     }
 
-    private static function withHookLock(string $hook, callable $callback): void {
+    private static function withHookLock(string $hook, callable $callback): bool {
         global $wpdb;
         $lockName = self::lockName($hook);
         $locked = false;
@@ -689,14 +779,19 @@ final class WorkerHealthService {
                 $result = $wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s, 5)', $lockName));
                 $locked = (string) $result === '1';
             }
-            if (!$locked) return;
+            if (!$locked) {
+                self::noteInternalFailure($hook, 'worker_health_lock_unavailable');
+                return false;
+            }
             if (function_exists('wp_cache_delete')) {
                 wp_cache_delete(self::optionKey($hook), 'options');
                 wp_cache_delete('notoptions', 'options');
             }
             $callback();
+            return true;
         } catch (\Throwable $error) {
-            return;
+            self::noteInternalFailure($hook, 'worker_health_callback_failed');
+            return false;
         } finally {
             if ($locked) {
                 try { $wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)', $lockName)); }
@@ -722,17 +817,24 @@ final class WorkerHealthService {
      * @param array<string,mixed> $record
      * @return array{0:string,1:string}
      */
-    private static function evaluate(array $record, bool $corrupt, int $now, int $interval, ?int $scheduledNext, int $installedAt, bool $disabled, string $disabledReason): array {
+    private static function evaluate(array $record, bool $corrupt, int $now, int $interval, ?int $scheduledNext, int $installedAt, bool $disabled, string $disabledReason, array $internalFailure = array()): array {
         if ($corrupt) return array('unknown', 'Worker health evidence is unreadable and will be replaced on the next run.');
+        if ((int) ($internalFailure['at'] ?? 0) > 0) {
+            return array('unknown', 'Worker health evidence could not be persisted at ' . self::date((int) $internalFailure['at']) . ' UTC (' . (string) ($internalFailure['code'] ?? 'worker_health_write_failed') . '). State is unknown, not healthy.');
+        }
         if ($record['active_runs'] !== array()) {
-            $oldest = null;
+            $oldestStart = null;
+            $oldestCheckpoint = null;
             foreach ($record['active_runs'] as $run) {
-                if ($oldest === null || (int) $run['started_at'] < $oldest) $oldest = (int) $run['started_at'];
+                $started = (int) $run['started_at'];
+                $checkpoint = max($started, (int) ($run['heartbeat_at'] ?? $started));
+                if ($oldestStart === null || $started < $oldestStart) $oldestStart = $started;
+                if ($oldestCheckpoint === null || $checkpoint < $oldestCheckpoint) $oldestCheckpoint = $checkpoint;
             }
-            if ($oldest !== null && $now - $oldest > self::STALL_AFTER_SECONDS) {
-                return array('stalled', count($record['active_runs']) . ' execution(s) in progress; oldest started at ' . self::date($oldest) . ' UTC and has not completed within ' . self::STALL_AFTER_SECONDS . ' seconds.');
+            if ($oldestCheckpoint !== null && $now - $oldestCheckpoint > self::STALL_AFTER_SECONDS) {
+                return array('stalled', count($record['active_runs']) . ' execution(s) in progress; oldest started at ' . self::date($oldestStart) . ' UTC and no heartbeat for more than ' . self::STALL_AFTER_SECONDS . ' seconds.');
             }
-            return array('running', count($record['active_runs']) . ' execution(s) in progress; oldest started at ' . self::date($oldest) . ' UTC.');
+            return array('running', count($record['active_runs']) . ' execution(s) in progress; oldest started at ' . self::date($oldestStart) . ' UTC, oldest heartbeat at ' . self::date($oldestCheckpoint) . ' UTC.');
         }
         if ($disabled) {
             return array('disabled', 'Intentionally disabled: ' . $disabledReason . ($scheduledNext !== null ? ' Recurring event remains scheduled.' : ''));

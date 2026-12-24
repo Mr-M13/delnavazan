@@ -1,6 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Integrations;
 
+use Delnavazan\Platform\Core\Application\Diagnostics\WorkerHealthService;
 use Delnavazan\Platform\Core\Application\IntegrationSettingsService;
 use Delnavazan\Platform\Core\Application\NotificationSuppressionGuard;
 use Delnavazan\Platform\Core\Application\OperationalNotificationReceipt;
@@ -32,6 +33,7 @@ use Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleEventPu
 final class RenewalReminderWorker {
     public const HOOK='dzn_renewal_reminder_dispatch';
     public const SOURCE_KIND='renewal_reminder';
+    public const COMPLETED_ACTION='dzn_renewal_reminder_completed';
     private const BATCH=200;
     private const INTERVALS=array(14=>'renewal.reminder_14d.student',7=>'renewal.reminder_7d.student',0=>'renewal.reminder_due.student');
 
@@ -48,7 +50,10 @@ final class RenewalReminderWorker {
     public static function run():array{
         global $wpdb;
         $result=array('examined'=>0,'sent'=>0,'skipped'=>0,'errors'=>0);
-        if(!is_object($wpdb))return $result;
+        if(!is_object($wpdb)){
+            do_action('dzn_renewal_reminder_failed',0,'renewal_storage_unavailable','');
+            return $result;
+        }
         $prefix=$wpdb->prefix.'dzn_';
         $from=gmdate('Y-m-d H:i:s',time()-2*86400);
         $to=gmdate('Y-m-d H:i:s',time()+17*86400);
@@ -102,8 +107,12 @@ final class RenewalReminderWorker {
              LIMIT %d",
             $from,$to,self::BATCH
         ));
-        if(!is_array($rows))return $result;
+        if(!is_array($rows)){
+            do_action('dzn_renewal_reminder_failed',0,'renewal_storage_unavailable','');
+            return $result;
+        }
         foreach($rows as $row){
+            WorkerHealthService::heartbeat(self::HOOK);
             $result['examined']++;
             try{
                 $interval=self::intervalForTerm((string)($row->term_end_utc??''),(string)($row->timezone??''));
@@ -130,6 +139,7 @@ final class RenewalReminderWorker {
                 do_action('dzn_renewal_reminder_failed',(int)$row->term_id,get_class($error),(string)$error->getMessage());
             }
         }
+        do_action(self::COMPLETED_ACTION,$result);
         return $result;
     }
 
@@ -280,7 +290,7 @@ final class RenewalReminderWorker {
     private static function digits(int $value):string{
         return strtr((string)$value,array('0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹'));
     }
-    private static function schedulingEnabled():bool{
+    public static function schedulingEnabled():bool{
         if(!function_exists('wp_get_environment_type')||!function_exists('apply_filters'))return false;
         $default=in_array(wp_get_environment_type(),array('staging','production'),true);
         return (bool)apply_filters('dzn_renewal_reminder_scheduling_enabled',$default);

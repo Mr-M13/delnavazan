@@ -11,9 +11,10 @@ php -l "$payload" >/dev/null || fail 'recovery PHP syntax'
 grep -Fq 'RECOVER' "$script" || fail 'recovery requires explicit confirmation'
 grep -Fq 'SHA_RE' "$script" || fail 'recovery requires an exact main SHA'
 grep -Fq 'DZN_CALENDAR_JOB_ID' "$script" "$payload" || fail 'recovery must bind one job id'
-for needle in 'job_not_failed' 'proposal_not_accepted' 'target_schedule_not_current' 'requeue_conflict' 'dispatchJob' 'GoogleCalendarProjectionWorker' 'meeting_join_present'; do
+for needle in 'job_not_failed' 'proposal_not_accepted' 'target_schedule_not_current' 'requeue_conflict' 'dispatchJob' 'GoogleCalendarProjectionWorker' 'meeting_join_present' 'do_action(\Delnavazan\Platform\Integrations\GoogleCalendarProjectionWorker::HOOK)' 'projection_worker_hook_unavailable'; do
   grep -Fq "$needle" "$payload" || fail "recovery payload missing $needle"
 done
+if grep -Fq 'GoogleCalendarProjectionWorker::run()' "$payload"; then fail 'recovery must invoke the instrumented worker hook'; fi
 for forbidden in 'user create' 'user delete' 'option delete' 'db query' 'wp_insert' 'wp_update' 'wp_delete' 'maintenance-mode' 'plugin activate' 'plugin deactivate'; do
   if grep -Fq "$forbidden" "$script" "$payload"; then fail "recovery must stay narrow: $forbidden"; fi
 done

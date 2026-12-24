@@ -23,7 +23,8 @@ $p = $wpdb->prefix . 'dzn_';
 $pendingBefore = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}provider_calendar_event_mappings WHERE provider_code='google_calendar' AND projection_state='pending'");
 $workerError = null;
 try {
-    $workerClass::run();
+    if (!function_exists('do_action')) $fail('projection_worker_hook_unavailable');
+    do_action($workerClass::HOOK);
 } catch (\Throwable $error) {
     $workerError = preg_match('/^[a-z0-9_]{1,64}$/D', (string) $error->getMessage()) ? (string) $error->getMessage() : 'projection_worker_failed';
 }

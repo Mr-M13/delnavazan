@@ -1,10 +1,14 @@
 <?php
 namespace Delnavazan\Platform\Integrations\GoogleWorkspace;
 
+use Delnavazan\Platform\Core\Application\Diagnostics\WorkerHealthService;
+
 /** Bounded WP-Cron worker for classroom provisioning, booking recovery, recording and attendance. */
 final class GoogleWorkspaceWorker {
     public const HOOK='dzn_google_meet_classroom_worker';
     public const RECURRENCE='dzn_five_minutes';
+    public const SKIPPED_ACTION='dzn_meet_workspace_skipped';
+    public const COMPLETED_ACTION='dzn_meet_workspace_completed';
     private const LOCK='dzn_meet_classroom_worker';
 
     public static function register():void{
@@ -71,11 +75,13 @@ final class GoogleWorkspaceWorker {
     }
 
     public static function run():void{
-        if(!GoogleWorkspaceOAuthService::configured())return;
-        $health=(new GoogleWorkspaceOAuthService())->health();
-        if((string)($health['state']??'')!=='connected')return;
-        if(!self::acquireLock())return;
+        if(!GoogleWorkspaceOAuthService::configured()){do_action(self::SKIPPED_ACTION,'oauth_not_configured');return;}
+        try{$health=(new GoogleWorkspaceOAuthService())->health();}
+        catch(\Throwable){do_action(self::SKIPPED_ACTION,'oauth_health_unavailable');return;}
+        if((string)($health['state']??'')!=='connected'){do_action(self::SKIPPED_ACTION,'oauth_not_connected');return;}
+        if(!self::acquireLock()){do_action(self::SKIPPED_ACTION,'worker_lock_unavailable');return;}
         try{
+            WorkerHealthService::heartbeat(self::HOOK);
             // Keep the short-lived access token current even when there are no imminent classes.
             // Re-consent is reserved for an actual refresh-grant failure.
             (new GoogleWorkspaceOAuthService())->refreshIfDue();
@@ -100,6 +106,7 @@ final class GoogleWorkspaceWorker {
             //    of the Teacher/Student calendars, so the authenticated portal is the only entry.
             $classroomService=new GoogleWorkspaceClassroomService();
             foreach($repository->upcoming(25) as $classroom){
+                WorkerHealthService::heartbeat(self::HOOK);
                 try{
                     $classroomService->suppressEventReminders((int)$classroom->id);
                     $classroomService->detachCalendarAttendees((int)$classroom->id);
@@ -109,6 +116,7 @@ final class GoogleWorkspaceWorker {
             //    soon-upcoming classrooms at most hourly. Booking classrooms have no Lesson to sync,
             //    so they converge the join policy on their own hourly guard.
             foreach($repository->upcoming(25) as $classroom){
+                WorkerHealthService::heartbeat(self::HOOK);
                 try{
                     if((int)$classroom->lesson_id<1){
                         if((string)($classroom->updated_at??'')<=gmdate('Y-m-d H:i:s',time()-3600)){
@@ -123,6 +131,7 @@ final class GoogleWorkspaceWorker {
             }
             // 4. Reconcile ended classrooms: official recording artifacts and participant sessions.
             foreach($repository->dueReconciliation(10) as $classroom){
+                WorkerHealthService::heartbeat(self::HOOK);
                 // Recording and attendance are independent facts. A Drive permission, vault or
                 // artifact failure must never stop participant evidence from being ingested; the
                 // conference record is stored before any artifact verification runs.
@@ -133,6 +142,7 @@ final class GoogleWorkspaceWorker {
             }
             try{(new MeetRecordingRetentionService($repository))->processDue(10);}
             catch(\Throwable $error){do_action('dzn_meet_recording_retention_failed',get_class($error));}
+            do_action(self::COMPLETED_ACTION);
         }finally{
             self::releaseLock();
         }

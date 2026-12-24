@@ -240,6 +240,7 @@ function get_option(string $key, $default = false) {
     return array_key_exists($key, $GLOBALS['dzn_w_health_options']) ? $GLOBALS['dzn_w_health_options'][$key] : $default;
 }
 function update_option(string $key, $value, $autoload = null): bool {
+    if (($GLOBALS['dzn_w_health_fail_update_option'] ?? '') !== '' && $key === $GLOBALS['dzn_w_health_fail_update_option']) return false;
     $GLOBALS['dzn_w_health_options'][$key] = $value;
     unset($GLOBALS['dzn_w_health_stale_notoptions'][$key]);
     return true;
@@ -264,7 +265,11 @@ function sanitize_text_field(string $value): string { return trim(strip_tags($va
 function wp_next_scheduled(string $hook, array $args = array()) {
     return $GLOBALS['dzn_w_health_scheduled'][$hook] ?? false;
 }
-function wp_get_environment_type(): string { return 'local'; }
+function wp_get_environment_type(): string { return (string) ($GLOBALS['dzn_w_health_environment'] ?? 'local'); }
+function apply_filters(string $hook, $value, ...$args) {
+    if (array_key_exists($hook, $GLOBALS['dzn_w_health_filters'] ?? array())) return $GLOBALS['dzn_w_health_filters'][$hook];
+    return $value;
+}
 function current_user_can(string $capability): bool {
     return in_array($capability, array('dzn_view_diagnostics', 'manage_options'), true);
 }
@@ -301,6 +306,9 @@ $reset = static function (?int $installedAt = null) use ($now): void {
     if ($installedAt !== null) $GLOBALS['dzn_w_health_options'][WorkerHealthService::INSTALLED_OPTION] = $installedAt;
     $GLOBALS['dzn_w_health_scheduled'] = array();
     $GLOBALS['dzn_w_health_stale_notoptions'] = array();
+    $GLOBALS['dzn_w_health_environment'] = 'local';
+    $GLOBALS['dzn_w_health_filters'] = array();
+    $GLOBALS['dzn_w_health_fail_update_option'] = '';
     $GLOBALS['wpdb']->tables = array();
     $GLOBALS['wpdb']->failTables = array();
     $GLOBALS['wpdb']->throwTables = array();
@@ -339,6 +347,23 @@ foreach ($definitions as $definition) {
 }
 foreach (array('dzn_lesson_reschedule_notification_failed', 'dzn_lesson_reschedule_calendar_failed') as $failureAction) {
     $fail(isset($GLOBALS['dzn_w_health_actions'][$failureAction][10][0]), 'Missing failure signal listener: ' . $failureAction);
+}
+$definitionById = static function (string $id) use ($definitions): array {
+    foreach ($definitions as $definitionId => $definition) if ((string) $definitionId === $id) return $definition;
+    throw new RuntimeException('worker definition missing: ' . $id);
+};
+$fail(in_array('dzn_payment_event_retention_failed', $definitionById('finance.outbox_intent')['failure_actions'], true), 'Finance outbox health must subscribe payment-event retention failures');
+$googleCalendarDefinition = $definitionById('google.calendar_projection');
+$fail(!empty($googleCalendarDefinition['optional']) && !empty($googleCalendarDefinition['require_outcome']) && is_callable($googleCalendarDefinition['enabled'] ?? null), 'Google calendar projection must be optional, explicitly outcome-checked and gated by its enablement predicate');
+$fail(in_array('dzn_google_calendar_projection_skipped', $googleCalendarDefinition['skipped_actions'], true) && in_array('dzn_google_calendar_projection_completed', $googleCalendarDefinition['success_actions'], true), 'Google calendar projection must map skip and completion actions');
+$googleWorkspaceDefinition = $definitionById('google.workspace');
+$fail(!empty($googleWorkspaceDefinition['optional']) && !empty($googleWorkspaceDefinition['require_outcome']) && is_callable($googleWorkspaceDefinition['enabled'] ?? null), 'Google Workspace must be optional, explicitly outcome-checked and gated by its enablement predicate');
+$fail(in_array('dzn_meet_recording_retention_failed', $googleWorkspaceDefinition['failure_actions'], true) && in_array('dzn_meet_workspace_skipped', $googleWorkspaceDefinition['skipped_actions'], true) && in_array('dzn_meet_workspace_completed', $googleWorkspaceDefinition['success_actions'], true), 'Google Workspace must map retention failure, skip and completion actions');
+$renewalDefinition = $definitionById('renewal.reminder');
+$fail(!empty($renewalDefinition['optional']) && !empty($renewalDefinition['require_outcome']) && is_callable($renewalDefinition['enabled'] ?? null), 'Renewal reminders must be optional, explicitly outcome-checked and gated by scheduling enablement');
+$fail(in_array('dzn_renewal_reminder_email_failed', $renewalDefinition['failure_actions'], true) && in_array('dzn_renewal_reminder_whatsapp_failed', $renewalDefinition['failure_actions'], true) && in_array('dzn_renewal_reminder_completed', $renewalDefinition['success_actions'], true), 'Renewal reminders must map channel failures and completion');
+foreach (array('dzn_payment_event_retention_failed', 'dzn_meet_recording_retention_failed', 'dzn_meet_workspace_skipped', 'dzn_meet_workspace_completed', 'dzn_google_calendar_projection_skipped', 'dzn_google_calendar_projection_completed', 'dzn_renewal_reminder_email_failed', 'dzn_renewal_reminder_whatsapp_failed', 'dzn_renewal_reminder_completed') as $signalAction) {
+    $fail(isset($GLOBALS['dzn_w_health_actions'][$signalAction][10][0]), 'Missing outcome signal listener: ' . $signalAction);
 }
 $fail((int) get_option(WorkerHealthService::INSTALLED_OPTION, 0) > 0, 'Registration must record the monitoring baseline');
 
@@ -636,6 +661,12 @@ $disabledRow = $rowFor(\Delnavazan\Platform\Core\Application\Finance\Statements\
 $fail($disabledRow['state'] === 'disabled', 'Optional statement scheduler disabled by option must be disabled');
 $notificationDisabled = $rowFor(\Delnavazan\Platform\Integrations\Notifications\NotificationWorkerBootstrap::HOOK, $now);
 $fail($notificationDisabled['state'] === 'disabled', 'Notification dispatch outside configured staging/production must be disabled');
+$googleWorkspaceDisabled = $rowFor(\Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceWorker::HOOK, $now);
+$fail($googleWorkspaceDisabled['state'] === 'disabled', 'Unconfigured Google Workspace worker must be disabled, not healthy');
+$googleCalendarDisabled = $rowFor(\Delnavazan\Platform\Integrations\GoogleCalendarProjectionWorker::HOOK, $now);
+$fail($googleCalendarDisabled['state'] === 'disabled', 'Unconfigured Google Calendar projection worker must be disabled, not healthy');
+$renewalDisabled = $rowFor(\Delnavazan\Platform\Integrations\RenewalReminderWorker::HOOK, $now);
+$fail($renewalDisabled['state'] === 'disabled', 'Environment-gated renewal reminder worker must be disabled outside staging/production');
 $GLOBALS['dzn_w_health_options'][\Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementScheduleService::OPTION_ENABLED] = '1';
 $enabledMissing = $rowFor(\Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementScheduleService::HOOK, $now);
 $fail($enabledMissing['state'] === 'missing_schedule', 'An enabled optional worker without schedule must be missing_schedule');
@@ -717,6 +748,91 @@ $skippedWorker = $rowFor($stmtHook, time());
 $fail($skippedWorker['state'] === 'skipped' && $skippedWorker['last_error_code'] === 'actor_unconfigured', 'Actionable monthly skip must remain distinct and visible');
 $skippedSummary = (new WorkerHealthService())->summary($now);
 $fail(in_array('teacher_statement.schedule', $skippedSummary['attention_ids'], true), 'Actionable skip must raise attention');
+
+/* Payment retention failure maps into the Finance maintenance hook outcome. */
+$reset($now - 1000);
+$scheduleRequired($now);
+$financeHook = \Delnavazan\Platform\Core\Application\FinanceOutboxIntentDispositionService::HOOK;
+add_action($financeHook, static function (): void { do_action('dzn_payment_event_retention_failed', 'retention_probe_failed'); }, 10, 0);
+do_action($financeHook);
+unset($GLOBALS['dzn_w_health_actions'][$financeHook][10]);
+$financeFailureRow = $rowFor($financeHook, time());
+$fail($financeFailureRow['state'] === 'failed' && $financeFailureRow['last_worker_outcome'] === 'failed' && $financeFailureRow['last_error_code'] === 'dzn_payment_event_retention_failed', 'Payment-event retention failure must fail finance.outbox_intent health evidence');
+$GLOBALS['wpdb']->throwTables = array();
+
+/* Renewal reminder scheduling enablement and channel failure mapping. */
+$reset($now - 1000);
+$scheduleRequired($now);
+$GLOBALS['dzn_w_health_environment'] = 'production';
+$renewalHook = \Delnavazan\Platform\Integrations\RenewalReminderWorker::HOOK;
+$GLOBALS['dzn_w_health_scheduled'][$renewalHook] = $now + 60;
+$renewalEnabledRow = $rowFor($renewalHook, $now);
+$fail($renewalEnabledRow['state'] === 'awaiting_first_run', 'Renewal worker must be enabled in production when no disable filter is set');
+add_action($renewalHook, static function (): void {
+    do_action('dzn_renewal_reminder_email_failed', 1, 'RuntimeException');
+    do_action('dzn_renewal_reminder_completed', array('examined' => 1));
+}, 10, 0);
+do_action($renewalHook);
+unset($GLOBALS['dzn_w_health_actions'][$renewalHook][10]);
+$renewalFailureRow = $rowFor($renewalHook, time());
+$fail($renewalFailureRow['state'] === 'failed' && $renewalFailureRow['last_error_code'] === 'dzn_renewal_reminder_email_failed', 'Renewal email failure must fail the worker even when completion also fires');
+$GLOBALS['dzn_w_health_filters']['dzn_renewal_reminder_scheduling_enabled'] = false;
+$renewalFilteredRow = $rowFor($renewalHook, time());
+$fail($renewalFilteredRow['state'] === 'disabled', 'Renewal scheduling filter false must produce disabled, not missing_schedule');
+
+/* Real Google workers must not record healthy success on unconfigured early return. */
+$reset($now - 1000);
+$scheduleRequired($now);
+$calendarWorkerHook = \Delnavazan\Platform\Integrations\GoogleCalendarProjectionWorker::HOOK;
+add_action($calendarWorkerHook, array(\Delnavazan\Platform\Integrations\GoogleCalendarProjectionWorker::class, 'run'), 10, 0);
+do_action($calendarWorkerHook);
+unset($GLOBALS['dzn_w_health_actions'][$calendarWorkerHook][10]);
+$calendarEarlyRow = $rowFor($calendarWorkerHook, time());
+$fail($calendarEarlyRow['last_outcome'] === 'skipped' && $calendarEarlyRow['last_error_code'] === 'oauth_not_configured' && $calendarEarlyRow['last_success_at'] === null, 'Unconfigured Calendar projection early return must record a skip, never success');
+$reset($now - 1000);
+$scheduleRequired($now);
+$workspaceWorkerHook = \Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceWorker::HOOK;
+add_action($workspaceWorkerHook, array(\Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceWorker::class, 'run'), 10, 0);
+do_action($workspaceWorkerHook);
+unset($GLOBALS['dzn_w_health_actions'][$workspaceWorkerHook][10]);
+$workspaceEarlyRow = $rowFor($workspaceWorkerHook, time());
+$fail($workspaceEarlyRow['last_outcome'] === 'skipped' && $workspaceEarlyRow['last_error_code'] === 'oauth_not_configured' && $workspaceEarlyRow['last_success_at'] === null, 'Unconfigured Google Workspace early return must record a skip, never success');
+
+/* In-run heartbeat extends a live run, and absence past the stall threshold still abandons it. */
+$reset($now - 1000);
+$scheduleRequired($now);
+$heartbeatToken = WorkerHealthService::begin($postHook, $now - 2000);
+$fail(WorkerHealthService::heartbeat($postHook, $heartbeatToken, $now - 100), 'Heartbeat must persist for an active run');
+$heartbeatRow = $rowFor($postHook, $now);
+$fail($heartbeatRow['state'] === 'running' && $heartbeatRow['active_run_count'] === 1, 'Fresh heartbeat must keep an older run live instead of stalled');
+$fail($heartbeatRow['heartbeat_count'] === 1 && $heartbeatRow['last_heartbeat_at'] === gmdate('Y-m-d H:i:s', $now - 100), 'Heartbeat evidence must expose its count and timestamp');
+$heartbeatExpired = $rowFor($postHook, $now + 1000);
+$fail($heartbeatExpired['state'] === 'failed' && $heartbeatExpired['active_run_count'] === 0 && $heartbeatExpired['timed_out_run_count'] === 1 && $heartbeatExpired['last_failure_error_code'] === 'worker_abandoned', 'Run without heartbeat past the stall threshold must be abandoned, not healthy');
+
+/* Lock and write failures must become visible unknown evidence until a later successful write. */
+$reset($now - 1000);
+$scheduleRequired($now);
+$GLOBALS['wpdb']->lockAvailable = false;
+WorkerHealthService::begin($postHook, $now);
+$GLOBALS['wpdb']->lockAvailable = true;
+$lockFailed = $rowFor($postHook, $now);
+$fail($lockFailed['state'] === 'unknown' && $lockFailed['last_internal_failure_code'] === 'worker_health_lock_unavailable' && $lockFailed['last_internal_failure_at'] !== null, 'Lock failure must surface as unknown internal-failure evidence, never silent success');
+$recoveryToken = WorkerHealthService::begin($postHook, $now);
+$lockRecovered = $rowFor($postHook, $now);
+$fail($lockRecovered['state'] === 'running' && $lockRecovered['last_internal_failure_code'] === '', 'Successful evidence write must clear the stale lock-failure marker');
+WorkerHealthService::complete($postHook, $recoveryToken, $now + 1);
+
+$reset($now - 1000);
+$scheduleRequired($now);
+$GLOBALS['dzn_w_health_fail_update_option'] = 'dzn_worker_health_' . $postHook;
+WorkerHealthService::begin($postHook, $now);
+$GLOBALS['dzn_w_health_fail_update_option'] = '';
+$writeFailed = $rowFor($postHook, $now);
+$fail($writeFailed['state'] === 'unknown' && $writeFailed['last_internal_failure_code'] === 'worker_health_write_failed', 'Record write failure must surface as unknown, not silently remain healthy');
+$writeRecoveryToken = WorkerHealthService::begin($postHook, $now);
+WorkerHealthService::complete($postHook, $writeRecoveryToken, $now + 1);
+$writeRecovered = $rowFor($postHook, $now + 1);
+$fail($writeRecovered['state'] === 'healthy' && $writeRecovered['last_internal_failure_code'] === '', 'Later successful evidence write must recover from the write-failure marker');
 
 /* Timeout evidence stays visible while an overlapping live run can still complete late. */
 $reset($now - 1000);

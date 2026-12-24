@@ -14,6 +14,11 @@ $lessonWorkerFile = $root . '/src/Integrations/LessonRescheduleWorker.php';
 $statementEmailWorkerFile = $root . '/src/Integrations/TeacherStatementEmailWorker.php';
 $financeNotificationFile = $root . '/src/Core/Application/Finance/FinanceNotificationService.php';
 $noMatchWorkerFile = $root . '/src/Integrations/BookingNoMatchWhatsAppWorker.php';
+$calendarWorkerFile = $root . '/src/Integrations/GoogleCalendarProjectionWorker.php';
+$workspaceWorkerFile = $root . '/src/Integrations/GoogleWorkspace/GoogleWorkspaceWorker.php';
+$renewalWorkerFile = $root . '/src/Integrations/RenewalReminderWorker.php';
+$projectionDispatchFile = dirname($root) . '/deployment/qa/production-calendar-projection-dispatch.php';
+$calendarRecoveryFile = dirname($root) . '/deployment/qa/production-calendar-job-recovery.php';
 $fail(is_file($serviceFile), 'WorkerHealthService must exist');
 $service = (string) file_get_contents($serviceFile);
 $registry = (string) file_get_contents($registryFile);
@@ -25,6 +30,11 @@ $lessonWorker = (string) file_get_contents($lessonWorkerFile);
 $statementEmailWorker = (string) file_get_contents($statementEmailWorkerFile);
 $financeNotification = (string) file_get_contents($financeNotificationFile);
 $noMatchWorker = (string) file_get_contents($noMatchWorkerFile);
+$calendarWorker = (string) file_get_contents($calendarWorkerFile);
+$workspaceWorker = (string) file_get_contents($workspaceWorkerFile);
+$renewalWorker = (string) file_get_contents($renewalWorkerFile);
+$projectionDispatch = (string) file_get_contents($projectionDispatchFile);
+$calendarRecovery = (string) file_get_contents($calendarRecoveryFile);
 
 $fail(str_contains($plugin, 'WorkerHealthService::register()'), 'Plugin bootstrap must register worker health instrumentation');
 $lastWorker = strpos($plugin, 'RenewalAutomationWorker::register()');
@@ -87,9 +97,18 @@ foreach ($definitions as $definition) {
 }
 
 /* Overlap/finalization, failure signals, locking and bounded pending probes are required. */
-foreach (array('active_runs', 'last_callback_completed_at', 'last_worker_outcome', 'recordSignal', 'GET_LOCK', 'RELEASE_LOCK', 'reconcileAbandoned', 'worker_abandoned', 'MAX_ACTIVE_RUNS', 'worker_active_run_bound', 'worker_outcome_unknown', 'timed_out_runs', 'MAX_TIMED_OUT_RUNS', 'noop_code', 'dzn_monthly_statement_draft_noop', 'last_outcome_started_at', 'last_run_order', 'last_outcome_order', 'late_completions', 'late_interruptions', 'late_failures', 'notoptions') as $needle) {
+foreach (array('active_runs', 'last_callback_completed_at', 'last_worker_outcome', 'recordSignal', 'GET_LOCK', 'RELEASE_LOCK', 'reconcileAbandoned', 'worker_abandoned', 'MAX_ACTIVE_RUNS', 'worker_active_run_bound', 'worker_outcome_unknown', 'timed_out_runs', 'MAX_TIMED_OUT_RUNS', 'noop_code', 'dzn_monthly_statement_draft_noop', 'last_outcome_started_at', 'last_run_order', 'last_outcome_order', 'late_completions', 'late_interruptions', 'late_failures', 'notoptions', 'heartbeat', 'heartbeat_at', 'last_heartbeat_at', 'FAILURE_OPTION_PREFIX', 'worker_health_lock_unavailable', 'worker_health_callback_failed', 'worker_health_write_failed') as $needle) {
     $fail(str_contains($service, $needle), 'Worker health must implement concurrency/outcome evidence: ' . $needle);
 }
+$fail(str_contains($service, "'dzn_payment_event_retention_failed'") && str_contains($service, "'dzn_renewal_reminder_email_failed', 'dzn_renewal_reminder_whatsapp_failed'"), 'Worker health must subscribe payment retention and renewal channel failure signals');
+$fail(str_contains($service, "'dzn_meet_recording_retention_failed'") && str_contains($service, "'dzn_meet_workspace_skipped'") && str_contains($service, "'dzn_meet_workspace_completed'"), 'Google Workspace worker must map retention failure, skip and completion outcomes');
+$fail(str_contains($service, "'dzn_google_calendar_projection_skipped'") && str_contains($service, "'dzn_google_calendar_projection_completed'"), 'Google Calendar projection worker must map skip and completion outcomes');
+$fail(str_contains($service, 'googleWorkspaceEnabled') && str_contains($service, 'googleCalendarProjectionEnabled') && str_contains($service, 'renewalReminderEnabled'), 'Optional Google and renewal workers must declare enablement predicates');
+$fail(str_contains($calendarWorker, 'SKIPPED_ACTION') && str_contains($calendarWorker, 'COMPLETED_ACTION') && str_contains($calendarWorker, 'WorkerHealthService::heartbeat') && str_contains($calendarWorker, "'oauth_not_configured'") && str_contains($calendarWorker, "'principal_unavailable'"), 'Calendar projection worker must emit explicit skip/completion outcomes and heartbeats');
+$fail(str_contains($workspaceWorker, 'SKIPPED_ACTION') && str_contains($workspaceWorker, 'COMPLETED_ACTION') && str_contains($workspaceWorker, 'WorkerHealthService::heartbeat') && str_contains($workspaceWorker, "'oauth_not_configured'") && str_contains($workspaceWorker, "'oauth_not_connected'") && str_contains($workspaceWorker, "'worker_lock_unavailable'"), 'Google Workspace worker must emit explicit skip/completion outcomes and heartbeats');
+$fail(str_contains($renewalWorker, 'public static function schedulingEnabled') && str_contains($renewalWorker, 'COMPLETED_ACTION') && str_contains($renewalWorker, 'WorkerHealthService::heartbeat') && str_contains($renewalWorker, "'renewal_storage_unavailable'"), 'Renewal reminder worker must expose scheduling enablement and explicit outcomes');
+$fail(str_contains($projectionDispatch, "do_action(\$workerClass::HOOK)") && !str_contains($projectionDispatch, '$workerClass::run()'), 'Projection dispatch payload must invoke the instrumented worker hook, not bypass it');
+$fail(str_contains($calendarRecovery, 'do_action(\\Delnavazan\\Platform\\Integrations\\GoogleCalendarProjectionWorker::HOOK)') && !str_contains($calendarRecovery, 'GoogleCalendarProjectionWorker::run()'), 'Calendar recovery payload must invoke the instrumented worker hook, not bypass it');
 $fail(str_contains($service, 'dzn_lesson_reschedule_notification_failed') && str_contains($service, 'dzn_lesson_reschedule_calendar_failed'), 'Lesson reschedule failure signals must be wired');
 $fail(str_contains($service, "failure_actions' => array('dzn_monthly_statement_draft_failed')") && str_contains($service, "skipped_actions' => array('dzn_monthly_statement_draft_skipped')") && str_contains($service, "success_actions' => array('dzn_monthly_statement_draft_completed')") && str_contains($service, "noop_actions' => array('dzn_monthly_statement_draft_noop')") && str_contains($service, "'require_outcome' => true"), 'Monthly statement worker must use explicit failure/skipped/noop/success outcome signals');
 $fail(str_contains($statementWorker, 'FAILED_ACTION') && str_contains($statementWorker, 'SKIPPED_ACTION') && str_contains($statementWorker, 'COMPLETED_ACTION') && str_contains($statementWorker, 'NOOP_ACTION') && str_contains($statementWorker, 'NOOP_ACTION, $state') && str_contains($statementWorker, "SKIPPED_ACTION, 'disabled'") && str_contains($statementWorker, 'FAILED_ACTION, get_class($error)'), 'Monthly statement worker must emit explicit disabled/actionable-skip/noop/failure outcomes');

@@ -42,6 +42,9 @@ final class TestWordPressClient extends WordPressClient {
     public ?string $failNextCallbackEvent = null;
     public bool $enforceArchiveOrder = false;
     public array $seenCallbackEvents = [];
+    public array $deletionPermits = [];
+    public bool $holdAfterDeletionAuthorize = false;
+    public int $deletionAuthorisationExpiryOffset = 120;
     public $beforeDeletionAuthorisation = null;
     public function configured(): bool { return $this->online; }
     public function pull(int $limit): array { return $this->commands; }
@@ -62,19 +65,60 @@ final class TestWordPressClient extends WordPressClient {
         if ($event !== '') $this->seenCallbackEvents[] = $event;
     }
     public function health(array $payload): void { if (!$this->online) throw new RuntimeException('wordpress_offline'); $this->health[] = $payload; }
-    public function deletionAuthorisation(string $recordingUid, int $contentVersion, string $destinationSha256, bool $deleteArchive = false, int $expectedLegalHoldGeneration = 0, string $expectedLegalHoldState = 'none'): array {
+    public function deletionAuthorisation(string $recordingUid, int $contentVersion, string $destinationSha256, bool $deleteArchive = false, int $expectedLegalHoldGeneration = 0, string $expectedLegalHoldState = 'none', string $operation = 'authorize', string $authorisationId = ''): array {
         if (is_callable($this->beforeDeletionAuthorisation)) {
             $hook = $this->beforeDeletionAuthorisation;
             $this->beforeDeletionAuthorisation = null;
-            $hook($recordingUid, $contentVersion, $deleteArchive, $expectedLegalHoldGeneration, $expectedLegalHoldState);
+            $hook($recordingUid, $contentVersion, $deleteArchive, $expectedLegalHoldGeneration, $expectedLegalHoldState, $operation, $authorisationId);
+        }
+        $now = time();
+        $permitExpires = $now + $this->deletionAuthorisationExpiryOffset;
+        $operationExpires = $now + $this->deletionAuthorisationExpiryOffset;
+        $startedAt = null;
+        if ($operation === 'authorize') {
+            $authorisationId = bin2hex(random_bytes(16));
+            $this->deletionPermits[$authorisationId] = [
+                'recording_uid' => $recordingUid, 'content_version' => $contentVersion, 'destination_sha256' => $destinationSha256,
+                'delete_archive' => $deleteArchive, 'hold_generation' => $expectedLegalHoldGeneration,
+                'hold_state' => $expectedLegalHoldState, 'permit_expires_at' => $permitExpires,
+            ];
+            $authorised = $this->deletionAuthorised;
+            $reason = $this->deletionReason;
+            if ($this->holdAfterDeletionAuthorize) {
+                $this->deletionAuthorised = false;
+                $this->deletionReason = 'legal_hold_active';
+                $this->holdAfterDeletionAuthorize = false;
+            }
+        } else {
+            $permit = $this->deletionPermits[$authorisationId] ?? null;
+            if (!is_array($permit)
+                || (string) ($permit['recording_uid'] ?? '') !== $recordingUid
+                || (int) ($permit['content_version'] ?? 0) !== $contentVersion
+                || (string) ($permit['destination_sha256'] ?? '') !== $destinationSha256
+                || (bool) ($permit['delete_archive'] ?? false) !== $deleteArchive
+                || (int) ($permit['hold_generation'] ?? -1) !== $expectedLegalHoldGeneration) {
+                $authorised = false;
+                $reason = 'deletion_permit_invalid';
+            } else {
+                $permitExpires = (int) $permit['permit_expires_at'];
+                $authorised = $this->deletionAuthorised;
+                $reason = $this->deletionReason;
+                if ($authorised) {
+                    $startedAt = gmdate('Y-m-d H:i:s');
+                    $operationExpires = $now + 120;
+                }
+            }
         }
         return [
-            'authorised' => $this->deletionAuthorised, 'reason' => $this->deletionReason,
+            'authorised' => $authorised, 'reason' => $reason, 'operation' => $operation,
             'recording_uid' => $recordingUid, 'content_version' => $contentVersion,
             'destination_sha256' => $destinationSha256, 'delete_archive' => $deleteArchive,
-            'legal_hold_state' => $this->deletionAuthorised ? $expectedLegalHoldState : 'active',
+            'legal_hold_state' => $authorised ? $expectedLegalHoldState : ($reason === 'legal_hold_active' ? 'active' : $expectedLegalHoldState),
             'legal_hold_generation' => $expectedLegalHoldGeneration,
             'requested_hold_generation' => $expectedLegalHoldGeneration,
+            'authorisation_id' => $authorisationId, 'permit_expires_at' => $permitExpires,
+            'operation_expires_at' => $operationExpires, 'started_at' => $startedAt,
+            '_envelope_expires_at' => $now + $this->deletionAuthorisationExpiryOffset,
         ];
     }
 }

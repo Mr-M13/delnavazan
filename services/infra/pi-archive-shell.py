@@ -87,6 +87,7 @@ def perform(payload: dict) -> dict:
         os.chmod(path, 0o750)
         return {"ok": True}
     if op == "probe":
+        identity()
         path = safe(payload["path"])
         if not os.path.exists(path):
             return {"exists": False}
@@ -112,12 +113,14 @@ def perform(payload: dict) -> dict:
         fsync_dir(os.path.dirname(final))
         return {"ok": True, "bytes": size, "sha256": sha, "receipt": receipt(final)}
     if op == "verify":
+        identity()
         path = safe(payload["path"])
         size, sha = digest(path)
         if size != int(payload["bytes"]) or sha != str(payload["sha256"]).lower():
             raise ValueError("archive_checksum_mismatch")
         return {"ok": True, "bytes": size, "sha256": sha, "receipt": receipt(path)}
     if op == "delete":
+        identity()
         path = safe(payload["path"])
         if os.path.islink(path) or not os.path.isfile(path):
             raise ValueError("archive_file_missing")

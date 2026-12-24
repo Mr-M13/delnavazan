@@ -57,6 +57,10 @@ final class RsyncArchiveAdapter implements ArchivePort {
     }
 
     public function exists(string $objectKey): bool {
+        $identity = $this->identity();
+        if (($identity['mounted'] ?? false) !== true) throw new \RuntimeException('archive_mount_absent');
+        $configured = (string) $this->config->get('archive_node_identity');
+        if ($configured !== '' && !hash_equals($configured, (string) $identity['identity'])) throw new \RuntimeException('archive_identity_mismatch');
         $probe = $this->helper(['op' => 'probe', 'path' => $objectKey]);
         return ($probe['exists'] ?? false) === true;
     }

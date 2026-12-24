@@ -27,12 +27,13 @@ class WordPressClient {
         $this->post('/wp-json/delnavazan-platform/v1/recording-service/health/', $envelope);
     }
 
-    /** Fresh signed authorisation obtained immediately before source cleanup or archive destruction. */
-    public function deletionAuthorisation(string $recordingUid, int $contentVersion, string $destinationSha256, bool $deleteArchive, int $expectedLegalHoldGeneration, string $expectedLegalHoldState): array {
+    /** Fresh signed two-phase authorisation obtained immediately before destructive work. */
+    public function deletionAuthorisation(string $recordingUid, int $contentVersion, string $destinationSha256, bool $deleteArchive, int $expectedLegalHoldGeneration, string $expectedLegalHoldState, string $operation = 'authorize', string $authorisationId = ''): array {
         $payload = [
             'recording_uid' => $recordingUid, 'content_version' => $contentVersion, 'destination_sha256' => $destinationSha256,
             'delete_archive' => $deleteArchive, 'legal_hold_generation' => $expectedLegalHoldGeneration,
-            'legal_hold_state' => $expectedLegalHoldState, 'requested_at' => time(),
+            'legal_hold_state' => $expectedLegalHoldState, 'operation' => $operation,
+            'authorisation_id' => $authorisationId, 'requested_at' => time(),
         ];
         $envelope = Signer::sign($payload, $this->config->requireSecret('wordpress_service_secret'), (string) $this->config->get('wordpress_service_key_id'), 'recording-deletion-authorisation', time(), 120);
         $response = $this->post('/wp-json/delnavazan-platform/v1/recording-service/deletion-authorisation/', $envelope);
@@ -41,12 +42,19 @@ class WordPressClient {
         if ((string) ($payload['recording_uid'] ?? '') !== $recordingUid || (int) ($payload['content_version'] ?? 0) !== $contentVersion || !hash_equals($destinationSha256, (string) ($payload['destination_sha256'] ?? ''))) {
             throw new \RuntimeException('recording_deletion_authorisation_mismatch');
         }
-        if (($payload['delete_archive'] ?? null) !== $deleteArchive || (int) ($payload['requested_hold_generation'] ?? -1) !== $expectedLegalHoldGeneration) {
+        if (($payload['delete_archive'] ?? null) !== $deleteArchive || (int) ($payload['requested_hold_generation'] ?? -1) !== $expectedLegalHoldGeneration || (string) ($payload['operation'] ?? '') !== $operation) {
             throw new \RuntimeException('recording_deletion_authorisation_mismatch');
         }
-        if (($payload['authorised'] ?? false) === true && ((int) ($payload['legal_hold_generation'] ?? -1) !== $expectedLegalHoldGeneration || (string) ($payload['legal_hold_state'] ?? '') !== $expectedLegalHoldState)) {
-            throw new \RuntimeException('recording_deletion_authorisation_mismatch');
+        if (($payload['authorised'] ?? false) === true) {
+            if ((int) ($payload['legal_hold_generation'] ?? -1) !== $expectedLegalHoldGeneration || (string) ($payload['legal_hold_state'] ?? '') !== $expectedLegalHoldState || preg_match('/^[a-f0-9]{32}$/D', (string) ($payload['authorisation_id'] ?? '')) !== 1) {
+                throw new \RuntimeException('recording_deletion_authorisation_mismatch');
+            }
+            if ($operation === 'confirm' && (string) $payload['authorisation_id'] !== $authorisationId) {
+                throw new \RuntimeException('recording_deletion_authorisation_mismatch');
+            }
         }
+        $payload['_envelope_expires_at'] = (int) ($verified['meta']['expires_at'] ?? 0);
+        if ($payload['_envelope_expires_at'] < 1) throw new \RuntimeException('recording_deletion_authorisation_mismatch');
         return $payload;
     }
 

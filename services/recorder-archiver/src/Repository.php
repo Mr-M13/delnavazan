@@ -132,6 +132,10 @@ final class Repository {
         return (array) $this->db->fetch('SELECT * FROM service_outbox WHERE id=?', [$id]);
     }
 
+    public function outboxByIdempotencyKey(string $idempotencyKey): ?array {
+        return $this->db->fetch('SELECT * FROM service_outbox WHERE idempotency_key=?', [$idempotencyKey]);
+    }
+
     public function outboxClaim(int $limit = 50): array { return $this->claim('service_outbox', ['state' => 'pending'], $limit); }
     public function outboxSent(int $id, string $tokenDigest): void { $this->completeLease('service_outbox', $id, $tokenDigest, 'sent', 'sent_at', $this->db->now()); }
     public function outboxRetry(int $id, string $tokenDigest, string $error): void { $this->retryLease('service_outbox', $id, $tokenDigest, $error, 20); }
@@ -333,6 +337,40 @@ final class Repository {
     /** Return a legally held leased deletion to held without spending an attempt; never overrides a newer lease. */
     public function deletionPause(int $id, int $version, string $tokenDigest, bool $requireActiveJobHold = true): bool {
         return $this->deletionHoldOutcome($id, $version, $tokenDigest) === 'held';
+    }
+
+    /** Record a deletion failure without stranding a durable release intent or an active hold. */
+    public function deletionFailureOutcome(int $id, int $version, string $tokenDigest, string $error, string $availableAt, string $failureState): string {
+        return $this->db->transaction(function (Database $db) use ($id, $version, $tokenDigest, $error, $availableAt, $failureState): string {
+            $deletion = $this->lockDeletionRow($id);
+            if (!$deletion) return 'lost';
+            $job = $this->lockJob((string) $deletion['recording_uid']);
+            $now = $db->now();
+            if ((string) $deletion['state'] !== 'leased' || (int) $deletion['version'] !== $version || !hash_equals((string) ($deletion['lease_token_digest'] ?? ''), $tokenDigest) || (string) ($deletion['lease_expires_at'] ?? '') <= $now) return 'lost';
+            $holdActive = $job && (string) $job['legal_hold_state'] === 'active';
+            $resume = !$holdActive && $this->deletionBool($deletion['resume_requested'] ?? false);
+            $fields = ['lease_token_digest' => null, 'lease_expires_at' => null, 'updated_at' => $now, 'version' => $version + 1];
+            if ($holdActive) {
+                $fields['state'] = 'held';
+                $fields['attempts'] = max(0, (int) $deletion['attempts'] - 1);
+                $fields['available_at'] = $now;
+                $fields['last_error'] = 'recording_legal_hold_active';
+                $fields['resume_requested'] = false;
+            } elseif ($resume) {
+                $fields['state'] = 'pending';
+                $fields['attempts'] = 0;
+                $fields['available_at'] = $now;
+                $fields['last_error'] = $error;
+                $fields['resume_requested'] = false;
+            } else {
+                $fields['state'] = $failureState;
+                $fields['available_at'] = $availableAt;
+                $fields['last_error'] = $error;
+            }
+            $updated = $db->update('deletion_jobs', $fields, ['id' => $id, 'version' => $version, 'state' => 'leased', 'lease_token_digest' => $tokenDigest]);
+            if ($updated !== 1) return 'lost';
+            return (string) $fields['state'];
+        });
     }
 
     /** Requeue a lease after a concurrent intent change without consuming an attempt or losing progress. */

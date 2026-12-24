@@ -130,7 +130,7 @@ final class Database {
     public function now(): string {
         $sql = $this->sqlite
             ? "SELECT strftime('%Y-%m-%d %H:%M:%S','now') AS now"
-            : "SELECT to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS') AS now";
+            : "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS') AS now";
         return (string) $this->pdo->query($sql)->fetchColumn();
     }
 

@@ -745,4 +745,116 @@ $evaluation = $ml->evaluate(array('source_recording_id' => (string) $recording->
 dzn_ra_assert(($evaluation['eligible'] ?? true) === false, 'recording consent alone must not make material research-eligible');
 dzn_ra_assert(RecordingDecisionAuthorityService::RESEARCH_EXPORT_ENABLED === false, 'research export must remain disabled');
 
+// Cycle-5 verification: two-phase deletion authorization, in-flight hold outcome, archive scope receipt guard,
+// terminal withdrawal, legacy released-hold reconciliation, and failed event lookup fail-closed.
+$cycle5Lesson = dzn_ra_lesson($teacher, $student);
+update_option(RecordingFeatureFlags::STAGING_COHORT_OPTION, array($cycle5Lesson['lesson_id']), false);
+dzn_ra_health();
+$cycle5Request = $control->requestRecording($cycle5Lesson['lesson_id'], 'cycle5-authz-request-0001', 1);
+$cycle5Row = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}recordings WHERE id=%d", $cycle5Request['recording_id']));
+$cycle5Uid = (string) $cycle5Row->uid;
+$cycle5Sha = hash('sha256', 'cycle5-media-' . $cycle5Uid);
+$cycle5Bytes = 17202;
+dzn_ra_event($control, array('event' => 'egress_started', 'recording_uid' => $cycle5Uid, 'content_version' => 1, 'provider_egress_id' => 'EG_CYCLE5', 'idempotency_key' => hash('sha256', 'cycle5-egress-start'), 'source' => 'recorder'));
+dzn_ra_event($control, array('event' => 'egress_completed', 'recording_uid' => $cycle5Uid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'cycle5-egress-complete'), 'source' => 'recorder'));
+dzn_ra_event($control, dzn_ra_media_payload($cycle5Uid, hash('sha256', 'cycle5-media'), $cycle5Sha, $cycle5Bytes));
+dzn_ra_event($control, array('event' => 'transfer_started', 'recording_uid' => $cycle5Uid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'cycle5-transfer-start'), 'source' => 'recorder'));
+dzn_ra_event($control, array('event' => 'transfer_verified', 'recording_uid' => $cycle5Uid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'cycle5-transfer-verified'), 'bytes' => $cycle5Bytes, 'sha256' => $cycle5Sha, 'source' => 'recorder'));
+$cycle5Confirmation = dzn_ra_signed_confirmation($cycle5Uid, $cycle5Bytes, $cycle5Sha, gmdate('Y-m-d H:i:s'));
+dzn_ra_event($control, array('event' => 'archive_confirmed', 'recording_uid' => $cycle5Uid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'cycle5-archive-confirmed'), 'confirmation' => $cycle5Confirmation, 'source' => 'recorder'));
+dzn_ra_assert((string) $wpdb->get_var($wpdb->prepare("SELECT lifecycle_state FROM {$p}recordings WHERE id=%d", (int) $cycle5Row->id)) === RecordingLifecycle::VPS_DELETION_PENDING, 'cycle5 fixture must enter vps_deletion_pending');
+
+// Archive destruction receipt is refused while WordPress still expects source-only cleanup.
+$outOfScopeFailure = '';
+try {
+    dzn_ra_event($control, array('event' => 'source_deleted', 'recording_uid' => $cycle5Uid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'cycle5-out-of-scope-archive-receipt'), 'deleted_source_bytes' => $cycle5Bytes, 'deleted_source_sha256' => $cycle5Sha, 'archive_deleted' => true, 'source' => 'recorder'));
+} catch (RuntimeException $error) { $outOfScopeFailure = $error->getMessage(); }
+dzn_ra_assert($outOfScopeFailure === 'recording_transition_refused:archive_deletion_scope_mismatch', 'first-time archive deletion receipt must require withdrawal deletion_required state');
+dzn_ra_assert((string) $wpdb->get_var($wpdb->prepare("SELECT lifecycle_state FROM {$p}recordings WHERE id=%d", (int) $cycle5Row->id)) === RecordingLifecycle::VPS_DELETION_PENDING && (string) $wpdb->get_var($wpdb->prepare("SELECT authoritative_location FROM {$p}recordings WHERE id=%d", (int) $cycle5Row->id)) === 'mbox', 'out-of-scope archive receipt must not alter lifecycle or authoritative location');
+
+$cycle5AuthorizeRequest = RecordingSignature::sign(array('recording_uid' => $cycle5Uid, 'content_version' => 1, 'destination_sha256' => $cycle5Sha, 'delete_archive' => false, 'legal_hold_state' => 'none', 'legal_hold_generation' => 0, 'operation' => 'authorize', 'authorisation_id' => ''), DZN_RECORDING_SERVICE_SECRET, RecordingFeatureFlags::serviceKeyId(), RecordingControlPlane::DELETION_AUDIENCE, time(), 120);
+$cycle5AuthorizeResponse = RecordingSignature::verify($control->deletionAuthorisation($cycle5AuthorizeRequest), DZN_RECORDING_SERVICE_SECRET, RecordingControlPlane::DELETION_RESPONSE_AUDIENCE, time());
+$cycle5AuthorizePayload = $cycle5AuthorizeResponse['payload'];
+dzn_ra_assert(($cycle5AuthorizePayload['authorised'] ?? false) === true && ($cycle5AuthorizePayload['operation'] ?? '') === 'authorize' && preg_match('/^[a-f0-9]{32}$/D', (string) ($cycle5AuthorizePayload['authorisation_id'] ?? '')) === 1 && (int) ($cycle5AuthorizePayload['permit_expires_at'] ?? 0) > time(), 'authorize must issue a bound short-lived deletion permit');
+$cycle5PermitOne = (string) $cycle5AuthorizePayload['authorisation_id'];
+$cycle5HoldOne = $control->setLegalHold((int) $cycle5Row->id, true, 1, 'cycle5_hold_after_authorize');
+dzn_ra_assert(($cycle5HoldOne['legal_hold_state'] ?? '') === 'active' && ($cycle5HoldOne['deletion_in_progress'] ?? true) === false, 'hold after authorize but before confirm must apply without an in-flight outcome');
+$cycle5ConfirmOneRequest = RecordingSignature::sign(array('recording_uid' => $cycle5Uid, 'content_version' => 1, 'destination_sha256' => $cycle5Sha, 'delete_archive' => false, 'legal_hold_state' => 'none', 'legal_hold_generation' => 0, 'operation' => 'confirm', 'authorisation_id' => $cycle5PermitOne), DZN_RECORDING_SERVICE_SECRET, RecordingFeatureFlags::serviceKeyId(), RecordingControlPlane::DELETION_AUDIENCE, time(), 120);
+$cycle5ConfirmOneResponse = RecordingSignature::verify($control->deletionAuthorisation($cycle5ConfirmOneRequest), DZN_RECORDING_SERVICE_SECRET, RecordingControlPlane::DELETION_RESPONSE_AUDIENCE, time());
+dzn_ra_assert(($cycle5ConfirmOneResponse['payload']['authorised'] ?? true) === false && ($cycle5ConfirmOneResponse['payload']['reason'] ?? '') === 'legal_hold_active', 'confirm after WordPress hold must refuse deletion');
+dzn_ra_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_events WHERE idempotency_key=%s", hash('sha256', 'dzn-recording-event|deletion-start|' . $cycle5PermitOne))) === 0, 'refused confirm must not record deletion_started');
+$cycle5HoldOneRelease = $control->setLegalHold((int) $cycle5Row->id, false, 1, 'cycle5_release_after_hold');
+dzn_ra_assert(($cycle5HoldOneRelease['legal_hold_state'] ?? '') === 'none', 'cycle5 hold release must apply');
+$cycle5Generation = (int) $cycle5HoldOneRelease['version'];
+$cycle5AuthorizeTwoRequest = RecordingSignature::sign(array('recording_uid' => $cycle5Uid, 'content_version' => 1, 'destination_sha256' => $cycle5Sha, 'delete_archive' => false, 'legal_hold_state' => 'none', 'legal_hold_generation' => $cycle5Generation, 'operation' => 'authorize', 'authorisation_id' => ''), DZN_RECORDING_SERVICE_SECRET, RecordingFeatureFlags::serviceKeyId(), RecordingControlPlane::DELETION_AUDIENCE, time(), 120);
+$cycle5AuthorizeTwoResponse = RecordingSignature::verify($control->deletionAuthorisation($cycle5AuthorizeTwoRequest), DZN_RECORDING_SERVICE_SECRET, RecordingControlPlane::DELETION_RESPONSE_AUDIENCE, time());
+$cycle5PermitTwo = (string) ($cycle5AuthorizeTwoResponse['payload']['authorisation_id'] ?? '');
+$cycle5ConfirmTwoRequest = RecordingSignature::sign(array('recording_uid' => $cycle5Uid, 'content_version' => 1, 'destination_sha256' => $cycle5Sha, 'delete_archive' => false, 'legal_hold_state' => 'none', 'legal_hold_generation' => $cycle5Generation, 'operation' => 'confirm', 'authorisation_id' => $cycle5PermitTwo), DZN_RECORDING_SERVICE_SECRET, RecordingFeatureFlags::serviceKeyId(), RecordingControlPlane::DELETION_AUDIENCE, time(), 120);
+$cycle5ConfirmTwoResponse = RecordingSignature::verify($control->deletionAuthorisation($cycle5ConfirmTwoRequest), DZN_RECORDING_SERVICE_SECRET, RecordingControlPlane::DELETION_RESPONSE_AUDIENCE, time());
+dzn_ra_assert(($cycle5ConfirmTwoResponse['payload']['authorised'] ?? false) === true && ($cycle5ConfirmTwoResponse['payload']['operation'] ?? '') === 'confirm' && (string) ($cycle5ConfirmTwoResponse['payload']['authorisation_id'] ?? '') === $cycle5PermitTwo, 'confirm before hold must authorise and bind the permit');
+$cycle5StartedAt = (string) ($cycle5ConfirmTwoResponse['payload']['started_at'] ?? '');
+dzn_ra_assert($cycle5StartedAt !== '' && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_events WHERE idempotency_key=%s", hash('sha256', 'dzn-recording-event|deletion-start|' . $cycle5PermitTwo))) === 1, 'confirm must persist deletion_started evidence');
+$cycle5ConfirmReplayResponse = RecordingSignature::verify($control->deletionAuthorisation($cycle5ConfirmTwoRequest), DZN_RECORDING_SERVICE_SECRET, RecordingControlPlane::DELETION_RESPONSE_AUDIENCE, time());
+dzn_ra_assert(($cycle5ConfirmReplayResponse['payload']['authorised'] ?? false) === true && (string) ($cycle5ConfirmReplayResponse['payload']['started_at'] ?? '') === $cycle5StartedAt, 'confirm replay must be idempotent while hold remains clear');
+$cycle5HoldTwo = $control->setLegalHold((int) $cycle5Row->id, true, 1, 'cycle5_hold_in_flight');
+dzn_ra_assert(($cycle5HoldTwo['legal_hold_state'] ?? '') === 'active' && ($cycle5HoldTwo['deletion_in_progress'] ?? false) === true, 'hold after confirm must return an explicit deletion-in-progress outcome');
+$cycle5HoldTwoRelease = $control->setLegalHold((int) $cycle5Row->id, false, 1, 'cycle5_release_in_flight');
+dzn_ra_assert(($cycle5HoldTwoRelease['legal_hold_state'] ?? '') === 'none', 'cycle5 in-flight hold release must apply');
+$cycle5Generation = (int) $cycle5HoldTwoRelease['version'];
+$cycle5ExpireRequest = RecordingSignature::sign(array('recording_uid' => $cycle5Uid, 'content_version' => 1, 'destination_sha256' => $cycle5Sha, 'delete_archive' => false, 'legal_hold_state' => 'none', 'legal_hold_generation' => $cycle5Generation, 'operation' => 'authorize', 'authorisation_id' => ''), DZN_RECORDING_SERVICE_SECRET, RecordingFeatureFlags::serviceKeyId(), RecordingControlPlane::DELETION_AUDIENCE, time(), 120);
+$cycle5ExpireResponse = RecordingSignature::verify($control->deletionAuthorisation($cycle5ExpireRequest), DZN_RECORDING_SERVICE_SECRET, RecordingControlPlane::DELETION_RESPONSE_AUDIENCE, time());
+$cycle5ExpirePermit = (string) ($cycle5ExpireResponse['payload']['authorisation_id'] ?? '');
+$cycle5FutureNow = time() + 130;
+$cycle5FutureControl = new RecordingControlPlane(null, null, $cycle5FutureNow);
+$cycle5ExpiredConfirmRequest = RecordingSignature::sign(array('recording_uid' => $cycle5Uid, 'content_version' => 1, 'destination_sha256' => $cycle5Sha, 'delete_archive' => false, 'legal_hold_state' => 'none', 'legal_hold_generation' => $cycle5Generation, 'operation' => 'confirm', 'authorisation_id' => $cycle5ExpirePermit), DZN_RECORDING_SERVICE_SECRET, RecordingFeatureFlags::serviceKeyId(), RecordingControlPlane::DELETION_AUDIENCE, $cycle5FutureNow, 120);
+$cycle5ExpiredConfirmResponse = RecordingSignature::verify($cycle5FutureControl->deletionAuthorisation($cycle5ExpiredConfirmRequest), DZN_RECORDING_SERVICE_SECRET, RecordingControlPlane::DELETION_RESPONSE_AUDIENCE, $cycle5FutureNow);
+dzn_ra_assert(($cycle5ExpiredConfirmResponse['payload']['authorised'] ?? true) === false && ($cycle5ExpiredConfirmResponse['payload']['reason'] ?? '') === 'deletion_permit_expired', 'expired deletion permit must refuse confirm');
+// A source-only deleted recording still holds the archive; withdrawal must reopen archive deletion.
+$cycle5SourceOnly = dzn_ra_event($control, array('event' => 'source_deleted', 'recording_uid' => $cycle5Uid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'cycle5-source-only-receipt'), 'deleted_source_bytes' => $cycle5Bytes, 'deleted_source_sha256' => $cycle5Sha, 'archive_deleted' => false, 'source' => 'recorder'));
+dzn_ra_assert(($cycle5SourceOnly['state'] ?? '') === RecordingLifecycle::ARCHIVED_VPS_DELETED && (string) $wpdb->get_var($wpdb->prepare("SELECT authoritative_location FROM {$p}recordings WHERE id=%d", (int) $cycle5Row->id)) === 'mbox', 'source-only deletion must leave the archive as authoritative location');
+$cycle5PostSourceWithdraw = $control->withdrawRecording((int) $cycle5Row->id, 1, 'cycle5_after_source_only');
+dzn_ra_assert(($cycle5PostSourceWithdraw['state'] ?? '') === RecordingLifecycle::DELETION_REQUIRED && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_commands WHERE recording_id=%d AND command_type='withdrawal_disposition' AND state='pending'", (int) $cycle5Row->id)) === 1, 'withdrawal of a source-only deleted recording must reopen archive deletion');
+
+// Legacy released-hold history is immutable and reconciled explicitly without toggling the hold.
+$legacyVersionBeforeHold = (int) $wpdb->get_var($wpdb->prepare("SELECT version FROM {$p}recordings WHERE id=%d", (int) $legacyRow->id));
+$legacyHoldNow = gmdate('Y-m-d H:i:s');
+$legacyAppliedId = hash('sha256', 'legacy-hold-applied-' . (int) $legacyRow->id);
+$legacyReleasedId = hash('sha256', 'legacy-hold-released-' . (int) $legacyRow->id);
+foreach (array(array('legal_hold_applied', $legacyAppliedId), array('legal_hold_released', $legacyReleasedId)) as $legacyHoldEvent) {
+    $inserted = $wpdb->insert($p . 'recording_events', array(
+        'uid' => Identifier::uid(), 'recording_id' => (int) $legacyRow->id, 'content_version' => 1,
+        'event_type' => $legacyHoldEvent[0], 'expected_state' => RecordingLifecycle::ARCHIVED_VPS_DELETED, 'resulting_state' => RecordingLifecycle::ARCHIVED_VPS_DELETED,
+        'idempotency_key' => $legacyHoldEvent[1], 'payload_digest' => RecordingSignature::payloadDigest(array('reason' => 'legacy_hold')),
+        'actor_type' => 'system', 'actor_id' => null, 'source' => 'wordpress', 'reason_code' => 'legacy_hold',
+        'evidence_json' => RecordingSignature::canonicalJson(array('reason' => 'legacy_hold')),
+        'occurred_at' => $legacyHoldNow, 'received_at' => $legacyHoldNow, 'created_at' => $legacyHoldNow,
+    ));
+    dzn_ra_assert($inserted !== false, 'legacy hold fixture failed: ' . $wpdb->last_error);
+}
+$legacyReconcile = $control->setLegalHold((int) $legacyRow->id, false, 1, 'legacy_same_state_release');
+dzn_ra_assert(($legacyReconcile['idempotent'] ?? false) === true && ($legacyReconcile['legal_hold_state'] ?? '') === 'none' && (int) $wpdb->get_var($wpdb->prepare("SELECT version FROM {$p}recordings WHERE id=%d", (int) $legacyRow->id)) === $legacyVersionBeforeHold, 'same-state legacy release must reconcile generation without toggling hold or version');
+dzn_ra_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_events WHERE idempotency_key IN (%s,%s)", $legacyAppliedId, $legacyReleasedId)) === 2 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_events WHERE recording_id=%d AND event_type='legal_hold_generation_reconciled'", (int) $legacyRow->id)) === 1, 'legacy hold rows must stay immutable with one explicit reconciliation event');
+$legacyAuthorizeRequest = RecordingSignature::sign(array('recording_uid' => $legacyUid, 'content_version' => 1, 'destination_sha256' => $legacySha, 'delete_archive' => false, 'legal_hold_state' => 'none', 'legal_hold_generation' => 0, 'operation' => 'authorize', 'authorisation_id' => ''), DZN_RECORDING_SERVICE_SECRET, RecordingFeatureFlags::serviceKeyId(), RecordingControlPlane::DELETION_AUDIENCE, time(), 120);
+$legacyAuthorizeResponse = RecordingSignature::verify($control->deletionAuthorisation($legacyAuthorizeRequest), DZN_RECORDING_SERVICE_SECRET, RecordingControlPlane::DELETION_RESPONSE_AUDIENCE, time());
+dzn_ra_assert(($legacyAuthorizeResponse['payload']['authorised'] ?? false) === true && (int) ($legacyAuthorizeResponse['payload']['legal_hold_generation'] ?? -1) === 0, 'legacy released hold must authorize deletion after explicit generation reconciliation');
+dzn_ra_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_events WHERE recording_id=%d AND event_type='legal_hold_generation_reconciled'", (int) $legacyRow->id)) === 1, 'legacy reconciliation must not duplicate on later authorization');
+
+// A second withdrawal on an already fully deleted recording stays terminal and queues no work.
+$legacyWithdrawalCommandsBefore = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_commands WHERE recording_id=%d AND command_type='withdrawal_disposition'", (int) $legacyRow->id));
+$legacySecondWithdraw = $control->withdrawRecording((int) $legacyRow->id, 1, 'legacy_second_withdrawal');
+dzn_ra_assert(($legacySecondWithdraw['state'] ?? '') === RecordingLifecycle::ARCHIVED_VPS_DELETED && ($legacySecondWithdraw['applied'] ?? true) === false && ($legacySecondWithdraw['reason'] ?? '') === 'withdrawal_already_deleted', 'second withdrawal must not reopen a fully deleted recording');
+dzn_ra_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_commands WHERE recording_id=%d AND command_type='withdrawal_disposition'", (int) $legacyRow->id)) === $legacyWithdrawalCommandsBefore, 'terminal second withdrawal must not queue withdrawal disposition');
+
+// A failed legal-hold event lookup fails closed instead of treating it as no history.
+$eventsTable = $p . 'recording_events';
+$eventsBackup = $p . 'recording_events_bak_' . bin2hex(random_bytes(3));
+if ($wpdb->query("RENAME TABLE {$eventsTable} TO {$eventsBackup}") === false) throw new RuntimeException('events backup fixture: ' . $wpdb->last_error);
+$eventsReadFailed = '';
+try {
+    $control->deletionAuthorisation($legacyAuthorizeRequest);
+} catch (RuntimeException $error) { $eventsReadFailed = $error->getMessage(); } finally {
+    if ($wpdb->query("RENAME TABLE {$eventsBackup} TO {$eventsTable}") === false) throw new RuntimeException('events restore fixture: ' . $wpdb->last_error);
+}
+dzn_ra_assert($eventsReadFailed === 'recording_persistence_failed', 'failed legal-hold event lookup must fail closed rather than return generation zero');
+
 echo "Recording archive behavior runtime: PASS\n";

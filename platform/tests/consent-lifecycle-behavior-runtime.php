@@ -28,11 +28,11 @@ dzn_cl_assert((string)DZN_PLATFORM_SCHEMA_VERSION==='66','behavior runtime requi
 $noticeService=new RecordingNoticePublicationService();
 $notices=array();
 foreach(array(
-    RecordingDecisionAuthorityService::AUDIENCE_TEACHER_TERMS=>'Teacher recorded-work terms runtime notice',
-    RecordingDecisionAuthorityService::AUDIENCE_TEACHER_RECORDING=>'Teacher lesson recording runtime notice',
-    RecordingDecisionAuthorityService::AUDIENCE_TEACHER_RESEARCH=>'Teacher research runtime notice',
-    RecordingDecisionAuthorityService::AUDIENCE_STUDENT_RECORDING=>'Student lesson recording runtime notice v1',
-    RecordingDecisionAuthorityService::AUDIENCE_STUDENT_RESEARCH=>'Student research runtime notice v1',
+    RecordingDecisionAuthorityService::AUDIENCE_TEACHER_TERMS=>'Approved teacher recorded-work terms runtime notice text for the synthetic fixture.',
+    RecordingDecisionAuthorityService::AUDIENCE_TEACHER_RECORDING=>'Approved teacher lesson recording runtime notice text for the synthetic fixture.',
+    RecordingDecisionAuthorityService::AUDIENCE_TEACHER_RESEARCH=>'Approved teacher research runtime notice text for the synthetic fixture.',
+    RecordingDecisionAuthorityService::AUDIENCE_STUDENT_RECORDING=>'Approved student lesson recording runtime notice version one text for the synthetic fixture.',
+    RecordingDecisionAuthorityService::AUDIENCE_STUDENT_RESEARCH=>'Approved student research runtime notice version one text for the synthetic fixture.',
 )as$audience=>$body)$notices[$audience]=$noticeService->publish($audience,'en',$body,1);
 $authority=new RecordingDecisionAuthorityService();$gate=new RecordingAuthorisationGate();$datasetService=new MlDatasetEligibilityService();$withdrawalService=new ConsentWithdrawalService();
 
@@ -78,7 +78,7 @@ $refused=false;try{$datasetService->assertEligible(dzn_cl_item($lesson,$source.'
 dzn_cl_assert($refused,'dataset ingestion without current student research consent must be refused');
 
 // A newer published recording notice supersedes the older decision until the student decides again.
-$nextRecording=$noticeService->publish(RecordingDecisionAuthorityService::AUDIENCE_STUDENT_RECORDING,'en','Student lesson recording runtime notice v2',1);
+$nextRecording=$noticeService->publish(RecordingDecisionAuthorityService::AUDIENCE_STUDENT_RECORDING,'en','Approved student lesson recording runtime notice version two text for the synthetic fixture.',1);
 wp_set_current_user($adultUser);
 $stale=$gate->authoriseLesson($lesson);dzn_cl_assert($stale['authorised']===false&&$stale['reason']==='student_policy_superseded','a newer policy must invalidate the older recording decision');
 $authority->recordOwnStudentChoice(ConsentPurposeRegistry::STUDENT_RECORDING,'allow',$nextRecording['uid'],'en','cl-student-recording-v2-0001');

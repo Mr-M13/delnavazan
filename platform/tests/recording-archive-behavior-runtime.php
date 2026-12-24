@@ -143,11 +143,11 @@ dzn_ra_assert((string) DZN_PLATFORM_SCHEMA_VERSION === '66', 'behavior runtime r
 $noticeService = new RecordingNoticePublicationService();
 $notice = array();
 foreach (array(
-    RecordingDecisionAuthorityService::AUDIENCE_TEACHER_TERMS => 'Teacher terms runtime',
-    RecordingDecisionAuthorityService::AUDIENCE_TEACHER_RECORDING => 'Teacher recording runtime',
-    RecordingDecisionAuthorityService::AUDIENCE_TEACHER_RESEARCH => 'Teacher research runtime',
-    RecordingDecisionAuthorityService::AUDIENCE_STUDENT_RECORDING => 'Student recording runtime',
-    RecordingDecisionAuthorityService::AUDIENCE_STUDENT_RESEARCH => 'Student research runtime',
+    RecordingDecisionAuthorityService::AUDIENCE_TEACHER_TERMS => 'Approved teacher terms runtime notice text for the synthetic archive fixture.',
+    RecordingDecisionAuthorityService::AUDIENCE_TEACHER_RECORDING => 'Approved teacher recording runtime notice text for the synthetic archive fixture.',
+    RecordingDecisionAuthorityService::AUDIENCE_TEACHER_RESEARCH => 'Approved teacher research runtime notice text for the synthetic archive fixture.',
+    RecordingDecisionAuthorityService::AUDIENCE_STUDENT_RECORDING => 'Approved student recording runtime notice text for the synthetic archive fixture.',
+    RecordingDecisionAuthorityService::AUDIENCE_STUDENT_RESEARCH => 'Approved student research runtime notice text for the synthetic archive fixture.',
 ) as $audience => $body) $notice[$audience] = $noticeService->publish($audience, 'en', $body, 1);
 
 $authority = new RecordingDecisionAuthorityService();

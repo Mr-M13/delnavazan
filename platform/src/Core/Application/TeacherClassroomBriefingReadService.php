@@ -18,6 +18,8 @@ use Delnavazan\Platform\Portals\PortalPrincipalResolver;
  */
 final class TeacherClassroomBriefingReadService {
     private const REVIEW_STATES=array('open','ready_for_review','settlement_pending','review_required');
+    /** Canonical attendance case states already represented by the attendance-pending prompt. */
+    private const UNRESOLVED_ATTENDANCE=array('open','ready_for_review','settlement_pending');
 
     public function __construct(
         private ?TeacherLessonNoteRepository $notes=null,

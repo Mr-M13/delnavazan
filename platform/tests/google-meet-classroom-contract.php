@@ -229,6 +229,44 @@ $check('Teacher finish page confirms attendance through the existing delivery au
 $check('Student page never renders the Teacher note form', str_contains($meetTemplate, "'teacher' === \$role"));
 $briefingService = $read('platform/src/Core/Application/TeacherClassroomBriefingReadService.php');
 $check('Briefing delegates attendance confirmation to the canonical delivery action', str_contains($briefingService, 'dzn_teacher_report_delivery'));
+$check('Briefing declares the unresolved attendance case states', str_contains($briefingService, "UNRESOLVED_ATTENDANCE=array('open','ready_for_review','settlement_pending')"));
+if (!function_exists('add_query_arg')) {
+    function add_query_arg(string $key = '', mixed $value = '', string $url = ''): string { return $url !== '' ? $url : 'https://example.test/'; }
+}
+if (!function_exists('home_url')) {
+    function home_url(string $path = ''): string { return 'https://example.test' . $path; }
+}
+$wpdb = new class {
+    public string $prefix = 'wp_';
+    public string $last_error = '';
+    public function prepare(string $sql, mixed ...$args): string { return $sql; }
+    public function get_results(string $sql, mixed $mode = null): array { return array(); }
+};
+require_once $root . '/platform/src/Core/Application/TeacherClassroomBriefingReadService.php';
+$briefingReflection = new ReflectionClass(\Delnavazan\Platform\Core\Application\TeacherClassroomBriefingReadService::class);
+$briefingProbe = $briefingReflection->newInstanceWithoutConstructor();
+$attentionMethod = $briefingReflection->getMethod('attention');
+$attentionMethod->setAccessible(true);
+$briefingNow = time();
+$briefingTimeline = array(
+    array(
+        'lesson_id' => 1, 'lesson_uid' => '01ARZ3NDEKTSV4RRFFQ69G5FAA', 'reference_code' => 'LESSON-OPEN',
+        'sequence' => 1, 'lesson_kind' => 'regular', 'lifecycle_state' => 'authorised',
+        'starts_at_utc' => gmdate('Y-m-d H:i:s', $briefingNow - 7200), 'ends_at_utc' => gmdate('Y-m-d H:i:s', $briefingNow - 5400),
+        'schedule_timezone' => 'UTC', 'delivery_outcome' => '', 'attendance_state' => 'open', 'is_current' => false,
+    ),
+    array(
+        'lesson_id' => 2, 'lesson_uid' => '01ARZ3NDEKTSV4RRFFQ69G5FAB', 'reference_code' => 'LESSON-EMPTY',
+        'sequence' => 2, 'lesson_kind' => 'regular', 'lifecycle_state' => 'authorised',
+        'starts_at_utc' => gmdate('Y-m-d H:i:s', $briefingNow - 3600), 'ends_at_utc' => gmdate('Y-m-d H:i:s', $briefingNow - 1800),
+        'schedule_timezone' => 'UTC', 'delivery_outcome' => '', 'attendance_state' => '', 'is_current' => false,
+    ),
+);
+$briefingItems = $attentionMethod->invoke($briefingProbe, 1, 1, 1, $briefingTimeline, '');
+$briefingRefs = array_column($briefingItems, 'lesson_reference');
+$check('Briefing does not throw on the ended-lesson timeline branch', is_array($briefingItems));
+$check('Briefing surfaces an ended lesson with no delivery outcome as unconfirmed', in_array('LESSON-EMPTY', $briefingRefs, true));
+$check('Briefing does not duplicate a lesson that already has an unresolved attendance case', !in_array('LESSON-OPEN', $briefingRefs, true));
 
 foreach (array('puppeteer','selenium','playwright','chrome-devtools','javascript:') as $forbidden) {
     $check('no browser automation or UI injection: ' . $forbidden, !str_contains(strtolower($service), $forbidden) && !str_contains(strtolower($recording), $forbidden));

@@ -23,16 +23,20 @@ final class SupportViewRequestGuard {
         if (function_exists('wp_doing_cron') && wp_doing_cron()) return;
 
         $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
-        $action = isset($_REQUEST['action']) ? sanitize_key(wp_unslash((string) $_REQUEST['action'])) : '';
+        $path = self::path();
+        $action = isset($_POST['action']) && is_scalar($_POST['action'])
+            ? sanitize_key(wp_unslash((string) $_POST['action'])) : '';
 
-        // The view's own start, end and mode commands always run. A start that
-        // arrives while a view is already open must return to that portal rather
-        // than dead-end on a refusal page, an end must be able to run even when the
-        // server-side record is already gone, and the owner must be able to lift
-        // the read-only boundary from inside the view.
-        if ($action === \Delnavazan\Platform\Admin\Controller\SupportViewController::END
-            || $action === \Delnavazan\Platform\Admin\Controller\SupportViewController::START
-            || $action === \Delnavazan\Platform\Admin\Controller\SupportViewController::MODE) return;
+        // The view's own start, end and mode commands always run, but only as the exact
+        // POST admin-post.php handler requests they are registered for. An unrelated
+        // route or method carrying one of these action names must not bypass read-only
+        // refusal and path containment.
+        if ($method === 'POST' && self::isAdminPostPath($path)
+            && in_array($action, array(
+                \Delnavazan\Platform\Admin\Controller\SupportViewController::END,
+                \Delnavazan\Platform\Admin\Controller\SupportViewController::START,
+                \Delnavazan\Platform\Admin\Controller\SupportViewController::MODE,
+            ), true)) return;
 
         $context = SupportViewSessionService::context();
         if ($context === null) {
@@ -55,7 +59,6 @@ final class SupportViewRequestGuard {
             SupportViewSessionService::recordWrite($action !== '' ? 'action:' . $action : 'method:' . strtolower($method));
         }
 
-        $path = self::path();
         if (self::isAdminPath($path) && !self::isAjaxPath($path) && !($full && self::isAdminPostPath($path))) {
             self::toPortal($context);
         }

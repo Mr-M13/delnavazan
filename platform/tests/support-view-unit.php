@@ -35,6 +35,17 @@ namespace {
     function update_option($name, $value, $autoload = true) { $GLOBALS['dzn_options'][$name] = $value; return true; }
     function wp_salt($scheme = 'auth') { return 'unit-test-salt'; }
     function is_ssl() { return false; }
+    function wp_unslash($value) { return $value; }
+    function home_url($path = '') { return 'https://example.test' . $path; }
+    function admin_url($path = '') { return 'https://example.test/wp-admin/' . ltrim((string) $path, '/'); }
+    function esc_html($value) { return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8'); }
+    function esc_attr($value) { return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8'); }
+    function esc_url($value) { return (string) $value; }
+    function wp_nonce_field($action = '', $name = '_wpnonce', $referer = true, $display = true) { return ''; }
+    function status_header($code) { $GLOBALS['dzn_status_header'] = (int) $code; }
+    function nocache_headers() {}
+    function wp_safe_redirect($url) { $GLOBALS['dzn_redirect'] = (string) $url; throw new RuntimeException('wp_safe_redirect'); }
+    function wp_die($message = '', $title = '', $args = array()) { throw new RuntimeException('wp_die'); }
 
     final class FakeSupportViewWpdb {
         public string $prefix = 'wp_';
@@ -71,6 +82,8 @@ namespace {
     }
 
     $GLOBALS['wpdb'] = new FakeSupportViewWpdb();
+    require_once dirname(__DIR__) . '/src/Admin/Controller/SupportViewController.php';
+    require_once dirname(__DIR__) . '/src/Portals/SupportViewRequestGuard.php';
 }
 
 namespace Delnavazan\Platform\Portals {
@@ -253,6 +266,30 @@ namespace Delnavazan\Platform\Portals {
     $blocked = array_values(array_filter($GLOBALS['wpdb']->inserts, static fn(array $row): bool => $row['data']['event_type'] === 'support_view.blocked'));
     $assert(count($screens) === 1, 'One screen must be audited once per session');
     $assert(count($blocked) === 1, 'One refused write must be audited once per session');
+
+    /* Guard action-command exemption is scoped to exact POST admin-post.php requests (ORP-SEC-001). */
+    $_SERVER['REQUEST_METHOD'] = 'POST';
+    $_SERVER['REQUEST_URI'] = '/student-portal/';
+    $_POST = array('action' => \Delnavazan\Platform\Admin\Controller\SupportViewController::START);
+    $_REQUEST = $_POST;
+    $denied = false;
+    try { SupportViewRequestGuard::enforce(); }
+    catch (\RuntimeException $error) { $denied = $error->getMessage() === 'wp_die'; }
+    $assert($denied, 'A Support View action name on another route/method must not bypass read-only refusal');
+
+    $_SERVER['REQUEST_URI'] = '/wp-admin/admin-post.php';
+    $_POST = array('action' => \Delnavazan\Platform\Admin\Controller\SupportViewController::START);
+    $_REQUEST = $_POST;
+    try { SupportViewRequestGuard::enforce(); }
+    catch (\Throwable $error) { throw new \RuntimeException('Support admin-post POST command must remain reachable: ' . $error->getMessage()); }
+
+    $_POST = array('action' => 'dzn_other_handler');
+    $_REQUEST = $_POST;
+    $denied = false;
+    try { SupportViewRequestGuard::enforce(); }
+    catch (\RuntimeException $error) { $denied = $error->getMessage() === 'wp_die'; }
+    $assert($denied, 'An unrelated admin-post action must remain refused in read-only view');
+    $_POST = array(); $_REQUEST = array();
 
     echo "Support view unit passed\n";
 }

@@ -60,13 +60,15 @@ $fail(L::playbackCandidate(L::ARCHIVED) && L::playbackCandidate(L::VPS_DELETION_
 
 // Playback decision table.
 $policy = new RecordingPlaybackPolicy();
-$base = ['principal_kind'=>'student','principal_id'=>22,'teacher_id'=>11,'student_id'=>22,'recording_found'=>true,'recording_state'=>L::ARCHIVED,'content_version'=>1,'disposition_state'=>'none','archive_available'=>true,'withdrawal_blocking'=>false];
+$base = ['principal_kind'=>'student','principal_id'=>22,'teacher_id'=>11,'student_id'=>22,'recording_found'=>true,'recording_state'=>L::ARCHIVED,'content_version'=>1,'disposition_state'=>'none','archive_available'=>true,'withdrawal_blocking'=>false,'consent_current'=>true];
 $fail($policy->evaluate($base) === ['authorised'=>true,'reason'=>'authorised'], 'owner playback authorised');
 $fail(!$policy->evaluate(array_merge($base,['principal_id'=>99]))['authorised'], 'unrelated principal denied');
+$fail(!$policy->evaluate(array_merge($base,['consent_current'=>false]))['authorised'], 'missing live consent denied');
 $fail($policy->evaluate(array_merge($base,['principal_kind'=>'teacher','principal_id'=>11]))['authorised'], 'assigned teacher authorised');
 $fail(!$policy->evaluate(array_merge($base,['principal_kind'=>'teacher','principal_id'=>12]))['authorised'], 'other teacher denied');
 $fail(!$policy->evaluate(array_merge($base,['principal_kind'=>'guardian','principal_id'=>22,'guardian_valid'=>false]))['authorised'], 'guardian without grant denied');
-$fail($policy->evaluate(array_merge($base,['principal_kind'=>'guardian','principal_id'=>22,'guardian_valid'=>true,'guardian_student_id'=>22]))['authorised'], 'active guardian authorised');
+$fail(!$policy->evaluate(array_merge($base,['principal_kind'=>'guardian','principal_id'=>22,'guardian_valid'=>true,'guardian_student_id'=>22,'guardian_scope_valid'=>false]))['authorised'], 'guardian without explicit playback scope denied');
+$fail($policy->evaluate(array_merge($base,['principal_kind'=>'guardian','principal_id'=>22,'guardian_valid'=>true,'guardian_student_id'=>22,'guardian_scope_valid'=>true]))['authorised'], 'active guardian authorised');
 $fail(!$policy->evaluate(array_merge($base,['withdrawal_blocking'=>true]))['authorised'], 'withdrawal blocks playback');
 $fail(!$policy->evaluate(array_merge($base,['archive_available'=>false]))['authorised'], 'offline archive denies grant');
 $fail(!$policy->evaluate(array_merge($base,['recording_state'=>L::QUARANTINED]))['authorised'], 'quarantined recording denied');

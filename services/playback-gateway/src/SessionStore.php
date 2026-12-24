@@ -16,7 +16,10 @@ final class SessionStore {
     public function create(array $payload): string {
         $id = bin2hex(random_bytes(24));
         $basename = $id . '.json';
-        $record = ['payload' => $payload, 'expires_at' => time() + (int) $this->config->get('ticket_ttl_seconds')];
+        $expiresAt = time() + (int) $this->config->get('ticket_ttl_seconds');
+        $grantExpires = (int) ($payload['exp'] ?? 0);
+        if ($grantExpires > 0) $expiresAt = min($expiresAt, $grantExpires);
+        $record = ['payload' => $payload, 'expires_at' => $expiresAt];
         $path = $this->dir . '/' . $basename;
         $tmp = $this->pendingFile($this->dir, json_encode($record, JSON_THROW_ON_ERROR), 'tickets');
         $published = false;

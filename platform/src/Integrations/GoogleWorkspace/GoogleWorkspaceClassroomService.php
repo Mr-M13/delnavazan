@@ -96,7 +96,44 @@ final class GoogleWorkspaceClassroomService {
             'lesson_id'=>$lessonId,
             'schedule_version_id'=>$scheduleVersionId,
             'lesson_uid'=>(string)$lesson->uid,
-        ),$this->recording->lessonRecordingEligibility($lessonId));
+        ),$this->captureEligibility());
+    }
+
+    /**
+     * Google Meet automated capture is fail-closed until provider-side controls can enforce the
+     * approved consent-first and withdrawal policy.
+     *
+     * The Meet API can set autoRecordingGeneration/autoTranscriptionGeneration on a space and read
+     * generated artifacts, but provides no verified method to stop an in-progress recording; ending
+     * the active conference would also terminate the lesson. Until that capability is verified and
+     * integrated, automated Meet recording and transcription stay OFF for every classroom while
+     * normal lesson delivery and classroom access continue unchanged.
+     *
+     * @return array{eligible:bool,reason:string,evaluated_at:string,provider_control_verified:bool}
+     */
+    private function captureEligibility():array{
+        return array(
+            'eligible'=>false,
+            'reason'=>'recording_provider_not_consent_enforced',
+            'evaluated_at'=>gmdate('Y-m-d H:i:s'),
+            'provider_control_verified'=>self::providerCaptureControlVerified(),
+        );
+    }
+
+    /** Stable capture-eligibility digest; wall-clock evaluation time is deliberately excluded. */
+    public static function captureEligibilityDigest(array $eligibility):string{
+        $stable=array(
+            'eligible'=>!empty($eligibility['eligible']),
+            'reason'=>(string)($eligibility['reason']??''),
+            'provider_control_verified'=>!empty($eligibility['provider_control_verified']),
+        );
+        $encoded=function_exists('wp_json_encode')?wp_json_encode($stable,JSON_UNESCAPED_SLASHES):json_encode($stable,JSON_UNESCAPED_SLASHES);
+        return hash('sha256',is_string($encoded)?$encoded:'');
+    }
+
+    private static function providerCaptureControlVerified():bool{
+        $gate='Delnavazan\\Platform\\Core\\Application\\RecordingAuthorisationGate';
+        return class_exists($gate)&&method_exists($gate,'providerConsentEnforced')&&call_user_func(array($gate,'providerConsentEnforced'),'google_meet');
     }
 
     /** Ensure an introductory booking has one organizer-owned Meet classroom. */
@@ -162,7 +199,7 @@ final class GoogleWorkspaceClassroomService {
             'ends_at_utc'=>(string)$confirmation->ends_at_utc,
             'timezone'=>(string)$confirmation->schedule_timezone,
             'lesson_id'=>null,'schedule_version_id'=>null,'lesson_uid'=>(string)$confirmation->uid,
-        ),array('eligible'=>true,'reason'=>'booking_recording_default_on','evaluated_at'=>gmdate('Y-m-d H:i:s')));
+        ),$this->captureEligibility());
     }
 
     /**
@@ -202,12 +239,11 @@ final class GoogleWorkspaceClassroomService {
             'starts_at_utc'=>(string)$session['starts_at_utc'],'ends_at_utc'=>(string)$session['ends_at_utc'],
             'schedule_timezone'=>(string)$session['schedule_timezone'],
         ));
-        $eligibility=array(
-            'eligible'=>$recordingOn,
-            'reason'=>$recordingOn?'god_mode_test_recording_requested':'god_mode_test_recording_not_requested',
-            'evaluated_at'=>gmdate('Y-m-d H:i:s'),
-            'manual_verification_required'=>true,
-        );
+        // God Mode follows the same production capture boundary: automated Meet recording and
+        // transcription remain OFF until consent-first withdrawal controls are provider-verified.
+        $eligibility=$this->captureEligibility();
+        $eligibility['manual_verification_required']=true;
+        $eligibility['recording_requested']=$recordingOn;
         return $this->provision($classroom,'god-mode-test:'.$testSessionId,array(
             'summary'=>'Delnavazan TEST class · '.$session['reference_code'],
             'description'=>'Explicit God Mode test activity · '.$session['reference_code'].' · not a production lesson',
@@ -532,14 +568,21 @@ final class GoogleWorkspaceClassroomService {
         return array('cancelled'=>true,'classroom_id'=>(int)$classroom->id);
     }
 
-    /** Re-evaluate recording configuration for one upcoming classroom. */
+    /** Re-evaluate recording configuration for one upcoming classroom (lesson or booking). */
     public function syncRecordingConfiguration(int $classroomId):array{
         $classroom=$this->repository->classroom($classroomId);
-        if(!$classroom||(int)$classroom->lesson_id<1)return array('updated'=>false,'reason'=>'classroom_not_found');
+        if(!$classroom||((int)$classroom->lesson_id<1&&(int)($classroom->booking_confirmation_id??0)<1))return array('updated'=>false,'reason'=>'classroom_not_found');
         if(!MeetCoHostRule::isReady((string)$classroom->classroom_state,(string)$classroom->cohost_state)){
             return array('updated'=>false,'reason'=>'classroom_not_ready');
         }
-        $eligibility=$this->recording->lessonRecordingEligibility((int)$classroom->lesson_id);
+        $eligibility=$this->captureEligibility();
+        $digest=self::captureEligibilityDigest($eligibility);
+        if((string)($classroom->recording_state??'')==='disabled'&&hash_equals((string)($classroom->recording_consent_digest??''),$digest)){
+            // Refresh only the recording guard (hourly skip), never classroom updated_at, so the
+            // booking join-policy guard is not starved. No provider call or audit row is emitted.
+            $this->repository->updateClassroom($classroomId,array('recording_consent_at'=>gmdate('Y-m-d H:i:s')),array('id'=>$classroomId));
+            return array('updated'=>false,'reason'=>'already_disabled','recording_state'=>'disabled','eligibility'=>$eligibility);
+        }
         $references=$this->openReferences($classroom);
         if($references===null)return array('updated'=>false,'reason'=>'reference_unavailable');
         $space=$this->spaceFor($references,$classroom);
@@ -549,8 +592,8 @@ final class GoogleWorkspaceClassroomService {
             'accessType'=>GoogleWorkspaceClassroomRule::accessType(),
             'moderation'=>GoogleWorkspaceClassroomRule::moderation(),
             'artifactConfig'=>array(
-                'recordingConfig'=>array('autoRecordingGeneration'=>!empty($eligibility['eligible'])?'ON':'OFF'),
-                'transcriptionConfig'=>array('autoTranscriptionGeneration'=>!empty($eligibility['eligible'])?'ON':'OFF'),
+                'recordingConfig'=>array('autoRecordingGeneration'=>'OFF'),
+                'transcriptionConfig'=>array('autoTranscriptionGeneration'=>'OFF'),
             ),
         )),'config.accessType,config.moderation,config.artifactConfig.recordingConfig.autoRecordingGeneration,config.artifactConfig.transcriptionConfig.autoTranscriptionGeneration');
         $now=gmdate('Y-m-d H:i:s');
@@ -565,13 +608,38 @@ final class GoogleWorkspaceClassroomService {
             return array('updated'=>false,'reason'=>'meet_recording_config_failed','response_status'=>$response['status'],'error_class'=>$response['error_class']??null,'detail'=>$detail);
         }
         $this->repository->updateClassroom($classroomId,array(
-            'recording_state'=>!empty($eligibility['eligible'])?'configured':'disabled',
-            'recording_consent_digest'=>hash('sha256',wp_json_encode($eligibility,JSON_UNESCAPED_SLASHES) ?: ''),
+            'recording_state'=>'disabled',
+            'recording_consent_digest'=>$digest,
             'recording_consent_at'=>$now,'failure_reason_code'=>null,
-            'updated_at'=>$now,'updated_by'=>0,
+            'updated_by'=>0,
         ),array('id'=>$classroomId));
-        $this->audit($classroomId,'update',!empty($eligibility['eligible'])?'recording_enabled':'recording_disabled',$eligibility['reason']??null,$response);
-        return array('updated'=>true,'recording_state'=>!empty($eligibility['eligible'])?'configured':'disabled','eligibility'=>$eligibility);
+        $this->audit($classroomId,'update','recording_disabled',$eligibility['reason']??null,$response);
+        return array('updated'=>true,'recording_state'=>'disabled','eligibility'=>$eligibility);
+    }
+
+    /**
+     * Immediately converge every active upcoming Google Meet classroom for a withdrawn subject.
+     * The worker repeats this convergence on its bounded schedule; this path prevents a newly
+     * withdrawn consent from leaving a soon-upcoming space auto-recording while waiting for cron.
+     */
+    public function disableCaptureForSubject(string $subjectType,int $subjectId,string $reason='withdrawal'):array{
+        if(!in_array($subjectType,array('teacher','student'),true))throw new \InvalidArgumentException('recording_subject_type_invalid');
+        if($subjectId<1)return array('updated'=>0,'failed'=>0,'classrooms'=>array());
+        global $wpdb;$p=$wpdb->prefix.'dzn_';
+        if($subjectType==='teacher'){
+            $ids=(array)$wpdb->get_col($wpdb->prepare("SELECT DISTINCT m.id FROM {$p}meet_classrooms m LEFT JOIN {$p}lessons l ON l.id=m.lesson_id AND m.lesson_id IS NOT NULL WHERE m.classroom_state IN ('provisioning','ready','rescheduled') AND m.starts_at_utc>=%s AND ((m.lesson_id IS NOT NULL AND l.teacher_id=%d) OR (m.booking_confirmation_id IS NOT NULL AND m.teacher_id=%d)) ORDER BY m.id LIMIT 50",gmdate('Y-m-d H:i:s',time()-3600),$subjectId,$subjectId));
+        }else{
+            $ids=(array)$wpdb->get_col($wpdb->prepare("SELECT DISTINCT m.id FROM {$p}meet_classrooms m LEFT JOIN {$p}lessons l ON l.id=m.lesson_id AND m.lesson_id IS NOT NULL LEFT JOIN {$p}booking_request_confirmations c ON c.id=m.booking_confirmation_id AND m.booking_confirmation_id IS NOT NULL LEFT JOIN {$p}booking_requests r ON r.id=c.booking_request_id WHERE m.classroom_state IN ('provisioning','ready','rescheduled') AND m.starts_at_utc>=%s AND ((m.lesson_id IS NOT NULL AND l.student_id=%d) OR (m.booking_confirmation_id IS NOT NULL AND r.student_id=%d)) ORDER BY m.id LIMIT 50",gmdate('Y-m-d H:i:s',time()-3600),$subjectId,$subjectId));
+        }
+        $updated=0;$failed=0;$rows=array();
+        foreach($ids as $id){
+            try{
+                $result=$this->syncRecordingConfiguration((int)$id);
+                if(!empty($result['updated']))$updated++;
+                $rows[]=array('classroom_id'=>(int)$id,'updated'=>!empty($result['updated']),'reason'=>(string)($result['reason']??''));
+            }catch(\Throwable $error){$failed++;$rows[]=array('classroom_id'=>(int)$id,'updated'=>false,'reason'=>'meet_recording_disable_failed');}
+        }
+        return array('updated'=>$updated,'failed'=>$failed,'reason'=>$reason,'classrooms'=>$rows);
     }
 
     /**
@@ -595,21 +663,27 @@ final class GoogleWorkspaceClassroomService {
         $accessType=GoogleWorkspaceClassroomRule::accessType();
         $moderation=GoogleWorkspaceClassroomRule::moderation();
         $entryPoint=GoogleWorkspaceClassroomRule::entryPointAccess();
+        $artifactConfig=array(
+            'recordingConfig'=>array('autoRecordingGeneration'=>'OFF'),
+            'transcriptionConfig'=>array('autoTranscriptionGeneration'=>'OFF'),
+        );
         $response=$this->api->patchSpace($space,array('config'=>array(
             'accessType'=>$accessType,
             'moderation'=>$moderation,
             'entryPointAccess'=>$entryPoint,
-        )),'config.accessType,config.moderation,config.entryPointAccess');
+            'artifactConfig'=>$artifactConfig,
+        )),'config.accessType,config.moderation,config.entryPointAccess,config.artifactConfig.recordingConfig.autoRecordingGeneration,config.artifactConfig.transcriptionConfig.autoTranscriptionGeneration');
         if((int)$response['status']===400){
             // `entryPointAccess` is documented but not accepted by every space build, and one
-            // unsupported field fails the whole patch. Retry the two fields that always existed and
+            // unsupported field fails the whole patch. Retry the fields that always existed and
             // record it; the read-back below still decides the effective outcome.
             $this->audit($classroomId,'update','entry_point_access_unsupported',$this->providerDetail($response),$response);
             $entryPoint=null;
             $response=$this->api->patchSpace($space,array('config'=>array(
                 'accessType'=>$accessType,
                 'moderation'=>$moderation,
-            )),'config.accessType,config.moderation');
+                'artifactConfig'=>$artifactConfig,
+            )),'config.accessType,config.moderation,config.artifactConfig.recordingConfig.autoRecordingGeneration,config.artifactConfig.transcriptionConfig.autoTranscriptionGeneration');
         }
         if($response['status']<200||$response['status']>=300){
             $this->audit($classroomId,'update','space_access_failed',$this->providerDetail($response),$response);
@@ -866,7 +940,7 @@ final class GoogleWorkspaceClassroomService {
             'cohost_verified_at'=>$now,'cohost_error_code'=>null,'cohost_error_detail'=>null,
             'cohost_attempt_count'=>1,'cohost_next_attempt_at'=>null,
             'recording_state'=>$recordingOn?'configured':'disabled',
-            'recording_consent_digest'=>hash('sha256',wp_json_encode($eligibility,JSON_UNESCAPED_SLASHES) ?: ''),
+            'recording_consent_digest'=>self::captureEligibilityDigest($eligibility),
             'recording_consent_at'=>$now,'version'=>(int)$classroom->version+1,
             'failure_reason_code'=>null,'last_provider_response_code'=>null,'updated_at'=>$now,'updated_by'=>0,
         ),array('id'=>(int)$classroom->id));

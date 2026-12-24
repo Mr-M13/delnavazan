@@ -81,6 +81,23 @@ foreach (array('short', '../../etc/passwd', 'file id with spaces') as $bad) {
 $assert(Rule::accessType() === 'OPEN', 'Absent-organizer access type must default to OPEN.');
 $assert(in_array(Rule::accessType(), array('OPEN', 'TRUSTED', 'RESTRICTED'), true), 'Access type is outside the supported set.');
 
+/* Capture convergence digest must be deterministic across wall-clock evaluation times. */
+require_once $root . '/src/Integrations/GoogleWorkspace/GoogleWorkspaceClassroomService.php';
+$digestA = \Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceClassroomService::captureEligibilityDigest(array(
+    'eligible' => false, 'reason' => 'recording_provider_not_consent_enforced',
+    'evaluated_at' => '2026-12-24 10:00:00', 'provider_control_verified' => false,
+));
+$digestB = \Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceClassroomService::captureEligibilityDigest(array(
+    'eligible' => false, 'reason' => 'recording_provider_not_consent_enforced',
+    'evaluated_at' => '2026-12-24 10:05:00', 'provider_control_verified' => false,
+));
+$digestC = \Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceClassroomService::captureEligibilityDigest(array(
+    'eligible' => true, 'reason' => 'recording_provider_not_consent_enforced',
+    'evaluated_at' => '2026-12-24 10:00:00', 'provider_control_verified' => false,
+));
+$assert($digestA === $digestB, 'Capture convergence digest must ignore the evaluation timestamp.');
+$assert($digestA !== $digestC, 'Capture convergence digest must bind eligibility state.');
+
 /*
  * A signed-in Meet account must be digested with the same canonical evidence function that the
  * Phase-P identity registry uses. An adapter-local sha256 digest made every verified mapping

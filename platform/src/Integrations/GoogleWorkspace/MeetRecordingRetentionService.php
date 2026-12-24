@@ -140,8 +140,8 @@ final class MeetRecordingRetentionService {
         $lessonId=(int)($artifact->lesson_id??0);
         $legalHold=false;
         if($lessonId>0&&function_exists('get_option'))$legalHold=(bool)get_option(RecordingFeatureFlags::LEGAL_HOLD_OPTION_PREFIX.$lessonId,false);
-        $consentEligible=true;
-        $consentReason='intro_recording_default_on';
+        $consentEligible=false;
+        $consentReason='recording_consent_unverified';
         $consentDigest=trim((string)($artifact->consent_snapshot_digest??''));
         $researchAllowed=false;
         if($lessonId>0){
@@ -150,8 +150,9 @@ final class MeetRecordingRetentionService {
             $consentReason=trim((string)($eligibility['reason']??''));
             $researchAllowed=!empty($eligibility['research_allowed']);
         }elseif((int)($artifact->student_id??0)>0&&method_exists($this->decisions,'researchUseAllowed')){
+            // Introductory/booked recordings have no canonical Lesson to prove affirmative consent.
             $researchAllowed=(bool)$this->decisions->researchUseAllowed((int)$artifact->student_id);
-            $consentReason='intro_recording_default_on';
+            $consentReason='intro_recording_consent_unverified';
         }
         $processing=$this->touch($processing,array(
             'consent_eligible'=>$consentEligible?1:0,
@@ -301,7 +302,7 @@ final class MeetRecordingRetentionService {
             'start_time'=>(string)($artifact->start_time??''),
             'end_time'=>(string)($artifact->end_time??''),
             'privacy_state'=>MeetRecordingPrivacyRule::VERIFIED_PRIVATE,
-            'consent_model'=>$lessonId>0?'lesson_default_on_research_opt_in':'intro_default_on_research_opt_in',
+            'consent_model'=>$lessonId>0?'lesson_affirmative_consent_research_opt_in':'intro_consent_unverified',
             'consent_eligible'=>!empty($processing->consent_eligible),
             'research_allowed'=>!empty($processing->research_allowed),
             'consent_snapshot_digest'=>$consentDigest,

@@ -112,21 +112,26 @@ final class GoogleWorkspaceWorker {
                     $classroomService->detachCalendarAttendees((int)$classroom->id);
                 }catch(\Throwable $error){do_action('dzn_meet_configuration_failed',(int)$classroom->id,get_class($error));}
             }
-            // 3. Re-evaluate consent, artifact configuration and the waiting-room policy for
-            //    soon-upcoming classrooms at most hourly. Booking classrooms have no Lesson to sync,
-            //    so they converge the join policy on their own hourly guard.
+            // 3. Converge the fail-closed capture configuration for every soon-upcoming classroom
+            //    (lesson and booking alike). Any legacy or manually configured space is patched to
+            //    recording/transcription OFF immediately; once disabled with the current digest the
+            //    service returns without a provider call. Booking join policy still converges hourly.
             foreach($repository->upcoming(25) as $classroom){
                 WorkerHealthService::heartbeat(self::HOOK);
                 try{
+                    $service=new GoogleWorkspaceClassroomService();
+                    $last=(string)($classroom->recording_consent_at??'');
+                    $recordingGuardCurrent=(string)($classroom->recording_state??'')==='disabled'
+                        && $last!=='' && strtotime($last.' UTC')>time()-3600;
                     if((int)$classroom->lesson_id<1){
                         if((string)($classroom->updated_at??'')<=gmdate('Y-m-d H:i:s',time()-3600)){
-                            (new GoogleWorkspaceClassroomService())->syncSpaceAccess((int)$classroom->id);
+                            $service->syncSpaceAccess((int)$classroom->id);
                         }
+                        if(!$recordingGuardCurrent)$service->syncRecordingConfiguration((int)$classroom->id);
                         continue;
                     }
-                    $last=(string)($classroom->recording_consent_at??'');
-                    if($last!==''&&strtotime($last.' UTC')>time()-3600)continue;
-                    (new GoogleWorkspaceClassroomService())->syncRecordingConfiguration((int)$classroom->id);
+                    if($recordingGuardCurrent)continue;
+                    $service->syncRecordingConfiguration((int)$classroom->id);
                 }catch(\Throwable $error){do_action('dzn_meet_configuration_failed',(int)$classroom->id,get_class($error));}
             }
             // 4. Reconcile ended classrooms: official recording artifacts and participant sessions.

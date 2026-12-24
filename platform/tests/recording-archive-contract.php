@@ -54,7 +54,9 @@ $need(!str_contains($flags, 'RESEARCH_EXPORT_ENABLED=true'), 'research export mu
 foreach (['recording_requested','recording_active','recording_finalising','recording_verified','awaiting_archive','transferring','transfer_retry_pending','archive_verification','archived','vps_deletion_pending','archived_vps_deleted','failed','quarantined','deletion_required'] as $state) $need(str_contains($lifecycle, $state), 'missing canonical state ' . $state);
 $need(str_contains($lifecycle, 'public const STATES'), 'missing canonical state registry');
 
-$need(str_contains($grant, 'self::TTL_SECONDS=300') || str_contains($grant, 'TTL_SECONDS=300'), 'playback grants must be at most five minutes');
+$need(str_contains($grant, 'TTL_SECONDS=120'), 'playback grants must be bounded to two minutes');
+$need(str_contains($grant, 'playbackConsent(') && str_contains($grant, 'consent_current') && str_contains($grant, 'guardian_scope_valid'), 'playback grant must check live consent and explicit guardian authority scope');
+$need(str_contains($read('../services/playback-gateway/src/SessionStore.php'), 'min($expiresAt, $grantExpires)') && str_contains($read('../services/playback-gateway/src/GrantValidator.php'), 'const MAX_TTL = 120'), 'gateway tickets and grants must be bounded and capped at grant expiry');
 foreach (['recording_uid','content_version','principal_type','principal_id','jti','nbf','exp','archive_object_key'] as $x) $need(str_contains($grant, $x), 'playback grant missing binding ' . $x);
 $need(str_contains($grant, 'recordPlaybackEvent') && str_contains($grant, 'refuse'), 'playback must append allow/refuse audit');
 $need(str_contains($grant, "resolve('guardian', \$studentId)") && str_contains($grant, "&&\$id===(int)\$row->student_id"), 'playback must resolve guardian explicitly with student binding');
@@ -108,6 +110,7 @@ $need(!str_contains($read('../services/playback-gateway/src/App.php'), 'wp_uploa
 
 $need(str_contains($read('src/Core/Application/MlDatasetEligibilityService.php'), 'recording_authorised'), 'ML eligibility must remain separate');
 $need(!str_contains($control . $grant . $admin, 'consent_dataset_items'), 'recording/playback must not touch ML dataset storage');
+$need(str_contains($control, 'function withdrawForLessonWithinTransaction') && str_contains($read('src/Core/Application/ConsentLifecycleWorker.php'), 'withdrawForLessonWithinTransaction'), 'consent withdrawal jobs must execute recording disposition in the worker lease transaction');
 $need(str_contains($control, '$occurredAt=$this->datetime($occurredAt);') && str_contains($control, 'private function datetime(int|string $value):string'), 'Recording event/non-event DATETIME writes must normalize Unix seconds and reject non-timestamp strings');
 $need(str_contains($control, "'state'=>(string)\$command->state,'version'=>(int)\$command->version"), 'Recording command retry must be fenced by current state and version');
 $need(str_contains($control, "START TRANSACTION") && str_contains($control, "recording_legal_hold_failed"), 'Legal-hold update, event, deletion-command cancellation and reconcile enqueue must share one transaction boundary');

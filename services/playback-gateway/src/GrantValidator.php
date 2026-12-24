@@ -9,7 +9,7 @@ namespace Delnavazan\Gateway;
  */
 final class GrantValidator {
     public const AUDIENCE = 'recording-playback-gateway';
-    public const MAX_TTL = 300;
+    public const MAX_TTL = 120;
     public const CLOCK_SKEW = 60;
 
     public function __construct(private KeyStore $keys, private int $now, private string $expectedIssuer = '') {}
@@ -26,7 +26,7 @@ final class GrantValidator {
         $issued = (int) ($meta['issued_at'] ?? 0); $expires = (int) ($meta['expires_at'] ?? 0);
         if ($issued > $this->now + self::CLOCK_SKEW) throw new \RuntimeException('playback_grant_not_yet_valid');
         if ($expires <= $this->now) throw new \RuntimeException('playback_grant_expired');
-        if ($expires <= $issued || $expires - $issued > self::MAX_TTL + self::CLOCK_SKEW) throw new \RuntimeException('playback_grant_lifetime_invalid');
+        if ($expires <= $issued || $expires - $issued > self::MAX_TTL) throw new \RuntimeException('playback_grant_lifetime_invalid');
         if ((string) ($payload['aud'] ?? '') !== self::AUDIENCE) throw new \RuntimeException('playback_grant_audience_mismatch');
         if (trim((string) ($payload['iss'] ?? '')) === '') throw new \RuntimeException('playback_grant_issuer_missing');
         if ($this->expectedIssuer !== '' && !hash_equals($this->expectedIssuer, (string) $payload['iss'])) throw new \RuntimeException('playback_grant_issuer_mismatch');

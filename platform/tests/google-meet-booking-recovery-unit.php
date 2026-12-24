@@ -162,6 +162,15 @@ namespace {
     $assert(property_exists($repo->rows[0], 'cohost_exception_state') && $repo->rows[0]->cohost_exception_state === null, 'Recovery must not silently create a co-host exception.');
     $assert(!empty($repo->events) && $repo->events[0]['created_by'] === 1 && $repo->events[0]['reason_code'] === 'booking_projection_retry', 'The row reuse must be audited with its administrator actor.');
 
+    // A converged disabled classroom short-circuits deterministically even after the hourly guard
+    // expires: the wall-clock evaluation timestamp must not invalidate the stored digest.
+    $api->calls = array();
+    $sync = $service->syncRecordingConfiguration(9);
+    $assert(($sync['reason'] ?? '') === 'already_disabled' && $api->calls === array(), 'A converged classroom must not call the provider again.');
+    $repo->rows[0]->recording_consent_at = gmdate('Y-m-d H:i:s', time() - 86400);
+    $stale = $service->syncRecordingConfiguration(9);
+    $assert(($stale['reason'] ?? '') === 'already_disabled' && $api->calls === array(), 'A stale evaluation timestamp must not defeat the already-disabled short-circuit or call the provider.');
+
     // Still-refused provider membership remains blocked on the same row and never falls back.
     $repo2 = new GoogleWorkspaceRepository();
     $api2 = new GoogleWorkspaceApiClient();

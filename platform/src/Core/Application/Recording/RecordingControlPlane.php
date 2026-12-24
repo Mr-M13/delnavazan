@@ -228,41 +228,65 @@ final class RecordingControlPlane {
         return array('lesson_id'=>$lessonId,'recordings'=>$out);
     }
 
+    /**
+     * Apply lesson withdrawal inside the caller's existing database transaction.
+     *
+     * Used by ConsentLifecycleWorker so its leased job transaction, control-plane state
+     * transitions, events and command queue commit or roll back atomically. The caller MUST own
+     * and lock the transaction/session.
+     */
+    public function withdrawForLessonWithinTransaction(int $lessonId,int $actor,string $reason='withdrawal'):array{
+        global $wpdb;$p=$wpdb->prefix.'dzn_';
+        $rows=(array)$wpdb->get_results($wpdb->prepare("SELECT * FROM {$p}recordings WHERE lesson_id=%d AND lifecycle_state NOT IN (%s) ORDER BY id",$lessonId,RecordingLifecycle::DELETION_REQUIRED));
+        $out=array();$now=$this->now();
+        foreach($rows as $recording){
+            $outcome=$this->withdrawRecordingBody((int)$recording->id,$actor,$reason,$now);
+            if($outcome['throw']!==null)throw $outcome['throw'];
+            $out[]=$outcome['result'];
+        }
+        return array('lesson_id'=>$lessonId,'recordings'=>$out);
+    }
+
     public function withdrawRecording(int $recordingId,int $actor,string $reason='withdrawal'):array{
         $now=$this->now();
         return $this->transactional(function() use ($recordingId,$actor,$reason,$now):array{
-            global $wpdb;$p=$wpdb->prefix.'dzn_';
-            $recording=$this->lockRecording($recordingId);
-            $state=(string)$recording->lifecycle_state;
-            $key=$this->eventKey('withdrawal|'.$recordingId.'|'.$reason);
-            $evidence=array('recording_uid'=>(string)$recording->uid,'reason'=>$reason,'recording_id'=>$recordingId);
-            $digest=RecordingSignature::payloadDigest($evidence);
-            if($state===RecordingLifecycle::ARCHIVED_VPS_DELETED&&(string)$recording->authoritative_location==='none'){
-                // Fully deleted recordings are terminal; a different withdrawal reason is
-                // recorded as history but must not reopen deletion or queue dead work.
-                $existing=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}recording_events WHERE idempotency_key=%s LIMIT 1",$key));
-                if($existing){
-                    if(hash_equals((string)$existing->payload_digest,$digest))return array('result'=>array('accepted'=>true,'applied'=>false,'idempotent'=>true,'reason'=>'duplicate_replay','state'=>$state,'commands'=>array()),'throw'=>null);
-                    $conflictKey=$this->eventKey('idempotency-conflict|'.$key.'|'.$digest);
-                    $this->appendEvent($recordingId,(int)$recording->content_version,'idempotency_conflict',$state,$state,$conflictKey,array('expected_digest'=>(string)$existing->payload_digest,'received_digest'=>$digest),$actor,'wordpress','idempotency_payload_conflict',$now,$digest);
-                    return array('result'=>array(),'throw'=>new \RuntimeException('recording_idempotency_conflict'));
-                }
-                $this->appendEvent($recordingId,(int)$recording->content_version,'withdrawal_stop',$state,$state,$key,$evidence,$actor,'wordpress','withdrawal_already_deleted',$now,$digest);
-                return array('result'=>array('accepted'=>true,'applied'=>false,'idempotent'=>false,'reason'=>'withdrawal_already_deleted','state'=>$state,'commands'=>array()),'throw'=>null);
-            }
-            $outcome=$this->applyTransitionLocked($recording,'withdrawal_stop','withdrawal_stop',$state,$key,$digest,'wordpress',$evidence,$actor,'withdrawal',true,array('quarantine_reason_code'=>substr($reason,0,64)));
-            if($outcome['error']!==null)return array('result'=>array(),'throw'=>$outcome['error']);
-            $result=$outcome['result'];
-            if(($result['applied']??false)!==true)return array('result'=>array_merge($result,array('commands'=>array())),'throw'=>null);
-            $commands=array();
-            if(in_array($state,array(RecordingLifecycle::RECORDING_REQUESTED,RecordingLifecycle::RECORDING_ACTIVE),true)){
-                $commands[]=$this->enqueueCommandInternal($recordingId,(int)$recording->content_version,'stop',$this->commandKey('stop|'.$recordingId.'|'.$reason),array('recording_uid'=>(string)$recording->uid,'content_version'=>(int)$recording->content_version,'reason'=>$reason),$state,$actor,$now);
-            }
-            if(in_array($state,array(RecordingLifecycle::ARCHIVED,RecordingLifecycle::VPS_DELETION_PENDING,RecordingLifecycle::ARCHIVED_VPS_DELETED),true)){
-                $commands[]=$this->enqueueCommandInternal($recordingId,(int)$recording->content_version,'withdrawal_disposition',$this->commandKey('withdrawal-disposition|'.$recordingId.'|'.$reason),array('recording_uid'=>(string)$recording->uid,'content_version'=>(int)$recording->content_version,'reason'=>$reason,'delete_archive'=>true),$state,$actor,$now);
-            }
-            return array('result'=>array_merge($result,array('commands'=>$commands)),'throw'=>null);
+            return $this->withdrawRecordingBody($recordingId,$actor,$reason,$now);
         });
+    }
+
+    /** @return array{result:array,throw:?\\Throwable} Caller owns the transaction. */
+    private function withdrawRecordingBody(int $recordingId,int $actor,string $reason,int $now):array{
+        global $wpdb;$p=$wpdb->prefix.'dzn_';
+        $recording=$this->lockRecording($recordingId);
+        $state=(string)$recording->lifecycle_state;
+        $key=$this->eventKey('withdrawal|'.$recordingId.'|'.$reason);
+        $evidence=array('recording_uid'=>(string)$recording->uid,'reason'=>$reason,'recording_id'=>$recordingId);
+        $digest=RecordingSignature::payloadDigest($evidence);
+        if($state===RecordingLifecycle::ARCHIVED_VPS_DELETED&&(string)$recording->authoritative_location==='none'){
+            // Fully deleted recordings are terminal; a different withdrawal reason is
+            // recorded as history but must not reopen deletion or queue dead work.
+            $existing=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}recording_events WHERE idempotency_key=%s LIMIT 1",$key));
+            if($existing){
+                if(hash_equals((string)$existing->payload_digest,$digest))return array('result'=>array('accepted'=>true,'applied'=>false,'idempotent'=>true,'reason'=>'duplicate_replay','state'=>$state,'commands'=>array()),'throw'=>null);
+                $conflictKey=$this->eventKey('idempotency-conflict|'.$key.'|'.$digest);
+                $this->appendEvent($recordingId,(int)$recording->content_version,'idempotency_conflict',$state,$state,$conflictKey,array('expected_digest'=>(string)$existing->payload_digest,'received_digest'=>$digest),$actor,'wordpress','idempotency_payload_conflict',$now,$digest);
+                return array('result'=>array(),'throw'=>new \RuntimeException('recording_idempotency_conflict'));
+            }
+            $this->appendEvent($recordingId,(int)$recording->content_version,'withdrawal_stop',$state,$state,$key,$evidence,$actor,'wordpress','withdrawal_already_deleted',$now,$digest);
+            return array('result'=>array('accepted'=>true,'applied'=>false,'idempotent'=>false,'reason'=>'withdrawal_already_deleted','state'=>$state,'commands'=>array()),'throw'=>null);
+        }
+        $outcome=$this->applyTransitionLocked($recording,'withdrawal_stop','withdrawal_stop',$state,$key,$digest,'wordpress',$evidence,$actor,'withdrawal',true,array('quarantine_reason_code'=>substr($reason,0,64)));
+        if($outcome['error']!==null)return array('result'=>array(),'throw'=>$outcome['error']);
+        $result=$outcome['result'];
+        if(($result['applied']??false)!==true)return array('result'=>array_merge($result,array('commands'=>array())),'throw'=>null);
+        $commands=array();
+        if(in_array($state,array(RecordingLifecycle::RECORDING_REQUESTED,RecordingLifecycle::RECORDING_ACTIVE),true)){
+            $commands[]=$this->enqueueCommandInternal($recordingId,(int)$recording->content_version,'stop',$this->commandKey('stop|'.$recordingId.'|'.$reason),array('recording_uid'=>(string)$recording->uid,'content_version'=>(int)$recording->content_version,'reason'=>$reason),$state,$actor,$now);
+        }
+        if(in_array($state,array(RecordingLifecycle::ARCHIVED,RecordingLifecycle::VPS_DELETION_PENDING,RecordingLifecycle::ARCHIVED_VPS_DELETED),true)){
+            $commands[]=$this->enqueueCommandInternal($recordingId,(int)$recording->content_version,'withdrawal_disposition',$this->commandKey('withdrawal-disposition|'.$recordingId.'|'.$reason),array('recording_uid'=>(string)$recording->uid,'content_version'=>(int)$recording->content_version,'reason'=>$reason,'delete_archive'=>true),$state,$actor,$now);
+        }
+        return array('result'=>array_merge($result,array('commands'=>$commands)),'throw'=>null);
     }
 
     public function setLegalHold(int $recordingId,bool $active,int $actor,string $reason):array{

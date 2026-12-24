@@ -165,25 +165,24 @@ dzn_ra_assert($refused, 'missing teacher terms must deny capture');
 $authority->acceptTeacherTerms($notice[RecordingDecisionAuthorityService::AUDIENCE_TEACHER_TERMS]['uid'], 'en', 'ra-teacher-terms-0001');
 $authority->recordTeacherChoice(ConsentPurposeRegistry::TEACHER_RECORDING, 'allow', $notice[RecordingDecisionAuthorityService::AUDIENCE_TEACHER_RECORDING]['uid'], 'en', 'ra-teacher-recording-0001');
 $authority->recordTeacherChoice(ConsentPurposeRegistry::TEACHER_RESEARCH, 'opt_in', $notice[RecordingDecisionAuthorityService::AUDIENCE_TEACHER_RESEARCH]['uid'], 'en', 'ra-teacher-research-0001');
-// Recording no longer depends on a Student decision: capture is part of the service, and only the
-// research purpose is a choice. A request without any Student recording decision is therefore
-// authorised (the research choice is asserted separately below).
+// Consent-first policy: missing Student consent denies capture until an affirmative decision.
+$missingStudentDenied = false;
+try { $control->requestRecording($lessonNoTeacher['lesson_id'], 'no-student-consent-0001', 1); } catch (RuntimeException $error) { $missingStudentDenied = str_starts_with($error->getMessage(), 'recording_not_authorised:student_recording_missing'); }
+dzn_ra_assert($missingStudentDenied, 'missing Student recording consent must deny capture');
 
 wp_set_current_user($studentUser);
 $authority->recordOwnStudentChoice(ConsentPurposeRegistry::STUDENT_RECORDING, 'allow', $notice[RecordingDecisionAuthorityService::AUDIENCE_STUDENT_RECORDING]['uid'], 'en', 'ra-student-recording-0001');
 $authority->recordOwnStudentChoice(ConsentPurposeRegistry::STUDENT_RESEARCH, 'opt_in', $notice[RecordingDecisionAuthorityService::AUDIENCE_STUDENT_RESEARCH]['uid'], 'en', 'ra-student-research-0001');
 
-// A minor is recorded like any other Student: capture is a quality and dispute record, not a
-// consent choice. Only research participation needs guardian authority, which the consent contracts
-// cover. Requesting capture here would create an extra recording, so this block asserts the rule at
-// the policy level instead of writing one.
-dzn_ra_assert((new \Delnavazan\Platform\Core\Application\RecordingConsentPolicy())->evaluate(array(
+// A minor requires an active guardian authority grant and affirmative guardian consent.
+$minorPolicyVerdict=(new \Delnavazan\Platform\Core\Application\RecordingConsentPolicy())->evaluate(array(
     'lesson_found' => true, 'lesson_canonical' => true, 'lesson_authorised' => true,
     'teacher_terms_current' => true, 'teacher_recording_current' => true,
     'teacher_policy_current' => true, 'student_found' => true,
     'student_capacity' => 'minor', 'guardian_required' => true,
     'guardian_authority_valid' => false, 'guardian_recording_current' => false,
-))['authorised'] === true, 'a minor is recorded without guardian authority');
+));
+dzn_ra_assert(($minorPolicyVerdict['authorised'] ?? true) === false && ($minorPolicyVerdict['reason'] ?? '') === 'guardian_authority_missing', 'a minor without guardian authority must not be recorded');
 
 // Authorised request, immutable evidence and durable start command.
 $first = $control->requestRecording($lessonNoTeacher['lesson_id'], 'authorised-request-0001', 1);
@@ -395,7 +394,7 @@ dzn_ra_health();
 $playback = (new RecordingPlaybackGrantService())->issueForRecording($uid, 'runtime');
 dzn_ra_assert($playback['gateway_url'] === 'https://playback.test/', 'gateway URL must be the configured audience endpoint');
 $verifiedGrant = RecordingSignature::verify($playback['grant'], DZN_RECORDING_PLAYBACK_SECRET, RecordingPlaybackGrantService::AUDIENCE, time());
-dzn_ra_assert($verifiedGrant['payload']['recording_uid'] === $uid && (int) $verifiedGrant['payload']['exp'] - time() <= 300, 'playback grant must be short-lived and recording-bound');
+dzn_ra_assert($verifiedGrant['payload']['recording_uid'] === $uid && (int) $verifiedGrant['payload']['exp'] - time() <= RecordingPlaybackGrantService::TTL_SECONDS && RecordingPlaybackGrantService::TTL_SECONDS <= 120, 'playback grant must be bounded and recording-bound');
 $access = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_playback_access WHERE recording_id=%d AND event_type='allow'", $first['recording_id']));
 dzn_ra_assert($access === 1, 'playback allow must be audited');
 $otherUser = dzn_ra_user('other'); wp_set_current_user($otherUser);
@@ -709,8 +708,7 @@ $invalidated = RecordingInvalidationListener::invalidateUnstarted($rescheduleLes
 dzn_ra_assert(count($invalidated) === 1 && $invalidated[0]['state'] === RecordingLifecycle::FAILED, 'reschedule must invalidate an unstarted recording');
 dzn_ra_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_commands WHERE recording_id=%d AND command_type='start' AND state IN ('pending','leased')", $rescheduleRecording['recording_id'])) === 0, 'start command must be cancelled on invalidation');
 
-// A recording decline is history only: capture is part of the service, so nothing stops and the
-// recording stays available for quality review and dispute resolution. Only research use changes.
+// Consent-first withdrawal stops active capture, queues disposition and blocks playback/new capture.
 $withdrawLesson = dzn_ra_lesson($teacher, $student);
 update_option(RecordingFeatureFlags::STAGING_COHORT_OPTION, array($withdrawLesson['lesson_id']), false);
 $withdrawRecording = $control->requestRecording($withdrawLesson['lesson_id'], 'withdraw-request-0001', 1);
@@ -719,23 +717,25 @@ dzn_ra_event($control, array('event' => 'egress_started', 'recording_uid' => $wi
 wp_set_current_user($studentUser);
 $withdrawal = (new ConsentWithdrawalService())->withdrawStudentRecording($notice[RecordingDecisionAuthorityService::AUDIENCE_STUDENT_RECORDING]['uid'], 'en', 'ra-student-withdraw-0001');
 dzn_ra_assert($withdrawal['state'] === 'decline', 'withdrawal must append a decline decision');
-dzn_ra_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_commands WHERE recording_id=%d AND command_type='stop'", $withdrawRecording['recording_id'])) === 0, 'a recording decline must not stop capture');
-dzn_ra_assert((string) $wpdb->get_var($wpdb->prepare("SELECT disposition_state FROM {$p}recordings WHERE id=%d", $withdrawRecording['recording_id'])) === 'none', 'a recording decline must not dispose of the recording');
-$declineMediaFailure = '';
-try { dzn_ra_event($control, dzn_ra_media_payload((string) $withdrawRow->uid, hash('sha256', 'withdraw-media'), hash('sha256', 'withdraw-sha'), $bytes)); } catch (RuntimeException $error) { $declineMediaFailure = $error->getMessage(); }
-dzn_ra_assert($declineMediaFailure === 'recording_transition_deferred:out_of_order', 'media verification before finalisation must remain retryable out-of-order evidence');
-dzn_ra_assert((string) $wpdb->get_var($wpdb->prepare("SELECT lifecycle_state FROM {$p}recordings WHERE id=%d", $withdrawRecording['recording_id'])) !== RecordingLifecycle::QUARANTINED, 'a recording decline must not quarantine the media');
-$granted=(new RecordingPlaybackGrantService())->issueForRecording((string)$recording->uid,'runtime');
-dzn_ra_assert(!empty($granted),'a decline must not revoke already archived playback');
-$denial='';
-try{(new RecordingPlaybackGrantService())->issueForRecording((string)$withdrawRow->uid,'runtime');}catch(\Throwable $error){$denial=$error->getMessage();}
-dzn_ra_assert(str_contains($denial,'recording_not_archived'),'a live recording is denied for being unarchived, never for the decline');
+dzn_ra_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_commands WHERE recording_id=%d AND command_type='stop'", $withdrawRecording['recording_id'])) >= 1, 'a recording withdrawal must queue stop capture');
+dzn_ra_assert((string) $wpdb->get_var($wpdb->prepare("SELECT disposition_state FROM {$p}recordings WHERE id=%d", $withdrawRecording['recording_id'])) !== 'none', 'a recording withdrawal must update recording disposition');
+$deniedPlayback='';
+try{(new RecordingPlaybackGrantService())->issueForRecording((string)$recording->uid,'runtime');}catch(\Throwable $error){$deniedPlayback=$error->getMessage();}
+dzn_ra_assert(str_starts_with($deniedPlayback,'recording_playback_denied'), 'withdrawal must prevent new playback authorisations for existing recordings');
+$deniedLivePlayback='';
+try{(new RecordingPlaybackGrantService())->issueForRecording((string)$withdrawRow->uid,'runtime');}catch(\Throwable $error){$deniedLivePlayback=$error->getMessage();}
+dzn_ra_assert(str_starts_with($deniedLivePlayback,'recording_playback_denied'), 'a withdrawn active recording must not receive a playback grant');
 wp_set_current_user(1);
 
-// A new request after a decline is still authorised: capture never depends on the decision.
+// A new request after withdrawal is denied until a fresh affirmative consent exists.
 update_option(RecordingFeatureFlags::STAGING_COHORT_OPTION, array($lessonNoTeacher['lesson_id'], $withdrawLesson['lesson_id']), false);
-$afterDecline = $control->requestRecording($lessonNoTeacher['lesson_id'], 'post-withdrawal-0001', 1);
-dzn_ra_assert(isset($afterDecline['recording_id']), 'a recording decline must not block a later capture');
+$afterDeclineDenied = false;
+try { $control->requestRecording($lessonNoTeacher['lesson_id'], 'post-withdrawal-0001', 1); } catch (RuntimeException $error) { $afterDeclineDenied = str_starts_with($error->getMessage(), 'recording_not_authorised:student_recording_declined'); }
+dzn_ra_assert($afterDeclineDenied, 'a recording decline must block later capture until fresh consent');
+// Restore explicit Student consent for the remaining lifecycle/archive scenarios.
+wp_set_current_user($studentUser);
+$authority->recordOwnStudentChoice(ConsentPurposeRegistry::STUDENT_RECORDING, 'allow', $notice[RecordingDecisionAuthorityService::AUDIENCE_STUDENT_RECORDING]['uid'], 'en', 'ra-student-recording-0002');
+wp_set_current_user(1);
 
 // Recording consent without current research consent cannot enter the ML dataset.
 wp_set_current_user($studentUser);

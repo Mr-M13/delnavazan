@@ -47,7 +47,7 @@ final class MeetRecordingMetadataBuilder {
             'recorded_end_at'=>(string)($context['end_time']??''),
             'privacy_state'=>(string)($context['privacy_state']??''),
             'consent'=>array(
-                'model'=>(string)($context['consent_model']??'lesson_recording_required'),
+                'model'=>(string)($context['consent_model']??'lesson_affirmative_consent_research_opt_in'),
                 'eligible'=>!empty($context['consent_eligible']),
                 'research_allowed'=>$researchAllowed,
                 'snapshot_digest'=>(string)($context['consent_snapshot_digest']??''),

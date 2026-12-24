@@ -71,7 +71,7 @@ function dzn_gw_curl(string $method, string $url, array $headers = [], ?string $
     $raw = is_string($raw) ? $raw : '';
     return ['status' => $status, 'headers' => substr($raw, 0, $headerSize), 'body' => substr($raw, $headerSize)];
 }
-function dzn_gw_grant(string $secret, string $kid, array $payload, int $ttl = 300, string $audience = 'recording-playback-gateway'): array {
+function dzn_gw_grant(string $secret, string $kid, array $payload, int $ttl = 120, string $audience = 'recording-playback-gateway'): array {
     return Signer::sign($payload, $secret, $kid, $audience, time(), $ttl);
 }
 function dzn_gw_wait(string $url, array $headers = []): bool {
@@ -633,7 +633,7 @@ try {
         'iss' => 'https://delnavazan.test/', 'aud' => 'recording-playback-gateway', 'sub' => '42',
         'principal_type' => 'student', 'principal_id' => 22, 'recording_uid' => $recording,
         'content_version' => 1, 'lesson_id' => 101, 'scope' => 'stream', 'jti' => bin2hex(random_bytes(16)),
-        'nbf' => time(), 'iat' => time(), 'exp' => time() + 300, 'archive_object_key' => $objectKey,
+        'nbf' => time(), 'iat' => time(), 'exp' => time() + 120, 'archive_object_key' => $objectKey,
     ];
     $grant = dzn_gw_grant($secret, $kid, $payload);
     $session = dzn_gw_curl('POST', $base . '/session', ['Content-Type: application/json'], json_encode(['grant' => $grant]));
@@ -664,7 +664,7 @@ try {
     $tampered = $grant; $tampered['payload']['principal_id'] = 99;
     $r = dzn_gw_curl('POST', $base . '/session', ['Content-Type: application/json'], json_encode(['grant' => $tampered]));
     dzn_gw_assert($r['status'] === 403, 'tampered grant must be refused');
-    $wrongAudience = dzn_gw_grant($secret, $kid, array_merge($payload, ['aud' => 'other']), 300, 'other');
+    $wrongAudience = dzn_gw_grant($secret, $kid, array_merge($payload, ['aud' => 'other']), 120, 'other');
     $r = dzn_gw_curl('POST', $base . '/session', ['Content-Type: application/json'], json_encode(['grant' => $wrongAudience]));
     dzn_gw_assert($r['status'] === 403, 'wrong audience must be refused');
     $expired = dzn_gw_grant($secret, $kid, array_merge($payload, ['jti' => bin2hex(random_bytes(16)), 'exp' => time() - 10]), 60);

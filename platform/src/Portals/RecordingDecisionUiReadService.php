@@ -32,7 +32,10 @@ final class RecordingDecisionUiReadService {
             if($researchNotice!==null)$forms['research']=$this->form(ConsentPurposeRegistry::STUDENT_RESEARCH,$researchNotice,'dzn_recording_student_choice',$context);
             if($privacyNotice!==null)$forms['privacy']=$this->form(ConsentPurposeRegistry::PRIVACY_TERMS,$privacyNotice,'dzn_recording_student_choice',$context);
         }
-        $consentActive=!empty($state['recording']['positive'])&&!empty($state['research']['positive'])&&!empty($state['privacy']['positive']);
+        $recordingActive=!empty($state['recording']['positive']);
+        $researchActive=!empty($state['research']['positive']);
+        $privacyActive=!empty($state['privacy']['positive']);
+        $consentActive=$recordingActive&&$privacyActive;
         $unified=array('available'=>false,'consent_active'=>$consentActive,'action_url'=>'','nonce_action'=>'dzn_unified_student_consent','withdraw_action_url'=>'','withdraw_nonce_action'=>'dzn_unified_student_withdraw','idempotency_key'=>'','withdraw_idempotency_key'=>'','language'=>$language,'return_to'=>$context==='enrolment'?'home':'account','notices'=>array());
         if(!empty($state['available'])&&$recordingNotice!==null&&$researchNotice!==null&&$privacyNotice!==null){
             $unified['available']=true;
@@ -63,6 +66,9 @@ final class RecordingDecisionUiReadService {
             'forms'=>$forms,
             'unified'=>$unified,
             'consent_active'=>$consentActive,
+            'recording_active'=>$recordingActive,
+            'research_active'=>$researchActive,
+            'privacy_active'=>$privacyActive,
             'default_recording_choice'=>null,
             'default_research_choice'=>null,
             'information_url'=>$this->informationUrl(),

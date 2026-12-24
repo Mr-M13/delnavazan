@@ -70,7 +70,8 @@ HTML;
             $this->sessions->recordJti((string) $payload['jti'], (int) ($payload['exp'] ?? 0));
             $id = $this->sessions->create($payload);
             $this->log->write('allow', ['principal_type' => $payload['principal_type'], 'principal_id' => (int) $payload['principal_id'], 'recording_uid' => $payload['recording_uid'], 'content_version' => (int) $payload['content_version'], 'jti_digest' => hash('sha256', (string) $payload['jti'])]);
-            $this->json(200, ['stream_url' => '/stream/' . $id, 'expires_in' => (int) $this->config->get('ticket_ttl_seconds'), 'content_type' => 'video/mp4', 'size' => $file['size']]);
+            $expiresIn = max(0, min((int) $this->config->get('ticket_ttl_seconds'), (int) ($payload['exp'] ?? PHP_INT_MAX) - time()));
+            $this->json(200, ['stream_url' => '/stream/' . $id, 'expires_in' => $expiresIn, 'content_type' => 'video/mp4', 'size' => $file['size']]);
         } catch (\Throwable $error) {
             $reason = $error->getMessage();
             $status = $reason === 'archive_temporarily_unavailable' ? 503 : 403;

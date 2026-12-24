@@ -37,35 +37,45 @@ The five-minute Google Meet worker runs `MeetRecordingRetentionService` after re
   Drive file is deleted. A failed verification, privacy/permission change, concurrent rename or
   legal hold leaves the original untouched. After verified deletion, authorised playback streams
   from the Mbox copy through the same access decision and range-safe media headers.
-- Student recording policy is unchanged (classes are recorded by default; historical declines stay
-  in the decision ledger) and research export stays closed. Student/Teacher playback still requires
-  ownership, current consent, verified-private privacy and verified playback; administrators see
-  metadata only; compliance access requires a capability and documented reason. Pipeline failures
-  and transcript delays raise administrator alerts and never widen access.
+- **Consent-first containment (2026-12-24):** approved Academy policy requires affirmative and
+  verifiable consent, withdrawal before/during class and fail-closed behavior when consent cannot be
+  verified. The Meet API can configure `autoRecordingGeneration`/`autoTranscriptionGeneration` and
+  read generated artifacts, but it has no verified method to stop an in-progress recording without
+  ending the entire conference. Automated Meet recording and transcription are therefore disabled
+  (both set to `OFF`) on every provisioned and converged classroom until compliant provider controls
+  are verified; normal lesson delivery and classroom access are unchanged.
+- Consent-first recording choices remain separate: recording requires an explicit current Student or
+  guardian `allow` (and Teacher mandatory terms/recording consent); withdrawal appends a `decline`,
+  stops/quarantines retained recordings and blocks playback/new capture; research
+  (`research_model_training`) stays a separate opt-in and withdrawal. Student/Teacher/guardian
+  playback requires ownership, live current consent, recording disposition and verified-private
+  privacy/playback; guardians require an active guardian-representative authority grant bound to
+  the exact dependent Student; grants/tickets are bounded (playback grant 120s maximum, gateway
+  ticket 60s default capped at grant expiry). Administrators see metadata only; compliance access
+  requires a capability and documented reason. Pipeline failures and transcript delays raise
+  administrator alerts and never widen access.
 
 ## How recording is configured
 
-- Provisioning sets the Meet space's `artifactConfig.recordingConfig.autoRecordingGeneration` to
-  `ON` for every class, including introductory bookings. **Capture is not a Student choice**: every
-  class is recorded so teaching quality can be reviewed and a dispute can be settled from the
-  record, and a lesson that was not recorded cannot be reviewed afterwards. A Student `decline`
-  recorded under the old policy stays in the append-only decision ledger as history and no longer
-  disables capture, stops a running recording or quarantines media.
-- The Student's remaining choice is research: `research_model_training` stays opt-in, is reported by
-  `RecordingDecisionAuthorityService::researchUseAllowed()`, and withdrawing it excludes the
-  recordings from datasets without touching the class recording itself.
-- Google only auto-starts the recording when *someone with the privilege to record joins the
-  meeting on web*: the organizer, or the Teacher as the space COHOST. If the Teacher joins from the
-  mobile app or a phone, the recording does not start.
+- Provisioning and convergence set the Meet space's `artifactConfig.recordingConfig.autoRecordingGeneration`
+  and `artifactConfig.transcriptionConfig.autoTranscriptionGeneration` to `OFF` for every class,
+  including introductory bookings and test sessions, until consent-first withdrawal controls are
+  provider-verified. The capture eligibility helper reports
+  `recording_provider_not_consent_enforced`; the worker converges existing/upcoming spaces to `OFF`
+  and withdrawal immediately converges a subject's active spaces to `OFF`.
+- Google only auto-starts a recording when *someone with the privilege to record joins the meeting
+  on web* and the space's `autoRecordingGeneration` is `ON`. It is deliberately `OFF` under the
+  current containment.
 - Recording depends on the organizer account, not the Teacher: the Workspace edition must support
   recording, the Workspace admin must allow recording for Meet, and the organizer's Drive must be
-  enabled with free quota.
+  enabled with free quota. Operator read-only verification of provider-side Meet recording settings
+  remains required alongside the diagnostic `meet_operational.recording_configuration` report.
 
 ## Symptom → cause checklist
 
 | Symptom | Most likely cause | Verification |
 |---|---|---|
-| Recording never starts (no spinner) | `autoRecordingGeneration` OFF (opt-out or failed config PATCH), Teacher joined on mobile, admin disabled recording, unsupported Workspace edition | Check the classroom row `recording_state` in the recording health report; re-run config sync |
+| Recording never starts (no spinner) | Expected under consent-first containment: `autoRecordingGeneration` is OFF; also failed config PATCH, Teacher joined on mobile, admin disabled recording, unsupported Workspace edition | Check the classroom row `recording_state=disabled` and `meet_operational.recording_configuration` in the release diagnostic; do not enable capture until compliant withdrawal controls are verified |
 | Recording spins for a few minutes, then "recording stopped" / nothing saved | **The host or co-host did not join on web.** Google only initialises auto-recording when the organizer or the COHOST Teacher joins from a computer browser; a Teacher on the mobile app or a phone produces exactly this spinner-then-stop. Drive quota, Drive write policy and admin recording settings are secondary causes | Meet quality tool → open the meeting → **Recording status**. It reports **"Failed to initialise"** when no web host/co-host was present. Check the participant device icons in the same view: a phone icon next to the Teacher's email confirms it |
 | Short recording file exists but the class continued | Recording was cut short mid-call (for example Drive quota or a policy stop) | The platform raises the `recording_ended_early` alert (`recording_stopped_while_participants_remained`) |
 | No recording file at all after class | Recording never started, or stopped before any file persisted | The platform raises the `recording_missing` alert after the 2-hour processing grace |
@@ -126,9 +136,10 @@ auto-recording requirement; the Teacher stays a co-host on any device.
   participants are inside with nobody waiting, or the `DZN_ADMIT_HOLD_SECONDS` cap (150 s) is
   reached. Google keeps recording while the Teacher and Student remain.
   It arrives for every class, including one whose Student declined recording, because a space can
-  gate entry and the organizer is the only account that can let anyone in. A classroom #110 incident
-  showed exactly that: a healthy, schedule-matched space, four portal links and zero participant
-  sessions, until the organizer entered by hand.
+  need a host to open the door. Under current consent-first containment recording remains OFF; the
+  companion only mirrors the gate entry and the organizer is the only account that can let anyone
+  in. A classroom #110 incident showed exactly that: a healthy, schedule-matched space, four portal
+  links and zero participant sessions, until the organizer entered by hand.
   Leaving promptly is deliberate: a third participant makes Meet tile the call, so the Teacher and
   Student see each other in a smaller frame for as long as the organizer stays.
 - Governance exception: browser automation is forbidden **inside the platform plugin** for the Meet
@@ -280,7 +291,7 @@ behind "the host will let you in", and no recording starts because `autoRecordin
 deterministically (`ORDER BY id DESC`), `MeetCoHostRule::spaceMatches()` binds a ready verdict to one
 space, and `ensureForLesson()` re-provisions a classroom whose row and reference disagree. The join
 path refuses such a classroom (`classroom_space_mismatch`), repairs it inline and keeps the same link,
-so the row is re-patched to `moderation OFF`/recording `ON` and the Teacher is re-created and verified
+so the row is re-patched to `moderation OFF`/recording `OFF` and the Teacher is re-created and verified
 as COHOST on the space the link actually opens.
 
 **The door is proved at Join, not remembered.** `MeetClassroomJoinService::openForLesson()` asks

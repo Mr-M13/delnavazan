@@ -30,7 +30,7 @@ final class Config {
             'global_concurrency' => (int) ($env['DZN_PLAYBACK_GLOBAL_CONCURRENCY'] ?? 8),
             'user_concurrency' => (int) ($env['DZN_PLAYBACK_USER_CONCURRENCY'] ?? 2),
             'bandwidth_bytes_per_second' => (int) ($env['DZN_PLAYBACK_BANDWIDTH_BPS'] ?? 0),
-            'ticket_ttl_seconds' => (int) ($env['DZN_PLAYBACK_TICKET_TTL'] ?? 120),
+            'ticket_ttl_seconds' => (int) ($env['DZN_PLAYBACK_TICKET_TTL'] ?? 60),
             'chunk_bytes' => (int) ($env['DZN_PLAYBACK_CHUNK_BYTES'] ?? 262144),
         ]);
     }

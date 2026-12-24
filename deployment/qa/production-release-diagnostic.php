@@ -285,6 +285,32 @@ if ($meetBookingRow) {
         'last_update_utc' => max($confirmationUpdated, $classroomUpdated) ?: null,
     );
 }
+$meetRecordingStates = array('configured' => 0, 'disabled' => 0, 'reconciliation_failed' => 0, 'other' => 0);
+$meetRecordingRows = $wpdb->get_results("SELECT recording_state,COUNT(*) total FROM {$p}meet_classrooms WHERE active_slot=1 AND classroom_state IN ('provisioning','ready','rescheduled','failed','blocked') GROUP BY recording_state", ARRAY_A) ?: array();
+foreach ($meetRecordingRows as $row) {
+    $stateKey = (string) ($row['recording_state'] ?? '');
+    if (!in_array($stateKey, array('configured', 'disabled', 'reconciliation_failed'), true)) $stateKey = 'other';
+    $meetRecordingStates[$stateKey] += (int) ($row['total'] ?? 0);
+}
+$meetRecordingUpcoming = $wpdb->get_row($wpdb->prepare(
+    "SELECT COUNT(*) total,SUM(CASE WHEN recording_state='configured' THEN 1 ELSE 0 END) configured FROM {$p}meet_classrooms WHERE active_slot=1 AND classroom_state IN ('provisioning','ready','rescheduled','failed','blocked') AND starts_at_utc>=%s",
+    gmdate('Y-m-d H:i:s', time() - 3600)
+), ARRAY_A) ?: array();
+$meetGateClass = 'Delnavazan\\Platform\\Core\\Application\\RecordingAuthorisationGate';
+$meetProviderControlVerified = class_exists($meetGateClass)
+    && method_exists($meetGateClass, 'providerConsentEnforced')
+    && call_user_func(array($meetGateClass, 'providerConsentEnforced'), 'google_meet');
+$meetRecordingConfiguration = array(
+    'read_only' => true,
+    'policy' => 'consent_first',
+    'provider_control_verified' => (bool) $meetProviderControlVerified,
+    'active_classrooms_by_recording_state' => $meetRecordingStates,
+    'upcoming_window' => array(
+        'total' => (int) ($meetRecordingUpcoming['total'] ?? 0),
+        'configured' => (int) ($meetRecordingUpcoming['configured'] ?? 0),
+    ),
+);
+
 $bookingRecovery = array('available' => false, 'rows' => array(), 'error' => null);
 try {
     if (function_exists('wp_set_current_user')) wp_set_current_user(1);
@@ -391,6 +417,7 @@ $out = array(
             'cron_disabled' => defined('DISABLE_WP_CRON') ? (bool) DISABLE_WP_CRON : false,
         ),
         'organizer_oauth' => $meetOrganizer,
+        'recording_configuration' => $meetRecordingConfiguration,
         'lessons' => $meetLessons,
         'booking_confirmation' => $meetBooking,
         'booking_recovery' => $bookingRecovery,

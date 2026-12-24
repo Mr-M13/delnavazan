@@ -21,6 +21,13 @@ final class PortalRule {
     public const PRINCIPAL_KINDS=array('administrator','teacher','student','guardian');
     /** The existing Phase-F grant scope that authorizes a guardian's portal read. */
     public const GUARDIAN_PORTAL_READ_SCOPE='service_acceptance';
+    /**
+     * The active guardian-representative grant scope is explicitly sufficient for recording
+     * playback of the bound dependent Student. Playback reuses the single existing guardian
+     * authority grant (exact student, active/current, effective dates) instead of introducing a
+     * parallel authorisation architecture.
+     */
+    public const GUARDIAN_RECORDING_PLAYBACK_SCOPES=array(self::GUARDIAN_PORTAL_READ_SCOPE);
     public const READ_MODEL_VERSIONS=array('portal_lesson_v1','portal_enrolment_v1','portal_principal_v1');
     public const PROVIDER_CALLS=0;
     public const OUTBOX_WRITES=0;

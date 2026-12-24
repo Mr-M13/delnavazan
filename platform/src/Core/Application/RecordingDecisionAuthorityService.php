@@ -130,19 +130,22 @@ final class RecordingDecisionAuthorityService {
     }
 
     /**
-     * Lesson-scoped recording eligibility used by the Google Meet classroom authority.
+     * Lesson-scoped recording eligibility used by playback and legacy Google Meet callers.
      *
-     * Recording is not a Student choice. Every class is recorded so the Academy can review teaching
-     * quality and settle a dispute over what was taught; a declined recording consent therefore no
-     * longer disables capture and stays in the ledger as history only. The Student's remaining
-     * choice is research use, reported here as `research_allowed`, which stays opt-in.
+     * Consumes the single server-side consent gate: affirmative, current Teacher and
+     * Student/guardian recording consent is required. Missing, declined, superseded or
+     * unverifiable consent is ineligible. Research use remains a separate opt-in reported here.
      */
     public function lessonRecordingEligibility(int $lessonId):array {
         global $wpdb; $p=$wpdb->prefix.'dzn_';
         $lesson=$wpdb->get_row($wpdb->prepare("SELECT id,student_id,teacher_id FROM {$p}lessons WHERE id=%d AND archived_at IS NULL LIMIT 1",$lessonId));
         if(!$lesson)return $this->eligibility(false,'lesson_not_found',null,null);
-        $decision=$this->latestDecision('student',(int)$lesson->student_id,ConsentPurposeRegistry::STUDENT_RECORDING,false);
-        $result=$this->eligibility(true,'lesson_recording_required',$decision,null);
+        $verdict=(new RecordingAuthorisationGate())->playbackConsent((int)$lesson->id);
+        $decisions=(array)($verdict['decisions']??array());
+        $teacher=$decisions['teacher_recording']??null;
+        $student=$decisions['student_recording']??($decisions['guardian_recording']??null);
+        $result=$this->eligibility(!empty($verdict['authorised']),(string)($verdict['reason']??'policy_unavailable'),
+            is_array($student)?($student['row']??null):null,is_array($teacher)?($teacher['row']??null):null);
         $result['research_allowed']=$this->researchUseAllowed((int)$lesson->student_id);
         return $result;
     }
@@ -150,8 +153,8 @@ final class RecordingDecisionAuthorityService {
     /**
      * Whether the Student (or their guardian) opted their class recordings into research use.
      *
-     * Research and recording are independent purposes: an opt-in here never enables capture and a
-     * recording decline here never disables it. A missing decision means "not given", never "yes".
+     * Research and recording are independent purposes: a research opt-in never enables capture and
+     * a recording decision never enables research. A missing decision means "not given", never yes.
      */
     public function researchUseAllowed(int $studentId):bool {
         if($studentId<1)return false;
@@ -168,8 +171,8 @@ final class RecordingDecisionAuthorityService {
     /**
      * Whether an explicit Student or guardian recording decision exists.
      *
-     * The classroom default is recording-on. This probe distinguishes "the default applies" from
-     * "a person actually chose", so an unconsented default-on recording can be surfaced for review.
+     * Under consent-first policy, absence of a decision is not consent. This probe remains useful
+     * for surfacing legacy recordings captured before the policy change.
      */
     public function hasExplicitStudentRecordingDecision(int $studentId): bool {
         if ($studentId < 1) return false;
@@ -393,7 +396,7 @@ final class RecordingDecisionAuthorityService {
             'available'=>true,'reason'=>null,'student_id'=>$studentId,'authority'=>$authority,
             'guardian_grant_id'=>$grant?(int)$grant->id:null,
             'guardian_grant_version'=>$grant?(int)$grant->version:null,
-            'capture_eligible'=>true,
+            'capture_eligible'=>$recording!==null&&(string)$recording->decision_code==='allow'&&$this->noticeIsCurrent((int)$recording->notice_version_id),
             'research_allowed'=>$this->researchUseAllowed($studentId),
             'recording'=>$this->decisionState($recording,ConsentPurposeRegistry::STUDENT_RECORDING),
             'research'=>$this->decisionState($research,ConsentPurposeRegistry::STUDENT_RESEARCH),

@@ -56,23 +56,24 @@ foreach (array(
     array(array('student_found' => false), 'student_missing'),
 ) as [$override, $reason]) $deny($override, $reason);
 
-// Capture is a quality-assurance and dispute-resolution record, so no Student choice may deny it.
+// Consent-first policy: missing, declined, superseded or unverifiable Student/guardian consent denies capture.
 foreach (array(
-    array('student_recording_declined' => true),
-    array('student_recording_current' => false),
-    array('student_policy_current' => false),
-    array('student_capacity' => 'unknown'),
-    array('student_capacity' => 'minor', 'guardian_required' => true, 'guardian_authority_valid' => false),
-    array('guardian_recording_declined' => true),
-    array('guardian_recording_current' => false),
-    array('guardian_policy_current' => false),
-) as $override) {
-    $result = $gate->evaluate(array_merge($base, $override));
-    $fail($result === array('authorised' => true, 'reason' => 'authorised'), 'Student recording choices must never deny capture: ' . json_encode($override));
-}
+    array(array('student_recording_current' => false, 'student_recording_decision' => null), 'student_recording_missing'),
+    array(array('student_recording_current' => false, 'student_recording_decision' => 'decline'), 'student_recording_declined'),
+    array(array('student_recording_declined' => true), 'student_recording_declined'),
+    array(array('student_recording_current' => false, 'student_recording_decision' => 'allow', 'student_policy_current' => false), 'student_policy_superseded'),
+    array(array('student_recording_current' => true, 'student_policy_current' => false), 'student_policy_superseded'),
+    array(array('student_capacity' => 'unknown'), 'student_capacity_unresolved'),
+    array(array('student_capacity' => 'minor', 'guardian_required' => true, 'guardian_authority_valid' => false), 'guardian_authority_missing'),
+    array(array('student_capacity' => 'minor', 'guardian_required' => true, 'guardian_authority_valid' => true, 'guardian_recording_current' => false, 'guardian_recording_decision' => null), 'guardian_recording_missing'),
+    array(array('student_capacity' => 'minor', 'guardian_required' => true, 'guardian_authority_valid' => true, 'guardian_recording_current' => false, 'guardian_recording_decision' => 'decline'), 'guardian_recording_declined'),
+    array(array('student_capacity' => 'minor', 'guardian_required' => true, 'guardian_authority_valid' => true, 'guardian_recording_declined' => true), 'guardian_recording_declined'),
+    array(array('student_capacity' => 'minor', 'guardian_required' => true, 'guardian_authority_valid' => true, 'guardian_recording_current' => false, 'guardian_recording_decision' => 'allow', 'guardian_policy_current' => false), 'guardian_policy_superseded'),
+    array(array('student_capacity' => 'minor', 'guardian_required' => true, 'guardian_authority_valid' => true, 'guardian_recording_current' => true, 'guardian_policy_current' => false), 'guardian_policy_superseded'),
+) as [$override, $reason]) $deny($override, $reason);
 
 $minor = array_merge($base, array('student_capacity' => 'minor', 'guardian_required' => true, 'guardian_authority_valid' => true, 'guardian_recording_current' => true));
-$fail($gate->evaluate($minor)['authorised'] === true, 'Verified minor guardian facts authorise');
+$fail($gate->evaluate($minor) === array('authorised' => true, 'reason' => 'authorised'), 'Verified minor guardian facts authorise');
 $noResearch = array_merge($base, array('student_recording_current' => true));
 $fail($gate->evaluate($noResearch)['authorised'] === true, 'Recording gate must ignore research status');
 $fail($gate->evaluate(array())['reason'] === 'policy_unavailable', 'Missing facts must fail closed');

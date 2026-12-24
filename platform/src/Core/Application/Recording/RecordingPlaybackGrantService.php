@@ -1,7 +1,9 @@
 <?php
 namespace Delnavazan\Platform\Core\Application\Recording;
 
+use Delnavazan\Platform\Core\Application\RecordingAuthorisationGate;
 use Delnavazan\Platform\Portals\PortalPrincipalResolver;
+use Delnavazan\Platform\Portals\PortalRule;
 
 /**
  * Short-lived WordPress playback grants.
@@ -12,15 +14,18 @@ use Delnavazan\Platform\Portals\PortalPrincipalResolver;
  */
 final class RecordingPlaybackGrantService {
     public const AUDIENCE='recording-playback-gateway';
-    public const TTL_SECONDS=300;
+    /** Bounded in-flight validity: gateway tickets are additionally capped at the grant expiry. */
+    public const TTL_SECONDS=120;
 
     private RecordingPlaybackPolicy $policy;
     private RecordingControlPlane $control;
+    private ?RecordingAuthorisationGate $gate=null;
     private ?int $now;
 
-    public function __construct(?RecordingPlaybackPolicy $policy=null,?RecordingControlPlane $control=null,?int $now=null){
+    public function __construct(?RecordingPlaybackPolicy $policy=null,?RecordingControlPlane $control=null,?int $now=null,?RecordingAuthorisationGate $gate=null){
         $this->policy=$policy??new RecordingPlaybackPolicy();
         $this->control=$control??new RecordingControlPlane(null,null,$now);
+        $this->gate=$gate;
         $this->now=$now;
     }
 
@@ -38,11 +43,14 @@ final class RecordingPlaybackGrantService {
             $this->control->recordPlaybackEvent(0,1,(string)$principal['kind'],(int)$principal['id'],'refuse','recording_not_found',hash('sha256',$recordingUid.'|'.$now),null,null,null,$source);
             throw new \RuntimeException('recording_playback_denied:recording_not_found');
         }
-        $guardianValid=false;$guardianStudent=0;
+        $guardianValid=false;$guardianStudent=0;$guardianScopeValid=false;
         if((string)$principal['kind']==='guardian'){
             $guardianValid=isset($principal['grant_id'])&&(int)$principal['grant_id']>0;
+            $guardianScopeValid=isset($principal['grant_scope'])&&in_array((string)$principal['grant_scope'],PortalRule::GUARDIAN_RECORDING_PLAYBACK_SCOPES,true);
             $guardianStudent=(int)$principal['id'];
         }
+        $consentCurrent=false;
+        try{$consent=$this->gate()->playbackConsent((int)$recording->lesson_id);$consentCurrent=!empty($consent['authorised']);}catch(\Throwable){$consentCurrent=false;}
         $health=RecordingFeatureFlags::serviceHealth();
         $fresh=(int)($health['received_at']??0)>=$now-180;
         $archiveAvailable=$fresh&&($health['archive_available']??false)===true&&trim((string)($health['archive_mount_identity']??''))!=='';
@@ -50,7 +58,8 @@ final class RecordingPlaybackGrantService {
         $facts=array(
             'recording_found'=>true,'principal_kind'=>(string)$principal['kind'],'principal_id'=>(int)$principal['id'],
             'teacher_id'=>(int)$recording->teacher_id,'student_id'=>(int)$recording->student_id,
-            'guardian_valid'=>$guardianValid,'guardian_student_id'=>$guardianStudent,
+            'guardian_valid'=>$guardianValid,'guardian_scope_valid'=>$guardianScopeValid,'guardian_student_id'=>$guardianStudent,
+            'consent_current'=>$consentCurrent,
             'recording_state'=>(string)$recording->lifecycle_state,'content_version'=>(int)$recording->content_version,
             'disposition_state'=>(string)$recording->disposition_state,'withdrawal_blocking'=>$withdrawalBlocking,
             'archive_available'=>$archiveAvailable,
@@ -68,6 +77,7 @@ final class RecordingPlaybackGrantService {
             'recording_uid'=>(string)$recording->uid,'content_version'=>(int)$recording->content_version,
             'lesson_id'=>(int)$recording->lesson_id,'scope'=>'stream','jti'=>$jti,'nbf'=>$now,'iat'=>$now,'exp'=>$expires,
             'archive_object_key'=>(string)$recording->archive_object_key,
+            'guardian_grant_id'=>(string)$principal['kind']==='guardian'?(int)($principal['grant_id']??0):null,
         );
         $grant=RecordingSignature::sign($payload,RecordingFeatureFlags::playbackSecret(),RecordingFeatureFlags::playbackKeyId(),self::AUDIENCE,$now,self::TTL_SECONDS);
         $this->control->recordPlaybackEvent((int)$recording->id,(int)$recording->content_version,(string)$principal['kind'],(int)$principal['id'],'allow','authorised',$jti,null,null,null,$source);
@@ -108,8 +118,10 @@ final class RecordingPlaybackGrantService {
         $principal=null;
         try{$principal=$this->principalForRecording((int)$row->teacher_id,(int)$row->student_id);}catch(\Throwable $error){return self::emptyDescriptor();}
         $kind=(string)$principal['kind'];$id=(int)$principal['id'];
-        $owned=($kind==='teacher'&&$id===(int)$row->teacher_id)||($kind==='student'&&$id===(int)$row->student_id)||($kind==='guardian'&&(int)($principal['grant_id']??0)>0&&$id===(int)$row->student_id);
+        $guardianScopeValid=isset($principal['grant_scope'])&&in_array((string)$principal['grant_scope'],PortalRule::GUARDIAN_RECORDING_PLAYBACK_SCOPES,true);
+        $owned=($kind==='teacher'&&$id===(int)$row->teacher_id)||($kind==='student'&&$id===(int)$row->student_id)||($kind==='guardian'&&(int)($principal['grant_id']??0)>0&&$guardianScopeValid&&$id===(int)$row->student_id);
         if(!$owned)return self::emptyDescriptor();
+        try{$consent=$this->gate()->playbackConsent((int)$row->lesson_id);if(empty($consent['authorised']))return self::emptyDescriptor();}catch(\Throwable){return self::emptyDescriptor();}
         $health=RecordingFeatureFlags::serviceHealth();
         $archive=$health['archive_available']??false;
         $available=RecordingLifecycle::playbackCandidate((string)$row->lifecycle_state)&&(string)$row->disposition_state==='none'&&$archive===true;
@@ -150,6 +162,8 @@ final class RecordingPlaybackGrantService {
         }
         return $resolver->resolve('any');
     }
+
+    private function gate():RecordingAuthorisationGate{return $this->gate??=new RecordingAuthorisationGate();}
 
     private function now():int{return $this->now??(function_exists('time')?(int)time():0);}
 }

@@ -2,16 +2,14 @@
 namespace Delnavazan\Platform\Core\Application;
 
 /**
- * Single-line bundled consent: one tick records every positive backend purpose at once.
+ * Bundled consent interaction with separate append-only purpose decisions.
  *
- * The append-only ledger still stores one decision per purpose with its own notice evidence.
- * Bundling only unifies the interaction; it does not merge purposes. Recording and research
- * gates continue to require their own positive decisions.
+ * The append-only ledger stores one decision per purpose with its own notice evidence. Under the
+ * approved consent-first policy, recording is optional and requires an explicit affirmative choice;
+ * research/AI model training remains a separate, unchecked opt-in and never follows from recording
+ * consent. Privacy acknowledgement is recorded separately.
  *
- * Teacher recording consent is mandatory (they cannot work without it). Class recording itself is
- * not a Student choice: every class is captured for quality review and dispute resolution. What a
- * Student may opt into or withdraw is the use of those recordings for research, from Account
- * Settings.
+ * Teacher recording consent is mandatory (they cannot work without it).
  */
 final class UnifiedConsentService {
     public const TEACHER_PURPOSES=array(
@@ -21,7 +19,6 @@ final class UnifiedConsentService {
     );
     public const STUDENT_PURPOSES=array(
         ConsentPurposeRegistry::STUDENT_RECORDING=>'allow',
-        ConsentPurposeRegistry::STUDENT_RESEARCH=>'opt_in',
         ConsentPurposeRegistry::PRIVACY_TERMS=>'accepted',
     );
 
@@ -43,10 +40,21 @@ final class UnifiedConsentService {
         return $this->recordBundle($purposes,$notices,$baseKey,$channel,$workflow,true);
     }
 
-    public function acceptStudentUnified(string $baseKey,string $preferredLanguage='en',string $channel='portal_unified',string $workflow='student_unified'):array{
+    /**
+     * Record explicit Student/guardian choices.
+     *
+     * `$recordingOptIn` defaults to true for existing consent-first callers; callers whose form
+     * only collects research consent (for example booking intake) must pass false so recording
+     * consent is never fabricated. Research is only recorded when its separate opt-in is true.
+     */
+    public function acceptStudentUnified(string $baseKey,string $preferredLanguage='en',string $channel='portal_unified',string $workflow='student_unified',bool $researchOptIn=false,bool $recordingOptIn=true):array{
         $language=$this->language($preferredLanguage);
-        $notices=$this->resolveNotices(array_keys(self::STUDENT_PURPOSES),$language);
-        return $this->recordBundle(self::STUDENT_PURPOSES,$notices,$baseKey,$channel,$workflow,false);
+        $purposes=array();
+        if($recordingOptIn)$purposes[ConsentPurposeRegistry::STUDENT_RECORDING]='allow';
+        if($researchOptIn)$purposes[ConsentPurposeRegistry::STUDENT_RESEARCH]='opt_in';
+        $purposes[ConsentPurposeRegistry::PRIVACY_TERMS]='accepted';
+        $notices=$this->resolveNotices(array_keys($purposes),$language);
+        return $this->recordBundle($purposes,$notices,$baseKey,$channel,$workflow,false);
     }
 
     /**
@@ -108,16 +116,19 @@ final class UnifiedConsentService {
     /**
      * Withdraw every withdrawable Student choice.
      *
-     * Capture is not withdrawable: every class is recorded for quality review and dispute
-     * resolution, so there is no recording decision to withdraw any more. What a Student can
-     * withdraw is permission to use those recordings for research and model training, which is
-     * this method's whole effect. A privacy acknowledgement was never withdrawable.
+     * Under consent-first policy both recording and research are withdrawable. Privacy
+     * acknowledgement is not. Withdrawal stops future capture/playback authorisations, queues
+     * disposition and quarantines affected research dataset items without deleting history.
      */
     public function withdrawStudentAll(string $baseKey,string $preferredLanguage='en'):array{
         $language=$this->language($preferredLanguage);
-        $notices=$this->resolveNotices(array(ConsentPurposeRegistry::STUDENT_RESEARCH),$language);
+        $notices=$this->resolveNotices(array(ConsentPurposeRegistry::STUDENT_RECORDING,ConsentPurposeRegistry::STUDENT_RESEARCH),$language);
+        $recordingNotice=$notices[ConsentPurposeRegistry::STUDENT_RECORDING];
         $researchNotice=$notices[ConsentPurposeRegistry::STUDENT_RESEARCH];
-        return array(ConsentPurposeRegistry::STUDENT_RESEARCH=>$this->withdrawals->withdrawStudentResearch($researchNotice['uid'],$researchNotice['language'],$this->key($baseKey,ConsentPurposeRegistry::STUDENT_RESEARCH)));
+        $out=array();
+        $out[ConsentPurposeRegistry::STUDENT_RESEARCH]=$this->withdrawals->withdrawStudentResearch($researchNotice['uid'],$researchNotice['language'],$this->key($baseKey,ConsentPurposeRegistry::STUDENT_RESEARCH));
+        $out[ConsentPurposeRegistry::STUDENT_RECORDING]=$this->withdrawals->withdrawStudentRecording($recordingNotice['uid'],$recordingNotice['language'],$this->key($baseKey,ConsentPurposeRegistry::STUDENT_RECORDING));
+        return $out;
     }
 
     /** Whether the current teacher has both mandatory positive decisions on current notices. */
@@ -127,11 +138,11 @@ final class UnifiedConsentService {
         return !empty($state['terms']['positive'])&&!empty($state['recording']['positive']);
     }
 
-    /** Whether the current student has both recording and research positive on current notices. */
+    /** Whether the current student has current recording and privacy consent (research is independent). */
     public function studentConsentActive():bool{
         try{$state=$this->authority->studentDecisionState();}
         catch(\Throwable){return false;}
-        return !empty($state['recording']['positive'])&&!empty($state['research']['positive'])&&!empty($state['privacy']['positive']);
+        return !empty($state['recording']['positive'])&&!empty($state['privacy']['positive']);
     }
 
     private function resolveNotices(array $purposes,string $language):array{

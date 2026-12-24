@@ -100,9 +100,11 @@ final class BookingRequestRestController {
                 try {
                     $idempotencyKey = (string) $key;
                     $language = (string) ( $result['communication_language'] ?? 'fa' );
-                    ( new \Delnavazan\Platform\Core\Application\UnifiedConsentService() )->acceptStudentUnified( $idempotencyKey, $language, 'booking_unified', 'booking_unified' );
+                    // The booking checkbox is a separate optional research opt-in; it must never
+                    // fabricate recording consent, which requires its own explicit affirmative choice.
+                    ( new \Delnavazan\Platform\Core\Application\UnifiedConsentService() )->acceptStudentUnified( $idempotencyKey, $language, 'booking_unified', 'booking_unified', true, false );
                     $consentStatus = 'saved';
-                    set_transient( 'dzn_recording_status_student_' . (int) $user->ID, 'unified_saved', 120 );
+                    set_transient( 'dzn_recording_status_student_' . (int) $user->ID, 'research_saved', 120 );
                 } catch ( \Throwable $e ) {
                     $consentStatus = 'not_recorded';
                     set_transient( 'dzn_recording_status_student_' . (int) $user->ID, 'recording_unavailable', 120 );

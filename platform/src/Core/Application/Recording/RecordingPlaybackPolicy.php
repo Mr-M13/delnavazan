@@ -12,6 +12,7 @@ final class RecordingPlaybackPolicy {
         'authorised','principal_required','principal_not_permitted','lesson_not_owned',
         'recording_not_found','recording_not_archived','recording_quarantined','withdrawal_blocking',
         'archive_unavailable','grant_unavailable','version_invalid',
+        'guardian_authority_invalid','consent_not_current',
     );
 
     /**
@@ -29,7 +30,9 @@ final class RecordingPlaybackPolicy {
             ||($kind==='student'&&$principal===(int)$facts['student_id'])
             ||($kind==='guardian'&&($facts['guardian_valid']??false)===true&&(int)($facts['guardian_student_id']??0)===(int)$facts['student_id']);
         if(!$owned)return self::deny('lesson_not_owned');
+        if($kind==='guardian'&&($facts['guardian_scope_valid']??false)!==true)return self::deny('guardian_authority_invalid');
         if(($facts['withdrawal_blocking']??false)===true)return self::deny('withdrawal_blocking');
+        if(($facts['consent_current']??false)!==true)return self::deny('consent_not_current');
         $state=(string)$facts['recording_state'];
         if(!RecordingLifecycle::playbackCandidate($state))return self::deny('recording_not_archived');
         if(!in_array((string)$facts['disposition_state'],array('none'),true))return self::deny('recording_quarantined');

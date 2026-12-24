@@ -176,8 +176,16 @@ final class ConsentLifecycleWorker {
             return array('result'=>$result['eligible']?'eligible':'quarantined','reason'=>$result['reason']);
         }
         if($type==='recording_disposition'){
-            // No capture provider or asset store is enabled in this build. The truthful result is
-            // that there is no captured asset to delete; future capture workers must extend this case.
+            // Lesson-scoped withdrawal jobs are durable retries for the consent withdrawal listener.
+            // Execute inside the worker's leased transaction so job completion, recording
+            // quarantine/deletion state, events and provider commands remain atomic and fenced.
+            if((string)($job->source_kind??'')==='lesson'&&(int)($job->source_id??0)>0){
+                $result=(new \Delnavazan\Platform\Core\Application\Recording\RecordingControlPlane())
+                    ->withdrawForLessonWithinTransaction((int)$job->source_id,max(0,(int)($job->created_by??0)),'recording_consent_withdrawn');
+                if(!empty($result['recordings']))return array('result'=>'recording_disposition_applied','reason'=>'consent_withdrawn');
+            }
+            // No captured asset exists for this job (or the legacy non-lesson source kind). The
+            // truthful result is that there is no capture asset to dispose of.
             return array('result'=>'no_capture_assets','reason'=>'provider_disabled');
         }
         throw new \RuntimeException('consent_processing_job_type_unknown');

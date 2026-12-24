@@ -21,8 +21,12 @@ final class RecordingAuthorisationGate {
     public function __construct(?RecordingConsentPolicy $policy=null){$this->policy=$policy??new RecordingConsentPolicy();}
 
     /** Recording through a provider that cannot enforce this gate before capture is disabled. */
+    public static function providerConsentEnforced(string $provider):bool{
+        return $provider===self::PROVIDER_LIVEKIT;
+    }
+
     public function assertProviderSupported(string $provider):void{
-        if($provider!==self::PROVIDER_LIVEKIT)throw new \RuntimeException('recording_provider_not_consent_enforced');
+        if(!self::providerConsentEnforced($provider))throw new \RuntimeException('recording_provider_not_consent_enforced');
     }
 
     public function authoriseLessonUid(string $lessonUid,string $purpose=ConsentPurposeRegistry::STUDENT_RECORDING,int $actor=0):array{
@@ -36,14 +40,32 @@ final class RecordingAuthorisationGate {
      * @return array{authorised:bool,reason:string,evidence_id:?int,lesson_id:int,decisions:array}
      */
     public function authoriseLesson(int $lessonId,string $purpose=ConsentPurposeRegistry::STUDENT_RECORDING,int $actor=0,bool $persist=true):array{
+        return $this->evaluateLessonConsent($lessonId,$purpose,$actor,$persist,true);
+    }
+
+    /**
+     * Current consent/disposition gate for playback and recording eligibility.
+     *
+     * Playback applies to historical lessons, so it evaluates the same current Teacher and
+     * Student/guardian consent facts without requiring the lesson to remain authorised for a new
+     * capture. It never persists evidence and never starts capture.
+     *
+     * @return array{authorised:bool,reason:string,evidence_id:?int,lesson_id:int,decisions:array}
+     */
+    public function playbackConsent(int $lessonId):array{
+        return $this->evaluateLessonConsent($lessonId,ConsentPurposeRegistry::STUDENT_RECORDING,0,false,false);
+    }
+
+    private function evaluateLessonConsent(int $lessonId,string $purpose,int $actor,bool $persist,bool $captureScope):array{
         if($purpose!==ConsentPurposeRegistry::STUDENT_RECORDING)return $this->denied('policy_unavailable');
         global $wpdb;$p=$wpdb->prefix.'dzn_';
-        $lesson=$wpdb->get_row($wpdb->prepare("SELECT id,teacher_id,student_id,enrolment_id,current_schedule_version_id,record_model,lifecycle_state FROM {$p}lessons WHERE id=%d AND archived_at IS NULL LIMIT 1",$lessonId));
+        $archivedSql=$captureScope?' AND archived_at IS NULL':'';
+        $lesson=$wpdb->get_row($wpdb->prepare("SELECT id,teacher_id,student_id,enrolment_id,current_schedule_version_id,record_model,lifecycle_state FROM {$p}lessons WHERE id=%d{$archivedSql} LIMIT 1",$lessonId));
         if(!$lesson)return $this->denied('lesson_not_found');
         $facts=array(
             'lesson_found'=>true,
-            'lesson_canonical'=>(string)$lesson->record_model==='canonical_term_lesson_v1',
-            'lesson_authorised'=>(string)$lesson->lifecycle_state==='authorised',
+            'lesson_canonical'=>$captureScope?(string)$lesson->record_model==='canonical_term_lesson_v1':true,
+            'lesson_authorised'=>$captureScope?(string)$lesson->lifecycle_state==='authorised':true,
             'teacher_terms_current'=>false,'teacher_recording_current'=>false,'teacher_recording_decision'=>null,
             'teacher_policy_current'=>true,'student_found'=>false,'student_capacity'=>'unknown',
             'student_recording_current'=>false,'student_recording_decision'=>null,'student_policy_current'=>true,
@@ -88,7 +110,7 @@ final class RecordingAuthorisationGate {
                 'student_recording'=>$capacity==='adult'?($recording??null):null,
                 'guardian_recording'=>$capacity==='minor'?($guardian??null):null),
         );
-        if($persist)$result['evidence_id']=$this->persist($lesson,$purpose,$result,$actor,$capacity==='minor'?(int)($guardian['row']->guardian_authority_grant_id??0):0);
+        if($persist&&$captureScope)$result['evidence_id']=$this->persist($lesson,$purpose,$result,$actor,$capacity==='minor'?(int)($guardian['row']->guardian_authority_grant_id??0):0);
         return $result;
     }
 
@@ -121,9 +143,9 @@ final class RecordingAuthorisationGate {
 
     private function noticeCurrent(int $noticeId):bool{
         global $wpdb;$p=$wpdb->prefix.'dzn_';$now=gmdate('Y-m-d H:i:s');
-        $row=$wpdb->get_row($wpdb->prepare("SELECT audience_code,language_code,version_number FROM {$p}recording_notice_versions WHERE id=%d AND publication_state='published' AND published_at IS NOT NULL AND published_at<=%s AND (expires_at IS NULL OR expires_at>%s) AND withdrawn_at IS NULL",$noticeId,$now,$now));
+        $row=$wpdb->get_row($wpdb->prepare("SELECT audience_code,language_code,version_number FROM {$p}recording_notice_versions WHERE id=%d AND publication_state='published' AND approval_state='approved' AND published_at IS NOT NULL AND published_at<=%s AND (expires_at IS NULL OR expires_at>%s) AND withdrawn_at IS NULL",$noticeId,$now,$now));
         if(!$row)return false;
-        return (int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_notice_versions WHERE audience_code=%s AND language_code=%s AND version_number>%d AND publication_state='published' AND published_at IS NOT NULL AND published_at<=%s AND (expires_at IS NULL OR expires_at>%s) AND withdrawn_at IS NULL",(string)$row->audience_code,(string)$row->language_code,(int)$row->version_number,$now,$now))===0;
+        return (int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_notice_versions WHERE audience_code=%s AND language_code=%s AND version_number>%d AND publication_state='published' AND approval_state='approved' AND published_at IS NOT NULL AND published_at<=%s AND (expires_at IS NULL OR expires_at>%s) AND withdrawn_at IS NULL",(string)$row->audience_code,(string)$row->language_code,(int)$row->version_number,$now,$now))===0;
     }
 
     private function guardianGrantActive(int $grantId,int $studentId):bool{

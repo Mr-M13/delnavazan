@@ -728,7 +728,7 @@ final class RecordingControlPlane {
     private function archiveConfirmationCount(int $recordingId,int $contentVersion):int{
         global $wpdb;
         $count=$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->prefix}dzn_recording_archive_confirmations WHERE recording_id=%d AND content_version=%d",$recordingId,$contentVersion));
-        if($count===null)throw new \RuntimeException('recording_persistence_failed');
+        if($count===null||$count===false)throw new \RuntimeException('recording_persistence_failed');
         return (int)$count;
     }
     /** @param callable():array{result:mixed,throw?:?\Throwable} $work */

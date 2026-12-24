@@ -573,9 +573,11 @@ final class GoogleWorkspaceClassroomService {
         $classroom=$this->repository->classroom($classroomId);
         if(!$classroom||((int)$classroom->lesson_id<1&&(int)($classroom->booking_confirmation_id??0)<1))return array('updated'=>false,'reason'=>'classroom_not_found');
         if(in_array((string)($classroom->classroom_state??''),array('cancelled','retired'),true))return array('updated'=>false,'reason'=>'classroom_inactive');
-        // Containment is independent of co-host readiness: any non-cancelled classroom with an open
-        // provider reference must converge recording/transcription to OFF even while provisioning,
-        // blocked or failed, so an old space cannot auto-record when manually opened.
+        // Containment is independent of co-host readiness: any active-slot (active_slot=1)
+        // non-cancelled classroom with an open provider reference must converge
+        // recording/transcription to OFF even while provisioning, blocked or failed, so an old
+        // space cannot auto-record when manually opened. Terminal inactive history rows are not
+        // selected by the worker's active-only upcoming pass.
         $eligibility=$this->captureEligibility();
         $digest=self::captureEligibilityDigest($eligibility);
         // Only recording-owned failure codes may be replaced or cleared here. A provisioning or

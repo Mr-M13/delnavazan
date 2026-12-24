@@ -577,11 +577,12 @@ dzn_ra_assert($legacyEventInserted !== false, 'legacy event fixture failed: ' . 
 $legacyUpdated = $wpdb->update($p . 'recordings', array('lifecycle_state' => RecordingLifecycle::ARCHIVED, 'version' => (int) $legacyCurrent->version + 1, 'archived_at' => $legacyNow, 'authoritative_location' => 'mbox', 'archive_object_key' => (string) $legacyConfirmation['destination_object_key'], 'archive_node_identity' => 'mbox-test-node', 'updated_at' => $legacyNow), array('id' => (int) $legacyRow->id, 'version' => (int) $legacyCurrent->version));
 dzn_ra_assert($legacyUpdated === 1, 'legacy state fixture failed');
 $legacyArchivePayload = array('event' => 'archive_confirmed', 'recording_uid' => $legacyUid, 'content_version' => 1, 'idempotency_key' => $legacyIdem, 'confirmation' => $legacyConfirmation, 'source' => 'recorder');
+$legacyObjectKey = (string) $legacyConfirmation['destination_object_key'];
+$wpdb->update($p . 'recording_archive_confirmations', array('destination_object_key' => 'wrong-archive-object-key'), array('id' => $legacyReceiptId));
 $legacyConflictFailure = '';
 try { dzn_ra_event($control, $legacyArchivePayload); } catch (RuntimeException $error) { $legacyConflictFailure = $error->getMessage(); }
 dzn_ra_assert($legacyConflictFailure === 'recording_idempotency_conflict', 'archived legacy receipt with conflicting object key must be refused');
 dzn_ra_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_commands WHERE recording_id=%d AND command_type='source_deletion'", $legacyRow->id)) === 0, 'conflicting legacy receipt must not queue deletion');
-$legacyObjectKey = (string) $legacyConfirmation['destination_object_key'];
 $wpdb->update($p . 'recording_archive_confirmations', array('destination_object_key' => $legacyObjectKey), array('id' => $legacyReceiptId));
 $wpdb->update($p . 'recording_archive_confirmations', array('archive_node_identity' => 'wrong-archive-node'), array('id' => $legacyReceiptId));
 $legacyConflictFailure = '';

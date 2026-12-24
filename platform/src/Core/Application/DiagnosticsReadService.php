@@ -73,6 +73,13 @@ final class DiagnosticsReadService {
             $rows[] = $this->row('Notifications', 'notification-queues', 'unavailable', 'Notification diagnostics could not be read. Counts are unavailable, not zero.', $now, 'Notification diagnostics', '', '', admin_url('admin.php?page=dzn-notifications'), 'error', 'diagnostic_query_failed');
         }
 
+        $portalSummary = array();
+        $portalAvailable = true;
+        try {
+            $portalSummary = (new PortalDiagnosticsService())->summary();
+            if (!is_array($portalSummary) || ($portalSummary['available'] ?? true) !== true) throw new \RuntimeException('diagnostic_query_failed');
+        } catch (\Throwable) { $portalSummary = array(); $portalAvailable = false; }
+
         $settingsAvailable = true;
         try { $settings = new IntegrationSettingsService(); }
         catch (\Throwable) { $settings = null; $settingsAvailable = false; }
@@ -80,7 +87,7 @@ final class DiagnosticsReadService {
             $row = $this->providerRow($settings, $key, $label, $now, $settingsAvailable);
             $rows[] = $row;
         }
-        $rows[] = $this->portalRow($now);
+        $rows[] = $this->portalRow($now, $portalSummary, $portalAvailable);
         $rows[] = $this->googleRow($settings, $platform, $now);
         $rows[] = $this->stripeRow($now);
         $rows[] = $this->classroomRow($now);
@@ -91,10 +98,6 @@ final class DiagnosticsReadService {
         $errorsAvailable = (bool) $errorResult['available'];
         if ($component !== '' && !in_array(strtolower($component), array('exceptions', 'errors'), true)) $errors = array();
         if ($severity !== '') $errors = array_values(array_filter($errors, static fn(array $error): bool => strtolower((string) $error['severity']) === strtolower($severity)));
-        $portalSummary = array();
-        $portalAvailable = true;
-        try { $portalSummary = (new PortalDiagnosticsService())->summary(); }
-        catch (\Throwable) { $portalSummary = array(); $portalAvailable = false; }
         $queues = array(
             'platform_outbox' => $outboxAvailable ? $outbox : array(),
             'notifications' => $notificationsAvailable ? (array) ($notifications['counts'] ?? array()) : array(),
@@ -202,11 +205,8 @@ final class DiagnosticsReadService {
         return $this->row('Providers', $label, $state, $detail, $now, 'Integration settings + last explicit test', (string) ($last['state'] ?? '') === 'success' ? (string) ($last['at'] ?? '') : '', (string) ($last['state'] ?? '') === 'failed' ? (string) ($last['at'] ?? '') : '', $link, $state === 'healthy' ? 'info' : ($state === 'unavailable' ? 'error' : 'warning'), (string) ($last['code'] ?? ($ready ? 'configured_unverified' : 'not_configured')));
     }
 
-    private function portalRow(string $now): array {
-        try {
-            $summary = (new PortalDiagnosticsService())->summary();
-            if (!is_array($summary)) throw new \RuntimeException('diagnostic_query_failed');
-        } catch (\Throwable) {
+    private function portalRow(string $now, array $summary, bool $available): array {
+        if (!$available) {
             return $this->row('Portal', 'Portal', 'unavailable', 'Portal diagnostics could not be read. This is unavailable, not an empty portal state.', $now, 'Portal diagnostics', '', '', admin_url('admin.php?page=dzn-system-health&component=portal'), 'error', 'diagnostic_query_failed');
         }
         $expired = (int) ($summary['expired_not_rotated'] ?? 0);

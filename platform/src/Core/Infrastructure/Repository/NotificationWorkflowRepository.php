@@ -17,7 +17,7 @@ final class NotificationWorkflowRepository {
 
     public function workflow(int $id,bool $lock=false):?object{return $this->one("SELECT * FROM {$this->p}notification_workflows WHERE id=%d".($lock?' FOR UPDATE':''),$id);}
     public function workflowByKey(string $key,bool $lock=false):?object{return $this->one("SELECT * FROM {$this->p}notification_workflows WHERE workflow_key=%s".($lock?' FOR UPDATE':''),$key);}
-    public function workflows():array{global $wpdb;return $wpdb->get_results("SELECT * FROM {$this->p}notification_workflows ORDER BY id")?:array();}
+    public function workflows():array{global $wpdb;$rows=$wpdb->get_results("SELECT * FROM {$this->p}notification_workflows ORDER BY id");if(!is_array($rows)||(isset($wpdb->last_error)&&(string)$wpdb->last_error!==''))throw new \RuntimeException('diagnostic_query_failed');return $rows;}
     public function insertWorkflow(array $data):int{return $this->insert('notification_workflows',$data,'Notification workflow persistence failed');}
     public function updateWorkflow(int $id,int $expectedVersion,array $fields,string $now,int $actor):void{
         global $wpdb;
@@ -29,7 +29,7 @@ final class NotificationWorkflowRepository {
     public function version(int $id,bool $lock=false):?object{return $this->one("SELECT * FROM {$this->p}notification_workflow_versions WHERE id=%d".($lock?' FOR UPDATE':''),$id);}
     public function versionsFor(int $workflowId):array{global $wpdb;return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}notification_workflow_versions WHERE workflow_id=%d ORDER BY version_number",$workflowId))?:array();}
     /** The single active version routed to one consumed intent, read through the routing slot's index. */
-    public function activeVersionForIntent(string $intent,bool $lock=false):?object{return $this->one("SELECT * FROM {$this->p}notification_workflow_versions WHERE intent_key=%s AND state='active'".($lock?' FOR UPDATE':''),$intent);}
+    public function activeVersionForIntent(string $intent,bool $lock=false):?object{global $wpdb;$row=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}notification_workflow_versions WHERE intent_key=%s AND state='active'".($lock?' FOR UPDATE':''),$intent));if(isset($wpdb->last_error)&&(string)$wpdb->last_error!=='')throw new \RuntimeException('diagnostic_query_failed');return $row?:null;}
     public function activeVersionForWorkflow(int $workflowId,bool $lock=false):?object{return $this->one("SELECT * FROM {$this->p}notification_workflow_versions WHERE workflow_id=%d AND state='active'".($lock?' FOR UPDATE':''),$workflowId);}
     public function nextVersionNumber(int $workflowId):int{global $wpdb;return 1+(int)$wpdb->get_var($wpdb->prepare("SELECT COALESCE(MAX(version_number),0) FROM {$this->p}notification_workflow_versions WHERE workflow_id=%d",$workflowId));}
     public function insertVersion(array $data):int{return $this->insert('notification_workflow_versions',$data,'Notification workflow version persistence failed');}

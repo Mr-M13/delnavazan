@@ -174,7 +174,9 @@ final class DiagnosticsController {
         if (!$where) $where[] = '1=1';
         $whereSql = implode(' AND ', $where);
         try {
-            $total = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$table} n WHERE {$whereSql}", ...$args));
+            $totalRaw = $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$table} n WHERE {$whereSql}", ...$args));
+            if ($totalRaw === null || !is_numeric($totalRaw) || (isset($wpdb->last_error) && (string) $wpdb->last_error !== '')) throw new \RuntimeException('diagnostic_query_failed');
+            $total = (int) $totalRaw;
             $offset = ($paged - 1) * $perPage;
             $rows = $wpdb->get_results($wpdb->prepare(
                 "SELECT n.id,n.intent_key,n.audience,n.subject_aggregate,n.subject_aggregate_id,n.state,n.failure_reason_code,n.created_at,n.updated_at,
@@ -184,7 +186,8 @@ final class DiagnosticsController {
                     (SELECT d.delivery_state FROM {$deliveries} d WHERE d.notification_id=n.id ORDER BY d.delivery_sequence DESC LIMIT 1) AS delivery_state
                  FROM {$table} n WHERE {$whereSql} ORDER BY n.id DESC LIMIT %d OFFSET %d",
                 ...array_merge($args, array($perPage, $offset))
-            )) ?: array();
+            ));
+            if (!is_array($rows) || (isset($wpdb->last_error) && (string) $wpdb->last_error !== '')) throw new \RuntimeException('diagnostic_query_failed');
         } catch (\Throwable) {
             echo '<section class="dzn-settings-card" id="notification-register"><h2>Notification delivery register</h2><p>The notification register is unavailable. It is reported as unknown, not healthy.</p></section>';
             return;

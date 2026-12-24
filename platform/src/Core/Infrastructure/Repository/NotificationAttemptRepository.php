@@ -33,10 +33,12 @@ final class NotificationAttemptRepository {
     }
     public function expiredLeases(string $now,int $limit=50):array{
         global $wpdb;$limit=max(1,min($limit,200));
-        return $wpdb->get_results($wpdb->prepare(
+        $rows=$wpdb->get_results($wpdb->prepare(
             "SELECT * FROM {$this->p}notification_attempts WHERE state='leased' AND lease_expires_at<=%s AND finished_at IS NULL ORDER BY lease_expires_at ASC LIMIT %d",
             $now,$limit
-        ))?:array();
+        ));
+        if(!is_array($rows)||(isset($wpdb->last_error)&&(string)$wpdb->last_error!==''))throw new \RuntimeException('diagnostic_query_failed');
+        return $rows;
     }
     public function insertAttempt(array $data):int{return $this->insert('notification_attempts',$data,'Notification attempt persistence failed');}
     /** Close an attempt, writing the deterministic retry quadruple exactly once when the closure re-arms. */

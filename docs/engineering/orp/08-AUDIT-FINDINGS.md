@@ -66,6 +66,8 @@ Findings must never contain secrets, credential values or unnecessary personal d
 
 ## 3. Current ORP findings
 
+**Stage B corrective implementation record (2026-12-24):** scoped correction PRs #1320–#1328 were merged under Administrator decision A-13 for the diagnostic cache/failure-isolation, scheduled-regression, consent-lease, recording control-plane, deploy-lock, backup-retention, diagnostic-redaction, worker-health and production-workflow-safety findings; exact heads/commits and review/fallback dispositions are in [`21-STAGE-B-CORRECTIVE-IMPLEMENTATION-EVIDENCE.md`](21-STAGE-B-CORRECTIVE-IMPLEMENTATION-EVIDENCE.md). No finding status in the tables below is changed by this note: all 38 findings remain **OPEN**, none is waived or closed, six fallback merges are **not approval**, and independent verification/full Phase 1 gate review plus `ORP-ENR-001` operator reconciliation and the Meet capture/withdrawal product-policy decision remain unresolved. Production remains `main-3ab36b69fe53`; no production deploy/write/dispatch/secret read occurred.
+
 Findings recorded from Phase 0 read-only diagnostic evidence (2026-12-17). They remain open for
 Phase 3/4/8 investigation and approved Phase 6 remediation; no automatic production correction is
 authorised.

@@ -111,6 +111,12 @@ $need(!str_contains($control . $grant . $admin, 'consent_dataset_items'), 'recor
 $need(str_contains($control, '$occurredAt=$this->datetime($occurredAt);') && str_contains($control, 'private function datetime(int|string $value):string'), 'Recording event/non-event DATETIME writes must normalize Unix seconds and reject non-timestamp strings');
 $need(str_contains($control, "'state'=>(string)\$command->state,'version'=>(int)\$command->version"), 'Recording command retry must be fenced by current state and version');
 $need(str_contains($control, "START TRANSACTION") && str_contains($control, "recording_legal_hold_failed"), 'Legal-hold update, event, deletion-command cancellation and reconcile enqueue must share one transaction boundary');
+$need(str_contains($control, 'recording_persistence_failed:rollback_failed') && str_contains($control, 'private function rollbackAfter(\Throwable $error):void'), 'Transaction rollback failures must surface while preserving the original exception');
+$need(str_contains($control, 'private function transactional(callable $work):mixed') && str_contains($control, 'private function archiveConfirmationCount(int $recordingId,int $contentVersion):int') && str_contains($control, "confirmation_time'=>\$storedConfirmationTime"), 'Archive confirmation, legal hold and command completion must use checked transactions with validated timestamps and read-error handling');
+$need(str_contains($control, "if(\$count===null)throw new \RuntimeException('recording_persistence_failed')"), 'Archive confirmation reads must fail closed on database read errors');
+$need(str_contains($control, "'legal-hold-reconcile|'.") && str_contains($control, "'source-deletion-release|'.") && str_contains($control, "SELECT * FROM {\$p}recording_events WHERE idempotency_key=%s"), 'Legal-hold transitions and archive replay must use distinct version-bound identities and replay digests');
+$need(str_contains($control, "if(\$state==='cancelled')") && str_contains($control, "in_array(\$state,array('pending','leased','failed','expired','dead'),true)"), 'Command completion must acknowledge durable execution by command identity and ignore cancelled work');
+$need(str_contains($worker, "'completion_basis' => 'command_identity'") && str_contains($worker, 'recording_job_version_conflict'), 'Recorder acknowledgement and legal-hold reconciliation must state and enforce the command-identity completion protocol');
 
 if ($fail) {
     echo "Recording archive contract failed:\n- " . implode("\n- ", $fail) . "\n";

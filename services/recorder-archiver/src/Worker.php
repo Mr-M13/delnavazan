@@ -90,10 +90,14 @@ final class Worker {
                     default => throw new \RuntimeException('recording_command_type_unsupported'),
                 };
                 $recordingUid = (string) ($payload['recording_uid'] ?? '');
+                // Completion is acknowledged by durable command identity, not by lease: duplicate
+                // pulls reuse this inbox row and never execute the command twice; WordPress accepts
+                // the acknowledgement after requeue or re-lease and ignores cancelled commands.
                 $this->outboxEnqueue('command_completed', $recordingUid, (int) ($payload['content_version'] ?? 1), [
                     'event' => 'command_completed', 'recording_uid' => $recordingUid,
                     'content_version' => (int) ($payload['content_version'] ?? 1),
                     'command_idempotency_key' => (string) $row['idempotency_key'], 'result_code' => 'completed',
+                    'completion_basis' => 'command_identity',
                     'idempotency_key' => $this->eventKey('command_completed|' . $row['idempotency_key']),
                     'source' => 'recorder', 'occurred_at' => $this->now(),
                 ], $this->eventKey('command_completed|' . $row['idempotency_key']));
@@ -144,7 +148,10 @@ final class Worker {
         $job = $this->repository->job((string) ($payload['recording_uid'] ?? ''));
         if (!$job) return;
         if (isset($payload['legal_hold_state'])) {
-            $this->repository->jobUpdate((string) $job['recording_uid'], (int) $job['version'], ['legal_hold_state' => (string) $payload['legal_hold_state'] === 'active' ? 'active' : 'none']);
+            $desired = (string) $payload['legal_hold_state'] === 'active' ? 'active' : 'none';
+            if ((string) $job['legal_hold_state'] !== $desired && !$this->repository->jobUpdate((string) $job['recording_uid'], (int) $job['version'], ['legal_hold_state' => $desired])) {
+                throw new \RuntimeException('recording_job_version_conflict');
+            }
             $job = $this->repository->job((string) $job['recording_uid']) ?: $job;
         }
         $this->reconcileJob($job);
@@ -417,7 +424,10 @@ final class Worker {
         $job = $this->repository->job((string) ($payload['recording_uid'] ?? ''));
         if (!$job) return;
         if (isset($payload['legal_hold_state'])) {
-            $this->repository->jobUpdate((string) $job['recording_uid'], (int) $job['version'], ['legal_hold_state' => (string) $payload['legal_hold_state'] === 'active' ? 'active' : 'none']);
+            $desired = (string) $payload['legal_hold_state'] === 'active' ? 'active' : 'none';
+            if ((string) $job['legal_hold_state'] !== $desired && !$this->repository->jobUpdate((string) $job['recording_uid'], (int) $job['version'], ['legal_hold_state' => $desired])) {
+                throw new \RuntimeException('recording_job_version_conflict');
+            }
         }
         $this->repository->deletionCreate((string) $job['recording_uid'], (int) $job['content_version'], (bool) ($payload['delete_archive'] ?? false));
     }

@@ -38,6 +38,10 @@ try {
     foreach (['egress_started', 'egress_completed', 'media_verified', 'transfer_started', 'transfer_verified', 'archive_confirmed', 'source_deleted', 'command_completed'] as $event) {
         dzn_assert(in_array($event, $types, true), 'missing callback event ' . $event);
     }
+    $completed = null;
+    foreach ($client->callbacks as $callback) if (($callback['event'] ?? '') === 'command_completed') $completed = $callback;
+    dzn_assert(is_array($completed) && ($completed['command_idempotency_key'] ?? '') === hash('sha256', 'start-command-1'), 'command completion must identify the durable command by idempotency key');
+    dzn_assert(($completed['completion_basis'] ?? '') === 'command_identity', 'command completion must declare the command-identity acknowledgement basis');
     $media = null;
     foreach ($client->callbacks as $callback) if (($callback['event'] ?? '') === 'media_verified') $media = $callback['media'];
     dzn_assert(is_array($media) && $media['video_streams'] === 1 && $media['audio_streams'] === 1, 'synthetic composite must carry video and audio');

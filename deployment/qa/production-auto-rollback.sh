@@ -111,9 +111,9 @@ rm -rf "$plugin_failed" "$theme_failed" 2>/dev/null || echo 'WARN could not remo
 history_record="$(printf '{"recorded_at":"%s","sha":"%s","build":"%s","status":"auto_rolled_back","restored_build":"%s","backup":"%s"}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$sha" "$deployed_build" "$previous_build" "$backup")"
 printf '%s\n' "$history_record" >> "$backup_root/deployment-history.jsonl"
 chmod 600 "$backup_root/deployment-history.jsonl" 2>/dev/null || true
-rmdir "$lock" 2>/dev/null || true
 wp --path="$root" --skip-plugins --skip-themes maintenance-mode deactivate >/dev/null
 trap - EXIT
+rmdir "$lock" 2>/dev/null || true
 rm -rf "$stage" 2>/dev/null || true
 printf '{"status":"auto_rolled_back","sha":"%s","restored_build":"%s","backup":"%s","database_restore":"not_performed_database_unchanged","maintenance_mode":"deactivated"}\n' "$sha" "$previous_build" "$backup"
 REMOTE

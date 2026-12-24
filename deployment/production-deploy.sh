@@ -343,6 +343,6 @@ chmod 600 "$backup_root/deployment-history.jsonl" 2>/dev/null || true
 prune_deploy_backups || echo 'WARN post-deploy backup retention pass failed; inspect the backup directory' >&2
 wp --path="$root" maintenance-mode deactivate >/dev/null; maintenance=0
 rm -rf "$plugin_previous" "$theme_previous" || echo 'WARN prior app directories remain beside the live paths' >&2
-rmdir "$deployment_lock" 2>/dev/null || true
+# The EXIT trap owns lock removal; do not remove it before the process exits.
 cat "$backup/deployment.json"
 REMOTE

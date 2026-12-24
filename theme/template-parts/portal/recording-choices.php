@@ -84,7 +84,7 @@ $format_date = static function ( string $value ): string {
 	<?php endif; ?>
 	<?php if ( $recording_active ) : ?>
 		<p class="dzn-portal-help" role="status"><strong>رضایت ضبط کلاس فعال است.</strong> ضبط فقط تا زمانی انجام می‌شود که این رضایت فعال بماند<?php echo ! empty( $recording_state['decided_at'] ) ? ' · ' . esc_html( $format_date( (string) $recording_state['decided_at'] ) ) : ''; ?>. پس گرفتن رضایت، ضبط کلاس‌های آینده را متوقف می‌کند و برگزاری کلاس ادامه دارد.</p>
-		<?php if ( $recording_form && 'account' === $context ) : ?>
+		<?php if ( $recording_form ) : ?>
 			<form class="dzn-recording-choices__form" method="post" action="<?php echo esc_url( (string) ( $recording_form['action_url'] ?? '' ) ); ?>">
 				<?php dzn_theme_nonce_field( 'dzn_recording_student_choice' ); ?>
 				<input type="hidden" name="purpose" value="lesson_recording">
@@ -106,7 +106,7 @@ $format_date = static function ( string $value ): string {
 			<label class="dzn-unified-consent"><input type="checkbox" name="research_opt_in" value="1"> <span>رضایت <strong>جداگانه و اختیاری</strong> برای پژوهش و آموزش مدل: می‌پذیرم ضبط‌های کلاسم برای پژوهش و آموزش (توسط انسان یا ماشین) استفاده شوند. این گزینه جدا از رضایت ضبط است و بدون آن استفادهٔ پژوهشی انجام نمی‌شود.</span></label>
 			<button class="dzn-button" type="submit">ثبت رضایت ضبط کلاس</button>
 		</form>
-		<?php if ( $recording_form && 'account' === $context ) : ?>
+		<?php if ( $recording_form ) : ?>
 			<form class="dzn-recording-choices__form" method="post" action="<?php echo esc_url( (string) ( $recording_form['action_url'] ?? '' ) ); ?>">
 				<?php dzn_theme_nonce_field( 'dzn_recording_student_choice' ); ?>
 				<input type="hidden" name="purpose" value="lesson_recording">

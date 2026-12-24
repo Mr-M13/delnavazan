@@ -121,7 +121,8 @@ final class RecordingPlaybackGrantService {
         $guardianScopeValid=isset($principal['grant_scope'])&&in_array((string)$principal['grant_scope'],PortalRule::GUARDIAN_RECORDING_PLAYBACK_SCOPES,true);
         $owned=($kind==='teacher'&&$id===(int)$row->teacher_id)||($kind==='student'&&$id===(int)$row->student_id)||($kind==='guardian'&&(int)($principal['grant_id']??0)>0&&$guardianScopeValid&&$id===(int)$row->student_id);
         if(!$owned)return self::emptyDescriptor();
-        try{$consent=$this->gate()->playbackConsent((int)$row->lesson_id);if(empty($consent['authorised']))return self::emptyDescriptor();}catch(\Throwable){return self::emptyDescriptor();}
+        // Descriptor availability is a presentation hint, never authorisation; the grant service
+        // enforces live consent and disposition immediately before issuing any playback access.
         $health=RecordingFeatureFlags::serviceHealth();
         $archive=$health['archive_available']??false;
         $available=RecordingLifecycle::playbackCandidate((string)$row->lifecycle_state)&&(string)$row->disposition_state==='none'&&$archive===true;

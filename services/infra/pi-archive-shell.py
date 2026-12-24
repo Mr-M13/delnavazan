@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import shlex
+import stat
 import sys
 import time
 
@@ -87,9 +88,27 @@ def perform(payload: dict) -> dict:
         os.chmod(path, 0o750)
         return {"ok": True}
     if op == "probe":
+        identity()
         path = safe(payload["path"])
-        if not os.path.exists(path):
+        try:
+            st = os.lstat(path)
+        except FileNotFoundError:
+            parent = os.path.dirname(path)
+            try:
+                pst = os.stat(parent)
+            except FileNotFoundError:
+                raise ValueError("archive_parent_missing")
+            except OSError:
+                raise ValueError("archive_probe_unavailable")
+            if not stat.S_ISDIR(pst.st_mode):
+                raise ValueError("archive_parent_invalid")
+            if not os.access(parent, os.R_OK | os.X_OK):
+                raise ValueError("archive_probe_unavailable")
             return {"exists": False}
+        except OSError:
+            raise ValueError("archive_probe_unavailable")
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+            raise ValueError("archive_probe_invalid")
         size, sha = digest(path)
         return {"exists": True, "bytes": size, "sha256": sha}
     if op == "commit":
@@ -112,19 +131,40 @@ def perform(payload: dict) -> dict:
         fsync_dir(os.path.dirname(final))
         return {"ok": True, "bytes": size, "sha256": sha, "receipt": receipt(final)}
     if op == "verify":
+        identity()
         path = safe(payload["path"])
         size, sha = digest(path)
         if size != int(payload["bytes"]) or sha != str(payload["sha256"]).lower():
             raise ValueError("archive_checksum_mismatch")
         return {"ok": True, "bytes": size, "sha256": sha, "receipt": receipt(path)}
-    if op == "delete":
+    if op == "delete_v2":
+        identity()
         path = safe(payload["path"])
+        deadline = payload.get("deadline")
+        if not isinstance(deadline, int) or deadline < 1:
+            raise ValueError("archive_deadline_invalid")
+        expected_sha = str(payload.get("sha256", "")).lower()
+        expected_bytes = payload.get("bytes")
+        expected_receipt = str(payload.get("receipt", ""))
+        if (not isinstance(expected_bytes, int) or expected_bytes < 1
+                or len(expected_sha) != 64 or any(c not in "0123456789abcdef" for c in expected_sha)
+                or not expected_receipt):
+            raise ValueError("archive_delete_identity_required")
         if os.path.islink(path) or not os.path.isfile(path):
             raise ValueError("archive_file_missing")
-        old = receipt(path)
+        if time.time() > deadline:
+            raise ValueError("archive_deletion_deadline_expired")
+        before_receipt = receipt(path)
+        size, sha = digest(path)
+        after_receipt = receipt(path)
+        if (size != expected_bytes or sha.lower() != expected_sha
+                or before_receipt != expected_receipt or after_receipt != expected_receipt):
+            raise ValueError("archive_object_identity_mismatch")
+        if time.time() > deadline:
+            raise ValueError("archive_deletion_deadline_expired")
         os.unlink(path)
         fsync_dir(os.path.dirname(path))
-        return {"ok": True, "receipt": old}
+        return {"ok": True, "receipt": after_receipt}
     raise ValueError("archive_operation_invalid")
 
 

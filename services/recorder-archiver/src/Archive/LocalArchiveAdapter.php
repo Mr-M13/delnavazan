@@ -3,8 +3,10 @@ declare(strict_types=1);
 
 namespace Delnavazan\Recorder\Archive;
 
+use Delnavazan\Recorder\Clock;
 use Delnavazan\Recorder\Config;
 use Delnavazan\Recorder\Support;
+use Delnavazan\Recorder\SystemClock;
 
 /**
  * Filesystem archive adapter used for synthetic staging/integration proof.
@@ -16,7 +18,7 @@ use Delnavazan\Recorder\Support;
 final class LocalArchiveAdapter implements ArchivePort {
     private ?int $failAfterBytes;
 
-    public function __construct(private Config $config, ?int $failAfterBytes = null) {
+    public function __construct(private Config $config, ?int $failAfterBytes = null, private ?Clock $clock = null) {
         $this->failAfterBytes = $failAfterBytes;
     }
 
@@ -94,15 +96,46 @@ final class LocalArchiveAdapter implements ArchivePort {
         return ['verified' => true, 'bytes' => $bytes, 'sha256' => $digest, 'receipt' => $this->receipt($path)];
     }
 
-    public function delete(string $objectKey): array {
+    public function exists(string $objectKey): bool {
+        $identity = $this->identity();
+        if (($identity['mounted'] ?? false) !== true) throw new \RuntimeException((string) ($identity['reason'] ?? 'archive_mount_absent'));
+        $configured = (string) $this->config->get('archive_node_identity');
+        if ($configured !== '' && !hash_equals($configured, (string) $identity['identity'])) throw new \RuntimeException('archive_identity_mismatch');
+        $path = $this->path($objectKey);
+        $parent = dirname($path);
+        clearstatcache(true, $path);
+        $stat = @lstat($path);
+        if ($stat === false) {
+            if (!is_dir($parent)) throw new \RuntimeException('archive_parent_missing');
+            if (!is_readable($parent) || !is_executable($parent)) throw new \RuntimeException('archive_probe_unavailable');
+            return false;
+        }
+        if (is_link($path) || (($stat['mode'] & 0170000) !== 0100000)) throw new \RuntimeException('archive_probe_invalid');
+        return true;
+    }
+
+    public function delete(string $objectKey, int $deadline = 0, string $expectedSha256 = '', int $expectedBytes = 0, string $expectedIdentity = ''): array {
+        if ($deadline < 1) throw new \RuntimeException('archive_deadline_invalid');
+        $expectedSha256 = strtolower($expectedSha256);
+        if (preg_match('/^[a-f0-9]{64}$/D', $expectedSha256) !== 1 || $expectedBytes < 1 || $expectedIdentity === '') throw new \RuntimeException('archive_delete_identity_required');
         $path = $this->path($objectKey);
         $root = realpath($this->root());
         $real = realpath($path);
         if (!$root || !$real || !str_starts_with($real, $root . DIRECTORY_SEPARATOR) || is_link($path)) throw new \RuntimeException('archive_deletion_path_invalid');
-        $receipt = $this->receipt($path);
+        $clock = $this->clock ?? new SystemClock();
+        if ($clock->now() > $deadline) throw new \RuntimeException('archive_deletion_deadline_expired');
+        $beforeReceipt = $this->receipt($path);
+        $size = filesize($path);
+        $digest = hash_file('sha256', $path);
+        $afterReceipt = $this->receipt($path);
+        if ($size !== $expectedBytes || !is_string($digest) || !hash_equals($expectedSha256, strtolower($digest))
+            || !hash_equals($expectedIdentity, $beforeReceipt) || !hash_equals($expectedIdentity, $afterReceipt)) {
+            throw new \RuntimeException('archive_object_identity_mismatch');
+        }
+        if ($clock->now() > $deadline) throw new \RuntimeException('archive_deletion_deadline_expired');
         if (!@unlink($path)) throw new \RuntimeException('archive_deletion_failed');
         $this->fsyncDir(dirname($path));
-        return ['deleted' => true, 'receipt' => $receipt];
+        return ['deleted' => true, 'receipt' => $afterReceipt];
     }
 
     private function root(): string { return rtrim((string) $this->config->get('archive_root'), '/'); }

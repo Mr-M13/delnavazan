@@ -44,7 +44,8 @@ final class RecordingOperationsController {
             }elseif($operation==='legal_hold'){
                 if(!current_user_can(RecordingOperationsReadService::LEGAL_HOLD_CAPABILITY)&&!current_user_can('manage_options'))throw new \RuntimeException('recording_legal_hold_capability_required');
                 $active=(string)wp_unslash($_POST['legal_hold']??'')==='active';
-                $control->setLegalHold($recordingId,$active,get_current_user_id(),$reason);$status=$active?'legal_hold_applied':'legal_hold_released';
+                $holdResult=$control->setLegalHold($recordingId,$active,get_current_user_id(),$reason);
+                $status=self::legalHoldStatus($active,$holdResult);
             }else{$status='operation_not_supported';}
         }catch(\Throwable $error){
             $message=(string)$error->getMessage();
@@ -52,6 +53,11 @@ final class RecordingOperationsController {
         }
         wp_safe_redirect(add_query_arg(array('page'=>self::MENU_SLUG,'dzn_recording'=>$status),admin_url('admin.php')));
         exit;
+    }
+
+    public static function legalHoldStatus(bool $active,array $result):string{
+        if(!$active)return 'legal_hold_released';
+        return ($result['deletion_in_progress']??false)===true?'legal_hold_applied_deletion_in_progress':'legal_hold_applied';
     }
 
     public static function render():void{

@@ -30,14 +30,16 @@ final class RecordingReconciliationWorker {
         $expired=(array)$wpdb->get_results($wpdb->prepare("SELECT * FROM {$p}recording_commands WHERE state='leased' AND lease_expires_at IS NOT NULL AND lease_expires_at<%s ORDER BY id LIMIT 100",$now));
         $requeued=0;$dead=0;
         foreach($expired as $command){
+            $fence=array('id'=>(int)$command->id,'state'=>'leased','version'=>(int)($command->version??1));
+            if((string)($command->lease_token_digest??'')!=='')$fence['lease_token_digest']=(string)$command->lease_token_digest;
             if((int)$command->attempts>=(int)$command->max_attempts){
-                $wpdb->update($p.'recording_commands',array('state'=>'dead','last_error_code'=>'attempts_exhausted','lease_token_digest'=>null,'lease_expires_at'=>null,'updated_at'=>$now),array('id'=>(int)$command->id));
-                $dead++;
+                $updated=$wpdb->update($p.'recording_commands',array('state'=>'dead','last_error_code'=>'attempts_exhausted','lease_token_digest'=>null,'lease_expires_at'=>null,'updated_at'=>$now,'version'=>(int)($command->version??1)+1),$fence);
+                if($updated===1)$dead++;
                 continue;
             }
             $delay=min(3600,15*(2**max(0,(int)$command->attempts)));
-            $wpdb->update($p.'recording_commands',array('state'=>'pending','available_at'=>gmdate('Y-m-d H:i:s',time()+$delay),'lease_token_digest'=>null,'lease_expires_at'=>null,'last_error_code'=>'lease_expired','updated_at'=>$now),array('id'=>(int)$command->id));
-            $requeued++;
+            $updated=$wpdb->update($p.'recording_commands',array('state'=>'pending','available_at'=>gmdate('Y-m-d H:i:s',time()+$delay),'lease_token_digest'=>null,'lease_expires_at'=>null,'last_error_code'=>'lease_expired','updated_at'=>$now,'version'=>(int)($command->version??1)+1),$fence);
+            if($updated===1)$requeued++;
         }
         // A recording stuck in a provider-owned phase is reconciled without inventing a state.
         $stuckBefore=gmdate('Y-m-d H:i:s',time()-900);

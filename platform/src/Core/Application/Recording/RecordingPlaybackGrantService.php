@@ -108,10 +108,11 @@ final class RecordingPlaybackGrantService {
         $principal=null;
         try{$principal=$this->principalForRecording((int)$row->teacher_id,(int)$row->student_id);}catch(\Throwable $error){return self::emptyDescriptor();}
         $kind=(string)$principal['kind'];$id=(int)$principal['id'];
-        $owned=($kind==='teacher'&&$id===(int)$row->teacher_id)||($kind==='student'&&$id===(int)$row->student_id)||($kind==='guardian'&&(int)($principal['grant_id']??0)>0);
+        $owned=($kind==='teacher'&&$id===(int)$row->teacher_id)||($kind==='student'&&$id===(int)$row->student_id)||($kind==='guardian'&&(int)($principal['grant_id']??0)>0&&$id===(int)$row->student_id);
+        if(!$owned)return self::emptyDescriptor();
         $health=RecordingFeatureFlags::serviceHealth();
         $archive=$health['archive_available']??false;
-        $available=$owned&&RecordingLifecycle::playbackCandidate((string)$row->lifecycle_state)&&(string)$row->disposition_state==='none'&&$archive===true;
+        $available=RecordingLifecycle::playbackCandidate((string)$row->lifecycle_state)&&(string)$row->disposition_state==='none'&&$archive===true;
         $labels=array(
             RecordingLifecycle::AUTHORISED=>'ضبط برنامه‌ریزی نشده','recording_requested'=>'در انتظار آغاز ضبط',
             RecordingLifecycle::RECORDING_ACTIVE=>'در حال ضبط',RecordingLifecycle::RECORDING_FINALISING=>'در حال نهایی‌سازی',
@@ -123,8 +124,7 @@ final class RecordingPlaybackGrantService {
             RecordingLifecycle::QUARANTINED=>'قرنطینه‌شده',RecordingLifecycle::DELETION_REQUIRED=>'در انتظار حذف',
         );
         $label=$labels[(string)$row->lifecycle_state]??'وضعیت ضبط نامشخص';
-        if(!$owned)$label='وضعیت ضبط برای این حساب قابل نمایش نیست.';
-        elseif(RecordingLifecycle::playbackCandidate((string)$row->lifecycle_state)&&(string)$row->disposition_state==='none'&&$archive!==true)$label='بایگانی موقتاً در دسترس نیست.';
+        if(RecordingLifecycle::playbackCandidate((string)$row->lifecycle_state)&&(string)$row->disposition_state==='none'&&$archive!==true)$label='بایگانی موقتاً در دسترس نیست.';
         return array('available'=>$available,'recording_uid'=>(string)$row->uid,'status'=>(string)$row->lifecycle_state,
             'label'=>$label,'state'=>(string)$row->lifecycle_state,'content_version'=>(int)$row->content_version);
     }
@@ -146,6 +146,7 @@ final class RecordingPlaybackGrantService {
         }
         if ($studentId > 0) {
             try { $principal = $resolver->resolve('student'); if ((int) $principal['id'] === $studentId) return $principal; } catch (\Throwable) {}
+            try { $principal = $resolver->resolve('guardian', $studentId); if ((int) $principal['id'] === $studentId && (int) ($principal['grant_id'] ?? 0) > 0) return $principal; } catch (\Throwable) {}
         }
         return $resolver->resolve('any');
     }

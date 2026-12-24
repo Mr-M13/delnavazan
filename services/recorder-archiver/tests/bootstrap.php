@@ -39,11 +39,90 @@ final class TestWordPressClient extends WordPressClient {
     public bool $online = true;
     public bool $deletionAuthorised = true;
     public string $deletionReason = 'authorised';
+    public ?string $failNextCallbackEvent = null;
+    public bool $enforceArchiveOrder = false;
+    public array $seenCallbackEvents = [];
+    public array $deletionPermits = [];
+    public bool $holdAfterDeletionAuthorize = false;
+    public int $deletionAuthorisationExpiryOffset = 120;
+    public int $deletionAuthorisationCalls = 0;
+    public $beforeDeletionAuthorisation = null;
     public function configured(): bool { return $this->online; }
     public function pull(int $limit): array { return $this->commands; }
-    public function callback(array $payload): void { if (!$this->online) throw new RuntimeException('wordpress_offline'); $this->callbacks[] = $payload; }
+    public function callback(array $payload): void {
+        if (!$this->online) throw new RuntimeException('wordpress_offline');
+        $event = (string) ($payload['event'] ?? '');
+        if ($this->failNextCallbackEvent !== null && $event === $this->failNextCallbackEvent) {
+            $this->failNextCallbackEvent = null;
+            throw new RuntimeException('wordpress_callback_transport_failed');
+        }
+        if ($this->enforceArchiveOrder) {
+            $requires = ['transfer_verified' => ['transfer_started'], 'archive_confirmed' => ['transfer_verified'], 'source_deleted' => ['archive_confirmed']];
+            foreach ($requires[$event] ?? [] as $required) {
+                if (!in_array($required, $this->seenCallbackEvents, true)) throw new RuntimeException('recording_transition_deferred:out_of_order');
+            }
+        }
+        $this->callbacks[] = $payload;
+        if ($event !== '') $this->seenCallbackEvents[] = $event;
+    }
     public function health(array $payload): void { if (!$this->online) throw new RuntimeException('wordpress_offline'); $this->health[] = $payload; }
-    public function deletionAuthorisation(string $recordingUid, int $contentVersion, string $destinationSha256): array { return ['authorised' => $this->deletionAuthorised, 'reason' => $this->deletionReason, 'recording_uid' => $recordingUid, 'content_version' => $contentVersion, 'destination_sha256' => $destinationSha256, 'legal_hold_state' => $this->deletionAuthorised ? 'none' : 'active']; }
+    public function deletionAuthorisation(string $recordingUid, int $contentVersion, string $destinationSha256, bool $deleteArchive = false, int $expectedLegalHoldGeneration = 0, string $expectedLegalHoldState = 'none', string $operation = 'authorize', string $authorisationId = ''): array {
+        $this->deletionAuthorisationCalls++;
+        if (is_callable($this->beforeDeletionAuthorisation)) {
+            $hook = $this->beforeDeletionAuthorisation;
+            $this->beforeDeletionAuthorisation = null;
+            $hook($recordingUid, $contentVersion, $deleteArchive, $expectedLegalHoldGeneration, $expectedLegalHoldState, $operation, $authorisationId);
+        }
+        $now = time();
+        $permitExpires = $now + $this->deletionAuthorisationExpiryOffset;
+        $operationExpires = $now + $this->deletionAuthorisationExpiryOffset;
+        $startedAt = null;
+        if ($operation === 'authorize') {
+            $authorisationId = bin2hex(random_bytes(16));
+            $this->deletionPermits[$authorisationId] = [
+                'recording_uid' => $recordingUid, 'content_version' => $contentVersion, 'destination_sha256' => $destinationSha256,
+                'delete_archive' => $deleteArchive, 'hold_generation' => $expectedLegalHoldGeneration,
+                'hold_state' => $expectedLegalHoldState, 'permit_expires_at' => $permitExpires,
+            ];
+            $authorised = $this->deletionAuthorised;
+            $reason = $this->deletionReason;
+            if ($this->holdAfterDeletionAuthorize) {
+                $this->deletionAuthorised = false;
+                $this->deletionReason = 'legal_hold_active';
+                $this->holdAfterDeletionAuthorize = false;
+            }
+        } else {
+            $permit = $this->deletionPermits[$authorisationId] ?? null;
+            if (!is_array($permit)
+                || (string) ($permit['recording_uid'] ?? '') !== $recordingUid
+                || (int) ($permit['content_version'] ?? 0) !== $contentVersion
+                || (string) ($permit['destination_sha256'] ?? '') !== $destinationSha256
+                || (bool) ($permit['delete_archive'] ?? false) !== $deleteArchive
+                || (int) ($permit['hold_generation'] ?? -1) !== $expectedLegalHoldGeneration) {
+                $authorised = false;
+                $reason = 'deletion_permit_invalid';
+            } else {
+                $permitExpires = (int) $permit['permit_expires_at'];
+                $authorised = $this->deletionAuthorised;
+                $reason = $this->deletionReason;
+                if ($authorised) {
+                    $startedAt = gmdate('Y-m-d H:i:s');
+                    $operationExpires = $now + 120;
+                }
+            }
+        }
+        return [
+            'authorised' => $authorised, 'reason' => $reason, 'protocol_version' => 2, 'operation' => $operation,
+            'recording_uid' => $recordingUid, 'content_version' => $contentVersion,
+            'destination_sha256' => $destinationSha256, 'delete_archive' => $deleteArchive,
+            'legal_hold_state' => $authorised ? $expectedLegalHoldState : ($reason === 'legal_hold_active' ? 'active' : $expectedLegalHoldState),
+            'legal_hold_generation' => $expectedLegalHoldGeneration,
+            'requested_hold_generation' => $expectedLegalHoldGeneration,
+            'authorisation_id' => $authorisationId, 'permit_expires_at' => $permitExpires,
+            'operation_expires_at' => $operationExpires, 'started_at' => $startedAt,
+            '_envelope_expires_at' => $now + $this->deletionAuthorisationExpiryOffset,
+        ];
+    }
 }
 
 function dzn_config(string $root, array $overrides = []): Config {

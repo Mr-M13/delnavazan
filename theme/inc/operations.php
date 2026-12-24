@@ -140,7 +140,7 @@ function dzn_theme_operations_diagnostics() {
 		return array( 'state' => 'unavailable', 'reason' => 'diagnostics_failed' );
 	}
 
-	if ( ! is_array( $summary ) ) {
+	if ( ! is_array( $summary ) || ( $summary['available'] ?? false ) !== true ) {
 		return array( 'state' => 'unavailable', 'reason' => 'diagnostics_failed' );
 	}
 

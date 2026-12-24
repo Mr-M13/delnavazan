@@ -8,19 +8,19 @@ final class PortalDiagnosticsService {
         global $wpdb;
         $p = $wpdb->prefix . 'dzn_';
         $this->failed = false;
-        $rows = function (string $sql) use ($wpdb): array {
+        $rows = function (string $sql) use ($wpdb): ?array {
             $result = $wpdb->get_results($sql, ARRAY_A);
             if (!is_array($result) || (isset($wpdb->last_error) && (string) $wpdb->last_error !== '')) {
                 $this->failed = true;
-                return array();
+                return null;
             }
             return $result;
         };
-        $count = function (string $sql) use ($wpdb): int {
+        $count = function (string $sql) use ($wpdb): ?int {
             $value = $wpdb->get_var($sql);
             if ($value === null || !is_numeric($value) || (isset($wpdb->last_error) && (string) $wpdb->last_error !== '')) {
                 $this->failed = true;
-                return 0;
+                return null;
             }
             return (int) $value;
         };

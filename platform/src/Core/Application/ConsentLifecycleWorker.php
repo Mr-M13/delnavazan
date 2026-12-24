@@ -48,6 +48,12 @@ final class ConsentLifecycleWorker {
      * Run one bounded worker pass on a dedicated database session whose wordpress reconnect/replay
      * path is disabled. A dropped connection therefore fails closed instead of silently reconnecting
      * and autocommitting a retried statement outside the transaction that verified the lease.
+     *
+     * Driver-conditional boundary (documented residual): the dedicated reconnect-disabled session
+     * is created only when the WordPress database handle is a mysqli instance. Other drivers (or
+     * fake wpdb unit doubles) run on the caller's shared session. Production WordPress uses mysqli;
+     * non-mysqli runtime compatibility remains unverified and tracked as an ORP-C3 advisory, not
+     * evidence that the reconnect-disabled transaction boundary was exercised on another driver.
      */
     private function withTransactionSession(callable $work):mixed{
         global $wpdb;
